@@ -39,6 +39,7 @@
 
 #include "base/log.hpp"
 #include "item/combat.hpp"
+#include "item/using.hpp"
 #include "phys/mth.hpp"
 #include "server/entities/combat.hpp"
 #include "server/game.hpp"
@@ -527,11 +528,11 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     const float original = damage;  // originalDamage
     // applyItemBlocking: what it holds up takes of the hit what it can - "itemInUse" is the stack
     // as it was held when the hit came, whatever the hit then did to it.
-    const item::combat::Blocks* shield = nullptr;
+    ItemStack held_up;
     float kept_off = 0.0f;
     if (player && UNLIKELY(players_[row].use.remaining > 0)) {
-        shield = item::blocks_of(equipment(row, players_[row].use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand));
-        if (shield) kept_off = apply_item_blocking(row, source, damage);
+        held_up = equipment(row, players_[row].use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand);
+        if (item::blocks_attacks(held_up)) kept_off = apply_item_blocking(row, source, damage);
     }
     damage = damage - kept_off;
     const bool blocked = kept_off > 0.0f;
@@ -559,11 +560,11 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     hurt_by_player(row, source);
     const bool full = taken.hit == entity::Hit::kFull;
     if (full) {
-        if (blocked && shield) {
+        if (item::Blocks shield; blocked && item::blocks_of(held_up, shield)) {
             // BlocksAttacks.onBlocked: the hit on the shield is heard, at a pitch that is drawn - and
             // that is told in the place of the hit.
-            if (shield->block_sound != item::combat::kNoSound)
-                play_sound(shield->block_sound, cb::Sound::kSourcePlayers, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+            if (shield.block_sound)
+                play_sound(shield.block_sound, cb::Sound::kSourcePlayers, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
                            0.8f + random_float() * 0.4f);
         } else {
             // ServerLevel.broadcastDamageEvent
@@ -676,10 +677,13 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
     if (!(damage > 0.0f)) return 0.0f;
     Player& p = players_[pi];
     const u32 slot = p.use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand;
-    const item::combat::Blocks* b = item::blocks_of(equipment(pi, slot));
+    const ItemStack held = equipment(pi, slot);  // (a copy: what follows may be the end of the one in the hand)
+    item::Blocks b;
     // getItemBlockingWith: "getUseDuration() - useItemRemaining >= blocksAttacks.blockDelayTicks()"
-    if (!b || 72000 - p.use.remaining < static_cast<i32>(std::lround(b->block_delay_seconds * 20.0f))) return 0.0f;
-    if (b->bypassed_by && source.is(b->bypassed_by)) return 0.0f;
+    if (!item::blocks_of(held, b) ||
+        item::use_duration(held) - p.use.remaining < proto::java_round(b.block_delay_seconds * 20.0f))
+        return 0.0f;
+    if (b.bypassed(source.type)) return 0.0f;
     // "source.getDirectEntity() instanceof AbstractArrow arrow && arrow.getPierceLevel() > 0": no shield stops that one.
     if (UNLIKELY(source.direct != entity::kNoEntity && is_shot(source.direct)) && arrow_kind(shots_[source.direct].kind) &&
         ents_.arrow_pierce(ents_.by_slot(source.direct)) > 0)
@@ -702,21 +706,11 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
             tx /= length, tz /= length;
         angle = std::acos(tx * vx + tz * vz);
     }
-    // BlocksAttacks.resolveBlockedDamage
-    float kept_off = 0.0f;
-    for (u32 i = 0; i < b->reductions; ++i) {
-        const item::combat::Reduction& r = item::combat::kReductions[b->first_reduction + i];
-        if (angle > static_cast<double>(0.017453292f * r.horizontal_blocking_angle)) continue;
-        kept_off = kept_off + hit::clamp(r.base + r.factor * damage, 0.0f, damage);
-    }
-    kept_off = hit::clamp(kept_off, 0.0f, damage);
+    const float kept_off = b.keeps_off(source.type, damage, angle);
     // hurtBlockingItem: counted as used, whatever it kept off; then ItemDamageFunction.apply - nothing for less than its
     // threshold.
-    award_stat(pi, stat::used(equipment(pi, slot).item()));
-    if (kept_off >= b->wear_threshold) {
-        const i32 by = floor_int(static_cast<double>(b->wear_base + b->wear_factor * kept_off));
-        if (by > 0) wear(pi, slot, by);
-    }
+    award_stat(pi, stat::used(held.item()));
+    if (const i32 by = b.worn_by(kept_off); by > 0) wear(pi, slot, by);
     if (kept_off > 0.0f && !source.is(dmg::kTagIsProjectile) && direct != kNone && living(direct)) {
         // LivingEntity.blockedByItem: "defender.knockback(0.5, defender.getX() - getX(), defender.getZ() - getZ())"
         // (Zoglin.blockedByItem is its own: "if (!isBaby()) HoglinBase.throwTarget(this, defender)".)
@@ -732,15 +726,15 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         }
         // Player.blockUsingItem: what the attacker's weapon says of blocking.
         const float seconds = disables_blocking(direct);
-        const float cooldown = seconds * b->disable_cooldown_scale;
+        const float cooldown = seconds * b.disable_cooldown_scale;
         if (seconds > 0.0f && cooldown > 0.0f) {
-            const i32 ticks = static_cast<i32>(std::lround(cooldown * 20.0f));
+            const i32 ticks = proto::java_round(cooldown * 20.0f);
             if (ticks > 0 && !equipment(pi, slot).empty()) {
                 // ItemCooldowns.addCooldown, LivingEntity.stopUsingItem, and the sound of it
                 add_cooldown(pi, equipment(pi, slot), ticks);
                 stop_using(pi);
-                if (b->disabled_sound != item::combat::kNoSound)
-                    play_sound(b->disabled_sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.8f,
+                if (b.disabled_sound)
+                    play_sound(b.disabled_sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.8f,
                                0.8f + random_float() * 0.4f);
             }
         }

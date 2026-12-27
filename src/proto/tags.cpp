@@ -2,6 +2,7 @@
 #include "proto/tags.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 
 #include "base/buf.hpp"
@@ -48,6 +49,8 @@ bool told(const Tags::Registry& r) {
 }  // namespace
 
 Tags::Tags(std::vector<Registry> all) : all_(std::move(all)) {
+    static constinit std::atomic<u64> made{0};  // (whichever thread reads packs)
+    number_ = made.fetch_add(1, std::memory_order_relaxed) + 1;
     sort(all_);
     base::ByteBuf out;
     const auto varint = [&](usize n) { out.commit(put_varint(out.reserve(kVarIntMaxBytes), static_cast<u32>(n))); };

@@ -73,7 +73,7 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
   component is: a bow with `consumable` is drawn, a snowball thrown. `item::use_duration` is `ItemStack.getUseDuration`, the class's own first.
 - **A tool of a stack's own is made flat** (`tool.cpp`): its rules, sixty-four kilobytes of them at the most, become a speed and a yes or no for
   every block the first time it mines, and the few made last are kept by thread. A block is asked every tick it is mined; the rules never are. What
-  keeps something worked out of a set of blocks says which tags it was worked out by (`&proto::tags()`), for tags are read anew.
+  keeps something worked out of a set of blocks says which tags it was worked out by (`proto::tags().number()`), for tags are read anew.
 - **A cooldown belongs to a group** (`item::cooldown_group`): the item, or the name a stack gives. A player waits for sixty-four of them at the
   most, since whoever writes stacks makes up as many names as there are. Nobody adds one but `Game::add_cooldown`.
 - **What a stack resists is asked by the type of the damage** (`item::resists`), not by a tag of it: a patch may name a single type. An item that lies

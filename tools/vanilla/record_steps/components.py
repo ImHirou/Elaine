@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended"}
 
 
 class Bench:
@@ -53,6 +53,44 @@ class Bench:
                 "waits": b.cooldowns[waits:], "food": [b.food, b.saturation], "health": b.health,
                 "has": [[i, s] for i, s in enumerate(b.slots) if s], "effects": sorted(b.effects.get(b.entity_id, {})),
                 "moved": sum(1 for name, _ in b.log[packets:] if name == "player_position")}
+
+
+class Fight(Bench):
+    """B looks south at a pig of two hundred points that stands still a block and a half from it."""
+
+    def __init__(self, p):
+        super().__init__(p)
+        self.x, self.y, self.z = p.b.pos
+        self.stand()
+
+    def stand(self, off: float = 1.5, more: str = "") -> None:
+        self.p.console("kill @e[tag=prey]")
+        self.p.console(f'summon pig {self.x} {self.y} {self.z + off} {{Tags:[prey],NoAI:1b,Silent:1b,Health:200f,attributes:[{{id:"max_health",base:200d}}]{more}}}')
+        self.look(0.0, 10.0)
+        self.p.run(30)                      # (and the arm has rested)
+
+    def look(self, yaw: float, pitch: float) -> None:
+        self.p.b.send("move_player_rot", struct.pack(">ffB", yaw, pitch, 1))
+
+    def prey(self) -> int:
+        """The pig's number: of all there are, the one that B was told of last."""
+        return max(eid for eid, e in self.p.b.entities.items() if e.type == mc.ENTITY_TYPE["kPig"])
+
+    def attack(self, eid: int | None = None) -> None:
+        self.p.b.send_together(("attack", mc.varint(self.prey() if eid is None else eid)), ("punch",))
+
+    def stab(self) -> None:
+        self.p.b.send("player_action", mc.varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
+
+    def fought(self, do, ticks: int = 3) -> dict:
+        """facts(), with what became of the pig: the points it has, what hurt it, how the arm was seen to swing."""
+        p = self.p
+        hits, arms = len(p.a.damage_events), len(p.a.entity_log)
+        out = self.facts(do, ticks)
+        out["its health"] = p.said(p.a, "data get entity @e[tag=prey,limit=1] Health")
+        out["hurt by"] = [e[1] for e in p.a.damage_events[hits:]]
+        out["A sees"] = [e[2] for e in p.a.entity_log[arms:] if e[0] == "swing_animation" and e[1] == p.b.entity_id]
+        return out
 
 
 def eaten(p) -> list:
@@ -322,6 +360,303 @@ def waited(p) -> list:
     return out
 
 
+def armed(p) -> list:
+    out: list = []
+    h = Fight(p)
+    for name, what, times in (
+            ("a stick that wears by four", "stick[weapon={item_damage_per_attack:4},max_stack_size=1,max_damage=10,damage=0]", 3),
+            ("a stick that is no weapon", "stick[max_stack_size=1,max_damage=10,damage=0]", 1),
+            ("a weapon that does not wear", "stick[weapon={item_damage_per_attack:0},max_stack_size=1,max_damage=10,damage=0]", 1),
+            ("an axe that is no weapon", "iron_axe[!weapon]", 1), ("an axe that wears by nine", "iron_axe[weapon={item_damage_per_attack:9}]", 1),
+            ("a stick with all there is", "stick[weapon={item_damage_per_attack:2147483647},max_stack_size=1,max_damage=10,damage=5]", 1)):
+        h.hold(what)
+        for i in range(times):
+            p.run(30)
+            out.append((f"{name}, {i + 1}", h.fought(h.attack)))
+    # A holds a shield up, and B puts it down.
+    p.console(f"gamemode survival {p.a.name}")
+    for seconds in ("0", "0.02", "0.03", "2", "3e38"):
+        p.console(f"item replace entity {p.a.name} weapon.mainhand with shield")
+        h.hold(f"stick[weapon={{disable_blocking_for_seconds:{seconds}}}]")
+        p.a.send("use_item", mc.varint(0) + mc.varint(1) + struct.pack(">ff", 0.0, 0.0))
+        p.run(30)
+        waits = len(p.a.cooldowns)
+        p.console(f"execute as {p.a.name} at @s rotated ~ 0 run tp {p.b.name} ^ ^ ^2")
+        p.run(2)
+        h.attack(p.a.entity_id)
+        p.run(3)
+        told = p.a.cooldowns[waits:]
+        out.append((f"a shield, for {seconds} seconds", {"A waits": told, "A has": p.a.health}))
+        p.a.send("player_action", mc.varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
+        p.console(f"item replace entity {p.a.name} weapon.mainhand with air")
+        p.run(45)
+    p.console(f"gamemode creative {p.a.name}")
+    p.console("kill @e[tag=prey]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def typed(p) -> list:
+    out: list = []
+    h = Fight(p)
+    for name, what in (("a cactus", "stick[damage_type=cactus]"), ("fire", "stick[damage_type=in_fire]"), ("what goes by armor and all", "stick[damage_type=generic_kill]"),
+                       ("a fall", "iron_sword[damage_type=fall]"), ("a mace's own", "mace[damage_type=magic]"), ("nothing said", "stick")):
+        h.hold(what)
+        p.run(30)
+        out.append((f"hit with {name}", h.fought(h.attack)))
+    p.console("effect give @e[tag=prey] fire_resistance 1000")
+    h.hold("stick[damage_type=in_fire]")
+    p.run(30)
+    out.append(("fire, and it does not burn", h.fought(h.attack)))
+    h.stand(3.0)
+    for what in ("iron_spear", "iron_spear[!damage_type]", "iron_spear[damage_type=sting]"):
+        h.hold(what)
+        p.run(30)
+        out.append((f"stabbed with {what}", h.fought(h.stab)))
+        p.console(f"tp @e[tag=prey] {h.x} {h.y} {h.z + 3.0}")
+    p.console("kill @e[tag=prey]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def reached(p) -> list:
+    out: list = []
+    h = Fight(p)
+    rows = (("far", "stick[attack_range={max_reach:20}]", (1.5, 10.0, 22.5, 24.5)), ("not near", "stick[attack_range={min_reach:5,max_reach:8}]", (1.5, 2.6, 6.0, 11.0, 12.5)),
+            ("nothing said", "stick", (5.5, 7.5)), ("the least over the most", "stick[attack_range={min_reach:9,max_reach:4}]", (1.5, 6.5)),
+            ("no reach at all", "stick[attack_range={max_reach:0,hitbox_margin:0}]", (1.5, 3.8)), ("a spear that has none", "iron_spear[!attack_range]", (1.5, 4.0)))
+    for mode in ("survival", "creative"):
+        p.console(f"gamemode {mode} {p.b.name}")
+        for name, what, places in rows:
+            h.hold(what)
+            for off in places:
+                h.stand(off)
+                out.append((f"{mode}, {name}, {off} blocks", {k: v for k, v in h.fought(h.attack).items() if k in ("hurt by", "its health")}))
+    p.console(f"gamemode survival {p.b.name}")
+    for what, places in (("iron_spear[attack_range={max_reach:10}]", (1.5, 8.0, 10.2, 11.5)), ("iron_spear[attack_range={min_reach:3,max_reach:6,hitbox_margin:1}]", (2.4, 5.0, 6.5)),
+                         ("iron_spear[!attack_range]", (1.5, 3.2, 4.0))):
+        h.hold(what)
+        for off in places:
+            h.stand(off)
+            h.look(0.0, 10.0)
+            p.run(2)
+            out.append((f"stabbed with {what}, {off} blocks", {k: v for k, v in h.fought(h.stab).items() if k in ("hurt by", "its health")}))
+    p.console("kill @e[tag=prey]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def stabbed(p) -> list:
+    out: list = []
+    h = Fight(p)
+    for name, what in (("its own sounds", "stick[piercing_weapon={sound:{sound_id:'probe:swish',range:20},hit_sound:'entity.pig.ambient'}]"),
+                       ("it throws nobody back", "stick[piercing_weapon={deals_knockback:false}]"), ("none at all", "stick"),
+                       ("a worn one", "stick[piercing_weapon={},weapon={item_damage_per_attack:3},max_stack_size=1,max_damage=20,damage=0]"),
+                       ("a sword that stabs and hits no more", "iron_sword[piercing_weapon={}]"), ("a spear that is none", "iron_spear[!piercing_weapon]")):
+        h.hold(what)
+        for way, do in (("a stab", h.stab), ("a hit", h.attack)):
+            h.stand()
+            out.append((f"{way} with a stick, {name}", h.fought(do)))
+            out.append((f"...{name}, {way}: where the pig is", {"moved": p.b.entities[h.prey()].pos[2] - h.z > 1.51}))
+    # Off what it rides, only by one that says so.
+    for off in ("false", "true"):
+        h.stand()
+        p.console(f"summon minecart {h.x} {h.y} {h.z + 1.5} {{Tags:[prey_cart]}}")
+        p.console("ride @e[tag=prey,limit=1] mount @e[tag=prey_cart,limit=1]")
+        h.hold(f"stick[piercing_weapon={{dismounts:{off}}}]")
+        h.look(0.0, 5.0)
+        p.run(30)
+        h.stab()
+        p.run(3)
+        out.append((f"off its cart: {off}", {"sits": p.said(p.a, "execute as @e[tag=prey] on vehicle run data get entity @s Tags")}))
+        p.console("kill @e[tag=prey_cart]")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def charged(p) -> list:
+    out: list = []
+    h = Fight(p)
+
+    def come(by: float, wait: int) -> None:
+        """It is held up for so many ticks, and B comes nearer by so much in one."""
+        h.use()
+        p.run(wait)
+        p.b.send("move_player_pos_rot", struct.pack(">dddffB", h.x, h.y, h.z + by, 0.0, 10.0, 1))
+        p.run(1)
+        p.b.send("client_tick_end")
+    whole = "damage_conditions:{max_duration_ticks:1000}"
+    for name, says, by, wait in (
+            ("it hurts", whole, 0.5, 5), ("by ten times the speed", whole + ",damage_multiplier:10", 0.5, 5), ("by less than nothing", whole + ",damage_multiplier:-10", 0.5, 5),
+            ("before its time", whole + ",delay_ticks:20", 0.5, 5), ("behind its time", "damage_conditions:{max_duration_ticks:3}", 0.5, 12),
+            ("fast enough", "damage_conditions:{max_duration_ticks:1000,min_speed:9}", 0.5, 5), ("not fast enough", "damage_conditions:{max_duration_ticks:1000,min_speed:11}", 0.5, 5),
+            ("against the other", "damage_conditions:{max_duration_ticks:1000,min_relative_speed:9}", 0.5, 5), ("it throws back alone", "knockback_conditions:{max_duration_ticks:1000}", 0.5, 5),
+            ("nothing of all that", "", 0.5, 5), ("heard", whole + ",sound:{sound_id:'probe:hum',range:20},hit_sound:'entity.pig.ambient'", 0.5, 5)):
+        h.stand(3.0)
+        h.hold(f"stick[kinetic_weapon={{{says}}}]")
+        p.run(2)
+        facts = h.fought(lambda b=by, w=wait: come(b, w), 3)
+        out.append((name, facts))
+        h.let_go()
+        p.b.send("move_player_pos", struct.pack(">dddB", h.x, h.y, h.z, 1))
+        p.run(1)
+        p.b.send("client_tick_end")
+        p.run(1)
+    # Again and again, as he stands: how many times in thirty ticks it touches one that comes by itself is what the ticks between are for.
+    for between in (0, 5, 10, 25):
+        h.stand(3.0)
+        h.hold(f"stick[kinetic_weapon={{contact_cooldown_ticks:{between},damage_conditions:{{max_duration_ticks:1000}}}}]")
+        h.use()
+        hits = len(p.a.damage_events)
+        p.run(30)
+        out.append((f"{between} ticks between", {"hurt": len(p.a.damage_events) - hits}))
+        h.let_go()
+    h.hold("iron_spear[!kinetic_weapon]")
+    out.append(("a spear that is none", h.fought(h.use, 5)))
+    h.let_go()
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def blocked(p) -> list:
+    out: list = []
+    h = Bench(p)
+    b = p.b
+    worn = "max_stack_size=1,max_damage=60,damage=0"
+    all_round = "damage_reductions:[{horizontal_blocking_angle:180,base:0,factor:0.5}]"
+    for name, what in (
+            ("nothing said", f"stick[blocks_attacks={{}},{worn}]"), ("half, from anywhere", f"stick[blocks_attacks={{{all_round}}},{worn}]"),
+            ("two for anything, a half of falls", f"stick[blocks_attacks={{damage_reductions:[{{horizontal_blocking_angle:180,base:2,factor:0}},{{type:fall,horizontal_blocking_angle:180,base:0,factor:0.5}}]}},{worn}]"),
+            ("less than nothing", f"stick[blocks_attacks={{damage_reductions:[{{horizontal_blocking_angle:180,base:-3,factor:1}}]}},{worn}]"),
+            ("none at all", f"stick[blocks_attacks={{damage_reductions:[]}},{worn}]"),
+            ("how it wears", f"stick[blocks_attacks={{{all_round},item_damage:{{threshold:2.5,base:1.5,factor:3}}}},{worn}]"),
+            ("to its end", f"stick[blocks_attacks={{{all_round},item_damage:{{threshold:0,base:3e38,factor:1}},block_sound:'entity.pig.ambient'}},{worn}]"),
+            ("what goes by it", f"stick[blocks_attacks={{{all_round},bypassed_by:'#is_fire'}},{worn}]"),
+            ("heard", f"stick[blocks_attacks={{{all_round},block_sound:{{sound_id:'probe:clang',range:20}}}},{worn}]"),
+            ("up in two seconds", f"stick[blocks_attacks={{{all_round},block_delay_seconds:2}},{worn}]"), ("a shield that is none", "shield[!blocks_attacks]"),
+            ("an apple", f"apple[blocks_attacks={{{all_round}}},consumable={{consume_seconds:1000}},food={{nutrition:1,saturation:1,can_always_eat:true}}]"),
+            ("a shield", "shield")):
+        for kind in ("generic", "fall", "in_fire"):
+            h.let_go()
+            h.hold(what)
+            p.console(f"effect give {b.name} instant_health 1 10 true")
+            p.run(12)
+            h.use()
+            p.run(12)
+            out.append((f"{name}: {kind}", h.facts(lambda k=kind: p.console(f"damage {b.name} 5 minecraft:{k}"), 2)))
+            p.run(12)
+    # Up in how many ticks: the first of twelve in which it takes anything.
+    for seconds in ("0.024", "0.025", "0.1", "0.26"):
+        h.let_go()
+        h.hold(f"stick[blocks_attacks={{{all_round},block_delay_seconds:{seconds}}}]")
+        p.run(2)
+        h.use()
+        lost = []
+        for _ in range(8):
+            p.console(f"effect give {b.name} instant_health 1 10 true")
+            p.sync()
+            was = b.health
+            p.console(f"damage {b.name} 2 minecraft:out_of_world")
+            p.sync()
+            lost.append(round(was - b.health, 2))
+            p.run(1)
+        out.append((f"in {seconds} seconds", {"lost": lost}))
+    h.let_go()
+    # Put down by an axe, for twice as long, for half as long, and not at all; heard as it says.
+    p.console(f"gamemode survival {p.a.name}")
+    for scale, sound in ((2, ""), (0.5, ",disabled_sound:{sound_id:'probe:down'}"), (0, "")):
+        h.hold(f"stick[blocks_attacks={{{all_round},disable_cooldown_scale:{scale}{sound}}}]")
+        p.console(f"item replace entity {p.a.name} weapon.mainhand with iron_axe")
+        p.console(f"effect give {b.name} instant_health 1 10 true")
+        p.run(30)
+        h.use()
+        p.run(12)
+        out.append((f"put down, times {scale}", h.facts(lambda: p.a.send_together(("attack", mc.varint(b.entity_id)), ("punch",)), 3)))
+        h.let_go()
+        p.run(210)
+    p.console(f"gamemode creative {p.a.name}")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def saved(p) -> list:
+    out: list = []
+    h = Bench(p)
+    for name, what, where in (
+            ("a stone that gives speed", "stone[death_protection={death_effects:[{type:apply_effects,effects:[{id:speed,duration:2000}]}]}] 2", "weapon.mainhand"),
+            ("one that gives nothing", "stone[death_protection={}]", "weapon.offhand"),
+            ("one that is heard, and clears", "stone[death_protection={death_effects:[{type:clear_all_effects},{type:play_sound,sound:'entity.pig.ambient'}]}]", "weapon.mainhand"),
+            ("one that leaves a bowl", "stone[death_protection={},use_remainder={id:bowl},use_cooldown={seconds:5}]", "weapon.mainhand"),
+            ("a totem that says it is another", "totem_of_undying[death_protection={}]", "weapon.offhand"), ("a totem", "totem_of_undying", "weapon.mainhand")):
+        p.console(f"clear {p.b.name}")
+        h.hold(what, where)
+        p.run(22)
+        out.append((name, h.facts(lambda: p.console(f"damage {p.b.name} 100"), 2)))
+        p.console(f"effect clear {p.b.name}")
+    # A mob that has one in its hand.
+    x, y, z = p.at(2, 0, 2)
+    p.console(f'summon pig {x} {y} {z} {{Tags:[kept],NoAI:1b,Silent:1b,equipment:{{mainhand:{{id:"minecraft:stone",count:2,components:{{death_protection:{{}}}}}}}}}}')
+    for i in range(3):
+        p.run(22)
+        p.console("damage @e[tag=kept,limit=1] 100")
+        p.run(2)
+        out.append((f"a pig, {i + 1}", {"there": p.said(p.a, "data get entity @e[tag=kept,limit=1] Health"), "has": p.said(p.a, "data get entity @e[tag=kept,limit=1] equipment.mainhand.count")}))
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def mended(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+    p.console(f"setblock {x} {y} {z} anvil")
+    p.console(f"gamemode creative {p.b.name}")
+    for what, by in (("stick[repairable={items:dirt},max_stack_size=1,max_damage=100,damage=90]", "dirt 3"), ("stick[repairable={items:dirt},max_stack_size=1,max_damage=100,damage=90]", "iron_ingot 3"),
+                     ("iron_sword[damage=200,repairable={items:[]}]", "iron_ingot 3"), ("iron_sword[damage=200,repairable={items:'#planks'}]", "oak_planks 2"),
+                     ("iron_sword[damage=200,!repairable]", "iron_ingot 3"), ("iron_sword[damage=200]", "iron_ingot 3"), ("stick[repairable={items:dirt}]", "dirt")):
+        p.console(f"clear {p.b.name}")
+        h.hold(what, "hotbar.1")
+        h.hold(by, "hotbar.2")
+        p.b.send("set_carried_item", struct.pack(">h", 8))
+        h.use_on((x, y, z))
+        p.run(2)
+        for slot in (31, 32):
+            p.b.send("container_click", mc.varint(p.b.window["id"]) + mc.varint(p.b.state_id) + struct.pack(">hb", slot, 0) + mc.varint(1) + mc.varint(0) + b"\x00")
+            p.run(1)
+        out.append((f"{what} with {by}", {"on it": p.b.window["slots"][:3]}))
+        p.b.send("container_close", mc.varint(p.b.window["id"]))
+        p.b.window = p.b.cursor = None
+        p.run(1)
+    # The armor of a wolf that is his, in his hand.
+    for says, by in (("repairable={items:stick},", "stick"), ("repairable={items:stick},", "armadillo_scute"), ("", "armadillo_scute")):
+        p.console("kill @e[tag=mine]")
+        comps = "repairable:{items:stick}," if says else ""
+        p.console(f'summon wolf {x} {y} {z + 2} {{Tags:[mine],NoAI:1b,Silent:1b,Sitting:1b,equipment:{{body:{{id:"minecraft:wolf_armor",components:{{{comps}damage:40}}}}}}}}')
+        p.console(f"data modify entity @e[tag=mine,limit=1] Owner set from entity {p.b.name} UUID")
+        h.hold(f"{by} 3", "hotbar.8")
+        p.run(2)
+        wolf = max(eid for eid, e in p.b.entities.items() if e.type == mc.ENTITY_TYPE["kWolf"])
+        p.b.send("interact", mc.interact(wolf))
+        p.run(2)
+        out.append((f"a wolf's armor that says {says or 'nothing'} with {by}", {"worn": p.said(p.a, "data get entity @e[tag=mine,limit=1] equipment.body.components.minecraft:damage")}))
+    p.console(f"gamemode survival {p.b.name}")
+    p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

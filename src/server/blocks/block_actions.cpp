@@ -499,16 +499,15 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         return;
     }
     // ...what blocks is held up (BLOCKS_ATTACKS: a shield) - "player.startUsingItem(hand); return CONSUME" -
-    if (by_components && item::blocks_of(held)) {
+    if (by_components && item::blocks_attacks(held)) {
         start_using(pi, u.hand, item::use_duration(held));
         return;
     }
     // ...a weapon that is held out (KINETIC_WEAPON: a spear) is held out - "player.startUsingItem(hand);
     // kineticWeapon.makeSound(player); return CONSUME" - for as long as the button is down.
-    if (const item::combat::Kinetic* k = by_components ? item::kinetic_of(held) : nullptr) {
+    if (item::Kinetic k; by_components && item::kinetic_of(held, k)) {
         start_using(pi, u.hand, item::use_duration(held));
-        if (k->sound != item::combat::kNoSound)
-            play_sound(k->sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+        if (k.sound) play_sound(k.sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
         return;
     }
     // BowItem.use: drawn - "player.startUsingItem(hand); return CONSUME" - by who has an arrow to shoot, or

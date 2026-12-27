@@ -170,7 +170,8 @@ bool Game::within_attack_range(u32 pi, const ItemStack& weapon, const world::Aab
     }
     const double distance = std::sqrt(d2);
     float least, most, margin;
-    if (const combat::Range* r = item::attack_range_of(weapon)) {
+    combat::Range own;
+    if (const combat::Range* r = item::attack_range_of(weapon, own)) {
         const bool creative = players_[pi].mode == GameType::kCreative;  // Player.isCreative
         least = creative ? r->min_creative_reach : r->min_reach;
         most = creative ? r->max_creative_reach : r->max_reach;
@@ -197,7 +198,7 @@ void Game::on_attack(u32 pi, const sb::Attack& a) {
     const ItemStack held = p.menu.inv.selected_item();
     if (!within_attack_range(pi, held, part == kNone ? box_of(row) : dragon_part_box(row, part), 3.0)) return;
     // A weapon that stabs has its own packet (player_action STAB): a hit with it is none.
-    if (item::piercing_of(held)) return;
+    if (item::is_piercing(held)) return;
     // (No client comes to this by itself: it cannot aim at itself, an item, an orb or an arrow - Entity.isPickable -, and
     // the number of what it could aim at is no other thing's before it has seen it go: entity::Store::kRestMs.)
     if (row == pi || (combat::kAttackable[ents_.type[row]] & combat::kKicks)) {
@@ -219,7 +220,7 @@ entity::DamageSource Game::attack_source(u32 pi, const ItemStack& weapon) const 
     const u32 type = item::damage_type_of(weapon);
     // MaceItem.getItemDamageSource: "canSmashAttack(attacker) ? damageSources().mace(attacker) : null"
     const bool smash = !weapon.empty() && weapon.info().kind == gen::item_kind::kMace && can_smash(pi);
-    source.type = type != combat::kNone ? type : smash ? dmg::kMaceSmash : dmg::kPlayerAttack;
+    source.type = type != item::kHoldersOwn ? type : smash ? dmg::kMaceSmash : dmg::kPlayerAttack;
     source.cause = source.direct = ents_.slot[pi];
     return source;
 }
@@ -682,7 +683,8 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
     hit.clear();
     const bool player = pi < players_.size();
     float least, most, margin;
-    if (const combat::Range* r = item::attack_range_of(weapon)) {
+    combat::Range own;
+    if (const combat::Range* r = item::attack_range_of(weapon, own)) {
         const bool creative = player && players_[pi].mode == GameType::kCreative;
         least = creative ? r->min_creative_reach : r->min_reach;
         most = creative ? r->max_creative_reach : r->max_reach;
@@ -834,20 +836,20 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
 void Game::piercing_attack(u32 pi) {
     Player& p = players_[pi];
     const ItemStack weapon = p.menu.inv.selected_item();
-    const combat::Piercing* stab = item::piercing_of(weapon);
-    if (!stab || cannot_attack_with(pi, weapon, 5)) return;
+    item::Piercing stab;
+    if (!item::piercing_of(weapon, stab) || cannot_attack_with(pi, weapon, 5)) return;
     const float damage = static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));
     const proto::Swing how = weapon.attack_swing();
     std::vector<Touched>& hits = stab_hits_;  // (kept: a spear held out asks every tick)
     entities_along(pi, weapon, hits);
     bool hit_something = false;
     for (usize i = 0; i < hits.size(); ++i)
-        hit_something |= stab_attack(pi, equip::kMainhand, hits[i], damage, true, stab->deals_knockback, stab->dismounts);
+        hit_something |= stab_attack(pi, equip::kMainhand, hits[i], damage, true, stab.deals_knockback, stab.dismounts);
     players_[pi].attack_reset = players_[pi].ticks;  // onAttack
     post_piercing_attack(pi);
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
-    if (hit_something && stab->hit_sound != combat::kNoSound) play_sound(stab->hit_sound, x, y, z);
-    if (stab->sound != combat::kNoSound) play_sound(stab->sound, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f, pi);
+    if (hit_something && stab.hit_sound) play_sound(stab.hit_sound, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f);
+    if (stab.sound) play_sound(stab.sound, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f, pi);
     // ServerPlayer.swingAndResetAttackStrength: "if (swing(hand, animation, false)) resetAttackStrengthTicker()"
     if (swing(pi, cb::SwingAnimation::kMainHand, how, false)) players_[pi].attack_reset = players_[pi].ticks;
 }
@@ -860,11 +862,11 @@ void Game::piercing_attack(u32 pi) {
 // speed, times the weapon's multiplier. A mob's needs a fifth of the speeds a player's does. `used`: for how many ticks it has
 // been held out.
 void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
-    const combat::Kinetic* k = item::kinetic_of(stack);
-    if (!k) return;
+    item::Kinetic k;
+    if (!item::kinetic_of(stack, k)) return;
     ask_known_speeds();
-    if (used < static_cast<i32>(k->delay_ticks)) return;
-    used -= static_cast<i32>(k->delay_ticks);
+    if (used < k.delay_ticks) return;
+    used -= k.delay_ticks;
     const u32 attacker = ents_.slot[pi];
     const bool player = pi < players_.size();
     double look[3];
@@ -894,7 +896,7 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
         if (player) {
             Player& p = players_[pi];
             auto known = std::find_if(p.stabbed.begin(), p.stabbed.end(), [&](const Player::Stabbed& s) { return s.whom == h; });
-            if (known != p.stabbed.end() && time_ - known->at < k->contact_cooldown_ticks) continue;
+            if (known != p.stabbed.end() && time_ - known->at < static_cast<u64>(k.contact_cooldown_ticks)) continue;
             if (known != p.stabbed.end())
                 known->at = time_;
             else
@@ -904,15 +906,15 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
             // remembers nobody: "recentKineticEnemies = null", stopUsingItem.)
             if ((pi = ents_.by_slot(attacker)) == kNone) return;
             ai::Mind* const mind = mind_of(attacker);
-            if (mind && mob_uses(pi) && recently_stabbed(*mind, h, k->contact_cooldown_ticks)) continue;
+            if (mind && mob_uses(pi) && recently_stabbed(*mind, h, static_cast<u64>(k.contact_cooldown_ticks))) continue;
         }
         const u32 row = ents_.resolve(h);
         if (row == kNone) continue;
         const double relative = std::max(0.0, coming - along(known_speed(row).data()));
-        const bool dismounts = passes(k->dismount, relative);
-        const bool deals_knockback = passes(k->knockback, relative), deals_damage = passes(k->damage, relative);
+        const bool dismounts = passes(k.dismount, relative);
+        const bool deals_knockback = passes(k.knockback, relative), deals_damage = passes(k.damage, relative);
         if (!dismounts && !deals_knockback && !deals_damage) continue;
-        const float damage = base + static_cast<float>(floor_int(relative * static_cast<double>(k->damage_multiplier)));
+        const float damage = base + static_cast<float>(floor_int(relative * static_cast<double>(k.damage_multiplier)));
         affected |= player ? stab_attack(pi, slot, {h}, damage, deals_damage, deals_knockback, dismounts)
                            : mob_stab(pi, slot, h, damage, deals_damage, deals_knockback, dismounts);
     }

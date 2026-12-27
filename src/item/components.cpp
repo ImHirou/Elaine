@@ -626,6 +626,79 @@ Verdict t_equippable(Reader& in, Out& out) {
     return t_sound_event(in, out);
 }
 
+// Weapon.STREAM_CODEC: what a hit wears it by (P NON_NEGATIVE_INT), and for how many seconds one puts a shield down (P
+// NON_NEGATIVE_FLOAT).
+Verdict t_weapon(Reader& in, Out& out) {
+    if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+    return t_float_range(in, out, 0.0f, FLT_MAX);
+}
+
+// AttackRange.STREAM_CODEC: the least and the most reach, a creative player's two (P floatRange(0, 64)), how much wider than it
+// is a target counts (P 0 to 1), and what a mob has of all that (P 0 to 2).
+Verdict t_attack_range(Reader& in, Out& out) {
+    for (const float most : {64.0f, 64.0f, 64.0f, 64.0f, 1.0f, 2.0f})
+        if (const Verdict v = t_float_range(in, out, 0.0f, most); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
+// PiercingWeapon.STREAM_CODEC: whether what it goes through is thrown back, and off what it rides; how a stab sounds, and one
+// that hit.
+Verdict t_piercing_weapon(Reader& in, Out& out) {
+    t_bool(in, out);
+    t_bool(in, out);
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
+// KineticWeapon.STREAM_CODEC: the ticks before it touches the same one again, and before it touches anybody (P NON_NEGATIVE_INT);
+// what it takes to throw off a mount, to throw back, to hurt - each perhaps, a KineticWeapon.Condition: for how many ticks (P
+// NON_NEGATIVE_INT), and two speeds (P FLOAT: any) -; how far it is held forward, what a speed is worth (any); two sounds.
+Verdict t_kinetic_weapon(Reader& in, Out& out) {
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+    const auto condition = [&] {
+        if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+        t_int(in, out);
+        return t_int(in, out);
+    };
+    for (u32 i = 0; i < 3; ++i)
+        if (const Verdict v = t_optional(in, out, condition); v != Verdict::kOk) return v;
+    t_int(in, out);
+    t_int(in, out);
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
+// BlocksAttacks.STREAM_CODEC: the seconds until it blocks and how long it is down for, times what the weapon says (P
+// NON_NEGATIVE_FLOAT); the reductions - BlocksAttacks.DamageReduction: how far to the side (P POSITIVE_FLOAT), perhaps of which
+// damage, what it takes off and which part (P FLOAT: any) -; what blocking wears it by (ItemDamageFunction: from which damage on,
+// P NON_NEGATIVE_FLOAT, and two of any); perhaps what goes by it; how it sounds, and when it is put down.
+Verdict t_blocks_attacks(Reader& in, Out& out) {
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
+    const auto damages = [&] { return t_holder_set(in, out, reg::damage_type::kRegistry); };
+    u32 reductions;
+    if (!read_count(in, INT32_MAX, reductions)) return Verdict::kMalformed;
+    const u32 at = out.b.len;
+    out.varint(reductions);
+    for (u32 i = 0; i < reductions; ++i) {
+        if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional(in, out, damages); v != Verdict::kOk) return v;
+        t_int(in, out);
+        if (const Verdict v = t_int(in, out); v != Verdict::kOk) return v;
+        if (out.b.len - at > kMostReductionBytes) return Verdict::kUnsupported;
+    }
+    if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
+    t_int(in, out);
+    t_int(in, out);
+    if (const Verdict v = t_optional(in, out, damages); v != Verdict::kOk) return v;
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1084,6 +1157,15 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kUseRemainder: return t_template(in, out);  // UseRemainder.STREAM_CODEC: a template and nothing else
         case component::kEquippable: return t_equippable(in, out);
         case component::kTool: return t_tool(in, out);
+        // DamageType.STREAM_CODEC: ByteBufCodecs.holderRegistry
+        case component::kDamageType: return t_registry_entry(in, out, reg::damage_type::kRegistry);
+        case component::kAttackRange: return t_attack_range(in, out);
+        case component::kPiercingWeapon: return t_piercing_weapon(in, out);
+        case component::kKineticWeapon: return t_kinetic_weapon(in, out);
+        case component::kBlocksAttacks: return t_blocks_attacks(in, out);
+        case component::kDeathProtection: return t_consume_effects(in, out);  // DeathProtection.STREAM_CODEC
+        case component::kRepairable: return t_holder_set(in, out, "minecraft:item", proto::gen::item::kCount);
+        case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);
         case component::kOminousBottleAmplifier: return t_int_range(in, out, 0, 4);  // P intRange(0, 4)

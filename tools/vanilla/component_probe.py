@@ -595,6 +595,51 @@ def acting_cases() -> list[tuple]:
     add("tool: a block there is not", "kTool", tool(varint(2) + varint(60000) + b"\x00\x00"))
     add("tool: a tag there is not", "kTool", tool(varint(0) + utf8("minecraft:no_such_tag") + b"\x00\x00"))
     add("tool: it mends", "kTool", tool(wears=0xFFFFFFFF))
+    # ---- weapon: what a hit wears it by, the seconds it disables blocking for
+    add("weapon", "kWeapon", varint(7) + f32(2.5))
+    add("weapon: what it is when nothing is said", "kWeapon", varint(1) + f32(0.0))
+    add("weapon: all there is", "kWeapon", varint(0x7FFFFFFF) + f32(3.4028234663852886e38))
+    add("weapon: an axe's own", "kWeapon", varint(2) + f32(5.0), "kIronAxe")
+    add("weapon: it mends", "kWeapon", varint(0xFFFFFFFF) + f32(0.0))
+    add("weapon: for ever", "kWeapon", varint(1) + f32(float("inf")))
+    # ---- damage_type: what its hits are
+    add("damage type", "kDamageType", varint(mc.DAMAGE_TYPE["minecraft:cactus"]))
+    add("damage type: a spear's own", "kDamageType", varint(mc.DAMAGE_TYPE["minecraft:spear"]), "kIronSpear")
+    add("damage type: none there is", "kDamageType", varint(4000))
+    # ---- attack_range: least and most reach, a creative player's, the margin, a mob's share
+    reach = lambda *v: b"".join(f32(x) for x in v)          # noqa: E731
+    add("attack range", "kAttackRange", reach(1, 64, 2, 63.5, 1, 2))
+    add("attack range: what it is when nothing is said", "kAttackRange", reach(0, 3, 0, 5, 0.3, 1))
+    add("attack range: the least over the most", "kAttackRange", reach(5, 1, 5, 1, 0, 1))
+    add("attack range: too far", "kAttackRange", reach(0, 65, 0, 5, 0.3, 1))
+    add("attack range: too wide", "kAttackRange", reach(0, 3, 0, 5, 1.5, 1))
+    # ---- piercing_weapon: whether it throws back and off a mount, its two sounds
+    add("piercing weapon", "kPiercingWeapon", b"\x00\x01\x01" + varint(0) + utf8("probe:swish") + b"\x01" + f32(4.0) + b"\x01" + varint(3))
+    add("piercing weapon: nothing said", "kPiercingWeapon", b"\x01\x00\x00\x00")
+    add("piercing weapon: a sound there is not", "kPiercingWeapon", b"\x01\x00\x01" + varint(60000) + b"\x00")
+    # ---- kinetic_weapon: ticks between, ticks before, three conditions, two numbers, two sounds
+    when = lambda ticks, *speeds: b"\x01" + varint(ticks) + b"".join(f32(v) for v in speeds)          # noqa: E731
+    add("kinetic weapon", "kKineticWeapon", varint(5) + varint(3) + when(7, 1.5, -2) + b"\x00" + when(0x7FFFFFFF, float("inf"), 0) + f32(0.5) + f32(-3)
+        + b"\x01" + varint(0) + utf8("probe:hum") + b"\x00\x00")
+    add("kinetic weapon: nothing said", "kKineticWeapon", varint(10) + varint(0) + b"\x00\x00\x00" + f32(0) + f32(1) + b"\x00\x00")
+    add("kinetic weapon: a time below nought", "kKineticWeapon", varint(0xFFFFFFFF) + varint(0) + b"\x00\x00\x00" + f32(0) + f32(1) + b"\x00\x00")
+    # ---- blocks_attacks: two numbers, reductions, the wear, what goes by it, two sounds
+    def blocks(*reductions: bytes, delay: float = 0.0, scale: float = 1.0, wear: tuple = (1, 0, 1), rest: bytes = b"\x00\x00\x00") -> bytes:
+        return f32(delay) + f32(scale) + varint(len(reductions)) + b"".join(reductions) + b"".join(f32(v) for v in wear) + rest
+    add("blocks attacks", "kBlocksAttacks", blocks(f32(180) + b"\x01" + varint(0) + utf8("minecraft:is_fire") + f32(-1) + f32(0.5), f32(45) + b"\x00" + f32(2) + f32(float("inf")), delay=0.5, scale=2,
+                                                   wear=(3, -1, 2), rest=b"\x01" + varint(2) + varint(mc.DAMAGE_TYPE["minecraft:magic"]) + b"\x01" + varint(0) + utf8("probe:clang") + b"\x00\x00"))
+    add("blocks attacks: nothing said", "kBlocksAttacks", blocks(f32(90) + b"\x00" + f32(0) + f32(1)))
+    add("blocks attacks: nothing kept off", "kBlocksAttacks", blocks())
+    add("blocks attacks: an angle of nought", "kBlocksAttacks", blocks(f32(0) + b"\x00" + f32(0) + f32(1)))
+    add("blocks attacks: in less than no time", "kBlocksAttacks", blocks(delay=-1))
+    # ---- death_protection: what it gives who would have died
+    add("death protection", "kDeathProtection", varint(2) + varint(2) + varint(4) + varint(3))
+    add("death protection: nothing", "kDeathProtection", varint(0))
+    add("death protection: an effect there is not", "kDeathProtection", varint(1) + varint(9))
+    # ---- repairable: a set of items
+    add("repairable: a tag", "kRepairable", varint(0) + utf8("minecraft:planks"))
+    add("repairable: two", "kRepairable", varint(3) + varint(mc.ITEM["kStick"]) + varint(mc.ITEM["kDirt"]))
+    add("repairable: an item there is not", "kRepairable", varint(2) + varint(60000))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

@@ -4,14 +4,14 @@
 // the stacks its victim wears - what their enchantments keep off. Tables of the items' own
 // components and of the jar's enchantments (tools/mcgen/gen_combat.py).
 //
-// As with a tool (item/tool.hpp), a stack's weapon is its item's: a patch may take one of these
-// components away, and one that sets another is no stack here (item/components.cpp refuses it).
-// The three a patch may say are read from it: ATTRIBUTE_MODIFIERS, ENCHANTMENTS and MINIMUM_ATTACK_CHARGE.
+// As with a tool (item/tool.hpp), a stack without a patch has the row of its item, and what a patch says is read from it where
+// it is asked for (item/patched.hpp).
 #pragma once
 
 #include <vector>
 
 #include "base/types.hpp"
+#include "item/patched.hpp"
 #include "item/stack.hpp"
 #include "item/tool.hpp"
 #include "proto/gen/current.hpp"
@@ -46,15 +46,55 @@ struct Weapon {
     float disables_blocking = 0.0f;  // Weapon.disableBlockingForSeconds
 };
 Weapon weapon_of(const ItemStack& stack);
-// ItemStack.get(DataComponents.DAMAGE_TYPE): the damage type its hits are, combat::kNone for its holder's.
+// ItemStack.get(DataComponents.DAMAGE_TYPE): the damage type its hits are, kHoldersOwn for its holder's.
+inline constexpr u32 kHoldersOwn = ~0u;
 u32 damage_type_of(const ItemStack& stack);
 // ItemStack.getOrDefault(DataComponents.MINIMUM_ATTACK_CHARGE, 0.0f)
 float minimum_attack_charge(const ItemStack& stack);
-// ATTACK_RANGE, KINETIC_WEAPON, PIERCING_WEAPON, BLOCKS_ATTACKS: null without the component.
-const combat::Range* attack_range_of(const ItemStack& stack);
-const combat::Kinetic* kinetic_of(const ItemStack& stack);
-const combat::Piercing* piercing_of(const ItemStack& stack);
-const combat::Blocks* blocks_of(const ItemStack& stack);
+// ItemStack.get(ATTACK_RANGE): null without one. `own` is where that of a patch is put.
+const combat::Range* attack_range_of(const ItemStack& stack, combat::Range& own);
+// ItemStack.get(PIERCING_WEAPON), and whether there is one: a hit with it is a stab. (A sound that a patch names lies in it:
+// whoever goes by one holds the stack for as long.)
+struct Piercing {
+    bool deals_knockback = true, dismounts = false;
+    Sound sound, hit_sound;
+};
+bool piercing_of(const ItemStack& stack, Piercing& out);
+bool is_piercing(const ItemStack& stack);
+// ItemStack.get(KINETIC_WEAPON), and whether there is one: it is held out. (Of a condition that there is not the ticks are -1.
+// How far it is held forward - forwardMovement - is a client's to draw.)
+struct Kinetic {
+    i32 contact_cooldown_ticks = 10, delay_ticks = 0;
+    combat::Condition dismount{-1, 0.0f, 0.0f}, knockback{-1, 0.0f, 0.0f}, damage{-1, 0.0f, 0.0f};
+    float damage_multiplier = 1.0f;
+    Sound sound;  // (its hit_sound its holder's client makes)
+};
+bool kinetic_of(const ItemStack& stack, Kinetic& out);
+bool is_kinetic(const ItemStack& stack);
+// ItemStack.get(BLOCKS_ATTACKS), and whether there is one: it is held up. What a patch says of its reductions lies in it: whoever
+// goes by one holds the stack for as long.
+class Blocks {
+  public:
+    float block_delay_seconds = 0.0f, disable_cooldown_scale = 1.0f;
+    Sound block_sound, disabled_sound;
+    // "bypassedBy.map(set -> set.contains(source.typeHolder())).orElse(false)", of a damage type
+    bool bypassed(u32 damage_type) const;
+    // resolveBlockedDamage: what of the damage it keeps off that comes from so far to the side - an angle in radians.
+    float keeps_off(u32 damage_type, float damage, double angle) const;
+    // ItemDamageFunction.apply: what keeping off so much wears it by.
+    i32 worn_by(float damage) const;
+
+  private:
+    friend bool blocks_of(const ItemStack& stack, Blocks& out);
+    float threshold_ = 1.0f, base_ = 0.0f, factor_ = 1.0f;
+    const combat::Blocks* row_ = nullptr;  // an item's own: its reductions and what goes by it are there; else
+    std::span<const u8> reductions_;       // as their StreamCodec wrote them, behind their number
+    u32 count_ = 0;
+    bool some_bypass_ = false;
+    Holders bypass_;
+};
+bool blocks_of(const ItemStack& stack, Blocks& out);
+bool blocks_attacks(const ItemStack& stack);
 // ItemStack.canBeHurtBy(source), the other way round: DAMAGE_RESISTANT names the type of this damage (an id of
 // minecraft:damage_type) - what is of netherite does not burn, and a nether star is not blown up. Asked of what an item on the
 // ground meets, and of what is worn by whoever is hit.

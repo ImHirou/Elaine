@@ -268,6 +268,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
             ("a stone that does not burn", "kStone", {"kDamageResistant": varint(0) + utf8("minecraft:is_fire")}, {"kDamageResistant": {"types": "#minecraft:is_fire"}}),
             ("a stone to be waited for", "kStone", {"kUseCooldown": f32(1.5) + b"\x01" + utf8("probe:group")},
              {"kUseCooldown": {"seconds": mc.Float(1.5), "cooldown_group": "probe:group"}}),
+            ("a stick to hit with", "kStick", {"kWeapon": varint(3) + f32(1.5)}, {"kWeapon": {"item_damage_per_attack": 3, "disable_blocking_for_seconds": mc.Float(1.5)}}),
+            ("a stick that pricks", "kStick", {"kDamageType": varint(mc.DAMAGE_TYPE["minecraft:cactus"])}, {"kDamageType": "minecraft:cactus"}),
+            ("a stick that reaches far", "kStick", {"kAttackRange": b"".join(f32(v) for v in (0, 20, 0, 5, 0.3, 0.5))}, {"kAttackRange": {"max_reach": mc.Float(20.0), "mob_factor": mc.Float(0.5)}}),
+            ("a stick to stab with", "kStick", {"kPiercingWeapon": b"\x01\x01\x01" + varint(0) + utf8("probe:swish") + b"\x00" + b"\x00"},
+             {"kPiercingWeapon": {"dismounts": True, "sound": {"sound_id": "probe:swish"}}}),
+            ("a stick to be held out", "kStick", {"kKineticWeapon": varint(10) + varint(4) + b"\x00\x01" + varint(9) + f32(2) + f32(0) + b"\x00" + f32(0) + f32(1) + b"\x00\x00"},
+             {"kKineticWeapon": {"delay_ticks": 4, "knockback_conditions": {"max_duration_ticks": 9, "min_speed": mc.Float(2.0)}}}),
+            ("a stick to hold up", "kStick", {"kBlocksAttacks": f32(0) + f32(1) + varint(1) + f32(90) + b"\x01" + varint(2) + varint(mc.DAMAGE_TYPE["minecraft:fall"]) + f32(2) + f32(0)
+                                                                 + f32(1) + f32(0) + f32(1) + b"\x01" + varint(0) + utf8("minecraft:is_fire") + b"\x00\x00"},
+             {"kBlocksAttacks": {"damage_reductions": [{"type": "minecraft:fall", "base": mc.Float(2.0), "factor": mc.Float(0.0)}], "bypassed_by": "#minecraft:is_fire"}}),
+            ("a stone that saves", "kStone", {"kDeathProtection": varint(1) + varint(2)}, {"kDeathProtection": {"death_effects": [{"type": "minecraft:clear_all_effects"}]}}),
+            ("a stone that wood mends", "kStone", {"kRepairable": varint(0) + utf8("minecraft:planks")}, {"kRepairable": {"items": "#minecraft:planks"}}),
             ("a stick that mines", "kStick", {
                 "kTool": varint(2) + varint(0) + utf8("minecraft:mineable/pickaxe") + b"\x01" + f32(8.0) + b"\x01\x01" + varint(2) + varint(1) + b"\x00\x01\x00" + f32(2.0) + varint(3) + b"\x00"},
              {"kTool": {"rules": [{"blocks": "#minecraft:mineable/pickaxe", "speed": mc.Float(8.0), "correct_for_drops": True},
