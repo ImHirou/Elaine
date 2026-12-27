@@ -12,7 +12,11 @@
 namespace worldgen {
 
 template <class Random>
-bool rule_holds(Region& region, const ft::Rule& rule, u32 state, i32 y, Random& random) {
+bool rule_holds(Region& region, const ft::Rule& rule, u32 state, i32 y, Random& random);
+
+// ...of any kind but the first, which nearly all are: a set of states.
+template <class Random>
+NOINLINE bool other_rule_holds(Region& region, const ft::Rule& rule, u32 state, i32 y, Random& random) {
     switch (rule.op) {
         case ft::RuleOp::kStateIn: return in_state_set(static_cast<u32>(rule.a), state);
         case ft::RuleOp::kHeight: return rule.a <= y && y <= rule.b;
@@ -31,6 +35,13 @@ bool rule_holds(Region& region, const ft::Rule& rule, u32 state, i32 y, Random& 
             return in_state_set(static_cast<u32>(rule.a), state) && random.next_float() < std::bit_cast<float>(rule.b);
     }
     return false;
+}
+
+// (An ore asks it of every block it goes through: 1000 of the 28900 parts of a chunk's decoration when it was a call.)
+template <class Random>
+ALWAYS_INLINE bool rule_holds(Region& region, const ft::Rule& rule, u32 state, i32 y, Random& random) {
+    if (LIKELY(rule.op == ft::RuleOp::kStateIn)) return in_state_set(static_cast<u32>(rule.a), state);
+    return other_rule_holds(region, rule, state, y, random);
 }
 
 }  // namespace worldgen
