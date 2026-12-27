@@ -362,9 +362,13 @@ bool word(const Reading& r, const Record::Both& map, std::string_view key, const
         if (said) said->len = good ? said->len - 1 : from;
         return good;
     };
-    // (What an entry of a list says of itself it says once: of a value that turns out to be none it is nobody's.)
+    // (What an entry of a list says of itself it says once: of a value that turns out to be none it is nobody's. And no more of
+    // it than whoever hears it will say: a list may have millions that are none.)
+    constexpr usize kMostHeard = 32;
     std::vector<std::string> heard;
-    const LeftOut hears = [&](const std::string& what) { heard.push_back(what); };
+    const LeftOut hears = [&](const std::string& what) {
+        if (heard.size() < kMostHeard) heard.push_back(what);
+    };
     const auto tell = [&] {
         for (const std::string& what : heard) left_out(what);
         return true;
@@ -552,6 +556,8 @@ float AttributeWord::of_number(float subject) const {
 bool read_spawners(const Reading& r, Record::Both at, std::string& why, std::vector<MobSpawns::Spawner>& out,
                    const LeftOut& left_out) {
     if (!yyjson_is_arr(at.json)) return why = "Not a json array of what spawns", false;
+    constexpr u64 kSteps = 50;  // one read, and what is wrong with it written down
+    if (!r.files.may().step(yyjson_arr_size(at.json) * kSteps)) return why = r.files.may().why(), false;
     std::vector<nbt::Tag> tags;
     if (at.tag.type == nbt::kList)
         for (const nbt::Tag one : at.tag.elements()) tags.push_back(one);
@@ -587,15 +593,14 @@ AttributeMap read_attributes(const Reading& r, Record& in, std::string_view key,
     if (!Record::is_record(map.json)) return in.no("Not a map: " + std::string(key)), out;
     base::ByteBuf told;
     nbt::Writer(told).root(nbt::kCompound);
-    usize i, n;
-    yyjson_val *name, *its;
     std::string not_positional;
-    yyjson_obj_foreach(map.json, i, n, name, its) {
-        if (yyjson_is_null(its)) continue;  // (to_tag passes over it, and so does Record)
-        const u32 number = attribute_named(text_of(name));
+    const Record::Members said = Record::members_of(map, r.files.may());
+    if (r.files.may().over()) return in.no(r.files.may().why()), out;
+    for (const auto& [name, its] : said) {  // (one that is null is a value that no codec takes)
+        const u32 number = attribute_named(name);
         if (number == ~0u)
             return in.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: " +
-                         in_full(text_of(name))),
+                         in_full(name)),
                    out;
         const env::Attribute* const at = &env::kAttributes[number];
         const std::string full(at->name);
@@ -604,7 +609,7 @@ AttributeMap read_attributes(const Reading& r, Record& in, std::string_view key,
         word_of.attribute = number;
         std::string why;
         bool unbound = false;
-        if (!word(r, map, text_of(name), *at, at->told ? &told : nullptr, why, unbound, word_of, left_out)) {
+        if (!word(r, map, name, *at, at->told ? &told : nullptr, why, unbound, word_of, left_out)) {
             if (unbound) in.names_nothing();
             return in.no(std::move(why)), out;
         }

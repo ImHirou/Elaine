@@ -22,6 +22,7 @@
 #include "server/packs/read/spawns.hpp"
 #include "server/packs/tags.hpp"
 #include "server/packs/told.hpp"
+#include "server/records/conditions.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/gen_pipeline.hpp"
 #include "worldgen/biomes.hpp"
@@ -249,6 +250,14 @@ TEST_F(PackBiomes, ABiomeHasItsRows) {
     EXPECT_EQ(told("effects"), "{water_color:\"#3f76e4\"}");
 }
 
+// Whoever keeps something by a biome of the jar's has nothing of one that a pack adds: no criterion asks for it (Game::Criteria::
+// location, once a second of every player).
+TEST_F(PackBiomes, NoCriterionOfTheJarsAsksForOne) {
+    ASSERT_EQ(of(biome_of("")), "");
+    EXPECT_FALSE(server::criteria::of_biome(biome::kMeadow).empty());
+    for (const u32 b : {kMine, kMine + 1, 0xffffu, ~0u}) EXPECT_TRUE(server::criteria::of_biome(b).empty()) << b;
+}
+
 // One of the jar's that a pack says anew is the pack's, with the jar's number, and a client is told it whole.
 TEST_F(PackBiomes, OneOfTheJarsMayBeSaidAnew) {
     put("a", {"minecraft/worldgen/biome/plains.json=" + biome_of("\"visual/sky_color\":\"#010203\"", "[]", "[[\"ice_spike\"]]")});
@@ -315,6 +324,7 @@ TEST_F(PackBiomes, WhatIsWrongIsNamed) {
            "The following attributes cannot be positional: [minecraft:gameplay/fast_lava]");
     expect(biome_of("\"visual/sky_color\":\"#010203\",\"minecraft:visual/sky_color\":\"#010203\""),
            "Duplicate entry for key: 'minecraft:visual/sky_color'");
+    expect(biome_of("\"visual/sky_color\":null"), "(minecraft:visual/sky_color)");
     std::string many = "[";
     for (u32 i = 0; i < 256; ++i) many += i ? ",[]" : "[]";
     expect(biome_of("", "[]", many + "]"), "more of them than there is room for");
@@ -439,6 +449,26 @@ TEST_F(PackBiomes, TheChanceOfAHerdIsAlwaysOneThatEnds) {
     EXPECT_EQ(chance("{\"modifier\":\"subtract\",\"argument\":5}"), 0.0f);
     EXPECT_EQ(chance("{\"modifier\":\"maximum\",\"argument\":0.5}"), 0.5f);
     EXPECT_NE(of(biome_of("\"gameplay/creature_world_gen_spawn_probability\":1")), "");
+}
+
+// A name that is there twice is the last (JsonObject.add), wherever a map is read.
+TEST_F(PackBiomes, OfTwoOfANameTheLastCounts) {
+    ASSERT_EQ(of(biome_of("\"visual/sky_color\":\"#010203\",\"visual/fog_color\":\"#040506\",\"visual/sky_color\":\"#070809\"")),
+              "");
+    EXPECT_EQ(told("attributes", "minecraft:visual/sky_color"), "\"#070809\"");
+    EXPECT_EQ(told("attributes", "minecraft:visual/fog_color"), "\"#040506\"");
+    const std::string zombie = "{\"type\":\"zombie\",\"count\":1,\"weight\":7}",
+                      husk = "{\"type\":\"husk\",\"count\":1,\"weight\":9}";
+    ASSERT_EQ(
+        of(biome_of(
+            "\"gameplay/natural_mob_spawns\":{\"spawns_by_category\":{\"monster\":[" + zombie + "],\"ambient\":[],\"monster\":[" +
+            husk +
+            "]},\"spawn_costs\":{\"husk\":{\"energy_budget\":1,\"charge\":1},\"husk\":{\"energy_budget\":2,\"charge\":3}}}")),
+        "");
+    ASSERT_EQ(sp::kSpawns[kMine][sp::kMonster].count, 1u);
+    EXPECT_EQ(sp::kSpawns[kMine][sp::kMonster].total, 9u);
+    ASSERT_EQ(sp::kCostsOf[kMine].count, 1u);
+    EXPECT_EQ(sp::kCosts[sp::kCostsOf[kMine].first].charge, 3.0);
 }
 
 // ---------------------------------------------------------------------------- what spawns
