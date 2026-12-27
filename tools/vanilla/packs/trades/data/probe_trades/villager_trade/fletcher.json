@@ -1,0 +1,38 @@
+{
+  "wants": {
+    "id": "flint",
+    "count": {
+      "type": "add",
+      "inputs": [
+        1,
+        {
+          "type": "max",
+          "inputs": [
+            2,
+            5
+          ]
+        }
+      ]
+    }
+  },
+  "gives": "arrow",
+  "max_uses": {
+    "type": "mul",
+    "inputs": [
+      3,
+      7
+    ]
+  },
+  "xp": {
+    "type": "sub",
+    "left": 3,
+    "right": 1
+  },
+  "reputation_discount": {
+    "type": "add",
+    "inputs": [
+      0.25,
+      0.5
+    ]
+  }
+}

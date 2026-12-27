@@ -209,6 +209,7 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
             if (!read_level_value(r, tag, "amount", amount)) return false;
             out.kind = N::kConstant;
             out.part = amount.at(0);
+            out.of_level = true;
             return true;
         }
         default: return false;

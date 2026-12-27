@@ -4056,14 +4056,20 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     entities, stats["entity_types"] = emit_entities(v, version, static_regs, d)
     save("entities.hpp", entities + emit_paintings(regs, data))
     synced = {p: {e: i for i, e in enumerate(entries)} for p, entries in regs}
+    # The registries that have tags. A tag may lie deeper than its registry's folder - minecraft:farmer/level_1 of villager_trade -, and of some registries
+    # all of them do.
+    tagged_registries: list[str] = []
     for path in data.tag_dirs():
+        while path and f"minecraft:{path}" not in static_regs and path not in synced and path not in added_to:
+            path = path.rpartition("/")[0]
+        if path and path not in tagged_registries:
+            tagged_registries.append(path)
+    for path in tagged_registries:
         key = f"minecraft:{path}"
         if key in static_regs:
             ids = {n: e["protocol_id"] for n, e in static_regs[key]["entries"].items()}
         elif path in synced:
             ids = synced[path]
-        elif path not in added_to:
-            continue  # a folder of tags inside a registry's (villager_trade/armorer): those are among the registry's
         else:  # not a network-visible registry (worldgen/structure, villager_trade, ...)
             not_told.append((key, flatten_tags(data.tags(path), {n: i for i, n in enumerate(data.entries(path))}, key)))
             continue

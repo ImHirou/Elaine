@@ -15,6 +15,7 @@
 //     the overworld and the end (mcgen stops if the overworld's changes) - where it would be a place to come back to;
 //   * experience of a redstone ore that is mined.
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "world/shapes.hpp"
 
 #include PROTO_GEN_FOOD_HPP
@@ -78,16 +79,24 @@ void Game::light_redstone_ore(BlockState state, BlockPos pos) {
         set_block(pos, with_flag(state, info, props::redstone_ore::kLitStride, true));
 }
 
-// ComposterBlock.addLayer: one layer more, by the chance of what was put in - always into an empty one.
-// Full, it is ready a second later. Returns the state it is in then.
-BlockState Game::compost(BlockState state, BlockPos pos, u32 chance, u32 by) {
+// "compostable.layers().get(lootContext, 0)": of an item's own one layer, by its chance - always into an empty one.
+i32 Game::compost_layers(const ItemStack& stack, BlockState state, BlockPos pos) {
+    if (item::Resolvable layers; item::said_compostable(stack, layers))
+        return Tables::resolved(*this, layers, pos, state, i32{0});
+    const u32 chance = gen::food::kCompostChance[stack.item()];
+    return state == world::block_info_of(state).first_state || chance >= 100 || random_int(100) < chance ? 1 : 0;
+}
+
+// ComposterBlock.addLayer: so many layers more. Full, it is ready a second later. Returns the state it is in then.
+BlockState Game::compost(BlockState state, BlockPos pos, i32 layers, u32 by) {
+    if (layers <= 0) return state;
     const BlockInfo& info = world::block_info_of(state);
-    const u32 level = state - info.first_state;
-    if (!(level == 0 || chance >= 100 || random_int(100) < chance)) return state;
-    const BlockState filled = static_cast<BlockState>(state + 1);  // (Mth.clamp(level + 1, 0, 7): it is below seven here)
+    // "Mth.clamp(fillLevel + layersToAdd, 0, 7)" (as Java adds: the most there is empties one that is not empty)
+    const i32 level = std::clamp(java_add(static_cast<i32>(state - info.first_state), layers), 0, 7);
+    const BlockState filled = static_cast<BlockState>(info.first_state + level);
     set_block(pos, filled);
     game_event(events::kBlockChange, pos, by, filled);
-    if (level + 1 == 7) schedule_tick(pos, state, kComposterDelay);
+    if (level == 7) schedule_tick(pos, state, kComposterDelay);
     return filled;
 }
 
@@ -126,11 +135,10 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
             return Used::kSuccess;
         case block_kind::kComposter: {
             const u32 level = state - info.first_state;
-            const u32 chance = held.empty() ? 0u : gen::food::kCompostChance[held.item()];
-            if (level < 8 && chance) {
+            if (level < 8 && item::compostable(held)) {
                 // (A full one that is not ready takes nothing, and the click is its all the same.)
                 if (level < 7) {
-                    const BlockState now = compost(state, pos, chance, pi);
+                    const BlockState now = compost(state, pos, compost_layers(held, state, pos), pi);
                     level_event(kLevelEventComposterFill, pos, now != state ? 1 : 0);
                     award_stat(pi, stat::used(held.item()));
                     consume(pi, hand);

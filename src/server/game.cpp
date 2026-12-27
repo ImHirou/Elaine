@@ -456,6 +456,8 @@ void Game::run() {
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
         if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
         over(Phase::kPackets);
+        if (UNLIKELY(!rewards_late_.empty())) give_late_rewards();  // (what was too much for the last tick)
+        if (owes_rewards()) give_owed_rewards();                    // (of who has arrived, and what came of that)
         listen();  // (behind this loop's own commands, with everybody here who has come)
         over(Phase::kOthers);
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
@@ -546,6 +548,9 @@ void Game::run() {
         over(Phase::kEntities);
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
+        // What the entities' ticks and the players' own have earned and a data pack gives by a function: ahead of what is told,
+        // for the function of one that is awarded with every tick takes it back.
+        if (owes_rewards()) give_owed_rewards();
         // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): TICK, LEVITATION,
         // from where it falls and what it rides through are asked in sync_menus, each player's behind its menu.
         if (UNLIKELY(!advancements_changed_.empty())) tell_advancements();
@@ -577,6 +582,7 @@ void Game::run() {
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
         if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
         tick_players();
+        if (owes_rewards()) give_owed_rewards();       // (LOCATION, ENTER_BLOCK...)
         if (UNLIKELY(idle_timeout_ > 0)) kick_idle();  // (ServerGamePacketListenerImpl.tick: after the player's own)
         if (UNLIKELY(!unheard_from_.empty())) kick_unheard();
         if (UNLIKELY(++latencies_told_ > 600)) tell_latencies();
@@ -615,6 +621,7 @@ void Game::run() {
         over(Phase::kHouse);
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
+        if (owes_rewards()) give_owed_rewards();  // (what somebody's menu gave back as it was marked: run_notes)
         if (UNLIKELY(!departures_.empty())) leave_marked();
         mail_crossers();  // (and what is no player and left in this loop: the hub's to hand on)
         settle_debts();   // (before the chunks: who is sent one has what its block entities show with it)

@@ -12,15 +12,21 @@ namespace server::packs {
 struct Once;  // server/packs/once.hpp
 
 // ---- with the start and with every `/reload`: a part of the Library
-void read_loot(const Reading& r, Library& out);       // loot.cpp: tables, predicates, item modifiers, numbers, slot sources
-void read_recipes(const Reading& r, Library& out);    // recipes.cpp: what is crafted, cooked, cut, forged, brewed
-void read_functions(const Reading& r, Library& out);  // functions.cpp: and the tags of them
-void read_templates(const Reading& r, Library& out);  // templates.cpp: where each structure template lies
+void read_loot(const Reading& r, Library& out);          // loot.cpp: tables, predicates, item modifiers, numbers, slot sources
+void read_advancements(const Reading& r, Library& out);  // advancements.cpp
+void read_recipes(const Reading& r, Library& out);       // recipes.cpp: what is crafted, cooked, cut, forged, brewed
+void read_functions(const Reading& r, Library& out);     // functions.cpp: and the tags of them
+void read_templates(const Reading& r, Library& out);     // templates.cpp: where each structure template lies
 
 // ---- once, before the world is opened: rows of Once, or what it has beside them
-void read_tests(const Reading& r, Once& out);  // tests.cpp: test_environment/ and test_instance/, docs/conventions/game-tests.md
+void read_tests(const Reading& r, Once& out);   // tests.cpp: test_environment/ and test_instance/, docs/conventions/game-tests.md
+void read_trades(const Reading& r, Once& out);  // trades.cpp: villager_trade/ and trade_set/, docs/conventions/trading.md
 void read_paintings(const Reading& r, Once& out);     // paintings.cpp: painting_variant/
 void read_wolves(const Reading& r, Once& out);        // wolves.cpp: wolf_variant/
 void read_enchantments(const Reading& r, Once& out);  // enchantments.cpp: enchantment/, but for what one does
+
+// ---- ...and what a library has of what was read once, for it goes by the tags
+// Library::trades with these tags (null: the jar's), behind `last` (null: there is none before it).
+std::shared_ptr<const trades::Stock> trades_with(const proto::Tags* tags, const Library* last);
 
 }  // namespace server::packs

@@ -1,0 +1,18 @@
+{
+  "wants": {
+    "id": "potion",
+    "components": {
+      "minecraft:potion_contents": {
+        "potion": "water"
+      }
+    }
+  },
+  "gives": {
+    "id": "tipped_arrow",
+    "count": 5
+  },
+  "given_item_modifier": {
+    "type": "set_potion",
+    "id": "swiftness"
+  }
+}

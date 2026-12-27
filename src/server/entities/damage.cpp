@@ -526,13 +526,18 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (!player) mind_hurt(row);  // "noActionTime = 0"
     if (damage < 0.0f) damage = 0.0f;
     const float original = damage;  // originalDamage
-    // applyItemBlocking: what it holds up takes of the hit what it can - "itemInUse" is the stack
-    // as it was held when the hit came, whatever the hit then did to it.
+    // applyItemBlocking: what it holds up takes of the hit what it can.
     ItemStack held_up;
     float kept_off = 0.0f;
     if (player && UNLIKELY(players_[row].use.remaining > 0)) {
         held_up = equipment(row, players_[row].use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand);
-        if (item::blocks_attacks(held_up)) kept_off = apply_item_blocking(row, source, damage);
+        if (item::blocks_attacks(held_up)) {
+            const u32 hand = players_[row].use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand;
+            kept_off = apply_item_blocking(row, source, damage);
+            // ("itemInUse" is the stack itself, and one that broke by it is nothing any more: then the hit is told, and no block
+            // is heard.)
+            if (kept_off > 0.0f && equipment(row, hand).empty()) held_up = {};
+        }
     }
     damage = damage - kept_off;
     const bool blocked = kept_off > 0.0f;
@@ -1893,7 +1898,7 @@ void Game::tick_player_body(u32 pi) {
         phys::Body& body = movers_[slot].body;
         const std::array<double, 3> known = known_movement(pi);
         phys_scratch_.entered.clear();
-        w.names_entered = names;
+        w.names_entered = names, w.names_all = names && UNLIKELY(enters_any_block_);
         if (LIKELY(!uses))
             phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, known.data(), ents_.yaw[pi], ents_.pitch[pi]);
         else

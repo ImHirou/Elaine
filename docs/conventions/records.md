@@ -13,9 +13,11 @@ how it is tested; what is left out.
 |---|---|
 | `src/server/records/records.hpp` | `Records`, what a `Player` has of its own: `Stats`, `Advancements`, `RecipeBook` |
 | `src/server/records/stats.*` | a statistic's number (`stat::Id`), a player's counts, `Game::award_stat` / `reset_stat` |
-| `src/server/records/advancements.*` | how far a player is with each, what it is told, rewards |
+| `src/server/records/advancements.*` | how far a player is with each, what it is told, rewards; `advancement::Tables`: what they all are |
+| `src/server/records/advancement_set.hpp`, `src/server/packs/read/advancements.cpp` | `packs::Advancements`: those of a world whose packs touch any, and their reader ("Of data packs") |
 | `src/server/records/criteria.*` | `Game::Criteria`: a function a trigger (`CriteriaTriggers`), what each hands over |
 | `src/server/records/conditions.*` | what a condition of a criterion means: the predicates, over the table |
+| `src/server/records/asks.*` | what a criterion of a data pack asks: read, and folded into rows of that table's kinds |
 | `src/server/records/deeds.hpp`, `tracks.*` | `Game::Tracks`: how far a player has gone in what it is in the middle of, who is credited with a death |
 | `src/server/records/recipe_book.*`, `place_recipe.*` | which recipes a player knows, how its client shows them; a recipe laid into a grid |
 | `src/server/records/scoreboard.*`, `scoreboard_state.hpp`, `scoreboard_file.cpp`, `name_table.hpp` | objectives, scores, display slots, teams: the server's one; its tables; its file, a vanilla world's; the tables' order |
@@ -73,8 +75,9 @@ switched off goes the same way: a run of bytes of its own, a field of `Records::
 - **What is no longer there is nobody** (`Criteria::kNobody`), or goes by its type: the zombie that is a villager now, the fish that is in the bucket, a wind
   charge that threw somebody (`Deeds::thrown_by`), whom an arrow killed (`Pierced::killed`), whom a bolt struck. Vanilla hands over the object it has let go of;
   no advancement of the jar's asks for more of one than its type.
-- What is awarded is experience, stacks and recipes: **a stack held by reference into an inventory may be another's place after a
-  trigger** (a reward goes into the inventory). Read what is needed of it before, or copy it.
+- What is awarded there and then is experience and recipes; both may award again. What a data pack gives besides - loot, a function, which may do
+  anything - is **owed**, and given where a command may run ("Of data packs"): so a trigger adds no row and takes none away. A stack held by reference into
+  an inventory is another's place all the same once somebody's menu was told of it: read what is needed of it before, or copy it.
 
 ## The numbers
 
@@ -82,6 +85,11 @@ An advancement's number is its place among all: those with a `display` first, by
 one that is made, and draws nothing of it). A criterion's: the criteria of all advancements in that order, each advancement's in the order of its
 file - so an advancement's criteria are a range. A recipe's: its place among all ids of `data/minecraft/recipe`, sorted - to the generated tables; in a world whose data packs have recipes its place among all there are
 (`recipe_of_the_jar`, `place_in_the_jar` lead from one to the other).
+
+**A number of an advancement or a criterion is one of a set of tables** (`advancement::Tables`): the program's own (`advancement::kOwn`), which were
+made of the jar's files, or those a world's packs have come to with them, numbered by the same rule. A game has one at a time, its thread finds it
+(`advancement::tables()`, `criteria::rows()`), and so do all functions of `advancement`: they are asked for no other set's number. What is kept, sent to
+another game or written goes by names.
 
 ## Statistics
 
@@ -128,8 +136,10 @@ are, the namespace `advancement` beside it says, by their numbers.
 - **The tables are the pack, worked out while generating** (`tools/mcgen/gen_advancements.py`): who is above and below whom, what is asked for (a mask
   over the advancement's own criteria for each of its lists: one of every list has to be met), what it gives, and each one's bytes as
   `update_advancements` carries them - title, description, the icon with its components, the place in its tree -, which are the same for everybody.
-  The generator stops at what no advancement of the pack has: loot or a function for a reward, two recipes, more than 64 criteria, an icon's
-  component whose layout it does not know. A version that brings one is looked at, not guessed.
+  The generator stops at what no advancement of the jar's pack has: loot or a function for a reward, two recipes, more than 64 criteria, an icon's
+  component whose layout it does not know. A version that brings one is looked at, not guessed. (A data pack's have all of that: below.)
+- **A player's state is one piece of memory** (`Advancements::State`): a head, and words behind it, as many as its tables ask for - who listens, what is
+  met, done, shown, has changed -, then a time for each criterion. Of the jar's that is 34 KB, most of it never touched.
 - **Two ways in**: `Game::award_criterion` and `Game::revoke_criterion` (`PlayerAdvancements.award`, `revoke`). Nothing else but the file's reader writes any of it: they keep who
   listens and `Player::listens` true, and put the player on the list below. A criterion **listens** while it is not met and its advancement is not
   done; `listens` has the bit of a trigger as long as any criterion of that trigger does, counted. A trigger asks for the bit, then
@@ -158,7 +168,8 @@ are, the namespace `advancement` beside it says, by their numbers.
 - **In the file** (version 1): each criterion that is met by a key made of both its names - its number moves when a version puts an advancement in
   between, the key does not; the generator sees that no two have one -, and when, in seconds, as vanilla's file has it. A key that is
   nobody's is passed over, and the log says how many there were. Who has met nothing has no bytes there. One that a version **renames** is
-  another to it: what has to be done then, and if two ever have one key, stands at `gen_advancements._key`.
+  another to it: what has to be done then, and if two ever have one key, stands at `gen_advancements._key`. **What is a data pack's own is kept by its
+  names** behind those (version 2): a key tells the jar's from one another, and a stranger's from nothing. A file with none of them is of version 1.
 - **Announced** is what has a display that says so - all but the roots -, to every dimension (`broadcast_system`), unless the rule
   `show_advancement_messages` is off. A scenario or a probe that lists what was said meets those lines: `mcproto.is_announcement` passes over them.
   **`/advancement grant @a everything` is 121 of them for each who is online, to each**: every one is made and framed once (some 35 us) and copied,
@@ -168,14 +179,38 @@ are, the namespace `advancement` beside it says, by their numbers.
   command that names an advancement takes the argument type `advancement` and looks it up itself (`advancement::find`): that there is none is
   the command's error, not the parser's.
 
+**Of data packs.** A world whose packs touch `advancement/` has a set of its own, `packs::Advancements`, a part of the packs' `Library`: the jar's and the
+packs' together, read whole by `packs/read/advancements.cpp` into rows of the same kinds, with the bytes of each, its place in its tree and what is
+asked of its criteria. The program's tables hold it to what it should make of the jar's (`tests/unit/packs/advancements_test.cpp`).
+
+- **What the jar's have none of stands beside the rows**: a title and a description that are any text (`displays`), rewards (`gifts`: loot tables by name or
+  written out, recipes by name, a function), more than 64 criteria (`kWide`: lists instead of masks), conditions ("Triggers"). A parent that is not
+  there, or one that comes back to itself, makes no mistake: such an advancement is met, rewarded and announced, and stands in no tree - `Row::root` is
+  none -, so nobody is shown it (`AdvancementTree.addAll`).
+- **Loot and a function are owed** (`Game::rewards_owed_`) and given by `give_owed_rewards`: behind the packet that it happened in, behind the
+  players' own ticks and ahead of what is told of advancements, behind the ticks of the connections, ahead of who leaves for another dimension, and behind the command it happened in (`Game::act`) - there
+  a function comes into the run, behind the command, as in vanilla. `/advancement` gives at once what it grants. Whoever lets a trigger be said at a new place in the loop looks which of these comes next.
+- **What one brings on by what it gives is given within it** (`give_reward`): a stack that awards the next, a recipe that does. Vanilla has a call inside a call there, so what the inner one's function takes away is gone before the outer one's is run, and
+  most that would award one another for ever do not. So many deep at the most (`kDeepestReward`); what is deeper comes behind.
+- **It ends.** All that comes of one, outside of a run, may take as many commands as one run (`max_command_sequence_length`), a reward counting for one and a loot table for `kTableCosts`; what is left then waits for the next tick (`rewards_late_`), in its order, where all
+  that has waited has as much between it, and the log names one, once a minute. Nothing is lost but where more than `kMostLateRewards` wait, or their player leaves the server; who goes to another dimension takes his along. Within a run the run's own end is theirs.
+- **When it is announced**: outside of a run behind the function, which has been run by then, and whoever is awarded behind one that waits is announced behind it. In a run vanilla only queues the function, so the announcement comes at once, ahead of what the command answers.
+- **A function that takes its advancement back** (`tick` or `location`, the commonest use there is) is run once a tick, or a second, for each player, and its
+  client hears nothing: what was awarded and taken back before it is told is told as not done.
+- **A `/reload`** that changed them (another object in the `Library`: the same files make the same one, `Advancements::print`) has every player's progress counted
+  anew as the game takes the library over (`Game::renumber_advancements`, `PlayerAdvancements.reload`): by names, in whole seconds, less what is gone. The
+  triggers go by it at once. What its client has is told anew, all of it, two players a loop (`Packs::tell_some`), and until its turn a player is told
+  nothing of its advancements. Who comes from a game that had the other library is counted anew as it arrives (`unpack_traveller`).
+
 **Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
-`from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. **Left out**: loot and functions
-as rewards, for no advancement has them as long as those of a data pack are not read (`data-packs.md`). `PlayerAdvancements.reload` - a `/reload` - is `save` and `load` of a player's own (`Game::Packs::tell`), and comes only where the
-packs have changed what advancements there are: `data-packs.md`, "What a client is told".
+`from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. What a pack's advancement gives of loot, and
+its function, come behind the packet or the ticks that it was earned in, not in the middle of it: what else that packet did is done by then. Of a command that is no `/advancement` the loot comes behind its answer, and if that awards another, this
+one's announcement is behind the first one's.
 
 Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model, its order against one
 of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
-field, `advancement_shown` which are shown with each of the 126 made by itself.
+field, `advancement_shown` which are shown with each of the 126 made by itself. Of data packs: `tests/unit/packs/advancements_test.cpp`,
+`scenarios/advancements_packs.py` (`--slow -k advancements_pack_crowd` prints what a function a player a tick costs with five hundred), `records_probe.py -k apacks`.
 
 ## Triggers
 
@@ -188,12 +223,26 @@ kind in `CONDS` with the method of `Compiler` that reads it; its case in `condit
 `Game::Criteria::World`, a test's: `criteria_test.cpp`); and its reading in `check_criteria.py`, which holds the finished table to the pack once more, as
 a second reader that shares nothing with the first - `generate` stops where the two do not agree.
 
+**A data pack's criterion may ask anything.** `criteria::Maker` (`asks.cpp`) reads every field of every trigger with the readers of loot tables' predicates
+(`server/items/predicates.hpp`) and folds what it has read into rows: whatever a row can say is one, of a predicate part by part. What none can - a
+name, a score, a predicate by its name, how many there are of a stack - stays as it was read (`criteria::Beside`), behind a condition `kBeside` that names it, and
+is asked of the evaluator (`mining-and-loot.md`) in a context of its own, made when the first is asked: `Game::Criteria::World::beside`, `beside_at`,
+`beside_gone`. A new kind of row is worth it where many packs ask for it with every tick; a new
+field of a trigger is a line in `Maker::fields` and one where that trigger's function hands it over.
+
+- **One event has one purse** (`kWorkOfTheGame`) for all that no row says, and saves whom somebody wants as NBT once (`LootLevel::keeps`): nothing changes while criteria are asked, for what
+  they award comes behind the last of them. Where the purse comes to its end the criterion that was at it has no answer - it is not met, and neither is what stands `inverted` over it (`World::met_by`) -; it is asked again with
+  the next event, and the log names one of them once. Whoever asks the evaluator at a new place asks through `met_by`.
+- **Which advancements somebody has made goes by number** (`kDone`, `kMet`: resolved by `Maker::finish`), and what asks for nothing else is found by a way of its own (`of_advanced`): it can change with the player's advancements alone, so it is
+  asked once and then not before one that somebody asks about is another (`Advancements::to_be_asked`, `Rows::asked_about`). A pack that collects something has two or three thousand such criteria of `tick`: mob-heads' 2622 took a player 974 us a tick
+  by their names; it is 36 by number, and 1.6 ns with every tick in which none of those is another.
+
 - **The order**: the trigger's own terms, then the player's (`instance.player()`), the cheapest first; whatever matches is collected and awarded
   behind all of them. Of several that one event meets the order is that of vanilla's hash map (`kCriteria[c].order`): it is seen, a client is given
   the recipes in it. (The map of a newcomer. Who comes back with few of a trigger's criteria left has a smaller one in vanilla - of
   `inventory_changed` with 1536 or fewer, of `player_killed_entity` with 48 -, and what one event gives it may come in another order.)
 - **None is looked for among all.** `of_trigger` has those of a trigger; those of a stack are found by its item (`of_item`: 29 at the most, of 1914), a biome's by the
-  biome, a recipe's by the recipe, and only what is open is asked (`listening`). So what a slot costs is what its item still gives, and nothing at all once
+  biome, a recipe's by the recipe (a pack's by its name), and only what is open is asked (`listening`). So what a slot costs is what its item still gives, and nothing at all once
   a player has met everything of the trigger: `Player::listens` has no bit for it. Beside that the three that ask for more than one stack look through the
   whole inventory, once for every look that finds anything, as long as one of them is open - and one is for nearly everybody, for good
   (`netherite_armor`). A trigger that comes to have hundreds gets a way of its own as well.
@@ -431,8 +480,8 @@ method has it. What is shared:
 - **A click that waits for its loot is counted once**: it is played again when the table is there, and it is that time that counts.
 - **What a player is in** physics names only while somebody listens (`phys::World::names_entered`): each state once, in the order the
   body met them, and only where there is a block that does something to who is in it, or a fluid. All that the jar's advancements ask for
-  - water, a gateway of the end - is one of the two. Vanilla names every block that is no air; a criterion on a flower (a data pack's)
-  would want the short way of `apply_block_effects` switched off for its listeners. String is named by its cell and not by its shape
+  - water, a gateway of the end - is one of the two. Vanilla names every block that is no air: where a data pack asks for one that does nothing - a
+  flower - its listeners have every block named (`Game::enters_any_block_`, `phys::World::names_all`). String is named by its cell and not by its shape
   (`TripWireBlock.getEntityInsideCollisionShape`), so of who is over it as well: a criterion on string would want that asked first. Who
   is dying is in no block and slides down none (`isAlive`, in `checkInsideBlocks`).
 - **Nearly everybody listens for a block for good**: the gateway's advancement is few people's. So what `enter_block` does with a state no
@@ -551,11 +600,17 @@ out by hand, without a server: run it after a change of either. What to know whe
   - an animal is bred by nobody - not by the other parent's keeper either -, and an item that a mob or a player takes up was thrown by nobody.
 - **Who is between two dimensions** is counted no tick of `play_time` and the like for that loop, for it has none. Is it there as the server stops, it has not left:
   its file is the one it was sent off with, and `leave_game` in it is one less than vanilla's.
+- **Of who is gone** a data pack may ask more than there is left of it: who fell to an arrow or was struck by a bolt that its trident called is asked about as it
+  is while it lies there, what blew somebody up or called the blast as long as it is there, and by its type alone behind that; the zombie that is a villager now by its type alone. In vanilla
+  each is the object it was.
+- **A structure** that neither says what spawns in it nor is asked for by an advancement of the jar's (`worldgen::keeps_spawn_boxes`): a chunk does not keep where its
+  pieces are, so nobody is ever in it, and the log says so of each advancement that asks (`data-packs.md`: structures are a package of their own).
+- **Of a potion that somebody takes out of a brewing stand** `brewed_potion` is told which it is, not what effects a stack was given besides.
 - **Players of a vanilla world** are not imported, nor their `stats/<uuid>.json`, `advancements/<uuid>.json` and recipe book.
 - **The scoreboard**: a text in an item modifier that is resolved for an entity (`set_name` with
   `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
   (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is
-  in, and players anywhere by their name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is
+  in, and players anywhere where the list of who is online says all it asks of them (`Game::name_listed`): only a command asks the other games. The page of a book that a resolved score makes too long is
   measured by its bytes, not by the letters of its JSON.
 - **A spectator among the bystanders of a bolt** (`LIGHTNING_STRIKE`): `Level.getEntities` with a predicate of its own has them, `Game::entities_in`
   has not. No advancement of the jar asks for a player there.

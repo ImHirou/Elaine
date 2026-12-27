@@ -209,6 +209,7 @@ Game::Used Game::use_mob_bucket(u32 pi, const ItemStack& held, u32 hand) {
     if (!may_use(pi, held)) return Used::kPass;
     const BlockPos pos{hit.x, hit.y, hit.z};
     const BlockPos beside{hit.x + world::kStepX[hit.face], hit.y + world::kStepY[hit.face], hit.z + world::kStepZ[hit.face]};
+    if (UNLIKELY(!may_interact(pos) || !may_use_at(pi, beside, hit.face, held))) return Used::kPass;  // (FAIL)
     const u32 facts = world::state::kFluidFacts[world_.block(pos.x, pos.y, pos.z)];
     const BlockPos into = bucket->water && (facts & world::state::kFluidContainer) ? pos : beside;
     if (bucket->water) {

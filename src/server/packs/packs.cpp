@@ -15,6 +15,7 @@
 #include "server/packs/standstill.hpp"
 #include "server/packs/templates.hpp"
 #include "server/packs/timers.hpp"
+#include "server/records/advancement_set.hpp"
 
 namespace server {
 
@@ -30,9 +31,9 @@ std::vector<u32> held_by(const packs::Library& library, std::string_view tag) {
 }
 
 // A line that asks for packs, or names something they hold - a function, a table, a predicate, a modifier, a number, a structure,
-// a test -, wherever in it that stands: it is nothing until they are read. In vanilla no line is, whoever typed it and whatever
-// it says: `/reload` stands still until they are there ("this.managedBlock(result::isDone)", MinecraftServer.reloadResources),
-// and what players send and what is typed on the console is read between two ticks.
+// an advancement, a test -, wherever in it that stands: it is nothing until they are read. In vanilla no line is, whoever typed
+// it and whatever it says: `/reload` stands still until they are there ("this.managedBlock(result::isDone)",
+// MinecraftServer.reloadResources), and what players send and what is typed on the console is read between two ticks.
 bool about_packs(std::string_view line) {
     const auto has = [&](std::string_view what) { return line.find(what) != std::string_view::npos; };
     std::string_view word = line.substr(0, line.find(' '));
@@ -43,10 +44,10 @@ bool about_packs(std::string_view line) {
             word = line.substr(0, line.find(' '));
         }
     }
-    constexpr std::string_view kTheirs[] = {"reload", "datapack", "function", "schedule", "loot",
-                                            "recipe", "place",    "compute",  "test",     "debug"};
+    constexpr std::string_view kTheirs[] = {"reload", "datapack",    "function", "schedule", "loot", "recipe",
+                                            "place",  "advancement", "compute",  "test",     "debug"};
     return std::find(std::begin(kTheirs), std::end(kTheirs), word) != std::end(kTheirs) || has("predicate=") ||
-           (word == "item" && (has(" modify ") || has(" from "))) || (word == "data" && has(" compute "));
+           has("advancements=") || (word == "item" && (has(" modify ") || has(" from "))) || (word == "data" && has(" compute "));
 }
 
 // Whoever types: a player, or the console - which is neither a command block nor what runs the functions of a pack.
@@ -66,15 +67,19 @@ void Game::Packs::begin(Game& g) {
     if (g.info_.packs.library) g.library_ = g.info_.packs.library;
     finds(g);
     g.frame_recipes();
+    g.renumber_advancements(advancement::kOwn);
     took(g);
     if (g.dimension_ == kOverworldDimension) g.shared_.templates().set_packs(packs::source_of(g.library_->templates));
 }
 
-// Whoever asks for a tag by its name - a predicate, a component, an argument - knows no game, nor does what crafts and cooks:
-// they find them as this thread's.
+// Whoever asks for a tag by its name - a predicate, a component, an argument - knows no game, nor does what crafts and cooks, or
+// asks what an advancement is and what a criterion wants: they find them as this thread's.
 void Game::Packs::finds(const Game& g) {
     proto::t_tags = g.library_->tags.get();
     item::use_recipes(g.library_->recipes.get());
+    const packs::Advancements* const own = g.library_->advancements.get();
+    advancement::t_tables = own ? &own->tables : &advancement::kOwn;
+    criteria::t_rows = advancement::t_tables->asks;
 }
 
 // ServerFunctionManager.replaceLibrary: "postReload(library)".
@@ -177,11 +182,14 @@ void Game::Packs::between(void* game) {
 // Everything this game has made of the packs before is made of these: the first that it does with them, in the middle of nothing.
 void Game::Packs::take_over(Game& g) {
     Packs& p = *g.packs_;
-    // (The one before is there to the end of this: what follows from it is asked by who has kept something of it.)
+    // (The one before goes when what there is of its numbers has gone along: the books, everybody's progress. The books are
+    // first: an advancement that is made as it is counted anew may teach a recipe.)
     const std::shared_ptr<const packs::Library> was = std::exchange(g.library_, std::exchange(p.next, nullptr));
     p.telling |= g.library_->parts != was->parts;
     finds(g);
     g.follow_recipes(was->recipes);
+    if (g.library_->advancements != was->advancements)
+        g.renumber_advancements(was->advancements ? was->advancements->tables : advancement::kOwn);
     g.packs_changed();
     took(g);
     g.box_.send_as(kHub, MailKind::kPacks, PackTaken{g.library_->version, PackTaken::kLetGo});
@@ -203,18 +211,9 @@ void Game::Packs::answer(Game& g, const PackWord& word) {
 // together and deflated for it alone. (saveAll ahead of it is left out: nothing of a player is read again from its file.)
 void Game::Packs::tell(Game& g, u32 pi, const packs::Parts& had) {
     const packs::Parts& now = g.library_->parts;
-    if (now.advancements != had.advancements && g.has_.advancements) {
-        // PlayerAdvancements.reload: read as from its file, by somebody whose client has nothing yet.
-        Advancements& mine = g.players_[pi].records.advancements;
-        base::ByteBuf kept;
-        mine.save(kept);
-        Advancements anew;
-        if (anew.load({kept.data, kept.len})) {
-            anew.noted = mine.noted;
-            mine = std::move(anew);
-            g.begin_advancements(pi);
-        }
-    }
+    // (PlayerAdvancements.reload: its progress was read anew as the library was taken over - Game::renumber_advancements - by
+    // somebody whose client has nothing yet, so all of it is what there is to tell.)
+    if (now.advancements != had.advancements && g.has_.advancements) g.note_advancements(pi);
     if (now.tags != had.tags) {
         // ClientboundUpdateTagsPacket: the same body as in the configuration state, under this state's number.
         const std::span<const u8> tags = (g.library_->tags ? *g.library_->tags : proto::Tags::of_the_jar()).body();

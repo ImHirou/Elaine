@@ -1,0 +1,13 @@
+{
+  "trades": [
+    "probe_trades:level_2",
+    "probe_trades:toolsmith"
+  ],
+  "amount": {
+    "type": "add",
+    "inputs": [
+      1,
+      1
+    ]
+  }
+}
