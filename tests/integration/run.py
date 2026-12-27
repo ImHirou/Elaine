@@ -32479,7 +32479,8 @@ def a_sniffer_egg_and_frogspawn(srv: Server):
     assert sniffer.data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True), sniffer.data
     assert abs(sniffer.pos[0] - 4.5) < 0.03 and abs(sniffer.pos[2] - 4.5) < 0.03 and abs(sniffer.pos[1] - -60.0) < 1.3, sniffer.pos
     assert _brain(a, sniffer)["activities"][0] == "core", _brain(a, sniffer)
-    assert -48000 + 100 <= int(_entity_tag(a, "@e[type=sniffer,limit=1]", "Age")) <= -48000 + 5000
+    age = int(_entity_tag(a, "@e[type=sniffer,limit=1]", "Age"))
+    assert -48000 + 100 <= age <= -48000 + 20000, age       # (those since are thousands, where the log is waited for)
     tadpoles = of_type(a, "kTadpole")
     assert 2 <= len(tadpoles) <= 5, tadpoles
     # (In the water there or just over it, 0.4 wide between the walls.)
