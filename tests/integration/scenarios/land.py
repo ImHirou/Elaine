@@ -14,6 +14,13 @@ def _land_start(srv: Server) -> Client:
     return a
 
 
+def _started(**kw) -> Server:
+    """A server of a scenario's own, that has said all it says as it starts: what comes behind that is an answer (_asked)."""
+    srv = Server(EXE, **kw)
+    srv.typed()
+    return srv
+
+
 def _asked(srv: Server, line: str) -> str:
     """What the console is told of a line it types: the first thing the log has behind it. (A question is typed behind it, so that an
     answer that does not come is found missing at once.)"""
@@ -132,7 +139,7 @@ def land_a_forced_chunk_lives_where_nobody_is():
     world = tempfile.mkdtemp(prefix="world-forced-")
     srv = None
     try:
-        srv = Server(EXE, world=world, chunk_unload_seconds=1)
+        srv = _started(world=world, chunk_unload_seconds=1)
         far = (1000, -60, 1000)
         assert _asked(srv, "setblock 1000 -60 1000 stone") == "That position is not loaded"
         assert _asked(srv, "forceload query") == "No force loaded chunks were found in minecraft:overworld"
@@ -188,7 +195,7 @@ def land_a_forced_chunk_lives_where_nobody_is():
         srv.console("kill @e[tag=beside]")
         srv.typed()
         assert srv.stop() == 0
-        srv = Server(EXE, world=world, chunk_unload_seconds=1)
+        srv = _started(world=world, chunk_unload_seconds=1)
         with open(os.path.join(world, "world.json")) as f:
             assert json.load(f)["forced_chunks"] == {"minecraft:overworld": [[62, 62], [63, 62]]}
         after = grows(2)
@@ -258,7 +265,7 @@ def land_the_forced_chunks_of_a_vanilla_world_are_forced():
             with open(os.path.join(folder, "chunk_tickets.dat"), "wb") as f:
                 f.write(gzip.compress(anvil_named({"DataVersion": mc.META["world_version"], "data": {"tickets": [
                     {"chunk_pos": mc.IntArray([x, z]), "type": kind, "level": 31} for kind, x, z in tickets]}})))
-        srv = Server(EXE, world=world, start_timeout=30)
+        srv = _started(world=world, start_timeout=30)
         assert _asked(srv, "forceload query") == "2 force loaded chunks were found in minecraft:overworld at: [-1, -1], [2, 1]"
         since = len(srv.read_log())
         srv.console("execute in minecraft:the_nether run forceload query")
@@ -278,7 +285,7 @@ def land_a_biome_changes_under_who_looks():
     world = tempfile.mkdtemp(prefix="world-biomes-")
     srv = None
     try:
-        srv = Server(EXE, world=world)
+        srv = _started(world=world)
         a = _land_start(srv)
 
         def told(line: str, *answers: dict) -> list:
@@ -310,7 +317,7 @@ def land_a_biome_changes_under_who_looks():
         assert told("fillbiome 0 -64 0 15 300 15 minecraft:desert", failure(tr("commands.fillbiome.toobig", 32768, mc.Long(13 * 13 * 365)))) == []
         a.close()
         assert srv.stop() == 0
-        srv = Server(EXE, world=world)
+        srv = _started(world=world)
         b = srv.client()
         j = join(b, "Bob")
         ch = j["chunks"][(0, 0)]
@@ -539,7 +546,7 @@ def land_what_is_saved_can_be_copied():
     world, copy = tempfile.mkdtemp(prefix="world-saved-"), tempfile.mkdtemp(prefix="world-copy-")
     srv = other = None
     try:
-        srv = Server(EXE, world=world, autosave_seconds=1, chunk_unload_seconds=1)
+        srv = _started(world=world, autosave_seconds=1, chunk_unload_seconds=1)
         a = _land_start(srv)
 
         def regions() -> dict:
@@ -566,7 +573,7 @@ def land_what_is_saved_can_be_copied():
         a.mark_chat_read()
         shutil.rmtree(copy)
         shutil.copytree(world, copy, ignore=shutil.ignore_patterns("*.tmp"))        # (a file on its way: the players' are written as ever)
-        other = Server(EXE, world=copy)
+        other = _started(world=copy)
         b = other.client()
         j = join(b, "Bob")
         settle(b)
@@ -603,7 +610,7 @@ def land_what_has_left_is_saved_with_the_rest():
     world, copy = tempfile.mkdtemp(prefix="world-left-"), tempfile.mkdtemp(prefix="world-copy-")
     srv = other = None
     try:
-        srv = Server(EXE, world=world, chunk_unload_seconds=1)
+        srv = _started(world=world, chunk_unload_seconds=1)
         a = _land_start(srv)
         taken_to(srv, a, "Alice", 3000, -50, 3000, 2)
         run_command(a, "setblock 3000 -60 3000 gold_block")
@@ -624,7 +631,7 @@ def land_what_has_left_is_saved_with_the_rest():
         a.close()
         assert srv.stop() == 0
         srv = None
-        other = Server(EXE, world=copy)
+        other = _started(world=copy)
         other.console("forceload add 3000 3000")
         other.typed()
         assert _asked(other, "setblock 3000 -60 3000 gold_block") == "Could not set the block", "it is there already"
@@ -645,7 +652,7 @@ def land_a_save_that_fails_is_said_to_and_the_next_does_not():
     world = tempfile.mkdtemp(prefix="world-full-")
     srv = None
     try:
-        srv = Server(EXE, world=world)
+        srv = _started(world=world)
         a = _land_start(srv)
 
         def saved(line: str) -> dict:
@@ -680,7 +687,7 @@ def land_players_are_saved_while_saving_is_off():
     world = tempfile.mkdtemp(prefix="world-off-")
     srv = None
     try:
-        srv = Server(EXE, world=world, autosave_seconds=1)
+        srv = _started(world=world, autosave_seconds=1)
         a = _land_start(srv)
         change_mode(a, "gamemode survival")
         run_command(a, "summon oak_boat 4 -60 4")
@@ -706,7 +713,7 @@ def land_players_are_saved_while_saving_is_off():
         a.close()
         srv.wait_log("Alice left the game")
         assert srv.stop() == 0
-        srv = Server(EXE, world=world)
+        srv = _started(world=world)
         b = srv.client()
         join(b, "Bob")
         settle(b)
@@ -728,7 +735,7 @@ def land_players_are_saved_while_saving_is_off():
 def land_a_server_that_sleeps_saves_and_one_that_only_reads_does_not():
     """/save-all on the console of a server that nobody is on, and that is paused: it wakes for as long as that takes. And where the
     world is not written at all (elaine.json: saving.world) nobody is told that it was saved."""
-    srv = Server(EXE, pause_when_empty_seconds=1)
+    srv = _started(pause_when_empty_seconds=1)
     try:
         srv.wait_log("pausing")
         for line in ("save-all flush", "save-all"):
@@ -736,7 +743,7 @@ def land_a_server_that_sleeps_saves_and_one_that_only_reads_does_not():
             srv.console(line)
             srv.wait_log("Saved the game", since=since)
         assert srv.stop() == 0
-        srv = Server(EXE, options={"saving.world": "false", "saving.players": "false"})
+        srv = _started(options={"saving.world": "false", "saving.players": "false"})
         assert _asked(srv, "save-all") == "This server does not write its world"
         assert srv.stop() == 0
         srv = None

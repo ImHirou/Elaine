@@ -55,7 +55,7 @@ struct Game::Packs {
     static i32 reload(cmd::Invocation& in);
     static i32 schedule(cmd::Invocation& in);
     static i32 schedule_clear(cmd::Invocation& in);
-    // `=@packs_on`, `=@packs_off`, `=@scheduled` of the lines above in Game::fill_commands; false: another's list.
+    // `=@packs_on`, `=@packs_off`, `=@@scheduled` of the lines above in Game::fill_commands; false: another's list.
     static bool suggest(Game& g, std::string_view list, std::vector<std::string>& out);
     // FunctionCommand.SUGGEST_FUNCTION: the tags behind a '#', then the functions.
     static void suggest_functions(Game& g, std::string_view typed, std::vector<std::string>& out);
@@ -75,6 +75,7 @@ struct Game::Packs {
         u32 behind = 0;          // it waits for what was asked up to this one (Asked::id), and for nothing that is asked later
         u64 until_ms = 0;        // ...and no longer than to then (Game::tick_ms_); kNever: it is about packs
         u64 since_ms = 0;
+        u32 reading = 0;  // it waits for this one alone, which reads what it wants (reads_first; Asked::id)
     };
 
     std::shared_ptr<const packs::Repository> repository;  // never null
@@ -99,6 +100,13 @@ struct Game::Packs {
     static void ask(cmd::Invocation& in, std::unique_ptr<PackRequest> request, Asked asked);
     static void answer(Game& g, const Asked& asked, const PackWord& word);
     static void took(Game& g);
+    // `/place template` of one that takes long to read, as somebody typed it: a worker reads it, and the line - which is not done
+    // yet - waits for that as for what is asked of the packs, with whatever the same source types behind it. (A line of a
+    // function, of a block, behind `execute`, reads it where it stands: what comes next is to find it placed.)
+    struct Reading;
+    static bool reads_first(Game& g, const cmd::Source& source, std::string_view line);
+    static void read_work(base::Task& t);
+    static void read_done(base::Task& t);
     static void tell(Game& g, u32 pi, const packs::Parts& had);
     static void show_list(Game& g, const cmd::Source& source, u8 which);
     static bool pack_named(cmd::Invocation& in, std::string_view argument, bool enabling, std::string& out);

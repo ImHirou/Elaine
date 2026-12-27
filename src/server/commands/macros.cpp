@@ -42,18 +42,40 @@ bool read(std::string_view line, std::vector<std::string>& parameters, Template&
     }
     if (start == 0) return false;
     if (start != line.size()) out.segments.emplace_back(line.substr(start));
+    out.units.reserve(out.segments.size());
+    for (const std::string& s : out.segments) out.units.push_back(proto::utf16_length(s));
     return true;
 }
 
-bool fill(const Template& line, const std::vector<std::string>& values, std::string& out) {
+// (What each value is long is counted once, however often it stands in the line.)
+u32 fill(const Template& line, const std::vector<std::string>& values, std::string& out) {
     out.clear();
+    std::vector<u32> units(values.size(), ~0u);
+    u32 all = 0;
     for (usize i = 0; i < line.segments.size(); ++i) {
         out += line.segments[i];
-        if (i < line.variables.size()) out += values[line.variables[i]];
-        if (UNLIKELY(out.size() > kMostLine) && proto::utf16_length(out) > kMostLine)
-            return false;  // (a unit is a byte at least)
+        all += line.units[i];
+        if (i < line.variables.size()) {
+            const u32 which = line.variables[i];
+            if (units[which] == ~0u) units[which] = proto::utf16_length(values[which]);
+            out += values[which];
+            all += units[which];
+        }
+        if (UNLIKELY(all > kMostLine)) return all;
     }
-    return true;
+    return 0;
+}
+
+std::string too_long(u32 units, std::string_view line) {
+    // "line.subSequence(0, Math.min(512, 2000000))"
+    usize end = 0;
+    for (u32 n = 0; end < line.size() && n < 512; ++n) {
+        const u8 first = static_cast<u8>(line[end]);
+        end += first < 0x80 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
+        n += first >= 0xF0;
+    }
+    return "Command too long: " + std::to_string(units) +
+           " characters, contents: " + std::string(line.substr(0, std::min(end, line.size()))) + "...";
 }
 
 std::string text_of(nbt::Tag tag) {

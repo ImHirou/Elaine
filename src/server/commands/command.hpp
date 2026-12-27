@@ -18,7 +18,8 @@
 //     <name:type=a|b>     ...that the server suggests these words for, whatever its type would
 //                         (vanilla's `.suggests(...)` over a fixed list: "tick rate" offers 20)
 //     <name:type=@list>   ...or the texts of a list the game has at that moment ("pardon" offers who
-//                         is banned): it is asked for them by that name (Registry::Asked::list)
+//                         is banned): it is asked for them by that name (Registry::Asked::list). `=@@list`: these are held
+//                         against what is typed as identifiers are (suggestResource), not as words (suggest)
 //     (a|b|c)             one literal of several, each followed by the rest of the line
 //     @2<name:type>, @2word  one that asks for a permission level of its own, and all behind it: whoever has less has no such
 //                         node ("random value <range>" is anybody's, the sequence behind it a gamemaster's)
@@ -30,7 +31,8 @@
 //
 // A handler is a plain function and a pointer of its own - nothing a script could not hold:
 //
-//     i32 give(cmd::Invocation& in);   // > 0: how often it worked; 0: it failed (in.fail(...))
+//     i32 give(cmd::Invocation& in);   // what it came to: the int that vanilla's `.executes` returns, which `store result`,
+//                                      // `return run` and a command block go by. It failed where it said so (in.fail(...))
 //
 // It reads what was typed by name (in.integer("count"), in.has("hollow")), asks the game for
 // what a name stands for once the line runs (Game::select: "@e[type=item]" is whoever matches
@@ -38,12 +40,15 @@
 // a Lua plugin's command will be the same registration with one C trampoline as the handler
 // and the script's function as `user`.
 //
-// Everything here is a cold path - a line a person typed, rate-limited per player
-// (Game::on_chat_command) - and allocates as it pleases. Tick thread only.
+// To read a line is a cold path, and allocates as it pleases: one that a person types is rate-limited (Game::on_chat_command),
+// and one that a pack or a command block says over and over is read once (server/commands/kept_lines.hpp). To run one is not - a
+// pack runs thousands with every tick -: what a handler is given of it is names and pointers, and what nobody hears it does not
+// put into words (Invocation::heard). A game's thread only.
 #pragma once
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -498,6 +503,9 @@ struct Part {
     text::Text fault;
 };
 
+// What is wrong with a command: CommandSyntaxException, on its way to who says it (CommandSourceStack.handleError).
+using Fault = std::optional<text::Text>;
+
 // One line being run: the arguments it gave, by the names of the registration.
 struct Invocation {
     Game& game;
@@ -551,7 +559,8 @@ struct Invocation {
     // Whether somebody is told that: a function's lines are run by who is silent, thousands of them a tick - whoever is called
     // for each asks this before it puts anything into words. Not so either where `sendCommandFeedback` is off.
     bool heard(bool broadcast = true) const;
-    // The reason for returning 0. Returns 0, to be returned.
+    // The reason for returning 0. Returns 0, to be returned. (It is said when the command is over, behind what is told what it
+    // came to: vanilla throws it.)
     i32 fail(const text::Text& message);
     // A command ends in a failure (vanilla's CommandSyntaxException) where it said one: what a command block counts
     // as no success.
@@ -578,6 +587,7 @@ struct Invocation {
     // The entity the command is about is its source's, which is in another dimension: nothing was done here, and the command is
     // run there (Game::carry_out).
     bool away = false;
+    Fault fault = std::nullopt;  // what fail() was given, for who runs the line to say
 
   private:
     const Step* find(std::string_view name) const {

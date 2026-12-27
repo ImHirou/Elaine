@@ -4,7 +4,7 @@
 // numbers say that it may allocate as it does. And what a line of a data pack costs, which runs
 // thousands of them a tick ("run: ..."): there it may not. (A game is not here: a command that
 // does nothing stands for what a line does, and what is measured is all the rest. The whole of
-// it, beside vanilla's, is tools/vanilla/function_speed.py's.)
+// it, beside vanilla's, is tools/vanilla/record_steps/engine_speed.py's.)
 #include <memory>
 #include <string>
 #include <string_view>
@@ -61,12 +61,15 @@ struct Idle {
     u32 called() const { return 1; }
     Types::Body function(u32, const Types::Source&, bool) {
         text::Text why;
-        return lines.function(0, {}, why);
+        std::string thrown;
+        return lines.function(0, {}, why, thrown);
     }
     Types::Source inner(Types::Source source) const { return source.silent = true, source; }
     bool hears(const Types::Source&) const { return false; }
     void report(Write&, const Types::Source&, const Types::Body&) {}
     void write(Write&, bool, i32) {}
+    void say_wrong(const Types::Source&) {}
+    bool stops(usize) { return false; }
     void out_of_commands() {}
     void out_of_room() {}
 
@@ -93,11 +96,12 @@ void run_benchmarks() {
     KeptLines lines(r, packs);
     cmd::Error error;
     text::Text why;
+    std::string thrown;
 
     Idle idle(lines);
     cmd::Source source;
     source.level = cmd::kGamemasters;
-    const KeptLines::Body hundred = lines.function(0, {}, why);
+    const KeptLines::Body hundred = lines.function(0, {}, why, thrown);
     bench("run: a function of a hundred lines", 100, "M lines/s", [&] {
         idle.queue.begin(hundred, source);
         idle.queue.run(65536, 65536);
@@ -128,10 +132,10 @@ void run_benchmarks() {
         given[i].parse(tags[i]);
     }
     bench("macro: a line filled in as before", 1, "M lines/s",
-          [&] { g_sink += lines.function(1, given[0].root(), why)->size(); });
+          [&] { g_sink += lines.function(1, given[0].root(), why, thrown)->size(); });
     u32 turn = 0;
     bench("macro: a line filled in anew, and read", 1000, "k lines/s",
-          [&] { g_sink += lines.function(1, given[++turn & 15].root(), why)->size(); });
+          [&] { g_sink += lines.function(1, given[++turn & 15].root(), why, thrown)->size(); });
 
     Scoreboard board;
     {

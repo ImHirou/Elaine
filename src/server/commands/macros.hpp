@@ -18,13 +18,17 @@ inline constexpr u32 kMostLine = 2'000'000;  // CommandFunction.checkCommandLine
 struct Template {
     std::vector<std::string> segments;
     std::vector<u32> variables;
+    std::vector<u32> units;  // of each segment, its length in UTF-16 units
 };
 // StringTemplate.fromString, of a line without its '$'. A variable that is new is one more of `parameters` (FunctionBuilder.
 // getArgumentIndex). False: no variable, one that does not end, or one of a name that none can have.
 bool read(std::string_view line, std::vector<std::string>& parameters, Template& out);
 
-// StringTemplate.substitute. False: it comes to more than a line may have.
-bool fill(const Template& line, const std::vector<std::string>& values, std::string& out);
+// StringTemplate.substitute. Nought - or how long the line had become, in UTF-16 units, when that was more than one may have:
+// `out` is what there was of it by then.
+u32 fill(const Template& line, const std::vector<std::string>& values, std::string& out);
+// CommandFunction.checkCommandLineLength, of one that had become so long: what it throws.
+std::string too_long(u32 units, std::string_view line);
 
 // MacroFunction.stringify: what a variable is filled in with. A text is itself, without quotes; a number has no letter behind it,
 // and a fraction fifteen digits at the most (base::java_decimal); anything else is as it is written in SNBT.

@@ -417,7 +417,7 @@ void Game::detector_neighbor_changed(BlockState state, const BlockInfo& info, Bl
         case block_kind::kBell: bell_neighbor_changed(state, info, pos); break;             // server/blocks/bells.cpp
         case block_kind::kCommandBlock: command_block_neighbor_changed(state, pos); break;  // server/blocks/command_blocks.cpp
         case block_kind::kTestBlock:
-        case block_kind::kStructureBlock: game_master_neighbor_changed(state, info, pos); break;  // server/blocks/game_master.cpp
+        case block_kind::kStructureBlock: game_master_neighbor_changed(info, pos); break;  // server/blocks/game_master.cpp
         case block_kind::kNoteBlock: {  // NoteBlock.neighborChanged: a signal that arrives plays it
             const bool signal = has_neighbour_signal(pos);
             const bool powered = (state - note::kFirst) % 2 == 0;

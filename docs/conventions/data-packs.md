@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **functions and
-their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers)**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
 
 ## Where things are
 
@@ -16,6 +16,7 @@ their tags, loot tables and what they are made of (predicates, item modifiers, s
 | `src/server/packs/functions.*`, `json.*`, `pattern.*` | A function's lines and the tags of functions; JSON, and the tag it stands for; Java's regular expressions |
 | `src/server/packs/resources.*` | **`packs::Resources`: everything under `data/` of the packs that are on, laid over one another.** The one place that knows of order, overlays and filters |
 | `src/server/packs/kinds.*` | The folders vanilla reads, at which moment each, and whether this server does |
+| `src/server/packs/templates.*` | Where the templates of `structure/` lie; read by whoever keeps them (`server/templates.hpp`, `game-tests.md`) |
 | `src/server/packs/allowance.hpp` | `Allowance`: what one reading may cost, in bytes read, bytes kept and steps of work; asked in every loop whose length a pack decides |
 | `src/server/packs/reader.*` | `read_library`: what the start and every `/reload` make of a `Resources` |
 | `src/server/packs/start.*` | The start: `find_packs`, `read_once`, `read_first` |
@@ -79,7 +80,7 @@ warning. A row that is there and not read is counted in one line a pack ("The da
 
 ## What is read
 
-`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, at any depth, in every
+`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `structure/*.nbt`, at any depth, in every
 namespace.
 
 - **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
@@ -91,6 +92,8 @@ namespace.
 - **A table, a predicate or a modifier that is wrong** is a registry that cannot be loaded: a reload fails ("Reload failed; keeping old data"), and all stays as it was. At the start it is left out
   and named; vanilla does not start then.
 - An item modifier or a slot source that is a list is wrong, though what somebody types may be one (`LootItemFunctions.TYPED_CODEC`, `SlotSources.TYPED_CODEC`).
+- **A structure is listed and not opened** (`Library::templates`): it is read when somebody first asks for it, out of its file as that is then, whatever version wrote it (`game-tests.md`, "By name"). So one
+  that is broken fails no reload, and an archive with structures stays open for as long as the library that has them. World generation places the jar's still.
 - **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does. So does a filter that
   takes away what one of the jar's own still names.
 - **A line of a function may name what the same packs hold** (`loot spawn ~ ~ ~ loot my:table`): the registry the lines are read by has the library that is being made (`cmd::Registry::names_of`), never a game's - which is
@@ -118,6 +121,7 @@ lines of whoever asked, and every line about packs by whomever (`reload`, `datap
 (`Packs::waits`). `/stop` waits for nothing, and **a line that is not about packs for two seconds at the most**: a `/ban` does not hang on what somebody has put into a pack. A player has 32 waiting at the most, the
 console a thousand. Who goes to another dimension has its lines with it (`send_along`): they are done there when the hub says that all that was asked before is (`PackRequest::kWait`). Those of a player who has left
 are not done, and the log says so; what still waits when the server stops is done or named as every last line is (`Game::run_last_lines`).
+`/place template` of a large structure that is not in memory waits in the same way, for the worker that reads it (`Packs::reads_first`), and what the same source types behind it waits for the line.
 **Whoever has another way in for typed lines asks `Packs::waits` first.** (What comes by RCON is the console's, and is answered when its line is done: its listener waits with it.)
 
 `/datapack list` and `create` ask the disk, so they are answered when a worker has looked: a loop or more later. What they return is what was known when they were run. Where nobody is shown the answer (a function that

@@ -1116,7 +1116,9 @@ void Hub::watch_loops(u64 now) {
         if (l.stopped || loops == 0) continue;  // (it has not begun: it opens its world)
         const u32 d = dimension_of(game);
         const std::string_view name = d < kDimensionCount ? kDimensions[d].name : std::string_view("a game");
-        if (loops != l.loops || l.moved_ns == 0 || (paused_ && l.waiting)) {
+        // (One that stands for another one's run hangs in nothing, and hears what is said meanwhile: the one whose run it is
+        // does.)
+        if (loops != l.loops || l.moved_ns == 0 || (paused_ && l.waiting) || box_.stands_for_another(game)) {
             if (l.stands) LOG_INFO("%.*s ticks again", static_cast<int>(name.size()), name.data());
             l.loops = loops;
             l.moved_ns = now;
@@ -1134,6 +1136,7 @@ void Hub::watch_loops(u64 now) {
 void Hub::begin_stop() {
     if (stopping_) return;
     stopping_ = true;
+    shared_.stop();
     packs_.stop();
     for (usize i = 0; i < joining_.size();) {
         Joining& j = joining_[i];

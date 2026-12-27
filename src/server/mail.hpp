@@ -242,6 +242,7 @@ class Mail {
         // stands does not count on (docs/conventions/dimensions.md, "Stopping, and a game that stands").
         void looped() { mail_->looped_[owner_].value.fetch_add(1, std::memory_order_relaxed); }
         u32 loops_of(u32 owner) const { return mail_->looped_[owner].value.load(std::memory_order_relaxed); }
+        bool stands_for_another(u32 owner) const { return mail_->floor_.state(owner) == Floor::kListens; }
         // ...and how many entities it has, its players among them, said once a loop: a command whose selector
         // could name something of another game asks that game only if it has anything (server/commands/errands.cpp).
         void holds(u32 entities) { mail_->held_[owner_].value.store(entities, std::memory_order_relaxed); }

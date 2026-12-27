@@ -1538,11 +1538,10 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             if (lower(n.name).starts_with(typed)) offer(start, n.name);
         } else if (n.offers.size() == 1 && n.offers[0].starts_with('@')) {  // ...suggest(Iterable<String>): a list of the game's
             asked.clear();
-            if (ask) ask(ctx, {n.type, context, typed, std::string_view(n.offers[0]).substr(1)}, asked);
+            const bool ids = n.offers[0].starts_with("@@");  // ...or suggestResource
+            if (ask) ask(ctx, {n.type, context, typed, std::string_view(n.offers[0]).substr(ids ? 2 : 1)}, asked);
             for (const std::string& text : asked)
-                // (An identifier is held against what is typed as one: suggestResource.)
-                if (n.type == Type::kIdentifier ? suggests_resource(typed, text) : matches_sub_str(typed, lower(text)))
-                    offer(start, text);
+                if (ids ? suggests_resource(typed, text) : matches_sub_str(typed, lower(text))) offer(start, text);
         } else if (!n.offers.empty()) {  // SharedSuggestionProvider.suggest(String[]), in place of the type's own
             for (const std::string& word : n.offers)
                 if (matches_sub_str(typed, lower(word))) offer(start, word);

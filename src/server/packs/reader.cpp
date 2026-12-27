@@ -15,6 +15,7 @@
 #include "server/packs/functions.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
+#include "server/packs/templates.hpp"
 
 namespace server::packs {
 
@@ -201,6 +202,7 @@ std::shared_ptr<const Library> read_library(const Resources* packs, const Compil
     read_registries(all, *out, broken);
     read_functions(all, lines, *out);
     read_function_tags(all, *out);
+    out->templates = read_templates(all);
     if (all.may().over()) return nullptr;
     if (last) out->parts = parts_of(*last, *out);
     const auto count = [](const auto& of) {  // (without those that are the jar's)

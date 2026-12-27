@@ -342,9 +342,9 @@ bool Game::perform_command(State&& state, From&& source_of) {
         // while it tracks its output.
         if (!c->track_output) source.told = cmd::Source::kNobody;
         // performPrefixedCommand: a slash in front is no part of the command.
-        std::string line = c->command;
-        if (!line.empty() && line[0] == '/') line.erase(0, 1);
-        const i32 succeeded = run_command(source, line, true).count;
+        std::string_view line = c->command;
+        if (line.starts_with('/')) line.remove_prefix(1);
+        const i32 succeeded = run_command(source, line, true, &c->read).count;
         c = state();  // (what the command did may have moved the entries - or taken it away)
         if (!c) return true;
         // (its callback: "if (success) successCount++", once for each source of a line that has forked - of what the command

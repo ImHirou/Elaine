@@ -4,6 +4,7 @@
 //
 //   server/commands/run.cpp        who begins one; the command at the end of a line; what a callback writes
 //   server/commands/execute.cpp    the stages of `/execute`
+//   server/commands/whom.cpp       ...whom a selector in one of them names, and whose scores
 //   server/commands/conditions.cpp ...and what `if` and `unless` ask, in front of a line or as all there is to it
 //   server/commands/functions.cpp  `/function`: which functions, with what arguments, and what is said of them
 //
@@ -48,26 +49,33 @@ struct Game::Run {
         bool result = false;
         bool quiet = false;  // kScores: nobody hears of the line, and the players are told of the score as the loop ends
         u8 game = 0;         // kData: the dimension the target is in
+        // kData: the target. An entity by its UUID as well, for another may have its slot by then; a storage is `words`.
+        DataTarget::Kind of = DataTarget::kStorage;
+        u32 slot = 0;
+        proto::BlockPos pos{};
+        Uuid who{};
         Outcome* came = nullptr;
-        cmd::Source source;
-        KeptLines::Body function;
         KeptLines::Line line;  // `part` is one of its
         const KeptLine::Part* part = nullptr;
         std::string words;
         std::vector<u32> ends;
         usize* held = nullptr;  // Run::names_held_, of which `words` is a part
-        DataTarget target;
-        Uuid who{};  // ...of the entity: another may have its slot by then
+        // kSays. (Of a line that somebody typed: a source is as large as all the rest.)
+        struct Says {
+            cmd::Source source;
+            KeptLines::Body function;
+        };
+        std::unique_ptr<Says> says;
         std::string_view objective() const { return std::string_view(words).substr(0, ends[0]); }
         void clear() {
-            if (kind == kSays) source = {}, function = {};
+            if (kind == kSays) says.reset();
             if (kind == kBar || kind == kData) line = {}, part = nullptr;
             kind = kNothing;
             came = nullptr;
             if (held) *held -= words.size(), held = nullptr;
             words.clear();
             ends.clear();
-            if (UNLIKELY(words.capacity() > 4096)) words = {}, ends = {};
+            if (UNLIKELY(words.capacity() > 256)) words = {}, ends = {};
         }
     };
     struct Types {
@@ -85,7 +93,7 @@ struct Game::Run {
     // of that, behind the command that runs now, and nothing has been done of it when this returns.
     //
     // Commands.performCommand. `wanted`: somebody asks what comes of it.
-    Outcome line(const cmd::Source& source, std::string_view words, bool wanted);
+    Outcome line(const cmd::Source& source, std::string_view words, bool wanted, ReadLine* beside);
     void call(u32 function, const cmd::Source& source);  // ServerFunctionManager.execute (Game::run_functions): by its place
     void begin(Begun&& what);
     // What vanilla's own code throws where nobody expects it to: all of the run is over.
@@ -95,6 +103,11 @@ struct Game::Run {
     bool modify(const KeptLines::Line& line, u32 stage, std::vector<Runner>& who, const Runner& original, bool forked,
                 usize most);
     run::Came command(const KeptLines::Line& line, const cmd::Source& source, bool forked, bool wanted);
+    void say_wrong(const cmd::Source& source) {
+        if (LIKELY(!fault)) return;
+        g.command_failure(source, *fault);
+        fault.reset();
+    }
     bool functions(const KeptLines::Line& line, u32 stage, const cmd::Source& source, bool forked);
     u32 called() const { return static_cast<u32>(called_.size()); }
     KeptLines::Body function(u32 i, const cmd::Source& source, bool forked);
@@ -107,6 +120,14 @@ struct Game::Run {
     bool hears(const cmd::Source& source) const { return !source.silent; }
     void report(Write& w, const cmd::Source& source, const KeptLines::Body& function);
     void write(Write& w, bool success, i32 result);
+    // The server stops, and what a run is at is not waited for: a pack may have made it as long as it likes. And one that holds
+    // the tick for ten seconds is told of, once: whose clients time out wants to know why.
+    bool stopping() const { return g.shared_.stopping() && !last; }
+    bool stops(usize work) {
+        if (stopping()) return stopped(), true;
+        if (UNLIKELY((worked_ += work) >= kWorkALook)) look_at_the_clock();
+        return false;
+    }
     void out_of_commands();
     void out_of_room();
 
@@ -127,7 +148,9 @@ struct Game::Run {
     usize names_held_ = 0;  // see kMostNames
     Queue queue{*this};
     bool running = false;
+    bool last = false;   // the server stops, and this game does what it still has to (Game::run_last_lines)
     std::string broken;  // broke()
+    Fault fault;         // what is wrong with the command that was run last, for say_wrong
     // This game does something for another one's run: what is begun meanwhile goes there. Null: it does not.
     std::vector<Begun>* begun = nullptr;
     struct ForAnother {
@@ -143,6 +166,14 @@ struct Game::Run {
 
   private:
     void go();
+    void empty_all();
+    void stopped();
+    void look_at_the_clock();
+    // So many commands, or sources of a stage, between two looks at the clock: some fifty microseconds of the least there is.
+    static constexpr usize kWorkALook = 1024;
+    usize worked_ = 0;
+    u64 began_ns_ = 0;
+    bool told_of_ = false;
 
     // ---- the stages (server/commands/execute.cpp)
     // Somebody a stage has found - whom its selector names, whose owner is asked for -, for the source at `of`: what of them
@@ -151,24 +182,40 @@ struct Game::Run {
         entity::Handle entity = 0;
         Uuid uuid{};
         double x = 0, y = 0, z = 0;
+        u64 listed = 0;  // of a player: Player::listed_ns
         float yaw = 0, pitch = 0, eyes = 0;
         u32 of = 0;
         u8 game = 0;
         bool player = false;
     };
+    struct Piece {  // what one game says of whom one source's selector names there: these, drawn of `all`
+        const Whom* at = nullptr;
+        u32 n = 0, all = 0;
+    };
+    struct SelvesThere;
     struct WhomThere;
+    struct AnybodyThere;
     struct RelatedThere;
     struct Away;  // somebody a UUID means, who is not where it is known
     static Whom whom_at(const Game& g, u32 row, u32 of);
+    static Whom whom_at(const Game& g, const Gone& gone, u32 of);
+    static u32 names_here(Game& g, const cmd::Selector& sel, const cmd::Source& s, u32 of, bool whole, std::vector<u32>& slots,
+                          std::vector<Whom>& out);
+    static void selves_there(Game& g, SelvesThere& ask);
     static void whom_there(Game& g, WhomThere& ask);
+    static void anybody_there(Game& g, AnybodyThere& ask);
     static void related_there(Game& g, RelatedThere& ask);
     static void find_there(Game& g, std::vector<Away>& ask);
     // EntityArgument.getOptionalEntities, for each of `who`: one's behind the other's, in the order each names them. No more than
     // `most` (and then not all).
     void whom(const cmd::Selector& sel, std::span<const Runner> who, usize most, std::vector<Whom>& out);
-    void whom_everywhere(const cmd::Selector& sel, std::span<const Runner> who, usize most, std::vector<Whom>& out);
-    // ...of one: is there anybody?
-    bool anybody(const cmd::Selector& sel, const Runner& who);
+    void selves(std::span<const Runner> who, std::vector<Whom>& out);
+    usize lot_of(const cmd::Selector& sel, std::span<const Runner> who, u32 first, bool whole, usize most,
+                 std::vector<Whom>& out);
+    void put_together(const cmd::Selector& sel, const cmd::Source& s, std::span<const Piece> pieces, bool whole, u32 of,
+                      std::vector<Whom>& out);
+    // ...is there anybody, for each of them? In answers_.
+    void anybody(const cmd::Selector& sel, std::span<const Runner> who);
     void related(cmd::Relation how, std::span<const Runner> who, std::vector<Whom>& out);
     void anchored(const cmd::Source& s, double (&out)[3]);  // EntityAnchorArgument.Anchor.apply(source)
     static void face(cmd::Source& s, const double (&from)[3], double x, double y, double z);  // CommandSourceStack.facing
@@ -196,7 +243,7 @@ struct Game::Run {
     };
     static void store_there(Game& g, DataThere& there);
     // ArgProvider.access: what an argument of `/data` means - `v`: its value, by whose type it is an entity's, a block's or a
-    // storage's. Null: `target` in the game `game`, `who` of an entity.
+    // storage's. Null: `target` in the game `game`, `entity` of one.
     const text::Text* target_of(const cmd::Value& v, const Runner& who, DataTarget& target, u8& game, Uuid& entity);
 
     bool quick(const KeptLine& line, const cmd::Source& source, run::Came& came);  // (server/commands/quick.cpp)
@@ -208,6 +255,7 @@ struct Game::Run {
     void consider(const KeptLines::Line& line, u32 stage, std::span<Runner> who, text::Text* why, i32* count);
     void ask_scores(const KeptLine::Part& part, std::span<const Runner> who, text::Text* why);
     void ask_them(const KeptLines::Line& line, u32 stage, std::span<Runner> who, text::Text* why, i32* count);
+    void ask_some(const KeptLines::Line& line, u32 stage, std::span<Runner> who, Answer* answers, text::Text* why, i32* count);
     struct OfThem;
     static void of_them_there(Game& g, OfThem& ask);
     static Answer regions(Game& g, proto::BlockPos start, proto::BlockPos end, proto::BlockPos to, bool masked, text::Text* why,
@@ -220,14 +268,18 @@ struct Game::Run {
     struct ArgumentsThere {
         DataTarget target;
         const nbt::Path* path = nullptr;
-        base::ByteBuf* out = nullptr;  // (answered) the compound, in the network form
+        std::span<const std::string> names;  // what is asked for: of a compound of megabytes a macro wants a word or two
+        base::ByteBuf* out = nullptr;        // (answered) the compound with those of them it has, in the network form
         bool found = false;
         text::Text why;
     };
     bool arguments_of(const KeptLine::Part& part, const cmd::Source& source, text::Text& why);
     static void arguments_there(Game& g, ArgumentsThere& ask);
-    // What functions() has found, until the last of them is asked for.
-    std::vector<u32> called_;  // by their places in the library
+    // What functions() has found, until the last of them is asked for: by their places in the packs it has found them in, which
+    // are kept with them - to find out what they are given another game may have to be waited for.
+    std::vector<u32> called_;
+    std::shared_ptr<const packs::Library> called_of_;
+    std::vector<std::string> wants_;  // what their macros ask for, by name
     bool called_by_line_ = false;
     base::ByteBuf given_;
     nbt::Doc given_doc_;

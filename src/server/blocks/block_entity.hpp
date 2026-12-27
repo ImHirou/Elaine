@@ -27,6 +27,7 @@
 #include "item/stack.hpp"
 #include "server/blocks/spawn_data.hpp"
 #include "server/blocks/trial_config.hpp"
+#include "server/commands/read_line.hpp"
 #include "world/block.hpp"
 
 namespace server {
@@ -160,6 +161,7 @@ struct Hive {
 struct CommandBlockState {
     u32 gadget = ~0u;  // its Gadget; ~0: a free entry
     std::string command;
+    ReadLine read;                // ...as it was last read
     i32 success = 0;              // successCount: what a comparator reads, and a conditional block behind it
     bool track_output = true;     // trackOutput
     std::vector<u8> last_output;  // lastOutput, a text as a tag of its own (type, payload); none: empty

@@ -86,7 +86,7 @@ TEST(PackCommands, TheArgumentAsAClientIsSentIt) {
 
 TEST(PackCommands, WhatIsScheduledIsOfferedAsIdentifiersAre) {
     cmd::Registry r;
-    r.add("schedule clear <function:identifier=@scheduled>", cmd::kAll, &nothing);
+    r.add("schedule clear <function:identifier=@@scheduled>", cmd::kAll, &nothing);
     const auto ask = [](void*, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
         EXPECT_EQ(asked.list, "scheduled");
         out = {"x:foo/bar", "minecraft:other"};
