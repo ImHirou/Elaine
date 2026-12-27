@@ -502,12 +502,14 @@ def ocelot_trusts_who_feeds_it(srv: Server):
 
 @test()
 def ocelot_stalks_a_chicken(srv: Server):
-    """An ocelot goes for a chicken on its belly - its pose, by which its client draws it - and runs the last four blocks (OcelotAttackGoal,
+    """An ocelot goes for a chicken on its belly - its pose, by which its client draws it - and runs or leaps the last four blocks (OcelotAttackGoal,
     Ocelot.customServerAiStep). While it stalks redstone ore does not light under it and a sculk sensor it goes by does not hear it
     (isSteppingCarefully), and where it runs both do."""
     a = monster_start(srv)
     x, y, z = SPAWN
-    chicken = _mob(a, "kChicken", f"summon chicken {x + 13} {y} {z} {{{CAT_STANDS}}}")
+    # (It stays when it is hit: thrown a block and a half from the ocelot it would be out of its reach and too near to be walked to.)
+    stays = '{id:"minecraft:knockback_resistance",base:1d}'
+    chicken = _mob(a, "kChicken", f"summon chicken {x + 13} {y} {z} {{attributes:[{NO_SPEED_ATTRIBUTE},{stays}],OnGround:1b}}")
     ocelot = _mob(a, "kOcelot", f'summon ocelot {x + 2} {y} {z} {{OnGround:1b}}')
     # One look in five finds it. (It may stroll first: it is put back.)
     assert _until(a, lambda: "OcelotAttackGoal" in _running(a, ocelot), 200) is not None, _running(a, ocelot)
@@ -521,7 +523,8 @@ def ocelot_stalks_a_chicken(srv: Server):
     lit, ran, heard = set(), False, False
     for _ in range(400):
         told = step_game(a, 1)
-        ran = ran or bool(ocelot.data.get(D_FLAGS, (BYTE, 0))[1] & 0x08)
+        # (Or it leaps, once in five looks from four blocks off: LeapAtTargetGoal. Where it comes down is heard as well.)
+        ran = ran or bool(ocelot.data.get(D_FLAGS, (BYTE, 0))[1] & 0x08) or ocelot.pos[1] > y
         lit |= {pos for pos, state in told.items() if pos[1] == by - 1 and state == unlit - 1}
         if ear in told and not heard:       # (its phase: active)
             assert ran, "heard while it stalked"
