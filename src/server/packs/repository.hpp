@@ -3,8 +3,10 @@
 // MinecraftServer.configurePackRepository, DataPackConfig) - docs/conventions/data-packs.md.
 //
 // What this server is made of is a pack like any other to a client: "vanilla", which cannot be switched off here, for its recipes
-// and its loot are tables of the program. The three that hold a feature nobody has yet ("minecart_improvements"...) are there and
-// refused, as in a vanilla world that was not made with them.
+// and its loot are tables of the program. The three that hold a feature ("minecart_improvements"...) are there and refused, as in
+// a vanilla world that was not made with them. One of them, "trade_rebalance", is nothing but files, and a world may be made with
+// it
+// (`initial-enabled-packs`), or come from vanilla with it.
 //
 // A Repository is made whole - by whoever opens the world, later by a worker - and never changed once it is handed on: the hub
 // and every game have the same one (server/packs/keeper.hpp).
@@ -34,9 +36,10 @@ class Resources;  // server/packs/resources.hpp
 
 inline constexpr std::string_view kVanilla = "vanilla";  // what the program holds: server/packs/own.hpp has its files
 
-// DataPackConfig: what a world keeps of it - which are on, the lowest first, and which there were and were not.
+// WorldDataConfiguration: what a world keeps of it - which are on, the lowest first, and which there were and were not
+// (DataPackConfig); and which features it was made with (`enabled_features`), beyond "minecraft:vanilla", which each has.
 struct Config {
-    std::vector<std::string> enabled{std::string(kVanilla)}, disabled;
+    std::vector<std::string> enabled{std::string(kVanilla)}, disabled{}, features{};
     bool operator==(const Config&) const = default;
 };
 
@@ -49,17 +52,21 @@ struct Pack {
     std::string path;                             // where it lies: a folder, or an archive; of one that is built in nothing
     bool archive = false;
 
+    // The program has its files, and they are not its tables: a feature's (server/packs/own.hpp, feature_files).
+    bool of_a_feature() const { return source == kFeature; }
+
     // Pack.getChatLink: "[my_pack (world)]" - green where it is on, red where not -, what it says of itself under the mouse, and
     // its name for the line that is being typed.
     text::Text link(bool enabled) const;
 };
 
-// There is nothing among them that lies in a world's folder: what they hold is what the program does.
+// There is nothing among them that lies in a world's folder, and no feature: what they hold is what the program does.
 bool only_own(const std::vector<Pack>& packs);
 
 struct Repository {
     std::vector<Pack> available;        // by id
     std::vector<std::string> selected;  // the lowest first: what stands behind lies over what stands before
+    std::vector<std::string> features;  // the world's: Config::features
 
     const Pack* pack(std::string_view id) const;  // null: there is none
     bool on(std::string_view id) const;
@@ -95,8 +102,9 @@ std::vector<Pack> discover(const Place& place, const std::atomic<bool>* give_up 
 void reload(Repository& all, const Place& place, const std::atomic<bool>* give_up = nullptr);
 
 // configurePackRepository: which are on as a world is opened, of what it was kept with. One it has not seen is switched on, above
-// the others. `safe`: vanilla's alone (`--safeMode`).
-void configure(Repository& all, const Config& kept, bool safe);
+// the others. `safe`: vanilla's alone (`--safeMode`). `anew`: initMode, a world that is being made: it has the features that its
+// packs ask for; any other has those it was made with, and the packs that hold them are on.
+void configure(Repository& all, const Config& kept, bool safe, bool anew = false);
 
 // ReloadCommand.discoverNewPacks: those that are on, and above them those that the world has never seen.
 std::vector<std::string> with_new(const Repository& all, const Config& kept);

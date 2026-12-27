@@ -477,6 +477,10 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, key);
         for (const std::string& id : *ids) yyjson_mut_arr_append(list, text_value(id));
     }
+    if (!kept.packs.features.empty()) {
+        yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, "features");
+        for (const std::string& flag : kept.packs.features) yyjson_mut_arr_append(list, text_value(flag));
+    }
     if (!kept.scheduled.empty()) {
         yyjson_mut_val* events = yyjson_mut_obj_add_arr(doc, root, "scheduled_events");
         for (const ScheduledFunction& s : kept.scheduled) {

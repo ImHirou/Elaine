@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
     shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 
     std::atomic<u32> online{0};
-    shared.burst().open(world.once.told, s.compression_threshold);
+    shared.burst().open(world.once.told, s.compression_threshold, world.kept.packs.features);
     if (auto told = shared.burst().made(*world.packs.library, err)) {
         shared.burst().set(std::move(told));
     } else {

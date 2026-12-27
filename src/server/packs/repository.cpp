@@ -195,7 +195,7 @@ Text Pack::link(bool enabled) const {
 }
 
 bool only_own(const std::vector<Pack>& packs) {
-    return std::all_of(packs.begin(), packs.end(), [](const Pack& p) { return p.path.empty(); });
+    return std::all_of(packs.begin(), packs.end(), [](const Pack& p) { return p.path.empty() && !p.of_a_feature(); });
 }
 
 const Pack* Repository::pack(std::string_view id) const {
@@ -214,7 +214,7 @@ std::vector<Pack> Repository::those(const std::vector<std::string>& ids) const {
 }
 
 Config Repository::config() const {
-    Config out{selected, {}};
+    Config out{selected, {}, features};
     for (const Pack& p : available)
         if (!on(p.id)) out.disabled.push_back(p.id);
     return out;
@@ -253,15 +253,46 @@ void reload(Repository& all, const Place& place, const std::atomic<bool>* give_u
     std::erase_if(all.selected, [&](const std::string& id) { return !all.pack(id); });
 }
 
-void configure(Repository& all, const Config& kept, bool safe) {
-    all.selected.clear();
-    if (safe) {
-        all.selected.emplace_back(kVanilla);
-        return;
-    }
+void configure(Repository& all, const Config& kept, bool safe, bool anew) {
     const auto listed = [](const std::vector<std::string>& ids, std::string_view id) {
         return std::find(ids.begin(), ids.end(), id) != ids.end();
     };
+    // The features a pack may ask for; and behind the packs, those the world has: what it was made with, and - of one that is
+    // being made - what they do ask for.
+    std::vector<std::string> allowed;
+    all.selected.clear(), all.features.clear();
+    if (anew)
+        allowed.assign(std::begin(kFeaturesThereAre), std::end(kFeaturesThereAre));
+    else
+        for (const std::string& flag : kept.features) {
+            if (flag == kFeatureFlags[0] || listed(allowed, flag)) continue;
+            if (feature_is_here(flag))
+                allowed.push_back(flag);
+            else
+                LOG_WARN("The world was made with the feature %s, which this server does not have: it goes on without",
+                         flag.c_str());
+        }
+    const auto take_features = [&] {
+        if (!anew) all.features = allowed;
+        for (const Pack& p : all.available) {
+            // enableForcedFeaturePacks
+            const bool forced = !anew && !all.on(p.id) && p.of_a_feature() && missing_features(p.features, allowed).empty() &&
+                                std::none_of(all.available.begin(), all.available.end(), [&](const Pack& other) {
+                                    return all.on(other.id) && missing_features(p.features, other.features).empty();
+                                });
+            if (forced) {
+                LOG_INFO("Found feature pack ('%s') for requested feature, forcing to enabled", p.id.c_str());
+                all.selected.push_back(p.id);
+            }
+            if (!all.on(p.id)) continue;
+            for (const std::string& flag : p.features)
+                if (flag != kFeatureFlags[0] && !listed(all.features, flag)) all.features.push_back(flag);
+        }
+    };
+    if (safe) {
+        all.selected.emplace_back(kVanilla);
+        return take_features();
+    }
     for (const std::string& id : kept.enabled) {
         if (!all.pack(id))
             LOG_WARN("Missing data pack %s", id.c_str());
@@ -271,7 +302,7 @@ void configure(Repository& all, const Config& kept, bool safe) {
     for (const Pack& p : all.available) {
         if (listed(kept.disabled, p.id)) continue;
         const bool is_on = all.on(p.id);
-        const std::string missing = missing_features(p.features);
+        const std::string missing = missing_features(p.features, allowed);
         if (!is_on && p.source != Pack::kFeature) {  // PackSource.shouldAddAutomatically
             if (missing.empty()) {
                 LOG_INFO("Found new data pack %s, loading it automatically", p.id.c_str());
@@ -291,6 +322,7 @@ void configure(Repository& all, const Config& kept, bool safe) {
         LOG_INFO("The data pack vanilla is part of this server, and is on");
         all.selected.emplace(all.selected.begin(), kVanilla);
     }
+    take_features();
 }
 
 std::vector<std::string> with_new(const Repository& all, const Config& kept) {

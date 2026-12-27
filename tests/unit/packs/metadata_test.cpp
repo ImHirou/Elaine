@@ -124,11 +124,13 @@ TEST(PackMetadata, FeaturesAndTheDescription) {
         "\"features\":{\"enabled\":[\"minecraft:minecart_improvements\",\"vanilla\"]}}");
     ASSERT_TRUE(r.is_one);
     EXPECT_EQ(r.said.features, (std::vector<std::string>{"minecraft:minecart_improvements", "minecraft:vanilla"}));
-    EXPECT_EQ(missing_features(r.said.features), "minecraft:minecart_improvements");
-    EXPECT_EQ(missing_features({"minecraft:vanilla"}), "");
+    EXPECT_EQ(missing_features(r.said.features, {}), "minecraft:minecart_improvements");
+    EXPECT_EQ(missing_features(r.said.features, {"minecraft:minecart_improvements"}), "");
+    EXPECT_EQ(missing_features({"minecraft:vanilla"}, {}), "");
     // (In the order of a HashSet, whatever the file's is.)
     EXPECT_EQ(missing_features({"minecraft:minecart_improvements", "minecraft:trade_rebalance", "minecraft:vanilla",
-                                "minecraft:redstone_experiments"}),
+                                "minecraft:redstone_experiments"},
+                               {}),
               "minecraft:redstone_experiments, minecraft:trade_rebalance, minecraft:minecart_improvements");
     EXPECT_EQ(text::Text::encoded(r.said.description).plain(), "ab");
 }

@@ -297,9 +297,10 @@ there, though the jar's own files in these folders use four; features will ask t
 - JSON becomes the tag that `JsonOps` over `NbtOps` makes of it, and is read by what reads the same thing typed as SNBT: `read_loot_table`, `read_loot_condition`,
   `read_item_modifier`, `read_slot_source`, `read_loot_number` (`mining-and-loot.md`).
 
-**Packs with a feature.** `minecart_improvements`, `redstone_experiments` and `trade_rebalance` are there as in vanilla and cannot be switched on: "required flags are not enabled in this world",
-which is what vanilla says in a world that was not made with them. None is made with them here, for none of the three is built; a world of vanilla's that has one goes on
-without, and the log says so. `vanilla` cannot be switched off: what it holds is in the program.
+**Packs with a feature.** `minecart_improvements`, `redstone_experiments` and `trade_rebalance` are there as in vanilla. A world has the features it was made with (`Config::features`; `data_packs.features` of `world.json`, `enabled_features` of a `level.dat`), for good: those
+that the packs of `initial-enabled-packs` ask for as it is made. The pack that holds one is on then and cannot be switched off; in any other world it cannot be switched on ("required flags are not enabled in this world"). **`trade_rebalance` is nothing but files**, which lie in the program (`trade_rebalance.deflate`,
+`packs::feature_files`) and are read like any pack's; nothing in the code asks for the flag, and a client is told of it (`update_enabled_features`). The other two are features of code that are not built: no world is made with them here, one of vanilla's that has them goes on without, and the log says so
+(`kFeaturesThereAre`, metadata.hpp). `vanilla` cannot be switched off: what it holds is in the program.
 
 ## Recipes
 

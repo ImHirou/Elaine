@@ -511,7 +511,7 @@ content where client and server both have it from the same known pack (`Registry
 - The content is the file's own JSON as a tag (`packs/told.*`), less what only a server reads: a biome's `features`, `carvers` and spawns, a variant's `spawn_conditions`. Vanilla encodes the parsed object by the network codec, which leaves out the same; a client's codec passes over fields it does not know, so what remains is size, not
   correctness. **An entry that a client cannot parse disconnects everybody who joins:** so each kind is parsed by its reader first, whether or not the server has a use for it.
 - One burst of bytes for all who log in (`packs/config_burst.*`), looked at once a login. A reload that changes a tag has a worker make another. A login that had the old tags and joins behind the switch brings their version along (`JoinInfo::tags`), and the game that takes it sends `update_tags` once more.
-- `enabled_features` stays `vanilla`. A client asks nothing about data packs.
+- `enabled_features` is `vanilla`, and `trade_rebalance` where the world was made with it. A client asks nothing about data packs.
 
 **As it joins:** `update_recipes` (property sets and the stonecutter's list), the recipe book, advancements: from the library's parts instead of blobs.
 
@@ -728,8 +728,8 @@ Some 32 000 lines. The most care: W4 and W5, which are bits and threads. A secon
 
 ### 7.1 Cannot, or should not
 
-- **`minecart_improvements`, `redstone_experiments`:** features of code, not of data. Not built, not switched on. (`trade_rebalance`, 104 files of data, comes nearly free
-  with P7: only the flag is missing.)
+- **`minecart_improvements`, `redstone_experiments`:** features of code, not of data. Not built, not switched on. (`trade_rebalance` is 104 files of data and nothing
+  else: a world may be made with it.)
 - **Types of mods** (folders like `lithostitched`, seen in a few packs): a folder no vanilla knows is passed over, as in vanilla; a file that names a mod's type is wrong.
 - **Vanilla's numbers.** Ours are the jar's and then the packs' (3.2). Nothing a vanilla client does shows the difference but the order in lists.
 - **All of `DataFixerUpper`** (343 fixes): only what templates need (4.5).
