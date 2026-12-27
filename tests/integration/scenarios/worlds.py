@@ -267,6 +267,28 @@ def worlds_what_grows_and_stands_on_layers():
         a.close()
 
 
+@test()
+def worlds_a_mineshaft_of_a_flat_world_lies_over_nought():
+    """StructurePiecesBuilder.moveBelowSeaLevel counts from ChunkGenerator.getMinY, and FlatLevelSource's is nought wherever its world begins: a mineshaft
+    that is placed in a flat world hangs in the air, its lowest block two over nought, and not in the ground at -62. A height that is drawn is counted from there too
+    (WorldGenerationContext)."""
+    with _PacksWorld() as w:
+        a, _ = _worlds_join(w)
+        got: dict = {}
+        mark = len(a.chat)
+        a.send("chat_command", mc.mc_str("place structure minecraft:mineshaft 8 -60 8"))
+        for _ in range(400):
+            got.update(collect(a, ticks=1))
+            if len(a.chat) > mark:
+                break
+        got.update(collect(a, ticks=2))
+        (said,) = a.said(mark)
+        assert said["translate"] == "commands.place.structure.success", said
+        wood = [y for (_, y, _), state in got.items() if state in (mc.BLOCK["kOakPlanks"], mc.BLOCK["kOakFence"])]
+        assert len(wood) > 20 and min(wood) >= 2 and max(wood) < 80, (len(wood), min(wood, default=None), max(wood, default=None))
+        a.close()
+
+
 def _worlds_taken(srv: Server, c: Client, where: str, x: int, y: int, z: int) -> None:
     """The console takes Alice to a place of a dimension, and she has the chunks about her. (A world of terrain runs meanwhile: what flows and grows
     is heard when it comes.)"""
