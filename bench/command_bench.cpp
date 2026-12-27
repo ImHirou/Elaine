@@ -94,13 +94,15 @@ void run_benchmarks() {
     for (u32 i = 0; i < 100; ++i)  // (the server has so many, and a line's first word is looked for among them)
         r.add("command" + std::to_string(i), cmd::kGamemasters, &nothing);
     r.add("scoreboard players add <targets:score_holders> <objective:objective> <score:int(0)>", cmd::kGamemasters, &nothing);
+    auto functions = std::make_shared<packs::Functions>();
+    std::vector<packs::Function>& all = functions->all;
+    all.push_back({"a:hundred", {}, {}});
+    for (u32 i = 0; i < 100; ++i) all[0].lines.push_back("scoreboard players add @s timer " + std::to_string(i % 10));
+    all.push_back({"a:macro", {"$scoreboard players add $(who) timer $(n)"}, {}});
+    all.push_back({"a:calls", std::vector<std::string>(100, "function a:one"), {}});
+    all.push_back({"a:one", {"scoreboard players add @s timer 1"}, {}});
     auto library = std::make_shared<packs::Library>();
-    library->functions.push_back({"a:hundred", {}, {}});
-    for (u32 i = 0; i < 100; ++i)
-        library->functions[0].lines.push_back("scoreboard players add @s timer " + std::to_string(i % 10));
-    library->functions.push_back({"a:macro", {"$scoreboard players add $(who) timer $(n)"}, {}});
-    library->functions.push_back({"a:calls", std::vector<std::string>(100, "function a:one"), {}});
-    library->functions.push_back({"a:one", {"scoreboard players add @s timer 1"}, {}});
+    library->functions = functions;
     const std::shared_ptr<const packs::Library> packs = library;
     KeptLines lines(r, packs);
     cmd::Error error;
