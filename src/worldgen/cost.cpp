@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <limits>
 
+#include "worldgen/density.hpp"
+
 namespace worldgen {
 
 namespace wg = proto::gen::worldgen;
@@ -13,11 +15,18 @@ using wg::Op;
 namespace {
 
 constexpr i64 kNowhere = std::numeric_limits<i64>::max();
-// Calls of a function by another, of all there are: how long the going through may take itself.
+// Calls of a function by another, for all that a world asks: how long the going through may take itself.
 constexpr u64 kMostCalls = 20'000'000;
 // (Math.floorDiv and floorMod, of whole numbers that no int may hold.)
 constexpr i64 floor_div64(i64 a, i64 b) { return a / b - (a % b != 0 && (a ^ b) < 0); }
 constexpr i64 floor_mod64(i64 a, i64 b) { return a - floor_div64(a, b) * b; }
+// How far down find_top_surface may have to look: from the upper bound to the lower, or where nobody can say what that comes to
+// as far as Sampler goes.
+u64 steps_down(const Node& n, const Bound& upper) {
+    const double most = upper.plain() ? static_cast<double>(upper.most) : 2147483648.0;
+    return static_cast<u64>(
+        std::clamp((most - static_cast<double>(n.i0)) / static_cast<double>(n.i1) + 1.0, 1.0, static_cast<double>(kMostProbes)));
+}
 constexpr const char* kTooMuch = "It takes longer to work out than a server has";
 constexpr const char* kTooLarge = "It is worked out over more places at once than there is room for";
 
@@ -35,7 +44,7 @@ bool Costs::spend(u64 n) {
 
 bool Costs::begin(u64 most, std::string& why) {
     why.clear();
-    spent_ = calls_ = held_ = in_caches_ = 0;
+    spent_ = held_ = in_caches_ = 0;
     most_ = most;
     wrong_ = nullptr;
     for (Cell& c : cells_) c = {{}, false, kNowhere, 0, 0, 0};
@@ -92,6 +101,17 @@ u64 Costs::spline(u32 at) {
         last = here;
     }
     return splines_[at] = std::min<u64>(20 + most, u64{1} << 40);
+}
+
+// How many curves there are in one, itself among them.
+u64 Costs::curves(u32 at) {
+    if (curves_.size() < program_.splines.size()) curves_.assign(program_.splines.size(), 0);
+    if (curves_[at] != 0) return curves_[at];
+    const wg::Spline& s = program_.splines[at];
+    u64 all = 1;
+    for (u32 i = 0; i < s.points; ++i)
+        if (const i32 inner = program_.points[s.first_point + i].spline; inner >= 0) all += curves(static_cast<u32>(inner));
+    return curves_[at] = std::min<u64>(all, u64{1} << 30);
 }
 
 void Costs::volume(u32 id, const Volume& v) {
@@ -201,15 +221,12 @@ void Costs::volume(u32 id, const Volume& v) {
         }
         case Op::kFindTopSurface: {
             volume(n.b, v), hold(9 * count);
-            // From the upper bound down to the lower: as many as it can be, or where nobody can say as the tallest world would
-            // have.
             const Bound upper = bounds_[n.b];
-            const double most = upper.plain() ? static_cast<double>(upper.most) : 2032.0;
-            const double steps = std::clamp((most - static_cast<double>(n.i0)) / static_cast<double>(n.i1) + 1.0, 1.0, 65536.0);
+            const u64 steps = steps_down(n, upper);
             const u64 before = spent_;
             value(n.a, v.min_x, n.i0, v.min_z);
             const u64 one = spent_ - before;
-            spend(std::min(one, u64{1} << 30) * std::min<u64>(count * static_cast<u64>(steps), u64{1} << 30));
+            spend(std::min(one, u64{1} << 30) * std::min<u64>(count * steps, u64{1} << 30));
             break;
         }
         case Op::kCache: {
@@ -266,7 +283,15 @@ void Costs::value(u32 id, i32 x, i32 y, i32 z) {
             for (u32 k = 0; k < n.count && !wrong_; ++k) value(program_.select[n.list + k], x, y, z);
             break;
         case Op::kSpline:
-            for (u32 k = 0; k < n.count && !wrong_; ++k) value(program_.coordinates[static_cast<u32>(n.i0) + k], x, y, z);
+            for (u32 k = 0; k < n.count && !wrong_; ++k) {
+                const u32 coordinate = program_.coordinates[static_cast<u32>(n.i0) + k];
+                const u64 before = spent_;
+                value(coordinate, x, y, z);
+                // (PointInput: one that is no number is asked for again by every curve that has it, where that may come to
+                // another.)
+                if (bounds_[coordinate].nan && !bounds_.steady_by_value(coordinate))
+                    spend(std::min(spent_ - before, u64{1} << 30) * curves(n.list));
+            }
             spend(spline(n.list));
             break;
         case Op::kSliceX: value(n.a, n.i0, y, z); break;
@@ -288,11 +313,10 @@ void Costs::value(u32 id, i32 x, i32 y, i32 z) {
         case Op::kFindTopSurface: {
             value(n.b, x, y, z);
             const Bound upper = bounds_[n.b];
-            const double most = upper.plain() ? static_cast<double>(upper.most) : 2032.0;
-            const double steps = std::clamp((most - static_cast<double>(n.i0)) / static_cast<double>(n.i1) + 1.0, 1.0, 65536.0);
+            const u64 steps = steps_down(n, upper);
             const u64 before = spent_;
             value(n.a, x, n.i0, z);
-            spend(std::min(spent_ - before, u64{1} << 30) * static_cast<u64>(steps));
+            spend(std::min(spent_ - before, u64{1} << 30) * steps);
             break;
         }
         case Op::kCache: {

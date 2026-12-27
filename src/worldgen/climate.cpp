@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <vector>
 
 #include "worldgen/bounds.hpp"
@@ -24,9 +25,9 @@ namespace {
 ALWAYS_INLINE i64 distance(const wg::ClimateNode& n, const ClimateTarget& t) {
     i64 sum = 0;
     for (u32 i = 0; i < 7; ++i) {
-        const i64 above = t.v[i] - n.max[i], below = n.min[i] - t.v[i];
+        const i64 above = java_sub(t.v[i], i64{n.max[i]}), below = java_sub(i64{n.min[i]}, t.v[i]);
         const i64 d = above > 0 ? above : std::max<i64>(below, 0);
-        sum += d * d;
+        sum = java_add(sum, java_mul(d, d));
     }
     return sum;
 }
@@ -150,6 +151,15 @@ class ClimateIndex {
 
     // Whether the boxes are of the kind the index is made for; else there is only the tree.
     bool whole() const { return whole_; }
+    // Whether how far a climate lies from any box can be said. Vanilla adds up the squares of its six parameters' ways as a whole
+    // number of 64 bits, which runs over where they are longer than this (a parameter of 120 000, where the boxes are within
+    // two). Then the nearest is whatever the tree comes by.
+    static constexpr i64 kFar = 1'200'000'000;
+    static bool measures(const ClimateTarget& t) {
+        bool all = true;
+        for (const i64 v : t.v) all &= v >= -kFar && v <= kFar;
+        return all;
+    }
     usize laid() const { return laid_; }
 
     // The boxes that can be the nearest to a climate, whatever its depth is.
@@ -335,6 +345,9 @@ usize climate_index_cells(const Generation& of) { return of.climate().laid(); }
 
 i32 climate_search(const Generation& of, const ClimateTarget& target, i32 last) {
     const ClimateIndex& index = of.climate();
+    // (Where no way can be told from another it matters which leaf a search begins with. In vanilla that is the last of the
+    // thread's; here it has to be the same whoever asks.)
+    if (UNLIKELY(!ClimateIndex::measures(target))) return climate_search_tree(target, kNoLeaf, of.preset.climate_root);
     if (UNLIKELY(!index.whole())) return climate_search_tree(target, last, of.preset.climate_root);
     ClimateIndex::Near near;
     index.near(target, near);
@@ -393,11 +406,16 @@ struct ColumnsClimate {
     float* place[5];  // by column: temperature, vegetation, continents, erosion, ridges
     float* depth;     // by cell: column * height + y
     bool flat = true;
+    bool measures = true;  // (ClimateIndex::measures, of all of them)
 
     // `v`: cells four blocks apart; column x + z * v.size_x.
     ColumnsClimate(Sampler& sampler, const wg::Preset& preset, const Volume& v) : height(v.size_y) {
         const u16 functions[5] = {preset.temperature, preset.vegetation, preset.continents, preset.erosion, preset.ridges};
         for (const u16 node : functions) flat = flat && uniform_in_y(node);
+        const Bounds& bounds = sampler.noises().bounds();
+        constexpr float kFar = static_cast<float>(ClimateIndex::kFar) / 10000.0f;
+        for (const u16 node : {functions[0], functions[1], functions[2], functions[3], functions[4], preset.depth})
+            measures = measures && bounds[node].least >= -kFar && bounds[node].most <= kFar;
         Scratch& scratch = sampler.scratch();
         const Volume layer{v.size_x, 1, v.size_z, v.min_x, 0, v.min_z, v.step_x, v.step_y, v.step_z};
         for (u32 i = 0; i < 5; ++i) {
@@ -561,7 +579,7 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
     const Scratch::Mark mark = scratch.mark();
     const ColumnsClimate climate(sampler, preset, v);
     const ClimateIndex& index = of.climate();
-    const bool by_column = climate.flat && index.whole();
+    const bool by_column = climate.flat && climate.measures && index.whole();
     ClimateIndex::Near near;
     i32 last = kNoLeaf;
     for (i32 z = 0; z < width_; ++z) {
@@ -639,29 +657,54 @@ void fill_biome_grid(Sampler& sampler, const Generation& of, i32 chunk_x, i32 ch
 
 u16 climate_biome(i32 leaf) { return wg::kClimate[leaf].first; }
 
+std::vector<u16> asked_to_begin(std::span<const wg::SpawnParameter> parameters, const Bounds& bounds) {
+    std::vector<u16> all;
+    for (const wg::SpawnParameter& p : parameters) all.push_back(p.node);
+    std::vector<u16> each = all;
+    std::ranges::sort(each);
+    each.erase(std::ranges::unique(each).begin(), each.end());
+    return std::ranges::all_of(each, [&](u16 node) { return bounds.steady_by_value(node); }) ? each : all;
+}
+
 void spawn_origin(Sampler& sampler, const wg::Preset& preset, i32& x, i32& z) {
     sampler.reset();
     x = z = 0;
     if (preset.spawn.points == 0) return;
     // getSpawnPositionAndFitness: how far the climate at a block is from the nearest of the
     // points asked for, and - counting two thousand times less - how far the block is from 0, 0.
+    // (Points may have a function in common, and a pack's may be a hundred thousand: each function is asked once a place - as
+    // long as for none of them it matters what was asked before.)
+    const std::span<const u16> counts =
+        std::span(wg::kSpawnPoints.begin(), wg::kSpawnPoints.end()).subspan(preset.spawn.first, preset.spawn.points);
+    const std::span<const wg::SpawnParameter> parameters =
+        std::span(wg::kSpawnParameters.begin(), wg::kSpawnParameters.end())
+            .subspan(preset.spawn.parameter, std::accumulate(counts.begin(), counts.end(), usize{0}));
+    const std::vector<u16> functions = asked_to_begin(parameters, sampler.noises().bounds());
+    std::vector<u32> which;                        // of each parameter: its function's place among those
+    for (usize i = 0; i < parameters.size(); ++i)  // (all of them as they stand there, or each once, in order)
+        which.push_back(static_cast<u32>(i < functions.size() && functions[i] == parameters[i].node
+                                             ? i
+                                             : std::ranges::lower_bound(functions, parameters[i].node) - functions.begin()));
+    std::vector<i64> values(functions.size());
     const auto fitness = [&](i32 block_x, i32 block_z) {
         const i32 qx = (block_x >> 2) << 2, qz = (block_z >> 2) << 2;
+        for (usize i = 0; i < functions.size(); ++i) values[i] = quantize_coord(sampler.value(functions[i], qx, 0, qz));
         i64 least = std::numeric_limits<i64>::max();
-        const wg::SpawnParameter* p = &wg::kSpawnParameters[preset.spawn.parameter];
-        for (u32 point = 0; point < preset.spawn.points; ++point) {
+        const wg::SpawnParameter* p = parameters.data();
+        const u32* its = which.data();
+        for (const u32 count : counts) {
             i64 of_point = 0;
-            for (u32 i = wg::kSpawnPoints[preset.spawn.first + point]; i != 0; --i, ++p) {
+            for (u32 i = count; i != 0; --i, ++p) {
                 // Climate.Parameter.distance
-                const i64 value = quantize_coord(sampler.value(p->node, qx, 0, qz));
-                const i64 above = value - p->max, below = p->min - value;
+                const i64 value = values[*its++];
+                const i64 above = java_sub(value, p->max), below = java_sub(p->min, value);
                 const i64 d = above > 0 ? above : std::max<i64>(below, 0);
-                of_point += d * d;
+                of_point = java_add(of_point, java_mul(d, d));
             }
             least = std::min(least, of_point);
         }
         const i64 from_origin = static_cast<i64>(block_x) * block_x + static_cast<i64>(block_z) * block_z;
-        return least * (2048ll * 2048ll) + from_origin;
+        return java_add(java_mul(least, i64{2048} * 2048), from_origin);
     };
     i32 best_x = 0, best_z = 0;
     i64 best = fitness(0, 0);
@@ -713,7 +756,7 @@ void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_
     const Scratch::Mark mark = scratch.mark();
     const ColumnsClimate climate(sampler, preset, v);
     const ClimateIndex& index = of.climate();
-    const bool by_column = climate.flat && index.whole();
+    const bool by_column = climate.flat && climate.measures && index.whole();
     ClimateIndex::Near near[16];
     if (by_column)
         for (u32 column = 0; column < 16; ++column) index.near(climate.target(column, 0), near[column]);
