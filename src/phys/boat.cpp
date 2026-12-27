@@ -31,7 +31,7 @@ Aabb box_at(const double pos[3]) { return world::entity_box(pos[0], pos[1], pos[
 // "level.getFluidState(pos)", where it is water, and nothing where it is not: "fluidState.is(FluidTags.WATER)".
 world::FluidState water_at(const World& w, i32 x, i32 y, i32 z) {
     const world::FluidState f = world::fluid_of(w.blocks.block(x, y, z));
-    return f && world::fluid_family(f) == world::fluid::kWaterFamily ? f : world::FluidState{};
+    return world::is_water(f) ? f : world::FluidState{};
 }
 
 // Of a place that is none - no number, or further off than cells are counted - no cell is asked for: the floor of it is not one

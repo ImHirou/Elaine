@@ -1650,6 +1650,13 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                     if (suggests_resource(typed.substr(typed.empty() ? 0 : 1), tag)) offer(start, "#" + std::string(tag));
                 });
             entries_of(proto::reg::worldgen_biome::kRegistry);
+        } else if (n.type == Type::kPoiOrTag) {  // (...nor these)
+            if (typed.empty() || typed.starts_with('#'))
+                each_tag("minecraft:point_of_interest_type", [&](std::string_view tag) {
+                    if (suggests_resource(typed.substr(typed.empty() ? 0 : 1), tag)) offer(start, "#" + std::string(tag));
+                });
+            for (const std::string_view name : proto::gen::poi::kNames)
+                if (suggests_resource(typed, name)) offer(start, name);
         } else if (n.type == Type::kTemplateRotation || n.type == Type::kTemplateMirror) {
             for (const std::string_view name : n.type == Type::kTemplateRotation
                                                    ? std::span<const std::string_view>(kTemplateRotations)
