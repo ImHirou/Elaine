@@ -643,7 +643,7 @@ def engine_a_typed_line_waits_for_who_is_on_the_way(srv: Server):
 def engine_a_line_that_waits_for_somebody_is_done_once(srv: Server):
     """Nothing of a typed line is done while it waits for who is on the way, and then all of it, once, whatever in it looked for them: its command, for the first of three sources; `if` and `unless`; whose data
     fills in a macro - and `store` is told then. One that has summoned something waits no more, or it would summon with every try. And it waits only for whom it looks for in the dimensions: a bar's players, whose
-    scores, a team's members and who may come in is said by the list of who is online, and is answered while they are on the way."""
+    scores, a team's members, whose name a text shows and who may come in is said by the list of who is online, and is answered while they are on the way."""
     a, b = _engine_functions(srv, {"says": ['$tellraw @a "<$(foodLevel)>"']}), srv.client()
     join(b, "Bob")
     a.expect("player_info_update")
@@ -653,7 +653,7 @@ def engine_a_line_that_waits_for_somebody_is_done_once(srv: Server):
         run_command(a, line)
     now = [("bossbar set x players Bob", "commands.bossbar.set.players.success.some"), ("bossbar set x players @s", "commands.bossbar.set.players.success.some"),
            ("scoreboard players add Bob n 1", "commands.scoreboard.players.add.success.single"), ("execute if score Bob n matches 1..", "commands.execute.conditional.pass"),
-           ("team join t Bob", "commands.team.join.success.single"), ("team leave Bob", "commands.team.leave.success.single"),
+           ("team join t Bob", "commands.team.join.success.single"), ("team leave Bob", "commands.team.leave.success.single"), ('tellraw @s {selector:"Bob"}', "Bob"),
            ("whitelist add Bob", "commands.whitelist.add.success"), ("whitelist remove Bob", "commands.whitelist.remove.success")]
     later = [("execute as @e[tag=three] run give Bob stone 1", *["commands.give.success.single"] * 3), ("execute unless entity Bob run say gone",),
              ("execute if entity Bob", "commands.execute.conditional.pass_count"), ("execute if data entity Bob foodLevel", "commands.execute.conditional.pass_count"),
@@ -699,6 +699,32 @@ def engine_a_line_that_waits_for_somebody_is_done_once(srv: Server):
         assert (stones[0][0], stones[1][1]) == (3 * (turn + 1), 3 * (turn + 1)), (turn, stones)
     assert on_the_way, "Bob was there before the first of them was typed, each time: this says nothing"
     assert "gone" not in str(a.chat), a.chat
+
+
+@test()
+def engine_a_text_names_who_is_in_another_dimension(srv: Server):
+    """SelectorContents.resolve and MessageArgument ask EntitySelector.findEntities, which looks for players among all that are online: a text and a message show them wherever they are, in the order they came -
+    in `/tellraw`, `/title`, `/say`, a sign, of who runs the line -, but of a selector that keeps to the source's level those that are there."""
+    a, b = _engine_start(srv)
+    alice, bob = player_name("Alice"), player_name("Bob")
+    both = {"text": "", "extra": [alice, {"text": ", ", "color": "gray"}, bob]}
+    told = lambda line: run_command(a, line)["said"]  # noqa: E731
+    for who, shown in (("Bob", bob), ("@a", both), ("@a[name=Bob]", bob), ("@a[name=!Bob]", alice), ("@a[limit=1]", alice), ("@a[gamemode=survival]", ""), ("@a[distance=0..]", alice), ("Carol", "")):
+        assert told(f'tellraw @s {{selector:"{who}"}}') == [shown], who
+    assert told('execute as Bob run tellraw Alice {selector:"@s"}') == [bob]
+    assert told('execute in minecraft:the_nether run tellraw Alice {selector:"@a[distance=0..]"}') == [bob]
+    assert told('title @s actionbar {selector:"@a"}')[0]["with"] == [alice]
+    assert told('tellraw @a {selector:"@a"}') == [both]
+    # ---- in what is said
+    for line, shown in (("say <@a>", ["Alice", "Bob"]), ("say <@a[name=Bob]>", ["Bob"]), ("execute as Bob run say <@s>", ["Bob"]), ("me <@a[distance=0..]>", ["Alice"]), ("say <@a[limit=1]>", ["Alice"])):
+        mark = len(a.chat)
+        run_command(a, line)
+        (m,) = [m[1]["message"] for m in a.chat[mark:] if m[0] != "system"]
+        assert [n for n in ("Alice", "Bob") if f"'text': '{n}'" in str(m)] == shown, (line, m)
+    # ---- on a sign, which is about those that are in its dimension - and of the others what they are called
+    run_command(a, 'setblock 4 -60 4 oak_sign{allow_op_features:1b,front_text:{messages:[{selector:"@a"},"","",""]}}')
+    m = said_one(a, "data get block 4 -60 4 front_text.messages[0]")
+    assert "Alice" in str(m["with"][-1]) and "Bob" in str(m["with"][-1]), m
 
 
 @test()

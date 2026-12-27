@@ -881,7 +881,7 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    `enchant`, `experience`, `fetchprofile entity`, `function ... with entity`, `gamemode`, `give`, `item`, `kick`, `kill`, `loot`, `msg` of an operator, `particle`, `playsound`, `posteffect`, `recipe`,
    `ride`, `rotate`, `spawnpoint`, `spectate`, `spreadplayers`, `stopsound`, `swing`, `tag`, `teleport`, `tellraw`, `title`, `transfer`, `waypoint`, a text that shows somebody's data -, and `execute` with
    `as`, `at`, `positioned as`, `rotated as`, `facing entity`, `if`/`unless` `entity`, `data entity` and `items entity`, and `store ... entity`.
-   Which do not, for something else than a dimension answers: the list of who is online (`bossbar ... players`, `list`, `ban`, `ban-ip`, `pardon`, `op`, `deop`, `whitelist`), the
+   Which do not, for something else than a dimension answers: the list of who is online (`bossbar ... players`, `list`, `ban`, `ban-ip`, `pardon`, `op`, `deop`, `whitelist`, a name in a text or a message), the
    scoreboard (`scoreboard`, `team`, `trigger`, `if score`, `store ... score`), mail (`msg` of who may run no commands). Nor does a line of a function or a command block, one that has summoned something in
    front of it, or one that says `@a`. And a run that waits for the floor may have another game's done between two of its lines, in its own dimension
    (`command-execution.md`, "Where this differs from vanilla").

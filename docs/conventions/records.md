@@ -552,7 +552,7 @@ out by hand, without a server: run it after a change of either. What to know whe
 - **The scoreboard**: a text in an item modifier that is resolved for an entity (`set_name` with
   `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
   (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is
-  in, and players anywhere by their name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is
+  in, and players anywhere where the list of who is online says all it asks of them (`Game::name_listed`): only a command asks the other games. The page of a book that a resolved score makes too long is
   measured by its bytes, not by the letters of its JSON.
 - **A spectator among the bystanders of a bolt** (`LIGHTNING_STRIKE`): `Level.getEntities` with a predicate of its own has them, `Game::entities_in`
   has not. No advancement of the jar asks for a player there.

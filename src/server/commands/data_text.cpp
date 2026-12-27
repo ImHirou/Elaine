@@ -3,8 +3,9 @@
 // its EntityDataSource, BlockDataSource, StorageDataSource: 26.3), where one is resolved: Game::Scores::resolve.
 //
 // A text that a command says brings whom it names in other dimensions, and their data (Game::selectors_of); one that nobody typed
-// - a sign's, a book's - and one that somebody's data turned out to be is about those that are in this dimension. Of a block it
-// shows what is in the source's level, if that is this game's.
+// - a sign's, a book's - and one that somebody's data turned out to be is about those that are in this dimension. What players
+// are called that are in another one, or between two, the list of who is online says of either, and nobody is asked for it. Of a
+// block it shows what is in the source's level, if that is this game's.
 #include <algorithm>
 
 #include "server/commands/data_access.hpp"
@@ -70,6 +71,7 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
 
     // ---- EntitySelector.findEntities, of whom it names and of whose data it shows
     const cmd::NamedList* named = nullptr;
+    cmd::NamedList listed;
     const Gone* gone =
         nullptr;  // ("@s" of one that this run has taken out of the world: what it is called is known, not its data)
     std::vector<u32> slots;
@@ -91,8 +93,16 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
             }
         if (!named) {
             if (sel.uses_selector && nbt::spent(&budget.work, g.ents_.size())) return join(parts, kPlain, false, out);
-            g.select(sel, source, false, slots);
-            if (UNLIKELY(slots.empty())) gone = g.gone_self(sel, source);
+            // (LineSelector::listed: where the list answers for all it names elsewhere, a line has asked no other game.)
+            if (!data && g.others_.count() != 0 && (!sel.includes_entities || sel.by_name || sel.by_uuid || sel.current_entity)) {
+                g.name_here(sel, source, false, listed);
+                g.name_listed(sel, source, listed);
+                g.choose(sel, source, false, listed);
+                named = &listed;
+            } else {
+                g.select(sel, source, false, slots);
+                if (UNLIKELY(slots.empty())) gone = g.gone_self(sel, source);
+            }
         }
     }
 

@@ -2391,8 +2391,16 @@ struct Game::Commands {
         for (const cmd::MessagePart& part : v.parts) {
             if (read_to < part.start) out.append(text.substr(read_to, part.start - read_to));
             // Part.toComponent: EntitySelector.joinNames(findEntities) - of every dimension, where the line was
-            // run by more than this game (each name as the game that has it wrote it).
-            if (const cmd::NamedList* list = in.named_for(part.selector)) {
+            // run by more than this game (each name as the game that has it wrote it), or the list of who is online says it.
+            cmd::NamedList named;
+            const cmd::NamedList* list = in.named_for(part.selector);
+            if (!list && g.others_.count() != 0) {
+                g.name_here(part.selector, in.source, false, named);
+                g.name_listed(part.selector, in.source, named);
+                g.choose(part.selector, in.source, false, named);
+                list = &named;
+            }
+            if (list) {
                 out.append(join_names(*list));
             } else {
                 g.select(part.selector, in.source, false, slots);
