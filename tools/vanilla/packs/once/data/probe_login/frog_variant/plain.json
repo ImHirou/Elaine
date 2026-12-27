@@ -1,0 +1,15 @@
+{
+  "asset_id": "probe_login:entity/frog",
+  "spawn_conditions": [
+    {
+      "priority": 2,
+      "condition": {
+        "type": "minecraft:biome",
+        "biomes": [
+          "minecraft:river",
+          "minecraft:plains"
+        ]
+      }
+    }
+  ]
+}

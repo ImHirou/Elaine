@@ -19,6 +19,7 @@
 
 #include "ai/control.hpp"
 #include "base/among.hpp"
+#include "entity/variant_choice.hpp"
 #include "item/codec.hpp"
 #include "item/combat.hpp"
 #include "item/components.hpp"
@@ -196,13 +197,21 @@ struct ClassCode<Wolf> {
     static void finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
         const u32 row = g.ents_.by_slot(slot);
         if (group.coat < 0) {
-            const u16 biome = g.biome_at(floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row]));
-            g.random_int(1);  // Util.getRandomSafe(selected, random)
-            group.kind = SpawnGroup::kAgeable, group.baby_chance = 0.0f;
-            group.coat = biome < std::size(mobs::wolf::kVariantOf) ? static_cast<i16>(mobs::wolf::kVariantOf[biome])
-                                                                   : static_cast<i16>(reg::wolf_variant::kPale);
+            const BlockPos at{floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
+            if (const entity::VariantChoice* const of = entity::variant_choice[entity::kWolfVariants]; UNLIKELY(of != nullptr)) {
+                // (Where none comes there is no pack either: "if (selectedVariant.isPresent()) { setVariant(..); groupData = new
+                // WolfPackData(..); }".)
+                const u32 variant = g.choose_variant(*of, at);
+                if (variant != entity::VariantChoice::kNothing) group.coat = static_cast<i16>(variant);
+            } else {
+                const u16 biome = g.biome_at(at.x, at.y, at.z);
+                g.random_int(1);  // Util.getRandomSafe(selected, random)
+                group.coat = biome < std::size(mobs::wolf::kVariantOf) ? static_cast<i16>(mobs::wolf::kVariantOf[biome])
+                                                                       : static_cast<i16>(reg::wolf_variant::kPale);
+            }
+            if (group.coat >= 0) group.kind = SpawnGroup::kAgeable, group.baby_chance = 0.0f;
         }
-        g.set_variant(row, static_cast<u32>(group.coat));
+        if (group.coat >= 0) g.set_variant(row, static_cast<u32>(group.coat));
         g.set_sound_variant(row, random_sound(g));
         g.finalize_shared(slot, group, reason);
     }

@@ -1586,11 +1586,12 @@ void Game::play_sound(const item::Sound& sound, u32 source, double x, double y, 
                cb::SoundByName{sound.name, source, x, y, z, volume, pitch, 0, sound.fixed, sound.range}, range, but);
 }
 
-// The same broadcast, by the list of who is near: whoever is within the range of such a volume is on it. The list holds
+// The same broadcast, by the list of who is near: whoever is within the range of such a volume is on it - not of a sound that
+// has a range of its own (proto/sounds.hpp). The list holds
 // for the moment it is asked in, so this may be called at any time of a loop - of a player's step as its packet is
 // read, `but` that player, as of a mob's in the entities' tick.
 void Game::play_sound_near(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
-    if (UNLIKELY(volume > kNearVolume)) return play_sound(sound, source, x, y, z, volume, pitch, but);
+    if (UNLIKELY(volume > kNearVolume || written_sound(sound))) return play_sound(sound, source, x, y, z, volume, pitch, but);
     const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;
     sound_to(near.data(), static_cast<u32>(near.size()), {sound, source, x, y, z, volume, pitch, 0}, but);
 }
@@ -1598,7 +1599,7 @@ void Game::play_sound_near(u32 sound, u32 source, double x, double y, double z, 
 // Of `n` players - `rows`, or with none given the first of them - whoever is within the sound's range hears it.
 void Game::sound_to(const u32* rows, u32 n, const cb::Sound& sound, u32 but) {
     if (UNLIKELY(!may_be_loud())) return;
-    tell_sound(rows, n, sound, sound.volume > 1.0f ? 16.0 * static_cast<double>(sound.volume) : 16.0, but);
+    tell_sound(rows, n, sound, sound_range(sound.sound, sound.volume), but);
 }
 // Written once, for the first who does: its seed is drawn then.
 template <class Packet>

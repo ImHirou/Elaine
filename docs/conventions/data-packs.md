@@ -74,7 +74,7 @@ Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs 
 
 - **Once**: `RegistryDataLoader.WORLD_REGISTRIES` and `DIMENSION_REGISTRIES` - what a world is made of and what a client is told of as it logs in: biomes and what makes them,
   dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. What the readers make of it is `WorldInfo`'s to keep, for as long as the server runs (`WorldInfo::once`).
-  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`), paintings, what a wolf is one of, and enchantments - these but for what they do (`effects`): one that a pack brings goes on a stack, is offered and shown, and does nothing yet, and the log says how many there are.
+  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`); all that a client is told of but biomes, dimension types, damage types, clocks, timelines and block transformers ("What a client is told of, kind by kind"); and enchantments - these but for what they do (`effects`): one that a pack brings goes on a stack, is offered and shown, and does nothing yet, and the log says how many there are.
 - **With the start and with every `/reload`**: `ReloadableServerRegistries.RELOADABLE_REGISTRIES` (loot tables, predicates, item modifiers, number providers, slot sources, advancements, recipes), the functions, the
   tags of every registry, the templates. The place is `read_library`; what it makes is the `Library`.
 
@@ -265,6 +265,24 @@ Its limits, beside the reading's: 65 534 recipes, different ingredients and diff
 against the recipes that name the item which the fewest name, one after the other - so **no item may be named by more than 2048 recipes of a grid, and no reagent have more** (of a hundred packs that are to be had none has more than 506 for one). The game's own are counted with them, and are never the ones that are refused. What a grid
 takes is counted (`item::recipe_steps`): where it is more than any of the jar's ever is, whoever laid it pays for it as for heavy stacks (`Menu::looked`), a shift-click ends at what one click may take, and the crafters pay out of the dispensers' purse.
 
+## What a client is told of, kind by kind
+
+(**Read from the jar and held to the generated tables; not yet run in a server, nor compared with a vanilla one: that is `records_probe -k login_`, below.**)
+
+What an animal is one of and sounds like, what a block makes of a sulfur cube, paintings, songs, instruments, trims, the patterns of banners and pots, chat types, dialogs: all read once, each by a reader that has the whole of its codec
+(`read/{variants,voices,archetypes,paintings,songs,looks,words}.cpp`), and used where the server has a use for it.
+
+- **Which variant an animal comes as** (`entity/variant_choice.hpp`; `VariantUtils.selectVariantToSpawn`). The jar's own conditions come to one table a kind, by the biome, and those are asked as long as no pack touches the kind (`entity::variant_choice[kind]` is null). Else
+  the choice is made of all there are, as `PriorityProvider.pick` makes it: of the conditions that hold where the animal stands those of the highest priority, one of them by a draw; a variant is there once for each of its conditions that holds. They stand in vanilla's order, so the same draw is the same variant.
+  Where none holds nothing is drawn, and it is what its kind is made as. **Who makes such an animal asks there**: `Game::choose_variant` in the game, `Finalizing::variant` (`worldgen/mobs.cpp`) for one that a structure places.
+- A condition may ask for a structure (`StructureCheck`), and a chunk has the boxes of those alone that somebody asks for: so what conditions name is kept by the chunks that are made from then on (`worldgen::structures_asked`). A chunk that was there before has no such box, and an animal in it does not come as that variant.
+- What one is made as where a filter has taken the jar's default is the first there is (`Variants::made_as`; `VariantUtils.getDefaultOrAny`), and is said to clients: they have the jar's still.
+- **A sound that a pack has written out** (`{"sound_id": "x:growl", "range": 40}`, which is how a pack has a sound of its own) has a number behind those of the registry (`proto/sounds.hpp`), so a row of a table has a sound in two bytes whichever it is. A reader takes it by `sounds_of(out).of(record, key)`;
+  who sends one writes it by `put_sound` and asks `sound_range` how far it is heard. `cb::Sound` and `cb::SoundEntity` do.
+- **A block may be of several archetypes of a sulfur cube**, and a cube takes what all of them say. Such an item has a row of its own, behind those of the registry. Whether a cube swallows it is the tag's to say (`Swallowed::swallowed`), and what is swallowed may be of none.
+- One of these whose file is wrong: an animal looks like the first of the jar's and sounds like the classic one; a song is over at once, a horn is silent; a chat type reads as a player's word does; an archetype is of no item; a dialog is none that anybody can name.
+- Chat types: the seven that code names are used, whatever a pack says of them; one that a pack adds nobody speaks by, in vanilla either.
+
 ## A reload, in its order
 
 1. `/reload` (or `enable`, `disable`) answers in vanilla's words and asks the hub (`PackRequest`). A line returns what vanilla's returns.
@@ -329,6 +347,7 @@ and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.
 
 What stands in a pack is somebody else's number, so each has an end. **All packs of one reading together** (`Allowance`, `allowance.hpp`): 512 MiB read, as it lies there and as it is unpacked; 256 MiB of memory kept of
 them; 2000 million steps of work, which are some twenty seconds of one processor. Five thousand functions of twenty lines with tags of thousands of entries are a fortieth of the steps, a fifteenth of the memory and next to nothing of the bytes.
+Of one kind: 4096 conditions of an animal's variants, all of which are asked as one spawns; 64 archetypes that one item is of, and 256 attributes that one gives; 65 534 sounds with those of the registry.
 Whoever writes a reader says to it what each thing costs *before* doing it, in every loop that a pack decides the length of, and stops where it is refused.
 
 **A pack that goes over one is refused**: the one that took the most of what ran out, and the log says what that was. A reload fails then, and all stays as it was; at the start the packs are read again without it - with
@@ -359,6 +378,10 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - A registry's entries stand in another order: the jar's, then what packs add, by when the world first saw it; in vanilla all by their names. A player sees it in lists (an enchantment book, a painting, a trim of a pack stands last), a
   client in the packet; and where vanilla takes the first there is (`Registry.getAny`: a painting without a variant) it may be another.
 - One of the jar's own entries that a filter takes away is told to a client all the same ("Numbers").
+- An animal comes as a variant that asks for a structure only in chunks that were made since there was such a pack ("What a client is told of, kind by kind").
+- A sulfur cube blows up with no more power than 254, whatever its archetype says: vanilla's rays go on for as long as they carry.
+- A tag that one of these files names, or that says of them which is which (`#placeable`, `#sulfur_cube_swallowable`), is as it was when the server started; in vanilla a `/reload` changes what it holds.
+- A dialog, a style or a text with something in it that this server does not read is left out, and so is one with more than 1024 columns (`item/dialog.hpp`).
 - An overlay called `..` is a mistake (vanilla's pattern lets it through, and it is the folder of all packs).
 - A filter's regular expression that refers back (`\1`, `\k<name>`), has a flag of `(?m)` or `(?x)`, or a class such as `\p{L}` is refused (`pattern.hpp` has the list): then that pack's *whole* filter is not applied, and
   the log says which expression it was. One that takes more than two million tries matches nothing.
@@ -372,5 +395,5 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 ## Compared by
 
 `compare.py records_probe -k packs -k datapack -k schedule` (`record_steps/packs.py`, which writes packs into the folder of either server's world) and `-k pack_recipes` (a recipe of each serializer, shown and made, before a reload and after it, and some that
-are none: a pack with one mistake is taken by neither server, and then both agree on everything - so its `anew` looks whether it was taken); scenarios `packs_*`; unit suites `Pack*`, `Packs`,
+are none: a pack with one mistake is taken by neither server, and then both agree on everything - so its `anew` looks whether it was taken); scenarios `packs_*`; `-k login_ --pack tools/vanilla/packs/once` (an entry of each kind that a client is told of, told and used: the pack lies in the world of both servers from the start); scenarios `login_*`; unit suites `Pack*`, `Packs`,
 `TimerQueue`. (`Packs.AViewHasWhateverLiesUnderData` holds the layering to kinds that nobody reads.) The Python of the tests makes its archives with `zipfile`, the unit tests theirs byte by byte.

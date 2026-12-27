@@ -573,6 +573,7 @@ add_library(core STATIC
   src/entity/purses.cpp
   src/entity/riding.cpp
   src/entity/tracker.cpp
+  src/entity/variants.cpp
   src/server/login/prelogin.cpp
   src/server/login/forwarding.cpp
   src/server/blocks/block_entity.cpp

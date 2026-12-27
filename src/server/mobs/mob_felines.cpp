@@ -18,6 +18,7 @@
 #include "server/mobs/goals.hpp"
 
 #include "ai/control.hpp"
+#include "entity/variant_choice.hpp"
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
@@ -243,9 +244,14 @@ struct ClassCode<Feline> {
         const u32 row = g.ents_.by_slot(slot);
         if (row == kNone) return;
         const BlockPos at = group.asks_at({floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])});
-        const bool bright = static_cast<double>(g.moon_brightness()) >= cats::kBrightMoon;
-        const cats::Kinds& of = cats::kKinds[in_black_place(g, at)][bright];
-        g.set_variant(row, of.ids[g.random_int(of.count)]);
+        if (const entity::VariantChoice* const said = entity::variant_choice[entity::kCatVariants]; UNLIKELY(said != nullptr)) {
+            const u32 variant = g.choose_variant(*said, at);
+            if (variant != entity::VariantChoice::kNothing) g.set_variant(row, variant);
+        } else {
+            const bool bright = static_cast<double>(g.moon_brightness()) >= cats::kBrightMoon;
+            const cats::Kinds& of = cats::kKinds[in_black_place(g, at)][bright];
+            g.set_variant(row, of.ids[g.random_int(of.count)]);
+        }
         g.set_sound_variant(row, g.random_entry(reg::cat_sound_variant::kRegistry));
     }
     // StructureCheck: "structureManager().getStructureWithPieceAt(pos, requiredStructures).isValid()"

@@ -1,0 +1,9 @@
+{
+  "model": "warm",
+  "asset_id": "probe_login:entity/nautilus",
+  "spawn_conditions": [
+    {
+      "priority": 2
+    }
+  ]
+}

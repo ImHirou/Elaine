@@ -7,7 +7,9 @@
 #include <vector>
 
 #include "base/log.hpp"
+#include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
+#include "server/packs/read/sounds.hpp"
 #include "server/packs/resources.hpp"
 
 namespace server::packs {
@@ -38,7 +40,7 @@ constexpr Kind kKinds[] = {
     // RegistryDataLoader.WORLD_REGISTRIES, in its order
     of_the_world("dimension_type"),
     of_the_world("worldgen/biome"),
-    once("chat_type"),
+    once("chat_type", &read_chat_types),
     of_the_world("worldgen/carver"),
     of_the_world("worldgen/feature"),
     of_the_world("worldgen/placed_feature"),
@@ -53,38 +55,38 @@ constexpr Kind kKinds[] = {
     of_the_world("worldgen/material_condition"),
     of_the_world("worldgen/world_preset"),
     of_the_world("worldgen/flat_level_generator_preset"),
-    once("trim_pattern"),
-    once("trim_material"),
+    once("trim_pattern", &read_looks),
+    once("trim_material", &read_looks),
     once("trial_spawner"),
-    once("wolf_variant", &read_wolves),
-    once("wolf_sound_variant"),
-    once("pig_variant"),
-    once("pig_sound_variant"),
-    once("frog_variant"),
-    once("cat_variant"),
-    once("cat_sound_variant"),
-    once("cow_variant"),
-    once("cow_sound_variant"),
-    once("sulfur_cube_archetype"),
-    once("chicken_variant"),
-    once("chicken_sound_variant"),
-    once("zombie_nautilus_variant"),
+    once("wolf_variant", &read_variants),
+    once("wolf_sound_variant", &read_voices),
+    once("pig_variant", &read_variants),
+    once("pig_sound_variant", &read_voices),
+    once("frog_variant", &read_variants),
+    once("cat_variant", &read_variants),
+    once("cat_sound_variant", &read_voices),
+    once("cow_variant", &read_variants),
+    once("cow_sound_variant", &read_voices),
+    once("sulfur_cube_archetype", &read_archetypes),
+    once("chicken_variant", &read_variants),
+    once("chicken_sound_variant", &read_voices),
+    once("zombie_nautilus_variant", &read_variants),
     once("painting_variant", &read_paintings),
     once("damage_type"),
     of_the_world("worldgen/multi_noise_biome_source_parameter_list"),
-    once("banner_pattern"),
+    once("banner_pattern", &read_looks),
     once("enchantment", &read_enchantments),
     once("enchantment_provider"),
-    once("jukebox_song"),
-    once("instrument"),
+    once("jukebox_song", &read_songs),
+    once("instrument", &read_instruments),
     once("test_environment", &read_tests),
     once("test_instance", &read_tests),
-    once("dialog"),
+    once("dialog", &read_dialogs),
     once("world_clock"),
     once("timeline"),
     once("villager_trade"),
     once("trade_set"),
-    once("decorated_pot_pattern"),
+    once("decorated_pot_pattern", &read_looks),
     once("block_transformer"),
     of_the_world("worldgen/block_state_provider"),
     // ...DIMENSION_REGISTRIES
@@ -169,6 +171,9 @@ void call(Fn Kind::* which, const Reading& r, Out& out) {
 }  // namespace
 
 void read_kinds(const Reading& r, Library& out) { call(&Kind::reload, r, out); }
-void read_kinds(const Reading& r, Once& out) { call(&Kind::once, r, out); }
+void read_kinds(const Reading& r, Once& out) {
+    call(&Kind::once, r, out);
+    if (out.sounds) out.sounds->put(out.rows);
+}
 
 }  // namespace server::packs

@@ -16,8 +16,11 @@
 namespace worldgen {
 
 // Whether boxes of the structure are kept: it has lists of its own, or an advancement asks for it (kSpawnBoxes:
-// gen_structures.py).
+// gen_structures.py) - or a variant of an animal, of a data pack's (StructureCheck).
 bool keeps_spawn_boxes(u32 structure);
+// The last of them, a bit a structure: null, as long as there is no such pack. Read once, before the world is opened
+// (server/packs/read/variants.cpp). A chunk that was made before has the boxes it has.
+extern constinit const std::vector<u64>* structures_asked;
 bool says_what_spawns(u32 structure);  // ...the first: those that were kept before there were others
 
 // StructureStart.getBoundingBox, of a start that has these pieces - one at the least.

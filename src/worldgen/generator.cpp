@@ -459,6 +459,7 @@ void NoiseGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 
             // (The `structure_references` status: what the chunk refers to follows from what starts around it.)
             work->starts.collect(around, cx, cz);
             decorator.set_starts(&work->starts);
+            region.set_references(&work->starts);
         }
         decorator.decorate();
         if (placements_.any()) {

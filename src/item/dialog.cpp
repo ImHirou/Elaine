@@ -25,11 +25,9 @@ namespace item {
 using nbt::Tag;
 using text::Result;
 
-std::span<const std::string_view> dialog_names() { return proto::reg::dialog::names(); }
 i32 find_dialog(std::string_view id) {
-    const auto names = dialog_names();
-    const auto at = std::find(names.begin(), names.end(), id);
-    return at == names.end() ? -1 : static_cast<i32>(at - names.begin());
+    const u32 number = proto::reg::find(proto::reg::registries[proto::reg::dialog::kRegistry], id);
+    return number == proto::reg::kGone ? -1 : static_cast<i32>(number);
 }
 
 namespace {

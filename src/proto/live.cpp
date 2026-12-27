@@ -3,8 +3,13 @@
 
 #include "base/live.hpp"
 #include "proto/gen/current.hpp"
+#include "proto/sounds.hpp"
 
 #include PROTO_GEN_LIVE_TABLES_INC
+
+namespace proto {
+LIVE_TABLE constinit base::Rows<WrittenSound> written_sounds{nullptr, 0};
+}
 
 namespace proto::gen {
 

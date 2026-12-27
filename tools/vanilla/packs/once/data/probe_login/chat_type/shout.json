@@ -1,0 +1,19 @@
+{
+  "chat": {
+    "translation_key": "probe_login.shout",
+    "parameters": [
+      "content",
+      "sender"
+    ],
+    "style": {
+      "color": "red",
+      "bold": true
+    }
+  },
+  "narration": {
+    "translation_key": "probe_login.shout",
+    "parameters": [
+      "content"
+    ]
+  }
+}

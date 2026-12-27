@@ -357,7 +357,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     const KeptNumbers before = kept;
     for (;;) {
         made.tables.undo();
-        made.numbers = {}, made.rows = {}, made.tests.reset(), made.told = {};
+        made.numbers = {}, made.rows = {}, made.tests.reset(), made.sounds.reset(), made.told = {};
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
         made.tables.apply(made.numbers.patches());

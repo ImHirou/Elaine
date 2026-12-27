@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "entity/variant_choice.hpp"
 #include "server/mobs/class_hooks.hpp"
 
 #include "item/combat.hpp"
@@ -529,10 +530,16 @@ struct ClassCode<ZombieNautilus> {
     // highest priority - which is one, drawn all the same).
     static void finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
         const u32 row = g.ents_.by_slot(slot);
-        const u16 biome = g.biome_at(floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row]));
-        g.random_int(1);  // Util.getRandomSafe(selected, random)
-        g.set_variant(row, listed(mobs::nautiluses::kCoralBiomes, biome) ? reg::zombie_nautilus_variant::kWarm
-                                                                         : reg::zombie_nautilus_variant::kTemperate);
+        const BlockPos at{floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
+        if (const entity::VariantChoice* const of = entity::variant_choice[entity::kNautilusVariants]; UNLIKELY(of != nullptr)) {
+            const u32 variant = g.choose_variant(*of, at);
+            if (variant != entity::VariantChoice::kNothing) g.set_variant(row, variant);
+        } else {
+            g.random_int(1);  // Util.getRandomSafe(selected, random)
+            g.set_variant(row, listed(mobs::nautiluses::kCoralBiomes, g.biome_at(at.x, at.y, at.z))
+                                   ? reg::zombie_nautilus_variant::kWarm
+                                   : reg::zombie_nautilus_variant::kTemperate);
+        }
         ClassCode<AbstractNautilus>::finalize(g, slot, group, reason);
     }
 };

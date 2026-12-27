@@ -81,6 +81,11 @@ void Text::write(Loose& l) const {
         w.begin_list("extra", nbt::kCompound, static_cast<u32>(extra_.size()));
         for (const Text& child : extra_) child.write(l);
     }
+    if (!style_.empty()) {
+        nbt::Doc doc;
+        if (doc.parse(style_, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && doc.root().type == nbt::kCompound)
+            for (const nbt::Tag e : doc.root().entries()) w.put_raw(e.name(), e.type, e.bytes());
+    }
     if (rgb_ >= 0) {
         char hex[8];
         std::snprintf(hex, sizeof hex, "#%06X", static_cast<unsigned>(rgb_));

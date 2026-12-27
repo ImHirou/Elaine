@@ -82,6 +82,12 @@ float Record::number_or(std::string_view key, float otherwise, float least, floa
     return has(key) ? number(key, least, most) : otherwise;
 }
 
+double Record::real(std::string_view key) {
+    yyjson_val* const v = needed(key);
+    if (v && !yyjson_is_num(v)) no("Not a number: " + shown(v));
+    return good_ ? yyjson_get_num(v) : 0.0;
+}
+
 Record::Range Record::range(std::string_view key) {
     yyjson_val* const v = needed(key);
     if (!v) return {};
@@ -129,6 +135,7 @@ bool Record::is_id(yyjson_val* value, std::string& full) {
     full.assign(id.ns).append(":").append(id.path);
     return true;
 }
+bool Record::is_record(yyjson_val* value) { return yyjson_is_obj(value); }
 std::string Record::id(std::string_view key) {
     std::string full;
     if (yyjson_val* const v = needed(key); v && !is_id(v, full)) no("Not a valid resource location: " + shown(v));

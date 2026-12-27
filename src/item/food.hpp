@@ -159,16 +159,18 @@ bool douses_campfires(u32 item);  // #douses_campfires
 struct Song {
     u32 id = 0, ticks = 0, comparator = 0;
     // JukeboxSong.hasFinished: twenty ticks after its end (SONG_END_PADDING_TICKS).
-    bool finished(i64 elapsed) const { return elapsed >= static_cast<i64>(ticks) + 20; }
+    // ("ticksElapsed >= (long) (lengthInTicks() + 20)": of the longest there may be that is less than nothing.)
+    bool finished(i64 elapsed) const { return elapsed >= java_add(static_cast<i32>(ticks), 20); }
 };
 bool song_of(const ItemStack& stack, Song& out);
 Song song_by_id(u32 id);  // (of an id song_of gave)
 // ItemStack.get(DataComponents.INSTRUMENT): what a goat's horn sounds like, how far, and how long it is held up for it - and may
-// not be played again. False: the stack has none. (Its durability_damage is none: gen_food.py holds every instrument to that.)
+// not be played again. False: the stack has none.
 struct Instrument {
-    u32 sound = 0;  // a sound_event id
-    u32 ticks = 0;  // Mth.floor(useDuration * 20.0f)
+    u32 sound = 0;  // proto/sounds.hpp
+    i32 ticks = 0;  // Mth.floor(useDuration * 20.0f)
     float range = 0.0f;
+    i32 wear = 0;  // durabilityDamage
 };
 bool instrument_of(const ItemStack& stack, Instrument& out);
 // "Block.byItem(item) instanceof ShulkerBoxBlock": what BlockItem.canFitInsideContainerItems says no for, and what

@@ -896,6 +896,7 @@ class Client:
         self.state_id = 0                      # of the last container packet
         self.held_slot = None                  # from set_held_slot
         self.menu_log: list[tuple] = []        # (packet name, details) in arrival order
+        self.registries: dict[str, list] = {}  # what it was told of as it was configured: the names of each, by their numbers
         self.sounds: list[tuple] = []          # (sound id, source, (x, y, z), volume, pitch)
         # ...but for what a mob says now and then by itself (Mob.playAmbientSound: a draw a tick), which is here:
         # a scenario that lists the sounds it expects is not asked to expect those.
@@ -1393,7 +1394,7 @@ class Client:
             self.post_effect_log.append(self.post_effects)
         elif name == "show_dialog":                     # a holder: an id of minecraft:dialog + 1, or 0 and a tag
             holder = r.varint()
-            self.dialog = DIALOG_NAMES[holder - 1] if holder else r.nbt()
+            self.dialog = self.told_names("minecraft:dialog", DIALOG_NAMES)[holder - 1] if holder else r.nbt()
             assert holder or isinstance(self.dialog, dict), self.dialog
             self.dialog_log.append(self.dialog)
         elif name == "clear_dialog":
@@ -1563,6 +1564,10 @@ class Client:
     def mark_chat_read(self) -> None:
         """Everything in self.chat has been looked at: recv_pending_chat() begins after it."""
         self._chat_read = len(self.chat)
+
+    def told_names(self, registry: str, of_the_jar: list | None = None) -> list:
+        """The names of a registry by the numbers this client was told of them in; those of the jar if it was told nothing."""
+        return self.registries.get(registry) or of_the_jar or []
 
     def said(self, since: int = 0) -> list:
         """The system messages in self.chat[since:], without the ones about who came and went."""
@@ -2012,6 +2017,7 @@ class Client:
                 key, entries, values = read_once(_read_registry, r)
                 assert key not in cfg["registries"], f"{key} sent twice"
                 cfg["registries"][key], cfg["values"][key] = entries, values
+                self.registries[key] = entries
             elif got == "update_tags":
                 cfg["tags"] = self.tags = read_once(read_tags, r)
             elif got == "finish_configuration":
@@ -2763,6 +2769,16 @@ def _read_recipes(r: Reader) -> tuple[dict, list]:
     return sets, cuts
 
 
+def _read_sound(r: Reader):
+    """Holder<SoundEvent>: a registry id + 1, or 0 and the event itself (its name, and a range if it has a fixed one) - then the sound is
+    listed by its name, or by (name, range)."""
+    holder = r.varint()
+    if holder:
+        return holder - 1
+    sound = r.str()
+    return (sound, r.f32()) if r.bool() else sound
+
+
 def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     """ClientPacketListener.handleContainerContent / handleContainerSetSlot / handleSetCursorItem /
     handleSetPlayerInventory / handleSetHeldSlot / handleOpenScreen / handleContainerSetData /
@@ -2943,26 +2959,18 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         assert r.varint() < 3, "a RandomizationType there is none of"
         r.done()
     elif name == "sound":
-        # Holder<SoundEvent>: a registry id + 1, or 0 and the event itself (its name, and a
-        # range if it has a fixed one) - then the sound is listed by its name, or by (name, range).
-        holder = r.varint()
-        sound = holder - 1
-        if holder == 0:
-            sound = r.str()
-            if r.bool():
-                sound = (sound, r.f32())
+        sound = _read_sound(r)
         heard = (sound, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32())
         (self.ambient_sounds if sound in AMBIENT_SOUNDS else self.step_sounds if sound in STEP_SOUNDS else self.sounds).append(heard)
         self.heard.append(heard)
         r.i64()  # seed
     elif name == "sound_entity":
-        # ClientboundSoundEntityPacket: the holder as above (only sounds of the registry are sent so), the source,
-        # the entity's id, volume, pitch, seed. The client plays nothing for an entity it does not know.
-        holder = r.varint()
-        assert holder > 0, "an entity's sound that is no registry's"
+        # ClientboundSoundEntityPacket: the holder, the source, the entity's id, volume, pitch, seed. The client plays nothing for
+        # an entity it does not know.
+        sound = _read_sound(r)
         source, entity = r.varint(), r.varint()
         assert entity == self.entity_id or entity in self.entities, f"a sound of entity {entity}, which was never shown"
-        self.entity_sounds.append((holder - 1, source, entity, r.f32(), r.f32()))
+        self.entity_sounds.append((sound, source, entity, r.f32(), r.f32()))
         r.i64()  # seed
         r.done()
     elif name == "commands":

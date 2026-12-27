@@ -1,0 +1,46 @@
+{
+  "adult_sounds": {
+    "ambient_sound": {
+      "sound_id": "probe_login:ambient"
+    },
+    "hurt_sound": {
+      "sound_id": "probe_login:hurt",
+      "range": 40.0
+    },
+    "death_sound": {
+      "sound_id": "probe_login:death"
+    },
+    "step_sound": "minecraft:entity.cow.step",
+    "growl_sound": {
+      "sound_id": "probe_login:growl"
+    },
+    "pant_sound": {
+      "sound_id": "probe_login:pant"
+    },
+    "whine_sound": {
+      "sound_id": "probe_login:whine"
+    }
+  },
+  "baby_sounds": {
+    "ambient_sound": {
+      "sound_id": "probe_login:ambient"
+    },
+    "hurt_sound": {
+      "sound_id": "probe_login:hurt",
+      "range": 40.0
+    },
+    "death_sound": {
+      "sound_id": "probe_login:death"
+    },
+    "step_sound": "minecraft:entity.cow.step",
+    "growl_sound": {
+      "sound_id": "probe_login:growl"
+    },
+    "pant_sound": {
+      "sound_id": "probe_login:pant"
+    },
+    "whine_sound": {
+      "sound_id": "probe_login:whine"
+    }
+  }
+}

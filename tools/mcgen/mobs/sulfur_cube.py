@@ -104,8 +104,9 @@ OPERATIONS = {"add_value": 0, "add_multiplied_base": 1, "add_multiplied_total": 
 
 
 def emit(j) -> str:
-    """kArchetypes, kGiven and kSwallowed. An item is of one archetype at the most here: then neither the order of the registry
-    nor what two of them make of one cube is anybody's to say (SulfurCube.matchingArchetypes gives all of them)."""
+    """kArchetypes, kGiven, kTouches and kSwallowed. An item is of one archetype at the most in the jar; what several of them make
+    of one cube (SulfurCube.matchingArchetypes gives all) is a row of its own, which a data pack's reader makes
+    (server/packs/read/archetypes.cpp)."""
     names = j.data.entries("sulfur_cube_archetype")
     attributes = {n: e["protocol_id"] for n, e in j.static_regs["minecraft:attribute"]["entries"].items()}
     damage_types = j.data.entries("damage_type")
@@ -117,8 +118,9 @@ def emit(j) -> str:
         return j.sound_ids[name]
 
     given: list[str] = []
+    touches: list[str] = []
     # (The first is of no block, and of one that is of none: DEFAULT_KNOCKBACK_MODIFIERS, DEFAULT_SOUND_SETTINGS.)
-    rows = [f"    {{0, 0, false, 0, false, 0, 0, 0.0f, false, {j.cfloat32(0.33)}, {j.cfloat32(0.06)}, "
+    rows = [f"    {{0, 0, 0, 0, false, false, 0, 0, {j.cfloat32(0.33)}, {j.cfloat32(0.06)}, "
             f"{sound('minecraft:entity.sulfur_cube.regular.hit')}, {sound('minecraft:entity.sulfur_cube.regular.push')}, "
             f"{j.cfloat32(0.2)}, {j.cfloat32(0.5)}}},  // nothing\n"]
     of_item: dict[int, int] = {}
@@ -133,13 +135,16 @@ def emit(j) -> str:
             given.append(f'    {{"{m["id"]}", {float(m["amount"])!r}, {OPERATIONS[m["operation"]]}, {attributes[m["attribute"]]}}},\n')
         blast, touch = it.get("explosion"), it.get("contact_damage")
         if touch and not isinstance(touch["amount"], (int, float)):
-            die(where + f"{name}: its contact_damage is drawn ({touch['amount']}): SulfurCubeCode::burns draws nothing")
+            die(where + f"{name}: its contact_damage is drawn ({touch['amount']}): this knows of one number alone, though a data pack may say more")
+        burns = len(touches)
+        if touch:
+            touches.append(f"    {{{damage_types.index(touch['damage_type'])}, {str(touch['attribute_to_source']).lower()}, "
+                           f"kAlways, {{{j.cfloat32(float(touch['amount']))}}}}},  // {short}\n")
         knock, heard = it["knockback_modifiers"], it["sound_settings"]
         rows.append(
-            f"    {{{first}, {len(given) - first}, {str(it.get('buoyant', False)).lower()}, "
-            f"{blast['fuse'] if blast else 0}, {str(bool(blast and blast['causes_fire'])).lower()}, {blast['power'] if blast else 0}, "
-            f"{damage_types.index(touch['damage_type']) if touch else 0}, {j.cfloat32(float(touch['amount'])) if touch else '0.0f'}, "
-            f"{str(bool(touch and touch['attribute_to_source'])).lower()}, "
+            f"    {{{first if len(given) > first else 0}, {burns if touch else 0}, {len(given) - first}, {int(bool(touch))}, "
+            f"{str(it.get('buoyant', False)).lower()}, {str(bool(blast and blast['causes_fire'])).lower()}, "
+            f"{blast['fuse'] if blast else 0}, {blast['power'] if blast else 0}, "
             f"{j.cfloat32(knock['horizontal_power'])}, {j.cfloat32(knock['vertical_power'])}, "
             f"{sound(heard['hit_sound'])}, {sound(heard['push_sound'])}, {j.cfloat32(heard['push_sound_impulse_threshold'])}, "
             f"{j.cfloat32(heard['push_sound_cooldown'])}}},  // {short}\n")
@@ -159,25 +164,37 @@ struct Given {{
 }};
 inline constexpr Given kGiven[] = {{
 {''.join(given)}}};
+// SulfurCubeArchetype.contactDamage, of all of them: what whoever touches the cube is hurt by, and how much - a FloatProvider
+// (net.minecraft.util.valueproviders): `amount` has, by its kind, its value; its min_inclusive and max_exclusive; its mean,
+// deviation, min and max; its min, max and plateau.
+enum Amount : unsigned char {{ kAlways, kUniform, kClampedNormal, kTrapezoid }};
+struct Touch {{
+    unsigned short type;  // a damage_type
+    bool by_the_cube;     // attribute_to_source: the cube is behind it, whomever it hurts (else of a player alone)
+    Amount kind;
+    float amount[4];
+}};
+inline constexpr Touch kTouches[] = {{
+{''.join(touches)}}};
 // SulfurCubeArchetype: what a block makes of the cube that has swallowed it.
 struct Archetype {{
-    unsigned short given, given_count;  // of kGiven
+    unsigned given, touch;     // of kGiven: attribute_modifiers; of kTouches: contact_damage
+    unsigned short given_count, touch_count;
     bool buoyant;
-    unsigned short fuse;       // explosion: ExplosionData.fuse - 0: it does not go off
-    bool causes_fire;
-    unsigned char power;
-    unsigned char touch_type;  // contact_damage: its damage type
-    float touch_amount;        // ...and how much: 0.0f, it hurts nobody
-    bool by_the_cube;          // attribute_to_source: the cube is behind it, whomever it hurts (else of a player alone)
+    bool causes_fire;          // explosion: ExplosionData
+    int fuse, power;           // ...fuse - 0: it does not go off
     float horizontal_power, vertical_power;  // knockback_modifiers
     unsigned short hit_sound, push_sound;    // sound_settings
     float push_sound_impulse_threshold, push_sound_cooldown;
 }};
 inline constexpr Archetype kArchetypes[] = {{
 {''.join(rows)}}};
-// The blocks a cube swallows (#sulfur_cube_swallowable), by id, and which row of kArchetypes each is of.
+// The items that a cube swallows (#sulfur_cube_swallowable) or that an archetype has among its `items`, by id: which row of kArchetypes
+// each is of - 0: of none -, and whether it is one of the first.
 struct Swallowed {{
-    unsigned short item;
-    unsigned char archetype;
+    unsigned short item, archetype;
+    bool swallowed;
 }};
-inline constexpr Swallowed kSwallowed[] = {{{', '.join(f'{{{item}, {of}}}' for item, of in sorted(of_item.items()))}}};"""
+inline constexpr Swallowed kSwallowed[] = {{
+    {', '.join(f'{{{item}, {of}, true}}' for item, of in sorted(of_item.items()))},
+}};"""
