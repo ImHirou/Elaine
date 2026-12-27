@@ -401,6 +401,25 @@ Templates::Ptr Templates::load(std::string_view id, const Packs* packs) {
     return made;
 }
 
+bool Templates::exists(std::string_view id) {
+    std::shared_ptr<const Packs> packs;
+    {
+        const std::string name(id);
+        std::lock_guard lock(mutex_);
+        if (const auto it = kept_.find(name); it != kept_.end()) return it->second.what != nullptr;
+        if (out_.contains(name)) return true;
+        packs = packs_;
+    }
+    std::string path, why;
+    std::error_code ec;
+    if (!dir_.empty() && file_of(dir_, id, path, why) && std::filesystem::is_regular_file(path, ec)) return true;
+    if (packs && packs->length(id) > 0) return true;
+    if (packs && packs->took_away(id)) return false;
+    if (!id.starts_with("minecraft:")) return false;
+    const u32 own = worldgen::find_template(id.substr(10));
+    return own != ~0u && worldgen::has_template(own);
+}
+
 bool Templates::takes_long(std::string_view id) {
     std::shared_ptr<const Packs> packs;
     {
@@ -493,14 +512,15 @@ void Templates::set_packs(std::shared_ptr<const Packs> packs) {
 // Vanilla keeps every template that was ever asked for, and every name there was none of. Here what would be found again goes,
 // the one that nobody has asked for the longest first.
 void Templates::trim() {
-    while (kept_bytes_ > kMostKept || kept_.size() > kMostNames) {
-        auto oldest = kept_.end();
-        for (auto it = kept_.begin(); it != kept_.end(); ++it)
-            if (!it->second.own && it->second.used != clock_ && (oldest == kept_.end() || it->second.used < oldest->second.used))
-                oldest = it;
-        if (oldest == kept_.end()) return;
-        kept_bytes_ -= oldest->second.weighs;
-        kept_.erase(oldest);
+    if (LIKELY(kept_bytes_ <= kMostKept && kept_.size() <= kMostNames)) return;
+    // Down to three quarters at once: whoever asks for thousands of names has this walk seldom.
+    std::vector<std::pair<u64, std::string>> by_age;
+    for (const auto& [name, k] : kept_)
+        if (!k.own && k.used != clock_) by_age.emplace_back(k.used, name);
+    std::ranges::sort(by_age);
+    for (const auto& [used, name] : by_age) {
+        if (kept_bytes_ <= kMostKept / 4 * 3 && kept_.size() <= kMostNames / 4 * 3) return;
+        drop(name);
     }
 }
 

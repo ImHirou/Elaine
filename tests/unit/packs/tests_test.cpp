@@ -73,7 +73,8 @@ TEST(PackTestsOracle, OfTheJarsFilesItMakesTheProgramsOwn) {
         const TestInstance &a = (*made.tests)[i], &b = own[i];
         EXPECT_EQ(a.id, b.id);
         EXPECT_EQ(a.function, b.function);
-        EXPECT_EQ(a.environment + a.batch, b.environment + b.batch);
+        EXPECT_EQ(a.environment, b.environment);
+        EXPECT_EQ(a.batch, b.batch);
         EXPECT_EQ(a.dimension + a.structure, b.dimension + b.structure);
         EXPECT_EQ(a.max_ticks, b.max_ticks);
         EXPECT_EQ(a.setup_ticks, b.setup_ticks);
@@ -175,11 +176,12 @@ TEST_F(PackTests, ATestIsReadWithWhatItLeavesOut) {
     EXPECT_TRUE(t.required);
     EXPECT_EQ(t.max_attempts, 1);
     EXPECT_EQ(t.required_successes, 1);
-    EXPECT_EQ(t.batch, "my:day");
+    EXPECT_EQ(t.with->name, "my:day");
     const TestInstance& f = tests[0];
     EXPECT_EQ(f.function, "my:own");
     EXPECT_EQ(f.environment, "[unregistered]");
-    EXPECT_NE(f.batch, f.environment);
+    EXPECT_NE(f.batch, t.batch);
+    EXPECT_EQ(f.with->name, "");
     EXPECT_EQ(f.dimension, "minecraft:the_nether");
     EXPECT_EQ(f.structure, "minecraft:room");
     EXPECT_TRUE(!f.required && f.manual_only && f.sky_access);
@@ -194,4 +196,24 @@ TEST_F(PackTests, ATestIsReadWithWhatItLeavesOut) {
         EXPECT_FALSE(find("my:t")) << more;
         EXPECT_EQ(wrong_ids(), (Strings{"my:t"})) << more;
     }
+}
+
+// A test that names a large environment in one of its own keeps none of it but the name: ten thousand such are small.
+TEST_F(PackTests, WhatIsNamedIsNotWrittenOut) {
+    Strings files;
+    for (u32 i = 0; i < 12; ++i) {
+        const std::string last = "\"my:e" + std::to_string(i - 1) + "\"";
+        files.push_back("my/test_environment/e" + std::to_string(i) + ".json={\"type\":\"all_of\",\"definitions\":[" +
+                        (i == 0 ? "" : last + "," + last) + "]}");
+    }
+    const std::string own = "{\"type\":\"all_of\",\"definitions\":[\"my:e10\"]}";
+    files.push_back("my/test_instance/a.json=" + test(own));
+    files.push_back("my/test_instance/b.json=" + test(own));
+    files.push_back("my/test_instance/c.json=" + test("\"my:e10\""));
+    read(files);
+    ASSERT_TRUE(find("my:a") && find("my:b") && find("my:c"));
+    EXPECT_EQ(find("my:a")->with->of_all, 2048u);
+    EXPECT_EQ(written_out(*find("my:a")->with), "0(my:e10,)");
+    EXPECT_EQ(find("my:a")->batch, find("my:b")->batch);  // (they say the same)
+    EXPECT_NE(find("my:a")->batch, find("my:c")->batch);
 }

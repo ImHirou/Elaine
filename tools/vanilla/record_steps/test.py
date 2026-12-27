@@ -318,8 +318,12 @@ def record(p) -> dict:
         steps.append(("again and again", {"said": typed("test run probe:fails 3", 60)}))
         steps.append(("until it fails", {"said": typed("test run probe:fails 3 true", 40)}))
         steps.append(("all that failed", {"said": typed("test runfailed", 40)}))
+        p.console("gamerule minecraft:advance_time false")
+        p.console("time set 1000")
+        p.run(2)
         steps.append(("the world while it runs", {"said": typed("test run probe:slow", 10), **facts()}))
         steps.append(("...and when it is stopped", {"said": typed("test stop"), **facts()}))
+        p.console("gamerule minecraft:advance_time true")
         typed("test clearall 60")
         p.console("forceload remove all")
     return out
@@ -356,7 +360,7 @@ def pack(folder: Path) -> None:
             test_block(pos, mode, message)
         return gzip.compress(b"\x0a\x00\x00" + mc.nbt({"DataVersion": mc.META["world_version"], "size": [5, 3, 3], "entities": [], "palette": palette, "blocks": all_})[1:])
     fails = [((0, 1, 0), "log", "It begins"), ((0, 1, 2), "fail", "Not today")]
-    rooms = {"good": room(), "bad": room(*fails), "deaf": room(wired=False), "no_start": room(start=0), "two_starts": room(start=2), "no_accept": room(accept=False)}
+    rooms = {"good": room(), "bad": room(*fails, wired=False), "deaf": room(wired=False), "no_start": room(start=0), "two_starts": room(start=2), "no_accept": room(accept=False)}
     for name, tag in rooms.items():
         put(f"data/probe/structure/{name}.nbt", tag)
 

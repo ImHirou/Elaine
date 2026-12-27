@@ -58,9 +58,13 @@ struct Game::TestBlocks {
     // Whether this server walks through a box of that size in one tick: vanilla walks through any. (Three hundred and four blocks
     // a side are 48 and a padding of 128.)
     static bool walkable(const worldgen::Box& box);
+    // ...and how much it empties in one go, for a screen or a line: 0.7 to 1.1 s of one tick, by what is measured beside
+    // TestRunner's kBlocksATick. (What a run needs it empties by and by.)
+    static constexpr i64 kAtOnce = i64{1} << 21;
+    static i64 blocks_in(const worldgen::Box& box);  // more than any may have, where it is not walkable
 
     // placeStructure: its chunks forced, its room emptied, everybody in it gone, and the structure of its test placed as it is.
-    // False: it has no test, or that has no structure - or it is not walkable.
+    // False: it has no test, or that has no structure - or it is more than kAtOnce.
     static bool place_structure(Game& g, proto::BlockPos block);
     // ...its parts, for who does it by and by. forceLoadChunks: they stay so. put_down: the template into the room.
     static void force_chunks(Game& g, const worldgen::Box& structure);
@@ -68,15 +72,17 @@ struct Game::TestBlocks {
     // StructureUtils.clearSpaceForStructure: stone under its floor and air over it. By and by: `at` is how many blocks of it have
     // been set, `left` what may still be; true: all of it is done, with what comes behind the blocks. Its chunks are open.
     static void clear_space(Game& g, const worldgen::Box& box);
+    static void sweep(Game& g, const worldgen::Box& box);
     static bool clear_some(Game& g, const worldgen::Box& box, u64& at, i64& left);
+    static void empty_again(Game& g, const worldgen::Box& box);   // ...of one that has been: what has come into it since goes
     static void discard(Game& g, const std::vector<u32>& rows);   // Entity.discard, of those of them that are no players
     static void encase(Game& g, proto::BlockPos block);           // encaseStructure
     static void remove_barriers(Game& g, proto::BlockPos block);  // removeBarriers
 
-    // The test blocks of a mode (TestBlockMode) in a structure, by where they lie; whether one is triggered, and what it is set
-    // to say.
+    // The test blocks of a mode (TestBlockMode) in a structure that is turned so, by where they lie in its template; whether one
+    // is triggered, and what it is set to say.
     enum Mode : u32 { kStarts, kLogs, kFails, kAccepts };
-    static std::vector<proto::BlockPos> blocks_of(Game& g, const worldgen::Box& structure, Mode mode);
+    static std::vector<proto::BlockPos> blocks_of(Game& g, const worldgen::Box& structure, u32 turn, Mode mode);
     static bool triggered(Game& g, proto::BlockPos at);
     static std::string message_of(Game& g, proto::BlockPos at);
 

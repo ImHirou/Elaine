@@ -38,13 +38,17 @@ struct Environments {
     std::unordered_map<const TestEnvironment*, State> states;
 
     explicit Environments(const Reading& reading) : r(reading) {
-        for (u32 i = 0; i < r.numbers.of(kEnvironments).count(); ++i) all.push_back(std::make_shared<TestEnvironment>());
+        for (u32 i = 0; i < r.numbers.of(kEnvironments).count() && keep(sizeof(TestEnvironment)); ++i)
+            all.push_back(std::make_shared<TestEnvironment>());
     }
     // (Two that name one another hold one another as well.)
     ~Environments() {
         for (const Environment& e : all)
             if (states[e.get()] != kGood) e->all.clear();
     }
+
+    // What is kept is asked for (Allowance): where it is refused the pack is, and nothing more of it is read.
+    bool keep(usize bytes) const { return r.files.may().keep(bytes); }
 
     // TestEnvironmentDefinition.CODEC, of a value: the name of one, or one that is written out. `name`: Holder.getRegisteredName.
     Environment held(Record& in, Record::Both at, std::string& name, std::string& why, u32 deep) {
@@ -55,6 +59,7 @@ struct Environments {
             return all[number];
         }
         name = kUnregistered;
+        if (!keep(sizeof(TestEnvironment) + 64)) return in.no(r.files.may().why()), nullptr;
         auto made = std::make_shared<TestEnvironment>();
         Record its(r, at.json, at.tag, why);
         read(its, *made, why, deep + 1);
@@ -154,7 +159,7 @@ struct Environments {
     }
 };
 
-bool read_test(Environments& environments, Record& in, TestInstance& out, std::string& why) {
+bool read_test(Environments& environments, BatchNumbers& batches, Record& in, TestInstance& out, std::string& why) {
     const std::string type = in.id("type");
     if (!in.good()) return false;
     if (type == "minecraft:function")  // FunctionGameTestInstance.CODEC. (Whether there is one is asked when it is to run.)
@@ -167,7 +172,7 @@ bool read_test(Environments& environments, Record& in, TestInstance& out, std::s
     if (!in.good() || !with) return false;
     if (!environments.good(*with, why)) return false;
     out.with = with;
-    out.batch = out.environment == kUnregistered ? out.environment + written_out(*with) : out.environment;
+    out.batch = batches.of(out.environment, *with);
     out.dimension = in.id_or("dimension", "minecraft:overworld");
     out.structure = in.id("structure");
     out.max_ticks = in.whole("max_ticks", 1);
@@ -197,6 +202,7 @@ void read_tests(const Reading& r, Once& out) {
         const u32 number = r.numbers.of(kEnvironments).find(e.id);
         if (number >= environments.all.size()) return why = "it has no number", false;
         TestEnvironment& its = *environments.all[number];
+        its.name = e.id;
         environments.states[&its] = Environments::kWrong;  // (until it is read)
         Record in(r, e, why);
         environments.read(in, its, why, 0);
@@ -208,11 +214,14 @@ void read_tests(const Reading& r, Once& out) {
     for (const File& f : read)
         if (std::string why; !environments.good(*f.what, why)) r.problems.wrong(kEnvironments, *f.file, f.id, why);
     auto made = std::make_shared<std::vector<TestInstance>>();
+    BatchNumbers batches;
     r.each(kTests, [&](const Element& e, std::string& why) {
         TestInstance test;
         test.id = e.id;
         Record in(r, e, why);
-        if (!read_test(environments, in, test, why)) return false;
+        if (!read_test(environments, batches, in, test, why)) return false;
+        if (!environments.keep(sizeof(TestInstance) + 2 * (test.id.size() + test.structure.size() + test.function.size())))
+            return why = r.files.may().why(), false;
         made->push_back(std::move(test));
         return true;
     });

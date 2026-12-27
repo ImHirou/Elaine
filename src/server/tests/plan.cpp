@@ -2,7 +2,6 @@
 #include "server/tests/plan.hpp"
 
 #include <algorithm>
-#include <string>
 #include <unordered_map>
 
 namespace server {
@@ -12,9 +11,9 @@ std::vector<TestBatch> batches_of(const std::vector<PlannedTest>& tests, usize m
     // they come; then Lists.partition.
     std::vector<TestBatch> out;
     std::vector<std::vector<PlannedTest>> groups;
-    std::unordered_map<std::string, usize> by_key;
+    std::unordered_map<u64, usize> by_key;
     for (const PlannedTest& t : tests) {
-        const auto [at, first] = by_key.try_emplace(std::to_string(t.dimension) + " " + t.test->batch, groups.size());
+        const auto [at, first] = by_key.try_emplace(u64{t.dimension} << 32 | t.test->batch, groups.size());
         if (first) groups.emplace_back();
         groups[at->second].push_back(t);
     }
