@@ -93,6 +93,7 @@ struct Game::Packs {
 
     std::shared_ptr<const packs::Repository> repository;  // never null
     std::unique_ptr<PackWord> anew;                       // brings a library, which this game is to put in force
+    u32 tries = 0;                                        // ...in how many loops it has tried to
     std::shared_ptr<const packs::Library> next;           // is in force, and this game has not taken it over yet
     std::vector<Asked> asked;
     std::deque<Line> lines;
@@ -109,6 +110,7 @@ struct Game::Packs {
     static constexpr u64 kMostWaitMs = 2000;                          // of a line that is not about packs
     static constexpr u64 kMostOnTheWayMs = 10'000;                    // ...of one that names somebody who is on the way
     static constexpr u32 kToldALoop = 2;                              // players
+    static constexpr u32 kMostTries = 40;                             // loops that a library waits for others' lines
 
     // The hub has as much of this game's to do as it is given: what is asked now is not done, and the source told so. (A function
     // that ticks may be `/reload`.)
@@ -116,7 +118,8 @@ struct Game::Packs {
     static void ask(cmd::Invocation& in, std::unique_ptr<PackRequest> request, Asked asked);
     static void answer(Game& g, const PackWord& word);
     static void answer(Game& g, const Asked& asked, const PackWord& word);
-    static void put_in_force(Game& g, PackWord& word);
+    // False: not in this loop.
+    static bool put_in_force(Game& g, PackWord& word, bool in_a_line);
     static void take_over(Game& g);
     static void took(Game& g);
     static void finds(const Game& g);  // what of the library this game's thread finds by itself, wherever it runs

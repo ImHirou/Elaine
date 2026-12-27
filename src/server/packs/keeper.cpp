@@ -272,6 +272,7 @@ void Keeper::finish() {
             io_.drain();
     }
     job_.reset();
+    stage_ = kNobody;
 }
 
 }  // namespace server::packs

@@ -300,14 +300,15 @@ takes is counted (`item::recipe_steps`): where it is more than any of the jar's 
 
 **The switch** (`Packs::put_in_force`, `server/packs/standstill.hpp`). In vanilla one thread does it between two of its ticks. Here:
 
-1. The overworld's game takes the floor and **has every other game stand** at its next safe place (`command-execution.md`, "The floor"). One that does not come there in ten seconds hangs: nothing has been done yet, the reload fails, and the log says so.
+1. The overworld's game takes the floor and **has every other game stand** at its next safe place (`command-execution.md`, "The floor"). One that does not come there in ten seconds hangs: nothing has been done yet, the reload fails, and the log says so. **One that stands in the middle of a
+   line of its own** - it wants another dimension as well, and waits for its turn - is let through with that, and all of this is tried again in the next loop: the line would begin by the old packs and end by the new.
 2. If the program's tables say something else with the new packs (`Library::tables`), **it has every worker stand** between two of its tasks (`WorkerPool::stand`), for as long as the longest of them takes - an area of chunks, some 25 ms -, takes back what the last reload changed of the tables and puts in what this one does. The games first and the
    workers second: a worker comes to no end with a task while its owner takes nothing back, and a game that stands goes on with that.
 3. Each game is told of the library, which is a pointer. All go on.
 4. **The first thing a game does then is to take it over** (`Packs::take_over`; `FloorEnd::Between`): before it ticks, sleeps on, or answers whoever asks for it next. So all of them do that at once, and what a `load` function does in another dimension finds the same packs there. **Whatever a game keeps that was made of the packs - a frame, a number by a
    library's order, a fact of a chunk that is a tag's - is made anew there**, with the library before still at hand (`follow_recipes` is the pattern).
 
-So whoever reads a library or a table asks nobody and locks nothing. What may see two of them is a line of another dimension's that has begun and waits for the floor just then: it ends with the library it began with, by the tables there are now.
+So whoever reads a library or a table asks nobody and locks nothing, and no line, wherever it is run and whichever dimensions it reaches, finds the old packs in one and the new in another. (But for a dimension whose lines want another at just that moment in forty loops one after the other: then it is done all the same.)
 Where nothing of the tables changes the workers are left alone. A test of what a reload changes for the other threads is `Standstill.*`, and proves something under ThreadSanitizer.
 
 **Lines that wait.** Vanilla stands still while it reads (`MinecraftServer.reloadResources`: "managedBlock(result::isDone)"), and reads packets and the console's lines between two ticks: whatever anybody types behind a

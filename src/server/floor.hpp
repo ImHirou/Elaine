@@ -77,6 +77,7 @@ class Floor {
     u32 holder() const { return holder_.load(std::memory_order_seq_cst); }  // 0: nobody
     // `game` waits for the floor from here on, until is_mine() says that it has it.
     void want(u32 game) { words_[game].wants.store(1, std::memory_order_seq_cst); }
+    bool wants(u32 game) const { return words_[game].wants.load(std::memory_order_seq_cst) != 0; }
     bool is_mine(u32 game);
     // `game` has it no more: the next in turn that waits does.
     void pass_on(u32 game);
@@ -151,6 +152,8 @@ class FloorEnd {
     // It has not left, nor been given up and stood still since.
     bool is_there(u32 game) const;
     bool has_left(u32 game) const { return floor_.state(game) == Floor::kGone; }  // its loop, for good
+    // One that stands does so in the middle of a run of its own, which waits for the floor in its turn.
+    bool stands_in_a_run(u32 game) const { return floor_.wants(game); }
     // `work`, there, on what was reached: it is done when this returns.
     void call(u32 game, Work work, void* what);
     // The run is over: every game that stood for it goes on, and the floor is the next one's.

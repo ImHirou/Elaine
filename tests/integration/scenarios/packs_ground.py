@@ -258,7 +258,9 @@ def packs_ground_a_mistake_in_a_file_takes_nothing_from_anybody():
 def packs_ground_a_reload_is_in_force_everywhere_at_once(srv: Server):
     """Every dimension has a game of its own, and what a reload brings is in force for all of them from one moment on. Time and again a table
     comes to say something else, and each time `load` has every dimension fill a chest of its own by it, and say what lies there then.
-    Meanwhile command blocks of the nether and of the end want the overworld with every tick: a reload finds them in the middle of that."""
+    With every tick a function of the overworld has all three draw from the table as well, and no two of them ever have another thing: not in
+    the loop in which the new packs come, nor in the next. Meanwhile command blocks of the nether and of the end want the overworld with
+    every tick: a reload finds them in the middle of that."""
     a = _packs_op(srv)
     there, chest, beat = ("overworld", "the_nether", "the_end"), "8 100 8", "9 100 8"
     run_command(a, "gamerule minecraft:command_block_output false")
@@ -277,12 +279,25 @@ def packs_ground_a_reload_is_in_force_everywhere_at_once(srv: Server):
     for d in there[1:]:
         put(d, f"{beat} repeating_command_block{{auto:1b,Command:"
                f'"execute in minecraft:overworld run data modify storage x:s beat_{d} set from block {chest} Items[0].id"}}')
+    # What two dimensions draw in one line's time is one thing: `data modify` that changes nothing has no success.
+    run_command(a, "scoreboard objectives add n dummy")
+    said_one(a, "scoreboard players set torn n 0"), said_one(a, "scoreboard players set drawn n 0")
+    both = [line for d in there for line in (
+        f"execute in minecraft:{d} run loot replace block {chest} container.1 loot x:t",
+        f"execute in minecraft:{d} run data modify storage x:now {d} set from block {chest} Items[{{Slot:1b}}].id")]
+    for d in there[1:]:
+        both += ["data modify storage x:now one set from storage x:now overworld",
+                 f"execute store success score differs n run data modify storage x:now one set from storage x:now {d}",
+                 "execute if score differs n matches 1 run scoreboard players add torn n 1"]
+    both.append("scoreboard players add drawn n 1")
     load = [line for d in there for line in (
         f"execute in minecraft:{d} run loot replace block {chest} container.0 loot x:t",
         f"execute in minecraft:{d} run data modify storage x:s {d} set from block {chest} Items[0].id")]
     for item in ("emerald", "diamond", "coal", "stick", "bone", "feather", "emerald", "coal"):
         _ground_pack(srv.world, "p", {"x/loot_table/t.json": _loot_one(f"minecraft:{item}"), "x/function/load.mcfunction": load,
-                                      "minecraft/tags/function/load.json": ["x:load"]})
+                                      "x/function/both.mcfunction": both, "minecraft/tags/function/load.json": ["x:load"],
+                                      "minecraft/tags/function/tick.json": ["x:both"]})
         _ground_read(a)
         shown = _data_storage(a, "x:s")
         assert all(f'{d}: "minecraft:{item}"' in shown for d in (*there, *(f"beat_{d}" for d in there[1:]))), (item, shown)
+    assert _packs_score(a, "drawn") >= 16 and _packs_score(a, "torn") == 0, (_packs_score(a, "drawn"), _packs_score(a, "torn"))

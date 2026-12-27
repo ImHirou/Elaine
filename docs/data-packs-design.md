@@ -355,13 +355,14 @@ the rows by the oracle of P5 anyway.
 What a reload replaces, in one go for the whole server (`docs/conventions/data-packs.md`, "The switch").
 
 1. A worker reads: a `Library` whose untouched parts are the old ones, and in it the patches of the tables (`Library::tables`). A mistake: "Reload failed; keeping old data", as in vanilla.
-2. The overworld's game takes it at the top of a loop and has all games stand: the floor (`server/floor.hpp`). A game that hangs is given up after ten seconds, and then nothing has happened yet: the reload fails and says so.
+2. The overworld's game takes it at the top of a loop and has all games stand: the floor (`server/floor.hpp`). A game that hangs is given up after ten seconds, and then nothing has happened yet: the reload fails and says so. One that stands in the
+   middle of a line of its own, which waits for the floor, is let through with that, and all is tried again in the next loop: no line begins by the old and ends by the new.
 3. Where tables change it parks the workers: `WorkerPool::stand()` sets a flag that a worker looks at ahead of a task (one load), and waits until all have said that they stand. The longest task of a running server is an area of 16 chunks being decorated, some 25 ms (4.6 M cycles a chunk); a search (`/locate`) is cut into tasks of five.
    Games stand first, workers second: a standing game goes on taking what workers hand back (rule 2 of the floor), so no worker waits for ever.
 4. What the last reload changed is taken back, and what this one does is put in.
 5. Each game is given the library: a call under the floor is one at a time, and this one is a pointer.
 6. The workers go on, the floor is given back. **The first thing each game does as it goes on, before it ticks or answers again,** is to take over: its thread's pointers, the facts of its chunks (P1), what its players are told (5). So all games work at once, and a command that needs another dimension waits for that one's next safe place, which
-   lies behind this. The overworld's tick runs `#minecraft:load`. (A game that stands in the middle of a line of its own, which waits for the floor, takes over when it is through with that.)
+   lies behind this. The overworld's tick runs `#minecraft:load`.
 7. The hub hears of it, and only then is it what the server has: which packs are on, what `world.json` says of them, what whoever logs in is told of the tags.
 
 **At the start** there is nobody to stand. `read_packs`, ahead of `open_world`, takes the numbers, then the tags, for every other reader resolves its sets by them, then reads what is read once, then what a reload reads; the pool's threads are there and have had no task yet. An import finds a pack's entries by name, for they have numbers by then.

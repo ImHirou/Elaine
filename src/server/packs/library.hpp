@@ -129,8 +129,8 @@ struct Library {
     // What merchants sell. Which trades there are is read once, as the server starts; what the tags hold that they name is of
     // these.
     std::shared_ptr<const trades::Stock> trades;
-    // What the program's own tables come to say with these tags: the rows, and the patches that lead there. (Nobody makes any
-    // yet, and nobody puts them in place.)
+    // What the program's own tables come to say with these tags: the rows, and the patches that lead there. Put in place as the
+    // server starts, and at a reload while everybody stands (Game::Packs::put_in_force). (Nobody makes any yet.)
     std::shared_ptr<const base::LiveRows> tables;
 
     Parts parts;

@@ -100,7 +100,7 @@ TEST(Standstill, NobodyReadsWhatIsChanged) {
                 std::span<const base::LivePatch> patches;
             } change{tables, rows->patches()};
             const Standstill came = while_all_stand(
-                floor, others, 0, &workers,
+                floor, others, 0, &workers, false,
                 [](void* c) {
                     Change& to = *static_cast<Change*>(c);
                     to.tables.undo();
@@ -132,7 +132,7 @@ TEST(Standstill, NothingIsChangedWhenTheServerStops) {
     std::thread([&] { FloorEnd(all.mail, other, nullptr, nullptr).leave(); }).join();
     bool changed = false;
     EXPECT_EQ(while_all_stand(
-                  mine, 1u << other, 0, &workers, [](void* c) { *static_cast<bool*>(c) = true; }, &changed),
+                  mine, 1u << other, 0, &workers, false, [](void* c) { *static_cast<bool*>(c) = true; }, &changed),
               Standstill::kStops);
     EXPECT_FALSE(changed);
 }
@@ -145,7 +145,7 @@ TEST(Standstill, OneThatHangsPutsItOff) {
     FloorEnd mine(all.mail, runner, nullptr, nullptr);
     bool changed = false;
     EXPECT_EQ(while_all_stand(
-                  mine, 1u << other, 1u << other, &workers, [](void* c) { *static_cast<bool*>(c) = true; }, &changed),
+                  mine, 1u << other, 1u << other, &workers, false, [](void* c) { *static_cast<bool*>(c) = true; }, &changed),
               Standstill::kNotNow);
     mine.let_go();
     EXPECT_FALSE(changed);
@@ -164,8 +164,65 @@ TEST(Standstill, TheWorkersGoOnWhereNothingOfTheirsChanges) {
                     nullptr, nullptr, &go_on});
     workers.kick();
     bool changed = false;
-    EXPECT_EQ(while_all_stand(mine, 0, 0, nullptr, [](void* c) { *static_cast<bool*>(c) = true; }, &changed), Standstill::kDone);
+    EXPECT_EQ(
+        while_all_stand(mine, 0, 0, nullptr, false, [](void* c) { *static_cast<bool*>(c) = true; }, &changed), Standstill::kDone);
     EXPECT_TRUE(changed);
     go_on = true;
     workers.drain();
+}
+
+// One that stands in the middle of a line of its own, which waits for the floor, is let through with it first. (Unless whoever
+// asks has waited for that long enough.)
+TEST(Standstill, WhoeverIsInTheMiddleOfALineIsLetThroughFirst) {
+    Server all;
+    const u32 runner = owner_of_dimension(kOverworldDimension), other = owner_of_dimension(kNetherDimension),
+              third = owner_of_dimension(kEndDimension);
+    std::atomic<u32> step{0};
+    const auto listens = [&](FloorEnd& its, u32 owner, u32 until) {
+        while (step.load() < until) its.wait(all.mail.bell(owner).seen(), base::now_ns() + 200'000, true);
+    };
+    std::thread end([&] {
+        FloorEnd its(all.mail, third, nullptr, nullptr);
+        listens(its, third, 9);
+        its.leave();
+    });
+    std::thread nether([&] {
+        FloorEnd its(all.mail, other, nullptr, nullptr);
+        for (const u32 turn : {1u, 3u}) {
+            listens(its, other, turn);
+            step = turn + 1;
+            EXPECT_TRUE(its.reach(third));  // (the runner has the floor: this waits for it, and stands meanwhile)
+            its.let_go();
+        }
+        step = 9;
+        its.leave();
+    });
+    base::Workers workers(all.pool, runner, &all.mail.bell(runner));
+    FloorEnd mine(all.mail, runner, nullptr, nullptr);
+    const u32 others = 1u << other | 1u << third;
+    u32 changed = 0;
+    const auto change = [](void* c) { ++*static_cast<u32*>(c); };
+    const auto in_a_line = [&](u32 turn) {
+        ASSERT_TRUE(mine.reach(third));
+        step = turn;
+        while (step.load() == turn) std::this_thread::yield();
+        while (!mine.stands_in_a_run(other)) std::this_thread::yield();
+    };
+    in_a_line(1);
+    EXPECT_EQ(while_all_stand(mine, others, 0, &workers, false, change, &changed), Standstill::kInALine);
+    EXPECT_EQ(changed, 0u);
+    mine.let_go();  // (and it has its turn)
+    for (;;) {
+        const Standstill came = while_all_stand(mine, others, 0, &workers, false, change, &changed);
+        mine.let_go();
+        if (came == Standstill::kDone) break;
+        ASSERT_EQ(came, Standstill::kInALine);
+    }
+    EXPECT_EQ(changed, 1u);
+    in_a_line(3);
+    EXPECT_EQ(while_all_stand(mine, others, 0, &workers, true, change, &changed), Standstill::kDone);
+    EXPECT_EQ(changed, 2u);
+    mine.let_go();
+    nether.join();
+    end.join();
 }

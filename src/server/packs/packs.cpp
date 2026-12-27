@@ -105,14 +105,23 @@ void Game::Packs::hear(Game& g, std::unique_ptr<PackWord> word) {
 void Game::Packs::see_to_news(Game& g) {
     Packs& p = *g.packs_;
     if (p.next) take_over(g);
-    if (const std::unique_ptr<PackWord> word = std::move(p.anew)) put_in_force(g, *word);
+    if (!p.anew) return;
+    std::unique_ptr<PackWord> word = std::move(p.anew);
+    if (!put_in_force(g, *word, ++p.tries > kMostTries))
+        p.anew = std::move(word);
+    else
+        p.tries = 0;
 }
 
 // MinecraftServer.reloadResources, where the packs are read: "this.resources.close(); this.resources = newResources; ...",
 // between two ticks of its one thread. Here every game stands meanwhile, and every worker if the program's tables change
 // (server/packs/standstill.hpp): so there is one moment behind which everybody reads what the new packs say, and nobody before.
 // Little is done in it. What follows from it in a dimension each game does by itself when it goes on, all of them at once.
-void Game::Packs::put_in_force(Game& g, PackWord& word) {
+//
+// A game that has come to stand in the middle of a line of its own - it wants another dimension, and waits for its turn - is let
+// through with that first: the line would end by other packs than it began with, and what is asked of that game meanwhile find
+// the old. So it is tried again in the next loop. (Two seconds of that is a game that always does: then it is done all the same.)
+bool Game::Packs::put_in_force(Game& g, PackWord& word, bool in_a_line) {
     Standstill came = Standstill::kStops;
     const u64 began = base::now_ns();
     {
@@ -130,7 +139,7 @@ void Game::Packs::put_in_force(Game& g, PackWord& word) {
         // (A test's server has the workers stand whether anything changes for them or not: few of its packs change a table.)
         const bool workers = change.tables.changes(change.rows) || UNLIKELY(g.s_.tick_on_ping);
         came = while_all_stand(
-            g.floor_, others, hang, workers ? &g.workers_ : nullptr,
+            g.floor_, others, hang, workers ? &g.workers_ : nullptr, in_a_line,
             [](void* what) {
                 const Change& c = *static_cast<const Change*>(what);
                 c.tables.put(c.rows);
@@ -151,6 +160,7 @@ void Game::Packs::put_in_force(Game& g, PackWord& word) {
                         &library);
         }
     }
+    if (came == Standstill::kInALine) return false;
     const bool done = came == Standstill::kDone;
     const u64 stood_ns = base::now_ns() - began;
     if (came == Standstill::kNotNow)
@@ -167,9 +177,10 @@ void Game::Packs::put_in_force(Game& g, PackWord& word) {
     } else {
         word.outcome = PackWord::kFailed;
     }
-    g.box_.flush();  // (whoever has asked in another dimension is answered by the hub, which has the next request to see to as
-                     // well)
+    // (Whoever has asked in another dimension is answered by the hub, which has the next request to see to as well.)
+    g.box_.flush();
     answer(g, word);
+    return true;
 }
 
 void Game::Packs::between(void* game) {
