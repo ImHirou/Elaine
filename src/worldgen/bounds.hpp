@@ -113,14 +113,19 @@ class Bounds {
     // volume may be none.
     bool same_either_way(u32 node) const { return same_[node]; }
     // Whether what a context was asked for before has no say in what a function comes to there - nor how far the volume goes that
-    // it is asked over. A cache gives a volume again if it is the very one it holds, which is what would be found anew: only
-    // where a function goes on to ask by value does it matter. A value it takes out of whatever volume it holds: that is right
-    // where the two ways are the same.
-    bool steady(u32 node) const { return steady_[node] & 1; }           // over a volume
-    bool steady_by_value(u32 node) const { return steady_[node] & 2; }  // at a block
+    // it is asked over, nor which sign a nought has that is divided by. A cache gives a volume again if it is the very one it
+    // holds, which is what would be found anew: only where a function goes on to ask by value does it matter. A value it takes
+    // out of whatever volume it holds: that is right where the two ways are the same.
+    bool steady(u32 node) const { return steady_[node] & kVolume; }          // over a volume
+    bool steady_by_value(u32 node) const { return steady_[node] & kValue; }  // at a block
+    // ...at a block that is in none of the volumes its caches were asked for before, whether those are the same either way or
+    // not.
+    bool steady_alone(u32 node) const { return steady_[node] & kAlone; }
 
   private:
+    static constexpr u8 kVolume = 1, kValue = 2, kAlone = 4;
     void work_out();
+    void find_beyond();
     Bound of_curve(u32 curve, const proto::gen::worldgen::Node& n) const;
     bool find_same(u32 node) const;
     u8 find_steady(u32 node) const;
@@ -128,7 +133,7 @@ class Bounds {
     Program program_;
     std::vector<float> noise_most_, blended_most_;
     std::vector<Bound> all_;
-    std::vector<bool> same_;
+    std::vector<bool> same_, beyond_;  // (beyond: something asks for it at places further out than a cache can tell apart)
     std::vector<u8> steady_;
 };
 
