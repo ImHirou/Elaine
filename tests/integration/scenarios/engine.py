@@ -616,10 +616,10 @@ def engine_who_is_gone_is_still_who_runs_the_rest(srv: Server):
 def engine_a_line_has_one_purse_for_all_it_asks(srv: Server):
     """What a line may ask of the packs' conditions is one thing for all of its stages, its command and its sources (server/items/loot_context.hpp: LootWork). A predicate that costs more
     than half of it is asked once: of a second source it is not, nor by the command behind the stage that has asked it. Nothing is done for whom it was not asked, and that is said once.
-    The next line has as much again, in a function as well, and one that a function comes into the middle of goes on with what it had left."""
+    The next line has as much again, in a function as well, and one that a function comes into the middle of goes on with what it had left. What is only being typed has less."""
     draws = {"type": "minecraft:int_value_check", "value": {"type": "minecraft:binomial", "n": 60000, "p": 0.5}, "test": {"min": 0}}
     dear, mine = "if predicate e:dear ", "scoreboard players add @s[predicate=e:dear] n 1"
-    a = _engine_functions(srv, {"predicate/dear.json": json.dumps({"type": "minecraft:all_of", "terms": [draws] * 5}),
+    a = _engine_functions(srv, {"predicate/dear.json": json.dumps({"type": "minecraft:all_of", "terms": [draws] * 5}), "predicate/cheap.json": json.dumps({"type": "minecraft:random_chance", "chance": 2.0}),
                                 "twice": [f"execute {dear}run {ENGINE_ADDS}1"] * 2 + ["return 1"], "each": ["execute as @e[tag=three] run " + mine]})
 
     def asked(line: str) -> tuple:
@@ -649,6 +649,9 @@ def engine_a_line_has_one_purse_for_all_it_asks(srv: Server):
             ("function e:each", (0, 1, None, 1))):
         got = asked(line)
         assert got == expected, (line, got)
+    # The tags of whom a selector names are offered while the line is typed, and it is asked of each with every letter.
+    assert {"three", "n0", "n1", "n2"} <= set(suggestions(a, "/tag @e[predicate=e:cheap] remove ")[2])
+    assert suggestions(a, "/tag @e[predicate=e:dear] remove ")[2] == []
 
 
 @test()
