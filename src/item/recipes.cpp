@@ -291,8 +291,23 @@ bool cooking_experience(std::string_view name, float& out) {
 
 u32 fuel_ticks(const ItemStack& s, bool fast) {
     if (s.empty()) return 0;
-    if (UNLIKELY(s.has_patch()) && patches().find(s.patch(), component::kCookingFuel).state == Patches::State::kRemoved) return 0;
+    if (UNLIKELY(s.has_patch()) && patches().find(s.patch(), component::kCookingFuel).state != Patches::State::kInherit) return 0;
     return fast ? s.info().fuel_ticks_fast : s.info().fuel_ticks;
+}
+
+bool said_fuel(const ItemStack& s, Resolvable& burns, Resolvable& speed) {
+    if (LIKELY(!s.has_patch())) return false;
+    const Patches::Found f = patches().find(s.patch(), component::kCookingFuel);
+    if (f.state != Patches::State::kSet) return false;
+    proto::Reader in(f.value);
+    burns = read_resolvable(in);
+    speed = read_resolvable(in);
+    return true;
+}
+
+bool is_fuel(const ItemStack& s) {
+    Resolvable burns, speed;
+    return fuel_ticks(s) != 0 || said_fuel(s, burns, speed);
 }
 
 // ---------------------------------------------------------------------------- the menus without a block entity

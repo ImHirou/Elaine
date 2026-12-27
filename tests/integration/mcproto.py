@@ -2642,6 +2642,7 @@ COMPONENT_READERS = {
     "kAttackAnimation": lambda r: (r.varint(), r.varint()),             # none, a whack or a stab, for so many ticks
     "kInteractAnimation": lambda r: (r.varint(), r.varint()),
     "kCompostable": _resolvable(Reader.i32),
+    "kCookingFuel": lambda r: (_resolvable(Reader.i32)(r), _resolvable(Reader.f32)(r)),
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

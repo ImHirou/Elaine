@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning"}
 
 
 class Bench:
@@ -771,8 +771,27 @@ def composted(p) -> list:
     return out
 
 
+def burning(p) -> list:
+    out: list = []
+    x, y, z = p.at(1, 0, 1)
+    keys = ("lit_time_remaining", "lit_total_time", "cooking_time_spent", "cooking_total_time", "speed_multiplier", "Items")
+    for block in ("furnace", "smoker"):
+        for name, comps in (("forty ticks, at once", "cooking_fuel:{burn_time:40,speed_multiplier:200f}"), ("forty ticks, half as fast", "cooking_fuel:{burn_time:40,speed_multiplier:0.5f}"),
+                            ("by coal's name", 'cooking_fuel:{burn_time:"cooking/time_coal",speed_multiplier:"cooking/speed_default"}'), ("by names there are not", 'cooking_fuel:{burn_time:"probe:a",speed_multiplier:"probe:b"}'),
+                            ("in no time", "cooking_fuel:{burn_time:0,speed_multiplier:4f}"), ("backwards", "cooking_fuel:{burn_time:-5,speed_multiplier:-4f}"),
+                            ("for ever", "cooking_fuel:{burn_time:2147483647,speed_multiplier:1f}"), ("none", '"!cooking_fuel":{}'), ("nothing said", "rarity:epic")):
+            p.console(f'setblock {x} {y} {z} {block}{{Items:[{{Slot:0b,id:"minecraft:potato",count:9}},{{Slot:1b,id:"minecraft:coal",count:5,components:{{{comps}}}}}]}}')
+            for ticks in (1, 4, 40):
+                p.run(ticks)
+                out.append((f"{block}, {name}, {ticks} more", {k: p.said(p.a, f"data get block {x} {y} {z} {k}") for k in keys}))
+            p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=!player]")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")

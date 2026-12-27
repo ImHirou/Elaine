@@ -11,6 +11,7 @@
 #include "item/equippable.hpp"
 #include "item/food.hpp"
 #include "item/patched.hpp"
+#include "item/recipes.hpp"
 #include "item/tool.hpp"
 #include "item/using.hpp"
 #include "proto/tags.hpp"
@@ -1140,6 +1141,29 @@ TEST(PatchedFuel, LayersOfACompost) {
     ASSERT_TRUE(item::said_compostable(low, n));
     EXPECT_EQ(n.name, "minecraft:compostable/low");
     EXPECT_FALSE(item::compostable(stack("{id:wheat_seeds,components:{\"!compostable\":{}}}")));
+}
+
+TEST(PatchedFuel, HowLongItBurnsAndHowFastItCooks) {
+    const Bytes numbers = Bytes{1} + be32(40) + Bytes{1} + f32(2.5f),
+                named = Bytes{0} + str("minecraft:cooking/time_coal") + Bytes{0} + str("my:speed"),
+                odd = Bytes{1} + be32(static_cast<u32>(-1)) + Bytes{1} + f32(-kInf);
+    for (const Bytes& b : {numbers, named, odd}) expect_kept(comp::kCookingFuel, b, b);
+    EXPECT_EQ(kept(comp::kCookingFuel, Bytes{1} + be32(40)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kCookingFuel, "{burn_time:40,speed_multiplier:2}"), "{burn_time:40,speed_multiplier:2.0f}");
+    EXPECT_EQ(through(comp::kCookingFuel, "{burn_time:\"cooking/time_coal\",speed_multiplier:1.5f}"),
+              "{burn_time:\"minecraft:cooking/time_coal\",speed_multiplier:1.5f}");
+    for (const char* wrong : {"{}", "{burn_time:40}", "{speed_multiplier:1}", "{burn_time:[],speed_multiplier:1}"})
+        EXPECT_EQ(through(comp::kCookingFuel, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kCookingFuel, "{burn_time:40,speed_multiplier:2f}"), 0x94239f5fu);
+
+    item::Resolvable burns, speed;
+    const ItemStack stone = stack("{id:stone,components:{cooking_fuel:{burn_time:40,speed_multiplier:\"my:speed\"}}}"),
+                    none = stack("{id:coal,components:{\"!cooking_fuel\":{}}}");
+    ASSERT_TRUE(item::is_fuel(stone) && item::said_fuel(stone, burns, speed));
+    EXPECT_TRUE(burns.bits == 40 && burns.name.empty() && speed.name == "my:speed");
+    EXPECT_FALSE(item::is_fuel(none) || item::said_fuel(none, burns, speed) || item::is_fuel(ItemStack()));
+    EXPECT_TRUE(item::is_fuel(ItemStack(it::kCoal, 1)) && item::is_fuel(stack("{id:coal,components:{rarity:epic}}")));
+    EXPECT_EQ(item::fuel_ticks(stack("{id:coal,components:{rarity:epic}}")), 1600u);
 }
 
 }  // namespace

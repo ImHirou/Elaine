@@ -1197,6 +1197,9 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kAttackAnimation:
         case component::kInteractAnimation: return t_swing_animation(in, out);
         case component::kCompostable: return t_resolvable(in, out);  // Compostable.STREAM_CODEC
+        case component::kCookingFuel:  // CookingFuel.STREAM_CODEC: how long it burns, and how fast it cooks by that
+            if (const Verdict v = t_resolvable(in, out); v != Verdict::kOk) return v;
+            return t_resolvable(in, out);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

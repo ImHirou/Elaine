@@ -624,3 +624,37 @@ def components_a_stone_is_compost(srv: Server):
     assert level("stone[compostable={layers:'compostable/low'}]") == (1, 4) and level("stone[compostable={layers:'compostable/always_add_one'}]", 4) == (5, 4)
     assert level("wheat_seeds[!compostable]", 2) == (2, 5)
     assert level("stone[compostable={layers:2147483647}]", 1) == (0, 4), "as Java adds"
+
+
+@test()
+def components_a_stone_burns(srv: Server):
+    """`cooking_fuel` of a stack's own, in a furnace: a stone that burns for forty ticks and cooks ten times as fast has two potatoes baked with the
+    first, one by the name of coal's number burns as coal does, and coal that is none is no fuel - a shift-click puts it nowhere."""
+    a, put, hit, hold = block_start(srv)
+    at = (10, -60, 8)
+
+    def lit(fuel: str, ticks: int) -> str:
+        """What the furnace says of itself so many ticks behind the first: the fuel that is left, what burns yet, how much is done."""
+        put(at, "air")
+        put(at, f'furnace{{Items:[{{Slot:0b,id:"minecraft:potato",count:9}},{{Slot:1b,id:"minecraft:{fuel.split("[")[0]}",count:5,components:{{{fuel.split("[")[1]}}}}}]}}')
+        settle(a, ticks=ticks)
+        return plain_text(said_one(a, "data get block {} {} {}".format(*at))["with"][-1])
+    first = lit("stone[cooking_fuel:{burn_time:40,speed_multiplier:10f}", 50)
+    assert "baked_potato" in first and "lit_total_time: 40" in first, first
+    second = lit("stone[cooking_fuel:{burn_time:\"cooking/time_coal\",speed_multiplier:1f}", 5)
+    assert "1600" in second, second
+    third = lit("coal[\"!cooking_fuel\":{}", 5)
+    assert "1600" not in third and "count" in third, third
+    # ---- the menu: where a shift-click puts it
+    put(at, "air")
+    put(at, "furnace")
+    run_command(a, "item replace entity @s hotbar.1 with stone[cooking_fuel={burn_time:40,speed_multiplier:1}] 3")
+    run_command(a, "item replace entity @s hotbar.2 with coal[!cooking_fuel] 3")
+    a.send("set_carried_item", struct.pack(">h", 8))
+    hit.seq += 1
+    click(a, at, 1, hit.seq)
+    collect(a)
+    for slot in (31, 32):
+        menu_click(a, slot, 0, QUICK_MOVE)
+    settle(a)
+    assert a.window["slots"][1][:2] == (I["kStone"], 3), a.window["slots"][:3]

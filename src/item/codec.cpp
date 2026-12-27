@@ -1473,6 +1473,11 @@ Verdict from(u32 type, Tag t, Out& out) {
             return kOk;
         }
         case component::kCompostable: return t.type == nbt::kCompound && resolvable_from(t.get("layers"), true, out) ? kOk : kBad;
+        case component::kCookingFuel:
+            return t.type == nbt::kCompound && resolvable_from(t.get("burn_time"), true, out) &&
+                           resolvable_from(t.get("speed_multiplier"), false, out)
+                       ? kOk
+                       : kBad;
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -2118,6 +2123,12 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         case component::kCompostable:
             w.begin_compound(name);
             resolvable_to(in, w, "layers", true);
+            w.end_compound();
+            break;
+        case component::kCookingFuel:
+            w.begin_compound(name);
+            resolvable_to(in, w, "burn_time", true);
+            resolvable_to(in, w, "speed_multiplier", false);
             w.end_compound();
             break;
         case component::kWeapon:
