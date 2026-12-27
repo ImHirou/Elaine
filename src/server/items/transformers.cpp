@@ -18,9 +18,8 @@
 // made the other half's old block again): the half that was clicked is set, and the other
 // half takes after it (DoorBlock.updateShape).
 //
-// A stack's transformer is its item's own: the component is not one a patch may set here
-// (item/components.cpp), only take away. What the transform says the tool wears by, it wears by
-// (ItemStack.hurtAndBreak: Game::hurt_and_break) - but in the hand of a creative player.
+// Which transformer a stack has is item::transformer_of's to say, its patch's or its item's. What the transform says the tool
+// wears by, it wears by (ItemStack.hurtAndBreak: Game::hurt_and_break) - but in the hand of a creative player.
 #include "item/codec.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
@@ -90,8 +89,8 @@ Game::Used Game::use_honeycomb(u32 pi, const sb::UseItemOn& u) {
 // Item.useOn -> BlockTransformer.transformBlock: the first transform of the stack's transformer
 // that has something to make of the block, on a face it allows.
 Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
-    const u32 transformer = world::transformer_of(held.item());
-    if (!transformer || !has_component(held, item::component::kBlockTransformer)) return Used::kPass;
+    const u32 transformer = item::transformer_of(held);
+    if (!transformer) return Used::kPass;
     // playerHasBlockingItemUseIntent: with a shield in the other hand the click is the shield's,
     // unless the player sneaks.
     const Player& p = players_[pi];

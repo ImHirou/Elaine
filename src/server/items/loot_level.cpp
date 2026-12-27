@@ -66,7 +66,35 @@ struct Game::TableWaits::State {
 
 // ---------------------------------------------------------------------------- the level
 
-struct Game::Tables::Level final : LootLevel {
+namespace {
+
+// The memory of the last T that went is the next one's: what a player's criteria are asked in is made once an event, and that is
+// once a tick where a pack wants it so.
+template <class T>
+struct OneKept {
+    static void* operator new(usize bytes) {
+        void* const its = std::exchange(kept().at, nullptr);
+        return its ? its : ::operator new(bytes);
+    }
+    static void operator delete(void* at) {
+        if (kept().at) return ::operator delete(at);
+        kept().at = at;
+    }
+
+  private:
+    struct Kept {
+        void* at = nullptr;
+        ~Kept() { ::operator delete(at); }
+    };
+    static Kept& kept() {
+        static thread_local Kept mine;
+        return mine;
+    }
+};
+
+}  // namespace
+
+struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
     // `line`: it is paid by the line that asks, together with all else it asks (Budget); else by itself, as a draw of the game's
     // own.
     Level(Game& game, bool line) : g(game) {
@@ -90,7 +118,14 @@ struct Game::Tables::Level final : LootLevel {
     };
     std::optional<Sale> sale;
 
-    u32 row(u32 slot) const { return slot == kNobody ? kNone : g.ents_.by_slot(slot); }
+    // Somebody who is gone, of whom nothing is left to ask but what it was (Asked::gone_one).
+    static constexpr u32 kGone = kNobody - 1;
+    u32 gone_type = 0;
+    // Where somebody is, if that is not where the entity table has it (Asked::stands).
+    u32 stands = kNobody;
+    const double* stands_at = nullptr;
+
+    u32 row(u32 slot) const { return slot >= kGone ? kNone : g.ents_.by_slot(slot); }
     u32 slot_of(u32 row) const { return row == kNone ? kNobody : g.ents_.slot[row]; }
 
     const packs::Library* packs() override { return g.library_.get(); }
@@ -158,12 +193,13 @@ struct Game::Tables::Level final : LootLevel {
     // ---- somebody
     u32 type(u32 who) override {
         const u32 r = row(who);
-        return r == kNone ? 0 : g.ents_.type[r];
+        return r == kNone ? who == kGone ? gone_type : 0 : g.ents_.type[r];
     }
     void place(u32 who, double (&at)[3]) override {
         const u32 r = row(who);
         if (r == kNone) return LootLevel::place(who, at);
         at[0] = g.ents_.x[r], at[1] = g.ents_.y[r], at[2] = g.ents_.z[r];
+        if (UNLIKELY(who == stands)) std::copy_n(stands_at, 3, at);
     }
     Flags flags(u32 who) override {
         namespace flag = entity::shared_flag;
@@ -540,7 +576,7 @@ bool Game::Tables::Level::component_of(u32 who, u32 type, base::ByteBuf& value) 
 
 // ---------------------------------------------------------------------------- a context
 
-struct Game::Tables::Asked::Source {
+struct Game::Tables::Asked::Source : OneKept<Game::Tables::Asked::Source> {
     Game& g;
     enum By : u8 { kLevel, kSequence, kSeed } by = kLevel;
     Shared::Taken taken;  // kSequence: as it was when it was taken out
@@ -550,7 +586,7 @@ struct Game::Tables::Asked::Source {
 
 Game::Tables::Asked::Asked(Game& game, Payer payer)
     : level_(std::make_unique<Level>(game, payer == kTheLine)),
-      source_(new Source{game, Source::kLevel, {}}),
+      source_(new Source{{}, game, Source::kLevel, {}}),
       outer_(std::exchange(game.loot_work_, level_->work)),  // (a selector in a text it resolves asks conditions too)
       ctx{*level_,
           {source_.get(),
@@ -608,6 +644,10 @@ Game::Tables::Line::~Line() {
 i32 Game::Tables::too_much(cmd::Invocation& in) { return in.fail(text::Text::literal(kTooMuch)); }
 
 void Game::Tables::Asked::who(LootTarget as, u32 row) { ctx.of(as) = level_->slot_of(row); }
+void Game::Tables::Asked::gone_one(LootTarget as, u32 type) { ctx.of(as) = Level::kGone, level_->gone_type = type; }
+void Game::Tables::Asked::stands(u32 row, const double* at) {
+    level_->stands = at ? level_->slot_of(row) : LootLevel::kNobody, level_->stands_at = at;
+}
 void Game::Tables::Asked::given(const loot::Params& all) {
     if (all.placed) origin(all.origin);
     who(LootTarget::kThis, all.self);
@@ -616,6 +656,52 @@ void Game::Tables::Asked::given(const loot::Params& all) {
     ctx.tool = all.tool, ctx.luck = all.luck;
 }
 void Game::Tables::Asked::gone(BlockPos pos, world::BlockState left) { level_->gone = pos, level_->left = left; }
+bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockPos pos) {
+    if (LIKELY(!stack.has_patch())) return false;
+    const item::Patches::Found f = item::patches().find(stack.patch(), type);
+    if (f.state != item::Patches::State::kSet) return false;
+    base::ByteBuf tag;
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    item::value_to_nbt(type, f.value, w, "is");
+    w.end_compound();
+    nbt::Doc doc;
+    if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+    const nbt::Tag is = doc.root().get("is");
+    Level level(g, false);
+    const auto matches = [&](nbt::Tag one) {
+        std::string why;
+        LootReading r{nullptr, why};
+        BlockFilter filter;
+        if (!read_block_filter(r, one, filter)) return false;
+        filter.components = {};  // (BlockPredicate.matches(BlockInWorld), which this is asked by, looks at none)
+        return filter.matches(level, pos);
+    };
+    if (is.type == nbt::kCompound) return matches(is);
+    for (const nbt::Tag one : is.elements())
+        if (matches(one)) return true;
+    return false;
+}
+
+i32 Game::Tables::resolved(Game& g, const item::Resolvable& n, BlockPos pos, world::BlockState state, i32 otherwise) {
+    if (n.name.empty()) return static_cast<i32>(n.bits);
+    const LootNumber* const number = named_number(g.library_.get(), n.name, true);
+    if (!number) return otherwise;
+    Asked asked(g, kTheGame);
+    asked.middle_of(pos);
+    asked.block(pos, state);
+    return int_of(*number, asked.ctx);
+}
+float Game::Tables::resolved(Game& g, const item::Resolvable& n, BlockPos pos, world::BlockState state, float otherwise) {
+    if (n.name.empty()) return std::bit_cast<float>(n.bits);
+    const LootNumber* const number = named_number(g.library_.get(), n.name, false);
+    if (!number) return otherwise;
+    Asked asked(g, kTheGame);
+    asked.middle_of(pos);
+    asked.block(pos, state);
+    return float_of(*number, asked.ctx);
+}
+
 void Game::Tables::Asked::block(BlockPos pos, world::BlockState state) {
     ctx.has_state = true, ctx.state = state, ctx.block = pos;
     ctx.has_entity = level_->block_entity(pos);

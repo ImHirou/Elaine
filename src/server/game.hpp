@@ -648,6 +648,11 @@ class Game {
         std::shared_ptr<const chat::SignedArguments> signing;  // cmd::Source's
         u64 until_ms = 0;                                      // Packs::Line's
     };
+    struct RewardOwed {  // (rewards_owed_)
+        entity::Handle who;
+        u16 advancement;
+        bool announced;  // who has made what is said already: of one that a command brought, whose function comes behind it
+    };
     struct Crossing final : Parcel {
         Player player;
         // Its connection's: the view it asked for, what its client was sent of the chat, what of that it
@@ -688,6 +693,7 @@ class Game {
         i32 portal_time = 0;
         Player::Use used;                  // (Departure::used)
         std::vector<WaitingLine> waiting;  // what it typed behind a `/reload` (Packs::send_along)
+        std::vector<RewardOwed> rewards;   // ...and what its advancements give it yet, by the numbers of the tables they are of
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;
@@ -985,6 +991,7 @@ class Game {
         set_acting(pi);
         on_packet(pi, body, n);
         set_acting(kNone);
+        if (owes_rewards()) give_owed_rewards();  // (ahead of the next packet, as whatever this one did)
     }
     // Whose packet is being handled (kNone: nobody's). What it has everyone near hear and see is counted (may_be_loud); what it
     // makes and changes that has a size is this player's to pay for when it is copied to those who look (entity/purses.hpp).
@@ -1195,6 +1202,7 @@ class Game {
     void drop_at_feet(u32 pi, ItemStack stack);
     void on_punch(u32 pi);
     bool swing(u32 row, u32 hand, proto::Swing how, bool to_self);
+    void swing_for_use(u32 pi, u32 hand, proto::Swing how, bool to_self);  // ServerPlayer.swingAndResetAttackStrength
     void show_owed_swing(u32 pi);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
@@ -1420,7 +1428,7 @@ class Game {
                    double at[3]);
     static float shot_margin(const Shot& s);
     bool shot_deflected(u32 slot, u32 target);
-    bool shot_may_break(u32 slot);
+    bool shot_may_break(u32 slot, proto::BlockPos pos);
     bool shot_may_interact(u32 slot, proto::BlockPos pos);
     void deflect_shot(u32 slot, double power);
     void deflect_shot(u32 slot, const double (&power)[3]);  // ...an axis its own
@@ -3563,6 +3571,39 @@ class Game {
     void note_advancements(u32 pi);
     void tell_advancements();
     void reward_advancement(u32 pi, u32 advancement);
+    void announce_advancement(u32 pi, u32 advancement);
+    void award_recipes_of(u32 pi, std::span<const std::string> ids);
+    // What a data pack's advancement gives besides points and recipes - loot, a function - may do anything: move rows, kill who
+    // was just awarded. So it is owed, by whoever awards in the middle of something, and given where a command may run: behind a
+    // packet, behind the players' ticks, behind the command it happened in (docs/conventions/records.md, "Of data packs").
+    std::vector<RewardOwed> rewards_owed_;
+    usize rewards_first_ = 0;  // what stands ahead of this one is being given by somebody further out
+    bool owes_rewards() const { return UNLIKELY(rewards_owed_.size() > rewards_first_); }
+    void give_owed_rewards();
+    void give_reward(u32 pi, u32 advancement);
+    // What one brings on by what it gives is given within it, as in vanilla, where each is a call inside the other: so many deep
+    // at the most, and what is deeper comes behind. All that comes of one, outside of a run, may take as many commands as one
+    // run may (max_command_sequence_length), a reward counting for one and a table for kTableCosts: what is left then waits for
+    // the next tick, where all that has waited has as much between it. In a run the run's own end is theirs.
+    static constexpr u32 kDeepestReward = 32;
+    static constexpr i64 kTableCosts = 256;
+    static constexpr usize kMostLateRewards = 1u << 16;
+    std::vector<RewardOwed> rewards_late_;
+    i64 rewards_left_ = 0;         // of those commands
+    u32 rewards_depth_ = 0;        // give_owed_rewards in give_owed_rewards
+    u32 recipes_depth_ = 0;        // reward_advancement in award_recipes in reward_advancement
+    bool rewards_follow_ = false;  // what is awarded now is given as soon as that is done: it need not be announced ahead
+    bool rewards_waited_ = false;  // those that are given now have waited: they have one end for all of them
+    u64 late_said_ms_ = 0;         // when the log may say so again
+    void give_late_rewards();
+    void put_off_reward(const RewardOwed& owed);
+    void take_late_rewards(u32 pi, std::vector<RewardOwed>& out);  // who goes to another dimension has them along
+    void bring_late_rewards(u32 pi, std::span<const RewardOwed> brought);
+    // The packs' library is another, and with it what advancements there are: every player's are counted in the new ones'
+    // numbers. `was`: the tables that hold no more.
+    void renumber_advancements(const advancement::Tables& was);
+    bool enters_any_block_ = false;  // Criteria::enters_any_block, of those there are
+    bool unanswered_said_ = false;   // the log has said that these ask too much of one event (Criteria::World::met_by)
     void on_seen_advancements(u32 pi, const proto::sb::SeenAdvancements& seen);
     std::vector<entity::Handle> advancements_changed_;  // whose Advancements::noted is set
     AdvancementFrame advancement_frame_;                // what several are told of theirs, made once
@@ -3695,6 +3736,9 @@ class Game {
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
     void add_cooldown(u32 pi, const ItemStack& stack, i32 ticks);
+    // Player.blockActionRestricted, mayUseItemAt: who may not build does so all the same where his stack names the block.
+    bool action_restricted(u32 pi, proto::BlockPos pos);
+    bool may_use_at(u32 pi, proto::BlockPos at, u32 face, const ItemStack& held);
     void end_cooldown(u32 pi, usize at);
     // Consumable.startConsuming, by who may eat it: begun on - or, of what takes no time, had: which is paid for as so many times
     // the bytes of its components, for there is no end to how often it is done in a tick.
@@ -3706,7 +3750,6 @@ class Game {
     void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
-    static bool used_unheard(const ItemStack& stack);                // UseEffects.interactVibrations: no
     void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
@@ -5288,7 +5331,9 @@ class Game {
     void teleport_dragon_egg(world::BlockState state, proto::BlockPos pos);
     void attack_block(u32 pi, world::BlockState state, proto::BlockPos pos);
     void light_redstone_ore(world::BlockState state, proto::BlockPos pos);
-    world::BlockState compost(world::BlockState state, proto::BlockPos pos, u32 chance, u32 by);
+    // How many layers one of the stack would be in this composter: drawn, or worked out.
+    i32 compost_layers(const ItemStack& stack, world::BlockState state, proto::BlockPos pos);
+    world::BlockState compost(world::BlockState state, proto::BlockPos pos, i32 layers, u32 by);
     world::BlockState take_compost(world::BlockState state, proto::BlockPos pos, u32 by);
     void tick_clicked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void clicked_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);

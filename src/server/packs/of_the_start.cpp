@@ -16,8 +16,8 @@ namespace server::packs {
 
 namespace {
 OfTheStart& kept() {
-    static OfTheStart& its = *new OfTheStart;
-    return its;
+    static OfTheStart& start = *new OfTheStart;
+    return start;
 }
 
 // The jar's files of these kinds, and nothing else, for as long as they are read.

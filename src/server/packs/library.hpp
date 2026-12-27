@@ -114,7 +114,7 @@ struct Parts {
     bool operator==(const Parts&) const = default;
 };
 
-struct Advancements;          // (what `advancement/` says: nobody reads it yet)
+struct Advancements;          // what `advancement/` says (server/records/advancement_set.hpp)
 struct Templates;             // where the templates of `structure/` lie (server/packs/templates.hpp)
 struct EnchantmentProviders;  // server/packs/enchantment_provider.hpp
 struct BlockTransformers;     // server/packs/block_transformer.hpp

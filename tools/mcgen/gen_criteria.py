@@ -35,7 +35,9 @@ INVENTORY, LOCATION, RECIPE = "inventory_changed", "location", "recipe_unlocked"
 # What of a trigger a condition is asked of. Everything but the last few is what the trigger is called with; `held`: any stack of
 # the inventory, `occupied`: how many of its slots have one.
 FIELDS = ["player", "entity", "item", "blow", "damage", "state", "place", "number", "child", "parent", "partner", "to", "start",
-          "distance", "victim", "weapon", "source", "effects", "recipe", "ingredient", "table", "cause", "lightning", "held", "occupied"]
+          "distance", "victim", "weapon", "source", "effects", "recipe", "ingredient", "table", "cause", "lightning", "held", "occupied",
+          # (...and what only a data pack asks of: the reader of those is server/records/asks.cpp)
+          "rod", "hooked", "villager", "from", "levels", "durability", "delta", "duration", "full", "empty", "potion", "away"]
 
 # A trigger -> the keys of its `conditions`: what each is asked of, and the method of Compiler that reads it. (`player` is every
 # trigger's.) A key that is not here is one that no criterion had when criteria.cpp was written.
@@ -110,6 +112,8 @@ CONDS = {
     "Tool": 2, "Wears": 2, "Has": 2, "Enchanted": 2, "Is": 3,
     "Direct": 4, "Vehicle": 4, "Passenger": 5, "StandsOn": 5, "BlockAt": 5,
     "Biome": 6, "BiomeAt": 6, "SmokeAt": 7, "Structure": 8, "LooksAt": 9,
+    # (...and those that only a data pack has: server/records/asks.cpp)
+    "DamageType": 0, "IsDirect": 0, "Taken": 0, "Named": 1, "Cause": 4, "Done": 1, "Met": 1, "Beside": 10,
 }
 SLOTS = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"]     # EquipmentSlot (gen.EQUIPMENT_SLOTS)
 DIMENSIONS = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]      # server::kDimensions
@@ -790,8 +794,16 @@ namespace field {{
 //                  with is as condition `a` says.
 //   of the rest    kState: a block's state, of set `a`. kNumber: in range `a`. kEffects: the player has all `n` of set `a`.
 //                  kRecipe: recipe `a`. kTable: kTables[`a`].
+//   What the jar has none of and a data pack may (server/records/asks.cpp), whose rows are of these same kinds:
+//                  kFar with `n` 3 and 4: along x, along z. kDamageType: the type of what hit is of set `a`, or not, as `n` says.
+//                  kIsDirect: whoever is behind the hit dealt it, or not, as `n` says. kTaken: what came of it is in range `a`.
+//                  kCause: who is behind it is as condition `a` says. kNamed: the recipe or the table is called names[`a`].
+//                  kDone: of a player, who has made advancement `a`, or not, as `n` says. kMet: ...met criterion `a`, or not.
+//                  kBeside: what no row can say, the `a`th of its sort: asked of what its codec made of it.
 namespace cond {
-""", "".join(f"inline constexpr unsigned char k{k} = {i};\n" for i, k in enumerate(CONDS)), """}  // namespace cond
+""", "".join(f"inline constexpr unsigned char k{k} = {i};\n" for i, k in enumerate(CONDS)),
+         "// What each costs to ask: the terms of a criterion are asked the cheapest first.\n"
+         f"inline constexpr unsigned char kCost[{len(CONDS)}] = {{{', '.join(map(str, CONDS.values()))}}};\n", """}  // namespace cond
 struct Cond {
     unsigned char kind, n;
     unsigned short a, b;
@@ -815,10 +827,12 @@ struct Term {
     unsigned short cond;
 };
 // A criterion: its terms, all of which have to hold, the cheapest first; its trigger (minecraft:trigger_type); and its place in the
-// order vanilla comes upon the criteria of that trigger, for a player who has met none of them.
+// order vanilla comes upon the criteria of that trigger, for a player who has met none of them. `asks`: it is found by an item, a
+// biome or a recipe and has more to be asked than that (none of the jar's).
 struct Criterion {
-    unsigned short first, order;
-    unsigned char terms, trigger;
+    unsigned first;
+    unsigned short order, terms;
+    unsigned char trigger, asks = 0;
 };
 """]
 
@@ -834,16 +848,16 @@ struct Criterion {
     o.append(_table("kTerms", "Term", [f"{{field::k{camel(f)}, {cond}}}" for f, cond in c.terms], "", 6))
     o.append(_table("kCriteria", "Criterion", [f"{{{first}, {order[i]}, {n}, {t}}}" for i, (first, n, t) in enumerate(rows)], "", 8))
     first, flat = _lists(lists, len(triggers))
-    o.append(_table("kTriggerFirst", "unsigned short", first,
+    o.append(_table("kTriggerFirst", "unsigned", first,
                     "// ---- what a criterion is found by\n"
                     "// Its trigger: kOfTrigger[kTriggerFirst[t] .. kTriggerFirst[t + 1]) - but for those that are found by the item, the biome or\n"
                     "// the recipe they ask for, and by nothing else.\n"))
     o.append(_table("kOfTrigger", "unsigned short", flat, ""))
     first, flat = _lists(of_item, items)
-    o.append(_table("kItemFirst", "unsigned short", first, "// inventory_changed, of one stack: the item (one that is of a tag has each of its).\n"))
+    o.append(_table("kItemFirst", "unsigned", first, "// inventory_changed, of one stack: the item (one that is of a tag has each of its).\n"))
     o.append(_table("kOfItem", "unsigned short", flat, ""))
     first, flat = _lists(of_biome, biomes)
-    o.append(_table("kBiomeFirst", "unsigned short", first, "// location, of a biome.\n"))
+    o.append(_table("kBiomeFirst", "unsigned", first, "// location, of a biome.\n"))
     o.append(_table("kOfBiome", "unsigned short", flat, ""))
     o.append(_table("kOfRecipe", "unsigned short", of_recipe, "// recipe_unlocked: a recipe, by its number, has one at most (kNone).\n"))
     o.append(f"// The states that any criterion of enter_block asks for (kSets): a player is in blocks every tick, and mostly in others.\n"

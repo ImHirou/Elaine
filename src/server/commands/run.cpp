@@ -102,6 +102,7 @@ void Game::Run::go() {
     queue.run(g.max_command_sequence_length_, g.max_command_forks_);
     g.loot_work_ = outer;
     running = false;
+    commands += queue.ran();
     fault.reset();
     // (Whatever a run has kept is somebody's who waits for it to be let go: an answer by RCON goes out with the last source of
     // its line.)

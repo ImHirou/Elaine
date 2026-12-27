@@ -134,8 +134,8 @@ void write_trial_config(const TrialConfig& c, nbt::Writer& w) {
 
 namespace {
 std::shared_ptr<const TrialConfigs>& of_the_packs() {
-    static std::shared_ptr<const TrialConfigs>& its = *new std::shared_ptr<const TrialConfigs>;
-    return its;
+    static std::shared_ptr<const TrialConfigs>& configs = *new std::shared_ptr<const TrialConfigs>;
+    return configs;
 }
 }  // namespace
 void set_trial_configs(std::shared_ptr<const TrialConfigs> all) { of_the_packs() = std::move(all); }

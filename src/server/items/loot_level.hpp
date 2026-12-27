@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "item/patched.hpp"
 #include "server/game.hpp"
 #include "server/items/jar_loot.hpp"
 #include "server/items/loot_context.hpp"
@@ -55,6 +56,8 @@ struct Game::Tables {
         void origin(const double (&at)[3]) { origin(at[0], at[1], at[2]); }
         void middle_of(proto::BlockPos pos) { origin(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5); }  // Vec3.atCenterOf
         void who(LootTarget as, u32 row);                                                       // (kNone: nobody)
+        void gone_one(LootTarget as, u32 type);  // ...of somebody who is not there any more, what it was
+        void stands(u32 row, const double* at);  // where that one is, if it is not where the entity table has it (null: it is)
         void block(proto::BlockPos pos, world::BlockState state);  // BLOCK_STATE, and BLOCK_ENTITY if there is one
         // What a block of that state at `pos` makes itself (BlockBehaviour.getDrops of a shulker box, of a decorated pot).
         void drops_of_block();
@@ -107,6 +110,16 @@ struct Game::Tables {
     // EntitySelectorOptions, "predicate": is it so of whoever is in this row? A name there is no predicate of: nobody is anything
     // with that, whichever way round it is asked.
     static bool selects(Game& g, std::string_view predicate, bool inverted, u32 row);
+
+    // ---- numbers of a stack's own (item::Resolvable), in the block at `pos` that uses it
+    // ResolvableInt.get(context, otherwise), ResolvableFloat.get: the number, or what is worked out by its name - with the block,
+    // its entity and its middle, and the level's own source; `otherwise` where nothing is called that.
+    static i32 resolved(Game& g, const item::Resolvable& n, proto::BlockPos pos, world::BlockState state, i32 otherwise);
+    static float resolved(Game& g, const item::Resolvable& n, proto::BlockPos pos, world::BlockState state, float otherwise);
+
+    // ItemStack.canBreakBlockInAdventureMode, canPlaceOnBlockInAdventureMode (`type`: CAN_BREAK, CAN_PLACE_ON): does what the
+    // stack says name the block at `pos`? (No item says so of itself.)
+    static bool names_block(Game& g, const ItemStack& stack, u32 type, proto::BlockPos pos);
 
     // ---- where the game draws
     // Is any of the jar's tables another with the packs this game has?

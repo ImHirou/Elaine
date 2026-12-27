@@ -81,6 +81,17 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
   most, since whoever writes stacks makes up as many names as there are. Nobody adds one but `Game::add_cooldown`.
 - **What a stack resists is asked by the type of the damage** (`item::resists`), not by a tag of it: a patch may name a single type. An item that lies
   about is asked once whether it burns, so another stack is put in its place by `Game::set_lying`.
+- **What broke by what it did is nothing any more.** Vanilla goes on asking the same object, which is empty then: of a shield that broke under a
+  hit no block is heard. Where an accessor is asked of a copy, whoever holds the copy looks whether the one in the hand is still there.
+- **A number may be a name** (`item::Resolvable`: fuels, compost): a number, or what a `context_int_provider` or a `context_float_provider` is
+  called - of the jar's or of a pack's. It is worked out where it is used up, by the block it is used in: `Game::Tables::resolved`, which has the
+  value for a name that nobody has. An item's own is a row that `mcgen` has worked out. Asked once for each that is lit, put in or burnt, never by
+  the tick.
+- **Whoever may not build asks the stack** (`Game::action_restricted`, `may_use_at`; `Tables::names_block` for `can_break` and `can_place_on`).
+  Its predicates are read anew each time, sixteen kilobytes of them at the most, and only of an adventurer whose stack has a patch. A test of a
+  component in one (`predicates`) is not read: the stack is refused.
+- **A tag that is kept is read in part** (`Out::partial` in `codec.cpp`): lists through `all_of`, what need not be there through `maybe`, so
+  that what is wrong or gone takes nothing else with it.
 - Another component: its decoder and its tag form (above), its accessor, the places in the game that vanilla reads it in - all of them: the
   classes that name `DataComponents.X` - and its cases in `patched_test.cpp`, `component_probe.py` (`acting_cases`), `inventory_probe.py`
   (`hashed`), `record_steps/components.py` and `scenarios/components.py`.

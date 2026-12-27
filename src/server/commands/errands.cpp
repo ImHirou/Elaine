@@ -530,6 +530,7 @@ void Game::act(const KeptLine& line, const std::vector<LineSelector>& selectors,
         break;
     }
     running_as_ = was;
+    if (owes_rewards()) give_owed_rewards();  // (a function comes behind the command, in its run)
 }
 void Game::do_there(Game& g, DeedThere& deed) {
     const KeptLines::Line line = g.run_->lines.find(deed.at.name);

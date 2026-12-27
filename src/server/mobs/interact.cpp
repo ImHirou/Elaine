@@ -41,13 +41,15 @@ void Game::on_interact(u32 pi, const sb::Interact& i) {
     const entity::Handle target = ents_.handle(row);
     ItemStack with;  // "ItemStack usedItemStack = tool.copy()"
     if (heard) with = i.hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+    // (usedItemStack.getInteractAnimation(), of the stack as it was)
+    const proto::Swing how = (i.hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand]).interact_swing();
     without_item_ = false;
     const Used used = interact_on(pi, row, i.hand, i.y);
     // "if (result instanceof InteractionResult.Success success)": SUCCESS, SUCCESS_SERVER and CONSUME. "awardedForStack =
     // success.wasItemInteraction() ? usedItemStack : ItemStack.EMPTY"
     if (heard && (used == Used::kSuccess || used == Used::kSuccessServer || used == Used::kConsume))
         Criteria::player_interacted_with_entity(*this, pi, without_item_ ? ItemStack() : with, ents_.resolve(target));
-    if (used == Used::kSuccess || used == Used::kSuccessServer) swing(pi, i.hand, {}, used == Used::kSuccessServer);
+    if (used == Used::kSuccess || used == Used::kSuccessServer) swing_for_use(pi, i.hand, how, used == Used::kSuccessServer);
 }
 
 // Player.interactOn: Entity.interact first - of a mob, Mob.interact - and, where that passes, what the stack in
