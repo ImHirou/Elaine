@@ -234,6 +234,8 @@ by its number, its displays as a client is sent them, `update_recipes` whole, an
   on; what is kept for longer is a name, or goes along - a player's book and what made the result in its menu do, in `Game::follow_recipes`; a new place that keeps one is entered there. What the generated tables of the advancements say of a recipe is its place among
   the jar's (`recipe_of_the_jar`, `place_in_the_jar`).
 - **The order is the registry's**, by the files' names, a pack's among the jar's: the first that matches wins, a stonecutter's buttons and the displays are numbered so. So the numbers are vanilla's, and the probe compares them.
+- **An open stonecutter keeps its list** (`Menu::cuts_by_`): in vanilla it is made as another item comes to lie there and by nothing else, on both sides, so a reload in between changes neither what a button means nor what is cut - by a recipe that is
+  gone, too. So a table that is no longer the thread's may still be asked (`item::stonecut(.., of)`), by whoever holds it.
 - What a recipe makes is one of three things in vanilla, and the difference shows: `ItemStackTemplate.create()` - its components without those the item has anyway -; `apply(components)`, where the recipe's own lie over what was worked out (a rocket, a pot);
   and a `set` behind either, which has the last word (a star, a colour, a map). A template that makes no stack (two swords) is a recipe that matches and makes nothing: its row has a count of nought.
 - A tag that holds nothing leaves a recipe in the book that nobody can lay, and takes it out of `update_recipes` ("Recipe {} can't be placed due to empty ingredients and will be ignored").
@@ -282,8 +284,10 @@ has**: `Library::parts` has of the tags, the recipes and the advancements the ve
 dimension), and `Packs::tell_some` tells two players a loop until all have it. Of the three the recipes come from packs so far. A part that is the same object as before is told to nobody (`parts_of`,
 `library.cpp`): whoever reads one of them hands the last one on where what is *sent* of it is the same, whatever the files say, and has `tell` send the library's.
 
-**Who waits for its turn has a client that counts as before**, for twelve seconds with 500 players. So whoever sends something that goes by a new number - a recipe that is learnt - calls `Packs::told_first`, and that client is told there and then; and a click by an
-old number - in the book, on a stonecutter - does nothing but that. (What is on its way from a client as it is told is read by the new numbers, as in vanilla.)
+**Who waits for its turn has a client that counts as before**, for twelve seconds with 500 players, and nobody is told out of turn: a pack that has `recipe give @a` in what it runs as it is loaded would have all of them told in one
+tick. So a player's book knows whose numbers its client has (`RecipeBook::client_of`, `client_waits`), and both sides go by that until then: what a client says is read by those numbers (`display_of_client`: a click in its book), a
+stonecutter lists by them what it cuts, and what it learns meanwhile is owed (`owe`) - it comes behind the book, each with its toast, as it would have if it had been told at once. A new packet that names a recipe or a display
+asks the same. (What is on its way from a client as it is told is read by the new numbers, as in vanilla.)
 
 What it costs then (500 players, measured with nothing else running): the tags are 16 KB a player and one frame for all, the recipes 2 KB; the book and the advancements are each player's own, 15 to 35 KB, put together
 and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.4 ms for one with 1000. All in one tick that is 0.7 to 1.7 s, which is why it is two a loop: 3 to 7 ms, and twelve seconds for all.

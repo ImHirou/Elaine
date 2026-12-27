@@ -6,8 +6,9 @@
 // a special one is not shown at all.
 //
 // **Both numbers are those of the recipes this thread goes by** (item::recipes), and others as soon as a `/reload` brings others:
-// a book goes along (RecipeBook::follow), a file has names, and a client is told anew before it is told anything more of its book
-// (Game::Packs::told_first).
+// a book goes along (RecipeBook::follow), a file has names, and a client goes by those it was told of last until its turn comes
+// (Game::Packs::tell_some): what it says is read by those (display_of_client), and what it is to be told of its book meanwhile
+// waits (owe).
 #pragma once
 
 #include <algorithm>
@@ -158,12 +159,30 @@ class RecipeBook {
     // ---- whose numbers these are
     // Null: the program's own recipes'.
     const std::shared_ptr<const item::Recipes>& of() const { return of_; }
-    // Of one that knows none yet.
-    void begin(std::shared_ptr<const item::Recipes> of) { of_ = std::move(of); }
+    // Of one that knows none yet, and whose client is told of these before anything else.
+    void begin(std::shared_ptr<const item::Recipes> of) { client_of_ = of_ = std::move(of); }
     // The same recipes by the numbers they have among `to`. One that is there no more is known all the same, and has a number
     // again when it is back (ServerRecipeBook.known is a set of names, which a `/reload` does not touch) - but not in the next
     // life of the player's file, if it is still gone then (load).
     void follow(const Renumbering& to);
+
+    // ---- what its client goes by
+    // The recipes its client was told of last: this book's own, but for who waits behind a `/reload` for its turn.
+    const std::shared_ptr<const item::Recipes>& client_of() const { return client_of_; }
+    bool client_waits() const { return client_of_ != of_; }
+    // The display that its client means by a number: that recipe's by the number it has now, kNoDisplay where it is no more.
+    static constexpr u32 kNoDisplay = ~0u;
+    u32 display_of_client(u32 display) const;
+    // Learnt while its client waits: a toast that it is owed, once it has its book. ...and unlearnt again before.
+    void owe(std::span<const RecipeNumber> learnt) { owed_.insert(owed_.end(), learnt.begin(), learnt.end()); }
+    void forgive(const RecipeSet& unlearnt) {
+        std::erase_if(owed_, [&](RecipeNumber n) { return unlearnt.has(n); });
+    }
+    // Its client is told of this book's recipes now: what it is owed beside.
+    std::vector<RecipeNumber> client_told() {
+        client_of_ = of_;
+        return std::exchange(owed_, {});
+    }
 
     // ---- as the player's file keeps it (PlayerData::recipes): bytes that begin with a version of their own; none: a new
     // player's. Recipes stand there by their names (item::recipe_key); one that is none of this book's recipes is left out, as
@@ -179,9 +198,10 @@ class RecipeBook {
     const item::Recipes& mine() const;
     void enter(u64 key, bool highlighted);
 
-    std::shared_ptr<const item::Recipes> of_;
+    std::shared_ptr<const item::Recipes> of_, client_of_;
     RecipeSet known_, highlight_;
-    std::vector<Gone> gone_;  // known, and there no more
+    std::vector<RecipeNumber> owed_;  // in the order they were learnt; each is known
+    std::vector<Gone> gone_;          // known, and there no more
     u8 settings_ = 0;
 };
 

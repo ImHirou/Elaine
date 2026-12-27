@@ -18,6 +18,7 @@
 #include "numbers.hpp"
 #include "oracle.hpp"
 #include "server/blocks/block_entity.hpp"
+#include "server/items/inventory.hpp"
 #include "server/packs/library.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/records/recipe_book.hpp"
@@ -340,6 +341,29 @@ TEST_F(PackRecipes, TheOnesThatWorkTheirResultOut) {
     }
 }
 
+// Where two ingredients of one recipe take the same item, what matches and what assembles may each take it for another thing.
+TEST_F(PackRecipes, OneItemThatIsTwoThings) {
+    go_by({recipe("fade", "crafting_special_firework_star_fade",
+                  R"("target":"brick","dye":["red_dye","brick"],"result":"nether_brick")"),
+           recipe("fire", "crafting_special_firework_star_fade",
+                  R"("target":["flint","red_dye"],"dye":["red_dye"],"result":"flint")"),
+           recipe("leather", "crafting_dye", R"("target":["red_dye","stick"],"dye":"#dyes","result":"stick")")});
+    // FireworkStarFadeRecipe.matches: a brick has no DYE and is the star; .assemble: it is a dye (a white one), and there is no
+    // star: ItemStack.EMPTY
+    std::string by;
+    EXPECT_TRUE(crafted({one(it::kBrick), one(it::kRedDye)}, &by).empty());
+    EXPECT_EQ(by, "x:fade");
+    // ...what has a DYE is a dye both times
+    EXPECT_TRUE(crafted({one(it::kRedDye), one(it::kRedDye)}, &by).empty());
+    EXPECT_EQ(by, "");
+    EXPECT_EQ(crafted({one(it::kFlint), one(it::kRedDye)}, &by).item(), it::kFlint);
+    // DyeRecipe asks for what is dyed first, both times: what is both is never a dye
+    EXPECT_TRUE(crafted({one(it::kRedDye), one(it::kRedDye), one(it::kStick)}, &by).empty());
+    EXPECT_EQ(by, "");
+    EXPECT_EQ(crafted({one(it::kRedDye), one(it::kBlueDye)}, &by).item(), it::kStick);
+    EXPECT_EQ(by, "x:leather");
+}
+
 TEST_F(PackRecipes, WhatACookerMakes) {
     go_by({recipe("melt", "smelting",
                   R"("ingredient":"dirt","cookingtime":-5,"experience":-2.5,"category":"food",)"
@@ -657,4 +681,125 @@ TEST_F(PackRecipes, ARowIsFoundAgain) {
     const Recipes& jar = Recipes::the_jars();
     const u32 torch = item::recipe_names(jar).find(jar, "minecraft:torch");
     EXPECT_EQ(to.row(RecipeTable::kCrafting, jar.all[torch].row), item::kNoRecipe);  // it is cut now
+}
+
+// StonecutterMenu.recipesForInput is set as another item comes to lie in it, and by nothing else - here and at its client: a
+// `/reload` in between leaves both with the list they have, and a button with what its picture shows.
+TEST_F(PackRecipes, AnOpenStonecutterKeepsItsList) {
+    using server::Effect;
+    using server::Menu;
+    using C = proto::sb::ContainerClick;
+    const auto cut = [](const std::string& name, const std::string& result) {
+        return recipe(name, "stonecutting", R"("ingredient":"dirt","result":)" + result);
+    };
+    go_by({cut("b", R"("brick")"), cut("c", R"({"id":"clay_ball","count":2,"components":{"repair_cost":3}})"),
+           cut("d", R"("stick")")});
+    const std::shared_ptr<const Recipes> before = part;
+    std::shared_ptr<const Recipes> client = before;  // what its client was told of last
+    server::Effects fx;
+    Menu m;
+    const Menu::Ctx cx{false, fx, {}, 0, nullptr, 0, &client};
+    const auto lies = [&](i32 slot) { return std::pair{m.at(slot).item(), m.at(slot).count()}; };
+    const auto made_of = [&] {  // by which recipes what was taken was made
+        std::vector<std::string> ids;
+        for (const Effect& e : fx)
+            if (e.kind == Effect::kRecipeUsed) ids.emplace_back(server::recipe_id(e.value));
+        fx.clear();
+        return ids;
+    };
+    m.inv.items[0] = ItemStack(it::kDirt, 6);
+    m.inv.items[1] = ItemStack(it::kSand, 1);
+    m.open(Menu::Kind::kStonecutter, 4);
+    ASSERT_TRUE(m.click(29, 0, C::kQuickMove, cx));
+    EXPECT_TRUE(m.button(1, cx));
+    EXPECT_EQ(lies(1), std::pair(u32{it::kClayBall}, 2u));
+
+    // One comes ahead of them all, one is another now and one is gone.
+    go_by({cut("a", R"("diamond")"), cut("c", R"("emerald")"), cut("d", R"("stick")")});
+    m.follow_recipes(Renumbering(before, part));
+    ASSERT_TRUE(m.click(1, 0, C::kPickup, cx));
+    EXPECT_EQ(made_of(), std::vector<std::string>{"x:c"});
+    EXPECT_EQ(lies(1), std::pair(u32{it::kClayBall}, 2u)) << "the next is what the first was";
+    EXPECT_EQ(value_of(m.at(1), comp::kRepairCost), Bytes{3});
+    EXPECT_TRUE(item::same_item_same_components(m.carried, m.at(1)));
+    ASSERT_TRUE(m.click(1, 0, C::kPickup, cx));
+    EXPECT_EQ(made_of(), std::vector<std::string>{"x:c"});
+    EXPECT_EQ(m.carried.count(), 4u);
+    // It is told, and its screen shows what it showed: so do the buttons.
+    client = part;
+    EXPECT_TRUE(m.button(2, cx));
+    EXPECT_EQ(lies(1), std::pair(u32{it::kStick}, 1u));
+    EXPECT_TRUE(m.button(0, cx));  // (gone, and cut all the same: vanilla's list holds the recipe itself)
+    EXPECT_EQ(lies(1), std::pair(u32{it::kBrick}, 1u));
+    ASSERT_TRUE(m.click(2, 0, C::kPickup, cx));  // (the cursor is empty again)
+    ASSERT_TRUE(m.click(1, 0, C::kPickup, cx));
+    EXPECT_EQ(made_of(), std::vector<std::string>{});
+    EXPECT_EQ(m.carried.item(), u32{it::kBrick});
+    ASSERT_TRUE(m.click(3, 0, C::kPickup, cx));
+    // Another item, and the dirt again: what there is now.
+    ASSERT_TRUE(m.click(0, 0, C::kPickup, cx));
+    EXPECT_EQ(m.carried.count(), 3u);
+    ASSERT_TRUE(m.click(0, 0, C::kPickup, cx));
+    EXPECT_TRUE(m.button(0, cx));
+    EXPECT_EQ(lies(1), std::pair(u32{it::kDiamond}, 1u));
+    EXPECT_TRUE(m.button(1, cx));
+    EXPECT_EQ(lies(1), std::pair(u32{it::kEmerald}, 1u));
+    // Whoever is not told of the next yet lists by the last ones, whatever it lays there.
+    const std::shared_ptr<const Recipes> second = part;
+    go_by({cut("z", R"("stone")")});
+    m.follow_recipes(Renumbering(second, part));
+    ASSERT_TRUE(m.click(0, 0, C::kPickup, cx));
+    ASSERT_TRUE(m.click(0, 0, C::kPickup, cx));
+    EXPECT_TRUE(m.button(1, cx));
+    EXPECT_EQ(lies(1), std::pair(u32{it::kEmerald}, 1u));
+    m.close(cx);
+}
+
+// What a client says and is told between a `/reload` and its turn: it goes by the numbers of what it was told of last.
+TEST_F(PackRecipes, AClientThatWaitsIsHeardByTheNumbersItHas) {
+    const std::shared_ptr<const Recipes> none;  // the program's own
+    RecipeBook book;
+    book.begin(none);
+    EXPECT_FALSE(book.client_waits());
+    const Recipes& jar = Recipes::the_jars();
+    const RecipeNumber torch = server::find_recipe("minecraft:torch"), stick = server::find_recipe("minecraft:stick");
+    // (One that is shown in several ways: a smithing table's trims have a display a pattern.)
+    u32 many = 0;
+    while (many < jar.all.size() && jar.all[many].displays < 2) ++many;
+    book.add(torch), book.add(stick);
+    EXPECT_EQ(book.display_of_client(jar.all[torch].display), jar.all[torch].display);
+    EXPECT_EQ(book.display_of_client(static_cast<u32>(jar.displays.size())), RecipeBook::kNoDisplay);
+
+    go_by({recipe("ahead", "crafting_shapeless", R"("ingredients":["dirt"],"result":"stick")"),
+           "minecraft/recipe/aaa.json={\"type\":\"crafting_shapeless\",\"ingredients\":[\"dirt\"],\"result\":\"torch\"}"},
+          "recipe/stick.json");
+    book.follow(Renumbering(none, part));
+    EXPECT_TRUE(book.client_waits());
+    const RecipeNumber now = server::find_recipe("minecraft:torch");
+    ASSERT_NE(now, torch);
+    EXPECT_EQ(book.display_of_client(jar.all[torch].display), part->all[now].display);
+    EXPECT_EQ(book.display_of_client(jar.all[stick].display), RecipeBook::kNoDisplay);  // it is gone
+    EXPECT_EQ(book.display_of_client(~0u), RecipeBook::kNoDisplay);
+    if (many < jar.all.size()) {
+        const u32 its = item::recipe_names(*part).find(*part, jar.all[many].id);
+        EXPECT_EQ(book.display_of_client(jar.all[many].display + 1), part->all[its].display + 1);
+    }
+    // What it learns meanwhile it is owed, in that order; what it unlearns again it is not; and another reload takes it along.
+    const RecipeNumber mine = server::find_recipe("x:ahead"), first = server::find_recipe("minecraft:aaa");
+    const RecipeNumber learnt[] = {mine, first, now};
+    for (const RecipeNumber n : learnt) book.add(n);
+    book.owe(learnt);
+    server::RecipeSet gone;
+    gone.put(first);
+    book.remove(first);
+    book.forgive(gone);
+    const std::shared_ptr<const Recipes> last = part;
+    go_by({recipe("ahead", "crafting_shapeless", R"("ingredients":["dirt"],"result":"stick")"),
+           recipe("aa", "crafting_shapeless", R"("ingredients":["dirt"],"result":"stick")")});
+    book.follow(Renumbering(last, part));
+    EXPECT_TRUE(book.client_waits());
+    EXPECT_EQ(book.client_told(),
+              (std::vector<RecipeNumber>{server::find_recipe("x:ahead"), server::find_recipe("minecraft:torch")}));
+    EXPECT_FALSE(book.client_waits());
+    EXPECT_TRUE(book.client_told().empty());
 }

@@ -117,6 +117,11 @@ struct Recipes {
 // This thread's: the program's own, unless a game has taken over a library that has others (use_recipes, item/recipes.hpp).
 const Recipes& recipes();
 const RecipeIndex& recipe_index();
+// Of others, whose keeper has a pointer to them: null is the program's own there as well.
+inline const Recipes& tables_of(const std::shared_ptr<const Recipes>& of) { return of ? *of : Recipes::the_jars(); }
+const RecipeIndex& recipe_index(const Recipes& of);
+// The row that the recipe of a row of others has among this thread's, by its name; kNoRecipe: it has none in that table.
+u32 row_now(const Recipes& of, RecipeTable table, u32 row);
 const RecipeNames& recipe_names(const Recipes& of);
 
 // Whether they say the same: every row, every name, every byte that a client is told.

@@ -5,6 +5,7 @@
 
 #include "item/codec.hpp"
 #include "item/food.hpp"
+#include "item/recipe_tables.hpp"
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
@@ -28,6 +29,11 @@ constexpr u32 kNoLimit = 0x7FFFFFFF;  // Integer.MAX_VALUE where vanilla passes 
 constexpr u32 kContainerLimit = 99;   // Container.getMaxStackSize()
 
 constexpr i32 kInventorySlots = 36;  // addStandardInventorySlots: 27 + 9, the tail of every menu
+
+// Menu::Ctx::recipes; of one that says nothing of them this thread's, which nobody keeps.
+std::shared_ptr<const item::Recipes> listed_by(const Menu::Ctx& cx) {
+    return LIKELY(cx.recipes) ? *cx.recipes : std::shared_ptr<const item::Recipes>(std::shared_ptr<void>(), &item::recipes());
+}
 
 // HorseInventoryMenu: slot 0 is its saddle's, slot 1 its armour's.
 u32 gear_slot(i32 slot) { return slot == 0 ? equip::kSaddle : equip::kBody; }
@@ -840,7 +846,8 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             } else if (slot < base) {
                 moved = move_to(stack, base, end, false, cx);
             } else if (kind_ == Kind::kStonecutter) {
-                moved = item::stonecut_accepts(stack) ? move_to(stack, 0, 1, false, cx) : halves();
+                moved =
+                    item::stonecut_accepts(stack, &item::tables_of(listed_by(cx))) ? move_to(stack, 0, 1, false, cx) : halves();
             } else if (kind_ == Kind::kLoom) {
                 moved = item::is_banner(stack)         ? move_to(stack, 0, 1, false, cx)
                         : item::is_loom_dye(stack)     ? move_to(stack, 1, 2, false, cx)
@@ -1125,6 +1132,7 @@ void Menu::station_changed(const Ctx& cx) {
             // "if (!input.is(this.input.getItem()))" setupRecipeList: another item, and nothing is chosen
             if (table_[0].item() != station_item_) {
                 station_item_ = static_cast<u16>(table_[0].item());
+                cuts_by_ = listed_by(cx);
                 data_ = -1;
                 table_result_ = {};
             }
@@ -1143,8 +1151,13 @@ void Menu::station_changed(const Ctx& cx) {
 
 // StonecutterMenu.setupResultSlot: what the chosen recipe makes of the input, nothing without one.
 void Menu::stonecutter_result() {
-    used_[1] = data_ >= 0 ? item::stonecut_recipe(table_[0], static_cast<u32>(data_)) : item::kNoRecipe;
-    table_result_ = data_ >= 0 ? item::stonecut(table_[0], static_cast<u32>(data_)) : ItemStack();
+    used_[1] = item::kNoRecipe, table_result_ = {};
+    if (data_ < 0) return;
+    const item::Recipes& of = item::tables_of(cuts_by_);
+    const u32 index = static_cast<u32>(data_);
+    // (One that is there no more is cut by all the same, and learnt by nobody.)
+    used_[1] = item::row_now(of, item::RecipeTable::kStonecutting, item::stonecut_recipe(table_[0], index, &of));
+    table_result_ = item::stonecut(table_[0], index, &of);
 }
 
 // LoomMenu.slotsChanged
@@ -1232,7 +1245,8 @@ bool Menu::button(i32 id, const Ctx& cx) {
     c_ = cx.c;
     if (kind_ == Kind::kStonecutter) {
         if (data_ == id) return false;
-        if (id >= 0 && static_cast<u32>(id) < item::stonecut_count(table_[0])) {  // isValidRecipeIndex
+        if (id >= 0 &&
+            static_cast<u32>(id) < item::stonecut_count(table_[0], &item::tables_of(cuts_by_))) {  // isValidRecipeIndex
             data_ = id;
             stonecutter_result();
         }
@@ -1281,7 +1295,7 @@ void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter, 
     if (kind != Kind::kLectern) std::fill_n(seen_, inv::kItems, ItemStack());
     data_ = 0;
     trade_hint_ = 0, trade_active_ = -1;
-    station_item_ = 0;
+    station_item_ = 0, cuts_by_ = {};
     pattern_count_ = 0;
     used_[1] = item::kNoRecipe;
 }
@@ -1299,6 +1313,7 @@ void Menu::close(const Ctx& cx) {
     if (kind_ == Kind::kCrafting || station(kind_)) {
         for (ItemStack& cell : table_) inv.place_back(cell.take(), cx.creative, cx.fx);
         table_result_ = {};
+        cuts_by_ = {};
     }
     if (kind_ == Kind::kAnvil) {  // ItemCombinerMenu.removed: clearContainer(inputSlots) - the result is nobody's
         for (ItemStack& in : anvil_) inv.place_back(in.take(), cx.creative, cx.fx);
