@@ -23,6 +23,7 @@
 namespace world {
 
 inline constexpr u32 kSectionVolume = 4096;  // 16^3 entries; every dense array here has this length
+inline constexpr u32 kMostSections = 254;    // ...and of a dimension no more than so many: DimensionType.Y_SIZE, 4064 blocks
 
 // Dense storage must be followed by this many readable and writable bytes: the bulk kernels load
 // and store 8 bytes at a time.

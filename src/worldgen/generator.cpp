@@ -106,7 +106,7 @@ Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Be
 // ---------------------------------------------------------------------------- a world that no noise makes
 
 NoiseGenerator::NoiseGenerator(i64 seed, base::Bits structures, u32 preset, const world::FlatSettings* layers)
-    : world_(seed, preset,
+    : world_(seed, preset, true,
              layers ? make_flat_order(layers->biome, layers->lakes, grows_in(*layers)) : std::make_shared<FeatureOrder>()),
       placements_(world_, made_here(std::move(structures)), layers),
       plain_(make_plain(world_, layers)) {}
@@ -148,7 +148,7 @@ void NoiseGenerator::plain_base(i32 cx, i32 cz, world::GenChunk& out) const {
     out.x = cx, out.z = cz;
     out.sections_count = static_cast<u8>(world_.level_sections());
     out.version = 0, out.decorated = false;
-    world::fill_layers({out.sections, out.sections_count}, out.alloc, plain_->column);
+    world::fill_layers({&out.sections[0], out.sections_count}, out.alloc, plain_->column);
     std::fill_n(out.cells, u32{out.sections_count} * 64, plain_->biome);
     out.biomes_present.clear(std::size(proto::gen::worldgen::kBiomeTemperature));
     out.biomes_present.set(plain_->biome);
@@ -721,9 +721,9 @@ bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<wor
 
 bool NoiseGenerator::generate_whole(world::LoadedChunk& out) {
     DCHECK(out.chunk.sections_count == world_.level_sections());
-    world::GenChunk made;
-    make_base(out.chunk.x, out.chunk.z, world::GenAround{}, made);
-    world::finish_chunk(made, out);
+    const std::unique_ptr<world::GenChunk> made(world::GenChunk::make(world_.level_sections()));
+    make_base(out.chunk.x, out.chunk.z, world::GenAround{}, *made);
+    world::finish_chunk(*made, out);
     return true;
 }
 

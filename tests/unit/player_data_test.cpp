@@ -193,7 +193,7 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     PlayerData d;
     d.glides = true;
     Bytes file = written(d);
-    ASSERT_EQ(file[0], 21);
+    ASSERT_EQ(file[0], 22);
     EXPECT_EQ(file[2], 4);  // (behind the version and the dimension)
     PlayerData back;
     ASSERT_TRUE(read_player(file, back));

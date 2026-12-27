@@ -542,7 +542,8 @@ TEST_F(PackNumbers, WhatIsWrongOfAnEnvironment) {
          "Failed to get element x:none from registry minecraft:timeline"},
         {"minecraft/dimension_type/overworld_caves.json=" + type_of("", "576"), ""},  // (no dimension's)
         {"minecraft/dimension_type/overworld.json=" + type_of("", "576"),
-         "minecraft:overworld: A dimension that lies from -64 to 512: this server has it from -64 to 320 alone, so far"},
+         "minecraft:overworld: A dimension of terrain that lies from -64 to 512: this server makes terrain of 384 blocks from "
+         "the bottom to the top at the most, so far"},
     };
     for (const auto& [file, why] : kWrong) {
         put("a", {file});

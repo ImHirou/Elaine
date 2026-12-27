@@ -636,31 +636,32 @@ bool hold_world(const Settings& s, WorldInfo& out, std::string& err) {
 
 namespace {
 
-// The chunks of a data pack's dimension are as high as they were when the first of them was made, whatever its type says by now:
-// no file of them says how high that is, and one that is of another height is made anew. (docs/data-packs-design.md, W7: until a
-// chunk can be read into another height.) False, with `err`.
-bool heights_hold(WorldInfo& out, std::string& err) {
-    for (u32 d = static_cast<u32>(std::size(kOwnDimensions)); d < dimension_count(); ++d) {
+// A dimension that lies otherwise than it did when this world last ran - a data pack came, or went, or says its type anew -: its
+// chunks are read to the heights it has now (world/chunk_io.hpp), and what they held outside of those is gone with the next
+// change of each. Vanilla does the same and says nothing; here it is said, for it is the last moment to put the pack back. `ran`:
+// it is no new world, nor one that has just been imported, whose chunks are as high as they are to be.
+void note_heights(WorldInfo& out, bool ran) {
+    for (u32 d = 0; d < dimension_count(); ++d) {
         const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
         KeptDimension& was = out.kept.of(d);
-        if (LIKELY(was.min_y == type.min_y && was.height == type.height)) continue;
+        // (Of the three nothing is written down while they have the heights they always had.)
+        const bool own = d < std::size(kOwnDimensions);
+        const proto::gen::dimension::Type& always = own ? proto::gen::dimension::jar::kTypes[kOwnDimensions[d].type] : type;
+        const i32 min_y = was.height == 0 ? always.min_y : was.min_y, height = was.height == 0 ? always.height : was.height;
+        const bool as_ever = own && type.min_y == always.min_y && type.height == always.height;
+        was.min_y = as_ever ? 0 : type.min_y, was.height = as_ever ? 0 : type.height;
+        if (LIKELY(!ran || (min_y == type.min_y && height == type.height))) continue;
         // (No chunk of it was ever kept. What else may lie there: its points of interest, a dragon's fight - and the folder of
         // another dimension, x:a/b in that of x:a.)
-        if (was.height == 0 || !world::has_regions(out.chunk_dir(d))) {
-            was.min_y = type.min_y, was.height = type.height;
-            continue;
-        }
-        const auto from_to = [](i32 min_y, i32 height) {
-            return "from " + std::to_string(min_y) + " to " + std::to_string(i64{min_y} + height);
+        if (!world::has_regions(out.chunk_dir(d))) continue;
+        const auto from_to = [](i32 lowest, i32 blocks) {
+            return "from " + std::to_string(lowest) + " to " + std::to_string(i64{lowest} + blocks);
         };
-        err =
-            "the chunks of " + std::string(kDimensions[d].name) + " in this world lie " + from_to(was.min_y, was.height) +
-            ", and its dimension type says " + from_to(type.min_y, type.height) +
-            " now: this server cannot read them into another height yet. Put back the data pack as it was, or give the dimension "
-            "another name";
-        return false;
+        LOG_WARN(
+            "the chunks of %s in this world lie %s, and its dimension type says %s now: what is outside of that is left out, "
+            "and is lost with each chunk that is written again",
+            std::string(kDimensions[d].name).c_str(), from_to(min_y, height).c_str(), from_to(type.min_y, type.height).c_str());
     }
-    return true;
 }
 
 bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
@@ -691,7 +692,8 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
 
     if (std::filesystem::exists(meta, ec)) {
         bool seeded = false;
-        if (!read_meta(meta, out, seeded, err) || !heights_hold(out, err)) return false;
+        if (!read_meta(meta, out, seeded, err)) return false;
+        note_heights(out, true);
         LOG_INFO("world %s: %s generator%s", out.dir.c_str(),
                  out.flat    ? "flat"
                  : out.noise ? "noise"
@@ -710,9 +712,11 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
                   " is a vanilla world: it has to be taken over once, by a server that may write it (saving.world)";
             return false;
         }
-        if (!import_world(out.dir, workers, out, err) || !heights_hold(out, err)) return false;
+        if (!import_world(out.dir, workers, out, err)) return false;
+        note_heights(out, false);
     } else {
-        if (!new_generator(s, out, err) || !heights_hold(out, err)) return false;
+        if (!new_generator(s, out, err)) return false;
+        note_heights(out, false);
         LOG_INFO("world %s: a new %s world", out.dir.c_str(), out.flat ? "flat" : "noise");
         if (!out.writes) return true;
     }

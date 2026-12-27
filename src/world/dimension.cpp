@@ -21,17 +21,19 @@ namespace {
 
 namespace dim = proto::gen::dimension;
 
-// Check the jar's dimension types against what a Chunk is at compile time, so a version with a taller world fails the build,
-// not a client. (A data pack's are asked as the server starts: server/packs/read/dimensions.cpp.)
-consteval bool dimension_types_fit() {
+// The jar's own dimensions are to go the ordinary way (world/chunk_ways.hpp): no more than 24 sections, and column maps of nine
+// bits, which go to a client as they are. Checked as this is compiled, so that a version with a taller world is noticed by who
+// builds it, and not by who measures it. (A data pack's may be any: server/packs/read/dimensions.cpp.)
+consteval bool jar_goes_the_ordinary_way() {
     for (const dim::Type& t : dim::jar::kTypes)
-        if (!has_chunks_of(t.height) || t.min_y % 16) return false;
+        if (t.height < 256 || t.height > static_cast<i32>(kMaxSections) * 16 || t.height % 16 || t.min_y % 16) return false;
     return true;
 }
-static_assert(dimension_types_fit(), "a dimension type does not fit world::Chunk (kMaxSections / kHeightmapBits)");
+static_assert(jar_goes_the_ordinary_way(), "a dimension of the jar's does not fit world::Chunk");
 
 // Heightmap.update() for one map. `mask`/`want` select the map's predicate over state flags.
-bool update_column(ColumnMap& map, const Chunk& c, i32 min_y, u32 lx, i32 y, u32 lz, BlockState s, u32 mask, u32 want) {
+template <class Columns>
+bool update_column(Columns& map, const Chunk& c, i32 min_y, u32 lx, i32 y, u32 lz, BlockState s, u32 mask, u32 want) {
     const u32 i = lx + lz * 16;
     const i32 first = static_cast<i32>(map.get(i)) + min_y;  // getFirstAvailable
     if (y <= first - 2) return false;
@@ -78,8 +80,11 @@ Dimension::Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 com
       min_y_(dim::kTypes[type_id].min_y),
       max_y_(dim::kTypes[type_id].min_y + dim::kTypes[type_id].height - 1),
       sections_(static_cast<u32>(dim::kTypes[type_id].height) / 16),
+      quick_last_(tall() ? -1 : static_cast<i32>(sections_) - 1),
+      quick_max_y_(tall() ? INT32_MIN : max_y_),
       has_sky_(dim::kTypes[type_id].has_skylight),
       layout_{min_y_, min_y_ >> 4, sections_, has_sky_},
+      chunk_pool_(static_cast<u32>(chunk_bytes(sections_))),
       light_(map_, layout_),
       workers_(workers ? *workers : own_workers_),
       store_(workers_, layout_, gen_, std::move(dir), sync, writes),
@@ -131,11 +136,11 @@ void Dimension::clear_ticks(const i32 lo[3], const i32 hi[3]) {
 void Dimension::put_biomes(Chunk& c, u32 section, const BiomeFill& fill) {
     u16 one = 0;
     const BiomeSection made = fill.take(one);
-    c.biome[section] = one;
+    c.biome_of(section) = one;
     if (made.count && !c.biomes) {
-        c.biomes = static_cast<BiomeSection*>(std::malloc(sizeof(BiomeSection) * kMaxSections));
+        c.biomes = static_cast<BiomeSection*>(std::malloc(sizeof(BiomeSection) * sections_));
         if (UNLIKELY(!c.biomes)) std::abort();
-        for (u32 si = 0; si < kMaxSections; ++si) new (&c.biomes[si]) BiomeSection();
+        for (u32 si = 0; si < sections_; ++si) new (&c.biomes[si]) BiomeSection();
     }
     if (c.biomes) c.biomes[section] = made;
     c.dirty = c.modified = true;
@@ -160,22 +165,30 @@ KeptData kept_copy(const KeptData& from) {
 // A chunk a worker made becomes a chunk of the world: its sections and light layers are copied out
 // of the worker's arena into the pools here, and the light engine is told of it - with the layers
 // it was saved with, or that a worker made for it, queued, to be taken up section by section (LightEngine::init_chunk).
-Chunk& Dimension::adopt(LoadedChunk& lc) {
-    const Chunk& from = lc.chunk;
-    Chunk* c = new (chunk_pool_.alloc()) Chunk(from);
+template <class S>
+Chunk* Dimension::taken_in(const LoadedChunk& lc) {
+    const typename S::Chunk& from = S::of(lc.chunk);
+    auto* c = new (chunk_pool_.alloc()) typename S::Chunk(from);
     for (u32 si = 0; si < sections_; ++si) {
         c->sections[si] = Section{};
         c->sections[si].copy_from(alloc_, from.sections[si]);
     }
-    for (u32 li = 0; li < kMaxLightSections; ++li) c->sky[li].v = c->block[li].v = 0;
+    for (u32 li = 0; li < S::light_sections(sections_); ++li) c->sky[li].v = c->block[li].v = 0;
     for (u32 li = 0; li < sections_ + 2; ++li) {
-        if (has_sky_) light_.queue_layer(*c, LightEngine::kSky, li, from.sky[li]);
-        light_.queue_layer(*c, LightEngine::kBlock, li, from.block[li]);
+        if (has_sky_) light_.queue_layer<S>(*c, LightEngine::kSky, li, from.sky[li]);
+        light_.queue_layer<S>(*c, LightEngine::kBlock, li, from.block[li]);
     }
+    c->active_sections = {};
+    S::sum_up_ticking(*c);
+    return c;
+}
+Chunk& Dimension::adopt(LoadedChunk& lc) {
+    const Chunk& from = lc.chunk;
+    Chunk* c = with_way(sections_, [&]<class S>(S) { return taken_in<S>(lc); });
     if (from.biomes) {
-        c->biomes = static_cast<BiomeSection*>(std::malloc(sizeof(BiomeSection) * kMaxSections));
+        c->biomes = static_cast<BiomeSection*>(std::malloc(sizeof(BiomeSection) * sections_));
         if (UNLIKELY(!c->biomes)) std::abort();
-        std::memcpy(static_cast<void*>(c->biomes), from.biomes, sizeof(BiomeSection) * kMaxSections);
+        std::memcpy(static_cast<void*>(c->biomes), from.biomes, sizeof(BiomeSection) * sections_);
     }
     c->keep = kept_copy(from.keep);
     c->post_process = kept_copy(from.post_process);
@@ -191,7 +204,6 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
     entity_blocks_ |= (lc.traits & 2) != 0;
     c->sim_refs = c->block_refs = c->random_refs = 0;  // whoever simulates says so again (Dimension::simulate)
     c->still = false;
-    c->active_sections = 0;
     c->random_slot = Chunk::kUnlisted;
     c->block_ticks = c->fluid_ticks = nullptr;
     ticks_.read(*c, lc.parts.ticks);
@@ -208,15 +220,16 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
 // that may always act, or one that is dying - or one that may spread, with soil to take within
 // its reach. A spreader reaches one cell sideways and from three below to one above
 // (SpreadingSnowyBlock.randomTick): not beyond the sections around its own.
-u32 Dimension::active_mask(const Chunk& c) const {
-    u32 targets = 0;
+template <class S>
+typename S::Mask Dimension::active_mask(const typename S::Chunk& c) const {
+    typename S::Mask targets = {};
     for (i32 dz = -1; dz <= 1; ++dz) {
         for (i32 dx = -1; dx <= 1; ++dx) {
             const Chunk* n = dx || dz ? map_.find(c.x + dx, c.z + dz) : &c;
-            if (n) targets |= n->target_sections;
+            if (n) targets |= S::of(*n).target_sections;
         }
     }
-    const u32 near = targets | targets << 1 | targets >> 1;
+    const typename S::Mask near = targets | S::up(targets) | S::down(targets);
     return c.ticking_sections & (c.always_sections | c.dying_sections | near);
 }
 
@@ -226,16 +239,20 @@ void Dimension::follow_state_tables() {
         if (renew_facts(c)) anew.push_back(&c);
     });
     // (A chunk's grass spreads to what is in the ones around it: active_mask.)
-    for (Chunk* const c : anew)
-        for (i32 dz = -1; dz <= 1; ++dz)
-            for (i32 dx = -1; dx <= 1; ++dx)
-                if (Chunk* const n = map_.find(c->x + dx, c->z + dz)) refresh_active(*n);
+    with_way(sections_, [&]<class S>(S) {
+        for (Chunk* const c : anew)
+            for (i32 dz = -1; dz <= 1; ++dz)
+                for (i32 dx = -1; dx <= 1; ++dx)
+                    if (Chunk* const n = map_.find(c->x + dx, c->z + dz)) refresh_active<S>(S::of(*n));
+    });
 }
 
-void Dimension::refresh_active(Chunk& c) {
-    const u32 active = active_mask(c);
+template <class S>
+void Dimension::refresh_active(typename S::Chunk& c) {
+    const typename S::Mask active = active_mask<S>(c);
     if (active == c.active_sections) return;
     c.active_sections = active;
+    S::sum_up_ticking(c);
     status_changed(c);
 }
 
@@ -254,7 +271,7 @@ void Dimension::finish_if_ready(Chunk& c) {
 }
 
 // Something that decides what ticks in the chunk changed: whether it ticks at all, who simulates
-// it, which of its sections have random ticks to run.
+// it, which of its sections have random ticks to run. (Of a tall chunk its Chunk says whether any have.)
 void Dimension::status_changed(Chunk& c) {
     finish_if_ready(c);
     // ServerLevel.startTickingChunk: the ticks it was loaded with count from now (LevelChunk.unpackTicks: the blocks', then the
@@ -308,7 +325,11 @@ void Dimension::start_ticking(Chunk& c) {
         c.spawn_listed = true;
         spawn_.push_back(&c);
     }
-    c.active_sections = active_mask(c);
+    with_way(sections_, [&]<class S>(S) {
+        typename S::Chunk& its = S::of(c);
+        its.active_sections = active_mask<S>(its);
+        S::sum_up_ticking(its);
+    });
     status_changed(c);
     for (u32 side = 0; side < 4; ++side)  // (...and one beside it may have waited for this)
         if (Chunk* n = map_.find(c.x + (side == 0) - (side == 1), c.z + (side == 2) - (side == 3))) finish_if_ready(*n);
@@ -432,15 +453,16 @@ void Dimension::save(Chunk& c, const ChunkParts& parts) {
     light_.fold_layers(c);
     scratch_.clear();
     tick_scratch_.clear();
-    LevelTicks::write(c.block_ticks, static_cast<i64>(time_), tick_scratch_);
+    const bool high = ticks_need_height(sections_);
+    LevelTicks::write(c.block_ticks, static_cast<i64>(time_), tick_scratch_, high);
     const usize block_bytes = tick_scratch_.len;  // (the fluids' follow in the same buffer, which may move)
-    LevelTicks::write(c.fluid_ticks, static_cast<i64>(time_), tick_scratch_);
+    LevelTicks::write(c.fluid_ticks, static_cast<i64>(time_), tick_scratch_, high);
     encode_chunk(c,
                  {parts.block_entities,
                   parts.entities,
                   {tick_scratch_.data, block_bytes},
                   {tick_scratch_.data + block_bytes, tick_scratch_.len - block_bytes}},
-                 scratch_);
+                 scratch_, layout_.min_section);
     store_.save(c.x, c.z, {scratch_.data, scratch_.len});
     c.dirty = false;
     c.saved_tick = tick_;
@@ -574,7 +596,8 @@ void Dimension::frame_done(base::Task& t) {
     delete job;
 }
 
-void Dimension::update_heightmaps(Chunk& c, u32 lx, i32 y, u32 lz, BlockState s) {
+template <class S>
+void Dimension::update_heightmaps(typename S::Chunk& c, u32 lx, i32 y, u32 lz, BlockState s) {
     // Same order as LevelChunk.setBlockState (minus OCEAN_FLOOR, which only the server would read).
     update_column(c.motion_blocking, c, min_y_, lx, y, lz, s, state::kMotionBlocking, state::kMotionBlocking);
     update_column(c.motion_blocking_no_leaves, c, min_y_, lx, y, lz, s, state::kMotionBlockingNoLeaves,
@@ -585,7 +608,8 @@ void Dimension::update_heightmaps(Chunk& c, u32 lx, i32 y, u32 lz, BlockState s)
 // ---------------------------------------------------------------------------- blocks
 
 // LevelChunk.setBlockState + the sendBlockUpdated half of Level.setBlock
-bool Dimension::set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s, bool tell) {
+template <class S>
+bool Dimension::set_block_raw(typename S::Chunk& c, i32 x, i32 y, i32 z, BlockState s, bool tell) {
     const u32 si = static_cast<u32>((y - min_y_) >> 4);
     const u32 lx = static_cast<u32>(x & 15), ly = static_cast<u32>(y & 15), lz = static_cast<u32>(z & 15);
     Section& sec = c.sections[si];
@@ -593,26 +617,28 @@ bool Dimension::set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s, bool 
     if (was_empty && is_air(s)) return false;
     const BlockState old = sec.set(alloc_, Section::index(lx, ly, lz), s);
     if (old == s) return false;
-    if (UNLIKELY(state::kRandom[old] != state::kRandom[s])) recount_random(c, si, lx, y, lz, old, s);
+    if (UNLIKELY(state::kRandom[old] != state::kRandom[s])) recount_random<S>(c, si, lx, y, lz, old, s);
     if (const u32 traits = section_traits(s); UNLIKELY(traits)) {
         large_shapes_ |= (traits & 1) != 0;
         entity_blocks_ |= (traits & 2) != 0;
-        if (traits & 1) c.large_sections |= 1u << si;
-        if (traits & 2) c.entity_sections |= 1u << si;
-        if (traits & 4) c.fall_sections |= 1u << si;
-        if (traits & 8) c.danger_sections |= 1u << si;
-        if (traits & 16) c.poi_sections |= 1u << si;
+        if (traits & 1) S::add(c.large_sections, si);
+        if (traits & 2) S::add(c.entity_sections, si);
+        if (traits & 4) S::add(c.fall_sections, si);
+        if (traits & 8) S::add(c.danger_sections, si), S::danger_at(c, si);
+        if (traits & 16) S::add(c.poi_sections, si);
     }
-    if (UNLIKELY((state::kFlags[old] ^ state::kFlags[s]) & state::kHasFluid))
-        c.fluid_sections = sec.fluids ? c.fluid_sections | 1u << si : c.fluid_sections & ~(1u << si);
-    update_heightmaps(c, lx, y, lz, s);
+    if (UNLIKELY((state::kFlags[old] ^ state::kFlags[s]) & state::kHasFluid)) {
+        S::put(c.fluid_sections, si, sec.fluids);
+        S::danger_at(c, si);
+    }
+    update_heightmaps<S>(c, lx, y, lz, s);
     const bool empty = sec.only_air();
     if (was_empty != empty) {
-        light_.update_section_status(c, si, empty);
-        c.filled_sections = empty ? c.filled_sections & ~(1u << si) : c.filled_sections | (1u << si);
+        light_.update_section_status<S>(c, si, empty);
+        S::put(c.filled_sections, si, !empty);
     }
     if (light_differs(old, s)) {
-        if (has_sky_) light_.update_sky_sources(c, lx, y, lz);
+        if (has_sky_) light_.update_sky_sources<S>(c, lx, y, lz);
         light_.check_block(x, y, z);
     }
     c.modified = true;
@@ -627,23 +653,23 @@ bool Dimension::set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s, bool 
 
 // What one changed cell does to the counts behind the random ticks (Chunk::random): its own
 // part in them, under whatever stands on it, and the part of the cell below, on which it stands.
-void Dimension::recount_random(Chunk& c, u32 si, u32 lx, i32 y, u32 lz, BlockState old, BlockState s) {
+template <class S>
+void Dimension::recount_random(typename S::Chunk& c, u32 si, u32 lx, i32 y, u32 lz, BlockState old, BlockState s) {
     constexpr u32 kUnder = state::kSpreader | state::kNylium | state::kSoil;
     constexpr u32 kOver = state::kSmothers | state::kNoSpread | state::kSmothersNylium;
     const u32 ro = state::kRandom[old], rs = state::kRandom[s];
     u32 changed = 0;  // 1: a mask of this chunk's own business; 2: where its soil is, which the chunks around read too
-    const auto sync = [&](u32& mask, bool on, u32 bit, u32 kind) {
-        if (((mask & bit) != 0) == on) return;
-        mask ^= bit;
+    const auto sync = [&](typename S::Mask& mask, bool on, u32 section, u32 kind) {
+        if (S::has(mask, section) == on) return;
+        S::flip(mask, section);
         changed |= kind;
     };
     const auto add = [](u16& count, bool now, bool before) { count = static_cast<u16>(count + now - before); };
-    const u32 bit = 1u << si;
     RandomCounts& here = c.random[si];
-    sync(c.ticking_sections, c.sections[si].ticking != 0, bit, 1);
+    sync(c.ticking_sections, c.sections[si].ticking != 0, si, 1);
     if ((ro ^ rs) & state::kRandomAlways) {
         add(here.always, (rs & state::kRandomAlways) != 0, (ro & state::kRandomAlways) != 0);
-        sync(c.always_sections, here.always != 0, bit, 1);
+        sync(c.always_sections, here.always != 0, si, 1);
     }
     if ((ro | rs) & kUnder) {
         const u32 above =
@@ -652,8 +678,8 @@ void Dimension::recount_random(Chunk& c, u32 si, u32 lx, i32 y, u32 lz, BlockSta
                 : 0u;
         add(here.dying, random_dies(rs, above), random_dies(ro, above));
         add(here.targets, random_target(rs, above), random_target(ro, above));
-        sync(c.dying_sections, here.dying != 0, bit, 1);
-        sync(c.target_sections, here.targets != 0, bit, 2);
+        sync(c.dying_sections, here.dying != 0, si, 1);
+        sync(c.target_sections, here.targets != 0, si, 2);
     }
     if (((ro ^ rs) & kOver) && y > min_y_) {
         const u32 sb = static_cast<u32>((y - 1 - min_y_) >> 4);
@@ -662,24 +688,52 @@ void Dimension::recount_random(Chunk& c, u32 si, u32 lx, i32 y, u32 lz, BlockSta
             RandomCounts& under = c.random[sb];
             add(under.dying, random_dies(below, rs), random_dies(below, ro));
             add(under.targets, random_target(below, rs), random_target(below, ro));
-            sync(c.dying_sections, under.dying != 0, 1u << sb, 1);
-            sync(c.target_sections, under.targets != 0, 1u << sb, 2);
+            sync(c.dying_sections, under.dying != 0, sb, 1);
+            sync(c.target_sections, under.targets != 0, sb, 2);
         }
     }
     if (changed & 2) {
         for (i32 dz = -1; dz <= 1; ++dz)
             for (i32 dx = -1; dx <= 1; ++dx)
-                if (Chunk* n = map_.find(c.x + dx, c.z + dz)) refresh_active(*n);
+                if (Chunk* n = map_.find(c.x + dx, c.z + dz)) refresh_active<S>(S::of(*n));
     } else if (changed) {
-        refresh_active(c);
+        refresh_active<S>(c);
     }
 }
 
 bool Dimension::set_block(i32 x, i32 y, i32 z, BlockState s, bool tell) {
-    if (y < min_y_ || y > max_y_) return false;
+    if (UNLIKELY(y < min_y_ || y > quick_max_y_)) return set_block_beyond(x, y, z, s, tell);
     Chunk* c = map_.find(x >> 4, z >> 4);
     if (!c || !c->ticking) return false;
-    return set_block_raw(*c, x, y, z, s, tell);
+    return set_block_raw<Ordinary>(*c, x, y, z, s, tell);
+}
+
+// ...where that is outside of the world, or in one that is taller than an ordinary one.
+bool Dimension::set_block_beyond(i32 x, i32 y, i32 z, BlockState s, bool tell) {
+    if (!tall() || y < min_y_ || y > max_y_) return false;
+    Chunk* c = map_.find(x >> 4, z >> 4);
+    if (!c || !c->ticking) return false;
+    return with_way(sections_, [&]<class S>(S) { return set_block_raw<S>(S::of(*c), x, y, z, s, tell); });
+}
+
+u32 Dimension::holds_tall(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) const {
+    const i32 s0 = std::max((y0 - min_y_) >> 4, 0), s1 = std::min((y1 - min_y_) >> 4, static_cast<i32>(sections_) - 1);
+    if (s0 > s1) return 0;
+    return with_way(sections_, [&]<class S>(S) {
+        const typename S::Mask mask = S::run(static_cast<u32>(s0), static_cast<u32>(s1));
+        u32 out = 0;
+        const auto ask = [&](const typename S::Mask& of, u32 what) { out |= S::any(of & mask) ? what : 0; };
+        for (i32 cz = z0 >> 4; cz <= z1 >> 4; ++cz) {
+            for (i32 cx = x0 >> 4; cx <= x1 >> 4; ++cx) {
+                const Chunk* found = map_.find(cx, cz);
+                if (UNLIKELY(!found)) continue;
+                const typename S::Chunk& c = S::of(*found);
+                ask(c.filled_sections, kBlocks), ask(c.large_sections, kLarge), ask(c.entity_sections, kEntityBlocks);
+                ask(c.fall_sections, kFallBlocks), ask(c.fluid_sections, kFluids | kDanger), ask(c.danger_sections, kDanger);
+            }
+        }
+        return out;
+    });
 }
 
 // ---------------------------------------------------------------------------- block entities

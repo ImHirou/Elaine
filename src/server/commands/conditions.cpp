@@ -143,9 +143,9 @@ i32 Game::Run::height(const Game& g, const world::Chunk& c, u32 kind, i32 x, i32
     const u32 column = static_cast<u32>((x & 15) + (z & 15) * 16);
     const i32 bottom = g.world_.min_y();
     switch (kind) {
-        case 0: return bottom + static_cast<i32>(c.world_surface.get(column));
-        case 2: return bottom + static_cast<i32>(c.motion_blocking.get(column));
-        case 3: return bottom + static_cast<i32>(c.motion_blocking_no_leaves.get(column));
+        case 0: return bottom + static_cast<i32>(c.world_surface_at(column));
+        case 2: return bottom + static_cast<i32>(c.motion_blocking_at(column));
+        case 3: return bottom + static_cast<i32>(c.motion_blocking_no_leaves_at(column));
         default: break;
     }
     // OCEAN_FLOOR, which no client is sent and nothing else here asks: "state.is(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP)", which is
@@ -158,7 +158,7 @@ i32 Game::Run::height(const Game& g, const world::Chunk& c, u32 kind, i32 x, i32
         for (const u16 block : members) own.stops_[block] = true;
         own.stops_of_ = edition;
     }
-    i32 y = bottom + static_cast<i32>(c.motion_blocking.get(column));
+    i32 y = bottom + static_cast<i32>(c.motion_blocking_at(column));
     while (y > bottom && !own.stops_[static_cast<u16>(world::block_of(g.world_.block(x, y - 1, z)))]) --y;
     return y;
 }

@@ -20,6 +20,7 @@
 #include "server/save/tag_values.hpp"
 #include "world/block.hpp"
 #include "world/chunk_io.hpp"
+#include "world/chunk_ways.hpp"
 #include "world/region.hpp"
 #include "world/ticks.hpp"
 
@@ -207,10 +208,10 @@ bool read_biomes(nbt::Tag container, world::Chunk& c, u32 si, world::ChunkArena&
         }
         ids[n++] = static_cast<u16>(id);
     }
-    c.biome[si] = ids[0];
+    c.biome_of(si) = ids[0];
     if (n == 1) return true;
     if (!c.biomes)
-        c.biomes = new (arena.alloc(sizeof(world::BiomeSection) * world::kMaxSections)) world::BiomeSection[world::kMaxSections];
+        c.biomes = new (arena.alloc(sizeof(world::BiomeSection) * c.sections_count)) world::BiomeSection[c.sections_count];
     world::BiomeSection& b = c.biomes[si];
     if (!unpack_longs(container.get("data"), static_cast<u32>(std::bit_width(n - 1)), 64, n,
                       [&](u32 i, u32 index) { b.index[i] = static_cast<u8>(index); })) {
@@ -405,7 +406,7 @@ static bool convert_fluid_ticks(nbt::Tag list, i32 cx, i32 cz, const world::Layo
         ticks.push_back({type, static_cast<u8>(x.as_int() & 15), static_cast<u8>(z.as_int() & 15), static_cast<u32>(up),
                          delay.as_int(), static_cast<i8>(priority.as_int())});
     }
-    world::write_saved_ticks(ticks, out);
+    world::write_saved_ticks(ticks, out, world::ticks_need_height(l.sections));
     return true;
 }
 
@@ -470,11 +471,12 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
     }
     stats.entities += entities;
 
-    world::LoadedChunk lc;
+    const std::unique_ptr<world::LoadedChunk> made(world::LoadedChunk::make(l.sections));
+    world::LoadedChunk& lc = *made;
     world::Chunk& c = lc.chunk;
     c.x = cx, c.z = cz;
     c.sections_count = static_cast<u8>(l.sections);
-    c.light_count = static_cast<u8>(l.sections + 2);
+    c.light_count = static_cast<u16>(l.sections + 2);
     c.keep = {kept.len, kept.data};
     if (!full) {
         // Nothing of its blocks: only what is kept, if anything is.
@@ -482,8 +484,9 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
         if (kept.len) world::encode_kept(c, out);
         return true;
     }
-    for (u32 si = 0; si < l.sections; ++si)
-        c.biome[si] = static_cast<u16>(proto::reg::worldgen_biome::kPlains);  // createForBiomes' default
+    world::fill_biome(c, static_cast<u16>(proto::reg::worldgen_biome::kPlains));  // createForBiomes' default
+    world::LightLayer *sky = nullptr, *block = nullptr;
+    world::with_way(l.sections, [&]<class S>(S) { sky = S::of(c).sky, block = S::of(c).block; });
     const nbt::Tag sections = terrain.get("sections");
     if (sections.type == nbt::kList) {
         for (const nbt::Tag s : sections.elements()) {
@@ -499,8 +502,8 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
                 }
             }
             if (li < l.sections + 2) {
-                if (!read_light(s.get("BlockLight"), c.block[li], lc.arena, err)) return false;
-                if (l.has_skylight && !read_light(s.get("SkyLight"), c.sky[li], lc.arena, err)) return false;
+                if (!read_light(s.get("BlockLight"), block[li], lc.arena, err)) return false;
+                if (l.has_skylight && !read_light(s.get("SkyLight"), sky[li], lc.arena, err)) return false;
             }
         }
     }
@@ -525,7 +528,8 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
         record::put_block_entities_head(block_entities, converted.count);
         block_entities.append(converted.records.data, converted.records.len);
     }
-    world::encode_chunk(c, {{block_entities.data, block_entities.len}, {}, {}, {fluid_ticks.data, fluid_ticks.len}}, out);
+    world::encode_chunk(c, {{block_entities.data, block_entities.len}, {}, {}, {fluid_ticks.data, fluid_ticks.len}}, out,
+                        l.min_section);
     ++stats.chunks;
     return true;
 }
@@ -1008,7 +1012,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     // The points of interest: a file a dimension, of those that have any.
     for (u32 d = 0; d < dimension_count(); ++d) {
         const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
-        world::poi::Index index(type.min_y / 16, static_cast<u32>(type.height) / 16);
+        world::poi::Index index(type.min_y / 16, static_cast<u32>(type.height) / 16, lowest_section_unsaid(d));
         const std::string from = folder_in(dir, d) + "/poi";
         for (std::filesystem::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string name = it->path().filename().string();

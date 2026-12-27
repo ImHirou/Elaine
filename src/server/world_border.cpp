@@ -105,7 +105,7 @@ void Game::tend_world_spawn() {
     if (UNLIKELY(!in_border(world_begins()))) {
         const i32 x = floor_int(world_.border().center_x), z = floor_int(world_.border().center_z);
         const world::Chunk* c = world_.find(x >> 4, z >> 4);
-        const u32 top = c ? c->motion_blocking.get(static_cast<u32>(x & 15) + static_cast<u32>(z & 15) * 16) : 0;
+        const u32 top = c ? c->motion_blocking_at(static_cast<u32>(x & 15) + static_cast<u32>(z & 15) * 16) : 0;
         now.moved = 1;
         now.pos[0] = x, now.pos[1] = world_.min_y() + static_cast<i32>(top), now.pos[2] = z;
     }

@@ -37,8 +37,8 @@ void fill_layers(std::span<Section> sections, SectionAllocator& a, std::span<con
 }
 
 void FlatGenerator::generate(Chunk& c, SectionAllocator& a) {
-    std::fill_n(c.biome, c.sections_count, biome_);
-    fill_layers({c.sections, c.sections_count}, a, column_);
+    fill_biome(c, biome_);
+    fill_layers({&c.sections[0], c.sections_count}, a, column_);
 }
 
 }  // namespace world

@@ -130,7 +130,7 @@ i32 DragonPhases::surface(const Game& g, i32 x, i32 z, bool leaves) {
     const world::Chunk* c = g.world_.find(chunk_of(x), chunk_of(z));
     if (!c) return g.world_.min_y();
     const u32 at = static_cast<u32>(x & 15) + static_cast<u32>(z & 15) * 16;
-    return static_cast<i32>(leaves ? c->motion_blocking.get(at) : c->motion_blocking_no_leaves.get(at)) + g.world_.min_y();
+    return static_cast<i32>(leaves ? c->motion_blocking_at(at) : c->motion_blocking_no_leaves_at(at)) + g.world_.min_y();
 }
 
 BlockPos DragonPhases::podium(const Game& g, bool leaves) { return {0, surface(g, 0, 0, leaves), 0}; }

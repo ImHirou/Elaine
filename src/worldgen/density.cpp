@@ -517,151 +517,147 @@ namespace {
 
 }  // namespace
 
+void apply(const Node& node, float* out, const float* b, u32 count) {
+    const Node n = node;  // (whose numbers `out` cannot lie over: so a loop is one of vectors)
+    switch (n.op) {
+        case Op::kAdd:
+            for (u32 i = 0; i < count; ++i) out[i] = out[i] + b[i];
+            break;
+        case Op::kSub:
+            for (u32 i = 0; i < count; ++i) out[i] = out[i] + -b[i];
+            break;
+        case Op::kMul:
+            for (u32 i = 0; i < count; ++i) out[i] = out[i] * b[i];
+            break;
+        case Op::kDiv:
+            for (u32 i = 0; i < count; ++i) out[i] = out[i] / b[i];
+            break;
+        case Op::kMin:
+            for (u32 i = 0; i < count; ++i)
+                if (b[i] < out[i]) out[i] = b[i];
+            break;
+        case Op::kMax:
+            for (u32 i = 0; i < count; ++i)
+                if (b[i] > out[i]) out[i] = b[i];
+            break;
+        case Op::kConstAdd:
+            for (u32 i = 0; i < count; ++i) out[i] = out[i] + n.f0;
+            break;
+        case Op::kConstMul:
+            for (u32 i = 0; i < count; ++i) out[i] = out[i] * n.f0;
+            break;
+        case Op::kConstMin:
+            for (u32 i = 0; i < count; ++i)
+                if (n.f0 < out[i]) out[i] = n.f0;
+            break;
+        case Op::kConstMax:
+            for (u32 i = 0; i < count; ++i)
+                if (n.f0 > out[i]) out[i] = n.f0;
+            break;
+        case Op::kConstSub:
+            for (u32 i = 0; i < count; ++i) out[i] = n.f0 - out[i];
+            break;
+        case Op::kConstDiv:
+            for (u32 i = 0; i < count; ++i) out[i] = n.f0 / out[i];
+            break;
+        case Op::kAbs:
+            for (u32 i = 0; i < count; ++i) out[i] = std::fabs(out[i]);
+            break;
+        case Op::kCube:
+            for (u32 i = 0; i < count; ++i) out[i] = cube(out[i]);
+            break;
+        case Op::kNegate:
+            for (u32 i = 0; i < count; ++i) out[i] = -out[i];
+            break;
+        case Op::kSquare:
+            for (u32 i = 0; i < count; ++i) out[i] = out[i] * out[i];
+            break;
+        case Op::kSqueeze:
+            for (u32 i = 0; i < count; ++i) out[i] = squeeze(out[i]);
+            break;
+        case Op::kLeakyRelu:
+            for (u32 i = 0; i < count; ++i) out[i] = leaky(out[i], n.f0);
+            break;
+        case Op::kSqrt:
+            for (u32 i = 0; i < count; ++i) out[i] = std::sqrt(out[i]);
+            break;
+        case Op::kReciprocal:
+            for (u32 i = 0; i < count; ++i) out[i] = 1.0f / out[i];
+            break;
+        case Op::kLog:
+            for (u32 i = 0; i < count; ++i) out[i] = jmath::logf(static_cast<double>(out[i]));
+            break;
+        case Op::kSign:
+            for (u32 i = 0; i < count; ++i) out[i] = java_signum(out[i]);
+            break;
+        case Op::kRound:
+            for (u32 i = 0; i < count; ++i) out[i] = round_to_integer(out[i], n.axis);
+            break;
+        case Op::kPowConstBase:
+            for (u32 i = 0; i < count; ++i) out[i] = jmath::powf(n.d0, static_cast<double>(out[i]));
+            break;
+        case Op::kPowConstExponent:
+            for (u32 i = 0; i < count; ++i) out[i] = jmath::powf(static_cast<double>(out[i]), n.d0);
+            break;
+        case Op::kClamp:
+            for (u32 i = 0; i < count; ++i) out[i] = clamp(out[i], n.f0, n.f1);
+            break;
+        case Op::kRangeChoiceConst:
+            for (u32 i = 0; i < count; ++i) out[i] = (out[i] >= n.f0 && out[i] < n.f1) ? n.f2 : n.f3;
+            break;
+        case Op::kRoundTo:
+            for (u32 i = 0; i < count; ++i) out[i] = round_to(n, out[i], b[i]);
+            break;
+        case Op::kPow:
+            for (u32 i = 0; i < count; ++i) out[i] = power(out[i], b[i]);
+            break;
+        default: DCHECK(false);
+    }
+}
+
 void Sampler::volume(u32 id, float* out, const Volume& v) {
     const Node& n = wg::kNodes[id];
     const u32 size = v.size();
     const Scratch::Mark mark = scratch_.mark();
     switch (n.op) {
         case Op::kConstant: std::fill_n(out, size, n.f0); break;
-        case Op::kAdd: {
+        case Op::kAdd:
+        case Op::kSub:
+        case Op::kMul:
+        case Op::kDiv:
+        case Op::kMin:
+        case Op::kMax:
+        case Op::kRoundTo:
+        case Op::kPow: {
             volume(n.a, out, v);
-            float* r = scratch_.take(size);
-            volume(n.b, r, v);
-            for (u32 i = 0; i < size; ++i) out[i] = out[i] + r[i];
-            break;
-        }
-        case Op::kSub: {
-            volume(n.a, out, v);
-            float* r = scratch_.take(size);
-            volume(n.b, r, v);
-            for (u32 i = 0; i < size; ++i) out[i] = out[i] + -r[i];
-            break;
-        }
-        case Op::kMul: {
-            volume(n.a, out, v);
-            float* r = scratch_.take(size);
-            volume(n.b, r, v);
-            for (u32 i = 0; i < size; ++i) out[i] = out[i] * r[i];
-            break;
-        }
-        case Op::kDiv: {
-            volume(n.a, out, v);
-            float* r = scratch_.take(size);
-            volume(n.b, r, v);
-            for (u32 i = 0; i < size; ++i) out[i] = out[i] / r[i];
-            break;
-        }
-        case Op::kMin: {
-            volume(n.a, out, v);
-            float* r = scratch_.take(size);
-            volume(n.b, r, v);
-            for (u32 i = 0; i < size; ++i)
-                if (r[i] < out[i]) out[i] = r[i];
-            break;
-        }
-        case Op::kMax: {
-            volume(n.a, out, v);
-            float* r = scratch_.take(size);
-            volume(n.b, r, v);
-            for (u32 i = 0; i < size; ++i)
-                if (r[i] > out[i]) out[i] = r[i];
+            float* second = scratch_.take(size);
+            volume(n.b, second, v);
+            apply(n, out, second, size);
             break;
         }
         case Op::kConstAdd:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = out[i] + n.f0;
-            break;
         case Op::kConstMul:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = out[i] * n.f0;
-            break;
         case Op::kConstMin:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i)
-                if (n.f0 < out[i]) out[i] = n.f0;
-            break;
         case Op::kConstMax:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i)
-                if (n.f0 > out[i]) out[i] = n.f0;
-            break;
         case Op::kConstSub:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = n.f0 - out[i];
-            break;
         case Op::kConstDiv:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = n.f0 / out[i];
-            break;
         case Op::kAbs:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = std::fabs(out[i]);
-            break;
         case Op::kCube:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = cube(out[i]);
-            break;
         case Op::kNegate:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = -out[i];
-            break;
         case Op::kSquare:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = out[i] * out[i];
-            break;
         case Op::kSqueeze:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = squeeze(out[i]);
-            break;
         case Op::kLeakyRelu:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = leaky(out[i], n.f0);
-            break;
         case Op::kSqrt:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = std::sqrt(out[i]);
-            break;
         case Op::kReciprocal:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = 1.0f / out[i];
-            break;
         case Op::kLog:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = jmath::logf(static_cast<double>(out[i]));
-            break;
         case Op::kSign:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = java_signum(out[i]);
-            break;
         case Op::kRound:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = round_to_integer(out[i], n.axis);
-            break;
-        case Op::kRoundTo: {
-            volume(n.a, out, v);
-            float* multiple = scratch_.take(size);
-            volume(n.b, multiple, v);
-            for (u32 i = 0; i < size; ++i) out[i] = round_to(n, out[i], multiple[i]);
-            break;
-        }
-        case Op::kPow: {
-            volume(n.a, out, v);
-            float* exponent = scratch_.take(size);
-            volume(n.b, exponent, v);
-            for (u32 i = 0; i < size; ++i) out[i] = power(out[i], exponent[i]);
-            break;
-        }
         case Op::kPowConstBase:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = jmath::powf(n.d0, static_cast<double>(out[i]));
-            break;
         case Op::kPowConstExponent:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = jmath::powf(static_cast<double>(out[i]), n.d0);
-            break;
         case Op::kClamp:
+        case Op::kRangeChoiceConst:
             volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = clamp(out[i], n.f0, n.f1);
+            apply(n, out, nullptr, size);
             break;
         case Op::kRangeChoice: {  // (all three over the whole volume, in this order)
             volume(n.b, out, v);
@@ -673,10 +669,6 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
                 if (!(in[i] >= n.f0 && in[i] < n.f1)) out[i] = other[i];
             break;
         }
-        case Op::kRangeChoiceConst:
-            volume(n.a, out, v);
-            for (u32 i = 0; i < size; ++i) out[i] = (out[i] >= n.f0 && out[i] < n.f1) ? n.f2 : n.f3;
-            break;
         case Op::kIntervalSelect: {
             volume(n.a, out, v);
             float* few[kFew];

@@ -752,7 +752,7 @@ bool Game::TestRunner::surface(Game& g, u32 dimension, i32 x, i32 z, i32& y) {
             if (a.x < -30'000'000 || a.x >= 30'000'000 || a.z < -30'000'000 || a.z >= 30'000'000) return;
             if (!at.world_.find(a.x >> 4, a.z >> 4)) at.world_.load(a.x >> 4, a.z >> 4), at.pump_chunks(0);
             if (const world::Chunk* const c = at.world_.find(a.x >> 4, a.z >> 4))
-                a.y += static_cast<i32>(c->world_surface.get(static_cast<u32>((a.x & 15) + (a.z & 15) * 16)));
+                a.y += static_cast<i32>(c->world_surface_at(static_cast<u32>((a.x & 15) + (a.z & 15) * 16)));
         },
         ask);
     y = ask.y;

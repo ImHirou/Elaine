@@ -17,9 +17,9 @@ struct GenChunk;
 
 class ChunkGenerator {
   public:
-    // Fill c.sections[0 .. c.sections_count) and c.biome[]. Called once per chunk; one virtual call
-    // per chunk is noise next to the work behind it. With workers it is called on their threads,
-    // for several chunks at once: a generator keeps nothing that two calls would share.
+    // Fill c.sections[0 .. c.sections_count) and their biomes (fill_biome, Chunk::biome_of). Called once per chunk; one virtual
+    // call per chunk is noise next to the work behind it. With workers it is called on their threads, for several chunks at once:
+    // a generator keeps nothing that two calls would share.
     virtual void generate(Chunk&, SectionAllocator&) {}
     // For a generator that has more to say of a chunk than its blocks and one biome a section -
     // a biome a cell, which lives in the chunk's arena: the whole of what a worker makes. True:
@@ -127,9 +127,7 @@ struct FlatSettings {
 class EmptyGenerator final : public ChunkGenerator {
   public:
     EmptyGenerator(i32 sea_level, u16 biome) : sea_level_(sea_level), biome_(biome) {}
-    void generate(Chunk& c, SectionAllocator&) override {
-        for (u32 si = 0; si < c.sections_count; ++si) c.biome[si] = biome_;
-    }
+    void generate(Chunk& c, SectionAllocator&) override { fill_biome(c, biome_); }
     i32 sea_level() const override { return sea_level_; }
     i32 spawn_height() const override { return sea_level_ + 1; }
     bool is_flat() const override { return false; }

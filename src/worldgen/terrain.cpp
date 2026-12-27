@@ -7,6 +7,7 @@
 #include <bit>
 #include <memory>
 
+#include "world/bits.hpp"
 #include "world/block.hpp"
 #include "worldgen/beard.hpp"
 #include "worldgen/bounds.hpp"
@@ -18,8 +19,10 @@ namespace wg = proto::gen::worldgen;
 
 namespace {
 
-Sampler& reset(Sampler& s) {
+// A chunk's context: which has the structures around bound from its first question on.
+Sampler& begun(Sampler& s, const Beard* beard) {
     s.reset();
+    if (beard) s.bind_beard(beard);
     return s;
 }
 
@@ -69,7 +72,7 @@ u64 next_number() {
 
 }  // namespace
 
-NoiseWorld::NoiseWorld(i64 seed, u32 preset, std::shared_ptr<const FeatureOrder> features)
+NoiseWorld::NoiseWorld(i64 seed, u32 preset, bool plain, std::shared_ptr<const FeatureOrder> features)
     : seed_(seed),
       zoom_seed_(obfuscate_seed(seed)),
       number_(next_number()),
@@ -78,7 +81,7 @@ NoiseWorld::NoiseWorld(i64 seed, u32 preset, std::shared_ptr<const FeatureOrder>
       noises_(seed, preset),
       cells_(*preset_, noises_) {
     one_climate_ = worldgen::one_climate(noises_, *preset_);
-    not_quick_ = why_not_quick(*preset_, noises_, cells_, *generation_);
+    not_quick_ = plain ? "it is not to be" : why_not_quick(*preset_, noises_, cells_, *generation_);
     quick_ = not_quick_.empty();
     for (u32 i = 0; i < std::size(wg::kRandomNames); ++i)
         randoms_.push_back(noises_.random_factory(wg::kRandomNameText[i], {wg::kRandomNames[i].lo, wg::kRandomNames[i].hi}));
@@ -171,7 +174,12 @@ void TerrainArea::begin(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z,
     chunks = side;
     sampler.reset();
     if (!world.quick()) return;  // (a chunk has an aquifer of its own, and samples every block)
-    corners.begin(world.cells(), world.noises(), sampler, world.min_y(), world.height(), x, z, side);
+    const CellPlans& plans = world.cells();
+    slabs.resize(static_cast<usize>(plans.slabs()));
+    for (i32 i = 0, left = plans.cells; left > 0; ++i, left -= CellPlans::kSlab)
+        slabs[static_cast<usize>(i)].corners.begin(plans, sampler, world.min_y(),
+                                                   world.min_y() + i * CellPlans::kSlab * plans.cell_y,
+                                                   std::min(left, CellPlans::kSlab), x, z, side);
     aquifers.begin(world, Volume{side * 16, world.height(), side * 16, x * 16, world.min_y(), z * 16});
 }
 
@@ -199,10 +207,10 @@ NoiseChunk::NoiseChunk(const NoiseWorld& world, Sampler& sampler, i32 chunk_x, i
       volume_{16, world.height(), 16, chunk_x * 16, world.min_y(), chunk_z * 16},
       beard_(beard && !beard->empty() ? beard : nullptr),
       area_(area ? *area : area_of_one(world, sampler, chunk_x, chunk_z)),
-      aquifer_(reset(sampler), world, volume_, cells_for(world, volume_, area_.aquifers)) {
+      aquifer_(begun(sampler, beard_), world, volume_, cells_for(world, volume_, area_.aquifers)) {
     DCHECK(chunk_x >= area_.chunk_x && chunk_x < area_.chunk_x + area_.chunks && chunk_z >= area_.chunk_z &&
            chunk_z < area_.chunk_z + area_.chunks);
-    if (beard_) sampler_.bind_beard(beard_);
+    if (world.quick()) area_.begin_chunk(world, sampler_, chunk_x, chunk_z, beard_);
 }
 
 namespace {
@@ -211,18 +219,19 @@ namespace {
 // them column by column - along x, then z -, each from the top down, and that is the order a section's marks are in.
 class Marks {
   public:
+    explicit Marks(u32 sections) : sections_(sections) { std::fill_n(any_, sections, false); }
     void add(i32 x, i32 up, i32 z) {
         const u32 section = static_cast<u32>(up) >> 4;
-        if (!(sections_ >> section & 1)) {
-            sections_ |= 1u << section;
+        if (!any_[section]) {
+            any_[section] = true;
             std::fill_n(bits_[section], 64, u64{0});
         }
         const u32 at = static_cast<u32>(z << 8 | x << 4 | (15 - (up & 15)));
         bits_[section][at >> 6] |= u64{1} << (at & 63);
     }
     void write(Terrain& terrain) const {
-        for (u32 left = sections_; left; left &= left - 1) {
-            const u32 section = static_cast<u32>(std::countr_zero(left));
+        for (u32 section = 0; section < sections_; ++section) {
+            if (!any_[section]) continue;
             for (u32 w = 0; w < 64; ++w)
                 for (u64 m = bits_[section][w]; m; m &= m - 1) {
                     const u32 at = w * 64 + static_cast<u32>(std::countr_zero(m));
@@ -233,9 +242,9 @@ class Marks {
     }
 
   private:
-    static_assert(Terrain::kMaxSections <= 32);
-    u32 sections_ = 0;
-    u64 bits_[Terrain::kMaxSections][64];
+    const u32 sections_;
+    bool any_[world::kMostSections];
+    u64 bits_[world::kMostSections][64];  // (of those that have any: the others are not touched)
 };
 
 // Heightmap's WORLD_SURFACE_WG and OCEAN_FLOOR_WG of a chunk that doFill has filled: the first free block over whatever
@@ -269,86 +278,72 @@ void find_surfaces(Terrain& t, u16 stone, i32 top) {
 
 }  // namespace
 
-void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
+void TerrainArea::begin_chunk(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, const Beard* beard) {
+    const CellPlans& plans = world.cells();
+    const i32 xz = plans.cell_xz, ys = plans.cell_y, across = 16 / xz, min_x = x * 16, min_z = z * 16;
+    // Where a structure bends the ground, the density is more than its cells' corners say: what is added there, of the layers
+    // of cells it is added in, and in which cells that can be anything.
+    thread_local std::vector<Beard::Part> parts;
+    if (beard) beard->parts({min_x, world.min_y(), min_z, min_x + 15, world.min_y() + world.height() - 1, min_z + 15}, parts);
+    for (Slab& s : slabs) {
+        const i32 min_y = s.corners.min_y(), count = s.corners.corners() - 1;
+        i32 lowest = count, highest = -1;
+        std::fill(std::begin(s.beard.reached), std::end(s.beard.reached), u64{0});
+        for (usize i = 0; beard && i < parts.size(); ++i) {
+            const Box& reach = parts[i].reach;
+            const i32 from = std::max(floor_div(reach.y0 - min_y, ys), 0);
+            const i32 to = std::min(floor_div(reach.y1 - min_y, ys), count - 1);
+            if (from > to) continue;
+            lowest = std::min(lowest, from);
+            highest = std::max(highest, to);
+            const u64 reached = ((u64{2} << to) - 1) & ~((u64{1} << from) - 1);
+            for (i32 c = 0; c < across * across; ++c) {
+                const i32 x0 = min_x + c % across * xz, z0 = min_z + c / across * xz;
+                if (reach.intersects(x0, z0, x0 + xz - 1, z0 + xz - 1)) s.beard.reached[c] |= reached;
+            }
+        }
+        if (highest >= lowest) {
+            const i32 high = (highest - lowest + 1) * ys;
+            s.added.assign(static_cast<usize>(high) * 256 + 8, 0.0f);
+            float* bend = s.added.data();
+            while (reinterpret_cast<uintptr_t>(bend) % 32 != 0) ++bend;
+            beard->add_parts(parts, min_x, min_y + lowest * ys, min_z, high, bend);
+            s.beard.first = lowest, s.beard.added = bend;
+        }
+        s.cells.begin(plans, s.corners, sampler, world.min_y(), x, z, highest >= lowest ? &s.beard : nullptr);
+    }
+}
+
+namespace {
+
+// fill_from_noise, of one piece of the chunk's columns. `top`: the first layer over everything that is no air.
+void fill_slab(NoiseChunk& chunk, ChunkCells& cells, Terrain& terrain, Marks& marks, i32& top) {
     const NoiseWorld& world = chunk.world();
-    if (UNLIKELY(!world.quick())) return fill_from_every_density(chunk, terrain);
     const CellPlans& plans = world.cells();
     const Volume& v = chunk.volume();
     Aquifer& aquifer = chunk.aquifer();
     const i32 xz = plans.cell_xz, ys = plans.cell_y, layer = xz * xz, skips_above = aquifer.skips_above();
     const u16 stone = world.default_block();
-    DCHECK(wg::kHeightmaps[stone] & wg::kOceanFloorWg && !(wg::kHeightmaps[world.default_fluid()] & wg::kOceanFloorWg));
-    ChunkCells cells(plans, chunk.area().corners, chunk.chunk_x(), chunk.chunk_z());
     const i32 count = cells.cells(), across = cells.across(), shift_xz = std::countr_zero(static_cast<u32>(xz));
-
-    // Where a structure bends the ground, the density is more than its cells' corners say: what is added there, of the layers
-    // of cells it is added in, and in which cells that can be anything.
-    thread_local std::vector<Beard::Part> parts;
-    thread_local std::vector<float> added;
-    u64 bent[ChunkCells::kMostColumns] = {};
-    float* bend = nullptr;
-    i32 bend_y0 = 0;
-    if (const Beard* beard = chunk.beard()) {
-        beard->parts({v.min_x, v.min_y, v.min_z, v.min_x + 15, v.min_y + v.size_y - 1, v.min_z + 15}, parts);
-        i32 lowest = count, highest = -1;
-        for (const Beard::Part& part : parts) {
-            const i32 from = std::max(floor_div(part.reach.y0 - v.min_y, ys), 0);
-            const i32 to = std::min(floor_div(part.reach.y1 - v.min_y, ys), count - 1);
-            lowest = std::min(lowest, from);
-            highest = std::max(highest, to);
-            const u64 reached = ((u64{2} << to) - 1) & ~((u64{1} << from) - 1);
-            for (i32 c = 0; c < cells.columns(); ++c) {
-                const i32 x0 = v.min_x + c % across * xz, z0 = v.min_z + c / across * xz;
-                if (part.reach.intersects(x0, z0, x0 + xz - 1, z0 + xz - 1)) bent[c] |= reached;
-            }
-        }
-        if (highest >= lowest) {
-            const usize blocks = static_cast<usize>((highest - lowest + 1) * ys) * 256;
-            added.assign(blocks + 8, 0.0f);
-            bend = added.data();
-            while (reinterpret_cast<uintptr_t>(bend) % 32 != 0) ++bend;
-            bend_y0 = lowest * ys;
-            beard->add_parts(parts, v.min_x, v.min_y + bend_y0, v.min_z, (highest - lowest + 1) * ys, bend);
-        }
-    }
+    const i32 min_y = cells.min_y();
 
     // Which side of nothing each cell lies on - an open one has to be known for what it is only where aquifers ask.
     u64 every[ChunkCells::kMostColumns];
     std::fill_n(every, cells.columns(), (u64{1} << count) - 1);
     ChunkCells::Bounds bounds[ChunkCells::kMostColumns];
-    const i32 open_from = skips_above < v.min_y ? 0 : (skips_above - v.min_y) / ys + 1;
-    cells.sides(plans.density, every, bent, open_from, bounds);
+    const i32 open_from = skips_above < min_y ? 0 : std::min((skips_above - min_y) / ys + 1, count);
+    cells.sides(plans.density, every, open_from, bounds);
 
-    Marks marks;
-    i32 top = 0;  // the first layer over everything that is no air
     for (i32 c = 0; c < cells.columns(); ++c) {
         const i32 x0 = c % across * xz, z0 = c / across * xz;
         for (i32 cell = count - 1; cell >= 0; --cell) {
-            const i32 y0 = v.min_y + cell * ys;
+            const i32 y0 = min_y + cell * ys;
             u16* const blocks = &terrain.blocks[static_cast<usize>(y0 - terrain.min_y) << 8 | static_cast<usize>(z0 << 4 | x0)];
             const auto fill_layer = [&](i32 y, u16 state) {
                 for (i32 z = 0; z < xz; ++z) std::fill_n(blocks + (y << 8 | z << 4), xz, state);
                 top = std::max(top, y0 + y + 1 - terrain.min_y);
             };
-            float least = bounds[c].least[cell], most = bounds[c].most[cell];
-            alignas(32) float more[ChunkCells::kMostBlocks];
-            const bool bends = bent[c] >> cell & 1;
-            if (bends) {
-                const float* const from =
-                    bend + (static_cast<usize>(cell * ys - bend_y0) << 8 | static_cast<usize>(z0 << 4 | x0));
-                __m256 low = _mm256_setzero_ps(), high = low;
-                for (i32 i = 0; i < cells.blocks(); i += xz)
-                    std::copy_n(from + (i / layer << 8 | i / xz % xz << 4), xz, more + i);
-                for (i32 i = 0; i < cells.blocks(); i += 8) {
-                    low = _mm256_min_ps(low, _mm256_load_ps(more + i));
-                    high = _mm256_max_ps(high, _mm256_load_ps(more + i));
-                }
-                alignas(32) float lows[8], highs[8];
-                _mm256_store_ps(lows, low);
-                _mm256_store_ps(highs, high);
-                least += *std::min_element(lows, lows + 8);
-                most += *std::max_element(highs, highs + 8);
-            }
+            const float least = bounds[c].least[cell], most = bounds[c].most[cell];
             if (least > ChunkCells::kPlain) {
                 for (i32 y = 0; y < ys; ++y) fill_layer(y, stone);
                 continue;
@@ -359,17 +354,8 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
                 continue;
             }
             // How dense each block is - which of a cell that is open throughout only a wall between two waters asks for.
-            alignas(32) float density[ChunkCells::kMostBlocks];
-            bool sampled = false;
-            const auto sample = [&] {
-                sampled = true;
-                cells.values(plans.density, c, cell, density);
-                if (!bends) return;
-                for (i32 i = 0; i < cells.blocks(); i += 8)
-                    _mm256_store_ps(density + i, _mm256_add_ps(_mm256_load_ps(density + i), _mm256_load_ps(more + i)));
-            };
             const bool all_open = most < -ChunkCells::kPlain;
-            if (!all_open) sample();
+            const float* density = all_open ? nullptr : cells.values(plans.density, c, cell);
             for (i32 y = ys - 1; y >= 0; --y) {
                 for (i32 at = 0; at < layer; at += 4) {  // four blocks of a row
                     const i32 x = x0 + (at & (xz - 1)), z = at >> shift_xz;
@@ -389,7 +375,7 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
                         if (fluid != world::kAir) top = std::max(top, y0 + y + 1 - terrain.min_y);
                         continue;
                     }
-                    if (!sampled) sample();
+                    if (!density) density = cells.values(plans.density, c, cell);
                     for (u32 i = 0; i < 4; ++i) {
                         u16 state = stone;
                         if (open >> i & 1) {
@@ -408,8 +394,19 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
             }
         }
     }
+}
+
+}  // namespace
+
+void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
+    const NoiseWorld& world = chunk.world();
+    if (UNLIKELY(!world.quick())) return fill_from_every_density(chunk, terrain);
+    Marks marks(terrain.sections);
+    i32 top = 0;
+    std::vector<TerrainArea::Slab>& slabs = chunk.area().slabs;
+    for (usize i = slabs.size(); i-- > 0;) fill_slab(chunk, slabs[i].cells, terrain, marks, top);
     marks.write(terrain);
-    find_surfaces(terrain, stone, top);
+    find_surfaces(terrain, world.default_block(), top);
 }
 
 void fill_from_every_density(NoiseChunk& chunk, Terrain& terrain) {
@@ -484,33 +481,37 @@ void iterate_column(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, F&&
         s.world = world.number();
         s.area.begin(world, sampler, cx, cz, 1);
     }
+    for (TerrainArea::Slab& slab : s.area.slabs) slab.corners.use(sampler);
+    s.area.begin_chunk(world, sampler, cx, cz, nullptr);
     Aquifer aquifer(sampler, world, Volume{1, world.height(), 1, x, world.min_y(), z}, s.area.aquifers);
-    ChunkCells cells(plans, s.area.corners, cx, cz);
-    const i32 xz = plans.cell_xz, ys = plans.cell_y, column = (x & 15) / xz + (z & 15) / xz * cells.across();
+    const i32 xz = plans.cell_xz, ys = plans.cell_y, column = (x & 15) / xz + (z & 15) / xz * (16 / xz);
     const i32 in_layer = (z & (xz - 1)) * xz + (x & (xz - 1));
     ChunkCells::Bounds bounds[ChunkCells::kMostColumns];
-    const u64 none[ChunkCells::kMostColumns] = {};
-    const i32 open_from = aquifer.skips_above() < world.min_y() ? 0 : (aquifer.skips_above() - world.min_y()) / ys + 1;
-    for (i32 first = cells.cells() - 8; first >= 0; first -= 8) {
-        u64 need[ChunkCells::kMostColumns] = {};
-        need[column] = u64{0xFF} << first;
-        cells.sides(plans.density, need, none, open_from, bounds);
-        for (i32 cell = first + 7; cell >= first; --cell) {
-            const i32 y0 = world.min_y() + cell * ys;
-            const bool solid = bounds[column].least[cell] > ChunkCells::kPlain;
-            const bool open = cell >= open_from && bounds[column].most[cell] < -ChunkCells::kPlain;
-            alignas(32) float density[ChunkCells::kMostBlocks];
-            if (!solid && !open) cells.values(plans.density, column, cell, density);
-            for (i32 y = ys - 1; y >= 0; --y) {
-                u16 state = world.default_block();
-                if (open) {
-                    state = aquifer.open_above(y0 + y);
-                } else if (!solid) {
-                    const u32 substance =
-                        aquifer.compute_substance(x, y0 + y, z, static_cast<double>(density[y * xz * xz + in_layer]));
-                    if (substance != Aquifer::kSolid) state = static_cast<u16>(substance);
+    for (usize i = s.area.slabs.size(); i-- > 0;) {
+        ChunkCells& cells = s.area.slabs[i].cells;
+        const i32 min_y = cells.min_y(), open_from = aquifer.skips_above() < min_y ? 0 : (aquifer.skips_above() - min_y) / ys + 1;
+        // (As many as are worked out at once.)
+        for (i32 end = cells.cells(), first; end > 0; end = first) {
+            first = (end - 1) & ~7;
+            u64 need[ChunkCells::kMostColumns] = {};
+            need[column] = ((u64{1} << (end - first)) - 1) << first;
+            cells.sides(plans.density, need, open_from, bounds);
+            for (i32 cell = end - 1; cell >= first; --cell) {
+                const i32 y0 = min_y + cell * ys;
+                const bool solid = bounds[column].least[cell] > ChunkCells::kPlain;
+                const bool open = cell >= open_from && bounds[column].most[cell] < -ChunkCells::kPlain;
+                const float* const density = solid || open ? nullptr : cells.values(plans.density, column, cell);
+                for (i32 y = ys - 1; y >= 0; --y) {
+                    u16 state = world.default_block();
+                    if (open) {
+                        state = aquifer.open_above(y0 + y);
+                    } else if (!solid) {
+                        const u32 substance =
+                            aquifer.compute_substance(x, y0 + y, z, static_cast<double>(density[y * xz * xz + in_layer]));
+                        if (substance != Aquifer::kSolid) state = static_cast<u16>(substance);
+                    }
+                    if (block(y0 + y, state)) return;
                 }
-                if (block(y0 + y, state)) return;
             }
         }
     }

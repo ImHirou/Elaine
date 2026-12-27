@@ -5,9 +5,10 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
-
-#include "worldgen/bounds.hpp"
+#include <limits>
+#include <numeric>
 
 namespace worldgen {
 
@@ -17,12 +18,6 @@ using wg::Op;
 
 namespace {
 
-// GradientFunction.ClampedSampler.compute
-ALWAYS_INLINE float gradient(const Node& n, i32 coordinate) {
-    const i32 relative = std::min(std::max(coordinate, n.i1), n.i2) - n.i0;
-    return n.f0 + static_cast<float>(relative) * n.f1;
-}
-
 ALWAYS_INLINE __m256 load(const float* p) { return _mm256_loadu_ps(p); }
 ALWAYS_INLINE void store(float* p, __m256 v) { _mm256_storeu_ps(p, v); }
 ALWAYS_INLINE __m256 all(float v) { return _mm256_set1_ps(v); }
@@ -31,7 +26,7 @@ ALWAYS_INLINE __m256 negated(__m256 v) { return _mm256_xor_ps(_mm256_set1_ps(-0.
 
 // What sampleVolume does to a number for the functions of one other, eight at a time. (Mth.clamp's `value < min ? min :
 // Math.min(value, max)`, and `if (other < value) value = other`: a minimum of two numbers whose order is that of _mm256_min_ps.)
-ALWAYS_INLINE __m256 clamped(__m256 v, __m256 min, __m256 max) { return _mm256_min_ps(_mm256_max_ps(min, v), max); }
+ALWAYS_INLINE __m256 clamped(__m256 v, __m256 min, __m256 max) { return _mm256_min_ps(max, _mm256_max_ps(min, v)); }
 ALWAYS_INLINE __m256 unary(const Op op, __m256 v, float f0, float f1) {
     switch (op) {
         case Op::kConstAdd: return _mm256_add_ps(v, all(f0));
@@ -55,7 +50,8 @@ ALWAYS_INLINE __m256 unary(const Op op, __m256 v, float f0, float f1) {
         default: return v;
     }
 }
-constexpr bool is_unary(Op op) {
+// Those of them.
+constexpr bool is_quick(Op op) {
     switch (op) {
         case Op::kConstAdd:
         case Op::kConstMul:
@@ -73,11 +69,27 @@ constexpr bool is_unary(Op op) {
         default: return false;
     }
 }
+// ...and those there is no such way for: what `apply` does to one number after the other.
+constexpr bool is_other(Op op) {
+    switch (op) {
+        case Op::kSqrt:
+        case Op::kReciprocal:
+        case Op::kLog:
+        case Op::kSign:
+        case Op::kRound:
+        case Op::kPowConstBase:
+        case Op::kPowConstExponent: return true;
+        default: return false;
+    }
+}
+
 // What a number can be, eight at a time: the least and the most.
 struct Span {
     __m256 least, most;
 };
-constexpr float kFar = 1e30f;
+// A number further from nothing than this is not worked with here: a product of two such has no end.
+constexpr float kFar = 1e30f, kWild = 1e29f;
+constexpr float kEndless = std::numeric_limits<float>::infinity();
 ALWAYS_INLINE Span anything() { return {all(-kFar), all(kFar)}; }
 // (A bound without an end would make the next product no number, where it is nought times that.)
 ALWAYS_INLINE Span not_endless(const Span& a) { return {_mm256_max_ps(a.least, all(-kFar)), _mm256_min_ps(a.most, all(kFar))}; }
@@ -112,6 +124,7 @@ ALWAYS_INLINE __m256 is_only(const Span& a, float v) {
 // What a function can come to, from what those it is made of can. Rounding keeps the order of what it rounds, so where an
 // operation on numbers in their bounds is one that keeps their order (or turns it about), the operation on the bounds bounds
 // it, exactly; what is several operations in one gets a little room.
+constexpr bool has_span(Op op) { return is_quick(op) && op != Op::kConstDiv; }
 ALWAYS_INLINE Span span_of(const Op op, const Span& a, float f0, float f1) {
     switch (op) {
         case Op::kConstAdd: return {_mm256_add_ps(a.least, all(f0)), _mm256_add_ps(a.most, all(f0))};
@@ -121,6 +134,11 @@ ALWAYS_INLINE Span span_of(const Op op, const Span& a, float f0, float f1) {
         case Op::kAbs:
             return {_mm256_max_ps(_mm256_setzero_ps(), _mm256_max_ps(a.least, negated(a.most))),
                     _mm256_max_ps(a.most, negated(a.least))};
+        case Op::kSquare: {
+            const __m256 least = _mm256_max_ps(_mm256_setzero_ps(), _mm256_max_ps(a.least, negated(a.most)));
+            const __m256 most = _mm256_max_ps(a.most, negated(a.least));
+            return not_endless({_mm256_mul_ps(least, least), _mm256_mul_ps(most, most)});
+        }
         case Op::kConstMin:
         case Op::kConstMax:
         case Op::kClamp:
@@ -129,29 +147,46 @@ ALWAYS_INLINE Span span_of(const Op op, const Span& a, float f0, float f1) {
         case Op::kCube: return not_endless({unary(op, a.least, f0, f1), unary(op, a.most, f0, f1)});
         case Op::kSqueeze:
             return {_mm256_sub_ps(unary(op, a.least, f0, f1), all(1e-6f)), _mm256_add_ps(unary(op, a.most, f0, f1), all(1e-6f))};
-        default: return anything();  // (kSquare, kConstDiv: nothing asks)
+        default: return anything();
     }
 }
 // ...of two others, or three.
-ALWAYS_INLINE Span span_of(const Node& n, const Span& a, const Span& b, const Span& c) {
-    switch (n.op) {
+constexpr bool has_span_of_more(Op op) {
+    switch (op) {
+        case Op::kAdd:
+        case Op::kSub:
+        case Op::kMul:
+        case Op::kMin:
+        case Op::kMax:
+        case Op::kRangeChoice:
+        case Op::kLerp:
+        case Op::kLerpConstFirst:
+        case Op::kLerpConstSecond: return true;
+        default: return false;
+    }
+}
+ALWAYS_INLINE Span span_of(const Op op, float f0, float f1, const Span& a, const Span& b, const Span& c) {
+    switch (op) {
         case Op::kAdd: return {_mm256_add_ps(a.least, b.least), _mm256_add_ps(a.most, b.most)};
         case Op::kSub: return {_mm256_sub_ps(a.least, b.most), _mm256_sub_ps(a.most, b.least)};
         case Op::kMul: return product(a, b);
         case Op::kMin: return {_mm256_min_ps(a.least, b.least), _mm256_min_ps(a.most, b.most)};
         case Op::kMax: return {_mm256_max_ps(a.least, b.least), _mm256_max_ps(a.most, b.most)};
         case Op::kRangeChoice: {
-            const __m256 from = all(n.f0), to = all(n.f1);
+            const __m256 from = all(f0), to = all(f1);
             const Span open = either(b, c), one = chosen(open, b, surely_within(a, from, to));
             const __m256 never = _mm256_cmp_ps(maybe_within(a, from, to), _mm256_setzero_ps(), _CMP_EQ_OQ);
             return chosen(one, c, never);
         }
         case Op::kLerp:
-        case Op::kLerpConstFirst: {
+        case Op::kLerpConstFirst:
+        case Op::kLerpConstSecond: {
             // `a` is how far from the one to the other: between them, where it is between nothing and one - and the one or the
             // other, where it is known to be that: most of what the terrain slides out by at the top of the world and at the
             // bottom -; else as far beyond as it says.
-            const Span first = n.op == Op::kLerp ? b : Span{all(n.f0), all(n.f0)}, second = n.op == Op::kLerp ? c : b;
+            const Span f{all(f0), all(f0)};
+            const Span first = op == Op::kLerpConstFirst ? f : b;
+            const Span second = op == Op::kLerp ? c : op == Op::kLerpConstFirst ? b : f;
             const Span way = product(a, {_mm256_sub_ps(second.least, first.most), _mm256_sub_ps(second.most, first.least)});
             const Span beyond{_mm256_add_ps(first.least, way.least), _mm256_add_ps(first.most, way.most)};
             const __m256 between = _mm256_and_ps(_mm256_cmp_ps(a.least, _mm256_setzero_ps(), _CMP_GE_OQ),
@@ -162,7 +197,18 @@ ALWAYS_INLINE Span span_of(const Node& n, const Span& a, const Span& b, const Sp
         default: return anything();
     }
 }
-// `v[i] = op(v[i])` for a whole number of vectors: the operation is chosen once, outside of the loop.
+// ...and of whatever else there is, one after the other. What may be no number then, or have no end, may be anything.
+Span span_by_one(const Node& n, const Span& a, const Span& b) {
+    alignas(32) float a0[8], a1[8], b0[8], b1[8], least[8], most[8];
+    _mm256_store_ps(a0, a.least), _mm256_store_ps(a1, a.most), _mm256_store_ps(b0, b.least), _mm256_store_ps(b1, b.most);
+    for (u32 i = 0; i < 8; ++i) {
+        const Bound its = bound_of(n, {a0[i], a1[i], false}, {b0[i], b1[i], false}, {});
+        const bool wild = its.nan || !(its.least >= -kWild && its.most <= kWild);
+        least[i] = wild ? -kEndless : its.least, most[i] = wild ? kEndless : its.most;
+    }
+    return {_mm256_load_ps(least), _mm256_load_ps(most)};
+}
+// `loop(f)` with the operation chosen once, outside of the loop.
 template <class F>
 ALWAYS_INLINE void with_unary(Op op, float f0, float f1, F&& loop) {
     switch (op) {
@@ -186,31 +232,26 @@ ALWAYS_INLINE void with_unary(Op op, float f0, float f1, F&& loop) {
     }
 }
 
-// Whether a function that is sampled at corners is made of what CornerGrid::eval has a way for.
-bool at_corners(u32 node) {
-    const Node& n = wg::kNodes[node];
-    if (is_unary(n.op)) return at_corners(n.a);
-    switch (n.op) {
-        case Op::kConstant:
-        case Op::kNoise: return true;
-        case Op::kGradient: return n.axis == 1;
-        case Op::kSliceY: return true;  // (a function of x and z, sampled as such)
-        case Op::kBlendDensity: return at_corners(n.a);
-        case Op::kCache: return at_corners(n.a);
-        case Op::kAdd:
-        case Op::kSub:
-        case Op::kMul:
-        case Op::kDiv:
-        case Op::kMin:
-        case Op::kMax:
-        case Op::kLerpConstFirst: return at_corners(n.a) && at_corners(n.b);
-        case Op::kRangeChoice:
-        case Op::kLerp: return at_corners(n.a) && at_corners(n.b) && at_corners(n.c);
-        case Op::kIntervalSelect:
-            for (u32 k = 0; k < n.count; ++k)
-                if (!at_corners(wg::kSelect[n.list + k])) return false;
-            return at_corners(n.a);
-        default: return false;
+// ...and what that comes to.
+template <class F>
+ALWAYS_INLINE void with_span(Op op, float f0, float f1, F&& loop) {
+    switch (op) {
+#define SPAN(name) \
+    case Op::name: loop([=](const Span& a) { return span_of(Op::name, a, f0, f1); }); break
+        SPAN(kConstAdd);
+        SPAN(kConstMul);
+        SPAN(kConstMin);
+        SPAN(kConstMax);
+        SPAN(kConstSub);
+        SPAN(kAbs);
+        SPAN(kNegate);
+        SPAN(kSquare);
+        SPAN(kCube);
+        SPAN(kLeakyRelu);
+        SPAN(kClamp);
+        SPAN(kSqueeze);
+#undef SPAN
+        default: DCHECK(false);
     }
 }
 
@@ -228,165 +269,234 @@ ALWAYS_INLINE u64 whole_vectors(u64 mask) {
     mask |= mask >> 1;
     return (mask & 0x0101010101010101ull) * 0xFF;
 }
+constexpr u64 low_bits(i32 count) { return count >= 64 ? ~u64{0} : (u64{1} << count) - 1; }
 
-// How many of the ore veins (kOreVeins) a rule goes by, as far as the last of them.
-u32 ore_veins_of(u32 rule) {
-    const wg::MaterialRule& r = wg::kMaterialRules[rule];
-    if (r.op == wg::RuleOp::kOreVein) return r.a + 1u;
-    if (r.op == wg::RuleOp::kCondition) return ore_veins_of(r.b);
-    u32 most = 0;
-    if (r.op == wg::RuleOp::kSequence)
-        for (u32 i = 0; i < r.b; ++i) most = std::max(most, ore_veins_of(wg::kRuleChildren[r.a + i]));
-    return most;
+// Whether a function says the same at every height, by its own operation; and whether it says the same wherever its height is.
+bool is_flat(const Node& n) {
+    const bool gradient = n.op == Op::kGradient || n.op == Op::kGradientRepeat || n.op == Op::kGradientMirror;
+    return n.op == Op::kSliceY || n.op == Op::kEndIslands || n.op == Op::kShiftB || (gradient && n.axis != 1);
+}
+bool is_height(const Node& n) {
+    const bool gradient = n.op == Op::kGradient || n.op == Op::kGradientRepeat || n.op == Op::kGradientMirror;
+    return n.op == Op::kSliceXz || (gradient && n.axis == 1);
 }
 
 }  // namespace
 
 // ---------------------------------------------------------------------------- plans
 
+bool CellPlans::at_corners(Op op) {
+    if (is_quick(op) || is_other(op)) return true;
+    switch (op) {
+        case Op::kConstant:
+        case Op::kNoise:
+        case Op::kGradient:
+        case Op::kGradientRepeat:
+        case Op::kGradientMirror:
+        case Op::kSliceY:
+        case Op::kSliceXz:
+        case Op::kEndIslands:
+        case Op::kShiftB:
+        case Op::kBlendDensity:
+        case Op::kContextBound:
+        case Op::kCache:
+        case Op::kAdd:
+        case Op::kSub:
+        case Op::kMul:
+        case Op::kDiv:
+        case Op::kMin:
+        case Op::kMax:
+        case Op::kPow:
+        case Op::kRoundTo:
+        case Op::kRangeChoice:
+        case Op::kRangeChoiceConst:
+        case Op::kIntervalSelect:
+        case Op::kLerp:
+        case Op::kLerpConstFirst:
+        case Op::kLerpConstSecond: return true;
+        default: return false;
+    }
+}
+
 CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     : noises_(noises), min_y_(preset.min_y), height_(preset.height) {
-    noisy_.assign(std::size(wg::kNodes), false);
-    least_.assign(std::size(wg::kNodes), -kFar);
-    most_.assign(std::size(wg::kNodes), kFar);
-    const Node& final = wg::kNodes[preset.final_density];
-    const Node& bound = wg::kNodes[final.b];
-    why = "its density is of another make";
-    if (final.op != Op::kAdd || bound.op != Op::kContextBound || bound.i0 != wg::kContextBeardifier) return;
-    if (!plan(density, final.a)) return;
-    why = "its veins are of another make";
-    if (const u32 of = ore_veins_of(preset.material_root); of != 0) {
-        if (of > kVeins) return;  // (the overworld's two, or the plain way)
-        for (u32 i = 0; i < kVeins; ++i)
-            if (!plan(vein[i], wg::kOreVeins[i].density) || !plan(richness[i], wg::kOreVeins[i].richness)) return;
-        veins = true;
+    if (height_ <= 0) {
+        why = "there is no noise in its dimension";
+        return;
     }
-    why = "its cells are of another size";
-    if (cell_xz != 4 && cell_xz != 8) return;
-    if (cell_y != 4 && cell_y != 8) return;
-    if (height_ % (8 * cell_y) != 0 || height_ / cell_y >= Columns::kHeights) return;  // (a column of cells is whole vectors)
-    if (cell_xz * cell_xz * cell_y > ChunkCells::kMostBlocks) return;
-    whole = true;
-    why = {};
+    const Bounds& bounds = noises.bounds();
+    const Program program = Program::in_place();
+    const u32 nodes = std::size(wg::kNodes);
+    least_.resize(nodes), most_.resize(nodes);
+    tame_.resize(nodes), noisy_.resize(nodes), bent_.resize(nodes);
+    step_of_.assign(nodes, kNone), flat_of_.assign(nodes, kNone);
+    height_of_.assign(nodes, 0), floors_.resize(nodes);
+    for (u32 i = 0; i < nodes; ++i) {
+        const Node& n = wg::kNodes[i];
+        const Bound& its = bounds[i];
+        const bool wild = its.nan || !(its.least >= -kWild && its.most <= kWild);
+        least_[i] = wild ? -kEndless : its.least, most_[i] = wild ? kEndless : its.most;
+        // (A node stands behind those it reads.)
+        bool tame = true, noisy = n.op == Op::kNoise || !at_corners(n.op), bent = false;
+        i64 floors = n.op == Op::kInterpolated ? n.i1 : 1;
+        each_part(program, i, [&](u32 part) {
+            if (part >= i) return;
+            tame &= least_[part] != -kEndless;
+            noisy |= noisy_[part];
+            bent |= bent_[part];
+            floors = std::min(std::lcm(floors, i64{floors_[part]}), i64{1} << 20);
+        });
+        tame_[i] = tame, noisy_[i] = noisy && !is_flat(n) && !is_height(n);
+        bent_[i] = bent || (n.op == Op::kContextBound && n.i0 == wg::kContextBeardifier);
+        floors_[i] = static_cast<i32>(floors);
+    }
+
+    // The cells: of the size that most of the interpolated functions have, of those that a cell here can be of.
+    u32 sizes[2][2] = {};
+    std::vector<bool> seen(nodes);
+    find_cells(preset.final_density, seen, sizes);
+    for (u32 i = 0; i < preset.veins; ++i) {
+        find_cells(wg::kOreVeins[preset.first_vein + i].density, seen, sizes);
+        find_cells(wg::kOreVeins[preset.first_vein + i].richness, seen, sizes);
+    }
+    u32 most = 0;
+    cell_xz = 4, cell_y = 8;
+    for (const i32 xz : {4, 8})
+        for (const i32 y : {8, 4})
+            if (const u32 of = sizes[xz == 8][y == 8]; of > most) most = of, cell_xz = xz, cell_y = y;
+    cell_xz_inv = 1.0f / static_cast<float>(cell_xz), cell_y_inv = 1.0f / static_cast<float>(cell_y);
+    DCHECK(height_ % 16 == 0 && 16 % cell_y == 0);  // (NoiseSettings.guardY)
+    cells = height_ / cell_y;
+
+    density = step_of(preset.final_density);
+    for (u32 i = 0; i < preset.veins && why.empty(); ++i) {
+        const wg::OreVein& v = wg::kOreVeins[preset.first_vein + i];
+        const u16 of = step_of(v.density), rich = step_of(v.richness);
+        veins.push_back({of, rich});
+    }
+    heights.resize(heights.size() + 8);  // (a vector is read at a time)
+    whole = why.empty();
 }
 
-float CellPlans::noise_most(u32 noise) const { return noises_.bounds().noise_most(noise); }
-
-bool CellPlans::plan(CellPlan& out, u32 node) {
-    u8 root = 0;
-    out.whole = add(out, node, root);
-    return out.whole;
-}
-
-bool CellPlans::add(CellPlan& out, u32 node, u8& step) {
+// Which cells the interpolated functions of a function have, as far as no other cells lie over them.
+void CellPlans::find_cells(u32 node, std::vector<bool>& seen, u32 (&sizes)[2][2]) const {
+    if (seen[node]) return;
+    seen[node] = true;
     const Node& n = wg::kNodes[node];
-    if (n.op == Op::kCache || n.op == Op::kBlendDensity) return add(out, n.a, step);
-    CellPlan::Step s;
-    s.op = n.op;
-    s.f0 = n.f0, s.f1 = n.f1, s.f2 = n.f2, s.f3 = n.f3;
     if (n.op == Op::kInterpolated) {
-        if (cell_xz == 0) cell_xz = n.i0, cell_y = n.i1, cell_xz_inv = n.f0, cell_y_inv = n.f1;
-        if (n.i0 != cell_xz || n.i1 != cell_y || !at_corners(n.a)) return false;
-        u32 at = 0;
-        while (at < inputs && input[at] != node) ++at;
-        if (at == inputs) {
-            if (inputs == kMostInputs) return false;
-            input[inputs++] = static_cast<u16>(node);
-            if (!find_flats(n.a)) return false;
-            find_noises(n.a);
-        }
-        s.input = static_cast<u8>(at);
-    } else if ((n.op == Op::kGradient && n.axis == 1) || n.op == Op::kSliceXz) {
-        // A function of the height alone: its values, and of every cell the least and the most of them.
-        s.op = Op::kGradient;
-        s.table = static_cast<u16>(out.tables.size());
-        if (cell_y == 0) return false;  // (the final density comes first, and an interpolated function first in it)
-        std::vector<float> values(static_cast<usize>(height_));
-        Sampler sampler(noises_);
-        sampler.volume(node, values.data(), Volume{1, height_, 1, 0, min_y_, 0});
-        out.tables.insert(out.tables.end(), values.begin(), values.end());
-        for (const bool most : {false, true})
-            for (i32 cell = 0; cell * cell_y < height_; ++cell) {
-                const auto from = values.begin() + cell * cell_y;
-                out.tables.push_back(most ? *std::max_element(from, from + cell_y) : *std::min_element(from, from + cell_y));
-            }
-    } else if (is_unary(n.op) || n.op == Op::kRangeChoiceConst) {
-        if (!add(out, n.a, s.a)) return false;
-    } else if (n.op == Op::kAdd || n.op == Op::kSub || n.op == Op::kMin || n.op == Op::kMax) {
-        if (!add(out, n.a, s.a) || !add(out, n.b, s.b)) return false;
-    } else if (n.op == Op::kRangeChoice) {
-        if (!add(out, n.a, s.a) || !add(out, n.b, s.b) || !add(out, n.c, s.c)) return false;
-    } else if (n.op != Op::kConstant) {
-        return false;
+        if ((n.i0 == 4 || n.i0 == 8) && (n.i1 == 4 || n.i1 == 8)) ++sizes[n.i0 == 8][n.i1 == 8];
+    } else if (!is_flat(n) && !is_height(n)) {
+        each_part(Program::in_place(), node, [&](u32 part) { find_cells(part, seen, sizes); });
     }
-    if (out.steps.size() == CellPlan::kMostSteps) return false;
-    step = static_cast<u8>(out.steps.size());
-    out.steps.push_back(s);
+}
+
+// Whether what is sampled from the floor of a piece of a column up is what it is from the bottom of the noise.
+bool CellPlans::rests_on_floors(i32 floors) const {
+    for (i32 slab = 1; slab < slabs(); ++slab)
+        if (floor_mod(min_y_ + slab * kSlab * cell_y, floors) != 0) return false;
     return true;
 }
 
-bool CellPlans::find_flats(u32 node) {
-    const Node& n = wg::kNodes[node];
-    if (n.op == Op::kSliceY) {
-        if (std::find(flat, flat + flats, node) != flat + flats) return true;
-        if (flats == kMostFlats) return false;
-        flat[flats++] = static_cast<u16>(node);
-        return true;
-    }
-    if (n.op == Op::kConstant || n.op == Op::kNoise || n.op == Op::kGradient) return true;
-    if (!find_flats(n.a)) return false;
-    if (n.op == Op::kIntervalSelect) {
-        for (u32 k = 0; k < n.count; ++k)
-            if (!find_flats(wg::kSelect[n.list + k])) return false;
-        return true;
-    }
-    if (is_unary(n.op) || n.op == Op::kBlendDensity || n.op == Op::kCache) return true;
-    if (!find_flats(n.b)) return false;
-    return (n.op != Op::kRangeChoice && n.op != Op::kLerp) || find_flats(n.c);
+// The values of a function of the height: `count` of them, so many blocks apart. Where they stand in `heights`.
+u32 CellPlans::height_table(u32 node, i32 count, i32 apart) {
+    const u32 first = static_cast<u32>(heights.size());
+    heights.resize(heights.size() + static_cast<usize>(count));
+    Sampler sampler(noises_);
+    sampler.volume(node, &heights[first], Volume{1, count, 1, 0, min_y_, 0, 1, apart, 1});
+    return first;
 }
 
-// Whether there is a noise in a node of an input (at_corners() has a way for it), and what it can be wherever it is sampled.
-bool CellPlans::find_noises(u32 node) {
+u16 CellPlans::leaf(CellStep::Leaf kind, u32 node, u32 which) {
+    CellStep s;
+    s.op = wg::kNodes[node].op;
+    s.leaf = kind;
+    s.node = static_cast<u16>(node);
+    s.which = which;
+    s.f0 = wg::kNodes[node].f0;
+    s.least = least_[node], s.most = most_[node];
+    s.by_make = s.least == -kEndless;
+    steps.push_back(s);
+    return step_of_[node] = static_cast<u16>(steps.size() - 1);
+}
+
+u16 CellPlans::step_of(u32 node) {
+    if (step_of_[node] != kNone || !why.empty()) return step_of_[node];
+    using Leaf = CellStep::Leaf;
     const Node& n = wg::kNodes[node];
-    Span span = anything();
-    const auto wide = [&](u32 of) { return Span{all(least_[of]), all(most_[of])}; };
-    bool any = false;
-    switch (n.op) {
-        case Op::kConstant: span = {all(n.f0), all(n.f0)}; break;
-        case Op::kNoise:
-            any = true;
-            span = {all(-noise_most(n.noise)), all(noise_most(n.noise))};
-            break;
-        case Op::kGradient: {
-            const float bottom = gradient(n, min_y_), top = gradient(n, min_y_ + height_);  // (it goes one way)
-            span = {all(std::min(bottom, top)), all(std::max(bottom, top))};
-            break;
-        }
-        case Op::kSliceY: break;
-        case Op::kIntervalSelect:
-            any = find_noises(n.a);
-            for (u32 k = 0; k < n.count; ++k) {
-                any |= find_noises(wg::kSelect[n.list + k]);
-                span = k == 0 ? wide(wg::kSelect[n.list]) : either(span, wide(wg::kSelect[n.list + k]));
-            }
-            break;
-        default: {
-            any = find_noises(n.a);
-            if (n.op == Op::kBlendDensity || n.op == Op::kCache) {
-                span = wide(n.a);
-            } else if (is_unary(n.op)) {
-                span = span_of(n.op, wide(n.a), n.f0, n.f1);
-            } else {
-                const bool three = n.op == Op::kRangeChoice || n.op == Op::kLerp;
-                any |= find_noises(n.b);
-                if (three) any |= find_noises(n.c);
-                span = span_of(n, wide(n.a), wide(n.b), three ? wide(n.c) : anything());
-            }
-        }
+    if (steps.size() >= kMostSteps) return why = "its density has too many steps", kNone;
+    if (n.op == Op::kCache || n.op == Op::kBlendDensity) return step_of_[node] = step_of(n.a);
+    if (n.op == Op::kContextBound)
+        return n.i0 == wg::kContextBeardifier ? leaf(Leaf::kBeard, node, 0) : (step_of_[node] = step_of(n.a));
+    if (n.op == Op::kConstant) return leaf(Leaf::kConstant, node, 0);
+    if (is_flat(n)) {
+        layers.push_back(static_cast<u16>(node));
+        return leaf(Leaf::kFlat, node, static_cast<u32>(layers.size() - 1));
     }
-    least_[node] = _mm256_cvtss_f32(span.least);
-    most_[node] = _mm256_cvtss_f32(span.most);
-    return noisy_[node] = any;
+    if (is_height(n)) {
+        const u32 table = height_table(node, height_, 1);
+        for (const bool most : {false, true})
+            for (i32 cell = 0; cell < cells; ++cell) {
+                const auto from = heights.begin() + table + cell * cell_y;
+                heights.push_back(most ? *std::max_element(from, from + cell_y) : *std::min_element(from, from + cell_y));
+            }
+        return leaf(Leaf::kHeight, node, table);
+    }
+    if (n.op == Op::kInterpolated && n.i0 == cell_xz && n.i1 == cell_y) {
+        std::vector<bool> seen(std::size(wg::kNodes));
+        find_flats(n.a, seen);
+        input.push_back(static_cast<u16>(node));
+        return leaf(Leaf::kInput, node, static_cast<u32>(input.size() - 1));
+    }
+    if (!at_corners(n.op) || n.op == Op::kNoise) {
+        if (!rests_on_floors(floors_[node])) return why = "its cells lie across one another", kNone;
+        sampled.push_back({static_cast<u16>(node), floors_[node]});
+        return leaf(Leaf::kSampled, node, static_cast<u32>(sampled.size() - 1));
+    }
+    CellStep s;
+    s.op = n.op;
+    s.node = static_cast<u16>(node);
+    s.by_make = !tame_[node];
+    s.f0 = n.f0, s.f1 = n.f1, s.f2 = n.f2, s.f3 = n.f3;
+    s.least = least_[node], s.most = most_[node];
+    s.a = step_of(n.a);
+    if (n.op == Op::kIntervalSelect) {
+        std::vector<u16> its;
+        for (u32 k = 0; k < n.count; ++k) its.push_back(step_of(wg::kSelect[n.list + k]));
+        s.c = static_cast<u16>(choices.size());
+        s.count = static_cast<u8>(its.size());
+        if (its.size() > 255 || choices.size() + its.size() > kNone) return why = "its density has too many steps", kNone;
+        choices.insert(choices.end(), its.begin(), its.end());
+    } else if (!is_quick(n.op) && !is_other(n.op) && n.op != Op::kRangeChoiceConst) {
+        s.b = step_of(n.b);
+        if (n.op == Op::kRangeChoice || n.op == Op::kLerp) s.c = step_of(n.c);
+    }
+    if (!why.empty()) return kNone;
+    steps.push_back(s);
+    return step_of_[node] = static_cast<u16>(steps.size() - 1);
+}
+
+// What an interpolated function reads that does not depend on the height, or on nothing else; and whether what there is no way
+// for at corners can be sampled there.
+void CellPlans::find_flats(u32 node, std::vector<bool>& seen) {
+    if (seen[node]) return;
+    seen[node] = true;
+    const Node& n = wg::kNodes[node];
+    if (bent_[node]) return void(why = "a structure bends the corners of its cells");
+    if (is_flat(n)) {
+        if (flat_of_[node] == kNone) flat_of_[node] = static_cast<u16>(flat.size()), flat.push_back(static_cast<u16>(node));
+        return;
+    }
+    if (is_height(n)) {
+        // (By corners, one more than there are cells. As it is asked for piece by piece: with room for a vector behind it.)
+        if (height_of_[node] == 0)
+            height_of_[node] = height_table(node, cells + 1, cell_y) + 1, heights.resize(heights.size() + 8);
+        return;
+    }
+    if (!at_corners(n.op)) {
+        if (!rests_on_floors(floors_[node])) why = "its cells lie across one another";
+        return;
+    }
+    each_part(Program::in_place(), node, [&](u32 part) { find_flats(part, seen); });
 }
 
 // ---------------------------------------------------------------------------- corners
@@ -398,29 +508,33 @@ struct CornerGrid::Batch {
     Columns at;
 };
 
-void CornerGrid::begin(const CellPlans& plans, const Noises& noises, Sampler& flat, i32 min_y, i32 height, i32 chunk_x,
-                       i32 chunk_z, i32 chunks) {
-    DCHECK(plans.whole && chunks >= 1 && chunks <= kMostChunks);
+void CornerGrid::begin(const CellPlans& plans, Sampler& sampler, i32 floor, i32 min_y, i32 cells, i32 chunk_x, i32 chunk_z,
+                       i32 chunks) {
+    DCHECK(plans.whole && chunks >= 1 && chunks <= kMostChunks && cells > 0 && cells < Columns::kHeights);
     plans_ = &plans;
-    noises_ = &noises;
+    sampler_ = &sampler;
     min_y_ = min_y;
+    from_ = (min_y - floor) / plans.cell_y;
     chunk_x_ = chunk_x;
     chunk_z_ = chunk_z;
     around_ = 16 / plans.cell_xz + 1;
     side_ = chunks * (around_ - 1) + 1;
-    corners_ = height / plans.cell_y + 1;
+    corners_ = cells + 1;
     stride_ = static_cast<u32>(corners_ + 7) & ~7u;
     const usize columns = static_cast<usize>(side_) * static_cast<usize>(side_);
-    for (u32 i = 0; i < plans.inputs; ++i) {
-        // (Made as large as a square ever is, the first time: a thread's from then on.)
-        values_[i].resize(std::max(values_[i].size(), usize{kMostSide} * kMostSide * stride_));
+    if (values_.size() < plans.input.size()) values_.resize(plans.input.size()), have_.resize(plans.input.size());
+    for (usize i = 0; i < plans.input.size(); ++i) {
+        // (Made as large as a square ever is, the first time: a thread's from then on. With room for the vector behind the last.)
+        values_[i].resize(std::max(values_[i].size(), usize{kMostSide} * kMostSide * stride_ + 8));
         have_[i].assign(columns, 0);
     }
-    if (memory_.size() < noises.caches()) memory_.resize(noises.caches()), remembered_.resize(noises.caches());
+    const u32 caches = sampler.noises().caches();
+    if (memory_.size() < caches) memory_.resize(caches), remembered_.resize(caches);
     const Volume layer{side_, 1, side_, chunk_x * 16, 0, chunk_z * 16, plans.cell_xz, 1, plans.cell_xz};
-    for (u32 i = 0; i < plans.flats; ++i) {
+    if (flat_.size() < plans.flat.size()) flat_.resize(plans.flat.size());
+    for (usize i = 0; i < plans.flat.size(); ++i) {
         flat_[i].resize(usize{kMostSide} * kMostSide);
-        flat.volume(plans.flat[i], flat_[i].data(), layer);
+        sampler.volume(plans.flat[i], flat_[i].data(), layer);
     }
 }
 
@@ -436,7 +550,7 @@ CornerGrid::Batch CornerGrid::batch(i32 chunk_x, i32 chunk_z, u32* places) const
 
 void CornerGrid::want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need) {
     // A noise is computed for eight corners at a time, so eight are what is asked for.
-    const u64 whole = (u64{1} << corners_) - 1;
+    const u64 whole = low_bits(corners_);
     u64 missing[kMostAround * kMostAround];
     u32 places[kMostAround * kMostAround];
     Batch b = batch(chunk_x, chunk_z, places);
@@ -491,6 +605,24 @@ ALWAYS_INLINE __m256 taken(u64 mask, u32 which) {
 
 }  // namespace
 
+// What there is no other way for: a volume of the corners, as vanilla has it, from the lowest that is asked for to the highest.
+// (From the floor of the piece, where something in it is interpolated in cells of its own.)
+void CornerGrid::sample(u32 node, const u64* need, float* out, const Batch& b) {
+    u64 some = 0;
+    for (i32 c = 0; c < b.columns; ++c) some |= need[c];
+    if (some == 0) return;
+    const i32 low = plans_->floors(node) == 1 ? std::countr_zero(some) : 0,
+              high = std::min(63 - std::countl_zero(some), corners_ - 1);
+    const Volume v{around_,    high - low + 1,  around_,        b.at.min_x,     min_y_ + low * plans_->cell_y,
+                   b.at.min_z, plans_->cell_xz, plans_->cell_y, plans_->cell_xz};
+    const Scratch::Mark mark = scratch_.mark();
+    float* const got = scratch_.take(v.size());
+    sampler_->volume(node, got, v);
+    for (i32 c = 0; c < b.columns; ++c)
+        std::copy_n(got + v.index(c % around_, 0, c / around_), v.size_y, out + static_cast<usize>(c) * stride_ + low);
+    scratch_.release(mark);
+}
+
 // Sampler::volume over the corners that are wanted: out[column * stride + corner], right where `need` says and anything else
 // beside it. What a branch is taken by is found first, and each branch is computed for those that take it.
 void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
@@ -503,34 +635,30 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
         for (i32 c = 0; c < b.columns; ++c) any |= mask[c];
         return any != 0;
     };
-    if (is_unary(n.op)) {
+    if (is_quick(n.op)) {
         eval(n.a, need, out, b);
         with_unary(n.op, n.f0, n.f1, [&](auto&& f) { each([&](usize at, i32, u32) { store(out + at, f(load(out + at))); }); });
         return;
+    }
+    if (is_flat(n)) {
+        const std::vector<float>& flat = flat_[plans_->flat_of(node)];
+        return each([&](usize at, i32 c, u32) { store(out + at, all(flat[b.places[c]])); });
+    }
+    if (is_height(n)) {
+        const float* const column = plans_->corner_heights(node) + from_;
+        return each([&](usize at, i32, u32 which) { store(out + at, load(column + which * 8)); });
     }
     const Scratch::Mark mark = scratch_.mark();
     const auto buffer = [&] { return scratch_.take(static_cast<u32>(b.columns) * stride); };
     switch (n.op) {
         case Op::kConstant: each([&](usize at, i32, u32) { store(out + at, all(n.f0)); }); break;
-        case Op::kGradient: {
-            alignas(32) float column[Columns::kHeights];
-            for (i32 i = 0; i < corners_; ++i) column[i] = gradient(n, min_y_ + i * plans_->cell_y);
-            for (u32 i = static_cast<u32>(corners_); i < stride; ++i) column[i] = 0.0f;
-            each([&](usize at, i32, u32 which) { store(out + at, load(column + which * 8)); });
-            break;
-        }
-        case Op::kSliceY: {
-            u32 which = 0;
-            while (plans_->flat[which] != node) ++which;
-            each([&](usize at, i32 c, u32) { store(out + at, all(flat_[which][b.places[c]])); });
-            break;
-        }
+        case Op::kContextBound:
         case Op::kBlendDensity: eval(n.a, need, out, b); break;
         case Op::kNoise: {
             each([&](usize at, i32, u32) { store(out + at, _mm256_setzero_ps()); });
             Columns columns = b.at;
             columns.need = need;
-            noises_->sampled(n.noise).add_to_columns(out, columns, n.d0, n.d1, 1.0f);
+            sampler_->noises().sampled(n.noise).add_to_columns(out, columns, n.d0, n.d1, 1.0f);
             break;
         }
         case Op::kCache: {
@@ -544,7 +672,7 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
             // (Eight at a time, as noise is computed: whoever asks next asks for the others of them.)
             u64 missing[kMost];
             for (i32 c = 0; c < b.columns; ++c)
-                missing[c] = whole_vectors(need[c] & ~have[static_cast<usize>(c)]) & ((u64{1} << corners_) - 1);
+                missing[c] = whole_vectors(need[c] & ~have[static_cast<usize>(c)]) & low_bits(corners_);
             if (some(missing)) {
                 float* got = buffer();
                 eval(n.a, missing, got, b);
@@ -570,6 +698,25 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
             if (n.op == Op::kSub) combine([](__m256 x, __m256 y) { return _mm256_sub_ps(x, y); });
             if (n.op == Op::kMul) combine([](__m256 x, __m256 y) { return _mm256_mul_ps(x, y); });
             if (n.op == Op::kDiv) combine([](__m256 x, __m256 y) { return _mm256_div_ps(x, y); });
+            break;
+        }
+        case Op::kSqrt:
+        case Op::kReciprocal:
+        case Op::kLog:
+        case Op::kSign:
+        case Op::kRound:
+        case Op::kPowConstBase:
+        case Op::kPowConstExponent:
+        case Op::kRangeChoiceConst:
+            eval(n.a, need, out, b);
+            each([&](usize at, i32, u32) { apply(n, out + at, nullptr, 8); });
+            break;
+        case Op::kPow:
+        case Op::kRoundTo: {
+            eval(n.a, need, out, b);
+            float* r = buffer();
+            eval(n.b, need, r, b);
+            each([&](usize at, i32, u32) { apply(n, out + at, r + at, 8); });
             break;
         }
         case Op::kMin:
@@ -663,10 +810,10 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
             break;
         }
         case Op::kLerp:
-        case Op::kLerpConstFirst: {
+        case Op::kLerpConstFirst:
+        case Op::kLerpConstSecond: {
             // alpha == 0 is the first, alpha == 1 the second, and neither is asked for the other.
-            const bool constant = n.op == Op::kLerpConstFirst;
-            const u32 first_node = n.b, second_node = constant ? n.b : n.c;
+            const bool from_constant = n.op == Op::kLerpConstFirst, to_constant = n.op == Op::kLerpConstSecond;
             float* alpha = buffer();
             eval(n.a, need, alpha, b);
             u64 first[kMost] = {}, second[kMost] = {};
@@ -677,13 +824,13 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
             });
             for (i32 c = 0; c < b.columns; ++c) first[c] &= need[c], second[c] &= need[c];
             float *p0 = nullptr, *p1 = nullptr;
-            if (!constant && some(first)) eval(first_node, first, p0 = buffer(), b);
-            if (some(second)) eval(second_node, second, p1 = buffer(), b);
+            if (!from_constant && some(first)) eval(n.b, first, p0 = buffer(), b);
+            if (!to_constant && some(second)) eval(from_constant ? n.b : n.c, second, p1 = buffer(), b);
             each([&](usize at, i32 c, u32 which) {
                 const bool a0 = first[c] >> (8 * which) & 255, a1 = second[c] >> (8 * which) & 255;
                 const __m256 v = load(alpha + at);
-                const __m256 from = constant ? all(n.f0) : a0 ? load(p0 + at) : _mm256_setzero_ps();
-                const __m256 to = a1 ? load(p1 + at) : _mm256_setzero_ps();
+                const __m256 from = from_constant ? all(n.f0) : a0 ? load(p0 + at) : _mm256_setzero_ps();
+                const __m256 to = to_constant ? all(n.f0) : a1 ? load(p1 + at) : _mm256_setzero_ps();
                 __m256 mixed = _mm256_add_ps(from, _mm256_mul_ps(v, _mm256_sub_ps(to, from)));
                 mixed = _mm256_blendv_ps(mixed, from, _mm256_cmp_ps(v, _mm256_setzero_ps(), _CMP_EQ_OQ));
                 mixed = _mm256_blendv_ps(mixed, to, _mm256_cmp_ps(v, all(1.0f), _CMP_EQ_OQ));
@@ -691,7 +838,7 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
             });
             break;
         }
-        default: DCHECK(false);
+        default: sample(node, need, out, b);
     }
     scratch_.release(mark);
 }
@@ -712,19 +859,24 @@ void CornerGrid::limit(u32 node, const u64* need, float* least, float* most, Bat
     const auto wide = [&](u32 of) { return Span{all(plans_->least(of)), all(plans_->most(of))}; };
     if (!plans_->noisy(node)) {
         eval(node, need, least, b);
-        return each([&](usize at) { return Span{load(least + at), load(least + at)}; });
+        // (Which may be no number: then it may be anything.)
+        return each([&](usize at) {
+            const __m256 v = load(least + at), none = _mm256_cmp_ps(v, v, _CMP_UNORD_Q);
+            return Span{_mm256_blendv_ps(v, all(-kEndless), none), _mm256_blendv_ps(v, all(kEndless), none)};
+        });
     }
     const auto first = [&](usize at) { return Span{load(least + at), load(most + at)}; };
-    if (n.op == Op::kCache || n.op == Op::kBlendDensity) return limit(n.a, need, least, most, b);
-    if (is_unary(n.op)) {
+    if (n.op == Op::kCache || n.op == Op::kBlendDensity || n.op == Op::kContextBound) return limit(n.a, need, least, most, b);
+    if (!plans_->tame(node)) return each([&](usize) { return wide(node); });
+    if (has_span(n.op)) {
         limit(n.a, need, least, most, b);
         return each([&](usize at) { return span_of(n.op, first(at), n.f0, n.f1); });
     }
-    if (n.op == Op::kNoise || n.op == Op::kIntervalSelect) return each([&](usize) { return wide(node); });
+    if (!has_span_of_more(n.op)) return each([&](usize) { return wide(node); });
     limit(n.a, need, least, most, b);
     if (n.op == Op::kMin || n.op == Op::kMax) {
         const Span second = wide(n.b);
-        return each([&](usize at) { return span_of(n, first(at), second, second); });
+        return each([&](usize at) { return span_of(n.op, n.f0, n.f1, first(at), second, second); });
     }
     const Scratch::Mark mark = scratch_.mark();
     const auto buffer = [&] { return scratch_.take(static_cast<u32>(b.columns) * stride); };
@@ -734,304 +886,536 @@ void CornerGrid::limit(u32 node, const u64* need, float* least, float* most, Bat
     const Span outside = n.op == Op::kRangeChoice ? wide(n.c) : anything();
     each([&](usize at) {
         const Span third = least_c ? Span{load(least_c + at), load(most_c + at)} : outside;
-        return span_of(n, first(at), {load(least_b + at), load(most_b + at)}, third);
+        return span_of(n.op, n.f0, n.f1, first(at), {load(least_b + at), load(most_b + at)}, third);
     });
     scratch_.release(mark);
 }
 
 // ---------------------------------------------------------------------------- a chunk's cells
 
-ChunkCells::ChunkCells(const CellPlans& plans, CornerGrid& grid, i32 chunk_x, i32 chunk_z)
-    : plans_(plans),
-      grid_(grid),
-      chunk_x_(chunk_x),
-      chunk_z_(chunk_z),
-      across_(16 / plans.cell_xz),
-      columns_(across_ * across_),
-      cells_(grid.corners() - 1),
-      blocks_(plans.cell_xz * plans.cell_xz * plans.cell_y) {}
-
-void ChunkCells::bounds(const CellPlan& plan, const u64* need, Bounds* out) {
-    bound(plan, static_cast<u32>(plan.steps.size()) - 1, need, out);
+void ChunkCells::begin(const CellPlans& plans, CornerGrid& grid, Sampler& sampler, i32 floor, i32 chunk_x, i32 chunk_z,
+                       const CellBeard* beard) {
+    plans_ = &plans;
+    grid_ = &grid;
+    sampler_ = &sampler;
+    beard_ = beard;
+    floor_ = floor, chunk_x_ = chunk_x, chunk_z_ = chunk_z;
+    across_ = 16 / plans.cell_xz;
+    columns_ = across_ * across_;
+    cells_ = grid.corners() - 1;
+    blocks_ = plans.cell_xz * plans.cell_xz * plans.cell_y;
+    const usize steps = plans.steps.size();
+    if (known_.size() < steps) {
+        bounds_.resize(steps * kMostColumns), known_.resize(steps), second_.resize(steps), third_.resize(steps);
+        blocks_of_.resize(steps), values_.resize(steps);
+    }
+    cell_of_.assign(steps, 0);
+    forget();
+    layers_.resize(std::max(layers_.size(), plans.layers.size()));
+    for (Layer& l : layers_) l.known = false;
+    wholes_.resize(std::max(wholes_.size(), plans.sampled.size()));
+    for (Whole& w : wholes_) w.known = false, w.asked = 0;
 }
 
-void ChunkCells::sides(const CellPlan& plan, const u64* need, const u64* exact, i32 below_from, Bounds* out) {
-    u64 open[kMostColumns], any = 0;
-    for (i32 c = 0; c < columns_; ++c) any |= open[c] = need[c] & ~exact[c];
-    if (any) {
-        by_limits_ = true;
-        bounds(plan, open, out);
-        by_limits_ = false;
-    }
+void ChunkCells::forget() { std::fill(known_.begin(), known_.end(), Cells{}); }
+
+void ChunkCells::bounds(u32 step, const u64* need, Bounds* out) {
+    bound(step, need);
+    for (i32 c = 0; c < columns_; ++c)
+        if (need[c]) out[c] = bounds_[usize{step} * kMostColumns + static_cast<usize>(c)];
+}
+
+void ChunkCells::sides(u32 step, const u64* need, i32 below_from, Bounds* out) {
+    const Bounds* const its = &bounds_[usize{step} * kMostColumns];
+    forget();
+    by_limits_ = true;
+    bound(step, need);
+    by_limits_ = false;
+    forget();  // (what is known is what the corners can be: what they are is another question)
     const u64 may_be_below = below_from >= cells_ ? 0 : ~u64{0} << std::max(below_from, 0);
     const __m256 plain = all(kPlain);
-    any = 0;
+    u64 open[kMostColumns] = {}, any = 0;
     for (i32 c = 0; c < columns_; ++c) {
+        if (need[c] == 0) continue;
+        out[c] = its[c];
         u64 above = 0, below = 0;
-        for (i32 i = 0; i < cells_ && open[c]; i += 8) {
+        for (i32 i = 0; i < cells_; i += 8) {
             above |= lanes(_mm256_cmp_ps(load(out[c].least + i), plain, _CMP_GT_OQ), static_cast<u32>(i) / 8);
             below |= lanes(_mm256_cmp_ps(load(out[c].most + i), negated(plain), _CMP_LT_OQ), static_cast<u32>(i) / 8);
         }
-        any |= open[c] = need[c] & ~(open[c] & (above | (below & may_be_below)));
+        any |= open[c] = need[c] & ~(above | (below & may_be_below));
     }
     if (!any) return;
-    Bounds found[kMostColumns];
-    bounds(plan, open, found);
+    bound(step, open);
     for (i32 c = 0; c < columns_; ++c)
         for (u32 v = vectors_of(open[c]); v; v &= v - 1) {
             const u32 which = static_cast<u32>(std::countr_zero(v)), at = which * 8;
             const __m256 mine = taken(open[c], which);
-            store(out[c].least + at, _mm256_blendv_ps(load(out[c].least + at), load(found[c].least + at), mine));
-            store(out[c].most + at, _mm256_blendv_ps(load(out[c].most + at), load(found[c].most + at), mine));
+            store(out[c].least + at, _mm256_blendv_ps(load(out[c].least + at), load(its[c].least + at), mine));
+            store(out[c].most + at, _mm256_blendv_ps(load(out[c].most + at), load(its[c].most + at), mine));
+        }
+}
+
+const ChunkCells::Layer& ChunkCells::layer(u32 which) {
+    Layer& l = layers_[which];
+    if (l.known) return l;
+    l.known = true;
+    sampler_->volume(plans_->layers[which], l.v, Volume{16, 1, 16, chunk_x_ * 16, 0, chunk_z_ * 16});
+    const i32 xz = plans_->cell_xz;
+    for (i32 c = 0; c < columns_; ++c) {
+        float least = kEndless, most = -kEndless;
+        bool none = false;
+        for (i32 z = 0; z < xz; ++z)
+            for (i32 x = 0; x < xz; ++x) {
+                const float v = l.v[(c / across_ * xz + z) << 4 | (c % across_ * xz + x)];
+                none |= v != v;
+                least = std::min(least, v), most = std::max(most, v);
+            }
+        l.least[c] = none ? -kEndless : least, l.most[c] = none ? kEndless : most;
+    }
+    return l;
+}
+
+// The corners around some cells.
+void ChunkCells::corners_of(const u64* cells, u64* corners) const {
+    const i32 around = grid_->around();
+    std::fill_n(corners, around * around, u64{0});
+    for (i32 z = 0; z < across_; ++z)
+        for (i32 x = 0; x < across_; ++x) {
+            const u64 mine = cells[x + z * across_], both = mine | mine << 1;
+            for (const i32 to : {x + z * around, x + 1 + z * around, x + (z + 1) * around, x + 1 + (z + 1) * around})
+                corners[to] |= both;
+        }
+}
+
+namespace {
+
+// Eight cells' bounds, from the i-th on. `kept`: those that are known already, which stay as they are.
+ALWAYS_INLINE void write(ChunkCells::Bounds& to, i32 i, const Span& span, u64 missing, u64 kept) {
+    if (LIKELY(!(kept >> i & 255))) {
+        store(to.least + i, span.least);
+        store(to.most + i, span.most);
+        return;
+    }
+    const __m256 mine = taken(missing, static_cast<u32>(i) / 8);
+    store(to.least + i, _mm256_blendv_ps(load(to.least + i), span.least, mine));
+    store(to.most + i, _mm256_blendv_ps(load(to.most + i), span.most, mine));
+}
+
+}  // namespace
+
+// Bounds of an interpolated function: from what its corners are, or what they can be. (By itself: what it keeps would else lie in
+// the frame of every step that reads others, one within the other.)
+[[gnu::noinline]] void ChunkCells::bound_input(u32 input, const u64* missing, const u64* kept, Bounds* out) {
+    constexpr i32 kMost = CornerGrid::kMostAround * CornerGrid::kMostAround;
+    const i32 around = grid_->around();
+    u64 corners[kMost];
+    corners_of(missing, corners);
+    float can_be_least[kMost * Columns::kHeights + 8], can_be_most[kMost * Columns::kHeights + 8];
+    if (by_limits_)
+        grid_->limits(input, chunk_x_, chunk_z_, corners, can_be_least, can_be_most);
+    else
+        grid_->want(input, chunk_x_, chunk_z_, corners);
+    const auto column = [&](const float* limits, i32 x, i32 z) {
+        return by_limits_ ? limits + static_cast<usize>(x + z * around) * grid_->stride()
+                          : grid_->column(input, chunk_x_, chunk_z_, x, z);
+    };
+    // The least and the most of the eight corners - and what rounding on the way between them can add, which is a few
+    // units in the last place: three times `p0 + alpha * (p1 - p0)`, then a step added up to seven times.
+    for (i32 c = 0; c < columns_; ++c)
+        for (u32 v = vectors_of(missing[c]); v; v &= v - 1) {
+            const i32 i = std::countr_zero(v) * 8, x = c % across_, z = c / across_;
+            __m256 least = all(1e30f), most = all(-1e30f);
+            for (const i32 to : {0, 1, 2, 3}) {
+                const float *low = column(can_be_least, x + (to & 1), z + (to >> 1)) + i,
+                            *high = column(can_be_most, x + (to & 1), z + (to >> 1)) + i;
+                // (A column has a corner more than it has cells.)
+                least = _mm256_min_ps(least, _mm256_min_ps(load(low), load(low + 1)));
+                most = _mm256_max_ps(most, _mm256_max_ps(load(high), load(high + 1)));
+            }
+            const __m256 room = _mm256_mul_ps(_mm256_add_ps(absolute(least), absolute(most)), all(1e-5f));
+            write(out[c], i, {_mm256_sub_ps(least, room), _mm256_add_ps(most, room)}, missing[c], kept[c]);
         }
 }
 
 // Bounds of a step from those of the steps it reads (span_of), for a column of cells at a time.
-void ChunkCells::bound(const CellPlan& plan, u32 step, const u64* need, Bounds* out) {
-    const CellPlan::Step& s = plan.steps[step];
-    const i32 cells = cells_;
+void ChunkCells::bound(u32 at, const u64* need) {
+    const Step& s = plans_->steps[at];
+    u64 missing[kMostColumns], kept[kMostColumns], any = 0;
+    for (i32 c = 0; c < columns_; ++c) any |= missing[c] = need[c] & ~known_[at].of[c];
+    if (any == 0) return;
+    for (i32 c = 0; c < columns_; ++c) kept[c] = known_[at].of[c], known_[at].of[c] |= missing[c];
+    Bounds* const out = &bounds_[usize{at} * kMostColumns];
     const auto over = [&](auto&& f) {
-        for (i32 c = 0; c < columns_; ++c) {
-            if (need[c] == 0) continue;
-            for (i32 i = 0; i < cells; i += 8) f(c, i);
-        }
+        for (i32 c = 0; c < columns_; ++c)
+            for (u32 v = vectors_of(missing[c]); v; v &= v - 1) f(c, std::countr_zero(v) * 8);
     };
-    const auto each = [&](auto&& f) {  // of a function of one other, whose bounds are in `out`
-        bound(plan, s.a, need, out);
-        over([&](i32 c, i32 i) {
-            __m256 least = load(out[c].least + i), most = load(out[c].most + i);
-            f(least, most);
-            store(out[c].least + i, least);
-            store(out[c].most + i, most);
-        });
+    const auto put = [&](i32 c, i32 i, const Span& span) { write(out[c], i, span, missing[c], kept[c]); };
+    const auto of = [&](u32 step, i32 c, i32 i) {
+        const Bounds& b = bounds_[usize{step} * kMostColumns + static_cast<usize>(c)];
+        return Span{load(b.least + i), load(b.most + i)};
     };
+    // (Which of its branches have a say in what cells: for those that are worked out here.)
+    const auto say = [&](Cells& where, const u64* cells) {
+        for (i32 c = 0; c < columns_; ++c) where.of[c] = (where.of[c] & ~missing[c]) | cells[c];
+    };
+    const Span wide{all(s.least), all(s.most)};
+    if (s.by_make) {
+        say(second_[at], missing), say(third_[at], missing);
+        return over([&](i32 c, i32 i) { put(c, i, wide); });
+    }
     const __m256 f0 = all(s.f0), f1 = all(s.f1);
-    if (is_unary(s.op))
-        return each([&](__m256& least, __m256& most) {
-            const Span span = span_of(s.op, {least, most}, s.f0, s.f1);
-            least = span.least, most = span.most;
-        });
+    using Leaf = CellStep::Leaf;
+    switch (s.leaf) {
+        case Leaf::kNone: break;
+        case Leaf::kConstant:
+        case Leaf::kSampled: return over([&](i32 c, i32 i) { put(c, i, wide); });
+        case Leaf::kHeight: {
+            const float* const least = &plans_->heights[usize{s.which} + static_cast<usize>(plans_->cells * plans_->cell_y)] +
+                                       (grid_->min_y() - floor_) / plans_->cell_y;
+            return over([&](i32 c, i32 i) { put(c, i, {load(least + i), load(least + plans_->cells + i)}); });
+        }
+        case Leaf::kFlat: {
+            const Layer& l = layer(s.which);
+            return over([&](i32 c, i32 i) { put(c, i, {all(l.least[c]), all(l.most[c])}); });
+        }
+        case Leaf::kBeard:
+            for (i32 c = 0; c < columns_; ++c)
+                for (u64 left = missing[c]; left; left &= left - 1) {
+                    const i32 cell = std::countr_zero(left), xz = plans_->cell_xz;
+                    const float* const from = added_to(c, cell);
+                    float least = 0.0f, most = 0.0f;
+                    if (from) {
+                        // (Of blocks side by side in a row, so many rows to a layer.)
+                        __m256 low = all(kEndless), high = all(-kEndless);
+                        for (i32 y = 0; y < plans_->cell_y; ++y)
+                            for (i32 z = 0; z < xz; ++z) {
+                                const float* const row = from + (y << 8 | z << 4);
+                                const __m256 v = xz == 8 ? load(row) : _mm256_broadcast_ps(reinterpret_cast<const __m128*>(row));
+                                low = _mm256_min_ps(low, v), high = _mm256_max_ps(high, v);
+                            }
+                        alignas(32) float lows[8], highs[8];
+                        _mm256_store_ps(lows, low), _mm256_store_ps(highs, high);
+                        least = *std::min_element(lows, lows + 8), most = *std::max_element(highs, highs + 8);
+                    }
+                    out[c].least[cell] = least, out[c].most[cell] = most;
+                }
+            return;
+        case Leaf::kInput: return bound_input(s.which, missing, kept, out);
+    }
+    bound(s.a, missing);
+    if (has_span(s.op))
+        return with_span(s.op, s.f0, s.f1, [&](auto&& f) { over([&](i32 c, i32 i) { put(c, i, f(of(s.a, c, i))); }); });
+    const Node& n = wg::kNodes[s.node];
+    if (is_quick(s.op) || is_other(s.op)) return over([&](i32 c, i32 i) { put(c, i, span_by_one(n, of(s.a, c, i), {f0, f0})); });
     switch (s.op) {
-        case Op::kInterpolated: {
-            const i32 around = grid_.around();
-            u64 corners[CornerGrid::kMostAround * CornerGrid::kMostAround] = {};
-            for (i32 z = 0; z < across_; ++z)
-                for (i32 x = 0; x < across_; ++x) {
-                    const u64 mine = need[x + z * across_], both = mine | mine << 1;
-                    for (const i32 at : {x + z * around, x + 1 + z * around, x + (z + 1) * around, x + 1 + (z + 1) * around})
-                        corners[at] |= both;
-                }
-            // What the corners are, or what they can be.
-            constexpr i32 kMost = CornerGrid::kMostAround * CornerGrid::kMostAround * (Columns::kHeights + 8);
-            float can_be_least[kMost], can_be_most[kMost];
-            if (by_limits_)
-                grid_.limits(s.input, chunk_x_, chunk_z_, corners, can_be_least, can_be_most);
-            else
-                grid_.want(s.input, chunk_x_, chunk_z_, corners);
-            const auto column = [&](const float* limits, i32 x, i32 z) {
-                return by_limits_ ? limits + static_cast<usize>(x + z * around) * grid_.limits_stride()
-                                  : grid_.column(s.input, chunk_x_, chunk_z_, x, z);
-            };
-            // The least and the most of the eight corners - and what rounding on the way between them can add, which is a few
-            // units in the last place: three times `p0 + alpha * (p1 - p0)`, then a step added up to seven times.
-            over([&](i32 c, i32 i) {
-                const i32 x = c % across_, z = c / across_;
-                __m256 least = all(1e30f), most = all(-1e30f);
-                for (const i32 at : {0, 1, 2, 3}) {
-                    const float *low = column(can_be_least, x + (at & 1), z + (at >> 1)) + i,
-                                *high = column(can_be_most, x + (at & 1), z + (at >> 1)) + i;
-                    // (A column has a corner more than it has cells.)
-                    least = _mm256_min_ps(least, _mm256_min_ps(load(low), load(low + 1)));
-                    most = _mm256_max_ps(most, _mm256_max_ps(load(high), load(high + 1)));
-                }
-                const __m256 room = _mm256_mul_ps(_mm256_add_ps(absolute(least), absolute(most)), all(1e-5f));
-                store(out[c].least + i, _mm256_sub_ps(least, room));
-                store(out[c].most + i, _mm256_add_ps(most, room));
-            });
-            break;
-        }
-        case Op::kConstant: over([&](i32 c, i32 i) { store(out[c].least + i, f0), store(out[c].most + i, f0); }); break;
-        case Op::kGradient: {
-            const float* least = &plan.tables[usize{s.table} + static_cast<usize>(cells * plans_.cell_y)];
-            for (i32 c = 0; c < columns_; ++c) {
-                if (need[c] == 0) continue;
-                std::copy_n(least, cells, out[c].least);
-                std::copy_n(least + cells, cells, out[c].most);
-            }
-            break;
-        }
         case Op::kRangeChoiceConst:
-            each([&](__m256& least, __m256& most) {
-                const __m256 may = _mm256_and_ps(_mm256_cmp_ps(most, f0, _CMP_GE_OQ), _mm256_cmp_ps(least, f1, _CMP_LT_OQ));
-                const __m256 must = _mm256_and_ps(_mm256_cmp_ps(least, f0, _CMP_GE_OQ), _mm256_cmp_ps(most, f1, _CMP_LT_OQ));
-                const __m256 in = all(s.f2), other = all(s.f3);
-                least = _mm256_blendv_ps(_mm256_blendv_ps(other, _mm256_min_ps(in, other), may), in, must);
-                most = _mm256_blendv_ps(_mm256_blendv_ps(other, _mm256_max_ps(in, other), may), in, must);
-            });
-            break;
-        case Op::kAdd:
-        case Op::kSub: {
-            bound(plan, s.a, need, out);
-            Bounds right[kMostColumns];
-            bound(plan, s.b, need, right);
-            const bool add = s.op == Op::kAdd;
             over([&](i32 c, i32 i) {
-                const __m256 least = load(right[c].least + i), most = load(right[c].most + i);
-                store(out[c].least + i, _mm256_add_ps(load(out[c].least + i), add ? least : negated(most)));
-                store(out[c].most + i, _mm256_add_ps(load(out[c].most + i), add ? most : negated(least)));
+                const Span in = of(s.a, c, i), first{all(s.f2), all(s.f2)}, other{all(s.f3), all(s.f3)};
+                put(c, i, span_of(Op::kRangeChoice, s.f0, s.f1, in, first, other));
             });
             break;
-        }
         case Op::kMin:
         case Op::kMax: {
-            // Beyond `f0` the left side is the answer. (Vanilla's own figure, which is no bound at every corner -
-            // CornerGrid::eval - and is one here: what stands on the right over the interpolated functions are the noodles and
-            // the ridges of the veins, noises of one octave, whose figure is 1.91 and which come to 1.73 at the most.
-            // WorldgenWays.WhereAMinStopsAtItsLeftSideTheRightOneIsNoLess holds every one of a preset's to that.)
+            // Where the left side is no more than the least the right one can be anywhere, it is the answer. (Which is what
+            // it can be, and not what vanilla takes for that: CornerGrid::eval.)
             const bool min = s.op == Op::kMin;
-            bound(plan, s.a, need, out);
-            u64* second = branches_[step].second;
-            for (i32 c = 0; c < columns_; ++c) second[c] = 0;
+            const Step& right = plans_->steps[s.b];
+            const __m256 bound_of_it = all(min ? right.least : right.most);
+            u64 second[kMostColumns] = {};
             over([&](i32 c, i32 i) {
-                second[c] |= lanes(min ? _mm256_cmp_ps(load(out[c].most + i), f0, _CMP_GT_OQ)
-                                       : _mm256_cmp_ps(load(out[c].least + i), f0, _CMP_LT_OQ),
-                                   static_cast<u32>(i) / 8);
+                const Span left = of(s.a, c, i);
+                put(c, i, left);
+                second[c] |= lanes(
+                    min ? _mm256_cmp_ps(left.most, bound_of_it, _CMP_GT_OQ) : _mm256_cmp_ps(left.least, bound_of_it, _CMP_LT_OQ),
+                    static_cast<u32>(i) / 8);
             });
-            u64 any = 0;
-            for (i32 c = 0; c < columns_; ++c) any |= second[c] &= need[c];
-            if (any == 0) break;
-            Bounds right[kMostColumns];
-            bound(plan, s.b, second, right);
+            for (i32 c = 0; c < columns_; ++c) second[c] &= missing[c];
+            say(second_[at], second);
+            bound(s.b, second);
+            const Bounds* const other = &bounds_[usize{s.b} * kMostColumns];
             for (i32 c = 0; c < columns_; ++c)
                 for (u64 m = second[c]; m; m &= m - 1) {
                     const i32 i = std::countr_zero(m);
                     float &least = out[c].least[i], &most = out[c].most[i];
-                    least = min ? std::min(least, right[c].least[i]) : std::max(least, right[c].least[i]);
-                    most = min ? std::min(most, right[c].most[i]) : std::max(most, right[c].most[i]);
+                    least = min ? std::min(least, other[c].least[i]) : std::max(least, other[c].least[i]);
+                    most = min ? std::min(most, other[c].most[i]) : std::max(most, other[c].most[i]);
                 }
             break;
         }
         case Op::kRangeChoice: {
-            Bounds in[kMostColumns];
-            bound(plan, s.a, need, in);
-            u64 *second = branches_[step].second, *third = branches_[step].third;
-            for (i32 c = 0; c < columns_; ++c) second[c] = third[c] = 0;
+            u64 second[kMostColumns] = {}, third[kMostColumns] = {};
             over([&](i32 c, i32 i) {
-                const __m256 least = load(in[c].least + i), most = load(in[c].most + i);
+                const Span in = of(s.a, c, i);
                 const u32 which = static_cast<u32>(i) / 8;
-                second[c] |=
-                    lanes(_mm256_and_ps(_mm256_cmp_ps(most, f0, _CMP_GE_OQ), _mm256_cmp_ps(least, f1, _CMP_LT_OQ)), which);
-                third[c] |= lanes(_mm256_or_ps(_mm256_cmp_ps(least, f0, _CMP_LT_OQ), _mm256_cmp_ps(most, f1, _CMP_GE_OQ)), which);
+                second[c] |= lanes(maybe_within(in, f0, f1), which);
+                third[c] |=
+                    lanes(_mm256_or_ps(_mm256_cmp_ps(in.least, f0, _CMP_LT_OQ), _mm256_cmp_ps(in.most, f1, _CMP_GE_OQ)), which);
             });
-            u64 any_second = 0, any_third = 0;
-            for (i32 c = 0; c < columns_; ++c) any_second |= second[c] &= need[c], any_third |= third[c] &= need[c];
-            if (any_second) bound(plan, s.b, second, out);
-            if (!any_third) break;
-            Bounds other[kMostColumns];
-            bound(plan, s.c, third, other);
+            for (i32 c = 0; c < columns_; ++c) second[c] &= missing[c], third[c] &= missing[c];
+            say(second_[at], second), say(third_[at], third);
+            bound(s.b, second), bound(s.c, third);
+            const Bounds *const inside = &bounds_[usize{s.b} * kMostColumns], *const outside =
+                                                                                  &bounds_[usize{s.c} * kMostColumns];
             for (i32 c = 0; c < columns_; ++c)
-                for (u64 m = third[c]; m; m &= m - 1) {
+                for (u64 m = missing[c]; m; m &= m - 1) {
                     const i32 i = std::countr_zero(m);
-                    const bool both = second[c] >> i & 1;
-                    out[c].least[i] = both ? std::min(out[c].least[i], other[c].least[i]) : other[c].least[i];
-                    out[c].most[i] = both ? std::max(out[c].most[i], other[c].most[i]) : other[c].most[i];
+                    const bool in = second[c] >> i & 1, other = third[c] >> i & 1;
+                    const Bounds &first = in ? inside[c] : outside[c], &last = other ? outside[c] : inside[c];
+                    out[c].least[i] = std::min(first.least[i], last.least[i]);
+                    out[c].most[i] = std::max(first.most[i], last.most[i]);
                 }
             break;
         }
-        default: DCHECK(false);
-    }
-}
-
-void ChunkCells::values(const CellPlan& plan, i32 column, i32 cell, float* out) const {
-    value(plan, static_cast<u32>(plan.steps.size()) - 1, column, cell, out);
-}
-
-void ChunkCells::value(const CellPlan& plan, u32 step, i32 column, i32 cell, float* out) const {
-    const CellPlan::Step& s = plan.steps[step];
-    const i32 blocks = blocks_;
-    if (is_unary(s.op)) {
-        value(plan, s.a, column, cell, out);
-        with_unary(s.op, s.f0, s.f1, [&](auto&& f) {
-            for (i32 i = 0; i < blocks; i += 8) store(out + i, f(load(out + i)));
-        });
-        return;
-    }
-    alignas(32) float right[kMostBlocks];
-    switch (s.op) {
-        case Op::kInterpolated: interpolate(s.input, column, cell, out); break;
-        case Op::kConstant:
-            for (i32 i = 0; i < blocks; i += 8) store(out + i, all(s.f0));
-            break;
-        case Op::kGradient: {
-            const float* table = &plan.tables[usize{s.table} + static_cast<usize>(cell * plans_.cell_y)];
-            const i32 layer = blocks / plans_.cell_y;
-            for (i32 y = 0; y < plans_.cell_y; ++y) std::fill_n(out + y * layer, layer, table[y]);
-            break;
-        }
-        case Op::kRangeChoiceConst:
-            value(plan, s.a, column, cell, out);
-            for (i32 i = 0; i < blocks; i += 8) {
-                const __m256 v = load(out + i);
-                const __m256 inside =
-                    _mm256_and_ps(_mm256_cmp_ps(v, all(s.f0), _CMP_GE_OQ), _mm256_cmp_ps(v, all(s.f1), _CMP_LT_OQ));
-                store(out + i, _mm256_blendv_ps(all(s.f3), all(s.f2), inside));
+        case Op::kIntervalSelect: {
+            for (i32 c = 0; c < columns_; ++c)
+                for (u64 m = missing[c]; m; m &= m - 1)
+                    out[c].least[std::countr_zero(m)] = kEndless, out[c].most[std::countr_zero(m)] = -kEndless;
+            for (u32 k = 0; k < s.count; ++k) {
+                const __m256 from = all(k == 0 ? -kEndless : wg::kSelectThresholds[n.list + k - 1]);
+                const __m256 to = all(k + 1u == s.count ? kEndless : wg::kSelectThresholds[n.list + k]);
+                u64 mine[kMostColumns] = {};
+                over([&](i32 c, i32 i) {
+                    const Span in = of(s.a, c, i);
+                    // (Where the last threshold it is below stands before another that is less, too: that is one of them.)
+                    mine[c] |=
+                        lanes(_mm256_and_ps(_mm256_cmp_ps(in.most, from, _CMP_GE_OQ), _mm256_cmp_ps(in.least, to, _CMP_LE_OQ)),
+                              static_cast<u32>(i) / 8);
+                });
+                for (i32 c = 0; c < columns_; ++c) mine[c] &= missing[c];
+                const u32 choice = plans_->choices[s.c + k];
+                bound(choice, mine);
+                const Bounds* const its = &bounds_[usize{choice} * kMostColumns];
+                for (i32 c = 0; c < columns_; ++c)
+                    for (u64 m = mine[c]; m; m &= m - 1) {
+                        const i32 i = std::countr_zero(m);
+                        out[c].least[i] = std::min(out[c].least[i], its[c].least[i]);
+                        out[c].most[i] = std::max(out[c].most[i], its[c].most[i]);
+                    }
             }
             break;
+        }
         case Op::kAdd:
         case Op::kSub:
-            value(plan, s.a, column, cell, out);
-            value(plan, s.b, column, cell, right);
-            for (i32 i = 0; i < blocks; i += 8) {
-                const __m256 a = load(out + i), b = load(right + i);
-                store(out + i, s.op == Op::kAdd ? _mm256_add_ps(a, b) : _mm256_sub_ps(a, b));
-            }
+        case Op::kMul:
+        case Op::kLerp:
+        case Op::kLerpConstFirst:
+        case Op::kLerpConstSecond: {
+            bound(s.b, missing);
+            if (s.op == Op::kLerp) bound(s.c, missing);
+            over([&](i32 c, i32 i) {
+                put(c, i, span_of(s.op, s.f0, s.f1, of(s.a, c, i), of(s.b, c, i), s.op == Op::kLerp ? of(s.c, c, i) : wide));
+            });
             break;
+        }
+        default: bound(s.b, missing); over([&](i32 c, i32 i) { put(c, i, span_by_one(n, of(s.a, c, i), of(s.b, c, i))); });
+    }
+}
+
+const float* ChunkCells::values(u32 at, i32 column, i32 cell) {
+    const u32 mark = static_cast<u32>(column * kMostCells + cell) + 1;
+    if (cell_of_[at] == mark) return blocks_of_[at].v;
+    const Step& s = plans_->steps[at];
+    const i32 blocks = blocks_, xz = plans_->cell_xz, layer_blocks = xz * xz;
+    float* const out = blocks_of_[at].v;
+    const auto done = [&] { return cell_of_[at] = mark, static_cast<const float*>(out); };
+    const auto each = [&](auto&& f) {
+        for (i32 i = 0; i < blocks; i += 8) store(out + i, f(i));
+    };
+    using Leaf = CellStep::Leaf;
+    switch (s.leaf) {
+        case Leaf::kNone: break;
+        case Leaf::kConstant: each([&](i32) { return all(s.f0); }); return done();
+        case Leaf::kHeight: {
+            const float* const table =
+                &plans_->heights[usize{s.which} + static_cast<usize>(grid_->min_y() - floor_ + cell * plans_->cell_y)];
+            for (i32 y = 0; y < plans_->cell_y; ++y) std::fill_n(out + y * layer_blocks, layer_blocks, table[y]);
+            return done();
+        }
+        case Leaf::kFlat: {
+            const float* const from = layer(s.which).v + ((column / across_ * xz) << 4 | column % across_ * xz);
+            for (i32 y = 0; y < plans_->cell_y; ++y)
+                for (i32 z = 0; z < xz; ++z) std::copy_n(from + (z << 4), xz, out + (y * xz + z) * xz);
+            return done();
+        }
+        case Leaf::kInput: {
+            // (The corners are there where its bounds were worked out from them.)
+            if (s.by_make || !(known_[at].of[column] >> cell & 1)) {
+                u64 need[kMostColumns] = {}, corners[CornerGrid::kMostAround * CornerGrid::kMostAround];
+                need[column] = u64{1} << cell;
+                corners_of(need, corners);
+                grid_->want(s.which, chunk_x_, chunk_z_, corners);
+            }
+            interpolate(s.which, column, cell, out);
+            return done();
+        }
+        case Leaf::kBeard: {
+            const float* const from = added_to(column, cell);
+            if (!from) {
+                each([](i32) { return _mm256_setzero_ps(); });
+                return done();
+            }
+            for (i32 y = 0; y < plans_->cell_y; ++y)
+                for (i32 z = 0; z < xz; ++z) std::copy_n(from + (y << 8 | z << 4), xz, out + (y * xz + z) * xz);
+            return done();
+        }
+        case Leaf::kSampled: sample(s, column, cell, out); return done();
+    }
+    // (A cell that nobody has asked the bounds of may take any branch.)
+    const bool open = !(known_[at].of[column] >> cell & 1);
+    const bool second = open || (second_[at].of[column] >> cell & 1), third = open || (third_[at].of[column] >> cell & 1);
+    const Node& n = wg::kNodes[s.node];
+    switch (s.op) {
         case Op::kMin:
-        case Op::kMax:
-            value(plan, s.a, column, cell, out);
-            if (!(branches_[step].second[column] >> cell & 1)) break;
-            value(plan, s.b, column, cell, right);
-            for (i32 i = 0; i < blocks; i += 8) {
-                const __m256 a = load(out + i), b = load(right + i);
-                store(out + i, s.op == Op::kMin ? _mm256_min_ps(b, a) : _mm256_max_ps(b, a));
-            }
-            break;
+        case Op::kMax: {
+            const float* const a = values(s.a, column, cell);
+            if (!second) return a;
+            const float* const b = values(s.b, column, cell);
+            if (s.op == Op::kMin)
+                each([&](i32 i) { return _mm256_min_ps(load(b + i), load(a + i)); });
+            else
+                each([&](i32 i) { return _mm256_max_ps(load(b + i), load(a + i)); });
+            return done();
+        }
         case Op::kRangeChoice: {
-            const bool second = branches_[step].second[column] >> cell & 1, third = branches_[step].third[column] >> cell & 1;
-            if (!third) return value(plan, s.b, column, cell, out);
-            if (!second) return value(plan, s.c, column, cell, out);
-            alignas(32) float in[kMostBlocks];
-            value(plan, s.a, column, cell, in);
-            value(plan, s.b, column, cell, out);
-            value(plan, s.c, column, cell, right);
-            for (i32 i = 0; i < blocks; i += 8) {
+            if (!third) return values(s.b, column, cell);
+            if (!second) return values(s.c, column, cell);
+            const float *const in = values(s.a, column, cell), *const b = values(s.b, column, cell),
+                               *const c = values(s.c, column, cell);
+            each([&](i32 i) {
                 const __m256 v = load(in + i);
                 const __m256 inside =
                     _mm256_and_ps(_mm256_cmp_ps(v, all(s.f0), _CMP_GE_OQ), _mm256_cmp_ps(v, all(s.f1), _CMP_LT_OQ));
-                store(out + i, _mm256_blendv_ps(load(right + i), load(out + i), inside));
-            }
-            break;
+                return _mm256_blendv_ps(load(c + i), load(b + i), inside);
+            });
+            return done();
         }
-        default: DCHECK(false);
+        case Op::kRangeChoiceConst: {
+            const float* const in = values(s.a, column, cell);
+            each([&](i32 i) {
+                const __m256 v = load(in + i);
+                const __m256 inside =
+                    _mm256_and_ps(_mm256_cmp_ps(v, all(s.f0), _CMP_GE_OQ), _mm256_cmp_ps(v, all(s.f1), _CMP_LT_OQ));
+                return _mm256_blendv_ps(all(s.f3), all(s.f2), inside);
+            });
+            return done();
+        }
+        case Op::kIntervalSelect: select(s, column, cell, out); return done();
+        case Op::kLerp:
+        case Op::kLerpConstFirst:
+        case Op::kLerpConstSecond: {
+            const float* const alpha = values(s.a, column, cell);
+            const float* const first = s.op == Op::kLerpConstFirst ? nullptr : values(s.b, column, cell);
+            const float* const last =
+                s.op == Op::kLerpConstSecond ? nullptr : values(s.op == Op::kLerp ? s.c : s.b, column, cell);
+            each([&](i32 i) {
+                const __m256 v = load(alpha + i), from = first ? load(first + i) : all(s.f0),
+                             to = last ? load(last + i) : all(s.f0);
+                __m256 mixed = _mm256_add_ps(from, _mm256_mul_ps(v, _mm256_sub_ps(to, from)));
+                mixed = _mm256_blendv_ps(mixed, from, _mm256_cmp_ps(v, _mm256_setzero_ps(), _CMP_EQ_OQ));
+                return _mm256_blendv_ps(mixed, to, _mm256_cmp_ps(v, all(1.0f), _CMP_EQ_OQ));
+            });
+            return done();
+        }
+        case Op::kAdd: {
+            // (Where no structure reaches it adds nothing.)
+            if (plans_->steps[s.b].leaf == Leaf::kBeard && !added_to(column, cell)) return values(s.a, column, cell);
+            const float *const a = values(s.a, column, cell), *const b = values(s.b, column, cell);
+            each([&](i32 i) { return _mm256_add_ps(load(a + i), load(b + i)); });
+            return done();
+        }
+        case Op::kSub:
+        case Op::kMul:
+        case Op::kDiv: {
+            const float *const a = values(s.a, column, cell), *const b = values(s.b, column, cell);
+            if (s.op == Op::kSub) each([&](i32 i) { return _mm256_sub_ps(load(a + i), load(b + i)); });
+            if (s.op == Op::kMul) each([&](i32 i) { return _mm256_mul_ps(load(a + i), load(b + i)); });
+            if (s.op == Op::kDiv) each([&](i32 i) { return _mm256_div_ps(load(a + i), load(b + i)); });
+            return done();
+        }
+        default: break;
     }
+    const float* const a = values(s.a, column, cell);
+    if (is_quick(s.op)) {
+        with_unary(s.op, s.f0, s.f1, [&](auto&& f) { each([&](i32 i) { return f(load(a + i)); }); });
+        return done();
+    }
+    const float* const b = is_other(s.op) ? nullptr : values(s.b, column, cell);
+    std::copy_n(a, blocks, out);
+    apply(n, out, b, static_cast<u32>(blocks));
+    return done();
+}
+
+// IntervalSelectFunction: each block has what the first of the functions says whose threshold its input is below.
+[[gnu::noinline]] void ChunkCells::select(const Step& s, i32 column, i32 cell, float* out) {
+    const Node& n = wg::kNodes[s.node];
+    const float* const in = values(s.a, column, cell);
+    u8 which[kMostBlocks];
+    u64 taken_by[4] = {};
+    for (i32 i = 0; i < blocks_; ++i) {
+        u32 k = 0;
+        while (k + 1u < s.count && !(in[i] < wg::kSelectThresholds[n.list + k])) ++k;
+        which[i] = static_cast<u8>(k);
+        taken_by[k >> 6] |= u64{1} << (k & 63);
+    }
+    for (u32 k = 0; k < s.count; ++k) {
+        if (!(taken_by[k >> 6] >> (k & 63) & 1)) continue;
+        const float* const from = values(plans_->choices[s.c + k], column, cell);
+        for (i32 i = 0; i < blocks_; ++i)
+            if (which[i] == k) out[i] = from[i];
+    }
+}
+
+// A function there is no other way for: its volume over the cell - or, once a quarter of the cells have asked, over all of them,
+// which is what vanilla does and not much dearer.
+void ChunkCells::sample(const Step& s, i32 column, i32 cell, float* out) {
+    const CellPlans::Sampled& its = plans_->sampled[s.which];
+    const i32 xz = plans_->cell_xz, ys = plans_->cell_y, x0 = column % across_ * xz, z0 = column / across_ * xz;
+    constexpr i32 kFarFloors = 64;
+    Whole& whole = wholes_[s.which];
+    Volume v;
+    const float* from;
+    i32 up;
+    Scratch& scratch = sampler_->scratch();
+    const Scratch::Mark mark = scratch.mark();
+    if (whole.known || its.floors > kFarFloors || ++whole.asked > static_cast<u32>(columns_ * cells_) / 4) {
+        v = {16, cells_ * ys, 16, chunk_x_ * 16, grid_->min_y(), chunk_z_ * 16};
+        if (!whole.known) {
+            whole.values.resize(v.size());
+            sampler_->volume(its.node, whole.values.data(), v);
+            whole.known = true;
+        }
+        from = whole.values.data() + v.index(x0, 0, z0), up = cell * ys;
+    } else {
+        // (From the floor of the cells that lie within it.)
+        const i32 y = grid_->min_y() + cell * ys, low = std::max(floor_div(y, its.floors) * its.floors, grid_->min_y());
+        v = {xz, y + ys - low, xz, chunk_x_ * 16 + x0, low, chunk_z_ * 16 + z0};
+        float* const values = scratch.take(v.size());
+        sampler_->volume(its.node, values, v);
+        from = values, up = y - low;
+    }
+    for (i32 y = 0; y < ys; ++y)
+        for (i32 z = 0; z < xz; ++z)
+            for (i32 x = 0; x < xz; ++x) *out++ = from[v.index(x, up + y, z)];
+    scratch.release(mark);
 }
 
 // InterpolatedFunction.Sampler.fillCell: from the eight corners along z, along x, and up each column in equal steps, each
 // the one before plus the step.
 void ChunkCells::interpolate(u32 input, i32 column, i32 cell, float* out) const {
-    const i32 xz = plans_.cell_xz, x = column % across_, z = column / across_;
-    const float* p00 = grid_.column(input, chunk_x_, chunk_z_, x, z) + cell;
-    const float* p10 = grid_.column(input, chunk_x_, chunk_z_, x + 1, z) + cell;
-    const float* p01 = grid_.column(input, chunk_x_, chunk_z_, x, z + 1) + cell;
-    const float* p11 = grid_.column(input, chunk_x_, chunk_z_, x + 1, z + 1) + cell;
+    const i32 xz = plans_->cell_xz, x = column % across_, z = column / across_;
+    const float* p00 = grid_->column(input, chunk_x_, chunk_z_, x, z) + cell;
+    const float* p10 = grid_->column(input, chunk_x_, chunk_z_, x + 1, z) + cell;
+    const float* p01 = grid_->column(input, chunk_x_, chunk_z_, x, z + 1) + cell;
+    const float* p11 = grid_->column(input, chunk_x_, chunk_z_, x + 1, z + 1) + cell;
     const i32 layer = xz * xz;
     // Eight blocks of a layer at a time: two rows of four, or one of eight.
     for (i32 strip = 0; strip < layer; strip += 8) {
         const __m256i lane = _mm256_add_epi32(_mm256_set1_epi32(strip), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
         const __m256i shift = _mm256_set1_epi32(xz == 4 ? 2 : 3);
         const __m256 alpha_x =
-            _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(lane, _mm256_set1_epi32(xz - 1))), all(plans_.cell_xz_inv));
-        const __m256 alpha_z = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_srlv_epi32(lane, shift)), all(plans_.cell_xz_inv));
+            _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(lane, _mm256_set1_epi32(xz - 1))), all(plans_->cell_xz_inv));
+        const __m256 alpha_z = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_srlv_epi32(lane, shift)), all(plans_->cell_xz_inv));
         const auto mix = [](__m256 alpha, __m256 a, __m256 b) {
             return _mm256_add_ps(a, _mm256_mul_ps(alpha, _mm256_sub_ps(b, a)));
         };
@@ -1039,9 +1423,9 @@ void ChunkCells::interpolate(u32 input, i32 column, i32 cell, float* out) const 
             return mix(alpha_x, mix(alpha_z, all(p00[up]), all(p01[up])), mix(alpha_z, all(p10[up]), all(p11[up])));
         };
         const __m256 low = level(0), high = level(1);
-        const __m256 step = _mm256_mul_ps(_mm256_sub_ps(high, low), all(plans_.cell_y_inv));
+        const __m256 step = _mm256_mul_ps(_mm256_sub_ps(high, low), all(plans_->cell_y_inv));
         __m256 v = low;
-        for (i32 y = 0; y < plans_.cell_y; ++y) {
+        for (i32 y = 0; y < plans_->cell_y; ++y) {
             store(out + y * layer + strip, v);
             v = _mm256_add_ps(v, step);
         }

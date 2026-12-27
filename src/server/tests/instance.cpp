@@ -260,7 +260,7 @@ void Game::TestBlocks::empty_again(Game& g, const Box& box) {
             for (i32 sy = y0 >> 4; sy <= y1 >> 4; ++sy) {
                 // (Section by section: as a rule there is nothing in any.)
                 const world::Chunk* const c = g.world_.find(cx, cz);
-                if (!c || !(c->filled_sections >> (sy - (g.world_.min_y() >> 4)) & 1)) continue;
+                if (!c || !c->filled(static_cast<u32>(sy - (g.world_.min_y() >> 4)))) continue;
                 for (i32 y = std::max(y0, sy * 16); y <= std::min(y1, sy * 16 + 15); ++y)
                     for (i32 z = std::max(box.z0, cz * 16); z <= std::min(box.z1, cz * 16 + 15); ++z)
                         for (i32 x = std::max(box.x0, cx * 16); x <= std::min(box.x1, cx * 16 + 15); ++x)

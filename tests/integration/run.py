@@ -189,7 +189,7 @@ class Server:
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
         opts.update(args.pop("options", {}))
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
-        opts = {k: v for k, v in opts.items() if v is not None}     # (None: the server's own default)
+        opts = {k: v for k, v in opts.items() if v is not None}     # (None: the server's own default. True: a flag that has no value)
         self.tick = 1.0 / float(opts["tick-rate"])   # seconds a tick
         self.asks_ticks = opts.get("tick-on-ping") == "true"
         self.log = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False)
@@ -202,7 +202,7 @@ class Server:
         # would pass, and what was said would go with its log. (It means nothing to a build without them.)
         env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ}
         # stdin is the server's console: a pipe, so that a test can type on it.
-        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}" if v is None else f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
+        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}" if v is True else f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
                                      stdin=subprocess.PIPE, env=env, cwd=self.folder)
         deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
         pause = 0.002
@@ -963,9 +963,8 @@ def a_world_of_terrain_comes_back():
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         # The world says which structures it was made with (generate-structures: the ones the server
-        # made then), and has those ever after. A structure this server does not make cannot be left
-        # out of a world that has it - the chunks to come would end where the ones that are there
-        # begin - so such a world is not taken.
+        # made then), and has those ever after. A name that this server knows nothing of - of a pack
+        # that is gone, of a later version - is passed over: a world is not bound to its packs.
         with open(os.path.join(world, "world.json")) as f:
             meta = json.load(f)
         had = meta["generator"]["structures"]
@@ -974,11 +973,11 @@ def a_world_of_terrain_comes_back():
         meta["generator"]["structures"] = had + ["minecraft:sky_castle"]
         with open(os.path.join(world, "world.json"), "w") as f:
             json.dump(meta, f)
-        try:
-            Server(EXE, world=world).stop()
-            raise AssertionError("a world with a structure the server does not make was taken")
-        except RuntimeError as e:
-            assert "the world has the structure minecraft:sky_castle, which this server does not make" in str(e), e
+        srv = Server(EXE, world=world)
+        assert srv.stop() == 0, srv.read_log()
+        srv = None
+        with open(os.path.join(world, "world.json")) as f:
+            assert json.load(f)["generator"]["structures"] == had
     finally:
         if srv:
             srv.stop()

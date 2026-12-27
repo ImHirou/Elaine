@@ -196,6 +196,10 @@ def worlds_none_lies_where_anothers_files_are():
         while run_command(a, "execute in x:low if loaded 0 70 0")["said"] != [tr("commands.execute.conditional.pass")]:
             assert time.monotonic() < ends, "the chunk that was forced never came"
         assert said_one(a, "execute in x:low run setblock 0 300 0 stone") == tr("commands.setblock.success", 0, 300, 0)
+        assert "in this world lie" not in w.srv.read_log(), "a chunk of x:low was taken for lost"
+        _worlds_goes(a, "x:low", 0.5, 301.0, 0.5)
+        assert [a.block_at((0, y, 0)) for y in (-1, 0, 3, 4, 300, 320)] == \
+            [B["kVoidAir"], B["kBedrock"], B["kSandstone"], AIR, B["kStone"], B["kVoidAir"]], "a level that begins at nought"
         a.close()
         w.stop()
 
@@ -293,13 +297,13 @@ def worlds_a_pack_says_the_three_anew():
 
 @test()
 def worlds_one_that_is_wrong_keeps_the_server_from_starting():
-    """A world is made of its dimensions, for good: with one that is none, of a type there is not or as high as nothing here is the server does not
-    start, and says which file it is and what is wrong with it. Without that file it starts, and has no other than its own."""
+    """A world is made of its dimensions, for good: with one that is none, of a type there is not or that no world may be as high as the server does
+    not start, and says which file it is and what is wrong with it. Without that file it starts, and has no other than its own."""
     plain = WORLDS_PACK["x/dimension/arena.json"]
     with _PacksWorld() as w:
         for files, says in (({"x/dimension/a.json": {**plain, "type": "x:none"}}, "Failed to get element x:none from registry minecraft:dimension_type"),
                             ({"x/dimension/a.json": {"type": "minecraft:overworld", "generator": {"type": "x:swirl"}}}, "worldgen/chunk_generator]: x:swirl"),
-                            ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": _worlds_type(0, 128)}, "from 0 to 128")):
+                            ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": _worlds_type(0, 4080)}, "height")):
             log = _noise_refused(w, files)
             assert "Failed to load the data packs" in log and "data/x/dimension/a.json of file/p" in log and says in log, (says, log[-3000:])
         os.unlink(os.path.join(w.path, "datapacks", "p", "data", "x", "dimension", "a.json"))

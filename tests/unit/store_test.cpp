@@ -777,7 +777,7 @@ struct Stages final : ChunkGenerator {
         const u32 top = 2 + Hills::hash(cx, cz) % 5;
         for (u32 i = 0; i < top << 8; ++i) states[i] = static_cast<BlockState>(blk::kStone);
         out.sections[0].assign(out.alloc, states.data());
-        std::fill(std::begin(out.cells), std::end(out.cells), u16{0});
+        std::fill_n(out.cells, kMaxSections * 64, u16{0});
         for (auto& map : out.height) std::fill(std::begin(map), std::end(map), i16{0});
         made.fetch_add(1);
     }
@@ -808,7 +808,7 @@ struct Stages final : ChunkGenerator {
 
 using Place = std::pair<i32, i32>;
 
-std::vector<BlockState> blocks_of(const Section* sections) {
+std::vector<BlockState> blocks_of(const SectionRow& sections) {
     std::vector<BlockState> out;
     for (u32 si = 0; si < 2; ++si)
         for (u32 b = 0; b < Section::kVolume; ++b) out.push_back(sections[si].get(b));

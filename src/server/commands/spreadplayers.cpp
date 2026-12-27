@@ -80,7 +80,7 @@ struct Game::Assorted::Scatter {
         const world::Chunk* const c = w.find(x_ >> 4, z_ >> 4);
         if (!c) return false;
         const i32 bottom = w.min_y();
-        const i32 top = c->filled_sections ? bottom + 16 * (32 - std::countl_zero(c->filled_sections)) - 1 : bottom - 1;
+        const i32 top = bottom + 16 * (c->highest_filled() + 1) - 1;
         const auto at = [&](i32 y) {
             const u32 up = static_cast<u32>(y - bottom);
             return c->sections[up >> 4].get(world::Section::index(static_cast<u32>(x_ & 15), up & 15, static_cast<u32>(z_ & 15)));

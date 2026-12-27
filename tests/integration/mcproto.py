@@ -962,6 +962,7 @@ class Client:
         # client answers it (ClientPacketListener.handleChunkBatchFinished), asking for
         # chunks_per_tick more.
         self.chunks = ChunkCache()
+        self.heights = {}                      # by a dimension's name: (its lowest y, how many sections), where it is a data pack's
         self.chunk_center = None               # set_chunk_cache_center
         self.chunk_log: list[tuple] = []       # ("center", x, z) | ("batch", [positions]) | ("forget", x, z) in arrival order
         self.chunks_per_tick = 64.0
@@ -1183,13 +1184,13 @@ class Client:
             return None
         if pos in self._blocks.get(chunk, {}):
             return self._blocks[chunk][pos]
-        low, sections = self.heights()
+        low, sections = self.heights.get(self.dimension) or self.told_heights()
         if not 0 <= y - low < sections * 16:
             return BLOCK["kVoidAir"]
         held = self.chunks.of(chunk, sections)
         return chunk_block(held, x & 15, y, z & 15, low)
 
-    def heights(self) -> tuple[int, int]:
+    def told_heights(self) -> tuple[int, int]:
         """Where the level this client is in begins, and how many sections high it is: as its dimension type says - which this client was told, of a
         data pack's, and has itself of one of the jar's."""
         names = self.registries.get("minecraft:dimension_type", [])
@@ -2474,7 +2475,7 @@ class ChunkCache(dict):
     def __init__(self):
         super().__init__()
         self._parsed = {}
-        self._lower = {}       # ...and of(): the chunks of a dimension that is less high
+        self._lower = {}       # ...and of(): the chunks of a dimension of another height
 
     def put(self, pos: tuple, packet: bytes) -> None:
         super().__setitem__(pos, packet)
@@ -2492,6 +2493,7 @@ class ChunkCache(dict):
             return self[pos]
         if pos not in self._lower:
             self._lower[pos] = parse_chunk(Reader(self.raw(pos)), sections)
+        assert len(self._lower[pos]["sections"]) == sections, "a client whose dimensions change their heights is another client"
         return self._lower[pos]
 
     def raw(self, pos: tuple) -> bytes:
@@ -3750,7 +3752,7 @@ def _light_data(r: Reader) -> dict:
 
     def by_section(mask: int, arrays: list) -> dict:
         it = iter(arrays)
-        return {i: next(it) for i in range(64) if mask >> i & 1}
+        return {i: next(it) for i in range(mask.bit_length()) if mask >> i & 1}
     return {"sky_mask": sky_mask, "block_mask": block_mask, "empty_sky": empty_sky, "empty_block": empty_block,
             "sky": by_section(sky_mask, sky), "block": by_section(block_mask, block)}
 

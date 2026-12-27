@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/light_alone.hpp"
 
+#include "world/chunk_ways.hpp"
+
 #include <immintrin.h>
 
 #include <algorithm>
@@ -12,7 +14,9 @@ namespace world {
 
 namespace {
 
-constexpr i32 kLayers = static_cast<i32>(kMaxLightSections) * 16;
+// The layers there is room for, of the way S; and as many as a dimension of it has, where that is not all (chunk_ways.hpp).
+template <class S>
+constexpr i32 kLayers = static_cast<i32>(S::kLight) * 16;
 
 // A layer of the chunk, a bit a block: z << 4 | x.
 using Plane = __m256i;
@@ -39,8 +43,9 @@ struct alignas(32) Bits {
 };
 
 // Some of the layers.
+template <class S>
 struct Layers {
-    static constexpr u32 kWords = (kLayers + 63) / 64;
+    static constexpr u32 kWords = (kLayers<S> + 63) / 64;
     u64 w[kWords] = {};
 
     void set(i32 y) { w[y >> 6] |= u64{1} << (y & 63); }
@@ -119,43 +124,50 @@ void where(const Section& s, Bits* out, Is&& is) {
     }
 }
 
+// (Of an ordinary chunk 247 KB. Of the tallest there is 2.4 MB, of which only what its dimension has is looked at.)
+template <class S>
 struct Work {
-    Plane open[kLayers];      // where light can go
-    Plane lit[kLayers];       // what has its level
-    Plane level[kLayers][4];  // the levels, a plane a bit
+    static constexpr i32 kMost = kLayers<S>;
+    Plane open[kMost];      // where light can go
+    Plane lit[kMost];       // what has its level
+    Plane level[kMost][4];  // the levels, a plane a bit
     // The blocks of the level at hand, and of the one below it: from the layer under the lowest on.
-    Plane now[kLayers + 2], next[kLayers + 2];
-    Plane shine[kLayers][4];   // how brightly each block shines by itself, a plane a bit
-    Bits shut[6][kLayers];     // the blocks light does not leave in a direction: their faces and those beside them close the gap
-    Bits begins[kLayers + 1];  // the columns in which the open sky begins
-    u32 have_open;             // the light sections `open` is of
+    Plane now[kMost + 2], next[kMost + 2];
+    Plane shine[kMost][4];   // how brightly each block shines by itself, a plane a bit
+    Bits shut[6][kMost];     // the blocks light does not leave in a direction: their faces and those beside them close the gap
+    Bits begins[kMost + 1];  // the columns in which the open sky begins
+    typename S::Mask have_open;  // the light sections `open` is of
 };
 
+template <class S>
 class Alone {
+    using Layers = world::Layers<S>;
+
   public:
-    Alone(Chunk& c, const Layout& l, ChunkArena& arena, Work& w) : c_(c), l_(l), arena_(arena), w_(w) {
-        w_.have_open = 0;
+    Alone(typename S::Chunk& c, const Layout& l, ChunkArena& arena, Work<S>& w)
+        : c_(c), l_(l), arena_(arena), w_(w), layers_(static_cast<i32>(S::light_sections(l.sections)) * 16) {
+        w_.have_open = {};
         const i32 sections = static_cast<i32>(l.sections);
         for (i32 si = 0; si < sections; ++si) {
             if (c.sections[si].only_air()) continue;
-            stores_ |= 7u << si;  // (light section si + 1, and those under and over it)
+            stores_ |= S::three(static_cast<u32>(si));  // (light section si + 1, and those under and over it)
             facts_[si] = facts_of(c.sections[si]);
             shaped_ |= (facts_[si] & kShaped) != 0;
         }
         // Under a section that stores no light and lies below one that does it is as light as at the bottom of that one, and
         // light comes from there into the chunks around (LightEngine::sky_propagate_from_empty_sections). What floats is
         // left to who follows the light from block to block: the islands of the end, and nothing else that is generated.
-        if (l.has_skylight && (stores_ & (stores_ + 1))) stores_ = 0;
+        if (l.has_skylight && !S::grounded(stores_)) stores_ = {};
         c.lit_alone = stores_;
-        if (stores_ && shaped_) shut_faces();
+        if (S::any(stores_) && shaped_) shut_faces();
     }
 
     void sky() {
         // Where the sky begins in each column, and in the column where it begins highest: over that everything is lit.
         const i32 base = -1 - (l_.min_section - 1) * 16 +
                          l_.min_y;  // (Chunk::sky_sources counts from under the world; a layer from a section lower)
-        i32 lowest = kLayers, highest = 0;
-        std::memset(w_.begins, 0, sizeof w_.begins);
+        i32 lowest = layers(), highest = 0;
+        std::memset(w_.begins, 0, static_cast<usize>(layers() + 1) * sizeof(Bits));
         for (u32 i = 0; i < 256; ++i) {
             const u32 raw = c_.sky_sources.get(i);
             const i32 y =
@@ -176,7 +188,7 @@ class Alone {
             begin.set(y);
         }
         // (Its lowest layer above them has neighbours beside it that are none of it only below.)
-        if (highest < kLayers && stores(highest)) {
+        if (highest < layers() && stores(highest)) {
             w_.lit[highest] = w_.now[highest + 1] = all();
             begin.set(highest);
         }
@@ -203,16 +215,23 @@ class Alone {
             }
         }
         if (!some) {
-            for (u32 left = stores_; left; left &= left - 1) c_.block[std::countr_zero(left)].v = 1;
+            S::each(stores_, [&](u32 li) { c_.block[li].v = 1; });
             return;
         }
         clear();
-        flood({}, 15, shining, kLayers);
-        write(c_.block, kLayers);
+        flood({}, 15, shining, layers());
+        write(c_.block, layers());
     }
 
   private:
-    bool stores(i32 y) const { return stores_ >> (y >> 4) & 1; }
+    // How many layers there are: of an ordinary chunk a number the compiler knows.
+    i32 layers() const {
+        if constexpr (S::kTall)
+            return layers_;
+        else
+            return kLayers<S>;
+    }
+    bool stores(i32 y) const { return S::has(stores_, static_cast<u32>(y >> 4)); }
     Plane shines(i32 y, u32 level) const {
         Plane p = all();
         for (u32 bit = 0; bit < 4; ++bit) p = level >> bit & 1 ? both(p, w_.shine[y][bit]) : without(p, w_.shine[y][bit]);
@@ -221,11 +240,11 @@ class Alone {
     // (A section that stores no light lets none through: there is nowhere to write it to.)
     const Plane& open(i32 y) {
         const u32 li = static_cast<u32>(y) >> 4;
-        if (!(w_.have_open >> li & 1)) {
-            w_.have_open |= 1u << li;
+        if (!S::has(w_.have_open, li)) {
+            S::add(w_.have_open, li);
             Plane* const out = &w_.open[li * 16];
-            if (!(stores_ >> li & 1) || li == 0 || li > l_.sections) {
-                std::fill_n(out, 16, stores_ >> li & 1 ? all() : none());
+            if (!S::has(stores_, li) || li == 0 || li > l_.sections) {
+                std::fill_n(out, 16, S::has(stores_, li) ? all() : none());
             } else {
                 Bits layers[16];
                 where(c_.sections[li - 1], layers, [](BlockState s) { return opacity(s) == 1; });
@@ -235,12 +254,12 @@ class Alone {
         return w_.open[y];
     }
     void clear() {
-        std::fill_n(w_.now, kLayers + 2, none());
-        for (u32 left = stores_; left; left &= left - 1) {
-            const usize y = static_cast<usize>(std::countr_zero(left)) * 16;
+        std::fill_n(w_.now, layers() + 2, none());
+        S::each(stores_, [&](u32 li) {
+            const usize y = usize{li} * 16;
             std::fill_n(&w_.lit[y], 16, none());
             std::fill_n(&w_.level[y][0], 64, none());
-        }
+        });
     }
 
     // From the brightest level down: the blocks of `now` give the next one to those beside them that have none yet, and
@@ -251,7 +270,7 @@ class Alone {
             if (shining) look.add(shining[level]);
             Layers found;
             look.each([&](i32 y) {
-                if (y >= below || y >= kLayers || !stores(y)) return;
+                if (y >= below || y >= layers() || !stores(y)) return;
                 const Plane here = w_.now[y + 1], under = w_.now[y], over = w_.now[y + 2];
                 Plane p;
                 if (LIKELY(!shaped_)) {
@@ -262,7 +281,7 @@ class Alone {
                     p = either(either(to_west(leaves(here, kWest, y)), to_east(leaves(here, kEast, y))),
                                either(to_north(leaves(here, kNorth, y)), to_south(leaves(here, kSouth, y))));
                     if (y > 0) p = either(p, leaves(under, kUp, y - 1));
-                    if (y + 1 < kLayers) p = either(p, leaves(over, kDown, y + 1));
+                    if (y + 1 < layers()) p = either(p, leaves(over, kDown, y + 1));
                 }
                 if (any(p)) p = both(p, open(y));
                 if (shining && (shining[level].w[y >> 6] >> (y & 63) & 1)) p = either(p, shines(y, level));
@@ -286,18 +305,17 @@ class Alone {
 
     // The light sections' layers. From the layer `full` on every block has all the light there is.
     void write(LightLayer* out, i32 full) {
-        for (u32 left = stores_; left; left &= left - 1) {
-            const u32 li = static_cast<u32>(std::countr_zero(left));
+        S::each(stores_, [&](u32 li) {
             const i32 y0 = static_cast<i32>(li) * 16;
             if (y0 >= full) {
                 out[li].v = 17 + 15;
-                continue;
+                return;
             }
             bool some = full < y0 + 16;
             for (i32 y = y0; y < y0 + 16 && !some; ++y) some = any(w_.lit[y]);
             if (!some) {
                 out[li].v = 1;  // (a layer there is, without any light in it)
-                continue;
+                return;
             }
             u8* const bytes = static_cast<u8*>(arena_.alloc(LightLayer::kBytes));
             for (i32 y = 0; y < 16; ++y) {
@@ -315,7 +333,7 @@ class Alone {
                                                                                  _pdep_u64(rows[3][z], 0x8888888888888888ull));
             }
             out[li].v = reinterpret_cast<uintptr_t>(bytes);
-        }
+        });
     }
 
     BlockState state(i32 x, i32 y, i32 z) const {  // y: a layer
@@ -326,7 +344,7 @@ class Alone {
     // Stairs, slabs, a layer of snow: where two faces close the gap between two blocks no light goes through, whatever
     // the blocks let through.
     void shut_faces() {
-        std::memset(w_.shut, 0, sizeof w_.shut);
+        for (Bits(&d)[kLayers<S>] : w_.shut) std::memset(d, 0, static_cast<usize>(layers()) * sizeof(Bits));
         for (u32 si = 0; si < l_.sections; ++si) {
             if (!(facts_[si] & kShaped)) continue;
             Bits layers[16];
@@ -349,24 +367,27 @@ class Alone {
         }
     }
 
-    Chunk& c_;
+    typename S::Chunk& c_;
     const Layout& l_;
     ChunkArena& arena_;
-    Work& w_;
-    u32 stores_ = 0;  // light sections: those that hold light for the sake of the chunk's own blocks
-    u8 facts_[kMaxSections] = {};
+    Work<S>& w_;
+    const i32 layers_;
+    typename S::Mask stores_ = {};  // light sections: those that hold light for the sake of the chunk's own blocks
+    u8 facts_[S::kSections] = {};
     bool shaped_ = false;
 };
 
 }  // namespace
 
 void light_alone(Chunk& c, const Layout& l, ChunkArena& arena) {
-    thread_local std::unique_ptr<Work> work;
-    if (!work) work = std::make_unique<Work>();
-    Alone alone(c, l, arena, *work);
-    if (c.lit_alone == 0) return;
-    if (l.has_skylight) alone.sky();
-    alone.block();
+    with_way(l.sections, [&]<class S>(S) {
+        thread_local std::unique_ptr<Work<S>> work;
+        if (!work) work = std::make_unique<Work<S>>();
+        Alone<S> alone(S::of(c), l, arena, *work);
+        if (!S::any(S::of(c).lit_alone)) return;
+        if (l.has_skylight) alone.sky();
+        alone.block();
+    });
 }
 
 }  // namespace world

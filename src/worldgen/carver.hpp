@@ -18,6 +18,7 @@
 #include <span>
 #include <vector>
 
+#include "world/bits.hpp"
 #include "worldgen/climate.hpp"
 #include "worldgen/terrain.hpp"
 
@@ -29,7 +30,7 @@ struct CarvingMask {
     // layer, which is never carved - nor are the seven under the top (protectedBlocksOnTop, of a
     // chunk that is not being upgraded).
     i32 min_y = 0, max_y = 0, column = 0, bits = 0;
-    u64 words[(256 * (settings::kMaxLevelHeight - 8) + 63) / 64];
+    u64 words[(256 * (static_cast<i32>(world::kMostSections) * 16 - 8) + 63) / 64];  // (of a lower world the first `bits`)
 
     // Empty, for a chunk of `world`.
     void begin(const NoiseWorld& world);
