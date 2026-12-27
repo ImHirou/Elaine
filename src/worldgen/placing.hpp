@@ -36,7 +36,6 @@ constexpr i32 kData2d[6] = {-1, -1, 2, 0, 1, 3};
 constexpr u32 kClockwise[6] = {0, 0, kEast, kWest, kNorth, kSouth};
 
 inline bool in(const u64* set, u32 state) { return set[state >> 6] >> (state & 63) & 1; }
-inline bool has(const u64 biomes[2], u32 biome) { return (biomes[biome >> 6] >> (biome & 63)) & 1; }
 inline bool is_block(u16 state, u16 of) { return world::block_of(state) == world::block_of(of); }
 
 // BlockState.rotate, BlockState.mirror
@@ -68,18 +67,18 @@ inline i32 sea_level(const StartContext& ctx) { return ctx.ground ? ctx.ground->
 inline i32 first_occupied(StartContext& ctx, i32 x, i32 z, u8 heightmap) { return base_height(ctx, x, z, heightmap) - 1; }
 
 // Structure.GenerationContext.couldStructureExistInColumn
-inline bool could_exist_in_column(StartContext& ctx, const u64* biomes, i32 x, i32 z, i32 min_y, i32 max_y) {
+inline bool could_exist_in_column(StartContext& ctx, base::BitView biomes, i32 x, i32 z, i32 min_y, i32 max_y) {
     return ctx.any_biome || ctx.climate.could_exist_in_column(biomes, x, z, min_y, max_y);
 }
 // Structure.GenerationContext.couldValidBiomeExistOnTopOfChunkCenter
-inline bool could_exist_on_chunk_centre(StartContext& ctx, const u64* biomes) {
+inline bool could_exist_on_chunk_centre(StartContext& ctx, base::BitView biomes) {
     return could_exist_in_column(ctx, biomes, ctx.cx * 16 + 8, ctx.cz * 16 + 8, ctx.world.level_min_y() - 1,
                                  ctx.world.level_min_y() + ctx.world.level_height() - 1);
 }
 
 // Structure.GenerationContext.isValidBiome: the biome of the cell the place is in.
-inline bool valid_biome(StartContext& ctx, const u64* biomes, i32 x, i32 y, i32 z) {
-    return ctx.any_biome || has(biomes, ctx.climate.biome(x >> 2, y >> 2, z >> 2));
+inline bool valid_biome(StartContext& ctx, base::BitView biomes, i32 x, i32 y, i32 z) {
+    return ctx.any_biome || biomes.has(ctx.climate.biome(x >> 2, y >> 2, z >> 2));
 }
 
 // StructurePiece.getRandomHorizontalDirection

@@ -276,6 +276,7 @@ def packs_a_line_that_names_what_they_hold_waits_whoever_typed_it():
         b.send("player_loaded")
         _packs_hear(a, b, ticks=4)
         make_op(srv, b, "Bob")
+        settle(a, b)  # (she is told of it as well)
         _packs_write(srv.world, "p", {"a/function/which.mcfunction": ['tellraw @a "old"']})
         _packs_ask(a, "reload", "datapack list available", answers=2)
         rcon = _RconClient(port).login()
@@ -333,8 +334,11 @@ def packs_a_line_goes_along_through_a_portal(srv: Server):
     d.close()
     srv.wait_log("Dora left", since=since, clients=(b,))
     _packs_until(lambda: any(isinstance(m, dict) and m.get("translate") == "commands.schedule.created.function" for m in a.said(mark)), "Alice was answered", a, b)
-    srv.wait_log("Dora has left, and this is not done: /schedule function zz:zzz 999s", since=since)
+    # (Or the packs were there before she had left, on a machine that had them read by then: then hers was done, and ahead of that.)
+    undone, hers = "Dora has left, and this is not done: /schedule function zz:zzz 999s", "[Dora: Scheduled function"
+    _packs_until(lambda: any(line in srv.read_log()[since:] for line in (undone, hers)), "Dora's line had its end", a, b)
     done = srv.read_log()[since:]
+    assert undone in done or done.index(hers) < done.index("Dora left"), done
     assert "Loaded 7 functions" in done, done
 
     # ---- the same pack again: what is said on the console behind it does not wait for its end, where that is further than two seconds (as

@@ -91,6 +91,7 @@ def record(p) -> dict:
 
     p.console("scoreboard objectives add enchant dummy")
     p.console("difficulty normal")
+    p.console("gamerule natural_health_regeneration false")     # (it comes with a count of ticks that is no step's)
 
     if "enchant_told" in out:
         for kind in ("enchantment", "damage_type"):
@@ -244,6 +245,7 @@ def record(p) -> dict:
         a.send("use_item", mc.varint(0) + mc.varint(2) + struct.pack(">ff", -90.0, 0.0))
         p.run(1)
         turned = sorted(e.faced[0] for e in of_type(b, "kArrow"))
+        turned = [round((t - turned[2]) / 7) for t in turned]       # (each goes a little beside its way, by what is drawn)
         steps.append(("a crossbow for five", {"loaded": loaded, "turned": turned}))
         for level in (1, 2):
             clear()
@@ -353,6 +355,7 @@ def record(p) -> dict:
                 p.console("team remove probes")
     clear()
     p.console("scoreboard objectives remove enchant")
+    p.console("gamerule natural_health_regeneration true")
     p.console(f"gamemode creative {a.name}")
     p.console(f"gamemode creative {b.name}")
     return out

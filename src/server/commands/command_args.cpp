@@ -1428,7 +1428,7 @@ bool parse_feature(std::string_view line, u32& cursor, std::string& name, i32& r
     word.skip_whitespace();
     const u32 from = word.at;
     if (Error none; read_identifier(word, name, none) && word.at != from) {
-        const u32 found = name.starts_with("minecraft:") ? worldgen::find_feature(std::string_view(name).substr(10)) : ~0u;
+        const u32 found = worldgen::find_feature(name);
         if (found == ~0u) {
             err = here(word, tr("argument.resource_or_id.no_such_element").arg(name).arg("minecraft:worldgen/feature"));
             return false;

@@ -35,6 +35,13 @@ same from run to run, user cycles up to 1.8 times as many where somebody else ha
 What reaches from one chunk into another - features - is done in `ChunkGenerator::decorate`, an area of sixteen chunks a
 task, in the order of `world/gen_pipeline.hpp`; a change there is held to `tests/unit/gen_pipeline_test.cpp` (the same
 chunks the long way, by any order of requests, with what is kept thrown away at random).
+**What can grow**: a data pack brings rows of nearly every table (`docs/data-packs-design.md`, 4), so these are reached by a base (`base::Rows`, `docs/conventions/data-packs.md`, "By a base"): read as an array is,
+with `std::size` for how many there are - the constants beside them (`kStructureCount`, `noise::kCount`, `preset::kCount`) are the jar's own, for a `static_assert` and for what is a constant of the program, as `jar::kPresets` is. What stays a constant is what
+goes by a block or a state, and what only the code names (`WORLDGEN` in `tools/mcgen/gen_live.py`). **A new table is entered there with the change that brings it**, or no pack can have a row of it. A loop that writes blocks takes the base ahead of it (`const auto rows = wg::kX;`): the compiler cannot
+know that a store does not move it. **What is worked out of rows is worked out for a world** and never `static`, for a world is made when the rows
+are what they stay: `Generation` (`generation.hpp`: the climate's index, the surface's rule by biome, the flowers' noises), which a `NoiseWorld` has of its preset, and what the world itself holds (`CellPlans`, its noises). What a thread keeps of a world from one call to the next it keeps by
+`NoiseWorld::number()`, never by its address. **A set** - of biomes, of structures, of a step's features - says how many words it has: `base::BitView` in a row, `base::Bits` where it is held (`base/bits.hpp`); nothing is two words, or sixty-four, and a number beyond a set's words is not in it. `tests/unit/worldgen_rows_test.cpp`
+has rows of a pack's kind made by hand - biomes from 140 on, structure 200 among forty of its set - and holds the chunks to what they were. Names - of structures, their tags, pools, templates, features - are identifiers in full (`worldgen::is_named` takes one without a namespace for vanilla's).
 **Features** (`feature.*`, `region.*`): what a biome puts into a chunk is tables (`tools/mcgen/gen_features.py`, from the jar's
 `placed_feature/` and `feature/` and from `features.json` - the one order vanilla sorts all biomes' features into, which seeds
 each feature's random source); what a kind of placement or a type of feature *does* is a function written from its class.

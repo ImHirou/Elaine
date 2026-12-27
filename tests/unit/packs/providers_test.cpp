@@ -969,7 +969,7 @@ TEST(PackProviders, StructureTagsAreTheTablesOfTheGenerator) {
         const std::string name(worldgen::structure_tag_name(i));
         std::vector<u16> own;
         ASSERT_TRUE(worldgen::structure_tag(name, own));
-        const proto::Tags::Tag* const its = proto::Tags::of_the_jar().find("minecraft:worldgen/structure", "minecraft:" + name);
+        const proto::Tags::Tag* const its = proto::Tags::of_the_jar().find("minecraft:worldgen/structure", name);
         ASSERT_NE(its, nullptr) << name;
         EXPECT_TRUE(std::ranges::equal(its->members, own)) << name;
     }

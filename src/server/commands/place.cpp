@@ -28,9 +28,6 @@ namespace {
 Text tr(std::string_view key) { return Text::translatable(key); }
 Text told(Text what, BlockPos at) { return std::move(what).arg(at.x).arg(at.y).arg(at.z); }
 
-// The name in the default namespace, without that; nothing of another namespace, in which there is nothing.
-std::string_view own_name(std::string_view id) { return id.starts_with("minecraft:") ? id.substr(10) : std::string_view(); }
-
 // ChunkPos.rangeClosed: x by x, and so z by z.
 template <class F>
 void each_chunk(i32 x0, i32 z0, i32 x1, i32 z1, F&& f) {
@@ -82,7 +79,7 @@ i32 Game::Land::place_feature(Invocation& in) {
 i32 Game::Land::place_jigsaw(Invocation& in) {
     Game& g = in.game;
     const std::string& name = in.value("pool")->text;
-    const u32 pool = worldgen::find_pool(own_name(name));
+    const u32 pool = worldgen::find_pool(name);
     if (pool == ~0u) return in.fail(tr("commands.place.jigsaw.invalid").arg(name));
     BlockPos at;
     if (!placed_at(in, "position", at)) return 0;
@@ -96,7 +93,7 @@ i32 Game::Land::place_jigsaw(Invocation& in) {
 i32 Game::Land::place_structure(Invocation& in) {
     Game& g = in.game;
     const std::string& name = in.value("structure")->text;
-    const u32 structure = worldgen::find_structure(own_name(name));
+    const u32 structure = worldgen::find_structure(name);
     if (structure == ~0u) return in.fail(tr("commands.place.structure.invalid").arg(name));
     BlockPos at;
     if (!placed_at(in, "pos", at)) return 0;

@@ -38,12 +38,12 @@ def _enchant_pig(a: Client, more: str = ""):
 
 def _enchant_holds(a: Client, stack: str, slot: str = "weapon.mainhand") -> None:
     run_command(a, f"item replace entity @s {slot} with {stack}")
-    settle(a, ticks=24)         # (an arm that holds something else has to rest)
+    collect(a, 24)              # (an arm that holds something else has to rest)
 
 
 def _enchant_hits(a: Client, target: int) -> None:
     a.send_together(("attack", varint(target)), ("punch",))
-    settle(a, ticks=4)
+    collect(a, 4)
 
 
 def _enchant_so(a: Client, asks: str) -> bool:
@@ -98,6 +98,7 @@ def enchant_a_hit_does_what_the_pack_says():
         assert before - _enchant_health(a) == 3.0, "one point, and what three is more: it is within the cooldown of the hit"
         types = [e[1] for e in a.damage_events[mark:] if e[0] == pig.id]
         assert types == [mc.DAMAGE_TYPE["minecraft:player_attack"]], (types, "of a hit within another's cooldown nobody is told")
+        settle(a, ticks=24)
         run_command(a, "damage @e[tag=it,limit=1] 5 x:mine")
         settle(a, ticks=24)
         assert a.damage_events[-1][1] == len(mc.DAMAGE_TYPE), a.damage_events[-1]
@@ -107,8 +108,14 @@ def enchant_a_hit_does_what_the_pack_says():
 @test()
 def enchant_one_of_the_jars_is_what_a_pack_makes_of_it():
     """A pack's `sharpness` is another: a sword with it hits as one without, and is on fire with every hit. The jar's `smite`, which nobody has
-    touched, adds what it always did - though the hook asks the files now. A filter takes `knockback` away: no stack has it any more."""
-    files = {"minecraft/enchantment/sharpness.json": _enchant(_enchant_after({"type": "ignite", "duration": 5}))}
+    touched, adds what it always did - though the hook asks the files now. A filter takes `knockback` away, and the pack says the two tags
+    without it that name it - else they were none, and the server would not start -: no stack has it any more. (Two loot tables of the jar's name
+    it as well. They are left out and named, where a vanilla server does not start.)"""
+    left = [name for name in ENCHANTMENT if name != "minecraft:knockback"]
+    treasure = {"minecraft:" + name for name in ("binding_curse", "vanishing_curse", "frost_walker", "mending", "soul_speed", "swift_sneak", "wind_burst")}
+    files = {"minecraft/enchantment/sharpness.json": _enchant(_enchant_after({"type": "ignite", "duration": 5})),
+             "minecraft/tags/enchantment/tooltip_order.json": {"replace": True, "values": left},
+             "minecraft/tags/enchantment/non_treasure.json": {"replace": True, "values": [name for name in left if name not in treasure]}}
     with _PacksWorld() as w:
         a, _ = _enchant_world(w, files, ["^enchantment/knockback"], gamemode="survival")
         x, y, z = SPAWN
@@ -124,6 +131,45 @@ def enchant_one_of_the_jars_is_what_a_pack_makes_of_it():
         assert took == {"plain": (1.0, False), "sharpness": (1.0, True), "smite": (6.0, False)}, took
         said = run_command(a, "give @s stick[enchantments={knockback:2}]")["said"]
         assert "commands.give" not in json.dumps(said), said
+        w.stop()
+
+
+@test()
+def enchant_a_filter_that_takes_what_the_jar_goes_by_stops_the_start():
+    """A filter takes `knockback` away and nothing else: a tag that names it is none, and what a mob's things are enchanted with is that tag. No
+    pack says what that file does, so the server does not start, and says which file it is. (Vanilla does not either.)"""
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {}, ["^enchantment/knockback"])
+        try:
+            w.start()
+        except RuntimeError as e:
+            said = str(e)
+            assert "server exited with 1" in said and "Failed to load the data packs: data/minecraft/enchantment_provider/mob_spawn_equipment.json of vanilla" in said, said[-2000:]
+        else:
+            raise AssertionError("it started")
+
+
+@test()
+def enchant_a_blast_loses_nothing_of_what_drops_by_twenties():
+    """What a blast's blocks drop is gathered in stacks of sixteen. Of one that dropped as twenty the four too many go over into what
+    comes behind it (ItemEntity.merge with a limit of 16: its delta is below nought then), and are not lost."""
+    twenty = _loot_one("minecraft:stick", modifier={"type": "minecraft:set_count", "count": 20})
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, {"minecraft/loot_table/blocks/dirt.json": twenty})
+        x, y, z = (math.floor(v) for v in SPAWN)
+        run_command(a, "scoreboard objectives add n dummy")
+        run_command(a, "gamerule tnt_explosion_drop_decay false")
+        run_command(a, f"fill {x + 1} {y + 20} {z} {x + 4} {y + 20} {z} dirt")
+        run_command(a, f"summon tnt {x + 3} {y + 22} {z + 0.5} {{fuse:1,NoGravity:1b}}")
+        collect(a, 5)
+        run_command(a, "scoreboard players set gone n 0")
+        for i in range(1, 5):
+            run_command(a, f"execute if block {x + i} {y + 20} {z} air run scoreboard players add gone n 1")
+        assert _packs_score(a, "gone") == 4, _packs_score(a, "gone")
+        run_command(a, "execute as @e[type=item] store result score @s n run data get entity @s Item.count")
+        run_command(a, "scoreboard players set all n 0")
+        run_command(a, "scoreboard players operation all n += @e[type=item] n")
+        assert _packs_score(a, "all") == 80, (_packs_score(a, "all"), "four times twenty")
         w.stop()
 
 
@@ -181,8 +227,8 @@ def enchant_a_shot_carries_what_its_bow_says():
         a, _ = _enchant_world(w, files, gamemode="survival")
         x, y, z = (int(v) for v in SPAWN)
         run_command(a, f"setblock {x + 5} {y + 1} {z} stone")
-        run_command(a, "give @s arrow 9")
         _enchant_holds(a, 'bow[enchantments={"x:gilds":1}]')
+        run_command(a, "give @s arrow 9")
 
         def shoot(pitch: float = 0.0) -> None:
             a.send("move_player_rot", struct.pack(">ffB", -90.0, pitch, 1))
@@ -236,7 +282,7 @@ def enchant_what_it_does_has_an_end():
             run_command(a, f'summon pig {x + 3} {y} {z} {{NoGravity:1b,Invulnerable:1b,equipment:{{chest:{{id:"stick",components:{{enchantments:{{"x:{name}":1}}}}}}}}}}')
             collect(a, 10)
         assert w.srv.read_log().count("takes more than there is for it in a tick") == 1, w.srv.read_log()[-3000:]
-        assert 1000 <= _packs_score(a, "n") and _packs_score(a, "n") % 1000 == 0, "a function is cut where max_command_sequence_length says"
+        assert 999 <= _packs_score(a, "n") and _packs_score(a, "n") % 999 == 0, "a function is cut where max_command_sequence_length says: it is one of a thousand itself"
         run_command(a, "kill @e[type=!player]")
         collect(a, 30)
         run_command(a, f"tp @s {x} {y} {z} -90 0")
@@ -283,9 +329,9 @@ def enchant_the_jars_own_go_on_where_a_packs_end():
             assert _entity_tag(a, "Bob", "Health") == "20.0f"
             run_command(a, "damage Bob 10 generic")
             return 20.0 - float(_entity_tag(a, "Bob", "Health").rstrip("f"))
-        run_command(a, "item replace entity Bob armor.feet with " + _enchant_with("keeps", protection=4))
+        run_command(a, "item replace entity Bob armor.feet with " + _enchant_with("keeps", item="iron_boots", protection=4))
         assert abs(lost() - 8.4) < 1e-4, "sixteen of a hundred less"
-        run_command(a, "item replace entity Bob armor.feet with " + _enchant_with("keeps", "heavy", protection=4))
+        run_command(a, "item replace entity Bob armor.feet with " + _enchant_with("keeps", "heavy", item="iron_boots", protection=4))
         settle(a, b, ticks=20)
         assert "takes more than there is for it in a tick" in w.srv.read_log()
         for _ in range(3):
@@ -333,7 +379,7 @@ def enchant_a_mob_is_itself_behind_a_blow_that_did_nothing():
         x, y, z = SPAWN
         run_command(a, "tick freeze")
         run_command(a, "difficulty normal")
-        run_command(a, "item replace entity @s armor.chest with " + _enchant_with("safe"))
+        run_command(a, "item replace entity @s armor.chest with " + _enchant_with("safe", item="iron_chestplate"))
         step_game(a, 24)        # (a MeleeAttackGoal looks for the first time then)
         run_command(a, f'summon item {x + 2} {y} {z} {{Item:{{id:"stick"}},PickupDelay:32767}}')
         bear = _mob(a, "kPolarBear", f'summon polar_bear {x + 1.5} {y} {z} {{{NO_SPEED},{_hurt_by("Alice")},Tags:["it"],{_enchant_wears("mainhand", "clears")}}}')
@@ -427,17 +473,19 @@ def enchant_each_hook_of_a_hit():
         def wears(*names: str) -> tuple:
             """What ten points take of her in this, and what armor it is."""
             run_command(a, "effect give @s instant_health 1 9")
-            _enchant_holds(a, _enchant_with(*names) if names else "stick", "armor.chest")
+            _enchant_holds(a, _enchant_with(*names, item="iron_chestplate") if names else "iron_chestplate", "armor.chest")
             run_command(a, "damage @s 10 generic")
             return 20.0 - _enchant_health(a, "@s"), said_one(a, "attribute @s armor get")["with"][-1]
-        assert [wears(), wears("damage_protection"), wears("damage_immunity"), wears("attributes")] == [(10.0, 0.0), (2.0, 0.0), (0.0, 0.0), (10.0, 3.0)]
+        assert [wears(), wears("damage_protection"), wears("damage_immunity"), wears("attributes")] == [(10.0, 6.0), (2.0, 6.0), (0.0, 6.0), (10.0, 9.0)]
         run_command(a, "item replace entity @s armor.chest with air")
+        run_command(a, "tp @s ~ ~ ~ -90 0")         # (an enchantment throws the way she looks)
 
         def hits(stack: str, armor: float = 0.0, up: float = 0.0) -> tuple:
             """What it takes of a pig, and how far that is thrown."""
             pig = _mob(a, "kPig", f'summon pig {x + 1.5} {y} {z} {{Tags:["it"],Health:200f,attributes:[{{id:"minecraft:max_health",base:200d}},{NO_SPEED_ATTRIBUTE},{{id:"minecraft:armor",base:{armor}d}}]}}')
             _enchant_holds(a, stack)
             if up:
+                collect(a, 16)      # (a mace takes a second and two thirds)
                 for height, stands in ((up, 0), (0.5, 0)):
                     a.send("move_player_pos", struct.pack(">dddB", x, y + height, z, stands))
                     settle(a, ticks=1)
@@ -479,7 +527,10 @@ def enchant_each_hook_of_a_death():
 
         def points() -> int:
             """What she has picked up."""
-            settle(a, ticks=30)
+            for _ in range(30):         # (an orb at a time, and each has to come)
+                collect(a, 4)
+                if not of_type(a, "kExperienceOrb"):
+                    break
             had = [said_one(a, f"experience query @s {what}")["with"][1] for what in ("levels", "points")]
             for what in ("levels", "points"):
                 run_command(a, f"experience set @s 0 {what}")
@@ -531,15 +582,15 @@ def enchant_each_hook_of_a_shot():
         def loaded() -> int:
             said = run_command(a, "data get entity @s SelectedItem.components.minecraft:charged_projectiles")["said"][0]
             return shown(said["with"][-1]).count("minecraft:arrow") if said.get("translate", "").endswith("query") else 0
-        for names, arrows in ((("projectile_count",), 1), (("projectile_count", "projectile_spread"), 3)):
+        for names, least, most in ((("projectile_count",), 0, 2), (("projectile_count", "projectile_spread"), 26, 32)):       # (twenty degrees to each side, in 256ths)
             draws(_enchant_with(*names, item="crossbow"), 30)
             action(a, 6)
             collect(a, 2)
             assert loaded() == 3, names
             a.send("use_item", varint(0) + varint(2) + struct.pack(">ff", -90.0, 0.0))
             collect(a, 2)
-            turned = {e.faced[0] for e in of_type(a, "kArrow").values()}
-            assert len(turned) == arrows, (names, turned)
+            turned = [e.faced[0] for e in of_type(a, "kArrow").values()]
+            assert len(turned) == 3 and least <= max(turned) - min(turned) <= most, (names, turned)
         draws("crossbow", 10)
         assert loaded() == 0
         draws(_enchant_with("time", item="crossbow"), 10)
@@ -695,10 +746,10 @@ def enchant_thorns_answer_an_arrow(srv: Server):
     change_mode(a, "gamemode survival")
     run_command(a, "tick unfreeze")
     run_command(a, f"tp @s {x} {y} {z}")
-    run_command(a, "give @s arrow 9")
     _mob(a, "kHusk", f'summon husk {x + 4} {y} {z} {{Health:200f,equipment:{{chest:{{id:"iron_chestplate",components:{{enchantments:{{thorns:7}}}}}}}},'
          f'attributes:[{{id:"minecraft:max_health",base:200d}},{ENCHANT_STILL}]}}')
     _enchant_holds(a, "bow")
+    run_command(a, "give @s arrow 9")
     a.send("move_player_rot", struct.pack(">ffB", -90.0, 5.0, 1))
     a.send("use_item", varint(0) + varint(1) + struct.pack(">ff", -90.0, 5.0))
     collect(a, 24)

@@ -92,11 +92,8 @@ bool Game::Land::across(Game& g, u32 dimension, void (*what)(Game& there, void* 
 // SharedSuggestionProvider.suggestRegistryElements, ELEMENTS, and PlaceCommand.SUGGEST_TEMPLATES ("suggestResource(
 // structureManager.listTemplates(), builder)").
 void Game::Land::suggest(const cmd::Registry::Asked& asked, Templates& templates, std::vector<std::string>& out) {
-    std::string id;
     const auto offer = [&](std::string_view name) {
-        id = "minecraft:";
-        id += name;
-        if (cmd::suggests_resource(asked.typed, id)) out.push_back(id);
+        if (cmd::suggests_resource(asked.typed, name)) out.emplace_back(name);
     };
     switch (asked.type) {
         case cmd::Type::kFeature:

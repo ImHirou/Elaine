@@ -31,11 +31,17 @@ import struct
 
 from mcgen import die, vdir
 
+import bitsets
 import gen_features
 import gen_structures
 import worldgen
 
 INPUT_FACTOR = 1.0181268882175227  # NormalNoise.INPUT_FACTOR: the second generator of an octave runs this much faster
+
+
+# What a sampler of old_blended_noise's three has for a noise's number (Node::noise): they are none of the registry's, to which a data
+# pack may add.
+BLENDED_NOISE = 0xFFF0
 
 
 def f32(x: float) -> float:
@@ -259,7 +265,7 @@ class ProgramTables:
         name = self.p.node(ref).get("@name")
         blended = {"blended:min_limit": 0, "blended:max_limit": 1, "blended:main": 2}
         if name in blended:
-            return len(self.noise_index) + blended[name]
+            return BLENDED_NOISE + blended[name]
         if name not in self.noise_index:
             die(f"gen_worldgen: a sampler holds a noise the extractor did not name ({self.p.node(ref)['c']})")
         return self.noise_index[name]
@@ -361,7 +367,7 @@ struct Node {
     Op op;
     u8 axis;          // a gradient's: 0 x, 1 y, 2 z
     u16 a, b, c;      // the samplers it reads
-    u16 noise;        // kNoises[noise], or - from noise::kCount on - old_blended_noise's min limit, max limit, main
+    u16 noise;        // kNoises[noise], or - from kBlendedNoise on - old_blended_noise's min limit, max limit, main
     u16 list, count;  // an interval select's samplers (kSelect) and thresholds; a spline's top (kSplines), its coordinates
     i32 i0, i1, i2;
     float f0, f1, f2, f3;
@@ -589,17 +595,18 @@ struct Preset {
     u16 material_root;    // kMaterialRules[material_root]
     u16 first_carver, carvers;  // kCarvers[first_carver ..]: what every biome of it names, in the order a chunk runs them
     u16 blended_layers;   // kBlendedLayers[blended_layers ..]: its old_blended_noise
-    u64 biomes[2];        // BiomeSource.possibleBiomes: a bit a biome
+    base::BitView biomes;  // BiomeSource.possibleBiomes
 };
 namespace preset {
 """]
     for i, name in enumerate(PRESETS):
         out.append(f"inline constexpr u32 {ident(name)} = {i};\n")
     out.append(f"inline constexpr u32 kCount = {len(PRESETS)};\n}}  // namespace preset\n")
+    sets = bitsets.Words("kPresetBiomes")
+    sets_at = len(out)
+    out.append("")
     out.append(f"inline constexpr Preset kPresets[{len(PRESETS)}] = {{\n")
     biome_ids = {name: i for i, name in enumerate(vanilla.entries("worldgen/biome"))}
-    if len(biome_ids) > 128:
-        die("gen_worldgen: more than 128 biomes: a set of them is two words")
     heights = []
     for name in PRESETS:
         st, row = settings[name], rows[name]
@@ -626,17 +633,16 @@ namespace preset {
         if noise["min_y"] < kind["min_y"] or noise["min_y"] + noise["height"] > kind["min_y"] + kind["height"] or noise["min_y"] % 16 or noise["height"] % 16:
             die(f"gen_worldgen: {name}: the noise does not lie in the dimension, section by section")
         heights.append(kind["height"])
-        bits = [0, 0]
-        for biome in biomes[name]:
-            bits[biome_ids[biome] >> 6] |= 1 << (biome_ids[biome] & 63)
+        bits = sum(1 << biome_ids[biome] for biome in set(biomes[name]))
         r = row["router"]
         out.append(f'    {{"{name}", "{dimension[0]}", {noise["min_y"]}, {noise["height"]}, {kind["min_y"]}, {kind["height"]}, {st["sea_level"]},\n'
                    f'     {blocks.state(st["default_block"])}, {blocks.state(st["default_fluid"])},  // {st["default_block"]}, {st["default_fluid"]}\n'
                    f'     {str(bool(st["legacy_random_source"])).lower()}, {str("aquifers" in st).lower()}, {str(not st["disable_mob_generation"]).lower()}, '
                    f'BiomeSource::{biome_source}, {row["climate_root"] or 0},\n'
                    f'     {r["temperature"]}, {r["vegetation"]}, {r["continents"]}, {r["erosion"]}, {r["depth"]}, {r["ridges"]}, {r["chunkSurfaceLevel"]}, {r["finalDensity"]},\n'
-                   f'     {row["material_root"]}, {row["first_carver"]}, {row["carvers"]}, {row["blended_layers"]}, {{{chex(bits[0])}, {chex(bits[1])}}}}},\n')
+                   f'     {row["material_root"]}, {row["first_carver"]}, {row["carvers"]}, {row["blended_layers"]}, {sets.view(bits)}}},\n')
     out.append("};\n")
+    out[sets_at] = sets.table()
     out.append(f"// The tallest dimension a preset makes: what a thread's arrays of a chunk are sized for.\n"
                f"inline constexpr i32 kMaxLevelHeight = {max(heights)};\n")
     return "".join(out)
@@ -1095,6 +1101,7 @@ def emit(hdr: str, version: str, vanilla) -> dict:
 
 #include <string_view>
 
+#include "base/bits.hpp"
 #include "base/types.hpp"
 
 namespace proto::gen::worldgen {
@@ -1151,7 +1158,8 @@ struct BlendedLayer {
     out.append("};\n\nnamespace noise {\n")
     for i, row in enumerate(noises):
         out.append(f"inline constexpr u32 {ident(row[0])} = {i};\n")
-    out.append(f"inline constexpr u32 kCount = {len(noises)};\n}}  // namespace noise\n")
+    out.append(f"inline constexpr u32 kCount = {len(noises)};\n}}  // namespace noise\n"
+               f"inline constexpr u32 kBlendedNoise = {BLENDED_NOISE};  // (beyond all that a registry has: Node::noise)\n")
     a, b = md5_seed("minecraft:terrain")  # BlendedNoise.NOISE_SEED
     out.append(f"""
 // old_blended_noise: the layers of its three stacks - min limit, max limit, main - in the order
@@ -1193,7 +1201,7 @@ inline constexpr BlendedLayer kBlendedLayers[{sum(len(v) for v in blended.values
     out.append(emit_presets(vanilla, blocks, settings, rows, biomes))
     out.append("\n}  // namespace proto::gen::worldgen\n")
     features = gen_features.emit(hdr, version, vanilla, blocks, list(PRESETS), gen_structures.needs(version))
-    structures = gen_structures.emit(hdr, version, vanilla, biomes["overworld"], blocks, features["_template_ids"], features["_jigsaw_params"])
+    structures = gen_structures.emit(hdr, version, vanilla, blocks, features["_template_ids"], features["_jigsaw_params"])
     climate_nodes = sum(len(tree[0]) for tree in trees.values())
     return {"worldgen.hpp": "".join(out), "worldgen_climate.hpp": climate_text,
             "worldgen_heightmaps.bin": state_bits(version, vanilla, blocks),

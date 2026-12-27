@@ -33,8 +33,8 @@ Piece scattered(PieceType type, i32 west, i32 north, i32 width, i32 height, i32 
 
 bool make_start(StartContext& ctx, u32 structure) {
     const st::Structure& s = st::kStructures[structure];
-    const u64* biomes = ctx.placements.biomes(structure);
-    if (!s.ported || (!ctx.any_biome && !(biomes[0] | biomes[1]))) return false;
+    const base::BitView biomes = ctx.placements.biomes(structure);
+    if (!s.ported || (!ctx.any_biome && !biomes.any())) return false;
     // Structure.GenerationContext.makeRandom: a source of the structure's own, whatever was tried before it.
     StartRandom random{LegacyRandom(0)};
     random.set_large_feature_seed(ctx.world.seed(), ctx.cx, ctx.cz);
@@ -816,9 +816,7 @@ void place_structures(Region& region, FeatureWork& work, FeatureRandom& random, 
 // ---------------------------------------------------------------------------- what a start saves as
 
 void write_start_tag(nbt::Writer& w, const Start& start, const u8* base) {
-    std::string id = "minecraft:";
-    id += st::kStructures[start.structure].name;
-    w.put_string("id", id);
+    w.put_string("id", st::kStructures[start.structure].name);
     w.put_int("ChunkX", start.cx);
     w.put_int("ChunkZ", start.cz);
     w.put_int("references", 0);  // (how many chunks refer to it: none knows of it when it is made)

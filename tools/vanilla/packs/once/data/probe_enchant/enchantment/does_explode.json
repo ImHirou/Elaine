@@ -22,7 +22,6 @@
         "affected": "victim",
         "effect": {
           "type": "minecraft:explode",
-          "attribute_to_user": false,
           "damage_type": "probe_enchant:never",
           "knockback_multiplier": 0.5,
           "offset": [
@@ -37,11 +36,7 @@
           },
           "large_particle": {
             "type": "minecraft:dust",
-            "color": [
-              1,
-              0,
-              0
-            ],
+            "color": -65536,
             "scale": 1.5
           },
           "block_particles": [

@@ -5,7 +5,6 @@
 // (spawnMobsForChunkGeneration). What spawns is a biome's list, or a structure's own (proto::gen::spawning); where it may, is
 // server/mobs/spawn_rules.cpp's. A type spawns when it has a mind (gen_mobs.PORTED_MOBS) and its rules are entered
 // (gen_spawning.RULES): the others are drawn as vanilla draws them and make nothing.
-#include <array>
 #include <bit>
 #include <cmath>
 
@@ -38,32 +37,17 @@ ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 // where it spawned for ever, as nothing would take it away again (Mob.checkDespawn is a mind's).
 constexpr bool natural(u32 type) { return (sp::kTypes[type].flags & sp::kNatural) && mobs::kMobOf[type] != mobs::kNoMob; }
 
-// The categories of which a list - a biome's, a structure's - has a type that is made.
-constexpr bool has_natural(const sp::List& list) {
+// Whether a list - a biome's, a structure's - has a type that is made.
+bool has_natural(const sp::List& list) {
     for (u32 i = 0; i < list.count; ++i)
         if (natural(sp::kEntries[list.first + i].type)) return true;
     return false;
 }
-constexpr auto kNaturalOfBiome = [] {
-    std::array<u8, sp::kBiomes> of{};
-    static_assert(sp::kCategories <= 8);
-    for (u32 b = 0; b < sp::kBiomes; ++b)
-        for (u32 c = 0; c < sp::kCategories; ++c)
-            if (c != sp::kMisc && has_natural(sp::kSpawns[b][c])) of[b] |= static_cast<u8>(1u << c);
-    return of;
-}();
-constexpr auto kNaturalOfStructure = [] {
-    std::array<u8, std::size(sp::kOverrides)> of{};
-    for (u32 s = 0; s < of.size(); ++s)
-        for (u32 c = 0; c < sp::kCategories; ++c)
-            if (c != sp::kMisc && has_natural(sp::kOverrides[s][c].list)) of[s] |= static_cast<u8>(1u << c);
-    return of;
-}();
 
 // MobSpawnSettings.getMobsToSpawn(category) of the biome at a place: what a chunk is made with
 // (spawnMobsForChunkGeneration asks the biome alone), and what a tick spawns where no structure has a say (Game::spawns_at).
 ALWAYS_INLINE const sp::List* spawns_of(u32 biome, u32 category) {
-    return biome < sp::kBiomes ? &sp::kSpawns[biome][category] : nullptr;
+    return biome < std::size(sp::kSpawns) ? &sp::kSpawns[biome][category] : nullptr;
 }
 
 // WeightedList.getRandom's walk: the entry a draw below the weights' sum lands in.
@@ -81,7 +65,7 @@ ALWAYS_INLINE const sp::Cost* cost_of(u32 biome, u32 type) {
         if (UNLIKELY(c.type == type) && c.biome == biome) return &c;
     return nullptr;
 }
-constexpr bool costs_somewhere(u32 type) {
+bool costs_somewhere(u32 type) {
     bool any = false;
     for (const sp::Cost& c : sp::kCosts) any |= c.type == type;
     return any;
@@ -92,8 +76,14 @@ constexpr bool costs_somewhere(u32 type) {
 // ---------------------------------------------------------------------------- what spawns where
 
 u32 natural_categories(const world::Chunk& c) {
-    u32 mask = 0;
-    const auto add = [&](u32 biome) { mask |= biome < sp::kBiomes ? kNaturalOfBiome[biome] : 0u; };
+    // (Asked once of a chunk, as it comes: the lists are looked through, each as far as the first that is made.)
+    u32 mask = 0, last = ~0u;
+    const auto add = [&](u32 biome) {
+        if (biome == last || biome >= std::size(sp::kSpawns)) return;
+        last = biome;
+        for (u32 cat = 0; cat < sp::kCategories; ++cat)
+            if (cat != sp::kMisc && !(mask >> cat & 1) && has_natural(sp::kSpawns[biome][cat])) mask |= 1u << cat;
+    };
     for (u32 s = 0; s < c.sections_count; ++s) {
         const world::BiomeSection* many = c.biomes ? &c.biomes[s] : nullptr;
         if (LIKELY(!many || many->count == 0))
@@ -102,7 +92,9 @@ u32 natural_categories(const world::Chunk& c) {
             for (u32 i = 0; i < many->count; ++i) add(many->palette[i]);
     }
     for (const world::StructureBox& b : world::boxes_of(c))
-        if (const u8 row = sp::kOverrideOf[b.structure]; row != sp::kNoOverride) mask |= kNaturalOfStructure[row];
+        if (const u8 row = sp::kOverrideOf[b.structure()]; row != sp::kNoOverride)
+            for (u32 cat = 0; cat < sp::kCategories; ++cat)
+                if (cat != sp::kMisc && has_natural(sp::kOverrides[row][cat].list)) mask |= 1u << cat;
     return mask;
 }
 
@@ -111,16 +103,16 @@ const sp::List* structure_spawns(std::span<const world::StructureBox> boxes, u32
     // isInNetherFortressBounds, and "NetherFortressStructure.FORTRESS_ENEMIES": the same list as its pieces have.
     if (UNLIKELY(on_nether_bricks))
         for (const world::StructureBox& b : boxes)
-            if (b.structure == sp::kFortress && b.whole && b.contains(x, y, z))
+            if (b.structure() == sp::kFortress && b.whole() && b.contains(x, y, z))
                 return &sp::kOverrides[sp::kOverrideOf[sp::kFortress]][category].list;
     // ChunkGenerator.getMobsAt: the first structure that has a list for the category and holds the place - with a piece, or with
     // the box around them all, as the list says. (Which of two that overlap is first is where the JVM put them: here it is the
     // registry's order, which the boxes are in.)
     for (const world::StructureBox& b : boxes) {
-        const u8 row = sp::kOverrideOf[b.structure];
+        const u8 row = sp::kOverrideOf[b.structure()];
         if (row == sp::kNoOverride) continue;
         const sp::Override& own = sp::kOverrides[row][category];
-        if (own.box == (b.whole ? sp::kWholeBox : sp::kPieceBox) && b.contains(x, y, z)) return &own.list;
+        if (own.box == (b.whole() ? sp::kWholeBox : sp::kPieceBox) && b.contains(x, y, z)) return &own.list;
     }
     return nullptr;
 }
@@ -496,7 +488,7 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
     const sp::List* list = spawns_of(biome, sp::kCreature);
     if (!list || !list->count) return;
     const u32 chance_biome = noise_biome_at(xo, world_.max_y(), zo);
-    const float chance = chance_biome < sp::kBiomes ? sp::kCreatureChance[chance_biome] : 0.1f;
+    const float chance = chance_biome < std::size(sp::kCreatureChance) ? sp::kCreatureChance[chance_biome] : 0.1f;
     worldgen::WorldgenRandom<worldgen::LegacyRandom> random{worldgen::LegacyRandom(0)};
     random.set_decoration_seed(info_.seed, xo, zo);
     while (random.next_float() < chance) {

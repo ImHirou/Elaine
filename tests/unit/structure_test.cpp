@@ -24,6 +24,7 @@
 #include "worldgen/density.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/java_hash.hpp"
+#include "worldgen/names.hpp"
 #include "worldgen/pieces.hpp"
 #include "worldgen/starts.hpp"
 #include "worldgen/structure.hpp"
@@ -293,7 +294,7 @@ TEST(Structure, SetsHaveTheChunksVanillasHave) {
         for (u32 set = 0; set < st::kSetCount; ++set)
             if (placements.possible(set)) sets.push_back(set);
         ASSERT_EQ(sets.size(), w.sets.size());
-        for (u32 i = 0; i < sets.size(); ++i) ASSERT_EQ(st::kSets[sets[i]].name, w.sets[i]);
+        for (u32 i = 0; i < sets.size(); ++i) ASSERT_TRUE(is_named(st::kSets[sets[i]].name, w.sets[i])) << w.sets[i];
         u32 found = 0;
         for (const Golden::Region& r : w.regions)
             for (u32 i = 0; i < sets.size(); ++i) {
@@ -371,7 +372,7 @@ TEST(Structure, AStartIsToldTheBiomesVanillaTellsIt) {
     for (u32 s = 0; s < g.scripts.size(); ++s) {
         const Golden::Script& script = g.scripts[s];
         sampler.reset();
-        StartClimate climate{sampler, world.preset()};
+        StartClimate climate{sampler, world.generation()};
         for (u32 k = 0; k < script.questions.size(); ++k) {
             const Golden::Question& q = script.questions[k];
             if (q.kind == 0) {
@@ -655,28 +656,28 @@ void skip_wide(In& in, u32& entities_seen) {
 void expect_sites(In& in, u32 preset, u32 slice = 0, u32 slices = 1) {
     const i32 min_y = settings::kPresets[preset].level_min_y;
     // The dimension's own: the structures of the sets one of whose structures has a biome there.
-    u64 of_dimension = 0;
+    base::Bits of_dimension;
     for (u32 set = 0; set < st::kSetCount; ++set) {
         const st::Set& s = st::kSets[set];
-        u64 members = 0;
+        base::Bits members;
         bool has = false;
         for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e) {
             const st::Structure& of = st::kStructures[st::kEntries[e].structure];
-            members |= u64{1} << st::kEntries[e].structure;
-            has |= ((of.biomes[0] & settings::kPresets[preset].biomes[0]) |
-                    (of.biomes[1] & settings::kPresets[preset].biomes[1])) != 0;
+            members.set(st::kEntries[e].structure);
+            has |= of.biomes.meets(settings::kPresets[preset].biomes);
         }
-        if (has) of_dimension |= members;
+        if (has) of_dimension.add(members);
     }
     std::vector<std::string> ported(in.num<u32>());
-    u64 mask = 0;
+    base::Bits mask;
     for (std::string& name : ported) {
         name = in.str();
         const u32 id = find_structure(name);
         ASSERT_NE(id, ~0u) << name;
-        mask |= u64{1} << id;
+        mask.set(id);
     }
-    ASSERT_EQ(mask, ported_structures() & of_dimension)
+    of_dimension.keep(ported_structures());
+    ASSERT_TRUE(mask == of_dimension)
         << "the script was written for other structures than are ported now: mcgen.py worldgen golden --emit";
     const u32 sites = in.num<u32>();
     ASSERT_TRUE(sites != 0 || ported.empty());
@@ -879,7 +880,7 @@ void expect_sites(In& in, u32 preset, u32 slice = 0, u32 slices = 1) {
     if (!ported.empty()) {
         EXPECT_GT(starts_seen, 0u);
     }
-    if (preset == settings::preset::kOverworld && (ported_structures() >> find_structure("swamp_hut") & 1)) {
+    if (preset == settings::preset::kOverworld && ported_structures().has(find_structure("swamp_hut"))) {
         EXPECT_GT(entities_seen, 0u);
     }
 }
@@ -915,11 +916,11 @@ TEST(Structure, NothingStartsWhereNothingIsMade) {
     NoiseGenerator none(20261123);
     EXPECT_FALSE(none.has_starts());
     NoiseGenerator all(20261123, ~u64{0});
-    EXPECT_EQ(all.placements().enabled(), ported_structures());
-    EXPECT_EQ(all.has_starts(), ported_structures() != 0);
+    EXPECT_TRUE(all.placements().enabled() == ported_structures());
+    EXPECT_EQ(all.has_starts(), ported_structures().any());
     const std::unique_ptr<world::GenStarts> square(all.make_starts(-3, 5));
     ASSERT_TRUE(square);
-    if (ported_structures() == 0) {
+    if (!ported_structures().any()) {
         EXPECT_EQ(Starts(*square).count, 0u);
     }
 }
@@ -970,7 +971,7 @@ Search located(NoiseGenerator& generator, std::string_view name, i32 x, i32 y, i
 // by the first of its structures that a ring has, a set whose every chunk may start one (a treasure,
 // fifty rings out), and what has no place in the overworld.
 TEST(WorldgenLocate, TheNearestStartIsTheOneAVanillaServerNames) {
-    u64 structures = 0;
+    base::Bits structures;
     for (const std::string_view name : {"buried_treasure",      "mineshaft",
                                         "mineshaft_mesa",       "shipwreck",
                                         "shipwreck_beached",    "ocean_ruin_cold",
@@ -982,9 +983,9 @@ TEST(WorldgenLocate, TheNearestStartIsTheOneAVanillaServerNames) {
                                         "village_desert",       "village_savanna",
                                         "village_snowy",        "village_taiga"}) {
         ASSERT_NE(find_structure(name), ~0u) << name;
-        structures |= u64{1} << find_structure(name);
+        structures.set(find_structure(name));
     }
-    ASSERT_EQ(structures & ~ported_structures(), 0u);
+    structures.each([](u32 structure) { ASSERT_TRUE(ported_structures().has(structure)); });
     NoiseGenerator generator(20261123, structures);
     struct Case {
         std::string_view asked;
@@ -1011,7 +1012,7 @@ TEST(WorldgenLocate, TheNearestStartIsTheOneAVanillaServerNames) {
         SCOPED_TRACE(std::string(c.asked) + " from " + std::to_string(c.x) + ", " + std::to_string(c.z));
         ASSERT_EQ(search.found, !c.found.empty());
         if (!search.found) continue;
-        EXPECT_EQ(structure_name(search.structure), c.found);
+        EXPECT_TRUE(is_named(structure_name(search.structure), c.found)) << structure_name(search.structure);
         EXPECT_EQ(search.at[0], c.at_x);
         EXPECT_EQ(search.at[1], 0);
         EXPECT_EQ(search.at[2], c.at_z);

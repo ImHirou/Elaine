@@ -173,7 +173,7 @@ void terrain_steps() {
             if (i % 16 == 0) {
                 b.of([&] {
                     climate.reset();
-                    columns->begin(climate, world.preset(), p.x, p.z, 4, world.level_min_y(), world.level_sections());
+                    columns->begin(climate, world.generation(), p.x, p.z, 4, world.level_min_y(), world.level_sections());
                 });
                 c.of([&] { area->begin(world, sampler, p.x, p.z, 4); });
                 m.of([&] { carvers.begin(world, p.x, p.z, 4); });
@@ -189,7 +189,7 @@ void terrain_steps() {
                 mask->begin(world);
                 carvers.mark(p.x, p.z, *mask);
             });
-            CarverBiomes carver_biomes{uncached, world.preset(), kNoLeaf, world.one_climate() ? grid.get() : nullptr};
+            CarverBiomes carver_biomes{uncached, world.generation(), kNoLeaf, world.one_climate() ? grid.get() : nullptr};
             a.of([&] {
                 if (!mask->empty()) apply_carving_mask(world, *chunk, carver_biomes, *mask, *terrain);
             });

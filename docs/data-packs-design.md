@@ -2,7 +2,7 @@
 
 What it takes that everything a data pack of 26.3 may hold works on this server - and that a server without one stays as fast, as small and as quick to start as it is.
 
-**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), what a login tells (P6), and trades and what is like them (P7).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
+**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), what an enchantment does (P5), what a login tells (P6), trades and what is like them (P7), and the tables of world generation (W0).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
 to come: world generation (part 4) and the other packages (part 6).
 
 How to read it. `item/recipes.cpp:299` is a place in our code as it was on 2026-12-26, below `src/` (`mobs/`, `blocks/`, `entities/`, `items/`, `commands/`, `records/`, `save/`, `login/` and `game.*` are in `src/server/`): the lines have moved, the names hold longer. `packs:`, `engine:`, `loot:`, `land:`,
@@ -127,7 +127,7 @@ None of it is told to a client but `worldgen/biome` (climate, effects, attribute
 | `worldgen/feature` (240), `placed_feature` (273), `block_state_provider` (8) | `ft::`, 274 reads of its arrays in 12 files, 136 of them `feature.cpp`. All 58 types are ported | what stands where (`survive.hpp`, `shape.hpp`) is known for the blocks the jar's data names; for all others the game knows it (`blocks/block_updates.cpp:696`) | 20 / 7, 22 / 9, 2 (5249) |
 | `worldgen/structure` (52), `structure_set` (21) | `st::`, 71 reads in 9 files. All 16 types are ported, and of three placements two (`dimension_origin`, which no file of the jar uses, is not) | `static_assert(kStructureCount <= 64 && kSetCount <= 32)` (`structure.cpp:94`); `u64 enabled_` (`structure.hpp:115`), `WorldInfo::structures` (`save/world_info.hpp:127`; `world.json` has names); `u8 structure` in a chunk's boxes (`world/chunk.hpp:157`) | 35 / 14, 33 / 16 (1247) |
 | `template_pool` (245), `processor_list` (40) | `jg::`: `jigsaw.cpp` alone, 33 reads; processors: `template.cpp` | names without a namespace (`land:worldgen/names.hpp`) | 36 / 4, 27 / 1 (3331) |
-| `noise_settings` (7), `noise` (64), `density_function` (55) | `wg::`, 102 reads in 11 files; a row of `kPresets` is all of a dimension's noise (`worldgen/terrain.hpp:33-78`) | 18 caches (`density.hpp:107`), 8 interpolated functions (`CellPlans::kMostInputs`), 64 noises (`material.cpp:441`), 2 ore veins (`cells.cpp:270`); trees made for the presets (`climate.cpp:310`) and rules (`material.cpp:155`) | 11 / 9, 10 / 4, 10 / 6 (1245) |
+| `noise_settings` (7), `noise` (64), `density_function` (55) | `wg::`, 102 reads in 11 files; a row of `kPresets` is all of a dimension's noise (`worldgen/terrain.hpp:33-78`) | 18 caches (`kCacheCells`: `density.hpp`, `cells.hpp`), 8 interpolated functions (`CellPlans::kMostInputs`), 2 ore veins (`CellPlans::kVeins`: with more a preset goes the plain way). (Noises, trees and rules have none since W0) | 11 / 9, 10 / 4, 10 / 6 (1245) |
 | `material_rule` (42), `material_condition` (8) | `material.cpp` | as above | 5, 1 (68) |
 | `carver` (4) | `kCarvers`, one list a preset: "every biome of a preset has the same" (`carver.cpp:289`) | that | 7 (37) |
 | `multi_noise_biome_source_parameter_list` (2) | `kClimate[8024]`: `climate.cpp` alone, 20 reads | `kMaxLevelHeight` 384 (`climate.cpp:414`) | 2 |
@@ -392,8 +392,8 @@ folded away (inlined, merged, sorted) is folded by the reader too, or compared b
 `packs/reading.hpp` (what the reader of a kind is given, and how it says what is wrong), `packs/record.hpp` (a record as vanilla's codec reads one), `packs/library.hpp` (what a reload replaces, in parts), `packs/once.hpp` (what is read once, and the rows made of it), `base/live.hpp` (rows and patches), `proto/registries.hpp` and `proto/tags.hpp`. "A kind of its own" in
 `docs/conventions/data-packs.md` has a reader from its first line to its test.
 
-Three things came out otherwise than they were drawn. There is one table of readers (`kinds.cpp`) and no file for a kind that nobody reads. There is no `struct Change`: the patches are a part of the library. And there is no `struct Generation`: what packs make of world generation's tables goes where all rows go that are read once (`Once::rows`), by a base each; W0 adds
-what is more than rows - the fingerprint, the presets - to `Once`.
+Three things came out otherwise than they were drawn. There is one table of readers (`kinds.cpp`) and no file for a kind that nobody reads. There is no `struct Change`: the patches are a part of the library. And there is no `struct Generation`: what packs make of world generation's tables goes where all rows go that are read once (`Once::rows`), by a base each; what is worked
+out of those rows belongs to the world that is made by them (`worldgen::Generation`, W0). The fingerprint of 4.2 comes with the first reader of such a kind: it is a hash of what was read.
 
 Rules that keep the packages apart: a reader writes its own part and nothing else; it finds other registries by `numbers`, never by asking another reader; what it needs of another kind's *content* (a recipe of an item's components, a criterion of a loot condition) goes through a function that is there today; whatever is worked out of a part is worked out where the
 part is made, not at first use.
@@ -531,9 +531,9 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
                                    └── W5 dimensions   W6 attributes   W7 height
 ```
 
-- **P0 is built**, by one author alone, for it touches everything a little: each package finds a row for its reader, its part of the library, its registries and the oracle's frame. P2, P3, P4, P6 and P7 are built on it.
-- **P1 and W0 come next, beside each other,** then all in the third row, in any order. W5 to W7 when W0 and W4 stand; what those three change has to be read together.
-- What is left by its worth, in packs that are whole behind it: W1 with W2, P5, W3, W4.
+- **P0 is built**, by one author alone, for it touches everything a little: each package finds a row for its reader, its part of the library, its registries and the oracle's frame. P2 to P7 are built on it.
+- **W0 is built. P1 is beside it,** then all in the third row, in any order. W5 to W7 when W0 and W4 stand; what those three change has to be read together.
+- What is left by its worth, in packs that are whole behind it: W1 with W2, W3, W4.
 
 **Seams** (`src/server/packs/read/` has a file a kind, owned by one package):
 
@@ -636,12 +636,11 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
   `items/trades.*`, `blocks/trial_config.*`, `items/transformers.*`. `trade_rebalance` works then but for its feature flag. *Compared by.* The oracle, and the pack
   `once`: a farmer who sells what the pack says, a trial spawner of the pack's, a hoe of its own transformer.
 
-**W0 Widened** · 1500, mostly mechanical · risk middle (speed) · beside P1
-- *Scope.* The 157 tables of `wg::`, `ft::`, `st::`, `tpl::`, `jg::` by a base (629 reads that stay as they are, 19 `std::size`s that do not); what is more than rows in `Once`. Sets
-  of biomes, structures and sets of structures as words of run-time length; `kBiomeFeatures` with a stride; the structure's number in a chunk's box gets the seven bits
-  that `whole` leaves free (`world/chunk.hpp:156-167`): 32 768 structures, and a file of today reads the same. Presets, trees, rules made of what is read, not `static`.
-  Names with their namespace. `blocks/trees.cpp:110` by the dimension's own preset. The game's tables by biome (`spawning`, `mobs`) likewise.
-- *Owns.* `src/worldgen/*` until W1, W3 and W4 begin; `mobs/spawning.cpp`. *Done when.* `gen hash` is the same, `gen stages` within noise, `WorldgenWays` green.
+**W0 Widened** · built (`docs/conventions/world-generation.md`, "What can grow")
+- What the four behind it find: every row of `wg::`, `ft::`, `st::`, `tpl::`, `jg::` is by a base but those by a block or a state and those that only the code names; a reader makes longer rows of the program's and hands them to `Once::rows`. Sets have any length (`base/bits.hpp`), and a set of a pack's is
+  held by `LiveRows::hold` with its row pointing there. What is worked out of rows is `worldgen::Generation`, a world's. Structures have fifteen bits in a chunk's box. Names are identifiers in full. `tests/unit/worldgen_rows_test.cpp` has rows of a pack's kind by hand: copy from there.
+- *Limits that are left.* W4: the caches of a preset's program (`kCacheCells` 18), `CellPlans`' inputs, flats, steps and veins (beyond them the plain way, not a mistake), a spline's coordinates and a select's samplers (`density.cpp`: 8, 16: a check is wanted), the octaves whose names are hashed (`kOctaveHash`: -16 to 1),
+  carvers by the preset. W3: the layers of a column (16), an ore's size (64), the kinds of a dual noise (64) - vanilla's codecs bound the last two so. W1: one set in rings a world (`StructurePlacements::ring_set`), the processors of one placing (`TemplateSettings`: 8), a template's side (a byte). W7: `kMaxLevelHeight`.
 
 **W1 Structures** · 2800 · risk high
 - *Scope.* `structure`, `structure_set`, `template_pool`, `processor_list` read into rows; templates out of NBT (`StructureTemplate.load`): `template.cpp` reads a view

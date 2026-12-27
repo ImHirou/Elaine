@@ -153,7 +153,7 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
         if (!c || !work->pay(static_cast<i64>(8 + of.size()))) return false;
         const auto boxes = world::boxes_of(*c);
         return std::any_of(boxes.begin(), boxes.end(), [&](const world::StructureBox& b) {
-            return b.whole == 0 && std::find(of.begin(), of.end(), b.structure) != of.end() &&
+            return !b.whole() && std::find(of.begin(), of.end(), b.structure()) != of.end() &&
                    b.contains(static_cast<u32>(p.x) & 15, p.y, static_cast<u32>(p.z) & 15);
         });
     }

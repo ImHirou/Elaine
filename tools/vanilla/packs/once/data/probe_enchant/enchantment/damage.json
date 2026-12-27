@@ -51,7 +51,7 @@
           "type": "minecraft:entity_properties",
           "entity": "this",
           "predicate": {
-            "entity_type": "#minecraft:undead"
+            "minecraft:entity_type": "#minecraft:undead"
           }
         }
       },

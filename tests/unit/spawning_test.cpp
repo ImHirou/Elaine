@@ -83,7 +83,7 @@ TEST(Spawning, ACategoryIsTriedWhereAChunkListsIt) {
     EXPECT_EQ(server::natural_categories(*chunk), kMonsters);
     // A fortress has monsters of its own, whatever the biome is.
     of(biome::kDeepDark);
-    world::StructureBox box{static_cast<u8>(sp::kFortress), 0, 0xF0, 0xF0, 0, 10};
+    world::StructureBox box{sp::kFortress, 0, 0xF0, 0xF0, 0, 10};
     chunk->structure_boxes.bytes = reinterpret_cast<u8*>(&box), chunk->structure_boxes.len = sizeof box;
     EXPECT_EQ(server::natural_categories(*chunk), kMonsters);
     chunk->structure_boxes = {}, chunk->biomes = nullptr;
@@ -376,8 +376,8 @@ TEST(Spawning, AStructureSpawnsWhatItsFileSays) {
 // hut's witch and its cat each by their category; in a trial chamber there is a list, and nothing on it. Everything else is
 // the biome's: null.
 TEST(Spawning, AChunkIsAskedWhatItsStructuresSpawn) {
-    const u8 fortress = static_cast<u8>(sp::kFortress), hut = static_cast<u8>(worldgen::find_structure("swamp_hut")),
-             chamber = static_cast<u8>(worldgen::find_structure("trial_chambers"));
+    const u32 fortress = sp::kFortress, hut = worldgen::find_structure("swamp_hut"),
+              chamber = worldgen::find_structure("trial_chambers");
     const world::StructureBox boxes[] = {
         {fortress, 0, 0 | 4 << 4, 2 | 9 << 4, 60, 69},
         {fortress, 1, 0 | 15 << 4, 0 | 12 << 4, 48, 80},

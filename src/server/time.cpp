@@ -318,9 +318,8 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
                     out.push_back("#" + std::string(tag));
             });
         for (u32 structure = 0; structure < worldgen::structure_count(); ++structure)
-            if (std::string id = "minecraft:" + std::string(worldgen::structure_name(structure));
-                cmd::suggests_resource(asked.typed, id))
-                out.push_back(std::move(id));
+            if (const std::string_view name = worldgen::structure_name(structure); cmd::suggests_resource(asked.typed, name))
+                out.emplace_back(name);
         return;
     }
     if (asked.type == cmd::Type::kObjective || asked.type == cmd::Type::kTriggerObjective ||

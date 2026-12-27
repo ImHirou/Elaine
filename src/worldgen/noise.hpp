@@ -169,10 +169,11 @@ class Noises {
     const Noise& blended_min_limit() const { return blended_[0]; }
     const Noise& blended_max_limit() const { return blended_[1]; }
     const Noise& blended_main() const { return blended_[2]; }
-    // ...by what a node of the density program names: one of the registry's, or from noise::kCount on those three.
+    // ...by what a node of the density program names: one of the registry's, or from kBlendedNoise on those three.
     const Noise& sampled(u32 id) const {
-        return id < proto::gen::worldgen::noise::kCount ? noises_[id] : blended_[id - proto::gen::worldgen::noise::kCount];
+        return id < proto::gen::worldgen::kBlendedNoise ? noises_[id] : blended_[id - proto::gen::worldgen::kBlendedNoise];
     }
+    u32 count() const { return static_cast<u32>(noises_.size()); }  // of the registry's
     // EndIslandFunction's SimplexNoise: seeded in every world, asked in the end's.
     const Simplex& end_islands() const { return end_islands_; }
     // RandomState.random: what the seed of everything else in the world is forked from.
@@ -183,7 +184,7 @@ class Noises {
   private:
     WorldPositional random_;
     std::vector<Layer> layers_;
-    Noise noises_[proto::gen::worldgen::noise::kCount];
+    std::vector<Noise> noises_;
     Noise blended_[3];
     Simplex end_islands_;
 };

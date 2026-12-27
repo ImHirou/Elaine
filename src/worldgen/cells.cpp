@@ -227,14 +227,15 @@ ALWAYS_INLINE u64 whole_vectors(u64 mask) {
     return (mask & 0x0101010101010101ull) * 0xFF;
 }
 
-bool has_ore_veins(u32 rule) {
+// How many of the ore veins (kOreVeins) a rule goes by, as far as the last of them.
+u32 ore_veins_of(u32 rule) {
     const wg::MaterialRule& r = wg::kMaterialRules[rule];
-    if (r.op == wg::RuleOp::kOreVein) return true;
-    if (r.op == wg::RuleOp::kCondition) return has_ore_veins(r.b);
+    if (r.op == wg::RuleOp::kOreVein) return r.a + 1u;
+    if (r.op == wg::RuleOp::kCondition) return ore_veins_of(r.b);
+    u32 most = 0;
     if (r.op == wg::RuleOp::kSequence)
-        for (u32 i = 0; i < r.b; ++i)
-            if (has_ore_veins(wg::kRuleChildren[r.a + i])) return true;
-    return false;
+        for (u32 i = 0; i < r.b; ++i) most = std::max(most, ore_veins_of(wg::kRuleChildren[r.a + i]));
+    return most;
 }
 
 }  // namespace
@@ -252,8 +253,8 @@ constexpr double kMostOfPerlin = 1.04, kMostOfSmeared = 1.54;
 
 CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     : noises_(noises), min_y_(preset.min_y), height_(preset.height) {
-    for (u32 id = 0; id < wg::noise::kCount + 3; ++id) {
-        const Noise& n = noises.sampled(id);
+    for (u32 at = 0; at < 3 + noises.count(); ++at) {
+        const Noise& n = noises.sampled(at < 3 ? wg::kBlendedNoise + at : at - 3);
         double most = 0.0;
         for (u32 i = 0; i < n.count; ++i)
             most += std::fabs(static_cast<double>(n.layers[i].amplitude)) * (n.smeared ? kMostOfSmeared : kMostOfPerlin);
@@ -266,8 +267,8 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     const Node& bound = wg::kNodes[final.b];
     if (final.op != Op::kAdd || bound.op != Op::kContextBound || bound.i0 != wg::kContextBeardifier) return;
     if (!plan(density, final.a)) return;
-    if (has_ore_veins(preset.material_root)) {
-        static_assert(std::size(wg::kOreVeins) == kVeins);
+    if (const u32 of = ore_veins_of(preset.material_root); of != 0) {
+        if (of > kVeins) return;  // (the overworld's two, or the plain way)
         for (u32 i = 0; i < kVeins; ++i)
             if (!plan(vein[i], wg::kOreVeins[i].density) || !plan(richness[i], wg::kOreVeins[i].richness)) return;
         veins = true;
@@ -362,7 +363,7 @@ bool CellPlans::find_noises(u32 node) {
         case Op::kConstant: span = {all(n.f0), all(n.f0)}; break;
         case Op::kNoise:
             any = true;
-            span = {all(-noise_most_[n.noise]), all(noise_most_[n.noise])};
+            span = {all(-noise_most(n.noise)), all(noise_most(n.noise))};
             break;
         case Op::kGradient: {
             const float bottom = gradient(n, min_y_), top = gradient(n, min_y_ + height_);  // (it goes one way)

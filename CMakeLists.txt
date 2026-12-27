@@ -505,6 +505,7 @@ add_library(core STATIC
   src/worldgen/end_city.cpp
   src/worldgen/template_pieces.cpp
   src/worldgen/jigsaw.cpp
+  src/worldgen/generation.cpp
   src/worldgen/generator.cpp
   src/phys/minecart.cpp
   src/phys/physics.cpp
@@ -761,6 +762,7 @@ if(MC_TESTS)
       tests/unit/chest_loot_test.cpp
       tests/unit/map_test.cpp
       tests/unit/bundle_test.cpp
+      tests/unit/gathered_test.cpp
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp
       tests/unit/command_test.cpp
@@ -771,6 +773,7 @@ if(MC_TESTS)
       tests/unit/border_test.cpp
       tests/unit/worldgen_test.cpp
       tests/unit/worldgen_ways_test.cpp
+      tests/unit/worldgen_rows_test.cpp
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp

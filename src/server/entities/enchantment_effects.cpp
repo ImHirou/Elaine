@@ -46,9 +46,10 @@ constexpr float kStrongestBlast = 32.0f;
 constexpr i64 kAsked = 4;  // a context for one effect, beside what its condition walks
 constexpr i64 kGiven = 8, kHurt = 64, kWorn = 64, kPushed = 8, kHeard = 32, kShown = 32, kSet = 64, kSummoned = 1024, kOwed = 64;
 constexpr i64 kBlast = 1024;
-// ...of what a blast has walked, known behind it: a point of a ray (20 to 35 ns), a block that is broken; and how many blocks of
-// a line of sight are one (16 ns each).
-constexpr i64 kPoint = 1, kBroken = 64, kSightAUnit = 3;
+// ...of what a blast has walked, known behind it: a point of a ray (20 to 35 ns), a block that is broken (a microsecond, and more
+// of one that others hang on); how many blocks of a line of sight are one (16 ns each), and how many stacks asked to take what
+// dropped.
+constexpr i64 kPoint = 1, kBroken = 64, kSightAUnit = 3, kAskedAUnit = 8;
 // ...of what is told: so many bytes are one, to one who hears of it, and so many for the packet itself, which is deflated.
 constexpr i64 kBytesAUnit = 16, kBytesPacked = 6, kTold = 4;
 
@@ -620,8 +621,8 @@ void Game::Enchants::explode(Doing& d, const packs::Explosion& e) {
     const i64 bytes = static_cast<i64>(walked.bytes);
     // (Its fire is laid on a third of what it reached. Whom it throws is told in a packet of their own.)
     d.owe(static_cast<i64>(walked.points) * kPoint + walked.reached * (e.create_fire ? kSet / 3 : kPoint) +
-          walked.broken * kBroken + static_cast<i64>(walked.sight) / kSightAUnit + bytes / kBytesPacked +
-          walked.told * (kTold + bytes / kBytesPacked));
+          walked.broken * kBroken + static_cast<i64>(walked.asked) / kAskedAUnit + static_cast<i64>(walked.sight) / kSightAUnit +
+          bytes / kBytesPacked + walked.told * (kTold + bytes / kBytesPacked));
 }
 
 // ReplaceBlock.apply, ReplaceDisk.apply: a block, or all that are nearer to the place than `radius`, sideways, in the layers from

@@ -1179,7 +1179,7 @@ TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
     ASSERT_TRUE(load_chunk(bytes_of_chunk(none.chunk), 4, 4, kOverworld, gen, none_kept, err)) << err;
     EXPECT_EQ(gen.asked, 4u);
     EXPECT_TRUE(none_kept.chunk.boxes_known);
-    // Half a box, a box that ends before it begins, a kind that is none.
+    // Half a box, a box that ends before it begins.
     const auto refused = [&](usize from_the_end, u8 value) {
         std::vector<u8> bad = with;
         bad[bad.size() - from_the_end] = value;
@@ -1187,14 +1187,14 @@ TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
         return !load_chunk(bad, 4, 4, kOverworld, gen, lc, err);
     };
     EXPECT_TRUE(refused(20, 15));   // the part's length: 15 of 16 bytes
-    EXPECT_TRUE(refused(7, 2));     // whole
     EXPECT_TRUE(refused(6, 0x23));  // x: 3 to 2
     EXPECT_TRUE(refused(1, 0x80));  // y1, its high byte
     EXPECT_FALSE(refused(8, 51));
-    // A structure that no pack brings any more, or of a number that was never given: its box is left out, and nothing else is.
-    {
+    // A structure that no pack brings any more, or of a number that was never given - whichever of its two bytes says so -: its
+    // box is left out, and nothing else is.
+    for (const auto& [from_the_end, value] : {std::pair<usize, u8>{8, 52}, {7, 1 << 1}}) {
         std::vector<u8> gone = with;
-        gone[gone.size() - 8] = 52;
+        gone[gone.size() - from_the_end] = value;
         LoadedChunk lc;
         ASSERT_TRUE(load_chunk(gone, 4, 4, kOverworld, gen, lc, err)) << err;
         EXPECT_TRUE(lc.chunk.boxes_known && lc.chunk.dirty);
@@ -1847,8 +1847,7 @@ TEST(Import, AStructuresBoxesAreReadWhereItStarts) {
         read.push_back({x, z});
         return x == 3 && z == 5 ? starting_doc.root() : nbt::Tag{};
     };
-    const u8 city = static_cast<u8>(worldgen::find_structure("ancient_city")),
-             chamber = static_cast<u8>(worldgen::find_structure("trial_chambers"));
+    const u32 city = worldgen::find_structure("ancient_city"), chamber = worldgen::find_structure("trial_chambers");
     // (Around the city: 40 .. 60, -51 .. -30, 60 .. 75, and twelve more each way.)
     const std::vector<StructureBox> want{{city, 1, 0 | 8 << 4, 0 | 7 << 4, -63, -18},
                                          {chamber, 0, 0 | 6 << 4, 0 | 10 << 4, -30, -20},

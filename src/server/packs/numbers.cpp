@@ -10,6 +10,7 @@
 #include "server/packs/own.hpp"
 #include "server/packs/resources.hpp"
 #include "world/block.hpp"
+#include "world/chunk.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_BLOCK_DATA_HPP
@@ -31,9 +32,11 @@ namespace sreg = proto::gen::static_registry;
 u32 most_here(const reg::Registry& r) {
     return r.key.ends_with("_variant") && r.key != "minecraft:painting_variant" ? 0xfe : reg::kMostNumbers;
 }
-// ...and how many a file may tell apart, all that there ever were: a biome of a chunk is a u16, a structure of its boxes a byte
-// (world::StructureBox).
-u32 most_in_a_file(const reg::Registry& r) { return r.key == "minecraft:worldgen/structure" ? 0xff : reg::kMostNumbers; }
+// ...and how many a file may tell apart, all that there ever were: a biome of a chunk is a u16, a structure of its boxes has
+// fifteen bits (world::StructureBox).
+u32 most_in_a_file(const reg::Registry& r) {
+    return r.key == "minecraft:worldgen/structure" ? world::StructureBox::kMostStructures : reg::kMostNumbers;
+}
 
 // Whether a file of ours may hold a number of one: chunks (biomes, the boxes of structures), stacks (whatever a component is made
 // of) and players. Who writes a number of another registry into a file enters it here first.

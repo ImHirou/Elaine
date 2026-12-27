@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
 
     // WORLDGEN_PRESET=nether|end: that dimension's generator (the overworld's without it).
     u32 preset = settings::preset::kOverworld;
-    if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == settings::preset::kCount) {
+    if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == ~0u) {
         std::fprintf(stderr, "WORLDGEN_PRESET=%s: no such preset\n", name);
         return 2;
     }
@@ -67,14 +67,14 @@ int main(int argc, char** argv) {
         // As NoiseGenerator::generate_whole makes a chunk (worldgen/generator.cpp).
         terrain->begin(world, cx, cz);
         climate.reset();
-        fill_biome_grid(climate, world.preset(), cx, cz, world.level_min_y(), sections, *grid, own.data());
+        fill_biome_grid(climate, world.generation(), cx, cz, world.level_min_y(), sections, *grid, own.data());
         NoiseChunk chunk(world, sampler, cx, cz);
         fill_from_noise(chunk, *terrain);
         build_surface(world, chunk, *grid, *terrain);
-        CarverBiomes carver_biomes{uncached, world.preset()};
+        CarverBiomes carver_biomes{uncached, world.generation()};
         carve(world, chunk, carver_biomes, *mask, *terrain);
         climate.reset();
-        fill_biomes(climate, world.preset(), cx, cz, world.level_min_y(), sections, again.data(), tied.data());
+        fill_biomes(climate, world.generation(), cx, cz, world.level_min_y(), sections, again.data(), tied.data());
 
         const i32 at[2] = {cx, cz};
         put(out, at, 2);

@@ -77,13 +77,17 @@ void put_ticks(std::vector<u8>& out, const world::GenChunk& c, const std::vector
     }
 }
 
+// The probes know what is vanilla's by its path alone.
+std::string_view path_of(std::string_view id) { return id.starts_with("minecraft:") ? id.substr(10) : id; }
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--ported") == 0) {
-        for (u32 i = 0; i < ft::kNamedPlaced; ++i)
-            std::printf("%.*s %d\n", static_cast<int>(ft::kPlacedNames[i].size()), ft::kPlacedNames[i].data(),
-                        ft::kPlaced[i].ported ? 1 : 0);
+        for (u32 i = 0; i < ft::kNamedPlaced; ++i) {
+            const std::string_view name = path_of(ft::kPlacedNames[i]);
+            std::printf("%.*s %d\n", static_cast<int>(name.size()), name.data(), ft::kPlaced[i].ported ? 1 : 0);
+        }
         return 0;
     }
     bool structures = false;
@@ -118,7 +122,7 @@ int main(int argc, char** argv) {
         only.resize(std::size(ft::kStepPlaced));
         std::set<std::string> found_names;
         for (u32 slot = 0; slot < only.size(); ++slot) {
-            const std::string name(ft::kPlacedNames[ft::kStepPlaced[slot]]);
+            const std::string name(path_of(ft::kPlacedNames[ft::kStepPlaced[slot]]));
             only[slot] = names.count(name) != 0;
             if (only[slot]) found_names.insert(name);
         }
@@ -131,7 +135,7 @@ int main(int argc, char** argv) {
 
     // WORLDGEN_PRESET=nether|end: that dimension's generator (the overworld's without it).
     u32 preset = settings::preset::kOverworld;
-    if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == settings::preset::kCount) {
+    if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == ~0u) {
         std::fprintf(stderr, "WORLDGEN_PRESET=%s: no such preset\n", name);
         return 2;
     }
@@ -305,7 +309,7 @@ int main(int argc, char** argv) {
         std::sort(here.begin(), here.end(), [](const auto& a, const auto& b) { return a.first->structure < b.first->structure; });
         put(out, static_cast<u32>(here.size()));
         for (const auto& [start, base] : here) {
-            put_str("minecraft:" + std::string(structure_name(start->structure)));
+            put_str(structure_name(start->structure));
             base::ByteBuf tag;
             nbt::Writer w(tag);
             w.root(nbt::kCompound, "");
@@ -324,7 +328,7 @@ int main(int argc, char** argv) {
                 while (to < references.list.size() &&
                        references.list[to].start->structure == references.list[from].start->structure)
                     ++to;
-                put_str("minecraft:" + std::string(structure_name(references.list[from].start->structure)));
+                put_str(structure_name(references.list[from].start->structure));
                 put(out, static_cast<u32>(to - from));
                 for (usize i = from; i < to; ++i)
                     put(out, pack_chunk(references.list[i].start->cx, references.list[i].start->cz));

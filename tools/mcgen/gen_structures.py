@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import struct
 
+import bitsets
 import gen_criteria
 from mcgen import die, vdir
 
@@ -320,12 +321,15 @@ PIECE_BIOMES = {
     "kMoreFrequentDrowned": "more_frequent_drowned_spawns",   # Drowned.finalizeSpawn: where a drowned with a trident has no mount
     "kCoralNautilus": "spawns_coral_variant_zombie_nautilus",   # ...and where that mount is the coral one (zombie_nautilus_variant/warm.json)
     "kMonumentSurrounding": "required_ocean_monument_surrounding",   # OceanMonumentStructure.findGenerationPoint
-    "kWaterOnMapOutlines": "water_on_map_outlines",   # MapItem.renderBiomePreviewMap: what a map nobody has been on draws as water
 }
 
 
 def strip(name: str) -> str:
     return name.removeprefix("minecraft:")
+
+
+def full(name: str) -> str:
+    return name if ":" in name else "minecraft:" + name
 
 
 def cfloat(x: float) -> str:
@@ -337,15 +341,11 @@ def cstr(s: str) -> str:
 
 
 class StructureTables:
-    def __init__(self, version: str, vanilla, possible: list[str], jigsaw_params: dict[str, int]):
+    def __init__(self, version: str, vanilla, jigsaw_params: dict[str, int]):
         self.vanilla = vanilla
         self.jigsaw_params = jigsaw_params
         self.made = worldgen.load(version, "structures")
         self.biome_ids = {strip(name): i for i, name in enumerate(vanilla.entries("worldgen/biome"))}  # the registry as clients are sent it
-        if len(self.biome_ids) > 128:
-            die("gen_structures: more than 128 biomes: a structure's biomes are two words of bits")
-        # BiomeSource.possibleBiomes: the biomes of the world. A structure with none of them never starts in it.
-        self.possible = self.biomes(possible, "the overworld")
         self.structures = []   # (name, type, step, index in step, adaptation, ported, biome bits, param)
         self.ocean_ruins, self.portal_setups, self.portals = [], [], []
         self.fossil_heights = []
@@ -688,12 +688,12 @@ alignas(2) inline constexpr unsigned char kTurnBytes[] = {{
     return {"worldgen_turns.hpp": header, "worldgen_turns.bin": blob}
 
 
-def emit(hdr: str, version: str, vanilla, possible: list[str], blocks, template_ids: dict[str, int], jigsaw_params: dict[str, int]) -> dict:
-    t = StructureTables(version, vanilla, possible, jigsaw_params)
+def emit(hdr: str, version: str, vanilla, blocks, template_ids: dict[str, int], jigsaw_params: dict[str, int]) -> dict:
+    t = StructureTables(version, vanilla, jigsaw_params)
     beard = vdir(version) / "worldgen" / "beard.bin"
     if not beard.exists() or beard.stat().st_size != 24 * 24 * 24 * 4:
         die("gen_structures: worldgen/beard.bin is missing or not Beardifier's kernel of 24 x 24 x 24 floats - run: mcgen.py worldgen")
-    words = lambda bits: f"{{0x{bits & (1 << 64) - 1:016x}ull, 0x{bits >> 64:016x}ull}}"
+    sets = bitsets.Words("kBiomeWords")
     out = [hdr, f"""
 // A world's structures: what there is, in the order of vanilla's registry, and how the starts of
 // each set are spread. Made of the jar's data/minecraft/worldgen/{{structure,structure_set}}/ and
@@ -702,6 +702,7 @@ def emit(hdr: str, version: str, vanilla, possible: list[str], blocks, template_
 
 #include <string_view>
 
+#include "base/bits.hpp"
 #include "base/types.hpp"
 
 namespace proto::gen::worldgen::structure {{
@@ -712,26 +713,26 @@ enum class Adaptation : u8 {{ kNone, kBury, kBeardThin, kBeardBox, kEncapsulate 
 struct Structure {{
     std::string_view name;
     Type type;
-    u8 step;   // GenerationStep.Decoration
-    u8 index;  // its place among the structures of its step, of every dimension: what its random source is seeded with
+    u8 step;    // GenerationStep.Decoration
+    u16 index;  // its place among the structures of its step, of every dimension: what its random source is seeded with
     Adaptation adaptation;
     bool ported;    // src/worldgen makes it; one that is not never starts
-    u64 biomes[2];  // where it may start: a bit a biome, by the id clients are sent
+    base::BitView biomes;  // where it may start
     // What its file says beyond that, by its type: a mineshaft's kind (MineshaftStructure.Type), whether a
     // shipwreck is beached, an ocean ruin's row of kOceanRuins, a ruined portal's of kPortals, a jigsaw
     // structure's of jigsaw::kStructures.
     u16 param;
 }};
 
-// BiomeSource.possibleBiomes: the biomes of the overworld.
-inline constexpr u64 kPossibleBiomes[2] = {words(t.possible)};
-
+// The sets of biomes below: each of so many words from its place on.
+""", "", f"""
 inline constexpr u32 kStructureCount = {len(t.structures)};
 inline constexpr Structure kStructures[kStructureCount] = {{
 """]
+    sets_at = 2
     for name, kind, step, place, adaptation, ported, biomes, param in t.structures:
-        out.append(f"    {{{cstr(name)}, Type::{TYPES[kind]}, {step}, {place}, Adaptation::{['kNone', 'kBury', 'kBeardThin', 'kBeardBox', 'kEncapsulate'][ADAPTATIONS.index(adaptation)]}, "
-                   f"{'true' if ported else 'false'}, {words(biomes)}, {param}}},\n")
+        out.append(f"    {{{cstr(full(name))}, Type::{TYPES[kind]}, {step}, {place}, Adaptation::{['kNone', 'kBury', 'kBeardThin', 'kBeardBox', 'kEncapsulate'][ADAPTATIONS.index(adaptation)]}, "
+                   f"{'true' if ported else 'false'}, {sets.view(biomes)}, {param}}},\n")
     out.append("};\n\nnamespace id {\n")
     for i, (name, *_) in enumerate(t.structures):
         out.append(f"inline constexpr u32 k{''.join(part.capitalize() for part in name.split('_'))} = {i};\n")
@@ -751,13 +752,13 @@ inline constexpr u8 kSpawnPieces = 1, kSpawnWhole = 2, kAskedPieces = 4;
 inline constexpr u8 kSpawnBoxes[kStructureCount] = {{{", ".join(map(str, boxes))}}};
 
 // The structures of each decoration step, in the order a decoration places them.
-inline constexpr u8 kStepFirst[{len(STEPS) + 1}] = {{""")
+inline constexpr u16 kStepFirst[{len(STEPS) + 1}] = {{""")
     by_step = [[i for i, s in enumerate(t.structures) if s[2] == step] for step in range(len(STEPS))]
     first = 0
     for of in by_step:
         out.append(f"{first}, ")
         first += len(of)
-    out.append(f"{first}}};\ninline constexpr u8 kStepStructures[{first}] = {{{', '.join(str(i) for of in by_step for i in of)}}};\n")
+    out.append(f"{first}}};\ninline constexpr u16 kStepStructures[{first}] = {{{', '.join(str(i) for of in by_step for i in of)}}};\n")
     out.append(f"""
 // A structure set (StructureSet): the structures one start is drawn from, and where the starts
 // are. Spread at random (RandomSpreadStructurePlacement): one chunk in every square of `spacing`
@@ -780,7 +781,7 @@ struct Set {{
     i32 exclusion_chunks;
     i32 locate[3];  // StructurePlacement.locateOffset
     i32 count;      // rings: how many
-    u64 preferred[2];  // rings: the biomes a start moves to if one is near
+    base::BitView preferred;  // rings: the biomes a start moves to if one is near
     u16 first, entries;  // kEntries
 }};
 
@@ -789,8 +790,8 @@ inline constexpr u32 kSetCount = {len(t.sets)};
 inline constexpr Set kSets[kSetCount] = {{
 """)
     for name, rings, spacing, separation, spread, salt, frequency, reduction, zone, zone_chunks, locate, count, preferred, first, n in t.sets:
-        out.append(f"    {{{cstr(name)}, {'true' if rings else 'false'}, {spacing}, {separation}, Spread::{SPREADS[spread]}, {salt}, {cfloat(frequency)}, "
-                   f"Reduction::{REDUCTIONS[reduction]}, {zone}, {zone_chunks}, {{{locate[0]}, {locate[1]}, {locate[2]}}}, {count}, {words(preferred)}, {first}, {n}}},\n")
+        out.append(f"    {{{cstr(full(name))}, {'true' if rings else 'false'}, {spacing}, {separation}, Spread::{SPREADS[spread]}, {salt}, {cfloat(frequency)}, "
+                   f"Reduction::{REDUCTIONS[reduction]}, {zone}, {zone_chunks}, {{{locate[0]}, {locate[1]}, {locate[2]}}}, {count}, {sets.view(preferred)}, {first}, {n}}},\n")
     out.append(f"}};\ninline constexpr Entry kEntries[{len(t.entries)}] = {{\n")
     for structure, weight in t.entries:
         out.append(f"    {{{structure}, {weight}}},  // {t.structures[structure][0]}\n")
@@ -808,9 +809,9 @@ inline constexpr Tag kTags[kTagCount] = {{
 """)
     first = 0
     for name, of in t.tags:
-        out.append(f"    {{{cstr(name)}, {first}, {len(of)}}},\n")
+        out.append(f"    {{{cstr(full(name))}, {first}, {len(of)}}},\n")
         first += len(of)
-    out.append(f"}};\ninline constexpr u8 kTagStructures[{len(members)}] = {{{', '.join(map(str, members))}}};\n")
+    out.append(f"}};\ninline constexpr u16 kTagStructures[{len(members)}] = {{{', '.join(map(str, members))}}};\n")
     # Piece types, loot tables, states.
     types = t.made["piece_types"]
     if any(not p.get("constant") for p in types) or len(types) > 255:
@@ -853,7 +854,8 @@ inline constexpr Tag kTags[kTagCount] = {{
         out.append(f"inline constexpr u64 {name}[{len(bits)}] = {{{', '.join(f'0x{w:x}ull' for w in bits)}}};\n")
     out.append("\n// Biome tags the pieces ask about: a bit a biome.\n")
     for name, tag in PIECE_BIOMES.items():
-        out.append(f"inline constexpr u64 {name}[2] = {words(t.biome_tag(tag))};  // #{tag}\n")
+        words = bitsets.words_of(t.biome_tag(tag)) or ["0"]
+        out.append(f"inline constexpr u64 {name}[{len(words)}] = {{{', '.join(words)}}};  // #{tag}\n")
     # The structures that are made of templates.
     held = t.made["pieces"]
     tid = lambda name: template_ids[name if ":" in name else "minecraft:" + name]
@@ -954,6 +956,7 @@ inline constexpr i32 kVillageCatVariants = {cats}, kCowSoundVariants = {cow_soun
     out.append("""
 }  // namespace proto::gen::worldgen::structure
 """)
+    out[sets_at] = sets.table()
     kernel = hdr + """
 // Beardifier.BEARD_KERNEL: 24 x 24 x 24 floats, by (z * 24 + x) * 24 + y - as the JVM's Math.pow
 // made them (mcgen.py worldgen). Included by src/worldgen/beard.cpp only.

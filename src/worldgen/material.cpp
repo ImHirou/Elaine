@@ -25,7 +25,7 @@ constexpr u32 kNothing = 0xFFFFFFFFu;  // a rule that gives no block (RuleEvalua
 constexpr i32 kNoWater = std::numeric_limits<i32>::min();
 constexpr i32 kWayBelowMinY = -32512;  // DimensionType.WAY_BELOW_MIN_Y
 // (What the surface's own additions - the badlands' pillars, the icebergs - ask about: the overworld's water.)
-constexpr u16 kWater = wg::kPresets[wg::preset::kOverworld].default_fluid;
+constexpr u16 kWater = wg::jar::kPresets[wg::preset::kOverworld].default_fluid;
 
 bool is_air(u16 state) { return world::is_air(state); }
 bool has_fluid(u16 state) { return world::flags_of(state) & world::state::kHasFluid; }
@@ -120,42 +120,40 @@ struct Rule {
     // Nothing but gradients of height and ore veins: what the depths are made by, in bulk (Depths). And nothing but those and
     // noises: what can be asked of a block of the depths without the column over it.
     bool plain = true, placed = true;
-    // A noise it asks for at the block itself (one of them), or noise::kCount.
-    u32 block_noise = wg::noise::kCount;
+    // A noise it asks for at the block itself (one of them), by its place in Rules::noises; ~0u: none.
+    u32 block_noise = ~0u;
 };
 
-struct Rules {
-    static constexpr u32 kBiomes = std::size(wg::kBiomeTemperature);
+// What has been asked of a noise is remembered for the first so many of a preset's rule (Rules::noises): more than any of the
+// jar's asks for. One beyond them is found each time.
+constexpr u32 kRemembered = 64;
 
+struct Rules {
     std::vector<Rule> rules;
-    u16 over[kBiomes], under[kBiomes];
-    u16 inner[kBiomes];  // what is left of `over` for a block that lies further into the stone than its floor
-    u16 whole;           // with nothing answered: for a block whose biome is not to be asked before the rule comes to it
-    bool levelled;       // whether there is an over and an under
+    // The noises that are asked of a column or a block: a step (Step::i2) and what is remembered of one go by the place here.
+    enum : u32 { kSecondary, kBandsOffset };
+    std::vector<u16> noises{static_cast<u16>(wg::noise::kSurfaceSecondary), static_cast<u16>(wg::noise::kClayBandsOffset)};
+    // By biome, as all that follows but `whole` and `levelled`.
+    std::vector<u16> over, under;
+    std::vector<u16> inner;  // what is left of `over` for a block that lies further into the stone than its floor
+    u16 whole;               // with nothing answered: for a block whose biome is not to be asked before the rule comes to it
+    bool levelled;           // whether there is an over and an under
     // Of a preset whose surface goes all the way down (the nether): the heights from one to the other between which a block that
     // lies further into the stone than its floor and its ceiling count is left as it is. None: from over to.
-    i32 still_from[kBiomes], still_to[kBiomes];
+    std::vector<i32> still_from, still_to;
 
     explicit Rules(const wg::Preset& preset) {
         const u32 root = preset.material_root;
         levelled = asks_level(root);
         whole = add(root, -1, Known::kOpen);
-        for (u32 b = 0; b < kBiomes; ++b) {
-            over[b] = add(root, static_cast<i32>(b), Known::kYes);
-            under[b] = levelled ? add(root, static_cast<i32>(b), Known::kNo) : over[b];
-            inner[b] = add(root, static_cast<i32>(b), Known::kYes, kFloors);
-            still_from[b] = 0, still_to[b] = -1;
+        const u32 biomes = std::size(wg::kBiomeTemperature);
+        still_from.assign(biomes, 0), still_to.assign(biomes, -1);
+        for (u32 b = 0; b < biomes; ++b) {
+            over.push_back(add(root, static_cast<i32>(b), Known::kYes));
+            under.push_back(levelled ? add(root, static_cast<i32>(b), Known::kNo) : over[b]);
+            inner.push_back(add(root, static_cast<i32>(b), Known::kYes, kFloors));
             if (!levelled) find_still(preset, b);
         }
-    }
-    // The rules are the jar's: one of each preset for all the worlds there are.
-    static const Rules& of(const NoiseWorld& world) {
-        static const std::vector<Rules> all = [] {
-            std::vector<Rules> made;
-            for (const wg::Preset& preset : wg::kPresets) made.emplace_back(preset);
-            return made;
-        }();
-        return all[world.preset_id()];
     }
 
   private:
@@ -252,6 +250,12 @@ struct Rules {
     u16 add(u32 root, i32 biome, Known above, u8 inside = kAnywhere) {
         Rule made;
         if (compile(root, biome, above, inside, made.steps)) made.steps.push_back({});
+        for (Step& s : made.steps) {
+            if (s.op != Step::Op::kIf || s.condition != ConditionOp::kNoiseThreshold) continue;
+            const auto at = std::find(noises.begin(), noises.end(), static_cast<u16>(s.i0));
+            s.i2 = static_cast<i32>(at - noises.begin());
+            if (at == noises.end()) noises.push_back(static_cast<u16>(s.i0));
+        }
         for (usize i = 0; i < rules.size(); ++i)
             if (rules[i].steps == made.steps) return static_cast<u16>(i);
         for (const Step& s : made.steps) {
@@ -264,7 +268,7 @@ struct Rules {
                                ? s.condition == ConditionOp::kVerticalGradient || s.condition == ConditionOp::kNoiseThreshold
                                : s.op != Step::Op::kBlock || (!is_air(s.what) && !has_fluid(s.what));
             if (s.op == Step::Op::kIf && s.condition == ConditionOp::kNoiseThreshold && s.flag)
-                made.block_noise = static_cast<u32>(s.i0);
+                made.block_noise = static_cast<u32>(s.i2);
             if (s.op == Step::Op::kIf && s.condition == ConditionOp::kStoneDepth) {
                 // (A secondary depth is drawn from a noise, and no more than about its most: some room for that.)
                 i32& reach = s.flag & 2 ? made.ceiling : made.floor;
@@ -276,6 +280,17 @@ struct Rules {
         return static_cast<u16>(rules.size() - 1);
     }
 };
+
+}  // namespace
+
+struct SurfaceRules : Rules {
+    using Rules::Rules;
+};
+std::shared_ptr<const SurfaceRules> make_surface_rules(const wg::Preset& preset) {
+    return std::make_shared<const SurfaceRules>(preset);
+}
+
+namespace {
 
 // ---- the ore veins
 
@@ -381,7 +396,7 @@ class ChunkVeins {
 // The same as vanilla has them (MaterialRuleContext.getDensitiesInChunk): sampled at every block of the chunk.
 struct SampledVeins {
     const Volume& volume;
-    std::vector<float> density[std::size(wg::kOreVeins)], richness[std::size(wg::kOreVeins)];
+    std::vector<std::vector<float>> density = std::vector<std::vector<float>>(std::size(wg::kOreVeins)), richness = density;
 };
 
 // The noises a chunk's columns are asked for, a number a column: found for eight columns in a row when the first of them asks -
@@ -390,11 +405,14 @@ class ColumnNoises {
   public:
     ColumnNoises(const Noises& noises, i32 min_x, i32 min_z) : noises_(noises), min_x_(min_x), min_z_(min_z) {}
 
-    float at(u32 id, i32 x, i32 z) {
+    // `which`: the noise's place in Rules::noises; `id`: its number.
+    float at(u32 which, u32 id, i32 x, i32 z) {
+        const auto here = [&] { return noises_[id].get(static_cast<double>(x), 0.0, static_cast<double>(z)); };
+        if (UNLIKELY(which >= kRemembered)) return here();
         const u32 cx = static_cast<u32>(x - min_x_), cz = static_cast<u32>(z - min_z_), row = cx << 1 | cz >> 3;
-        u8& slot = slot_[id];
+        u8& slot = slot_[which];
         if (UNLIKELY(slot == 0)) {
-            if (used_ == kMost) return noises_[id].get(static_cast<double>(x), 0.0, static_cast<double>(z));
+            if (used_ == kMost) return here();
             slot = static_cast<u8>(++used_);
         }
         const u32 of = slot - 1u;
@@ -413,7 +431,7 @@ class ColumnNoises {
     static constexpr u32 kMost = 16;
     const Noises& noises_;
     i32 min_x_, min_z_;
-    u8 slot_[wg::noise::kCount] = {};  // of each noise, one more than its place below
+    u8 slot_[kRemembered] = {};  // of each noise, one more than its place below
     u32 used_ = 0;
     u32 known_[kMost] = {};     // a bit eight columns
     float values_[kMost][256];  // by x << 4 | z
@@ -424,6 +442,7 @@ class ColumnNoises {
 // MaterialRuleContext: where the surface is being asked about, and what was worked out for this column or this block already.
 struct Context {
     const NoiseWorld& world;
+    const u16* noises;  // Rules::noises
     Sampler& sampler;
     // A chunk's own (buildSurface); null for a carver's block (topMaterial), whose biome is the climate asked anew.
     ChunkVeins* veins;
@@ -438,12 +457,12 @@ struct Context {
     bool have_secondary = false;
     double secondary = 0.0;
     // A bit a noise: whether it has been asked for this column (at y 0), or for this block.
-    static_assert(wg::noise::kCount <= 64);
+    static_assert(kRemembered <= 64);
     u64 have_2d = 0, have_3d = 0;
-    double noise_of_column[wg::noise::kCount], noise_of_block[wg::noise::kCount];
+    double noise_of_column[kRemembered], noise_of_block[kRemembered];
 
-    Context(const NoiseWorld& w, Sampler& s, ChunkVeins* v, ColumnNoises* n, CarverBiomes* c = nullptr)
-        : world(w), sampler(s), veins(v), columns(n), carver_biomes(c) {}
+    Context(const NoiseWorld& w, const Rules& r, Sampler& s, ChunkVeins* v, ColumnNoises* n, CarverBiomes* c = nullptr)
+        : world(w), noises(r.noises.data()), sampler(s), veins(v), columns(n), carver_biomes(c) {}
 
     // MaterialRuleContext.updateXZ, updateY
     void update_xz(i32 block_x, i32 block_z, i32 gx, i32 gz, i32 depth) {
@@ -467,7 +486,7 @@ struct Context {
     double surface_secondary() {
         if (!have_secondary) {
             have_secondary = true;
-            secondary = of_column(wg::noise::kSurfaceSecondary);
+            secondary = of_column(Rules::kSecondary);
         }
         return secondary;
     }
@@ -483,29 +502,35 @@ struct Context {
         sampler.volume(world.preset().chunk_surface_level, &level, here);
         return floor_int(level) + surface_depth - 8;
     }
-    // MaterialRuleContext.getNoiseSampler: a noise at the column, or at the block.
-    double noise_2d(u32 id) {
-        if (!(have_2d >> id & 1)) {
-            have_2d |= u64{1} << id;
-            noise_of_column[id] = of_column(id);
+    // MaterialRuleContext.getNoiseSampler: a noise at the column, or at the block. (By its place in Rules::noises.)
+    double noise_2d(u32 which) {
+        if (UNLIKELY(which >= kRemembered)) return of_column(which);
+        if (!(have_2d >> which & 1)) {
+            have_2d |= u64{1} << which;
+            noise_of_column[which] = of_column(which);
         }
-        return noise_of_column[id];
+        return noise_of_column[which];
     }
-    double of_column(u32 id) const {
-        return static_cast<double>(columns ? columns->at(id, x, z)
+    double of_column(u32 which) const {
+        const u32 id = noises[which];
+        return static_cast<double>(columns ? columns->at(which, id, x, z)
                                            : world.noises()[id].get(static_cast<double>(x), 0.0, static_cast<double>(z)));
     }
-    double noise_3d(u32 id) {
-        if (!(have_3d >> id & 1)) {
-            have_3d |= u64{1} << id;
-            noise_of_block[id] = static_cast<double>(
-                world.noises()[id].get(static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)));
+    double noise_3d(u32 which) {
+        if (UNLIKELY(which >= kRemembered)) return of_block(which);
+        if (!(have_3d >> which & 1)) {
+            have_3d |= u64{1} << which;
+            noise_of_block[which] = of_block(which);
         }
-        return noise_of_block[id];
+        return noise_of_block[which];
+    }
+    double of_block(u32 which) const {
+        return static_cast<double>(
+            world.noises()[noises[which]].get(static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)));
     }
     // MaterialSystem.getBand
     u16 band() {
-        const i32 offset = java_round(static_cast<float>(noise_2d(wg::noise::kClayBandsOffset)) * 4.0f);
+        const i32 offset = java_round(static_cast<float>(noise_2d(Rules::kBandsOffset)) * 4.0f);
         return world.clay_bands()[(y + offset + 192) % 192];
     }
 
@@ -518,7 +543,7 @@ struct Context {
                 return false;
             }
             case ConditionOp::kNoiseThreshold: {
-                const double value = c.flag ? noise_3d(static_cast<u32>(c.i0)) : noise_2d(static_cast<u32>(c.i0));
+                const double value = c.flag ? noise_3d(static_cast<u32>(c.i2)) : noise_2d(static_cast<u32>(c.i2));
                 return value >= c.d0 && value <= c.d1;
             }
             case ConditionOp::kVerticalGradient: {
@@ -787,7 +812,7 @@ class Depths {
         asked_ = held_;
         std::fill_n(held_, static_cast<usize>(top_ - terrain_.min_y) * 16, u16{0});
         ColumnNoises columns(world_.noises(), chunk_.volume().min_x, chunk_.volume().min_z);
-        Context context(world_, chunk_.sampler(), &veins_, &columns);
+        Context context(world_, rules_, chunk_.sampler(), &veins_, &columns);
         struct {
             i32 x, y, z;
             u16 biome;
@@ -798,20 +823,20 @@ class Depths {
             // (They are of one biome, but where two of these lie side by side: then the noise of the first is found for all.)
             const u32 noise = rules_.rules[rules_.under[waiting[0].biome]].block_noise;
             alignas(32) float values[8];
-            if (noise != wg::noise::kCount) {
+            if (noise < kRemembered) {
                 alignas(32) double px[8], py[8], pz[8];
                 for (u32 i = 0; i < count; ++i) {
                     px[i] = static_cast<double>(waiting[i].x);
                     py[i] = static_cast<double>(waiting[i].y);
                     pz[i] = static_cast<double>(waiting[i].z);
                 }
-                world_.noises()[noise].get_points(values, px, py, pz, count);
+                world_.noises()[rules_.noises[noise]].get_points(values, px, py, pz, count);
             }
             for (u32 i = 0; i < count; ++i) {
                 const auto& at = waiting[i];
                 context.update_xz(at.x, at.z, 0, 0, 0);
                 context.update_y(0, 0, kNoWater, at.y, at.biome);
-                if (noise != wg::noise::kCount) {
+                if (noise < kRemembered) {
                     context.have_3d = u64{1} << noise;
                     context.noise_of_block[noise] = static_cast<double>(values[i]);
                 }
@@ -858,7 +883,7 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     // (Veins go by cells. Of a preset whose functions there are no cells for they are sampled as vanilla does it, over the
     // whole chunk - which is not what a block sampled by itself has: a step up its column is added again for every block.)
     if (UNLIKELY(!world.cells().whole)) return build_surface_by_blocks(world, chunk, grid, terrain);
-    const Rules& rules = Rules::of(world);
+    const Rules& rules = *world.generation().surface;
     const i32 min_y = terrain.min_y, min_x = terrain.chunk_x * 16, min_z = terrain.chunk_z * 16;
     const bool pillars = grid.has(sf::kErodedBadlands), icebergs = grid.has(sf::kFrozenOcean) || grid.has(sf::kDeepFrozenOcean);
     // (The end is of one stone, and has it already.)
@@ -873,16 +898,12 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     i32 plain = -1;
     bool others = false, in_bulk = rules.levelled && has_veins;
     if (in_bulk) {
-        const auto each = [&](auto&& f) {
-            for (u32 w = 0; w < std::size(grid.present); ++w)
-                for (u64 left = grid.present[w]; left; left &= left - 1)
-                    f(rules.under[w * 64 + static_cast<u32>(std::countr_zero(left))]);
-        };
-        each([&](u16 rule) {
+        grid.present.each([&](u32 biome) {
+            const u16 rule = rules.under[biome];
             if (rules.rules[rule].plain) plain = rule;
             in_bulk &= rules.rules[rule].placed;
         });
-        each([&](u16 rule) { others |= rule != plain; });
+        grid.present.each([&](u32 biome) { others |= rules.under[biome] != plain; });
         in_bulk &= plain >= 0;
     }
 
@@ -915,21 +936,19 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
         bool floor_by_depth = false, ceiling_by_depth = false, of_the_depths = true;
         i32 still_from = std::numeric_limits<i32>::min(), still_to = std::numeric_limits<i32>::max();
     } further;
-    for (u32 w = 0; w < std::size(grid.present); ++w)
-        for (u64 more = grid.present[w]; more; more &= more - 1) {
-            const u32 b = w * 64 + static_cast<u32>(std::countr_zero(more));
-            const Rule& rule = rules.rules[rules.over[b]];
-            further.floor = std::max(further.floor, rule.floor), further.ceiling = std::max(further.ceiling, rule.ceiling);
-            further.floor_by_depth |= rule.floor_by_depth, further.ceiling_by_depth |= rule.ceiling_by_depth;
-            further.of_the_depths &= of_the_depths(static_cast<u16>(b));
-            further.still_from = std::max(further.still_from, rules.still_from[b]);
-            further.still_to = std::min(further.still_to, rules.still_to[b]);
-        }
+    grid.present.each([&](u32 b) {
+        const Rule& rule = rules.rules[rules.over[b]];
+        further.floor = std::max(further.floor, rule.floor), further.ceiling = std::max(further.ceiling, rule.ceiling);
+        further.floor_by_depth |= rule.floor_by_depth, further.ceiling_by_depth |= rule.ceiling_by_depth;
+        further.of_the_depths &= of_the_depths(static_cast<u16>(b));
+        further.still_from = std::max(further.still_from, rules.still_from[b]);
+        further.still_to = std::min(further.still_to, rules.still_to[b]);
+    });
 
     std::optional<ChunkVeins> veins;
     if (has_veins) veins.emplace(chunk);
     ColumnNoises columns(world.noises(), min_x, min_z);
-    Context context(world, sampler, veins ? &*veins : nullptr, &columns);
+    Context context(world, rules, sampler, veins ? &*veins : nullptr, &columns);
     for (i32 x = 0; x < 16; ++x) {
         for (i32 z = 0; z < 16; ++z) {
             const i32 block_x = min_x + x, block_z = min_z + z, c = x + z * 16;
@@ -1020,10 +1039,10 @@ i32 surface_depth(const NoiseWorld& world, i32 x, i32 z) {
 }  // namespace
 
 void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& grid, Terrain& terrain) {
-    const Rules& rules = Rules::of(world);
+    const Rules& rules = *world.generation().surface;
     const Rule& rule = rules.rules[rules.whole];
     Sampler& sampler = chunk.sampler();
-    SampledVeins veins{chunk.volume(), {}, {}};
+    SampledVeins veins{chunk.volume()};
     for (const Step& s : rule.steps) {
         if (s.op != Step::Op::kOreVein) continue;
         veins.density[s.what].resize(veins.volume.size());
@@ -1033,7 +1052,7 @@ void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const B
     }
     SurfaceLevels levels;
     levels.known = true;
-    Context context(world, sampler, nullptr, nullptr);
+    Context context(world, rules, sampler, nullptr, nullptr);
     context.levels = &levels;
     context.sampled = &veins;
     const auto biome_at = [&](i32 x, i32 y, i32 z) { return zoomed_biome(grid, world.zoom_seed(), x, y, z); };
@@ -1081,8 +1100,8 @@ void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const B
 
 bool top_material(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const Terrain& terrain, i32 x, i32 y, i32 z,
                   bool under_fluid, u16& out) {
-    const Rules& rules = Rules::of(world);
-    Context context(world, chunk.sampler(), nullptr, nullptr, &biomes);
+    const Rules& rules = *world.generation().surface;
+    Context context(world, rules, chunk.sampler(), nullptr, nullptr, &biomes);
     // (Of a chunk whose surface was built they are what its columns were found to have.)
     const SurfaceLevels& levels = chunk.levels();
     const i32 depth = levels.known ? levels.depth[(x & 15) + (z & 15) * 16] : surface_depth(world, x, z);
