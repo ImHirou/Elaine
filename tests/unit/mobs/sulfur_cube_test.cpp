@@ -151,6 +151,33 @@ TEST(SulfurCube, ItsBlockSaysWhatItIs) {
     EXPECT_EQ(std::string_view(tables::kGiven[wool.given].id), "minecraft:light_add_knockback_resistance");
 }
 
+// FloatProvider.sample of the four kinds there are, of what a data pack may say of a touch: worked out by hand from the jar's
+// expressions. (The jar's own has a constant.)
+TEST(SulfurCube, HurtsAsMuchAsIsDrawn) {
+    struct Dice {
+        std::vector<double> of;
+        usize at = 0;
+        float next_float() { return static_cast<float>(of.at(at++)); }
+        double next_double() { return of.at(at++); }
+    };
+    const auto drawn = [](tables::Amount kind, std::array<float, 4> says, std::vector<double> dice) {
+        Dice from{std::move(dice)};
+        tables::Touch touch{0, false, kind, {}};
+        std::ranges::copy(says, touch.amount);
+        const float out = ball::sample(from, touch);
+        EXPECT_EQ(from.at, from.of.size());  // (no draw more than vanilla makes)
+        return out;
+    };
+    EXPECT_EQ(drawn(tables::kAlways, {2.5f}, {}), 2.5f);
+    EXPECT_EQ(drawn(tables::kUniform, {2.0f, 6.0f}, {0.25}), 3.0f);  // "nextFloat() * (max - min) + min"
+    // "min + nextFloat() * (range - (range - plateau) / 2) + nextFloat() * ((range - plateau) / 2)"
+    EXPECT_EQ(drawn(tables::kTrapezoid, {1.0f, 9.0f, 4.0f}, {0.5, 0.25}), 1.0f + 0.5f * 6.0f + 0.25f * 2.0f);
+    // x = 2 * 0.75 - 1 = 0.5, y = 0: x * sqrt(-2 ln(0.25) / 0.25) = 1.6651092223153954 deviations from the mean, within its ends
+    EXPECT_NEAR(drawn(tables::kClampedNormal, {10.0f, 2.0f, 0.0f, 20.0f}, {0.75, 0.5}), 13.330218f, 1e-5f);
+    EXPECT_EQ(drawn(tables::kClampedNormal, {10.0f, 2.0f, 0.0f, 12.0f}, {0.75, 0.5}), 12.0f);
+    EXPECT_EQ(drawn(tables::kClampedNormal, {-10.0f, 2.0f, 3.0f, 12.0f}, {0.75, 0.5}), 3.0f);
+}
+
 // AbstractCubeMob.registerGoals with SulfurCube's addBehaviourGoals. (SulfurCubeTemptGoal: "setFlags(EnumSet.of(Goal.Flag.LOOK))"
 // behind TemptGoal's own MOVE and LOOK - with MOVE too it would keep CubeMobKeepOnJumpingGoal from hopping to who tempts it.)
 TEST(SulfurCube, WantsWhatACubeWantsAndABlock) {

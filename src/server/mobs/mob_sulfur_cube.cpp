@@ -24,7 +24,6 @@
 #include "server/mobs/cubes.hpp"
 #include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
-#include "worldgen/random.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -83,27 +82,6 @@ bool swallowable(const ItemStack& stack) {
 // SulfurCubeArchetype.ExplosionData.power is any whole number that is not less than nought. (Vanilla sends its rays as far as one
 // of two thousand million carries, and never comes back; no other blast has more than a charged creeper's.)
 constexpr i32 kMostPower = 254;
-
-// FloatProvider.sample(random)
-// (`dice`: its random's nextFloat and nextDouble.)
-template <class Dice>
-float sample(Dice&& dice, const tables::Touch& touch) {
-    const float (&v)[4] = touch.amount;
-    switch (touch.kind) {
-        case tables::kAlways: break;
-        case tables::kUniform: return dice.next_float() * (v[1] - v[0]) + v[0];  // Mth.randomBetween
-        case tables::kClampedNormal: {  // "Mth.clamp(Mth.normal(random, mean, deviation), min, max)"
-            const float drawn = v[0] + static_cast<float>(worldgen::Gaussian{}.draw(dice)) * v[1];
-            return drawn < v[2] ? v[2] : std::min(drawn, v[3]);
-        }
-        case tables::kTrapezoid: {
-            const float range = v[1] - v[0], begins = (range - v[2]) / 2.0f, ends = range - begins;
-            const float first = dice.next_float() * ends;
-            return v[0] + first + dice.next_float() * begins;
-        }
-    }
-    return v[0];
-}
 
 SulfurCubeOwn& its(ai::Mind& m) { return own<SulfurCubeOwn>(m, mobs::kClassSulfurCube); }
 const SulfurCubeOwn& its(const ai::Mind& m) { return own<SulfurCubeOwn>(m, mobs::kClassSulfurCube); }
@@ -448,7 +426,7 @@ void SulfurCubeCode::burns(Game& g, u32 row, u32 whom) {
         entity::DamageSource source;
         source.type = touch.type;
         if (touch.by_the_cube || whom < g.players_.size()) source.cause = source.direct = cube;
-        g.hurt(whom, source, sample(dice, touch));
+        g.hurt(whom, source, ball::sample(dice, touch));
     }
 }
 

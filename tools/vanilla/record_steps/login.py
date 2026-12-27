@@ -55,7 +55,8 @@ def record(p) -> dict:
         return b.registries[f"minecraft:{kind}_{what}"][e.data[data][1]] if data in e.data else None
 
     def heard(mark: int, near: int) -> list:
-        return sorted({(SOUNDS[s[0]] if isinstance(s[0], int) else str(s[0]), s[1], s[3]) for s in b.heard[mark:] + b.entity_sounds[near:]})
+        return sorted({(SOUNDS[s[0]] if isinstance(s[0], int) else str(s[0]), s[1], s[3]) for s in b.heard[mark:] + b.entity_sounds[near:]
+                       if not (SOUNDS[s[0]] if isinstance(s[0], int) else str(s[0])).lower().endswith(("ambient", "purr", "purreow", "pant"))})
 
     if "login_told" in out:
         for kind in KINDS:

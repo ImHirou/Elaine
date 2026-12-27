@@ -207,6 +207,23 @@ TEST_F(PackCubes, WhatIsNoArchetypeIsNamed) {
     EXPECT_EQ(made_by(it::kStick).touch_count, 1);
 }
 
+// How much a touch hurts, of the kinds that no file of the jar's has: each field is where ball::sample looks for it.
+TEST_F(PackCubes, EachAmountIsWhereItIsDrawnFrom) {
+    const std::string normal = "{\"type\":\"clamped_normal\",\"mean\":1,\"deviation\":2,\"min\":3,\"max\":4}",
+                      trapezoid = "{\"type\":\"trapezoid\",\"min\":1,\"max\":5,\"plateau\":2}";
+    put("a", {"x/sulfur_cube_archetype/a.json=" + archetype("\"stick\"", touch(normal)),
+              "x/sulfur_cube_archetype/b.json=" + archetype("\"stick\"", touch(trapezoid))});
+    read({"a"});
+    EXPECT_TRUE(wrong.empty()) << testing::PrintToString(wrong);
+    const cube::Archetype& stick = made_by(it::kStick);
+    ASSERT_EQ(stick.touch_count, 2);
+    const cube::Touch &one = cube::kTouches[stick.touch], &other = cube::kTouches[stick.touch + 1];
+    EXPECT_EQ(one.kind, cube::kClampedNormal);
+    EXPECT_TRUE(one.amount[0] == 1.0f && one.amount[1] == 2.0f && one.amount[2] == 3.0f && one.amount[3] == 4.0f);
+    EXPECT_EQ(other.kind, cube::kTrapezoid);
+    EXPECT_TRUE(other.amount[0] == 1.0f && other.amount[1] == 5.0f && other.amount[2] == 2.0f);
+}
+
 // What a cube is given is under the bound of all that give an entity modifiers: of one archetype, and of all that an item is of.
 TEST_F(PackCubes, NoMoreModifiersThanAnEntityHas) {
     const auto gifts = [](int n, usize length) {
