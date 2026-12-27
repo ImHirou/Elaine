@@ -103,6 +103,9 @@ struct Game::Packs {
     std::vector<u32> loading, ticking;
     bool post_reload = false;
     bool telling = false;  // somebody is to be told something (tell_some)
+    // The tags of this game's library as a client is told them, for as long as somebody is to be: one frame for all of them.
+    base::ByteBuf tags_frame;
+    u32 tags_framed = 0;  // Parts::tags of what is in it; nought: nothing
 
   private:
     static constexpr usize kMostAsked = 32;

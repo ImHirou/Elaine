@@ -227,11 +227,17 @@ void Game::Packs::tell(Game& g, u32 pi, const packs::Parts& had) {
     if (now.advancements != had.advancements && g.has_.advancements) g.note_advancements(pi);
     if (now.tags != had.tags) {
         // ClientboundUpdateTagsPacket: the same body as in the configuration state, under this state's number.
-        const std::span<const u8> tags = (g.library_->tags ? *g.library_->tags : proto::Tags::of_the_jar()).body();
-        base::ByteBuf body(static_cast<u32>(tags.size() + 8));
-        body.commit(proto::put_varint(body.reserve(5), proto::ids::play::cb::kUpdateTags));
-        body.append(tags.data(), tags.size());
-        proto::frame_raw(g.out(pi), g.s_.compression_threshold, {body.data, body.len});
+        Packs& p = *g.packs_;
+        if (p.tags_framed != now.tags) {
+            const std::span<const u8> tags = (g.library_->tags ? *g.library_->tags : proto::Tags::of_the_jar()).body();
+            base::ByteBuf body(static_cast<u32>(tags.size() + 8));
+            body.commit(proto::put_varint(body.reserve(5), proto::ids::play::cb::kUpdateTags));
+            body.append(tags.data(), tags.size());
+            p.tags_frame.clear();
+            proto::frame_raw(p.tags_frame, g.s_.compression_threshold, {body.data, body.len});
+            p.tags_framed = now.tags;
+        }
+        g.out(pi).append(p.tags_frame.data, p.tags_frame.len);
     }
     if (now.recipes != had.recipes) {
         g.out(pi).append(g.recipes_frame_.data, g.recipes_frame_.len);
@@ -248,6 +254,7 @@ void Game::Packs::tell_some(Game& g) {
         tell(g, pi, std::exchange(told, g.library_->parts));
     }
     g.packs_->telling = false;
+    g.packs_->tags_frame.reset(), g.packs_->tags_framed = 0;
 }
 
 cmd::Source Game::Packs::sender(const Game& g) {

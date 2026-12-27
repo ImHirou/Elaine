@@ -372,7 +372,7 @@ tick. So a player's book knows whose numbers its client has (`RecipeBook::client
 stonecutter lists by them what it cuts, and what it learns meanwhile is owed (`owe`) - it comes behind the book, each with its toast, as it would have if it had been told at once. A new packet that names a recipe or a display
 asks the same. (What is on its way from a client as it is told is read by the new numbers, as in vanilla.)
 
-What it costs then (500 players, measured with nothing else running): the tags are 16 KB a player and one frame for all, the recipes 2 KB; the book and the advancements are each player's own, 15 to 35 KB, put together
+What it costs then (500 players, measured with nothing else running): the tags are 16 KB a player and one frame for all of a dimension (`Packs::tags_frame`), the recipes 2 KB; the book and the advancements are each player's own, 15 to 35 KB, put together
 and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.4 ms for one with 1000. All in one tick that is 0.7 to 1.7 s, which is why it is two a loop: 3 to 7 ms, and twelve seconds for all.
 
 ## What it costs
