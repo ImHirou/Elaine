@@ -255,7 +255,8 @@ TEST_F(GenerationRefused, ABiomeOfAPacksWithTooManyCaves) {
     EXPECT_TRUE(generators.sources.source(in, "biome_source", preset)) << why;
     generators.presets.push_back(preset);
     yyjson_doc_free(doc);
-    generators.put(made.rows), made.features->put(made.rows), made.carvers->put(made.rows);
+    generators.put(made.rows), made.carvers->put(made.rows);
+    if (made.features) made.features->put(made.rows);
     if (made.world) made.world->done();
     base::LiveTables tables;
     tables.apply(made.rows.patches());

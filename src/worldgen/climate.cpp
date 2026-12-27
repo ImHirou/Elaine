@@ -150,7 +150,7 @@ class ClimateIndex {
 
     // Whether the boxes are of the kind the index is made for; else there is only the tree.
     bool whole() const { return whole_; }
-    usize cells() const { return cell_[0].size() + cell_[1].size(); }
+    usize laid() const { return laid_; }
 
     // The boxes that can be the nearest to a climate, whatever its depth is.
     void near(const ClimateTarget& t, Near& out) const {
@@ -234,7 +234,7 @@ class ClimateIndex {
 
   private:
     // A list of a data pack's may be of any boxes: forty that have no face in common make a grid of three thousand million cells.
-    // (The overworld's 7594 make one of some twenty thousand.)
+    // (The overworld's 7594 make one of some thirty thousand.)
     static constexpr usize kMostCells = usize{1} << 22, kMostFaces = 1024;
 
     bool lay(const std::vector<i32>& leaves) {
@@ -273,6 +273,7 @@ class ClimateIndex {
             if (grids_ == std::size(cell_)) return false;
             std::vector<u16>& grid = cell_[grids_++];
             grid.assign(cells, kNone);
+            laid_ += cells;
             for (const i32 leaf : d.leaves)
                 if (!enter(grid, leaf)) return false;
             if (std::find(grid.begin(), grid.end(), kNone) != grid.end()) return false;
@@ -317,6 +318,7 @@ class ClimateIndex {
     }
 
     bool whole_ = false;
+    usize laid_ = 0;  // how many cells there were, whether they came to be an index or not
     std::vector<i32> faces_[kPlace];
     std::vector<u16> cell_[2];  // the leaf of every cell, for each range of depths that has a grid of its own
     u32 grids_ = 0;
@@ -329,7 +331,7 @@ std::shared_ptr<const ClimateIndex> make_climate_index(u32 root) {
 }
 
 bool climate_is_indexed(const Generation& of) { return of.climate().whole(); }
-usize climate_index_cells(const Generation& of) { return of.climate().cells(); }
+usize climate_index_cells(const Generation& of) { return of.climate().laid(); }
 
 i32 climate_search(const Generation& of, const ClimateTarget& target, i32 last) {
     const ClimateIndex& index = of.climate();
