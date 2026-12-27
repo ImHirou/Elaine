@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -259,6 +260,9 @@ class Menu {
         i32 level = 0;  // Player.experienceLevel: what an anvil's result may cost
         const MenuWorld* w = nullptr;
         u32 shelves = 0;  // of an open EnchantmentMenu: the bookshelves around its table (Game::enchanting_shelves)
+        // The recipes its client goes by (RecipeBook::client_of): what it lists for the input of a stonecutter. Null: this
+        // thread's.
+        const std::shared_ptr<const item::Recipes>* recipes = nullptr;
     };
 
     Inventory inv;
@@ -601,11 +605,15 @@ class Menu {
     // A station's one DataSlot: the recipe chosen at a stonecutter, the pattern at a loom (-1: none), whether a
     // smithing table's three make nothing (hasRecipeError). A DataSlot begins at 0.
     i32 data_ = 0;
-    i32 enchant_[10] = {};                       // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
-    u32 remove_count_ = 0;                       // ...removeCount of a result slot, between Slot.remove and onTake
-    i32 trade_hint_ = 0;                         // MerchantContainer.selectionHint
-    i32 trade_active_ = -1;                      // ...activeOffer: which of the merchant's, -1: none
-    u16 station_item_ = 0;                       // StonecutterMenu.input: the item its recipes were listed for
+    i32 enchant_[10] = {};   // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
+    u32 remove_count_ = 0;   // ...removeCount of a result slot, between Slot.remove and onTake
+    i32 trade_hint_ = 0;     // MerchantContainer.selectionHint
+    i32 trade_active_ = -1;  // ...activeOffer: which of the merchant's, -1: none
+    u16 station_item_ = 0;   // StonecutterMenu.input: the item its recipes were listed for
+    // ...recipesForInput: those of that item by these, which hold until another item lies there. A `/reload` in between changes
+    // neither this list nor the client's (StonecutterMenu.setupRecipeList is all that sets it, on both sides), so that a button
+    // means what its picture shows. Null: the program's own.
+    std::shared_ptr<const item::Recipes> cuts_by_;
     u16 patterns_[item::kMaxLoomPatterns] = {};  // LoomMenu.selectablePatterns
     u8 pattern_count_ = 0;
     // ResultContainer.recipeUsed, of the player's own menu and of the one that is open: which recipe made what is in its result

@@ -30,6 +30,8 @@ class Console {
     void start(base::Bell* bell = nullptr);
     // The reader's thread: the next line that was typed, if there is one.
     bool next(std::string& line);
+    // The reader's thread: no line has been typed that next() has not given, nor is one on its way here.
+    bool at_rest();
 
   private:
     static constexpr u32 kMaxLine = 32500;  // as long as a command a client may send

@@ -16,6 +16,7 @@
 //
 // What is NOT here:
 //   * the text filter a name goes through (ServerPlayer.getTextFilter: a server without one passes everything).
+#include "base/few.hpp"
 #include "item/codec.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
@@ -39,11 +40,12 @@ constexpr u32 kAnvilBreak = 1029, kAnvilUse = 1030;  // LevelEvent.SOUND_ANVIL_B
 
 using State = item::Patches::State;
 
-// ItemEnchantments as a component's value has it - count, then (enchantment, level) - by enchantment.
+// ItemEnchantments as a component's value has it - count, then (enchantment, level) - by enchantment: every one there is, at the
+// most.
 struct Enchantments {
-    static constexpr u32 kMost = 64;
-    u16 id[kMost];
-    i32 level[kMost];
+    const u32 most = proto::reg::enchantment::count();
+    base::Few<u16, 64> id{most};
+    base::Few<i32, 64> level{most};
     u32 n = 0;
 
     explicit Enchantments(const item::Patches::Found& found) {
@@ -52,7 +54,7 @@ struct Enchantments {
         const u8* const end = p + found.value.size();
         u32 count = 0;
         p += get_varint_slow(p, end, count);
-        for (u32 i = 0; i < count && n < kMost; ++i) {
+        for (u32 i = 0; i < count && n < most; ++i) {
             u32 e = 0, lv = 0;
             p += get_varint_slow(p, end, e);
             p += get_varint_slow(p, end, lv);
@@ -71,13 +73,14 @@ struct Enchantments {
         const bool there = at < n && id[at] == e;
         if (lv <= 0) {
             if (!there) return;
-            std::copy(id + at + 1, id + n, id + at), std::copy(level + at + 1, level + n, level + at);
+            std::copy(&id[at] + 1, &id[0] + n, &id[at]), std::copy(&level[at] + 1, &level[0] + n, &level[at]);
             --n;
             return;
         }
         if (!there) {
-            if (n == kMost) return;
-            std::copy_backward(id + at, id + n, id + n + 1), std::copy_backward(level + at, level + n, level + n + 1);
+            if (n == most) return;
+            std::copy_backward(&id[0] + at, &id[0] + n, &id[0] + n + 1);
+            std::copy_backward(&level[0] + at, &level[0] + n, &level[0] + n + 1);
             ++n;
             id[at] = static_cast<u16>(e);
         }
@@ -256,11 +259,11 @@ void Menu::anvil_changed(const Ctx& cx) {
         // calculateIncreasedRepairCost - but for a name alone: the next work on it costs twice as much and one.
         if (naming != price || naming == 0) base = static_cast<i32>(std::min<i64>(static_cast<i64>(base) * 2 + 1, 0x7FFFFFFF));
         set_number(result, comp::kRepairCost, base);
-        u8 value[8 + Enchantments::kMost * 8 + 16];
-        u8* p = put_varint(value, enchantments.n);
+        base::Few<u8, 64 * 8 + 24> value(usize{enchantments.n} * 8 + 24);
+        u8* p = put_varint(value.data(), enchantments.n);
         for (u32 i = 0; i < enchantments.n; ++i)
             p = put_varint(put_varint(p, enchantments.id[i]), static_cast<u32>(enchantments.level[i]));
-        set_component(result, enchantments_type(result), {value, static_cast<usize>(p - value)});
+        set_component(result, enchantments_type(result), {value.data(), static_cast<usize>(p - value.data())});
     }
     anvil_result_ = std::move(result);
 }

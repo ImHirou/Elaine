@@ -36,18 +36,19 @@ timings go wrong, scenarios fail that would not have).
 
 ## What costs what
 
-- A release link of one binary is an LTO link of the whole program: seconds after a small edit, 10 s after a wide
-  one, and three at once (a build without `--target`) take 40 s. `check.py` names its targets; when building by
-  hand, do too. `bench` is built only when a benchmark is about to be run.
-- The dev preset is a second build tree: an edit is compiled twice. Leave it to step 3 unless the bug is one only
-  a sanitizer shows (then `tools/check.py --dev -k <scenario>`).
+- A release link of one binary is an LTO link of the whole program: with nothing kept from the last one 100 s for the server and
+  224 for the unit tests (2026-12-26), less after an edit that reached little of it. `check.py` names its targets, and takes as
+  many compilers as there is memory for; when building by hand, do too (`-j 4` on a laptop). `bench` is built only when a
+  benchmark is about to be run.
+- The dev preset is a second build tree: an edit is compiled twice. It links in a second or two (`ld.lld`), which makes it the
+  quicker one to try a scenario on: `tools/check.py --dev -k <scenario>`, sanitizers and all.
 - All scenarios, 24 at a time and the longest first (as long as they took the last time:
-  `build/<preset>/integration-times.json`), their servers at a hundred ticks a second. A scenario waits for ticks,
-  not for a core, so `full` puts the release and the dev scenarios in one pool, beside the unit tests' shards. On four
-  cores that was 17 minutes at sixteen at a time (2968 scenarios, 2026-12-26, an hour and a quarter of CPU: nothing else belongs on
-  the machine while it runs). Each is a fork of one process that has read them all: started anew it read
-  82 000 lines first, 2.9 s of a core. The ones marked `heavy=True` - the worlds of terrain, `many_players` - count for
-  three; the ones marked `alone=True` (the crowds of `--slow`) measure ticks and run last, by themselves.
+  `build/<preset>/integration-times.json`), forks of one process that has read them all. Their servers tick when a scenario asks
+  them to (docs/testing.md), so nobody waits for the clock and everybody works: 630 s of a core on release and 1700 on dev
+  (some 1740 scenarios each, 2026-12-27) - nothing else belongs on the machine while `full` runs. `run.py --costs` says what it went
+  to. What every one of them pays is a server that starts, somebody who joins, and the stop: 0.06 s of a core on release, a
+  quarter of a second on dev. The ones marked `heavy=True` - the worlds of terrain, `many_players` - count for three; the ones
+  marked `alone=True` (the crowds of `--slow`) measure ticks and run last, by themselves.
 - A client gives a silent server thirty seconds (`Client`'s timeout). It was five, and a `full` run failed two times
   in three on the dev build: the first stack with components cost the tick thread up to a second there (the table
   of every item's own components, which a server makes as it starts now), and beside thirty servers that was more
@@ -55,11 +56,11 @@ timings go wrong, scenarios fail that would not have).
 - Comparing with vanilla: `compare.py` leaves the next run's vanilla server starting behind it, so a run of a
   part of a probe (`-k`) is 5 s where it was 25. It stops by itself after twenty idle minutes; `compare.py --stop`
   before a `full` run frees its half gigabyte.
-- A scenario that fails at a hundred ticks a second and passes at twenty waits a number of ticks for something
-  that is not counted in ticks (a worker, the clock, a slow client): make it wait for the thing.
-- A file of the game (one that includes `server/game.hpp`) compiles in about a second with the precompiled header
-  (`MC_PCH`, on by default); an edit of a header under `game.hpp` rebuilds the header first (3 s), then every such
-  file.
+- A scenario that fails now and then waits a number of ticks for something that is not counted in ticks (a worker, the clock, a
+  slow client): make it wait for the thing. Its server's last line says what each tick began for; `run.py --clock` gives it a
+  server that ticks by the clock, a hundred times a second: what fails there too is not about the ticks.
+- A file of the game (one that includes `server/game.hpp`) compiles with a precompiled header (`MC_PCH`, on by default), which
+  saves it five seconds; an edit of a header under `game.hpp` rebuilds that first, then every such file, some three hundred.
 - `mcgen.py generate` rewrites only tables whose content changed; what includes them is recompiled. It takes
   7 s (it was 86: every `javap` answer is kept under `.cache/mc/<version>/javap/`, and so is what `pseudo` and
   `javap` are asked by hand - the second reading of a class costs nothing).

@@ -29,7 +29,7 @@ Text tr(std::string_view key) { return Text::translatable(key); }
 // `description` is this key for each of them.)
 Text full_name(u32 which, i32 level) {
     std::string key = "enchantment.";
-    key += enchantment::kNames[which];
+    key += enchantment::names()[which];
     std::replace(key.begin(), key.end(), ':', '.');
     const auto& curses = proto::gen::recipe::kCurses;  // EnchantmentTags.CURSE
     const bool curse = std::find(std::begin(curses), std::end(curses), which) != std::end(curses);
@@ -42,7 +42,7 @@ Text full_name(u32 which, i32 level) {
 // EnchantmentHelper.isEnchantmentCompatible(getEnchantmentsForCrafting(item).keySet(), enchantment). (Those that an enchanted
 // book stores are not looked at: no enchantment is for one, which was asked before this.)
 bool goes_with(const ItemStack& stack, u32 which) {
-    for (u32 has = 0; has < enchantment::kCount; ++has)
+    for (u32 has = 0; has < enchantment::count(); ++has)
         if (stack.enchantment_level(has) > 0 && !loot::enchantments_compatible(has, which)) return false;
     return true;
 }

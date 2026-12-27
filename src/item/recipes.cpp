@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "base/buf.hpp"
+#include "base/few.hpp"
 #include "item/codec.hpp"
 #include "item/recipe_tables.hpp"
 #include "item/stations.hpp"
@@ -53,6 +54,11 @@ ItemStack valid(ItemStack s) {
 // of nought says that it makes none.
 ItemStack created(const Recipes& t, u32 item, u32 count, u32 patch) {
     if (LIKELY(!patch) || count == 0) return ItemStack(item, count);
+    if (UNLIKELY(&t != &recipes())) {  // (others than this thread's, whose patches nobody holds)
+        PatchId anew = 0;
+        if (nested_patch(t.patch(patch - 1), anew) != Verdict::kOk) std::abort();  // (as below)
+        return ItemStack(item, count, anew);
+    }
     const PatchId its = result_patch(t, patch);
     patches().retain(its);
     return ItemStack(item, count, its);
@@ -321,7 +327,7 @@ ItemStack rebuilt(u32 item, u32 count, PatchBuilder& patch) {
 
 // ItemEnchantments: levels by enchantment (in a patch: the count, then (enchantment, level) by enchantment).
 struct Enchantments {
-    std::vector<u8> level = std::vector<u8>(reg::enchantment::count());
+    base::Few<u8, 128> level{reg::enchantment::count()};
     bool present = false;  // the stack has the component at all
     u32 size() const {
         return static_cast<u32>(std::count_if(std::begin(level), std::end(level), [](u8 l) { return l != 0; }));
@@ -441,22 +447,22 @@ bool has_component(const ItemStack& s, u32 type) {
 
 }  // namespace
 
-bool stonecut_accepts(const ItemStack& stack) { return stonecut_count(stack) != 0; }
+bool stonecut_accepts(const ItemStack& stack, const Recipes* of) { return stonecut_count(stack, of) != 0; }
 
-u32 stonecut_count(const ItemStack& stack) {
-    return stack.empty() ? 0 : static_cast<u32>(recipe_index().stonecutting.rows(stack.item()).size());
+u32 stonecut_count(const ItemStack& stack, const Recipes* of) {
+    return stack.empty() ? 0 : static_cast<u32>(recipe_index(of ? *of : recipes()).stonecutting.rows(stack.item()).size());
 }
 
-u32 stonecut_recipe(const ItemStack& stack, u32 index) {
+u32 stonecut_recipe(const ItemStack& stack, u32 index, const Recipes* of) {
     if (stack.empty()) return kNoRecipe;
-    const std::span<const u16> rows = recipe_index().stonecutting.rows(stack.item());
+    const std::span<const u16> rows = recipe_index(of ? *of : recipes()).stonecutting.rows(stack.item());
     return index < rows.size() ? rows[index] : kNoRecipe;
 }
 
-ItemStack stonecut(const ItemStack& stack, u32 index) {
-    const u32 recipe = stonecut_recipe(stack, index);
+ItemStack stonecut(const ItemStack& stack, u32 index, const Recipes* of) {
+    const u32 recipe = stonecut_recipe(stack, index, of);
     if (recipe == kNoRecipe) return {};
-    const Recipes& t = recipes();
+    const Recipes& t = of ? *of : recipes();
     const rc::Stonecutting& r = t.stonecutting[recipe];
     return created(t, r.result, r.count, r.patch);
 }
@@ -950,6 +956,8 @@ bool star_fade(const Work& w, ItemStack& out) {
         else if (w.takes(0, s))
             star = &s;
     }
+    // (assemble asks of a dye less than what matched did: of a pack, one item may be the star there and a dye here)
+    if (!star) return out = {}, true;
     const ItemStack made = w.from(*star);
     if (made.empty()) return out = {}, true;
     // update(FIREWORK_EXPLOSION, FireworkExplosion.DEFAULT, colours, withFadeColors): its shape, colours, trail and

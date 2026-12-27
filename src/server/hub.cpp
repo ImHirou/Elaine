@@ -62,6 +62,7 @@ Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors
     for (u32 owner = kHub + 1; owner < mail.owners(); ++owner)
         if (box_.has(owner)) games_.push_back(owner);
     DCHECK(is_game(kOverworldGame));
+    conducting_ = s.tick_on_ping;
     if (access_.door_is_old) write_ |= kDoorFile;  // (what `white-list` is now: access.json)
 }
 
@@ -109,6 +110,11 @@ void Hub::run(const std::atomic<bool>& stop) {
     names_written_ns_ = 0;
     keep_access(base::now_ns());
     files_.finish();
+    if (UNLIKELY(s_.tick_on_ping))  // (who counts ticks and finds one too many wants to know whose it was)
+        LOG_INFO(
+            "tick-on-ping: %u loops for a word, %u for who waits, %u for a ping without a word, %u beside a worker, %u by the "
+            "clock",
+            begun_for_[kAWord], begun_for_[kTime], begun_for_[kNoWord], begun_for_[kAtWork], begun_for_[kNobody]);
 }
 
 // Everything that is there for the hub, once: the reactors' records, the games' mail, the files its
@@ -147,6 +153,7 @@ void Hub::pass(u64 now) {
     conduct(now);
     keep_access(now);
     box_.flush();
+    if (UNLIKELY(s_.tick_on_ping && std::exchange(asks_, false))) box_.asked_ticks().wait(), box_.ring_hub();
     io_.kick();
     for (u32 ri = 0; ri < reactors_.size(); ++ri) {
         if (touched_[ri]) reactors_[ri]->wake();
@@ -464,6 +471,7 @@ void Hub::on_routed(ConnId conn) {
         const u32 game = roster_[j.seat].game;
         const std::string_view kicked = j.kick;
         box_.send(game, MailKind::kArrival, {}, std::move(t));
+        asks_ = true;
         joining_.erase(joining_.begin() + static_cast<std::ptrdiff_t>(i));
         if (!kicked.empty()) kick(conn, game, kicked);
         return;
@@ -697,7 +705,7 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
             if (value.size() != sizeof pace) break;
             std::memcpy(&pace, value.data(), sizeof pace);
             sprinting_ = pace.scheduled_sprint_ticks > 0;
-            conducting_ = pace.frozen || sprinting_;
+            conducting_ = s_.tick_on_ping || pace.frozen || sprinting_;
             break;
         }
         default:  // a number: the games have it, and the hub keeps the game rules among them for world.json
@@ -982,6 +990,7 @@ void Hub::conduct(u64 now) {
         latest = std::max(latest, l.due_ns);
     }
     if (!any) return;
+    if (UNLIKELY(s_.tick_on_ping)) latest = when_asked(latest, now);
     const auto due = [&](u64 at) {
         if (stop_sent_ || at <= now) return true;  // (a game that waits is to read that the server stops: at once)
         next_begin_ = next_begin_ ? std::min(next_begin_, at) : at;
@@ -990,6 +999,7 @@ void Hub::conduct(u64 now) {
     if (together) {
         if (!all || sleeps() || !due(latest))
             return;  // the others are still in their loops, or nobody needs one, or it is not due
+        if (UNLIKELY(s_.tick_on_ping)) asked_ = box_.asked_ticks().count(), pinged_ns_ = 0, ++begun_for_[why_];
         ++loop_;
         for (const u32 game : games_) {
             if (!loops_[game].waiting) continue;
@@ -1009,6 +1019,27 @@ void Hub::conduct(u64 now) {
         box_.begin(game, ++loop_);
         box_.set_loop(loop_);
     }
+}
+
+// A test lets the time go (Settings::tick_on_ping): the loop that is due at `due_ns` by the clock begins when it is asked for
+// (server/asked_ticks.hpp), and waits for that. What is asked for is a tick in which all has come that was on its way: while a
+// worker has anything in hand, or a line of the console is not here yet, a loop begins twenty times a second at the most - a
+// client that waits for a chunk would see sixty go by where it sees two. Whoever has asked is to find the server where they left
+// it, though the machine is busy with other things and they get no turn for a while; who has not asked for longer than that - or
+// never does, or plays no more - has the clock.
+u64 Hub::when_asked(u64 due_ns, u64 now) {
+    constexpr u64 kWorkNs = 40 * base::kNsPerMs, kUnsaidNs = 100 * base::kNsPerMs, kPatienceNs = 400 * base::kNsPerMs;
+    why_ = kNobody;
+    if (due_ns == 0 || online_.load(std::memory_order_relaxed) == 0) return due_ns;
+    const AskedTicks::Count asked = box_.asked_ticks().count();
+    const bool pinged = asked.pings != asked_.pings, time = asked.time != asked_.time;
+    if (pinged && !pinged_ns_) pinged_ns_ = now;
+    if (pinged || time) asked_ns_ = now;
+    if (!io_.all_at_rest() || (console_ && !console_->at_rest())) return why_ = kAtWork, due_ns + kWorkNs;
+    if (time) return why_ = kTime, now;
+    if (!pinged) return std::max(due_ns, asked_ns_ + kPatienceNs);  // (a word that comes behind its tick is none)
+    if (asked.words != asked_.words) return why_ = kAWord, now;
+    return why_ = kNoWord, pinged_ns_ + kUnsaidNs;
 }
 
 // ---------------------------------------------------------------------------- a server that nobody is on
@@ -1057,13 +1088,17 @@ bool Hub::sleeps() const {
 // reads them all, never the first by one loop and the second by the next.
 void Hub::read_console() {
     std::string line;
-    while (console_ && console_->next(line))
+    while (console_ && console_->next(line)) {
         box_.send(kOverworldGame, MailKind::kConsole, {reinterpret_cast<const u8*>(line.data()), line.size()});
+        asks_ = true;
+    }
     // DedicatedServer.runCommand: "this.executeBlocking(...)", on the thread that has the overworld.
     cmd::ConsoleLine remote;
-    while (remote_ && remote_->next(remote))
+    while (remote_ && remote_->next(remote)) {
         box_.send(kOverworldGame, MailKind::kConsole, {reinterpret_cast<const u8*>(remote.line.data()), remote.line.size()},
                   std::make_unique<cmd::Listening>(std::move(remote.listener)));
+        asks_ = true;
+    }
 }
 
 // Who is online, for whoever asks by the query (MinecraftServer.getPlayerNames: PlayerList.players, in its order). Once a pass at

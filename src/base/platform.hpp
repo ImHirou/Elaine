@@ -58,6 +58,8 @@ bool sync_file(File f);  // what was written is on the disk (fdatasync)
 bool lock_file(File f, bool shared = false);
 // `from` takes the place of `to`, which may be there: a reader sees one or the other, whole.
 bool replace_file(const char* from, const char* to);
+// ...and which of them it is after the power has failed: what was done to a folder's names is on the disk. (Windows: nothing.)
+bool sync_folder(const char* path);
 void remove_file(const char* path);
 // Of the call of this thread that failed last.
 std::string file_error();
@@ -113,11 +115,14 @@ class Stdin {
     // the terminal), or stop() was called. After that it is not called again.
     isize read(char* buf, usize n);
     void stop();  // any thread; the read that is waiting returns
+    // Any thread: nothing has been typed that was not read yet, and whoever read something has come for more. (Windows: true,
+    // whatever there is.)
+    bool at_rest() const;
 
   private:
     bool ok_ = false;
     std::atomic<isize> handle_{-1};  // Linux: the eventfd that wakes the poll; Windows: the reading thread
-    std::atomic<u32> state_{0};      // Windows: 1 = asked to stop, 2 = the reader is out
+    std::atomic<u32> state_{0};      // Windows: 1 = asked to stop, 2 = the reader is out; Linux: 1 = the reader has what it read
 };
 
 // ---- stopping --------------------------------------------------------------------------------

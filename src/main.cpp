@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
     // less of it than one for hundreds. (Four kilobytes a player; what a loop sends beyond that waits - server/mail.hpp.)
     const u32 mail_bytes = std::clamp(std::bit_ceil(s.max_players) * 4096u, 256u << 10, 1u << 20);
     server::Mail mail(kOwners, mail_bytes, there.owners());
+    if (s.tick_on_ping) LOG_INFO("tick-on-ping is set: a test's server, whose players make its time go");
     // Whoever asks the server to stop wakes the hub, which does the stopping.
     base::on_stop_request(g_stop, [](void* bell) { static_cast<base::Bell*>(bell)->ring(); }, &mail.bell(server::kHub));
 
@@ -90,9 +91,10 @@ int main(int argc, char** argv) {
     s.spare_seats = static_cast<u32>(std::ranges::count_if(ops, [](const server::Op& op) { return op.bypasses_player_limit; }));
 
     // WorldLoader.load (server/packs/start.hpp): which data packs are on is the world's to say, and what a world is made of may
-    // be a pack's - so all they hold comes ahead of the world.
+    // be a pack's - so all they hold comes ahead of the world, which is this server's own from the first look at it.
     server::WorldInfo world;
-    if (!server::packs::find_packs(s, world, err) || !server::packs::read_packs(world, &server::Game::fill_commands, err)) {
+    if (!server::hold_world(s, world, err) || !server::packs::find_packs(s, world, err) ||
+        !server::packs::read_packs(world, &server::Game::fill_commands, err)) {
         LOG_ERROR("%s", err.c_str());
         return 1;
     }
@@ -135,6 +137,10 @@ int main(int argc, char** argv) {
         if (proxy.in_the_handshake()) rc.most_handshake = 3 * server::kMostForwardedHost + 32;
         rc.header_first = proxy.haproxy;
         rc.most_unsent_in_all /= s.net_threads;  // (what the server keeps for all of its connections, a share to each)
+        if (s.tick_on_ping) {
+            rc.asking_id = proto::ids::play::sb::kPong;  // (which means nothing to anybody else)
+            rc.ask = [&mail](u32 number) { mail.ask_tick(number); };
+        }
         reactors.push_back(std::make_unique<net::Reactor>(rc, prelogin, i));
         // The hub sleeps until there is something for it: a connection that has logged in is.
         // (A game does not: it reads its ports at the top of every loop.)

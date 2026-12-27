@@ -126,7 +126,7 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
 }
 
 // LocateCommand.locateBiome. `wanted`: a biome, or those of a tag, a bit each; `id`: as it was asked for.
-i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const u64 (&wanted)[2]) {
+i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const std::vector<u64>& wanted) {
     std::string printable = tag ? "#" : "";
     printable += id;
     // "BlockPos.containing(source.getPosition())"

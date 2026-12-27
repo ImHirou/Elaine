@@ -52,7 +52,13 @@ Verdict tag_component(u32 type, nbt::Tag tag, base::ByteBuf& out);
 
 // The value of component `type` out of the tag its Codec reads, appended in the wire form.
 // kMalformed: the Codec answers with an error.
-Verdict value_from_nbt(u32 type, nbt::Tag value, base::ByteBuf& out);
+//
+// `partial`, here and below: for a tag that the world has kept, of which vanilla goes on with what could be read (DataResult's
+// partial value: TagValueInput.read, "error.partialValue()"). **What is gone takes nothing else with it, at any depth**: a sword
+// in a shulker box loses the enchantment of a pack that is not there, and the box is as full as it was. What somebody types, or a
+// data pack says, is wrong as a whole. (Of what vanilla could leave out these do: an entry of enchantments, a layer of a banner,
+// a pattern of a set, a stack in a stack and a component of that. Any other list with a mistake in it is none.)
+Verdict value_from_nbt(u32 type, nbt::Tag value, base::ByteBuf& out, bool partial = false);
 // The value of suspicious_stew_effects as an entity's tag is read (TagValueInput.read: of an error "error.partialValue()", which
 // ListCodec makes of the entries that are good): a bad one is left out, and only what is no list is none (false).
 bool stew_effects_from_nbt(nbt::Tag list, base::ByteBuf& out);
@@ -73,8 +79,7 @@ bool matches_hashed(const ItemStack& stack, std::span<const u8> hashed, u32* dif
 
 // DataComponentPatch.CODEC: a compound of "type": value and "!type": {}. `out` is the patch
 // (0 for an empty one), the caller's reference.
-// `partial`: as where vanilla goes on with what a failed decode left it (DataResult's partial
-// value: a ValueInput reading a saved tag) - an entry that is wrong is left out, not the patch.
+// `partial`: an entry that is wrong is left out, not the patch.
 Verdict patch_from_nbt(nbt::Tag components, PatchId& out, bool partial = false);
 // ItemStack.CODEC: {id, count, components}; an item that does not exist, air or a count outside
 // 1..99 is an error. (ItemStack.OPTIONAL_CODEC's empty stack is the caller's to spell.)
@@ -94,8 +99,9 @@ void patch_to_wire_nbt(PatchId patch, base::ByteBuf& out);
 
 // ---- what an item has of its own (Item.components(): the generated table of every item's
 // default components, read through value_from_nbt)
-// The table is made of some twenty thousand tags. load_defaults() makes it, at startup: left to whoever
-// asks first, that was the tick thread in the middle of a tick, at the first stack with components.
+// The table has some twenty thousand entries. load_defaults() goes through them, at startup: left to whoever asks first, that
+// was the tick thread in the middle of a tick, at the first stack with components. A value is read when it is first asked for,
+// each by itself.
 void load_defaults();
 struct Default {
     bool has = false;           // the item has this component

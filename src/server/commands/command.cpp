@@ -342,9 +342,10 @@ i32 Invocation::which(std::string_view alternatives) const {
 Registry::Registry() { nodes_.emplace_back(); }
 
 // The child of `parent` that is `like` (CommandNode.addChild: a node of that name is merged
-// into), made if it is not there.
+// into), made if it is not there. (Looked for from the back: a line goes on where the line before it did, nearly always.)
 u32 Registry::child(u32 parent, const Node& like, std::string& err) {
-    for (const u32 c : nodes_[parent].children) {
+    for (usize i = nodes_[parent].children.size(); i-- > 0;) {
+        const u32 c = nodes_[parent].children[i];
         const Node& n = nodes_[c];
         if (n.name != like.name) continue;
         if (n.kind != like.kind ||
@@ -380,6 +381,8 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
     };
     bool first = true;
     usize i = 0;
+    std::vector<Node> wanted;
+    std::vector<u32> next;
     while (true) {
         while (i < syntax.size() && syntax[i] == ' ') ++i;
         if (i == syntax.size()) break;
@@ -398,8 +401,18 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
             token.remove_prefix(2);
         }
         if (token.empty()) continue;
+        // A word that another line has brought already, as nearly every line begins with: gone along, and nothing made for it.
+        if (current.size() == 1 && asks == kAll && token.find_first_of("<(|") == std::string_view::npos) {
+            const std::vector<u32>& there = nodes_[current[0]].children;
+            const auto found = std::find_if(there.rbegin(), there.rend(), [&](u32 c) { return nodes_[c].name == token; });
+            if (found != there.rend() && nodes_[*found].kind == Node::kLiteral && (!first || nodes_[*found].level == level)) {
+                current[0] = *found;
+                first = false;
+                continue;
+            }
+        }
 
-        std::vector<Node> wanted;
+        wanted.clear();
         if (token.starts_with('<') && token.ends_with('>')) {
             token = token.substr(1, token.size() - 2);
             const usize colon = token.find(':');
@@ -461,15 +474,13 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
             err = "a command starts with its name";
             return false;
         }
-        std::vector<u32> next;
+        next.clear();
         for (const u32 parent : current) {
             for (Node& n : wanted) {
-                const bool is_new = first && std::none_of(nodes_[0].children.begin(), nodes_[0].children.end(),
-                                                          [&](u32 c) { return nodes_[c].name == n.name; });
                 n.level = first ? static_cast<u8>(level) : asks;
                 const u32 c = child(parent, n, err);
                 if (c == kNone) return false;
-                if (first && !is_new && nodes_[c].level != level) {
+                if (first && nodes_[c].level != level) {  // (one that is new has this one)
                     err = "'" + n.name + "' is registered with another permission level";
                     return false;
                 }
@@ -480,7 +491,7 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
                 next.push_back(c);
             }
         }
-        current = std::move(next);
+        current.swap(next);
         first = false;
     }
     if (!executable()) return false;
@@ -967,9 +978,8 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         }
         case Type::kDamageType: {  // ResourceArgument.parse over minecraft:damage_type
             if (!read_identifier(r, out.text, err)) return false;
-            u32 id = 0;
-            while (id < damage::kCount && damage::kTypes[id].name != out.text) ++id;
-            if (id == damage::kCount) {
+            const u32 id = proto::reg::find(proto::reg::registries[proto::reg::damage_type::kRegistry], out.text);
+            if (id == proto::reg::kGone) {
                 err = error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg("minecraft:damage_type"));
                 return false;
             }
@@ -988,14 +998,13 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             break;
         }
         case Type::kEnchantment: {  // ResourceArgument.parse over minecraft:enchantment
-            namespace enchantment = proto::reg::enchantment;
             if (!read_identifier(r, out.text, err)) return false;
-            const auto at = std::find(std::begin(enchantment::kNames), std::end(enchantment::kNames), out.text);
-            if (at == std::end(enchantment::kNames)) {
+            const u32 id = proto::reg::find(proto::reg::registries[proto::reg::enchantment::kRegistry], out.text);
+            if (id == proto::reg::kGone) {
                 err = error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg("minecraft:enchantment"));
                 return false;
             }
-            out.integer = static_cast<i32>(at - std::begin(enchantment::kNames));
+            out.integer = static_cast<i32>(id);
             break;
         }
         case Type::kIntRange: ok = parse_int_range(line, r.at, out.range, err); break;
@@ -1558,6 +1567,12 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             if (suggests_resource(typed, id)) offer(start, id);
         });
     };
+    const auto entries_of = [&](u32 registry) {  // SharedSuggestionProvider.suggestRegistryElements: those that can be had
+        const proto::reg::Registry& all = proto::reg::registries[registry];
+        proto::reg::each(all, [&](u32 number) {
+            if (suggests_resource(typed, all.names[number])) offer(start, all.names[number]);
+        });
+    };
     std::vector<std::string> asked;
     for (const u32 c : nodes_[parent].children) {
         const Node& n = nodes_[c];
@@ -1615,14 +1630,12 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             for (const entity::attr::Info& info : entity::attr::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
         } else if (n.type == Type::kDamageType) {
-            for (const damage::Type& kind : damage::kTypes)
-                if (suggests_resource(typed, kind.name)) offer(start, kind.name);
+            entries_of(proto::reg::damage_type::kRegistry);
         } else if (n.type == Type::kMobEffect) {
             for (const proto::gen::effect::Info& info : proto::gen::effect::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
         } else if (n.type == Type::kEnchantment) {
-            for (const std::string_view name : proto::reg::enchantment::names())
-                if (!name.empty() && suggests_resource(typed, name)) offer(start, name);
+            entries_of(proto::reg::enchantment::kRegistry);
         } else if (n.type == Type::kObjective || n.type == Type::kTriggerObjective || n.type == Type::kTeam) {
             // ...suggest(Collection<String>): getObjectiveNames, getAllTeams (of the teams a client knows by itself, and does not
             // ask)
@@ -1636,8 +1649,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 each_tag("minecraft:worldgen/biome", [&](std::string_view tag) {
                     if (suggests_resource(typed.substr(typed.empty() ? 0 : 1), tag)) offer(start, "#" + std::string(tag));
                 });
-            for (const std::string_view name : proto::reg::worldgen_biome::names())
-                if (!name.empty() && suggests_resource(typed, name)) offer(start, name);
+            entries_of(proto::reg::worldgen_biome::kRegistry);
         } else if (n.type == Type::kTemplateRotation || n.type == Type::kTemplateMirror) {
             for (const std::string_view name : n.type == Type::kTemplateRotation
                                                    ? std::span<const std::string_view>(kTemplateRotations)

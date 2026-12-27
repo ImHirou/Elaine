@@ -140,3 +140,50 @@ TEST_F(PackRecords, OneLiesInAnother) {
     sum("{\"of\":{\"n\":1}}");
     EXPECT_TRUE(why.starts_with("Not a json array: ")) << why;
 }
+
+// RegistryFileCodec: an entry by its name, or one that is written out where it stands. What is no name is read as the entry.
+TEST_F(PackRecords, AHolderIsNamedOrWrittenOut) {
+    const auto sound = [&](std::string_view text) { return read(text, [](Record& r) { return r.sound("s"); }); };
+    Record::Sound s = sound("{\"s\":\"music_disc.13\"}");
+    EXPECT_EQ(numbers.of("sound_event").name(s.number), "minecraft:music_disc.13");
+    s = sound("{\"s\":{\"sound_id\":\"x:mine\",\"range\":16}}");
+    EXPECT_EQ(s.number, Numbers::kNone);
+    EXPECT_EQ(s.name, "x:mine");
+    EXPECT_EQ(s.range, 16.0f);
+    s = sound("{\"s\":{\"sound_id\":\"mine\",\"range\":\"far\"}}");  // (a range that is none is not there)
+    EXPECT_EQ(s.name, "minecraft:mine");
+    EXPECT_FALSE(s.range);
+    EXPECT_EQ(why, "");
+    sound("{\"s\":\"x:none\"}");
+    EXPECT_EQ(why, "Failed to get element x:none from registry minecraft:sound_event");
+    sound("{\"s\":\"No Name\"}");
+    EXPECT_EQ(why, "Not a JSON object: \"No Name\"");
+    sound("{\"s\":{}}");
+    EXPECT_EQ(why, "No key sound_id in {}");
+    sound("{}");
+    EXPECT_EQ(why, "No key s in {}");
+    // Of a list each may be either.
+    const auto many = [&](std::string_view text) {
+        return read(text, [](Record& r) {
+            std::vector<std::pair<u32, i32>> out;
+            for (const Record::Both& one : r.elements("l")) {
+                i32 n = 0;
+                const u32 number = r.holder_of(one, "enchantment", [&](Record& its) { n = its.whole("n"); });
+                out.emplace_back(number, n);
+            }
+            return out;
+        });
+    };
+    const std::vector<std::pair<u32, i32>> both{{reg::enchantment::kSharpness, 0}, {Numbers::kNone, 7}};
+    EXPECT_EQ(many("{\"l\":[\"sharpness\",{\"n\":7}]}"), both);
+}
+
+// JsonOps over NbtOps has no tag for a null, and passes over one in a list: each of the others stands beside its own.
+TEST_F(PackRecords, ANullInAListTakesNobodysPlace) {
+    const std::string types = read("{\"l\":[1,null,{\"a\":2},null,\"x\"]}", [](Record& r) {
+        std::string out;
+        for (const Record::Both& one : r.elements("l")) out += std::to_string(one.tag.type) + " ";
+        return out;
+    });
+    EXPECT_EQ(types, "1 0 10 0 8 ");
+}

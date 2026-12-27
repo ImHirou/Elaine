@@ -398,7 +398,7 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
              f"inline constexpr BrewingFuel kBrewingFuels[{len(fuels)}] = {{"
              f"{', '.join(f'{{{item}, {uses}}}' for item, uses, _ in fuels)}}};\n"
              f"// JukeboxSong, by its id in minecraft:jukebox_song: lengthInTicks() and comparatorOutput.\n"
-             f"struct JukeboxSong {{\n    unsigned short ticks;\n    unsigned char comparator;\n}};\n"
+             f"struct JukeboxSong {{\n    unsigned ticks;\n    unsigned char comparator;\n}};\n"
              f"inline constexpr JukeboxSong kJukeboxSongs[{len(songs)}] = {{\n")
     for ticks, comparator, name in songs:
         o.append(f"    {{{ticks}, {comparator}}},  // {name}\n")

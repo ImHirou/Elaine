@@ -51,3 +51,74 @@ def packs_ground_a_filter_takes_a_table_of_the_jars(srv: Server):
         _ground_read(a, f'datapack enable "file/{name}" first')
     assert drops() == "success.single_with_table 1 dirt minecraft:blocks/dirt"
     assert known("blocks/gravel")
+
+
+@test()
+def packs_ground_what_is_gone_takes_nothing_else_with_it():
+    """A vanilla world was played with a pack that nobody has here. A sword loses that enchantment and no other, a banner that layer; the box
+    that the sword lies in is as full as it was - as the world is taken over, and from what was written of it. The world has given no
+    number to anything: its file is what it was before there were any."""
+    sword = {"id": "minecraft:diamond_sword", "components": {"minecraft:enchantments": {"minecraft:sharpness": 5, "a:first": 1}}}
+    items = [
+        {"Slot": mc.Byte(0), **sword},
+        {"Slot": mc.Byte(1), "id": "minecraft:shulker_box", "components": {"minecraft:container": [
+            {"slot": 0, "item": {"id": "minecraft:diamond", "count": 64}}, {"slot": 4, "item": sword}]}},
+        {"Slot": mc.Byte(2), "id": "minecraft:white_banner", "components": {"minecraft:banner_patterns": [
+            {"pattern": "a:first", "color": "red"}, {"pattern": "minecraft:creeper", "color": "blue"}]}}]
+    chest = {"id": "minecraft:chest", "x": 1, "y": -60, "z": 1, "Items": items}
+    left = (I["kDiamondSword"], 1, {"kEnchantments": {ENCHANTMENT["minecraft:sharpness"]: 5}})
+    with _PacksWorld() as w:
+        anvil_world(w.path)
+        anvil_region(os.path.join(w.path, "dimensions", "minecraft", "overworld", "region", "r.0.0.mca"),
+                     {(x, z): anvil_chunk(x, z, {(1, 4, 1): "minecraft:chest"}, [chest]) if x == z == 0 else anvil_chunk(x, z)
+                      for x in range(3) for z in range(3)})
+        for run in ("taken over", "read again"):
+            a = _packs_op(w.start(start_timeout=60))
+            settle(a)
+            click(a, (1, -60, 1), 1, seq=1)
+            collect(a)
+            assert a.window and a.window["type"] == "kGeneric9x3", (run, a.window)
+            bare, box, banner = a.window["slots"][:3]
+            assert bare == left, (run, bare)
+            assert box[:2] == (I["kShulkerBox"], 1) and box[2]["kContainer"] == [(I["kDiamond"], 64, {}), None, None, None, left], (run, box)
+            assert banner[2]["kBannerPatterns"] == [(mc.load_registry("banner_pattern").index("minecraft:creeper"), 11)], (run, banner)
+            w.stop()
+        with open(os.path.join(w.path, "world.json")) as f:
+            world = json.load(f)
+        assert world["format"] == 1 and "registries" not in world, world
+
+
+@test()
+def packs_ground_a_world_keeps_its_numbers_and_is_held_before_it_is_read():
+    """What the numbers in a world's files mean stands in world.json (`registries`), and that is of a format of its own then, which a
+    server that knows of no numbers does not open. It is there after a run without the packs; without it the world is not opened. And a
+    world that another server has is not so much as looked at."""
+    with _PacksWorld() as w:
+        w.start()
+        w.stop()
+        path = os.path.join(w.path, "world.json")
+
+        def kept() -> dict:
+            with open(path) as f:
+                return json.load(f)
+
+        def refused() -> str:
+            try:
+                Server(EXE, world=w.path).stop()
+            except RuntimeError as e:
+                return str(e)
+            raise AssertionError("it was opened")
+
+        plain_world, registries = kept(), {"minecraft:enchantment": {"jar": len(ENCHANTMENT), "names": ["a:first", "b:second"]}}
+        assert plain_world["format"] == 1 and "registries" not in plain_world
+        with open(path, "w") as f:
+            json.dump({**plain_world, "format": 2, "registries": registries}, f)
+        settle(_packs_op(w.start()))
+        with open(path, "a") as f:
+            f.write("nonsense")     # (nobody reads it: the world is held)
+        assert "is in use by another server" in refused()
+        w.stop()
+        assert kept()["format"] == 2 and kept()["registries"] == registries
+        with open(path, "w") as f:
+            json.dump({**plain_world, "format": 2}, f)
+        assert "registries" in refused()

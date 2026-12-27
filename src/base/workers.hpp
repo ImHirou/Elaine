@@ -74,6 +74,13 @@ class WorkerPool {
     u32 long_threads() const { return long_threads_of(threads()); }
     static u32 long_threads_of(u32 threads) { return threads > 1 ? threads - 1 : threads; }
     u32 owners() const { return owners_; }
+    // No owner has a task out, nor one that is done and that it has not taken back - as far as this thread has heard of them.
+    bool at_rest() const {
+        for (const auto& w : workers_)
+            for (const auto& lane : w->lanes)
+                if (lane && lane->load.load(std::memory_order_acquire) != 0) return false;
+        return true;
+    }
 
   private:
     friend class Workers;
@@ -124,6 +131,7 @@ class Workers {
     // (0 = no deadline; at least one is always taken). Returns how many.
     u32 poll(u64 deadline_ns = 0);
     u32 in_flight() const { return in_flight_; }
+    bool all_at_rest() const { return !pool_ || pool_->at_rest(); }  // (WorkerPool::at_rest: every owner's)
     // Sleep until a task has finished or now_ns() reaches `deadline_ns`. True: poll() has something
     // to take. For the owner's idle time: what one task's `done` starts need not wait for a tick.
     bool wait(u64 deadline_ns);

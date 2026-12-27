@@ -1194,8 +1194,13 @@ class Game {
     Menu::Ctx menu_ctx(u32 pi) {
         const Player& p = players_[pi];
         menu_world_.player = pi;
-        return {p.instabuild(), effects_,     containers(p),
-                p.xp.level,     &menu_world_, p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u};
+        return {p.instabuild(),
+                effects_,
+                containers(p),
+                p.xp.level,
+                &menu_world_,
+                p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u,
+                &p.records.recipes.client_of()};
     }
     // Something changed, or may have, in a player's inventory.
     void touch_inventory(u32 pi) { dirty_[pi] |= kMenuDirty | kEquipDirty; }
@@ -3561,6 +3566,7 @@ class Game {
     // ServerPlayer.awardRecipes, resetRecipes: how many of them were new, were known (server/records/recipe_book.cpp).
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
+    void tell_learnt(u32 pi, std::span<const RecipeNumber> learnt);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
     BookFrames book_frames_;        // what several players are told of their books, made once
     // The library has other recipes than `was`: whatever this game has of their numbers - its players' books, what made the
@@ -4296,7 +4302,7 @@ class Game {
     };
     i32 locate_structure(cmd::Invocation& in, std::string_view id, bool tag);
     i32 locate_poi(cmd::Invocation& in, std::string_view id, bool tag, u32 types);
-    i32 locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const u64 (&wanted)[2]);
+    i32 locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const std::vector<u64>& wanted);
     void send_locating();
     i32 answer_locating(const Locating& l);
     void stop_locating();
@@ -6191,6 +6197,11 @@ class Game {
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat
     double random_double() { return static_cast<double>(random() >> 11) * (1.0 / 9007199254740992.0); }  // nextDouble
     u32 random_int(u32 bound) { return static_cast<u32>((random() >> 32) * bound >> 32); }               // nextInt(bound)
+    // Registry.getRandom of one that data packs add to (reg::cow_sound_variant::kRegistry): an entry that there is.
+    u32 random_entry(u32 registry) {
+        const proto::reg::Registry& all = proto::reg::registries[registry];
+        return proto::reg::drawn(all, random_int(proto::reg::to_draw(all)));
+    }
     // Mth.randomBetweenInclusive(random, least, most), which is UniformInt.sample: "nextInt(most - least + 1) + least".
     i32 random_between(i32 least, i32 most) { return static_cast<i32>(random_int(static_cast<u32>(most - least + 1))) + least; }
 

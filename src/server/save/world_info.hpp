@@ -45,6 +45,11 @@
 
 namespace server {
 
+// world.json's `format`. A world whose data packs' entries were given numbers (packs::KeptNumbers) is of one of its own: a server
+// from before there were any finds a chunk's biome 67 to be none, makes the chunk anew and writes it, and a player with
+// enchantment 43 to be nobody - so it is not to open that world. One that never had such a pack stays what it was.
+inline constexpr i64 kWorldFormat = 1, kWorldFormatWithNumbers = 2;
+
 // Where players appear: a block position, and the middle of that block is where they stand.
 // Without one it is (8, top of the generator's ground, 8). The way a newcomer faces there
 // (LevelData.RespawnData: yaw within [-180, 180), pitch within [-90, 90]) - /setworldspawn's.
@@ -182,6 +187,11 @@ struct WorldInfo {
 
 // world.json as text: what `info` says of the world, with the spawn it has now and what it keeps.
 std::string world_json(const WorldInfo& info, const WorldSpawn& spawn, const WorldKept& kept);
+
+// The world `s.level_name` names is this server's from here on: its folder is there, and its lock is held - before anything of it
+// is read, for a server that still stops may write its files until it lets go. The first thing of a start; open_world does it
+// where nobody has. False with `err`: it is in use.
+bool hold_world(const Settings& s, WorldInfo& out, std::string& err);
 
 // Open the world `s.level_name` names: lock it, read what is known of it - or import the vanilla
 // world that is there, or begin a new one. False with `err` when the world cannot be used: it is

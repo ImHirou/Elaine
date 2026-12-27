@@ -197,7 +197,7 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
     // without a loot table, `item`, a stack.
     if (const nbt::Tag sherds = tag.get("sherds"); pot && sherds) {
         value.clear();
-        const item::Verdict v = item::value_from_nbt(item::component::kPotDecorations, sherds, value);
+        const item::Verdict v = item::value_from_nbt(item::component::kPotDecorations, sherds, value, true);
         if (v == item::Verdict::kUnsupported) {
             why = "sherds with components this server does not read";
             return false;
@@ -321,7 +321,7 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
             const u32 type = item::find_component(key);
             if (type == item::kNoComponent || item::transient(type)) continue;
             value.clear();
-            const item::Verdict v = item::value_from_nbt(type, e, value);
+            const item::Verdict v = item::value_from_nbt(type, e, value, true);
             if (v == item::Verdict::kUnsupported) {
                 why = "Block entities with components this server does not read";
                 return false;
@@ -352,7 +352,7 @@ bool read_components(nbt::Tag given, base::ByteBuf& rest) {
         const u32 type = item::find_component(key);
         if (type == item::kNoComponent || item::transient(type)) continue;
         value.clear();
-        const item::Verdict v = item::value_from_nbt(type, e, value);
+        const item::Verdict v = item::value_from_nbt(type, e, value, true);
         if (v == item::Verdict::kUnsupported) return false;
         if (v != item::Verdict::kOk) continue;
         item::value_to_nbt(type, {value.data, value.len}, mw, item::component_name(type));
@@ -381,7 +381,7 @@ bool read_decor_tag(bool banner, nbt::Tag tag, bool with_components, nbt::Tag co
         const nbt::Tag t = tag.get(e.name);
         if (!t) continue;
         value.clear();
-        const item::Verdict v = item::value_from_nbt(e.component, t, value);
+        const item::Verdict v = item::value_from_nbt(e.component, t, value, true);
         if (v == item::Verdict::kUnsupported) return false;
         // ("if (!patterns.equals(BannerPatternLayers.EMPTY))": a banner of no patterns saves none)
         if (v != item::Verdict::kOk || (e.component == item::component::kBannerPatterns && value.len == 1 && value.data[0] == 0))
@@ -419,7 +419,7 @@ bool read_brushable_tag(nbt::Tag tag, bool with_components, nbt::Tag components,
         ++n;
     } else if (const nbt::Tag held = tag.get("item"); held.type == nbt::kCompound) {
         ItemStack stack;
-        const item::Verdict v = item::stack_from_nbt(held, stack);
+        const item::Verdict v = item::stack_from_nbt(held, stack, true);
         if (v == item::Verdict::kUnsupported) return false;
         if (v == item::Verdict::kOk && !stack.empty()) {
             w.begin_compound("item");

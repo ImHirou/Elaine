@@ -24,7 +24,9 @@ python3 tests/integration/run.py build/release/elaine -k join   # one scenario; 
                                                            # -j 0: 24 side by side, forks of one process, the longest first;
                                                            # several binaries are one pool; --costs: what the processor's
                                                            # time went to - servers starting, used, stopping, the client -
-                                                           # and the dearest scenarios (--costs FILE: a line of JSON each)
+                                                           # and the dearest scenarios (--costs FILE: a line of JSON each);
+                                                           # --clock: servers that tick by the clock and not when a scenario
+                                                           # asks them to (`tick-on-ping`, docs/testing.md)
 python3 tests/integration/run.py build/release/elaine -k crowd_500 --slow   # 500 bots in sight of each other: tick time, bytes
 build/release/bench [filter]                               # micro-benchmarks (release/native builds only); `bench tracker` = entities,
                                                            # `bench item` / `bench menu` / `bench pickup` = items, `bench nbt` / `bench text`,
@@ -88,7 +90,9 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # and its like - docs/config.md; `--options=<path>`: another file)
                                                            # (`function-permission-level`: what a data pack's functions may do, 2 as in vanilla;
                                                            # `initial-enabled-packs`, `initial-disabled-packs`: of a world that is made
-                                                           # new; `--safeMode`: no pack but the server's own)
+                                                           # new; `--safeMode`: no pack but the server's own - and what
+                                                           # packs have brought into the world is forgotten by all that is
+                                                           # read then, for good: copy the world first)
                                                            # (`enable-rcon`, `rcon.port`, `rcon.password`: a console from outside;
                                                            # `enable-query`, `query.port`: docs/conventions/remote-console.md)
                                                            # its stdin is the console: `op <name>` there makes the first operator

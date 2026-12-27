@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <sys/eventfd.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -77,6 +78,15 @@ bool lock_file(File f, bool shared) {
 }
 
 bool replace_file(const char* from, const char* to) { return std::rename(from, to) == 0; }
+bool sync_folder(const char* path) {
+    const int fd = ::open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool ok = ::fsync(fd) == 0 || errno == EINVAL;  // (a file system that knows of no such thing)
+    const int why = errno;
+    ::close(fd);
+    errno = why;
+    return ok;
+}
 
 void remove_file(const char* path) { ::unlink(path); }
 
@@ -246,6 +256,7 @@ Stdin::~Stdin() {
 }
 
 isize Stdin::read(char* buf, usize n) {
+    state_.store(0);
     for (;;) {
         pollfd fds[2] = {{STDIN_FILENO, POLLIN, 0}, {static_cast<int>(handle_.load()), POLLIN, 0}};
         if (poll(fds, 2, -1) < 0) {
@@ -253,10 +264,18 @@ isize Stdin::read(char* buf, usize n) {
             return -1;
         }
         if (fds[1].revents) return 0;
+        state_.store(1);  // (ahead of the read, which empties the pipe: at_rest looks there first)
         const ssize_t got = ::read(STDIN_FILENO, buf, n);
         if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) state_.store(0);
         return got;  // <= 0: end of input, or not ours to read (EIO: a background job)
     }
+}
+
+bool Stdin::at_rest() const {
+    int typed = 0;
+    if (ioctl(STDIN_FILENO, FIONREAD, &typed) == 0 && typed > 0) return false;
+    return state_.load() == 0;
 }
 
 void Stdin::stop() {
