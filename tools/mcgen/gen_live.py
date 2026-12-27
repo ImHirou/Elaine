@@ -74,7 +74,7 @@ WORLDGEN = {
         kStepFirst kStepPlaced""",
     "worldgen::jigsaw": "kElements kChildren kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
     "worldgen::structure": """kStepFirst kStepStructures kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals
-        kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding kWaterOnMapOutlines""",
+        kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding""",
     "worldgen::tpl": "kTemplates kPalettes kTags kJigsaws kEntities kNames kBlockBytes kBytes",
 }
 LONGER = {"loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
