@@ -274,12 +274,16 @@ def advancements_pack_a_reward_that_takes_its_player_away(srv: Server):
     _packs_hear(a, b, ticks=10)
     assert said_one(a, "execute in minecraft:the_nether if entity @a[name=Bob,distance=0..]")["translate"].startswith("commands.execute.conditional.pass")
     for i in range(6):
+        # (One more each time: so that their numbers are others.)
+        _ground_pack(srv.world, "mine", _apacks_of("advancement", {f"a{i}": {"criteria": APACKS_NEVER}}))
         a.send("chat_command", mc.mc_str("reload"))
-        _ground_pack(srv.world, "mine", _apacks_of("advancement", two | {f"other{i}": {"criteria": APACKS_NEVER}}))
         for where in ("overworld", "the_nether"):
             a.send("chat_command", mc.mc_str(f"execute in minecraft:{where} run tp Bob 0 100 {i}"))
             _packs_hear(a, b, ticks=2)
-    _ground_read(a)
+        mark = len(a.chat)          # (a list waits for what was asked ahead of it; and what became of Bob may be said late)
+        a.send("chat_command", mc.mc_str("datapack list available"))
+        _packs_until(lambda: "commands.datapack.list.available" in str(a.said(mark)), "the packs were read", a, b)
+    _packs_hear(a, b, ticks=5)
     for name in ("kept", "dies", "goes"):
         assert said_one(a, f"execute if entity @a[name=Bob,advancements={{x:{name}=true}}]")["translate"].startswith("commands.execute.conditional.pass"), name
     assert said_one(a, "execute if entity @a[name=Bob,advancements={x:stays=true}]")["translate"].endswith("fail")

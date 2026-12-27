@@ -19,6 +19,7 @@ class Bench:
         p.console("clear @a")
         p.console(f"effect clear {p.b.name}")
         p.console(f"gamemode survival {p.b.name}")
+        p.console("gamerule natural_health_regeneration false")     # (a player heals by ticks of its own, one a loop of the server)
         p.b.send("set_carried_item", struct.pack(">h", 0))
         p.sync()
 
@@ -124,6 +125,7 @@ def eaten(p) -> list:
             ("a pearl that is eaten is thrown", "ender_pearl[consumable={}] 2", 1)):
         h.hold(what)
         out.append((name, h.facts(h.use, ticks)))
+        p.console("kill @e[type=!player]")          # (a pearl comes down where and when it does)
     # Against a block: placed where it can be; eaten where the block that is clicked leaves no room.
     x, y, z = p.at(1, 0, 0)
     h.hold("stone[consumable={consume_seconds:0},food={nutrition:1,saturation:0,can_always_eat:true},use_remainder={id:bowl}] 3")
@@ -186,13 +188,15 @@ def worn(p) -> list:
         h.hold(f"stick[equippable={{slot:chest,damage_on_hurt:{says}}},max_stack_size=1,max_damage=50,damage=0]", "armor.chest")
         p.console(f"effect give {b.name} instant_health 1 4")
         p.run(12)
-        out.append((f"hit, damage_on_hurt {says}", wears(lambda: p.console(f"damage {b.name} 9 minecraft:mob_attack"))))
+        facts = wears(lambda: p.console(f"damage {b.name} 9 minecraft:mob_attack"))
+        facts["A hears"] = [s for s in facts["A hears"] if not s[0].endswith(".step")]      # (thrown, it may take a step: no matter of what it wears)
+        out.append((f"hit, damage_on_hurt {says}", facts))
     h.hold("air", "armor.chest")
     for name, what in (("shift-clicked", "stone[equippable={slot:chest}] 3"), ("shift-clicked, for a pig", "stone[equippable={slot:chest,allowed_entities:pig}]")):
         h.hold(what)
         out.append((name, wears(lambda: b.send("container_click", mc.varint(0) + mc.varint(b.state_id) + struct.pack(">hb", 36, 0) + mc.varint(1) + mc.varint(0) + b"\x00"))))
     p.console(f"clear {b.name}")
-    p.console(f"summon cow {p.w(1, 0, 2)} {{NoAI:1b,Tags:[c]}}")
+    p.console(f"summon cow {p.w(1, 0, 2)} {{NoAI:1b,Silent:1b,Tags:[c]}}")
     p.run(2)
     cow = next(i for i, e in p.b.entities.items() if e.type == mc.ENTITY_TYPE["kCow"])
     for name, what in (("for a cow", "stick[equippable={slot:head,equip_on_interact:true,can_be_sheared:true,shearing_sound:'entity.pig.ambient',allowed_entities:cow}] 3"),
@@ -202,6 +206,7 @@ def worn(p) -> list:
         h.hold(what)
         out.append((f"on a cow: {name}", {**wears(lambda: b.send("interact", mc.interact(cow, 0))), "seen on the cow": on(p.b, cow)}))
     p.console("kill @e[type=!player]")
+    p.console("kill @e[type=item]")                 # (what the cow leaves is drawn)
     # Out of a dispenser, on who stands before it.
     p.console(f"clear {b.name}")
     x, y, z = p.at(4, 0, 0)
@@ -296,6 +301,8 @@ def burnt(p) -> list:
         p.console(f"setblock {x} {y} {z} {block}")
         out.append((f"in {name}", {"after ten": lies(10), "after thirty": lies(20), "after eighty": lies(50)}))
         p.console(f"setblock {x} {y} {z} air")
+        for left in ("lava", "fire"):               # (what has run and spread from it goes on for a while)
+            p.console(f"fill {x - 8} {y} {z - 8} {x + 8} {y + 3} {z + 8} air replace {left}")
         p.console("kill @e[type=item]")
         p.run(2)
     drop(*fires)
@@ -326,7 +333,7 @@ def waited(p) -> list:
     h = Bench(p)
     at_once = "consumable={consume_seconds:0}"
     for name, what, ticks in (
-            ("a stone", f"stone[{at_once},use_cooldown={{seconds:0.5}}] 9", 1), ("...again, in five ticks", "", 5), ("...and in ten", "", 10), ("...and then", "", 1),
+            ("a stone", f"stone[{at_once},use_cooldown={{seconds:60}}] 9", 1), ("...again", "", 1),
             ("of a group", f"stick[{at_once},use_cooldown={{seconds:5,cooldown_group:'probe:group'}}] 9", 1), ("another of the group", f"dirt[{at_once},use_cooldown={{seconds:1,cooldown_group:'probe:group'}}] 9", 1),
             ("one that says no group", f"dirt[{at_once}] 9", 1), ("for a pearl", f"dirt[{at_once},use_cooldown={{seconds:5,cooldown_group:ender_pearl}}] 9", 1), ("the pearl", "ender_pearl 4", 1),
             ("less than a tick", f"coal[{at_once},use_cooldown={{seconds:0.01}}] 9", 3), ("for ever", f"clay[{at_once},use_cooldown={{seconds:3e38}}] 9", 3), ("...again", "", 3),
@@ -344,9 +351,25 @@ def waited(p) -> list:
         facts = h.facts(h.use, ticks)
         facts.pop("moved")                  # (a pearl comes down when it does)
         facts.pop("health")
+        # (When it is over goes by ticks of the player's own: that it is is asked below.)
+        facts["waits"] = [w for w in facts["waits"] if w[1] != 0]
         out.append((named, facts))
         h.let_go()
         p.run(1)
+    # Over, and told of: one of ten ticks, one of less than one, one that is over as Java adds.
+    for name, seconds in (("ten ticks", "0.5"), ("less than one", "0.01"), ("more than there are", "3e38")):
+        h.hold(f"flint[{at_once},use_cooldown={{seconds:{seconds},cooldown_group:'probe:over'}}] 9")
+        since = len(p.b.cooldowns)
+        h.use()
+        p.run(1)
+        for _ in range(60):
+            if ("probe:over", 0) in p.b.cooldowns[since:]:
+                break
+            p.run(1)
+        told = [list(w) for w in p.b.cooldowns[since:] if w[0] == "probe:over"]
+        out.append((f"over: {name}", {"told": told, "again": h.facts(h.use, 1)["has"]}))
+        for _ in range(60):
+            p.sync()
     # Used on a block: placed; and what a shield's holder waits for that an axe put down is a cooldown of the shield's group.
     x, y, z = p.at(1, 0, 0)
     h.hold("stone[use_cooldown={seconds:0.5}] 9")
@@ -659,4 +682,6 @@ def mended(p) -> list:
 
 def record(p) -> dict:
     parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended}
-    return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
+    out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
+    p.console("gamerule natural_health_regeneration true")
+    return out

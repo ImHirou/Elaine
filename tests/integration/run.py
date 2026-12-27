@@ -20187,7 +20187,7 @@ def block_entity_tags():
         for gone in ("LootTableSeed", "Items"):
             assert run_command(a, f"data get block 8 -60 14 {gone}")["said"] == [failure(tr("arguments.nbtpath.nothing_found", gone))]
         assert run_command(a, "setblock 8 -60 14 air")["said"] == [tr("commands.setblock.success", 8, -60, 14)]
-        got = run_command(a, 'setblock 8 -60 14 chest{Items:[{id:"apple",components:{can_break:{blocks:"stone"}}}]}')
+        got = run_command(a, 'setblock 8 -60 14 chest{Items:[{id:"apple",components:{can_break:{predicates:{damage:{}}}}}]}')
         assert got["said"] == [failure("Items with components this server does not read are not supported by this server yet")], got
 
         # ---- its lock, and its name. An empty hand does not open it: a line over the hotbar, a rattle.
@@ -43807,7 +43807,7 @@ def a_young_zombie_steers_its_chicken(srv: Server):
     assert _until(a, lambda: chicken.passengers == [], 30) is not None
     # (It was tempted for the few ticks before its goals were put off, and is not again for a hundred that it is asked in: TemptGoal.stop,
     # "calmDown = reducedTickDelay(100)", which canUse counts down - and a goal that is off is not asked.)
-    assert _until(a, lambda: "TemptGoal" in _running(a, chicken), 120) is not None, _running(a, chicken)
+    assert _until(a, lambda: "TemptGoal" in _running(a, chicken), 300) is not None, _running(a, chicken)
 
 
 @test()

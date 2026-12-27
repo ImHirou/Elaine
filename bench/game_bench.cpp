@@ -57,8 +57,17 @@ void recipe_benchmarks(const std::string& by) {
         item::PatchId water = 0;
         patch.build(water);
         const ItemStack bottle(it::kPotion, 1, water), wart(it::kNetherWart, 1), glass(it::kGlassBottle, 1);
-        bench("brewing: what a reagent makes of three bottles", 1, "M/s",
-              [&] { g_sink = item::brews(glass, wart) || item::brews(glass, wart) || item::brews(bottle, wart); });
+        bench("brewing: what a reagent makes of three bottles", 1, "M/s", [&] {
+            u16 last = 0;
+            item::Brewer brewer(wart, last);
+            g_sink = brewer.makes(glass) || brewer.makes(glass) || brewer.makes(bottle);
+        });
+        // ...which it remembers while the four are what they were: of one that brews, and of one whose reagent makes nothing.
+        server::Chest brews, idle;
+        for (u32 slot = 0; slot < 3; ++slot) brews.items[slot] = slot < 2 ? glass : bottle, idle.items[slot] = bottle;
+        brews.items[3] = wart, idle.items[3] = ItemStack(it::kRedstone, 1);
+        bench("brewing: a stand's tick, it goes on", 1, "M/s", [&] { g_sink = server::brewable_now(brews); });
+        bench("brewing: a stand's tick, its reagent makes nothing", 1, "M/s", [&] { g_sink = server::brewable_now(idle); });
     }
     {
         // Furnaces tick every tick, all of them. Idle ones - nearly all, in a world that has
@@ -91,10 +100,37 @@ void recipe_benchmarks(const std::string& by) {
     }
 }
 
+// As many recipes of a pack as may name one item (server/packs/read/recipes.cpp, kMostByItem), and as many as there may be of
+// all: a full grid of nine things that all of them name, and that none of them takes, for the last of the nine is another's.
+void crowded_benchmarks(u32 rows, const char* name) {
+    namespace rc = proto::gen::recipe;
+    static constexpr u16 kItems[] = {it::kDirt, it::kSand,  it::kStone, it::kStick, it::kClay,
+                                     it::kBone, it::kApple, it::kBrick, it::kFlint};
+    std::vector<u32> first{0};
+    std::vector<u16> items;
+    for (const u16 item : kItems) items.push_back(item), first.push_back(static_cast<u32>(items.size()));
+    rc::Crafting c{};
+    c.kind = rc::kShapeless, c.a = 9, c.result = it::kDiamond, c.count = 1;
+    for (u32 k = 0; k < 9; ++k) c.ing[k] = static_cast<u16>(k < 8 ? k : 0);  // (the dirt twice, and no flint)
+    const std::vector<rc::Crafting> all(rows, c);
+    item::Recipes packs = item::Recipes::the_jars();
+    packs.crafting = all, packs.ingredient_first = first, packs.ingredient_items = items;
+    packs.cooking = {}, packs.stonecutting = {}, packs.smithing = {}, packs.brewing = {}, packs.all = {};
+    const item::RecipeIndex index(packs);
+    packs.index = &index;
+    item::use_recipes(&packs);
+    ItemStack full[9];
+    for (u32 k = 0; k < 9; ++k) full[k] = ItemStack(kItems[k == 8 ? 7 : k], 1);
+    bench(name, 1e-3, "K/s", [&] { g_sink = item::craft(full, 3, 3).item(); });
+    item::use_recipes(nullptr);
+}
+
 }  // namespace
 
 void game_benchmarks() {
     recipe_benchmarks("");
+    crowded_benchmarks(2048, "craft: 2048 recipes that name what lies there");
+    crowded_benchmarks(65534, "craft: 65 534 recipes that name what lies there");
     {
         item::Recipes packs = item::Recipes::the_jars();
         const item::RecipeIndex index(packs);

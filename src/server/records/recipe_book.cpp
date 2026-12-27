@@ -114,6 +114,18 @@ u32 Renumbering::row(item::RecipeTable table, u32 old) const {
     return r.table == static_cast<u32>(table) ? r.row : item::kNoRecipe;  // (a pack may make another kind of it)
 }
 
+u16 Renumbering::last_cooked(u16 last) const {
+    const u32 now = last ? row(item::RecipeTable::kCooking, last - 1u) : item::kNoRecipe;
+    return now == item::kNoRecipe ? 0 : static_cast<u16>(now + 1);
+}
+u16 Renumbering::last_brewed(u16 last) const {
+    const std::vector<u16>& was = item::recipe_index(tables_of(from)).brewing_numbers;
+    const std::vector<u16>& is = item::recipe_index(tables_of(to)).brewing_numbers;
+    if (last == 0 || last > was.size()) return 0;
+    const auto at = std::ranges::lower_bound(is, number[was[last - 1u]]);
+    return at != is.end() && *at == number[was[last - 1u]] ? static_cast<u16>(at - is.begin() + 1) : 0;
+}
+
 const item::Recipes& RecipeBook::mine() const { return tables_of(of_); }
 
 void RecipeBook::enter(u64 key, bool highlighted) {
@@ -422,6 +434,14 @@ void Game::follow_recipes(const std::shared_ptr<const item::Recipes>& was) {
     for (Player& p : players_) {
         p.records.recipes.follow(to);
         p.menu.follow_recipes(to);
+    }
+    // What cooks and brews has the recipe that it found last.
+    for (Furnace& f : furnaces_) f.last_recipe = to.last_cooked(f.last_recipe);
+    for (const u32 id : tickers_) {
+        if (id == kNone) continue;
+        Chest& c = chests_[id];
+        c.last_recipe = c.ticker == Chest::kBrewingTicker ? to.last_brewed(c.last_recipe) : to.last_cooked(c.last_recipe);
+        c.brewable.reset();
     }
 }
 void Game::follow_recipes(Player& p) {

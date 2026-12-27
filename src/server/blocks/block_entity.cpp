@@ -48,7 +48,7 @@ void Furnace::set_item(u32 slot, ItemStack stack) {
     items[slot] = std::move(stack);
     if (slot == kInput && !same) {
         // getTotalCookTime(level, entity): of the recipe for what is in the input slot now, 200 without one.
-        const item::Smelting r = item::cooking(type, items[kInput].item());
+        const item::Smelting r = item::cooking(type, items[kInput].item(), last_recipe);
         cook_total = r.result ? total_cook_time(r.ticks, speed) : kBurnTimeStandard;
         cook = 0;
     }
@@ -66,7 +66,7 @@ Furnace::Ticked Furnace::tick() {
     if (lit || (has_fuel && has_input)) {
         if (!has_input) {
             cook = 0;
-        } else if (const item::Smelting recipe = item::cooking(type, input.item()); recipe.result) {
+        } else if (const item::Smelting recipe = item::cooking(type, input.item(), last_recipe); recipe.result) {
             const ItemStack made = item::cooked(recipe);  // recipe.assemble(input)
             // canBurn: the result slot is empty, or holds the same thing with room for more.
             const ItemStack& result = items[kResult];

@@ -1134,9 +1134,13 @@ class Game {
     void pay_copy(Player& p, u64 bytes);
     bool may_use(u32 pi, const ItemStack& held);
     bool dispenser_may_use(const ItemStack& held);
+    bool dispensers_may(u64 bytes);
+    bool crafters_look_long_ = false;  // Menu::looks_long, of the crafters of this dimension: they pay out of the same purse
     u64 dispensed_bytes_ = 0, dispensed_tick_ = 0;  // Player::copied and copied_tick, of all dispensers here
     // ...a click on this slot of the open menu (a button, a name: -1), which is paid for with its effects (Menu::worked).
-    bool may_work(Player& p, i32 slot) { return LIKELY(p.menu.at_work(slot, containers(p)) == 0) || count_copy(p, 0); }
+    bool may_work(Player& p, i32 slot) {
+        return LIKELY(p.menu.at_work(slot, containers(p)) == 0 && !p.menu.looks_long()) || count_copy(p, 0);
+    }
     // What a client is told of a menu because of what it sent (server/items/inventory_actions.cpp). Vanilla answers each packet:
     // a click on an older state of the menu with all of it, and a client that lags sends a second of them at once. What counts
     // for its client is the last answer; so the first packet of a loop is answered at once, and the rest of them together, at its

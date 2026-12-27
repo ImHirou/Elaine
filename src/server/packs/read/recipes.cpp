@@ -13,9 +13,11 @@
 #include <yyjson.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <deque>
 #include <limits>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -31,6 +33,7 @@
 #include "server/items/predicates.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/record.hpp"
+#include "world/block.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -53,7 +56,11 @@ using item::Recipes;
 constexpr usize kMostOfADisplay = 0xFFFF;  // RecipeDisplayEntry; rb::Display::size
 constexpr usize kMostShown = 8u << 20;     // all of them
 constexpr usize kMostTold = 1u << 20;      // update_recipes
-constexpr u32 kMostNamed = 20;             // how many of those that are left out the log has by name
+// How many recipes of a grid may name one item, and how many may have one reagent: a grid is held against all of those that name
+// the item in it which the fewest name, one after the other. (Of the jar's 112 name a stick; of the packs there are to
+// be had, none has more than 506 that name one, and those are a smithing table's.)
+constexpr u32 kMostByItem = 2048;
+constexpr u32 kMostNamed = 20;  // how many of those that are left out the log has by name
 
 using Bytes = std::vector<u8>;
 void put(Bytes& out, u32 v) {
@@ -148,6 +155,7 @@ class RecipeReader {
         rc::Smithing smithing{};
         rc::Brewing brewing{};
         std::vector<Recipes::Test> tests;
+        usize told = 0;  // of what is cut: what update_recipes says of it
         Draft() {
             std::ranges::fill(crafting.ing, rc::kNoIngredient);
             cooking.ingredient = stonecutting.ingredient = brewing.input = brewing.reagent = rc::kNoIngredient;
@@ -195,6 +203,7 @@ class RecipeReader {
     static void show_item(Bytes& out, u32 item) { put(out, slot::kItem), put(out, item); }
 
     bool enter(const Element& e, Record& in, Draft& d);
+    bool count_by_item(const Element& e, Record& in, std::span<const u16> ingredients, std::vector<u16>& by_item);
     bool leave_out(const Element& e, std::string_view why);
     void tell();
 
@@ -205,8 +214,11 @@ class RecipeReader {
     std::deque<Asked> listed_;                                             // of the recipe that is read
     std::unordered_map<std::string, u16> ingredients_, patches_;           // by their bytes
     std::unordered_map<std::string, u32> groups_;                          // RecipeManager.unpackRecipeInfo: recipeGroups
-    std::string not_here_;  // what of a recipe this server does not carry: it is no mistake of the pack's
-    usize cuts_told_ = 0;   // of update_recipes, what is cut
+    std::string not_here_;                         // what of a recipe this server does not carry: it is no mistake of the pack's
+    usize cuts_told_ = 0;                          // of update_recipes, what is cut
+    std::vector<u16> crafted_with_, brewed_with_;  // how many so far, by item
+    std::vector<u32> counted_;                     // ...and for which recipe an item was counted last (count_)
+    u32 count_ = 0;                                // that were counted, those that were refused as well
     u32 of_packs_ = 0, left_out_ = 0, impossible_ = 0;
 };
 
@@ -727,10 +739,7 @@ bool RecipeReader::cut(Record& in, Draft& d, u8) {
     made.show(option, made.item, made.count);
     // update_recipes has it too: what it takes, and what a button of the stonecutter shows. (One that takes nothing it leaves
     // out.)
-    if (const usize its = a->set.size() + option.size(); !a->items.empty()) {
-        if (cuts_told_ + its > kMostTold) return in.no("There are more stonecutting recipes than a client can be told of");
-        cuts_told_ += its;
-    }
+    if (!a->items.empty()) d.told = a->set.size() + option.size();
     Bytes& shown = d.shown.emplace_back();
     put(shown, display::kStonecutter);
     show(shown, a);
@@ -778,11 +787,12 @@ bool RecipeReader::forged(Record& in, Draft& d, u8 kind) {
     return true;
 }
 
-// ComponentTest::matches of a stack, which pays for what it looks at out of a purse of its own: a brewing stand asks with every
-// tick. (A predicate that is longer than that is held by nothing.)
-bool holds_potion(const void* what, const item::ItemStack& stack) {
-    LootWork work{kWorkOfTheGame / 16};
-    return static_cast<const ComponentTest*>(what)->matches(StackComponents(stack), &work) && !work.spent;
+// ComponentTest::matches of a stack, paid for by whoever asks (item::Brewer).
+bool holds_potion(const void* what, const item::ItemStack& stack, i64& left) {
+    LootWork work{left};
+    const bool holds = static_cast<const ComponentTest*>(what)->matches(StackComponents(stack), &work) && !work.spent;
+    left = work.left;
+    return holds;
 }
 
 bool RecipeReader::brewed(Record& in, Draft& d, u8) {
@@ -812,7 +822,10 @@ bool RecipeReader::brewed(Record& in, Draft& d, u8) {
                     contents.no(why);
                     return;
                 }
-                d.tests.push_back({std::move(whole), &holds_potion});
+                usize length = 0;
+                char* const said = yyjson_val_write(its.json("potion_contents"), YYJSON_WRITE_NOFLAG, &length);
+                d.tests.push_back({std::move(whole), &holds_potion, said ? std::string(said, length) : std::string()});
+                std::free(said);
                 test = static_cast<u16>(d.tests.size());  // (enter() says where they come to stand)
             });
         });
@@ -853,11 +866,15 @@ constinit const RecipeReader::Serializer RecipeReader::kSerializers[] = {
 
 // ---------------------------------------------------------------------------- all of them
 
-// It is no mistake, but something that this server lacks: the recipe is not there, and the log says so.
+// It is no mistake, but something that this server lacks: the recipe is not there, and the log says so - and that the jar's of
+// that name, which it was to take the place of, is not there either.
 bool RecipeReader::leave_out(const Element& e, std::string_view why) {
+    const Recipes& jar = Recipes::the_jars();
+    const bool instead = item::recipe_names(jar).find(jar, e.id) != item::kNoRecipe;
     if (++left_out_ <= kMostNamed)
-        LOG_WARN("The recipe %s of the data pack %s is left out: %s", std::string(e.id).c_str(),
-                 r_.files.pack_of(e.file).id.c_str(), std::string(why).c_str());
+        LOG_WARN("The recipe %s of the data pack %s is left out: %s%s", std::string(e.id).c_str(),
+                 r_.files.pack_of(e.file).id.c_str(), std::string(why).c_str(),
+                 instead ? " (nor is there the game's own of that name, which it takes the place of)" : "");
     return true;
 }
 
@@ -877,9 +894,30 @@ bool RecipeReader::add(const Element& e, std::string& why) {
     return false;
 }
 
+// (An item that two ingredients of one recipe take is named by it once: item::RecipeIndex. The game's own are counted, and never
+// one too many.)
+bool RecipeReader::count_by_item(const Element& e, Record& in, std::span<const u16> ingredients, std::vector<u16>& by_item) {
+    const Whole& w = *out_;
+    ++count_;
+    by_item.resize(world::item_count()), counted_.resize(world::item_count());
+    for (const u16 ingredient : ingredients) {
+        if (ingredient == rc::kNoIngredient) continue;
+        for (u32 i = w.ingredients_at[ingredient]; i < w.ingredients_at[ingredient + 1u]; ++i) {
+            const u16 item = w.ingredients[i];
+            if (std::exchange(counted_[item], count_) == count_) continue;
+            if (!e.own && by_item[item] >= kMostByItem)
+                return in.no("More recipes name " + std::string(world::item_name(item)) + " than one item may be named by (" +
+                             std::to_string(kMostByItem) + ")");
+            ++by_item[item];
+        }
+    }
+    return true;
+}
+
 bool RecipeReader::enter(const Element& e, Record& in, Draft& d) {
     Whole& w = *out_;
-    if (w.recipes.size() >= Recipes::kMostRows) return in.no("There are more recipes than a world may have (65534)");
+    if (w.recipes.size() >= Recipes::kMostRows || (!e.own && of_packs_ >= Recipes::kMostRows - rb::kCount))
+        return in.no("There are more recipes than a world may have (65534, the game's own among them)");
     // RecipeManager.unpackRecipeInfo: a RecipeDisplayEntry for each display - its number, itself, the group, the category, and
     // what it takes to make it (placementInfo: of one that cannot be laid, because a tag it names holds nothing, that is a list
     // of none).
@@ -904,8 +942,11 @@ bool RecipeReader::enter(const Element& e, Record& in, Draft& d) {
         if (its > kMostOfADisplay) return in.no("It has more to show than a client can be told of");
         bytes += its;
     }
-    if (w.shown_bytes.size() + bytes > kMostShown)
+    // (The game's own are few, and what packs bring beside them never keeps one of them out.)
+    if (!e.own && w.shown_bytes.size() + bytes > kMostShown)
         return in.no("There is more of all recipes than clients can be told of (8 MB)");
+    if (!e.own && cuts_told_ + d.told > kMostTold)
+        return in.no("There are more stonecutting recipes than a client can be told of");
     // What it costs to look it up by each item it takes (RecipeIndex), beside what is kept of itself.
     u64 listed = 0;
     const auto entries_of = [&](u16 ingredient) {
@@ -917,6 +958,8 @@ bool RecipeReader::enter(const Element& e, Record& in, Draft& d) {
         entries_of(ing);
     if (!may_.step(4 * listed) || !may_.keep(2 * listed + sizeof(Draft) / 2 + e.id.size() + d.group.size() + bytes))
         return in.no("(more than is kept)");
+    if (d.table == rb::kCrafting && !count_by_item(e, in, d.crafting.ing, crafted_with_)) return false;
+    if (d.table == rb::kBrewing && !count_by_item(e, in, {&d.brewing.reagent, 1}, brewed_with_)) return false;
 
     const u16 number = static_cast<u16>(w.recipes.size());
     const u32 first = static_cast<u32>(w.shown.size());
@@ -957,6 +1000,7 @@ bool RecipeReader::enter(const Element& e, Record& in, Draft& d) {
                                                     : 0),
                          static_cast<u16>(d.shown.size()), at, first});
     of_packs_ += !e.own;
+    cuts_told_ += d.told;
     return true;
 }
 

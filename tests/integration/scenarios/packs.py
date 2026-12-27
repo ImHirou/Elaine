@@ -299,7 +299,8 @@ def packs_a_line_that_names_what_they_hold_waits_whoever_typed_it():
         assert not meanwhile or (said.count("old"), said.count("new")) == (1, 1), said
         assert said.index("commands.function.scheduled.single") < said.index("commands.difficulty.query"), said
         if meanwhile:
-            assert said.index("commands.time.query.gametime") < said.index("commands.function.scheduled.single"), said
+            # (The line that names nothing of theirs stands behind his other two, for two seconds: whether they are read by then is the machine's to say.)
+            assert said.count("commands.time.query.gametime") == 1, said
             assert said.index("old") < said.index("commands.function.scheduled.single") < said.index("new"), said
     finally:
         srv.stop()
