@@ -645,6 +645,11 @@ class Game {
         std::shared_ptr<const chat::SignedArguments> signing;  // cmd::Source's
         u64 until_ms = 0;                                      // Packs::Line's
     };
+    struct RewardOwed {  // (rewards_owed_)
+        entity::Handle who;
+        u16 advancement;
+        bool announced;  // who has made what is said already: of one that a command brought, whose function comes behind it
+    };
     struct Crossing final : Parcel {
         Player player;
         // Its connection's: the view it asked for, what its client was sent of the chat, what of that it
@@ -685,6 +690,7 @@ class Game {
         i32 portal_time = 0;
         Player::Use used;                  // (Departure::used)
         std::vector<WaitingLine> waiting;  // what it typed behind a `/reload` (Packs::send_along)
+        std::vector<RewardOwed> rewards;   // ...and what its advancements give it yet, by the numbers of the tables they are of
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;
@@ -982,6 +988,7 @@ class Game {
         set_acting(pi);
         on_packet(pi, body, n);
         set_acting(kNone);
+        if (owes_rewards()) give_owed_rewards();  // (ahead of the next packet, as whatever this one did)
     }
     // Whose packet is being handled (kNone: nobody's). What it has everyone near hear and see is counted (may_be_loud); what it
     // makes and changes that has a size is this player's to pay for when it is copied to those who look (entity/purses.hpp).
@@ -3560,6 +3567,39 @@ class Game {
     void note_advancements(u32 pi);
     void tell_advancements();
     void reward_advancement(u32 pi, u32 advancement);
+    void announce_advancement(u32 pi, u32 advancement);
+    void award_recipes_of(u32 pi, std::span<const std::string> ids);
+    // What a data pack's advancement gives besides points and recipes - loot, a function - may do anything: move rows, kill who
+    // was just awarded. So it is owed, by whoever awards in the middle of something, and given where a command may run: behind a
+    // packet, behind the players' ticks, behind the command it happened in (docs/conventions/records.md, "Of data packs").
+    std::vector<RewardOwed> rewards_owed_;
+    usize rewards_first_ = 0;  // what stands ahead of this one is being given by somebody further out
+    bool owes_rewards() const { return UNLIKELY(rewards_owed_.size() > rewards_first_); }
+    void give_owed_rewards();
+    void give_reward(u32 pi, u32 advancement);
+    // What one brings on by what it gives is given within it, as in vanilla, where each is a call inside the other: so many deep
+    // at the most, and what is deeper comes behind. All that comes of one, outside of a run, may take as many commands as one
+    // run may (max_command_sequence_length), a reward counting for one and a table for kTableCosts: what is left then waits for
+    // the next tick, where all that has waited has as much between it. In a run the run's own end is theirs.
+    static constexpr u32 kDeepestReward = 32;
+    static constexpr i64 kTableCosts = 256;
+    static constexpr usize kMostLateRewards = 1u << 16;
+    std::vector<RewardOwed> rewards_late_;
+    i64 rewards_left_ = 0;         // of those commands
+    u32 rewards_depth_ = 0;        // give_owed_rewards in give_owed_rewards
+    u32 recipes_depth_ = 0;        // reward_advancement in award_recipes in reward_advancement
+    bool rewards_follow_ = false;  // what is awarded now is given as soon as that is done: it need not be announced ahead
+    bool rewards_waited_ = false;  // those that are given now have waited: they have one end for all of them
+    u64 late_said_ms_ = 0;         // when the log may say so again
+    void give_late_rewards();
+    void put_off_reward(const RewardOwed& owed);
+    void take_late_rewards(u32 pi, std::vector<RewardOwed>& out);  // who goes to another dimension has them along
+    void bring_late_rewards(u32 pi, std::span<const RewardOwed> brought);
+    // The packs' library is another, and with it what advancements there are: every player's are counted in the new ones'
+    // numbers. `was`: the tables that hold no more.
+    void renumber_advancements(const advancement::Tables& was);
+    bool enters_any_block_ = false;  // Criteria::enters_any_block, of those there are
+    bool unanswered_said_ = false;   // the log has said that these ask too much of one event (Criteria::World::met_by)
     void on_seen_advancements(u32 pi, const proto::sb::SeenAdvancements& seen);
     std::vector<entity::Handle> advancements_changed_;  // whose Advancements::noted is set
     AdvancementFrame advancement_frame_;                // what several are told of theirs, made once

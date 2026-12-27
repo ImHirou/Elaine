@@ -31,7 +31,7 @@ constexpr Kind kKinds[] = {
     {"context_int_provider", kJson, When::kReload, &read_loot},
     {"item_modifier", kJson, When::kReload, &read_loot},
     {"slot_source", kJson, When::kReload, &read_loot},
-    {"advancement", kJson, When::kReload},
+    {"advancement", kJson, When::kReload, &read_advancements},
     {"recipe", kJson, When::kReload, &read_recipes},
     {"structure", ".nbt", When::kReload, &read_templates},  // (listed: each is read when it is first asked for)
     {"function", ".mcfunction", When::kReload, &read_functions},

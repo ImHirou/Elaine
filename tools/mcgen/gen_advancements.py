@@ -2,7 +2,8 @@
 """mcgen: the advancements of the vanilla data pack (docs/conventions/records.md, "Advancements").
 
 Emitted files:
-  advancements.hpp        how many there are: of advancements, of criteria, of trees.
+  advancements.hpp        how many there are: of advancements, of criteria, of trees; and what a row of the tables is - which
+                          those have as well that are made of a data pack's (server/packs/read/advancements.cpp).
   advancement_tables.hpp  an advancement: its criteria, what is asked of them, its parent and its place in the tree, what it
                           rewards, its announcement; a criterion: its name, its trigger, the key a player's file knows it by.
                           Include from server/records/advancements.cpp only.
@@ -20,7 +21,7 @@ from mcgen import die
 
 DISPLAY_KEYS = {"icon", "title", "description", "background", "frame", "show_toast", "announce_to_chat", "hidden"}
 FRAMES = {"task": 0, "challenge": 1, "goal": 2}         # AdvancementType's ids
-FRAME, HIDDEN, ANNOUNCED = 3, 4, 8                      # advancement_tables.hpp: Row::flags
+FRAME, HIDDEN, ANNOUNCED, WIDE = 3, 4, 8, 16            # advancements.hpp: Row::flags
 BACKGROUND, SHOW_TOAST, HIDDEN_FLAG = 1, 2, 4           # DisplayInfo.serializeToNetwork
 DYES = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown",
         "green", "red", "black"]                        # DyeColor's ids
@@ -318,8 +319,6 @@ def emit(hdr: str, version: str, static_regs: dict, item_ids: dict[str, int], co
         if a.rewards.keys() - {"experience", "recipes"} or len(a.rewards.get("recipes", [])) > 1:
             die(f"advancement {a.id}: rewards {a.rewards}: Game::reward_advancement gives experience and one recipe")
         experience = a.rewards.get("experience", 0)
-        if not 0 <= experience < 65536:
-            die(f"advancement {a.id}: rewards {experience} points")
         flags = 0
         if (d := a.display) is not None:
             if d.keys() - DISPLAY_KEYS:
@@ -330,12 +329,12 @@ def emit(hdr: str, version: str, static_regs: dict, item_ids: dict[str, int], co
                 ANNOUNCED if d.get("announce_to_chat", True) else 0)
             displays.append((d["title"]["translate"], d["description"]["translate"]))
         recipe = recipes[a.rewards["recipes"][0]] if a.rewards.get("recipes") else NONE
-        rows.append(f"    {{{len(blob)}, 0x{_spread(a.id):08X}, {first}, {len(requirements)}, {a.parent if a.parent >= 0 else 'kNone'}, "
-                    f"{experience}, {recipe if recipe != NONE else 'kNone'}, {place[n]}, {below[n]}, {len(a.criteria)}, "
-                    f"{len(a.requirements)}, {root_of[n]}, {flags}}},  // {a.id}\n")
+        rows.append(f"    {{{len(blob)}, 0x{_spread(a.id):08X}, {len(requirements)}, {experience}, {first}, "
+                    f"{a.parent if a.parent >= 0 else 'kNone'}, {recipe if recipe != NONE else 'kNone'}, {place[n]}, {below[n]}, "
+                    f"{len(a.criteria)}, {len(a.requirements)}, {root_of[n]}, {flags}}},  // {a.id}\n")
         requirements += [sum(1 << c - first for c in set(r)) for r in a.requirements]
         blob += wire.advancement(a, ids[a.parent] if a.parent >= 0 else None, names, at.get(n, (0.0, 0.0)))
-    rows.append(f"    {{{len(blob)}, 0, {len(names)}, {len(requirements)}, kNone, 0, kNone, 0, 0, 0, 0, 0, 0}},  // (where the last one ends)\n")
+    rows.append(f"    {{{len(blob)}, 0, {len(requirements)}, 0, {len(names)}, kNone, kNone, 0, 0, 0, 0, 0, 0}},  // (where the last one ends)\n")
 
     keys = [_key(ids[c.advancement], c.name) for c in data.criteria]
     if len(set(keys)) != len(keys):
@@ -343,35 +342,42 @@ def emit(hdr: str, version: str, static_regs: dict, item_ids: dict[str, int], co
     distinct = sorted(set(names))
     name_at = {s: i for i, s in enumerate(distinct)}
 
-    head = [hdr, "\n// How many advancements there are (tools/mcgen/gen_advancements.py; docs/conventions/records.md).\n"
+    head = [hdr, "\n#include <string_view>\n\n"
+                 "// How many advancements there are, and what a row of their tables is (tools/mcgen/gen_advancements.py;\n"
+                 "// docs/conventions/records.md).\n"
                  "namespace proto::gen::advancements {\n\n"
                  f"inline constexpr unsigned kCount = {len(ids)};           // the advancements there are...\n"
                  f"inline constexpr unsigned kShown = {data.shown};            // ...of which the first so many have a display\n"
                  f"inline constexpr unsigned kCriteria = {len(names)};        // the criteria of all of them\n"
-                 f"inline constexpr unsigned kRoots = {len(roots)};              // the trees they are in\n"
+                 f"inline constexpr unsigned kRoots = {len(roots)};              // the trees they are in\n\n"
+                 "inline constexpr unsigned short kNone = 0xFFFF;\n\n"
+                 "// Row::flags: AdvancementType's id; display.hidden, announceToChat; and that it has more criteria than a word has bits.\n"
+                 f"inline constexpr unsigned char kFrame = {FRAME}, kHidden = {HIDDEN}, kAnnounced = {ANNOUNCED}, kWide = {WIDE};\n\n"
+                 "struct Row {\n"
+                 "    unsigned bytes;               // where in kBytes it begins: it ends where the next one does\n"
+                 "    unsigned hash;                // HashMap.hash of its id: where a set of them has it\n"
+                 "    unsigned requirement;         // what is asked of its criteria: kRequirements[requirement] .. + requirements\n"
+                 "    int experience;               // what it rewards: points...\n"
+                 "    unsigned short first;         // its criteria: first .. first + criteria\n"
+                 "    unsigned short parent;        // kNone: a root\n"
+                 "    unsigned short gives;         // ...and a recipe, by advancement_data.recipe_numbers; kNone\n"
+                 "    unsigned short place;         // where it is in kTree...\n"
+                 "    unsigned short below;         // ...and how many stand below it: behind it there\n"
+                 "    unsigned short criteria, requirements;\n"
+                 "    unsigned short root;          // the tree it is in, by kTrees\n"
+                 "    unsigned char flags;\n"
+                 "};\n"
+                 "struct Tree {\n    unsigned short root, begin, end;  // of kTree\n};\n"
+                 "// What an announcement says of one that has a display: the keys of its title and of its description.\n"
+                 "struct Display {\n    std::string_view title, description;\n};\n"
                  "\n}  // namespace proto::gen::advancements\n"]
 
     o = [hdr, "\n#include <string_view>\n\n"
-              "// The advancements (tools/mcgen/gen_advancements.py; docs/conventions/records.md). Include from server/records/advancements.cpp only.\n"
+              "// The advancements (tools/mcgen/gen_advancements.py; docs/conventions/records.md). Include from server/records/advancements.cpp\n"
+              "// only, behind advancements.hpp.\n"
               "namespace proto::gen::advancements {\n\n"
-              "inline constexpr unsigned short kNone = 0xFFFF;\n\n"
               "// Every one as update_advancements carries it (ClientboundUpdateAdvancementsPacket$PositionedAdvancement): its id comes first.\n"
               'inline constexpr unsigned char kBytes[] = {\n#embed "advancements.bin"\n};\n\n'
-              f"inline constexpr unsigned kFrame = {FRAME}, kHidden = {HIDDEN}, kAnnounced = {ANNOUNCED};  // Row::flags: AdvancementType's id; display.hidden, announceToChat\n\n"
-              "struct Row {\n"
-              "    unsigned bytes;               // where in kBytes it begins: it ends where the next one does\n"
-              "    unsigned hash;                // HashMap.hash of its id: where a set of them has it\n"
-              "    unsigned short first;         // its criteria: first .. first + criteria\n"
-              "    unsigned short requirement;   // what is asked of them: kRequirements[requirement] .. + requirements\n"
-              "    unsigned short parent;        // kNone: a root\n"
-              "    unsigned short experience;    // what it rewards: points...\n"
-              "    unsigned short recipe;        // ...and a recipe, by advancement_data.recipe_numbers; kNone\n"
-              "    unsigned short place;         // where it is in kTree...\n"
-              "    unsigned short below;         // ...and how many stand below it: behind it there\n"
-              "    unsigned char criteria, requirements;\n"
-              "    unsigned char root;           // the tree it is in, by kTrees\n"
-              "    unsigned char flags;\n"
-              "};\n"
               f"inline constexpr Row kRows[{len(rows)}] = {{\n"]
     o += rows
     o.append("};\n\n// One of each must be met: a bit a criterion, from the advancement's first.\n"
@@ -381,15 +387,14 @@ def emit(hdr: str, version: str, static_regs: dict, item_ids: dict[str, int], co
              "// children are by id; vanilla's are in no order that would be the same after its next start.)\n"
              f"inline constexpr unsigned short kTree[{len(preorder)}] = {{\n")
     o.append(_rows(preorder))
-    o.append("};\nstruct Tree {\n    unsigned short root, begin, end;  // of kTree\n};\n"
+    o.append("};\n"
              "// ...in the order in which a HashSet has the roots (PlayerAdvancements.rootsToUpdate).\n"
              f"inline constexpr Tree kTrees[{len(roots)}] = {{\n")
     o += [f"    {{{root}, {begin}, {end}}},  // {ids[root]}\n" for root, begin, end in spans]
     o.append("};\n\n// All of them by id: ServerAdvancementManager.getAllAdvancements.\n"
              f"inline constexpr unsigned short kById[{len(ids)}] = {{\n")
     o.append(_rows(sorted(range(len(ids)), key=lambda n: ids[n])))
-    o.append("};\n\n// What an announcement says of one that has a display: the keys of its title and of its description.\n"
-             "struct Display {\n    std::string_view title, description;\n};\n"
+    o.append("};\n\n// What an announcement says of one that has a display.\n"
              f"inline constexpr Display kDisplays[{len(displays)}] = {{\n")
     o += [f'    {{"{title}", "{description}"}},\n' for title, description in displays]
     o.append("};\n\n// ---- criteria\n\n"

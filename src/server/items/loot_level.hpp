@@ -50,6 +50,8 @@ struct Game::Tables {
         void origin(const double (&at)[3]) { origin(at[0], at[1], at[2]); }
         void middle_of(proto::BlockPos pos) { origin(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5); }  // Vec3.atCenterOf
         void who(LootTarget as, u32 row);                                                       // (kNone: nobody)
+        void gone_one(LootTarget as, u32 type);  // ...of somebody who is not there any more, what it was
+        void stands(u32 row, const double* at);  // where that one is, if it is not where the entity table has it (null: it is)
         void block(proto::BlockPos pos, world::BlockState state);  // BLOCK_STATE, and BLOCK_ENTITY if there is one
         // What a block of that state at `pos` makes itself (BlockBehaviour.getDrops of a shulker box, of a decorated pot).
         void drops_of_block();

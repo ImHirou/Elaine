@@ -1893,7 +1893,7 @@ void Game::tick_player_body(u32 pi) {
         phys::Body& body = movers_[slot].body;
         const std::array<double, 3> known = known_movement(pi);
         phys_scratch_.entered.clear();
-        w.names_entered = names;
+        w.names_entered = names, w.names_all = names && UNLIKELY(enters_any_block_);
         if (LIKELY(!uses))
             phys::player_tick(w, kind, m, body, p.own, p.legs, p.leg_count, known.data(), ents_.yaw[pi], ents_.pitch[pi]);
         else

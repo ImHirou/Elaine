@@ -104,6 +104,8 @@ struct World {
         return found == all[row].worn.end() ? nothing : found->second;
     }
     bool in_biome(u32 row, u32 set) const { return criteria::in(set, all[row].biome); }
+    bool has_made(u32, u32, bool) const { return false; }
+    bool has_met(u32, u32, bool) const { return false; }
     bool in_structure(u32 row, u32 set) const { return criteria::in(set, all[row].structure); }
     bool stands_on(u32 row, u32 set) const { return criteria::in(set, all[row].stands_on); }
     u32 vehicle(u32 row) const { return all[row].vehicle; }
@@ -120,6 +122,11 @@ struct World {
     }
     bool biome_at(const BlockPos&, u32 set) const { return criteria::in(set, biome); }
     bool smoke_is(const BlockPos&, bool wanted) const { return smoke == wanted; }
+    // (What no row says is none of the jar's: tests/unit/packs/advancements_test.cpp has those.)
+    bool beside(u32, u32) const { return false; }
+    bool beside_gone(u32, u32) const { return false; }
+    bool beside_at(u32, const BlockPos&, const ItemStack&) const { return false; }
+    LootWork* work() const { return nullptr; }
 };
 
 // Whether everything a criterion asks of one field of its trigger holds. (It asks something of it: a test of nothing says so.)
@@ -147,6 +154,9 @@ bool number_is(u32 c, double n) {
 bool way_is(u32 c, const double (&from)[3], const double (&to)[3]) {
     return holds(c, field::kDistance, [&](u32 cond) { return criteria::far(table::kConds[cond], from, to); });
 }
+
+// (What else a data pack's criterion may ask of a stack that changed: the jar's ask for its item alone.)
+bool nothing_more(u32) { return true; }
 
 ItemStack one(u32 item) { return ItemStack(item, 1); }
 // A stack from its tag, put together by hand.
@@ -354,7 +364,7 @@ TEST(Criteria, SeveralAreAwardedInVanillasOrder) {
     u32 together = 0;
     for (u32 item = 0; item < kItems; ++item) {
         criteria::Met of_it;
-        criteria::of_changed(one(item), [](u32) { return true; }, of_it);
+        criteria::of_changed(one(item), [](u32) { return true; }, nothing_more, of_it);
         const auto met_by_it = of_it.in_order();
         for (usize i = 1; i < met_by_it.size(); ++i) {
             EXPECT_TRUE(comes_before(met_by_it[i - 1], met_by_it[i], 4096)) << name_of(met_by_it[i]) << ", item " << item;
@@ -398,7 +408,7 @@ TEST(Criteria, AStackIsAskedByItsItem) {
     // However many of it and whatever they carry; and of a stack that is gone nothing.
     const auto met = [](const ItemStack& stack) {
         criteria::Met m;
-        criteria::of_changed(stack, [](u32) { return true; }, m);
+        criteria::of_changed(stack, [](u32) { return true; }, nothing_more, m);
         return std::vector<u16>(m.which, m.which + m.count);
     };
     const std::vector<u16> all = met(one(it::kCobblestone));
@@ -422,7 +432,7 @@ TEST(Criteria, WhatASlotCosts) {
     for (u32 item = 1; item < kItems; ++item) {
         u32 asked = 0;
         criteria::Met met;
-        criteria::of_changed(one(item), [&](u32) { return ++asked, false; }, met);
+        criteria::of_changed(one(item), [&](u32) { return ++asked, false; }, nothing_more, met);
         EXPECT_EQ(met.count, 0u);  // (whoever has none of them open meets none)
         EXPECT_EQ(asked, criteria::of_item(item).size());
         most = std::max(most, asked), none += asked == 0;
@@ -929,7 +939,7 @@ TEST(Criteria, EachTakesOneOfItsOwn) {
     const u32 birds = named("minecraft:adventure/two_birds_one_arrow", "two_birds");
     const auto fell = [&](std::vector<u32> victims) {
         return criteria::each_takes_one(criteria::terms_of(birds), field::kVictim, victims.size(),
-                                        [&](u32 cond, usize i) { return criteria::of_type(cond, victims[i]); });
+                                        [&](u32 cond, usize i) { return criteria::of_gone(World{}, cond, victims[i]); });
     };
     EXPECT_FALSE(fell({}));
     EXPECT_FALSE(fell({type::kPhantom}));

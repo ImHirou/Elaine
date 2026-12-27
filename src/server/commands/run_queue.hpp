@@ -274,7 +274,7 @@ class Queue {
     }
     // runCommandQueue: until there is nothing more, or no more commands may be run.
     void run(i32 commands, i32 forks) {
-        quota_ = std::max(1, commands);
+        quota_ = given_ = std::max(1, commands);
         most_ = std::min(static_cast<usize>(std::max(forks, 0)), most_queued_);
         room_ = true, over_ = false;
         for (;;) {
@@ -306,6 +306,8 @@ class Queue {
     // who began it ("catch (Exception)" of Commands.performCommand and ServerFunctionManager.execute). Called by the host out of
     // `command` or `write`.
     void end() { over_ = true, quota_ = 0; }
+    // How many commands the last run was (all it might have been, of one that ended so).
+    u64 ran() const { return static_cast<u64>(given_ - std::max(quota_, 0)); }
 
     Callback both(const Callback& first, const Callback& then) {  // CommandResultCallback.chain
         if (!first) return then;
@@ -748,6 +750,7 @@ class Queue {
     Line typed_{};
     Purse purse_{};
     i32 quota_ = 0;      // commandQuota
+    i32 given_ = 0;      // ...as the run began
     usize most_ = 0;     // forkLimit
     usize queued_ = 0;   // the calls that wait, in all entries
     u32 depth_ = 0;      // currentFrameDepth

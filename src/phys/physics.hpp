@@ -579,7 +579,8 @@ struct World {
     // where a block that does something to it, or a fluid, is about at all: where none is, no cell is walked - see
     // apply_block_effects. What an advancement of the jar asks for, water and a gateway of the end, is one of the two. And by
     // its cell: of string, whose getEntityInsideCollisionShape is its own shape, who is over it has "entered" it here.)
-    bool names_entered = false;
+    // `names_all`: whatever the block is, as vanilla has it - for whom a data pack asks for one that does nothing.
+    bool names_entered = false, names_all = false;
     // AbstractArrow.tickDespawn: for how many ticks in the ground an arrow lasts, where its game says otherwise (arrow_begin).
     i32 arrow_life = 1200;
     // ...and whether it slid down the side of a honey block (HoneyBlock.isSlidingDown): set here, false before.

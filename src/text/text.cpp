@@ -34,6 +34,8 @@ struct Loose {
 
 void Text::write(Loose& l) const {
     nbt::Writer& w = l.w;
+    nbt::Doc doc;  // (of a tag that is a component already)
+    nbt::Tag own;  // ...what is appended to it: siblings, ahead of those that are appended here (MutableComponent.append)
     if (translate_) {
         w.put_string("translate", text_);
         if (!args_.empty()) {
@@ -66,9 +68,10 @@ void Text::write(Loose& l) const {
         }
     } else if (!raw_.empty()) {
         // A tag that is a component already: its entries - or, of plain text, the text.
-        nbt::Doc doc;
         if (doc.parse(raw_, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && doc.root().type == nbt::kCompound) {
-            for (const nbt::Tag e : doc.root().entries()) w.put_raw(e.name(), e.type, e.bytes());
+            if (!extra_.empty()) own = doc.root().get("extra");
+            for (const nbt::Tag e : doc.root().entries())
+                if (!own || e.name() != "extra") w.put_raw(e.name(), e.type, e.bytes());
         } else if (doc.root().type == nbt::kString) {
             w.put_string_raw("text", doc.root().str());
         } else {
@@ -78,7 +81,15 @@ void Text::write(Loose& l) const {
         w.put_string("text", text_);
     }
     if (!extra_.empty()) {
-        w.begin_list("extra", nbt::kCompound, static_cast<u32>(extra_.size()));
+        w.begin_list("extra", nbt::kCompound, static_cast<u32>(extra_.size() + (own.collection() ? own.size() : 0)));
+        if (own.collection())
+            for (const nbt::Tag e : own.elements()) {
+                if (e.type == nbt::kCompound)
+                    for (const nbt::Tag f : e.entries()) w.put_raw(f.name(), f.type, f.bytes());
+                else
+                    w.put_string_raw("text", e.type == nbt::kString ? e.str() : std::string_view());
+                w.end_compound();
+            }
         for (const Text& child : extra_) child.write(l);
     }
     if (rgb_ >= 0) {
