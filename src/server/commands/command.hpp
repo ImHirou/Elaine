@@ -18,7 +18,8 @@
 //     <name:type=a|b>     ...that the server suggests these words for, whatever its type would
 //                         (vanilla's `.suggests(...)` over a fixed list: "tick rate" offers 20)
 //     <name:type=@list>   ...or the texts of a list the game has at that moment ("pardon" offers who
-//                         is banned): it is asked for them by that name (Registry::Asked::list)
+//                         is banned): it is asked for them by that name (Registry::Asked::list). `=@@list`: these are held
+//                         against what is typed as identifiers are (suggestResource), not as words (suggest)
 //     (a|b|c)             one literal of several, each followed by the rest of the line
 //     @2<name:type>, @2word  one that asks for a permission level of its own, and all behind it: whoever has less has no such
 //                         node ("random value <range>" is anybody's, the sequence behind it a gamemaster's)

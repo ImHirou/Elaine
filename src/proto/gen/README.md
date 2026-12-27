@@ -6,7 +6,7 @@ items, recipes, collision shapes, the English of the game's messages.
 | | In git | What it is |
 |---|---|---|
 | `current.hpp` | yes | names the version this build speaks; the only file that names a versioned directory |
-| `v<protocol>.sha256` | yes | the lock: a SHA-256 of every generated file, in `sha256sum`'s format |
+| `v<protocol>.sha256` | yes | the lock: a SHA-256 of every generated file, in `sha256sum`'s format (of a `.deflate` that of what it unpacks to: two machines' libraries deflate one thing to different bytes) |
 | `v<protocol>/` | **no** | the generated tables themselves |
 
 The tables are not in the repository because they are not ours. `tools/mcgen` derives them from

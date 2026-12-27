@@ -3828,7 +3828,7 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("say <message:message>", cmd::kGamemasters, &C::say);
     // ScheduleCommand
     r.add("schedule function <function:function> <time:time> [(append|replace)]", cmd::kGamemasters, &Packs::schedule);
-    r.add("schedule clear <function:identifier=@scheduled>", cmd::kGamemasters, &Packs::schedule_clear);
+    r.add("schedule clear <function:identifier=@@scheduled>", cmd::kGamemasters, &Packs::schedule_clear);
     {  // ScoreboardCommand: addNumberFormats' three, and its own end, stand under two of them
         const auto board = [&](const std::string& line) { r.add("scoreboard " + line, cmd::kGamemasters, &C::scoreboard); };
         const auto formats = [&](const std::string& line) {

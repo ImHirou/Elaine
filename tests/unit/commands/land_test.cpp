@@ -74,7 +74,8 @@ TEST(LandArguments, AColumnIsTwoWholeNumbers) {
     EXPECT_TRUE(to.c[0].relative && to.c[2].relative);
     EXPECT_EQ(to.c[2].value, 5.0);
     EXPECT_EQ(read(r, "forceload add 10"), "Incomplete (expected 2 coordinates) @14");
-    EXPECT_EQ(read(r, "forceload add 1.5 2"), "Expected whitespace to end one argument, but found trailing data @15");
+    // StringReader.readInt: all that may stand in a number is read, and then it is no int - told where it begins.
+    EXPECT_EQ(read(r, "forceload add 1.5 2"), "Invalid integer '1.5' @14");
     EXPECT_EQ(read(r, "forceload add ^ ^"), "Cannot mix world and local coordinates (everything must either use ^ or not) @14");
 }
 
@@ -438,7 +439,7 @@ TEST(Placed, ATemplateComesOutOfTheTablesWhole) {
             furnace = true;
             ASSERT_GE(b.tag, 0);
             nbt::Doc doc;
-            ASSERT_EQ(doc.parse(t.tags[static_cast<usize>(b.tag)].bytes, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+            ASSERT_EQ(doc.parse(t.tags[static_cast<usize>(b.tag)], nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
             EXPECT_EQ(doc.root().get("id").str(), "minecraft:furnace");
         }
     }
@@ -446,9 +447,9 @@ TEST(Placed, ATemplateComesOutOfTheTablesWhole) {
     // A jigsaw has what its file says of it: the words, and the state it becomes.
     worldgen::take_template(worldgen::find_template("ancient_city/city_center/city_center_1"), t);
     u32 jigsaws = 0;
-    for (const worldgen::LooseTemplate::Tag& tag : t.tags) {
+    for (const std::vector<u8>& tag : t.tags) {
         nbt::Doc doc;
-        ASSERT_EQ(doc.parse(tag.bytes, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        ASSERT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
         if (doc.root().get("id").str() != "minecraft:jigsaw") continue;
         ++jigsaws;
         EXPECT_FALSE(doc.root().get("final_state").str().empty());
@@ -484,10 +485,13 @@ TEST(Placed, AStructureStandsOnTheLayersOfAFlatWorld) {
 
 TEST(Placed, AJigsawGrowsFromAnyPool) {
     const worldgen::NoiseWorld world(20261226);
-    const worldgen::Ground nothing_there{{}, -63};
-    const worldgen::PlaceWorld in{world, &nothing_there, static_cast<u16>(world::find_biome("minecraft:plains"))};
+    const u16 plains = static_cast<u16>(world::find_biome("minecraft:plains"));
+    const u16 layers[] = {static_cast<u16>(blk::kBedrock), static_cast<u16>(blk::kDirt), static_cast<u16>(blk::kDirt),
+                          static_cast<u16>(blk::kGrassBlock)};
+    const worldgen::Ground flat{layers, -63}, nothing_there{{}, -63};
+    const worldgen::PlaceWorld in{world, &flat, plains}, in_the_void{world, &nothing_there, plains};
     std::vector<worldgen::JigsawPart> parts;
-    const worldgen::Pos at{40, 20, -40};
+    const worldgen::Pos at{40, -60, -40};
     const u32 pool = worldgen::find_pool("village/plains/town_centers");
     ASSERT_TRUE(worldgen::jigsaw_parts(in, pool, "minecraft:bottom", 3, at, parts));
     EXPECT_GT(parts.size(), 1u);
@@ -496,6 +500,12 @@ TEST(Placed, AJigsawGrowsFromAnyPool) {
     std::vector<worldgen::JigsawPart> shallow;
     ASSERT_TRUE(worldgen::jigsaw_parts(in, pool, "minecraft:bottom", 1, at, shallow));
     EXPECT_LT(shallow.size(), parts.size());
+    // Its streets lie on the ground, wherever that is (Projection.TERRAIN_MATCHING): where there is none that is the world's
+    // floor, and a piece that would reach below it is none - what stands on the first piece itself is all there is, however deep.
+    ASSERT_TRUE(worldgen::jigsaw_parts(in_the_void, pool, "minecraft:bottom", 1, {40, 20, -40}, shallow));
+    ASSERT_TRUE(worldgen::jigsaw_parts(in_the_void, pool, "minecraft:bottom", 3, {40, 20, -40}, parts));
+    EXPECT_GT(shallow.size(), 1u);
+    EXPECT_EQ(shallow.size(), parts.size());
     // "No starting jigsaw {} found in start pool {}"; and a pool of nothing.
     EXPECT_FALSE(worldgen::jigsaw_parts(in, pool, "minecraft:no_such_name", 3, at, parts));
     EXPECT_FALSE(worldgen::jigsaw_parts(in, worldgen::find_pool("empty"), "minecraft:bottom", 3, at, parts));
@@ -534,7 +544,9 @@ TEST(Placed, WhatTheGameHasToDoItselfIsWrittenDown) {
         ASSERT_EQ(feature.edges.size(), live ? 1u : 0u);
         if (live) {
             const i32* box = feature.edges[0].box;
-            EXPECT_EQ(box[1], -60);
+            // (The soil under it is one of its trunk's blocks - TrunkPlacer.placeBelowTrunkBlock: "trunkSetter.accept(pos,
+            // ...)".)
+            EXPECT_EQ(box[1], -61);
             EXPECT_TRUE(box[0] <= 6 && box[3] >= 10 && box[2] <= 6 && box[5] >= 10 && box[4] >= -56);
             EXPECT_FALSE(feature.edges[0].shape.empty());
         }

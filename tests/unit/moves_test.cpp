@@ -837,8 +837,12 @@ TEST(Moves, WhoHasNothingAboutItHangsInTheAir) {
     EXPECT_TRUE(hangs(-1.5, 0.6126, 0.5));
     EXPECT_FALSE(hangs(1.0 - 0.3 - 0.06, 2.5, 0.5));  // (any block that is not air: grass holds nobody)
     EXPECT_TRUE(hangs(1.0 - 0.3 - 0.063, 2.5, 0.5));
-    EXPECT_FALSE(hangs(-15.75, 3.0, 0.5));  // half of it is where no chunk is loaded
-    EXPECT_TRUE(hangs(-15.6, 3.0, 0.5));
+    // Half of it is where no chunk is loaded: nobody knows, and it does not. (A chunk that ticks has two rings of others about
+    // it.)
+    i32 last = -1;
+    while (p.dim.find(last - 1, 0)) --last;
+    EXPECT_FALSE(hangs(last * 16 + 0.25, 3.0, 0.5));
+    EXPECT_TRUE(hangs(last * 16 + 0.4, 3.0, 0.5));
 }
 
 TEST(Moves, HowLongOneMayHangGoesByItsWeight) {

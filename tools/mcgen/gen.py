@@ -39,8 +39,11 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
   trials.hpp          the configs a trial spawner may name (gen_trials.py)
   trades.hpp          what merchants sell, by set (gen_trades.py, by way of gen_mining's LootCompiler)
-  loot_data.hpp       the jar's loot tables as its data pack has them (loot_data.bin), for who names one (gen_loot_data.py)
+  loot_data.hpp       which of the jar's loot tables a block's and an entity type's are (gen_loot_data.py)
+  vanilla_pack.hpp    the jar's own data pack as files (vanilla_pack.deflate), for who lays a world's packs over it
+                      (gen_vanilla_pack.py)
   raids.hpp           a raid's waves and who comes with them, who leads, where raids and patrols can be (gen_raids.py)
+  upgrade.hpp         what the jar's data fixes have as tables: templates of older versions (gen_upgrade.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
   game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
@@ -69,6 +72,7 @@ import re
 import struct
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 import gamedata
@@ -93,60 +97,18 @@ import gen_poi
 import gen_mining
 import gen_physics
 import gen_raids
+import gen_upgrade
 import gen_recipe_book
 import gen_riding
 import gen_spawning
 import gen_stats
 import gen_steps
+import gen_vanilla_pack
 import gen_worldgen
 import mcgen
 from mcgen import ROOT, die, javap, jar_for, vdir, version_info
 
 # ----------------------------------------------------------------------------- wire helpers
-
-
-def structure_size(gz: bytes) -> tuple[int, int, int]:
-    """The `size` of a structure template (a gzipped NBT compound): StructureTemplate.getSize."""
-    import gzip
-    data = gzip.decompress(gz)
-    pos = [0]
-
-    def take(n: int) -> bytes:
-        out = data[pos[0]:pos[0] + n]
-        pos[0] += n
-        return out
-
-    def name() -> str:
-        return take(struct.unpack(">H", take(2))[0]).decode()
-
-    def skip(tag: int):
-        if tag in (1, 2, 3, 4, 5, 6):
-            return struct.unpack({1: ">b", 2: ">h", 3: ">i", 4: ">q", 5: ">f", 6: ">d"}[tag], take({1: 1, 2: 2, 3: 4, 4: 8, 5: 4, 6: 8}[tag]))[0]
-        if tag == 7:
-            return take(struct.unpack(">i", take(4))[0])
-        if tag == 8:
-            return name()
-        if tag == 9:
-            inner, n = take(1)[0], struct.unpack(">i", take(4))[0]
-            return [skip(inner) for _ in range(n)]
-        if tag == 10:
-            out = {}
-            while (t := take(1)[0]) != 0:
-                key = name()
-                out[key] = skip(t)
-            return out
-        if tag in (11, 12):
-            n = struct.unpack(">i", take(4))[0]
-            return take(n * (4 if tag == 11 else 8))
-        die(f"structure template: NBT tag type {tag}")
-
-    if take(1)[0] != 10:
-        die("structure template: not a compound")
-    name()
-    size = skip(10).get("size")
-    if not (isinstance(size, list) and len(size) == 3 and all(isinstance(v, int) for v in size)):
-        die(f"structure template: size is {size}")
-    return tuple(size)
 
 
 def nbt_of_json(v) -> bytes:
@@ -2671,25 +2633,30 @@ namespace proto::gen {
                       "};  // " + ", ".join(m.split(":", 1)[1] for m in logs) + "\n"
                       f"inline constexpr int kActiveFrom = {frames[0]['ticks']}, kActiveUntil = {frames[1]['ticks']};\n"
                       "}  // namespace creaking\n\n")
-    # The test_instance registry (GameTestInstance): what a test instance block says of the test it names
-    # (describe(): FunctionGameTestInstance's rows) and the size of its structure (StructureTemplate.getSize) - the
-    # answer to its screen's query. Only tests of functions: a test of another type describes itself otherwise.
+    # The test_instance registry (GameTestInstance): what TestData.CODEC has of each, its defaults filled in. Only tests of
+    # functions: one of blocks has none, and another type would describe itself otherwise.
+    turns = {"none": 0, "clockwise_90": 1, "180": 2, "counterclockwise_90": 3}   # Rotation, by its index
     tests = []
     for path in sorted(n for n in vanilla.names if n.startswith("data/minecraft/test_instance/") and n.endswith(".json")):
         test = json.loads(vanilla.zip.read(path))
         if test.get("type") != "minecraft:function" or not isinstance(test.get("environment"), str):
             die(f"{path}: a test instance of type {test.get('type')} - teach gen.py how it describes itself (GameTestInstance)")
-        structure = with_ns(test["structure"])
-        ns, rest = structure.split(":", 1)
-        size = structure_size(vanilla.zip.read(f"data/{ns}/structure/{rest}.nbt"))
-        tests.append(("minecraft:" + path[len("data/minecraft/test_instance/"):-5], with_ns(test["function"]), structure,
-                      with_ns(test["environment"]), with_ns(test.get("dimension", "minecraft:overworld")), size))
-    meal_table.append("// The tests of the test_instance registry: name, function, structure, environment, dimension, and the\n"
-                      "// structure's size.\nnamespace test_instance {\nstruct Test {\n    const char *name, *function, "
-                      "*structure, *environment, *dimension;\n    int size[3];\n};\n"
+        known = {"type", "function", "environment", "dimension", "structure", "max_ticks", "setup_ticks", "required", "rotation", "manual_only",
+                 "max_attempts", "required_successes", "sky_access", "padding"}
+        if set(test) - known:
+            die(f"{path}: a test instance says {sorted(set(test) - known)}: read TestData.CODEC again")
+        names = ("minecraft:" + path[len("data/minecraft/test_instance/"):-5], with_ns(test["function"]), with_ns(test["structure"]),
+                 with_ns(test["environment"]), with_ns(test.get("dimension", "minecraft:overworld")))
+        flag = lambda key, fallback: "true" if test.get(key, fallback) else "false"
+        tests.append(", ".join(f'"{n}"' for n in names) + f", {test['max_ticks']}, {test.get('setup_ticks', 0)}, {flag('required', True)}, "
+                     f"{turns[test.get('rotation', 'none')]}, {flag('manual_only', False)}, {test.get('max_attempts', 1)}, "
+                     f"{test.get('required_successes', 1)}, {flag('sky_access', False)}, {test.get('padding', 0)}")
+    meal_table.append("// The tests of the test_instance registry, as their files have them (TestData): the rotation is Rotation's index.\n"
+                      "namespace test_instance {\nstruct Test {\n    const char *name, *function, *structure, *environment, *dimension;\n"
+                      "    int max_ticks, setup_ticks;\n    bool required;\n    unsigned rotation;\n    bool manual_only;\n"
+                      "    int max_attempts, required_successes;\n    bool sky_access;\n    int padding;\n};\n"
                       f"inline constexpr Test kTests[{len(tests)}] = {{\n" +
-                      "".join(f'    {{"{n}", "{f}", "{st}", "{e}", "{d}", {{{sz[0]}, {sz[1]}, {sz[2]}}}}},\n'
-                              for n, f, st, e, d, sz in tests) + "};\n}  // namespace test_instance\n\n")
+                      "".join(f"    {{{t}}},\n" for t in tests) + "};\n}  // namespace test_instance\n\n")
     # FireBlock: the two maps its bootStrap fills (setFlammable puts a block into both), and what else a block is
     # to a fire - by block id. getIgniteOdds / getBurnOdds answer nothing for a state that is waterlogged: of the
     # blocks that burn that is "it holds a fluid", which server/blocks/fire.cpp asks (checked here).
@@ -4059,6 +4026,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["experience.hpp"] = gen_experience.emit(hdr, version, static_regs, game)
     tables["trials.hpp"] = gen_trials.emit(hdr, version, data, static_regs)
     tables["raids.hpp"] = gen_raids.emit(hdr, version, game, data, static_regs)
+    tables["upgrade.hpp"] = gen_upgrade.emit(hdr, version)
     fluid_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:fluid"]["entries"].items()}
     block_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block"]["entries"].items()}
     tables.update(gen_mobs.emit(hdr, version, game, static_regs, flatten_tags(data.tags("fluid"), fluid_ids, "minecraft:fluid"),
@@ -4101,7 +4069,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"], version))
-    tables.update(gen_loot_data.emit(hdr, data, game, static_regs, varint, nbt_of_json))
+    tables.update(gen_loot_data.emit(hdr, data, game, static_regs))
     tables["food.hpp"] = gen_food.emit(hdr, data, game, static_regs,
                                        lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                        flatten_tags, cfloat32)
@@ -4110,6 +4078,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                            flatten_tags, cfloat32, dict(regs)["enchantment"])
     tables.update(gen_worldgen.emit(hdr, version, data))
     stats.update(tables.pop("_stats"))
+    tables.update(gen_vanilla_pack.emit(hdr, data, varint, mc_str))
     for name, content in tables.items():
         save(name, content)
     stats["files"] = len(saved)
@@ -4144,8 +4113,15 @@ def lock_path(out: Path) -> Path:
     return out.with_name(out.name + ".sha256")
 
 
+def said(path: Path) -> bytes:
+    """What the lock's hash of a file is made of: its bytes - of a `.deflate` those it unpacks to, for how something is deflated is
+    the library's who did it (zlib, zlib-ng, another version of either), and the lock is one for every machine."""
+    data = path.read_bytes()
+    return gen_vanilla_pack.unpacked(data) if path.suffix == ".deflate" else data
+
+
 def lock_of(out: Path, names: list[str]) -> str:
-    return "".join(f"{hashlib.sha256((out / n).read_bytes()).hexdigest()}  {n}\n" for n in sorted(names))
+    return "".join(f"{hashlib.sha256(said(out / n)).hexdigest()}  {n}\n" for n in sorted(names))
 
 
 def lock_problems(out: Path) -> list[str] | None:
@@ -4159,7 +4135,12 @@ def lock_problems(out: Path) -> list[str] | None:
         path = out / name
         if not path.is_file():
             bad.append(f"{name} (missing)")
-        elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            continue
+        try:
+            same = hashlib.sha256(said(path)).hexdigest() == digest
+        except (ValueError, IndexError, zlib.error):  # (a `.deflate` that does not unpack)
+            same = False
+        if not same:
             bad.append(name)
     return bad
 

@@ -249,6 +249,7 @@ class Game {
     struct Shown;       // what a command puts on a client's screen (server/commands/shown.hpp)
     struct Land;        // the commands that change or hold the land (server/commands/land.hpp)
     struct Structures;  // a structure template in the live world (server/structures.hpp)
+    struct TestBlocks;  // a test instance block, and the room its test has (server/tests/instance.hpp)
     struct Locator;     // the locator bar, and /waypoint (server/locator.hpp)
     struct Run;         // the lines it has read, and the run of commands that is under way (server/commands/run.hpp)
     // (Ahead of whatever keeps a line beside its words - command blocks, carts: it is taken apart behind them.)
@@ -5689,23 +5690,29 @@ class Game {
     static bool read_game_master(u32 kind, nbt::Tag in, world::BlockState state, nbt::Tag old, nbt::Writer& w);
     nbt::Tag game_master_entries(proto::BlockPos pos, base::ByteBuf& bytes, nbt::Doc& doc) const;
     template <class F>
-    void set_game_master(proto::BlockPos pos, F&& fill);
+    void set_game_master(proto::BlockPos pos, F&& fill, bool told = true);
+    void keep_game_master(proto::BlockPos pos, std::span<const u8> entries, bool told = true);  // ...what `fill` wrote
     void show_game_master(proto::BlockPos pos);
     world::BlockState jigsaw_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block) const;
     world::BlockState test_block_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block) const;
     Used use_game_master(u32 pi, proto::BlockPos pos, u32 hand);
     void structure_block_placed_by(u32 pi, proto::BlockPos pos);
-    void game_master_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void game_master_neighbor_changed(const world::BlockInfo& info, proto::BlockPos pos);
     void test_block_trigger(proto::BlockPos pos, u32 mode);
     void tick_test_block(world::BlockState state, proto::BlockPos pos);
     u32 test_block_signal(world::BlockState state, proto::BlockPos pos) const;
     void on_set_jigsaw_block(u32 pi, const proto::sb::SetJigsawBlock& p);
+    void on_jigsaw_generate(u32 pi, const proto::sb::JigsawGenerate& p);
     void on_set_test_block(u32 pi, const proto::sb::SetTestBlock& p);
     void on_set_structure_block(u32 pi, const proto::sb::SetStructureBlock& p);
     bool structure_corners(proto::BlockPos self, std::string_view name, i32 offset[3], i32 size[3]);
     void on_test_instance_action(u32 pi, const proto::sb::TestInstanceBlockAction& p);
-    void test_instance_barriers(proto::BlockPos pos, const proto::gen::test_instance::Test* test, const i32 size[3],
-                                u32 rotation);
+    u32 structures_out_ = 0;  // templates that a worker is writing (Structures::to_disk), or reading (Packs::reads_first)
+    struct SignalLoads {      // structures that signals have had loaded in this tick (Structures::may_load_by_signal)
+        u64 tick = 0;
+        u32 count = 0;
+        std::vector<proto::BlockPos> said;  // where they were too many once: each is in the log once
+    } signal_loads_;
     // ---- trees in the live world (server/blocks/trees.cpp)
     bool live_begin(proto::BlockPos around, bool whole = false);
     bool live_place(u32 feature, proto::BlockPos origin, bool is_placed);
@@ -6651,7 +6658,8 @@ class Game {
     // left of it.
     std::optional<ItemStack> put_out_of_hand_;
     std::vector<BlockEventData> block_events_;
-    usize block_events_run_ = 0;  // while they run: how many of them have been
+    usize block_events_run_ = 0;                                // while they run: how many of them have been
+    void clear_block_events(const i32 lo[3], const i32 hi[3]);  // ServerLevel.clearBlockEvents, of a box with both its ends
     // CollectingNeighborUpdater: the updates that wait (a stack), those the one that runs has
     // made, how many there have been since the first of this chain, and how many there may be.
     std::vector<NeighborUpdate> update_stack_, update_added_;

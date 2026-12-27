@@ -432,7 +432,7 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
 namespace {
 
 // StructurePoolElement.place. False: nothing of it was placed (which ends a list of elements).
-bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog, Pos reference) {
+bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog, Pos reference, bool keep_jigsaws = false) {
     const jg::Element& e = jg::kElements[element];
     switch (e.type) {
         case ElementType::kEmpty: return true;
@@ -444,7 +444,7 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog,
         }
         case ElementType::kList:
             for (u32 i = e.a; i < u32{e.a} + e.children; ++i)
-                if (!place_element(p, jg::kChildren[i], at, rotation, waterlog, reference)) return false;
+                if (!place_element(p, jg::kChildren[i], at, rotation, waterlog, reference, keep_jigsaws)) return false;
             return true;
         default: break;
     }
@@ -461,7 +461,8 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog,
     s.waterlog = e.liquid == 0 ? waterlog : e.liquid == 1;
     const bool legacy = e.type == ElementType::kLegacySingle;
     if (!legacy) s.add(ft::piece::kIgnoreStructureBlock);
-    s.add(ft::Processor{ft::ProcessorOp::kJigsawReplacement, 0.0f, 0, 0, 0});
+    s.keep_jigsaws = keep_jigsaws;
+    if (!keep_jigsaws) s.add(ft::Processor{ft::ProcessorOp::kJigsawReplacement, 0.0f, 0, 0, 0});
     s.add(ft::ProcessorList{e.processors, e.processor_count});
     if (!e.rigid) s.add(ft::Processor{ft::ProcessorOp::kGravity, 0.0f, 0, 0, 0});
     if (legacy) s.add(ft::piece::kIgnoreStructureAndAir);
@@ -515,13 +516,14 @@ bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 m
     return true;
 }
 
-void place_jigsaw_part(Region& region, FeatureWork& work, FeatureRandom& random, const JigsawPart& part, Pos reference) {
+void place_jigsaw_part(Region& region, FeatureWork& work, FeatureRandom& random, const JigsawPart& part, Pos reference,
+                       bool keep_jigsaws) {
     Piece piece{};
     piece.box = part.box;
     piece.orientation = kNoDirection;
     Placing p(region, work, random, piece);
     p.once = true;
-    place_element(p, part.element, part.at, part.rotation, true, reference);
+    place_element(p, part.element, part.at, part.rotation, true, reference, keep_jigsaws);
 }
 
 void write_jigsaw(nbt::Writer& w, const Start& start, const Piece& piece, const u8* base) {

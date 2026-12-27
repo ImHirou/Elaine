@@ -34,7 +34,7 @@ the end of `Game::apply_item_to_block`, for every gadget there is; one that has 
 `Game::tick_geysers`'s by its state, as `getTicker` hands vanilla's out. The blocks of a game master
 (`server/blocks/game_master.cpp`) keep what their class saves as their kept tag, in its order (`write_game_master`; none kept
 is what the constructor makes of the state), and are placed by a game master alone (`Game::game_master`:
-GameMasterBlockItem). What a geyser's countdown, a beacon's count and a vault's looks do with the time of the game is counted in it, so
+GameMasterBlockItem); what they do - save and load structures, set up a test - is `game-tests.md`'s. What a geyser's countdown, a beacon's count and a vault's looks do with the time of the game is counted in it, so
 a probe compares what came of a count every twentieth or eightieth tick (`about`), never when.
 A change vanilla keeps from its clients (a `setBlock` without `UPDATE_CLIENTS`: an age) is set with
 `kUpdateUnseen`. New behaviour gets its steps in

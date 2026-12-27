@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <filesystem>
 
+#include "server/packs/own.hpp"
 #include "world/region.hpp"
 
 namespace server::packs {
@@ -44,11 +45,15 @@ bool by_path(const PackFile& a, const PackFile& b) { return a.path < b.path; }
 
 }  // namespace
 
+PackFiles::PackFiles() = default;
+
 PackFiles::~PackFiles() {
     if (archive_ >= 0) base::close_file(archive_);
 }
 
 void PackFiles::open_folder(std::string root) { root_ = std::move(root); }
+
+void PackFiles::open_own() { own_ = std::make_unique<OwnPack>(); }
 
 // ZipFile.Source.initCEN: the archive's end says where the list of its files is; the list is read whole, and kept.
 bool PackFiles::open_archive(const std::string& path, Allowance& may, std::string& why) {
@@ -212,6 +217,21 @@ bool PackFiles::walk(const std::string& under, u32 deep, Allowance& may, std::ve
 }
 
 void PackFiles::list(std::string_view under, Allowance& may, std::vector<PackFile>& out, std::string& why) const {
+    if (own_) {
+        for (u64 k = 0; k < own_->kinds().size(); ++k) {
+            const OwnKind& kind = own_->kinds()[k];
+            const std::string folder = "data/minecraft/" + std::string(kind.folder) + "/";
+            for (u64 f = 0; f < kind.names.size(); ++f) {
+                const std::string_view name = kind.names[f].substr(kind.names[f].find(':') + 1);
+                PackFile& file = out.emplace_back();
+                file.path.reserve(folder.size() + name.size() + kind.ending.size());
+                file.path.append(folder).append(name).append(kind.ending);
+                file.at = k, file.packed = f;
+                if (!file.path.starts_with(under)) out.pop_back();
+            }
+        }
+        return;
+    }
     if (archive_ < 0) {
         // Each folder on the way there is one, and no link to one: what lies behind a link is not the pack's.
         for (usize end = under.find('/'); end != std::string_view::npos; end = under.find('/', end + 1)) {
@@ -237,6 +257,7 @@ void PackFiles::list(std::string_view under, Allowance& may, std::vector<PackFil
 }
 
 bool PackFiles::find(std::string_view path, PackFile& out) const {
+    if (own_) return false;  // (what is at its root is asked for so, and there is nothing)
     if (archive_ < 0) {
         std::error_code ec;
         if (!fs::is_regular_file(fs::symlink_status(root_ + "/" + std::string(path), ec))) return false;
@@ -248,6 +269,13 @@ bool PackFiles::find(std::string_view path, PackFile& out) const {
     if (at == files_.end() || at->path != path) return false;
     out = *at;
     return true;
+}
+
+u64 PackFiles::length(const PackFile& file) const {
+    if (archive_ >= 0) return file.packed;
+    std::error_code ec;
+    const auto size = fs::file_size(root_ + "/" + file.path, ec);
+    return ec ? 0 : static_cast<u64>(size);
 }
 
 bool PackFiles::read(const PackFile& file, Allowance& may, std::string& out, std::string& why, u64 most) const {
@@ -262,6 +290,14 @@ bool PackFiles::read(const PackFile& file, Allowance& may, std::string& out, std
         return true;
     };
     if (!may.step(kOpenSteps)) return no(may.why());
+    if (own_) {
+        const u32 kind = static_cast<u32>(file.at);
+        if (own_->kinds()[kind].rows) return no("what it holds is in the program's tables");
+        const std::string_view text = own_->text(kind, static_cast<u32>(file.packed));
+        if (!takes(text.size())) return false;
+        std::copy(text.begin(), text.end(), out.begin());
+        return true;
+    }
     if (archive_ < 0) {
         const base::File f = base::open_file((root_ + "/" + file.path).c_str(), base::kOpenRead);
         if (f < 0) return no(base::file_error());

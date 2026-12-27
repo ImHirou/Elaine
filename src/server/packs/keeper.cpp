@@ -167,15 +167,17 @@ void Keeper::work(base::Task& t) {
     // MinecraftServer.reloadResources: the packs that are to be on laid over one another anew, and out of that everything that a
     // reload reads. (What was read once, before the world was opened, is not looked at: server/packs/start.hpp.)
     u32 broken = 0;
-    const Resources resources(job.all.those(on), job.give_up);
-    std::shared_ptr<const Library> made =
-        read_library(resources, {job.opened.level, job.opened.commands}, job.version, broken, job.opened.library.get());
+    std::vector<Pack> packs = job.all.those(on);
+    std::optional<const Resources> resources;
+    if (!only_own(packs)) resources.emplace(std::move(packs), job.give_up);
+    std::shared_ptr<const Library> made = read_library(resources ? &*resources : nullptr, {job.opened.level, job.opened.commands},
+                                                       job.version, broken, job.opened.library.get());
     if (!made) {
-        if (resources.may().given_up())
+        if (resources->may().given_up())
             LOG_INFO("The data packs are read no further: the server stops");
         else
             LOG_ERROR("Failed to execute reload: the data pack %s is not read, for %s. What there was is kept",
-                      resources.refused().id.c_str(), resources.may().why().c_str());
+                      resources->refused().id.c_str(), resources->may().why().c_str());
         job.outcome = PackWord::kFailed;
         return;
     }

@@ -26,7 +26,7 @@ constexpr Kind kKinds[] = {
     {"slot_source", kJson, When::kReload, true},
     {"advancement", kJson, When::kReload, false},
     {"recipe", kJson, When::kReload, false},
-    {"structure", ".nbt", When::kReload, false},
+    {"structure", ".nbt", When::kReload, true},  // (listed: each is read when it is first asked for)
     // RegistryDataLoader.WORLD_REGISTRIES, in its order
     {"dimension_type", kJson, When::kOnce, false},
     {"worldgen/biome", kJson, When::kOnce, false},
@@ -117,9 +117,11 @@ void warn_of_unread(const Resources& all, When when) {
         std::string folder;
         When moment{};
         bool read = false;
+        if (all.own(stack.back()) && stack.size() == 1) return;
         if (!all.may().step(kLookSteps * stack.size())) return;
         if (!kind_of(path, &folder, &moment, &read) || read || moment != when) return;
-        for (const Resources::Resource& r : stack) ++unread[r.pack][folder];
+        for (const Resources::Resource& r : stack)
+            if (!all.own(r)) ++unread[r.pack][folder];
     });
     for (usize p = 0; p < unread.size(); ++p) {
         if (unread[p].empty()) continue;

@@ -187,7 +187,8 @@ def loot_comes_to_an_end(srv: Server):
     assert _loot(a, "compute default integer {type:add,inputs:[%s]}" % ",".join(["{type:binomial,n:60000,p:0.5f}"] * 10)) == much
     # Four hundred stacks of thirty thousand letters: more than a client is given to hold.
     heavy = "{type:set_components,components:{custom_data:{a:\"%s\"}}}" % ("a" * 30000)
-    line = "loot give @s loot {pools:[{rolls:400,entries:[{type:item,name:stick,modifier:%s}]}]}" % heavy
+    # (Written once and counted: each written by itself would be more than the line may cost, and be said to be that.)
+    line = "loot give @s loot {pools:[{rolls:1,entries:[{type:item,name:stick,modifier:[%s,{type:set_count,count:25600}]}]}]}" % heavy
     assert _loot(a, line) == "! Alice cannot carry that much data in items on this server"
     assert _loot(a, "compute default integer {type:constant,value:1}") == "unnamed.exact 1"
 
@@ -219,6 +220,46 @@ def loot_goes_to_two_dimensions(srv: Server):
     reaches(a, "loot give @a loot {pools:[{rolls:1,entries:[{type:item,name:stone,modifier:{type:set_count,count:{type:uniform,min:1,max:64}}}]}]}", (b,))
     pass_ticks((a, b), lambda _: a.slots[36] and b.slots[36])
     assert a.slots[36] == b.slots[36], (a.slots[36], b.slots[36])
+
+
+@test()
+def loot_a_line_has_one_purse_wherever_it_asks(srv: Server):
+    """A predicate that costs more than half of what a line may: of one player it is asked, of two it is not, whichever dimensions they
+    are in - and what was not asked to the end is so for nobody, by a selector, by `if` or by `unless`."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    draws = {"type": "minecraft:int_value_check", "value": {"type": "minecraft:binomial", "n": 60000, "p": 0.5}, "test": {"min": 0}}
+    never = draws | {"test": {"max": -1}}
+    _loot_pack(a, srv, {"my/predicate/dear.json": {"type": "minecraft:all_of", "terms": [draws] * 5},
+                        "my/predicate/never.json": {"type": "minecraft:any_of", "terms": [never] * 5}})
+    much = "! That is more to draw than one command may here"
+
+    def refused() -> None:
+        for line in ("effect give @a[predicate=my:dear] speed", "execute as @a[predicate=my:dear] run effect give @s speed",
+                     "execute as @a if predicate my:dear run effect give @s speed", "execute as @a unless predicate my:dear run effect give @s speed",
+                     # (By one whom nobody fits: `entity` looks no further than to the first who does.)
+                     "execute unless entity @a[predicate=my:never] run effect give @s speed"):
+            got = reaches(a, line, (b,))
+            pass_ticks((a, b), lambda _: True)
+            assert [_loot_words(m) for m in got] == [much], (line, got)
+        assert not a.effects.get(a.entity_id) and not b.effects.get(b.entity_id), (a.effects, b.effects)
+
+    refused()
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    mark = len(a.chat)
+    pass_ticks((a, b), lambda got: len(a.said(mark)) >= 1)
+    refused()
+    for line in ("effect give @s[predicate=my:dear] speed", "execute as Bob if predicate my:dear run effect give @s speed"):
+        assert [_loot_words(m).split()[0] for m in reaches(a, line, (b,))] == ["commands.effect.give.success.single"], line
+    pass_ticks((a, b), lambda _: a.effects.get(a.entity_id) and b.effects.get(b.entity_id))
 
 
 @test()

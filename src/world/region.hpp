@@ -80,9 +80,12 @@ bool region_read(base::File fd, const RegionEntry& e, std::vector<u8>& raw, std:
 // Deflate / inflate with the calling thread's own (de)compressor.
 void deflate_bytes(std::span<const u8> raw, std::vector<u8>& out);
 bool inflate_bytes(std::span<const u8> stored, u8* raw, usize raw_bytes);
-// zlib and gzip streams of unknown size (Anvil chunks, level.dat). False if it is not one.
+// zlib and gzip streams of unknown size (Anvil chunks, level.dat). False if it is not one - or holds more than `most`: what
+// somebody else has made may be a few kilobytes of a gigabyte.
+inline constexpr usize kMostInflated = usize{1} << 31;
 bool inflate_zlib(std::span<const u8> stored, std::vector<u8>& out);
-bool inflate_gzip(std::span<const u8> stored, std::vector<u8>& out);
+bool inflate_gzip(std::span<const u8> stored, std::vector<u8>& out, usize most = kMostInflated);
+void deflate_gzip(std::span<const u8> raw, std::vector<u8>& out);
 u32 crc32_of(std::span<const u8> bytes);
 
 }  // namespace world

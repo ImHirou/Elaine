@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **functions and
-their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers)**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
 
 ## Where things are
 
@@ -11,10 +11,12 @@ their tags, loot tables and what they are made of (predicates, item modifiers, s
 | `src/server/packs/library.hpp` | `packs::Library`: what the packs that are on hold, whole, never changed once it is made. `Game::library_` |
 | `src/server/packs/repository.*` | Which packs there are, which are on and in what order (`PackRepository`, `DataPackConfig`), what one is called in chat, which links may be followed |
 | `src/server/packs/metadata.*` | `pack.mcmeta`: formats, overlays, features, the filter |
-| `src/server/packs/files.*` | The files of one pack: a folder, or an archive read by a reader of our own |
+| `src/server/packs/files.*` | The files of one pack: a folder, an archive read by a reader of our own, or the program's own |
+| `src/server/packs/own.*`, `tools/mcgen/gen_vanilla_pack.py` | The pack `vanilla`: the jar's own files, which lie in the program ("The jar's own") |
 | `src/server/packs/functions.*`, `json.*`, `pattern.*` | A function's lines and the tags of functions; JSON, and the tag it stands for; Java's regular expressions |
 | `src/server/packs/resources.*` | **`packs::Resources`: everything under `data/` of the packs that are on, laid over one another.** The one place that knows of order, overlays and filters |
 | `src/server/packs/kinds.*` | The folders vanilla reads, at which moment each, and whether this server does |
+| `src/server/packs/templates.*` | Where the templates of `structure/` lie; read by whoever keeps them (`server/templates.hpp`, `game-tests.md`) |
 | `src/server/packs/allowance.hpp` | `Allowance`: what one reading may cost, in bytes read, bytes kept and steps of work; asked in every loop whose length a pack decides |
 | `src/server/packs/reader.*` | `read_library`: what the start and every `/reload` make of a `Resources` |
 | `src/server/packs/start.*` | The start: `find_packs`, `read_once`, `read_first` |
@@ -44,10 +46,20 @@ overlays or filters.
 - Within a pack its overlays for this version lie over it, the last on top: a pack has one file of a name.
 - A pack's `filter` takes away what the packs *below* it have, whatever kind it is, never its own.
 - Identifiers come in the order of `Identifier.compareTo`: by the path, then the namespace.
-- **What the jar holds is no file here** but tables of the program. It is the pack `vanilla`, and has its place in the order: `over_own(resource)` says whether a file lies over the jar's of that
-  name, `own_is_blocked(space, path)` whether the filter of a pack over it has taken the jar's away. So a loot table, a predicate or a number provider of a pack below `vanilla` is not read where the jar has one
-  of that name (`jar_has`), and what a filter takes of the jar's is named in the `Library`: **whoever finds nothing in it and would ask the jar asks `took_away(registry, id)` first**. (Of a loot table an empty one
-  stands in its place as well: that is what the game draws from.) A tag of the jar's lies in the stack where `over_own` changes from no to yes.
+- **The jar's own files lie among them**: they are the pack `vanilla`, which has its place in the order like any other. What a pack below it says of a name the jar has does not count; what a filter over it takes away is
+  not there. `own(resource)` says of a file that it is the jar's. (A loot table, a predicate, a number that is the jar's still has its name in the `Library` and nothing behind it, and is
+  read when somebody asks for it: `mining-and-loot.md`.)
+
+## The jar's own
+
+What the jar's data pack holds this server has as tables, made of it by `tools/mcgen`. It has the files themselves as well: `vanilla_pack.deflate`, all of its JSON in 276 KB of the program, and the structures by their names.
+
+- **Without a pack nobody looks at them**: there is no `Resources` then (`Opened::resources` is null, `read_library` is handed none), and not a page of them is read.
+- **A kind is read when a pack touches it, and then whole** - the jar's files and the packs', by one reader, into what the table is for the program's own. `Resources::touched(folder)` is that question: a pack has a file of the kind, or a
+  filter has taken one of the jar's, or one of the two is so of a tag that the jar's files of the kind name (`#planks`: its recipes; the generator writes down which each kind names, and what those are made of). Where the answer is
+  no, the generated table holds and the reader has nothing to do. It says yes too often rather than once too seldom: that costs milliseconds, not a mistake.
+- **So a reader is held to the generator**: given the jar's files alone it makes the generated table, row for row.
+- They are deflated a kind at a time and unpacked when the first file of it is read. All of it: some 5 ms to unpack, 15 to parse; to lay all 9777 names among the packs' another 5 to 10. (Measured beside other work.)
 
 ## Two moments
 
@@ -62,13 +74,13 @@ Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs 
 
 ## A kind of its own
 
-A reader is a function that goes through a folder of a `Resources` and makes something of each file. To add one: write it (`reader.cpp` for what a reload reads, called from `read_library` in vanilla's order; a file
+A reader is a function that asks a `Resources` whether its kind is `touched`, and if so goes through the folder and makes something of each file. To add one: write it (`reader.cpp` for what a reload reads, called from `read_library` in vanilla's order; a file
 of its own, called from `read_once`, for what is read once), put what it makes where its games find it - the `Library`, or `WorldInfo` -, and set the `read` of its row in `kinds.cpp`: that takes it out of the
 warning. A row that is there and not read is counted in one line a pack ("The data pack file/x holds what this server does not read yet: 12 of recipe, 3 of tags/block").
 
 ## What is read
 
-`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, at any depth, in every
+`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `structure/*.nbt`, at any depth, in every
 namespace.
 
 - **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
@@ -80,6 +92,8 @@ namespace.
 - **A table, a predicate or a modifier that is wrong** is a registry that cannot be loaded: a reload fails ("Reload failed; keeping old data"), and all stays as it was. At the start it is left out
   and named; vanilla does not start then.
 - An item modifier or a slot source that is a list is wrong, though what somebody types may be one (`LootItemFunctions.TYPED_CODEC`, `SlotSources.TYPED_CODEC`).
+- **A structure is listed and not opened** (`Library::templates`): it is read when somebody first asks for it, out of its file as that is then, whatever version wrote it (`game-tests.md`, "By name"). So one
+  that is broken fails no reload, and an archive with structures stays open for as long as the library that has them. World generation places the jar's still.
 - **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does. So does a filter that
   takes away what one of the jar's own still names.
 - **A line of a function may name what the same packs hold** (`loot spawn ~ ~ ~ loot my:table`): the registry the lines are read by has the library that is being made (`cmd::Registry::names_of`), never a game's - which is
@@ -107,6 +121,7 @@ lines of whoever asked, and every line about packs by whomever (`reload`, `datap
 (`Packs::waits`). `/stop` waits for nothing, and **a line that is not about packs for two seconds at the most**: a `/ban` does not hang on what somebody has put into a pack. A player has 32 waiting at the most, the
 console a thousand. Who goes to another dimension has its lines with it (`send_along`): they are done there when the hub says that all that was asked before is (`PackRequest::kWait`). Those of a player who has left
 are not done, and the log says so; what still waits when the server stops is done or named as every last line is (`Game::run_last_lines`).
+`/place template` of a large structure that is not in memory waits in the same way, for the worker that reads it (`Packs::reads_first`), and what the same source types behind it waits for the line.
 **Whoever has another way in for typed lines asks `Packs::waits` first.** (What comes by RCON is the console's, and is answered when its line is done: its listener waits with it.)
 
 `/datapack list` and `create` ask the disk, so they are answered when a worker has looked: a loop or more later. What they return is what was known when they were run. Where nobody is shown the answer (a function that
@@ -128,7 +143,7 @@ and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.
 
 ## What it costs
 
-- No pack: a listing of an empty folder at the start; one test of a flag in the overworld's tick (`functions_tick_`), a store and a comparison of a number (`TimerQueue::due`).
+- No pack: a listing of an empty folder at the start; one test of a flag in the overworld's tick (`functions_tick_`), a store and a comparison of a number (`TimerQueue::due`). No file of the jar's is unpacked, listed or read.
 - A start (release, a flat world, a laptop with other work on it; the middle of nine): without a pack the server listens after 42 ms (the fastest 23) with 23 ms of processor time behind it and has 31 MB in memory; with one
   of 5000 functions of 20 lines and a tag of all of them after 1.3 s (0.9), 0.75 s of processor time, and 42 MB. Nearly all of it is the lines, each held against the commands there are: some 7 us a line. A reload of the same
   pack is as long, on a worker.

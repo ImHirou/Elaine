@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The files of one data pack, whether it is a folder or a .zip (PathPackResources, FilePackResources): what is in it by name, and
-// the bytes of one of them.
+// The files of one data pack, whether it is a folder, a .zip or the program's own (PathPackResources, FilePackResources,
+// VanillaPackResources): what is in it by name, and the bytes of one of them.
 //
 // Nothing of a pack names a file outside of it. A folder is walked from its root down, no link is followed, and what is
 // read is what that walk found. An archive's names are looked up and never opened: a name in one is a key.
@@ -12,6 +12,7 @@
 // Any thread: a PackFiles is its owner's own.
 #pragma once
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,9 +23,12 @@
 
 namespace server::packs {
 
+class OwnPack;  // server/packs/own.hpp
+
 struct PackFile {
     std::string path;  // from the pack's root, with '/' between its parts: "data/foo/function/bar.mcfunction"
     // Of an archive's: where its header is, how long it is there and how long when it is unpacked, and whether it is deflated.
+    // Of the program's own: which kind it is of (`at`), and which of its files (`packed`).
     u64 at = 0, packed = 0, size = 0;
     bool deflated = false;
 };
@@ -38,7 +42,7 @@ class PackFiles {
     static constexpr usize kMostName = 1024;
     static constexpr u32 kDeepest = 64;  // folders in one another
 
-    PackFiles() = default;
+    PackFiles();
     ~PackFiles();
     PackFiles(const PackFiles&) = delete;
     PackFiles& operator=(const PackFiles&) = delete;
@@ -46,14 +50,20 @@ class PackFiles {
     void open_folder(std::string root);
     // False, with `why`: it is no archive that can be read (java.util.zip.ZipFile's constructor throws).
     bool open_archive(const std::string& path, Allowance& may, std::string& why);
+    // The jar's own data pack. (It has no pack.mcmeta here: what that says is built_in's, repository.cpp.)
+    void open_own();
+    const OwnPack* own() const { return own_.get(); }  // null: it is another
 
     // Every file whose path begins with `under` ("data/"), sorted by its path, appended. What cannot be looked at is named in
     // `why`, and the rest is there.
     void list(std::string_view under, Allowance& may, std::vector<PackFile>& out, std::string& why) const;
     // The file of that path, at the pack's root (PackResources.getRootResource). False: there is none.
     bool find(std::string_view path, PackFile& out) const;
-    // `most`: how large it may be, there and unpacked.
+    // `most`: how large it may be, there and unpacked. (Of the program's own a structure cannot be read: OwnKind::rows.)
     bool read(const PackFile& file, Allowance& may, std::string& out, std::string& why, u64 most = kMostFile) const;
+
+    // How long it is as it lies there; nought: that cannot be told.
+    u64 length(const PackFile& file) const;
 
   private:
     bool walk(const std::string& under, u32 deep, Allowance& may, std::vector<PackFile>& out, std::string& why) const;
@@ -63,6 +73,7 @@ class PackFiles {
     u64 archive_size_ = 0;
     u64 begins_ = 0;               // where in the file the archive begins: something else may stand ahead of it
     std::vector<PackFile> files_;  // of an archive, sorted by path, each once
+    std::unique_ptr<OwnPack> own_;
 };
 
 }  // namespace server::packs

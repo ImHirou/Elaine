@@ -924,7 +924,7 @@ def a_world_of_terrain_comes_back():
         # now. Four chunks west - she has those chunks already, as they were saved - there is water
         # that has somewhere to go, and she is told.
         x, y, z = jc["teleport"]["pos"]
-        c.send("move_player_pos", struct.pack(">dddB", x - 16.0 * 7, y, z, 1))
+        sent_to_chunk(srv, c, jc, "Carol", x - 16.0 * 7, y, z)     # (so far in one packet nobody goes)
         c.sync_chunks(4, (cx - 7, cz))
         ran_now = {(pos[0] >> 4, pos[2] >> 4) for pos in collect(c)}
         assert any(cx - pos[0] >= 4 for pos in ran_now), sorted(ran_now)
@@ -9287,7 +9287,6 @@ def game_master_blocks(srv: Server):
     for part in ('mode: "SAVE"', "posX: -1", "posY: 1", "posZ: 3", "sizeX: 3", "sizeY: 3", "sizeZ: 3", 'name: "minecraft:house"'):
         assert part in got, (part, got)
     assert changed.get((6, -60, 2)) == ST + 0     # (its block takes its mode: save)
-    assert structure(1, "house") == [tr("structure_block.save_failure", "minecraft:house")]
     assert structure(0, "") == [tr("structure_block.invalid_structure_name", "")]
     assert structure(0, "Bad Name") == [tr("structure_block.invalid_structure_name", "Bad Name")]
 
@@ -9301,12 +9300,12 @@ def game_master_blocks(srv: Server):
     a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(1) + data_of("minecraft:nothing"))
     collect(a)
     assert a.test_statuses[-1] == ({"translate": "test_instance.description.no_test", "color": "red"}, None), a.test_statuses[-1]
-    # ...set, it keeps what it was set to; run, it says it has no structure to run it in.
+    # ...set, it keeps what it was set to; run, it says that nothing runs one here yet.
     a.mark_chat_read()
     a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(6) + data_of("minecraft:always_pass"))
     collect(a)
     said = a.recv_pending_chat()
-    assert len(said) == 1 and said[0]["translate"] == "test_instance_block.error.no_test_structure", said
+    assert said == [{"text": "Tests are not run by this server yet", "color": "red"}], said
     got = data((2, -60, 6))
     assert 'test: "minecraft:always_pass"' in got and "size: [I; 1, 1, 1]" in got, got
 
@@ -10900,8 +10899,10 @@ def make_op(srv: Server, c: Client, name: str) -> None:
     """`op` on the console; the client is told its new level and sent the tree that goes with it."""
     srv.console(f"op {name}")
     srv.wait_log(f"Made {name} a server operator")
-    # An operator by the time the console's answer goes round: it is the first thing it reads as one.
-    assert c.recv_pending_chat() == [admin("Server", tr("commands.op.success", name))]
+    # An operator by the time the console's answer goes round: it is the first thing it reads as one. (Who is in another dimension
+    # than the console's reads it a loop or two later.)
+    said = next((said for said in (c.recv_pending_chat() for _ in range(10)) if said), None)
+    assert said == [admin("Server", tr("commands.op.success", name))], said
     assert c.permission_level == 4, c.permission_level
 
 
@@ -10937,12 +10938,12 @@ def command_tree_and_operators(srv: Server):
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
     assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "clone", "compute", "damage", "data", "datapack", "defaultgamemode", "deop", "dialog",
-                            "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "fillbiome", "forceload", "gamemode", "gamerule", "give",
-                            "help", "item", "kick", "kill", "list", "locate", "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "place", "playsound",
-                            "posteffect", "random", "recipe", "reload", "ride", "rotate", "save-all", "save-off", "save-on", "say", "schedule", "scoreboard", "seed",
-                            "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop", "stopsound", "stopwatch", "summon", "swing",
-                            "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "title", "tm", "tp", "transfer", "trigger", "version", "w",
-                            "waypoint", "weather", "whitelist", "worldborder", "xp"], sorted(tree)
+                            "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "fillbiome", "forceload", "function", "gamemode",
+                            "gamerule", "give", "help", "item", "kick", "kill", "list", "locate", "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "place",
+                            "playsound", "posteffect", "random", "recipe", "reload", "return", "ride", "rotate", "save-all", "save-off", "save-on", "say", "schedule",
+                            "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop", "stopsound",
+                            "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "title", "tm", "tp", "transfer",
+                            "trigger", "version", "w", "waypoint", "weather", "whitelist", "worldborder", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
@@ -22701,10 +22702,13 @@ def reaches(c: Client, line: str, others: tuple = (), answers: int = 1) -> list:
 
 
 def reaching(c: Client, line: str, others: tuple = (), answers: int = 1) -> tuple:
-    """reaches(), and what came meanwhile that the clients' models do not take (pass_ticks: (client, name, reader))."""
-    mark = len(c.chat)
+    """reaches(), and what came meanwhile that the clients' models do not take (pass_ticks: (client, name, reader)) - two ticks more than
+    the answer took, for that is there before the others' own dimensions have told them."""
+    mark, more = len(c.chat), iter(range(2, -1, -1))
     c.send("chat_command", mc.mc_str(line))
     got = pass_ticks((c,) + tuple(others), lambda got: len(c.said(mark)) >= answers)
+    if others:
+        got = got + pass_ticks((c,) + tuple(others), lambda _: next(more) == 0)
     return c.said(mark), got
 
 
@@ -24548,16 +24552,15 @@ def a_player_crosses(srv: Server):
     had = list(a.slots)
     assert had[36] == plain("kDiamond", 3), had[36]
 
-    # ---- the tree: /execute has the two parts that are here, each going on elsewhere.
+    # ---- the tree: of what /execute has, the two parts that send a line elsewhere (the others: scenarios/engine.py).
     execute = a.commands["children"]["execute"]
-    assert list(execute["children"]) == ["run", "in"] and not execute["executable"] and execute["restricted"], execute
+    assert {"run", "in"} <= set(execute["children"]) and not execute["executable"] and execute["restricted"], execute
     assert execute["children"]["run"]["redirect"] == "" and not execute["children"]["run"]["executable"]
     where = execute["children"]["in"]["children"]["dimension"]
     assert (where["parser"], where["properties"], where["redirect"], where["executable"]) == ("kDimension", {}, "execute", False)
 
-    # ---- what is not here, and what cannot be: said, and nobody moves.
+    # ---- what cannot be: said, and nobody moves.
     for line, said in (
-            ("execute as @a run say hi", failure("/execute as is not here yet: of /execute this server has 'in' and 'run'")),
             ("execute in minecraft:nowhere run tp @s 0 80 0", failure(tr("argument.dimension.invalid", "minecraft:nowhere"))),
             ("execute in minecraft:the_nether run tp @s 0 30000000 0", failure(tr("commands.teleport.invalidPosition")))):
         assert run_command(a, line)["said"] == [said], line

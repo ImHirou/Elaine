@@ -33,7 +33,7 @@ struct Game::Land {
     static i32 save_off(cmd::Invocation& in);
     static i32 save_on(cmd::Invocation& in);
     // What the server suggests for the arguments of these: features, pools, structures, templates.
-    static void suggest(const cmd::Registry::Asked& asked, std::vector<std::string>& out);
+    static void suggest(const cmd::Registry::Asked& asked, Templates& templates, std::vector<std::string>& out);
 
     // ---- what several of them ask
     // "BlockPos.containing(source.getPosition())"

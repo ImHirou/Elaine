@@ -648,8 +648,8 @@ bool Game::Tables::selects(Game& g, std::string_view predicate, bool inverted, u
 // ---------------------------------------------------------------------------- where the game draws
 
 const LootTable* Game::Tables::in_place_of(Game& g, u32 table) {
-    if (LIKELY(!any_changed(g)) || table == kNoTable || !g.library_->tables_changed[table]) return nullptr;
-    return named_loot_table(g.library_.get(), jar_table_name(table));
+    if (LIKELY(!any_changed(g)) || table == kNoTable || !g.library_->loot->tables_changed[table]) return nullptr;
+    return &drawn_loot_table(g.library_.get(), jar_table_name(table));
 }
 const LootTable* Game::Tables::in_place_of_row(Game& g, u32 row) {
     return LIKELY(!any_changed(g)) ? nullptr : in_place_of(g, jar_table_of_row(row));
@@ -662,7 +662,7 @@ u32 Game::Tables::jar_table_of_row(u32 row) {
 const LootTable* Game::Tables::named(Game& g, std::string_view id, bool rows) {
     if (id.find(':') == std::string_view::npos) return named(g, "minecraft:" + std::string(id), rows);
     const u32 jar = jar_table_named(id);
-    if (jar == kNoTable) return g.library_->loot_table(id);
+    if (jar == kNoTable) return named_loot_table(g.library_.get(), id);
     return rows ? in_place_of(g, jar) : named_loot_table(g.library_.get(), id);
 }
 

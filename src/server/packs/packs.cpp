@@ -6,8 +6,10 @@
 
 #include "base/log.hpp"
 #include "proto/frame.hpp"
+#include "proto/identifier.hpp"
 #include "proto/static_data.hpp"
 #include "server/packs/functions.hpp"
+#include "server/packs/templates.hpp"
 #include "server/packs/timers.hpp"
 
 namespace server {
@@ -50,6 +52,8 @@ void Game::Packs::begin(Game& g) {
 // ServerFunctionManager.replaceLibrary: "postReload(library)".
 void Game::Packs::took(Game& g) {
     if (g.dimension_ != kOverworldDimension) return;
+    // StructureTemplateManager.onResourceManagerReload: once for the server, by the last of its games.
+    g.shared_.templates().set_packs(packs::source_of(g.library_->templates));
     Packs& p = *g.packs_;
     p.loading = held_by(*g.library_, kLoadTag);
     p.ticking = held_by(*g.library_, kTickTag);
@@ -155,9 +159,51 @@ void Game::Packs::tick_timers(Game& g) {
 
 // ---------------------------------------------------------------------------- lines that wait
 
+struct Game::Packs::Reading {
+    Game* game;
+    u32 id;
+    std::string name;
+};
+void Game::Packs::read_work(base::Task& t) {
+    const auto& r = *static_cast<const Reading*>(t.data);
+    r.game->shared_.templates().get(r.name);
+}
+void Game::Packs::read_done(base::Task& t) {
+    const std::unique_ptr<Reading> r(static_cast<Reading*>(t.data));
+    --r->game->structures_out_;
+    std::erase_if(r->game->packs_->asked, [&](const Asked& a) { return a.id == r->id; });
+}
+
+bool Game::Packs::reads_first(Game& g, const cmd::Source& source, std::string_view line) {
+    constexpr std::string_view kPlace = "place template ";
+    if (LIKELY(!line.starts_with(kPlace)) || source.level < cmd::kGamemasters) return false;
+    line.remove_prefix(kPlace.size());
+    Packs& p = *g.packs_;
+    proto::Identifier id;
+    if (p.asked.size() >= kMostAsked || !proto::parse_identifier(line.substr(0, line.find(' ')), id)) return false;
+    std::string name = std::string(id.ns) + ":" + std::string(id.path);
+    if (!g.shared_.templates().takes_long(name)) return false;
+    Asked asked;
+    asked.id = ++p.ids;
+    asked.what = PackRequest::kWait;
+    asked.source = source;
+    asked.since_ms = g.tick_ms_;
+    ++g.structures_out_;
+    g.workers_.submit_long({&read_work, &read_done, &g, new Reading{&g, asked.id, std::move(name)}, 0, 0, 0, 0}, 8);
+    g.workers_.kick();
+    p.asked.push_back(std::move(asked));
+    return true;
+}
+
 bool Game::Packs::waits(Game& g, const cmd::Source& source, std::string_view line) {
     Packs& p = *g.packs_;
-    if (LIKELY(p.asked.empty() && p.lines.empty())) return false;
+    // Nothing holds it up, but for what it has to have read itself.
+    const auto reads = [&] {
+        if (LIKELY(!reads_first(g, source, line))) return false;
+        p.lines.push_back({source, std::string(line), g.text_name(source), p.ids, g.tick_ms_ + kMostWaitMs, g.tick_ms_, p.ids});
+        return true;
+    };
+    if (LIKELY(p.asked.empty() && p.lines.empty())) return reads();
     if (line.substr(0, line.find(' ')) == "stop") return false;
     const auto mine = [&](const auto& one) { return same_source(one.source, source); };
     u64 until = kNever;
@@ -169,14 +215,14 @@ bool Game::Packs::waits(Game& g, const cmd::Source& source, std::string_view lin
             if (mine(a)) until = std::max(until, a.since_ms + kMostWaitMs);
         for (const Line& l : p.lines)
             if (mine(l)) until = std::max(until, l.until_ms != kNever ? l.until_ms : l.since_ms + kMostWaitMs);
-        if (g.tick_ms_ >= until) return false;
+        if (g.tick_ms_ >= until) return reads();
     }
     const usize most = source.told == cmd::Source::kPlayer ? kMostWaiting : kMostOfConsole;
     if (static_cast<usize>(std::count_if(p.lines.begin(), p.lines.end(), mine)) >= most) {
         g.command_failure(source, Text::literal("Too many lines wait for the data packs to be read: this one is not done"));
         return true;
     }
-    p.lines.push_back({source, std::string(line), g.text_name(source), p.ids, until, g.tick_ms_});
+    p.lines.push_back({source, std::string(line), g.text_name(source), p.ids, until, g.tick_ms_, 0});
     return true;
 }
 
@@ -189,9 +235,25 @@ void Game::Packs::run_lines(Game& g) {
     Packs& p = *g.packs_;
     for (usize i = 0; i < p.lines.size();) {
         // (They are answered in their order: what this one waits for is still asked where the first of them is.)
-        const Line& at = p.lines[i];
-        if (!p.asked.empty() && p.asked.front().id <= at.behind && g.tick_ms_ < at.until_ms) {
+        Line& at = p.lines[i];
+        const bool open = at.reading
+                              ? std::any_of(p.asked.begin(), p.asked.end(), [&](const Asked& a) { return a.id == at.reading; })
+                              : !p.asked.empty() && p.asked.front().id <= at.behind;
+        if (open && g.tick_ms_ < at.until_ms) {
             ++i;
+            continue;
+        }
+        // It has asked for something: whoever is behind it waits for that, two seconds from now. (Nobody types a line while one
+        // is run, but a list may have become shorter: whoever it was about has gone.)
+        const auto wait_behind = [&](usize from) {
+            for (usize k = from; k < p.lines.size(); ++k) {
+                p.lines[k].behind = p.ids;
+                if (p.lines[k].until_ms != kNever) p.lines[k].until_ms = g.tick_ms_ + kMostWaitMs;
+            }
+        };
+        if (at.reading == 0 && UNLIKELY(reads_first(g, at.source, at.line))) {
+            at.reading = p.ids, at.until_ms = g.tick_ms_ + kMostWaitMs;
+            wait_behind(++i);
             continue;
         }
         const Line next = std::move(p.lines[i]);
@@ -206,13 +268,7 @@ void Game::Packs::run_lines(Game& g) {
         } else {
             LOG_INFO("%s has left, and this is not done: /%s", next.name.c_str(), next.line.c_str());
         }
-        if (p.ids == ids) continue;
-        // It has asked for something: whoever is behind it waits for that, two seconds from now. (Nobody types a line while one
-        // is run, but a list may have become shorter: whoever it was about has gone.)
-        for (usize k = i; k < p.lines.size(); ++k) {
-            p.lines[k].behind = p.ids;
-            if (p.lines[k].until_ms != kNever) p.lines[k].until_ms = g.tick_ms_ + kMostWaitMs;
-        }
+        if (p.ids != ids) wait_behind(i);
     }
 }
 
@@ -247,7 +303,7 @@ void Game::Packs::arrive(Game& g, u32 pi, std::vector<WaitingLine> lines) {
     for (WaitingLine& w : lines) {
         cmd::Source source = asked.source;
         source.signing = std::move(w.signing);
-        p.lines.push_back({std::move(source), std::move(w.line), g.players_[pi].name, asked.id, w.until_ms, g.tick_ms_});
+        p.lines.push_back({std::move(source), std::move(w.line), g.players_[pi].name, asked.id, w.until_ms, g.tick_ms_, 0});
     }
     p.asked.push_back(std::move(asked));
 }

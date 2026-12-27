@@ -105,7 +105,7 @@ struct Game::Tables {
 
     // ---- where the game draws
     // Is any of the jar's tables another with the packs this game has?
-    static bool any_changed(Game& g) { return UNLIKELY(!g.library_->tables_changed.empty()); }
+    static bool any_changed(Game& g) { return UNLIKELY(!g.library_->loot->tables_changed.empty()); }
     // The table to run in the place of a row of gen::loot::kTables, or of one by its place among the jar's; null: the row is
     // right.
     static const LootTable* in_place_of(Game& g, u32 jar_table);

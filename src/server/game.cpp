@@ -23,6 +23,7 @@
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
 #include "server/save/persist.hpp"
+#include "server/structures.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
 
@@ -639,6 +640,7 @@ void Game::run() {
     locating_.stopped = strongholds_.stopped = true;
     stop_locating();
     stop_strongholds();
+    Structures::finish(*this);
     save_world();
     // The hub has it all - who left with what, what world.json keeps - and is told that nothing
     // more comes: it writes the files, and the server ends when they are written.
@@ -2569,6 +2571,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kSetJigsawBlock: {
             const auto j = sb::SetJigsawBlock::decode(rd);
             if (rd.done()) on_set_jigsaw_block(pi, j);
+            break;
+        }
+        case sbid::kJigsawGenerate: {
+            const auto j = sb::JigsawGenerate::decode(rd);
+            if (rd.done()) on_jigsaw_generate(pi, j);
             break;
         }
         case sbid::kSetStructureBlock: {

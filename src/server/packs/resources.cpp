@@ -7,6 +7,7 @@
 #include "base/log.hpp"
 #include "proto/identifier.hpp"
 #include "server/packs/kinds.hpp"
+#include "server/packs/own.hpp"
 
 namespace server::packs {
 
@@ -18,18 +19,41 @@ Resources::Resources(std::vector<Pack> packs, const std::atomic<bool>* give_up, 
     : packs_(std::move(packs)), open_(packs_.size()), may_(give_up, most) {
     const auto own = std::find_if(packs_.begin(), packs_.end(), [](const Pack& p) { return p.id == kVanilla; });
     if (own != packs_.end()) own_ = static_cast<i32>(own - packs_.begin());
-    for (u32 p = 0; p < packs_.size() && !may_.over(); ++p)
-        if (!packs_[p].path.empty()) push(p);
+    for (u32 p = 0; p < packs_.size() && !may_.over(); ++p) {
+        if (static_cast<i32>(p) == own_)
+            push_own(p);
+        else if (!packs_[p].path.empty())
+            push(p);
+    }
 }
 
 Resources::~Resources() = default;
+
+// The jar's own, on top of whatever somebody has laid beneath it.
+void Resources::push_own(u32 number) {
+    auto files = std::make_unique<PackFiles>();
+    files->open_own();
+    may_.of_own();
+    std::vector<PackFile> listed;
+    std::string why;
+    files->list("data/", may_, listed, why);
+    // (They come in the order they are kept in: each is looked for where the last one is.)
+    auto next = files_.begin();
+    for (PackFile& f : listed) {
+        const std::string_view path = std::string_view(f.path).substr(std::string_view("data/minecraft/").size());
+        next = files_.try_emplace(next, Key{std::string(path), "minecraft"});
+        next->second.push_back({number, std::move(f)});
+        ++next;
+    }
+    open_[number] = std::move(files);
+}
 
 // One more pack on top.
 void Resources::push(u32 number) {
     const Pack& pack = packs_[number];
     std::string why;
     may_.of(number);
-    auto files = std::make_unique<PackFiles>();
+    auto files = std::make_shared<PackFiles>();
     if (!pack.archive) {
         files->open_folder(pack.path);
     } else if (!files->open_archive(pack.path, may_, why)) {
@@ -45,7 +69,6 @@ void Resources::push(u32 number) {
             LOG_ERROR("Failed to get filter section from pack %s: %s", pack.id.c_str(), why.c_str());
         } else if (!filter.blocks.empty()) {
             std::erase_if(files_, [&](const auto& one) { return filter.blocks_file(one.first.space, one.first.path, may_); });
-            if (static_cast<i32>(number) > own_) over_own_.push_back({number, std::move(filter)});
         }
         why.clear();
     }
@@ -93,11 +116,26 @@ std::span<const Resources::Resource> Resources::stack(std::string_view space, st
     return at == files_.end() ? std::span<const Resource>() : std::span<const Resource>(at->second);
 }
 
-bool Resources::own_is_blocked(std::string_view space, std::string_view path) const {
-    return std::any_of(over_own_.begin(), over_own_.end(), [&](const OverOwn& f) {
-        may_.of(f.pack);
-        return f.filter.blocks_file(space, path, may_);
-    });
+// Of a file of the jar's: it is there, and no pack says anything of it.
+bool Resources::as_the_jar_has_it(std::string_view path) const {
+    const std::span<const Resource> its = stack("minecraft", path);
+    return its.size() == 1 && own(its[0]);
+}
+
+bool Resources::touched(std::string_view folder) const {
+    const OwnPack* const jar = own_ >= 0 ? open_[static_cast<usize>(own_)]->own() : nullptr;
+    const u32 kind = jar ? jar->kind_of(folder) : OwnPack::kNone;
+    usize as_it_was = 0;
+    const std::string under = std::string(folder) + "/";
+    for (auto at = files_.lower_bound(Key{under, {}}); at != files_.end() && at->first.path.starts_with(under); ++at) {
+        if (at->second.size() != 1 || !own(at->second[0])) return true;
+        ++as_it_was;
+    }
+    if (kind == OwnPack::kNone) return false;
+    const OwnKind& its = jar->kinds()[kind];
+    return as_it_was != its.names.size() || !std::all_of(its.tags.begin(), its.tags.end(), [&](std::string_view tag) {
+               return as_the_jar_has_it(std::string(tag) + ".json");
+           });
 }
 
 }  // namespace server::packs
