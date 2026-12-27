@@ -76,8 +76,8 @@ TEST(LeftOut, TheDimensionsAServerRuns) {
     EXPECT_FALSE(no_nether.has(3));
     EXPECT_FALSE(no_nether.has(255));
     EXPECT_EQ(no_nether.named("minecraft:the_end"), kEndDimension);
-    EXPECT_EQ(no_nether.named("minecraft:the_nether"), kDimensionCount);
-    EXPECT_EQ(no_nether.named("minecraft:nowhere"), kDimensionCount);
+    EXPECT_EQ(no_nether.named("minecraft:the_nether"), kNoDimension);
+    EXPECT_EQ(no_nether.named("minecraft:nowhere"), kNoDimension);
     // As owners of rings: the hub, and a game's number is what it always is.
     EXPECT_EQ(no_nether.owners(), 0b1011u);
     EXPECT_EQ(DimensionSet::of_owners(no_nether.owners()), no_nether);
@@ -92,11 +92,11 @@ TEST(LeftOut, AClockWhoseDimensionIsNotThereIsTheOverworlds) {
 }
 
 TEST(LeftOut, MailGoesByTheOwnersThereAre) {
-    Mail mail(kOwners, 1u << 16, without(false, true).owners());
+    Mail mail(owner_count(), 1u << 16, without(false, true).owners());
     Mail::Box &hub = mail.box(kHub), &end = mail.box(owner_of_dimension(kEndDimension));
     EXPECT_TRUE(hub.has(kHub) && hub.has(1) && hub.has(3));
     EXPECT_FALSE(hub.has(owner_of_dimension(kNetherDimension)));
-    EXPECT_FALSE(hub.has(kOwners));
+    EXPECT_FALSE(hub.has(owner_count()));
     EXPECT_EQ(hub.sent(), 0u);
     hub.send(owner_of_dimension(kEndDimension), MailKind::kStop);
     end.send(kHub, MailKind::kReady);
@@ -115,7 +115,7 @@ TEST(LeftOut, MailGoesByTheOwnersThereAre) {
 }
 
 TEST(LeftOut, WorkersServeTheOwnersThereAre) {
-    base::WorkerPool pool(2, kOwners, "work", without(false, true).owners());
+    base::WorkerPool pool(2, owner_count(), "work", without(false, true).owners());
     base::Workers one(pool, 1), three(pool, 3);
     u32 done = 0;
     for (u32 i = 0; i < 100; ++i)
@@ -139,8 +139,8 @@ TEST(LeftOut, WorldJsonKeepsWhatIsNotRun) {
     kept.time.game_time = 900;
     // The nether has run and is left out: its time stays what it was. The end never has: it begins at the overworld's, whenever
     // that is.
-    kept.other_time[kNetherDimension] = 700;
-    kept.borders[kNetherDimension].center_x = 12.5;
+    kept.of(kNetherDimension).game_time = 700;
+    kept.of(kNetherDimension).border.center_x = 12.5;
     std::string json = world_json(info, {}, kept);
     std::erase_if(json, [](char c) { return c == ' ' || c == '\n'; });
     EXPECT_NE(json.find("\"games\":{\"minecraft:the_nether\":700}"), std::string::npos) << json;
@@ -215,7 +215,7 @@ struct Quiet {
     Mail::Box* games[2] = {&mail.box(1), &mail.box(3)};
     u64 now = kSecond;
 
-    explicit Quiet(i32 seconds, u32 ring_bytes = 1u << 16) : mail(kOwners, ring_bytes, without(false, true).owners()) {
+    explicit Quiet(i32 seconds, u32 ring_bytes = 1u << 16) : mail(owner_count(), ring_bytes, without(false, true).owners()) {
         s.ops_file = tmp.path + "/ops.json";
         s.pause_when_empty_seconds = seconds;
         hub = std::make_unique<Hub>(s, reactors, mail, online, nullptr, info, io, shared, std::vector<Op>{});

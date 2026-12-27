@@ -1936,6 +1936,8 @@ inline constexpr u8 kTemplateRotations[1] = {0};
     names = {"kSetMushroomGrowsThrough": "kSet a big mushroom grows through", "kSetMushroomHasRoomIn": "kSet a big mushroom has room in"}
     # Trees (tree.cpp) and the block updates at their edges (shape.hpp).
     tag = lambda name: sets.block_tag("minecraft:" + name)
+    # "instanceof": whoever asks a method of a block's class goes by no tag (and a data pack's has no say in it).
+    instances = lambda cls: sum(1 << s["id"] for name, b in t.blocks.blocks.items() if cls in t.classes[name] for s in b["states"])
     for name, words, bits in (
         ("kSetTreeGrowsThrough", "a tree grows through", sets.facts["air"] | tag("replaceable_by_trees")),            # TreeFeature.validTreePos
         ("kSetLogs", "of logs", tag("logs")),
@@ -1970,10 +1972,10 @@ inline constexpr u8 kTemplateRotations[1] = {0};
         ("kSetSpeleothems", "of speleothems", tag("speleothems")),
         ("kSetContinuousGeyser", "under which potent sulfur erupts without end", tag("causes_continuous_geyser_eruptions")),
         ("kSetPeriodicGeyser", "under which potent sulfur erupts now and then", tag("causes_periodic_geyser_eruptions")),
-        ("kSetCampfires", "of campfires", tag("campfires")),                                                         # CampfireBlock.placeLiquid
-        ("kSetCandles", "of candles", tag("candles")),                                                               # CandleBlock.placeLiquid
+        ("kSetCampfires", "of campfires", instances("CampfireBlock")),                                                # CampfireBlock.placeLiquid
+        ("kSetCandles", "of candles", instances("CandleBlock")),                                                      # CandleBlock.placeLiquid
         ("kSetWalls", "of walls", tag("walls")),                                                                     # FenceGateBlock.isWall
-        ("kSetTrapdoors", "of trapdoors", tag("trapdoors")),                                                         # RedstoneWireBlock.getConnectingSide
+        ("kSetTrapdoors", "of trapdoors", instances("TrapDoorBlock")),                                               # RedstoneWireBlock.getConnectingSide
         ("kSetShapeFull", "whose shape is a whole block", sets.facts["shape_full"]),                                # Block.isShapeFullBlock(state.getShape())
         ("kSetHangsChain", "a mineshaft hangs a chain from",                                                         # MineShaftCorridor.canHangChainBelow
          sets.facts["sturdy_center_down"] & ~tag("unstable_bottom_center") & ~falling_blocks(t)),
@@ -2003,8 +2005,7 @@ inline constexpr u8 kTemplateRotations[1] = {0};
                            ("kSetSculkReplaceableWorldGen", "sculk_replaceable_world_gen"), ("kSetSculkGrowthInhibitors", "sculk_growth_inhibitors"),
                            ("kSetFire", "fire"), ("kSetFeaturesCannotReplace", "features_cannot_replace"), ("kSetBaseStoneOverworld", "base_stone_overworld"),
                            ("kSetSpeleothems", "speleothems"), ("kSetContinuousGeyser", "causes_continuous_geyser_eruptions"),
-                           ("kSetPeriodicGeyser", "causes_periodic_geyser_eruptions"), ("kSetCampfires", "campfires"), ("kSetCandles", "candles"),
-                           ("kSetWalls", "walls"), ("kSetTrapdoors", "trapdoors")):
+                           ("kSetPeriodicGeyser", "causes_periodic_geyser_eruptions"), ("kSetWalls", "walls")):
         of_tags[name] = (0, None, (tag_name,), "")
     tag_rows = []
     for name, bits in code.items():

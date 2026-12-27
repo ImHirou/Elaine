@@ -161,14 +161,14 @@ struct MapData {
     // wherever - looks at all of them (tickCarriedBy): who carries it no more is dropped then, with its mark, and not before.
     // While a map lies on the ground, or is on a cursor, nobody looks: who is the first to take it again is on it as it was.
     struct Absent {
-        static constexpr u8 kOnItsWay = 1 << 7;
-        static constexpr u64 kWait = 100;  // (loops: a word takes two or three)
+        static constexpr u32 kOnItsWay = 1u << 31;  // (no dimension's: kMostDimensions)
+        static constexpr u64 kWait = 100;           // (loops: a word takes two or three)
         u64 key = 0, life = 0;
         // Where it carries the map: a bit for each dimension whose game says so - two for a loop or so, of one who goes from
         // the one to the other, for what they say comes in no order - or kOnItsWay, to where nobody has said so yet: it is
         // waited for until that loop. 0: it carries it no more, and nobody that does has looked since.
-        u8 there = 0;
-        u8 hiding = 0;  // ...and by which of them it wears what hides one from maps
+        u32 there = 0;
+        u32 hiding = 0;  // ...and by which of them it wears what hides one from maps
         u64 until = 0;
         bool hides() const { return (there & hiding) != 0; }
     };
@@ -340,16 +340,17 @@ struct MapThrottle {
 };
 
 // A map's file (<world>/maps/<number>.bin): its version; where its middle is (i32 x 2); its scale; its flags; the
-// dimension it shows, by its index (not in version 1: the overworld) - and its colours, of a map that has any (since version 3;
-// since version 4 a flag says so) - and, since version 4, the frames it hangs in, of one that hangs in any (a flag says so, too):
-// how many (u32), and of each i32 x 4 (MapData::Frame) - and its banners, of one that has any: how many (u32), and of each its
-// place (i32 x 3), its colour (u8), what its name is known by (u64), and the name behind its length (u32).
+// dimension it shows, by its number in a file (dimension_in_file; not in version 1: the overworld) - and its colours, of a map
+// that has any (since version 3; since version 4 a flag says so) - and, since version 4, the frames it hangs in, of one that
+// hangs in any (a flag says so, too): how many (u32), and of each i32 x 4 (MapData::Frame) - and its banners, of one that has
+// any: how many (u32), and of each its place (i32 x 3), its colour (u8), what its name is known by (u64), and the name behind its
+// length (u32).
 inline constexpr usize kMapHead = 12, kMapFileSize = kMapHead + MapColors::kCount;
 inline constexpr usize kFrameBytes = 4 * 4, kBannerBytes = 4 * 3 + 1 + 8 + 4;
 inline constexpr usize kLargestMapFile = kMapFileSize + 4 + (MapData::kMostTracked + 1) * kFrameBytes + 4 +
                                          (MapData::kMostTracked + 1) * kBannerBytes + MapData::kMostNames;
 void write_map(const MapData& map, u32 dimension, std::vector<u8>& out);
-// Whose map it is, by the first kMapHead bytes of its file; kDimensionCount (server/dimensions.hpp): they are no map's.
+// Whose map it is, by the first kMapHead bytes of its file; kNoDimension (server/dimensions.hpp): they are no map's.
 u32 map_dimension(std::span<const u8> head);
 bool read_map(std::span<const u8> file, MapData& map);  // false: it is not such a file, whole
 

@@ -87,8 +87,8 @@ bool Game::meal_other(BlockState state, const BlockInfo& info, BlockPos pos) {
         }
         case meal::kFungus: {  // NetherFungusBlock: on its own nylium, four times in ten the huge one
             const i32 feature = feature_of(info);
-            if (feature < 0 || world::block_of(state_for_client(below)) != world::block_of(to) || !inside(above.y)) return false;
-            if (static_cast<double>(random_float()) < 0.4) grow_feature(static_cast<u32>(feature), pos);
+            if (world::block_of(state_for_client(below)) != world::block_of(to) || !inside(above.y)) return false;
+            if (static_cast<double>(random_float()) < 0.4 && feature >= 0) grow_feature(static_cast<u32>(feature), pos);
             return true;
         }
         case meal::kNetherrack: {

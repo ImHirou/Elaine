@@ -17,20 +17,19 @@ std::vector<u8> joined(std::span<const u8> bytes, std::span<const u8> more) {
 
 Mail::Mail(u32 owners, u32 ring_bytes, u32 there)
     : owners_(owners),
-      there_((there | 1u << kHub) & ((1u << owners) - 1)),
+      there_((there | 1u << kHub) & (owners < 32 ? (1u << owners) - 1 : ~0u)),
       bells_(new base::Bell[owners]),
       floor_(owners, bells_.get(), there_),
       begun_(new Count[owners]),
       looped_(new Count[owners]),
       held_(new Count[owners]),
+      rings_(new std::atomic<base::SpscBytes*>[static_cast<usize>(owners) * owners]()),
       boxes_(owners) {
+    static_assert(kCallRing >= 4 * kMaxBytes);
     DCHECK(ring_bytes >= 4 * kMaxBytes);  // (a record is at most half a ring: base::SpscBytes::alloc)
-    DCHECK(owners < 32);
-    rings_.resize(static_cast<usize>(owners) * owners);
-    for (u32 from = 0; from < owners; ++from)
-        for (u32 to = 0; to < owners; ++to)
-            if (from != to && (there_ >> from & there_ >> to & 1))
-                rings_[from * owners + to] = std::make_unique<base::SpscBytes>(ring_bytes);
+    DCHECK(owners <= 32);
+    for (u32 game = kHub + 1; game < owners; ++game)
+        if (has(game)) make_ring(kHub, game, ring_bytes), make_ring(game, kHub, ring_bytes);
     for (u32 owner = 0; owner < owners; ++owner) {
         boxes_[owner].mail_ = this;
         boxes_[owner].owner_ = owner;
@@ -38,22 +37,31 @@ Mail::Mail(u32 owners, u32 ring_bytes, u32 there)
     }
 }
 
+base::SpscBytes& Mail::make_ring(u32 from, u32 to, u32 bytes) {
+    auto* const made = new base::SpscBytes(bytes);
+    DCHECK(from != to && !ring(from, to));
+    rings_[from * owners_ + to].store(made, std::memory_order_release);
+    return *made;
+}
+
 // The parcels nobody read: of the records that are still in a ring. (Those that wait on a sender's
 // list are freed with the list.) Every thread that sent or read has ended.
 Mail::~Mail() {
     for (u32 from = 0; from < owners_; ++from) {
         for (u32 to = 0; to < owners_; ++to) {
-            if (!rings_[from * owners_ + to]) continue;
+            if (!ring(from, to)) continue;
             boxes_[from].flush();
             boxes_[to].read(from, kEverything, [](MailKind, std::span<const u8>, std::unique_ptr<Parcel>&) {});
         }
     }
+    for (u32 i = 0; i < owners_ * owners_; ++i) delete rings_[i].load(std::memory_order_relaxed);
 }
 
 bool Mail::Box::push(u32 to, MailKind kind, Form form, u32 loop, std::span<const u8> bytes, std::span<const u8> more,
                      std::unique_ptr<Parcel>& parcel) {
     DCHECK(bytes.size() + more.size() <= kMaxBytes && (form != Form::kBytes) == (parcel != nullptr));
-    base::SpscBytes& ring = mail_->ring(owner_, to);
+    base::SpscBytes* const its = mail_->ring(owner_, to);
+    base::SpscBytes& ring = LIKELY(its != nullptr) ? *its : mail_->make_ring(owner_, to, kCallRing);
     const u32 n = static_cast<u32>(sizeof(Header) + (parcel ? sizeof(Parcel*) : 0) + bytes.size() + more.size());
     u8* rec = ring.alloc(n);
     if (UNLIKELY(!rec)) return false;
@@ -104,7 +112,7 @@ void Mail::Box::flush(u32 to) {
     }
     if (!out.unseen) return;
     out.unseen = false;
-    mail_->ring(owner_, to).publish();
+    mail_->ring(owner_, to)->publish();
     mail_->bell(to).ring();
 }
 

@@ -222,6 +222,8 @@ void FeatureRows::Features::decorator(Record& its, ft::TreeDecorator& out) {
             // PaleMossDecorator looks the feature up as it places it - "registry.get(VegetationFeatures.PALE_MOSS_PATCH)" - and
             // does without where there is none.
             const u32 patch = rows.feature_named("minecraft:pale_moss_patch");
+            if (rows.is_read_now("minecraft:pale_moss_patch"))
+                return its.no("minecraft:pale_moss_patch is made of itself"), void();
             out.a = static_cast<i32>(patch == kNone ? t.nothing : patch), out.b = static_cast<i32>(blk::kPaleHangingMoss);
             if (patch != kNone) t.deepest = std::max(t.deepest, static_cast<u8>(t.depth_of_feature[patch] + 1));
             break;

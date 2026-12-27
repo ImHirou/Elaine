@@ -122,6 +122,12 @@ bool BiomeSources::climate(Record& in, yyjson_val* json, wg::Preset& preset) {
     return true;
 }
 
+void BiomeSources::fixed(u16 biome, wg::Preset& preset) {
+    preset.biome_source = wg::BiomeSource::kFixed, preset.first_square = static_cast<u32>(squares_.size()), preset.squares = 1;
+    squares_.push_back(biome);
+    possible(std::span(squares_).last(1), preset);
+}
+
 bool BiomeSources::source(Record& in, std::string_view key, wg::Preset& preset) {
     if (!in.good()) return false;
     yyjson_val* const json = in.look(key).json;
@@ -134,12 +140,7 @@ bool BiomeSources::source(Record& in, std::string_view key, wg::Preset& preset) 
     } else if (type == "minecraft:fixed") {
         // (Biome.CODEC takes one that is written out, too - which no chunk could be kept with, for it has no name.)
         const u32 biome = its.entry("biome", kBiomes);
-        if (its.good()) {
-            preset.biome_source = wg::BiomeSource::kFixed, preset.first_square = static_cast<u32>(squares_.size()),
-            preset.squares = 1;
-            squares_.push_back(static_cast<u16>(biome));
-            possible(std::span(squares_).last(1), preset);
-        }
+        if (its.good()) fixed(static_cast<u16>(biome), preset);
     } else if (type == "minecraft:checkerboard") {
         const std::vector<u32> biomes = its.entries("biomes", kBiomes);
         const i32 scale = its.whole_or("scale", 2, 0, 62);

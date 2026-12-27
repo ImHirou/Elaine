@@ -56,13 +56,15 @@ struct Library {
     std::shared_ptr<const base::LiveRows> rows;
 };
 struct Server {
-    Mail mail{kOwners};
+    const u32 games;
+    Mail mail;
     base::WorkerPool pool;
     packs::InForce tables;
     std::atomic<bool> stop{false};
     std::atomic<u32> torn{0}, two{0}, late{0}, lines{0}, tried{0}, done{0};
     std::atomic<u64> tasks{0};
-    explicit Server(u32 workers = 3) : pool(workers, kOwners) {}
+    explicit Server(u32 workers = 3, u32 how_many = 3) : games(how_many), mail(games + 1), pool(workers, games + 1) {}
+    u32 others() const { return (2u << games) - 2 - (1u << kRunner); }  // (a bit each)
 };
 
 // A game as Game is one here: its library, lines that reach into the others, and - of one of them - a new library again and
@@ -100,8 +102,8 @@ struct Land {
         for (u32 i = 0; i < reaches; ++i) {
             struct Ask {
                 u32 version, tables, further;  // another that is asked from there; nought: none
-            } ask{0, 0, draw() % 6 == 0 ? 1 + static_cast<u32>(draw() % 3) : 0};
-            const u32 to = 1 + draw() % 3;
+            } ask{0, 0, draw() % 6 == 0 ? 1 + static_cast<u32>(draw() % all.games) : 0};
+            const u32 to = 1 + static_cast<u32>(draw() % all.games);
             if (to != owner && !floor.reach(to)) continue;
             floor.call(
                 to,
@@ -127,10 +129,10 @@ struct Land {
     bool put_in_force(const std::shared_ptr<const Library>& anew, u64 span_ns = kLong) {
         ++all.tried;
         {
-            const Standstill stand(floor, kOthers, &workers, span_ns);
+            const Standstill stand(floor, all.others(), &workers, span_ns);
             if (stand.came != Standstill::kAll) return false;
             all.tables.put(anew->rows);
-            for (const u32 other : {kNether, kEnd}) {
+            for (u32 other = kRunner + 1; other <= all.games; ++other) {
                 EXPECT_TRUE(floor.reach(other));
                 std::shared_ptr<const Library> its = anew;
                 floor.call(
@@ -161,42 +163,47 @@ struct Land {
 
 }  // namespace
 
-// Three games whose lines want one another at any time, workers that read the tables all the while, and a new library as soon as
-// the last one is in force. No line of any finds two of them, wherever it reaches, nor a table that is another library's.
+// Games whose lines want one another at any time - three, as vanilla has them, and more: a data pack's -, workers that read the
+// tables all the while, and a new library as soon as the last one is in force. No line of any finds two of them, wherever it
+// reaches, nor a table that is another library's; and all of them come to their end.
 TEST(Standstill, NoLineFindsTwoLibraries) {
-    Server all;
-    const auto first = std::make_shared<const Library>();
-    std::vector<std::thread> threads;
-    for (const u32 owner : {kRunner, kNether, kEnd})
-        threads.emplace_back([&all, owner, first] {
-            Land land(all, owner, first);
-            while (!all.stop.load()) {
-                all.mail.box(owner).looped();
-                if (owner == kRunner) {
-                    const u32 version = land.library->version + 1;
-                    EXPECT_TRUE(land.put_in_force(std::make_shared<const Library>(Library{version, rows_of(version)})));
-                    if (version == 150) all.stop = true;
+    for (const auto& [games, reloads] : {std::pair{3u, 150u}, std::pair{5u, 60u}, std::pair{16u, 12u}}) {
+        SCOPED_TRACE(games);
+        Server all(3, games);
+        const u32 last = reloads;
+        const auto first = std::make_shared<const Library>();
+        std::vector<std::thread> threads;
+        for (u32 owner = kRunner; owner <= games; ++owner)
+            threads.emplace_back([&all, owner, first, last] {
+                Land land(all, owner, first);
+                while (!all.stop.load()) {
+                    all.mail.box(owner).looped();
+                    if (owner == kRunner) {
+                        const u32 version = land.library->version + 1;
+                        EXPECT_TRUE(land.put_in_force(std::make_shared<const Library>(Library{version, rows_of(version)})));
+                        if (version == last) all.stop = true;
+                    }
+                    land.have_read(land.draw() % 8);
+                    for (u32 i = land.draw() % 4; i-- > 0;) land.line(land.draw() % 4);
+                    if (land.floor.asked()) land.floor.listen();
+                    for (u32 i = land.draw() % 3; i-- > 0;) land.line(land.draw() % 4);
+                    const u64 due = base::now_ns() + land.draw() % 200'000;
+                    while (base::now_ns() < due) land.floor.wait(all.mail.bell(owner).seen(), due, true);
                 }
-                land.have_read(land.draw() % 8);
-                for (u32 i = land.draw() % 4; i-- > 0;) land.line(land.draw() % 4);
-                if (land.floor.asked()) land.floor.listen();
-                for (u32 i = land.draw() % 3; i-- > 0;) land.line(land.draw() % 4);
-                const u64 due = base::now_ns() + land.draw() % 200'000;
-                while (base::now_ns() < due) land.floor.wait(all.mail.bell(owner).seen(), due, true);
-            }
-            land.floor.leave();
-            land.workers.drain();
-        });
-    for (std::thread& t : threads) t.join();
-    EXPECT_EQ(all.done.load(), 150u);
-    EXPECT_EQ(all.tried.load(), 150u);  // (each at once: nobody is waited for in vain, whatever lines there are)
-    EXPECT_EQ(all.two.load(), 0u);
-    EXPECT_EQ(all.late.load(), 0u);
-    EXPECT_EQ(all.torn.load(), 0u);
-    EXPECT_GT(all.lines.load(), 300u);
-    EXPECT_GT(all.tasks.load(), 300u);
-    all.tables.put(nullptr);
-    EXPECT_EQ(read_all(), 0u);
+                land.floor.leave();
+                land.workers.drain();
+            });
+        for (std::thread& t : threads) t.join();
+        EXPECT_EQ(all.done.load(), last);
+        EXPECT_EQ(all.tried.load(), last);  // (each at once: nobody is waited for in vain, whatever lines there are)
+        EXPECT_EQ(all.two.load(), 0u);
+        EXPECT_EQ(all.late.load(), 0u);
+        EXPECT_EQ(all.torn.load(), 0u);
+        EXPECT_GT(all.lines.load(), 2 * last);
+        EXPECT_GT(all.tasks.load(), 2 * last);
+        all.tables.put(nullptr);
+        EXPECT_EQ(read_all(), 0u);
+    }
 }
 
 // A dimension that has several lines a tick that want the overworld - a repeating command block each, in the phase of the block

@@ -847,6 +847,7 @@ namespace {
 
 // The hub's end and three games' of the mail.
 struct Desk {
+    static constexpr u32 kOwners = 4;
     Mail mail{kOwners};
     base::Workers io;
     std::unique_ptr<Keeper> keeper;

@@ -97,7 +97,7 @@ constexpr Kind kKinds[] = {
     once("block_transformer", &read_transformers),
     of_the_world("worldgen/block_state_provider", &read_state_providers),
     // ...DIMENSION_REGISTRIES
-    of_the_world("dimension"),
+    of_the_world("dimension", &read_dimensions),
 };
 // Tags are of a registry, and there are of no others: a folder `tags/blocks/`, as it was called once, is nothing. Read are those
 // of functions, and those of every registry of whose entries this server has the names. (What a `/reload` reads - loot tables,

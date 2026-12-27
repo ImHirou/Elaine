@@ -9,6 +9,7 @@
 #include <bit>
 #include <functional>
 #include <map>
+#include <random>
 #include <set>
 
 #include "numbers.hpp"
@@ -18,6 +19,8 @@
 #include "server/packs/read/generation.hpp"
 #include "server/packs/read/readers.hpp"
 #include "worldgen/biomes.hpp"
+#include "worldgen/climate.hpp"
+#include "worldgen/generation.hpp"
 
 #include PROTO_GEN_WORLDGEN_HPP
 
@@ -396,4 +399,56 @@ TEST_F(PackNumbers, AWorldHasTheFeaturesOfItsBiomesWhicheverSourceTheyComeFrom) 
     base::LiveTables over;
     over.apply(forgotten.patches());
     EXPECT_FALSE(worldgen::biomes_are_whole(why));
+}
+
+// The boxes of a list of biomes by climate may be any. Those of the jar's lists fill their space, and an index over them is made
+// between the faces they have; of two dozen that have no face in common it would have two hundred million cells - and of sixty
+// more than there is memory. The tree finds their biomes as well.
+TEST_F(PackNumbers, BoxesWithNoFaceInCommonAreFoundByTheTreeAlone) {
+    std::mt19937 random(4);
+    const auto between = [&](i32 a, i32 b) { return std::uniform_int_distribution<i32>(a, b)(random); };
+    static constexpr const char* kBiomes[] = {"plains", "desert", "taiga", "savanna", "river"};
+    std::string text;
+    for (i32 i = 0; i < 24; ++i) {
+        text += std::string(i ? "," : "") + R"({"biome":")" + kBiomes[i % 5] + R"(","parameters":{"depth":0,"offset":0)";
+        for (const char* const name : {"temperature", "humidity", "continentalness", "erosion", "weirdness"}) {
+            const i32 from = between(-19000, 9000);
+            text += std::string(",\"") + name + "\":[" + std::to_string(from * 1e-4) + "," +
+                    std::to_string((from + between(1, 9000)) * 1e-4) + "]";
+        }
+        text += "}}";
+    }
+    text = R"({"biome_source":{"type":"multi_noise","biomes":[)" + text + "]}}";
+    put("one", {"x/worldgen/density_function/one.json=1.0"});
+    const auto registries = run({"one"});
+    const Resources all = laid({"one"});
+    const Numbers numbers;
+    Problems problems(all);
+    const Compilation lines;
+    const Reading reading{all, numbers, problems, lines};
+    base::LiveRows rows;
+    Generators made(reading, rows);
+    yyjson_doc* const doc = yyjson_read(text.data(), text.size(), 0);
+    ASSERT_NE(doc, nullptr) << text;
+    std::string why;
+    Record in(reading, yyjson_doc_get_root(doc), nbt::Tag{}, why);
+    wg::Preset preset = wg::jar::kPresets[wg::preset::kOverworld];
+    EXPECT_TRUE(made.sources.source(in, "biome_source", preset)) << why;
+    made.presets.push_back(preset);
+    yyjson_doc_free(doc);
+    made.put(rows);
+    base::LiveTables tables;
+    tables.apply(rows.patches());
+    for (const bool packs : {false, true}) {
+        const worldgen::Generation of(packs ? wg::preset::kCount : wg::preset::kOverworld);
+        EXPECT_EQ(worldgen::climate_is_indexed(of), !packs);
+        EXPECT_EQ(worldgen::climate_index_cells(of) == 0, packs) << worldgen::climate_index_cells(of);
+        EXPECT_LT(worldgen::climate_index_cells(of), 1u << 20);
+        for (i32 i = 0; i < 500; ++i) {
+            worldgen::ClimateTarget at{};
+            for (u32 p = 0; p < 6; ++p) at.v[p] = between(-21000, 21000);
+            const i32 found = worldgen::climate_search(of, at, worldgen::kNoLeaf);
+            EXPECT_EQ(found, worldgen::climate_search_tree(at, worldgen::kNoLeaf, of.preset.climate_root)) << i;
+        }
+    }
 }

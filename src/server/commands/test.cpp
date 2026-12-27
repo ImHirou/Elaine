@@ -106,7 +106,7 @@ bool Game::Testing::with_structure(Invocation& in, const std::vector<const TestI
 
 bool Game::Testing::dimension_of(Invocation& in, const TestInstance& test, u32& out) {
     out = in.game.there_.named(test.dimension);
-    if (out != kDimensionCount) return true;
+    if (out != kNoDimension) return true;
     in.game.command_failure(in.source, Text::literal("Could not resolve level for dimension: " + test.dimension));
     return false;
 }
@@ -378,8 +378,7 @@ i32 Game::Testing::locate(Invocation& in) {
     } ask{selected(in), Land::source_block(in), {}};
     std::vector<u32> dimensions;
     i32 count = 0;
-    for (u32 dimension = 0; dimension < kDimensionCount; ++dimension) {  // findSelectedTestPositionsAcrossDimensions
-        if (!g.there_.has(dimension)) continue;
+    for (const u32 dimension : g.there_) {  // findSelectedTestPositionsAcrossDimensions
         ask.found.clear();
         g.have(
             dimension,

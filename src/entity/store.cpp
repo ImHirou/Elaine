@@ -47,14 +47,11 @@ void Seats::give(u32 seat) {
 
 // The seats are slots from the start, free, and never on the list of the free ones: nothing but a
 // player is made in one.
-Store::Store(u32 seats, u32 dimension, u32 most)
-    : seats_(seats),
-      most_(most),
-      gen_base_(dimension << kGenBits | 1),  // a generation is never 0: a zero handle is nobody
-      slot_dense_(seats, kNone),
-      slot_gen_(seats, gen_base_),
-      rests_(seats) {
+Store::Store(u32 seats, u32 dimension, u32 most) : seats_(seats), most_(most), dimension_(dimension), rests_(seats) {
     DCHECK(seats < most && most <= kMaxEntities && dimension < kDimensions);
+    slot_dense_.reserve(seats), handle_of_slot_.reserve(seats);
+    for (u32 seat = 0; seat < seats; ++seat)
+        slot_dense_.push_back(kNone), handle_of_slot_.push_back(handle_of(dimension, 1, seat));
     grow(1024);
 }
 
@@ -80,8 +77,8 @@ void Store::move_row(u32 from, u32 to, Moves& moved) {
 }
 
 void Store::new_slot() {
+    handle_of_slot_.push_back(handle_of(dimension_, 1, static_cast<u32>(slot_dense_.size())));
     slot_dense_.push_back(kNone);
-    slot_gen_.push_back(gen_base_);
     rests_.emplace_back();
 }
 
@@ -191,7 +188,7 @@ void Store::destroy(u32 ei, Moves& moved) {
     riding.forget(s);
     hulls.drop(s);
     teams.put(s, 0);  // (whether it is of its team no more is the scoreboard's: Game::Scores::gone)
-    slot_gen_[s] = next_generation(slot_gen_[s]);
+    handle_of_slot_[s] = next_in_slot(handle_of_slot_[s]);
     if (UNLIKELY(type[ei] == proto::gen::entity_type::kEnderDragon)) {
         resting_runs_.push_back({s, clock_ms});
     } else if (s >= seats_) {  // (a seat is the next player's to be given)
