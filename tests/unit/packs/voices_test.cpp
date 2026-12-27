@@ -283,7 +283,7 @@ TEST_F(PackVoices, WhatIsOnlyDrawnIsReadWhole) {
               "x/decorated_pot_pattern/a.json={\"asset_id\":\"x:a\"}"});
     read({"a"});
     EXPECT_TRUE(wrong.empty()) << testing::PrintToString(wrong);
-    EXPECT_EQ(told(reg::trim_pattern::kRegistry, reg::trim_pattern::kCount), "{asset_id:\"x:a\",description:\"A\"}");
+    EXPECT_EQ(told(reg::trim_pattern::kRegistry, reg::trim_pattern::kCount), "{asset_id:\"x:a\",decal:0b,description:\"A\"}");
     EXPECT_EQ(told(reg::banner_pattern::kRegistry, reg::banner_pattern::kCount), "{asset_id:\"x:a\",translation_key:\"a\"}");
     put("a",
         {"x/trim_pattern/a.json={\"asset_id\":\"x:a\",\"description\":\"A\",\"decal\":1}",

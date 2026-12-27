@@ -7,6 +7,7 @@
 #include <span>
 
 #include "base/buf.hpp"
+#include "nbt/ops.hpp"
 #include "proto/gen/current.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/own.hpp"
@@ -60,15 +61,30 @@ std::vector<u8> as_told(std::string_view folder, nbt::Tag what, std::string_view
     return {out.data, out.data + out.len};
 }
 
+// The same tag with its entries in the order of the HashMap that vanilla writes them out of.
+std::vector<u8> as_written(nbt::Tag tag) {
+    base::ByteBuf out;
+    nbt::Writer(out).root(tag.type);
+    nbt::write_map_order(tag, out);
+    return {out.data, out.data + out.len};
+}
+
 }  // namespace
 
-void Told::keep(std::string_view folder, std::string_view id, nbt::Tag what) {
+bool Told::keep(std::string_view folder, std::string_view id, std::span<const u8> what, std::string& why) {
     const reg::Registry* const r = reg::registry_named(folder);
-    if (!r || !r->told) return;
+    if (!r || !r->told) return true;
     const u32 number = reg::find(*r, id);
-    if (number == reg::kGone) return;
+    if (number == reg::kGone) return true;
+    nbt::Doc doc;
+    if (doc.parse(what, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+        return why = "What a client is told of it is no tag", false;
+    const std::vector<u8> told = as_told(folder, doc.root());
+    if (doc.parse(told, nbt::Form::kNameless, nbt::kUntrusted) != nbt::Error::kNone)
+        return why = "It is more than a client can be told of one entry: 2097152 bytes of memory, 512 deep", false;
     kept_.resize(reg::kRegistries);
-    kept_[static_cast<usize>(r - reg::registries)].push_back({number, as_told(folder, what)});
+    kept_[static_cast<usize>(r - reg::registries)].push_back({number, as_written(doc.root())});
+    return true;
 }
 
 bool Told::all(proto::ToldEntries& out, std::string& err) {
@@ -94,7 +110,9 @@ bool Told::all(proto::ToldEntries& out, std::string& err) {
                 return false;
             }
             kept_.resize(reg::kRegistries);
-            kept_[at].push_back({number, as_told(folder, doc.root(), r.names[number])});
+            const std::vector<u8> told = as_told(folder, doc.root(), r.names[number]);
+            if (doc.parse(told, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return err = "it is no tag", false;
+            kept_[at].push_back({number, as_written(doc.root())});
         }
     }
     for (std::vector<proto::ToldEntry>& of : kept_) std::ranges::sort(of, {}, &proto::ToldEntry::number);

@@ -145,9 +145,9 @@ TEST_F(PackTold, AClientIsToldWhatIsNew) {
     for (u32 i = 0; i < pictures.size(); ++i) {
         EXPECT_EQ(pictures[i].first, reg::painting_variant::names()[i]);
         if (i == reg::painting_variant::kBomb)
-            EXPECT_EQ(pictures[i].second, "{asset_id:\"bomb\",height:3b,width:3b}");
+            EXPECT_EQ(pictures[i].second, "{asset_id:\"minecraft:bomb\",height:3,width:3}");
         else if (i == reg::painting_variant::kCount)
-            EXPECT_EQ(pictures[i].second, "{asset_id:\"x:wide\",height:2b,title:\"Wide\",width:16b}");
+            EXPECT_EQ(pictures[i].second, "{asset_id:\"x:wide\",height:2,title:\"Wide\",width:16}");
         else
             EXPECT_EQ(pictures[i].second, "");
     }

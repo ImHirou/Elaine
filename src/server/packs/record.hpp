@@ -13,6 +13,12 @@
 //
 // Each question is there twice: `whole` is a field that has to be there (fieldOf), `whole_or` one that need not
 // (optionalFieldOf(key, otherwise)) - what is there and is wrong is wrong all the same.
+//
+// **As it is read it is written**: of an entry that a client is told of (Element::said) each question appends what the field's
+// codec writes for what was read - a whole number as an int, a name in full, a text as vanilla writes one, and nothing where it
+// is as if it were not there. So a client is told what vanilla tells it, and nobody has to do anything for that. What is taken as
+// it stands (json, tag, elements) is told as it stands - unless whoever reads it says how it is written (say) -, and what nobody
+// asks for is not told: **a reader asks for every field its codec has**.
 #pragma once
 
 #include <cfloat>
@@ -35,9 +41,13 @@ inline constexpr float kMostFloat = FLT_MAX, kAboveNought = FLT_TRUE_MIN;  // (E
 class Record {
   public:
     // Of a file.
-    Record(const Reading& r, const Element& e, std::string& why) : Record(r, e.json, e.tag, why) {}
-    // Of what stands within one: the same as JSON and as a tag.
-    Record(const Reading& r, yyjson_val* json, nbt::Tag tag, std::string& why);
+    Record(const Reading& r, const Element& e, std::string& why);
+    // Of what stands within one: the same as JSON and as a tag. `out`: where what is read is written, the entries of a compound
+    // and its end.
+    Record(const Reading& r, yyjson_val* json, nbt::Tag tag, std::string& why, base::ByteBuf* out = nullptr);
+    ~Record() {
+        if (out_) nbt::Writer(*out_).end_compound();
+    }
     Record(const Record&) = delete;
     Record& operator=(const Record&) = delete;
 
@@ -63,6 +73,7 @@ class Record {
     // Codec.BOOL
     bool flag(std::string_view key);
     bool flag_or(std::string_view key, bool otherwise);
+    bool flag_always(std::string_view key, bool otherwise);  // ExtraCodecs.optionalAlwaysPresentFieldOf: written as it is, too
     // Codec.STRING
     std::string text(std::string_view key);
     std::string text_or(std::string_view key, std::string_view otherwise);
@@ -85,7 +96,14 @@ class Record {
     template <class F>
     u32 holder(std::string_view key, std::string_view registry, F&& written_out) {
         yyjson_val* const its = needed(key);
-        return its ? holder_of({its, tag(key)}, registry, written_out) : Numbers::kNone;
+        if (!its) return Numbers::kNone;
+        if (std::string full; is_id(its, full)) {
+            const u32 number = entry_of(its, registry);
+            if (writes(key)) nbt::Writer(*out_).put_string(key, full);
+            return number;
+        }
+        inside(its, tag_of(key), written_out, begins(key));
+        return Numbers::kNone;
     }
     template <class F>
     u32 holder_or(std::string_view key, std::string_view registry, u32 otherwise, F&& written_out) {
@@ -106,7 +124,7 @@ class Record {
     // fn(record) for what stands in a field that is a record of its own; what is wrong within is wrong with this.
     template <class F>
     void within(std::string_view key, F&& fn) {
-        if (yyjson_val* const its = needed(key)) inside(its, tag_.type == nbt::kCompound ? tag_.get(key) : nbt::Tag{}, fn);
+        if (yyjson_val* const its = needed(key)) inside(its, tag_of(key), fn, begins(key));
     }
     template <class F>
     void within_if_there(std::string_view key, F&& fn) {
@@ -115,9 +133,11 @@ class Record {
     // fn(record) for each element of a list of records. (An element that is none is wrong.)
     template <class F>
     void each(std::string_view key, F&& fn) {
-        for (const Both& one : elements(key)) {
+        const std::vector<Both> all = list(key);
+        base::ByteBuf* const out = begins(key, all.size());
+        for (const Both& one : all) {
             if (!good_) return;
-            inside(one.json, one.tag, fn);
+            inside(one.json, one.tag, fn, out);
         }
     }
     // The elements of a list as they are, for whatever else they may be; nothing where it is no list. (One that is null has no
@@ -128,9 +148,13 @@ class Record {
     };
     std::vector<Both> elements(std::string_view key);
     // A field as it stands, for what is read by somebody else's reader - a predicate, a text, a stack: they read tags. Null, or
-    // no tag: it is not there.
-    yyjson_val* json(std::string_view key) const { return field(key); }
-    nbt::Tag tag(std::string_view key) const { return has(key) && tag_.type == nbt::kCompound ? tag_.get(key) : nbt::Tag{}; }
+    // no tag: it is not there. (A client is told of it as it stands.)
+    yyjson_val* json(std::string_view key) { return as_it_stands(key), field(key); }
+    nbt::Tag tag(std::string_view key) { return as_it_stands(key), tag_of(key); }
+    // ...and of one that is told otherwise than it stands: what its codec writes for it, the type and the payload; nothing: it is
+    // as if it were not there. To be said ahead of json, tag and elements, or looked at by `look`.
+    void say(std::string_view key, std::span<const u8> tag);
+    Both look(std::string_view key) const { return {field(key), tag_of(key)}; }
 
     // ---- the same of a value that is no field: an element of a list, a member of a map whose names are data
     static bool is_id(yyjson_val* value, std::string& full);  // false: it is no identifier
@@ -141,16 +165,26 @@ class Record {
     template <class F>
     u32 holder_of(const Both& at, std::string_view registry, F&& written_out) {  // (holder, of an element)
         if (std::string full; is_id(at.json, full)) return entry_of(at.json, registry);
-        inside(at.json, at.tag, written_out);
+        inside(at.json, at.tag, written_out, nullptr);
         return Numbers::kNone;
     }
 
   private:
     yyjson_val* field(std::string_view key) const;
+    nbt::Tag tag_of(std::string_view key) const { return has(key) && tag_.type == nbt::kCompound ? tag_.get(key) : nbt::Tag{}; }
+    std::vector<Both> list(std::string_view key);
+    // Whether this field is to be written now: a client is told, all is right so far, and it is not written yet.
+    bool writes(std::string_view key);
+    template <class T, class F>
+    T unless(std::string_view key, const T& otherwise, F&& read);
+    void as_it_stands(std::string_view key);
+    // A compound of that name, or a list of so many of them, is open: where its entries go. Null: nothing is written.
+    base::ByteBuf* begins(std::string_view key);
+    base::ByteBuf* begins(std::string_view key, usize count);
     yyjson_val* needed(std::string_view key);  // null, and it is said, where it is not there
     template <class F>
-    void inside(yyjson_val* json, nbt::Tag tag, F&& fn) {
-        Record its(r_, json, tag, why_);
+    void inside(yyjson_val* json, nbt::Tag tag, F&& fn, base::ByteBuf* out) {
+        Record its(r_, json, tag, why_, out);
         if (its.good_) fn(its);
         good_ = its.good_;
     }
@@ -160,6 +194,8 @@ class Record {
     nbt::Tag tag_;
     std::string& why_;
     bool good_ = true;
+    base::ByteBuf* out_ = nullptr;  // null: nobody is told of it
+    std::vector<std::string> written_;
 };
 
 }  // namespace server::packs

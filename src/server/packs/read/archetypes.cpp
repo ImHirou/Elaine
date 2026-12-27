@@ -43,10 +43,18 @@ struct Made {
 
 // FloatProviders.codec(0.0f): a number, or one of four by its `type`; the least of it is no less than nought.
 void amount(Record& of, cube::Touch& out) {
-    yyjson_val* const said = of.json("amount");
-    if (!said || !Record::is_record(said)) {
+    const Record::Both said = of.look("amount");
+    if (!said.json || !Record::is_record(said.json)) {
         out.kind = cube::kAlways, out.amount[0] = of.number("amount");
     } else {
+        // (CONSTANT_OR_DISPATCH_CODEC: a constant is written as its number alone.)
+        if (const nbt::Tag type = said.tag.get("type"), value = said.tag.get("value");
+            type.type == nbt::kString && value.numeric() && (type.str() == "constant" || type.str() == "minecraft:constant")) {
+            base::ByteBuf number;
+            nbt::Writer w(number);
+            w.root(nbt::kFloat), w.put_float(static_cast<float>(value.as_double()));
+            of.say("amount", {number.data, number.len});
+        }
         of.within("amount", [&](Record& its) {
             constexpr std::string_view kTypes[] = {"minecraft:constant", "minecraft:uniform", "minecraft:clamped_normal",
                                                    "minecraft:trapezoid"};
