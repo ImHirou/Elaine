@@ -186,7 +186,8 @@ asks for by name is brought over (`DataAccess::members`): a storage may be megab
 **A line that is typed waits for somebody who is on the way between two dimensions** (`dimensions.md`, "Where this differs from vanilla", 5): where the dimensions are searched - `Run::whom`, `Run::anybody`, and
 `Game::carry_out` for the command at the end - and one by their name is found in none though they are online, `Packs::waits_for` puts the whole line back among those that wait, and the run goes on without a word
 (`Run::put_off`). That holds only while nothing of it is done: **whatever does something before the command is run says so** (`Run::something_is_done`: `summon` does, or each try would summon again). **An argument the
-list of who is online answers for is `LineSelector::listed`** (`selectors_of`): nobody is asked for it, and nobody waits for it.
+list of who is online answers for is `LineSelector::listed`** (`selectors_of`): nobody is asked for it, and nobody waits for it - and whoever takes the argument adds whom the list has (`name_here`, `name_listed`,
+`choose`) where the line has named nobody: a bar's players, a profile, whose scores, what a text and a message name (`records_probe -k engine_names`, with one of the two players in the nether).
 
 **A new part of `/execute`**: a `cmd::Stage`, its node in `execute_tree.cpp`, a case of `Run::modify` - or, of a condition, of `consider` and `here` - and its steps in
 `tools/vanilla/record_steps/engine.py`. A condition says three things, yes, no and wrong: neither `if` nor `unless` lets a source go on of which it is wrong.

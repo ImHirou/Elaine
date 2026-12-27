@@ -10,7 +10,7 @@ import time
 import mcproto as mc
 from entity_probe import PATIENCE
 
-PARTS = {"engine_moves", "engine_on", "engine_if", "engine_if_data", "engine_store", "engine_store_data", "engine_forks", "engine_far", "engine_wrong",
+PARTS = {"engine_moves", "engine_on", "engine_if", "engine_if_data", "engine_store", "engine_store_data", "engine_forks", "engine_far", "engine_names", "engine_wrong",
          "engine_functions", "engine_returns", "engine_macros", "engine_limits"}
 STILL = "NoGravity:1b,NoAI:1b"
 
@@ -347,6 +347,57 @@ def far(p) -> list:
     return out
 
 
+def names(p) -> list:
+    """Whom a text, a message, a sign, a bar and a score name while B is in the nether: EntitySelector.findEntities looks for players among all that are online."""
+    out = p.steps("engine_names")
+    a, b, (x, y, z) = p.a, p.b, p.at(3, 0, 3)
+    nether = "execute in minecraft:the_nether run "
+
+    def crosses(line: str) -> None:
+        p.console(line)
+        for _ in range(10):
+            p.run(2)
+        b.send("move_player_pos", struct.pack(">dddB", *b.pos, 1))
+        p.run(3)
+
+    def heard(line: str) -> None:
+        """...what is said as well: not only what the server tells."""
+        mark = len(a.chat)
+        p.said(a, line)
+        said = [dict(m[1]) for m in a.chat[mark:] if m[0] != "system"]
+        for m in said:
+            m.pop("timestamp", None)
+        out.append((line, {"heard": plain(said, p.names)}))
+    from records_probe import plain
+    p.console(f"tp {a.name} {x} {y} {z} 0 0")
+    p.console(nether + "forceload add 0 0")
+    end = time.time() + PATIENCE            # (as in far)
+    while "conditional.pass" not in str(p.said(a, "execute in minecraft:the_nether if loaded 2 70 2")):
+        assert time.time() < end, f"the nether's chunk is not there after {PATIENCE:.0f} s"
+        p.run(5)
+    p.console(nether + "fill 0 69 0 15 69 15 stone")
+    p.console(nether + "fill 0 70 0 15 75 15 air")
+    crosses(nether + f"tp {b.name} 5.5 70 5.5")
+    for line in ("scoreboard objectives add a dummy", "team add t", 'bossbar add x "X"', f"scoreboard players set {b.name} a 7"):
+        p.console(line)
+    text = lambda who, more="": f'tellraw @s {{selector:"{who}"{more}}}'  # noqa: E731
+    asked(p, out, (*(text(who) for who in (b.name, "@a", f"@a[name={b.name}]", f"@a[name=!{b.name}]", "@a[limit=1]", "@a[limit=1,sort=furthest]", "@a[distance=0..]", "@a[gamemode=spectator]", "@p", "@e[type=player]", "@a[scores={a=7}]",
+                                                 "Nobody")), text("@a", ',separator:" and "'), f'execute as {b.name} run tellraw {a.name} {{selector:"@s"}}', nether + f'tellraw {a.name} {{selector:"@a[distance=0..]"}}',
+                   'title @s actionbar {selector:"@a"}', f'tellraw @s {{score:{{name:"@a[name={b.name}]",objective:"a"}}}}', f'tellraw @s {{nbt:"foodLevel",entity:"{b.name}"}}', 'tellraw @a {selector:"@a"}',
+                   "bossbar set x players @a", "bossbar get x players", "team join t @a", "scoreboard players add @a a 1", "team leave @a", "list", f"execute if entity {b.name}", "execute if entity @a"))
+    for line in ("say <@a>", f"say <@a[name={b.name}]>", "say <@a[distance=0..]>", "say <@p>", "say <@e[type=player]>", f"execute as {b.name} run say <@s>", "me <@a>", f"msg {a.name} <@a>"):
+        heard(line)
+    for n, op in enumerate((0, 1)):
+        at = p.w(1 + n, 0, 1)
+        p.console(f'setblock {at} oak_sign{{allow_op_features:{op}b,front_text:{{messages:[{{selector:"@a"}},{{selector:"{b.name}"}},{{selector:"@a[distance=0..]"}},""]}}}}')
+        asked(p, out, (f"data get block {at} front_text.messages",))
+    p.console("bossbar remove x"), p.console("team remove t"), p.console("scoreboard objectives remove a")
+    crosses(f"execute in minecraft:overworld run tp {b.name} {x} {y} {z}")
+    p.console(nether + "forceload remove all")
+    fresh(p)
+    return out
+
+
 def wrong(p) -> list:
     """What cannot be read, and where: the parts of it are read one behind the other."""
     out = p.steps("engine_wrong")
@@ -488,7 +539,7 @@ def limits(p) -> list:
 
 def record(p) -> dict:
     parts = {"engine_moves": moves, "engine_on": on, "engine_if": conditions, "engine_if_data": data, "engine_store": store, "engine_store_data": store_data, "engine_forks": forks, "engine_far": far,
-             "engine_wrong": wrong, "engine_functions": functions, "engine_returns": returns, "engine_macros": macros, "engine_limits": limits}
+             "engine_names": names, "engine_wrong": wrong, "engine_functions": functions, "engine_returns": returns, "engine_macros": macros, "engine_limits": limits}
     out = {}
     for name, part in parts.items():
         if not p.only or name in p.only:
