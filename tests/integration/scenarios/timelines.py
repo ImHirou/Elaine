@@ -15,7 +15,7 @@ def timelines_what_coal_burns_for_is_a_packs_to_say(srv: Server):
         """What the block entity says of itself so many ticks behind."""
         put(at, "air")
         put(at, block)
-        settle(a, ticks=ticks)
+        collect(a, ticks)
         return plain_text(said_one(a, "data get block {} {} {}".format(*at))["with"][-1])
 
     def burns(fuel: str) -> int:
@@ -32,7 +32,7 @@ def timelines_what_coal_burns_for_is_a_packs_to_say(srv: Server):
         x, y, z = at
         put(at, "composter[level=2]")
         put((x, y + 1, z), 'hopper{Items:[{Slot:0b,id:"minecraft:wheat_seeds",count:2}]}')
-        settle(a, ticks=20)
+        collect(a, 20)
         now = next(n for n in range(9) if _tags_holds(a, f"block {x} {y} {z} composter[level={n}]"))
         put((x, y + 1, z), "air")
         return now
@@ -198,6 +198,7 @@ def timelines_a_clock_of_a_packs_own_runs_and_is_kept():
         a, told = _timelines_join(w.start())
         assert set(a.clocks) == {0, 1} and "x:pulse" not in told["registries"]["minecraft:timeline"]
         assert run_command(a, "time of x:mine pause")["said"][0]["color"] == "red"
+        w.stop()
         with open(os.path.join(w.path, "world.json")) as f:
             assert set(json.load(f)["time"]["clocks"]) == {"minecraft:overworld", "minecraft:the_end"}
 
@@ -248,7 +249,11 @@ def timelines_a_dimension_is_what_its_type_says():
             run_command(a, "kill Bob")
             settle(b)
             heard = len(b.sounds)
-            back = come_back(b)["teleport"]["pos"]
+            b.send("client_command", varint(0))
+            home = by_portal(b)
+            back = home["teleport"]["pos"]
+            assert ((0, 0.0) in home["events"]) is not charged, home["events"]        # NO_RESPAWN_BLOCK_AVAILABLE
+            b.send("player_loaded")         # (nothing kills who has no level yet)
             settle(a, b)
             beside = back == (anchor[0] + 0.5, float(anchor[1]), anchor[2] - 0.5)
             assert beside is charged, (back, charged)
@@ -330,14 +335,14 @@ def timelines_an_anchor_is_used_by_who_dies_and_not_by_who_comes_back_whole(srv:
     a = srv.client()
     join(a, "Alice")
     a.send("player_loaded")
-    settle(a)
+    hears(4, a)
     make_op(srv, a, "Alice")
     nether, beside = "minecraft:the_nether", (8.5, 70.0, 6.5)
 
     def goes(to: str, x: float, y: float, z: float) -> None:
         cross_over(a, f"execute in {to} run tp @s {x} {y} {z}")
         a.send("player_loaded")
-        settle(a)
+        hears(4, a)
 
     def charges(n: int) -> bool:
         return said_one(a, f"execute in {nether} if block 8 70 7 respawn_anchor[charges={n}]")["translate"] == "commands.execute.conditional.pass"
@@ -347,13 +352,13 @@ def timelines_an_anchor_is_used_by_who_dies_and_not_by_who_comes_back_whole(srv:
         a.send("client_command", varint(0))
         back = by_portal(a, ticks=400)
         a.send("player_loaded")
-        settle(a)
+        hears(4, a)
         return back["respawn"]["dimension"], back["teleport"]["pos"]
     goes(nether, 8.5, 70, 4.5)
     run_command(a, "fill 0 69 0 16 69 16 minecraft:obsidian")
     run_command(a, "setblock 8 70 7 respawn_anchor[charges=3]")
     click(a, (8, 70, 7), 1, seq=1)
-    settle(a)
+    hears(4, a)
     goes("minecraft:overworld", 8.5, -60, 8.5)
     heard = len(a.sounds)
     assert dies() == (nether, beside)
@@ -380,7 +385,7 @@ def timelines_an_anchor_is_used_by_who_dies_and_not_by_who_comes_back_whole(srv:
     home = by_portal(a, ticks=400)
     assert (home["respawn"]["dimension"], home["teleport"]["pos"]) == (nether, beside), home
     a.send("player_loaded")
-    settle(a)
+    hears(4, a)
     assert charges(2)
     # ---- one that is named by a command
     run_command(a, "setblock 8 70 7 respawn_anchor[charges=0]")
