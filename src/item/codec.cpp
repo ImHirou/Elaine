@@ -357,11 +357,7 @@ void patch_wire_to(Reader& in, nbt::Writer& w) {
     const u32 added = in.varint(), removed = in.varint();
     for (u32 i = 0; i < added; ++i) {
         const u32 type = in.varint();
-        if (type == component::kAdditionalTradeCost || type == component::kMapPostProcessing) {
-            in.varint();  // no Codec: no part of a tag
-        } else if (type != component::kCreativeSlotLock) {
-            to(type, in, w, component::kNames[type]);
-        }
+        to(type, in, w, component::kNames[type]);
     }
     for (u32 i = 0; i < removed; ++i) {
         std::string key = "!";
@@ -1200,8 +1196,9 @@ void block_predicate_to(Reader& in, nbt::Writer& w) {
     }
     if (const u32 n = in.varint()) {
         w.begin_compound("components");
-        for (u32 i = 0; i < n; ++i) {
+        for (u32 i = 0; i < n && in.ok; ++i) {
             const u32 type = in.varint();
+            if (type >= component::kCount) return;  // (never so: t_block_predicates)
             to(type, in, w, component::kNames[type]);
         }
         w.end_compound();
@@ -2511,7 +2508,13 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.put_raw(name, t.type, t.payload);
             break;
         }
-        default: DCHECK(false); break;
+        default:
+            // No Codec (transient): it is no part of a tag, nor of a hash - in a stack in a stack, in what a block predicate asks
+            // (DataComponentExactPredicate: "filter(!type.isTransient())"). What there is of it is stepped over all the same, or
+            // what is behind it in the same value would be taken for something else.
+            DCHECK(transient(type));
+            if (skip_value(type, in) != kOk) in.ok = false;
+            break;
     }
 }
 

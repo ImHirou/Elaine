@@ -770,3 +770,27 @@ def components_a_stick_strips(srv: Server):
     assert makes(f"stick[block_transformer=hoe,{worn}]", "dirt", "farmland") == (True, 1)
     assert makes(f"stick[block_transformer=hoe,{worn}]", "oak_log", "oak_log") == (True, 0)
     assert makes("iron_axe[!block_transformer]", "oak_log", "oak_log") == (True, 0)
+
+
+@test()
+def components_a_predicate_names_what_has_no_codec(srv: Server):
+    """A creative client puts a stone in its hand that can break what has an `additional_trade_cost` - a component without a Codec -, clicks on it so
+    that its components are hashed, and has it read as a tag: the server is there, and the tag has none of it."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    C = mc.COMPONENT
+    asks = varint(1) + b"\x00\x00\x00" + varint(2) + varint(C["kAdditionalTradeCost"]) + varint(2147483647) + varint(C["kUnbreakable"]) + varint(0)
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, {"kCanBreak": asks}))
+    settle(a)
+    # Taken up: the client says what it has on its cursor then, each component by its hash - a wrong one here, so what it has is told anew.
+    menu_click(a, 36, 0, PICKUP, carried=(I["kStone"], 1, {"kCanBreak": b"\x00\x00\x00\x00"}))
+    settle(a)
+    assert a.cursor and a.cursor[0] == I["kStone"], a.cursor
+    menu_click(a, 36, 0, PICKUP)
+    settle(a)
+    told = plain_text(said_one(a, "data get entity @s Inventory")["with"][-1])
+    assert "can_break" in told and "unbreakable" in told and "trade_cost" not in told, told
+    assert run_command(a, "time query gametime")["said"], "the server is there"

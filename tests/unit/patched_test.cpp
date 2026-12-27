@@ -1255,4 +1255,54 @@ TEST(PatchedTransformer, ByItsNumberAndItsName) {
     EXPECT_EQ(item::transformer_of(ItemStack()), 0u);
 }
 
+// ---------------------------------------------------------------------------- what has no Codec, in a component of a component
+
+// A client may name a component that has none in what a block predicate asks (the stream codec takes it), and in a stack in a
+// stack. It is kept as it came, and no part of the tag or of the hash - and whatever stands behind it is what it was.
+TEST(PatchedNoCodec, IsSteppedOverOnTheWayIntoATag) {
+    const auto asks = [](const Bytes& components) { return vi(1) + Bytes{0, 0, 0} + components + vi(0); };
+    const Bytes lone = asks(vi(1) + vi(comp::kUnbreakable));
+    u32 want = 0;
+    ASSERT_TRUE(item::value_hash(comp::kCanBreak, lone, want));
+    const Bytes none[] = {vi(comp::kAdditionalTradeCost) + vi(2147483647), vi(comp::kAdditionalTradeCost) + vi(5),
+                          vi(comp::kMapPostProcessing) + vi(1), vi(comp::kCreativeSlotLock)};
+    for (const Bytes& one : none) {
+        for (const Bytes& components : {vi(2) + one + vi(comp::kUnbreakable), vi(2) + vi(comp::kUnbreakable) + one,
+                                        vi(3) + one + vi(comp::kUnbreakable) + one}) {
+            const Bytes b = asks(components);
+            expect_kept(comp::kCanBreak, b, b);
+            u32 hash = 0;
+            ASSERT_TRUE(item::value_hash(comp::kCanBreak, b, hash));
+            EXPECT_EQ(hash, want);
+            base::ByteBuf tag;
+            nbt::Writer w(tag);
+            w.root(nbt::kCompound);
+            item::value_to_nbt(comp::kCanBreak, b, w, "v");
+            w.end_compound();
+            nbt::Doc out;
+            ASSERT_EQ(out.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+            std::string text;
+            nbt::print_snbt(out.root().get("v"), text);
+            EXPECT_EQ(text, "{components:{\"minecraft:unbreakable\":{}}}");
+        }
+    }
+    // Of a stack in a stack; and of one by itself, whose tag has nothing of it.
+    const Bytes inside =
+        vi(it::kStone) + vi(1) + vi(2) + vi(0) + vi(comp::kAdditionalTradeCost) + vi(2147483647) + vi(comp::kUnbreakable);
+    const Kept k = kept(comp::kUseRemainder, inside);
+    ASSERT_EQ(k.verdict, Verdict::kOk);
+    base::ByteBuf tag;
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    item::value_to_nbt(comp::kUseRemainder, k.value, w, "v");
+    for (const u32 type : {comp::kAdditionalTradeCost, comp::kMapPostProcessing}) item::value_to_nbt(type, vi(1), w, "no");
+    item::value_to_nbt(comp::kCreativeSlotLock, Bytes{}, w, "no");
+    w.end_compound();
+    nbt::Doc out;
+    ASSERT_EQ(out.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    std::string text;
+    nbt::print_snbt(out.root(), text);
+    EXPECT_EQ(text, "{v:{components:{\"minecraft:unbreakable\":{}},id:\"minecraft:stone\"}}");
+}
+
 }  // namespace
