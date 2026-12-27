@@ -287,6 +287,25 @@ def worlds_a_mineshaft_of_a_flat_world_lies_over_nought():
         wood = [y for (_, y, _), state in got.items() if state in (mc.BLOCK["kOakPlanks"], mc.BLOCK["kOakFence"])]
         assert len(wood) > 20 and min(wood) >= 2 and max(wood) < 80, (len(wood), min(wood, default=None), max(wood, default=None))
         a.close()
+@test()
+def worlds_who_is_elsewhere_is_told_where_the_world_begins(srv: Server):
+    """A flat world says nowhere where it begins: whoever comes into the nether or the end is told the place over the overworld's layers, as those who are there, and
+    not one at the height that a world of the level they are in would begin at (LevelData.RespawnData is the server's: sendLevelInfo). So is who logs in there."""
+    a = srv.client()
+    begins = (DIMS_OVERWORLD, (8, -60, 8), 0.0, 0.0)
+    joined = join(a, "Alice")
+    assert joined["spawn"] == begins, joined["spawn"]
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    for where in (DIMS_NETHER, DIMS_END):
+        got = cross_over(a, f"execute in {where} run tp @s 8.5 70 8.5")
+        assert got["spawn"] == begins, (where, got["spawn"])
+        settle(a)
+    a.close()
+    srv.wait_log("Alice left the game")
+    joined = join(srv.client(), "Alice")
+    assert (joined["login"]["dimension"], joined["spawn"]) == (DIMS_END, begins), (joined["login"], joined["spawn"])
 
 
 def _worlds_taken(srv: Server, c: Client, where: str, x: int, y: int, z: int) -> None:

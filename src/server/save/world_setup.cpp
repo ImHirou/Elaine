@@ -559,10 +559,11 @@ std::unique_ptr<worldgen::NoiseGenerator> generator_of(const DimensionRow& row, 
 }
 
 i32 WorldInfo::spawn_height() const {
-    if (!flat) return sea_level + 1;  // (world::EmptyGenerator)
-    const proto::gen::dimension::Type& type = type_of(kDimensions[kOverworldDimension]);
+    if (!is_flat()) return sea_level + 1;  // (world::EmptyGenerator)
+    const DimensionRow& overworld = kDimensions[kOverworldDimension];
+    const proto::gen::dimension::Type& type = type_of(overworld);
     i64 all = 0;
-    for (const world::FlatGenerator::Layer& layer : layers) all += layer.height;
+    for (const world::FlatGenerator::Layer& layer : overworld.flat ? overworld.flat->layers : layers) all += layer.height;
     return type.min_y + static_cast<i32>(std::min<i64>(all, type.height));
 }
 

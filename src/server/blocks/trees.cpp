@@ -48,6 +48,7 @@ namespace ft = proto::gen::worldgen::feature;
 
 // What a feature is placed with, kept from one to the next (the tick thread's; made when the first tree grows).
 struct LiveFeatures {
+    LiveFeatures() {}  // (or making one would fill it all with noughts first, and most of it is room for taller worlds)
     worldgen::RegionWork region;
     worldgen::FeatureWork work;
     std::unique_ptr<world::GenChunk> chunks[9];  // (of the dimension's height: made at the first)

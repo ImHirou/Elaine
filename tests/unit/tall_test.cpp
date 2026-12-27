@@ -14,7 +14,7 @@
 #include <string>
 
 #include "ai/path_type.hpp"
-#include "base/rows.hpp"
+#include "base/live.hpp"
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 #include "world/chunk_codec.hpp"
@@ -34,22 +34,24 @@ namespace dimension = proto::gen::dimension;
 
 constexpr BlockState S(u32 id) { return static_cast<BlockState>(id); }
 
-// The jar's dimension types, and behind them one for each height that a test asks for.
+// The jar's dimension types, and behind them one for each height that a test asks for - put there as a data pack's are, for the
+// tables are written by nobody else once a test has done so (base::LiveTables).
 class Heights {
   public:
-    Heights() : was_(dimension::kTypes), rows_(was_.begin(), was_.end()) {}
-    ~Heights() { dimension::kTypes = was_; }
     u32 add(i32 min_y, u32 sections, bool sky = true) {
-        dimension::Type type = was_[proto::reg::dimension_type::kOverworld];
+        std::vector<dimension::Type> rows(dimension::kTypes.begin(), dimension::kTypes.end());
+        dimension::Type type = rows[proto::reg::dimension_type::kOverworld];
         type.min_y = min_y, type.height = type.logical_height = static_cast<i32>(sections * 16), type.has_skylight = sky;
-        rows_.push_back(type);
-        dimension::kTypes = {rows_.data(), static_cast<u32>(rows_.size())};
-        return static_cast<u32>(rows_.size()) - 1;
+        rows.push_back(type);
+        base::LiveRows& made = *made_.emplace_back(std::make_unique<base::LiveRows>());
+        made.take(dimension::kTypes, std::move(rows));
+        tables_.apply(made.patches());
+        return dimension::kTypes.size() - 1;
     }
 
   private:
-    base::Rows<dimension::Type> was_;
-    std::vector<dimension::Type> rows_;
+    std::vector<std::unique_ptr<base::LiveRows>> made_;
+    base::LiveTables tables_;  // (behind what it points into: undone first)
 };
 
 // Solid stone, and over it - from the section `lift` on - blocks of every kind in a few sections, air over those but for
