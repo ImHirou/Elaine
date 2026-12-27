@@ -640,12 +640,12 @@ def packs_that_hold_what_is_not_read_are_named():
     """A kind that this server does not read yet is counted in the log, before the world is opened; what it does read
     of such a pack is there, and of what vanilla knows nothing of - tags of `blocks`, as that folder was called once - nothing is said."""
     with _PacksWorld() as w:
-        _packs_write(w.path, "p", {"x/tags/item/a.json": [], "x/tags/item/deep/b.json": [], "x/tags/blocks/c.json": [], "x/worldgen/biome/d.json": "{}",
+        _packs_write(w.path, "p", {"x/tags/item/a.json": [], "x/tags/item/deep/b.json": [], "x/tags/blocks/c.json": [], "x/worldgen/world_preset/d.json": "{}",
                                    "x/anything/e.json": "{}", "x/function/f.mcfunction": []})
         a = _packs_op(w.start())
         log = w.srv.read_log()
         says = "The data pack file/p holds what this server does not read yet: "
-        once = says + "1 of worldgen/biome\n"
+        once = says + "1 of worldgen/world_preset\n"
         assert log.count(says) == log.count(once) == 1 and log.index(once) < log.index(": a new flat world"), log
         assert said_one(a, "schedule function x:f 1000")["translate"] == "commands.schedule.created.function"
 
