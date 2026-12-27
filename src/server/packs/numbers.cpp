@@ -263,6 +263,7 @@ const Numbers::Of& Numbers::of(std::string_view registry) const {
         // (No client is told of it, and no pack was on as the server started - one may be since: the names are the jar's files'.)
         if (!jar_) jar_ = std::make_unique<const OwnPack>();
         if (const u32 kind = jar_->kind_of(registry); kind != OwnPack::kNone) made->names_ = jar_->kinds()[kind].names;
+        DCHECK(made->names_.size() == r->count);  // (in the order of their numbers)
     } else if (const OfTheProgram* const own = of_the_program(registry)) {
         own->names(made->names_);
     }

@@ -27,6 +27,7 @@
 
 namespace server::packs {
 
+class OwnPack;
 class Resources;
 
 // What world.json has of them ("registries"): by a registry's key, what packs have added to it. A world that never had a pack
@@ -81,7 +82,9 @@ class Numbers {
     };
     Numbers();
     ~Numbers();
-    // Of a registry as its folder is called: "block", "worldgen/biome". One this server has no names of has nothing in it.
+    // Of a registry as its folder is called: "block", "worldgen/biome". One this server has no names of has nothing in it. **Of
+    // one that packs add to the jar's entries are always there**, though nobody reads its kind here yet and no client is told of
+    // it; what a pack has of such a kind is not (takes_entries).
     const Of& of(std::string_view registry) const;
     u32 find(std::string_view registry, std::string_view id) const { return of(registry).find(id); }
 
