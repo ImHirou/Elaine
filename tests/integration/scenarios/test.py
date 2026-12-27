@@ -51,6 +51,25 @@ def _write_template(srv: Server, space: str, name: str, tag: dict) -> None:
         f.write(gzip.compress(b"\x0a\x00\x00" + mc.nbt(tag)[1:]))
 
 
+def _test_entries(said: str) -> list:
+    """The entries of a compound without another in it, as `/data get` says it: sorted, for their order is a HashMap's."""
+    assert said[0] == "{" and said[-1] == "}", said
+    return sorted(re.split(r", (?=\w+: )", said[1:-1]))
+
+
+def _test_behind_a_reload(c: Client, line: str) -> dict:
+    """`/reload`, which answers at once, and a line behind it, which waits until the packs are read: what that one says."""
+    mark = len(c.chat)
+    for typed in ("reload", line):
+        c.send("chat_command", mc.mc_str(typed))
+    let(c, lambda: len(c.said(mark)) >= 2)
+    collect(c)
+    said = c.said(mark)
+    c.mark_chat_read()
+    assert len(said) == 2 and said[0] == tr("commands.reload.success"), said
+    return said[1]
+
+
 def _of(srv: Server, who: str, path: str) -> str:
     """`data get entity`, on the console: what it answers, behind the colon."""
     since = len(srv.read_log())
@@ -108,7 +127,7 @@ def test_a_structure_is_saved_and_loaded_turned_round(srv: Server):
     stone = {(10 - z, -49, 10 + x): B["kStone"] for x in range(3) for z in range(2)}
     assert {p: s for p, s in blocks.items() if p[1] >= -49} == {
         **stone, (9, -48, 12): B["kStone"], (10, -48, 10): STAIRS + 20, (10, -48, 11): CHEST + 18, (10, -48, 12): B["kTorch"]}, blocks
-    assert block_data(srv, (10, -48, 11), "Items") == '[{Slot: 3b, count: 5, id: "minecraft:diamond"}]'
+    assert _test_entries(block_data(srv, (10, -48, 11), "Items[0]")) == ["Slot: 3b", "count: 5", 'id: "minecraft:diamond"']
     assert _of(srv, "@e[type=item_frame,x=9,y=-48,z=11,dx=0,dy=0,dz=0,limit=1]", "Facing") == "2b"
     assert _of(srv, "@e[type=item_frame,x=9,y=-48,z=11,dx=0,dy=0,dz=0,limit=1]", "Item.id") == '"minecraft:apple"'
     guard = "@e[tag=guard,x=9,y=-49,z=10,dx=1,dy=2,dz=1,limit=1]"
@@ -127,7 +146,7 @@ def test_a_structure_is_saved_and_loaded_turned_round(srv: Server):
     assert sorted(e["nbt"].get("id", "nobody") for e in pair) == ["minecraft:pig", "nobody"], pair
     assert _screen(a, (10, -50, 10), LOAD_AREA, LOAD, "a/pair", offset=(0, 5, 0), size=(3, 3, 3))[0] == [
         tr("structure_block.load_success", "minecraft:a/pair")]
-    assert _of(srv, "@e[tag=mount,x=10,y=-46,z=10,dx=3,dy=4,dz=3]", "Tags") == '["mount"]'
+    assert _of(srv, "@e[tag=mount,x=10,y=-46,z=10,dx=3,dy=4,dz=3,limit=1]", "Tags") == '["mount"]'
     assert said_one(a, "kill @e[tag=rider,x=10,y=-46,z=10,dx=3,dy=4,dz=3]") == failure(tr("argument.entity.notfound.entity"))
     assert said_one(a, "kill @e[tag=mount]") == tr("commands.kill.success.multiple", 2)
 
@@ -201,8 +220,7 @@ def test_a_structure_of_a_pack_is_brought_up_to_this_version(srv: Server):
                            "blocks": [{"pos": [0, 0, 0], "state": 0}]}
     assert said_one(a, "place template built:hut 8 -60 8") == failure(tr("commands.place.template.invalid", "built:hut"))
     _write_pack(srv, {"built:hut": hut, "minecraft:igloo/top": of_one("minecraft:gold_block")})
-    _packs_ask(a, "reload")
-    assert said_one(a, "place template built:hut 8 -60 8") == tr("commands.place.template.success", "built:hut", 8, -60, 8)
+    assert _test_behind_a_reload(a, "place template built:hut 8 -60 8") == tr("commands.place.template.success", "built:hut", 8, -60, 8)
     assert said_one(a, "execute if block 8 -60 8 chest[facing=east]") == tr("commands.execute.conditional.pass")
     assert said_one(a, "execute if block 9 -60 8 oak_sign[rotation=3]") == tr("commands.execute.conditional.pass")
     assert said_one(a, "execute if block 10 -60 8 short_grass") == tr("commands.execute.conditional.pass")
@@ -221,8 +239,8 @@ def test_a_structure_of_a_pack_is_brought_up_to_this_version(srv: Server):
     assert said_one(a, "place template built:odd 12 -60 8") == failure(tr("commands.place.template.invalid", "built:odd"))
     run_command(a, "place template built:hut 8 -60 6")
     assert said_one(a, "execute if block 8 -60 6 chest") == tr("commands.execute.conditional.pass")
-    _packs_ask(a, "reload")
-    assert run_command(a, "place template built:hut 8 -60 6")["blocks"][8, -60, 6] == B["kIronBlock"]
+    _test_behind_a_reload(a, "place template built:hut 12 -60 6")
+    assert run_command(a, "place template built:hut 8 -60 6")["blocks"] == {(8, -60, 6): B["kIronBlock"]}
     assert run_command(a, "place template built:odd 12 -60 8")["blocks"] == {(12, -60, 8): B["kStone"]}
     said = [entry for entry in srv.read_log().splitlines() if "is not understood" in entry]
     assert len(said) == 1 and "the data pack file/built" in said[0] and '"other:one"' in said[0], said
@@ -246,8 +264,13 @@ def test_a_large_structure_is_read_ahead_of_its_line(srv: Server):
     middle = 3 * side * side + 5 * side + 5
     _packs_write(srv.world, "p", {"p/function/lay.mcfunction": [
         "place template bigger 0 -50 0", f"execute if block 5 -47 5 {names[blocks[middle]['state']]} run setblock 5 -47 5 gold_block"]})
-    _packs_ask(a, "reload")
-    placed, set_, there = _packs_ask(a, "place template big 0 -60 0", "setblock 5 -57 5 gold_block", "execute if block 5 -57 5 gold_block", answers=3)
+    _test_behind_a_reload(a, "place template p:none 0 -60 0")
+    mark = len(a.chat)
+    for line in ("place template big 0 -60 0", "setblock 5 -57 5 gold_block", "execute if block 5 -57 5 gold_block"):
+        a.send("chat_command", mc.mc_str(line))
+    let(a, lambda: len(a.said(mark)) >= 3)
+    placed, set_, there = a.said(mark)
+    a.mark_chat_read()
     assert placed == tr("commands.place.template.success", "minecraft:big", 0, -60, 0), placed
     assert set_ == tr("commands.setblock.success", 5, -57, 5) and there == tr("commands.execute.conditional.pass"), (set_, there)
     assert said_one(a, f"execute if block 6 -57 5 {names[blocks[middle + side]['state']]}") == tr("commands.execute.conditional.pass")
@@ -288,6 +311,8 @@ def test_a_signal_saves_what_nobody_sees(srv: Server):
     # The grass of the flat world, forty-eight blocks of it from forty-eight blocks on: as far as eight chunks from here.
     srv.console('setblock 47 -60 8 structure_block[mode=save]{mode:"SAVE",name:"lawn",posX:48,posY:-1,posZ:0,sizeX:48,sizeY:1,sizeZ:1}')
     srv.typed()
+    collect(a)
+    a.mark_chat_read()
     assert said_one(a, "setblock 130 -60 8 stone") == failure(tr("argument.pos.unloaded")), "somebody has loaded it"
     run_command(a, "setblock 47 -60 9 redstone_block", ticks=5)
     assert block_data(srv, (47, -60, 8), "powered") == "1b"
@@ -380,6 +405,7 @@ def test_a_structure_block_says_what_it_cannot(srv: Server):
     assert _screen(b, at, SAVE_AREA, SAVE, "bobs", (0, 0, 2), (1, 1, 1))[0] == [tr("structure_block.save_success", "minecraft:bobs")]
     assert _template(os.path.join(folder, "minecraft", "structure", "bobs.nbt"))["palette"] == [{"id": "minecraft:stone"}]
 
+    collect(a)    # (what an operator is told of what another has done)
     assert ask(SAVE_AREA, SAVE, "other:empty") == [tr("structure_block.save_success", "other:empty")]
     tag = _template(os.path.join(folder, "other", "structure", "empty.nbt"))
     assert tag == {"size": [0, 0, 0], "entities": [], "blocks": [], "palette": [], "DataVersion": mc.META["world_version"]}, tag
@@ -431,12 +457,16 @@ def test_a_jigsaw_block_generates_from_its_pool(srv: Server):
     change_mode(b, "gamemode survival")
     assert press(b, -60, fountain, False) == {} == press(a, -60, "minecraft:no/such", False) == press(a, -60, "other:village/plains/town_centers", False)
     got = press(a, -60, fountain, False)
-    assert len(got) > 50 and min(y for _, y, _ in got) == -59 and not [p for p, s in got.items() if s in JIGSAWS], got
-    got = press(a, -30, fountain, True, levels=0)
+    # (The middle of a village over it, and its streets on the ground.)
+    assert len(got) > 50, got
+    heights, left = sorted({y for _, y, _ in got}), [p for p, s in got.items() if s in JIGSAWS]
+    assert -61 in heights and heights[-1] >= -59 and not left, (heights, left)
+    got = press(a, -30, fountain, True)
     kept = [p for p, s in got.items() if s in JIGSAWS]
-    assert len(kept) >= 5 and min(y for _, y, _ in got) == -29, (kept, len(got))
+    assert len(kept) >= 5 and any(y == -29 for _, y, _ in got), (kept, len(got))
     pools = {block_data(srv, p, "pool") for p in kept}
     assert '"minecraft:village/plains/streets"' in pools, pools
+    assert press(a, -30, fountain, True, levels=0) == {}      # (no level: not even the first piece)
     # Its own is as it was.
     assert block_data(srv, (8, -30, 8), "name") == '"minecraft:mine"'
 
@@ -471,8 +501,8 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     assert blocks == {(9, -58, 10): 0, (7, -59, 9): 0, (9, -57, 9): 0}, blocks
     assert said_one(a, "kill @e[tag=lost]") == failure(tr("argument.entity.notfound.entity"))
     assert said_one(a, "forceload query 8 8") == tr("commands.forceload.query.success", "[0, 0]", "minecraft:overworld")
-    assert block_data(srv, at, "data") == \
-        '{ignore_entities: 0b, rotation: "none", size: [I; 3, 2, 3], status: "cleared", test: "minecraft:always_pass"}', block_data(srv, at, "data")
+    assert _test_entries(block_data(srv, at, "data")) == [
+        "ignore_entities: 0b", 'rotation: "none"', "size: [I; 3, 2, 3]", 'status: "cleared"', 'test: "minecraft:always_pass"']
 
     # What stands there is its test's structure from now on - the world's own, over the jar's empty one.
     srv.console("setblock 8 -59 9 emerald_block")
@@ -488,7 +518,10 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     # A quarter turned its corner is the other end of the room.
     said, blocks = press(RESET, rotation=1)
     assert blocks == {(8, -59, 9): 0, (10, -59, 9): B["kEmeraldBlock"]}, blocks
+    # (It is saved all the same, turned as it stands.)
     assert press(EXPORT)[0] == [{"text": "Test structure exporting is disabled", "color": "red"}]
+    let(a, lambda: _template(path)["blocks"] == [{"pos": [2, 0, 0], "state": 0}])
+    tag = _template(path)
 
     assert press(SAVE_TEST, None)[0] == press(EXPORT, None)[0] == [red(tr("test_instance_block.error.unable_to_save", *at))]
     assert press(RUN, "minecraft:nothing")[0] == [red(tr("test_instance_block.error.no_test", *at))]
@@ -501,6 +534,8 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     run_command(a, "setblock 8 -60 4 test_block[mode=log]")
 
     def ignored() -> None:
+        collect(b)
+        b.mark_chat_read()
         statuses = len(b.test_statuses)
         for action in (QUERY, SET, RESET, SAVE_TEST, RUN):
             b.send("test_instance_block_action", mc.pack_block_pos(*at) + varint(action) + b"\x01" + mc.mc_str("minecraft:bobs") +
@@ -513,7 +548,9 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     make_op(srv, b, "Bob")
     change_mode(b, "gamemode survival")
     ignored()
+    collect(a)    # (what an operator is told of what another has done)
+    a.mark_chat_read()
     for size in ((2147483647, 2147483647, 2147483647), (-2147483648, 1, 1), (1, 1, 100000)):
         assert press(RESET, size=size) == ([], {}), size
         assert press(SAVE_TEST, size=size) == ([], {}), size
-    assert _template(path) == tag
+    assert _template(path) == tag, (_template(path), tag)

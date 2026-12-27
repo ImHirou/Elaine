@@ -254,7 +254,13 @@ void Game::Structures::place_entity(Game& g, const LooseTemplate::Entity& e, Blo
     nbt::Doc doc;
     if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
     if (u32 slot = kNone; g.make_generated_entity(doc.root(), &slot)) {
-        if (slot != kNone && entity::hangs(g.ents_.type[g.ents_.by_slot(slot)])) turn_hung(g, slot, s.rotation, s.mirror, stands);
+        const u32 row = slot != kNone ? g.ents_.by_slot(slot) : kNone;
+        if (row == kNone) return;
+        if (entity::hangs(g.ents_.type[row])) return turn_hung(g, slot, s.rotation, s.mirror, stands);
+        // "entity.snapTo(pos.x, pos.y, pos.z, yRot, entity.getXRot())" sets the angle that comes of its turns as it is - 420, say -,
+        // where what is loaded from a tag is brought into a circle. (Who asks `/data` for it sees that.)
+        double turned[2] = {};
+        if (doubles_of(doc.root().get("Rotation"), turned) && std::isfinite(turned[0])) g.ents_.yaw[row] = static_cast<float>(turned[0]);
         return;
     }
     // (What no structure of the jar's has, and somebody's own may: an item, a boat.)
