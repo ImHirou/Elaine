@@ -1255,6 +1255,8 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
             return t_resolvable(in, out);
         case component::kCanBreak:
         case component::kCanPlaceOn: return t_block_predicates(in, out);
+        // BlockTransformer.STREAM_CODEC: ByteBufCodecs.holderRegistry
+        case component::kBlockTransformer: return t_registry_entry(in, out, reg::block_transformer::kRegistry);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

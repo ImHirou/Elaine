@@ -277,6 +277,7 @@ u32 registry_of(u32 type) {
         case component::kCatSoundVariant: return reg::cat_sound_variant::kRegistry;
         case component::kProvidesPotteryPattern: return reg::decorated_pot_pattern::kRegistry;
         case component::kDamageType: return reg::damage_type::kRegistry;
+        case component::kBlockTransformer: return reg::block_transformer::kRegistry;
         default: return kNoRegistry;
     }
 }

@@ -676,6 +676,10 @@ def acting_cases() -> list[tuple]:
             + b"\x00\x01" + varint(1) + utf8("age") + b"\x00\x01" + utf8("2") + b"\x00\x00\x00\x00")
         add(f"can {name}: nothing", f"kCan{name}", varint(0))
         add(f"can {name}: anything", f"kCan{name}", varint(1) + b"\x00\x00\x00\x00\x00")
+    # ---- block_transformer: what it does to a block
+    add("block transformer", "kBlockTransformer", varint(1))
+    add("block transformer: an axe's own", "kBlockTransformer", varint(0), "kIronAxe")
+    add("block transformer: none there is", "kBlockTransformer", varint(400))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

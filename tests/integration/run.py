@@ -2464,10 +2464,10 @@ def creative_inventory(srv: Server):
         "kTooltipDisplay": (False, [mc.COMPONENT["kBannerPatterns"]]), "kBannerPatterns": layers}), c.slots[43]
     give(c, 43, 0, 0)
 
-    # A component it does not read yet: the stack is refused, and the slot is sent back as it is
+    # A component with a part it does not read (a test of a component, in what it can break): the stack is refused, and the slot is sent back as it is
     # here - the client shows the stack already. (Vanilla would have taken it.)
     before = len(c.menu_log)
-    boxed = {"kBlockTransformer": varint(0)}   # what an item does to blocks
+    boxed = {"kCanBreak": varint(1) + b"\x00\x00\x00\x00" + varint(1) + varint(0)}
     c.send("set_creative_mode_slot", struct.pack(">h", 42) + mc.item_stack(I["kStone"], 1, boxed))
     c.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, boxed))
     # ...and so is a text with a part it does not read (a shadow's colour in four parts), or lore longer than a stack carries here.
@@ -11415,9 +11415,9 @@ def command_teleport_give_summon(srv: Server):
         failure(tr("arguments.item.component.malformed", "minecraft:damage", "Not a valid value of this component")), here(line, 23)]
     line = "give @s diamond[damage=1,damage=2]"
     assert run_command(a, line)["said"] == [failure(tr("arguments.item.component.repeated", "minecraft:damage"))]
-    line = "give @s diamond[block_transformer=axe]"
+    line = "give @s diamond[can_break={predicates:{damage:{}}}]"
     assert run_command(a, line)["said"] == [
-        failure("Items with the component minecraft:block_transformer are not supported by this server yet"), here(line, 16)]
+        failure(tr("arguments.item.component.malformed", "minecraft:can_break", "A value this server does not read yet")), here(line, 26)]
     assert run_command(a, "give @s diamond_sword[max_stack_size=16]")["said"] == [
         failure(tr("arguments.item.malformed", "Item cannot be both damageable and stackable"))]
     assert run_command(a, "give Nobody stone")["said"] == [failure(tr("argument.entity.notfound.player"))]

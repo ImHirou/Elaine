@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning", "components_brewed", "components_allowed"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning", "components_brewed", "components_allowed", "components_transformed"}
 
 
 class Bench:
@@ -849,8 +849,30 @@ def allowed(p) -> list:
     return out
 
 
+def transformed(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+    worn = "max_stack_size=1,max_damage=10,damage=0"
+    for what in (f"stick[block_transformer=axe,{worn}]", f"stick[block_transformer=hoe,{worn}]", f"stick[block_transformer=shovel,{worn}]", "iron_axe[block_transformer=hoe]", "iron_axe[!block_transformer]", "stone[block_transformer=axe]"):
+        for block in ("oak_log[axis=x]", "dirt", "grass_block", "waxed_exposed_copper", "rooted_dirt"):
+            p.console(f"setblock {x} {y} {z} {block}")
+            h.hold(what)
+            facts = h.facts(lambda: h.use_on((x, y, z)), 2)
+            now = [b for b in ("oak_log", "stripped_oak_log", "dirt", "grass_block", "farmland", "dirt_path", "waxed_exposed_copper", "exposed_copper", "rooted_dirt")
+                   if any("conditional.pass" in str(m) for m in p.said(p.a, f"execute if block {x} {y} {z} {b}"))]
+            out.append((f"{what} on {block}", {"is": now, "A hears": facts["A hears"], "has": facts["has"]}))
+            p.console(f"setblock {x} {y} {z} air")
+            p.console(f"setblock {x} {y + 1} {z} air")
+            p.console("kill @e[type=item]")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed, "components_allowed": allowed}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed, "components_allowed": allowed, "components_transformed": transformed}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")

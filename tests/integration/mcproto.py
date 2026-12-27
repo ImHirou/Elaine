@@ -2661,6 +2661,7 @@ COMPONENT_READERS = {
     "kBrewingFuel": lambda r: (_resolvable(Reader.i32)(r), _resolvable(Reader.f32)(r)),
     "kCanBreak": lambda r: [_block_predicate(r) for _ in range(r.varint())],
     "kCanPlaceOn": lambda r: [_block_predicate(r) for _ in range(r.varint())],
+    "kBlockTransformer": lambda r: r.varint(),
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

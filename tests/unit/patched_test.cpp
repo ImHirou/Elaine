@@ -1233,4 +1233,26 @@ TEST(PatchedAdventure, WhichBlocks) {
     EXPECT_EQ(hash_of(comp::kCanPlaceOn, "{blocks:\"#logs\",state:{axis:x}}"), 0xe768ec7fu);
 }
 
+// ---------------------------------------------------------------------------- block_transformer
+
+TEST(PatchedTransformer, ByItsNumberAndItsName) {
+    namespace bt = proto::reg::block_transformer;
+    for (const u32 which : {bt::kAxe, bt::kHoe, bt::kShovel}) expect_kept(comp::kBlockTransformer, vi(which), vi(which));
+    EXPECT_EQ(kept(comp::kBlockTransformer, vi(bt::kCount)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kBlockTransformer, {}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kBlockTransformer, "hoe"), "\"minecraft:hoe\"");
+    for (const char* wrong : {"sword", "3", "[]", "{}"}) EXPECT_EQ(through(comp::kBlockTransformer, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kBlockTransformer, "axe"), 0x73a63d13u);
+    // The rows of block_tables.hpp stand in the order of the registry: a stack's own says the same as an item's.
+    const auto of = [](const char* snbt) { return item::transformer_of(stack(snbt)); };
+    EXPECT_EQ(of("{id:stick,components:{block_transformer:axe}}"), item::transformer_of(ItemStack(it::kIronAxe, 1)));
+    EXPECT_EQ(of("{id:stick,components:{block_transformer:hoe}}"), item::transformer_of(ItemStack(it::kIronHoe, 1)));
+    EXPECT_EQ(of("{id:stick,components:{block_transformer:shovel}}"), item::transformer_of(ItemStack(it::kIronShovel, 1)));
+    EXPECT_NE(item::transformer_of(ItemStack(it::kIronAxe, 1)), item::transformer_of(ItemStack(it::kIronHoe, 1)));
+    EXPECT_EQ(of("{id:iron_axe,components:{damage:1}}"), item::transformer_of(ItemStack(it::kIronAxe, 1)));
+    EXPECT_EQ(of("{id:iron_axe,components:{\"!block_transformer\":{}}}"), 0u);
+    EXPECT_EQ(item::transformer_of(ItemStack(it::kStick, 1)), 0u);
+    EXPECT_EQ(item::transformer_of(ItemStack()), 0u);
+}
+
 }  // namespace

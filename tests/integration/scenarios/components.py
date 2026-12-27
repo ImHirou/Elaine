@@ -746,3 +746,27 @@ def components_an_adventurer_may_where_his_stack_says(srv: Server):
     assert puts(bucket, "gold_block", "water", True) and not puts(bucket, "stone", "water", True)
     run_command(a, "gamemode survival Bob")
     assert puts("torch", "stone", "torch")
+
+
+@test(gamemode="survival")
+def components_a_stick_strips(srv: Server):
+    """`block_transformer` of a stack's own: a stick with an axe's strips a log and wears by it, one with a hoe's tills the ground, a stone with a
+    shovel's is placed where it can be; an axe that has none strips nothing."""
+    a, b, ida, idb = hurt_start(srv)
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    seq = iter(range(1, 100))
+
+    def makes(what: str, block: str, into: str) -> tuple:
+        run_command(a, f"setblock {x} {y} {z} {block}")
+        _bob_gets(a, b, what)
+        click(b, (x, y, z), 1, seq=next(seq))
+        settle(a, b)
+        there = said_one(a, f"execute if block {x} {y} {z} {into}") == tr("commands.execute.conditional.pass")
+        run_command(a, f"setblock {x} {y} {z} air")
+        run_command(a, f"setblock {x} {y + 1} {z} air")
+        return there, b.slots[36] and b.slots[36][2].get("kDamage", 0)
+    worn = "max_stack_size=1,max_damage=10,damage=0"
+    assert makes(f"stick[block_transformer=axe,{worn}]", "oak_log[axis=x]", "stripped_oak_log[axis=x]") == (True, 1)
+    assert makes(f"stick[block_transformer=hoe,{worn}]", "dirt", "farmland") == (True, 1)
+    assert makes(f"stick[block_transformer=hoe,{worn}]", "oak_log", "oak_log") == (True, 0)
+    assert makes("iron_axe[!block_transformer]", "oak_log", "oak_log") == (True, 0)
