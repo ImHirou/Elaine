@@ -188,9 +188,13 @@ asked of its criteria. The program's tables hold it to what it should make of th
   there, or one that comes back to itself, makes no mistake: such an advancement is met, rewarded and announced, and stands in no tree - `Row::root` is
   none -, so nobody is shown it (`AdvancementTree.addAll`).
 - **Loot and a function are owed** (`Game::rewards_owed_`) and given by `give_owed_rewards`: behind the packet that it happened in, behind the
-  players' own ticks and ahead of what is told of advancements, behind the ticks of the connections, and behind the command it happened in (`Game::act`) - there
-  a function comes into the run, behind the command, as in vanilla. `/advancement` gives at once what it grants. The announcement of such a one waits for it,
-  for vanilla has it behind the function. Whoever lets a trigger be said at a new place in the loop looks which of these comes next.
+  players' own ticks and ahead of what is told of advancements, behind the ticks of the connections, ahead of who leaves for another dimension, and behind the command it happened in (`Game::act`) - there
+  a function comes into the run, behind the command, as in vanilla. `/advancement` gives at once what it grants. Whoever lets a trigger be said at a new place in the loop looks which of these comes next.
+- **What one brings on by what it gives is given within it** (`give_reward`): a stack that awards the next, a recipe that does. Vanilla has a call inside a call there, so what the inner one's function takes away is gone before the outer one's is run, and
+  most that would award one another for ever do not. So many deep at the most (`kDeepestReward`); what is deeper comes behind.
+- **It ends.** All that comes of one, outside of a run, may take as many commands as one run (`max_command_sequence_length`), a reward counting for one and a loot table for `kTableCosts`; what is left then waits for the next tick (`rewards_late_`), in its order, where all
+  that has waited has as much between it, and the log names one, once a minute. Nothing is lost but where more than `kMostLateRewards` wait, or their player leaves the server; who goes to another dimension takes his along. Within a run the run's own end is theirs.
+- **When it is announced**: outside of a run behind the function, which has been run by then, and whoever is awarded behind one that waits is announced behind it. In a run vanilla only queues the function, so the announcement comes at once, ahead of what the command answers.
 - **A function that takes its advancement back** (`tick` or `location`, the commonest use there is) is run once a tick, or a second, for each player, and its
   client hears nothing: what was awarded and taken back before it is told is told as not done.
 - **A `/reload`** that changed them (another object in the `Library`: the same files make the same one, `Advancements::print`) has every player's progress counted
@@ -200,7 +204,8 @@ asked of its criteria. The program's tables hold it to what it should make of th
 
 **Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
 `from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. What a pack's advancement gives of loot, and
-its function, come behind the packet or the ticks that it was earned in, not in the middle of it: what else that packet did is done by then.
+its function, come behind the packet or the ticks that it was earned in, not in the middle of it: what else that packet did is done by then. Of a command that is no `/advancement` the loot comes behind its answer, and if that awards another, this
+one's announcement is behind the first one's.
 
 Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model, its order against one
 of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
@@ -222,8 +227,15 @@ a second reader that shares nothing with the first - `generate` stops where the 
 (`server/items/predicates.hpp`) and folds what it has read into rows: whatever a row can say is one, of a predicate part by part. What none can - a
 name, a score, a predicate by its name, how many there are of a stack - stays as it was read (`criteria::Beside`), behind a condition `kBeside` that names it, and
 is asked of the evaluator (`mining-and-loot.md`) in a context of its own, made when the first is asked: `Game::Criteria::World::beside`, `beside_at`,
-`beside_gone`. One event has a purse (`kWorkOfTheGame`) for all that is asked so. A new kind of row is worth it where many packs ask for it with every tick; a new
+`beside_gone`. A new kind of row is worth it where many packs ask for it with every tick; a new
 field of a trigger is a line in `Maker::fields` and one where that trigger's function hands it over.
+
+- **One event has one purse** (`kWorkOfTheGame`) for all that no row says, and saves whom somebody wants as NBT once (`LootLevel::keeps`): nothing changes while criteria are asked, for what
+  they award comes behind the last of them. Where the purse comes to its end the criterion that was at it has no answer - it is not met, and neither is what stands `inverted` over it (`World::met_by`) -; it is asked again with
+  the next event, and the log names one of them once. Whoever asks the evaluator at a new place asks through `met_by`.
+- **Which advancements somebody has made goes by number** (`kDone`, `kMet`: resolved by `Maker::finish`), and what asks for nothing else is found by a way of its own (`of_advanced`): it can change with the player's advancements alone, so it is
+  asked once and then not before one that somebody asks about is another (`Advancements::to_be_asked`, `Rows::asked_about`). A pack that collects something has two or three thousand such criteria of `tick`: mob-heads' 2622 took a player 974 us a tick
+  by their names; it is 36 by number, and 1.6 ns with every tick in which none of those is another.
 
 - **The order**: the trigger's own terms, then the player's (`instance.player()`), the cheapest first; whatever matches is collected and awarded
   behind all of them. Of several that one event meets the order is that of vanilla's hash map (`kCriteria[c].order`): it is seen, a client is given
@@ -589,7 +601,7 @@ out by hand, without a server: run it after a change of either. What to know whe
 - **Who is between two dimensions** is counted no tick of `play_time` and the like for that loop, for it has none. Is it there as the server stops, it has not left:
   its file is the one it was sent off with, and `leave_game` in it is one less than vanilla's.
 - **Of who is gone** a data pack may ask more than there is left of it: who fell to an arrow or was struck by a bolt that its trident called is asked about as it
-  is while it lies there, and by its type alone behind that; the zombie that is a villager now, and what blew somebody up, by its type alone. In vanilla
+  is while it lies there, what blew somebody up or called the blast as long as it is there, and by its type alone behind that; the zombie that is a villager now by its type alone. In vanilla
   each is the object it was.
 - **A structure** that neither says what spawns in it nor is asked for by an advancement of the jar's (`worldgen::keeps_spawn_boxes`): a chunk does not keep where its
   pieces are, so nobody is ever in it, and the log says so of each advancement that asks (`data-packs.md`: structures are a package of their own).

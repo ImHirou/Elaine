@@ -168,14 +168,14 @@ u32 Maker::range(const Bounds& b, bool square) {
     return at->second;
 }
 
-u32 Maker::named(std::string_view name) {
+u32 Maker::called(std::string_view name) {
     auto at = names_.find(name);
     if (at == names_.end()) {
         at = names_.emplace(name, static_cast<u32>(made_.called.size())).first;
         made_.called.emplace_back(name);
         full_ |= made_.called.size() > kMostRows;
     }
-    return cond(cond::kNamed, 0, at->second);
+    return at->second;
 }
 
 u32 Maker::beside(LootCondition&& c) {
@@ -282,11 +282,27 @@ u32 Maker::fold(EntityFilter&& f) {
                 break;
             }
             case E::kPlayer: {
-                const bool looks_alone = p.number[0].any() && p.number[1].any() && p.number[2].any() && p.any_mode &&
-                                         !p.has_input && p.stats.empty() && p.recipes.empty() && p.advancements.empty() &&
-                                         p.other.size() == 1 && p.other[0].parts.size() == 1 &&
+                // (Which of them it has made: by the names yet, `finish` has the numbers. One of which nothing is asked but that
+                // there is such an advancement stays as it is.)
+                const bool by_number =
+                    !p.advancements.empty() && std::all_of(p.advancements.begin(), p.advancements.end(),
+                                                           [](const auto& a) { return !a.by_criteria || !a.criteria.empty(); });
+                if (by_number) {
+                    for (const E::PlayerAdvancement& a : p.advancements) {
+                        const u32 its = called(a.id);
+                        if (!a.by_criteria) all.push_back(cond(cond::kDone, a.done, its));
+                        for (const auto& [criterion, met] : a.criteria)
+                            all.push_back(cond(cond::kMet, met, its, called(criterion)));
+                    }
+                    p.advancements.clear();
+                }
+                const bool nothing_else = p.number[0].any() && p.number[1].any() && p.number[2].any() && p.any_mode &&
+                                          !p.has_input && p.stats.empty() && p.recipes.empty() && p.advancements.empty();
+                const bool looks_alone = nothing_else && p.other.size() == 1 && p.other[0].parts.size() == 1 &&
                                          p.other[0].parts[0].kind == E::kType && !p.other[0].parts[0].types.empty();
-                if (looks_alone) {
+                if (by_number && nothing_else && p.other.empty()) {
+                    break;  // (whoever is no player has made none)
+                } else if (looks_alone) {
                     const std::vector<u16>& types = p.other[0].parts[0].types;
                     all.push_back(of_set(cond::kLooksAt, {types.begin(), types.end()}));
                 } else {
@@ -749,8 +765,8 @@ void flat(const std::vector<std::vector<u16>>& lists, std::vector<u32>& first, s
 
 }  // namespace
 
-bool Maker::finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::span<const u16> ranks, Made& out,
-                   std::string& why) {
+bool Maker::finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::span<const u16> ranks, Made& out, std::string& why,
+                   const Number& number) {
     namespace f = field;
     const auto no = [&](std::string what) {
         why = std::move(what);
@@ -763,7 +779,20 @@ bool Maker::finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::s
     std::vector<std::vector<u16>> by_trigger(trigger::kCount), by_item(world::item_count()),
         by_biome(proto::reg::worldgen_biome::count());
     std::map<std::string, std::vector<u16>> by_recipe;
+    std::vector<std::vector<u16>> by_advanced(trigger::kCount);
     std::vector<u32> entered;
+    // PlayerPredicate.matches: "if (advancement == null || !...test(...)) return false", and of a criterion that there is not as
+    // well: whichever way round it is asked. (A row that is another's now is nobody else's: they are all made by now.)
+    for (table::Cond& c : made_.conds) {
+        if (c.kind != cond::kDone && c.kind != cond::kMet) continue;
+        const u32 its = !number ? kNobody : number(made_.called[c.a], c.kind == cond::kMet ? &made_.called[c.b] : nullptr);
+        if (its != kNobody) {
+            const u32 whose = c.kind == cond::kMet ? number(made_.called[c.a], nullptr) : its;
+            if (whose / 64 >= made_.asked_about.size()) made_.asked_about.resize(whose / 64 + 1);
+            made_.asked_about[whose / 64] |= u64{1} << whose % 64;
+        }
+        c = its == kNobody ? table::Cond{cond::kAny, 0, 0, 0} : table::Cond{c.kind, c.n, static_cast<u16>(its), 0};
+    }
     std::array<std::vector<u16>, trigger::kCount> of;
     std::array<u64, trigger::kCount> asked{};
     u64 listed = 0;
@@ -799,6 +828,16 @@ bool Maker::finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::s
             case cond::kTool: return n + self(self, c.a);
             default: return n;
         }
+    };
+
+    // Whether it asks for nothing but which advancements somebody has made: of something, or it is so with every event.
+    const auto advanced = [&](const auto& self, u32 which) -> bool {
+        const table::Cond c = made_.conds[which];
+        if (c.kind == cond::kNot) return self(self, c.a);
+        if (c.kind != cond::kAll && c.kind != cond::kAny) return c.kind == cond::kDone || c.kind == cond::kMet;
+        for (u32 i = 0; i < c.n; ++i)
+            if (!self(self, made_.refs[c.a + i])) return false;
+        return true;
     };
 
     for (usize i = 0; i < all.size(); ++i) {
@@ -837,6 +876,10 @@ bool Maker::finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::s
             row.asks = !alone;
             for (std::string& id : all[i].recipes) by_recipe[std::move(id)].push_back(c), ++listed;
             if (row.asks) asked[trigger] += works;
+        } else if (trigger != trigger::kImpossible && !terms.empty() &&
+                   std::all_of(terms.begin(), terms.end(),
+                               [&](const Term& t) { return t.field == f::kPlayer && advanced(advanced, t.cond); })) {
+            by_advanced[trigger].push_back(c), asked[trigger] += works;
         } else if (trigger != trigger::kImpossible) {
             walked();
         }
@@ -882,6 +925,7 @@ bool Maker::finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::s
     flat(by_trigger, made_.trigger_first, made_.of_trigger);
     flat(by_item, made_.item_first, made_.of_item);
     flat(by_biome, made_.biome_first, made_.of_biome);
+    flat(by_advanced, made_.advanced_first, made_.of_advanced);
     out = std::move(made_);
     // (`called` and the names of recipes lie still from here on: what looks at them is made last.)
     out.names.assign(out.called.begin(), out.called.end());
@@ -899,6 +943,8 @@ bool Maker::finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::s
     r.item_first = out.item_first.data(), r.of_item = out.of_item.data();
     r.biome_first = out.biome_first.data(), r.of_biome = out.of_biome.data();
     r.of_any_item = out.of_any_item;
+    if (!out.of_advanced.empty()) out.asked_about.resize(0x10000 / 64), r.asked_about = out.asked_about.data();
+    if (!out.of_advanced.empty()) r.advanced_first = out.advanced_first.data(), r.of_advanced = out.of_advanced.data();
     r.recipes = out.recipes, r.recipe_first = out.recipe_first.data(), r.of_named_recipe = out.of_named_recipe.data();
     r.entered = entered_set;
     r.beside = &out.beside;

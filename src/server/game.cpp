@@ -454,8 +454,9 @@ void Game::run() {
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
         if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
         over(Phase::kPackets);
-        if (owes_rewards()) give_owed_rewards();  // (of who has arrived, and what came of that)
-        listen();                                 // (behind this loop's own commands, with everybody here who has come)
+        if (UNLIKELY(!rewards_late_.empty())) give_late_rewards();  // (what was too much for the last tick)
+        if (owes_rewards()) give_owed_rewards();                    // (of who has arrived, and what came of that)
+        listen();  // (behind this loop's own commands, with everybody here who has come)
         over(Phase::kOthers);
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
         if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
@@ -618,6 +619,7 @@ void Game::run() {
         over(Phase::kHouse);
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
+        if (owes_rewards()) give_owed_rewards();  // (what somebody's menu gave back as it was marked: run_notes)
         if (UNLIKELY(!departures_.empty())) leave_marked();
         mail_crossers();  // (and what is no player and left in this loop: the hub's to hand on)
         settle_debts();   // (before the chunks: who is sent one has what its block entities show with it)

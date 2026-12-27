@@ -13,6 +13,8 @@
 //   more than 64 criteria, and lists of them                    AnAdvancementOfAHundredCriteria
 //   a parent that there is not, or that comes back to itself    WhoStandsInNoTreeIsThereAllTheSame
 //   a recipe that a filter has taken                            AFilterOverARecipeThatOneAsksFor
+//   a title with parts of its own                               ATitleThatHasPartsKeepsThem
+//   which advancements somebody has made                        WhatOneHasMadeGoesByNumber
 #include <algorithm>
 #include <bit>
 #include <map>
@@ -68,11 +70,12 @@ std::span<const T> span_of(const std::vector<T>& v) {
 
 // ---- a condition in words, by what it means and not by where its rows lie
 
-const char* const kKinds[] = {"All",       "Any",     "Not",        "Item",     "Number",  "Recipe",  "Dimension", "Type",
-                              "State",     "Tag",     "Blocked",    "Dealt",    "Baby",    "Variant", "Height",    "Far",
-                              "Fires",     "Table",   "Effects",    "Tool",     "Wears",   "Has",     "Enchanted", "Is",
-                              "Direct",    "Vehicle", "Passenger",  "StandsOn", "BlockAt", "Biome",   "BiomeAt",   "SmokeAt",
-                              "Structure", "LooksAt", "DamageType", "IsDirect", "Taken",   "Named",   "Cause",     "Beside"};
+const char* const kKinds[] = {"All",      "Any",       "Not",     "Item",    "Number",    "Recipe",    "Dimension",
+                              "Type",     "State",     "Tag",     "Blocked", "Dealt",     "Baby",      "Variant",
+                              "Height",   "Far",       "Fires",   "Table",   "Effects",   "Tool",      "Wears",
+                              "Has",      "Enchanted", "Is",      "Direct",  "Vehicle",   "Passenger", "StandsOn",
+                              "BlockAt",  "Biome",     "BiomeAt", "SmokeAt", "Structure", "LooksAt",   "DamageType",
+                              "IsDirect", "Taken",     "Named",   "Cause",   "Done",      "Met",       "Beside"};
 static_assert(std::size(kKinds) == std::size(cond::kCost) && cond::kBeside == std::size(kKinds) - 1);
 
 std::string set_said(u32 set) {
@@ -167,6 +170,10 @@ std::string said(u32 which) {
         case cond::kRecipe: return "Named " + std::string(recipe_id(static_cast<RecipeNumber>(c.a)));
         case cond::kTable:
         case cond::kNamed: return "Named " + std::string(criteria::rows().names[c.a]);
+        case cond::kDone: return n(), out + " " + std::string(advancement::id(c.a));
+        case cond::kMet:
+            return n(), out + " " + std::string(advancement::id(advancement::of(c.a))) + " " +
+                            std::string(advancement::criterion_name(c.a));
         default: return out;
     }
 }
@@ -241,6 +248,18 @@ TEST(PackAdvancements, OfTheJarsFilesItMakesTheProgramsRows) {
     EXPECT_TRUE(oracle::same_rows(span_of(made->names), gen::kNames));
     EXPECT_TRUE(oracle::same_rows(span_of(made->name_of), gen::kNameOf));
     for (u32 c = 0; c < gen::kCriteria; ++c) ASSERT_TRUE(made->jar_of[c] == c && made->of_jar[c] == c) << c;
+
+    // The titles and descriptions, which are no bytes of these: what an announcement says of each.
+    ASSERT_EQ(made->displays.size(), gen::kShown);
+    const auto named = [](u32 a) {
+        base::ByteBuf out;
+        advancement::name(a).encode(out);
+        return std::vector<u8>(out.data, out.data + out.len);
+    };
+    std::vector<std::vector<u8>> own;
+    for (u32 a = 0; a < gen::kCount; ++a) own.push_back(named(a));
+    const Now now(made.get());
+    for (u32 a = 0; a < gen::kCount; ++a) EXPECT_EQ(named(a), own[a]) << advancement::id(a);
 }
 
 // What each asks, by what it means: the generator's rows and the reader's lie in another order, and a tag of damage types is its
@@ -413,6 +432,8 @@ struct RowWorld {
     }
     bool in_biome(u32, u32 set) const { return criteria::in(set, level.biome_here); }
     bool in_structure(u32, u32) const { return false; }
+    bool has_made(u32, u32, bool) const { return false; }
+    bool has_met(u32, u32, bool) const { return false; }
     bool stands_on(u32, u32) const { return false; }
     bool looks_at(u32, u32) const { return false; }
     u32 vehicle(u32 row) const { return level.vehicle(row); }
@@ -620,6 +641,90 @@ TEST(PackAdvancements, ARowSaysOfAStackWhatThePredicateSays) {
         }
     }
     EXPECT_GT(yes, 15u);
+}
+
+// ...and of a block's place, of what stands there and beside it, and with what it was done.
+TEST(PackAdvancements, ARowSaysOfAPlaceWhatThePredicateSays) {
+    const char* const kParts[] = {
+        "{type:'match_block',blocks:'stone'}",
+        "{type:'match_block',blocks:['stone','oak_stairs']}",
+        "{type:'match_block',blocks:'oak_stairs',state:{half:'bottom'}}",
+        "{type:'match_block',state:{waterlogged:'true'}}",
+        "{type:'match_block',blocks:'#minecraft:stairs'}",
+        "{type:'location_check',offsetX:1,predicate:{block:{blocks:'stone'}}}",
+        "{type:'location_check',offsetX:-1,predicate:{block:{blocks:'oak_stairs',state:{half:'top'}},biomes:'minecraft:plains'}}",
+        "{type:'location_check',predicate:{biomes:['minecraft:plains','minecraft:desert']}}",
+        "{type:'location_check',predicate:{smokey:true}}",
+        "{type:'location_check',predicate:{light:{light:{min:5}},biomes:'minecraft:desert'}}",
+        "{type:'location_check',offsetX:9,predicate:{block:{blocks:'stone'}}}",
+        "{type:'location_check',predicate:{block:{blocks:'air'}}}",
+        "{type:'location_check',predicate:{position:{x:{min:4}}}}",
+        "{type:'match_tool',predicate:{items:'minecraft:stick'}}",
+        "{type:'match_tool',predicate:{items:'minecraft:stick',count:2}}",
+        "{type:'match_tool'}",
+        "{type:'entity_properties',entity:'this',predicate:{'minecraft:entity_type':'minecraft:player'}}",
+    };
+    const auto state_of = [](std::string_view block, u32 nth) {
+        return static_cast<world::BlockState>(world::block_info(world::find_block(block)).first_state + nth);
+    };
+    std::mt19937 random(777);
+    const auto draw = [&](u32 n) { return static_cast<u32>(random() % n); };
+    u32 yes = 0, no = 0;
+    for (u32 round = 0; round < 300; ++round) {
+        std::string text = kParts[draw(std::size(kParts))];
+        const std::string other = kParts[draw(std::size(kParts))];
+        switch (draw(5)) {
+            case 0: text = "{type:'inverted',term:" + text + "}"; break;
+            case 1: text = "{type:'any_of',terms:[" + text + "," + other + "]}"; break;
+            case 2: text = "{type:'all_of',terms:[" + text + ",{type:'inverted',term:" + other + "}]}"; break;
+            default: break;
+        }
+        const std::vector<u8> tag = tag_of("{trigger:'item_used_on_block',conditions:{location:" + text + "}}");
+        nbt::Doc doc;
+        ASSERT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone) << text;
+        std::string why;
+        Allowance may;
+        criteria::Maker maker(nullptr, may, nullptr, nullptr);
+        criteria::Lacks lacks;
+        std::vector<criteria::Asked> asked(1);
+        ASSERT_TRUE(maker.read(doc.root(), asked[0], lacks, why)) << text << ": " << why;
+        LootCondition as_read;
+        ASSERT_TRUE(read_loot_condition(doc.root().get("conditions").get("location"), as_read, why)) << why;
+        const u32 hashes[] = {1};
+        const u16 ranks[] = {0};
+        criteria::Made made;
+        ASSERT_TRUE(maker.finish(std::move(asked), hashes, ranks, made, why)) << why;
+        ASSERT_EQ(made.criteria[0].terms, 1u);
+        for (u32 w = 0; w < 40; ++w) {
+            LootWorld level;
+            level.all[0].type = proto::gen::entity_type::kPlayer, level.all[0].is_player = true;
+            for (const i64 x : {3, 4, 5, 13})
+                if (const u32 which = draw(3))
+                    level.blocks[x] =
+                        which == 1 ? state_of("minecraft:stone", 0)
+                                   : state_of("minecraft:oak_stairs",
+                                              draw(world::block_info(world::find_block("minecraft:oak_stairs")).state_count));
+            const char* const biomes[] = {"minecraft:plains", "minecraft:forest", "minecraft:desert"};
+            level.biome_here = world::find_biome(biomes[draw(3)]), level.light_here = static_cast<i32>(draw(10));
+            const item::ItemStack tool = draw(3) ? item::ItemStack(proto::gen::item::kStick, 1 + draw(3)) : item::ItemStack();
+            const proto::BlockPos pos{4, 64, 4};
+            Script script;
+            LootContext a{level, script.draws()}, b{level, script.draws()};
+            const RowWorld world{level, b, {4, 65, 4}};
+            // "ORIGIN, Vec3.atCenterOf(pos); THIS_ENTITY, player; BLOCK_STATE, level.getBlockState(pos); TOOL"
+            a.of(LootTarget::kThis) = 0, a.has_origin = true, a.origin[0] = 4.5, a.origin[1] = 64.5, a.origin[2] = 4.5;
+            a.has_state = true, a.state = level.state(pos), a.block = pos, a.tool = &tool;
+            const bool as_it_is = holds(as_read, a);
+            const criteria::Rows* const before = std::exchange(criteria::t_rows, &made.rows);
+            const bool as_rows = criteria::of_place(world, made.terms[0].cond, pos, tool);
+            const std::string rows = said(made.terms[0].cond);
+            criteria::t_rows = before;
+            ASSERT_EQ(as_rows, as_it_is) << text << "\n" << rows << "\n" << level.state(pos) << " in " << level.biome_here;
+            ++(as_it_is ? yes : no);
+        }
+    }
+    EXPECT_GT(yes, 2000u);
+    EXPECT_GT(no, 2000u);
 }
 
 // ---------------------------------------------------------------------------- packs
@@ -941,6 +1046,153 @@ TEST_F(PackAdvancement, WhatOneGives) {
     EXPECT_FALSE(gift("x:points"));
     EXPECT_EQ(advancement::reward(advancement::find("x:points")).experience, 3);
     EXPECT_FALSE(gift("x:empty"));
+}
+
+// What is announced of one whose title has parts of its own (`extra`, or a list): in its tooltip they stand ahead of the line
+// with the description - "mergeStyles(title.copy(), ...).append("\n").append(description)".
+TEST_F(PackAdvancement, ATitleThatHasPartsKeepsThem) {
+    const std::shared_ptr<const Set> set = of({
+        file("x:parts", shown("{\"translate\":\"biome.minecraft.taiga\",\"extra\":[\" \",{\"text\":\"Farmer\",\"bold\":true}]}",
+                              ",\"background\":\"x:a\"") +
+                            "," + kNever),
+        file("x:list",
+             shown("[\"One\",\" and \",{\"text\":\"two\",\"color\":\"red\"}]", ",\"background\":\"x:a\"") + "," + kNever),
+        file("x:words", shown("[\"a\",\"b\",\"c\"]", ",\"background\":\"x:a\"") + "," + kNever),
+    });
+    ASSERT_TRUE(set);
+    EXPECT_EQ(wrong, Strings{});
+    const Now now(set.get());
+    const auto tooltip = [](const char* id) {  // chat.square_brackets, with [0], hover_event, value
+        base::ByteBuf out;
+        advancement::name(advancement::find(id)).encode(out);
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse({out.data, out.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        Strings parts;
+        for (const nbt::Tag title : doc.root().get("with").elements())
+            for (const nbt::Tag e : title.get("hover_event").get("value").get("extra").elements())
+                parts.push_back(e.type == nbt::kString ? std::string(e.str())
+                                                       : std::string(e.get("text").str()) + (e.get("bold") ? "!" : "") +
+                                                             (e.get("color") ? " " + std::string(e.get("color").str()) : ""));
+        return parts;
+    };
+    EXPECT_EQ(tooltip("x:parts"), (Strings{" ", "Farmer!", "\n", ""}));
+    EXPECT_EQ(tooltip("x:list"), (Strings{" and ", "two red", "\n", ""}));
+    EXPECT_EQ(tooltip("x:words"), (Strings{"b", "c", "\n", ""}));
+}
+
+// Which advancements somebody has made is asked by number, the names are looked up as the pack is read: of one that there is
+// not the answer is no, whichever way round it is asked. What asks for nothing else has a way of its own.
+TEST_F(PackAdvancement, WhatOneHasMadeGoesByNumber) {
+    const auto of_player = [](const std::string& advancements, const std::string& more = "") {
+        return "{\"player\":{\"type\":\"entity_properties\",\"entity\":\"this\",\"predicate\":{\"type_specific/player\":{"
+               "\"advancements\":" +
+               advancements + more + "}}}}";
+    };
+    const std::shared_ptr<const Set> set = of({
+        file("x:two", "\"criteria\":{\"p\":{\"trigger\":\"impossible\"},\"q\":{\"trigger\":\"impossible\"}}"),
+        file("x:done", asks("tick", of_player("{\"x:two\":true,\"story/root\":false}"))),
+        file("x:met", asks("tick", of_player("{\"x:two\":{\"q\":true,\"p\":false}}"))),
+        file("x:none", asks("tick", of_player("{\"x:nobody\":false}"))),
+        file("x:no_such", asks("tick", of_player("{\"x:two\":{\"r\":false}}"))),
+        file("x:more", asks("tick", of_player("{\"x:two\":true}", ",\"level\":{\"min\":3}"))),
+        file("x:there", asks("tick", of_player("{\"x:two\":{}}"))),
+        file("x:not", asks("location",
+                           "{\"player\":{\"type\":\"inverted\",\"term\":{\"type\":\"entity_properties\",\"entity\":"
+                           "\"this\",\"predicate\":{\"type_specific/player\":{\"advancements\":{\"x:two\":true}}}}}}")),
+    });
+    ASSERT_TRUE(set);
+    EXPECT_EQ(wrong, Strings{});
+    const Now now(set.get());
+    const auto c = [](const char* id) { return static_cast<u16>(advancement::criteria(advancement::find(id)).first); };
+    EXPECT_EQ(all_said(c("x:done")), "0:All(Done 0 minecraft:story/root, Done 1 x:two)");
+    EXPECT_EQ(all_said(c("x:met")), "0:All(Met 0 x:two p, Met 1 x:two q)");
+    EXPECT_EQ(all_said(c("x:none")), "0:Any()");
+    EXPECT_EQ(all_said(c("x:no_such")), "0:Any()");
+    EXPECT_EQ(all_said(c("x:more")), "0:All(Beside, Done 1 x:two)");
+    EXPECT_EQ(all_said(c("x:there")), "0:Beside");
+    EXPECT_EQ(all_said(c("x:not")), "0:Not(Done 1 x:two)");
+    // ...and by their own way: not one of the jar's is, and none that asks for something besides.
+    EXPECT_EQ(listed(criteria::of_advanced(trigger::kTick)),
+              (std::vector<u16>{c("x:done"), c("x:met"), c("x:no_such"), c("x:none")}));
+    EXPECT_EQ(listed(criteria::of_advanced(trigger::kLocation)), std::vector<u16>{c("x:not")});
+    const std::vector<u16> walked = listed(criteria::of_trigger(trigger::kTick));
+    for (const char* id : {"x:more", "x:there"})
+        EXPECT_TRUE(std::find(walked.begin(), walked.end(), c(id)) != walked.end()) << id;
+    EXPECT_TRUE(std::find(walked.begin(), walked.end(), c("x:done")) == walked.end());
+
+    // A player is to be asked once, and again when any of its advancements is another: made, met, taken back.
+    server::Advancements mine;
+    EXPECT_TRUE(mine.to_be_asked(trigger::kTick));
+    EXPECT_FALSE(mine.to_be_asked(trigger::kTick));
+    EXPECT_TRUE(mine.to_be_asked(trigger::kLocation));
+    EXPECT_EQ(mine.award(c("x:two"), 5), server::Advancements::Award::kMet);
+    EXPECT_TRUE(mine.to_be_asked(trigger::kTick) && !mine.to_be_asked(trigger::kTick) && mine.to_be_asked(trigger::kLocation));
+    EXPECT_EQ(mine.award(c("x:two"), 5), server::Advancements::Award::kNothing);
+    EXPECT_FALSE(mine.to_be_asked(trigger::kTick));
+    EXPECT_TRUE(mine.revoke(c("x:two")));
+    EXPECT_TRUE(mine.to_be_asked(trigger::kTick));
+    // (...any that one of them asks about: what takes itself back with every tick is none.)
+    EXPECT_EQ(mine.award(c("x:more"), 5), server::Advancements::Award::kDone);
+    EXPECT_FALSE(mine.to_be_asked(trigger::kTick));
+    EXPECT_EQ(mine.award(static_cast<u16>(advancement::criteria(advancement::find("minecraft:story/root")).first), 5),
+              server::Advancements::Award::kDone);
+    EXPECT_TRUE(mine.to_be_asked(trigger::kTick));
+}
+
+// A hundred and twenty-five criteria that each want one thing of the same villager, as a popular pack has them of a trade: it is
+// saved once, all of them are answered, and there is most of the purse left. Of what an empty purse was asked nothing is known.
+TEST_F(PackAdvancement, OneIsSavedOnceForAllThatAsk) {
+    struct Counted : LootWorld {
+        u32 times = 0;
+        bool entity_tag(u32 who, base::ByteBuf& out) override {
+            ++times;
+            const usize before = out.len;
+            return work->pay(cost::kSaved) && LootWorld::entity_tag(who, out) &&
+                   work->pay(static_cast<i64>(out.len - before) / 8);  // (as Game::Tables::Level does)
+        }
+    };
+    Counted level;
+    std::string offers;
+    for (u32 i = 0; i < 40; ++i)
+        offers +=
+            std::string(i ? "," : "") + "{buy:{id:'minecraft:emerald',count:" + std::to_string(i + 1) +
+            "},sell:{id:'minecraft:enchanted_book',count:1,components:{'minecraft:stored_enchantments':{'minecraft:mending':1}}}"
+            ",uses:0,maxUses:12,priceMultiplier:0.05f,xp:1}";
+    level.all[0].type = proto::gen::entity_type::kVillager;
+    level.all[0].tag =
+        "{VillagerData:{type:'minecraft:plains',profession:'minecraft:farmer',level:3},Offers:{Recipes:[" + offers + "]}}";
+    std::vector<LootCondition> asked;
+    for (u32 i = 0; i < 125; ++i) {
+        const std::vector<u8> tag =
+            tag_of("{type:'entity_properties',entity:'this',predicate:{nbt:\"{VillagerData:{profession:'minecraft:" +
+                   std::string(i % 5 ? "mason" : "farmer") + "',level:" + std::to_string(i % 3 + 1) + "}}\"}}");
+        nbt::Doc doc;
+        ASSERT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        std::string why;
+        ASSERT_TRUE(read_loot_condition(doc.root(), asked.emplace_back(), why)) << why;
+    }
+    Script script;
+    LootContext ctx{level, script.draws()};
+    ctx.of(LootTarget::kThis) = 0;
+    LootWork purse{kWorkOfTheGame};
+    level.work = &purse, level.keeps = true;
+    u32 yes = 0;
+    for (const LootCondition& c : asked) yes += holds(c, ctx);
+    EXPECT_EQ(yes, 8u);  // (every fifth is a farmer's, every third of those of level 3)
+    EXPECT_EQ(level.times, 1u);
+    EXPECT_FALSE(purse.spent);
+    EXPECT_GT(purse.left, kWorkOfTheGame / 2);
+    level.keeps = false;
+    EXPECT_TRUE(holds(asked[5], ctx) && holds(asked[5], ctx));  // (a command's level saves anew: things change as it goes)
+    EXPECT_EQ(level.times, 3u);
+    // (...and it is spent, whatever it says: what looks at `spent` is Game::Criteria::World::met_by.)
+    Counted another;
+    another.all[0] = level.all[0];
+    LootContext poor{another, script.draws()};
+    poor.of(LootTarget::kThis) = 0;
+    purse = {50}, another.work = &purse, another.keeps = true;
+    EXPECT_FALSE(holds(asked[5], poor));
+    EXPECT_TRUE(purse.spent);
 }
 
 // More criteria than a word has bits, and lists of them.

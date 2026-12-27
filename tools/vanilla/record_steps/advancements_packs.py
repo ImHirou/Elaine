@@ -45,7 +45,7 @@ def has(p, name: str, who: str) -> bool:
     asks = name.split(" ")
     met = f"{{{asks[1]}=true}}" if len(asks) > 1 else "true"
     said = told(p, f"execute if entity @a[name={who},advancements={{{asks[0]}={met}}}]")
-    return said[0].get("translate") == "commands.execute.conditional.pass"
+    return said[0].get("translate", "").startswith("commands.execute.conditional.pass")      # (..._count)
 
 
 def tree(p) -> list:
@@ -119,9 +119,21 @@ def gives(p) -> list:
     files["given"] = {"display": shown("given", background="x:a"), "criteria": {"a": {"trigger": "minecraft:inventory_changed", "conditions": {
         "items": [{"items": "minecraft:beacon"}]}}}, "rewards": {"function": "x:runs"}}
     files["chain"] = {"display": shown("chain", background="x:a"), "criteria": NEVER, "rewards": {"function": "x:chain"}}
+    files["parts"] = {"display": shown({"translate": "biome.minecraft.taiga", "extra": [" ", {"text": "Farmer", "bold": True}]}, background="x:a"), "criteria": NEVER}
+    files["words"] = {"display": shown(["one", " and ", {"text": "two", "color": "red"}], background="x:a"), "criteria": NEVER}
+
+    def one_of(item: str) -> dict:
+        return {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": f"minecraft:{item}"}]}]}
+    # Two that each give what the other one asks for, and take themselves back; and three that give what the next one asks for.
+    for item, given in (("dirt", "stone"), ("stone", "dirt"), ("flint", "clay_ball"), ("clay_ball", "brick"), ("brick", "bowl")):
+        rewards = {"loot": one_of(given)} | ({"function": f"x:{item}"} if item in ("dirt", "stone") else {})
+        files[item] = {"display": shown(item, background="x:a"), "rewards": rewards, "criteria": {"a": {"trigger": "minecraft:inventory_changed", "conditions": {
+            "items": [{"items": f"minecraft:{item}"}]}}}}
     put(p, advancements(files) | {
         "loot_table/coal": coal,
         "function/runs": ["scoreboard players add @s n 1", 'tellraw @a "it runs"', "say as it", "execute if entity @s[gamemode=creative] run scoreboard players add @s n 10"],
+        "function/dirt": ["clear @s dirt", "advancement revoke @s only x:dirt", "scoreboard players add @s n 100"],
+        "function/stone": ["clear @s stone", "advancement revoke @s only x:stone", "scoreboard players add @s n 1000"],
         "function/chain": ["scoreboard players add @s n 100", "advancement grant @s only x:runs", "scoreboard players add @s n 1000"]})
 
     def step(name: str, *lines: str) -> None:
@@ -137,9 +149,12 @@ def gives(p) -> list:
                            "chat": [m[1] for m in b.chat[tells:] if m[0] in ("system", "disguised")], "score": told(p, f"scoreboard players get {b.name} n"),
                            "recipes": sorted(len(k["added"]) for k in b.book_packets[books:] if k["added"])}))
     for name in files:
-        if name != "given":
+        if name not in ("given", "dirt", "stone", "flint", "clay_ball", "brick"):
             step(name, "advancement grant {0} only x:" + name)
     step("given", "give {0} beacon")
+    for item in ("dirt", "flint"):
+        step(f"one after another: {item}, by a command", f"give {{0}} {item}")
+        step(f"one after another: {item}, that is picked up", f"execute at {{0}} run summon item ~ ~ ~ {{{{Item:{{{{id:{item}}}}}}}}}")
     step("through a function", "advancement grant {0} only x:chain", "advancement revoke {0} only x:runs", "advancement grant {0} only x:runs")
     # One that takes itself back, with every tick: of so many ticks.
     put(p, {"advancement/tick": {"criteria": {"a": {"trigger": "minecraft:tick"}}, "rewards": {"function": "x:tick"}},

@@ -154,9 +154,16 @@ class Advancements {
     bool met(u32 criterion) const { return has(state_->words() + state_->met, criterion); }        // CriterionProgress.isDone
     // ...getObtained, in milliseconds: of one that is met.
     i64 met_at(u32 criterion) const { return state_->times()[criterion] >> kWithin; }
-    bool begun(u32 advancement) const;                             // AdvancementProgress.hasProgress
-    bool begun() const;                                            // ...of any
-    u64 listens() const { return state_->listens; }                // a bit a trigger: some criterion of it listens
+    bool begun(u32 advancement) const;               // AdvancementProgress.hasProgress
+    bool begun() const;                              // ...of any
+    u64 listens() const { return state_->listens; }  // a bit a trigger: some criterion of it listens
+    // Whether anything of it that some criterion asks about is another than when this was last asked of that trigger: before that
+    // whoever asks for nothing but advancements is answered as it was (criteria::of_advanced).
+    bool to_be_asked(u32 trigger) {
+        const u64 its = u64{1} << trigger, was = state_->other;
+        state_->other = was & ~its;
+        return (was & its) != 0;
+    }
     const advancement::Tables& of() const { return *state_->of; }  // whose numbers these are
 
     // PlayerAdvancements.award, but for what comes of it to others (Game::award_criterion): the criterion is met, and who
@@ -202,6 +209,7 @@ class Advancements {
         const advancement::Tables* of;
         std::shared_ptr<const packs::Advancements> keeps;  // ...if they are not the program's, for as long as this is there
         u64 listens;                                       // `listening` != 0, a bit a trigger
+        u64 other;                                         // to_be_asked, a bit a trigger
         u32 met, done, visible, changed, trees, at;        // where in words() each begins; `open` is the first
         u16 listening[trigger::kCount];                    // how many criteria of each trigger listen
         u16 tab;                                           // lastSelectedTab
@@ -226,7 +234,8 @@ class Advancements {
 
     static State* nobodys();  // everybody's who has none: read from every thread, and never written
     static State* made(const advancement::Tables& of);
-    void begin();  // nothing is met: all but the times, which are left as they are
+    void changes(u32 advancement);  // to_be_asked
+    void begin();                   // nothing is met: all but the times, which are left as they are
     bool is_none() const { return state_.get() == nobodys(); }
     explicit Advancements(State* of) : state_(of) {}
     struct Free {

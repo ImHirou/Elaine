@@ -107,8 +107,8 @@ struct Game::Criteria {
     static void avoid_vibration(Game& g, u32 pi);
     static void recipe_crafted(Game& g, u32 pi, RecipeNumber recipe, std::span<const ItemStack> ingredients);
     static void crafter_recipe_crafted(Game& g, u32 pi, RecipeNumber recipe, std::span<const ItemStack> ingredients);
-    static void fall_after_explosion(Game& g, u32 pi, const double (&from)[3],
-                                     u32 cause);  // (`cause`: the type of what blew up, which is gone by then; kNobody: nothing)
+    // (`cause`: what blew up, which is gone by then as a rule, or who called the blast; of no type: nothing.)
+    static void fall_after_explosion(Game& g, u32 pi, const double (&from)[3], const Victim& cause);
 
     // ---- INVENTORY_CHANGED, as a menu has it: whoever changes what a player has marks its menu (Game::kMenuDirty), or tells it,
     // and is done. Every look at the menu that is open (docs/conventions/menus.md) - or at the player's own beneath it: `own` -

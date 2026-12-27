@@ -14,9 +14,11 @@
 
 #include <bitset>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include "base/log.hpp"
 #include "entity/variants.hpp"
 #include "item/food.hpp"
 #include "item/tool.hpp"
@@ -55,14 +57,15 @@ struct Game::Criteria::World {
     bool use = false;              // of DEFAULT_BLOCK_USE: with what it was used is not told (LootContextParamSets.BLOCK_USE)
 
     // ---- what no row says. One event has one context for all that is asked in it, made when something is, and one purse: as
-    // much as a draw of the game's own (docs/conventions/mining-and-loot.md, "What it may cost").
+    // much as a draw of the game's own (docs/conventions/mining-and-loot.md, "What it may cost"). Nothing changes while its
+    // criteria are asked - what they award comes behind the last of them -, so whoever is wanted as NBT is saved once.
     mutable LootWork purse{kWorkOfTheGame};
-    mutable std::unique_ptr<Tables::Asked> made = nullptr;
+    mutable std::optional<Tables::Asked> made = std::nullopt;
     LootWork* work() const { return &purse; }
     LootContext& context() const {
         if (!made) {
-            made = std::make_unique<Tables::Asked>(g, Tables::kTheGame);
-            made->ctx.level.work = &purse;
+            made.emplace(g, Tables::kTheGame);
+            made->ctx.level.work = &purse, made->ctx.level.keeps = true;
             made->stands(pi, here);
         }
         return made->ctx;
@@ -110,6 +113,22 @@ struct Game::Criteria::World {
                    return std::any_of(has.begin(), has.end(),
                                       [&](const EffectFacts& f) { return f.id == e.effect && e.matches(f); });
                });
+    }
+
+    // Whether criterion `c` is met, of which `is` was found. Where the purse came to its end meanwhile that is no answer -
+    // neither the no it looks like nor the yes that `inverted` makes of it: it is met by none, and asked again with the next
+    // event. (What asks nothing of the purse is answered all the same.)
+    bool met_by(u32 c, bool is) const {
+        if (LIKELY(!purse.spent)) return is;
+        purse.spent = false;
+        if (std::exchange(g.unanswered_said_, true)) return false;
+        LOG_WARN(
+            "The advancements ask more of one minecraft:%s than this server has time for: %s of %s is not answered, and there "
+            "may "
+            "be others",
+            std::string(trigger::kNames[criteria::rows().criteria[c].trigger]).c_str(),
+            std::string(advancement::criterion_name(c)).c_str(), std::string(advancement::id(advancement::of(c))).c_str());
+        return false;
     }
 
     bool listening(u32 criterion) const { return g.players_[pi].records.advancements.listening(criterion); }
@@ -177,6 +196,12 @@ struct Game::Criteria::World {
             if (const u32 who = g.ents_.by_slot(slot); who != kNone && f(who)) return true;
         return false;
     }
+    bool has_made(u32 row, u32 advancement, bool is) const {
+        return row < g.players_.size() && g.players_[row].records.advancements.done(advancement) == is;
+    }
+    bool has_met(u32 row, u32 criterion, bool is) const {
+        return row < g.players_.size() && g.players_[row].records.advancements.met(criterion) == is;
+    }
     i32 fires(u32 row) const {  // LightningBolt.getBlocksSetOnFire
         for (const Bolt& b : g.bolts_)
             if (b.slot == g.ents_.slot[row]) return b.fires;
@@ -212,7 +237,17 @@ struct Game::Criteria::World {
     template <class Asks>
     void find(trigger::Trigger which, const Asks& asks, Met& met) const {
         for (const u16 c : criteria::of_trigger(which))
-            if (UNLIKELY(listening(c)) && asks(*this, criteria::terms_of(c)) && of_player(criteria::terms_of(c))) met.add(c);
+            if (UNLIKELY(listening(c)) && met_by(c, asks(*this, criteria::terms_of(c)) && of_player(criteria::terms_of(c))))
+                met.add(c);
+        find_advanced(which, met);
+    }
+    // (Those that ask for the player's advancements alone. A pack that collects something has thousands of them, each to be asked
+    // with every tick, and with nearly all of them nothing is new.)
+    void find_advanced(trigger::Trigger which, Met& met) const {
+        const std::span<const u16> all = criteria::of_advanced(which);
+        if (LIKELY(all.empty()) || LIKELY(!g.players_[pi].records.advancements.to_be_asked(which))) return;
+        for (const u16 c : all)
+            if (listening(c) && of_player(criteria::terms_of(c))) met.add(c);
     }
     template <class Asks>
     bool every(Terms terms, const Asks& asks) const {
@@ -236,11 +271,14 @@ struct Game::Criteria::World {
 // known who that is.
 //
 // Asked every tick of a spyglass that is held up, and to find out who is nearest is to look through up to a hundred blocks a
-// side. So what is asked first is whether there is anybody of such a type at all (Game::type_count has who lives; for anybody
-// else no criterion asks), and then whether the line meets one of them: where it does not, whoever is nearest is another.
+// side. So what is asked first is whether there is anybody of such a type at all (Game::type_count has who lives; of what does
+// not - an item, an arrow - nobody keeps count), and then whether the line meets one of them: where it does not, whoever is
+// nearest is another.
 bool Game::Criteria::World::looks_at(u32 row, u32 types) const {
     if (row >= g.players_.size()) return false;  // "if (!(entity instanceof ServerPlayer player)) return false"
-    if (LIKELY(!criteria::any_of_set(types, [&](u32 type) { return g.type_count(type) != 0; }))) return false;
+    if (LIKELY(!criteria::any_of_set(types,
+                                     [&](u32 type) { return g.type_count(type) != 0 || !gen::entity_type::kInfo[type].living; })))
+        return false;
     constexpr double kRange = 100.0;
     double view[3];
     g.look_of(row, g.ents_.head_yaw[row], view);  // (LivingEntity.getViewYRot(1): its head's)
@@ -425,17 +463,21 @@ void Game::Criteria::inventory_changed(Game& g, u32 pi, const ItemStack& changed
     // (Of a pack's: what else is asked of the stack that changed, how many slots have any, and of the player.)
     const auto rest = [&](u32 c) {
         const Terms terms = criteria::terms_of(c);
-        return criteria::of_inventory(c, all, w.work()) &&
-               std::all_of(
-                   terms.begin(), terms.end(),
-                   [&](const Term& t) { return t.field != field::kItem || criteria::of_stack(t.cond, changed, w.work()); }) &&
-               w.of_player(terms);
+        return w.met_by(c, criteria::of_inventory(c, all, w.work()) &&
+                               std::all_of(terms.begin(), terms.end(),
+                                           [&](const Term& t) {
+                                               return t.field != field::kItem || criteria::of_stack(t.cond, changed, w.work());
+                                           }) &&
+                               w.of_player(terms));
     };
     Met met;
     criteria::of_changed(changed, listening, rest, met);
-    if (whole)
+    if (whole) {
         for (const u16 c : criteria::of_trigger(trigger::kInventoryChanged))
-            if (listening(c) && criteria::of_inventory(c, all, w.work()) && w.of_player(criteria::terms_of(c))) met.add(c);
+            if (listening(c) && w.met_by(c, criteria::of_inventory(c, all, w.work()) && w.of_player(criteria::terms_of(c))))
+                met.add(c);
+        w.find_advanced(trigger::kInventoryChanged, met);
+    }
     World::award(g, pi, met);  // (`changed` is asked for no more: what follows may move it)
 }
 
@@ -456,7 +498,8 @@ void Game::Criteria::recipe_unlocked(Game& g, u32 pi, RecipeNumber recipe) {
     const World w{g, pi};
     Met met;
     for (const u16 c : criteria::of_recipe(place_in_the_jar(recipe), recipe_id(recipe)))
-        if (w.listening(c) && (LIKELY(!criteria::rows().criteria[c].asks) || w.of_player(criteria::terms_of(c)))) met.add(c);
+        if (w.listening(c) && (LIKELY(!criteria::rows().criteria[c].asks) || w.met_by(c, w.of_player(criteria::terms_of(c)))))
+            met.add(c);
     World::award(g, pi, met);
 }
 
@@ -573,10 +616,10 @@ void Game::Criteria::fall_from_height(Game& g, u32 pi, const double (&from)[3]) 
 void Game::Criteria::ride_entity_in_lava(Game& g, u32 pi, const double (&from)[3]) {
     World::each(g, pi, trigger::kRideEntityInLava, the_way(from));
 }
-void Game::Criteria::fall_after_explosion(Game& g, u32 pi, const double (&from)[3], u32 cause) {
+void Game::Criteria::fall_after_explosion(Game& g, u32 pi, const double (&from)[3], const Victim& cause) {
     World::each(g, pi, trigger::kFallAfterExplosion, [&](const World& w, const Term& t) {
         if (t.field != field::kCause) return of_way(w, t, from);
-        return cause != kNobody && criteria::of_gone(w, t.cond, cause);  // "if (cause == null) return false"
+        return cause.type != kNobody && of_victim(w, t.cond, cause);  // "if (cause == null) return false"
     });
 }
 void Game::Criteria::changed_dimension(Game& g, u32 pi, u8 from, u8 to) {

@@ -64,7 +64,7 @@ void Game::Packs::begin(Game& g) {
     if (g.info_.packs.library) g.library_ = g.info_.packs.library;
     finds(g);
     g.frame_recipes();
-    g.renumber_advancements();
+    g.renumber_advancements(advancement::kOwn);
     took(g);
 }
 
@@ -100,7 +100,8 @@ void Game::Packs::hear(Game& g, const PackWord& word) {
         const std::shared_ptr<const packs::Library> was = std::exchange(g.library_, word.library);
         finds(g);
         g.follow_recipes(was->recipes);
-        if (g.library_->advancements != was->advancements) g.renumber_advancements();
+        if (g.library_->advancements != was->advancements)
+            g.renumber_advancements(was->advancements ? was->advancements->tables : advancement::kOwn);
         g.packs_changed();
         const PackTaken taken{word.library->version};
         g.box_.send_as(kHub, MailKind::kPacks, taken);

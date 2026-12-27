@@ -227,7 +227,7 @@ void Advancements::begin() {
         std::fill(std::begin(s.listening), std::end(s.listening), u16{0});
         count(of.trigger_of, of.criteria, s.listening);
     }
-    s.listens = 0;
+    s.listens = 0, s.other = ~u64{0};
     for (u32 t = 0; t < trigger::kCount; ++t) s.listens |= u64{s.listening[t] != 0} << t;
     s.tab = advancement::kNone;
     s.buckets = 4;
@@ -315,6 +315,12 @@ bool Advancements::complete(u32 advancement) const {
     return true;
 }
 
+// (One that takes itself back with every tick is as a rule none that anybody asks about.)
+void Advancements::changes(u32 advancement) {
+    const u64* const about = state_->of->asks->asked_about;
+    if (UNLIKELY(about != nullptr) && has(about, advancement)) state_->other = ~u64{0};
+}
+
 Advancements::Award Advancements::award(u32 criterion, i64 now_ms, u32 nth) {
     if (UNLIKELY(is_none())) return Award::kNothing;  // (of a server without them: whoever asks for one has asked in vain)
     if (met(criterion)) return Award::kNothing;       // AdvancementProgress.grantProgress
@@ -322,6 +328,7 @@ Advancements::Award Advancements::award(u32 criterion, i64 now_ms, u32 nth) {
     u64* const words = s.words();
     const u32 a = s.of->advancement_of[criterion];
     set_bit(words + s.met, criterion);
+    changes(a);
     // (One that is among those that changed already keeps its place there, which its first has: the last of them says it,
     // `came`.)
     const i64 place = has(words + s.changed, a) ? 0 : std::min(nth, (1u << kWithin) - 1);
@@ -347,6 +354,7 @@ bool Advancements::revoke(u32 criterion) {
     u64* const words = s.words();
     const u32 a = s.of->advancement_of[criterion];
     clear_bit(words + s.met, criterion);
+    changes(a);
     set_bit(words + s.changed, a);
     // registerListeners: of one that is done all the same nobody listens; else whoever is not met - of one that was done until
     // now that is not this one alone.
@@ -659,24 +667,43 @@ bool Game::award_criterion(u32 pi, u32 criterion) {
 }
 
 // AdvancementRewards.grant, and what PlayerAdvancements.award says behind it.
+//
+// In a run a function is but queued there ("functions.execute", ExecutionContext), so what a command brought about is announced
+// ahead of what the command answers; outside of one it has been run by then, and speaks first. Whoever is announced behind
+// others that wait waits as well.
 void Game::reward_advancement(u32 pi, u32 advancement) {
-    const table::Row& row = tables().rows[advancement];
     const advancement::Reward reward = advancement::reward(advancement);
     give_experience_points(pi, reward.experience);
-    if (const packs::Advancements* const own = tables().packs; UNLIKELY(own != nullptr)) {
-        if (row.gives != advancement::kNone) {
-            const packs::Advancements::Gift& gift = own->gifts[row.gives];
-            if (!gift.loot.empty() || !gift.function.empty()) {  // (what follows is in vanilla's order there: give_reward)
-                rewards_owed_.push_back({ents_.handle(pi), static_cast<u16>(advancement)});
-                return;
-            }
-            give_reward(pi, advancement);
+    const packs::Advancements* const own = tables().packs;
+    if (LIKELY(own == nullptr)) {
+        if (reward.recipe != advancement::kNone) {
+            const RecipeNumber recipe = recipe_of_the_jar(reward.recipe);  // (kNoRecipe is none to award: byKey(...).ifPresent)
+            award_recipes(pi, {&recipe, 1});
         }
-    } else if (reward.recipe != advancement::kNone) {
-        const RecipeNumber recipe = recipe_of_the_jar(reward.recipe);  // (kNoRecipe is none to award: byKey(...).ifPresent)
-        award_recipes(pi, {&recipe, 1});
+        return announce_advancement(pi, advancement);
     }
-    announce_advancement(pi, advancement);
+    const u16 gives = tables().rows[advancement].gives;
+    const packs::Advancements::Gift* const gift = gives == advancement::kNone ? nullptr : &own->gifts[gives];
+    // (A recipe may award again, and that give the next: ten thousand calls inside one another, if a pack has it so.)
+    const bool at_once = !gift || (gift->loot.empty() && gift->function.empty() && recipes_depth_ < kDeepestReward);
+    const bool announces = !rewards_follow_ && (run_->running || run_->begun);
+    if (at_once && (announces || !owes_rewards())) {
+        ++recipes_depth_;
+        if (gift) award_recipes_of(pi, gift->recipes);
+        --recipes_depth_;
+        return announce_advancement(pi, advancement);
+    }
+    if (announces) announce_advancement(pi, advancement);
+    rewards_owed_.push_back({ents_.handle(pi), static_cast<u16>(advancement), announces});
+}
+
+// ServerPlayer.awardRecipesByKey: "this.server.getRecipeManager().byKey(id).ifPresent(...)"
+void Game::award_recipes_of(u32 pi, std::span<const std::string> ids) {
+    if (ids.empty()) return;
+    std::vector<RecipeNumber> recipes;
+    for (const std::string& id : ids)
+        if (const RecipeNumber recipe = find_recipe(id); recipe != kNoRecipe) recipes.push_back(recipe);
+    award_recipes(pi, recipes);
 }
 
 // "if (display.announceToChat() && getGameRules().get(SHOW_ADVANCEMENT_MESSAGES)) playerList.broadcastSystemMessage(
@@ -696,8 +723,11 @@ void Game::announce_advancement(u32 pi, u32 advancement) {
 void Game::give_reward(u32 pi, u32 advancement) {
     // (What a function brings about may be another library. This one is held until it is done.)
     const std::shared_ptr<const packs::Library> library = library_;
-    const packs::Advancements::Gift& gift = tables().packs->gifts[tables().rows[advancement].gives];
+    const u16 gives = tables().rows[advancement].gives;
+    if (gives == advancement::kNone) return;
+    const packs::Advancements::Gift& gift = tables().packs->gifts[gives];
     const entity::Handle who = ents_.handle(pi);
+    rewards_left_ -= kTableCosts * static_cast<i64>(gift.loot.size());
     std::vector<ItemStack> made;
     for (const LootTable& named : gift.loot) {
         const LootTable& table = named.name.empty() ? named : drawn_loot_table(library.get(), named.name);
@@ -721,40 +751,111 @@ void Game::give_reward(u32 pi, u32 advancement) {
                    ((random_float() - random_float()) * 0.7f + 1.0f) * 2.0f);
         changes = true;
     }
-    if (changes) tell_menu(pi);  // "player.containerMenu.broadcastChanges()"
-    if (!gift.recipes.empty()) {
-        std::vector<RecipeNumber> recipes;  // (awardRecipesByKey: "this.server.getRecipeManager().byKey(id).ifPresent")
-        for (const std::string& id : gift.recipes)
-            if (const RecipeNumber recipe = find_recipe(id); recipe != kNoRecipe) recipes.push_back(recipe);
-        award_recipes(pi, recipes);
-    }
+    // What a stack or a recipe awards is granted in the middle of this one, and all its function does is done, ahead of what
+    // this one gives next. False: the player is not here any more.
+    const auto follows = [&](auto&& awards) {
+        const bool before = std::exchange(rewards_follow_, true);
+        awards();
+        rewards_follow_ = before;
+        if (owes_rewards()) give_owed_rewards();
+        pi = ents_.resolve(who);
+        return pi < players_.size();
+    };
+    if (changes && !follows([&] { tell_menu(pi); })) return;  // "player.containerMenu.broadcastChanges()"
+    if (!gift.recipes.empty() && !follows([&] { award_recipes_of(pi, gift.recipes); })) return;
     if (gift.function.empty()) return;
-    if (const u32 now = ents_.resolve(who); now < players_.size()) {
-        cmd::Source source = source_of(now);
-        source.silent = true, source.level = cmd::kGamemasters;
-        run_functions(std::span<const std::string>(&gift.function, 1), source);
-    }
+    cmd::Source source = source_of(pi);
+    source.silent = true, source.level = cmd::kGamemasters;
+    const u64 before = run_->commands;
+    run_functions(std::span<const std::string>(&gift.function, 1), source);
+    rewards_left_ -= static_cast<i64>(run_->commands - before);
 }
 
 // Each in its order, with all that comes of it: what a function's commands award is given behind the command it happened in
 // (Run::command), by a call of this one inside of this one, which looks at no more than has come since.
 void Game::give_owed_rewards() {
-    const usize first = rewards_first_;
+    if (UNLIKELY(rewards_depth_ == kDeepestReward)) return;  // (whoever is further out has them behind what it is at)
+    const bool in_a_run = run_->running || run_->begun;
+    const usize first = rewards_first_, own = rewards_owed_.size();
+    const bool outermost = rewards_depth_++ == 0;
     for (usize i = first; i < rewards_owed_.size(); ++i) {
         const RewardOwed owed = rewards_owed_[i];
         const u32 pi = ents_.resolve(owed.who);
         if (pi >= players_.size()) continue;  // (it has left)
+        if (outermost && !in_a_run && i < own && !rewards_waited_) rewards_left_ = std::max(1, max_command_sequence_length_);
+        if (UNLIKELY(!in_a_run && rewards_left_ <= 0)) {
+            put_off_reward(owed);
+            continue;
+        }
+        --rewards_left_;
         rewards_first_ = rewards_owed_.size();
         give_reward(pi, owed.advancement);
-        if (const u32 now = ents_.resolve(owed.who); now < players_.size()) announce_advancement(now, owed.advancement);
+        if (const u32 now = ents_.resolve(owed.who); now < players_.size() && !owed.announced)
+            announce_advancement(now, owed.advancement);
         rewards_first_ = first;
     }
     rewards_owed_.resize(first);
+    --rewards_depth_;
 }
 
-void Game::renumber_advancements() {
+// (In the game of whoever has them: by its numbers.)
+void Game::put_off_reward(const RewardOwed& owed) {
+    if (tick_ms_ >= late_said_ms_) {
+        late_said_ms_ = tick_ms_ + 60'000;
+        LOG_WARN(
+            "What advancements give awards others, and so on: more than max_command_sequence_length (%d) allows in one tick. "
+            "%s and what is behind it %s",
+            max_command_sequence_length_, std::string(advancement::id(owed.advancement)).c_str(),
+            rewards_late_.size() < kMostLateRewards ? "wait for the next" : "are not given: too many wait");
+    }
+    if (rewards_late_.size() < kMostLateRewards) rewards_late_.push_back(owed);
+}
+void Game::give_late_rewards() {
+    // (What is owed besides has come since, and is behind these: its place is ahead of rewards_first_ for as long.)
+    const std::vector<RewardOwed> late = std::exchange(rewards_late_, {});
+    const usize first = std::exchange(rewards_first_, rewards_owed_.size());
+    rewards_owed_.insert(rewards_owed_.end(), late.begin(), late.end());
+    rewards_left_ = std::max(1, max_command_sequence_length_);
+    rewards_waited_ = true;
+    give_owed_rewards();
+    rewards_waited_ = false;
+    rewards_first_ = first;
+}
+void Game::take_late_rewards(u32 pi, std::vector<RewardOwed>& out) {
+    const entity::Handle who = ents_.handle(pi);
+    std::erase_if(rewards_late_, [&](const RewardOwed& r) { return r.who == who && (out.push_back(r), true); });
+}
+
+namespace {
+
+// The number an advancement of other tables has in this thread's; kNone: it is none of these.
+u32 number_now(const advancement::Tables& was, u32 advancement) {
+    const advancement::Tables* const now = std::exchange(advancement::t_tables, &was);
+    const std::string id(advancement::id(advancement));
+    advancement::t_tables = now;
+    return advancement::find(id);
+}
+
+}  // namespace
+
+// (Ahead of what makes its progress one of this game's tables: these are of the same as that.)
+void Game::bring_late_rewards(u32 pi, std::span<const RewardOwed> brought) {
+    const advancement::Tables& was = players_[pi].records.advancements.of();
+    for (const RewardOwed& r : brought)
+        if (const u32 a = number_now(was, r.advancement); a != advancement::kNone)
+            rewards_late_.push_back({ents_.handle(pi), static_cast<u16>(a), r.announced});
+}
+
+void Game::renumber_advancements(const advancement::Tables& was) {
     enters_any_block_ = Criteria::enters_any_block();
-    rewards_owed_.clear();  // (numbers of what is no more. There are none: whatever was owed was given before this loop began.)
+    unanswered_said_ = false;
+    // (What waits for this loop's tick; and what is owed yet of what came ahead of the library.)
+    for (std::vector<RewardOwed>* const all : {&rewards_late_, &rewards_owed_})
+        std::erase_if(*all, [&](RewardOwed& r) {
+            const u32 a = number_now(was, r.advancement);
+            r.advancement = static_cast<u16>(a);
+            return a == advancement::kNone;
+        });
     if (UNLIKELY(!has_.advancements)) return;
     for (Player& p : players_)
         if (p.records.advancements.renumber()) p.listens = p.records.advancements.listens();

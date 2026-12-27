@@ -825,19 +825,35 @@ struct EntityComponents final : Components {
     u32 who;
 };
 
-bool tag_matches(std::span<const u8> want, const base::ByteBuf& has) {  // NbtPredicate.matches(Tag)
-    nbt::Doc asked, actual;
-    return asked.parse(want, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-           actual.parse({has.data, has.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-           nbt::matches(asked.root(), actual.root(), true);
+bool tag_matches(LootLevel& level, std::span<const u8> want, const nbt::Doc* has) {  // NbtPredicate.matches(Tag)
+    nbt::Doc asked;
+    return has && level.work->pay(cost::kName + cost::of_bytes(want.size())) &&
+           asked.parse(want, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
+           nbt::matches(asked.root(), has->root(), true);
 }
 
 }  // namespace
 
+const nbt::Doc* LootLevel::saved(bool block, u32 who, BlockPos pos) {
+    if (keeps)
+        for (const auto& s : saved_)
+            if (s->block == block && s->who == who && s->pos == pos) return s->there ? &s->doc : nullptr;
+    if (!keeps) saved_.clear();
+    auto s = std::make_unique<Kept>();
+    s->block = block, s->who = who, s->pos = pos;
+    s->there = (block ? block_tag(pos, s->bytes) : entity_tag(who, s->bytes)) &&
+               s->doc.parse({s->bytes.data, s->bytes.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
+    // (What there was no money for is not known to be nothing.)
+    if (work->spent) return nullptr;
+    const Kept& now = *saved_.emplace_back(std::move(s));
+    return now.there ? &now.doc : nullptr;
+}
+const nbt::Doc* LootLevel::saved(u32 who) { return saved(false, who, {}); }
+const nbt::Doc* LootLevel::saved(BlockPos pos) { return saved(true, 0, pos); }
+
 bool BlockFilter::matches_entity(LootLevel& level, BlockPos pos, bool there) const {
     if (has_nbt) {
-        base::ByteBuf saved;
-        if (!there || !level.block_tag(pos, saved) || !tag_matches(nbt, saved)) return false;
+        if (!there || !tag_matches(level, nbt, level.saved(pos))) return false;
     }
     return components.empty() || (there && components.test(BlockComponents(level, pos), level.work));
 }
@@ -1231,10 +1247,7 @@ bool part_matches(const E::Part& p, LootLevel& level, const double* from, u32 wh
                 return its != has.end() && e.matches(*its);
             });
         }
-        case E::kNbt: {
-            base::ByteBuf saved;
-            return level.entity_tag(who, saved) && tag_matches(p.tag, saved);
-        }
+        case E::kNbt: return tag_matches(level, p.tag, level.saved(who));
         case E::kFlags: return flags_match(p, level.flags(who));
         case E::kEquipment:
             return level.flags(who).living && std::all_of(p.equipment.begin(), p.equipment.end(), [&](const auto& e) {

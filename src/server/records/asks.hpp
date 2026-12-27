@@ -9,6 +9,7 @@
 // a cow that is young and is called Bess is two rows and a name.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -59,9 +60,10 @@ struct Made {
     std::vector<std::string_view> names;  // ...over them
     std::vector<table::Term> terms;
     std::vector<table::Criterion> criteria;
-    std::vector<u32> trigger_first, item_first, biome_first, recipe_first;
-    std::vector<u16> of_trigger, of_item, of_biome, of_any_item, of_named_recipe;
+    std::vector<u32> trigger_first, item_first, biome_first, recipe_first, advanced_first;
+    std::vector<u16> of_trigger, of_item, of_biome, of_any_item, of_named_recipe, of_advanced;
     std::vector<std::string_view> recipes;
+    std::vector<u64> asked_about;
     Beside beside;
 };
 
@@ -104,8 +106,12 @@ class Maker {
 
     // All that were read, by the numbers they have: rows, and the ways each is found by. `hashes`: of each criterion
     // PlayerAdvancements$TriggerInstanceKey.hashCode, `ranks` its advancement's place among all by id - between them the order in
-    // which vanilla comes upon them (gen_criteria.vanilla_order). False, with `why`: they are more than rows can be.
-    bool finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::span<const u16> ranks, Made& out, std::string& why);
+    // which vanilla comes upon them (gen_criteria.vanilla_order). `number`: what number an advancement has by its name - or its
+    // criterion of that name, if one is given -, kNobody: there is none; without it there is none at all. False, with
+    // `why`: they are more than rows can be.
+    using Number = std::function<u32(std::string_view advancement, const std::string* criterion)>;
+    bool finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::span<const u16> ranks, Made& out, std::string& why,
+                const Number& number = {});
 
     // The loot tables that player_generates_container_loot asks of by name.
     const std::set<std::string>& tables_named() const { return tables_; }
@@ -147,7 +153,8 @@ class Maker {
     u32 set_of(std::vector<u32> members);  // kNever: of nothing
     u32 of_set(u32 kind, std::vector<u32> members, u32 n = 0, u32 b = 0);
     u32 range(const Bounds& b, bool square = false);
-    u32 named(std::string_view name);
+    u32 called(std::string_view name);  // its place in Made::called
+    u32 named(std::string_view name) { return cond(cond::kNamed, 0, called(name)); }
     u32 fold(LootCondition&& c, bool of_place);
     u32 fold(EntityFilter&& f);
     u32 fold(ItemFilter&& f);

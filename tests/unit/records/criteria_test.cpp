@@ -104,6 +104,8 @@ struct World {
         return found == all[row].worn.end() ? nothing : found->second;
     }
     bool in_biome(u32 row, u32 set) const { return criteria::in(set, all[row].biome); }
+    bool has_made(u32, u32, bool) const { return false; }
+    bool has_met(u32, u32, bool) const { return false; }
     bool in_structure(u32 row, u32 set) const { return criteria::in(set, all[row].structure); }
     bool stands_on(u32 row, u32 set) const { return criteria::in(set, all[row].stands_on); }
     u32 vehicle(u32 row) const { return all[row].vehicle; }

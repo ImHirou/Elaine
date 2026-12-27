@@ -65,7 +65,35 @@ struct Game::TableWaits::State {
 
 // ---------------------------------------------------------------------------- the level
 
-struct Game::Tables::Level final : LootLevel {
+namespace {
+
+// The memory of the last T that went is the next one's: what a player's criteria are asked in is made once an event, and that is
+// once a tick where a pack wants it so.
+template <class T>
+struct OneKept {
+    static void* operator new(usize bytes) {
+        void* const its = std::exchange(kept().at, nullptr);
+        return its ? its : ::operator new(bytes);
+    }
+    static void operator delete(void* at) {
+        if (kept().at) return ::operator delete(at);
+        kept().at = at;
+    }
+
+  private:
+    struct Kept {
+        void* at = nullptr;
+        ~Kept() { ::operator delete(at); }
+    };
+    static Kept& kept() {
+        static thread_local Kept mine;
+        return mine;
+    }
+};
+
+}  // namespace
+
+struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
     // `line`: it is paid by the line that asks, together with all else it asks (Budget); else by itself, as a draw of the game's
     // own.
     Level(Game& game, bool line) : g(game) {
@@ -533,7 +561,7 @@ bool Game::Tables::Level::component_of(u32 who, u32 type, base::ByteBuf& value) 
 
 // ---------------------------------------------------------------------------- a context
 
-struct Game::Tables::Asked::Source {
+struct Game::Tables::Asked::Source : OneKept<Game::Tables::Asked::Source> {
     Game& g;
     enum By : u8 { kLevel, kSequence, kSeed } by = kLevel;
     Shared::Taken taken;  // kSequence: as it was when it was taken out
@@ -543,7 +571,7 @@ struct Game::Tables::Asked::Source {
 
 Game::Tables::Asked::Asked(Game& game, Payer payer)
     : level_(std::make_unique<Level>(game, payer == kTheLine)),
-      source_(new Source{game, Source::kLevel, {}}),
+      source_(new Source{{}, game, Source::kLevel, {}}),
       outer_(std::exchange(game.loot_work_, level_->work)),  // (a selector in a text it resolves asks conditions too)
       ctx{*level_,
           {source_.get(),

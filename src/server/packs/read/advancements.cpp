@@ -55,6 +55,7 @@ struct Model {
     bool shown = false;
     Advancements::Shown texts;
     std::vector<u8> icon;
+    bool bare_icon = false;  // ...without the components it has in the file
     std::string background;
     u8 flags = 0;  // gen::kFrame, kHidden, kAnnounced
     u32 wire_flags = 0;
@@ -176,26 +177,24 @@ bool has_unread(const Resources& files) {
 
 // ItemStackTemplate.CODEC. (Of one with a component that this server cannot read yet, or that may name what it does not, the item
 // is shown without any: that is not the pack's mistake.)
-bool read_icon(const Reading& r, Record& d, std::string_view id, std::vector<u8>& out) {
+bool read_icon(const Reading& r, Record& d, std::vector<u8>& out, bool& plain) {
     const nbt::Tag tag = d.tag("icon");
     if (!tag) return d.no("No key icon");
     base::ByteBuf wire;
     item::Verdict v = item::template_from_nbt(tag, wire);
     if (v != item::Verdict::kOk && tag.type == nbt::kCompound && tag.get("components") &&
         (v == item::Verdict::kUnsupported || has_unread(r.files))) {
-        base::ByteBuf plain;
-        nbt::Writer w(plain);
+        base::ByteBuf bare;
+        nbt::Writer w(bare);
         w.root(nbt::kCompound);
         w.put_string_raw("id", tag.get("id").type == nbt::kString ? tag.get("id").str() : std::string_view());
         if (const nbt::Tag count = tag.get("count"); count.numeric()) w.put_int("count", count.as_int());
         w.end_compound();
         nbt::Doc doc;
         wire.clear();
-        if (doc.parse({plain.data, plain.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+        if (doc.parse({bare.data, bare.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
             v = item::template_from_nbt(doc.root(), wire);
-        if (v == item::Verdict::kOk)
-            LOG_WARN("The icon of the advancement %.*s has a component that this server does not read yet: it is shown without",
-                     static_cast<int>(id.size()), id.data());
+        plain = v == item::Verdict::kOk;
     }
     if (v != item::Verdict::kOk) return d.no("Not an item: icon");
     out.assign(wire.data, wire.data + wire.len);
@@ -204,7 +203,7 @@ bool read_icon(const Reading& r, Record& d, std::string_view id, std::vector<u8>
 
 void read_display(const Reading& r, Record& d, Model& m) {
     m.shown = true;
-    if (!read_icon(r, d, m.id, m.icon) || !read_text(d, "title", m.texts.title) ||
+    if (!read_icon(r, d, m.icon, m.bare_icon) || !read_text(d, "title", m.texts.title) ||
         !read_text(d, "description", m.texts.description))
         return;
     m.background = d.id_or("background", "");
@@ -669,8 +668,16 @@ bool put_together(std::vector<Model>&& all, criteria::Maker& maker, Advancements
     if (told + out.bytes.size() > kMostToTell)
         return no("All advancements together are " + std::to_string((told + out.bytes.size()) >> 10) +
                   " KiB: more than a client can be told at once");
-    out.by_id = std::move(by_id);
-    if (!maker.finish(std::move(asked), hashes, ranks, out.asks, why)) return false;
+    const auto number = [&](std::string_view id, const std::string* criterion) -> u32 {
+        const u32 a = find(id);
+        if (a == kNone) return criteria::kNobody;
+        if (!criterion) return a;
+        const std::vector<std::string>& names = all[a].names;
+        const auto at = std::find(names.begin(), names.end(), *criterion);
+        return at == names.end() ? criteria::kNobody : out.rows[a].first + static_cast<u32>(at - names.begin());
+    };
+    if (!maker.finish(std::move(asked), hashes, ranks, out.asks, why, number)) return false;
+    out.by_id = std::move(by_id);  // (behind the last who asks `find`)
 
     out.names.assign(out.distinct.begin(), out.distinct.end());
     advancement::Tables& t = out.tables;
@@ -690,7 +697,8 @@ bool put_together(std::vector<Model>&& all, criteria::Maker& maker, Advancements
 
 // (Behind the loot tables and the predicates, which `out` has by now: a condition and a reward may name one.)
 void read_advancements(const Reading& r, Library& out) {
-    if (!r.wants(kFolder)) {
+    // (Tags of packs change what the jar's own ask for: "any of #minecraft:planks".)
+    if (!r.wants(kFolder) && !r.changed_tags) {
         if (r.wants(kRecipes)) ask_for_recipes(r);
         return;
     }
@@ -721,7 +729,8 @@ void read_advancements(const Reading& r, Library& out) {
         const std::string_view path = file.substr(space + 1);
         return kind_of(path, nullptr, nullptr, &read) && !read && !r.files.stack(file.substr(0, space), path).empty();
     };
-    u32 left = 0;
+    // (The log names so many of a sort, and says how many there are: a pack has thousands, and a reload comes often.)
+    u32 left = 0, bare = 0, nowhere = 0;
     criteria::Maker maker(
         &out, r.files.may(), [](const void* ctx, std::string_view id) { return static_cast<const RecipeNames*>(ctx)->has(id); },
         &recipes);
@@ -729,12 +738,17 @@ void read_advancements(const Reading& r, Library& out) {
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Model m;
         Lacks lacks;
-        if (!read_one(r, e, out, maker, m, lacks, why)) {
+        const bool good = read_one(r, e, out, maker, m, lacks, why);
+        const std::vector<u32> never = maker.structures_not_kept();  // (of this one, whatever becomes of it)
+        if (!good) {
             if (!not_read_yet(lacks)) return false;
             if (++left <= kNamed) LOG_WARN("The advancement %s is left out: %s", m.id.c_str(), why.c_str());
             return true;
         }
-        if (const std::vector<u32> never = maker.structures_not_kept(); !never.empty() && !e.own)
+        if (m.bare_icon && ++bare <= kNamed)
+            LOG_WARN("The icon of the advancement %s has a component that this server does not read yet: it is shown without",
+                     m.id.c_str());
+        if (!never.empty() && !e.own && ++nowhere <= kNamed)
             LOG_WARN(
                 "The advancement %s asks whether somebody is in %s: this server keeps nothing of where that is yet, and says no",
                 m.id.c_str(), std::string(worldgen::structure_name(never[0])).c_str());
@@ -742,6 +756,8 @@ void read_advancements(const Reading& r, Library& out) {
         return true;
     });
     if (left) LOG_WARN("%u advancements of data packs name what this server does not read yet, and are left out", left);
+    if (bare > kNamed) LOG_WARN("%u advancements have an icon that is shown without its components", bare);
+    if (nowhere > kNamed) LOG_WARN("%u advancements ask for structures of which this server keeps nothing yet", nowhere);
     if (r.files.may().over()) return;
     for (const Model& m : all) {
         for (const LootTable& t : m.gift.loot)

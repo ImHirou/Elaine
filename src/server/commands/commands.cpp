@@ -3247,7 +3247,10 @@ struct Game::Commands {
     // (What it gives is given there and then: it is announced ahead of what the line answers. A function that it gives comes
     // behind the line, in its run, so the row stays the player's. Of a line that is no part of a run Game::act gives it.)
     static bool award(Game& g, u32 pi, u32 criterion) {
-        if (!g.award_criterion(pi, criterion)) return false;
+        const bool before = std::exchange(g.rewards_follow_, true);
+        const bool met = g.award_criterion(pi, criterion);
+        g.rewards_follow_ = before;
+        if (!met) return false;
         if (g.owes_rewards() && (g.run_->running || g.run_->begun)) g.give_owed_rewards();
         return true;
     }

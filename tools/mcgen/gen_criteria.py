@@ -113,7 +113,7 @@ CONDS = {
     "Direct": 4, "Vehicle": 4, "Passenger": 5, "StandsOn": 5, "BlockAt": 5,
     "Biome": 6, "BiomeAt": 6, "SmokeAt": 7, "Structure": 8, "LooksAt": 9,
     # (...and those that only a data pack has: server/records/asks.cpp)
-    "DamageType": 0, "IsDirect": 0, "Taken": 0, "Named": 1, "Cause": 4, "Beside": 10,
+    "DamageType": 0, "IsDirect": 0, "Taken": 0, "Named": 1, "Cause": 4, "Done": 1, "Met": 1, "Beside": 10,
 }
 SLOTS = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"]     # EquipmentSlot (gen.EQUIPMENT_SLOTS)
 DIMENSIONS = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]      # server::kDimensions
@@ -798,6 +798,7 @@ namespace field {{
 //                  kFar with `n` 3 and 4: along x, along z. kDamageType: the type of what hit is of set `a`, or not, as `n` says.
 //                  kIsDirect: whoever is behind the hit dealt it, or not, as `n` says. kTaken: what came of it is in range `a`.
 //                  kCause: who is behind it is as condition `a` says. kNamed: the recipe or the table is called names[`a`].
+//                  kDone: of a player, who has made advancement `a`, or not, as `n` says. kMet: ...met criterion `a`, or not.
 //                  kBeside: what no row can say, the `a`th of its sort: asked of what its codec made of it.
 namespace cond {
 """, "".join(f"inline constexpr unsigned char k{k} = {i};\n" for i, k in enumerate(CONDS)),

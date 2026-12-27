@@ -78,6 +78,11 @@ struct Rows {
     std::span<const std::string_view> recipes = {};
     const u32* recipe_first = nullptr;
     const u16* of_named_recipe = nullptr;
+    // ...those that ask nothing but which advancements the player has, by the trigger; null: there are none (none of the jar's).
+    // Whether they are met can change with its advancements alone, so until then they are asked once (Advancements::to_be_asked).
+    const u64* asked_about = nullptr;  // a bit an advancement: some criterion asks whether somebody has made it
+    const u32* advanced_first = nullptr;
+    const u16* of_advanced = nullptr;
     u32 entered = 0;  // a set: the states any criterion of enter_block asks for
     const Beside* beside = nullptr;
 };
@@ -202,6 +207,9 @@ bool of_entity(const World& w, u32 which, u32 row) {
                 const i32 lit = w.fires(row);
                 return lit >= 0 && within(c.a, static_cast<double>(lit));
             }
+            // PlayerPredicate.AdvancementDonePredicate, AdvancementCriterionsPredicate: of a player
+            case cond::kDone: return w.has_made(row, c.a, c.n != 0);
+            case cond::kMet: return w.has_met(row, c.a, c.n != 0);
             case cond::kBeside: return w.beside(c.a, row);
             default: return false;
         }
@@ -295,6 +303,12 @@ inline std::span<const u16> of_item(u32 item) {
 inline std::span<const u16> of_biome(u32 biome) {
     const Rows& r = rows();
     return {r.of_biome + r.biome_first[biome], r.of_biome + r.biome_first[biome + 1]};
+}
+// ...of any, those that ask for the player's advancements alone.
+inline std::span<const u16> of_advanced(u32 trigger) {
+    const Rows& r = rows();
+    if (LIKELY(!r.of_advanced)) return {};
+    return {r.of_advanced + r.advanced_first[trigger], r.of_advanced + r.advanced_first[trigger + 1]};
 }
 // ...of recipe_unlocked, by the recipe: its number, or what it is called.
 std::span<const u16> of_recipe(u32 recipe, std::string_view id);
