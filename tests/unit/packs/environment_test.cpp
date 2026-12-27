@@ -9,9 +9,11 @@
 #include "numbers.hpp"
 #include "oracle.hpp"
 #include "server/clock.hpp"
+#include "server/dimensions.hpp"
 #include "server/packs/environment.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
+#include "server/packs/tags.hpp"
 
 #include PROTO_GEN_BIOMES_HPP
 #include PROTO_GEN_BLOCK_INFO_HPP
@@ -377,6 +379,110 @@ TEST_F(PackNumbers, AnEnvironmentOfABiome) {
     EXPECT_FALSE(same_value(at::kGameplayBedRule, rule, level.here.value(at::kGameplayBedRule, a)));
 }
 
+// KeyframeTrack.validateKeyframes begins to count with the last one's tick: three are taken on one, but not where they are all.
+TEST_F(PackNumbers, ThreeKeyframesOfOneTick) {
+    const auto keys = [](std::initializer_list<int> ticks) {
+        std::string out;
+        for (const int t : ticks)
+            out += (out.empty() ? "" : ",") + ("{\"ticks\":" + std::to_string(t)) + ",\"value\":" + (t == 5 ? "true}" : "false}");
+        return "x/timeline/a.json={\"clock\":\"overworld\",\"tracks\":{\"gameplay/monsters_burn\":" + track(out) + "}}";
+    };
+    for (const auto& ticks : {std::initializer_list<int>{5}, {5, 5}, {0, 5, 5, 5}, {5, 5, 5, 9}, {0, 5, 5, 5, 9, 9, 9}}) {
+        put("a", {keys(ticks)});
+        const Read of(*this, {"a"});
+        EXPECT_EQ(of.first(), "") << keys(ticks);
+        ASSERT_TRUE(of.made.environment);
+        EXPECT_EQ(of.made.environment->timelines.back().tracks.at(0).keyframes.size(), ticks.size());
+    }
+    for (const auto& ticks : {std::initializer_list<int>{5, 5, 5}, {0, 5, 5, 5, 5}, {5, 5, 9, 5}}) {
+        put("a", {keys(ticks)});
+        EXPECT_NE(Read(*this, {"a"}).first(), "") << keys(ticks);
+    }
+}
+
+// Which packs have a game go the general way: one that says something of a type or a timeline, or which timelines a type has. Not
+// one that puts a block into a tag that a type names, nor one that only brings a clock.
+TEST_F(PackNumbers, WhatIsBeyondTheRows) {
+    const auto beyond = [this](const Strings& files) {
+        put("a", files);
+        const auto registries = run({"a"});
+        const Resources laid_ = laid({"a"});
+        Problems problems(laid_);
+        const Numbers numbers;
+        const Compilation lines;
+        const std::shared_ptr<const proto::Tags> tags = read_tags(&laid_, numbers, nullptr);
+        Reading r{laid_, numbers, problems, lines};
+        r.changed_tags = tags.get();
+        Once made;
+        read_environment(r, made);
+        EXPECT_TRUE(problems.none());
+        return made.environment && made.environment->beyond_the_rows;
+    };
+    EXPECT_FALSE(beyond({"minecraft/tags/block/infiniburn_nether.json={\"values\":[\"stone\"]}"}));
+    EXPECT_FALSE(beyond({"x/world_clock/a.json={}"}));
+    EXPECT_TRUE(beyond({"minecraft/tags/timeline/in_nether.json={\"values\":[\"day\"]}"}));
+    EXPECT_TRUE(beyond({"x/timeline/a.json={\"clock\":\"overworld\"}"}));
+}
+
+// A nether with a sky and no roof has weather, and it is the overworld's: one game advances it, as often as there are levels that
+// do.
+TEST_F(PackNumbers, OneWeatherForAllThatHaveAny) {
+    EXPECT_EQ(server::weather_owner(), server::kOverworldDimension);
+    EXPECT_EQ(server::weathers(), 1u);
+    put("sky", {"minecraft/dimension_type/the_nether.json=" + type_of("", "256", "0")});
+    {
+        const Read of(*this, {"sky"});
+        ASSERT_EQ(of.first(), "");
+        EXPECT_TRUE(server::can_have_weather(server::kNetherDimension));
+        EXPECT_EQ(server::weather_owner(), server::kOverworldDimension);
+        EXPECT_EQ(server::weathers(), 2u);
+        EXPECT_EQ(server::weathers(server::DimensionSet(1)), 1u);
+    }
+    std::string roofed = type_of("");
+    roofed.replace(roofed.find("\"has_ceiling\":false"), 19, "\"has_ceiling\":true");
+    put("roof", {"minecraft/dimension_type/overworld.json=" + roofed});
+    {
+        const Read of(*this, {"sky", "roof"});
+        ASSERT_EQ(of.first(), "");
+        EXPECT_EQ(server::weather_owner(), server::kNetherDimension);
+        EXPECT_EQ(server::weather_owner(server::DimensionSet(1)), server::kDimensionCount);
+    }
+    EXPECT_EQ(server::weathers(), 1u);
+}
+
+// A list that a thousand tracks append to is what they say, in their order, whoever holds what was there; and who asks is told
+// what it costs before anything is copied.
+TEST_F(PackNumbers, AListOfManyTracksIsAppendedTo) {
+    const auto particles = [](int n, double probability) {
+        std::string out;
+        for (int i = 0; i < n; ++i)
+            out += (i ? "," : "") + ("{\"particle\":{\"type\":\"ash\"},\"probability\":" + std::to_string(probability)) + "}";
+        return "[" + out + "]";
+    };
+    std::string named;
+    for (int i = 0; i < 200; ++i) named += std::string(i ? "," : "") + "\"x:a\"";
+    put("a", {"x/timeline/a.json={\"clock\":\"overworld\",\"tracks\":{\"visual/ambient_particles\":" +
+                  track("{\"ticks\":0,\"value\":" + particles(100, 0.25) + "}", ",\"modifier\":\"append\"") + "}}",
+              "x/dimension_type/mine.json=" + type_of(",\"attributes\":{\"visual/ambient_particles\":" + particles(2, 0.5) +
+                                                      "},\"timelines\":[" + named + "]")});
+    const Read of(*this, {"a"});
+    ASSERT_EQ(of.first(), "");
+    const u32 type = reg::dimension_type::kCount;
+    Level level(type, of.made.environment, false);
+    for (int again = 0; again < 2; ++again) {
+        level.at_time(again);
+        const AttributeValue all = level.here.value(at::kVisualAmbientParticles);
+        ASSERT_TRUE(all.thing);
+        ASSERT_EQ(all.thing->particles.size(), 2u + 200 * 100);
+        EXPECT_EQ(all.thing->particles[1].probability, 0.5f);
+        EXPECT_EQ(all.thing->particles[2].probability, 0.25f);
+    }
+    // (The file's own list is what it was.)
+    EXPECT_EQ(of.made.environment->types[type].attributes.find(at::kVisualAmbientParticles)->thing->particles.size(), 2u);
+    EXPECT_GE(level.here.cost(at::kVisualAmbientParticles), 200u * 100);
+    EXPECT_LE(level.here.cost(at::kGameplayMonstersBurn), 8u);
+}
+
 // What is wrong is named as vanilla names it. (Of a dimension's type the server does not start; of a timeline it is left out.)
 TEST_F(PackNumbers, WhatIsWrongOfAnEnvironment) {
     const auto timeline = [](const std::string& more) { return "x/timeline/a.json={\"clock\":\"overworld\"" + more + "}"; };
@@ -405,6 +511,7 @@ TEST_F(PackNumbers, WhatIsWrongOfAnEnvironment) {
         {"x/dimension_type/a.json=" + type_of("", "4064", "-2016"), "min_y + height cannot be higher than: 2032"},
         {"x/dimension_type/a.json=" + type_of(",\"timelines\":\"x:none\""),
          "Failed to get element x:none from registry minecraft:timeline"},
+        {"minecraft/dimension_type/overworld_caves.json=" + type_of("", "576"), ""},  // (no dimension's)
         {"minecraft/dimension_type/overworld.json=" + type_of("", "576"),
          "A dimension that lies from -64 to 512: this server has it from -64 to 320 alone, so far"},
     };

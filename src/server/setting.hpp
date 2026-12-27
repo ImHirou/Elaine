@@ -100,7 +100,8 @@ enum class Setting : u8 {
     // every twentieth tick (MailKind::kClockSync), for a game that fell behind.
     kClock,
     // The weather: SetHeader, then a WeatherWord - `/weather` (MinecraftServer.setWeatherParameters).
-    // The game that has weather (can_have_weather) takes it; the others have none to set.
+    // The games that can have weather (can_have_weather) take it; the others have none to set. Where that is more than one, the
+    // one that advances it (weather_owner) says so too when it turns.
     kWeather,
     // Who may come in (server/access.hpp: what follows the SetHeader of each). The hub writes the files, and puts out who is in
     // another dimension than the one the command was typed in.

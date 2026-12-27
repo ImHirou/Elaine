@@ -47,7 +47,8 @@ struct AttributeTrack {
     };
     u32 attribute = 0;
     Ease ease;
-    std::vector<Keyframe> keyframes;  // never empty; in order, no more than two of one tick
+    std::vector<Keyframe> keyframes;  // never empty; in order
+    u64 heaviest = 0;                 // the most that weight_of makes of an argument
 };
 struct TimelineTracks {
     u32 clock = 0;
@@ -94,6 +95,8 @@ struct AttributeValue {
 };
 AttributeValue default_value(u32 attribute);  // EnvironmentAttribute.defaultValue
 void apply(const AttributeWord& word, AttributeValue& subject);
+// What a word holds that is copied with it, where that is no number: some fifty nanoseconds each.
+u64 weight_of(const AttributeWord& word);
 // "value.equals(actual)": floats by their bits. (Of what spawns, which no record is, never.)
 bool same_value(u32 attribute, const AttributeValue& a, const AttributeValue& b);
 AttributeValue value_of(const AttributeWord& word);  // what an override makes of anything
@@ -122,6 +125,8 @@ class Surroundings {
     // for what spawns (isFullResolutionBiomes) -, and else it is not looked at.
     bool by_biome(u32 attribute) const { return of_[attribute].by_biome; }
     AttributeValue value(u32 attribute, u32 biome = ~0u);
+    // What that is to work out at the most, in units of LootWork: for whoever asks because a line of a stranger's says so.
+    u64 cost(u32 attribute, u32 biome = ~0u) const;
     // ...of a number, and of what is `whole`.
     float number(u32 attribute, u32 biome = ~0u);
     i32 whole(u32 attribute, u32 biome = ~0u);
@@ -142,6 +147,7 @@ class Surroundings {
         u32 cached_at = 0;
         std::vector<Track> tracks;  // those from `behind` on come behind the weather
         u32 behind = 0;
+        u64 cost = 0;        // of the tracks
         AttributeValue now;  // where no biome has a say: of the tick `cached_at`
     };
     void work_out(u32 attribute, u32 biome, AttributeValue& out);
