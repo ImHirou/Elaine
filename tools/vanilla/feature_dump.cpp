@@ -142,9 +142,8 @@ int main(int argc, char** argv) {
     }
     if (const char* pack = std::getenv("WORLDGEN_PACK"); pack && !with_pack(pack)) return 1;
     const i64 seed = std::strtoll(argv[1], nullptr, 10);
-    std::vector<u8> only;
+    std::set<std::string> names;  // (none: all of them)
     if (argc == 5) {
-        std::set<std::string> names;
         std::FILE* f = std::fopen(argv[4], "r");
         if (!f) {
             std::fprintf(stderr, "cannot read %s\n", argv[4]);
@@ -156,14 +155,9 @@ int main(int argc, char** argv) {
             if (!name.empty()) names.insert(name);
         }
         std::fclose(f);
-        // (A place in kStepPlaced: a feature of two presets has one in each, and is counted once.)
-        only.resize(std::size(ft::kStepPlaced));
         std::set<std::string> found_names;
-        for (u32 slot = 0; slot < only.size(); ++slot) {
-            const std::string name(path_of(ft::kPlacedNames[ft::kStepPlaced[slot]]));
-            only[slot] = names.count(name) != 0;
-            if (only[slot]) found_names.insert(name);
-        }
+        for (const u16 placed : ft::kStepRows)
+            if (std::string name(path_of(ft::kPlacedNames[placed])); names.count(name)) found_names.insert(std::move(name));
         const usize found = found_names.size();
         if (found != names.size()) {
             std::fprintf(stderr, "%s names %zu features, %zu of them features of a biome\n", argv[4], names.size(), found);
@@ -178,6 +172,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     NoiseGenerator generator(seed, structures ? ~u64{0} : 0, preset);
+    std::vector<u8> only;
+    if (!names.empty())
+        for (const u16 placed : generator.world().generation().features->slots())
+            only.push_back(names.count(std::string(path_of(ft::kPlacedNames[placed]))) != 0);
     const i32 min_y = generator.world().level_min_y();
     const u32 sections = generator.world().level_sections();
     // What starts in a square of chunks, made when a chunk within reach of it is first named.

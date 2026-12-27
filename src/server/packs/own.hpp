@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "base/types.hpp"
+#include "server/packs/files.hpp"
 
 namespace server::packs {
 
@@ -40,6 +41,10 @@ struct OwnFiles {
     std::vector<One> all;                  // sorted by name
     std::unique_ptr<char[]> names, texts;  // what these are views of
 };
+
+// A pack that lies in the jar's own and holds a feature (data/minecraft/datapacks/<id>/): its files, by their paths from its root
+// on. Of those whose feature this server has (kFeaturesThereAre, metadata.hpp); of another nothing.
+PackFiles::Texts feature_files(std::string_view id);
 
 class OwnPack {
   public:

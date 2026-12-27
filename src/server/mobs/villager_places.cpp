@@ -65,7 +65,7 @@ bool VillagerMind::closer(BlockPos a, BlockPos b, double distance) {
 
 void VillagerMind::by_schedule(T& t) {
     ai::update_activity_from_schedule(*t.brain, *t.def, t.env.game_time,
-                                      [&] { return t.g.scheduled_activity(t.def->type->schedule); });
+                                      [&] { return t.g.scheduled_activity(t.def->type->schedule, block_position(t.self)); });
 }
 
 u32 VillagerMind::entity_in(T& t, u32 of) {

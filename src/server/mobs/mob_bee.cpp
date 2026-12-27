@@ -203,7 +203,7 @@ struct ClassCode<Bee> {
     static bool wants_to_enter(T& t) {
         const BeeOwn& o = own_of(t);
         if (o.stay_out > 0 || o.pollinating || has_stung(t) || t.g.target_of(t.row, t.mind) != kNone) return false;
-        if (!has_nectar(t) && o.without_nectar <= kTiredOfLooking && !t.g.bees_stay_in()) return false;
+        if (!has_nectar(t) && o.without_nectar <= kTiredOfLooking && !t.g.bees_stay_in(block_position(t.self))) return false;
         return hive_of(t.g, t.self, o) != kThere || !t.g.hive_near_fire(o.hive);
     }
 

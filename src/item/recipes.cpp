@@ -10,6 +10,7 @@
 #include "base/buf.hpp"
 #include "base/few.hpp"
 #include "item/codec.hpp"
+#include "item/food.hpp"
 #include "item/recipe_tables.hpp"
 #include "item/stations.hpp"
 #include "item/tool.hpp"
@@ -216,7 +217,7 @@ Smelting cooking(Cooker type, u32 item) {
 }
 Smelting cooking(Cooker type, u32 item, u16& last) {
     const Recipes& t = recipes();
-    const RecipeIndex& index = recipe_index(t);
+    const RecipeIndex& index = recipe_index();
     if (UNLIKELY(index.cook_twice) && last && last <= t.cooking.size()) {
         const rc::Cooking& c = t.cooking[last - 1u];
         if (c.type == static_cast<u32>(type) && t.takes(c.ingredient, item)) return smelting_of(t, last - 1u);
@@ -284,7 +285,7 @@ bool Brewer::makes(const ItemStack& bottle, ItemStack* out) {
         takes(t, last_ - 1u, bottle, of_bottle)) {
         found = last_ - 1u;
     } else {
-        for (const u16 row : recipe_index(t).brewing.rows(reagent_.item())) {
+        for (const u16 row : recipe_index().brewing.rows(reagent_.item())) {
             if (!takes(t, row, bottle, of_bottle)) continue;
             found = row;
             break;
@@ -320,10 +321,9 @@ u32 fuel_ticks(const ItemStack& s, bool fast) {
 }
 
 bool said_fuel(const ItemStack& s, Resolvable& burns, Resolvable& speed) {
-    if (LIKELY(!s.has_patch())) return false;
-    const Patches::Found f = patches().find(s.patch(), component::kCookingFuel);
-    if (f.state != Patches::State::kSet) return false;
-    proto::Reader in(f.value);
+    std::span<const u8> value;
+    if (!says_numbers(s, component::kCookingFuel, kFuelNumbers, value)) return false;
+    proto::Reader in(value);
     burns = read_resolvable(in);
     speed = read_resolvable(in);
     return true;

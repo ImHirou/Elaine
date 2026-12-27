@@ -184,8 +184,12 @@ bool Game::meal_dripleaf(u32 how, BlockState state, const BlockInfo& info, Block
 // EnvironmentAttributes.EYEBLOSSOM_OPEN, asked by one that is open or is not ("toBoolean(this.type.open)"): the timeline
 // "day" says yes from 12600 of the day to 23401 - and where there is no day nothing says anything (its default,
 // TriState.DEFAULT): each stays as it is.
-bool Game::eyeblossom_opens(bool open) const {
-    if (!day_runs()) return open;
+bool Game::eyeblossom_opens(bool open, BlockPos pos) const {
+    if (UNLIKELY(places_ != nullptr)) {  // TriState: true, false, default
+        const i32 its = says(of_place::kGameplayEyeblossomOpen, pos);
+        return its == 2 ? open : its == 0;
+    }
+    if (!dim_type_.has_day) return open;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= 12600 && day < 23401;
 }
@@ -203,7 +207,7 @@ void Game::eyeblossom_entity_inside(u32 row, const BlockInfo& info) {
 // length at a random tick, shortly at one it was asked for - and asks the ones of its old kind around it, three
 // blocks to each side and two up and down, for theirs: five to ten ticks a block of distance.
 void Game::tick_eyeblossom(BlockState state, const BlockInfo& info, BlockPos pos, bool random) {
-    const bool open = info.alt[2] != 0, should = eyeblossom_opens(open);
+    const bool open = info.alt[2] != 0, should = eyeblossom_opens(open, pos);
     if (open == should) return;
     set_block(pos, static_cast<BlockState>(info.alt[1]));
     game_event(events::kBlockChange, pos, kNone, state);

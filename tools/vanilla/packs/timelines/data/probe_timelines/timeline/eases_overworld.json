@@ -1,0 +1,136 @@
+{
+  "clock": "probe_timelines:mine",
+  "period_ticks": 200,
+  "tracks": {
+    "visual/fog_start_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_back"
+    },
+    "visual/water_fog_start_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_bounce"
+    },
+    "visual/cloud_height": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_circ"
+    },
+    "visual/sun_angle": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_cubic"
+    },
+    "visual/moon_angle": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_elastic"
+    },
+    "visual/star_angle": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_expo"
+    },
+    "visual/fog_end_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_quad"
+    },
+    "visual/sky_fog_end_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_quart"
+    },
+    "visual/cloud_fog_end_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_quint"
+    },
+    "visual/water_fog_end_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "in_sine"
+    }
+  }
+}

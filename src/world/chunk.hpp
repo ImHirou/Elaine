@@ -373,8 +373,9 @@ void count_random_ticks(Chunk& c);
 // to say something else where a data pack changes the tag, at a `/reload`, while chunks are loaded that were read by what they
 // said before.
 struct StateTables {
-    u32 number = 0;            // so many times has what a chunk keeps of a state changed; never without packs
-    std::vector<u32> changed;  // by state: the number with which it last did
+    u32 number = 0;           // so many times has what a chunk keeps of a state changed; never without packs
+    std::vector<u32> traits;  // by state: the number with which section_traits last did (empty: none ever has),
+    std::vector<u32> random;  // ...and state::kRandom
 };
 extern StateTables state_tables;  // written by whoever changes the tables, while every game and worker stands
 // ...and what generation reads of the tables that a tag has a part in: as the server started with them, for as long as it runs,
@@ -399,7 +400,7 @@ class StateTablesChange {
     void done();
 
   private:
-    std::vector<u16> was_;
+    std::vector<u8> traits_, random_;
 };
 // The masks and the counts of a chunk that were made by other tables than there are now, where a state that is in it has become
 // another. (Its heightmaps stay as they are until a block changes, as in vanilla, which keeps them as it keeps the blocks.)

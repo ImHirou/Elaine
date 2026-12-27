@@ -115,15 +115,15 @@ u32 distance_at(BlockState s) {
 
 // The chunks around `around` are lent to a Region, for features to be placed in and for whoever places them to
 // read what they made (live_block): nothing of it is in the world until live_end. False - and nothing begun -
-// where the chunks around are not all there, which vanilla would wait for - and which `whole` has here, as it has all that a tree
-// does not ask for: the other three heightmaps, and how light it is.
-bool Game::live_begin(BlockPos around, bool whole) {
+// where the chunks around are not all there, which vanilla would wait for, and which are waited for if `brings`. `whole`: with
+// all that a tree of the jar's does not ask for: the other three heightmaps, how light it is, who stands where.
+bool Game::live_begin(BlockPos around, bool whole, bool brings) {
     const proto::gen::worldgen::Preset& preset = worldgen::settings::kPresets[dim_.preset];
     const u32 sections = static_cast<u32>(preset.level_height) / 16;
     if (world_.min_y() != preset.level_min_y || world_.sections() != sections) return false;
     const i32 cx = around.x >> 4, cz = around.z >> 4;
     const world::Chunk* live[9];
-    if (UNLIKELY(whole))
+    if (UNLIKELY(brings))
         for (i32 i = 0; i < 9; ++i) world_.ticking(cx - 1 + i % 3, cz - 1 + i / 3);
     for (i32 i = 0; i < 9; ++i)
         if (!(live[i] = world_.find(cx - 1 + i % 3, cz - 1 + i / 3))) return false;
@@ -355,7 +355,7 @@ bool Game::live_run_whole(BlockPos around, LiveNotes* notes, const LiveMaker& ma
     if (!live_features_) live_features_.reset(new LiveFeatures());
     LiveFeatures& lf = *live_features_;
     lf.notes = notes;
-    if (!live_begin(around, true)) {
+    if (!live_begin(around, true, true)) {
         lf.notes = nullptr;
         return false;
     }
@@ -524,10 +524,9 @@ void Game::meal_grass(BlockState state, BlockPos pos) {
         }
         if (!world::is_air(there) || !in_height) continue;
         if (live_float() < 0.125f) {
-            const u32 biome = live_biome(test);
-            if (biome >= std::size(ft::kBiomeMeal) || ft::kBiomeMeal[biome].count == 0) continue;
-            const ft::MealList& list = ft::kBiomeMeal[biome];
-            live_place(ft::kMealFeatures[list.first + live_int(list.count)], test, false);  // Util.getRandom
+            const u32 biome = live_biome(test), there_are = worldgen::bone_meal_features(biome);
+            if (there_are == 0) continue;
+            live_place(worldgen::bone_meal_feature(biome, live_int(there_are)), test, false);  // Util.getRandom
         } else {
             live_place(ft::kGrassBonemeal, test, true);
         }

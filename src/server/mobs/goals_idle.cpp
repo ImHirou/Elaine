@@ -487,7 +487,7 @@ void Goals::look_around_tick(T& t, const Row&, void* state) {
 // would knock it against - it jumps on until it is out of it.
 bool Goals::climb_snow_can_use(T& t, const Row&, void*) {
     const phys::Body& body = t.g.movers_[t.slot].body;
-    if (!(body.was_in_powder_snow || body.in_powder_snow) || !phys::living_kind(t.mind.type).snow_walker) return false;
+    if (!(body.was_in_powder_snow || body.in_powder_snow) || !phys::walks_on_snow(phys::living_kind(t.mind.type))) return false;
     const i32 x = floor_i(t.self.x), y = floor_i(t.self.y) + 1, z = floor_i(t.self.z);  // "blockPosition().above()"
     const world::BlockState above = t.g.world_.block(x, y, z);
     if (world::block_of(above) == world::block_of(gen::block::kPowderSnow)) return true;

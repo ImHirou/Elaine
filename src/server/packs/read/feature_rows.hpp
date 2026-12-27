@@ -50,6 +50,8 @@ class FeatureRows {
     // ---- what a field names, as a row. (Where the record is wrong already, or comes to be, it is row 0.)
     // PlacedFeature.CODEC: a name, or one that is written out - a row of its own each time. Of ft::kPlaced.
     u16 placed(Record& in, std::string_view key);
+    // ...and of a record that is the one written out (PlacedFeature.DIRECT_CODEC). kNone, and the record says what is wrong.
+    u32 written_out(Record& its);
     // PlacedFeature.LIST_CODEC: a tag, a name, one that is written out, or a list of the last two. (`never_empty`:
     // ExtraCodecs.nonEmptyHolderSet, which asks a list and not a tag.)
     std::vector<u16> placed_set(Record& in, std::string_view key, bool never_empty = false);
@@ -94,6 +96,7 @@ class FeatureRows {
     void put(base::LiveRows& rows);
 
   private:
+    void put_meals(base::LiveRows& rows) const;
     struct Tables;
     struct Predicate;  // one that is being made: a set of states, or a row
     struct Named;      // a registry's: what has become of each name
@@ -134,11 +137,14 @@ class FeatureRows {
 
     const Reading& r_;
     Once& out_;
-    std::string* why_ = nullptr;  // of the file that is being read
+    std::string apart_;
+    std::string* why_;  // of the file that is being read; `apart_`: whoever asks reads one of its own
     std::unique_ptr<Tables> t_;
     std::unique_ptr<Named> placed_, features_;
     std::unordered_map<std::string, u16> set_of_;  // the bytes of a set -> its number
     std::map<std::string, u16> provider_of_name_;
+    std::vector<u16> placed_of_;  // ft::kPlacedOf
+    std::vector<u16> meals_;      // the features of #can_spawn_from_bone_meal, by their rows
     u32 deep_ = 0;
 };
 

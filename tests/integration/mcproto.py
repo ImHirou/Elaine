@@ -91,7 +91,7 @@ def load_names(header: str, array: str, within: str = "") -> list[str]:
 def load_structures() -> dict[str, int]:
     """{'fortress': 23, ...}: the structures, each by its place in the registry (which no client is told)."""
     text = (_gen_dir() / "worldgen_structures.hpp").read_text()
-    return {name: i for i, name in enumerate(re.findall(r'^    \{"(\w+)", Type::', text, re.M))}
+    return {name: i for i, name in enumerate(re.findall(r'^    \{"minecraft:([\w/]+)", Type::', text, re.M))}
 
 
 IDS = load_ids()
@@ -3266,7 +3266,7 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         collector, amount = r.varint(), r.varint()
         r.done()
         assert eid in self.entities, f"take_item_entity for unknown entity {eid}"
-        assert collector == self.entity_id or collector in self.entities, f"collector {collector} is unknown"
+        # (Told to whoever sees what is taken, which who takes it may be out of sight of: the client then shows nobody take it.)
         log.append((name, eid, (collector, amount)))
         return
     if name == "swing_animation":

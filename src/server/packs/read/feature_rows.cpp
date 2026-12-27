@@ -72,10 +72,65 @@ FeatureRows::Tables::Tables() {
 }
 
 void FeatureRows::put(base::LiveRows& rows) {
+    put_meals(rows);
 #define TAKE(member, table) rows.take(ft::table, std::move(t_->member));
     FEATURE_TABLES(TAKE)
 #undef TAKE
     rows.take(ft::kFixedPositions, std::move(t_->positions));
+    rows.take(ft::kPlacedOf, std::move(placed_of_));
+}
+
+// What of each placed feature bone meal may grow by itself (ft::kPlacedMeal): PlacedFeature.getFeatures - its feature, and those
+// of what that is made of (Feature.getSubFeatures, which six types have) -, and of them the ones in #can_spawn_from_bone_meal.
+void FeatureRows::put_meals(base::LiveRows& rows) const {
+    // (Features of features of features: vanilla walks them all at every handful, and here a list has an end.)
+    constexpr usize kMost = 4096, kMostOfAll = usize{1} << 22;
+    const std::vector<ft::Placed>& placed = t_->placed;
+    std::vector<std::vector<u16>> of(placed.size());
+    std::vector<bool> known(placed.size());
+    const auto list = [&](auto&& self, u32 row) -> const std::vector<u16>& {
+        if (known[row]) return of[row];
+        known[row] = true;
+        std::vector<u16> its;
+        const u16 feature = placed[row].feature;
+        const ft::Feature& f = t_->features[feature];
+        if (std::ranges::binary_search(meals_, feature)) its.push_back(feature);
+        const auto add = [&](u32 more) {
+            if (more >= placed.size()) return;
+            const std::vector<u16>& all = self(self, more);
+            its.insert(its.end(), all.begin(),
+                       all.begin() + static_cast<std::ptrdiff_t>(std::min(all.size(), kMost - std::min(its.size(), kMost))));
+        };
+        using Type = ft::FeatureType;
+        switch (f.type) {
+            case Type::kRandomSelector:
+                for (u32 i = f.a; i < f.a + f.b; ++i) add(t_->chances[i].placed);
+                add(f.c);
+                break;
+            case Type::kSimpleRandomSelector:
+            case Type::kSequence:
+            case Type::kOverlay:
+                for (u32 i = f.a; i < f.a + f.b; ++i) add(t_->placed_lists[i]);
+                break;
+            case Type::kWeightedRandomSelector:
+                for (u32 i = f.a; i < f.a + f.b; ++i) add(t_->weighted[i].value);
+                break;
+            case Type::kRandomBooleanSelector: add(f.a), add(f.b); break;
+            default: break;
+        }
+        return of[row] = std::move(its);
+    };
+    std::vector<u16> all(std::begin(ft::kMealFeatures), std::end(ft::kMealFeatures));
+    std::vector<ft::MealList> lists(placed.size());
+    std::map<std::vector<u16>, u32> at;
+    for (u32 row = 0; row < placed.size(); ++row) {
+        const std::vector<u16>& its = list(list, row);
+        if (its.empty() || all.size() + its.size() > kMostOfAll) continue;
+        const auto [first, fresh] = at.try_emplace(its, static_cast<u32>(all.size()));
+        if (fresh) all.insert(all.end(), its.begin(), its.end());
+        lists[row] = {first->second, static_cast<u32>(its.size())};
+    }
+    rows.take(ft::kMealFeatures, std::move(all)), rows.take(ft::kPlacedMeal, std::move(lists));
 }
 
 FeatureRows& features_of(const Reading& r, Once& out) {
@@ -110,7 +165,12 @@ class FeatureRows::Within {
 };
 
 FeatureRows::FeatureRows(const Reading& r, Once& out)
-    : r_(r), out_(out), t_(std::make_unique<Tables>()), placed_(std::make_unique<Named>()), features_(std::make_unique<Named>()) {
+    : r_(r),
+      out_(out),
+      why_(&apart_),
+      t_(std::make_unique<Tables>()),
+      placed_(std::make_unique<Named>()),
+      features_(std::make_unique<Named>()) {
     placed_->folder = kPlacedFolder, features_->folder = kFeatureFolder;
     // Where no pack has a word in it - by a file of these kinds, a tag that one names, or a state provider -, what the jar has of
     // them is what the program's rows say, and is not read.
@@ -132,6 +192,23 @@ FeatureRows::FeatureRows(const Reading& r, Once& out)
     t_->nothing = static_cast<u16>(t_->features.size());
     t_->features.push_back({ft::FeatureType::kNoOp, true, 0, 0, 0});
     t_->depth_of_feature.push_back(0);
+    // The row of each entry of worldgen/placed_feature, by its number; and of the features that a tag has bone meal grow. (Of a
+    // pack's there is a row from here on, though its file has not been read.)
+    const auto nowhere = static_cast<u16>(t_->placed.size());  // (an entry that a world has a number of, and no pack any more)
+    t_->placed.push_back({t_->nothing, 0, 0, true, true}), t_->placed_names.emplace_back(), t_->depth_of_placed.push_back(0);
+    placed_of_.assign(std::begin(ft::kPlacedOf), std::end(ft::kPlacedOf));
+    const Numbers::Of &placed = r.numbers.of(kPlacedFolder), &features = r.numbers.of(kFeatureFolder);
+    for (u32 n = static_cast<u32>(placed_of_.size()); n < placed.count(); ++n)
+        if (const u32 row = named(*placed_, std::string(placed.name(n))); row <= kMostRows)
+            placed_of_.push_back(static_cast<u16>(row));
+        else
+            placed_of_.push_back(nowhere);
+    if (const proto::Tags::Tag* const tag =
+            r.tags().find("minecraft:" + std::string(kFeatureFolder), "minecraft:can_spawn_from_bone_meal"))
+        for (const u32 n : tag->members)
+            if (const u32 row = named(*features_, std::string(features.name(n))); row <= kMostRows)
+                meals_.push_back(static_cast<u16>(row));
+    std::ranges::sort(meals_);
 }
 FeatureRows::~FeatureRows() = default;
 
@@ -799,17 +876,16 @@ u16 FeatureRows::placed_at(Record& in, const Record::Both& at) {
     u32 row = 0;
     if (std::string name; Record::is_id(at.json, name)) {
         row = placed_named(name);
-        if (row == kNone)
+        if (row == kNone) {
+            in.names_nothing();
             return none(in, "Failed to get element " + name + " from registry minecraft:" + std::string(kPlacedFolder));
+        }
         if (placed_->of[name].is == Named::kReading) return none(in, name + " is made of itself");
     } else {
         Record its(r_, at.json, at.tag, *why_);
-        ft::Placed made{};
-        if (!its.good() || !placed_row(its, made)) return none(in, *why_);
-        row = static_cast<u32>(t_->placed.size());
-        if (row > kMostRows) return none(in, "There are more placed features than there is room for");
-        t_->placed.push_back(made), t_->placed_names.emplace_back();
-        t_->depth_of_placed.push_back(t_->depth_of_feature[made.feature]);
+        row = written_out(its);
+        if (its.unbound()) in.names_nothing();
+        if (row == kNone) return none(in, *why_);
     }
     if (row > kMostRows) return none(in, "There are more placed features than there is room for");
     const u32 deep = t_->depth_of_placed[row] + 1u;
@@ -817,6 +893,16 @@ u16 FeatureRows::placed_at(Record& in, const Record::Both& at) {
     t_->deepest = std::max(t_->deepest, static_cast<u8>(deep));
     return static_cast<u16>(row);
 }
+u32 FeatureRows::written_out(Record& its) {
+    ft::Placed made{};
+    if (!its.good() || !placed_row(its, made)) return kNone;
+    const usize row = t_->placed.size();
+    if (row > kMostRows) return its.no("There are more placed features than there is room for"), kNone;
+    t_->placed.push_back(made), t_->placed_names.emplace_back();
+    t_->depth_of_placed.push_back(t_->depth_of_feature[made.feature]);
+    return static_cast<u32>(row);
+}
+
 u16 FeatureRows::placed(Record& in, std::string_view key) {
     return in.has(key) ? placed_at(in, {in.json(key), in.tag(key)}) : none(in, "No key " + std::string(key));
 }
@@ -825,8 +911,10 @@ u16 FeatureRows::feature_at(Record& in, const Record::Both& at) {
     if (!in.good()) return 0;
     if (std::string name; Record::is_id(at.json, name)) {
         const u32 row = feature_named(name);
-        if (row == kNone)
+        if (row == kNone) {
+            in.names_nothing();
             return none(in, "Failed to get element " + name + " from registry minecraft:" + std::string(kFeatureFolder));
+        }
         if (features_->of[name].is == Named::kReading) return none(in, name + " is made of itself");
         if (row > kMostRows) return none(in, "There are more features than there is room for");
         return static_cast<u16>(row);
@@ -834,7 +922,11 @@ u16 FeatureRows::feature_at(Record& in, const Record::Both& at) {
     Record its(r_, at.json, at.tag, *why_);
     ft::Feature made{};
     const u8 before = std::exchange(t_->deepest, u8{0});
-    if (!its.good() || !feature_row(its, made)) return t_->deepest = before, none(in, *why_);
+    if (!its.good() || !feature_row(its, made)) {
+        t_->deepest = before;
+        if (its.unbound()) in.names_nothing();
+        return none(in, *why_);
+    }
     const u8 deep = std::exchange(t_->deepest, before);
     const u16 row = add(in, t_->features, made, "features");
     if (in.good()) t_->depth_of_feature.push_back(deep);
@@ -861,7 +953,10 @@ std::vector<u16> FeatureRows::placed_set(Record& in, const Record::Both& at, boo
         const std::string name = std::string(id.ns) + ":" + std::string(id.path);
         const proto::Tags::Tag* const tag =
             r_.tags().find("minecraft:" + std::string(kPlacedFolder), name, proto::Tags::Use::kWalked);
-        if (!tag) return in.no("Missing tag: '" + name + "' in 'minecraft:" + std::string(kPlacedFolder) + "'"), out;
+        if (!tag) {
+            in.names_nothing();
+            return in.no("Missing tag: '" + name + "' in 'minecraft:" + std::string(kPlacedFolder) + "'"), out;
+        }
         const Numbers::Of& all = r_.numbers.of(kPlacedFolder);
         for (const u32 n : tag->members) {
             const u32 row = placed_named(std::string(all.name(n)));

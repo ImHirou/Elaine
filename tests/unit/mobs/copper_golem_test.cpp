@@ -171,8 +171,10 @@ TEST(CopperGolem, IsAsGreenAsWhatItIsBuiltOf) {
         const auto& built = mobs::copper_golem::kBuilt[i];
         EXPECT_EQ(world::block_name(built.copper), kSays[i].copper);
         EXPECT_EQ(world::block_name(built.chest), kSays[i].chest);
-        EXPECT_EQ(built.weather, kSays[i].weather) << kSays[i].copper;
+        EXPECT_EQ(world::weathered(built.copper), kSays[i].weather) << kSays[i].copper;
     }
+    // (Of what a pack puts into #copper: as new.)
+    EXPECT_EQ(world::weathered(world::block_of(static_cast<world::BlockState>(proto::gen::block::kStone))), 0u);
 }
 
 // CopperGolemOxidationLevels: one that is exposed sounds as one that is new.

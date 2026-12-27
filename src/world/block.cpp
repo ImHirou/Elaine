@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/block.hpp"
 
+#include <algorithm>
 #include <array>
 
 #include PROTO_GEN_BLOCK_TABLES_HPP
@@ -117,6 +118,13 @@ const CopperBack& copper_back() {
 }  // namespace
 u32 weathered_from(u32 block) { return block < std::size(gen::kBlocks) ? copper_back().from[block] : 0; }
 bool has_wax_on(u32 block) { return block < std::size(gen::kBlocks) && copper_back().waxed[block]; }
+u32 weathered(u32 block) {
+    if (const u32 age = block_info(block).weather) return age - 1;
+    if (!has_wax_on(block)) return 0;
+    for (u32 bare = 0; bare < std::size(gen::kBlocks); ++bare)
+        if (waxed_block(bare) == block_info(block).first_state) return std::max<u32>(block_info(bare).weather, 1) - 1;
+    return 0;
+}
 u32 transformer_of(u32 item) { return item < std::size(gen::kTransformerOf) ? gen::kTransformerOf[item] : 0; }
 bool block_transform(u32 transformer, u32 block, u32 face, bool air_above, BlockTransform& out) {
     if (transformer == 0 || transformer >= std::size(gen::kTransformerFirst)) return false;

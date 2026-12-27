@@ -14,6 +14,7 @@
 
 #include "bench.hpp"
 
+#include "proto/frame.hpp"
 #include "server/viewers.hpp"
 #include "world/chunk_codec.hpp"
 #include "world/dimension.hpp"
@@ -392,6 +393,38 @@ void viewer_benchmark(std::mt19937& rng) {
     });
 }
 
+// What a /reload that changes a tag of blocks does to each chunk that is loaded, on the thread of its game and all in one tick
+// (Dimension::follow_state_tables): it asks its sections' palettes, and makes anew what one says that has such a block.
+void reload_benchmark() {
+    if (!selected("reload")) return;
+    TerrainGenerator terrain;
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", terrain, proto::kNoCompression);
+    std::vector<Chunk*> chunks;
+    for (i32 x = -10; x <= 10; ++x)
+        for (i32 z = -10; z <= 10; ++z) chunks.push_back(&dim.load(x, z));
+    const auto each = [&](const char* name, auto&& does) {
+        report(name,
+               best_seconds(200,
+                            [&] {
+                                for (Chunk* const c : chunks) does(*c);
+                            }) *
+                   1e6 / static_cast<double>(chunks.size()),
+               "us/chunk");
+    };
+    const auto ask = [&](const char* name, std::vector<u32> StateTables::* of, u32 changed) {
+        (state_tables.*of).assign(state::kCount, 0);
+        each(name, [&](Chunk& c) {
+            if (&c == chunks.front()) (state_tables.*of)[changed] = ++state_tables.number;
+            g_sink = g_sink + renew_facts(c);
+        });
+        (state_tables.*of).clear();
+    };
+    ask("reload, a loaded chunk, no such block", &StateTables::traits, blk::kBeacon);
+    ask("reload, a loaded chunk, stone breaks a fall", &StateTables::traits, blk::kStone);
+    ask("reload, a loaded chunk, grass spreads to it", &StateTables::random, blk::kGrassBlock);
+    each("reload, a loaded chunk, all of it anew", [](Chunk& c) { count_random_ticks(c), fill_section_masks(c); });
+}
+
 }  // namespace
 
 void world_benchmarks() {
@@ -407,6 +440,7 @@ void world_benchmarks() {
         world_runtime("terrain", terrain, TerrainGenerator::height(5, 5), rng);
     }
     viewer_benchmark(rng);
+    reload_benchmark();
 }
 
 }  // namespace benchmark

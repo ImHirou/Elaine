@@ -53,6 +53,17 @@ struct InPlace {
     }
 };
 
+// What bone meal finds in a placed feature (ft::kPlacedMeal), by the features' names.
+std::vector<std::string> meals_of(u32 row) {
+    std::vector<std::string> out;
+    const ft::MealList& list = ft::kPlacedMeal[row];
+    for (u32 i = list.first; i < list.first + list.count; ++i) {
+        const auto of = std::ranges::find(ft::kNamedFeatures, ft::kMealFeatures[i], &ft::NamedFeature::feature);
+        out.emplace_back(of != std::end(ft::kNamedFeatures) ? of->name : std::string_view("?"));
+    }
+    return out;
+}
+
 // Where two differ, with what stands around it.
 std::string first_difference(const std::string& a, const std::string& b) {
     usize i = 0;
@@ -67,6 +78,9 @@ std::string first_difference(const std::string& a, const std::string& b) {
 TEST(PlacedOracle, OfTheJarsFilesAreWhatTheProgramHas) {
     const Texts own = all_said();
     ASSERT_GT(own.size(), 450u);
+    std::vector<std::vector<std::string>> meals;
+    for (u32 row = 0; row < std::size(ft::kPlaced); ++row) meals.push_back(meals_of(row));
+    ASSERT_GT(std::ranges::count_if(meals, [](const auto& m) { return !m.empty(); }), 10);
     oracle::Jar jar;
     Once made;
     read_placed_features(jar.reading(), made);
@@ -80,7 +94,12 @@ TEST(PlacedOracle, OfTheJarsFilesAreWhatTheProgramHas) {
         if (now[name] != text && ++differ <= 12) ADD_FAILURE() << name << first_difference(now[name], text);
     }
     EXPECT_EQ(differ, 0u) << "of " << own.size();
-    for (u32 row = 0; row < std::size(ft::jar::kPlaced); ++row) EXPECT_EQ(ft::kPlacedNames[row], ft::jar::kPlacedNames[row]);
+    for (u32 row = 0; row < std::size(ft::jar::kPlaced); ++row) {
+        EXPECT_EQ(ft::kPlacedNames[row], ft::jar::kPlacedNames[row]);
+        if (!ft::kPlacedNames[row].empty()) {
+            EXPECT_EQ(meals_of(row), meals[row]) << ft::kPlacedNames[row];
+        }
+    }
 }
 
 // ...and once more under names of a pack's, which nothing can know by their number or by their name.
@@ -92,7 +111,7 @@ TEST(PlacedOracle, OfTheSameFilesInAPackAreTheSame) {
     ASSERT_TRUE(made.features);
     const InPlace there(made);
     Texts now = all_said();
-    ASSERT_GE(now.size(), 2 * own.size());  // (two placed features of the jar's are in no biome and have no row in the program)
+    ASSERT_EQ(now.size(), 2 * own.size());
     u32 differ = 0;
     for (const auto& [name, text] : own) {
         std::string mine = name;
@@ -621,6 +640,37 @@ TEST_F(PackPlaced, WhatTheCodeAsksGoesByTheTagsOfPacks) {
     for (u32 s = 0; s < world::state::kCount; ++s) EXPECT_EQ((wg::kHeightmaps[s] & wg::kUncarvable) != 0, s == grass) << s;
     EXPECT_TRUE(worldgen::in_state_set(ft::kSetBubbleColumnIn, blk::kLava));
     EXPECT_FALSE(worldgen::in_state_set(ft::kSetBubbleColumnIn, blk::kLava + 1)) << "that is no source";
+}
+
+// What others know of a placed feature: which row an entry of the registry has, by its number (ft::kPlacedOf), and what of it
+// bone meal may grow by itself (ft::kPlacedMeal) - its feature and those that it is made of, of which a tag has the ones.
+TEST_F(PackPlaced, WhatOthersAskOfOne) {
+    Strings files = {
+        feature("clay", block(R"({"id":"clay"})")), feature("stone", kStone), put_at("good", R"("x:clay")"),
+        put_at(
+            "one_of",
+            R"({"type":"random_selector","features":[{"feature":"x:good","chance":0.5}],"default":)"
+            R"({"feature":{"type":"random_boolean_selector","feature_true":"x:good","feature_false":{"feature":"x:stone","placement":[]}},"placement":[]}})"),
+        // (What a pillar ends in, or a patch grows, is no feature that it is made of: Feature.getSubFeatures.)
+        put_at("cap", R"({"type":"single_block_pillar","block":{"id":"stone"},"direction":"up","cap_feature":"x:good"})"),
+        R"(minecraft/tags/worldgen/feature/can_spawn_from_bone_meal.json={"values":["x:clay"]})",
+        put_at("twice0", R"("x:clay")")};
+    for (int i = 0; i < 30; ++i) {  // twice as many each time
+        const std::string half = "\"x:twice" + std::to_string(i) + "\"";
+        files.push_back(put_at("twice" + std::to_string(i + 1), R"({"type":"sequence","features":[)" + half + "," + half + "]}"));
+    }
+    put("a", files);
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 0u) << wrong[0].id << ": " << wrong[0].what;
+    const reg::Registry& all = *reg::registry_named("worldgen/placed_feature");
+    ASSERT_EQ(std::size(ft::kPlacedOf), all.count);
+    for (u32 n = 0; n < all.count; ++n) EXPECT_EQ(ft::kPlacedNames[ft::kPlacedOf[n]], all.names[n]) << n;
+    const Strings clay{"x:clay"};
+    EXPECT_EQ(meals_of(placed("x:good")), clay);
+    EXPECT_EQ(meals_of(placed("x:one_of")), (Strings{"x:clay", "x:clay"}));
+    EXPECT_EQ(meals_of(placed("x:cap")), Strings{});
+    EXPECT_EQ(meals_of(placed("x:twice3")).size(), 8u);
+    EXPECT_EQ(meals_of(placed("x:twice30")).size(), 4096u);
 }
 
 // A pack that has nothing of these kinds costs nothing: no row is made anew.

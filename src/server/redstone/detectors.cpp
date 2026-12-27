@@ -379,11 +379,13 @@ void Game::update_daylight_detector(BlockState state, BlockPos pos) {
     if (inverted) {
         target = 15 - target;
     } else if (target > 0) {
-        float angle = sun_angle(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks, day_runs()) * 0.017453292f;
+        float angle = (UNLIKELY(places_ != nullptr) ? says_number(of_place::kVisualSunAngle, pos)
+                                                    : sun_angle(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks)) *
+                      0.017453292f;
         const float offset = angle < 3.1415927f ? 0.0f : 6.2831855f;
         angle = angle + (offset - angle) * 0.2f;
         // Math.round(float): the floor of the value and a half
-        target = static_cast<i32>(std::floor(static_cast<float>(target) * phys::mth_cos(static_cast<double>(angle)) + 0.5f));
+        target = java_int(std::floor(static_cast<float>(target) * phys::mth_cos(static_cast<double>(angle)) + 0.5f));
     }
     target = std::clamp(target, 0, 15);
     if (static_cast<i32>(off % day::kInvertedStride) != target)

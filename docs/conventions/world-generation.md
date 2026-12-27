@@ -43,8 +43,9 @@ are what they stay: `Generation` (`generation.hpp`: the climate's index, the sur
 `NoiseWorld::number()`, never by its address. **A set** - of biomes, of structures, of a step's features - says how many words it has: `base::BitView` in a row, `base::Bits` where it is held (`base/bits.hpp`); nothing is two words, or sixty-four, and a number beyond a set's words is not in it. `tests/unit/worldgen_rows_test.cpp`
 has rows of a pack's kind made by hand - biomes from 140 on, structure 200 among forty of its set - and holds the chunks to what they were. Names - of structures, their tags, pools, templates, features - are identifiers in full (`worldgen::is_named` takes one without a namespace for vanilla's).
 **Features** (`feature.*`, `region.*`): what a biome puts into a chunk is tables (`tools/mcgen/gen_features.py`, from the jar's
-`placed_feature/` and `feature/` and from `features.json` - the one order vanilla sorts all biomes' features into, which seeds
-each feature's random source); what a kind of placement or a type of feature *does* is a function written from its class.
+`placed_feature/`, `feature/` and `biome/`), and the one order of what all its biomes put there, which seeds each feature's random
+source, is a generator's own and made with its world (`FeatureOrder`, `biomes.hpp`: vanilla's `FeatureSorter`, held to what vanilla made of
+the jar's - `features.json`, `kSortedPlaced`); what a kind of placement or a type of feature *does* is a function written from its class.
 A type is ported by its function in `feature.cpp`, its name in `PORTED_FEATURES` (gen_features.py; a type in neither that
 list nor `UNPORTED_FEATURES` stops the generator) and its table; what is made of an unported type is left out of a
 decoration (`Placed::ported`), and nothing else moves by that. A predicate that asks only which block state is at a place - a
@@ -208,7 +209,7 @@ is called done.
 **The nether and the end** are the same generator with other settings: a `NoiseWorld` is made of a seed and a preset
 (`settings::kPresets`, gen_worldgen.py: `preset::kOverworld`, `kNether`, `kEnd` - the noise settings of
 `noise_settings/{overworld,nether,end}.json` and the dimension's biome source), and everything that is a table - the density
-program, the climate boxes, the material rule, the carvers, the one order of features (`features.json`: a list a preset) - is
+program, the climate boxes, the material rule, the carvers, its biomes in their order (`possible_biomes`) - is
 one for each. Nothing in `src/worldgen` asks which dimension it is in: what differs is a number of the preset (its heights, its
 sea, `legacy_random_source`, `mob_generation`) or a row of its tables; the end's islands are a sampler as any other. Two heights
 are two things there: the generator's (`NoiseWorld::min_y`, `height` - the nether's 128 blocks) and the dimension's

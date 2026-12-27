@@ -213,7 +213,7 @@ Decorator::Carried Decorator::carry(const ft::Modifier& m, FeatureRandom& random
             // that should not restrict the biome".)
             if (UNLIKELY(!top)) return region.stop(), Carried::kGone;
             const u32 biome = region.biome(at.x, at.y, at.z);
-            return on(ft::kBiomeFeatures[biome][top->step].has(top->index));
+            return on(order_.has(biome, top->step, top->index));  // hasFeature
         }
         case ft::ModifierOp::kRarityFilter: return on(random.next_float() < 1.0f / static_cast<float>(m.a));
         case ft::ModifierOp::kRandomChance: return on(random.next_float() < m.f);
@@ -1842,18 +1842,18 @@ void Decorator::decorate() {
     base::Bits& biomes = work_.biomes;
     region.possible_biomes(biomes);
     biomes.keep(region.world().preset().biomes);
-    for (u32 step = 0; step < ft::kSteps; ++step) {
+    const u32 steps = std::max(ft::kSteps, order_.steps());  // (a pack's biome may have more of them than there are steps)
+    for (u32 step = 0; step < steps; ++step) {
         // The structures of the step come before its features.
-        if (starts_ && !record_) place_structures(region, work_, random, decoration_seed, step, *starts_);
+        if (starts_ && !record_ && step < ft::kSteps) place_structures(region, work_, random, decoration_seed, step, *starts_);
+        if (step >= order_.steps()) continue;
         // The features of every biome that is somewhere in the nine chunks, each once, by index.
         base::Bits& has = work_.step;
         has.clear();
-        biomes.each([&](u32 biome) { has.add(ft::kBiomeFeatures[biome][step]); });
-        const u32 first = ft::kStepFirst[region.world().preset_id()][step];
+        biomes.each([&](u32 biome) { has.add(order_.of(biome, step)); });
         has.each([&](u32 index) {
-            const u32 slot = first + index;
-            const u32 placed = ft::kStepPlaced[slot];
-            if (!only_.empty() && !only_[slot]) return;
+            const u32 placed = order_.placed(step, index);
+            if (!only_.empty() && !only_[order_.slot(step, index)]) return;
             if (record_ ? !ft::kPlaced[placed].where : !ft::kPlaced[placed].ported) return;
             const Region::Share share(region, Region::kFeatureWork);
             random.set_feature_seed(decoration_seed, static_cast<i32>(index), static_cast<i32>(step));

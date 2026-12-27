@@ -1,0 +1,20 @@
+{
+  "has_precipitation": true,
+  "temperature": 0.5,
+  "downfall": 0.25,
+  "effects": {
+    "water_color": "#3F76E4"
+  },
+  "carvers": [],
+  "features": [],
+  "attributes": {
+    "gameplay/snow_golem_melts": {
+      "modifier": "and",
+      "argument": true
+    },
+    "gameplay/natural_mob_spawns": {
+      "spawns_by_category": {},
+      "spawn_costs": {}
+    }
+  }
+}

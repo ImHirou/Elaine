@@ -78,6 +78,14 @@ u32 section_traits(BlockState s) {
            (((path::kDanger >> (path::kState[s] & path::kTypeMask)) & 1) ? 8u : 0u) | (proto::gen::poi::kOfState[s] ? 16u : 0u);
 }
 
+namespace {
+void mark(u32& mask, u32 bit, bool on) { mask = on ? mask | bit : mask & ~bit; }
+void mark_traits(Chunk& c, u32 bit, u32 traits) {
+    mark(c.large_sections, bit, traits & 1), mark(c.entity_sections, bit, traits & 2), mark(c.fall_sections, bit, traits & 4);
+    mark(c.danger_sections, bit, traits & 8), mark(c.poi_sections, bit, traits & 16);
+}
+}  // namespace
+
 u32 fill_section_masks(Chunk& c) {
     u32 any = 0;
     c.filled_sections = c.large_sections = c.entity_sections = c.fall_sections = c.fluid_sections = c.danger_sections =
@@ -86,11 +94,7 @@ u32 fill_section_masks(Chunk& c) {
         const u32 traits = traits_of_section(c.sections[si]), bit = 1u << si;
         if (!c.sections[si].only_air()) c.filled_sections |= bit;
         if (c.sections[si].fluids) c.fluid_sections |= bit;
-        if (traits & 1) c.large_sections |= bit;
-        if (traits & 2) c.entity_sections |= bit;
-        if (traits & 4) c.fall_sections |= bit;
-        if (traits & 8) c.danger_sections |= bit;
-        if (traits & 16) c.poi_sections |= bit;
+        mark_traits(c, bit, traits);
         any |= traits;
     }
     return any & 3;
@@ -143,31 +147,29 @@ void fill_sky_sources(Chunk& c, const Layout& l) {
         }
 }
 
-void count_random_ticks(Chunk& c) {
+namespace {
+// Chunk::random and its bits of the masks, of the section `si` alone.
+void count_random_ticks_of(Chunk& c, u32 si) {
     constexpr u32 kCounted = state::kRandomAlways | state::kSpreader | state::kNylium | state::kSoil;
-    c.ticking_sections = c.always_sections = c.dying_sections = c.target_sections = 0;
-    BlockState states[Section::kVolume];
-    for (u32 si = 0; si < c.sections_count; ++si) {
-        const Section& s = c.sections[si];
-        RandomCounts& rc = c.random[si];
-        rc = {};
-        if (s.ticking) c.ticking_sections |= 1u << si;
-        // Most sections hold no state that counts: their palette says so.
-        u32 any = 0;
-        if (s.bits == 0) {
-            any = state::kRandom[s.single];
-        } else if (s.bits == Section::kDirectBits) {
-            any = kCounted;
-        } else {
-            const u16* refs = s.refs();
-            for (u32 i = 0; i < s.palette_len; ++i)
-                if (refs[i]) any |= state::kRandom[s.palette[i]];
-        }
-        if (!(any & kCounted)) continue;
+    const Section& s = c.sections[si];
+    const u32 bit = 1u << si;
+    u32 always = 0, dying = 0, targets = 0;
+    // Most sections hold no state that counts: their palette says so.
+    u32 any = 0;
+    if (s.bits == 0) {
+        any = state::kRandom[s.single];
+    } else if (s.bits == Section::kDirectBits) {
+        any = kCounted;
+    } else {
+        const u16* refs = s.refs();
+        for (u32 i = 0; i < s.palette_len; ++i)
+            if (refs[i]) any |= state::kRandom[s.palette[i]];
+    }
+    if (any & kCounted) {
+        BlockState states[Section::kVolume];
         s.unpack(states);
         // What lies on the section's top layer: the bottom layer of the next one, air above the world.
         const Section* over = si + 1 < c.sections_count ? &c.sections[si + 1] : nullptr;
-        u32 always = 0, dying = 0, targets = 0;
         for (u32 layer = 0; layer < Section::kVolume; layer += 256) {
             if (nothing_in(states + layer)) continue;
             for (u32 i = layer; i < layer + 256; ++i) {
@@ -182,11 +184,16 @@ void count_random_ticks(Chunk& c) {
                 targets += random_target(r, ra);
             }
         }
-        rc = {static_cast<u16>(always), static_cast<u16>(dying), static_cast<u16>(targets)};
-        if (always) c.always_sections |= 1u << si;
-        if (dying) c.dying_sections |= 1u << si;
-        if (targets) c.target_sections |= 1u << si;
     }
+    c.random[si] = {static_cast<u16>(always), static_cast<u16>(dying), static_cast<u16>(targets)};
+    mark(c.ticking_sections, bit, s.ticking != 0), mark(c.always_sections, bit, always != 0);
+    mark(c.dying_sections, bit, dying != 0), mark(c.target_sections, bit, targets != 0);
+}
+}  // namespace
+
+void count_random_ticks(Chunk& c) {
+    c.ticking_sections = c.always_sections = c.dying_sections = c.target_sections = 0;
+    for (u32 si = 0; si < c.sections_count; ++si) count_random_ticks_of(c, si);
 }
 
 StateTables state_tables;
@@ -218,40 +225,44 @@ void keep_start_tables() {
                      copied(fluids, fluid::kFlags), sets_of(block_sets, tag::block::kSets), sets_of(fluid_sets, tag::fluid::kSets)}};
 }
 
-namespace {
-// What a chunk keeps of a state.
-u16 facts_of(BlockState s) { return static_cast<u16>(section_traits(s) | u32{state::kRandom[s]} << 8); }
-}  // namespace
-
-StateTablesChange::StateTablesChange() : was_(state::kCount) {
+StateTablesChange::StateTablesChange() : traits_(state::kCount), random_(std::begin(state::kRandom), std::end(state::kRandom)) {
     static_assert(sizeof state::kRandom[0] == 1);
-    for (u32 s = 0; s < was_.size(); ++s) was_[s] = facts_of(static_cast<BlockState>(s));
+    for (u32 s = 0; s < state::kCount; ++s) traits_[s] = static_cast<u8>(section_traits(static_cast<BlockState>(s)));
 }
 void StateTablesChange::done() {
     bool any = false;
-    for (u32 s = 0; s < was_.size(); ++s) {
-        if (facts_of(static_cast<BlockState>(s)) == was_[s]) continue;
-        if (!any) ++state_tables.number, state_tables.changed.resize(state::kCount);
+    const auto note = [&](std::vector<u32>& changed, u32 s) {
+        if (!any) ++state_tables.number;
         any = true;
-        state_tables.changed[s] = state_tables.number;
+        changed.resize(state::kCount);
+        changed[s] = state_tables.number;
+    };
+    for (u32 s = 0; s < state::kCount; ++s) {
+        if (section_traits(static_cast<BlockState>(s)) != traits_[s]) note(state_tables.traits, s);
+        if (state::kRandom[s] != random_[s]) note(state_tables.random, s);
     }
 }
 
 bool renew_facts(Chunk& c) {
     const u32 by = std::exchange(c.facts_by, state_tables.number);
-    if (by == state_tables.number) return false;
-    const auto another = [by](BlockState s) { return state_tables.changed[s] > by; };
-    for (u32 si = 0; si < c.sections_count; ++si) {
+    if (LIKELY(by == state_tables.number)) return false;
+    // Whether a section holds a state of which that has changed since: its palette says so.
+    const auto has_one = [by](const Section& s, const std::vector<u32>& changed) {
+        if (changed.empty()) return false;
+        const auto another = [&](BlockState state) { return state != Section::kNoState && changed[state] > by; };
+        if (s.bits == 0) return another(s.single);
+        return s.bits == Section::kDirectBits || std::any_of(s.palette, s.palette + s.palette_len, another);
+    };
+    bool any = false, over = false;  // `over`: the section above it was one
+    for (u32 si = c.sections_count; si-- > 0;) {
         const Section& s = c.sections[si];
-        const bool has = s.bits == 0                      ? another(s.single)
-                         : s.bits == Section::kDirectBits ? true
-                                                          : std::any_of(s.palette, s.palette + s.palette_len, another);
-        if (!has) continue;
-        count_random_ticks(c);
-        fill_section_masks(c);
-        return true;
+        if (has_one(s, state_tables.traits)) mark_traits(c, 1u << si, traits_of_section(s)), any = true;
+        // (What lies on a block is asked too, and on the highest of a section lies the lowest of the next.)
+        const bool its = has_one(s, state_tables.random);
+        if (its || over) count_random_ticks_of(c, si), any = true;
+        over = its;
     }
-    return false;
+    return any;
 }
 
 u32 derive(Chunk& c, const Layout& l) {

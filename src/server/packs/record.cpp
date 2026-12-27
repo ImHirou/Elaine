@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "proto/identifier.hpp"
+#include "proto/registries.hpp"
 #include "proto/tags.hpp"
 #include "server/packs/json.hpp"
 #include "text/component.hpp"
@@ -71,19 +72,19 @@ void Record::as_it_stands(std::string_view key) {
     const nbt::Tag its = LIKELY(!out_) ? nbt::Tag{} : tag_of(key);
     if (!its || !writes(key)) return;
     if (std::string why; !same_to_a_client(its, why)) return void(no(why + " (" + std::string(key) + ")"));
-    nbt::Writer(*out_).put_raw(key, its.type, its.bytes());
+    nbt::Writer(*out_).put_raw(called(key), its.type, its.bytes());
 }
 void Record::say(std::string_view key, std::span<const u8> tag) {
-    if (writes(key) && !tag.empty()) nbt::Writer(*out_).put_raw(key, static_cast<nbt::Type>(tag[0]), tag.subspan(1));
+    if (writes(key) && !tag.empty()) nbt::Writer(*out_).put_raw(called(key), static_cast<nbt::Type>(tag[0]), tag.subspan(1));
 }
 base::ByteBuf* Record::begins(std::string_view key) {
     if (!writes(key)) return nullptr;
-    nbt::Writer(*out_).begin_compound(key);
+    nbt::Writer(*out_).begin_compound(called(key));
     return out_;
 }
 base::ByteBuf* Record::begins(std::string_view key, usize count) {
     if (!writes(key)) return nullptr;
-    nbt::Writer(*out_).begin_list(key, count ? nbt::kCompound : nbt::kEnd, static_cast<u32>(count));
+    nbt::Writer(*out_).begin_list(called(key), count ? nbt::kCompound : nbt::kEnd, static_cast<u32>(count));
     return out_;
 }
 
@@ -105,7 +106,7 @@ i32 Record::whole(std::string_view key, i32 least, i32 most) {
     if (!yyjson_is_num(v)) return no("Not a number: " + shown(v)), 0;
     const i32 its = int_of(v);
     if (its >= least && its <= most) {
-        if (writes(key)) nbt::Writer(*out_).put_int(key, its);
+        if (writes(key)) nbt::Writer(*out_).put_int(called(key), its);
         return its;
     }
     no("Value " + std::to_string(its) + " outside of range [" + std::to_string(least) + ":" + std::to_string(most) + "] (" +
@@ -123,7 +124,7 @@ float Record::number(std::string_view key, float least, float most) {
     const float its = static_cast<float>(yyjson_get_num(v));
     // (Float.compareTo: a nought with a sign is less than one without.)
     if (its >= least && its <= most && !(its == 0.0f && least == 0.0f && std::signbit(its) && !std::signbit(least))) {
-        if (writes(key)) nbt::Writer(*out_).put_float(key, its);
+        if (writes(key)) nbt::Writer(*out_).put_float(called(key), its);
         return its;
     }
     no("Value " + shown(its) + " outside of range [" + shown(least) + ":" + shown(most) + "] (" + std::string(key) + ")");
@@ -136,7 +137,7 @@ float Record::number_or(std::string_view key, float otherwise, float least, floa
 double Record::real(std::string_view key) {
     yyjson_val* const v = needed(key);
     if (v && !yyjson_is_num(v)) no("Not a number: " + shown(v));
-    if (writes(key)) nbt::Writer(*out_).put_double(key, yyjson_get_num(v));
+    if (writes(key)) nbt::Writer(*out_).put_double(called(key), yyjson_get_num(v));
     return good_ ? yyjson_get_num(v) : 0.0;
 }
 
@@ -145,7 +146,7 @@ Record::Range Record::range(std::string_view key) {
     if (!v) return {};
     if (yyjson_is_num(v)) {
         const double at = yyjson_get_num(v);
-        if (writes(key)) nbt::Writer(*out_).put_double(key, at);
+        if (writes(key)) nbt::Writer(*out_).put_double(called(key), at);
         return {at, at};
     }
     Range out;
@@ -160,7 +161,7 @@ Record::Range Record::range(std::string_view key) {
 bool Record::flag(std::string_view key) {
     yyjson_val* const v = needed(key);
     if (v && !yyjson_is_bool(v)) no("Not a boolean: " + shown(v));
-    if (writes(key)) nbt::Writer(*out_).put_byte(key, yyjson_get_bool(v));
+    if (writes(key)) nbt::Writer(*out_).put_byte(called(key), yyjson_get_bool(v));
     return good_ && yyjson_get_bool(v);
 }
 bool Record::flag_or(std::string_view key, bool otherwise) {
@@ -168,14 +169,14 @@ bool Record::flag_or(std::string_view key, bool otherwise) {
 }
 bool Record::flag_always(std::string_view key, bool otherwise) {
     if (has(key)) return flag(key);
-    if (writes(key)) nbt::Writer(*out_).put_byte(key, otherwise);
+    if (writes(key)) nbt::Writer(*out_).put_byte(called(key), otherwise);
     return otherwise;
 }
 
 std::string Record::text(std::string_view key) {
     yyjson_val* const v = needed(key);
     if (v && !yyjson_is_str(v)) no("Not a string: " + shown(v));
-    if (writes(key)) nbt::Writer(*out_).put_string(key, text_of(v));
+    if (writes(key)) nbt::Writer(*out_).put_string(called(key), text_of(v));
     return good_ ? std::string(text_of(v)) : std::string();
 }
 std::string Record::text_or(std::string_view key, std::string_view otherwise) {
@@ -202,7 +203,7 @@ bool Record::is_record(yyjson_val* value) { return yyjson_is_obj(value); }
 std::string Record::id(std::string_view key) {
     std::string full;
     if (yyjson_val* const v = needed(key); v && !is_id(v, full)) no("Not a valid resource location: " + shown(v));
-    if (writes(key)) nbt::Writer(*out_).put_string(key, full);
+    if (writes(key)) nbt::Writer(*out_).put_string(called(key), full);
     return full;
 }
 std::string Record::id_or(std::string_view key, std::string_view otherwise) {
@@ -224,14 +225,17 @@ u32 Record::entry_of(yyjson_val* value, std::string_view registry) {
     std::string full;
     if (!is_id(value, full)) return no("Not a valid resource location: " + shown(value)), Numbers::kNone;
     const u32 number = r_.numbers.find(registry, full);
-    if (number == Numbers::kNone) no("Failed to get element " + full + " from registry minecraft:" + std::string(registry));
+    if (number == Numbers::kNone) {
+        unbound_ |= good_ && proto::gen::reg::registry_named(registry) != nullptr;
+        no("Failed to get element " + full + " from registry minecraft:" + std::string(registry));
+    }
     return number;
 }
 u32 Record::entry(std::string_view key, std::string_view registry) {
     yyjson_val* const v = needed(key);
     if (!v) return Numbers::kNone;
     const u32 number = entry_of(v, registry);
-    if (std::string full; is_id(v, full) && writes(key)) nbt::Writer(*out_).put_string(key, full);
+    if (std::string full; is_id(v, full) && writes(key)) nbt::Writer(*out_).put_string(called(key), full);
     return number;
 }
 u32 Record::entry_or(std::string_view key, std::string_view registry, u32 otherwise) {
@@ -271,8 +275,8 @@ std::vector<u32> Record::entries(std::string_view key, std::string_view registry
         // (ExtraCodecs.compactListCodec: a list of one is that one.)
         if (!writes(key)) return out;
         nbt::Writer w(*out_);
-        if (names.size() == 1) return w.put_string(key, names[0]), out;
-        w.begin_list(key, names.empty() ? nbt::kEnd : nbt::kString, static_cast<u32>(names.size()));
+        if (names.size() == 1) return w.put_string(called(key), names[0]), out;
+        w.begin_list(called(key), names.empty() ? nbt::kEnd : nbt::kString, static_cast<u32>(names.size()));
         for (const std::string& name : names) w.put_string(name);
         return out;
     }
@@ -281,13 +285,14 @@ std::vector<u32> Record::entries(std::string_view key, std::string_view registry
         if (!proto::parse_identifier(name.substr(1), id)) return no("Not a tag id: " + shown(v)), out;
         const std::string of = "minecraft:" + std::string(registry), full = std::string(id.ns) + ":" + std::string(id.path);
         const proto::Tags::Tag* const tag = r_.tags().find(of, full);
+        unbound_ |= good_ && !tag && proto::gen::reg::registry_named(registry) != nullptr;
         if (!tag) return no("Missing tag: '" + full + "' in '" + of + "'"), out;
-        if (writes(key)) nbt::Writer(*out_).put_string(key, "#" + full);
+        if (writes(key)) nbt::Writer(*out_).put_string(called(key), "#" + full);
         if (named) *named = full;
         return tag->members;
     }
     out.push_back(entry_of(v, registry));
-    if (std::string full; is_id(v, full) && writes(key)) nbt::Writer(*out_).put_string(key, full);
+    if (std::string full; is_id(v, full) && writes(key)) nbt::Writer(*out_).put_string(called(key), full);
     return good_ ? out : std::vector<u32>();
 }
 std::vector<u32> Record::entries_or_none(std::string_view key, std::string_view registry, std::string* named) {

@@ -52,8 +52,8 @@ struct Game::Packs {
     static void send_along(Game& g, u32 pi, std::vector<WaitingLine>& out);
     static void arrive(Game& g, u32 pi, std::vector<WaitingLine> lines);
     // What a client is told of the packs - the tags, the recipes, the advancements - and has not been told as this game's
-    // library has it, for a few players a loop; asked while `telling` is set. (docs/conventions/data-packs.md, "What a client is
-    // told")
+    // library has it: the tags to all at once, the rest to a few players a loop; asked while `telling` is set.
+    // (docs/conventions/data-packs.md, "What a client is told")
     static void tell_some(Game& g);
 
     // getGameLoopSender: the server, at the world's spawn, with a gamemaster's rights - and nobody hears what is answered.
@@ -133,6 +133,7 @@ struct Game::Packs {
     static void read_work(base::Task& t);
     static void read_done(base::Task& t);
     static void tell(Game& g, u32 pi, const packs::Parts& had);
+    static void tell_tags(Game& g, u32 pi);
     static void show_list(Game& g, const cmd::Source& source, u8 which);
     static bool pack_named(cmd::Invocation& in, std::string_view argument, bool enabling, std::string& out);
 };

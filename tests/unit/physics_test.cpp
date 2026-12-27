@@ -24,6 +24,7 @@
 #include <tuple>
 #include <vector>
 
+#include "base/live.hpp"
 #include "entity/attributes.hpp"
 #include "entity/damage.hpp"
 #include "entity/store.hpp"
@@ -2357,4 +2358,44 @@ TEST(Physics, TheSineTableIsTheJvms) {
         }
     }
     EXPECT_EQ(h, 0x115b15b6ad9d2006ull);
+}
+
+TEST(Physics, WhatIsWaterToABodyIsATagsToSay) {
+    // Entity.isInWater: fluidInteraction.isInFluid(FluidTags.WATER) - and not what the fluid is. With #water of a pack's that
+    // lava is of and water is not a body swims in the one and falls through the other; how each runs is its own
+    // (FlowingFluid.isSame).
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    dim.set_block(4, -60, 4, state_of("minecraft:water"));
+    dim.set_block(12, -60, 12, state_of("minecraft:lava"));
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    struct Is {
+        bool water, lava;
+        bool operator==(const Is&) const = default;
+    };
+    const auto in = [&](double at) {
+        phys::World world{dim, scratch};
+        phys::Motion m{{at, -60.0, at}, {0, 0, 0}};
+        phys::Body b;
+        phys::shot_base_tick(world, phys::kRocket, m, b);
+        return Is{b.in_water, b.lava_height > 0};
+    };
+    EXPECT_EQ(in(4.5), (Is{true, false}));
+    EXPECT_EQ(in(12.5), (Is{false, true}));
+    base::LiveRows rows;
+    for (u32 f = 1; f < fluid::kStateCount; ++f) {
+        const bool lava = fluid_family(static_cast<FluidState>(f)) == fluid::kLavaFamily;
+        const u8 other = static_cast<u8>((fluid::kFlags[f] & ~(fluid::kInWater | fluid::kInLava)) | (lava ? fluid::kInWater : 0));
+        rows.set(fluid::kFlags[f], other);
+    }
+    {
+        base::LiveTables tables;
+        tables.apply(rows.patches());
+        EXPECT_EQ(in(4.5), (Is{false, false}));
+        EXPECT_EQ(in(12.5), (Is{true, false}));
+    }
+    EXPECT_EQ(in(4.5), (Is{true, false}));
 }

@@ -525,20 +525,22 @@ def components_a_hat_hides_from_zombies(srv: Server):
     run_command(a, "time set midnight")
     run_command(a, "difficulty easy")
 
-    def comes(slot: str, of: str, worn: str = "head") -> bool:
-        """Does it raise its arms for Bob within three seconds?"""
+    def comes(slot: str, of: str, worn: str = "head", ticks: int = 60) -> bool:
+        """Does it raise its arms for Bob within three seconds? (It looks for somebody one time in five: who waits for a yes waits longer.)"""
         run_command(a, "clear Bob")
         run_command(a, f"item replace entity Bob {slot} with stick[equippable={{slot:{worn}}},mob_visibility={{targeting_entity_types:{of},visibility:0}}]")
         zombie = _mob(a, "kZombie", f"summon zombie {SPAWN[0] + 2} {SPAWN[1]} {SPAWN[2] + 8} {{attributes:[{NO_SPEED_ATTRIBUTE}]}}")
         up = False
-        for _ in range(60):
+        for _ in range(ticks):
+            if up:
+                break
             settle(a, b, ticks=1)
-            up = up or bool(zombie.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4)
+            up = bool(zombie.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4)
         run_command(a, "kill @e[type=zombie]")
         settle(a, b, ticks=22)
         return up
     assert not comes("armor.head", "zombie") and not comes("armor.chest", "zombie", "chest")
-    assert comes("armor.head", "skeleton") and comes("weapon.mainhand", "zombie")
+    assert comes("armor.head", "skeleton", ticks=600) and comes("weapon.mainhand", "zombie", ticks=600)
 
 
 @test()

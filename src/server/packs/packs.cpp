@@ -84,6 +84,7 @@ void Game::Packs::begin(Game& g) {
 void Game::Packs::finds(const Game& g) {
     proto::t_tags = g.library_->tags.get();
     item::use_recipes(g.library_->recipes.get());
+    item::t_own_numbers = g.library_->loot->own_numbers;
     const packs::Advancements* const own = g.library_->advancements.get();
     advancement::t_tables = own ? &own->tables : &advancement::kOwn;
     criteria::t_rows = advancement::t_tables->asks;
@@ -247,27 +248,30 @@ void Game::Packs::answer(Game& g, const PackWord& word) {
 
 // PlayerList.reloadResources tells every client all of it, in the tick of the reload: its advancements, whole (they come with the
 // player's next tick), the tags, what its screens ask about recipes, its recipe book. Here a client is told what is another than
-// it has - as a rule nothing -, and so many of them in a loop as leave it its time: of one, a packet of its advancements is put
-// together and deflated for it alone. (saveAll ahead of it is left out: nothing of a player is read again from its file.)
+// it has - as a rule nothing. **The tags are told to all at once**, as there: a client moves by them - what it climbs, what it
+// swims in, where it stands on a fence -, and is held to them from now on; they are one frame, which is made once. Of the rest so
+// many are told in a loop as leave it its time: of one, a packet of its advancements is put together and deflated for it alone.
+// (saveAll ahead of it is left out: nothing of a player is read again from its file.)
+void Game::Packs::tell_tags(Game& g, u32 pi) {
+    // ClientboundUpdateTagsPacket: the same body as in the configuration state, under this state's number.
+    Packs& p = *g.packs_;
+    if (const auto now = g.library_->parts.tags; p.tags_framed != now) {
+        const std::span<const u8> tags = (g.library_->tags ? *g.library_->tags : proto::Tags::of_the_jar()).body();
+        base::ByteBuf body(static_cast<u32>(tags.size() + 8));
+        body.commit(proto::put_varint(body.reserve(5), proto::ids::play::cb::kUpdateTags));
+        body.append(tags.data(), tags.size());
+        p.tags_frame.clear();
+        proto::frame_raw(p.tags_frame, g.s_.compression_threshold, {body.data, body.len});
+        p.tags_framed = now;
+    }
+    g.out(pi).append(p.tags_frame.data, p.tags_frame.len);
+}
+
 void Game::Packs::tell(Game& g, u32 pi, const packs::Parts& had) {
     const packs::Parts& now = g.library_->parts;
     // (PlayerAdvancements.reload: its progress was read anew as the library was taken over - Game::renumber_advancements - by
     // somebody whose client has nothing yet, so all of it is what there is to tell.)
     if (now.advancements != had.advancements && g.has_.advancements) g.note_advancements(pi);
-    if (now.tags != had.tags) {
-        // ClientboundUpdateTagsPacket: the same body as in the configuration state, under this state's number.
-        Packs& p = *g.packs_;
-        if (p.tags_framed != now.tags) {
-            const std::span<const u8> tags = (g.library_->tags ? *g.library_->tags : proto::Tags::of_the_jar()).body();
-            base::ByteBuf body(static_cast<u32>(tags.size() + 8));
-            body.commit(proto::put_varint(body.reserve(5), proto::ids::play::cb::kUpdateTags));
-            body.append(tags.data(), tags.size());
-            p.tags_frame.clear();
-            proto::frame_raw(p.tags_frame, g.s_.compression_threshold, {body.data, body.len});
-            p.tags_framed = now.tags;
-        }
-        g.out(pi).append(p.tags_frame.data, p.tags_frame.len);
-    }
     if (now.recipes != had.recipes) {
         g.out(pi).append(g.recipes_frame_.data, g.recipes_frame_.len);
         g.send_recipe_book(pi);
@@ -275,6 +279,8 @@ void Game::Packs::tell(Game& g, u32 pi, const packs::Parts& had) {
 }
 
 void Game::Packs::tell_some(Game& g) {
+    for (u32 pi = 0; pi < g.players_.size(); ++pi)
+        if (const auto now = g.library_->parts.tags; std::exchange(g.players_[pi].packs_told.tags, now) != now) tell_tags(g, pi);
     u32 left = kToldALoop;
     for (u32 pi = 0; pi < g.players_.size(); ++pi) {
         packs::Parts& told = g.players_[pi].packs_told;

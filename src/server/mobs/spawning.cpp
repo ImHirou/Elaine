@@ -10,6 +10,9 @@
 
 #include "server/game.hpp"
 
+#include "base/live.hpp"
+#include "server/mobs/spawn_counts.hpp"
+#include "server/packs/environment.hpp"
 #include "world/block.hpp"
 #include "worldgen/random.hpp"
 
@@ -61,17 +64,21 @@ ALWAYS_INLINE const sp::Entry& weighted(const sp::List& list, i32 drawn) {
 
 // MobSpawnSettings.getMobSpawnCost(type) of a biome: two of the nether's say that some types cost something. Null: nothing.
 ALWAYS_INLINE const sp::Cost* cost_of(u32 biome, u32 type) {
-    for (const sp::Cost& c : sp::kCosts)
-        if (UNLIKELY(c.type == type) && c.biome == biome) return &c;
+    if (biome >= std::size(sp::kCostsOf)) return nullptr;
+    const sp::Costs& its = sp::kCostsOf[biome];
+    for (u32 i = 0; UNLIKELY(i < its.count); ++i)
+        if (const sp::Cost& c = sp::kCosts[its.first + i]; c.type == type) return &c;
     return nullptr;
 }
-bool costs_somewhere(u32 type) {
-    bool any = false;
-    for (const sp::Cost& c : sp::kCosts) any |= c.type == type;
-    return any;
-}
+
+// What a chunk is made with is drawn until a number is no less than the biome's chance, and a file may make that all but certain
+// (AttributeRange.UNIT_FLOAT_EPSILON ends at 0.9999999: ten million groups a chunk, which a vanilla server tries). Here it ends
+// when so many places have been tried; of a chance of a half and groups of four it is some twenty.
+constexpr i32 kMostTries = 4096;
 
 }  // namespace
+
+LIVE_TABLE constinit const SpawnCounts* spawn_counts = nullptr;
 
 // ---------------------------------------------------------------------------- what spawns where
 
@@ -125,7 +132,14 @@ const sp::List* Game::spawns_at(const world::Chunk& c, u32 category, BlockPos po
         const u32 x = static_cast<u32>(pos.x) & 15, z = static_cast<u32>(pos.z) & 15;
         if (const sp::List* own = structure_spawns(world::boxes_of(c), category, x, pos.y, z, bricks)) return own;
     }
-    return spawns_of(biome, category);
+    return spawns_of(spawn_row(biome), category);
+}
+
+// Where what spawns in a biome stands: at its number - but in a dimension that has a say in it, by its type or its timelines
+// (packs::Environment::Type::spawn_rows).
+u32 Game::spawn_row(u32 biome) const {
+    if (LIKELY(spawn_rows_ == 0)) return biome;
+    return biome < proto::reg::worldgen_biome::count() ? spawn_rows_ + biome : ~0u;
 }
 
 // ---------------------------------------------------------------------------- who counts, and where
@@ -259,6 +273,11 @@ void Game::tick_spawning() {
                                        0};
     static_assert(sp::kMonster == 0 && sp::kCreature == 1 && sp::kAmbient == 2 && sp::kAxolotls == 3 &&
                   sp::kUndergroundWaterCreature == 4 && sp::kWaterCreature == 5 && sp::kWaterAmbient == 6 && sp::kMisc == 7);
+    if (UNLIKELY(places_ != nullptr)) {
+        spawn_rows_ = places_->spawn_rows();
+        if (spawn_rows_)
+            spawn_categories_ |= ((1u << sp::kCategories) - 1) & ~(1u << sp::kMisc);  // (what an hour brings no chunk says)
+    }
     const bool enemies = spawn_enemies_;
     const bool persistent = time_ % 400 < every;
     u32 open = 0;
@@ -349,12 +368,17 @@ double Game::spawn_energy(BlockPos pos, double charge) {
     if (!spawn_charges_known_) {
         spawn_charges_known_ = true;
         spawn_charges_.clear();
+        u64 costs_somewhere[(entity_type::kCount + 63) / 64] = {};
+        for (const sp::Cost& c : sp::kCosts) costs_somewhere[c.type >> 6] |= u64{1} << (c.type & 63);
         for (u32 row = static_cast<u32>(players_.size()); row < spawn_first_new_; ++row) {
             const u32 type = ents_.type[row];
-            if (LIKELY(!costs_somewhere(type)) || sp::kTypes[type].category == sp::kMisc || persistent(row)) continue;
+            if (LIKELY(!(costs_somewhere[type >> 6] >> (type & 63) & 1)) || sp::kTypes[type].category == sp::kMisc ||
+                persistent(row))
+                continue;
             const BlockPos at{floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])};
             if (!world_.find(at.x >> 4, at.z >> 4)) continue;
-            if (const sp::Cost* cost = cost_of(biome_at(at.x, at.y, at.z), type)) spawn_charges_.push_back({at, cost->charge});
+            if (const sp::Cost* cost = cost_of(spawn_row(biome_at(at.x, at.y, at.z)), type))
+                spawn_charges_.push_back({at, cost->charge});
         }
     }
     return potential_energy_change(spawn_charges_, pos, charge);
@@ -401,10 +425,9 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
                 // less of it, on one try in fifty.
                 if (category == sp::kWaterAmbient && base::among(sp::kReducedWaterAmbient, biome) && random_float() < 0.98f)
                     break;
-                if (!list || !list->count) break;
+                if (!list || !list->total) break;
                 entry = &weighted(*list, static_cast<i32>(random_int(list->total)));
-                steps = entry->min == entry->max ? entry->min
-                                                 : entry->min + static_cast<i32>(random_int(entry->max - entry->min + 1u));
+                steps = spawn_count(*entry, provider_draws());
                 // A type that is not made: vanilla walks on and makes its mobs. Nothing of this group, then.
                 if (!natural(entry->type)) break;
             }
@@ -419,14 +442,14 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             bool listed = false;
             for (u32 i = 0; list && i < list->count && !listed; ++i) {
                 const sp::Entry& e = sp::kEntries[list->first + i];
-                listed = e.type == entry->type && e.min == entry->min && e.max == entry->max;
+                listed = e.type == entry->type && e.count == entry->count && e.min == entry->min && e.max == entry->max;
             }
             if (!listed) continue;
             if (!spawn_position_ok(type, pos) || !check_spawn_rules(type, SpawnReason::kNatural, pos)) continue;
             if (!spawn_box_free(type, SpawnReason::kNatural, xx, yy, zz)) continue;
             // SpawnState.canSpawn: what one more of it brings to those that are here, in a biome where it costs something.
-            const sp::Cost* cost = cost_of(biome, type);
-            if (UNLIKELY(cost != nullptr) && spawn_energy(pos, cost->charge) > cost->budget) continue;
+            const sp::Cost* cost = cost_of(spawn_row(biome), type);
+            if (UNLIKELY(cost != nullptr) && !(spawn_energy(pos, cost->charge) <= cost->budget)) continue;
             // getMobForSpawn, "mob.snapTo(xx, y, zz, random.nextFloat() * 360, 0)", and isValidPositionForMob -
             // what the mob says of its place is asked of its type, and the mob made only where it stays. (Its
             // "type.create(level, NATURAL)" makes one in peace too: a monster was refused by the rules above -
@@ -485,24 +508,32 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
     const i32 xo = c.x * 16, zo = c.z * 16;
     // "sourcePos = center.getWorldPosition().atY(worldGenRegion.getMaxY())": the chunk's corner, at the top.
     const u32 biome = biome_at(xo, world_.max_y(), zo);
-    const sp::List* list = spawns_of(biome, sp::kCreature);
-    if (!list || !list->count) return;
-    const u32 chance_biome = noise_biome_at(xo, world_.max_y(), zo);
+    // (A dimension's own word, under the biome's: addStaticLayers.)
+    const u32 rows = UNLIKELY(places_ != nullptr) ? places_->spawn_rows_as_made() : 0;
+    const sp::List* list = spawns_of(rows + biome, sp::kCreature);
+    if (!list || !list->total) return;
+    const u32 chance_biome = rows + noise_biome_at(xo, world_.max_y(), zo);
     const float chance = chance_biome < std::size(sp::kCreatureChance) ? sp::kCreatureChance[chance_biome] : 0.1f;
     worldgen::WorldgenRandom<worldgen::LegacyRandom> random{worldgen::LegacyRandom(0)};
     random.set_decoration_seed(info_.seed, xo, zo);
-    while (random.next_float() < chance) {
+    using Random = decltype(random);
+    const packs::Draws draws{&random, [](void* r, i32 bound) { return static_cast<Random*>(r)->next_int(bound); },
+                             [](void* r) { return static_cast<Random*>(r)->next_float(); },
+                             [](void* r) { return static_cast<Random*>(r)->next_gaussian(); }};
+    i32 tries = 0;
+    while (random.next_float() < chance && tries < kMostTries) {
+        ++tries;
         const sp::Entry& entry = weighted(*list, random.next_int(static_cast<i32>(list->total)));
-        const i32 count = entry.min == entry.max ? entry.min : random.next_int(entry.max - entry.min + 1) + entry.min;
+        const i32 count = spawn_count(entry, draws);
         const u32 type = entry.type;
         const sp::Type& t = sp::kTypes[type];
         const bool known = (t.flags & sp::kNatural) && (t.flags & sp::kSummon);
         SpawnGroup data;
         i32 x = xo + random.next_int(16), z = zo + random.next_int(16);
         const i32 start_x = x, start_z = z;
-        for (i32 i = 0; i < count; ++i) {
+        for (i32 i = 0; i < count && tries < kMostTries; ++i) {
             bool made = false;
-            for (i32 attempt = 0; !made && attempt < 4; ++attempt) {
+            for (i32 attempt = 0; !made && attempt < 4; ++attempt, ++tries) {
                 const BlockPos pos = top_spawn_pos(type, c, x, z);
                 if (known && spawn_position_ok(type, pos)) {
                     const double width = static_cast<double>(t.width);

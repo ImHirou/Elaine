@@ -175,12 +175,14 @@ void Game::make_brain(ai::Mind& m) {
     ai::Brain& b = *brain_of(m);
     const ai::BrainDef& d = brain_def(type.brain);
     ai::brain_init(b, d, type.brain, draws);
-    ai::begin_schedule(b, d, static_cast<i64>(time_), [&] { return scheduled_activity(d.type->schedule); });
+    ai::begin_schedule(b, d, static_cast<i64>(time_), [&] {
+        return scheduled_activity(d.type->schedule, {0, 0, 0});
+    });  // (where it stands before it stands anywhere)
 }
 
 // A brain as its class makes it (Brain.Provider.makeBrain), with what was kept of the one before it, or in a tag
 // ("brain.setMemoryInternal(type, value, ttl)"; of a type the brain has not, nothing) - and at what its schedule has for it.
-void Game::remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept) {
+void Game::remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept, BlockPos at) {
     ai::Brain& b = *brain_of(mind);
     const ai::BrainDef& d = brain_def(brain);
     struct {
@@ -205,7 +207,7 @@ void Game::remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> 
             default: m->v.time = s.value;
         }
     }
-    ai::begin_schedule(b, d, static_cast<i64>(time_), [&] { return scheduled_activity(d.type->schedule); });
+    ai::begin_schedule(b, d, static_cast<i64>(time_), [&] { return scheduled_activity(d.type->schedule, at); });
     if (ai::has_memory(b, d, mobs::kMemoryJobSite)) ++jobs_given_;  // (PoiCompetitorScan: villager_places.cpp)
 }
 
@@ -294,13 +296,17 @@ void Game::renew_brain(MobTick& t, u32 brain) {
         kept.push_back(std::move(s));
     }
     give_back(b, d);
-    remake_brain(t.mind, brain, kept);
+    remake_brain(t.mind, brain, kept, block_position(t.self));
     t.def = &brain_def(brain);
 }
 
 // EnvironmentAttributeSystem.getValue of what a brain's schedule is (gen::mobs::kSchedule*), whose timeline runs in every
 // dimension (#universal) and by the overworld's clock (ai::activity_at).
-u32 Game::scheduled_activity(u32 schedule) const {
+u32 Game::scheduled_activity(u32 schedule, BlockPos at) const {
+    if (UNLIKELY(places_ != nullptr) && schedule != mobs::kScheduleNone)
+        return static_cast<u32>(says(schedule == mobs::kScheduleBabyVillager ? of_place::kGameplayBabyVillagerActivity
+                                                                             : of_place::kGameplayVillagerActivity,
+                                     at));
     std::span<const mobs::ScheduleFrame> frames;
     if (schedule == mobs::kScheduleVillager) frames = mobs::kScheduleVillagerActivityFrames;
     if (schedule == mobs::kScheduleBabyVillager) frames = mobs::kScheduleBabyVillagerActivityFrames;
@@ -1050,7 +1056,7 @@ void Game::load_brain(u32 row, std::span<const SavedMemory> kept) {
     ai::Brain* b = mind ? brain_of(*mind) : nullptr;
     if (!b) return;
     give_back(*b, brain_def(b->def));
-    remake_brain(*mind, b->def, kept);
+    remake_brain(*mind, b->def, kept, block_position(ents_, row));
 }
 
 }  // namespace server

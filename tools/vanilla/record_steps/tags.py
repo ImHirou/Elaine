@@ -47,11 +47,10 @@ def names(p) -> list:
 
     def known(what: str) -> None:
         lines = ("execute if block ~ ~-1 ~ #x:mine", "clear @s #x:mine 0", "clear @s #x:nothing 0", "clear @s #x:bad 0", "clear @s #x:broken 0", "clear @s #minecraft:boats 0",
-                 "execute if entity @e[type=#x:mine]", "execute if biome ~ ~ ~ #x:mine", "locate structure #x:mine", "locate biome #x:none", "give @s goat_horn[instrument=\"#x:mine\"]",
+                 "execute if entity @e[type=#x:mine]", "execute if biome ~ ~ ~ #x:mine", "locate structure #x:mine", "locate biome #x:none",
                  "execute if items entity @s container.* #x:mine", "execute if items entity @s container.* #x:none")
         out.append((f"lines, {what}", {line: packs.told(p, line) for line in lines}))
-        out.append((f"suggested, {what}", {line: packs.suggested(p, line) for line in ("/clear @s #x", "/execute if block ~ ~ ~ #x", "/kill @e[type=#x", "/locate structure #x",
-                                                                                   "/locate biome #x", "/locate poi #x")}))
+        out.append((f"suggested, {what}", {line: packs.suggested(p, line) for line in ("/locate structure #x", "/locate biome #x", "/locate poi #x")}))
         out.append((f"what a client was told, {what}", told()))
 
     known("without a pack")
@@ -65,8 +64,9 @@ def names(p) -> list:
         "x:banner_pattern/mine": ["creeper"], "x:potion/mine": ["swiftness"], "x:mob_effect/mine": ["speed"], "x:sound_event/mine": ["entity.pig.ambient"],
         "x:blocks/old": ["stone"], "minecraft:item/planks": ["bedrock", "oak_planks"], "minecraft:item/boats": {"values": ["stick"], "replace": True},
         "minecraft:block/climbable": [{"id": "minecraft:iron_chain", "required": False}], "minecraft:enchantment/curse": ["mending"]})
+    # (What the filter takes no recipe and no table names, but other tags do: else the whole reload fails.)
     write("over", {"x:item/mine": ["dirt"], "x:block/mine": {"values": ["clay"], "replace": True}, "minecraft:item/planks": {"values": 5}},
-          filtered=["^tags/item/(wool|dampeners)\\.json$", "^tags/fluid/water"])
+          filtered=["^tags/item/(fishes|parrot_food)\\.json$", "^tags/fluid/water"])
     packs.told(p, "give @s stick 3")
     anew(p, "names", "over")
     known("with two packs")
@@ -169,6 +169,18 @@ def asked(p) -> list:
             found[f"in {block}"] = p.said(a, "data get entity @e[tag=in,limit=1] Health")
             p.console(f"fill {p.w(5, 0, 5)} {p.w(7, 1, 7)} air")
             p.console("kill @e[type=chicken]")
+        # In a fluid: how fast something sinks there, that has no mind of its own (what is water and what is lava to a body is a tag's to say, what
+        # burns and what puts out is not).
+        for fluid, x in (("water", 18), ("lava", 22)):
+            p.console(f"fill {p.w(x - 1, 0, 5)} {p.w(x + 1, 3, 7)} glass")
+            p.console(f"fill {p.w(x, 0, 6)} {p.w(x, 3, 6)} {fluid}")
+            p.console(f"summon armor_stand {p.w(x, 3, 6)} {{Invulnerable:1b,Tags:[sinks]}}")
+            p.run(6)
+            found[f"how deep in {fluid}"] = p.said(a, "data get entity @e[tag=sinks,limit=1] Pos[1]")
+            found[f"how fast in {fluid}"] = p.said(a, "data get entity @e[tag=sinks,limit=1] Motion[1]")
+            found[f"burning in {fluid}"] = p.said(a, "data get entity @e[tag=sinks,limit=1] Fire")
+            p.console("kill @e[tag=sinks]")
+            p.console(f"fill {p.w(x - 1, 0, 5)} {p.w(x + 1, 3, 7)} air")
         p.console(f"summon pig {p.w(9, 0, 6)} {{{still},Tags:[ill],Health:8f}}")
         p.console(f"summon cow {p.w(12, 0, 6)} {{{still},Tags:[cow]}}")
         p.console(f"summon pig {p.w(15, 0, 6)} {{{still},Tags:[safe],Invulnerable:1b}}")
@@ -225,7 +237,8 @@ def asked(p) -> list:
     # A tag that is none any more, for it names what is not there.
     write("asked", {"minecraft:item/cow_food": ["x:none"], "minecraft:block/fences": ["x:none"], "minecraft:entity_type/undead": ["x:none"],
                     "minecraft:item/enchantable/sharp_weapon": ["x:none"], "minecraft:enchantment/exclusive_set/damage": ["x:none"], "minecraft:block/snow": ["x:none"],
-                    "minecraft:block/anvil": ["x:none"], "minecraft:block/rails": ["x:none"]})
+                    "minecraft:block/anvil": ["x:none"], "minecraft:block/rails": ["x:none"],
+                    "minecraft:fluid/water": ["x:none"], "minecraft:fluid/lava": {"values": ["water", "flowing_water"], "replace": True}})
     anew(p, "asked")
     all_of("with tags that are gone")
     packs.off(p, "asked")

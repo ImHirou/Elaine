@@ -211,7 +211,7 @@ void expect_cheap(const Region::Counts& counts) {
 
 // `in`: at the placements of a script. Returns how many placed features were compared.
 void expect_placements(In& in, NoiseGenerator& generator, u32& compared, u32& waiting) {
-    const u16* first = ft::kStepFirst[generator.world().preset_id()];
+    const FeatureOrder& order = *generator.world().generation().features;
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     const u32 sites = in.num<u32>();
@@ -248,9 +248,9 @@ void expect_placements(In& in, NoiseGenerator& generator, u32& compared, u32& wa
         const u32 count = in.num<u32>();
         for (u32 n = 0; n < count; ++n) {
             const u32 step = in.num<u8>(), index = static_cast<u32>(in.num<i32>());
-            ASSERT_LT(step, ft::kSteps);
-            ASSERT_LT(first[step] + index, first[step + 1]);
-            const u32 placed = ft::kStepPlaced[first[step] + index];
+            ASSERT_LT(step, order.steps());
+            ASSERT_LT(index, order.count(step));
+            const u32 placed = order.placed(step, index);
             const std::string_view name = ft::kPlacedNames[placed];
             const i32 positions = in.num<i32>();
             ASSERT_GE(positions, 0) << name;
@@ -299,8 +299,7 @@ void expect_placements(In& in, NoiseGenerator& generator, u32& compared, u32& wa
         region.commit();
     }
     // Between them the chunks have every feature a biome of the preset names.
-    for (u32 slot = first[0]; slot < first[ft::kSteps]; ++slot)
-        EXPECT_TRUE(seen[ft::kStepPlaced[slot]]) << ft::kPlacedNames[ft::kStepPlaced[slot]];
+    for (const u16 placed : order.slots()) EXPECT_TRUE(seen[placed]) << ft::kPlacedNames[placed];
 }
 
 // The placed features of the biomes, on real terrain: where each comes to be placed - through
@@ -320,7 +319,7 @@ TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
 
 // `wrote`, if given: of each feature type, how many features of it wrote something.
 void expect_decorations(In& in, NoiseGenerator& generator, std::vector<u32>* wrote = nullptr) {
-    const u16* first = ft::kStepFirst[generator.world().preset_id()];
+    const FeatureOrder& order = *generator.world().generation().features;
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     namespace hm = world::heightmap;
@@ -334,9 +333,9 @@ void expect_decorations(In& in, NoiseGenerator& generator, std::vector<u32>* wro
         if (name == "ore") type = ft::FeatureType::kOre;
         ASSERT_TRUE(everything || type != ft::FeatureType::kUnported)
             << "the script has decorations of " << name << ", which is no kind this test knows";
-        std::vector<u8> only(std::size(ft::kStepPlaced));
+        std::vector<u8> only(order.slots().size());
         for (u32 slot = 0; slot < only.size(); ++slot) {
-            const ft::Placed& placed = ft::kPlaced[ft::kStepPlaced[slot]];
+            const ft::Placed& placed = ft::kPlaced[order.slots()[slot]];
             only[slot] = everything ? placed.ported : ft::kFeatures[placed.feature].type == type;
         }
         for (u32 areas = in.num<u32>(); areas; --areas) {
@@ -365,11 +364,11 @@ void expect_decorations(In& in, NoiseGenerator& generator, std::vector<u32>* wro
                     const i64 next = in.num<i64>();
                     ASSERT_EQ(t.step, step);
                     ASSERT_EQ(t.index, index);
-                    const std::string_view placed = ft::kPlacedNames[ft::kStepPlaced[first[step] + index]];
+                    const std::string_view placed = ft::kPlacedNames[order.placed(step, index)];
                     ASSERT_EQ(t.writes, writes) << placed << " in chunk " << cx << ", " << cz << ": what it wrote";
                     ASSERT_EQ(t.next, next) << placed << " in chunk " << cx << ", " << cz << ": its source afterwards";
                     if (wrote && t.writes != kFnv) {
-                        const ft::Placed& row = ft::kPlaced[ft::kStepPlaced[first[step] + index]];
+                        const ft::Placed& row = ft::kPlaced[order.placed(step, index)];
                         const auto placed_type = static_cast<usize>(ft::kFeatures[row.feature].type);
                         if (wrote->size() <= placed_type) wrote->resize(placed_type + 1);
                         ++(*wrote)[placed_type];
@@ -428,7 +427,7 @@ TEST(WorldgenFeature, DecorationsAreVanillas) {
 }
 
 void expect_attempts(In& in, NoiseGenerator& generator) {
-    const u16* first = ft::kStepFirst[generator.world().preset_id()];
+    const FeatureOrder& order = *generator.world().generation().features;
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     const u32 kinds = in.num<u32>();
@@ -454,7 +453,7 @@ void expect_attempts(In& in, NoiseGenerator& generator) {
                 const u32 step = in.num<u8>(), index = static_cast<u32>(in.num<i32>());
                 const i32 attempts = in.num<i32>();
                 u32 writers = in.num<u32>();
-                const u32 row = ft::kStepPlaced[first[step] + index];
+                const u32 row = order.placed(step, index);
                 const std::string_view placed_name = ft::kPlacedNames[row];
                 ASSERT_TRUE(ft::kPlaced[row].ported) << placed_name << " is in the script and not ported";
                 const Decorator::Top top{step, index};

@@ -54,6 +54,9 @@ u32 jar_table_of_type(u32 entity_type);    // EntityType.getDefaultLootTable
 // Which of the jar's tables are others with these packs: those a pack has in their place or has taken away, and those that name
 // one of them, or a condition or a number of which that is so, wherever in them. A bit each; empty: none is.
 std::vector<bool> tables_changed_by(const packs::Loot& loot);
+// Of which kinds of numbers that items name (item::OwnNumbers, item/food.hpp) one is another with these packs, or asks something
+// that is, or is gone.
+u8 own_numbers_changed_by(const packs::Loot& loot);
 
 // Whether the JSON of one of the jar's own files says one of these names as a whole string ("minecraft:blocks/stone",
 // "#minecraft:planks"): the first of them; "": none.

@@ -13,6 +13,7 @@
 #include "proto/live.hpp"
 #include "proto/wire.hpp"
 #include "server/blocks/trial_config.hpp"
+#include "server/packs/fingerprint.hpp"
 #include "server/packs/followed.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
@@ -24,6 +25,7 @@
 #include "server/settings.hpp"
 #include "server/tests/registry.hpp"
 #include "world/region.hpp"
+#include "worldgen/biomes.hpp"
 
 namespace server::packs {
 
@@ -106,7 +108,8 @@ constexpr std::string_view kWaysOut =
 
 // world.json's `data_packs`, and the numbers it has given. One from before there were any has none: DataPackConfig.DEFAULT, to
 // which every pack is new.
-bool of_world_json(const std::string& path, std::string_view bytes, Config& out, KeptNumbers& numbers, std::string& why) {
+bool of_world_json(const std::string& path, std::string_view bytes, Config& out, WorldKept& world, std::string& why) {
+    KeptNumbers& numbers = world.numbers;
     Json json;
     std::string wrong;
     if (!json.parse(bytes, wrong, false, kMostOfWorld)) {
@@ -125,21 +128,22 @@ bool of_world_json(const std::string& path, std::string_view bytes, Config& out,
               std::to_string(kWorldFormatWithNumbers) + "), and does not say which (\"registries\"): put back what was there";
         return false;
     }
+    world.generation = text_of(member(json.root(), "generation"));
     yyjson_val* const said = section_of(json.root(), "data_packs");
     if (!said) return true;
-    out = {{}, {}};
-    const auto names = [&](const char* key, std::vector<std::string>& to) {
+    out = {{}, {}, {}};
+    const auto names = [&](const char* key, std::vector<std::string>& to, bool needed = true) {
         yyjson_val* const list = member(said, key);
         usize i, n;
         yyjson_val* one;
-        bool ok = yyjson_is_arr(list);
+        bool ok = yyjson_is_arr(list) || (!list && !needed);
         yyjson_arr_foreach(list, i, n, one) {
             ok = ok && yyjson_is_str(one);
             to.emplace_back(text_of(one));
         }
         return ok;
     };
-    if (names("enabled", out.enabled) && names("disabled", out.disabled)) return true;
+    if (names("enabled", out.enabled) && names("disabled", out.disabled) && names("features", out.features, false)) return true;
     why = path +
           ": what it says of the data packs is not what this server writes (\"data_packs\": {\"enabled\": [\"vanilla\"], " +
           "\"disabled\": []}). Without it every pack in datapacks/ would be switched on; take it out if that is what you want";
@@ -160,9 +164,9 @@ bool of_level_dat(const std::string& path, std::string_view file, Config& out, s
     const auto inner = [](nbt::Tag tag, std::string_view name) {
         return tag.type == nbt::kCompound ? tag.get(name) : nbt::Tag{};
     };
-    const nbt::Tag said = inner(inner(doc.root(), "Data"), "DataPacks");
-    const auto names = [&](std::string_view key, std::vector<std::string>& to) {
-        const nbt::Tag list = inner(said, key);
+    const nbt::Tag data = inner(doc.root(), "Data"), said = inner(data, "DataPacks");
+    const auto names = [&](std::string_view key, std::vector<std::string>& to, nbt::Tag of) {
+        const nbt::Tag list = inner(of, key);
         if (list.type != nbt::kList) return false;
         to.clear();
         for (const nbt::Tag one : list.elements()) {
@@ -173,11 +177,15 @@ bool of_level_dat(const std::string& path, std::string_view file, Config& out, s
         return true;
     };
     Config of_it;
-    if (names("Enabled", of_it.enabled) && names("Disabled", of_it.disabled))
+    if (names("Enabled", of_it.enabled, said) && names("Disabled", of_it.disabled, said))
         out = std::move(of_it);
     else if (said.type != nbt::kEnd)
         LOG_ERROR("%s: what it says of the data packs (DataPacks) cannot be read: every pack there is is new to it",
                   path.c_str());
+    // (FeatureFlags.CODEC; an identifier need not have its namespace.)
+    names("enabled_features", out.features, data);
+    for (std::string& flag : out.features)
+        if (flag.find(':') == std::string::npos) flag.insert(0, "minecraft:");
     return true;
 }
 
@@ -314,6 +322,7 @@ bool leave_out(Resources& all, const Problems& problems, std::string& err) {
 bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
     Opened& o = world.packs;
     Config kept = of_settings(s);
+    bool anew = true;  // there is no world yet
     if (!s.level_name.empty()) {
         o.place.folder = s.level_name + "/datapacks";
         o.place.writes = s.options.saving.world;
@@ -323,13 +332,14 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
         const Found of_ours = file_of(ours, bytes, err);
         if (of_ours == Found::kBroken) return false;
         if (of_ours == Found::kRead) {
+            o.was_there = true, anew = false;
             kept = Config{};
-            if (!of_world_json(ours, bytes, kept, world.kept.numbers, err)) return false;
+            if (!of_world_json(ours, bytes, kept, world.kept, err)) return false;
         } else {
             const Found of_theirs = file_of(theirs, bytes, err);
             if (of_theirs == Found::kBroken) return false;
             if (of_theirs == Found::kRead) {
-                kept = Config{};
+                kept = Config{}, anew = false;
                 if (!of_level_dat(theirs, bytes, kept, err)) return false;
             }
         }
@@ -342,8 +352,8 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
             "mob and chunk that is read now, for good: if that is not what you want, stop the server and copy the world first");
     auto all = std::make_shared<Repository>();
     all->available = discover(o.place);
-    configure(*all, kept, s.safe_mode);
-    world.kept.packs = s.safe_mode ? Config{} : all->config();
+    configure(*all, kept, s.safe_mode, anew);
+    world.kept.packs = s.safe_mode ? Config{all->selected, {}, all->features} : all->config();
     if (!s.safe_mode && !goes_without(there_and_not_on(kept, *all, o.place.folder), world.kept.numbers, err)) return false;
     u32 refused = 0;
     if (!lay(all->those(all->selected), refused, world.kept.numbers, o.resources, err)) return false;
@@ -360,9 +370,8 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     const KeptNumbers before = kept;
     for (;;) {
         made.tables.undo();
-        made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.sounds.reset(),
-        made.features.reset(),
-        made.told = {}, made.tags.reset();
+        made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.environment.reset(),
+        made.sounds.reset(), made.spawns.reset(), made.features.reset(), made.told = {}, made.tags.reset(), made.generation.clear();
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
@@ -377,6 +386,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         if (problems.none() || files->may().over()) {
             if (!told.all(made.told, err)) return false;
             made.start.files = kept_to_follow({*files, numbers, problems, no_lines, nullptr, made.tags.get()});
+            made.generation = fingerprint({*files, numbers, problems, no_lines, nullptr, made.tags.get()});
             break;
         }
         if (!leave_out(*files, problems, err)) return false;
@@ -389,6 +399,14 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
               std::to_string(t.needs()) + " with what the data packs add to " +
               std::string(proto::reg::registries[t.registry].key) +
               ": that is a mistake in this server. Start it with --safeMode, or without that pack";
+        return false;
+    }
+    // ChunkGenerator.validate: the features of each generator's biomes have an order. (No one file's fault, and a world is made
+    // of it.)
+    if (std::string why; !worldgen::biomes_are_whole(why)) {
+        err = "Failed to load the data packs: " + why +
+              ". A world is made of that, and what is made is there for good, so the server does not start. " +
+              std::string(kWaysOut);
         return false;
     }
     if (made.tests) set_tests(std::move(*made.tests));
@@ -419,6 +437,13 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
         if (broken) LOG_WARN("%u of what the data packs hold cannot be read, and is left out (above)", broken);
         world.once.numbered = kept != world.kept.numbers;
         world.kept.numbers = std::move(kept);
+        world.once.generation_is_new = world.once.generation != world.kept.generation;
+        if (o.was_there && world.once.generation_is_new)
+            LOG_WARN(
+                "The data packs do not say of world generation what they said when this world last ran: chunks that are made "
+                "from now "
+                "on may not meet those that are there");
+        world.kept.generation = world.once.generation;
         o.resources.reset();
         world.in_force->put(o.library->tables), world.in_force->started();
         base::LiveTables::seal();

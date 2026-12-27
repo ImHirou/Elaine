@@ -104,9 +104,8 @@ TestActivation Game::TestRunner::activate(Game& g, const TestEnvironment& e) {
             for (const auto& [rule, value] : e.rules) g.put_game_rule(rule, value), g.tell_hub(kGameRules[rule].setting, value);
             break;
         case TestEnvironment::kTimelines:
-            was.timelines = g.test_timelines_;
-            g.test_timelines_ = e.timelines;
-            g.update_sky_brightness();
+            was.timelines = g.timelines_beside_;
+            g.run_timelines(e.timelines);
             break;
         case TestEnvironment::kWeather:
             was.weather = g.thundering() ? TestEnvironment::kThunder
@@ -133,10 +132,7 @@ void Game::TestRunner::put_back(Game& g, const TestActivation& a) {
         case TestEnvironment::kGameRules:
             for (const auto& [rule, value] : a.rules) g.put_game_rule(rule, value), g.tell_hub(kGameRules[rule].setting, value);
             break;
-        case TestEnvironment::kTimelines:
-            g.test_timelines_ = a.timelines;
-            g.update_sky_brightness();
-            break;
+        case TestEnvironment::kTimelines: g.run_timelines(a.timelines); break;
         case TestEnvironment::kWeather:  // "level.resetWeatherCycle()", and what there was over all of that
             if (a.weather == TestEnvironment::kClear)
                 g.set_weather(100000, 0, false, false);

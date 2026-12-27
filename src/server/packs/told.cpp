@@ -31,9 +31,12 @@ constexpr ServersOwn kServersOwn[] = {
     {"frog_variant", "spawn_conditions"},
     {"cat_variant", "spawn_conditions"},
     {"zombie_nautilus_variant", "spawn_conditions"},
+    {"worldgen/biome", "carvers"},
+    {"worldgen/biome", "features"},
 };
 // ...and what of one of the jar's is not said of an entry that is nothing: what it is called, and what it does.
-constexpr std::string_view kCalled[] = {"description", "title"}, kNotOfNothing[] = {"author", "effects"};
+constexpr std::string_view kCalled[] = {"description", "title"},
+                           kNotOfNothing[] = {"author", "effects", "time_markers", "tracks"};
 
 // `what` without what is the server's own. `nothing`: as an entry of that name which is nothing.
 std::vector<u8> as_told(std::string_view folder, nbt::Tag what, std::string_view nothing = {}) {
