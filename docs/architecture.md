@@ -5353,8 +5353,8 @@ its whole part the ticks that pass), `ClockTimeMarker` (a marker is moved *on* t
 time it is that time of day, never back), `KeyframeTrackSampler` - as pure functions over a
 clock, in vanilla's own floats: a client runs every clock it knows by itself, and must agree.
 `Game` has the clocks (`clocks_`) and ticks them where `MinecraftServer.tickChildren` does,
-before the level's own count (`time_`, `Level.getGameTime`), unless `advance-time` (the game
-rule `advance_time`, a setting here) says no clock runs.
+before the level's own count (`time_`, `Level.getGameTime`), unless the game
+rule `advance_time` (until somebody sets it: the setting `advance-time`) says no clock runs.
 
 **Who is told what** is little, because clients compute: on joining, every clock
 (`PlayerList.sendLevelInfo`); when a command changes a clock, that clock, to everyone, at once
