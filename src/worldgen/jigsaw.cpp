@@ -54,9 +54,10 @@ constexpr u16 kNoPool = 0xFFFF;  // a word that is no pool's, a row there is non
 // So many pieces a start at the most: as many as a Start counts. (Vanilla has no end but a pool's own. Of the packs looked at one
 // has starts of twenty thousand.)
 constexpr usize kMostPieces = 0xFFFF;
-// ...and so much work, in steps of about a nanosecond: a pool may have thousands of elements none of which ever fits, and each is
-// tried four ways against all that stands. (The dearest start of those packs is KMEASURED.)
-constexpr u64 kMostSteps = 2'000'000'000;
+// ...and so much work, in steps of a nanosecond or two: a pool may have thousands of elements none of which ever fits, and each
+// is tried four ways against all that stands. (The dearest start of those packs is 92 million steps, 0.18 s with its templates
+// there.)
+constexpr u64 kMostSteps = 1'000'000'000;
 constexpr u64 kStepsATry = 100, kStepsAJigsaw = 12, kStepsAColumn = 20'000;
 
 u32 front(u16 jigsaw_state) { return jg::kFront[jigsaw_state - jg::kJigsawFirst]; }

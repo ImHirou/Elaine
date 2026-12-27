@@ -272,18 +272,18 @@ u16 state_of(std::string_view block) { return static_cast<u16>(world::block_info
 TEST(LoadedTemplates, KeepATagOnceForAllPalettes) {
     LooseTemplate t;
     t.size = {1, 1, 1};
-    t.tags.push_back(tag_of("{note:\"" + std::string(100'000, 'a') + "\"}"));
+    t.tags.push_back(tag_of("{note:\"" + std::string(60'000, 'a') + "\"}"));
     const u16 of[] = {state_of("minecraft:chest"),    state_of("minecraft:barrel"), state_of("minecraft:furnace"),
                       state_of("minecraft:campfire"), state_of("minecraft:hopper"), state_of("minecraft:dispenser")};
     for (const u16 state : of) t.palettes.push_back({{{0, 0, 0}, state, 0}});
     const auto made = loaded(t);
     ASSERT_TRUE(made);
-    EXPECT_LT(made->bytes.size(), 120'000u);
+    EXPECT_LT(made->bytes.size(), 70'000u);
     EXPECT_EQ(made->tags.size(), std::size(of));
     for (usize p = 0; p < std::size(of); ++p)
-        EXPECT_EQ(made->view.bytes_of(made->view.tag(blocks_of(made->view, p)[0].tag)).size(), 100'000u + 9u) << p;
+        EXPECT_EQ(made->view.bytes_of(made->view.tag(blocks_of(made->view, p)[0].tag)).size(), 60'000u + 9u) << p;
     std::string why;
-    EXPECT_EQ(server::load_template(t, why, 50'000), nullptr);  // (no more than it may come to)
+    EXPECT_EQ(server::load_template(t, why, 30'000), nullptr);  // (no more than it may come to)
     EXPECT_NE(why, "");
 }
 
