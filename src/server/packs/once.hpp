@@ -3,8 +3,15 @@
 // as long as the server runs. None of it changes with a `/reload`.
 #pragma once
 
+#include <memory>
+#include <vector>
+
 #include "base/live.hpp"
 #include "base/types.hpp"
+
+namespace server {
+struct TestInstance;
+}
 
 namespace server::packs {
 
@@ -13,6 +20,8 @@ struct Once {
     // a kind that is read once is about - of a registry's entries as many as it has.
     base::LiveRows numbers, rows;
     base::LiveTables tables;  // ...where both have been put there
+    // The tests there are, the jar's among them, where a pack touches them (server/tests/registry.hpp has them from then on).
+    std::shared_ptr<std::vector<TestInstance>> tests;
     // The world has given numbers to entries that had none (KeptNumbers): its world.json is to say so before a file holds one.
     bool numbered = false;
 };

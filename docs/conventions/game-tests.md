@@ -60,15 +60,50 @@ is asked once, at the head of each packet's handler (`Game::game_master`: an ope
 - **Test block**: its signal and its message (`test_block_trigger`, `tick_test_block`); that it was triggered is bit 1 of its Gadget's value, for a
   test that runs by blocks to read.
 - **Test instance block**: `Game::TestBlocks` (`server/tests/instance.hpp`): where its room lies, what is in it, its errors. The tests there are:
-  `server/tests/registry.hpp` (`find_test`, `all_tests`), a row of the generator's each so far. A room larger than `walkable` allows is not
+  `server/tests/registry.hpp` (`find_test`, `all_tests`). A room larger than `walkable` allows is not
   touched: its size is any three numbers of a client's.
 
 ## The runner
 
-Not there yet: `/test`, the environments, the batches, and what runs a test. A test instance block that is asked to run one says so.
+| Where | What |
+|---|---|
+| `server/tests/registry.*` | the tests there are and what an environment is (`TestInstance`, `TestEnvironment`); which names a pattern takes |
+| `server/packs/read/tests.cpp` | those of the packs, read once, as the server starts: a `/reload` changes none |
+| `server/tests/plan.*` | which tests run, how often each, which together: what a line hands over. It knows of no game |
+| `server/tests/runner.*` | `TestRun` and `Game::TestRunner`: `GameTestRunner`, its ticker, its grid, its trackers, its reporter, the environments |
+| `server/tests/word.hpp` | `TestsWord`, `Shared`'s: where the run is, which tests failed |
+| `server/commands/test.*` | `/test`, but for `export` and what is like it: vanilla has those in an IDE alone |
+
+**There is one run in the server** (`GameTestTicker.SINGLETON`), and it is one object, in one game at a time: `Game::tests_` of the dimension whose batch is under way. Whoever begins one
+stops the one there is, wherever it is. When the next batch is another dimension's the run goes there, by a call where lines of commands are run (`command-execution.md`, "The floor"): `TestRunner::tick`
+stands there, behind the players and ahead of the chunks, which is where vanilla has it. A game without one asks a pointer a loop.
+
+**Whatever may run a function or ask another game may come back to a run that somebody has stopped**: hold the `shared_ptr`, and look at `TestRun::stopped` behind it.
+
+**A tick has an end.** A batch is set up by and by: half a million blocks of rooms are emptied in a loop (`kBlocksATick`), a structure is set down whole, and what is not there of the
+world is asked for and waited for (`chunks_open`) - fifty ordinary tests stand in the tick they were asked for in, as in vanilla. The batch begins to tick when all of it stands. One
+line runs 65 536 tests at the most, verifies 250, and empties 2^25 blocks; a run that goes on until somebody stops it (`run x 0`) keeps nothing of what is over. An environment is made of
+4096 at the most, and none of itself.
+
+**A test of blocks** (`BlockBasedTestInstance`) asks its test blocks with every tick, which are found among the block entities of its chunks and not by going through its structure. Of the functions a test
+may name there is one, `minecraft:always_pass`; a pack cannot bring another.
+
+**What an environment changes** is changed the way the command for it changes it - a rule, the difficulty, the weather, a clock: the other dimensions hear of it a loop later -, and put back when
+the batch ends, when the run is stopped, and when it leaves for another dimension. `timeline_attributes`: `Game::day_runs` and `moon_runs` are asked by whatever goes by the day or the moon; a
+new one that does asks them, never `dimension::Type::has_day`.
+
+**What differs from vanilla**
+- What a batch of another dimension changes is put back before the next one's structures are set down, not behind that. A test whose block stands in another dimension than the test names
+  runs in the world of the block, its environment as well.
+- A batch of whose tests none has a place - above the world - is passed over; vanilla waits for ever.
+- `verify` drops the others of a batch when one fails, where vanilla has them tick once more.
+- A timeline that runs in a dimension already does not run there twice.
+- A server that stops in the middle of a run puts nothing back, as in vanilla: rules, time and forced chunks stay as they are.
+- The clients are not told of the tests of packs yet (`ClientboundRegistryDataPacket`: the data packs' ground sends registries): the screen of a test instance block knows the jar's alone.
 
 ## How it is tested
 
 `Templates.*` (`tests/unit/commands/templates_test.cpp`): the files, there and back, strangers' files, where one is found, what is saved. `test_*`
-(`tests/integration/scenarios/test.py`): the blocks as a client has them. `compare.py records_probe -k test_`
-(`tools/vanilla/record_steps/test.py`): what vanilla says and does of the same.
+(`tests/integration/scenarios/test.py`): the blocks as a client has them, and `/test`, with a pack of the scenario's own. `GameTests.*`
+(`tests/unit/commands/game_tests_test.cpp`): names, which run together; `PackTests.*` (`tests/unit/packs/tests_test.cpp`): what a pack says of a test. `compare.py records_probe -k test_`
+(`tools/vanilla/record_steps/test.py`): what vanilla says and does of the same; its part `test_pack` needs a pack on both servers as they start, which its head says how to give them.

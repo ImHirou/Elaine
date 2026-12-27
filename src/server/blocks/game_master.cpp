@@ -50,7 +50,6 @@ enum : u32 { kUpdateData, kSaveArea, kLoadArea, kScanArea };           // Struct
 constexpr std::string_view kTestModes[4] = {"start", "log", "fail", "accept"};
 constexpr std::string_view kJoints[2] = {"rollable", "aligned"};
 constexpr i32 kScanRange = 80;  // StructureBlockEntity.SCAN_CORNER_BLOCKS_RANGE
-constexpr u32 kTestPowered = 1, kTestTriggered = 2;
 
 template <usize N>
 i32 index_of(const std::string_view (&names)[N], std::string_view s) {

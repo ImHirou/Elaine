@@ -2286,6 +2286,18 @@ struct TestInstanceBlockStatus {
     }
 };
 
+// ClientboundGameTestHighlightPosPacket (STREAM_CODEC: two of BlockPos.STREAM_CODEC, a long each): a block that is shown in its
+// colour for a while (handleGameTestHighlightPos), with where it is in its test's structure.
+struct GameTestHighlightPos {
+    static constexpr u32 kId = ids::play::cb::kGameTestHighlightPos;
+    BlockPos absolute{}, relative{};
+    usize bound() const { return 16; }
+    u8* encode(u8* p) const {
+        p = put_be64(p, pack_block_pos(absolute.x, absolute.y, absolute.z));
+        return put_be64(p, pack_block_pos(relative.x, relative.y, relative.z));
+    }
+};
+
 // ClientboundSelectAdvancementsTabPacket: the root whose tree the advancements screen shows, or none (writeNullable: a bool, then
 // the id). (update_advancements is UpdateAdvancements, server/records/advancements.hpp: what is in it is a table's.)
 struct SelectAdvancementsTab {

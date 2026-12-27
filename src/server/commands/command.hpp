@@ -208,6 +208,9 @@ enum class Type : u8 {
     kFloatRange,  // float_range: "0..5.2", "-5.4" (RangeArgument.Floats): `range`
     kSwizzle,     // swizzle: some of x, y and z, each once (SwizzleArgument): a bit each in `integer`
     kHeightmap,   // heightmap: one of kHeightmaps, its place among them in `integer` (HeightmapTypeArgument)
+    // ---- /test. tests: those of minecraft:test_instance that a pattern takes, `*` and `?` in it (ResourceSelectorArgument): the
+    // pattern in `text`, for which there is one test at the least. The server suggests their names.
+    kTests,
 };
 inline constexpr std::string_view kTemplateRotations[] = {"none", "clockwise_90", "180", "counterclockwise_90"};
 inline constexpr std::string_view kTemplateMirrors[] = {"none", "left_right", "front_back"};

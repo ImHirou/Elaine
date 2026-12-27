@@ -171,11 +171,11 @@ u32 default_clock(u32 dimension_type) {
 // with FloatWithAlpha(4, 0.3125) and (4, 0.52734375)), and the blend counts for as much as there
 // is of each (AttributeType.stateChangeLerp, Mth.lerp) - of thunder getThunderLevel(1), which is
 // the product, of rain what is left of it without that.
-i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level, float thunder_level) {
+i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level, float thunder_level, bool day) {
     static_assert(tl::kTimelines[tl::kSkyLightTimeline].clock == reg::world_clock::kOverworld);
     const dim::Type& type = dim::kTypes[dimension_type];
     float level = type.sky_light_level;
-    if (type.has_day)
+    if (type.has_day || day)
         level = level * sample(tl::kSkyLight, static_cast<u32>(std::size(tl::kSkyLight)),
                                tl::kTimelines[tl::kSkyLightTimeline].period, overworld_ticks);
     const auto lerp = [](float alpha, float from, float to) { return from + alpha * (to - from); };
@@ -189,8 +189,8 @@ i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level, float 
 
 // EnvironmentAttributeSystem.getValue(SUN_ANGLE, pos): the day's track, which sets it (no biome and no weather
 // has a word about it), in degrees; without a day the attribute's default.
-float sun_angle(u32 dimension_type, i64 overworld_ticks) {
-    if (!dim::kTypes[dimension_type].has_day) return 0.0f;
+float sun_angle(u32 dimension_type, i64 overworld_ticks, bool day) {
+    if (!dim::kTypes[dimension_type].has_day && !day) return 0.0f;
     static const Bezier ease(tl::kSunAngleBezier);
     return sample(tl::kSunAngle, static_cast<u32>(std::size(tl::kSunAngle)), tl::kTimelines[tl::kSkyLightTimeline].period,
                   overworld_ticks, &ease);
@@ -199,8 +199,8 @@ float sun_angle(u32 dimension_type, i64 overworld_ticks) {
 // EnvironmentAttributeSystem.getValue(TURTLE_EGG_HATCH_CHANCE, pos): the attribute's default, or what the
 // day's track holds just now if that is more (FloatModifier.MAXIMUM; EasingType.CONSTANT: from a keyframe to
 // the next the value is the keyframe's).
-float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks) {
-    if (!dim::kTypes[dimension_type].has_day) return kTurtleEggHatchDefault;
+float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks, bool day) {
+    if (!dim::kTypes[dimension_type].has_day && !day) return kTurtleEggHatchDefault;
     const i32 period = tl::kTimelines[tl::kSkyLightTimeline].period;
     const i64 at = ((overworld_ticks % period) + period) % period;
     const u32 n = static_cast<u32>(std::size(tl::kTurtleEggHatchChance));

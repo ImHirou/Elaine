@@ -1,14 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Structures in and out of the world: a structure block, by its screen and by a signal, a jigsaw block's button, a test instance
 block's screen (server/structures.cpp, server/blocks/game_master.cpp, server/tests/instance.cpp) - what is said, and what is there
-behind it. `compare.py records_probe -k test_`.
+behind it - and `/test`, with what runs tests (server/commands/test.cpp, server/tests/runner.cpp). `compare.py records_probe -k test_`.
+
+The part `test_pack` runs tests of a pack, which both servers have to have as they start: `python3 tools/vanilla/record_steps/test.py write
+<folder>` writes it, `compare.py records_probe --pack=<folder> -k test_pack` hands it to them. Without it the part has no steps.
 
 What is saved stays in the world's folder, on both servers: every name here is saved before it is loaded."""
+import gzip
+import json
+import re
 import struct
+import sys
+from pathlib import Path
 
-import mcproto as mc
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests" / "integration"))
+import mcproto as mc  # noqa: E402
 
-PARTS = {"test_save_load", "test_hung", "test_signal", "test_refused", "test_jigsaw", "test_instance"}
+PARTS = {"test_save_load", "test_hung", "test_signal", "test_refused", "test_jigsaw", "test_instance", "test_command", "test_pack"}
 
 SAVE, LOAD, CORNER, DATA = range(4)
 UPDATE, SAVE_AREA, LOAD_AREA, SCAN_AREA = range(4)
@@ -230,4 +240,151 @@ def record(p) -> dict:
             steps.append((f"set, turned {rotation}", press(SET, pass_, (2, 3, 1), rotation)))
         cleared((-1, 0, 0), (4, 4, 5))
         p.console("forceload remove all")
+
+    # ---------------------------------------------------------------- /test
+    def words(said: list) -> list:
+        """...how long a test took left out."""
+        return json.loads(re.sub(r"\d+ms", "N ms", json.dumps(said)))
+
+    def typed(line: str, ticks: int = 3) -> list:
+        """A line of A's, and all A is told in the ticks behind it."""
+        mark = len(a.chat)
+        a.send("chat_command", mc.mc_str(line))
+        p.run(ticks)
+        p.sync()
+        return words(a.said(mark))
+
+    def stands(x: int, y: int, z: int, yaw: float = 0, pitch: float = 0) -> None:
+        p.console(f"tp {a.name} {p.w(x, y, z)} {yaw} {pitch}")
+        p.run(3)
+
+    if wants("test_command"):
+        steps = out["test_command"]
+        stands(0, 0, 0)
+        run = lambda line, ticks=12, lo=(-2, 0, 2), hi=(14, 3, 6): steps.append((line, {"said": typed(line, ticks), "there": row(lo, hi)}))
+        for line in ("test", "test run", "test run nobody", "test run other:*", "test runclosest", "test runthat", "test runthese", "test runfailed", "test resetclosest",
+                     "test resetthat", "test resetthese", "test clearthat", "test clearthese", "test clearall", "test clearall 5", "test locate *", "test pos", "test stop",
+                     "test runmultiple always_pass 0", "test run always_pass -1", "test create probe:x 49", "test create probe:x 3 3", "test create probe:x 3 49 3",
+                     "test run always_pass 1 false 4", "test run always_pass 1 false -1", "test export always_pass", "test exportclosest"):
+            steps.append((line, {"said": typed(line)}))
+        run("test run always_pass")
+        run("test run always_pas?")
+        run("test run *:*ways_pass 3")
+        run("test run always_pass 2 true")
+        for turned in range(4):
+            run(f"test run always_pass 1 false {turned}")
+        run("test runmultiple always_pass")
+        run("test runmultiple always_pass 5", 20)
+        run("test run always_pass 1 false 0 1")
+        run("test runclosest")
+        run("test runclosest 2 false", 20)
+        run("test runthese")
+        run("test locate always_pass")
+        run("test resetclosest")
+        run("test resetthese")
+        run("test runfailed")
+        run("test runfailed true")
+        stands(0, 1, 0, 0, 0)
+        run("test runthat")
+        run("test resetthat")
+        run("test pos")
+        run("test pos corner")
+        run("test clearthat")
+        run("test clearthese")
+        run("test create probe:made")
+        run("test resetclosest")
+        run("test runclosest")
+        run("test create probe:made 2")
+        run("test create probe:made 3 1 2")
+        run("test create probe:made 0")
+        stands(0, 2, 3, 0, 40)
+        run("test pos here")
+        stands(0, 0, 0)
+        run("test clearall 40")
+        run("test verify always_pass", 60)
+        run("test clearall")
+        p.console("forceload remove all")
+
+    if wants("test_pack") and "resource_selector" not in json.dumps(typed("test locate probe:*")):
+        steps = out["test_pack"]
+        stands(0, 0, 0)
+        facts = lambda: {"time": typed("time query time"), "difficulty": typed("difficulty"), "rule": typed("gamerule minecraft:max_entity_cramming"),
+                         "function": typed("scoreboard players get up probe")}
+        for name, ticks in (("passes", 20), ("fails", 20), ("optional", 20), ("times_out", 40), ("flaky", 30), ("no_start", 15), ("two_starts", 15), ("no_accept", 15), ("unknown", 15),
+                            ("homeless", 5), ("padded", 20), ("open", 20), ("turned", 20)):
+            said = typed(f"test run probe:{name}", ticks)
+            steps.append((name, {"said": said, "there": row((-1, 0, 2), (9, 4, 9)), "block": data((0, 0, 3))}))
+            typed("test clearall 60")
+        steps.append(("again and again", {"said": typed("test run probe:fails 3", 60)}))
+        steps.append(("until it fails", {"said": typed("test run probe:fails 3 true", 40)}))
+        steps.append(("all that failed", {"said": typed("test runfailed", 40)}))
+        steps.append(("the world while it runs", {"said": typed("test run probe:slow", 10), **facts()}))
+        steps.append(("...and when it is stopped", {"said": typed("test stop"), **facts()}))
+        typed("test clearall 60")
+        p.console("forceload remove all")
     return out
+
+
+def pack(folder: Path) -> None:
+    """The pack of the part `test_pack`: tests by blocks, that pass, fail and never end, and environments."""
+    def put(path: str, what) -> None:
+        at = folder / path
+        at.parent.mkdir(parents=True, exist_ok=True)
+        at.write_bytes(what if isinstance(what, bytes) else (what if isinstance(what, str) else json.dumps(what)).encode())
+
+    def room(*blocks: tuple, wired: bool = True, start: int = 1, accept: bool = True) -> bytes:
+        palette, all_ = [], []
+
+        def block(pos: tuple, name: str, properties: dict | None = None, tag: dict | None = None) -> None:
+            state = {"id": f"minecraft:{name}", **({"properties": properties} if properties else {})}
+            if state not in palette:
+                palette.append(state)
+            all_.append({"pos": list(pos), "state": palette.index(state), **({"nbt": tag} if tag else {})})
+
+        def test_block(pos: tuple, mode: str, message: str = "") -> None:
+            block(pos, "test_block", {"mode": mode}, {"id": "minecraft:test_block", "mode": mode, "message": message, "powered": mc.Byte(0)})
+        for z in range(3):
+            for x in range(5):
+                block((x, 0, z), "smooth_stone")
+        for x in (1, 2, 3) if wired else ():
+            block((x, 1, 1), "redstone_wire", {"east": "side", "west": "side", "north": "none", "south": "none", "power": "0"})
+        for i in range(start):
+            test_block((0, 1 + i, 1), "start")
+        if accept:
+            test_block((4, 1, 1), "accept")
+        for pos, mode, message in blocks:
+            test_block(pos, mode, message)
+        return gzip.compress(b"\x0a\x00\x00" + mc.nbt({"DataVersion": mc.META["world_version"], "size": [5, 3, 3], "entities": [], "palette": palette, "blocks": all_})[1:])
+    fails = [((0, 1, 0), "log", "It begins"), ((0, 1, 2), "fail", "Not today")]
+    rooms = {"good": room(), "bad": room(*fails), "deaf": room(wired=False), "no_start": room(start=0), "two_starts": room(start=2), "no_accept": room(accept=False)}
+    for name, tag in rooms.items():
+        put(f"data/probe/structure/{name}.nbt", tag)
+
+    def test(name: str, structure: str, **more) -> None:
+        put(f"data/probe/test_instance/{name}.json", {"type": "block_based", "environment": "probe:plain", "structure": f"probe:{structure}", "max_ticks": 15, **more})
+    test("passes", "good")
+    test("fails", "bad")
+    test("optional", "bad", required=False, environment={"type": "weather", "weather": "clear"})
+    test("times_out", "deaf")
+    test("flaky", "bad", max_attempts=3, required_successes=2)
+    for name in ("no_start", "two_starts", "no_accept"):
+        test(name, name)
+    test("homeless", "nowhere")
+    test("padded", "good", padding=2, setup_ticks=3)
+    test("open", "good", sky_access=True)
+    test("turned", "good", rotation="clockwise_90")
+    test("slow", "deaf", max_ticks=400, environment="probe:night")
+    put("data/probe/test_instance/unknown.json", {"type": "function", "function": "probe:nothing", "environment": "probe:plain", "structure": "probe:good", "max_ticks": 5})
+    put("data/probe/test_environment/plain.json", {"type": "all_of", "definitions": []})
+    put("data/probe/test_environment/night.json", {"type": "all_of", "definitions": [
+        {"type": "clock_time", "clock": "overworld", "time": 18000}, {"type": "difficulty", "difficulty": "hard"},
+        {"type": "game_rules", "rules": {"minecraft:max_entity_cramming": 7}}, {"type": "function", "setup": "probe:up", "teardown": "probe:down"}]})
+    put("data/probe/function/up.mcfunction", "scoreboard objectives add probe dummy\nscoreboard players set up probe 1\n")
+    put("data/probe/function/down.mcfunction", "scoreboard players set up probe 2\n")
+    put("pack.mcmeta", {"pack": {"description": "tests", "min_format": 121, "max_format": 121}})
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] != "write":
+        sys.exit(__doc__)
+    pack(Path(sys.argv[2]))
