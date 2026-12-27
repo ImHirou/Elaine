@@ -33,7 +33,7 @@ bool new_generator(const Settings& s, WorldInfo& out, std::string& err) {
     const std::string type = s.level_type.find(':') == std::string::npos ? "minecraft:" + s.level_type : s.level_type;
     // (WorldPresets: every preset has the nether and the end of a normal world beside its overworld.)
     out.nether_and_end = s.generate_nether_and_end;
-    const base::Bits structures = s.generate_structures ? worldgen::ported_structures() : base::Bits();
+    const base::Bits structures = s.generate_structures ? worldgen::own_structures() : base::Bits();
     if (type == "minecraft:flat") {  // (as WorldInfo begins; the structures are its nether's and its end's)
         if (out.nether_and_end) out.structures = structures;
         return true;
@@ -90,17 +90,20 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         if (const char* biome = yyjson_get_str(yyjson_obj_get(gen, "biome"))) {
             if (const u32 id = world::find_biome(biome); id != world::kNoId) out.biome = static_cast<u16>(id);
         }
-        // The structures the world was made with. One this server does not make cannot be left
-        // out: the chunks that are there have it, the ones to come would not.
+        // The structures of the game's the world was made with. One this server does not make cannot be left
+        // out: the chunks that are there have it, the ones to come would not. What packs have is theirs at every start: the list
+        // says nothing of it, and where it does (one that was written before it did not) that is passed over. A pack that is
+        // taken out is forgotten, as in vanilla (ChunkGeneratorStructureState.createForNormal: the sets there are).
         out.structures = {};
-        const base::Bits made_here = worldgen::ported_structures();
+        const base::Bits made_here = worldgen::own_structures();
         yyjson_val* structure;
         yyjson_arr_iter structures;
         if (yyjson_arr_iter_init(yyjson_obj_get(gen, "structures"), &structures)) {
             while (ok && (structure = yyjson_arr_iter_next(&structures))) {
                 const std::string_view name = yyjson_is_str(structure) ? yyjson_get_str(structure) : "";
                 const u32 id = worldgen::find_structure(name);
-                if (id == ~0u || !made_here.has(id)) {
+                if (id >= worldgen::own_structure_count()) continue;
+                if (!made_here.has(id)) {
                     err = path + ": the world has the structure " + std::string(name) + ", which this server does not make";
                     ok = false;
                 } else {

@@ -11,8 +11,10 @@
 
 namespace server {
 
-// None, with `why`: it has more than the rows can count. It asks nothing of a game or of a thread, and what comes of it is a
-// function of `from` alone.
-std::unique_ptr<const worldgen::LoadedTemplate> load_template(const worldgen::LooseTemplate& from, std::string& why);
+// None, with `why`: it has more names than the rows can count, or comes to more than `most` bytes. (A file says a palette in a
+// few bytes, and each is all of its blocks once more.) It asks nothing of a game or of a thread, and what comes of it is a
+// function of `from` alone. Its jigsaws are not turned yet: worldgen::turn_jigsaws.
+std::unique_ptr<worldgen::LoadedTemplate> load_template(const worldgen::LooseTemplate& from, std::string& why,
+                                                        u64 most = ~u64{0});
 
 }  // namespace server
