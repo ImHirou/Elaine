@@ -82,6 +82,9 @@ Outcome Game::Run::line(const cmd::Source& source, std::string_view words, bool 
         g.command_failure(source, tr("command.failed").hover_text(Text::literal(broken)));
         broken.clear();
     }
+    // (As Game::not_done says it of a line that was not begun: an answer of nothing is what one gets that was done.)
+    if (UNLIKELY(broken_off_) && (source.told == cmd::Source::kPlayer || source.told == cmd::Source::kRemote))
+        g.command_failure(source, Text::literal("The server stops, and this is not carried out to its end"));
     return came;
 }
 void Game::Run::begin(Begun&& what) {
@@ -94,7 +97,7 @@ void Game::Run::begin(Begun&& what) {
 
 void Game::Run::go() {
     running = true;
-    worked_ = 0, began_ns_ = 0, told_of_ = false;
+    worked_ = 0, began_ns_ = 0, told_of_ = false, broken_off_ = false;
     LootWork* const outer = std::exchange(g.loot_work_, &queue.purse());
     queue.run(g.max_command_sequence_length_, g.max_command_forks_);
     g.loot_work_ = outer;
@@ -118,6 +121,7 @@ void Game::Run::empty_all() {
 void Game::Run::stopped() {
     const std::string_view what = queue.at();
     LOG_WARN("the server stops, and this is not carried out to its end: %.*s", static_cast<int>(what.size()), what.data());
+    broken_off_ = true;
 }
 // (From the first look on: what a run did before that is no time.)
 void Game::Run::look_at_the_clock() {

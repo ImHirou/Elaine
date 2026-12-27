@@ -190,6 +190,7 @@ struct Game::Run {
     usize worked_ = 0;
     u64 began_ns_ = 0;
     bool told_of_ = false;
+    bool broken_off_ = false;  // the server stops, and it did not come to its end
 
     // ---- the stages (server/commands/execute.cpp)
     // Somebody a stage has found - whom its selector names, whose owner is asked for -, for the source at `of`: what of them

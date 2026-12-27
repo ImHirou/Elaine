@@ -84,7 +84,8 @@ be another than its game's: then the line is run there. A command the run carrie
 `Invocation::heard()` first (`Commands::feedback` does; a text of a name and a hover is a microsecond, a score that goes up a tenth of one);
 what is wrong with one of a line that has forked nobody is told either (`Invocation::forked`: `fail` says nothing then). A handler that is
 about what the server has one of, and asks nothing of its level, is one of `KeptLine::of_server`: it is run where the run is, and no
-other dimension stands still for it.
+other dimension stands still for it. **What `fail` is given is said when the command is over**, behind whoever asked what it came to
+(`execute store`, a command block): vanilla throws it. What a handler says by itself before that is heard first.
 
 **What a command shows** - `/title`, `/posteffect`, `/dialog`, `/particle` (`server/commands/shown.hpp`; a file each). The first three do
 something to one player after another: a `Shown::Deed` says what is done to each and what is said of one and of many, and
