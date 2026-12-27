@@ -42,7 +42,7 @@ def _features_records(path: str) -> list:
                 size = r.varint()
                 assert size <= len(kept) - r.i
                 runs.append(r.take(size))
-            assert all(run and run[0] == 1 for run in runs)
+            assert all(run and run[0] in (1, 2) for run in runs)  # (each run's own version: the recipe book is at its second)
             stats = mc.Reader(runs[0])
             stats.i = 1
             for kind, names in mc.STAT_TYPES:

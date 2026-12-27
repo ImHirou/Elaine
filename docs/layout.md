@@ -282,7 +282,8 @@ src/server/   one namespace (`server`) in twelve directories and what is left be
               hub.* (the hub: what a server has one of, on the main thread - who is online and each one's seat, a join
               and the files of who joins, world.json, ops.json and the other lists of who may come in, what the server is set to, the console, when a game that
               stands begins a loop, stopping), mail.* (how the hub and the games talk: a ring each way, records stamped
-              with the loop they were sent in, parcels), travel.hpp (what crosses with a connection from one owner to
+              with the loop they were sent in, parcels), asked_ticks.hpp (what asks a
+              test's server for its next tick: `tick-on-ping`, docs/testing.md), travel.hpp (what crosses with a connection from one owner to
               the next: a Traveller, how it arrives, the Strays it sent on the way, what the new owner keeps until the
               player is here), portal_blocks.cpp (the portals as blocks: `PortalShape` and the nether portal a fire lights, the eye of ender in its frame and the end portal of twelve, the end gateway's block entity - what is in one goes to `set_inside_portal`), tag_values.hpp (a value of a tag read as vanilla's `ValueInput` reads it, or its default; so many ints of an array or a list: `ints_of`, `three_ints`, `uuid_of`), note.hpp (a word between two games that is no command's: a pearl's pull of its owner, a death, who carries a map and what is on it), errand.hpp and errands.cpp (a command that reaches into another dimension: the line as mail - `Errand` - whom its selectors name in each game, which games run it and which one says what was done; `Game::run_line`, `asks`, `choose`, `put_off`), portals.cpp (through a portal: `Entity.setAsInsidePortal` and `handlePortal`, an entity as mail between two games, the place a traveller is put at - `find_place` - with `PortalForcer`'s search and its new portal, the portal index and `portals.bin`, the portal's ticket, the end's platform and the credits, a gateway's exit), travel.cpp (a player from one dimension to another: marked, taken out of its game at
               the loop's end, mailed when the reactor has said that its connection is the other game's, made a player
@@ -523,6 +524,7 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               page of an area in progress (area.html?a=<id>), drawn by area.js from areas.js, which roadmap.py
               writes from tools/mcgen/site_areas.py, where it is written by hand from docs/status.md (none has one now)
 install.sh    a fresh clone to a built server (install.ps1: the same on Windows);  tools/check.py  build + test, quietly;  tools/ci/checks.sh  what CI checks without building;  .github/  CI, templates
+cmake/who_includes.py  which files reach a header, for the precompiled ones (CMakeLists.txt, MC_PCH)
 cmake/mingw-w64.cmake + tools/cross/sysroot.py  a Windows build made on Linux (the windows-cross preset), and check_exe.py, which looks into
               what it made: docs/conventions/platforms.md
 tests/integration/plat.py, tools/vanilla/host.py  where the tools' two systems differ (stopping a server, a console without a FIFO)

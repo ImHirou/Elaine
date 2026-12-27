@@ -5,6 +5,7 @@
 
 #include "item/codec.hpp"
 #include "item/food.hpp"
+#include "item/recipe_tables.hpp"
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
@@ -28,6 +29,11 @@ constexpr u32 kNoLimit = 0x7FFFFFFF;  // Integer.MAX_VALUE where vanilla passes 
 constexpr u32 kContainerLimit = 99;   // Container.getMaxStackSize()
 
 constexpr i32 kInventorySlots = 36;  // addStandardInventorySlots: 27 + 9, the tail of every menu
+
+// Menu::Ctx::recipes; of one that says nothing of them this thread's, which nobody keeps.
+std::shared_ptr<const item::Recipes> listed_by(const Menu::Ctx& cx) {
+    return LIKELY(cx.recipes) ? *cx.recipes : std::shared_ptr<const item::Recipes>(std::shared_ptr<void>(), &item::recipes());
+}
 
 // HorseInventoryMenu: slot 0 is its saddle's, slot 1 its armour's.
 u32 gear_slot(i32 slot) { return slot == 0 ? equip::kSaddle : equip::kBody; }
@@ -469,7 +475,9 @@ void Menu::grid_changed(const Ctx& cx, u32 hint) {
     if (UNLIKELY(table && placing_)) return;  // CraftingMenu.slotsChanged: "if (!this.placingRecipe)"
     works(table ? table_ : craft, table ? 9 : 4);
     u32 recipe = item::kNoRecipe;
+    const u64 before = item::recipe_steps;
     ItemStack made = table ? item::craft(table_, 3, 3, cx.w, &recipe, hint) : item::craft(craft, 2, 2, cx.w, &recipe);
+    looked(before);
     // "if (resultSlots.setRecipeUsed(serverPlayer, recipeHolder))": where only what one knows can be made, the rest makes
     // nothing.
     if (recipe != item::kNoRecipe) {
@@ -581,7 +589,9 @@ void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
     // getRemainingItems(input) - of the recipe the grid makes, looked up again - is asked before anything is removed.
     works(grid, n);
     u32 recipe = item::kNoRecipe;
+    const u64 before = item::recipe_steps;
     item::craft(grid, side, side, cx.w, &recipe);
+    looked(before);
     ItemStack remainder[9];
     item::remaining(grid, side, side, recipe, remainder);
     // In the order of the positioned input: row by row. (Cells outside it are empty.)
@@ -840,7 +850,8 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             } else if (slot < base) {
                 moved = move_to(stack, base, end, false, cx);
             } else if (kind_ == Kind::kStonecutter) {
-                moved = item::stonecut_accepts(stack) ? move_to(stack, 0, 1, false, cx) : halves();
+                moved =
+                    item::stonecut_accepts(stack, &item::tables_of(listed_by(cx))) ? move_to(stack, 0, 1, false, cx) : halves();
             } else if (kind_ == Kind::kLoom) {
                 moved = item::is_banner(stack)         ? move_to(stack, 0, 1, false, cx)
                         : item::is_loom_dye(stack)     ? move_to(stack, 1, 2, false, cx)
@@ -987,7 +998,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
             if (slot < 0 || !may_pickup(slot, cx)) return true;
             // As long as the slot keeps yielding the same item (it only would for a crafting result).
             ItemStack moved = quick_move(slot, cx);
-            while (!moved.empty() && same_item(at(slot), moved)) moved = quick_move(slot, cx);
+            while (!moved.empty() && same_item(at(slot), moved) && !too_long()) moved = quick_move(slot, cx);
         } else {
             if (slot < 0) return true;
             // tryItemClickBehaviourOverride: with a bundle, or on one, a click is another thing (server/items/bundles.cpp)
@@ -1125,17 +1136,21 @@ void Menu::station_changed(const Ctx& cx) {
             // "if (!input.is(this.input.getItem()))" setupRecipeList: another item, and nothing is chosen
             if (table_[0].item() != station_item_) {
                 station_item_ = static_cast<u16>(table_[0].item());
+                cuts_by_ = listed_by(cx);
                 data_ = -1;
                 table_result_ = {};
             }
             break;
         case Kind::kLoom: loom_changed(); break;
         case Kind::kGrindstone: table_result_ = item::grind(table_[0], table_[1]); break;  // createResult
-        case Kind::kSmithing:
+        case Kind::kSmithing: {
             // ItemCombinerMenu.slotsChanged: createResult; then SmithingMenu's: three stacks that make nothing
+            const u64 before = item::recipe_steps;
             table_result_ = item::smith(table_[0], table_[1], table_[2], &used_[1]);
+            looked(before);
             data_ = !table_[0].empty() && !table_[1].empty() && !table_[2].empty() && table_result_.empty();
             break;
+        }
         case Kind::kCartography: cartography_changed(cx); break;
         default: break;
     }
@@ -1143,8 +1158,13 @@ void Menu::station_changed(const Ctx& cx) {
 
 // StonecutterMenu.setupResultSlot: what the chosen recipe makes of the input, nothing without one.
 void Menu::stonecutter_result() {
-    used_[1] = data_ >= 0 ? item::stonecut_recipe(table_[0], static_cast<u32>(data_)) : item::kNoRecipe;
-    table_result_ = data_ >= 0 ? item::stonecut(table_[0], static_cast<u32>(data_)) : ItemStack();
+    used_[1] = item::kNoRecipe, table_result_ = {};
+    if (data_ < 0) return;
+    const item::Recipes& of = item::tables_of(cuts_by_);
+    const u32 index = static_cast<u32>(data_);
+    // (One that is there no more is cut by all the same, and learnt by nobody.)
+    used_[1] = item::row_now(of, item::RecipeTable::kStonecutting, item::stonecut_recipe(table_[0], index, &of));
+    table_result_ = item::stonecut(table_[0], index, &of);
 }
 
 // LoomMenu.slotsChanged
@@ -1232,7 +1252,8 @@ bool Menu::button(i32 id, const Ctx& cx) {
     c_ = cx.c;
     if (kind_ == Kind::kStonecutter) {
         if (data_ == id) return false;
-        if (id >= 0 && static_cast<u32>(id) < item::stonecut_count(table_[0])) {  // isValidRecipeIndex
+        if (id >= 0 &&
+            static_cast<u32>(id) < item::stonecut_count(table_[0], &item::tables_of(cuts_by_))) {  // isValidRecipeIndex
             data_ = id;
             stonecutter_result();
         }
@@ -1281,7 +1302,7 @@ void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter, 
     if (kind != Kind::kLectern) std::fill_n(seen_, inv::kItems, ItemStack());
     data_ = 0;
     trade_hint_ = 0, trade_active_ = -1;
-    station_item_ = 0;
+    station_item_ = 0, cuts_by_ = {};
     pattern_count_ = 0;
     used_[1] = item::kNoRecipe;
 }
@@ -1299,6 +1320,7 @@ void Menu::close(const Ctx& cx) {
     if (kind_ == Kind::kCrafting || station(kind_)) {
         for (ItemStack& cell : table_) inv.place_back(cell.take(), cx.creative, cx.fx);
         table_result_ = {};
+        cuts_by_ = {};
     }
     if (kind_ == Kind::kAnvil) {  // ItemCombinerMenu.removed: clearContainer(inputSlots) - the result is nobody's
         for (ItemStack& in : anvil_) inv.place_back(in.take(), cx.creative, cx.fx);
@@ -1460,7 +1482,9 @@ void Menu::show_made(const Containers& c) {
     if (LIKELY(same)) return;  // (its nine are looked at every tick, while its screen is open)
     std::copy_n(c.chest[0], 9, shown_of_);
     works(shown_of_, 9);
+    const u64 before = item::recipe_steps;
     shown_ = item::craft(shown_of_, 3, 3, c.world);
+    looked(before);
 }
 
 void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {

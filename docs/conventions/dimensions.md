@@ -874,15 +874,16 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    somebody without rights whispers to a player in another dimension; a spectator that asks for an entity of another one is on
    its way there a loop or two later. (What a command does in another dimension is done when it is answered since 2026-12-26: the
    dimensions it reaches stand still for it.)
-5. Somebody that a command sends to another dimension is in neither until the loop after that (difference 1): a line behind it finds
-   them in none. And a run that waits for the floor may have another game's done between two of its lines, in its own dimension
+5. Somebody that a command sends to another dimension is in neither until the loop after that (difference 1), and who goes through a portal until its
+   other side is found or made (2): a line behind it finds them in none. **A line that is typed waits for them** where it names them (`kick Bob`, `tp Alice Bob`, `execute at Bob run ...`), for ten
+   seconds at the most and with what the same one types behind it (`Packs::waits_for`); one of a function or a command block does not, and neither does `@a`. And a run that waits for the floor may have another game's done between two of its lines, in its own dimension
    (`command-execution.md`, "Where this differs from vanilla").
 6. Two containers of one loot table opened in two dimensions in the same tick draw in either order; so do two
    maps made in the same tick take their numbers.
 7. `/tick query` speaks of one dimension; a frozen server's freeze reaches the other dimensions a loop later.
 
 8. The dragon does not go on after a player who left the end alive (in vanilla: to where that player's coordinates are in the
-   other dimension); it is after them again as after anybody, when they come back. (Agreed to on 2026-12-23, as is all below but 11 and 14.)
+   other dimension); it is after them again as after anybody, when they come back. (Agreed to on 2026-12-23, as are 9, 10, 12 and 13.)
 9. A firework rocket that drives somebody's elytra lets go of them when they go to another dimension: it stays, and they are gone.
 10. A trident with loyalty whose owner is in another dimension stays where it is until they are back. In vanilla it flies to their
    coordinates, in its own dimension, and hangs there. Through a portal it goes in neither: no block does anything to what flies
@@ -896,8 +897,15 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    owner's coordinates, in its own dimension. One that stands on the ground sits down, there and here (`SitWhenOrderedToGoal`: "owner ==
    null || owner.level() != mob.level()"; `taming.md`, "An owner who is elsewhere").
 14. An evoker's vexes and fangs that are left behind when it goes to another dimension are nobody's: the vexes copy no target of its
-   and no illager takes them for friends, the fangs bite with six points of magic that is nobody's, whatever the difficulty. (Told to the
-   user on 2026-12-23, not decided.)
+   and no illager takes them for friends, the fangs bite with six points of magic that is nobody's, whatever the difficulty. (Agreed to on
+   2026-12-27, as is what 5 says of a line that is typed, and all below.)
+15. A line of a player's chat that comes behind a later one of the same player - overtaken on its way between two dimensions - is shown
+   without its proof (`chat.md`, "A line on its way"). Nothing of what was said is lost.
+16. `/waypoint modify` of somebody in another dimension, and a team of theirs that changes, show nobody anything. In vanilla whoever is in the
+   dimension it was typed in is then shown somebody who is not there (`waypoints.md`).
+17. With `allow_entering_nether_using_portals` off, a player whose own place to come back to is in the nether and good is sent back into the
+   end by its exit portal, for the place is another game's to look at; vanilla does not let them leave.
+18. Two dimensions that draw from one random sequence in the same moment draw from two forks of it; one at a time is vanilla's sequence.
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
 their order; every id a client is told.

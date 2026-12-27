@@ -138,7 +138,7 @@ def trace_a_silent_source_says_nothing_and_its_errors_are_there(srv: Server):
 def trace_two_at_once_are_two_files(srv: Server):
     """A file is one run's: of two traces in one second the second has a number behind its name - one after the other, and of two dimensions whose
     runs lie beside each other in time. Each is whole."""
-    a = _trace_start(srv, {"long": [f"scoreboard players set #n a {n}" for n in range(300)]})
+    a = _trace_start(srv, {"long": [f"scoreboard players set #n a {n}" for n in range(1, 301)]})   # (of nought vanilla says "for 0 entities")
     b = srv.client()
     join(b, "Bob")
     b.send("player_loaded")
@@ -159,10 +159,11 @@ def trace_two_at_once_are_two_files(srv: Server):
     assert sorted(os.listdir(os.path.join(srv.folder, "debug"))) == sorted(all_names)
     expected = "e:long\n    [F] e:long size=300\n" + "".join(
         f"        [C] scoreboard players set #n a {n}\n            [M] Set [a] for #n to {n}\n        [R = {n}] scoreboard players set #n a {n}\n"
-        for n in range(300))
+        for n in range(1, 301))
     for name in all_names:
         with open(os.path.join(srv.folder, "debug", name)) as f:
-            assert f.read() == expected, name
+            text = f.read()
+        assert text == expected, (name, [(n, *pair) for n, pair in enumerate(zip(text.splitlines(), expected.splitlines())) if pair[0] != pair[1]][:3])
 
 
 @test(heavy=True, own_folder=True, function_permission_level=4, level_type="minecraft:normal", level_seed=20261123)

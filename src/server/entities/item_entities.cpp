@@ -200,19 +200,22 @@ void Game::tick_item(u32 slot, u32 row) {
     // does not reach it. Lava that hurts is heard (ItemEntity.shouldPlayLavaHurtSound: as it
     // burns up, and every tenth tick of its life). An invulnerable one all of that does nothing to
     // (isInvulnerableToBase, of any of the three: they are fire alike), nor one whose stack does not burn
-    // ("if (!getItem().canBeHurtBy(source)) return false") - which is not asked for its health either.
+    // ("if (!getItem().canBeHurtBy(source)) return false") - which is not asked for its health either. What is in the fire's
+    // blocks is IN_FIRE, which is what fireImmune asks; burning and lava are asked of the stack each by itself.
     const double began[3] = {ox, oy, oz};
     if (const Burnt burnt = took_fire(row, body, began, false);
         UNLIKELY(burnt.any()) && !body.fire_immune && !invulnerable_to_base(row, entity::damage_of(gen::damage::kLava))) {
-        i32 health = item_health_[k] - (burnt.burned ? 1 : 0);
+        const bool burns = burnt.burned && !item::resists(ents_.item[row], gen::damage::kOnFire);
+        const u32 lava = item::resists(ents_.item[row], gen::damage::kLava) ? 0 : burnt.lava;
+        i32 health = item_health_[k] - (burns ? 1 : 0);
         const auto hurt_once = [&] { game_event_of(events::kEntityDamage, row, kNone); };  // (nobody's: "source.getEntity()")
-        if (burnt.burned) hurt_once();
+        if (burns) hurt_once();
         // BaseFireBlock.entityInside: a point for each block of fire it lies in, two for one of soul fire
         // ("health = (int) (health - damage)").
         for (u32 i = 0; i < burnt.fire; ++i) health -= static_cast<i32>(burnt.fire_damage(i)), hurt_once();
         const entity::Cold* cold = ents_.cold(row);
         const bool silent = cold && (cold->bits & entity::cold::kSilent);
-        for (u32 i = 0; i < burnt.lava && health > 0; ++i) {
+        for (u32 i = 0; i < lava && health > 0; ++i) {
             health -= 4;
             hurt_once();
             if ((health <= 0 || tick_count % 10 == 0) && !silent)
@@ -220,7 +223,7 @@ void Game::tick_item(u32 slot, u32 row) {
                            m.pos[0], m.pos[1], m.pos[2], 0.4f, 2.0f + random_float() * 0.4f);
         }
         item_health_[k] = static_cast<i16>(std::max(health, 0));
-        ents_.flags[row] |= entity::flag::kSyncVelocity;  // markHurt
+        if (burns || burnt.fire || lava) ents_.flags[row] |= entity::flag::kSyncVelocity;  // markHurt
         if (health <= 0) {
             const ItemStack gone = ents_.item[row];  // hurtServer: "getItem().onDestroyed(this); discard();"
             const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];

@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -42,6 +43,8 @@ struct RecipeIndex {
     std::vector<u16> cook[proto::gen::recipe::kCookers];  // the first of a cooker's that takes an item, + 1; 0: none
     // RecipePropertySet.SMITHING_TEMPLATE, SMITHING_BASE, SMITHING_ADDITION; BREWING_INPUTS, BREWING_REAGENTS: a bit an item.
     std::vector<u64> smithing[kSmithingSlots], brewing_inputs, brewing_reagents;
+    std::vector<u16> brewing_numbers;  // of each row of Recipes::brewing: which recipe it is
+    bool cook_twice = false;           // a cooker has two recipes for some item: which of them is asked first tells (cooking)
     static bool has(const std::vector<u64>& set, u32 item) { return (set[item >> 6] >> (item & 63) & 1) != 0; }
 
     explicit RecipeIndex(const Recipes& of);
@@ -70,10 +73,12 @@ constexpr u64 recipe_key(std::string_view id) {
 struct Recipes {
     static constexpr u32 kTables = 4;         // RecipeTable
     static constexpr u32 kMostRows = 0xFFFE;  // of anything that has a number of sixteen bits: 0xFFFF is none
-    // What a brewing recipe asks of a potion that no bit says (Brewing::input_test).
+    // What a brewing recipe asks of a potion that no bit says (Brewing::input_test). `left`: what may be spent on that yet, in
+    // units of some fifty nanoseconds, by whoever asks - with nothing left it holds of nothing (Brewer).
     struct Test {
         std::shared_ptr<const void> what;
-        bool (*holds)(const void* what, const ItemStack& stack) = nullptr;
+        bool (*holds)(const void* what, const ItemStack& stack, i64& left) = nullptr;
+        std::string said;  // ...as its file has it: by that two are told apart
     };
 
     // ---- what is matched, each table in the order it is tried in
@@ -117,6 +122,11 @@ struct Recipes {
 // This thread's: the program's own, unless a game has taken over a library that has others (use_recipes, item/recipes.hpp).
 const Recipes& recipes();
 const RecipeIndex& recipe_index();
+// Of others, whose keeper has a pointer to them: null is the program's own there as well.
+inline const Recipes& tables_of(const std::shared_ptr<const Recipes>& of) { return of ? *of : Recipes::the_jars(); }
+const RecipeIndex& recipe_index(const Recipes& of);
+// The row that the recipe of a row of others has among this thread's, by its name; kNoRecipe: it has none in that table.
+u32 row_now(const Recipes& of, RecipeTable table, u32 row);
 const RecipeNames& recipe_names(const Recipes& of);
 
 // Whether they say the same: every row, every name, every byte that a client is told.

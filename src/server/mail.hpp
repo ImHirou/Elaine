@@ -38,6 +38,7 @@
 #include "base/bell.hpp"
 #include "base/spsc.hpp"
 #include "base/types.hpp"
+#include "server/asked_ticks.hpp"
 #include "server/floor.hpp"
 
 namespace server {
@@ -248,6 +249,10 @@ class Mail {
         void holds(u32 entities) { mail_->held_[owner_].value.store(entities, std::memory_order_relaxed); }
         u32 held_by(u32 owner) const { return mail_->held_[owner].value.load(std::memory_order_relaxed); }
 
+        // For the tests (Settings::tick_on_ping).
+        AskedTicks& asked_ticks() { return mail_->asked_ticks_; }
+        void ring_hub() { mail_->bell(kHub).ring(); }
+
       private:
         friend class Mail;
         struct Kept {  // a record that waits for room in its ring
@@ -272,6 +277,12 @@ class Mail {
     };
     Box& box(u32 owner) { return boxes_[owner]; }
 
+    // For the tests (Settings::tick_on_ping), a net thread: a client asks for a tick, which the hub begins (Hub::when_asked).
+    void ask_tick(u32 number) {
+        asked_ticks_.say(number);
+        bells_[kHub].ring();
+    }
+
   private:
     struct Header {
         u16 kind;
@@ -291,6 +302,7 @@ class Mail {
     std::unique_ptr<Count[]> held_;
     std::vector<std::unique_ptr<base::SpscBytes>> rings_;  // [from * owners + to]; none to itself, nor of one that is not there
     std::vector<Box> boxes_;
+    AskedTicks asked_ticks_;
 };
 
 // ---- what the records hold (plain data, read with memcpy)

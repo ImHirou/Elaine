@@ -245,7 +245,7 @@ void Game::tick_use(u32 pi) {
             use_sound(pi, e, stack);
         if (LIKELY(e.consumed() && !stack.has_patch())) {
             // (nothing else of an item's own that is eaten)
-        } else if (item::kinetic_of(stack)) {
+        } else if (item::is_kinetic(stack)) {
             // A weapon that is held out touches what is before it (KineticWeapon.damageEntities) - "return;": its class's own
             // tick of a use is not asked for.
             kinetic_tick(pi, stack, hand, item::use_duration(stack) - left);

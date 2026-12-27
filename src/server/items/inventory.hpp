@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -259,6 +260,9 @@ class Menu {
         i32 level = 0;  // Player.experienceLevel: what an anvil's result may cost
         const MenuWorld* w = nullptr;
         u32 shelves = 0;  // of an open EnchantmentMenu: the bookshelves around its table (Game::enchanting_shelves)
+        // The recipes its client goes by (RecipeBook::client_of): what it lists for the input of a stonecutter. Null: this
+        // thread's.
+        const std::shared_ptr<const item::Recipes>* recipes = nullptr;
     };
 
     Inventory inv;
@@ -412,6 +416,11 @@ class Menu {
     u32 at_work(i32 slot, const Containers& c = {});
     u32 own_at_work(i32 slot) const;  // ...of the player's own menu, whichever is open
     u64 worked() { return std::exchange(worked_, 0); }
+    // A grid of this menu's was once held against more recipes than the jar's ever are (a pack's may be thousands that name one
+    // item): from then on each click asks first whether its player has paid for the last ones, heavy stacks or none.
+    static constexpr u64 kLongLook = 1u << 13;  // item::recipe_steps
+    static constexpr u32 kLookStep = 16;        // ...and what one of those is paid for as, in bytes of components
+    bool looks_long() const { return looks_long_; }
     // A click that is not done ends the drag it is of: what is left of that would swallow the next one (click: resetQuickCraft).
     void end_drag() { reset_quickcraft(); }
     // The same for the player's own menu while another one is open (handleSetCreativeModeSlot).
@@ -576,6 +585,16 @@ class Menu {
     }
     // ...and every stack that was read of one, as so many bytes, since the count of them was `before`.
     void read_stacks(u64 before) { worked_ += (item::stacks_read - before) * item::kStackReadBytes * kBundleShare; }
+    // A grid was looked up, and what that took: recipe_steps was `before`. (Whole bytes, where what is copied counts an eighth.)
+    void looked(u64 before) {
+        const u64 steps = item::recipe_steps - before;
+        if (LIKELY(steps < kLongLook)) return;
+        looks_long_ = true;
+        worked_ += steps * kLookStep * 8;
+    }
+    // A shift-click makes as many as it can, each with some ten looks: what is beyond that is left for the next click.
+    static constexpr u64 kMostOfAClick = 128u << 20;
+    bool too_long() const { return UNLIKELY(looks_long_) && worked_ > kMostOfAClick; }
     void show_made(const Containers& c);  // CrafterMenu.refreshRecipeResult
 
     Kind kind_ = Kind::kInventory;
@@ -601,11 +620,15 @@ class Menu {
     // A station's one DataSlot: the recipe chosen at a stonecutter, the pattern at a loom (-1: none), whether a
     // smithing table's three make nothing (hasRecipeError). A DataSlot begins at 0.
     i32 data_ = 0;
-    i32 enchant_[10] = {};                       // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
-    u32 remove_count_ = 0;                       // ...removeCount of a result slot, between Slot.remove and onTake
-    i32 trade_hint_ = 0;                         // MerchantContainer.selectionHint
-    i32 trade_active_ = -1;                      // ...activeOffer: which of the merchant's, -1: none
-    u16 station_item_ = 0;                       // StonecutterMenu.input: the item its recipes were listed for
+    i32 enchant_[10] = {};   // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
+    u32 remove_count_ = 0;   // ...removeCount of a result slot, between Slot.remove and onTake
+    i32 trade_hint_ = 0;     // MerchantContainer.selectionHint
+    i32 trade_active_ = -1;  // ...activeOffer: which of the merchant's, -1: none
+    u16 station_item_ = 0;   // StonecutterMenu.input: the item its recipes were listed for
+    // ...recipesForInput: those of that item by these, which hold until another item lies there. A `/reload` in between changes
+    // neither this list nor the client's (StonecutterMenu.setupRecipeList is all that sets it, on both sides), so that a button
+    // means what its picture shows. Null: the program's own.
+    std::shared_ptr<const item::Recipes> cuts_by_;
     u16 patterns_[item::kMaxLoomPatterns] = {};  // LoomMenu.selectablePatterns
     u8 pattern_count_ = 0;
     // ResultContainer.recipeUsed, of the player's own menu and of the one that is open: which recipe made what is in its result
@@ -618,6 +641,7 @@ class Menu {
     Sync open_;                          // of the chest, furnace or crafting menu that is open
     u64 told_ = 0;                       // bytes of slots written for the client and not yet forgiven (told)
     u64 worked_ = 0;                     // bytes of components copied into what was made (worked)
+    bool looks_long_ = false;
 };
 
 template <class Matches>

@@ -133,6 +133,15 @@ function(mc_lto_cache target)
   endif()
 endfunction()
 
+# mc_fast_link(<target>): with LLVM's linker, if it is there, what is no LTO link - a second where binutils' takes four. (GCC's LTO
+# needs a linker that knows its plugin, which that one does not.)
+find_program(MC_LLD NAMES ld.lld)
+function(mc_fast_link target)
+  if(MC_LLD AND NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_link_options(${target} PRIVATE -fuse-ld=lld)
+  endif()
+endfunction()
+
 # ---------------------------------------------------------------------------- dependencies
 find_package(PkgConfig REQUIRED)
 # mc_pkg(<name> <module>): the target pkg::<name>. On Windows it is the static library, with what its .pc
@@ -198,9 +207,18 @@ function(mc_needs_generated target)
 endfunction()
 
 # ---------------------------------------------------------------------------- targets
-# The files of the game itself, each of which includes server/game.hpp: two seconds of parsing (the
+# mc_who_includes(<out> <header> <file>...): those of the files that reach the header, by themselves or through another.
+function(mc_who_includes out header)
+  execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/cmake/who_includes.py ${header} ${ARGN}
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE found OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  string(REPLACE "\n" ";" found "${found}")
+  set(${out} "${found}" PARENT_SCOPE)
+endfunction()
+
+# The files of the game itself, each of which includes server/game.hpp: five seconds of parsing (the
 # standard library, the generated tables, every part of the game's state) that MC_PCH makes once, as a
-# precompiled header - 2.7 s -> 1.1 s for chat.cpp, 2.1 s -> 0.5 s for time.cpp (gcc 16.2, 2026-11-22).
+# precompiled header. Whoever includes it and is not listed here gets it all the same (below: twenty-six
+# files stood in the core's own list, and were 7 s each where they are 2 s).
 # The other files of the core compile without it, as they would without the option.
 set(MC_GAME_SOURCES
   src/server/blocks/block_actions.cpp
@@ -594,9 +612,7 @@ if(MC_SANITIZE)
     src/worldgen/jmath.cpp src/worldgen/tree.cpp src/worldgen/java_hash.cpp src/worldgen/cave.cpp src/worldgen/template.cpp
     src/worldgen/structure.cpp src/worldgen/starts.cpp src/worldgen/beard.cpp src/worldgen/pieces.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
-  # Every server makes the table of every item's own components before it listens (item::load_defaults:
-  # some twenty thousand tags through the NBT reader and the components' codecs). Unoptimized that was
-  # 0.4 s of each of the two hundred servers the scenarios start on this build; so it is 0.15 s.
+  # Tags and components: what every server reads as it starts, and every scenario hands about.
   set_source_files_properties(src/item/codec.cpp src/item/components.cpp src/nbt/nbt.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
   # The terrain itself - noise, density, biomes, aquifers, the surface, the carvers - is the larger part
@@ -620,6 +636,8 @@ if(MC_PCH)
   target_precompile_headers(core PRIVATE ${CMAKE_SOURCE_DIR}/src/server/game.hpp)
   get_target_property(mc_plain_sources core SOURCES)
   list(REMOVE_ITEM mc_plain_sources ${MC_GAME_SOURCES})
+  mc_who_includes(mc_game_too server/game.hpp ${mc_plain_sources})
+  list(REMOVE_ITEM mc_plain_sources ${mc_game_too})
   set_source_files_properties(${mc_plain_sources} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
@@ -640,6 +658,9 @@ set_target_properties(server_exe PROPERTIES OUTPUT_NAME ${MC_EXE})
 target_link_libraries(server_exe PRIVATE core mc_core_flags)
 mc_needs_generated(server_exe)
 mc_lto_cache(server_exe)
+if(NOT CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+  mc_fast_link(server_exe)
+endif()
 
 if(MC_TESTS)
   if(WIN32)  # the static one, as its .pc file describes it (the package's CMake files name the DLL)

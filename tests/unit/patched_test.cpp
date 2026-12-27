@@ -13,7 +13,9 @@
 #include "item/patched.hpp"
 #include "item/tool.hpp"
 #include "item/using.hpp"
+#include "proto/tags.hpp"
 #include "server/items/food.hpp"
+#include "server/items/loot.hpp"
 #include "server/mobs/pickup.hpp"
 #include "stack_bytes.hpp"
 
@@ -31,6 +33,7 @@ using item::Verdict;
 namespace comp = proto::gen::component;
 namespace fx = proto::gen::effect;
 namespace it = proto::gen::item;
+namespace loot = server::loot;
 namespace sound = proto::gen::sound;
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN(), kInf = std::numeric_limits<float>::infinity();
@@ -83,6 +86,32 @@ TEST(PatchedConsumable, AClientsBytes) {
     for (u32 i = 0; i <= fx::kCount; ++i) many = many + vi(0);
     EXPECT_EQ(with(many), Verdict::kUnsupported);
     EXPECT_EQ(kept(comp::kConsumable, {}).verdict, Verdict::kMalformed);
+}
+
+// An effect with another hidden under it, and one under that: kept as they came, unlike a potion's; who eats it has the first.
+TEST(PatchedConsumable, WhatIsHiddenUnderAnEffect) {
+    const Bytes third = Bytes{1} + vi(0) + vi(900) + Bytes{0, 1, 1, 0},
+                second = Bytes{1} + vi(1) + vi(500) + Bytes{0, 1, 1} + third;
+    const auto gives = [](const Bytes& hidden) {
+        return consumable(1.0f, 1, kEatSound, 1,
+                          vi(1) + vi(0) + vi(2) + effect(fx::kSpeed, 2, 10, hidden) + effect(fx::kPoison, 0, 7) + f32(1.0f));
+    };
+    for (const Bytes& hidden : {second, third}) expect_kept(comp::kConsumable, gives(hidden), gives(hidden));
+    Bytes deep = {0};
+    for (u32 i = 0; i < 20; ++i) deep = Bytes{1} + vi(1) + vi(500) + Bytes{0, 1, 1} + deep;
+    EXPECT_EQ(kept(comp::kConsumable, gives(deep)).verdict, Verdict::kUnsupported);
+    const char* const said =
+        "{on_consume_effects:[{type:apply_effects,effects:[{id:speed,duration:10,amplifier:2,hidden_effect:{duration:500}},{id:"
+        "poison,duration:7}]}]}";
+    EXPECT_NE(through(comp::kConsumable, said).find("hidden_effect:{duration:500"), std::string::npos)
+        << through(comp::kConsumable, said);
+    item::ConsumeEffects effects = item::edible_of(stack(std::string("{id:stone,components:{consumable:") + said + "}}")).effects;
+    item::ConsumeEffect one;
+    std::vector<item::EffectInstance> room;
+    ASSERT_TRUE(effects.next(one, room));
+    ASSERT_EQ(one.given.size(), 2u);
+    EXPECT_TRUE(one.given[0].effect == fx::kSpeed && one.given[0].duration == 10 && one.given[1].effect == fx::kPoison &&
+                one.given[1].duration == 7);
 }
 
 TEST(PatchedConsumable, FoodAndWhatIsLeftOfIt) {
@@ -533,6 +562,30 @@ TEST(PatchedTool, ManyToolsAreNotMistakenForEachOther) {
         }
 }
 
+// Tags are read anew (/reload), and the new ones may lie where the old ones did: a tool goes by those there are.
+TEST(PatchedTool, ItsTagsAreThoseOfNow) {
+    const u32 stone = block_named("minecraft:stone"), dirt = block_named("minecraft:dirt");
+    const ItemStack stick = stack("{id:stick,components:{tool:{rules:[{blocks:\"#mineable/pickaxe\",speed:7}]}}}");
+    EXPECT_EQ(item::mining_speed(stick, stone), 7.0f);
+    EXPECT_EQ(item::mining_speed(stick, dirt), 1.0f);
+    alignas(proto::Tags) unsigned char place[sizeof(proto::Tags)];
+    u64 number = proto::tags().number();
+    EXPECT_EQ(number, 0u) << "the jar's";
+    for (const u32 block : {dirt, stone, dirt}) {
+        std::vector<proto::Tags::Registry> all(1);
+        all[0] = {"minecraft:block", {{"minecraft:mineable/pickaxe", {block}}}};
+        auto* const tags = new (place) proto::Tags(std::move(all));
+        proto::t_tags = tags;
+        EXPECT_GT(tags->number(), number);
+        number = tags->number();
+        EXPECT_EQ(item::mining_speed(stick, block), 7.0f);
+        EXPECT_EQ(item::mining_speed(stick, block == dirt ? stone : dirt), 1.0f);
+        proto::t_tags = nullptr;
+        tags->~Tags();
+    }
+    EXPECT_EQ(item::mining_speed(stick, stone), 7.0f);
+}
+
 // ---------------------------------------------------------------------------- damage_resistant
 
 TEST(PatchedResistance, ByATagByAListAndByNothing) {
@@ -601,6 +654,331 @@ TEST(PatchedCooldown, HowLongAndOfWhichGroup) {
     EXPECT_TRUE(item::cooldown_group(pearly).name.empty());
     EXPECT_EQ(item::cooldown_group(plain).id(), "minecraft:stone");
     EXPECT_EQ(item::cooldown_group(ItemStack(it::kEnderPearl, 1)).id(), "minecraft:ender_pearl");
+}
+
+// ---------------------------------------------------------------------------- weapon
+
+TEST(PatchedWeapon, WhatAHitWearsAndForHowLongAShieldIsDown) {
+    const Bytes both = vi(7) + f32(2.5f), none = vi(0) + f32(0.0f), most = vi(0x7FFFFFFF) + f32(FLT_MAX);
+    for (const Bytes& b : {both, none, most}) expect_kept(comp::kWeapon, b, b);
+    EXPECT_EQ(kept(comp::kWeapon, vi(0xFFFFFFFF) + f32(0.0f)).verdict, Verdict::kMalformed);  // NON_NEGATIVE_INT
+    for (const float seconds : {-1.0f, kNaN, kInf})
+        EXPECT_EQ(kept(comp::kWeapon, vi(1) + f32(seconds)).verdict, Verdict::kMalformed) << seconds;
+    EXPECT_EQ(kept(comp::kWeapon, vi(1)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kWeapon, "{}"), "{}");
+    EXPECT_EQ(through(comp::kWeapon, "{item_damage_per_attack:1,disable_blocking_for_seconds:0f}"), "{}");
+    EXPECT_EQ(through(comp::kWeapon, "{item_damage_per_attack:0,disable_blocking_for_seconds:5}"),
+              "{disable_blocking_for_seconds:5.0f,item_damage_per_attack:0}");
+    for (const char* wrong :
+         {"{item_damage_per_attack:-1}", "{disable_blocking_for_seconds:-1f}", "{item_damage_per_attack:x}", "5"})
+        EXPECT_EQ(through(comp::kWeapon, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kWeapon, "{}"), 0xc574b4c8u);
+    EXPECT_EQ(hash_of(comp::kWeapon, "{item_damage_per_attack:3,disable_blocking_for_seconds:1.5f}"), 0xc14ffaa3u);
+
+    const item::Weapon stick =
+        item::weapon_of(stack("{id:stick,components:{weapon:{item_damage_per_attack:4,disable_blocking_for_seconds:2f}}}"));
+    EXPECT_TRUE(stick.is);
+    EXPECT_EQ(stick.wear_per_attack, 4);
+    EXPECT_EQ(stick.disables_blocking, 2.0f);
+    EXPECT_TRUE(item::weapon_of(stack("{id:iron_axe,components:{damage:1}}")).is);
+    EXPECT_EQ(item::weapon_of(stack("{id:iron_axe,components:{damage:1}}")).disables_blocking, 5.0f);
+    EXPECT_EQ(item::weapon_of(stack("{id:iron_axe,components:{weapon:{}}}")).disables_blocking, 0.0f);
+    EXPECT_FALSE(item::weapon_of(stack("{id:iron_axe,components:{\"!weapon\":{}}}")).is);
+}
+
+// ---------------------------------------------------------------------------- damage_type
+
+TEST(PatchedDamageType, ByItsNumberAndItsName) {
+    namespace dmg = proto::gen::damage;
+    expect_kept(comp::kDamageType, vi(dmg::kCactus), vi(dmg::kCactus));
+    EXPECT_EQ(kept(comp::kDamageType, vi(dmg::kCount)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kDamageType, {}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kDamageType, "cactus"), "\"minecraft:cactus\"");
+    for (const char* wrong : {"nothing_there", "3", "{message_id:x,scaling:never,exhaustion:0}", "\"#is_fire\""})
+        EXPECT_EQ(through(comp::kDamageType, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kDamageType, "cactus"), 0x124e9fc4u);
+    EXPECT_EQ(item::damage_type_of(stack("{id:stick,components:{damage_type:in_fire}}")), dmg::kInFire);
+    EXPECT_EQ(item::damage_type_of(stack("{id:iron_spear,components:{damage:1}}")), dmg::kSpear);
+    EXPECT_EQ(item::damage_type_of(stack("{id:iron_spear,components:{damage_type:generic}}")), dmg::kGeneric);
+    EXPECT_EQ(item::damage_type_of(stack("{id:iron_spear,components:{\"!damage_type\":{}}}")), item::kHoldersOwn);
+}
+
+// ---------------------------------------------------------------------------- attack_range
+
+TEST(PatchedReach, SixNumbersEachToItsMost) {
+    const auto reach = [](std::initializer_list<float> v) {
+        Bytes b;
+        for (const float f : v) b = b + f32(f);
+        return b;
+    };
+    const Bytes all = reach({1.0f, 64.0f, 2.0f, 63.5f, 1.0f, 2.0f}), none = reach({0, 0, 0, 0, 0, 0});
+    for (const Bytes& b : {all, none}) expect_kept(comp::kAttackRange, b, b);
+    // A least that is over the most is nobody's to refuse: it reaches nothing.
+    const Bytes backwards = reach({5, 1, 5, 1, 0, 1});
+    expect_kept(comp::kAttackRange, backwards, backwards);
+    for (u32 i = 0; i < 6; ++i)
+        for (const float wrong : {-0.5f, i < 4 ? 64.5f : i == 4 ? 1.5f : 2.5f, kNaN, kInf}) {
+            float v[6] = {0, 3, 0, 5, 0.3f, 1};
+            v[i] = wrong;
+            EXPECT_EQ(kept(comp::kAttackRange, reach({v[0], v[1], v[2], v[3], v[4], v[5]})).verdict, Verdict::kMalformed)
+                << i << ' ' << wrong;
+        }
+    EXPECT_EQ(kept(comp::kAttackRange, reach({0, 3, 0, 5, 0.3f})).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kAttackRange, "{}"), "{}");
+    EXPECT_EQ(through(comp::kAttackRange,
+                      "{min_reach:0f,max_reach:3,min_creative_reach:0,max_creative_reach:5,hitbox_margin:0.3f,mob_factor:1}"),
+              "{}");
+    EXPECT_EQ(through(comp::kAttackRange, "{min_reach:1,max_reach:20,mob_factor:0.5f}"),
+              "{max_reach:20.0f,min_reach:1.0f,mob_factor:0.5f}");
+    for (const char* wrong : {"{max_reach:65}", "{min_reach:-1}", "{hitbox_margin:2}", "{mob_factor:3}", "{max_reach:far}", "7"})
+        EXPECT_EQ(through(comp::kAttackRange, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kAttackRange, "{max_reach:20f,mob_factor:0.5f}"), 0x901ec1e6u);
+
+    item::combat::Range own;
+    const auto of = [&](const char* snbt) { return item::attack_range_of(stack(snbt), own); };
+    const item::combat::Range* const far =
+        of("{id:stick,components:{attack_range:{min_reach:1f,max_reach:20f,mob_factor:0.5f}}}");
+    ASSERT_NE(far, nullptr);
+    EXPECT_EQ(far->min_reach, 1.0f);
+    EXPECT_EQ(far->max_reach, 20.0f);
+    EXPECT_EQ(far->min_creative_reach, 0.0f);
+    EXPECT_EQ(far->max_creative_reach, 5.0f);
+    EXPECT_EQ(far->hitbox_margin, 0.3f);
+    EXPECT_EQ(far->mob_factor, 0.5f);
+    EXPECT_EQ(of("{id:stick,components:{damage:1}}"), nullptr);
+    EXPECT_EQ(of("{id:iron_spear,components:{\"!attack_range\":{}}}"), nullptr);
+    ASSERT_NE(of("{id:iron_spear,components:{damage:1}}"), nullptr);
+    EXPECT_EQ(of("{id:iron_spear,components:{damage:1}}")->min_reach, 2.0f);
+}
+
+// ---------------------------------------------------------------------------- piercing_weapon
+
+TEST(PatchedStab, WhatItDoesAndHowItSounds) {
+    const Bytes own = vi(0) + str("my:swish") + Bytes{1} + f32(4.0f), known = vi(sound::kEntityPigAmbient + 1);
+    const Bytes full = Bytes{0, 1, 1} + own + Bytes{1} + known, bare = {1, 0, 0, 0};
+    for (const Bytes& b : {full, bare}) expect_kept(comp::kPiercingWeapon, b, b);
+    EXPECT_EQ(kept(comp::kPiercingWeapon, {1, 0, 0}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kPiercingWeapon, Bytes{1, 0, 1} + vi(sound::kCount + 1) + Bytes{0}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kPiercingWeapon, "{}"), "{}");
+    EXPECT_EQ(through(comp::kPiercingWeapon, "{deals_knockback:1b,dismounts:0b}"), "{}");
+    EXPECT_EQ(through(comp::kPiercingWeapon,
+                      "{deals_knockback:0b,dismounts:1b,sound:\"entity.pig.ambient\",hit_sound:{sound_id:\"my:swish\"}}"),
+              "{deals_knockback:0b,dismounts:1b,hit_sound:{sound_id:\"my:swish\"},sound:\"minecraft:entity.pig.ambient\"}");
+    for (const char* wrong : {"{sound:\"no.such\"}", "{dismounts:x}", "{hit_sound:5}", "1"})
+        EXPECT_EQ(through(comp::kPiercingWeapon, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kPiercingWeapon, "{dismounts:1b,sound:\"entity.pig.ambient\"}"), 0xdc3d7a11u);
+
+    item::Piercing p;
+    const ItemStack stick =
+        stack("{id:stick,components:{piercing_weapon:{deals_knockback:0b,dismounts:1b,sound:{sound_id:\"my:swish\",range:4f}}}}");
+    ASSERT_TRUE(item::is_piercing(stick) && item::piercing_of(stick, p));
+    EXPECT_FALSE(p.deals_knockback);
+    EXPECT_TRUE(p.dismounts);
+    EXPECT_EQ(p.sound.name, "my:swish");
+    EXPECT_TRUE(p.sound.fixed && p.sound.range == 4.0f && !p.hit_sound);
+    // Of an item's own; one that a patch took it away from; one whose patch says other things.
+    ASSERT_TRUE(item::piercing_of(ItemStack(it::kIronSpear, 1), p));
+    EXPECT_TRUE(p.deals_knockback && !p.dismounts && p.sound.id == sound::kItemSpearAttack &&
+                p.hit_sound.id == sound::kItemSpearHit);
+    const ItemStack none = stack("{id:iron_spear,components:{\"!piercing_weapon\":{}}}"),
+                    worn = stack("{id:iron_spear,components:{damage:1}}");
+    EXPECT_FALSE(item::is_piercing(none) || item::piercing_of(none, p) || item::is_piercing(ItemStack()) ||
+                 item::piercing_of(ItemStack(), p));
+    EXPECT_TRUE(item::is_piercing(worn) && item::piercing_of(worn, p));
+}
+
+// ---------------------------------------------------------------------------- kinetic_weapon
+
+TEST(PatchedCharge, WhenItTouchesAndWhatItDoes) {
+    const auto condition = [](u32 ticks, float speed, float relative) {
+        return Bytes{1} + vi(ticks) + f32(speed) + f32(relative);
+    };
+    const Bytes own = Bytes{1} + vi(0) + str("my:hum") + Bytes{0};
+    const Bytes full = vi(5) + vi(3) + condition(7, 1.5f, -2.0f) + Bytes{0} + condition(0x7FFFFFFF, kInf, 0.0f) + f32(0.5f) +
+                       f32(-3.0f) + own + Bytes{0};
+    const Bytes bare = vi(10) + vi(0) + Bytes{0, 0, 0} + f32(0.0f) + f32(1.0f) + Bytes{0, 0};
+    for (const Bytes& b : {full, bare}) expect_kept(comp::kKineticWeapon, b, b);
+    const Bytes tail = f32(0.0f) + f32(1.0f) + Bytes{0, 0};
+    EXPECT_EQ(kept(comp::kKineticWeapon, vi(0xFFFFFFFF) + vi(0) + Bytes{0, 0, 0} + tail).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kKineticWeapon, vi(0) + vi(0x80000000) + Bytes{0, 0, 0} + tail).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kKineticWeapon, vi(0) + vi(0) + condition(0xFFFFFFFF, 0, 0) + Bytes{0, 0} + tail).verdict,
+              Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kKineticWeapon, vi(0) + vi(0) + Bytes{0, 0, 1} + tail).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kKineticWeapon, "{}"), "{}");
+    EXPECT_EQ(through(comp::kKineticWeapon, "{contact_cooldown_ticks:10,delay_ticks:0,forward_movement:0f,damage_multiplier:1f}"),
+              "{}");
+    EXPECT_EQ(through(comp::kKineticWeapon,
+                      "{delay_ticks:4,damage_conditions:{max_duration_ticks:9,min_speed:0,min_relative_speed:2},forward_movement:"
+                      "-1,sound:\"entity.pig.ambient\"}"),
+              "{damage_conditions:{max_duration_ticks:9,min_relative_speed:2.0f},delay_ticks:4,forward_movement:-1.0f,sound:"
+              "\"minecraft:entity.pig.ambient\"}");
+    for (const char* wrong : {"{delay_ticks:-1}", "{damage_conditions:{}}", "{damage_conditions:{max_duration_ticks:-1}}",
+                              "{dismount_conditions:5}", "{sound:\"no.such\"}", "[]"})
+        EXPECT_EQ(through(comp::kKineticWeapon, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kKineticWeapon, "{delay_ticks:4,knockback_conditions:{max_duration_ticks:9,min_speed:2f}}"),
+              0x8682427bu);
+
+    item::Kinetic k;
+    const ItemStack stick = stack(
+        "{id:stick,components:{kinetic_weapon:{contact_cooldown_ticks:2,delay_ticks:4,knockback_conditions:{max_duration_ticks:9,"
+        "min_speed:2f},damage_multiplier:3f,sound:{sound_id:\"my:hum\"}}}}");
+    ASSERT_TRUE(item::is_kinetic(stick) && item::kinetic_of(stick, k));
+    EXPECT_TRUE(k.contact_cooldown_ticks == 2 && k.delay_ticks == 4 && k.damage_multiplier == 3.0f && k.sound.name == "my:hum");
+    EXPECT_TRUE(k.knockback.max_duration_ticks == 9 && k.knockback.min_speed == 2.0f && k.dismount.max_duration_ticks == -1 &&
+                k.damage.max_duration_ticks == -1);
+    EXPECT_EQ(item::use_duration(stick), item::kHeldUp);
+    // An item's own - into what another stack's was read into before.
+    ASSERT_TRUE(item::kinetic_of(ItemStack(it::kIronSpear, 1), k));
+    EXPECT_TRUE(k.contact_cooldown_ticks == 10 && k.delay_ticks == 12 && k.damage.max_duration_ticks == 225 &&
+                k.damage_multiplier == 0.95f);
+    const ItemStack none = stack("{id:iron_spear,components:{\"!kinetic_weapon\":{}}}");
+    EXPECT_FALSE(item::is_kinetic(none) || item::kinetic_of(none, k) || item::is_kinetic(ItemStack()));
+    EXPECT_EQ(item::use_duration(none), 0);
+}
+
+// ---------------------------------------------------------------------------- blocks_attacks
+
+TEST(PatchedShield, WhatItKeepsOff) {
+    namespace dmg = proto::gen::damage;
+    const auto reduction = [](float angle, const Bytes& type, float base, float factor) {
+        return f32(angle) + type + f32(base) + f32(factor);
+    };
+    const Bytes head = f32(0.0f) + f32(1.0f), any = {0}, wear = f32(1.0f) + f32(0.0f) + f32(1.0f), none = {0, 0, 0};
+    const Bytes full = f32(0.5f) + f32(2.0f) + vi(2) +
+                       reduction(180.0f, Bytes{1} + vi(0) + str("minecraft:is_fire"), -1.0f, 0.5f) +
+                       reduction(45.0f, Bytes{1} + vi(2) + vi(dmg::kFall), 2.0f, kInf) + f32(3.0f) + f32(-1.0f) + f32(2.0f) +
+                       Bytes{1} + vi(3) + vi(dmg::kMagic) + vi(dmg::kCactus) + Bytes{1} + vi(0) + str("my:clang") + Bytes{0} +
+                       Bytes{1} + vi(sound::kEntityPigAmbient + 1);
+    const Bytes bare = head + vi(1) + reduction(90.0f, any, 0.0f, 1.0f) + wear + none, nothing = head + vi(0) + wear + none;
+    for (const Bytes& b : {full, bare, nothing}) expect_kept(comp::kBlocksAttacks, b, b);
+    for (const float wrong : {-1.0f, kNaN, kInf}) {
+        EXPECT_EQ(kept(comp::kBlocksAttacks, f32(wrong) + f32(1.0f) + vi(0) + wear + none).verdict, Verdict::kMalformed) << wrong;
+        EXPECT_EQ(kept(comp::kBlocksAttacks, f32(0.0f) + f32(wrong) + vi(0) + wear + none).verdict, Verdict::kMalformed) << wrong;
+        EXPECT_EQ(kept(comp::kBlocksAttacks, head + vi(1) + reduction(wrong, any, 0.0f, 1.0f) + wear + none).verdict,
+                  Verdict::kMalformed)
+            << wrong;
+        EXPECT_EQ(kept(comp::kBlocksAttacks, head + vi(0) + f32(wrong) + f32(0.0f) + f32(1.0f) + none).verdict,
+                  Verdict::kMalformed)
+            << wrong;
+    }
+    EXPECT_EQ(kept(comp::kBlocksAttacks, head + vi(1) + reduction(0.0f, any, 0.0f, 1.0f) + wear + none).verdict,
+              Verdict::kMalformed);
+    EXPECT_EQ(
+        kept(comp::kBlocksAttacks, head + vi(1) + reduction(90.0f, Bytes{1} + vi(2) + vi(dmg::kCount), 0.0f, 1.0f) + wear + none)
+            .verdict,
+        Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kBlocksAttacks, head + vi(5) + reduction(90.0f, any, 0.0f, 1.0f)).verdict, Verdict::kMalformed);
+    // Every hit goes through them all: so many are kept, more are refused (kMostReductionBytes).
+    const auto many = [&](u32 n) {
+        Bytes b = head + vi(n);
+        for (u32 i = 0; i < n; ++i) b = b + reduction(90.0f, any, 0.0f, 0.0f);
+        return b + wear + none;
+    };
+    EXPECT_EQ(kept(comp::kBlocksAttacks, many(600)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kBlocksAttacks, many(700)).verdict, Verdict::kUnsupported);
+
+    EXPECT_EQ(through(comp::kBlocksAttacks, "{}"), "{}");
+    EXPECT_EQ(through(comp::kBlocksAttacks,
+                      "{damage_reductions:[{horizontal_blocking_angle:90f,base:0,factor:1}],item_damage:{threshold:1,base:0,"
+                      "factor:1},block_delay_seconds:0}"),
+              "{}");
+    EXPECT_EQ(through(comp::kBlocksAttacks, "{damage_reductions:[]}"), "{damage_reductions:[]}");
+    EXPECT_EQ(through(comp::kBlocksAttacks,
+                      "{block_delay_seconds:0.5f,damage_reductions:[{type:\"#is_fire\",base:-1,factor:0.5f}],item_damage:{"
+                      "threshold:3,base:-1,factor:2},bypassed_by:[magic],"
+                      "block_sound:{sound_id:\"my:clang\"},disabled_sound:\"entity.pig.ambient\",disable_cooldown_scale:2}"),
+              "{block_delay_seconds:0.5f,block_sound:{sound_id:\"my:clang\"},bypassed_by:\"minecraft:magic\",damage_reductions:[{"
+              "base:-1.0f,factor:0.5f,type:\"#minecraft:is_fire\"}],"
+              "disable_cooldown_scale:2.0f,disabled_sound:\"minecraft:entity.pig.ambient\",item_damage:{base:-1.0f,factor:2.0f,"
+              "threshold:3.0f}}");
+    for (const char* wrong :
+         {"{damage_reductions:[{base:1}]}", "{damage_reductions:[{base:1,factor:1,horizontal_blocking_angle:0}]}",
+          "{damage_reductions:5}", "{item_damage:{base:1,factor:1}}", "{bypassed_by:hunger}", "{block_delay_seconds:-1}",
+          "{block_sound:\"no.such\"}", "7"})
+        EXPECT_EQ(through(comp::kBlocksAttacks, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kBlocksAttacks, "{}"), 0xc574b4c8u);
+    EXPECT_EQ(hash_of(comp::kBlocksAttacks, "{damage_reductions:[{type:fall,base:2f,factor:0f}],bypassed_by:\"#is_fire\"}"),
+              0x55e5bea9u);
+
+    item::Blocks b;
+    const ItemStack stick = stack(
+        "{id:stick,components:{blocks_attacks:{block_delay_seconds:0.5f,damage_reductions:[{type:\"#is_fire\",base:-1,factor:0."
+        "5f},{horizontal_blocking_angle:180,base:1,factor:0}],"
+        "item_damage:{threshold:3,base:-1,factor:2},bypassed_by:[magic],block_sound:{sound_id:\"my:clang\"}}}}");
+    ASSERT_TRUE(item::blocks_attacks(stick) && item::blocks_of(stick, b));
+    EXPECT_EQ(item::use_duration(stick), item::kHeldUp);
+    EXPECT_TRUE(b.block_delay_seconds == 0.5f && b.disable_cooldown_scale == 1.0f && b.block_sound.name == "my:clang" &&
+                !b.disabled_sound);
+    EXPECT_TRUE(b.bypassed(dmg::kMagic) && !b.bypassed(dmg::kLava));
+    // (10 / 2 - 1) + 1 of fire from before it; the one alone from behind, and of anything else; never more than there is, nor
+    // less than none.
+    EXPECT_EQ(b.keeps_off(dmg::kLava, 10.0f, 0.5), 5.0f);
+    EXPECT_EQ(b.keeps_off(dmg::kLava, 10.0f, 3.0), 1.0f);
+    EXPECT_EQ(b.keeps_off(dmg::kFall, 10.0f, 0.5), 1.0f);
+    EXPECT_EQ(b.keeps_off(dmg::kLava, 0.5f, 0.5), 0.5f);
+    EXPECT_EQ(b.worn_by(2.9f), 0);
+    EXPECT_EQ(b.worn_by(5.0f), 9);
+    ASSERT_TRUE(item::blocks_of(ItemStack(it::kShield, 1), b));  // an item's own, into the same
+    EXPECT_EQ(b.keeps_off(dmg::kFall, 10.0f, 0.5), 10.0f);
+    EXPECT_TRUE(b.bypassed(dmg::kLava) && !b.bypassed(dmg::kMobAttack));
+    const ItemStack bared = stack("{id:shield,components:{\"!blocks_attacks\":{}}}"),
+                    huge = stack("{id:stick,components:{blocks_attacks:{item_damage:{threshold:0,base:3e38f,factor:3e38f}}}}");
+    EXPECT_FALSE(item::blocks_attacks(bared) || item::blocks_of(bared, b));
+    ASSERT_TRUE(item::blocks_of(huge, b));
+    EXPECT_EQ(b.worn_by(10.0f), INT32_MAX);
+}
+
+// ---------------------------------------------------------------------------- death_protection
+
+TEST(PatchedProtection, WhatItGives) {
+    const Bytes gives = vi(2) + vi(2) + vi(0) + vi(1) + effect(fx::kSpeed, 0, 100) + f32(1.0f), none = vi(0);
+    for (const Bytes& b : {gives, none}) expect_kept(comp::kDeathProtection, b, b);
+    EXPECT_EQ(kept(comp::kDeathProtection, vi(1) + vi(5)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kDeathProtection, vi(3) + vi(2)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kDeathProtection, "{}"), "{}");
+    EXPECT_EQ(through(comp::kDeathProtection, "{death_effects:[]}"), "{}");
+    EXPECT_EQ(through(comp::kDeathProtection, "{death_effects:[{type:clear_all_effects}]}"),
+              "{death_effects:[{type:\"minecraft:clear_all_effects\"}]}");
+    for (const char* wrong : {"{death_effects:5}", "{death_effects:[{type:nothing}]}", "[]"})
+        EXPECT_EQ(through(comp::kDeathProtection, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kDeathProtection, "{death_effects:[{type:clear_all_effects}]}"), 0x41c517abu);
+
+    item::ConsumeEffects effects;
+    item::ConsumeEffect e;
+    std::vector<item::EffectInstance> room;
+    ASSERT_TRUE(item::death_protection(
+        stack("{id:stone,components:{death_protection:{death_effects:[{type:clear_all_effects}]}}}"), effects));
+    ASSERT_TRUE(effects.next(e, room));
+    EXPECT_FALSE(effects.next(e, room));
+    // One that gives nothing protects all the same; one that a patch took it away from does not, whatever its item is.
+    ASSERT_TRUE(item::death_protection(stack("{id:stone,components:{death_protection:{}}}"), effects));
+    EXPECT_TRUE(effects.empty());
+    EXPECT_FALSE(item::death_protection(stack("{id:totem_of_undying,components:{\"!death_protection\":{}}}"), effects));
+    EXPECT_FALSE(item::death_protection(ItemStack(it::kStone, 1), effects));
+    ASSERT_TRUE(item::death_protection(ItemStack(it::kTotemOfUndying, 1), effects));
+    EXPECT_FALSE(effects.empty());
+}
+
+// ---------------------------------------------------------------------------- repairable
+
+TEST(PatchedMending, WhatMendsIt) {
+    const Bytes tagged = vi(0) + str("minecraft:planks"), two = vi(3) + vi(it::kStick) + vi(it::kDirt), none = vi(1);
+    for (const Bytes& b : {tagged, two, none}) expect_kept(comp::kRepairable, b, b);
+    EXPECT_EQ(kept(comp::kRepairable, vi(2) + vi(60000)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kRepairable, vi(0) + str("minecraft:nothing")).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kRepairable, "{items:[stick]}"), "{items:\"minecraft:stick\"}");
+    EXPECT_EQ(through(comp::kRepairable, "{items:\"#planks\"}"), "{items:\"#minecraft:planks\"}");
+    for (const char* wrong : {"{}", "{items:nothing_there}", "{items:3}", "stick"})
+        EXPECT_EQ(through(comp::kRepairable, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kRepairable, "{items:[stick,dirt]}"), 0x901cbfe7u);
+
+    const ItemStack stick(it::kStick, 1), dirt(it::kDirt, 1), iron(it::kIronIngot, 1), oak(it::kOakPlanks, 1);
+    const ItemStack by_two = stack("{id:diamond_sword,components:{repairable:{items:[stick,dirt]}}}"),
+                    by_tag = stack("{id:stone,components:{repairable:{items:\"#planks\"}}}");
+    EXPECT_TRUE(loot::mends(by_two, stick) && loot::mends(by_two, dirt) && !loot::mends(by_two, ItemStack(it::kDiamond, 1)));
+    EXPECT_TRUE(loot::mends(by_tag, oak) && !loot::mends(by_tag, stick) && !loot::mends(by_tag, ItemStack()));
+    EXPECT_TRUE(loot::mends(stack("{id:iron_sword,components:{damage:1}}"), iron));
+    EXPECT_FALSE(loot::mends(stack("{id:iron_sword,components:{\"!repairable\":{}}}"), iron));
 }
 
 }  // namespace

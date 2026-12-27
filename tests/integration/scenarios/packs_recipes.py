@@ -101,6 +101,83 @@ def packs_recipes_come_and_go_with_a_reload(srv: Server):
     assert len(_pr_makes(a, "kDiamond", 2, gem[2])) == 1 and len(a.toasts) == toasts
 
 
+def _pr_cut(ingredient, result) -> dict:
+    return {"type": "stonecutting", "ingredient": ingredient, "result": result}
+
+
+@test()
+def packs_recipes_an_open_stonecutter_keeps_its_list(srv: Server):
+    """StonecutterMenu.recipesForInput is set as another item comes to lie in it, on both sides: a reload while it is open changes neither what
+    is cut nor what a button means, until the input is another."""
+    a = _packs_op(srv)
+    _pr_pack(srv.world, "p", {"x:b": _pr_cut("dirt", "brick"), "x:c": _pr_cut("dirt", {"id": "clay_ball", "count": 2})})
+    _pr_read(a)
+    give(a, 37, I["kDirt"], 7)
+    settle(a)
+    open_station(a, "kStonecutter")
+    w = a.window
+    menu_click(a, inv(w, 37), 0, PICKUP)
+    menu_click(a, 0, 0, PICKUP)
+    menu_button(a, 1)
+    settle(a)
+    assert w["slots"][:2] == [plain("kDirt", 7), plain("kClayBall", 2)], w["slots"][:2]
+    _pr_pack(srv.world, "p", {"x:a": _pr_cut("dirt", "diamond"), "x:b": _pr_cut("dirt", "brick"), "x:c": _pr_cut("dirt", {"id": "clay_ball", "count": 2})})
+    _pr_read(a)
+    assert [made for of, made in a.stonecutter_list if of == [I["kDirt"]]] == [plain("kDiamond"), plain("kBrick"), plain("kClayBall", 2)]
+    assert a.window is w and w["slots"][:2] == [plain("kDirt", 7), plain("kClayBall", 2)], w["slots"][:2]
+    for left in (6, 5):
+        menu_click(a, 1, 0, PICKUP)
+        settle(a)
+        assert w["slots"][:2] == [plain("kDirt", left), plain("kClayBall", 2)], w["slots"][:2]
+    assert a.cursor == plain("kClayBall", 4)
+    menu_click(a, inv(w, 20), 0, PICKUP)
+    menu_button(a, 0)
+    settle(a)
+    assert w["slots"][1] == plain("kBrick"), w["slots"][:2]
+    menu_button(a, 2)          # there is none such on its screen
+    settle(a)
+    assert w["slots"][1] == plain("kBrick") and w["data"][0] == 0, (w["slots"][:2], w["data"])
+    # Taken out and laid in again it is listed anew.
+    menu_click(a, 0, 0, PICKUP)
+    menu_click(a, 0, 0, PICKUP)
+    menu_button(a, 0)
+    settle(a)
+    assert w["slots"][:2] == [plain("kDirt", 5), plain("kDiamond")], w["slots"][:2]
+
+
+@test()
+def packs_recipes_that_are_learnt_as_they_are_loaded(srv: Server):
+    """A pack that teaches everybody its recipes as it is loaded (`minecraft:load`): whoever has been told of them already and whoever waits for its
+    turn hear the same in the same order - the recipes, the book as it was, and then what is new, with its toast."""
+    a = _packs_op(srv)
+    others = []
+    for name in ("Bob", "Carol", "Dave", "Erin", "Frank"):
+        others.append(srv.client())
+        join(others[-1], name)
+        a.expect("player_info_update")
+    everybody = [a, *others]
+    settle(*everybody)
+    _pr_give(a, "@a", "stick")
+    settle(*everybody)
+    _pr_pack(srv.world, "p", {"x:one": _pr_shapeless("diamond", "dirt"), "x:two": _pr_shapeless("emerald", "dirt", "dirt"),
+                              "x:three": _pr_shapeless("coal", "dirt", "dirt", "dirt")})
+    _packs_write(srv.world, "p", {"x/function/load.mcfunction": ["recipe give @a x:two", "recipe give @a x:one", "recipe give @a x:three",
+                                                                 "recipe take @a x:three", "recipe take @a stick"],
+                                  "minecraft/tags/function/load.json": ["x:load"]})
+    for c in everybody:
+        c.order, c.book_packets, c.toasts = [], [], []
+    _pr_read(a, *others)
+    for c in everybody:
+        told = [name for name in c.order if name in PR_TOLD]
+        assert told[:3] == ["update_recipes", "recipe_book_settings", "recipe_book_add"], told
+        (two,), (one,) = _pr_makes(c, "kEmerald"), _pr_makes(c, "kDiamond")
+        assert c.book_packets[0]["replace"] and not {one, two} & set(c.book_packets[0]["added"]), c.book_packets[0]
+        assert not any(of["replace"] for of in c.book_packets[1:]), c.book_packets
+        assert not _pr_makes(c, "kCoal") and not _pr_makes(c, "kStick", 4), c.book
+        assert [n for kind, n in c.toasts if kind == "recipe" and n in (one, two)] == [two, one], c.toasts
+        assert c.book[one]["highlight"] and c.book[two]["highlight"]
+
+
 @test()
 def packs_recipes_nobody_is_told_of_what_is_the_same(srv: Server):
     """A reload after which every recipe is what it was - whatever else the packs hold - tells no client of recipes."""
@@ -213,7 +290,7 @@ def packs_recipes_that_go_leave_a_furnace_burning(srv: Server):
     assert _pr_lies(srv, fire) == {0: ("dirt", 6), 2: ("brick", 6)}, _pr_lies(srv, fire)
     assert int(block_data(srv, fire, "lit_time_remaining")) == lit - 30
     assert _pr_lies(srv, crafter) == {0: ("dirt", 2), 1: ("bone", 2)}, "it crafted by a recipe that there is not"
-    setblock(a, fire, "air")
+    setblock(a, fire, "air destroy")    # (without the word nothing of what it holds or owes comes out of it)
     step_game(a, 2)
     assert not of_type(a, "kExperienceOrb"), "it is worth something by a recipe that there is not"
     # With the pack back both go on. What the furnace has made by then pays: ten points and more.
@@ -224,9 +301,73 @@ def packs_recipes_that_go_leave_a_furnace_burning(srv: Server):
     step_game(a, 5)
     assert _pr_lies(srv, crafter) == {0: ("dirt", 1), 1: ("bone", 1)}, _pr_lies(srv, crafter)
     setblock(a, fire, 'furnace{RecipesUsed:{"x:melt":2}}')
-    setblock(a, fire, "air")
+    setblock(a, fire, "air destroy")
     step_game(a, 2)
     assert of_type(a, "kExperienceOrb"), "ten points were owed"
+
+
+@test()
+def packs_recipes_that_go_end_a_brew(srv: Server):
+    """A brewing stand asks with every tick whether it can go on (isBrewable): a recipe that goes while it brews ends it, and what stands in it is
+    what it was; with the recipe back it begins anew."""
+    a = wet_start(srv)
+    stand = (12, -60, 10)
+    _pr_pack(srv.world, "p", {"x:brew": {"type": "brewing", "input": {"item": "honey_bottle"}, "reagent": {"item": "sand"}, "output": "brick"}})
+    _pr_read(a)
+    setblock(a, stand, "brewing_stand{Fuel:5,Items:[{Slot:0b,id:honey_bottle,count:1},{Slot:2b,id:honey_bottle,count:1},{Slot:3b,id:sand,count:2}]}")
+    step_game(a, 11)
+    assert (block_data(srv, stand, "BrewTime"), block_data(srv, stand, "Fuel")) == ("390", "4")
+    _pr_read(a, line='datapack disable "file/p"')
+    step_game(a, 1)
+    assert (block_data(srv, stand, "BrewTime"), block_data(srv, stand, "Fuel")) == ("0", "4")
+    step_game(a, 3)
+    assert (block_data(srv, stand, "BrewTime"), block_data(srv, stand, "Fuel")) == ("0", "4")
+    assert _pr_lies(srv, stand) == {0: ("honey_bottle", 1), 2: ("honey_bottle", 1), 3: ("sand", 2)}, _pr_lies(srv, stand)
+    _pr_read(a, line='datapack enable "file/p"')
+    step_game(a, 401)
+    assert _pr_lies(srv, stand) == {0: ("brick", 1), 2: ("brick", 1), 3: ("sand", 1)}, _pr_lies(srv, stand)
+    assert (block_data(srv, stand, "BrewTime"), block_data(srv, stand, "Fuel")) == ("0", "3")
+
+
+@test()
+def packs_recipes_are_what_a_loot_function_smelts_by(srv: Server):
+    """SmeltItemFunction, of a line and of a table: as many as go in times as many as the recipe makes, a stack at the most, with the components
+    that the recipe says."""
+    a = _packs_op(srv)
+    _pr_pack(srv.world, "p", {"x:melt": _pr_cooked("smelting", "dirt", {"id": "brick", "count": 3, "components": {"minecraft:repair_cost": 4}}, 10),
+                              "x:never": _pr_cooked("smelting", "stick", {"id": "diamond_sword", "count": 2}, 10)})
+    _packs_write(srv.world, "p", {"x/loot_table/t.json": json.dumps({"pools": [{"rolls": 1, "entries": [
+        {"type": "item", "name": "dirt", "modifier": [{"type": "set_count", "count": 5}, {"type": "furnace_smelt"}]}]}]})})
+    _pr_read(a)
+    for slot, item, count in ((36, "kDirt", 2), (37, "kDirt", 64), (38, "kStick", 2)):
+        give(a, slot, I[item], count)
+    settle(a)
+    run_command(a, "item modify entity @s hotbar.* {type:furnace_smelt}")
+    settle(a)
+    brick = lambda n: (I["kBrick"], n, {"kRepairCost": 4})     # noqa: E731
+    had = server_menu(a)[36:39]         # (what it laid there itself and nobody changed its client is not told)
+    assert had == [brick(6), brick(64), plain("kStick", 2)], had
+    said = run_command(a, "loot replace entity @s hotbar.4 loot x:t")["said"]
+    had = server_menu(a)[40]
+    assert had == brick(15), (had, said)
+
+
+@test()
+def packs_recipes_that_an_advancement_would_have_taught(srv: Server):
+    """One of the jar's that a filter takes away while an advancement of the jar's teaches it: the advancement is awarded, and teaches nothing."""
+    a = _packs_op(srv)
+    _pr_pack(srv.world, "p", {})
+    with open(os.path.join(srv.world, "datapacks", "p", "pack.mcmeta"), "w") as f:
+        json.dump({"pack": {"description": "p", **PACKS_META}, "filter": {"block": [{"path": "^recipe/stick\\.json$"}]}}, f)
+    _pr_read(a)
+    run_command(a, "advancement revoke @s everything")
+    run_command(a, "recipe take @s *")
+    settle(a)
+    assert _pr_give(a, "Alice", "stick") == failure(tr("recipe.notFound", "minecraft:stick"))
+    had = set(a.book)
+    assert said_one(a, "advancement grant @s only minecraft:recipes/misc/stick")["translate"] == "commands.advancement.grant.one.to.one.success"
+    settle(a)
+    assert set(a.book) == had and not _pr_makes(a, "kStick", 4), a.book
 
 
 @test()

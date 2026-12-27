@@ -8,6 +8,7 @@
 #include "base/log.hpp"
 #include "server/commands/lists.hpp"
 #include "server/commands/run.hpp"
+#include "server/packs/packs.hpp"
 
 namespace server {
 
@@ -27,6 +28,7 @@ constexpr std::string_view kTagNames[] = {"END",    "BYTE",   "SHORT", "INT",   
 // FunctionCommand.FunctionCustomExecutor.runGuarded up to where it queues them: FunctionArgument.getFunctionCollection, then what
 // they are given, then the answer. For a condition: getFunctions, and nothing said but what is wrong.
 bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Source& source, bool forked) {
+    g.packs_->typed = nullptr;  // (what comes from here on nobody has typed)
     called_by_line_ = stage == line->stages();
     const KeptLine::Part& part = called_by_line_ ? line->last : line->parts[stage];
     const cmd::Value& name = *part.v[0];

@@ -261,9 +261,14 @@ bool Game::Packs::waits(Game& g, const cmd::Source& source, std::string_view lin
 // every tick is asked behind them, and holds nobody up.
 void Game::Packs::run_lines(Game& g) {
     Packs& p = *g.packs_;
+    std::vector<cmd::Source> stuck;  // whose line has been put off in this loop: what they typed behind it waits with it
     for (usize i = 0; i < p.lines.size();) {
         // (They are answered in their order: what this one waits for is still asked where the first of them is.)
         Line& at = p.lines[i];
+        if (UNLIKELY(std::any_of(stuck.begin(), stuck.end(), [&](const cmd::Source& s) { return same_source(s, at.source); }))) {
+            ++i;
+            continue;
+        }
         const bool open = at.reading
                               ? std::any_of(p.asked.begin(), p.asked.end(), [&](const Asked& a) { return a.id == at.reading; })
                               : !p.asked.empty() && p.asked.front().id <= at.behind;
@@ -287,17 +292,46 @@ void Game::Packs::run_lines(Game& g) {
         const Line next = std::move(p.lines[i]);
         p.lines.erase(p.lines.begin() + static_cast<std::ptrdiff_t>(i));
         const u32 ids = p.ids;
+        bool waits = false;
         if (next.source.told != cmd::Source::kPlayer) {
-            g.run_command(g.console_source({{}, next.source.listener}), next.line);
+            waits = run_typed(g, g.console_source({{}, next.source.listener}), next.line, next.since_ms, i);
         } else if (const u32 pi = g.told_row(next.source); pi != Game::kNone) {
             cmd::Source source = g.source_of(pi);
             source.signing = next.source.signing;  // (checked as it was typed: what a client signs is one chain)
-            g.run_command(source, next.line);
+            waits = run_typed(g, source, next.line, next.since_ms, i);
         } else {
             LOG_INFO("%s has left, and this is not done: /%s", next.name.c_str(), next.line.c_str());
         }
+        if (UNLIKELY(waits)) stuck.push_back(next.source), ++i;
         if (p.ids != ids) wait_behind(i);
     }
+}
+
+bool Game::Packs::run_typed(Game& g, const cmd::Source& source, std::string_view line, u64 since_ms, usize place) {
+    Packs& p = *g.packs_;
+    const Typed typed{&source, line, since_ms, place};
+    p.typed = &typed;
+    g.run_command(source, line);
+    p.typed = nullptr;
+    return std::exchange(p.put_off, false);
+}
+
+// Who is online is in PlayerList and in a level at every moment in vanilla. Here somebody who goes through a portal is in no
+// dimension until the other side is found or made, which is a worker's (dimensions.md, "Where this differs", 1 and 2): the list
+// of who is online has them, and no game does. So whoever types `/kick Bob`, `/tp Bob ~ ~ ~`, `/give Bob stone` meanwhile waits
+// for Bob, as they would there for the tick that makes the portal. (A line of a function or a command block does not: what stands
+// behind it would have to wait as well.)
+bool Game::Packs::waits_for(Game& g, const cmd::Selector& sel) {
+    Packs& p = *g.packs_;
+    if (LIKELY(p.typed == nullptr) || !(sel.by_name || sel.by_uuid)) return false;
+    bool online = false;
+    g.others_.each([&](const Roster::Row& row) { online |= sel.by_name ? same_name(row.name, sel.name) : row.uuid == sel.uuid; });
+    if (!online || g.tick_ms_ - p.typed->since_ms > kMostOnTheWayMs) return false;
+    const Typed& t = *std::exchange(p.typed, nullptr);
+    p.lines.insert(p.lines.begin() + static_cast<std::ptrdiff_t>(std::min(t.place, p.lines.size())),
+                   {*t.source, std::string(t.line), g.text_name(*t.source), 0, g.tick_ms_ + kMostWaitMs, t.since_ms, 0});
+    p.put_off = true;
+    return true;
 }
 
 std::vector<std::pair<cmd::Source, std::string>> Game::Packs::take_lines(Game& g) {

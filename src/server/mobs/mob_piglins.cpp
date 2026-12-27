@@ -844,7 +844,7 @@ void ClassCode<Piglin>::ranged(T& t, u32, float) { t.g.perform_crossbow_attack(t
 
 // canUseNonMeleeWeapon: "item.getItem() == Items.CROSSBOW || item.has(DataComponents.KINETIC_WEAPON)"
 bool ClassCode<Piglin>::non_melee(const Game&, u32, const ItemStack& stack) {
-    return stack.item() == it::kCrossbow || item::kinetic_of(stack) != nullptr;
+    return stack.item() == it::kCrossbow || item::is_kinetic(stack);
 }
 
 void ClassCode<Piglin>::charging(Game& g, u32 row, bool charging) {

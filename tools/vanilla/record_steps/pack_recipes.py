@@ -3,8 +3,8 @@
 takes the place of the jar's, a filter over one, tags that hold several - before a /reload, after another and with the pack off - and what is no recipe.
 
 A grid is a crafter's: what it makes lies in its menu, whatever the recipe is, and its nine stacks are a tag. The packs are written as packs.py
-writes them. The number a display goes by is compared here, where recipes.py leaves it out: both servers number all there are in the order of the
-files' names."""
+writes them, one for each part: a pack that a part has switched off is off for the next one too. The number a display goes by is compared here, where recipes.py
+leaves it out: both servers number all there are in the order of the files' names."""
 import json
 import shutil
 import time
@@ -67,11 +67,13 @@ def write(name: str, what: dict, filtered: list | None = None) -> None:
     packs.write(name, {f"data/{of.split(':')[0]}/recipe/{of.split(':')[1]}.json": of_it for of, of_it in what.items()}, meta)
 
 
-def anew(p) -> None:
-    """The packs are read, and what they hold is taken: with one mistake in the pack both servers would keep what they had, and agree on all."""
+def anew(p, name: str) -> None:
+    """The packs are read, and what they hold is taken, that one among them: with one mistake in the pack both servers would keep what they had - and
+    one that was switched off once stays off -, and both would agree on all."""
     mark = len(p.a.chat)
     packs.anew(p)
     assert not [m for m in p.a.said(mark) if "commands.reload.failure" in json.dumps(m)], "the pack was not taken"
+    assert f"file/{name}" in json.dumps(packs.told(p, "datapack list enabled")), f"{name} is not on"
     for _ in range(4):      # (here a client is told a loop or two later)
         p.sync()
 
@@ -97,8 +99,8 @@ def block(p, at: tuple, path: str) -> list:
 def shown(p) -> list:
     """All there is, and the pack's one by one: each with its number, its group and where it stands in the book."""
     out = p.steps("pack_recipes_shown")
-    write("recipes", pack())
-    anew(p)
+    write("recipes_shown", pack())
+    anew(p, "recipes_shown")
     c = p.b
     p.console("recipe take @a *")
     p.sync()
@@ -114,14 +116,14 @@ def shown(p) -> list:
     out.append(("what is cut", {"it": c.stonecutter_list}))
     for line in ("recipe give @s x:shaped", "recipe give @s x:pot", "recipe give @s x:brew", "recipe take @s x:transmute", "recipe give @s x:none"):
         out.append((line, {"said": packs.told(p, line)}))
-    packs.off(p, "recipes")
+    packs.off(p, "recipes_shown")
     return out
 
 
 def made(p) -> list:
     out = p.steps("pack_recipes_made")
-    write("recipes", pack())
-    anew(p)
+    write("recipes_made", pack())
+    anew(p, "recipes_made")
     h = recipes.Hands(p, p.b)
     s, d, sand, dye = "stick", "dirt", "sand", "red_dye"
     potion = 'id:potion,count:1,components:{"minecraft:potion_contents":{potion:"minecraft:%s"}}'
@@ -193,7 +195,7 @@ def made(p) -> list:
         out.append((name, {"Items": block(p, (0, 0, 1), "Items")}))
     p.console(f"setblock {p.w(0, 0, 1)} air")
     p.console("kill @e[type=item]")
-    packs.off(p, "recipes")
+    packs.off(p, "recipes_made")
     return out
 
 
@@ -202,8 +204,8 @@ def reload(p) -> list:
     out = p.steps("pack_recipes_reload")
     c, h = p.b, recipes.Hands(p, p.b)
     p.console("recipe take @a *")
-    write("recipes", pack())
-    anew(p)
+    write("recipes_reload", pack())
+    anew(p, "recipes_reload")
     for name in ("x:shaped", "x:nine", "stick", "torch"):
         p.console(f"recipe give {c.name} {name}")
     p.sync()
@@ -224,8 +226,8 @@ def reload(p) -> list:
     fewer["a:first"] = {"type": "crafting_shapeless", "ingredients": ["mud"], "result": "clay"}
 
     def change() -> None:
-        write("recipes", fewer)
-        anew(p)
+        write("recipes_reload", fewer)
+        anew(p, "recipes_reload")
     is_told("others", change)
     p.run(10)
     out.append(("...its recipe is gone", {what: block(p, (0, 0, 2), what) for what in ("Items", "RecipesUsed", "cooking_time_spent")}))
@@ -235,19 +237,19 @@ def reload(p) -> list:
 
     def filtered() -> None:     # (its advancement as well, which names it: else "Unbound values in registry", and the reload fails)
         write("recipes_filter", {}, [r"^recipe/torch\.json", r"^advancement/recipes/decorations/torch\.json"])
-        anew(p)
+        anew(p, "recipes_filter")
     is_told("a filter over the torch", filtered)
     out.append(("...which is none", {"said": packs.told(p, "recipe give @s torch")}))
-    is_told("both off", lambda: packs.off(p, "recipes", "recipes_filter") or anew(p))
-    write("recipes", pack())
+    is_told("both off", lambda: packs.off(p, "recipes_reload", "recipes_filter") or [p.sync() for _ in range(4)])
+    write("recipes_reload", pack())
 
     def on() -> None:
-        packs.told(p, 'datapack enable "file/recipes"')
-        anew(p)
+        packs.told(p, 'datapack enable "file/recipes_reload"')
+        anew(p, "recipes_reload")
     is_told("as it was", on)
     p.console(f"setblock {p.w(0, 0, 2)} air")
     p.console("kill @e[type=item]")
-    packs.off(p, "recipes")
+    packs.off(p, "recipes_reload")
     return out
 
 
@@ -264,7 +266,7 @@ def wrong(p) -> list:
         "x:more": changed("x:shaped", more=3), "x:twice": changed("x:nine", ingredients=[["dirt", "dirt"], "mud"]), "x:half": changed("x:nine", ingredients=["mud"], result={"id": "stick", "count": 2.5}),
         "x:shapes": changed("x:star", shapes={}, fuel="mud"), "x:time": changed("x:melt", ingredient="mud", cookingtime=7.9, experience=1e39),
         "x:potion": changed("x:brew", reagent={"item": "potion", "potion_contents": {"potions": []}})})
-    anew(p)
+    anew(p, "wrong")
     h = recipes.Hands(p, p.b)
     out += [(f"taken: {name}", facts) for name, facts in grids(p, h, {"a field it does not know": ("dirt", "stone", None, "dirt"), "one that is listed twice": ("dirt", "mud"), "a count of 2.5": ("mud",),
                                                                        "a star of no shape": ("mud", "red_dye"), "...of one": ("mud", "red_dye", "flint")})]
@@ -281,6 +283,10 @@ def wrong(p) -> list:
         mark = len(p.a.chat)
         packs.told(p, "reload")
         packs.told(p, "datapack list available")
+        for _ in range(400):
+            if "datapack.list.available" in json.dumps(p.a.said(mark)):
+                break
+            p.sync()
         out.append((name, {"said": [m for m in p.a.said(mark) if not packs._of_console(m)]}))
         # A vanilla server that stands still for a reload is behind by that, and by the next as well: at a rate of two hundred ticks a second, of
         # a game that is frozen, it makes up for three seconds with six hundred loops, and whose lag comes to a minute its watchdog kills.

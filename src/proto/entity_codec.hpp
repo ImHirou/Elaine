@@ -18,6 +18,8 @@ ALWAYS_INLINE i32 java_int(double v) {
 
 // Mth.floor(double)
 ALWAYS_INLINE i32 floor_int(double v) { return java_int(std::floor(v)); }
+// Math.round(float): "floor(a + 1/2)", exactly.
+ALWAYS_INLINE i32 java_round(float v) { return floor_int(static_cast<double>(v) + 0.5); }
 
 // Mth.packDegrees: an angle as 1/256 of a turn. (byte)floor(angle * 256.0F / 360.0F), in float.
 ALWAYS_INLINE u8 pack_degrees(float angle) {

@@ -18,6 +18,7 @@
 // the experience of it out (server/entities/experience.cpp).
 #pragma once
 
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -91,10 +92,22 @@ struct Chest {
     // An entry of Game::tickers_: a jukebox, a campfire, a brewing stand - they tick in the order they were made.
     enum : u8 { kNoTicker, kJukeboxTicker, kCampfireTicker, kBrewingTicker };
     u8 ticker = kNoTicker;
+    u16 last_recipe = 0;  // the recipe that a campfire, a brewing stand found last (item::cooking, item::Brewer)
+    // Whether what lies in a brewing stand can be brewed, which it asks with every tick: said once, for as long as its three
+    // bottles and the reagent are what they were (brewable_now). Null: nobody has asked, or the recipes are others since.
+    struct Brewable {
+        ItemStack of[4];  // (kept, so that the number of their components is nobody else's meanwhile)
+        bool known = false, yes = false;
+    };
+    std::unique_ptr<Brewable> brewable;
     // What else its tag says - CustomName, lock, components - as a tag: an entry of
     // Game::opaque_, ~0 for none.
     u32 keep = ~0u;
 };
+
+// BrewingStandBlockEntity.isBrewable: the reagent is one, and makes something of a bottle that is there
+// (server/blocks/brewing.cpp).
+bool brewable_now(Chest& stand);
 
 // A block entity that holds one number, or nothing: a comparator (ComparatorBlockEntity.output), a daylight
 // detector (which only ticks).
@@ -254,6 +267,7 @@ struct Furnace {
     // furnace, and 1 in any of them until a fuel has been lit. The cooking time is divided by it.
     float speed = 1.0f;
     item::Cooker type = item::Cooker::kSmelting;  // recipeType: which of the three it is
+    u16 last_recipe = 0;                          // quickCheck: the recipe it found last (item::cooking)
     i32 x = 0, y = 0, z = 0;
     bool alive = false;
     u32 keep = ~0u;  // as Chest::keep: the recipes it has used (experience it owes), for one

@@ -77,11 +77,12 @@ def components_a_stone_is_eaten(srv: Server):
     assert b.slots[36][1] == 1
     # ---- a snowball is thrown
     _bob_gets(a, b, "snowball[consumable={consume_seconds:0}] 2")
+    run_command(a, "tick freeze")
     before = set(a.entities)
     use(b, 5, 0.0, 0.0)
-    settle(a, b, ticks=1)
-    assert [a.entities[e].type for e in set(a.entities) - before] == [mc.ENTITY_TYPE["kSnowball"]], a.entities
     settle(a, b)
+    assert [a.entities[e].type for e in set(a.entities) - before] == [mc.ENTITY_TYPE["kSnowball"]], a.entities
+    run_command(a, "tick unfreeze")
     assert b.slots[36][:2] == (I["kSnowball"], 1), b.slots[36]
 
 
@@ -107,7 +108,7 @@ def components_a_stone_is_worn(srv: Server):
         return held, [s[:2] for s in a.sounds[mark:]]
 
     held, heard = click_with("stone[equippable={slot:head,equip_sound:{sound_id:'my:clink'},asset_id:'my:look'}]")
-    assert held[2]["kEquippable"][:3] == (4, ("my:clink"), "my:look"), held
+    assert held[2]["kEquippable"][:3] == (4, ("my:clink", None), "my:look"), held
     assert bob.equipment.get(HEAD) == held and b.slots[5] == held and b.slots[36] is None, (bob.equipment, b.slots[5])
     assert heard == [("my:clink", 7)], heard
     held, heard = click_with("dirt[equippable={slot:body}]")
@@ -161,7 +162,7 @@ def components_a_stick_mines(srv: Server):
     stone does not drop has it gone and nothing falls - whatever a second rule says -; the blocks may be a tag's. One that is not fast
     enough leaves it standing. In creative mode one that breaks nothing there breaks nothing, and its holder is shown the block again."""
     a, b, ida, idb = hurt_start(srv)
-    a.ignore = {"block_changed_ack", "section_blocks_update", "light_update"}
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
     x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
     seq = [50]
 
@@ -213,10 +214,18 @@ def components_what_burns_and_what_does_not(srv: Server):
     assert lies() == sorted([I["kDiamond"], I["kNetheriteScrap"], I["kEmerald"]]), lies()
     run_command(a, f"setblock {x} {y} {z} air")
     run_command(a, "kill @e[type=item]")
+    # Each kind of damage by itself: what resists lava and burning lies in lava, what resists lava alone does not for long.
+    drop_into(("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("dirt", 'damage_resistant:{types:"lava"}'))
+    settle(a)
+    run_command(a, f"setblock {x} {y} {z} lava")
+    settle(a, ticks=140)
+    assert lies() == [I["kCoal"]], lies()
+    run_command(a, f"setblock {x} {y} {z} air")
+    run_command(a, "kill @e[type=item]")
     drop_into(("stick", 'damage_resistant:{types:"#minecraft:is_explosion"}'), ("stone", ""))
     settle(a)
     run_command(a, f"summon tnt {x + 1.5} {y} {z + 0.5} {{fuse:1}}", ticks=8)
-    assert lies() == [I["kStick"]], lies()
+    assert I["kStick"] in lies() and I["kStone"] not in lies(), lies()         # (and what it blew out of the ground)
     # ---- on somebody
     for says, worn in (("cactus", 0), ("fall", 1)):
         run_command(a, f"item replace entity Bob armor.chest with stick[equippable={{slot:chest}},damage_resistant={{types:{says}}},max_stack_size=1,max_damage=50,damage=0]")
@@ -263,10 +272,234 @@ def components_what_is_used_is_waited_for(srv: Server):
     assert b.cooldowns[mark:][-1] == ("minecraft:ender_pearl", 1200) and uses("ender_pearl 4", 4) == 0, b.cooldowns
     # ---- thrown, and worn
     assert uses("snowball[use_cooldown={seconds:60}] 4", 5) == 1 and b.cooldowns[-1] == ("minecraft:snowball", 1200), b.cooldowns
-    assert uses() == 0 and uses("snowball 4", 6) == 0, "every snowball waits"
+    assert uses(slot=5) == 0 and uses("snowball 4", 6) == 0, "every snowball waits"
     _bob_gets(a, b, "diamond[equippable={slot:head},use_cooldown={seconds:60}]", 7)
     use(b, 200, 0.0, -90.0)
     settle(a, b)
     assert b.slots[5] and b.cooldowns[-1] == ("minecraft:diamond", 1200), (b.slots[5], b.cooldowns)
     told = len(b.cooldowns)
     assert uses("wind_charge[!use_cooldown] 4", 8) == 1 and uses(slot=8) == 1 and len(b.cooldowns) == told, b.cooldowns
+
+
+@test(gamemode="survival")
+def components_a_stick_is_a_weapon(srv: Server):
+    """`weapon` of a stack's own: a stick that says so is worn by four with every hit and gone with the third, where one that says nothing is
+    not worn at all, and neither is an axe that is no weapon. One that disables blocking puts Alice's shield down for as long as it says."""
+    stick = "stick[weapon={item_damage_per_attack:4%s},max_stack_size=1,max_damage=10,damage=0]"
+    a, b, ida, idb, pig = fight_start(srv, stick % "", "stick[max_stack_size=1,max_damage=10,damage=0]", "iron_axe[!weapon]", stick % ",disable_blocking_for_seconds:2")
+    for slot, worn in ((0, (4, 8, None)), (1, (0, 0)), (2, (0,))):
+        for now in worn:
+            again(srv, a, b, slot)
+            was = a.entities[pig].data[D_HEALTH][1]
+            strike(srv, a, b, pig)
+            assert a.entities[pig].data[D_HEALTH][1] < was, (slot, now)
+            held = b.slots[36 + slot]
+            assert (held and held[2].get("kDamage", 0)) == now, (slot, now, held)
+    # ---- a shield, that Alice holds up looking at him
+    run_command(a, "give Alice shield")
+    hold(b, 3)
+    b.send("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1))
+    use(a, 1, -90.0, 0.0)
+    collect(a)
+    settle(a, b, ticks=30)
+    strike(srv, a, b, ida)
+    assert a.health == 20.0 and a.cooldowns == [("minecraft:shield", 40)], (a.health, a.cooldowns)
+
+
+@test(gamemode="survival")
+def components_a_stick_pricks(srv: Server):
+    """`damage_type` of a stack's own: what a hit with it is told as, dealt by whoever hit, and what keeps it off - a pig that fire does not
+    hurt is not hurt by a stick of fire, and is by a plain one."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[damage_type=cactus]", "stick[damage_type=in_fire]", "stick")
+    T = mc.DAMAGE_TYPE
+    for slot, told in ((0, "minecraft:cactus"), (1, "minecraft:in_fire"), (2, "minecraft:player_attack")):
+        again(srv, a, b, slot)
+        strike(srv, a, b, pig)
+        assert a.damage_events[-1] == (pig, T[told], idb, idb, None), (slot, a.damage_events[-1])
+    run_command(a, "effect give @e[type=pig] fire_resistance 100")
+    for slot, hits in ((1, 0), (2, 1)):
+        again(srv, a, b, slot)
+        mark = len(a.damage_events)
+        strike(srv, a, b, pig)
+        assert len(a.damage_events) - mark == hits, (slot, a.damage_events[mark:])
+
+
+@test(gamemode="survival")
+def components_a_stick_reaches_far(srv: Server):
+    """`attack_range` of a stack's own. A pig ten blocks off is hit with a stick that reaches twenty and with no other - nor with that one by who
+    is in creative mode, for whom it says five; one that reaches nothing nearer than five blocks does not hit what stands before Bob. A
+    spear that says ten stabs what is eight blocks off."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[attack_range={max_reach:20}]", "stick", "stick[attack_range={min_reach:5,max_reach:20}]",
+                                      "iron_spear[attack_range={max_reach:10}]", "iron_spear")
+
+    def hit(slot: int, off: float, stab: bool = False) -> bool:
+        srv.console("tp @e[type=pig] {} {} {}".format(SPAWN[0] + 2, SPAWN[1], SPAWN[2] + off))
+        hold(b, slot)
+        b.send("move_player_rot", struct.pack(">ffB", 0.0, math.degrees(math.atan2(1.17, off)), 1))
+        settle(a, b, ticks=30)
+        mark = len(a.damage_events)
+        if stab:
+            b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+            settle(a, b, ticks=4)
+        else:
+            strike(srv, a, b, pig)
+        return len(a.damage_events) > mark
+    assert hit(0, 10.0) and not hit(1, 10.0)
+    assert hit(0, 1.5) and hit(1, 1.5) and not hit(2, 1.5) and hit(2, 10.0)
+    assert hit(3, 8.0, True) and not hit(4, 8.0, True)
+    run_command(a, "gamemode creative Bob")
+    assert not hit(0, 10.0) and hit(0, 7.0)
+
+
+@test(gamemode="survival")
+def components_a_stick_stabs(srv: Server):
+    """`piercing_weapon` of a stack's own. A stick that says so stabs, two pigs at once, and is heard as it says by the others, with the sound of a
+    hit for everybody; one that throws nobody back leaves the pig where it was. It does not hit as a hand does, and a spear that is no
+    such weapon does."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[piercing_weapon={sound:{sound_id:'my:swish'},hit_sound:'entity.pig.ambient'}]",
+                                      "stick[piercing_weapon={deals_knockback:false}]", "iron_spear[!piercing_weapon,!minimum_attack_charge,!attack_range]")
+    behind = _mob(a, "kPig", "summon pig {} {} {} {{NoAI:1b,Tags:[side]}}".format(SPAWN[0] + 2, SPAWN[1], SPAWN[2] + 2.3)).id
+
+    def stab(slot: int) -> list:
+        again(srv, a, b, slot)
+        mark = len(a.damage_events)
+        b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        settle(a, b, ticks=4)
+        return sorted(e[0] for e in a.damage_events[mark:])
+    b.send("move_player_rot", struct.pack(">ffB", 0.0, 25.0, 1))
+    heard = (len(a.sounds), len(b.sounds))
+    assert stab(0) == sorted((pig, behind)), a.damage_events
+    PIG = mc.SOUND["kEntityPigAmbient"]
+    assert [s[0] for s in a.sounds[heard[0]:] if s[1] == 7] == [PIG, "my:swish"], a.sounds[heard[0]:]
+    assert [s[0] for s in b.sounds[heard[1]:] if s[1] == 7] == [PIG], b.sounds[heard[1]:]
+    again(srv, a, b, 0)
+    mark = len(a.damage_events)
+    strike(srv, a, b, pig)
+    assert len(a.damage_events) == mark, "a stab has a packet of its own"
+    stab(1)
+    assert abs(a.entities[pig].pos[2] - PIG_AT[2]) < 0.01, "not thrown"
+    again(srv, a, b, 2)
+    strike(srv, a, b, pig)
+    assert a.damage_events[-1][0] == pig and stab(2) == [], a.damage_events
+
+
+@test(gamemode="survival")
+def components_a_stick_is_held_out(srv: Server):
+    """`kinetic_weapon` of a stack's own. A stick that says so is held up, heard as it says, and from its fourth tick on touches what Bob comes at:
+    by three points for every block a second. One that asks for more speed than he has does nothing; a spear that is none is not held up."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[kinetic_weapon={delay_ticks:4,damage_conditions:{max_duration_ticks:1000},damage_multiplier:3,sound:{sound_id:'my:hum'}}]",
+                                      "stick[kinetic_weapon={damage_conditions:{max_duration_ticks:1000,min_speed:50}}]", "iron_spear[!kinetic_weapon]")
+    at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+    FLAGS, BYTE = mc.DATA["kLivingEntityFlags"], mc.SERIALIZER["kByte"]
+
+    def comes_on(slot: int) -> tuple:
+        """He raises it, and comes half a block nearer in one tick - ten blocks a second: is it up, and what the pig lost."""
+        again(srv, a, b, slot)
+        srv.console("tp @e[type=pig] {} {} {}".format(at[0], at[1], at[2] + 3.0))
+        b.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, 0.0))
+        collect(b)
+        settle(a, b, ticks=20)
+        up, was = a.entities[idb].data[FLAGS], a.entities[pig].data[D_HEALTH][1]
+        b.send("move_player_pos_rot", struct.pack(">dddffB", at[0], at[1], at[2] + 0.5, 0.0, 0.0, 1))
+        settle(a, b, ticks=2)
+        b.send("client_tick_end")
+        settle(a, b, ticks=4)
+        lost = was - a.entities[pig].data[D_HEALTH][1]
+        b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        b.send("move_player_pos", struct.pack(">dddB", *at, 1))
+        settle(a, b, ticks=4)
+        b.send("client_tick_end")
+        return up == (BYTE, 1), lost
+    heard = len(a.sounds)
+    assert comes_on(0) == (True, 1.0 + 30.0), a.damage_events[-1:]
+    assert "my:hum" in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
+    assert comes_on(1) == (True, 0.0)
+    assert comes_on(2) == (False, 0.0)
+
+
+@test(gamemode="survival")
+def components_a_stick_is_held_up(srv: Server):
+    """`blocks_attacks` of a stack's own. A stick that says so is held up; of what comes from anywhere it takes half, and no fall; it is heard as it
+    says, and worn as it says. What goes by it does; one that takes ten seconds to be up takes nothing yet; a shield that is none is not
+    held up. An apple that says so keeps off while it is eaten."""
+    a, b, ida, idb = hurt_start(srv)
+    FLAGS, BYTE = mc.DATA["kLivingEntityFlags"], mc.SERIALIZER["kByte"]
+    half = "damage_reductions:[{horizontal_blocking_angle:180,base:0,factor:0.5},{type:fall,horizontal_blocking_angle:180,base:0,factor:0.5}]"
+    seq = iter(range(1, 100))
+
+    def takes(what: str, *hits: tuple) -> tuple:
+        """He holds it up, and is hit: is it up, what each took of him, how worn it is."""
+        b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        _bob_gets(a, b, what)
+        run_command(a, "effect give Bob instant_health 1 10 true")
+        use(b, next(seq), 0.0, 0.0)
+        collect(b)
+        settle(a, b, ticks=24)
+        lost = []
+        for amount, kind in hits:
+            was = b.health
+            run_command(a, f"damage Bob {amount} minecraft:{kind}")
+            settle(a, b, ticks=24)
+            lost.append(round(was - b.health, 3))
+        return a.entities[idb].data[FLAGS] == (BYTE, 1), lost, b.slots[36] and b.slots[36][2].get("kDamage", 0)
+    worn = "max_stack_size=1,max_damage=50,damage=0"
+    heard = len(a.sounds)
+    assert takes(f"stick[blocks_attacks={{{half},item_damage:{{threshold:1,base:1,factor:2}},block_sound:{{sound_id:'my:clang'}},bypassed_by:magic}},{worn}]",
+                 (4, "generic"), (4, "fall"), (1, "generic"), (4, "magic")) == (True, [2.0, 0.0, 0.5, 4.0], 5 + 9)
+    assert [s[0] for s in a.sounds[heard:]].count("my:clang") == 3, a.sounds[heard:]
+    assert takes(f"stick[blocks_attacks={{block_delay_seconds:10,{half}}},{worn}]", (4, "generic")) == (True, [4.0], 0)
+    assert takes("shield[!blocks_attacks]", (4, "generic")) == (False, [4.0], 0)
+    assert takes(f"apple[blocks_attacks={{{half}}},consumable={{consume_seconds:100}},food={{nutrition:1,saturation:1,can_always_eat:true}}]", (4, "generic")) == (True, [2.0], 0)
+
+
+@test(gamemode="survival")
+def components_a_stone_saves(srv: Server):
+    """`death_protection` of a stack's own: whoever has a stone that says so in a hand - the off hand too - does not die of what would kill him,
+    has the effects it says and one stone less; a totem that says it protects from nothing lets him die."""
+    a, b, ida, idb = hurt_start(srv)
+    saves = "stone[death_protection={death_effects:[{type:apply_effects,effects:[{id:speed,duration:200}]}]}]"
+    _bob_gets(a, b, f"{saves} 2")
+    mark = len(a.entity_log)
+    run_command(a, "damage Bob 100")
+    settle(a, b)
+    assert b.health == 1.0 and b.slots[36][1] == 1 and list(b.effects[idb]) == [mc.EFFECT["kSpeed"]], (b.health, b.slots[36], b.effects)
+    assert ("entity_event", idb, 35) in [e[:3] for e in a.entity_log[mark:]]
+    settle(a, b, ticks=24)
+    run_command(a, "item replace entity Bob weapon.mainhand with totem_of_undying[!death_protection]")
+    run_command(a, f"item replace entity Bob weapon.offhand with {saves}")
+    run_command(a, "damage Bob 100")
+    settle(a, b, ticks=24)
+    assert b.health == 1.0 and b.slots[45] is None and b.slots[36][0] == I["kTotemOfUndying"], (b.health, b.slots[36], b.slots[45])
+    run_command(a, "damage Bob 100")
+    settle(a, b)
+    assert b.health == 0.0, b.health
+
+
+@test()
+def components_a_stick_is_mended(srv: Server):
+    """`repairable` of a stack's own, on an anvil: a stick that says so is mended with dirt, a quarter of its hundred for each - and not with
+    iron, which mends a sword that says nothing, and no more one that says dirt does."""
+    a, put, hit, hold = block_start(srv)
+    put((10, -60, 8), "anvil")
+
+    def mended(what: str, by: str) -> int | None:
+        """How worn it would be behind the anvil; None: nothing comes of it."""
+        run_command(a, f"item replace entity @s hotbar.1 with {what}")
+        run_command(a, f"item replace entity @s hotbar.2 with {by} 3")
+        hit.seq += 1
+        a.send("set_carried_item", struct.pack(">h", 8))
+        click(a, (10, -60, 8), 1, hit.seq)
+        collect(a)
+        menu_click(a, 31, 0, QUICK_MOVE)
+        menu_click(a, 32, 0, QUICK_MOVE)
+        settle(a)
+        got = a.window["slots"][2]
+        close_window(a)
+        settle(a)
+        run_command(a, "clear @s")
+        return got and got[2].get("kDamage", 0)
+    stick = "stick[repairable={items:dirt},max_stack_size=1,max_damage=100,damage=90]"
+    assert mended(stick, "dirt") == 15 and mended(stick, "iron_ingot") is None
+    assert mended("iron_sword[damage=249]", "iron_ingot") == 249 - 3 * 62
+    assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "iron_ingot") is None
+    assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "podzol") == 249 - 3 * 62

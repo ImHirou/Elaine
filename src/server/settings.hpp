@@ -154,6 +154,12 @@ struct Settings {
     bool safe_mode = false;
 
     Options options;
+
+    // tick-on-ping: for the tests (tests/integration/run.py), and for nobody else - whoever plays could make the time go as fast
+    // as they like. The next tick begins when a player's ping asks for it (Mail::ask_tick) and nothing is under way any more,
+    // instead of when it is due: a test that lets twenty ticks pass sends twenty pings, and waited a fifth of a second for them
+    // in which nobody had anything to do. Every game's loops begin together then, as those of a frozen server do (Hub::conduct).
+    bool tick_on_ping = false;
 };
 
 // How many reactors a server has whose settings do not say, on a machine with so many processors for it.

@@ -22,7 +22,6 @@
 #include "nbt/snbt.hpp"
 #include "proto/frame.hpp"
 #include "server/game.hpp"
-#include "server/packs/packs.hpp"
 #include "server/records/criteria.hpp"
 
 namespace server {
@@ -96,11 +95,7 @@ std::span<const RecipeNumber> learnable_recipes() { return item::recipe_names(it
 
 // ---------------------------------------------------------------------------- whose numbers a book has
 
-namespace {
-
-const item::Recipes& tables_of(const std::shared_ptr<const item::Recipes>& of) { return of ? *of : item::Recipes::the_jars(); }
-
-}  // namespace
+using item::tables_of;
 
 Renumbering::Renumbering(std::shared_ptr<const item::Recipes> of, std::shared_ptr<const item::Recipes> by)
     : from(std::move(of)), to(std::move(by)) {
@@ -117,6 +112,18 @@ u32 Renumbering::row(item::RecipeTable table, u32 old) const {
     if (now == kNoRecipe) return item::kNoRecipe;
     const rb::Recipe& r = tables_of(to).all[now];
     return r.table == static_cast<u32>(table) ? r.row : item::kNoRecipe;  // (a pack may make another kind of it)
+}
+
+u16 Renumbering::last_cooked(u16 last) const {
+    const u32 now = last ? row(item::RecipeTable::kCooking, last - 1u) : item::kNoRecipe;
+    return now == item::kNoRecipe ? 0 : static_cast<u16>(now + 1);
+}
+u16 Renumbering::last_brewed(u16 last) const {
+    const std::vector<u16>& was = item::recipe_index(tables_of(from)).brewing_numbers;
+    const std::vector<u16>& is = item::recipe_index(tables_of(to)).brewing_numbers;
+    if (last == 0 || last > was.size()) return 0;
+    const auto at = std::ranges::lower_bound(is, number[was[last - 1u]]);
+    return at != is.end() && *at == number[was[last - 1u]] ? static_cast<u16>(at - is.begin() + 1) : 0;
 }
 
 const item::Recipes& RecipeBook::mine() const { return tables_of(of_); }
@@ -138,6 +145,8 @@ void RecipeBook::follow(const Renumbering& to) {
     const RecipeSet known = std::exchange(known_, {}), highlight = std::exchange(highlight_, {});
     const std::vector<Gone> gone = std::exchange(gone_, {});
     of_ = to.to;
+    for (RecipeNumber& n : owed_) n = to.number[n];
+    std::erase(owed_, kNoRecipe);
     for (const Gone& g : gone) enter(g.key, g.highlighted);
     known.each([&](RecipeNumber old) {
         const RecipeNumber now = to.number[old];
@@ -148,6 +157,16 @@ void RecipeBook::follow(const Renumbering& to) {
         known_.put(now);
         if (highlight.has(old)) highlight_.put(now);
     });
+}
+
+u32 RecipeBook::display_of_client(u32 display) const {
+    const item::Recipes& theirs = tables_of(client_of_);
+    if (display >= theirs.displays.size()) return kNoDisplay;
+    if (LIKELY(!client_waits())) return display;
+    const u32 was = theirs.displays[display].recipe, which = display - theirs.all[was].display;
+    const u32 now = item::recipe_names(mine()).find(item::recipe_names(theirs).keys[was]);
+    if (now == item::kNoRecipe || which >= mine().all[now].displays) return kNoDisplay;
+    return mine().all[now].display + which;
 }
 
 // ---------------------------------------------------------------------------- on disk
@@ -179,7 +198,7 @@ bool RecipeBook::load(std::span<const u8> bytes) {
     Reader r(bytes);
     const u8 version = r.u8v();
     RecipeBook got;
-    got.of_ = of_;
+    got.of_ = of_, got.client_of_ = client_of_;
     got.settings_ = r.u8v();
     if (version == kBookOfBits) {
         // Until 2026-12-27 a bit for each of the jar's recipes, known and highlighted, behind how many the jar had - another
@@ -330,25 +349,32 @@ i32 Game::award_recipes(u32 pi, std::span<const RecipeNumber> recipes) {
         Criteria::recipe_unlocked(*this, pi, recipe);
     }
     if (LIKELY(added.empty())) return 0;
-    Packs::told_first(*this, pi);
+    u32 displays = 0;
+    for (const RecipeNumber recipe : added) displays += t.all[recipe].displays;
+    // Whoever waits to be told that the recipes are others is told of these behind that: a pack that teaches everybody as it
+    // is loaded tells nobody out of turn (Packs::tell_some).
+    if (RecipeBook& book = players_[pi].records.recipes; UNLIKELY(book.client_waits()))
+        book.owe(added);
+    else
+        tell_learnt(pi, added);
+    return static_cast<i32>(displays);
+}
+
+// ClientboundRecipeBookAddPacket: as new, and with a toast where the recipe asks for one.
+void Game::tell_learnt(u32 pi, std::span<const RecipeNumber> learnt) {
+    const item::Recipes& t = item::recipes();
     // (A long one goes by its set, in the order of the numbers: what is given in another order is written as it was given.)
     RecipeSet set;
     usize bytes = 0;
-    u32 displays = 0;
-    for (const RecipeNumber recipe : added) {
+    for (const RecipeNumber recipe : learnt) {
         set.put(recipe);
         bytes += bytes_of(t, recipe);
-        displays += t.all[recipe].displays;
     }
-    if (bytes >= BookFrames::kWorth && std::ranges::is_sorted(added)) {
-        book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kMore, set);
-        return static_cast<i32>(displays);
-    }
+    if (bytes >= BookFrames::kWorth && std::ranges::is_sorted(learnt))
+        return book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kMore, set);
     std::vector<cb::RecipeBookAdd::Entry> entries;
-    entries.reserve(displays);
-    for (const RecipeNumber recipe : added) add_entries(t, entries, recipe, flags_of_new(t, recipe));
+    for (const RecipeNumber recipe : learnt) add_entries(t, entries, recipe, flags_of_new(t, recipe));
     in_packets(entries, false, [&](const cb::RecipeBookAdd& packet) { send(pi, packet); });
-    return static_cast<i32>(displays);
 }
 
 // ServerRecipeBook.removeRecipes: how many displays went out of its book.
@@ -363,7 +389,10 @@ i32 Game::reset_recipes(u32 pi, std::span<const RecipeNumber> recipes) {
         add_displays(item::recipes(), removed, recipe);
     }
     if (removed.empty()) return 0;
-    if (UNLIKELY(Packs::told_first(*this, pi))) return static_cast<i32>(removed.size());  // (its book, without these)
+    if (UNLIKELY(book.client_waits())) {  // (its book comes without these)
+        book.forgive(set);
+        return static_cast<i32>(removed.size());
+    }
     if (removed.size() * 2 >= BookFrames::kWorth && std::ranges::is_sorted(removed))
         book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kLess, set);
     else
@@ -372,20 +401,27 @@ i32 Game::reset_recipes(u32 pi, std::span<const RecipeNumber> recipes) {
 }
 
 // ServerRecipeBook.sendInitialRecipeBook: how its books were left, and all it knows, in the place of whatever the client has.
+// What it has learnt since the recipes are others comes behind that, as it would have if it had been told at once.
 void Game::send_recipe_book(u32 pi) {
-    const RecipeBook& book = players_[pi].records.recipes;
+    RecipeBook& book = players_[pi].records.recipes;
     const item::Recipes& t = item::recipes();
     DCHECK(book.of() == library_->recipes);
+    const std::vector<RecipeNumber> owed = book.client_told();
+    RecipeSet known = book.known(), as_new = book.highlights();
+    for (const RecipeNumber recipe : owed) known.drop(recipe), as_new.drop(recipe);
     send(pi, cb::RecipeBookSettings{book.settings()});
     usize bytes = 0;
-    book.each_known([&](RecipeNumber recipe) { bytes += bytes_of(t, recipe); });
-    if (bytes >= BookFrames::kWorth)
-        return book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kAll, book.known(), book.highlights());
-    std::vector<cb::RecipeBookAdd::Entry> entries;
-    book.each_known([&](RecipeNumber recipe) {
-        add_entries(t, entries, recipe, book.highlighted(recipe) ? cb::RecipeBookAdd::kHighlight : 0);
-    });
-    send(pi, cb::RecipeBookAdd{entries, true});
+    known.each([&](RecipeNumber recipe) { bytes += bytes_of(t, recipe); });
+    if (bytes >= BookFrames::kWorth) {
+        book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kAll, known, as_new);
+    } else {
+        std::vector<cb::RecipeBookAdd::Entry> entries;
+        known.each([&](RecipeNumber recipe) {
+            add_entries(t, entries, recipe, as_new.has(recipe) ? cb::RecipeBookAdd::kHighlight : 0);
+        });
+        send(pi, cb::RecipeBookAdd{entries, true});
+    }
+    if (UNLIKELY(!owed.empty())) tell_learnt(pi, owed);
 }
 
 // ---------------------------------------------------------------------------- the recipes are others
@@ -398,6 +434,14 @@ void Game::follow_recipes(const std::shared_ptr<const item::Recipes>& was) {
     for (Player& p : players_) {
         p.records.recipes.follow(to);
         p.menu.follow_recipes(to);
+    }
+    // What cooks and brews has the recipe that it found last.
+    for (Furnace& f : furnaces_) f.last_recipe = to.last_cooked(f.last_recipe);
+    for (const u32 id : tickers_) {
+        if (id == kNone) continue;
+        Chest& c = chests_[id];
+        c.last_recipe = c.ticker == Chest::kBrewingTicker ? to.last_brewed(c.last_recipe) : to.last_cooked(c.last_recipe);
+        c.brewable.reset();
     }
 }
 void Game::follow_recipes(Player& p) {
@@ -442,11 +486,10 @@ void Game::on_place_recipe(u32 pi, const sb::PlaceRecipe& c) {
     acted(pi);
     Player& p = players_[pi];
     if (p.spectator() || c.container_id != p.menu.container_id() || !menu_still_valid(pi)) return;
-    // A client that has not been told of the last `/reload` yet means a recipe by the number it had before: it is told, and
-    // nothing is laid. (What is on its way from it as it is told may mean another all the same, as in vanilla: only what it knows
-    // is laid.)
-    if (UNLIKELY(Packs::told_first(*this, pi))) return owe_menu(pi);
-    const RecipeNumber recipe = recipe_of_display(c.recipe);
+    // (A click that was on its way as its client was told of a `/reload` may mean another recipe than it says, as in vanilla:
+    // only what it knows is laid.)
+    const u32 display = p.records.recipes.display_of_client(c.recipe);
+    const RecipeNumber recipe = recipe_of_display(display);
     if (recipe == kNoRecipe || !p.records.recipes.knows(recipe) || !p.menu.has_book()) return;
     // (More of them than a client may have done: nothing is, and it is shown its menu. - Menu::kPlacing)
     if (!count_copy(p, 0)) return owe_menu(pi);
@@ -458,13 +501,13 @@ void Game::on_place_recipe(u32 pi, const sb::PlaceRecipe& c) {
         container_changed(p.open_pos);
     }
     touch_inventory(pi);  // (what lies where now its client is told with the next broadcastChanges)
-    if (ghost) send(pi, cb::PlaceGhostRecipe{p.menu.container_id(), display_bytes(c.recipe)});
+    if (ghost) send(pi, cb::PlaceGhostRecipe{p.menu.container_id(), display_bytes(display)});
 }
 
 // handleRecipeBookSeenRecipePacket: it has looked at one that was shown as new.
 void Game::on_recipe_seen(u32 pi, const sb::RecipeBookSeenRecipe& c) {
-    if (UNLIKELY(Packs::told_first(*this, pi))) return;  // (as above)
-    if (const RecipeNumber recipe = recipe_of_display(c.recipe); recipe != kNoRecipe) players_[pi].records.recipes.seen(recipe);
+    RecipeBook& book = players_[pi].records.recipes;
+    if (const RecipeNumber recipe = recipe_of_display(book.display_of_client(c.recipe)); recipe != kNoRecipe) book.seen(recipe);
 }
 
 // handleRecipeBookChangeSettingsPacket

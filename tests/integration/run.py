@@ -68,6 +68,7 @@ def test(fn=None, *, slow=False, alone=False, heavy=False, **server_args):
 # therefore claimed by a file in a directory the runs share before it is used.
 PORT_CLAIMS = os.environ.get("MC_TEST_PORT_CLAIMS")
 COSTS = None        # --costs: the file each scenario writes its line to
+CLOCK = False       # --clock: no server is asked for its ticks
 
 
 def free_port() -> int:
@@ -87,6 +88,8 @@ def free_port() -> int:
 # The ticks a second a scenario's server runs at (tick-rate, vanilla's /tick rate). A scenario waits
 # for ticks, not for seconds - settle() and the rest count pongs - so five times the rate is a fifth of
 # the waiting. One that measures the server's ticks, or times what it does by the clock, asks for 20.
+# And what is left of the waiting nobody needs: a ping that a player sends begins the next tick (tick-on-ping: a setting for these
+# tests alone), so that the hundred a second are only how fast it goes while nobody asks, or while the workers are at something.
 TICK_RATE = 100
 
 
@@ -156,7 +159,8 @@ class Server:
         opts = {"server-ip": "127.0.0.1", "server-port": self.port, "online-mode": "false", "debug": "true",
                 "config": "/nonexistent/server.properties", "ops-file": self.ops_file, "level-name": self.world,
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
-                "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
+                "tick-rate": TICK_RATE, "tick-on-ping": "false" if CLOCK or "tick_rate" in args else "true",
+                "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
                 "allow-flight": "true",     # (the test client has no weight: @test(allow_flight="false"), of who is to be put out for it)
                 "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
@@ -171,7 +175,9 @@ class Server:
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
         opts = {k: v for k, v in opts.items() if v is not None}     # (None: the server's own default)
         self.tick = 1.0 / float(opts["tick-rate"])   # seconds a tick
+        self.asks_ticks = opts.get("tick-on-ping") == "true"
         self.log = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False)
+        self.log_reader, self.log_text = open(self.log.name, errors="replace"), ""     # (a name may be no text at all)
         # A world of terrain that is new finds where it begins before the game runs - its first
         # chunks, with all that grows in them, which takes a build with sanitizers many seconds. That
         # is waited for by the line that says so, not by every scenario's first wait.
@@ -183,6 +189,7 @@ class Server:
         self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
                                      stdin=subprocess.PIPE, env=env, cwd=self.folder)
         deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
+        pause = 0.002
         while True:
             if self.proc.poll() is not None:
                 raise RuntimeError(f"server exited with {self.proc.returncode}:\n{self.read_log()}")
@@ -200,23 +207,25 @@ class Server:
                 if time.time() > deadline:
                     self.stop()
                     raise RuntimeError("server did not start listening")
-                time.sleep(0.002)
+                time.sleep(pause)
+                pause = min(pause * 1.2, 0.01)      # (a build with sanitizers takes a tenth of a second and more)
         self.cost = Costs.of(self.proc.pid) if Costs.counted else 0.0
         if begins:
             self.wait_log("the world begins at", timeout=180)
 
     def client(self, timeout: float = 30.0) -> Client:
-        return Client("127.0.0.1", self.port, timeout)
+        c = Client("127.0.0.1", self.port, timeout)
+        c.asks_ticks = self.asks_ticks
+        return c
 
     def cpu_seconds(self) -> float:
         """User + system CPU time the server process has used so far."""
         return plat.process_cpu_seconds(self.proc.pid)
 
     def read_log(self) -> str:
-        if not self.log.closed:
-            self.log.flush()
-        with open(self.log.name) as f:
-            return f.read()
+        if not self.log_reader.closed:              # (else the server has stopped, and all of it was read then)
+            self.log_text += self.log_reader.read()     # (what has come since it was read last)
+        return self.log_text
 
     def console(self, line: str) -> None:
         """Type a line on the server's console."""
@@ -238,16 +247,18 @@ class Server:
         servers): they go on reading, as a client does - one that answers no keep-alive for thirty
         seconds is put out. What they are sent is kept for them, in order."""
         deadline = time.time() + timeout
+        pause = 0.0005      # (what a line typed on the console says is there at once: the line begins a tick)
         while True:
             log = self.read_log()
-            if text in log[since:]:
+            if log.find(text, since) >= 0:
                 return log
             assert time.time() < deadline, f"{text!r} never came up in the log:\n" + "\n".join(log.splitlines()[-15:])
             if clients:
                 for c in clients:
                     c.answer(0.02 / len(clients))
             else:
-                time.sleep(0.02)
+                time.sleep(pause)
+                pause = min(pause * 1.5, 0.005 if mc.Room.of(("127.0.0.1", self.port)).let_a_tick_pass() else 0.02)
 
     def stop(self) -> int:
         if self.proc.poll() is None:
@@ -274,6 +285,8 @@ class Server:
         if self.own_world:
             shutil.rmtree(self.own_world, ignore_errors=True)
         self.log.close()  # (the file stays, for whoever reads the log of a server that stopped)
+        self.read_log()
+        self.log_reader.close()
         return self.proc.returncode
 
 
@@ -10941,9 +10954,9 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "clone", "compute", "damage", "data", "datapack", "defaultgamemode", "deop", "dialog",
+    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "clone", "compute", "damage", "data", "datapack", "debug", "defaultgamemode", "deop", "dialog",
                             "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "fillbiome", "forceload", "function", "gamemode",
-                            "gamerule", "give", "help", "item", "kick", "kill", "list", "locate", "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "place",
+                            "gamerule", "give", "help", "item", "kick", "kill", "list", "locate", "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "perf", "place",
                             "playsound", "posteffect", "random", "recipe", "reload", "return", "ride", "rotate", "save-all", "save-off", "save-on", "say", "schedule",
                             "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop", "stopsound",
                             "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "test", "tick", "time", "title", "tm", "tp", "transfer",
@@ -20174,7 +20187,7 @@ def block_entity_tags():
         for gone in ("LootTableSeed", "Items"):
             assert run_command(a, f"data get block 8 -60 14 {gone}")["said"] == [failure(tr("arguments.nbtpath.nothing_found", gone))]
         assert run_command(a, "setblock 8 -60 14 air")["said"] == [tr("commands.setblock.success", 8, -60, 14)]
-        got = run_command(a, 'setblock 8 -60 14 chest{Items:[{id:"apple",components:{food:{nutrition:1,saturation:1}}}]}')
+        got = run_command(a, 'setblock 8 -60 14 chest{Items:[{id:"apple",components:{can_break:{predicates:{damage:{}}}}}]}')
         assert got["said"] == [failure("Items with components this server does not read are not supported by this server yet")], got
 
         # ---- its lock, and its name. An empty hand does not open it: a line over the hotbar, a rattle.
@@ -30040,7 +30053,7 @@ def run_apart(pool: list[tuple[str, str]], heavy: list[tuple[str, str]], alone: 
 
     def one(job: tuple[str, str]) -> tuple[tuple[str, str], bool, str, float]:
         exe, name = job
-        cmd = [sys.executable, os.path.abspath(__file__), exe, "--one", name, "--label", label[exe]] + (["--keep-log"] if keep_log else [])
+        cmd = [sys.executable, os.path.abspath(__file__), exe, "--one", name, "--label", label[exe]] + ["--keep-log"] * keep_log + ["--clock"] * CLOCK
         t0 = time.time()
         try:
             p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=LONGEST)
@@ -52598,7 +52611,9 @@ def a_creaking_does_not_move_while_it_is_looked_at(srv: Server):
     settle(a)
     had, mark = a.health, len(a.entity_log)
     del a.sounds[:], a.entity_sounds[:]
-    assert _until(a, lambda: a.health < had, 120) is not None, (e.pos, _brain(a, e))
+    # (Its way may have begun just as she looked at it: one that got nowhere is given up when the navigation looks whether it is stuck,
+    # every hundred ticks. One run in twenty.)
+    assert _until(a, lambda: a.health < had, 300) is not None, (e.pos, _brain(a, e))
     assert had - a.health == 3.0 and "fight" in _brain(a, e)["activities"], (had, a.health, _brain(a, e))
     assert ("entity_event", e.id, 4) in a.entity_log[mark:] and _heard(a, "kEntityCreakingAttack") == 1, a.entity_sounds
     # She is given everything: it lets her be.
@@ -52995,7 +53010,7 @@ def a_creaking_and_its_heart_are_kept_across_a_restart():
 
 
 def main() -> int:
-    global EXE, COSTS
+    global EXE, COSTS, CLOCK
     ap = argparse.ArgumentParser()
     ap.add_argument("exe", nargs="+", help="the server binary; several are tested side by side, in one pool")
     ap.add_argument("-k", action="append", default=[], help="only tests whose name contains this (may be given more than once)")
@@ -53004,6 +53019,7 @@ def main() -> int:
     ap.add_argument("-q", action="store_true", help="print only what failed, and the last line")
     ap.add_argument("--slow", action="store_true", help="include tests that wait on real timers")
     ap.add_argument("--keep-log", action="store_true")
+    ap.add_argument("--clock", action="store_true", help="the servers tick by the clock, a hundred times a second, and not when they are asked to")
     ap.add_argument("--costs", nargs="?", const="", metavar="FILE",
                     help="with -j: say at the end what the processor's time went to; FILE: a line of JSON a scenario, too")
     ap.add_argument("--one", help=argparse.SUPPRESS)    # (a scenario by its whole name: what -j starts)
@@ -53011,6 +53027,7 @@ def main() -> int:
     args = ap.parse_args()
     exes = [plat.exe(os.path.abspath(e)) for e in args.exe]
     plat.fine_timers()
+    CLOCK = args.clock
 
     if args.one:
         if len(exes) != 1:

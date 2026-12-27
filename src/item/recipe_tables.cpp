@@ -108,8 +108,13 @@ RecipeIndex::RecipeIndex(const Recipes& of) {
     brewing = by_item(of, static_cast<u32>(of.brewing.size()), [&](u32 row, auto&& f) { f(of.brewing[row].reagent); });
     // The first cooking recipe of each type, in the order of the ids, that takes the item.
     for (auto& table : cook) table.assign(items, 0);
-    for (usize i = of.cooking.size(); i-- > 0;)
-        for (const u16 item : of.items_of(of.cooking[i].ingredient)) cook[of.cooking[i].type][item] = static_cast<u16>(i + 1);
+    for (usize i = of.cooking.size(); i-- > 0;) {
+        for (const u16 item : of.items_of(of.cooking[i].ingredient)) {
+            u16& first = cook[of.cooking[i].type][item];
+            cook_twice |= first != 0;
+            first = static_cast<u16>(i + 1);
+        }
+    }
     const usize words = (items + 63) / 64;
     const auto enter = [&](std::vector<u64>& set, u32 ingredient) {
         if (ingredient == rc::kNoIngredient) return;
@@ -124,6 +129,8 @@ RecipeIndex::RecipeIndex(const Recipes& of) {
         enter(smithing[0], s.tmpl), enter(smithing[1], s.base), enter(smithing[2], s.addition);
     }
     for (const rc::Brewing& b : of.brewing) enter(brewing_inputs, b.input), enter(brewing_reagents, b.reagent);
+    for (usize n = 0; n < of.all.size(); ++n)
+        if (of.all[n].table == rb::kBrewing) brewing_numbers.push_back(static_cast<u16>(n));
 }
 
 RecipeNames::RecipeNames(const Recipes& of) {
@@ -151,16 +158,25 @@ u32 RecipeNames::find(u64 key) const {
 
 const Recipes& recipes() { return LIKELY(!t_recipes) ? kOwn : *t_recipes; }
 
-const RecipeIndex& recipe_index() {
-    if (UNLIKELY(t_recipes)) return *t_recipes->index;
+const RecipeIndex& recipe_index(const Recipes& of) {
+    if (UNLIKELY(of.index)) return *of.index;
     static const RecipeIndex own(kOwn);  // (of data that never changes, read by every thread)
     return own;
 }
+const RecipeIndex& recipe_index() { return recipe_index(recipes()); }
 
 const RecipeNames& recipe_names(const Recipes& of) {
     if (UNLIKELY(of.names)) return *of.names;
     static const RecipeNames own(kOwn);
     return own;
+}
+
+u32 row_now(const Recipes& of, RecipeTable table, u32 row) {
+    const Recipes& now = recipes();
+    const std::span<const u16> numbers = of.numbers[static_cast<u32>(table)];
+    if (LIKELY(&of == &now) || row >= numbers.size()) return row;
+    const u32 n = recipe_names(now).find(recipe_names(of).keys[numbers[row]]);
+    return n != kNoRecipe && now.all[n].table == static_cast<u32>(table) ? now.all[n].row : kNoRecipe;
 }
 
 void use_recipes(const Recipes* made) {
@@ -177,7 +193,6 @@ std::span<const u8> recipes_told() { return recipes().told; }
 
 bool same_recipes(const Recipes& a, const Recipes& b) {
     using std::ranges::equal;
-    if (!a.tests.empty() || !b.tests.empty()) return false;  // (a predicate says nothing of whether it is another)
     for (u32 t = 0; t < Recipes::kTables; ++t)
         if (!equal(a.numbers[t], b.numbers[t])) return false;
     return equal(a.crafting, b.crafting) && equal(a.cooking, b.cooking) && equal(a.stonecutting, b.stonecutting) &&
@@ -185,6 +200,7 @@ bool same_recipes(const Recipes& a, const Recipes& b) {
            equal(a.ingredient_items, b.ingredient_items) && equal(a.patch_first, b.patch_first) &&
            equal(a.patch_bytes, b.patch_bytes) && equal(a.displays, b.displays) && equal(a.display_bytes, b.display_bytes) &&
            equal(a.told, b.told) && equal(a.in_the_jar, b.in_the_jar) &&
+           equal(a.tests, b.tests, {}, &Recipes::Test::said, &Recipes::Test::said) &&
            equal(a.all, b.all, [](const rb::Recipe& x, const rb::Recipe& y) {
                return x.table == y.table && x.flags == y.flags && x.displays == y.displays && x.row == y.row &&
                       x.display == y.display && std::strcmp(x.id, y.id) == 0;

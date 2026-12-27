@@ -7,9 +7,9 @@
 #include <iterator>
 
 #include "item/codec.hpp"
-#include "item/patched.hpp"
 #include "item/tool.hpp"
 #include "nbt/nbt.hpp"
+#include "proto/entity_codec.hpp"
 #include "proto/wire.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -22,10 +22,18 @@ namespace damage = proto::gen::damage;
 
 namespace {
 
-// Whether a patch took the component away: all a patch can say of the components this file reads off the item.
-ALWAYS_INLINE bool removed(const ItemStack& stack, u32 type) {
-    return UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), type).state == Patches::State::kRemoved;
+// Whether a patch says something of the component - and what: a value, or that the stack has none. False: it is as its item's row
+// has it.
+ALWAYS_INLINE bool said(const ItemStack& stack, u32 type, Patches::Found& f) {
+    if (LIKELY(!stack.has_patch())) return false;
+    f = patches().find(stack.patch(), type);
+    return f.state != Patches::State::kInherit;
 }
+
+constexpr std::string_view kDamageTypes = "minecraft:damage_type";
+
+// Mth.clamp(float, float, float): "value < min ? min : Math.min(value, max)" - of no number, none.
+float clamp(float v, float lo, float hi) { return v < lo ? lo : std::min(v, hi); }
 
 // A requirement of the shape "the entity `who` is of a type in this set" (EntityTypePredicate).
 bool asks(const combat::Value& v, const Hit& hit) {
@@ -118,14 +126,22 @@ double attribute_with(const ItemStack& stack, u32 attribute, double base, u32 sl
 }
 
 Weapon weapon_of(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kWeapon, f)) {
+        if (f.state == Patches::State::kRemoved) return {};
+        proto::Reader in(f.value);
+        const i32 wear = static_cast<i32>(in.varint());
+        return {true, wear, in.f32()};
+    }
     const combat::Item& row = combat_row(stack);
-    if (!(row.flags & combat::kWeapon) || removed(stack, component::kWeapon)) return {};
+    if (!(row.flags & combat::kWeapon)) return {};
     return {true, row.wear_per_attack, row.disables_blocking};
 }
 
 u32 damage_type_of(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kDamageType, f))
+        return f.state == Patches::State::kRemoved ? kHoldersOwn : proto::Reader(f.value).varint();
     const combat::Item& row = combat_row(stack);
-    return row.damage_type == combat::kNone || removed(stack, component::kDamageType) ? combat::kNone : row.damage_type;
+    return row.damage_type == combat::kNone ? kHoldersOwn : row.damage_type;
 }
 
 float minimum_attack_charge(const ItemStack& stack) {
@@ -137,25 +153,141 @@ float minimum_attack_charge(const ItemStack& stack) {
     return std::bit_cast<float>(__builtin_bswap32(bits));
 }
 
-const combat::Range* attack_range_of(const ItemStack& stack) {
+const combat::Range* attack_range_of(const ItemStack& stack, combat::Range& own) {
+    if (Patches::Found f; said(stack, component::kAttackRange, f)) {
+        if (f.state == Patches::State::kRemoved) return nullptr;
+        proto::Reader in(f.value);
+        for (float* const v : {&own.min_reach, &own.max_reach, &own.min_creative_reach, &own.max_creative_reach,
+                               &own.hitbox_margin, &own.mob_factor})
+            *v = in.f32();
+        return &own;
+    }
     const combat::Item& row = combat_row(stack);
-    return row.range == combat::kNone || removed(stack, component::kAttackRange) ? nullptr : &combat::kRanges[row.range];
+    return row.range == combat::kNone ? nullptr : &combat::kRanges[row.range];
 }
 
-const combat::Kinetic* kinetic_of(const ItemStack& stack) {
-    const combat::Item& row = combat_row(stack);
-    return row.kinetic == combat::kNone || removed(stack, component::kKineticWeapon) ? nullptr : &combat::kKinetics[row.kinetic];
+bool is_kinetic(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kKineticWeapon, f)) return f.state == Patches::State::kSet;
+    return combat_row(stack).kinetic != combat::kNone;
 }
 
-const combat::Piercing* piercing_of(const ItemStack& stack) {
+bool kinetic_of(const ItemStack& stack, Kinetic& out) {
+    if (Patches::Found f; said(stack, component::kKineticWeapon, f)) {
+        if (f.state == Patches::State::kRemoved) return false;
+        proto::Reader in(f.value);
+        out.contact_cooldown_ticks = static_cast<i32>(in.varint());
+        out.delay_ticks = static_cast<i32>(in.varint());
+        for (combat::Condition* const c : {&out.dismount, &out.knockback, &out.damage}) {
+            *c = {-1, 0.0f, 0.0f};
+            if (!in.u8v()) continue;
+            c->max_duration_ticks = static_cast<i32>(in.varint());
+            c->min_speed = in.f32();
+            c->min_relative_speed = in.f32();
+        }
+        in.f32();  // forwardMovement
+        out.damage_multiplier = in.f32();
+        out.sound = read_optional_sound(in);
+        return true;
+    }
     const combat::Item& row = combat_row(stack);
-    return row.piercing == combat::kNone || removed(stack, component::kPiercingWeapon) ? nullptr
-                                                                                       : &combat::kPiercings[row.piercing];
+    if (row.kinetic == combat::kNone) return false;
+    const combat::Kinetic& k = combat::kKinetics[row.kinetic];
+    out = {k.contact_cooldown_ticks, k.delay_ticks,         k.dismount, k.knockback, k.damage,
+           k.damage_multiplier,      Sound::of_row(k.sound)};
+    return true;
 }
 
-const combat::Blocks* blocks_of(const ItemStack& stack) {
+bool is_piercing(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kPiercingWeapon, f)) return f.state == Patches::State::kSet;
+    return combat_row(stack).piercing != combat::kNone;
+}
+
+bool piercing_of(const ItemStack& stack, Piercing& out) {
+    if (Patches::Found f; said(stack, component::kPiercingWeapon, f)) {
+        if (f.state == Patches::State::kRemoved) return false;
+        proto::Reader in(f.value);
+        out.deals_knockback = in.u8v() != 0;
+        out.dismounts = in.u8v() != 0;
+        out.sound = read_optional_sound(in);
+        out.hit_sound = read_optional_sound(in);
+        return true;
+    }
     const combat::Item& row = combat_row(stack);
-    return row.blocks == combat::kNone || removed(stack, component::kBlocksAttacks) ? nullptr : &combat::kBlocks[row.blocks];
+    if (row.piercing == combat::kNone) return false;
+    const combat::Piercing& p = combat::kPiercings[row.piercing];
+    out = {p.deals_knockback, p.dismounts, Sound::of_row(p.sound), Sound::of_row(p.hit_sound)};
+    return true;
+}
+
+bool blocks_attacks(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kBlocksAttacks, f)) return f.state == Patches::State::kSet;
+    return combat_row(stack).blocks != combat::kNone;
+}
+
+bool blocks_of(const ItemStack& stack, Blocks& out) {
+    if (Patches::Found f; said(stack, component::kBlocksAttacks, f)) {
+        if (f.state == Patches::State::kRemoved) return false;
+        proto::Reader in(f.value);
+        out.row_ = nullptr;
+        out.block_delay_seconds = in.f32();
+        out.disable_cooldown_scale = in.f32();
+        out.count_ = in.varint();
+        const u8* const from = in.p;
+        for (u32 i = 0; i < out.count_ && in.ok; ++i) {
+            in.f32();
+            bool typed;
+            read_optional_holders(in, kDamageTypes, typed);
+            in.bytes(8);
+        }
+        out.reductions_ = {from, static_cast<usize>(in.p - from)};
+        out.threshold_ = in.f32(), out.base_ = in.f32(), out.factor_ = in.f32();
+        out.bypass_ = read_optional_holders(in, kDamageTypes, out.some_bypass_);
+        out.block_sound = read_optional_sound(in);
+        out.disabled_sound = read_optional_sound(in);
+        return true;
+    }
+    const combat::Item& row = combat_row(stack);
+    if (row.blocks == combat::kNone) return false;
+    const combat::Blocks& b = combat::kBlocks[row.blocks];
+    out.row_ = &b;
+    out.block_delay_seconds = b.block_delay_seconds, out.disable_cooldown_scale = b.disable_cooldown_scale;
+    out.block_sound = Sound::of_row(b.block_sound), out.disabled_sound = Sound::of_row(b.disabled_sound);
+    out.threshold_ = b.wear_threshold, out.base_ = b.wear_base, out.factor_ = b.wear_factor;
+    return true;
+}
+
+bool Blocks::bypassed(u32 damage_type) const {
+    if (row_) return (damage::kTypes[damage_type].tags & row_->bypassed_by) != 0;
+    return some_bypass_ && bypass_.has(damage_type);
+}
+
+float Blocks::keeps_off(u32 damage_type, float damage, double angle) const {
+    float kept = 0.0f;
+    // DamageReduction.resolve
+    const auto one = [&](float side, bool of_it, float base, float factor) {
+        if (angle > static_cast<double>(0.017453292f * side) || !of_it) return;
+        kept = kept + clamp(base + factor * damage, 0.0f, damage);
+    };
+    if (row_) {  // (a row's are of any damage: gen_combat.py)
+        for (u32 i = 0; i < row_->reductions; ++i) {
+            const combat::Reduction& r = combat::kReductions[row_->first_reduction + i];
+            one(r.horizontal_blocking_angle, true, r.base, r.factor);
+        }
+    } else {
+        proto::Reader in(reductions_);
+        for (u32 i = 0; i < count_ && in.ok; ++i) {
+            const float side = in.f32();
+            bool typed;
+            const Holders of = read_optional_holders(in, kDamageTypes, typed);
+            const float base = in.f32(), factor = in.f32();
+            one(side, !typed || of.has(damage_type), base, factor);
+        }
+    }
+    return clamp(kept, 0.0f, damage);
+}
+
+i32 Blocks::worn_by(float damage) const {
+    return damage >= threshold_ ? proto::floor_int(static_cast<double>(base_ + factor_ * damage)) : 0;
 }
 
 bool resists(const ItemStack& stack, u32 damage_type) {

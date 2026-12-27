@@ -4,7 +4,9 @@
 #include <nmmintrin.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -1059,6 +1061,41 @@ void consume_effects_to(Reader& in, nbt::Writer& w, std::string_view name) {
     }
 }
 
+// An optional sound of a record (SoundEvent.CODEC.optionalFieldOf(key)), and back.
+Verdict optional_sound_from(Tag record, std::string_view key, Out& out) {
+    const Tag t = record.get(key);
+    out.u8v(static_cast<bool>(t));
+    return t ? sound_from(t, out) : kOk;
+}
+void optional_sound_to(Reader& in, nbt::Writer& w, std::string_view key) {
+    if (in.u8v()) sound_to(in, w, key);
+}
+
+// A float that is left out where it is the one that is meant when nothing is said.
+void put_unless(nbt::Writer& w, std::string_view name, float v, float otherwise) {
+    if (std::bit_cast<u32>(v) != std::bit_cast<u32>(otherwise)) w.put_float(name, v);
+}
+
+constexpr std::string_view kConditions[] = {"dismount_conditions", "knockback_conditions", "damage_conditions"};
+
+// BlocksAttacks.CODEC: what the reductions and the wear are where nothing is said of them, as their StreamCodecs write it - one,
+// of ninety degrees, of any damage, that takes it all; (1, 0, 1).
+constexpr u8 kTakesAll[] = {1, 0x42, 0xB4, 0, 0, 0, 0, 0, 0, 0, 0x3F, 0x80, 0, 0},
+             kWearsByAll[] = {0x3F, 0x80, 0, 0, 0, 0, 0, 0, 0x3F, 0x80, 0, 0};
+// Whether that is what comes next, which is then behind.
+bool as_ever(Reader& in, std::span<const u8> otherwise) {
+    if (in.remaining() < otherwise.size() || std::memcmp(in.p, otherwise.data(), otherwise.size()) != 0) return false;
+    in.bytes(otherwise.size());
+    return true;
+}
+
+// AttackRange.CODEC, in the order of its StreamCodec: what each of the six is called, and what it is where nothing is said.
+constexpr struct {
+    std::string_view name;
+    float otherwise;
+} kReaches[] = {{"min_reach", 0.0f},          {"max_reach", 3.0f},     {"min_creative_reach", 0.0f},
+                {"max_creative_reach", 5.0f}, {"hitbox_margin", 0.3f}, {"mob_factor", 1.0f}};
+
 Verdict from(u32 type, Tag t, Out& out) {
     if (const u32 registry = registry_of(type); registry != kNoRegistry || type == component::kVillagerVariant) {
         u32 id;
@@ -1282,6 +1319,116 @@ Verdict from(u32 type, Tag t, Out& out) {
                 out.u8v(is);
             }
             return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
+        }
+        case component::kDamageType: {  // RegistryCodecs.holder: a name
+            u32 which;
+            if (!as_entry(t, reg::damage_type::names(), which)) return kBad;
+            out.varint(which);
+            return kOk;
+        }
+        case component::kAttackRange: {
+            if (t.type != nbt::kCompound) return kBad;
+            for (const auto& reach : kReaches) {
+                float v;
+                if (!optional(t, reach.name, v, reach.otherwise, as_float)) return kBad;
+                out.be32(std::bit_cast<u32>(v));
+            }
+            return kOk;
+        }
+        case component::kPiercingWeapon: {
+            bool knocks, dismounts;
+            if (t.type != nbt::kCompound || !optional(t, "deals_knockback", knocks, true, as_bool) ||
+                !optional(t, "dismounts", dismounts, false, as_bool))
+                return kBad;
+            out.u8v(knocks);
+            out.u8v(dismounts);
+            if (const Verdict v = optional_sound_from(t, "sound", out); v != kOk) return v;
+            return optional_sound_from(t, "hit_sound", out);
+        }
+        case component::kKineticWeapon: {
+            i32 again, delay;
+            if (t.type != nbt::kCompound || !optional(t, "contact_cooldown_ticks", again, 10, as_int) ||
+                !optional(t, "delay_ticks", delay, 0, as_int))
+                return kBad;
+            out.varint(static_cast<u32>(again));
+            out.varint(static_cast<u32>(delay));
+            for (const std::string_view name : kConditions) {
+                const Tag c = t.get(name);
+                out.u8v(static_cast<bool>(c));
+                if (!c) continue;
+                i32 ticks;
+                float speed, relative;
+                if (c.type != nbt::kCompound || !as_int(c.get("max_duration_ticks"), ticks) ||
+                    !optional(c, "min_speed", speed, 0.0f, as_float) ||
+                    !optional(c, "min_relative_speed", relative, 0.0f, as_float))
+                    return kBad;
+                out.varint(static_cast<u32>(ticks));
+                out.be32(std::bit_cast<u32>(speed));
+                out.be32(std::bit_cast<u32>(relative));
+            }
+            float forward, worth;
+            if (!optional(t, "forward_movement", forward, 0.0f, as_float) ||
+                !optional(t, "damage_multiplier", worth, 1.0f, as_float))
+                return kBad;
+            out.be32(std::bit_cast<u32>(forward));
+            out.be32(std::bit_cast<u32>(worth));
+            if (const Verdict v = optional_sound_from(t, "sound", out); v != kOk) return v;
+            return optional_sound_from(t, "hit_sound", out);
+        }
+        case component::kBlocksAttacks: {
+            const auto damages = [&](Tag set) {
+                out.u8v(static_cast<bool>(set));
+                return set ? holders_from(set, out, reg::damage_type::kRegistry) : kOk;
+            };
+            float delay, scale;
+            if (t.type != nbt::kCompound || !optional(t, "block_delay_seconds", delay, 0.0f, as_float) ||
+                !optional(t, "disable_cooldown_scale", scale, 1.0f, as_float))
+                return kBad;
+            out.be32(std::bit_cast<u32>(delay));
+            out.be32(std::bit_cast<u32>(scale));
+            if (const Tag all = t.get("damage_reductions"); !all) {
+                out.bytes(kTakesAll);
+            } else {
+                if (!all.collection()) return kBad;
+                out.varint(all.size());
+                for (const Tag one : all.elements()) {
+                    float angle, base, factor;
+                    if (one.type != nbt::kCompound || !optional(one, "horizontal_blocking_angle", angle, 90.0f, as_float) ||
+                        !as_float(one.get("base"), base) || !as_float(one.get("factor"), factor))
+                        return kBad;
+                    out.be32(std::bit_cast<u32>(angle));
+                    if (const Verdict v = damages(one.get("type")); v != kOk) return v;
+                    out.be32(std::bit_cast<u32>(base));
+                    out.be32(std::bit_cast<u32>(factor));
+                }
+            }
+            if (const Tag wear = t.get("item_damage"); !wear) {
+                out.bytes(kWearsByAll);
+            } else {
+                if (wear.type != nbt::kCompound) return kBad;
+                for (const char* const name : {"threshold", "base", "factor"}) {
+                    float v;
+                    if (!as_float(wear.get(name), v)) return kBad;
+                    out.be32(std::bit_cast<u32>(v));
+                }
+            }
+            if (const Verdict v = damages(t.get("bypassed_by")); v != kOk) return v;
+            if (const Verdict v = optional_sound_from(t, "block_sound", out); v != kOk) return v;
+            return optional_sound_from(t, "disabled_sound", out);
+        }
+        case component::kDeathProtection:
+            return t.type == nbt::kCompound ? consume_effects_from(t.get("death_effects"), out) : kBad;
+        case component::kRepairable:  // {items: a HolderSet}
+            return t.type == nbt::kCompound ? holders_from(t.get("items"), out, "minecraft:item", world::find_item) : kBad;
+        case component::kWeapon: {
+            i32 wear;
+            float seconds;
+            if (t.type != nbt::kCompound || !optional(t, "item_damage_per_attack", wear, 1, as_int) ||
+                !optional(t, "disable_blocking_for_seconds", seconds, 0.0f, as_float))
+                return kBad;
+            out.varint(static_cast<u32>(wear));
+            out.be32(std::bit_cast<u32>(seconds));
+            return kOk;
         }
         case component::kUseCooldown: {
             float seconds;
@@ -1823,6 +1970,84 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
+        case component::kDamageType: w.put_string(name, reg::damage_type::names()[in.varint()]); break;
+        case component::kAttackRange:
+            w.begin_compound(name);
+            for (const auto& reach : kReaches)
+                if (const float v = in.f32(); v != reach.otherwise) w.put_float(reach.name, v);
+            w.end_compound();
+            break;
+        case component::kPiercingWeapon:
+            w.begin_compound(name);
+            if (!in.u8v()) w.put_byte("deals_knockback", 0);
+            if (in.u8v()) w.put_byte("dismounts", 1);
+            optional_sound_to(in, w, "sound");
+            optional_sound_to(in, w, "hit_sound");
+            w.end_compound();
+            break;
+        case component::kKineticWeapon:
+            w.begin_compound(name);
+            if (const i32 again = static_cast<i32>(in.varint()); again != 10) w.put_int("contact_cooldown_ticks", again);
+            if (const i32 delay = static_cast<i32>(in.varint()); delay != 0) w.put_int("delay_ticks", delay);
+            for (const std::string_view condition : kConditions) {
+                if (!in.u8v()) continue;
+                w.begin_compound(condition);
+                w.put_int("max_duration_ticks", static_cast<i32>(in.varint()));
+                put_unless(w, "min_speed", in.f32(), 0.0f);
+                put_unless(w, "min_relative_speed", in.f32(), 0.0f);
+                w.end_compound();
+            }
+            put_unless(w, "forward_movement", in.f32(), 0.0f);
+            put_unless(w, "damage_multiplier", in.f32(), 1.0f);
+            optional_sound_to(in, w, "sound");
+            optional_sound_to(in, w, "hit_sound");
+            w.end_compound();
+            break;
+        case component::kBlocksAttacks: {
+            const auto damages = [&](std::string_view key) {
+                if (in.u8v()) holders_to(in, w, key, named_in(reg::damage_type::names()));
+            };
+            w.begin_compound(name);
+            put_unless(w, "block_delay_seconds", in.f32(), 0.0f);
+            put_unless(w, "disable_cooldown_scale", in.f32(), 1.0f);
+            if (!as_ever(in, kTakesAll)) {
+                const u32 n = in.varint();
+                w.begin_list("damage_reductions", n ? nbt::kCompound : nbt::kEnd, n);
+                for (u32 i = 0; i < n; ++i) {
+                    put_unless(w, "horizontal_blocking_angle", in.f32(), 90.0f);
+                    damages("type");
+                    w.put_float("base", in.f32());
+                    w.put_float("factor", in.f32());
+                    w.end_compound();
+                }
+            }
+            if (!as_ever(in, kWearsByAll)) {
+                w.begin_compound("item_damage");
+                for (const char* const of : {"threshold", "base", "factor"}) w.put_float(of, in.f32());
+                w.end_compound();
+            }
+            damages("bypassed_by");
+            optional_sound_to(in, w, "block_sound");
+            optional_sound_to(in, w, "disabled_sound");
+            w.end_compound();
+            break;
+        }
+        case component::kDeathProtection:
+            w.begin_compound(name);
+            consume_effects_to(in, w, "death_effects");
+            w.end_compound();
+            break;
+        case component::kRepairable:
+            w.begin_compound(name);
+            holders_to(in, w, "items", world::item_name);
+            w.end_compound();
+            break;
+        case component::kWeapon:
+            w.begin_compound(name);
+            if (const i32 wear = static_cast<i32>(in.varint()); wear != 1) w.put_int("item_damage_per_attack", wear);
+            if (const float seconds = in.f32(); seconds != 0.0f) w.put_float("disable_blocking_for_seconds", seconds);
+            w.end_compound();
+            break;
         case component::kUseCooldown:
             w.begin_compound(name);
             w.put_float("seconds", in.f32());
@@ -2447,36 +2672,68 @@ Verdict stack_from_nbt(Tag tag, ItemStack& out, bool partial) {
 
 namespace {
 
+// Which components every item has, and of each where the generated table has its value: a tag. Four in five are the same as with
+// the item before (its rarity, its stack size, no lore), and are kept once.
 struct Defaults {
     struct Entry {
-        u16 type;
-        bool read;
-        u32 off, len;
+        u32 type : 8, value : 24;  // (in `tags`, and in `values`)
+    };
+    struct Tag {
+        u32 type;
+        std::span<const u8> bytes;
+    };
+    struct Value {
+        bool read = false;
+        base::ByteBuf bytes;
     };
     std::vector<u32> first;  // of item i: entries[first[i] .. first[i + 1])
     std::vector<Entry> entries;
-    base::ByteBuf values;
-    u32 unread = 0;
+    std::vector<Tag> tags;
+    // A value is read from its tag when somebody first asks for it: of most nobody ever does. That may be any thread, and two at
+    // once: both read it then, and one of the two is kept.
+    std::unique_ptr<std::atomic<const Value*>[]> values;
+
+    const Value& value(u32 i) const {
+        std::atomic<const Value*>& place = values[i];
+        if (const Value* v = place.load(std::memory_order_acquire); LIKELY(v)) return *v;
+        auto fresh = std::make_unique<Value>();
+        nbt::Doc doc;
+        fresh->read = has_codec(tags[i].type) &&
+                      doc.parse(tags[i].bytes, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
+                      value_from_nbt(tags[i].type, doc.root(), fresh->bytes) == kOk;
+        if (!fresh->read) fresh->bytes.clear();
+        const Value* there = nullptr;
+        if (place.compare_exchange_strong(there, fresh.get(), std::memory_order_acq_rel, std::memory_order_acquire))
+            there = fresh.release();
+        return *there;
+    }
 
     Defaults() {
+        static_assert(component::kCount <= 256);
         Reader r(proto::item_defaults());
-        nbt::Doc doc;
+        std::vector<u32> last(component::kCount, ~0u);  // the tag of that type that came last
         while (r.remaining() > 0) {
             first.push_back(static_cast<u32>(entries.size()));
             for (u32 n = r.varint(); n > 0; --n) {
                 const u32 type = r.varint(), len = r.varint();
                 const std::span<const u8> tag = r.bytes(len);
                 if (!r.ok || type >= component::kCount) std::abort();  // generated data is corrupt: refuse to start
-                const u32 at = values.len;
-                const bool read = has_codec(type) && doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-                                  value_from_nbt(type, doc.root(), values) == kOk;
-                if (!read) values.len = at;
-                unread += has_codec(type) && !read;
-                entries.push_back({static_cast<u16>(type), read, at, values.len - at});
+                u32& at = last[type];
+                if (at == ~0u || !std::ranges::equal(tag, tags[at].bytes)) {
+                    at = static_cast<u32>(tags.size());
+                    tags.push_back({type, tag});
+                }
+                entries.push_back({type, at});
             }
         }
         first.push_back(static_cast<u32>(entries.size()));
+        values = std::make_unique<std::atomic<const Value*>[]>(tags.size());
     }
+    ~Defaults() {
+        for (usize i = 0; i < tags.size(); ++i) delete values[i].load(std::memory_order_relaxed);
+    }
+    Defaults(const Defaults&) = delete;
+    Defaults& operator=(const Defaults&) = delete;
 };
 
 const Defaults& defaults() {
@@ -2492,8 +2749,9 @@ Default default_of(u32 item, u32 type) {
     const Defaults& d = defaults();
     if (item + 1 >= d.first.size()) return {};
     for (u32 i = d.first[item]; i < d.first[item + 1]; ++i) {
-        const Defaults::Entry& e = d.entries[i];
-        if (e.type == type) return {true, e.read, {d.values.data + e.off, e.len}};
+        if (d.entries[i].type != type) continue;
+        const Defaults::Value& v = d.value(d.entries[i].value);
+        return {true, v.read, {v.bytes.data, v.bytes.len}};
     }
     return {};
 }
@@ -2536,7 +2794,12 @@ ItemStack stack_of(const Contained& c) {
     return stack;
 }
 
-u32 unread_defaults() { return defaults().unread; }
+u32 unread_defaults() {
+    const Defaults& d = defaults();
+    u32 n = 0;
+    for (u32 i = 0; i < d.tags.size(); ++i) n += has_codec(d.tags[i].type) && !d.value(i).read;
+    return n;
+}
 
 Patches::Found effective(const ItemStack& stack, u32 type) {
     if (stack.patch()) {
