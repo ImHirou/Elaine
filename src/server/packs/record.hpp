@@ -53,6 +53,8 @@ class Record {
     // Codec.FLOAT, Codec.floatRange(least, most)
     float number(std::string_view key, float least = -kMostFloat, float most = kMostFloat);
     float number_or(std::string_view key, float otherwise, float least = -kMostFloat, float most = kMostFloat);
+    // Codec.DOUBLE
+    double real(std::string_view key);
     // MinMaxBounds.Doubles.CODEC: a number, or {min, max}, of which either may be left out - then there is no end on that side.
     struct Range {
         double min = -std::numeric_limits<double>::infinity(), max = std::numeric_limits<double>::infinity();
@@ -132,6 +134,7 @@ class Record {
 
     // ---- the same of a value that is no field: an element of a list, a member of a map whose names are data
     static bool is_id(yyjson_val* value, std::string& full);  // false: it is no identifier
+    static bool is_record(yyjson_val* value);                 // an object, whatever stands in it
     static i32 int_of(yyjson_val* number);                    // Codec.INT, of what is a number: 1.5 is 1
     // An entry's number; Numbers::kNone, and it is said: it is none.
     u32 entry_of(yyjson_val* value, std::string_view registry);

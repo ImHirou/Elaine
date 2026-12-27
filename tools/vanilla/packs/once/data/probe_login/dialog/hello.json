@@ -1,0 +1,25 @@
+{
+  "type": "minecraft:notice",
+  "title": {
+    "text": "Hello"
+  },
+  "body": [
+    {
+      "type": "minecraft:plain_message",
+      "contents": {
+        "text": "You"
+      },
+      "width": 300
+    }
+  ],
+  "action": {
+    "label": {
+      "text": "Yes"
+    },
+    "width": 90,
+    "action": {
+      "type": "minecraft:run_command",
+      "command": "help"
+    }
+  }
+}

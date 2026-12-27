@@ -544,7 +544,7 @@ bool instrument_of(const ItemStack& stack, Instrument& out) {
     const u32 holder = proto::Reader(played.value).varint();  // (a Holder: its id + 1 - one that is written out is not read)
     if (holder == 0 || holder > std::size(gf::kInstruments)) return false;
     const gf::Instrument& its = gf::kInstruments[holder - 1];
-    out = {its.sound, its.ticks, its.range};
+    out = {its.sound, its.ticks, its.range, its.wear};
     return true;
 }
 

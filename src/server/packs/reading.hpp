@@ -129,6 +129,10 @@ struct Reading {
         });
     }
 
+    // RegistryValidator.nonEmpty(): of a registry that something is always one of - what a cow is, a picture - there has to be
+    // one. (A filter may have taken all the jar's away, and no pack have brought another.)
+    void not_empty(std::string_view folder) const;
+
     // What one file says, for as long as `buffers` are not used again. False, with `why`.
     struct Buffers {
         std::string bytes;

@@ -1,0 +1,27 @@
+{
+  "adult_sounds": {
+    "ambient_sound": {
+      "sound_id": "probe_login:ambient"
+    },
+    "hurt_sound": {
+      "sound_id": "probe_login:hurt",
+      "range": 40.0
+    },
+    "death_sound": {
+      "sound_id": "probe_login:death"
+    },
+    "step_sound": "minecraft:entity.cow.step"
+  },
+  "baby_sounds": {
+    "ambient_sound": {
+      "sound_id": "probe_login:ambient"
+    },
+    "hurt_sound": {
+      "sound_id": "probe_login:chick_hurt"
+    },
+    "death_sound": {
+      "sound_id": "probe_login:death"
+    },
+    "step_sound": "minecraft:entity.cow.step"
+  }
+}

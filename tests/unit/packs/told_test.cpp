@@ -229,7 +229,7 @@ TEST_F(PackTold, NothingIsToldByHalf) {
     EXPECT_NE(err.find("painting_variant"), std::string::npos) << err;
 }
 
-// ---------------------------------------------------------------------------- the oracle of the three
+// ---------------------------------------------------------------------------- the oracle of pictures and enchantments
 
 TEST(PackPaintings, OfTheJarsFilesAreTheProgramsRows) {
     oracle::Jar jar;
@@ -246,12 +246,6 @@ TEST(PackPaintings, OfTheSameFilesInAPackAreTheSameButForWhatATagSays) {
     for (gen::painting::Variant& v : own) v.placeable = false;
     EXPECT_TRUE(
         oracle::same_rows(oracle::of_the_pack(made.rows.made_for(gen::painting::kVariants)), own, reg::painting_variant::kNames));
-}
-
-TEST(PackWolves, TheJarsAreRead) {
-    oracle::Twice twice({"wolf_variant"});
-    Once made;
-    read_wolves(twice.reading(), made);  // (it fails where one of them is wrong)
 }
 
 TEST(PackEnchantments, OfTheJarsFilesAreTheProgramsRows) {

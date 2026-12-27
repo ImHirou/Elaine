@@ -1,0 +1,21 @@
+{
+  "assets": {
+    "wild": "probe_login:entity/wild",
+    "tame": "probe_login:entity/tame",
+    "angry": "probe_login:entity/angry"
+  },
+  "baby_assets": {
+    "wild": "probe_login:entity/wild",
+    "tame": "probe_login:entity/tame",
+    "angry": "probe_login:entity/angry"
+  },
+  "spawn_conditions": [
+    {
+      "priority": 2,
+      "condition": {
+        "type": "minecraft:biome",
+        "biomes": "minecraft:plains"
+      }
+    }
+  ]
+}

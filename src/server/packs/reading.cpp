@@ -31,6 +31,12 @@ void Problems::wrong(std::string_view folder, std::string_view what) {
     LOG_ERROR("Registry loading errors: in registry minecraft:%s: %s", w.folder.c_str(), w.what.c_str());
 }
 
+void Reading::not_empty(std::string_view folder) const {
+    const proto::reg::Registry* const of = proto::reg::registry_named(folder);
+    if (of && proto::reg::to_draw(*of) == 0)
+        problems.wrong(folder, "Registry must be non-empty: minecraft:" + std::string(folder));
+}
+
 void Reading::tell(std::string_view folder, std::string_view id, const Buffers& b) const { told->keep(folder, id, b.doc.root()); }
 
 bool Reading::read(const Resources::Resource& file, Buffers& b, std::string& why) const {

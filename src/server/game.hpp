@@ -100,6 +100,9 @@ namespace proto::gen::mobs {
 struct SoundSet;
 struct ClassMask;
 }  // namespace proto::gen::mobs
+namespace entity {
+struct VariantChoice;  // entity/variant_choice.hpp
+}
 namespace worldgen {
 class Decorator;    // (worldgen/feature.hpp, which is large)
 struct PlaceWorld;  // (worldgen/place.hpp, which is with it)
@@ -2124,6 +2127,7 @@ class Game {
     void animal_hurt(u32 row);
     void set_variant(u32 row, u32 id);
     void set_sound_variant(u32 row, u32 id);
+    u32 choose_variant(const entity::VariantChoice& of, proto::BlockPos at);  // entity/variant_choice.hpp
     void set_wool(u32 row, u8 wool);
     u8 random_sheep_color(u32 climate);
     void finalize_animal(u32 row, SpawnGroup& group);

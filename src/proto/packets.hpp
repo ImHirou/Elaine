@@ -15,6 +15,7 @@
 #include "proto/entity_codec.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
+#include "proto/sounds.hpp"
 #include "proto/wire.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -1759,20 +1760,19 @@ struct Respawn {
     }
 };
 
-// A sound at a place. Only sounds of the registry are sent (holder id + 1; 0 would announce an
-// inline sound event).
+// A sound at a place, by its number (proto/sounds.hpp: of the registry, or one that a data pack has written out).
 struct Sound {
     static constexpr u32 kId = ids::play::cb::kSound;
     static constexpr u32 kSourceBlocks = 4, kSourceHostile = 5, kSourceNeutral = 6, kSourcePlayers = 7;  // SoundSource ordinals
     static constexpr u32 kSourceRecords = 2, kSourceAmbient = 8;
-    u32 sound;  // sound_event registry id
+    u32 sound;
     u32 source;
     double x, y, z;  // sent as (int)(v * 8.0)
     float volume, pitch;
     u64 seed;
-    usize bound() const { return 5 + 1 + 12 + 8 + 8; }
+    usize bound() const { return sound_bound(sound) + 1 + 12 + 8 + 8; }
     u8* encode(u8* p) const {
-        p = put_varint(put_varint(p, sound + 1), source);
+        p = put_varint(put_sound(p, sound), source);
         p = put_be32(p, static_cast<u32>(java_int(x * 8.0)));
         p = put_be32(p, static_cast<u32>(java_int(y * 8.0)));
         p = put_be32(p, static_cast<u32>(java_int(z * 8.0)));
@@ -1784,14 +1784,14 @@ struct Sound {
 // volume, pitch, seed). A client plays nothing for an entity it has not been told of.
 struct SoundEntity {
     static constexpr u32 kId = ids::play::cb::kSoundEntity;
-    u32 sound;   // sound_event registry id
+    u32 sound;
     u32 source;  // SoundSource ordinal
     u32 entity;
     float volume, pitch;
     u64 seed;
-    usize bound() const { return 5 + 1 + 5 + 8 + 8; }
+    usize bound() const { return sound_bound(sound) + 1 + 5 + 8 + 8; }
     u8* encode(u8* p) const {
-        p = put_varint(put_varint(put_varint(p, sound + 1), source), entity);
+        p = put_varint(put_varint(put_sound(p, sound), source), entity);
         return put_be64(put_f32(put_f32(p, volume), pitch), seed);
     }
 };

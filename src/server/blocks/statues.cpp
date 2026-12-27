@@ -223,7 +223,7 @@ void Game::entity_sound_now(u32 row, u32 sound, u32 source, float volume, float 
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold,
                  cb::SoundEntity{sound, source, static_cast<u32>(ents_.net_id(row)), volume, pitch, random()});
-    const double range = volume > 1.0f ? 16.0 * static_cast<double>(volume) : 16.0;
+    const double range = sound_range(sound, volume);
     const u32 n = static_cast<u32>(players_.size());
     for (u32 i = 0; i < n; ++i) {
         const double dx = ents_.x[row] - ents_.x[i], dy = ents_.y[row] - ents_.y[i], dz = ents_.z[row] - ents_.z[i];
@@ -238,7 +238,7 @@ void Game::send_entity_sounds() {
         scratch_.clear();
         write_packet(scratch_, s_.compression_threshold,
                      cb::SoundEntity{s.sound, s.source, static_cast<u32>(ents_.net_id(row)), s.volume, s.pitch, random()});
-        const double range = s.volume > 1.0f ? 16.0 * static_cast<double>(s.volume) : 16.0;
+        const double range = sound_range(s.sound, s.volume);
         const u32 n = static_cast<u32>(players_.size());
         const u32 but = s.but ? ents_.resolve(s.but) : kNone;
         for (u32 i = 0; i < n; ++i) {

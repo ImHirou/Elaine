@@ -1,0 +1,14 @@
+{
+  "model": "cold",
+  "asset_id": "probe_login:entity/it",
+  "baby_asset_id": "probe_login:entity/it_baby",
+  "spawn_conditions": [
+    {
+      "priority": 9,
+      "condition": {
+        "type": "minecraft:structure",
+        "structures": "#minecraft:village"
+      }
+    }
+  ]
+}

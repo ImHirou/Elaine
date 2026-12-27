@@ -318,6 +318,8 @@ Text Game::decorate_chat(u32 chat_type, const Text& name, const Text* target, co
             case ct::kContent: out.arg(content); break;
         }
     }
+    // "Component.translatable(translationKey, parameters).withStyle(style)"
+    if (!d.style.empty()) out.style({reinterpret_cast<const u8*>(d.style.data()), d.style.size()});
     return out;
 }
 

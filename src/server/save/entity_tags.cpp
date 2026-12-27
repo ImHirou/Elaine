@@ -330,6 +330,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             }
         // (A mooshroom's is "orElse(DEFAULT)"; of the others "ifPresent": where none is named it is what it was.)
         out.no_variant = !mooshroom && !c.variant, out.no_sound = !c.sound;
+        if (!c.variant) c.variant = kinds.made_as();
+        if (!c.sound) c.sound = kinds.sounds_as();
         // (Cold keeps none where it is the one its kind is made as: who is saved whole and read again is as it was.)
         if (c.variant == kinds.standard + 1) c.variant = 0;
         if (c.sound == kinds.sound_standard + 1) c.sound = 0;

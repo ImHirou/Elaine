@@ -3215,6 +3215,18 @@ struct Type {
     return "".join(out)
 
 
+def _chat_style(name: str, style: dict | None) -> str:
+    """The Style of a ChatTypeDecoration as the tag of it (text::transcode_style), which is a string of C++ here."""
+    if not style:
+        return "{}"
+    if style != {"color": "gray", "italic": True}:
+        die(f"{name}: a style of {style} - this writes one that is grey and slanted alone")
+    # (color: a string; italic: a byte. Style.Serializer's codec has them in this order, and so has the HashMap of a CompoundTag, which is
+    # what is written: String.hashCode puts "color" into the fourth of its sixteen buckets and "italic" into the thirteenth.)
+    tag = b"\x0a" + b"\x08\x00\x05color\x00\x04gray" + b"\x01\x00\x06italic\x01" + b"\x00"
+    return f'{{"{"".join(f"{chr(92)}{b:03o}" for b in tag)}", {len(tag)}}}'
+
+
 def emit_chat_types(v: dict, regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
     """ChatType.chat of every chat type: the translation a message of that type is shown through,
     and what goes into it. A client decorates the messages it is sent by itself; a server needs
@@ -3230,10 +3242,12 @@ namespace proto::gen::chat_type {
 
 enum Param : unsigned char { kSender, kTarget, kContent };  // ChatTypeDecoration.Parameter
 
+inline constexpr unsigned kMostParams = 16;  // (of the jar's none has more than three)
 struct Decoration {
     std::string_view translation_key;
     unsigned char count;
-    Param params[3];  // the translation's arguments, in order
+    Param params[kMostParams];  // the translation's arguments, in order
+    std::string_view style;     // Style, as a client is sent one: the bytes of a compound, its type first; none: Style.EMPTY
 };
 
 """]
@@ -3244,7 +3258,7 @@ struct Decoration {
         if len(given) > 3 or any(p not in params for p in given):
             die(f"{name}: chat parameters {given} - ChatTypeDecoration.Parameter has changed")
         row = ", ".join(params[p] for p in given)
-        out.append(f'    {{"{chat["translation_key"]}", {len(given)}, {{{row}}}}},  // {name}\n')
+        out.append(f'    {{"{chat["translation_key"]}", {len(given)}, {{{row}}}, {_chat_style(name, chat.get("style"))}}},  // {name}\n')
     out.append("};\n\n}  // namespace proto::gen::chat_type\n")
     return "".join(out)
 

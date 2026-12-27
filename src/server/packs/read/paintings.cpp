@@ -30,6 +30,7 @@ void read_paintings(const Reading& r, Once& out) {
         row.width = static_cast<u8>(width), row.height = static_cast<u8>(height);
         return true;
     });
+    r.not_empty(kFolder);
     const proto::Tags::Tag* const placeable = r.tags().find("minecraft:painting_variant", "minecraft:placeable");
     for (painting::Variant& row : rows) row.placeable = false;
     if (placeable)
