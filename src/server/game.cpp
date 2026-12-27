@@ -151,7 +151,7 @@ bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3]) 
         if (!search.begun())
             search = SpawnSearch::begin(about, respawn_radius_, world_.border().distance(about.x, about.z),
                                         [this](u32 n) { return random_int(n); });
-        const i32 under_ceiling = type_of(dim_).has_ceiling ? generator_.spawn_height() : worldgen::kNoCeiling;
+        const i32 under_ceiling = dim_type_.has_ceiling ? generator_.spawn_height() : worldgen::kNoCeiling;
         const auto block = [this](i32 x, i32 y, i32 z) { return world_.block(x, y, z); };
         for (; !search.over(); ++search.next) {
             BlockPos at{};
@@ -240,19 +240,20 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       info_(world),
       shared_(shared),
       dim_(kDimensions[dimension]),
+      dim_type_(type_of(dim_)),
       dimension_(dimension),
       has_weather_(can_have_weather(dimension)),
       there_(DimensionSet::of_owners(mail.there())),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
-      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished),
+      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished, &Packs::behind),
       others_(s.seats()),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
       // terrain, or nothing - or, of the nether and the end, their own terrain in a world that has
       // it, and nothing in one that has not: what an import brought lies over the void.
       made_by_world_(dim_.generator == DimensionRow::kWorld),
-      flat_generator_(type_of(dim_).min_y, static_cast<u32>(type_of(dim_).height) / 16, world.layers, world.biome),
+      flat_generator_(dim_type_.min_y, static_cast<u32>(dim_type_.height) / 16, world.layers, world.biome),
       empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
       noise_generator_(
           made_by_world_ ? world.noise ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures) : nullptr
@@ -264,7 +265,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes, world.writes),
-      poi_(type_of(dim_).min_y / 16, static_cast<u32>(type_of(dim_).height) / 16),
+      poi_(dim_type_.min_y / 16, static_cast<u32>(dim_type_.height) / 16),
       ents_(s.seats(), dimension),
       tracker_(ents_, s.compression_threshold, s.entity_broadcast_range),
       files_(workers, s.sync_chunk_writes, world.writes),
@@ -428,6 +429,7 @@ void Game::run() {
         follow_teams();   // (who is of which team, as any dimension has written it: records/teams.cpp)
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
+        if (UNLIKELY(packs_->news())) Packs::see_to_news(*this);
         over(Phase::kMail);
         reading_ = true;
         {
@@ -454,6 +456,8 @@ void Game::run() {
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
         if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
         over(Phase::kPackets);
+        if (UNLIKELY(!rewards_late_.empty())) give_late_rewards();  // (what was too much for the last tick)
+        if (owes_rewards()) give_owed_rewards();                    // (of who has arrived, and what came of that)
         listen();  // (behind this loop's own commands, with everybody here who has come)
         over(Phase::kOthers);
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
@@ -544,6 +548,9 @@ void Game::run() {
         over(Phase::kEntities);
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
+        // What the entities' ticks and the players' own have earned and a data pack gives by a function: ahead of what is told,
+        // for the function of one that is awarded with every tick takes it back.
+        if (owes_rewards()) give_owed_rewards();
         // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): TICK, LEVITATION,
         // from where it falls and what it rides through are asked in sync_menus, each player's behind its menu.
         if (UNLIKELY(!advancements_changed_.empty())) tell_advancements();
@@ -575,6 +582,7 @@ void Game::run() {
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
         if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
         tick_players();
+        if (owes_rewards()) give_owed_rewards();       // (LOCATION, ENTER_BLOCK...)
         if (UNLIKELY(idle_timeout_ > 0)) kick_idle();  // (ServerGamePacketListenerImpl.tick: after the player's own)
         if (UNLIKELY(!unheard_from_.empty())) kick_unheard();
         if (UNLIKELY(++latencies_told_ > 600)) tell_latencies();
@@ -613,6 +621,7 @@ void Game::run() {
         over(Phase::kHouse);
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
+        if (owes_rewards()) give_owed_rewards();  // (what somebody's menu gave back as it was marked: run_notes)
         if (UNLIKELY(!departures_.empty())) leave_marked();
         mail_crossers();  // (and what is no player and left in this loop: the hub's to hand on)
         settle_debts();   // (before the chunks: who is sent one has what its block entities show with it)
@@ -789,8 +798,9 @@ void Game::read_mail() {
                               save_all_ = true;
                           else
                               look_at_the_date();  // (it may be another day by now)
+                          break;
                       case MailKind::kPacks:
-                          if (parcel) Packs::hear(*this, static_cast<const PackWord&>(*parcel));
+                          if (parcel) Packs::hear(*this, std::unique_ptr<PackWord>(static_cast<PackWord*>(parcel.release())));
                           break;
                       case MailKind::kStop: hub_stop_ = true; break;
                       case MailKind::kLast: hub_last_ = true; break;
@@ -872,7 +882,7 @@ bool Game::unsettled() {
            (save_now_ && writes_level()) || saving() || !console_lines_.empty() || !held_.empty() || !owed_words_.empty() ||
            !notes_in_.empty() || !arrivals_.empty() || !came_across_.empty() || !locals_.empty() || !gateway_searches_.empty() ||
            !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr || !packs_->lines.empty() ||
-           Tables::lines_ready(*this) || TestRunner::unsettled(*this) || shared_.recorder().waits();
+           packs_->news() || Tables::lines_ready(*this) || TestRunner::unsettled(*this) || shared_.recorder().waits();
 }
 
 // The server stops - `/stop` was run here, which the hub is told now, or the hub has said so. This game has
@@ -1555,7 +1565,9 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     send_permission_level(pi);  // its permission level, and the commands it may use
     send_recipe_book(pi);
     if (UNLIKELY(!has_.advancements)) send_no_advancements(pi);
-    p.packs_told = library_->parts;  // (the tags it was told as it was configured)
+    p.packs_told = library_->parts;  // (but for the tags, which it was told as it was configured, perhaps before a reload)
+    p.packs_told.tags = j.tags;
+    if (UNLIKELY(p.packs_told != library_->parts)) packs_->telling = true;
     send_scoreboard(pi);
     // "Steve joined the game", to those who are here: vanilla says it before the newcomer is
     // one of the players it speaks to.

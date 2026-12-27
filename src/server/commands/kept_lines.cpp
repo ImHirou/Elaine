@@ -49,8 +49,9 @@ void selectors_of(std::span<const cmd::Invocation::Step> steps, std::vector<Line
             case cmd::Type::kProfile:
                 if (v.selector.uses_selector) out.push_back({&v.selector, true, false, false, true});
                 break;
+            // Whom a message names: what they are called is all that is read of them.
             case cmd::Type::kMessage:
-                for (const cmd::MessagePart& part : v.parts) out.push_back({&part.selector, false, false, false, false});
+                for (const cmd::MessagePart& part : v.parts) out.push_back({&part.selector, false, false, false, true});
                 break;
             // Whose scores: read, as a bar's players are. (A name is looked up where the line is run: Game::Scores::holders.)
             case cmd::Type::kScoreHolder:

@@ -5,7 +5,6 @@
 #include "base/log.hpp"
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
-#include "proto/static_data.hpp"
 #include "text/text.hpp"
 
 namespace server {
@@ -40,10 +39,11 @@ struct Prelogin::Pre {
     u8 skin_parts = 0;  // ClientInformation.createDefault(): what a client that never sends its options gets
     u8 main_hand = 1;
     u8 chat_visibility = 0;
+    u32 tags = 0;  // which it was told of (packs::ConfigBurst)
 };
 
 void encode_join(base::ByteBuf& out, const JoinInfo& j) {
-    usize bound = 16 + str_bound(j.name) + 16 + str_bound(j.remote);
+    usize bound = 16 + str_bound(j.name) + 24 + str_bound(j.remote);
     for (const auto& p : j.props) bound += str_bound(p.name) + str_bound(p.value) + str_bound(p.signature);
     u8* p = out.reserve(bound);
     p = put_uuid(p, j.uuid);
@@ -58,6 +58,7 @@ void encode_join(base::ByteBuf& out, const JoinInfo& j) {
     p = put_u8(p, j.skin_parts);
     p = put_u8(p, j.main_hand);
     p = put_u8(p, j.chat_visibility);
+    p = put_varint(p, j.tags);
     p = put_str(p, j.remote);
     out.commit(p);
 }
@@ -78,17 +79,18 @@ bool decode_join(const u8* data, usize n, JoinInfo& out) {
     out.skin_parts = r.u8v();
     out.main_hand = r.u8v();
     out.chat_visibility = r.u8v();
+    out.tags = r.varint();
     out.remote = std::string(r.str(128));
     return r.ok;
 }
 
-Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys)
-    : s_(s), online_(online), door_(door), keys_(keys), session_id_(crypto::random_uuid()) {
+Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys,
+                   const packs::ConfigBurst& burst)
+    : s_(s), online_(online), door_(door), keys_(keys), burst_(burst), session_id_(crypto::random_uuid()) {
     if (s_.online_mode) {
         key_ = std::make_unique<crypto::ServerKey>();
         auth_ = std::make_unique<SessionAuth>(s_.session_server);
     }
-    build_config_burst(config_burst_, s_.compression_threshold);
 }
 
 Prelogin::~Prelogin() = default;
@@ -444,7 +446,9 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
             config_kick(r, c, "This server needs the vanilla data pack of your client (minecraft:core).");
             return;
         }
-        r.send_raw_frames(c, {config_burst_.data, config_burst_.len});
+        const std::shared_ptr<const packs::ConfigBurst::Told> told = burst_.look();
+        r.send_raw_frames(c, {told->frames.data, told->frames.len});
+        pre.tags = told->tags;
         r.send(c, cb::FinishConfiguration{});
         pre.stage = Stage::Finish;
     } else if (id == sbid::kFinishConfiguration) {
@@ -460,6 +464,7 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         j.skin_parts = pre.skin_parts;
         j.chat_visibility = pre.chat_visibility;
         j.main_hand = pre.main_hand;
+        j.tags = pre.tags;
         j.remote = c.remote;
         base::ByteBuf blob(512);
         encode_join(blob, j);

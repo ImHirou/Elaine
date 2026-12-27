@@ -103,6 +103,9 @@ bool resists(const ItemStack& stack, u32 damage_type);
 bool can_glide_with(const ItemStack& stack, u32 slot);
 // Whether an enchantment of the stack does something where whoever wears it goes (LOCATION_CHANGED, TICK: gen_boots.py).
 bool acts_where_it_goes(const ItemStack& stack);
+// MOB_VISIBILITY, of a stack that lies in EquipmentSlot `slot`: over how much of its range something of this type sees who has it
+// there, times what it does anyway - 1 where the stack says nothing of that, or where its EQUIPPABLE names another slot.
+double seen_over(const ItemStack& stack, u32 slot, u32 by_type);
 // ItemStack.is(ItemTags.SWORDS)
 bool is_sword(const ItemStack& stack);
 
@@ -129,7 +132,9 @@ float enchanted_armor_effectiveness(const ItemStack& weapon, const Hit& hit, flo
 // (runIterationOnItem: the enchantments that are for that slot) against damage of a type with `tags`.
 float damage_protection(const ItemStack& piece, u32 slot, u64 tags, float value);
 bool damage_immunity(const ItemStack& piece, u32 slot, u64 tags);
-// Enchantment.matchingSlot
-inline bool enchantment_for_slot(u32 enchantment, u32 slot) { return (combat::kSlots[enchantment] >> slot) & 1; }
+// Enchantment.matchingSlot, of an enchantment that a row of gen::combat is about: one of the jar's.
+inline bool enchantment_for_slot(u32 enchantment, u32 slot) { return (combat::jar::kSlots[enchantment] >> slot) & 1; }
+// ...and of any there is.
+inline bool enchantment_matches_slot(u32 enchantment, u32 slot) { return (combat::kSlots[enchantment] >> slot) & 1; }
 
 }  // namespace item

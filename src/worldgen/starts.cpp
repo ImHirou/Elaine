@@ -5,7 +5,40 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "proto/gen/current.hpp"
+
+#include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
+
 namespace worldgen {
+
+// ScatteredFeaturePiece.updateHeightPositionToLowestGroundHeight, updateAverageGroundHeight ("boundingBox.move(0, heightPosition
+// - boundingBox.minY() + offset, 0)": a pyramid, a temple, a hut); TemplateStructurePiece.postProcess ("boundingBox =
+// template.getBoundingBox(placeSettings, templatePosition)") of those that have put their templatePosition elsewhere just
+// before: an igloo, a wreck, a ruin; BuriedTreasurePiece.postProcess ("boundingBox = new BoundingBox(pos)"). No other piece's box
+// is another once it has started: these are all the places of the jar's that write it.
+bool finds_ground(const Piece& piece) {
+    using enum proto::gen::worldgen::structure::PieceType;
+    switch (static_cast<proto::gen::worldgen::structure::PieceType>(piece.type)) {
+        case kSwamplandHut:
+        case kJunglePyramidPiece:
+        case kDesertPyramidPiece:
+        case kIgloo:
+        case kShipwreckPiece:
+        case kOceanRuin:
+        case kBuriedTreasurePiece: return true;
+        default: return false;
+    }
+}
+
+Box standing(const Start& start, const Piece& piece, u32 index, std::span<const world::GenNote> notes, bool& there) {
+    Box box = piece.box;
+    there = !finds_ground(piece);
+    if (there) return box;
+    const world::GenNote key = note_key(start, index);
+    for (const world::GenNote& note : notes)
+        if (note.of(key)) box.y1 += note.words[kNoteFloor] - box.y0, box.y0 = note.words[kNoteFloor], there = true;
+    return box;
+}
 
 namespace {
 

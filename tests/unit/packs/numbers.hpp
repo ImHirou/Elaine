@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -26,7 +27,14 @@ struct PackNumbers : testing::Test {
     TempDir dir;
     KeptNumbers kept;  // the world's
     std::string err;
-    // The registries as they are with some packs, for as long as this is there.
+
+    // (Behind whatever a test had: what it leaves in the registries would be wrong in another test, whichever comes next.)
+    ~PackNumbers() override {
+        for (const reg::Registry& r : std::span(reg::registries, reg::kRegistries))
+            EXPECT_EQ(r.count, r.jar) << r.key << " is not what it was";
+    }
+    // The registries as they are with some packs, for as long as this is there. (One lies upon the other: the first is to be gone
+    // ahead of the second, `registries.reset(), registries = run(on)`, or what it takes back is what the second had put there.)
     struct Run {
         base::LiveRows rows;
         base::LiveTables tables;

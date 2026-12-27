@@ -1248,9 +1248,9 @@ TEST(Stations, GrindstoneKeepsCursesAndRepairs) {
     EXPECT_EQ(is(plain), is(it::kBook, 1));
     EXPECT_FALSE(plain.has_patch());
     // Enchantment.getMinCost: efficiency is 1 and 10 a level above the first; a curse counts for nothing.
-    EXPECT_EQ(item::grind_experience(first), 21u);
-    EXPECT_EQ(item::grind_experience(book), 11u);
-    EXPECT_EQ(item::grind_experience(second), 0u);
+    EXPECT_EQ(item::grind_experience(first), 21);
+    EXPECT_EQ(item::grind_experience(book), 11);
+    EXPECT_EQ(item::grind_experience(second), 0);
 
     Fixture f;
     f.m.inv.items[0] = first;

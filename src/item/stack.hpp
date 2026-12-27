@@ -163,12 +163,22 @@ class ItemStack {
     // Equippable.canBeEquippedBy(a player), for a stack that has an equip slot. (item/equippable.cpp)
     bool players_may_wear() const;
     // getAttackAnimation: ATTACK_ANIMATION, or SwingAnimation.DEFAULT without one - how the arm
-    // of whoever punches with this in hand swings. (As with EQUIPPABLE, a patch can only remove it.)
+    // of whoever punches with this in hand swings.
     proto::Swing attack_swing() const {
         if (empty()) return {};
-        if (UNLIKELY(patch_) && patches().find(patch_, component::kAttackAnimation).state == Patches::State::kRemoved) return {};
+        if (UNLIKELY(patch_)) {
+            const auto f = patches().find(patch_, component::kAttackAnimation);
+            if (f.state != Patches::State::kInherit) return said_swing(f);
+        }
         const u8 packed = info().attack_swing;
         return {static_cast<u8>(packed >> proto::gen::kSwingTypeShift), static_cast<u8>(packed & proto::gen::kSwingTicksMask)};
+    }
+
+    // getInteractAnimation: INTERACT_ANIMATION - how it swings where a use of this came to something. (No item says another than
+    // the default of itself: gen.py looks.)
+    proto::Swing interact_swing() const {
+        if (LIKELY(!has_patch())) return {};  // (nor has a hand whose last one was used up what that one said)
+        return said_swing(patches().find(patch_, component::kInteractAnimation));
     }
 
     // BundleContents.getSelectedItemIndex: which of the stacks in this bundle its holder's wheel has picked, -1 for none
@@ -182,6 +192,12 @@ class ItemStack {
     }
 
   private:
+    static proto::Swing said_swing(const Patches::Found& f) {  // the default, where it says nothing
+        if (f.state != Patches::State::kSet) return {};
+        proto::Reader in(f.value);
+        const u8 type = static_cast<u8>(in.varint());
+        return {type, in.varint()};
+    }
     static constexpr u32 kDamageBits = world::item_flag::kHasMaxDamage | world::item_flag::kHasDamage;
     static u32 varint_of(const Patches::Found& f) {
         u32 v = 0;

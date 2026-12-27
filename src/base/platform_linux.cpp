@@ -8,6 +8,7 @@
 #include <sched.h>
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -93,6 +94,10 @@ void remove_file(const char* path) { ::unlink(path); }
 std::string file_error() { return std::strerror(errno); }
 bool file_missing() { return errno == ENOENT; }
 bool file_taken() { return errno == EEXIST; }
+
+bool protect_pages(void* at, usize bytes, bool writable) {
+    return ::mprotect(at, bytes, writable ? PROT_READ | PROT_WRITE : PROT_READ) == 0;
+}
 
 // ---------------------------------------------------------------------------- threads
 

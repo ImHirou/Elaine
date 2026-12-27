@@ -44,12 +44,21 @@ bool has_tool(const ItemStack& stack);
 float mining_speed(const ItemStack& stack, u32 block);
 // Item.isCorrectToolForDrops: what the first rule that says so and names the block says.
 bool correct_for_drops(const ItemStack& stack, u32 block);
+// What it costs to answer those two and mining_wear of a stack whose patch has a TOOL that has not been gone through yet, in
+// bytes copied (Game::admit_copy); 0: nothing, as of every tool of an item's own. A client has as many tools as it likes, of 64
+// KB each, and asks for another with every packet.
+u64 patched_tool_to_make(const ItemStack& stack);
+inline u64 tool_to_make(const ItemStack& stack) { return LIKELY(!stack.has_patch()) ? 0 : patched_tool_to_make(stack); }
 // Item.canDestroyBlock: a tool that is a weapon breaks no block in the hand of one who breaks
 // them at once (`instabuild`) - and DebugStickItem breaks none in anybody's.
 bool can_destroy_block(const ItemStack& stack, bool instabuild);
 // Item.mineBlock and ShearsItem.mineBlock: what breaking this block wears off the stack
 // (hurtAndBreak's amount); 0: nothing.
 i32 mining_wear(const ItemStack& stack, u32 block);
+
+// ItemStack.get(BLOCK_TRANSFORMER), as world::block_transform takes it - one more than its number in minecraft:block_transformer
+// -; 0: it has none. (Of one that a pack adds there are no rows: it transforms nothing.)
+u32 transformer_of(const ItemStack& stack);
 
 // ItemStack.getMaxDamage / getDamageValue / isBroken.
 i32 max_damage(const ItemStack& stack);

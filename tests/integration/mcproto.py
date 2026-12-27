@@ -212,7 +212,7 @@ MINDS = _minds()                                          # ["kArmadillo", "kBla
 
 def load_item_table() -> dict[str, dict]:
     """{'diamond_helmet': {'max_stack': 1, 'equip_sound': 68, 'equip_slot': 5, ...}} from the generated kItems table."""
-    text = (_gen_dir() / "block_tables.hpp").read_text()
+    text = (_gen_dir() / "live_tables.inc").read_text()   # (a data pack may change it)
     body = re.search(r"ItemInfo kItems\[\d+\] = \{\n(.*?)\n\};", text, re.S).group(1)
     out = {}
     for m in re.finditer(r"\{(\d+), (\d+), (\d+), 0x([0-9A-F]+), (\d+), 0x([0-9A-F]+), (\d+), (\d+), (\d+), item_kind::(\w+)\},  // (\w+)",
@@ -896,6 +896,7 @@ class Client:
         self.state_id = 0                      # of the last container packet
         self.held_slot = None                  # from set_held_slot
         self.menu_log: list[tuple] = []        # (packet name, details) in arrival order
+        self.registries: dict[str, list] = {}  # what it was told of as it was configured: the names of each, by their numbers
         self.sounds: list[tuple] = []          # (sound id, source, (x, y, z), volume, pitch)
         # ...but for what a mob says now and then by itself (Mob.playAmbientSound: a draw a tick), which is here:
         # a scenario that lists the sounds it expects is not asked to expect those.
@@ -1393,7 +1394,7 @@ class Client:
             self.post_effect_log.append(self.post_effects)
         elif name == "show_dialog":                     # a holder: an id of minecraft:dialog + 1, or 0 and a tag
             holder = r.varint()
-            self.dialog = DIALOG_NAMES[holder - 1] if holder else r.nbt()
+            self.dialog = self.told_names("minecraft:dialog", DIALOG_NAMES)[holder - 1] if holder else r.nbt()
             assert holder or isinstance(self.dialog, dict), self.dialog
             self.dialog_log.append(self.dialog)
         elif name == "clear_dialog":
@@ -1563,6 +1564,10 @@ class Client:
     def mark_chat_read(self) -> None:
         """Everything in self.chat has been looked at: recv_pending_chat() begins after it."""
         self._chat_read = len(self.chat)
+
+    def told_names(self, registry: str, of_the_jar: list | None = None) -> list:
+        """The names of a registry by the numbers this client was told of them in; those of the jar if it was told nothing."""
+        return self.registries.get(registry) or of_the_jar or []
 
     def said(self, since: int = 0) -> list:
         """The system messages in self.chat[since:], without the ones about who came and went."""
@@ -1988,7 +1993,7 @@ class Client:
     def configure(self, view_distance: int = 10, known_packs: list | None = None, chat: int = 0) -> dict:
         """Run the configuration phase. Returns what the server sent. `chat`: ChatVisiblity - 0
         everything, 1 system messages only, 2 nothing."""
-        cfg: dict = {"registries": {}, "tags": None}
+        cfg: dict = {"registries": {}, "values": {}, "tags": None}
         r = self.expect("custom_payload")
         assert r.str() == "minecraft:brand"
         cfg["brand"] = r.str()
@@ -2009,9 +2014,10 @@ class Client:
         while True:
             got, r = self.recv()
             if got == "registry_data":
-                key, entries = read_once(_read_registry, r)
+                key, entries, values = read_once(_read_registry, r)
                 assert key not in cfg["registries"], f"{key} sent twice"
-                cfg["registries"][key] = entries
+                cfg["registries"][key], cfg["values"][key] = entries, values
+                self.registries[key] = entries
             elif got == "update_tags":
                 cfg["tags"] = self.tags = read_once(read_tags, r)
             elif got == "finish_configuration":
@@ -2039,14 +2045,20 @@ def read_tags(r) -> dict:
     return tags
 
 
-def _read_registry(r: Reader) -> tuple[str, list]:
-    """registry_data: the registry, and its entries by name - each without its value, which is the client's own (select_known_packs)."""
+def _read_registry(r: Reader) -> tuple[str, list, dict]:
+    """registry_data: the registry, its entries by name, and what they are - of those that the client has not itself (select_known_packs):
+    what a data pack has brought, or has put in the place of one of the jar's."""
     key = r.str()
-    entries = []
+    entries, values = [], {}
     for _ in range(r.varint()):
-        entries.append(r.str())
-        assert not r.bool(), f"{key}: unexpected inline NBT"
-    return key, entries
+        name = r.str()
+        assert name not in entries, f"{key}: {name} twice"
+        entries.append(name)
+        if r.bool():
+            values[name] = r.nbt()
+    unknown = [name for name in entries if name not in values and not name.startswith("minecraft:")]
+    assert not unknown, f"{key}: what {unknown} are nobody has said, and no client has them"
+    return key, entries, values
 
 
 # ----------------------------------------------------------------------------- what is kept of what players did
@@ -2578,6 +2590,25 @@ def _condition(r: Reader):         # KineticWeapon.Condition: for how many ticks
     return r.varint(), r.f32(), r.f32()
 
 
+def _resolvable(value):            # ResolvableInt, ResolvableFloat: a number, or the name of one
+    return lambda r: value(r) if r.bool() else r.str()
+
+
+def _block_predicate(r: Reader) -> tuple:
+    """BlockPredicate.STREAM_CODEC: blocks, properties, a part of a tag, components as they are. (Of tests of components there are none here.)"""
+    def limit():
+        return r.str() if r.bool() else None
+    blocks = _holder_set(r) if r.bool() else None
+    state = {r.str(): r.str() if r.bool() else (limit(), limit()) for _ in range(r.varint())} if r.bool() else None
+    tag = r.nbt() if r.bool() else None
+    exact = {}
+    for _ in range(r.varint()):
+        name = _COMPONENT_NAME[r.varint()]
+        exact[name] = COMPONENT_READERS[name](r)
+    assert r.varint() == 0, "tests of components"
+    return blocks, state, tag, exact
+
+
 def _optional(r: Reader, value):
     """ByteBufCodecs.optional: a flag, and the value where it is set."""
     return value(r) if r.bool() else None
@@ -2633,6 +2664,16 @@ COMPONENT_READERS = {
                                  _optional(r, _holder_set), _optional(r, _sound_event), _optional(r, _sound_event)),
     "kDeathProtection": _consume_effects,
     "kRepairable": _holder_set,
+    "kMobVisibility": lambda r: (_holder_set(r), r.f32()),
+    "kUseEffects": lambda r: (r.bool(), r.bool(), r.f32()),             # whether its user sprints, is heard, and how fast it goes
+    "kAttackAnimation": lambda r: (r.varint(), r.varint()),             # none, a whack or a stab, for so many ticks
+    "kInteractAnimation": lambda r: (r.varint(), r.varint()),
+    "kCompostable": _resolvable(Reader.i32),
+    "kCookingFuel": lambda r: (_resolvable(Reader.i32)(r), _resolvable(Reader.f32)(r)),
+    "kBrewingFuel": lambda r: (_resolvable(Reader.i32)(r), _resolvable(Reader.f32)(r)),
+    "kCanBreak": lambda r: [_block_predicate(r) for _ in range(r.varint())],
+    "kCanPlaceOn": lambda r: [_block_predicate(r) for _ in range(r.varint())],
+    "kBlockTransformer": lambda r: r.varint(),
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off
@@ -2755,6 +2796,16 @@ def _read_recipes(r: Reader) -> tuple[dict, list]:
         assert display == SLOT_DISPLAY_ITEM_STACK, f"slot display {display} is not known to the test client"
         cuts.append((ingredient, (r.varint(), r.varint(), _read_patch(r))))
     return sets, cuts
+
+
+def _read_sound(r: Reader):
+    """Holder<SoundEvent>: a registry id + 1, or 0 and the event itself (its name, and a range if it has a fixed one) - then the sound is
+    listed by its name, or by (name, range)."""
+    holder = r.varint()
+    if holder:
+        return holder - 1
+    sound = r.str()
+    return (sound, r.f32()) if r.bool() else sound
 
 
 def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
@@ -2937,26 +2988,18 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         assert r.varint() < 3, "a RandomizationType there is none of"
         r.done()
     elif name == "sound":
-        # Holder<SoundEvent>: a registry id + 1, or 0 and the event itself (its name, and a
-        # range if it has a fixed one) - then the sound is listed by its name, or by (name, range).
-        holder = r.varint()
-        sound = holder - 1
-        if holder == 0:
-            sound = r.str()
-            if r.bool():
-                sound = (sound, r.f32())
+        sound = _read_sound(r)
         heard = (sound, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32())
         (self.ambient_sounds if sound in AMBIENT_SOUNDS else self.step_sounds if sound in STEP_SOUNDS else self.sounds).append(heard)
         self.heard.append(heard)
         r.i64()  # seed
     elif name == "sound_entity":
-        # ClientboundSoundEntityPacket: the holder as above (only sounds of the registry are sent so), the source,
-        # the entity's id, volume, pitch, seed. The client plays nothing for an entity it does not know.
-        holder = r.varint()
-        assert holder > 0, "an entity's sound that is no registry's"
+        # ClientboundSoundEntityPacket: the holder, the source, the entity's id, volume, pitch, seed. The client plays nothing for
+        # an entity it does not know.
+        sound = _read_sound(r)
         source, entity = r.varint(), r.varint()
         assert entity == self.entity_id or entity in self.entities, f"a sound of entity {entity}, which was never shown"
-        self.entity_sounds.append((holder - 1, source, entity, r.f32(), r.f32()))
+        self.entity_sounds.append((sound, source, entity, r.f32(), r.f32()))
         r.i64()  # seed
         r.done()
     elif name == "commands":

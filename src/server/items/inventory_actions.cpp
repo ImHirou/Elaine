@@ -400,8 +400,8 @@ void Game::apply_effects(u32 pi) {
         switch (fx.kind) {
             case Effect::kDrop: drop(pi, std::move(fx.stack), fx.thrown, fx.predicted); break;
             case Effect::kEquipSound:
-                play_sound(fx.stack.empty() ? item::Sound::of(fx.value) : item::equip_sound(fx.stack), cb::Sound::kSourcePlayers,
-                           ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f);
+                play_sound(fx.stack.empty() ? item::Sound::of(fx.value) : item::equip_sound(fx.stack), pi,
+                           cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f);
                 break;
             case Effect::kEquipped: game_event_of(fx.value ? events::kEquip : events::kUnequip, pi); break;
             case Effect::kInventorySlot:
@@ -614,6 +614,12 @@ bool Game::swing(u32 row, u32 hand, proto::Swing how, bool to_self) {
     if (to_others) tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
     if (to_self) out(row).append(scratch_.data, scratch_.len);
     return true;
+}
+
+// "if (swing(hand, animation, sendToSwingingEntity)) resetAttackStrengthTicker()": what a use swings the arm by, a hit right
+// behind it is as weak as one behind a hit.
+void Game::swing_for_use(u32 pi, u32 hand, proto::Swing how, bool to_self) {
+    if (swing(pi, hand, how, to_self)) players_[pi].attack_reset = players_[pi].ticks;
 }
 
 // The last swing of a tick that held more of them than are told as they come.

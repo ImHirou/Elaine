@@ -18,6 +18,7 @@
 #include <cmath>
 
 #include "item/codec.hpp"
+#include "item/using.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
@@ -282,7 +283,8 @@ Game::Used Game::use_shelf(u32 pi, BlockPos pos, BlockState state, const BlockIn
     // (ShelfBlockEntity.setChanged - of a swap of nothing with nothing too - with ITEM_INTERACT_FINISH: "newInventoryItem
     // .has(USE_EFFECTS) && !newInventoryItem.get(USE_EFFECTS).interactVibrations() ? null : ..", so of an empty hand as well.)
     world_.mark_dirty(pos.x, pos.z);
-    if (const ItemStack& now = p.menu.inv.selected_item(); UNLIKELY(listeners_.any()) && (now.empty() || !used_unheard(now)))
+    if (const item::UseEffects now = item::use_effects_of(p.menu.inv.selected_item());
+        UNLIKELY(listeners_.any()) && !(now.is && !now.vibrates))
         game_event(events::kItemInteractFinish, pos, kNone, state);
     container_changed(pos);
     if (!removed.empty()) {

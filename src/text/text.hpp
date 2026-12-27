@@ -126,6 +126,11 @@ class Text {
     }
 
     // ---- style (MutableComponent.withStyle)
+    // ...of one that is a tag already (type, payload), as text::transcode_style wrote it: whatever it says.
+    Text& style(std::span<const u8> tag) & {
+        style_.assign(tag.begin(), tag.end());
+        return *this;
+    }
     Text& color(Color c) & {
         color_ = c;
         rgb_ = -1;
@@ -253,7 +258,7 @@ class Text {
     std::vector<Arg> args_;
     std::vector<Text> extra_;
     std::vector<Text> hover_text_;
-    std::vector<u8> raw_, hover_components_;
+    std::vector<u8> raw_, hover_components_, style_;
 };
 
 // The en_us text of a translation key; the key itself where there is none (Language.getOrDefault).

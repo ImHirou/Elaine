@@ -1,0 +1,8 @@
+{
+  "trades": [
+    "probe_trades:level_4",
+    "probe_trades:weaponsmith"
+  ],
+  "amount": 5,
+  "random_sequence": "probe_trades:one"
+}

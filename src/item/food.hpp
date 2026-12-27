@@ -150,27 +150,35 @@ bool is_bookshelf_book(u32 item);  // #bookshelf_books
 bool is_beacon_payment(u32 item);  // #beacon_payment_items
 bool is_lectern_book(u32 item);    // #lectern_books
 bool is_cart_fuel(u32 item);       // #furnace_minecart_fuel
-// ItemStack.get(DataComponents.BREWING_FUEL): the brews one of it is good for (BrewingFuel.uses), 0 for what is no
-// fuel to a brewing stand. (Its speed is one: mcgen holds every fuel to that.)
+// BREWING_FUEL of an item's own: the brews one of it is good for (BrewingFuel.uses), 0 for what is no fuel to a brewing stand.
+// (Its speed is one: mcgen holds every fuel to that.) What a patch says instead, and whether there is one at all.
 u32 brewing_fuel(const ItemStack& stack);
+bool said_brewing_fuel(const ItemStack& stack, Resolvable& uses, Resolvable& speed);
+bool is_brewing_fuel(const ItemStack& stack);
+// COMPOSTABLE, and whether there is one. Of an item's own it is the chance of a hundred that one of it is a layer - and always
+// one, in a composter that is empty -; what a patch says is another number of layers (`layers`): true, it says one.
+bool compostable(const ItemStack& stack);
+bool said_compostable(const ItemStack& stack, Resolvable& layers);
 bool douses_campfires(u32 item);  // #douses_campfires
 // JukeboxSong.fromStack: the song of the stack's jukebox_playable - its id in minecraft:jukebox_song - with how
 // long it is (lengthInTicks) and what a comparator reads of it; false: the stack has none.
 struct Song {
     u32 id = 0, ticks = 0, comparator = 0;
     // JukeboxSong.hasFinished: twenty ticks after its end (SONG_END_PADDING_TICKS).
-    bool finished(i64 elapsed) const { return elapsed >= static_cast<i64>(ticks) + 20; }
+    // ("ticksElapsed >= (long) (lengthInTicks() + 20)": of the longest there may be that is less than nothing.)
+    bool finished(i64 elapsed) const { return elapsed >= java_add(static_cast<i32>(ticks), 20); }
 };
 bool song_of(const ItemStack& stack, Song& out);
 Song song_by_id(u32 id);  // (of an id song_of gave)
 // ItemStack.get(DataComponents.INSTRUMENT): what a goat's horn sounds like, how far, and how long it is held up for it - and may
-// not be played again. Null: the stack has none. (Its durability_damage is none: gen_food.py holds every instrument to that.)
+// not be played again. False: the stack has none.
 struct Instrument {
-    u32 sound = 0;  // a sound_event id
-    u32 ticks = 0;  // Mth.floor(useDuration * 20.0f)
+    u32 sound = 0;  // proto/sounds.hpp
+    i32 ticks = 0;  // Mth.floor(useDuration * 20.0f)
     float range = 0.0f;
+    i32 wear = 0;  // durabilityDamage
 };
-const Instrument* instrument_of(const ItemStack& stack);
+bool instrument_of(const ItemStack& stack, Instrument& out);
 // "Block.byItem(item) instanceof ShulkerBoxBlock": what BlockItem.canFitInsideContainerItems says no for, and what
 // a shulker box takes through no face.
 bool is_shulker_box(u32 item);

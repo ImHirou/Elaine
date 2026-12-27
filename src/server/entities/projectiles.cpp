@@ -26,6 +26,7 @@
 #include "item/ammo.hpp"
 #include "item/codec.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
@@ -1128,16 +1129,18 @@ bool Game::shot_may_interact(u32 slot, BlockPos pos) {
 // Projectile.mayBreak: what is in the type tag #impact_projectiles - an arrow, a trident, a snowball, an egg, a fireball, a wind
 // charge, a rocket; no pearl, no bottle, and no shulker's bullet -, by the rule projectiles_can_break_blocks,
 // and by canBreakBlockInAdventureMode: a player's who is no adventurer, or nobody's where a player that is new would be none
-// ("level.getServer().getDefaultGameType()": /defaultgamemode's). A mob's breaks nothing. (Unless its stack had a
-// `can_break` that names the block, which no projectile keeps here.)
-bool Game::shot_may_break(u32 slot) {
+// ("level.getServer().getDefaultGameType()": /defaultgamemode's). Anybody else's breaks what the CAN_BREAK of its stack names: an
+// arrow's, which has it from there (AbstractArrow's applyComponentsFromItemStack), and no other's.
+bool Game::shot_may_break(u32 slot, BlockPos pos) {
     if (!projectiles_can_break_blocks_) return false;
     const u8 kind = shots_[slot].kind;
     if (!arrow_kind(kind) && kind != kShotSnowball && kind != kShotEgg && !hurting_kind(kind) && kind != kShotRocket)
         return false;
     const u32 owner = shot_owner(slot);
-    if (owner == kNone) return default_mode_ != GameType::kAdventure;
-    return owner < players_.size() && players_[owner].mode != GameType::kAdventure;
+    if (owner == kNone ? default_mode_ != GameType::kAdventure
+                       : owner < players_.size() && players_[owner].mode != GameType::kAdventure)
+        return true;
+    return arrow_kind(kind) && Tables::names_block(*this, ents_.item[ents_.by_slot(slot)], item::component::kCanBreak, pos);
 }
 
 // BlockState.onProjectileHit, of the classes that have one and are ported: a target gives a signal - the nearer
@@ -1174,11 +1177,14 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             break;
         }
         case block_kind::kTnt: {
-            // TntBlock.onProjectileHit -> prime(level, pos, owner, the arrow's stack): not by an adventurer's - no
-            // stack has a can_break here - "level.removeBlock(pos, false)".
+            // TntBlock.onProjectileHit -> prime(level, pos, owner, the arrow's stack): of an adventurer's only what that
+            // names - "level.removeBlock(pos, false)".
             const u32 owner = shot_owner(slot);
             const bool adventurer = owner < players_.size() && players_[owner].mode == GameType::kAdventure;
-            if (!burns || adventurer || !shot_may_interact(slot, pos)) break;
+            if (!burns || !shot_may_interact(slot, pos)) break;
+            if (adventurer && !(arrow_kind(s.kind) &&
+                                Tables::names_block(*this, ents_.item[ents_.by_slot(slot)], item::component::kCanBreak, pos)))
+                break;
             if (prime_tnt(pos, 80, true, owner)) set_block(pos, world::kAir);
             break;
         }
@@ -1194,7 +1200,8 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             break;
         // ChorusFlowerBlock.onProjectileHit: "mayInteract && mayBreak" - "destroyBlock(pos, true)".
         case block_kind::kChorusFlower:
-            if (shot_may_interact(slot, pos) && shot_may_break(slot)) break_block(pos, true, kUpdateLimit, ents_.by_slot(slot));
+            if (shot_may_interact(slot, pos) && shot_may_break(slot, pos))
+                break_block(pos, true, kUpdateLimit, ents_.by_slot(slot));
             break;
         case block_kind::kBuddingAmethyst:
         case block_kind::kAmethystCluster: amethyst_chimes(pos); break;
@@ -1203,7 +1210,7 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             break;  // server/blocks/dripleaf.cpp
         // DecoratedPotBlock.onProjectileHit: "mayInteract && mayBreak".
         case block_kind::kDecoratedPot:
-            if (shot_may_interact(slot, pos) && shot_may_break(slot)) pot_shot(state, pos, ents_.by_slot(slot));
+            if (shot_may_interact(slot, pos) && shot_may_break(slot, pos)) pot_shot(state, pos, ents_.by_slot(slot));
             break;  // server/blocks/decorated_pots.cpp
         // SpeleothemBlock.onProjectileHit: "mayInteract && mayBreak && projectile instanceof ThrownTrident &&
         // projectile.getDeltaMovement().length() > 0.6" - "level.destroyBlock(pos, true)".
@@ -1211,7 +1218,7 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             const u32 row = ents_.by_slot(slot);
             const double x = ents_.vx[row], y = ents_.vy[row], z = ents_.vz[row];
             if (s.kind == kShotTrident && std::sqrt(x * x + y * y + z * z) > 0.6 && shot_may_interact(slot, pos) &&
-                shot_may_break(slot))
+                shot_may_break(slot, pos))
                 break_block(pos, true);
             break;
         }
@@ -1406,12 +1413,12 @@ void Game::arrow_killed(u32 slot, u32 owner, entity::Handle target, u32 type) {
     const bool pierces = UNLIKELY(s.pierced != kNone);
     if (killed && pierces) pierced_[s.pierced].killed = type;  // (this one: the last that was entered)
     if (!(killed || pierces) || owner >= players_.size() || !Criteria::heard(*this, owner, trigger::kKilledByArrow)) return;
-    std::vector<u32> victims;
+    std::vector<Criteria::Victim> victims;  // (each with its row while it still lies there)
     if (pierces) {
         for (u32 i = s.pierced; i != kNone; i = pierced_[i].next)
-            if (pierced_[i].killed != kNone) victims.push_back(pierced_[i].killed);
+            if (pierced_[i].killed != kNone) victims.push_back({pierced_[i].killed, ents_.resolve(pierced_[i].who)});
     } else {
-        victims.push_back(type);
+        victims.push_back({type, victim});
     }
     const ItemStack weapon = s.weapon;
     Criteria::killed_by_arrow(*this, owner, victims, weapon.empty() ? nullptr : &weapon);

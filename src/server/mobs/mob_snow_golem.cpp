@@ -69,7 +69,7 @@ void Game::snow_golem_throw(MobTick& t, u32 target) {
 // in says otherwise (EnvironmentAttributeReader.getValue: BiomeManager.getNoiseBiomeAtPosition, by Mth.floor of each).
 // Every biome that says it says yes (gen_mobs checks), so either is enough.
 bool Game::snow_golem_melts(u32 row) const {
-    if (type_of(kDimensions[dimension_]).snow_golem_melts) return true;
+    if (dim_type_.snow_golem_melts) return true;
     const u16 biome = noise_biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
     bool melts = false;
     for (const u16 b : gen::mobs::kSnowGolemMeltsBiomes) melts |= b == biome;

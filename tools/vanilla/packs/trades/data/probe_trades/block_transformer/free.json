@@ -1,0 +1,33 @@
+[
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "volume_match",
+            "min": [
+              0,
+              1,
+              0
+            ],
+            "max": [
+              1,
+              1,
+              1
+            ],
+            "match": {
+              "type": "unobstructed"
+            }
+          },
+          "then": {
+            "id": "gold_block"
+          }
+        }
+      ],
+      "fallback": {
+        "id": "iron_block"
+      }
+    }
+  }
+]

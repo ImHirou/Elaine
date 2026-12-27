@@ -2,10 +2,12 @@
 #include "server/packs/reading.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "base/log.hpp"
 #include "proto/gen/current.hpp"
+#include "server/packs/told.hpp"
 
 namespace server::packs {
 
@@ -28,6 +30,34 @@ void Problems::wrong(std::string_view folder, std::string_view what) {
     Wrong& w = all_.emplace_back();
     w.folder = folder, w.what = what;
     LOG_ERROR("Registry loading errors: in registry minecraft:%s: %s", w.folder.c_str(), w.what.c_str());
+}
+
+void Reading::not_empty(std::string_view folder) const {
+    const proto::reg::Registry* const of = proto::reg::registry_named(folder);
+    if (of && proto::reg::to_draw(*of) == 0)
+        problems.wrong(folder, "Registry must be non-empty: minecraft:" + std::string(folder));
+}
+
+bool Reading::tells(std::string_view folder) const {
+    const proto::reg::Registry* const of = told ? proto::reg::registry_named(folder) : nullptr;
+    return of && of->told;
+}
+bool Reading::tell(std::string_view folder, std::string_view id, const Buffers& b, std::string& why) const {
+    if (b.said.len != 0) return told->keep(folder, id, {b.said.data, b.said.len}, why);
+    // (Nobody has said it otherwise: as it stands in the file.)
+    return same_to_a_client(b.doc.root(), why) && told->keep(folder, id, {b.tag.data, b.tag.len}, why);
+}
+
+bool same_to_a_client(nbt::Tag tag, std::string& why) {
+    if ((tag.type == nbt::kFloat || tag.type == nbt::kDouble) && !(std::fabs(tag.as_double()) < 2147483648.0))
+        return why = "A number is too large to be told to a client: " + std::to_string(tag.as_double()), false;
+    if (tag.type == nbt::kCompound)
+        for (const nbt::Tag e : tag.entries())
+            if (!same_to_a_client(e, why)) return false;
+    if (tag.type == nbt::kList)
+        for (const nbt::Tag e : tag.elements())
+            if (!same_to_a_client(e, why)) return false;
+    return true;
 }
 
 bool Reading::read(const Resources::Resource& file, Buffers& b, std::string& why) const {

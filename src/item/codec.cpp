@@ -276,6 +276,8 @@ u32 registry_of(u32 type) {
         case component::kCatVariant: return reg::cat_variant::kRegistry;
         case component::kCatSoundVariant: return reg::cat_sound_variant::kRegistry;
         case component::kProvidesPotteryPattern: return reg::decorated_pot_pattern::kRegistry;
+        case component::kDamageType: return reg::damage_type::kRegistry;
+        case component::kBlockTransformer: return reg::block_transformer::kRegistry;
         default: return kNoRegistry;
     }
 }
@@ -355,11 +357,7 @@ void patch_wire_to(Reader& in, nbt::Writer& w) {
     const u32 added = in.varint(), removed = in.varint();
     for (u32 i = 0; i < added; ++i) {
         const u32 type = in.varint();
-        if (type == component::kAdditionalTradeCost || type == component::kMapPostProcessing) {
-            in.varint();  // no Codec: no part of a tag
-        } else if (type != component::kCreativeSlotLock) {
-            to(type, in, w, component::kNames[type]);
-        }
+        to(type, in, w, component::kNames[type]);
     }
     for (u32 i = 0; i < removed; ++i) {
         std::string key = "!";
@@ -1063,9 +1061,7 @@ void consume_effects_to(Reader& in, nbt::Writer& w, std::string_view name) {
 
 // An optional sound of a record (SoundEvent.CODEC.optionalFieldOf(key)), and back.
 Verdict optional_sound_from(Tag record, std::string_view key, Out& out) {
-    const Tag t = record.get(key);
-    out.u8v(static_cast<bool>(t));
-    return t ? sound_from(t, out) : kOk;
+    return maybe(record.get(key), out, [](Tag t, Out& to) { return sound_from(t, to); });
 }
 void optional_sound_to(Reader& in, nbt::Writer& w, std::string_view key) {
     if (in.u8v()) sound_to(in, w, key);
@@ -1089,12 +1085,126 @@ bool as_ever(Reader& in, std::span<const u8> otherwise) {
     return true;
 }
 
+// ResolvableInt.CODEC, ResolvableFloat.CODEC (`whole`: the first): a number, or a name.
+bool resolvable_from(Tag t, bool whole, Out& out) {
+    i32 number;
+    float v;
+    std::string name;
+    if (whole ? as_int(t, number) : as_float(t, v)) {
+        out.u8v(1);
+        out.be32(whole ? static_cast<u32>(number) : std::bit_cast<u32>(v));
+        return true;
+    }
+    if (!as_identifier(t, name)) return false;
+    out.u8v(0);
+    out.str(name);
+    return true;
+}
+void resolvable_to(Reader& in, nbt::Writer& w, std::string_view key, bool whole) {
+    if (!in.u8v())
+        w.put_string(key, take_str(in));
+    else if (whole)
+        w.put_int(key, static_cast<i32>(in.be32()));
+    else
+        w.put_float(key, in.f32());
+}
+
 // AttackRange.CODEC, in the order of its StreamCodec: what each of the six is called, and what it is where nothing is said.
 constexpr struct {
     std::string_view name;
     float otherwise;
 } kReaches[] = {{"min_reach", 0.0f},          {"max_reach", 3.0f},     {"min_creative_reach", 0.0f},
                 {"max_creative_reach", 5.0f}, {"hitbox_margin", 0.3f}, {"mob_factor", 1.0f}};
+
+// AdventureModePredicate.CODEC (ExtraCodecs.compactListCodec): one BlockPredicate, or a list of some.
+Verdict block_predicate_from(Tag t, Out& out) {
+    if (t.type != nbt::kCompound) return kBad;
+    const Tag state = t.get("state"), components = t.get("components"), tests = t.get("predicates");
+    if (const Verdict v = maybe(t.get("blocks"), out,
+                                [](Tag of, Out& to) { return holders_from(of, to, "minecraft:block", world::find_block); });
+        v != kOk)
+        return v;
+    const Verdict properties = maybe(state, out, [](Tag all, Out& to) {
+        if (all.type != nbt::kCompound) return kBad;
+        return all_of(all.entries(), to, [](Tag e, Out& one) {  // Codec.unboundedMap
+            one.str(nbt::to_utf8(e.name()));
+            std::string value;
+            const bool exact = as_string(e, value);
+            one.u8v(exact);
+            if (exact) {
+                one.str(value);
+                return kOk;
+            }
+            if (e.type != nbt::kCompound) return kBad;
+            for (const char* const end : {"min", "max"}) {
+                const Verdict v = maybe(e.get(end), one, [](Tag limit, Out& at) {
+                    std::string text;
+                    if (!as_string(limit, text)) return kBad;
+                    at.str(text);
+                    return kOk;
+                });
+                if (v != kOk) return v;
+            }
+            return kOk;
+        });
+    });
+    if (properties != kOk) return properties;
+    if (const Verdict v = maybe(t.get("nbt"), out, [](Tag tag, Out& to) { return from(component::kCustomData, tag, to); });
+        v != kOk)
+        return v;  // TagParser.LENIENT_CODEC
+    if (components && components.type != nbt::kCompound) return kBad;
+    if (components && components.size() != 0 && patch_depth == kMaxPatchDepth) return kNotRead;
+    if (tests && tests.type != nbt::kCompound) return kBad;
+    if (tests && tests.size() != 0) return kNotRead;
+    const InPatch deeper;
+    if (!components) {
+        out.varint(0);
+    } else if (const Verdict v = all_of(components.entries(), out,
+                                        [](Tag e, Out& to) {
+                                            const u32 type = find_component(nbt::to_utf8(e.name()));
+                                            if (type == kNoComponent || transient(type)) return kBad;
+                                            to.varint(type);
+                                            return from(type, e, to);
+                                        });
+               v != kOk) {
+        return v;
+    }
+    out.varint(0);  // (tests)
+    return kOk;
+}
+// ...the entries of one, into the compound that is open.
+void block_predicate_to(Reader& in, nbt::Writer& w) {
+    if (in.u8v()) holders_to(in, w, "blocks", world::block_name);
+    if (in.u8v()) {
+        w.begin_compound("state");
+        for (u32 n = in.varint(); n > 0; --n) {
+            const std::string name(take_str(in));
+            if (in.u8v()) {
+                w.put_string(name, take_str(in));
+                continue;
+            }
+            w.begin_compound(name);
+            for (const char* const end : {"min", "max"})
+                if (in.u8v()) w.put_string(end, take_str(in));
+            w.end_compound();
+        }
+        w.end_compound();
+    }
+    if (in.u8v()) {
+        const Stored t = take_tag(in);
+        w.put_raw("nbt", passed_on(t.type), t.payload);
+    }
+    if (const u32 n = in.varint()) {
+        w.begin_compound("components");
+        for (u32 i = 0; i < n && in.ok; ++i) {
+            const u32 type = in.varint();
+            if (type >= component::kCount) return;  // (never so: t_block_predicates)
+            to(type, in, w, component::kNames[type]);
+        }
+        w.end_compound();
+    }
+    in.varint();  // (no tests: t_block_predicates)
+}
 
 Verdict from(u32 type, Tag t, Out& out) {
     if (const u32 registry = registry_of(type); registry != kNoRegistry || type == component::kVillagerVariant) {
@@ -1320,12 +1430,6 @@ Verdict from(u32 type, Tag t, Out& out) {
             }
             return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
         }
-        case component::kDamageType: {  // RegistryCodecs.holder: a name
-            u32 which;
-            if (!as_entry(t, reg::damage_type::names(), which)) return kBad;
-            out.varint(which);
-            return kOk;
-        }
         case component::kAttackRange: {
             if (t.type != nbt::kCompound) return kBad;
             for (const auto& reach : kReaches) {
@@ -1353,18 +1457,19 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.varint(static_cast<u32>(again));
             out.varint(static_cast<u32>(delay));
             for (const std::string_view name : kConditions) {
-                const Tag c = t.get(name);
-                out.u8v(static_cast<bool>(c));
-                if (!c) continue;
-                i32 ticks;
-                float speed, relative;
-                if (c.type != nbt::kCompound || !as_int(c.get("max_duration_ticks"), ticks) ||
-                    !optional(c, "min_speed", speed, 0.0f, as_float) ||
-                    !optional(c, "min_relative_speed", relative, 0.0f, as_float))
-                    return kBad;
-                out.varint(static_cast<u32>(ticks));
-                out.be32(std::bit_cast<u32>(speed));
-                out.be32(std::bit_cast<u32>(relative));
+                const Verdict v = maybe(t.get(name), out, [](Tag c, Out& to) {
+                    i32 ticks;
+                    float speed, relative;
+                    if (c.type != nbt::kCompound || !as_int(c.get("max_duration_ticks"), ticks) ||
+                        !optional(c, "min_speed", speed, 0.0f, as_float) ||
+                        !optional(c, "min_relative_speed", relative, 0.0f, as_float))
+                        return kBad;
+                    to.varint(static_cast<u32>(ticks));
+                    to.be32(std::bit_cast<u32>(speed));
+                    to.be32(std::bit_cast<u32>(relative));
+                    return kOk;
+                });
+                if (v != kOk) return v;
             }
             float forward, worth;
             if (!optional(t, "forward_movement", forward, 0.0f, as_float) ||
@@ -1376,9 +1481,8 @@ Verdict from(u32 type, Tag t, Out& out) {
             return optional_sound_from(t, "hit_sound", out);
         }
         case component::kBlocksAttacks: {
-            const auto damages = [&](Tag set) {
-                out.u8v(static_cast<bool>(set));
-                return set ? holders_from(set, out, reg::damage_type::kRegistry) : kOk;
+            const auto damages = [](Tag set, Out& into) {
+                return maybe(set, into, [](Tag of, Out& to) { return holders_from(of, to, reg::damage_type::kRegistry); });
             };
             float delay, scale;
             if (t.type != nbt::kCompound || !optional(t, "block_delay_seconds", delay, 0.0f, as_float) ||
@@ -1390,17 +1494,18 @@ Verdict from(u32 type, Tag t, Out& out) {
                 out.bytes(kTakesAll);
             } else {
                 if (!all.collection()) return kBad;
-                out.varint(all.size());
-                for (const Tag one : all.elements()) {
+                const Verdict v = all_of(all.elements(), out, [&](Tag one, Out& to) {
                     float angle, base, factor;
                     if (one.type != nbt::kCompound || !optional(one, "horizontal_blocking_angle", angle, 90.0f, as_float) ||
                         !as_float(one.get("base"), base) || !as_float(one.get("factor"), factor))
                         return kBad;
-                    out.be32(std::bit_cast<u32>(angle));
-                    if (const Verdict v = damages(one.get("type")); v != kOk) return v;
-                    out.be32(std::bit_cast<u32>(base));
-                    out.be32(std::bit_cast<u32>(factor));
-                }
+                    to.be32(std::bit_cast<u32>(angle));
+                    if (const Verdict of = damages(one.get("type"), to); of != kOk) return of;
+                    to.be32(std::bit_cast<u32>(base));
+                    to.be32(std::bit_cast<u32>(factor));
+                    return kOk;
+                });
+                if (v != kOk) return v;
             }
             if (const Tag wear = t.get("item_damage"); !wear) {
                 out.bytes(kWearsByAll);
@@ -1412,7 +1517,7 @@ Verdict from(u32 type, Tag t, Out& out) {
                     out.be32(std::bit_cast<u32>(v));
                 }
             }
-            if (const Verdict v = damages(t.get("bypassed_by")); v != kOk) return v;
+            if (const Verdict v = damages(t.get("bypassed_by"), out); v != kOk) return v;
             if (const Verdict v = optional_sound_from(t, "block_sound", out); v != kOk) return v;
             return optional_sound_from(t, "disabled_sound", out);
         }
@@ -1420,6 +1525,59 @@ Verdict from(u32 type, Tag t, Out& out) {
             return t.type == nbt::kCompound ? consume_effects_from(t.get("death_effects"), out) : kBad;
         case component::kRepairable:  // {items: a HolderSet}
             return t.type == nbt::kCompound ? holders_from(t.get("items"), out, "minecraft:item", world::find_item) : kBad;
+        case component::kMobVisibility: {
+            float seen;
+            if (t.type != nbt::kCompound || !as_float(t.get("visibility"), seen)) return kBad;
+            if (const Verdict v =
+                    holders_from(t.get("targeting_entity_types"), out, "minecraft:entity_type", world::find_entity_type);
+                v != kOk)
+                return v;
+            out.be32(std::bit_cast<u32>(seen));
+            return kOk;
+        }
+        case component::kUseEffects: {  // (UseEffects.DEFAULT)
+            bool sprint, heard;
+            float speed;
+            if (t.type != nbt::kCompound || !optional(t, "can_sprint", sprint, false, as_bool) ||
+                !optional(t, "interact_vibrations", heard, true, as_bool) ||
+                !optional(t, "speed_multiplier", speed, 0.2f, as_float))
+                return kBad;
+            out.u8v(sprint);
+            out.u8v(heard);
+            out.be32(std::bit_cast<u32>(speed));
+            return kOk;
+        }
+        case component::kAttackAnimation:
+        case component::kInteractAnimation: {  // (SwingAnimation.DEFAULT)
+            u32 how = proto::gen::swing_animation::kDefaultType;
+            i32 ticks;
+            const Tag said = t.type == nbt::kCompound ? t.get("type") : Tag{};
+            if (t.type != nbt::kCompound || (said && !as_enum(said, kSwings, how)) ||
+                !optional(t, "duration", ticks, i32{proto::gen::swing_animation::kDefaultTicks}, as_int))
+                return kBad;
+            out.varint(how);
+            out.varint(static_cast<u32>(ticks));
+            return kOk;
+        }
+        case component::kCompostable: return t.type == nbt::kCompound && resolvable_from(t.get("layers"), true, out) ? kOk : kBad;
+        case component::kCookingFuel:
+            return t.type == nbt::kCompound && resolvable_from(t.get("burn_time"), true, out) &&
+                           resolvable_from(t.get("speed_multiplier"), false, out)
+                       ? kOk
+                       : kBad;
+        case component::kBrewingFuel:
+            return t.type == nbt::kCompound && resolvable_from(t.get("uses"), true, out) &&
+                           resolvable_from(t.get("speed_multiplier"), false, out)
+                       ? kOk
+                       : kBad;
+        case component::kCanBreak:
+        case component::kCanPlaceOn: {
+            if (t.type == nbt::kCompound) {
+                out.varint(1);
+                return block_predicate_from(t, out);
+            }
+            return t.collection() ? all_of(t.elements(), out, [](Tag e, Out& to) { return block_predicate_from(e, to); }) : kBad;
+        }
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -1970,7 +2128,6 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
-        case component::kDamageType: w.put_string(name, reg::damage_type::names()[in.varint()]); break;
         case component::kAttackRange:
             w.begin_compound(name);
             for (const auto& reach : kReaches)
@@ -2042,6 +2199,57 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             holders_to(in, w, "items", world::item_name);
             w.end_compound();
             break;
+        case component::kMobVisibility:
+            w.begin_compound(name);
+            holders_to(in, w, "targeting_entity_types", world::entity_type_name);
+            w.put_float("visibility", in.f32());
+            w.end_compound();
+            break;
+        case component::kUseEffects:
+            w.begin_compound(name);
+            if (in.u8v()) w.put_byte("can_sprint", 1);
+            if (!in.u8v()) w.put_byte("interact_vibrations", 0);
+            put_unless(w, "speed_multiplier", in.f32(), 0.2f);
+            w.end_compound();
+            break;
+        case component::kAttackAnimation:
+        case component::kInteractAnimation:
+            w.begin_compound(name);
+            if (const u32 how = in.varint(); how != proto::gen::swing_animation::kDefaultType) w.put_string("type", kSwings[how]);
+            if (const u32 ticks = in.varint(); ticks != proto::gen::swing_animation::kDefaultTicks)
+                w.put_int("duration", static_cast<i32>(ticks));
+            w.end_compound();
+            break;
+        case component::kCompostable:
+            w.begin_compound(name);
+            resolvable_to(in, w, "layers", true);
+            w.end_compound();
+            break;
+        case component::kCookingFuel:
+            w.begin_compound(name);
+            resolvable_to(in, w, "burn_time", true);
+            resolvable_to(in, w, "speed_multiplier", false);
+            w.end_compound();
+            break;
+        case component::kBrewingFuel:
+            w.begin_compound(name);
+            resolvable_to(in, w, "uses", true);
+            resolvable_to(in, w, "speed_multiplier", false);
+            w.end_compound();
+            break;
+        case component::kCanBreak:
+        case component::kCanPlaceOn: {
+            const u32 n = in.varint();
+            if (n == 1)
+                w.begin_compound(name);
+            else
+                w.begin_list(name, nbt::kCompound, n);
+            for (u32 i = 0; i < n; ++i) {
+                block_predicate_to(in, w);
+                w.end_compound();
+            }
+            break;
+        }
         case component::kWeapon:
             w.begin_compound(name);
             if (const i32 wear = static_cast<i32>(in.varint()); wear != 1) w.put_int("item_damage_per_attack", wear);
@@ -2300,7 +2508,13 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.put_raw(name, t.type, t.payload);
             break;
         }
-        default: DCHECK(false); break;
+        default:
+            // No Codec (transient): it is no part of a tag, nor of a hash - in a stack in a stack, in what a block predicate asks
+            // (DataComponentExactPredicate: "filter(!type.isTransient())"). What there is of it is stepped over all the same, or
+            // what is behind it in the same value would be taken for something else.
+            DCHECK(transient(type));
+            if (skip_value(type, in) != kOk) in.ok = false;
+            break;
     }
 }
 

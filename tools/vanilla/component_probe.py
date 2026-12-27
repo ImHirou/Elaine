@@ -640,6 +640,46 @@ def acting_cases() -> list[tuple]:
     add("repairable: a tag", "kRepairable", varint(0) + utf8("minecraft:planks"))
     add("repairable: two", "kRepairable", varint(3) + varint(mc.ITEM["kStick"]) + varint(mc.ITEM["kDirt"]))
     add("repairable: an item there is not", "kRepairable", varint(2) + varint(60000))
+    # ---- mob_visibility: whose eyes, and how much of their range
+    add("mob visibility", "kMobVisibility", varint(2) + varint(mc.ENTITY_TYPE["kZombie"]) + f32(0.25))
+    add("mob visibility: a tag", "kMobVisibility", varint(0) + utf8("minecraft:skeletons") + f32(10.0))
+    add("mob visibility: too far", "kMobVisibility", varint(1) + f32(11.0))
+    add("mob visibility: a type there is not", "kMobVisibility", varint(2) + varint(4000) + f32(1.0))
+    # ---- use_effects: a sprint, whether it is heard, a speed
+    add("use effects", "kUseEffects", b"\x01\x00" + f32(1.0))
+    add("use effects: what a stick says anyway", "kUseEffects", b"\x00\x01" + f32(0.2))
+    add("use effects: too fast", "kUseEffects", b"\x00\x01" + f32(1.5))
+    # ---- attack_animation, interact_animation: how the arm goes, for how many ticks
+    for name in ("Attack", "Interact"):
+        add(f"{name.lower()} animation", f"k{name}Animation", varint(2) + varint(20))
+        add(f"{name.lower()} animation: what it is anyway", f"k{name}Animation", varint(1) + varint(6))
+        add(f"{name.lower()} animation: none there is", f"k{name}Animation", varint(7) + varint(3))
+        add(f"{name.lower()} animation: backwards", f"k{name}Animation", varint(1) + varint(0xFFFFFFFF))
+    # ---- compostable: a number, or the name of one
+    add("compostable", "kCompostable", b"\x01" + struct.pack(">i", 3))
+    add("compostable: less than none", "kCompostable", b"\x01" + struct.pack(">i", -2))
+    add("compostable: by a name", "kCompostable", b"\x00" + utf8("minecraft:compostable/low"))
+    add("compostable: by a name there is not", "kCompostable", b"\x00" + utf8("probe:nothing"))
+    add("compostable: by no name", "kCompostable", b"\x00" + utf8("No Name"))
+    # ---- cooking_fuel: how long it burns, how fast it cooks
+    add("cooking fuel", "kCookingFuel", b"\x01" + struct.pack(">i", 40) + b"\x01" + f32(2.5))
+    add("cooking fuel: by names", "kCookingFuel", b"\x00" + utf8("minecraft:cooking/time_coal") + b"\x00" + utf8("probe:nothing"))
+    add("cooking fuel: backwards", "kCookingFuel", b"\x01" + struct.pack(">i", -40) + b"\x01" + f32(-1))
+    # ---- brewing_fuel: for how many brews, how fast
+    add("brewing fuel", "kBrewingFuel", b"\x01" + struct.pack(">i", 3) + b"\x01" + f32(4))
+    add("brewing fuel: by names", "kBrewingFuel", b"\x00" + utf8("minecraft:brewing/uses_default") + b"\x00" + utf8("probe:nothing"))
+    # ---- can_break, can_place_on: block predicates - blocks, properties, a tag, components, tests of some
+    stone_alone = b"\x01" + varint(2) + varint(1) + b"\x00\x00\x00\x00"
+    for name in ("Break", "PlaceOn"):
+        add(f"can {name}: a stone", f"kCan{name}", varint(1) + stone_alone)
+        add(f"can {name}: a tag and a property, and a range", f"kCan{name}", varint(2) + b"\x01" + varint(0) + utf8("minecraft:logs") + b"\x01" + varint(1) + utf8("axis") + b"\x01" + utf8("x") + b"\x00\x00\x00"
+            + b"\x00\x01" + varint(1) + utf8("age") + b"\x00\x01" + utf8("2") + b"\x00\x00\x00\x00")
+        add(f"can {name}: nothing", f"kCan{name}", varint(0))
+        add(f"can {name}: anything", f"kCan{name}", varint(1) + b"\x00\x00\x00\x00\x00")
+    # ---- block_transformer: what it does to a block
+    add("block transformer", "kBlockTransformer", varint(1))
+    add("block transformer: an axe's own", "kBlockTransformer", varint(0), "kIronAxe")
+    add("block transformer: none there is", "kBlockTransformer", varint(400))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

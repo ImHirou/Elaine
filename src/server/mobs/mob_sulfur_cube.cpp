@@ -60,16 +60,28 @@ struct SeeksState {
     u64 item;  // targetItem (an entity handle)
 };
 
-// matchingArchetypes(stack), as a row of kArchetypes: a block is of one, or - what a cube does not swallow, and a tag may give it
-// all the same - of none, which is the first row.
-u32 archetype_of(const ItemStack& stack) {
-    if (stack.empty()) return 0;
+const tables::Swallowed* row_of(const ItemStack& stack) {
+    if (stack.empty()) return nullptr;
     const auto* const at = std::lower_bound(std::begin(tables::kSwallowed), std::end(tables::kSwallowed), stack.item(),
                                             [](const tables::Swallowed& s, u32 item) { return s.item < item; });
-    return at != std::end(tables::kSwallowed) && at->item == stack.item() ? at->archetype : 0;
+    return at != std::end(tables::kSwallowed) && at->item == stack.item() ? at : nullptr;
 }
-// isSwallowableItem: "itemStack.is(ItemTags.SULFUR_CUBE_SWALLOWABLE)" - which is what the archetypes' blocks are together (emit).
-bool swallowable(const ItemStack& stack) { return archetype_of(stack) != 0; }
+// matchingArchetypes(stack), as a row of kArchetypes: a block of the jar's is of one; what is of several, as data packs may have
+// it, has a row of its own that is all of them (server/packs/read/archetypes.cpp); and what is of none - what a cube does not
+// swallow, and a tag may give it all the same - is the first row.
+u32 archetype_of(const ItemStack& stack) {
+    const tables::Swallowed* const its = row_of(stack);
+    return its ? its->archetype : 0;
+}
+// isSwallowableItem: "itemStack.is(ItemTags.SULFUR_CUBE_SWALLOWABLE)"
+bool swallowable(const ItemStack& stack) {
+    const tables::Swallowed* const its = row_of(stack);
+    return its && its->swallowed;
+}
+
+// SulfurCubeArchetype.ExplosionData.power is any whole number that is not less than nought. (Vanilla sends its rays as far as one
+// of two thousand million carries, and never comes back; no other blast has more than a charged creeper's.)
+constexpr i32 kMostPower = 254;
 
 SulfurCubeOwn& its(ai::Mind& m) { return own<SulfurCubeOwn>(m, mobs::kClassSulfurCube); }
 const SulfurCubeOwn& its(const ai::Mind& m) { return own<SulfurCubeOwn>(m, mobs::kClassSulfurCube); }
@@ -181,22 +193,18 @@ void SulfurCubeCode::equipped(Game& g, u32 row, const ItemStack* before, const I
         g.register_goals(*m);
         m->move_op = static_cast<decltype(m->move_op)>(o.wanted);
     }
-    const auto of_block = [&](u32 archetype, auto&& change) {
+    const auto gifts = [](u32 archetype) {
         const Archetype& a = tables::kArchetypes[archetype];
-        for (u32 i = a.given; i < u32{a.given} + a.given_count; ++i) {
+        std::vector<item::Given> out;
+        for (u32 i = a.given; i < a.given + a.given_count; ++i) {
             const tables::Given& given = tables::kGiven[i];
-            g.change_attribute(row, given.attribute, [&](entity::Attributes& at, u32 s) {
-                if (at.has(s, given.attribute)) change(at, s, given);  // "if (attribute != null)"
-            });
+            out.push_back({given.attribute, given.id, given.amount, given.operation});
         }
+        return out;
     };
-    o.next = static_cast<u8>(archetype_of(is));
-    of_block(archetype_of(was),
-             [](entity::Attributes& at, u32 s, const tables::Given& given) { at.remove_modifier(s, given.attribute, given.id); });
-    of_block(o.next, [](entity::Attributes& at, u32 s, const tables::Given& given) {
-        at.remove_modifier(s, given.attribute, given.id);
-        at.add_modifier(s, given.attribute, entity::make_modifier(given.id, given.amount, given.operation), false);
-    });
+    o.next = static_cast<u16>(archetype_of(is));
+    // (As what is worn does it, and under the same bound: what one entity has of them.)
+    g.change_worn_modifiers(row, gifts(archetype_of(was)), gifts(o.next));
     g.wake(slot);
 }
 
@@ -297,7 +305,7 @@ void SulfurCubeCode::goes_off(Game& g, u32 slot) {
         const entity::Cold* const cold = g.ents_.cold(row);
         blast.spares_portals = cold && cold->portal_cooldown > 0;
         const double y = g.ents_.y[row] + static_cast<double>(g.size_of(row).height) * 0.0625;
-        g.explode(g.ents_.x[row], y, g.ents_.z[row], static_cast<float>(a.power), slot, &blast);
+        g.explode(g.ents_.x[row], y, g.ents_.z[row], static_cast<float>(std::min(a.power, kMostPower)), slot, &blast);
         if ((row = g.ents_.by_slot(slot)) == kNone) return;
     }
     g.effects_of_the_dead(row, true);
@@ -389,7 +397,7 @@ void SulfurCubeCode::touched(Game& g, u32 row, u32 pi) {
     ai::Mind* const m = g.mind_of(slot);
     if (m && hard > static_cast<double>(a.push_sound_impulse_threshold * a.push_sound_impulse_threshold) &&
         its(*m).push_sound_cooldown <= 0) {
-        its(*m).push_sound_cooldown = static_cast<i32>(a.push_sound_cooldown * 20.0f);
+        its(*m).push_sound_cooldown = java_int(static_cast<double>(a.push_sound_cooldown * 20.0f));
         g.mob_play_sound(row, a.push_sound, 1.0f, 1.0f);
     }
     if (hard > 0.0) g.push(row, add[0], add[1], add[2]);  // addDeltaMovement (one that is not moved is not woken)
@@ -399,16 +407,27 @@ void SulfurCubeCode::touched(Game& g, u32 row, u32 pi) {
 // doPush(entity): "super.doPush(entity); applyContactDamage(entity)"
 void SulfurCubeCode::pushes(Game& g, u32 row, u32 other) { burns(g, row, other); }
 
-// applyContactDamage: "damageSource = damage.attributeToSource() || entity instanceof Player ? this : null; entity
-// .hurtServer(serverLevel, new DamageSource(damage.damageType(), damageSource), damage.amount().sample(getRandom()))" - of the
-// one block that is hot there is no draw.
+// applyContactDamage: "for (ContactDamage damage : contactDamages) { damageSource = damage.attributeToSource() || entity
+// instanceof Player ? this : null; entity.hurtServer(serverLevel, new DamageSource(damage.damageType(), damageSource),
+// damage.amount().sample(getRandom())); }" - of the one block of the jar's that is hot there is no draw.
 void SulfurCubeCode::burns(Game& g, u32 row, u32 whom) {
     const Archetype& a = made_of(g, row);
-    if (LIKELY(a.touch_amount == 0.0f)) return;
-    entity::DamageSource source;
-    source.type = a.touch_type;
-    if (a.by_the_cube || whom < g.players_.size()) source.cause = source.direct = g.ents_.slot[row];
-    g.hurt(whom, source, a.touch_amount);
+    if (LIKELY(a.touch_count == 0)) return;
+    struct Dice {
+        Game& g;
+        float next_float() { return g.random_float(); }
+        double next_double() { return g.random_double(); }
+    } dice{g};
+    const u32 cube = g.ents_.slot[row];
+    const entity::Handle hurt = g.ents_.handle(whom);
+    for (u32 i = a.touch; i < a.touch + a.touch_count; ++i) {
+        const tables::Touch& touch = tables::kTouches[i];
+        if ((whom = g.ents_.resolve(hurt)) == kNone) return;  // (what hurt it last may have been its end)
+        entity::DamageSource source;
+        source.type = touch.type;
+        if (touch.by_the_cube || whom < g.players_.size()) source.cause = source.direct = cube;
+        g.hurt(whom, source, ball::sample(dice, touch));
+    }
 }
 
 // ---------------------------------------------------------------------------- how it lives, and what it is in

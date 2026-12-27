@@ -12,6 +12,7 @@
 //   ...               what the starts hold, each its own
 #pragma once
 
+#include <span>
 #include <vector>
 
 #include "world/gen_chunk.hpp"
@@ -68,6 +69,14 @@ inline world::GenNote note_key(const Start& start, u32 piece) {
     key.piece = static_cast<u16>(piece);
     return key;
 }
+
+// Of a piece that finds its ground as it is placed, and whose box goes there with it (finds_ground), what its note says of that:
+// the lowest y of the box, in GenNote::words.
+inline constexpr u32 kNoteFloor = 1;
+bool finds_ground(const Piece& piece);
+// Where a piece stands: its box as it started, or - of one that found its ground - as `notes` say, those of a chunk that it was
+// placed in. `there`: whether they say it, or need not.
+Box standing(const Start& start, const Piece& piece, u32 index, std::span<const world::GenNote> notes, bool& there);
 
 // A square as it is made: its starts in the order they are added - the caller's, chunk by chunk.
 class StartsBuilder {

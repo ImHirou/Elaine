@@ -13,8 +13,6 @@
 // It has an item in its hand, which says what it wants, and one stack more, which is what it has found.
 //
 // What is NOT here:
-//   * the component interact_animation of what is taken from it, which no swing of a hand here reads yet: every item's own is the
-//     default, and only a stack that was given another would be seen to be taken otherwise;
 //   * that it glows, spins as it dances and holds its item up: its client's.
 #include "server/mobs/allay.hpp"
 
@@ -305,9 +303,10 @@ struct ClassCode<Allay> {
             return true;
         }
         if (!held.empty() && hand == cb::SwingAnimation::kMainHand && given.empty()) {
+            const proto::Swing how = held.interact_swing();  // "itemInHand.getInteractAnimation()"
             g.equip_in_world(row, eq::kMainhand, {});
             g.entity_sound(slot, gen::sound::kEntityAllayItemTaken, kSourceNeutral, 2.0f, 1.0f, pi);
-            g.swing(row, cb::SwingAnimation::kMainHand, {}, false);  // (getInteractAnimation: the default)
+            g.swing(row, cb::SwingAnimation::kMainHand, how, false);
             if (ItemStack carried = std::exchange(state(m).carried, {}); !carried.empty()) {
                 const double at[3] = {g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]};
                 Behaviors::throw_item(g, slot, std::move(carried), at);
@@ -367,8 +366,8 @@ struct ClassCode<Allay> {
     static bool should_stop_dancing(const Game& g, u32 row, const AllayOwn& s) {
         if (!s.has_jukebox) return true;
         const BlockPos at = s.jukebox_at;
-        constexpr double kFar = static_cast<double>(events::kRows[events::kJukeboxPlay].radius);
-        return !Behaviors::near_center({at.x, at.y, at.z}, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], kFar) ||
+        const double far = static_cast<double>(events::kRows[events::kJukeboxPlay].radius);
+        return !Behaviors::near_center({at.x, at.y, at.z}, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], far) ||
                world::block_of(g.world_.block(at.x, at.y, at.z)) != world::block_of(gen::block::kJukebox);
     }
 

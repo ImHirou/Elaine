@@ -8,10 +8,12 @@
 #include <cmath>
 #include <memory>
 
+#include "entity/variant_choice.hpp"
 #include "entity/variants.hpp"
 #include "nbt/ops.hpp"
 #include "proto/gen/current.hpp"
 #include "world/block.hpp"
+#include "worldgen/starts.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ENTITIES_HPP
@@ -29,22 +31,25 @@ namespace reg = proto::reg;
 namespace st = proto::gen::worldgen::structure;
 
 static_assert(st::kVillageCatVariants == reg::cat_variant::kCount);  // (so that what is drawn is the variant's id)
-static_assert(st::kCatSoundVariants == reg::cat_sound_variant::kCount);
-static_assert(st::kCowSoundVariants == reg::cow_sound_variant::kCount);
-static_assert(st::kPigSoundVariants == reg::pig_sound_variant::kCount);
 
 constexpr i32 kBabyAge = -24000;                      // AgeableMob.BABY_START_AGE
 constexpr double kBonusSpread = 0.11485000000000001;  // Mob.finalizeSpawn: "random.triangle(0.0, 0.11485000000000001)"
 
 bool in_biomes(const u64 (&biomes)[2], u32 biome) { return biome < 128 && (biomes[biome >> 6] >> (biome & 63) & 1); }
 
-// Where a mob is finalized: whose dice it rolls ("level.getRandom()"), in which world, and the biome of the block it is in.
+// Where a mob is finalized: whose dice it rolls ("level.getRandom()"), in which world, and the biome of the block it is in. And
+// which structures are there: those its chunk refers to while it is made, or the boxes a chunk that is there has of them.
 struct Place {
     WorldRandom& random;
     const NoiseWorld& world;
     u32 biome;
+    const References* references = nullptr;
+    std::span<const world::GenNote> notes = {};  // ...and where those of their pieces stand that find their ground
+    std::span<const world::StructureBox> boxes = {};
 };
-Place place_in(Region& region, Region::Pos at) { return {region.random(), region.world(), region.biome(at.x, at.y, at.z)}; }
+Place place_in(Region& region, Region::Pos at) {
+    return {region.random(), region.world(), region.biome(at.x, at.y, at.z), region.references(), region.center().notes};
+}
 
 // One mob on its way through finalizeSpawn: what is drawn for it, and the entries of its tag that come of that.
 class Finalizing {
@@ -75,15 +80,15 @@ class Finalizing {
                 return true;
             case et::kCat: cat(); return true;
             case et::kCow:
-                farm_animal(reg::cow_variant::kNames, reg::cow_sound_variant::kNames);
+                farm_animal(entity::kCowVariants, reg::cow_variant::kRegistry, reg::cow_sound_variant::kRegistry);
                 mob();
                 return true;
             case et::kChicken:
-                farm_animal(reg::chicken_variant::kNames, reg::chicken_sound_variant::kNames);
+                farm_animal(entity::kChickenVariants, reg::chicken_variant::kRegistry, reg::chicken_sound_variant::kRegistry);
                 mob();
                 return true;
             case et::kPig:
-                farm_animal(reg::pig_variant::kNames, reg::pig_sound_variant::kNames);
+                farm_animal(entity::kPigVariants, reg::pig_variant::kRegistry, reg::pig_sound_variant::kRegistry);
                 mob();
                 return true;
             case et::kSheep:
@@ -206,10 +211,53 @@ class Finalizing {
     // hold where it stands, the ones that come first) and how it sounds.
     void cat() {
         mob();
-        const u32 variant = by_.in_hut ? st::kHutCats[source_.next_int(st::kHutCatVariants)]
-                                       : static_cast<u32>(source_.next_int(st::kVillageCatVariants));
-        over_.put_string("variant", reg::cat_variant::kNames[variant]);
-        over_.put_string("sound_variant", reg::cat_sound_variant::kNames[source_.next_int(st::kCatSoundVariants)]);
+        variant(entity::kCatVariants, reg::cat_variant::kRegistry, [&] {
+            return by_.in_hut ? st::kHutCats[source_.next_int(st::kHutCatVariants)]
+                              : static_cast<u32>(source_.next_int(st::kVillageCatVariants));
+        });
+        sound_variant(reg::cat_sound_variant::kRegistry);
+    }
+
+    // VariantUtils.selectVariantToSpawn: `of_the_jar()` draws what the jar's own conditions come to, by tables; where a data pack
+    // has a say in which there are and where they come, all of them are asked. One that is none of them is not said: it is what
+    // its kind is made as.
+    template <class F>
+    void variant(entity::VariantsOf kind, u32 registry, F&& of_the_jar) {
+        u32 drawn;
+        if (const entity::VariantChoice* const of = entity::variant_choice[kind]; UNLIKELY(of != nullptr)) {
+            // (The region answers for the moon: it is full - mobs.hpp.)
+            drawn = of->pick(
+                {place_.biome, 1.0}, [&](auto&& asked) { return in_piece(asked); },
+                [&](u32 bound) { return source_.next_int(static_cast<i32>(bound)); });
+            if (drawn == entity::VariantChoice::kNothing) return;
+        } else {
+            drawn = of_the_jar();
+        }
+        over_.put_string("variant", reg::registries[registry].names[drawn]);
+    }
+    // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
+    void sound_variant(u32 registry) {
+        const reg::Registry& all = reg::registries[registry];
+        const u32 n = static_cast<u32>(source_.next_int(static_cast<i32>(reg::to_draw(all))));
+        over_.put_string("sound_variant", all.names[reg::drawn(all, n)]);
+    }
+    // StructureCheck: "structureManager().getStructureWithPieceAt(pos, requiredStructures).isValid()". (A piece says where it
+    // stands before it makes a mob: Placing::stands_at.)
+    template <class Asked>
+    bool in_piece(Asked&& asked) const {
+        for (const world::StructureBox& b : place_.boxes)
+            if (!b.whole && asked(u32{b.structure}) &&
+                b.contains(static_cast<u32>(at_.x) & 15, at_.y, static_cast<u32>(at_.z) & 15))
+                return true;
+        if (!place_.references) return false;
+        for (const References::Of& of : place_.references->list) {
+            if (!asked(u32{of.start->structure})) continue;
+            const Piece* const pieces = pieces_of(*of.start, of.base);
+            bool there = false;
+            for (u32 i = 0; i < of.start->pieces; ++i)
+                if (standing(*of.start, pieces[i], i, place_.notes, there).contains(at_.x, at_.y, at_.z)) return true;
+        }
+        return false;
     }
 
     // The climate a farm animal is of where the mob stands (mobs::kClimate, by the biome of the block it is in).
@@ -217,10 +265,12 @@ class Finalizing {
 
     // Cow.finalizeSpawn, Pig.finalizeSpawn, Chicken.finalizeSpawn: the one variant of the biome, drawn among one; a sound
     // variant.
-    void farm_animal(std::span<const std::string_view> variants, std::span<const std::string_view> sounds) {
-        source_.next_int(1);
-        over_.put_string("variant", variants[mobs::kVariantOf[climate()]]);
-        over_.put_string("sound_variant", sounds[static_cast<u32>(source_.next_int(static_cast<i32>(sounds.size())))]);
+    void farm_animal(entity::VariantsOf kind, u32 registry, u32 sounds) {
+        variant(kind, registry, [&] {
+            source_.next_int(1);
+            return u32{mobs::kVariantOf[climate()]};
+        });
+        sound_variant(sounds);
     }
 
     // Sheep.finalizeSpawn: "setColor(getRandomSheepColor(level, blockPosition()))"
@@ -353,10 +403,11 @@ class Finalizing {
     // ZombieNautilus.finalizeSpawn: its variant, one of one; then AbstractNautilus's: how long until it attacks
     // (NautilusAi.initMemories: two to three minutes).
     void nautilus() {
-        source_.next_int(1);
-        const bool coral = in_biomes(st::kCoralNautilus, place_.biome);
-        over_.put_string("variant", reg::zombie_nautilus_variant::kNames[coral ? reg::zombie_nautilus_variant::kWarm
-                                                                               : reg::zombie_nautilus_variant::kTemperate]);
+        variant(entity::kNautilusVariants, reg::zombie_nautilus_variant::kRegistry, [&] {
+            source_.next_int(1);
+            const bool coral = in_biomes(st::kCoralNautilus, place_.biome);
+            return u32{coral ? reg::zombie_nautilus_variant::kWarm : reg::zombie_nautilus_variant::kTemperate};
+        });
         over_.begin_compound("Brain");
         over_.begin_compound("memories");
         over_.begin_compound("minecraft:attack_target_cooldown");
@@ -582,7 +633,7 @@ void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& c
                    b.contains(static_cast<u32>(at.x) & 15, at.y, static_cast<u32>(at.z) & 15);
         };
         const SpawnedBy by{.has_bonus = has_bonus(doc.root()), .in_hut = std::any_of(boxes.begin(), boxes.end(), its_hut)};
-        made = finalize({random, world, biome}, type, tag, at, by, out);
+        made = finalize({random, world, biome, nullptr, {}, boxes}, type, tag, at, by, out);
     }
     if (!made) out.append(tag.data(), tag.size());
 }

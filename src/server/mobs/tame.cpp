@@ -56,7 +56,7 @@ static_assert(
     "entity::is_tamable is not the types of class TamableAnimal");
 
 // "instanceof OwnableEntity"
-constexpr bool ownable(u32 type) { return entity::is_tamable(type) || entity::is_horse(type) || type == entity_type::kVex; }
+bool ownable(u32 type) { return entity::is_tamable(type) || entity::is_horse(type) || type == entity_type::kVex; }
 
 }  // namespace
 

@@ -21,6 +21,7 @@
 #include "nbt/snbt.hpp"
 #include "proto/entity_codec.hpp"
 #include "proto/identifier.hpp"
+#include "proto/tags.hpp"
 #include "server/commands/command.hpp"
 #include "server/items/loot_context.hpp"
 #include "server/items/slot_source.hpp"
@@ -113,8 +114,7 @@ constexpr Registry kRegistries[] = {
 #undef ADDED_TO
 
 bool tag_of(std::string_view registry, const std::string& name, std::vector<u16>& out) {
-    if (registry != kStructureKey) return cmd::tag_members(registry, name, out);
-    return worldgen::structure_tag(plain_loot_name(name), out);  // (no client is told those)
+    return cmd::tag_members(registry, name, out);
 }
 
 }  // namespace
@@ -132,7 +132,9 @@ bool read_entry(LootReading& r, nbt::Tag in, std::string_view key, std::string_v
     const std::string name = loot_name(tag);
     const i32 id = registry_entry(registry, name);
     if (id < 0)
-        return r.no("Unknown " + std::string(key) + " '" + (tag.type == nbt::kString ? nbt::to_utf8(tag.str()) : name) + "'");
+        return r.no_such(
+            registry, name, false,
+            "Unknown " + std::string(key) + " '" + (tag.type == nbt::kString ? nbt::to_utf8(tag.str()) : name) + "'");
     out = static_cast<u32>(id);
     return true;
 }
@@ -141,14 +143,27 @@ bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, std::
     const auto one = [&](nbt::Tag t) {
         const std::string name = loot_name(t);
         const i32 id = registry_entry(registry, name);
-        if (id < 0) return r.no("Unknown entry '" + name + "' of " + std::string(registry));
+        if (id < 0) return r.no_such(registry, name, false, "Unknown entry '" + name + "' of " + std::string(registry));
         out.push_back(static_cast<u16>(id));
         return true;
     };
     if (tag.type == nbt::kString && tag.str().starts_with('#')) {
         std::string name = nbt::to_utf8(tag.str()).substr(1);
         if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
-        return tag_of(registry, name, out) || r.no("Unknown tag '#" + name + "' of " + std::string(registry));
+        const auto is = [&](const TagRead& t) { return t.name == name && t.registry == registry; };
+        if (!tag_of(registry, name, out)) {
+            const auto had = r.was ? std::ranges::find_if(*r.was, is) : std::vector<TagRead>::const_iterator();
+            if (r.was && had != r.was->end()) {
+                out.insert(out.end(), had->members.begin(), had->members.end());
+                if (r.tags && std::ranges::none_of(*r.tags, is)) r.tags->push_back(*had);
+                return true;
+            }
+            return r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
+        }
+        if (r.tags && std::ranges::none_of(*r.tags, is))
+            if (const proto::Tags::Tag* const its = proto::tags().find(registry, name))
+                r.tags->push_back({std::string(registry), name, its->members});
+        return true;
     }
     if (tag.type == nbt::kString) return one(tag);
     if (!tag.collection()) return r.no("Not a list of names of " + std::string(registry));
@@ -200,7 +215,7 @@ bool read_component(LootReading& r, std::string_view name, nbt::Tag value, u32& 
     if (type == item::kNoComponent || item::transient(type)) return r.no("Unknown component '" + std::string(name) + "'");
     base::ByteBuf read;
     const item::Verdict v = item::has_codec(type) ? item::value_from_nbt(type, value, read) : item::Verdict::kUnsupported;
-    if (v == item::Verdict::kUnsupported) return r.no("The component '" + std::string(name) + "' is not read by this server yet");
+    if (v == item::Verdict::kUnsupported) return r.not_yet("The component '" + std::string(name) + "'");
     if (v != item::Verdict::kOk) return r.no("Not a value of the component '" + std::string(name) + "'");
     out.assign(read.data, read.data + read.len);
     return true;
@@ -822,19 +837,35 @@ struct EntityComponents final : Components {
     u32 who;
 };
 
-bool tag_matches(std::span<const u8> want, const base::ByteBuf& has) {  // NbtPredicate.matches(Tag)
-    nbt::Doc asked, actual;
-    return asked.parse(want, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-           actual.parse({has.data, has.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-           nbt::matches(asked.root(), actual.root(), true);
+bool tag_matches(LootLevel& level, std::span<const u8> want, const nbt::Doc* has) {  // NbtPredicate.matches(Tag)
+    nbt::Doc asked;
+    return has && level.work->pay(cost::kName + cost::of_bytes(want.size())) &&
+           asked.parse(want, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
+           nbt::matches(asked.root(), has->root(), true);
 }
 
 }  // namespace
 
+const nbt::Doc* LootLevel::saved(bool block, u32 who, BlockPos pos) {
+    if (keeps)
+        for (const auto& s : saved_)
+            if (s->block == block && s->who == who && s->pos == pos) return s->there ? &s->doc : nullptr;
+    if (!keeps) saved_.clear();
+    auto s = std::make_unique<Kept>();
+    s->block = block, s->who = who, s->pos = pos;
+    s->there = (block ? block_tag(pos, s->bytes) : entity_tag(who, s->bytes)) &&
+               s->doc.parse({s->bytes.data, s->bytes.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
+    // (What there was no money for is not known to be nothing.)
+    if (work->spent) return nullptr;
+    const Kept& now = *saved_.emplace_back(std::move(s));
+    return now.there ? &now.doc : nullptr;
+}
+const nbt::Doc* LootLevel::saved(u32 who) { return saved(false, who, {}); }
+const nbt::Doc* LootLevel::saved(BlockPos pos) { return saved(true, 0, pos); }
+
 bool BlockFilter::matches_entity(LootLevel& level, BlockPos pos, bool there) const {
     if (has_nbt) {
-        base::ByteBuf saved;
-        if (!there || !level.block_tag(pos, saved) || !tag_matches(nbt, saved)) return false;
+        if (!there || !tag_matches(level, nbt, level.saved(pos))) return false;
     }
     return components.empty() || (there && components.test(BlockComponents(level, pos), level.work));
 }
@@ -982,12 +1013,6 @@ constexpr std::string_view kStatsOf[stat::gen::kTypeCount] = {"minecraft:block",
                                                               "minecraft:item",        "minecraft:item",        "minecraft:item",
                                                               "minecraft:entity_type", "minecraft:entity_type", ""};
 
-bool read_distance(LootReading& r, nbt::Tag tag, DistanceFilter& out) {
-    return read_bounds(r, tag, "x", false, out.x) && read_bounds(r, tag, "y", false, out.y) &&
-           read_bounds(r, tag, "z", false, out.z) && read_bounds(r, tag, "horizontal", false, out.horizontal) &&
-           read_bounds(r, tag, "absolute", false, out.absolute);
-}
-
 bool read_player(LootReading& r, nbt::Tag tag, E::Part& out) {
     if (!read_bounds(r, tag, "level", true, out.number[0])) return false;
     if (const nbt::Tag food = tag.get("food")) {
@@ -1085,7 +1110,7 @@ bool read_part(LootReading& r, nbt::Tag tag, E::Part& out) {
     }
     if (tag.type != nbt::kCompound) return r.no("Not a predicate of an entity");
     switch (out.kind) {
-        case E::kDistance: return read_distance(r, tag, out.distance);
+        case E::kDistance: return read_distance_filter(r, tag, out.distance);
         case E::kMovement: {
             static constexpr std::string_view kFields[] = {
                 "x", "y", "z", "speed", "horizontal_speed", "vertical_speed", "fall_distance"};
@@ -1234,10 +1259,7 @@ bool part_matches(const E::Part& p, LootLevel& level, const double* from, u32 wh
                 return its != has.end() && e.matches(*its);
             });
         }
-        case E::kNbt: {
-            base::ByteBuf saved;
-            return level.entity_tag(who, saved) && tag_matches(p.tag, saved);
-        }
+        case E::kNbt: return tag_matches(level, p.tag, level.saved(who));
         case E::kFlags: return flags_match(p, level.flags(who));
         case E::kEquipment:
             return level.flags(who).living && std::all_of(p.equipment.begin(), p.equipment.end(), [&](const auto& e) {
@@ -1297,6 +1319,13 @@ bool part_matches(const E::Part& p, LootLevel& level, const double* from, u32 wh
 }
 
 }  // namespace
+
+bool read_distance_filter(LootReading& r, nbt::Tag tag, DistanceFilter& out) {
+    if (tag.type != nbt::kCompound) return r.no("Not a predicate of a distance");
+    return read_bounds(r, tag, "x", false, out.x) && read_bounds(r, tag, "y", false, out.y) &&
+           read_bounds(r, tag, "z", false, out.z) && read_bounds(r, tag, "horizontal", false, out.horizontal) &&
+           read_bounds(r, tag, "absolute", false, out.absolute);
+}
 
 bool DistanceFilter::matches(const double (&from)[3], const double (&to)[3]) const {
     // (In floats: "(float) (x0 - x1)", and what is asked in doubles is their absolute values and the sums of their squares.)

@@ -45,7 +45,7 @@ class _Tables:
     """What the generated tables say of a state: its collision shape, and what it is to who is on it or in it."""
 
     def __init__(self):
-        text = (mc._gen_dir() / "physics.hpp").read_text()
+        text = "".join((mc._gen_dir() / name).read_text() for name in ("physics.hpp", "live_tables.inc"))  # (kMaterials: a pack may change it)
         self.collision = (mc._gen_dir() / "state_collision.bin").read_bytes()
         self.state = (mc._gen_dir() / "state_physics.bin").read_bytes()
 

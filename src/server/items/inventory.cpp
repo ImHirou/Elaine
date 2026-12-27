@@ -292,9 +292,9 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
         case SlotKind::kFuel: return item::is_fuel(s) || s.item() == gen::item::kBucket;  // FurnaceFuelSlot
         case SlotKind::kPayment: return item::is_beacon_payment(s.item());                // BeaconMenu.PaymentSlot
         case SlotKind::kLapis: return s.item() == gen::item::kLapisLazuli;                // "itemStack.is(Items.LAPIS_LAZULI)"
-        case SlotKind::kBottle: return item::potion_input(s);         // PotionSlot: PotionIngredient.isPotionInput
-        case SlotKind::kReagent: return item::brewing_reagent(s);     // IngredientsSlot: RecipePropertySet.BREWING_REAGENTS
-        case SlotKind::kBrewFuel: return item::brewing_fuel(s) != 0;  // FuelSlot: "itemStack.has(BREWING_FUEL)"
+        case SlotKind::kBottle: return item::potion_input(s);       // PotionSlot: PotionIngredient.isPotionInput
+        case SlotKind::kReagent: return item::brewing_reagent(s);   // IngredientsSlot: RecipePropertySet.BREWING_REAGENTS
+        case SlotKind::kBrewFuel: return item::is_brewing_fuel(s);  // FuelSlot: "itemStack.has(BREWING_FUEL)"
         default: return true;
     }
 }
@@ -556,9 +556,12 @@ void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
                 cx.fx.push_back(Effect::station(Effect::kTakeSound, gen::sound::kUiLoomTakeResult));
                 break;
             case Kind::kGrindstone:
-                // (the experience is counted before the two are taken away: "repairSlots.setItem(i, EMPTY)")
-                cx.fx.push_back(Effect::station(Effect::kGrindstoneTaken,
-                                                item::grind_experience(table_[0]) + item::grind_experience(table_[1])));
+                // (the experience is counted before the two are taken away: "repairSlots.setItem(i, EMPTY)"; of both together no
+                // less than nought: getExperienceAmount)
+                cx.fx.push_back(
+                    Effect::station(Effect::kGrindstoneTaken,
+                                    static_cast<u32>(std::max(
+                                        java_add(item::grind_experience(table_[0]), item::grind_experience(table_[1])), 0))));
                 table_[0] = {};
                 station_changed(cx);
                 table_[1] = {};
@@ -734,7 +737,7 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             bool fueled = false;
             if (slot < base) {
                 moved = move_to(stack, base, end, true, cx);
-            } else if (item::brewing_fuel(clicked) != 0) {
+            } else if (item::is_brewing_fuel(clicked)) {
                 fueled = move_to(stack, 4, 5, false, cx);
                 moved = fueled || !item::brewing_reagent(stack) || move_to(stack, 3, 4, false, cx);
             } else if (item::brewing_reagent(stack)) {

@@ -86,7 +86,7 @@ TEST(Wolf, IsOfTheBiomeItIsMadeIn) {
 
 TEST(Wolf, HasAVoiceOfItsVariantAndAYoungOneItsOwn) {
     namespace voice = reg::wolf_sound_variant;
-    static_assert(std::size(wolf::kVoices) == 2 * voice::kCount);
+    ASSERT_EQ(std::size(wolf::kVoices), 2 * voice::count());
     const wolf::Voice& sad = wolf::kVoices[voice::kSad * 2];
     EXPECT_EQ(sad.growl, snd::kEntityWolfSadGrowl);
     EXPECT_EQ(sad.pant, snd::kEntityWolfSadPant);

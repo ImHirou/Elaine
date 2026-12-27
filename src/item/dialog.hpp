@@ -31,9 +31,7 @@ namespace item {
 
 inline constexpr u32 kMostNested = 16;  // a dialog in a dialog in a dialog
 
-// The names of the registry, in the order of their ids.
-std::span<const std::string_view> dialog_names();
-// ...and the id of one, in full; -1: there is none.
+// The id of an element of the registry by its name in full; -1: there is none.
 i32 find_dialog(std::string_view id);
 
 // Dialog.CODEC, a Holder<Dialog>: the name of an element of the registry, or a dialog written out. For kOk what vanilla writes

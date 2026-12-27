@@ -31,6 +31,7 @@
 #include "server/blocks/enchanting.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/packs/enchantment_provider.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_LOOT_HPP
@@ -202,9 +203,6 @@ bool Game::populate_equipment(u32 slot, const mobs::ClassMask& classes, float sp
 // "setItemSlot(slot, itemStack)". WitherSkeleton's is nothing.
 bool Game::enchant_spawn_equipment(u32 slot, const mobs::ClassMask& classes, float special) {
     if (classes & mobs::kClassWitherSkeleton) return ents_.by_slot(slot) != kNone;
-    const loot::Draws draws{
-        this, [](void* g, i32 bound) { return static_cast<i32>(static_cast<Game*>(g)->random_int(static_cast<u32>(bound))); },
-        &Game::random_float_of};
     static constexpr struct {
         u32 slot;
         float chance;
@@ -214,14 +212,35 @@ bool Game::enchant_spawn_equipment(u32 slot, const mobs::ClassMask& classes, flo
         if (row == kNone) return false;
         ItemStack stack = equipment(row, t.slot);
         if (stack.empty() || !(random_float() < t.chance * special)) continue;
-        // updateEnchantments: "if (oldEnchantments == null) return ItemEnchantments.EMPTY" - before the provider draws.
-        if (item::effective(stack, item::component::kEnchantments).state != item::Patches::State::kSet) continue;
-        loot::Chosen chosen[loot::kMostChosen];
-        const u32 n = equipment::spawn_enchantments(draws, stack.item(), enchanting::enchantable_value(stack), special, chosen);
-        for (u32 k = 0; k < n; ++k) loot::enchant_stack(stack, chosen[k].enchantment, chosen[k].level);  // Mutable.upgrade
+        enchant_by(packs::kMobSpawnEquipment, stack, special);
         set_mob_item(row, t.slot, std::move(stack));
     }
     return ents_.by_slot(slot) != kNone;
+}
+
+void Game::enchant_by(u32 provider, ItemStack& stack, float special) {
+    if (UNLIKELY(library_->providers != nullptr)) {  // (null: no pack says anything of them)
+        if (const packs::EnchantmentProvider* const its = library_->providers->all[provider].get())
+            its->enchant(stack, provider_draws(), special);
+        return;
+    }
+    // updateEnchantments: "if (oldEnchantments == null) return ItemEnchantments.EMPTY" - before the provider draws.
+    if (item::effective(stack, item::component::kEnchantments).state != item::Patches::State::kSet) return;
+    namespace e = proto::reg::enchantment;
+    switch (provider) {  // ("minecraft:single", each a level that is a number: no draw)
+        case packs::kEndermanLootDrop: return loot::enchant_stack(stack, e::kSilkTouch, 1);
+        case packs::kPillagerSpawnCrossbow: return loot::enchant_stack(stack, e::kPiercing, 1);
+        case packs::kPillagerPostWave3: return loot::enchant_stack(stack, e::kQuickCharge, 1);
+        case packs::kPillagerPostWave5: return loot::enchant_stack(stack, e::kQuickCharge, 2);
+        case packs::kVindicator: return loot::enchant_stack(stack, e::kSharpness, 1);
+        case packs::kVindicatorPostWave5: return loot::enchant_stack(stack, e::kSharpness, 2);
+        default: break;
+    }
+    const packs::Draws all = provider_draws();
+    loot::Chosen chosen[loot::kMostChosen];
+    const u32 n = equipment::spawn_enchantments({all.user, all.next_int, all.next_float}, stack.item(),
+                                                enchanting::enchantable_value(stack), special, chosen);
+    for (u32 k = 0; k < n; ++k) loot::enchant_stack(stack, chosen[k].enchantment, chosen[k].level);  // Mutable.upgrade
 }
 
 // EquipmentUser.equip(EquipmentTable, LootParams), of a mob a spawner makes: what the table makes - by the world's sequence of

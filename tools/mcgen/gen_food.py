@@ -402,11 +402,12 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
              f"inline constexpr JukeboxSong kJukeboxSongs[{len(songs)}] = {{\n")
     for ticks, comparator, name in songs:
         o.append(f"    {{{ticks}, {comparator}}},  // {name}\n")
-    o.append(f"}};\n// Instrument, by its id in minecraft:instrument: the sound_event id, for how many ticks it is held up, how far it is heard.\n"
-             f"struct Instrument {{\n    unsigned short sound, ticks;\n    float range;\n}};\n"
+    o.append(f"}};\n// Instrument, by its id in minecraft:instrument: the sound it is, for how many ticks it is held up, how far it is heard, and what\n"
+             f"// playing it takes of what it is played on (durabilityDamage: nothing, of each of the jar's).\n"
+             f"struct Instrument {{\n    unsigned short sound;\n    int ticks;\n    float range;\n    int wear;\n}};\n"
              f"inline constexpr Instrument kInstruments[{len(instruments)}] = {{\n")
     for sound, ticks, reach, name in instruments:
-        o.append(f"    {{{sound}, {ticks}, {cfloat32(reach)}}},  // {name}\n")
+        o.append(f"    {{{sound}, {ticks}, {cfloat32(reach)}, 0}},  // {name}\n")
     o.append("};\n")
     o.append("\n// ---- ConsumeEffect, as rows. Its kinds:\n")
     for kind, constant in CONSUME_KINDS.items():

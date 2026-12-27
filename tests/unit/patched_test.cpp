@@ -11,6 +11,7 @@
 #include "item/equippable.hpp"
 #include "item/food.hpp"
 #include "item/patched.hpp"
+#include "item/recipes.hpp"
 #include "item/tool.hpp"
 #include "item/using.hpp"
 #include "proto/tags.hpp"
@@ -979,6 +980,501 @@ TEST(PatchedMending, WhatMendsIt) {
     EXPECT_TRUE(loot::mends(by_tag, oak) && !loot::mends(by_tag, stick) && !loot::mends(by_tag, ItemStack()));
     EXPECT_TRUE(loot::mends(stack("{id:iron_sword,components:{damage:1}}"), iron));
     EXPECT_FALSE(loot::mends(stack("{id:iron_sword,components:{\"!repairable\":{}}}"), iron));
+}
+
+// ---------------------------------------------------------------------------- what cannot be read of what is kept
+
+// A stack out of a file of the world's (Out::partial): an element that is wrong is not in its list, a field that need not be
+// there is not there - and the rest of it stands. Of a command's it is all wrong.
+TEST(PatchedPartly, WhatIsWrongTakesNothingElseWithIt) {
+    const auto read = [](std::string_view snbt, u32 type) {
+        return with_tag(snbt, [&](nbt::Tag t) -> std::string {
+            base::ByteBuf strict, partly, back;
+            EXPECT_EQ(item::value_from_nbt(type, t, strict), Verdict::kMalformed) << snbt;
+            if (item::value_from_nbt(type, t, partly, true) != Verdict::kOk) return "nothing";
+            nbt::Writer w(back);
+            w.root(nbt::kCompound);
+            item::value_to_nbt(type, {partly.data, partly.len}, w, "v");
+            w.end_compound();
+            nbt::Doc out;
+            EXPECT_EQ(out.parse({back.data, back.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+            std::string text;
+            nbt::print_snbt(out.root().get("v"), text);
+            return text;
+        });
+    };
+    EXPECT_EQ(read("{damage_reductions:[{base:1,factor:0},{base:1}],bypassed_by:\"#nothing_there\",block_sound:\"no.such\"}",
+                   comp::kBlocksAttacks),
+              "{damage_reductions:[{base:1.0f,factor:0.0f}]}");
+    EXPECT_EQ(read("{delay_ticks:4,damage_conditions:{min_speed:2},sound:5}", comp::kKineticWeapon), "{delay_ticks:4}");
+    EXPECT_EQ(read("{dismounts:1b,hit_sound:\"no.such\"}", comp::kPiercingWeapon), "{dismounts:1b}");
+    EXPECT_EQ(read("{items:[stick,nothing_there]}", comp::kRepairable), "{items:\"minecraft:stick\"}");
+    EXPECT_EQ(read("nothing_there", comp::kDamageType), "nothing");
+}
+
+// ---------------------------------------------------------------------------- mob_visibility
+
+TEST(PatchedVisibility, WhoSeesItsWearerFromHowFar) {
+    namespace type = proto::gen::entity_type;
+    const Bytes one = vi(2) + vi(type::kZombie) + f32(0.25f), tagged = vi(0) + str("minecraft:skeletons") + f32(10.0f),
+                none = vi(1) + f32(0.0f);
+    for (const Bytes& b : {one, tagged, none}) expect_kept(comp::kMobVisibility, b, b);
+    for (const float wrong : {-0.1f, 10.5f, kNaN})
+        EXPECT_EQ(kept(comp::kMobVisibility, vi(1) + f32(wrong)).verdict, Verdict::kMalformed) << wrong;
+    EXPECT_EQ(kept(comp::kMobVisibility, vi(2) + vi(type::kCount) + f32(1.0f)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kMobVisibility, vi(1)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kMobVisibility, "{targeting_entity_types:[zombie],visibility:0.5f}"),
+              "{targeting_entity_types:\"minecraft:zombie\",visibility:0.5f}");
+    for (const char* wrong : {"{}", "{visibility:1}", "{targeting_entity_types:zombie}",
+                              "{targeting_entity_types:nobody,visibility:1}", "{targeting_entity_types:zombie,visibility:11}"})
+        EXPECT_EQ(through(comp::kMobVisibility, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kMobVisibility, "{targeting_entity_types:\"#skeletons\",visibility:0f}"), 0xf6f2e7b1u);
+
+    namespace eq = item::equip;
+    const ItemStack hat = stack(
+        "{id:stick,components:{equippable:{slot:feet},mob_visibility:{targeting_entity_types:[zombie,husk],visibility:0.25f}}}");
+    EXPECT_EQ(item::seen_over(hat, eq::kFeet, type::kHusk), 0.25);
+    EXPECT_EQ(item::seen_over(hat, eq::kFeet, type::kSkeleton), 1.0);
+    EXPECT_EQ(item::seen_over(hat, eq::kMainhand, type::kHusk), 1.0) << "it lies in another slot than it is worn in";
+    EXPECT_EQ(item::seen_over(stack("{id:stick,components:{mob_visibility:{targeting_entity_types:zombie,visibility:0.25f}}}"),
+                              eq::kMainhand, type::kZombie),
+              1.0)
+        << "it is worn nowhere";
+    // The jar's four heads, and what a patch makes of one.
+    const struct {
+        u32 item, seen_less_by;
+    } heads[] = {{it::kSkeletonSkull, type::kSkeleton},
+                 {it::kZombieHead, type::kZombie},
+                 {it::kCreeperHead, type::kCreeper},
+                 {it::kPiglinHead, type::kPiglin},
+                 {it::kPiglinHead, type::kPiglinBrute}};
+    for (const auto& h : heads) {
+        EXPECT_EQ(item::seen_over(ItemStack(h.item, 1), eq::kHead, h.seen_less_by), 0.5);
+        EXPECT_EQ(item::seen_over(ItemStack(h.item, 1), eq::kHead, type::kPig), 1.0);
+        EXPECT_EQ(item::seen_over(ItemStack(h.item, 1), eq::kMainhand, h.seen_less_by), 1.0);
+    }
+    EXPECT_EQ(item::seen_over(stack("{id:zombie_head,components:{rarity:epic}}"), eq::kHead, type::kZombie), 0.5);
+    EXPECT_EQ(item::seen_over(stack("{id:zombie_head,components:{\"!mob_visibility\":{}}}"), eq::kHead, type::kZombie), 1.0);
+    EXPECT_EQ(item::seen_over(stack("{id:zombie_head,components:{equippable:{slot:chest}}}"), eq::kChest, type::kZombie), 0.5);
+    EXPECT_EQ(item::seen_over(ItemStack(it::kCarvedPumpkin, 1), eq::kHead, type::kEnderman), 1.0);
+}
+
+// ---------------------------------------------------------------------------- use_effects
+
+TEST(PatchedUse, IsHeardOrNot) {
+    const Bytes loud = Bytes{1, 1} + f32(1.0f), quiet = Bytes{0, 0} + f32(0.0f);
+    for (const Bytes& b : {loud, quiet}) expect_kept(comp::kUseEffects, b, b);
+    for (const float wrong : {-0.1f, 1.1f, kNaN})
+        EXPECT_EQ(kept(comp::kUseEffects, Bytes{0, 1} + f32(wrong)).verdict, Verdict::kMalformed) << wrong;
+    EXPECT_EQ(kept(comp::kUseEffects, {0, 1}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kUseEffects, "{}"), "{}");
+    EXPECT_EQ(through(comp::kUseEffects, "{can_sprint:0b,interact_vibrations:1b,speed_multiplier:0.2f}"), "{}");
+    EXPECT_EQ(through(comp::kUseEffects, "{can_sprint:1b,interact_vibrations:0b,speed_multiplier:1}"),
+              "{can_sprint:1b,interact_vibrations:0b,speed_multiplier:1.0f}");
+    for (const char* wrong : {"{speed_multiplier:2}", "{can_sprint:x}", "1"})
+        EXPECT_EQ(through(comp::kUseEffects, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kUseEffects, "{interact_vibrations:0b}"), 0xae658404u);
+
+    const auto of = [](const ItemStack& s) {
+        const item::UseEffects u = item::use_effects_of(s);
+        return std::pair(u.is, u.vibrates);
+    };
+    EXPECT_EQ(of(ItemStack(it::kApple, 1)), std::pair(true, true));
+    EXPECT_EQ(of(ItemStack(it::kIronSpear, 1)), std::pair(true, false));
+    EXPECT_EQ(of(ItemStack()), std::pair(false, false));
+    EXPECT_EQ(of(stack("{id:apple,components:{use_effects:{interact_vibrations:0b}}}")), std::pair(true, false));
+    EXPECT_EQ(of(stack("{id:iron_spear,components:{use_effects:{}}}")), std::pair(true, true));
+    EXPECT_EQ(of(stack("{id:iron_spear,components:{damage:1}}")), std::pair(true, false));
+    EXPECT_EQ(of(stack("{id:apple,components:{\"!use_effects\":{}}}")), std::pair(false, false));
+}
+
+// ---------------------------------------------------------------------------- attack_animation, interact_animation
+
+TEST(PatchedSwing, HowTheArmGoes) {
+    for (const u32 type : {comp::kAttackAnimation, comp::kInteractAnimation}) {
+        for (const Bytes& b : {vi(0) + vi(0), vi(1) + vi(6), vi(2) + vi(0x7FFFFFFF)}) expect_kept(type, b, b);
+        expect_kept(type, vi(9) + vi(4), vi(0) + vi(4));  // (ByIdMap ... ZERO)
+        EXPECT_EQ(kept(type, vi(1) + vi(0xFFFFFFFF)).verdict, Verdict::kMalformed);
+        EXPECT_EQ(kept(type, vi(1)).verdict, Verdict::kMalformed);
+        EXPECT_EQ(through(type, "{}"), "{}");
+        EXPECT_EQ(through(type, "{type:whack,duration:6}"), "{}");
+        EXPECT_EQ(through(type, "{type:stab,duration:20}"), "{duration:20,type:\"stab\"}");
+        for (const char* wrong : {"{type:punch}", "{duration:-1}", "{type:\"minecraft:stab\"}", "stab"})
+            EXPECT_EQ(through(type, wrong), "malformed") << wrong;
+        EXPECT_EQ(hash_of(type, "{type:none}"), 0xf55e7c13u);
+    }
+    const proto::Swing usual{}, own{2, 9};
+    EXPECT_EQ(stack("{id:stick,components:{attack_animation:{type:stab,duration:9}}}").attack_swing(), own);
+    EXPECT_EQ(stack("{id:stick,components:{attack_animation:{type:stab,duration:9}}}").interact_swing(), usual);
+    EXPECT_EQ(stack("{id:stick,components:{interact_animation:{type:stab,duration:9}}}").interact_swing(), own);
+    EXPECT_EQ(stack("{id:stick,components:{interact_animation:{type:stab,duration:9}}}").attack_swing(), usual);
+    const proto::Swing spears = ItemStack(it::kIronSpear, 1).attack_swing();
+    EXPECT_NE(spears, usual);
+    EXPECT_EQ(stack("{id:iron_spear,components:{damage:1}}").attack_swing(), spears);
+    EXPECT_EQ(stack("{id:iron_spear,components:{\"!attack_animation\":{}}}").attack_swing(), usual);
+    EXPECT_EQ(ItemStack().attack_swing(), usual);
+    EXPECT_EQ(ItemStack().interact_swing(), usual);
+}
+
+// ---------------------------------------------------------------------------- compostable, cooking_fuel, brewing_fuel
+
+Bytes be32(u32 v) { return {static_cast<u8>(v >> 24), static_cast<u8>(v >> 16), static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
+
+TEST(PatchedFuel, LayersOfACompost) {
+    const Bytes number = Bytes{1} + be32(3), below = Bytes{1} + be32(static_cast<u32>(-2)), named = Bytes{0} + str("my:layers");
+    for (const Bytes& b : {number, below, named}) expect_kept(comp::kCompostable, b, b);
+    EXPECT_EQ(kept(comp::kCompostable, Bytes{0} + str("No Name")).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kCompostable, {1, 0, 0}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kCompostable, "{layers:3}"), "{layers:3}");
+    EXPECT_EQ(through(comp::kCompostable, "{layers:\"compostable/low\"}"), "{layers:\"minecraft:compostable/low\"}");
+    for (const char* wrong : {"{}", "{layers:\"No Name\"}", "{layers:{type:constant,value:1}}", "3"})
+        EXPECT_EQ(through(comp::kCompostable, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kCompostable, "{layers:3}"), 0xa17976d1u);
+
+    item::Resolvable n;
+    EXPECT_TRUE(item::compostable(ItemStack(it::kWheatSeeds, 1)) && !item::said_compostable(ItemStack(it::kWheatSeeds, 1), n));
+    EXPECT_FALSE(item::compostable(ItemStack(it::kStone, 1)) || item::compostable(ItemStack()));
+    const ItemStack three = stack("{id:stone,components:{compostable:{layers:3}}}"),
+                    low = stack("{id:stone,components:{compostable:{layers:\"compostable/low\"}}}");
+    ASSERT_TRUE(item::compostable(three) && item::said_compostable(three, n));
+    EXPECT_TRUE(n.bits == 3 && n.name.empty());
+    ASSERT_TRUE(item::said_compostable(low, n));
+    EXPECT_EQ(n.name, "minecraft:compostable/low");
+    EXPECT_FALSE(item::compostable(stack("{id:wheat_seeds,components:{\"!compostable\":{}}}")));
+}
+
+TEST(PatchedFuel, HowLongItBurnsAndHowFastItCooks) {
+    const Bytes numbers = Bytes{1} + be32(40) + Bytes{1} + f32(2.5f),
+                named = Bytes{0} + str("minecraft:cooking/time_coal") + Bytes{0} + str("my:speed"),
+                odd = Bytes{1} + be32(static_cast<u32>(-1)) + Bytes{1} + f32(-kInf);
+    for (const Bytes& b : {numbers, named, odd}) expect_kept(comp::kCookingFuel, b, b);
+    EXPECT_EQ(kept(comp::kCookingFuel, Bytes{1} + be32(40)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kCookingFuel, "{burn_time:40,speed_multiplier:2}"), "{burn_time:40,speed_multiplier:2.0f}");
+    EXPECT_EQ(through(comp::kCookingFuel, "{burn_time:\"cooking/time_coal\",speed_multiplier:1.5f}"),
+              "{burn_time:\"minecraft:cooking/time_coal\",speed_multiplier:1.5f}");
+    for (const char* wrong : {"{}", "{burn_time:40}", "{speed_multiplier:1}", "{burn_time:[],speed_multiplier:1}"})
+        EXPECT_EQ(through(comp::kCookingFuel, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kCookingFuel, "{burn_time:40,speed_multiplier:2f}"), 0x94239f5fu);
+
+    item::Resolvable burns, speed;
+    const ItemStack stone = stack("{id:stone,components:{cooking_fuel:{burn_time:40,speed_multiplier:\"my:speed\"}}}"),
+                    none = stack("{id:coal,components:{\"!cooking_fuel\":{}}}");
+    ASSERT_TRUE(item::is_fuel(stone) && item::said_fuel(stone, burns, speed));
+    EXPECT_TRUE(burns.bits == 40 && burns.name.empty() && speed.name == "my:speed");
+    EXPECT_FALSE(item::is_fuel(none) || item::said_fuel(none, burns, speed) || item::is_fuel(ItemStack()));
+    EXPECT_TRUE(item::is_fuel(ItemStack(it::kCoal, 1)) && item::is_fuel(stack("{id:coal,components:{rarity:epic}}")));
+    EXPECT_EQ(item::fuel_ticks(stack("{id:coal,components:{rarity:epic}}")), 1600u);
+}
+
+TEST(PatchedFuel, HowManyBrewsAndHowFast) {
+    const Bytes numbers = Bytes{1} + be32(3) + Bytes{1} + f32(4.0f),
+                named = Bytes{0} + str("minecraft:brewing/uses_default") + Bytes{1} + f32(kInf);
+    for (const Bytes& b : {numbers, named}) expect_kept(comp::kBrewingFuel, b, b);
+    EXPECT_EQ(kept(comp::kBrewingFuel, Bytes{1} + be32(3) + Bytes{1, 0}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kBrewingFuel, "{uses:3,speed_multiplier:\"brewing/speed_default\"}"),
+              "{speed_multiplier:\"minecraft:brewing/speed_default\",uses:3}");
+    for (const char* wrong : {"{}", "{uses:3}", "{burn_time:3,speed_multiplier:1}"})
+        EXPECT_EQ(through(comp::kBrewingFuel, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kBrewingFuel, "{uses:3,speed_multiplier:4f}"), 0x9dec41f8u);
+
+    item::Resolvable uses, speed;
+    const ItemStack stone = stack("{id:stone,components:{brewing_fuel:{uses:0,speed_multiplier:4f}}}");
+    ASSERT_TRUE(item::is_brewing_fuel(stone) && item::said_brewing_fuel(stone, uses, speed))
+        << "that it is good for nothing does not make it none";
+    EXPECT_TRUE(uses.bits == 0 && uses.name.empty() && speed.bits == std::bit_cast<u32>(4.0f));
+    EXPECT_FALSE(item::is_brewing_fuel(stack("{id:blaze_powder,components:{\"!brewing_fuel\":{}}}")) ||
+                 item::is_brewing_fuel(ItemStack(it::kStone, 1)) || item::is_brewing_fuel(ItemStack()));
+    EXPECT_TRUE(item::is_brewing_fuel(ItemStack(it::kBlazePowder, 1)));
+    EXPECT_EQ(item::brewing_fuel(stack("{id:blaze_powder,components:{rarity:epic}}")), 20u);
+}
+
+// ---------------------------------------------------------------------------- can_break, can_place_on
+
+TEST(PatchedAdventure, WhichBlocks) {
+    const u32 stone = block_named("minecraft:stone"), log = block_named("minecraft:oak_log");
+    const Bytes nothing_else = {0, 0};  // no components as they are, no tests of some
+    // Blocks alone; blocks and a property as it is; a property between two; a tag; a component.
+    const Bytes blocks = Bytes{1} + vi(2) + vi(stone) + Bytes{0, 0} + nothing_else;
+    const Bytes exact =
+        Bytes{1} + vi(2) + vi(log) + Bytes{1} + vi(1) + str("axis") + Bytes{1} + str("x") + Bytes{0} + nothing_else;
+    const Bytes ranged = Bytes{0, 1} + vi(1) + str("age") + Bytes{0, 1} + str("2") + Bytes{0} + Bytes{0} + nothing_else;
+    const Bytes tagged = Bytes{0, 0, 1} + Bytes{10, 1, 0, 1, 'a', 5, 0} + nothing_else;
+    const Bytes with = Bytes{0, 0, 0} + vi(1) + vi(comp::kDamage) + vi(3) + vi(0);
+    for (const u32 type : {comp::kCanBreak, comp::kCanPlaceOn}) {
+        const Bytes all = vi(5) + blocks + exact + ranged + tagged + with;
+        expect_kept(type, all, all);
+        expect_kept(type, vi(1) + blocks, vi(1) + blocks);
+        EXPECT_EQ(kept(type, vi(0)).verdict, Verdict::kMalformed) << "nonEmptyList";
+        EXPECT_EQ(kept(type, vi(2) + blocks).verdict, Verdict::kMalformed);
+        EXPECT_EQ(kept(type, vi(1) + Bytes{1} + vi(2) + vi(world::state::kBlockCount) + Bytes{0, 0} + nothing_else).verdict,
+                  Verdict::kMalformed);
+        // A test of a component (DataComponentPredicate) is not read; nor is what is longer than anybody means.
+        EXPECT_EQ(kept(type, vi(1) + Bytes{0, 0, 0, 0} + vi(1) + vi(0)).verdict, Verdict::kUnsupported);
+        Bytes many = vi(4000);
+        for (u32 i = 0; i < 4000; ++i) many = many + Bytes{0, 0, 0, 0, 0};
+        EXPECT_EQ(kept(type, many).verdict, Verdict::kUnsupported);
+        // One in a component of one, and so on: to an end (kMaxPatchDepth), whatever stack there is to go down.
+        Bytes deep = blocks;
+        for (u32 i = 0; i < 3000; ++i) deep = Bytes{0, 0, 0} + vi(1) + vi(type) + vi(1) + deep + vi(0);
+        EXPECT_NE(kept(type, vi(1) + deep).verdict, Verdict::kOk);
+    }
+    EXPECT_EQ(through(comp::kCanBreak, "{blocks:stone}"), "{blocks:\"minecraft:stone\"}");
+    EXPECT_EQ(through(comp::kCanBreak, "[{blocks:stone}]"), "{blocks:\"minecraft:stone\"}");
+    EXPECT_EQ(through(comp::kCanBreak, "{}"), "{}");
+    EXPECT_EQ(through(comp::kCanBreak,
+                      "[{blocks:\"#logs\",state:{axis:x}},{state:{age:{min:\"2\"}},nbt:{a:5b},components:{damage:3}}]"),
+              "[{blocks:\"#minecraft:logs\",state:{axis:\"x\"}},{components:{\"minecraft:damage\":3},nbt:{a:5b},state:{age:{min:"
+              "\"2\"}}}]");
+    EXPECT_EQ(through(comp::kCanBreak, "{nbt:\"{a:5b}\"}"), "{nbt:{a:5b}}");
+    EXPECT_EQ(through(comp::kCanBreak, "{predicates:{damage:{}}}"), "unsupported");
+    for (const char* wrong :
+         {"[]", "{blocks:nothing_there}", "{state:{axis:5}}", "{state:3}", "{components:{nothing:1}}", "stone", "[stone]"})
+        EXPECT_EQ(through(comp::kCanBreak, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kCanPlaceOn, "{blocks:\"#logs\",state:{axis:x}}"), 0xe768ec7fu);
+}
+
+// ---------------------------------------------------------------------------- block_transformer
+
+TEST(PatchedTransformer, ByItsNumberAndItsName) {
+    namespace bt = proto::reg::block_transformer;
+    for (const u32 which : {bt::kAxe, bt::kHoe, bt::kShovel}) expect_kept(comp::kBlockTransformer, vi(which), vi(which));
+    EXPECT_EQ(kept(comp::kBlockTransformer, vi(bt::kCount)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kBlockTransformer, {}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kBlockTransformer, "hoe"), "\"minecraft:hoe\"");
+    for (const char* wrong : {"sword", "3", "[]", "{}"}) EXPECT_EQ(through(comp::kBlockTransformer, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kBlockTransformer, "axe"), 0x73a63d13u);
+    // The rows of block_tables.hpp stand in the order of the registry: a stack's own says the same as an item's.
+    const auto of = [](const char* snbt) { return item::transformer_of(stack(snbt)); };
+    EXPECT_EQ(of("{id:stick,components:{block_transformer:axe}}"), item::transformer_of(ItemStack(it::kIronAxe, 1)));
+    EXPECT_EQ(of("{id:stick,components:{block_transformer:hoe}}"), item::transformer_of(ItemStack(it::kIronHoe, 1)));
+    EXPECT_EQ(of("{id:stick,components:{block_transformer:shovel}}"), item::transformer_of(ItemStack(it::kIronShovel, 1)));
+    EXPECT_NE(item::transformer_of(ItemStack(it::kIronAxe, 1)), item::transformer_of(ItemStack(it::kIronHoe, 1)));
+    EXPECT_EQ(of("{id:iron_axe,components:{damage:1}}"), item::transformer_of(ItemStack(it::kIronAxe, 1)));
+    EXPECT_EQ(of("{id:iron_axe,components:{\"!block_transformer\":{}}}"), 0u);
+    EXPECT_EQ(item::transformer_of(ItemStack(it::kStick, 1)), 0u);
+    EXPECT_EQ(item::transformer_of(ItemStack()), 0u);
+}
+
+// ---------------------------------------------------------------------------- what has no Codec, in a component of a component
+
+// A client may name a component that has none in what a block predicate asks (the stream codec takes it), and in a stack in a
+// stack. It is kept as it came, and no part of the tag or of the hash - and whatever stands behind it is what it was.
+TEST(PatchedNoCodec, IsSteppedOverOnTheWayIntoATag) {
+    const auto asks = [](const Bytes& components) { return vi(1) + Bytes{0, 0, 0} + components + vi(0); };
+    const Bytes lone = asks(vi(1) + vi(comp::kUnbreakable));
+    u32 want = 0;
+    ASSERT_TRUE(item::value_hash(comp::kCanBreak, lone, want));
+    const Bytes none[] = {vi(comp::kAdditionalTradeCost) + vi(2147483647), vi(comp::kAdditionalTradeCost) + vi(5),
+                          vi(comp::kMapPostProcessing) + vi(1), vi(comp::kCreativeSlotLock)};
+    for (const Bytes& one : none) {
+        for (const Bytes& components : {vi(2) + one + vi(comp::kUnbreakable), vi(2) + vi(comp::kUnbreakable) + one,
+                                        vi(3) + one + vi(comp::kUnbreakable) + one}) {
+            const Bytes b = asks(components);
+            expect_kept(comp::kCanBreak, b, b);
+            u32 hash = 0;
+            ASSERT_TRUE(item::value_hash(comp::kCanBreak, b, hash));
+            EXPECT_EQ(hash, want);
+            base::ByteBuf tag;
+            nbt::Writer w(tag);
+            w.root(nbt::kCompound);
+            item::value_to_nbt(comp::kCanBreak, b, w, "v");
+            w.end_compound();
+            nbt::Doc out;
+            ASSERT_EQ(out.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+            std::string text;
+            nbt::print_snbt(out.root().get("v"), text);
+            EXPECT_EQ(text, "{components:{\"minecraft:unbreakable\":{}}}");
+        }
+    }
+    // Of a stack in a stack; and of one by itself, whose tag has nothing of it.
+    const Bytes inside =
+        vi(it::kStone) + vi(1) + vi(2) + vi(0) + vi(comp::kAdditionalTradeCost) + vi(2147483647) + vi(comp::kUnbreakable);
+    const Kept k = kept(comp::kUseRemainder, inside);
+    ASSERT_EQ(k.verdict, Verdict::kOk);
+    base::ByteBuf tag;
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    item::value_to_nbt(comp::kUseRemainder, k.value, w, "v");
+    for (const u32 type : {comp::kAdditionalTradeCost, comp::kMapPostProcessing}) item::value_to_nbt(type, vi(1), w, "no");
+    item::value_to_nbt(comp::kCreativeSlotLock, Bytes{}, w, "no");
+    w.end_compound();
+    nbt::Doc out;
+    ASSERT_EQ(out.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    std::string text;
+    nbt::print_snbt(out.root(), text);
+    EXPECT_EQ(text, "{v:{components:{\"minecraft:unbreakable\":{}},id:\"minecraft:stone\"}}");
+}
+
+// What is gone through with every bite, and hashed with a click, has a bound where it is read.
+TEST(PatchedConsumable, AListOfEffectsHasAnEnd) {
+    const auto eats = [](u32 n, const Bytes& each) {
+        Bytes b = be32(0.05f) + vi(1) + vi(0) + str("a:b") + Bytes{0, 1} + vi(n);
+        for (u32 i = 0; i < n; ++i) b = std::move(b) + each;
+        return b;
+    };
+    const auto saves = [](u32 n, const Bytes& each) {
+        Bytes b = vi(n);
+        for (u32 i = 0; i < n; ++i) b = std::move(b) + each;
+        return b;
+    };
+    const Bytes clears = vi(2);  // clear_all_effects: a byte
+    EXPECT_EQ(kept(comp::kConsumable, eats(item::kMostListedEffects, clears)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kConsumable, eats(item::kMostListedEffects + 1, clears)).verdict, Verdict::kUnsupported);
+    EXPECT_EQ(kept(comp::kDeathProtection, saves(item::kMostListedEffects, clears)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kDeathProtection, saves(item::kMostListedEffects + 1, clears)).verdict, Verdict::kUnsupported);
+    const Bytes loud = vi(4) + vi(0) + str(std::string(30000, 'a')) + Bytes{0};  // play_sound, written out
+    EXPECT_EQ(kept(comp::kConsumable, eats(2, loud)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kConsumable, eats(3, loud)).verdict, Verdict::kUnsupported);
+    EXPECT_EQ(kept(comp::kDeathProtection, saves(3, loud)).verdict, Verdict::kUnsupported);
+}
+
+// ---------------------------------------------------------------------------- what a tool's rules cost
+
+// A tag that has said it all is passed over: it has nothing left to say - but where it says something else than before.
+TEST(PatchedTool, ATagNamedAgainSaysWhatItHasNotSaid) {
+    const u32 stone = block_named("minecraft:stone"), dirt = block_named("minecraft:dirt");
+    const std::string pick = "blocks:\"#mineable/pickaxe\"";
+    const auto tool = [](const std::string& rules) {
+        return stack("{id:stick,components:{tool:{rules:[" + rules + "],default_mining_speed:2f}}}");
+    };
+    const ItemStack apart =
+        tool("{" + pick + ",speed:3},{" + pick + ",speed:9,correct_for_drops:1b},{" + pick + ",correct_for_drops:0b,speed:4}");
+    EXPECT_EQ(item::mining_speed(apart, stone), 3.0f);
+    EXPECT_TRUE(item::correct_for_drops(apart, stone));
+    EXPECT_EQ(item::mining_speed(apart, dirt), 2.0f);
+    EXPECT_FALSE(item::correct_for_drops(apart, dirt));
+    const ItemStack around = tool("{" + pick + ",correct_for_drops:0b},{blocks:stone,speed:5,correct_for_drops:1b},{" + pick +
+                                  ",speed:6,correct_for_drops:1b}");
+    EXPECT_EQ(item::mining_speed(around, stone), 5.0f);
+    EXPECT_FALSE(item::correct_for_drops(around, stone));
+    EXPECT_EQ(item::mining_speed(around, block_named("minecraft:iron_ore")), 6.0f);
+    EXPECT_FALSE(item::correct_for_drops(around, block_named("minecraft:iron_ore")));
+}
+
+// Its rules are gone through once: not again for the next question, nor for the same tool that has worn. As many as there are
+// places are kept, and it is the one that nobody has asked for longest that goes. What was not gone through has its price.
+TEST(PatchedTool, IsGoneThroughOnce) {
+    const u32 stone = block_named("minecraft:stone");
+    const auto tool = [](u32 speed, u32 damage) {
+        return stack("{id:diamond_pickaxe,components:{damage:" + std::to_string(damage) +
+                     ",tool:{rules:[{blocks:stone,speed:" + std::to_string(speed) + "}]}}}");
+    };
+    const ItemStack one = tool(4001, 1), worn = tool(4001, 2);
+    ASSERT_NE(one.patch(), worn.patch());
+    const u64 price = item::tool_to_make(one);
+    EXPECT_GT(price, 0u);
+    EXPECT_EQ(item::tool_to_make(worn), price);
+    EXPECT_TRUE(item::has_tool(one));
+    EXPECT_TRUE(item::can_destroy_block(one, true));
+    EXPECT_EQ(item::tool_to_make(one), price) << "neither of these goes through its rules";
+    EXPECT_EQ(item::mining_speed(one, stone), 4001.0f);
+    EXPECT_EQ(item::tool_to_make(one), 0u);
+    EXPECT_EQ(item::tool_to_make(worn), 0u);
+    std::vector<ItemStack> others;
+    for (u32 i = 0; i < 64; ++i) {
+        others.push_back(tool(5000 + i, 1));
+        EXPECT_GT(item::tool_to_make(others.back()), 0u);
+        EXPECT_EQ(item::mining_speed(others.back(), stone), static_cast<float>(5000 + i));
+        if (i < 63) {
+            EXPECT_EQ(item::mining_speed(worn, stone), 4001.0f);
+        }
+    }
+    EXPECT_EQ(item::tool_to_make(one), 0u) << "it was asked for all along";
+    EXPECT_GT(item::tool_to_make(others[0]), 0u) << "and this one was not";
+    EXPECT_EQ(item::tool_to_make(others[1]), 0u);
+    EXPECT_EQ(item::mining_speed(others[0], stone), 5000.0f);
+    // The more it says, the more it is; and nothing, where it is the item's own or is taken away.
+    const std::string rule = "{blocks:\"#blocks_motion\",speed:7},";
+    std::string rules;
+    for (u32 i = 0; i < 100; ++i) rules += rule;
+    EXPECT_GT(item::tool_to_make(stack("{id:stick,components:{tool:{rules:[" + rules + "]}}}")), price + 2000);
+    EXPECT_EQ(item::tool_to_make(ItemStack(it::kDiamondPickaxe, 1)), 0u);
+    EXPECT_EQ(item::tool_to_make(stack("{id:diamond_pickaxe,components:{damage:3}}")), 0u);
+    const ItemStack none = stack("{id:diamond_sword,components:{\"!tool\":{}}}");
+    EXPECT_EQ(item::tool_to_make(none), 0u);
+    EXPECT_FALSE(item::has_tool(none));
+    EXPECT_TRUE(item::can_destroy_block(none, true)) << "a sword that is no tool breaks blocks in creative mode";
+    EXPECT_FALSE(item::can_destroy_block(ItemStack(it::kDiamondSword, 1), true));
+    EXPECT_FALSE(
+        item::can_destroy_block(stack("{id:stick,components:{tool:{rules:[],can_destroy_blocks_in_creative:0b}}}"), true));
+    EXPECT_TRUE(
+        item::can_destroy_block(stack("{id:stick,components:{tool:{rules:[],can_destroy_blocks_in_creative:0b}}}"), false));
+}
+
+// ---------------------------------------------------------------------------- a name twice in a block predicate
+
+// Vanilla puts its sender out: both maps are collected by name, and a second one is an exception.
+TEST(PatchedPredicates, NameNothingTwice) {
+    const Bytes any{0};
+    const auto state = [&](const Bytes& properties) {
+        return kept(comp::kCanBreak, vi(1) + any + Bytes{1} + properties + Bytes{0} + vi(0) + vi(0)).verdict;
+    };
+    const Bytes axis = str("axis") + Bytes{1} + str("x"), ranged = str("axis") + Bytes{0, 0, 0},
+                lit = str("lit") + Bytes{1} + str("true");
+    EXPECT_EQ(state(vi(2) + axis + lit), Verdict::kOk);
+    EXPECT_EQ(state(vi(2) + axis + axis), Verdict::kMalformed);
+    EXPECT_EQ(state(vi(3) + axis + lit + ranged), Verdict::kMalformed);
+    const auto components = [&](const Bytes& all) {
+        return kept(comp::kCanPlaceOn, vi(1) + any + any + any + all + vi(0)).verdict;
+    };
+    const Bytes damage = vi(comp::kDamage) + vi(3), whole = vi(comp::kUnbreakable);
+    EXPECT_EQ(components(vi(2) + damage + whole), Verdict::kOk);
+    EXPECT_EQ(components(vi(2) + damage + damage), Verdict::kMalformed);
+    EXPECT_EQ(components(vi(3) + damage + whole + damage), Verdict::kMalformed);
+    // Each predicate by itself.
+    const Bytes one = any + Bytes{1} + vi(1) + axis + Bytes{0} + vi(1) + damage + vi(0);
+    EXPECT_EQ(kept(comp::kCanBreak, vi(2) + one + one).verdict, Verdict::kOk);
+}
+
+// As whoever clicks goes through them (Game::Tables::names_block).
+TEST(PatchedPredicates, AreGoneThroughOneByOne) {
+    const ItemStack s = stack(
+        "{id:stick,components:{can_break:[{blocks:stone},{blocks:[dirt,sand],state:{axis:x,age:{min:\"2\"},level:{max:\"5\"}}},"
+        "{blocks:\"#logs\",nbt:{a:1b,b:[1,2]},components:{damage:3,unbreakable:{}}},{}]}}");
+    const u32 stone = block_named("minecraft:stone"), sand = block_named("minecraft:sand"),
+              log = block_named("minecraft:oak_log");
+    item::BlockPredicates all(item::patches().find(s.patch(), comp::kCanBreak).value);
+    item::BlockPredicates::One one;
+    ASSERT_TRUE(all.next(one));
+    EXPECT_FALSE(one.any_block);
+    EXPECT_TRUE(one.blocks.has(stone) && !one.blocks.has(sand) && one.properties == 0 && one.nbt.empty());
+    ASSERT_TRUE(all.next(one));
+    EXPECT_TRUE(one.blocks.has(sand) && !one.blocks.has(stone) && one.nbt.empty());
+    ASSERT_EQ(one.properties, 3u);
+    EXPECT_EQ(Bytes(one.state.begin(), one.state.end()).size(), (str("axis") + Bytes{1} + str("x") + str("age") + Bytes{0, 1} +
+                                                                 str("2") + Bytes{0} + str("level") + Bytes{0, 0, 1} + str("5"))
+                                                                    .size());
+    ASSERT_TRUE(all.next(one));
+    EXPECT_TRUE(one.blocks.has(log) && !one.blocks.has(stone) && one.properties == 0);
+    nbt::Doc tag;
+    ASSERT_EQ(tag.parse(one.nbt, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    std::string text;
+    nbt::print_snbt(tag.root(), text);
+    EXPECT_EQ(text, "{a:1b,b:[1,2]}");
+    ASSERT_TRUE(all.next(one));
+    EXPECT_TRUE(one.any_block && one.properties == 0 && one.nbt.empty());
+    EXPECT_FALSE(all.next(one));
+}
+
+// A group's name is told with every use, however many there are in a tick.
+TEST(PatchedCooldown, AGroupHasAShortName) {
+    const auto of = [](usize letters) { return f32(0.01f) + Bytes{1} + str("a:" + std::string(letters, 'b')); };
+    EXPECT_EQ(kept(comp::kUseCooldown, of(200)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kUseCooldown, of(300)).verdict, Verdict::kUnsupported);
+}
+
+// ItemStack.getComponents: "isEmpty() ? DataComponentMap.EMPTY" - a hand whose last one is gone swings as an empty one, though
+// what it was is still written there.
+TEST(PatchedSwing, OfWhatIsUsedUpIsAnEmptyHands) {
+    ItemStack s =
+        stack("{id:torch,components:{interact_animation:{type:stab,duration:100},attack_animation:{type:stab,duration:90}}}");
+    EXPECT_EQ(s.interact_swing().ticks, 100u);
+    EXPECT_EQ(s.attack_swing().ticks, 90u);
+    s.shrink(1);
+    const proto::Swing none = ItemStack().interact_swing(), hits = ItemStack().attack_swing();
+    EXPECT_EQ(s.interact_swing().ticks, none.ticks);
+    EXPECT_EQ(s.interact_swing().type, none.type);
+    EXPECT_EQ(s.attack_swing().ticks, hits.ticks);
 }
 
 }  // namespace

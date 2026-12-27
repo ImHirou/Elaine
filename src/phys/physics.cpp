@@ -836,7 +836,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         // (Every block's getEntityInsideCollisionShape here is the full block - mcgen sees to
         // it that none which holds a fluid, or does something to what is in it, has another -
         // so the box is in every block it is asked about, and each is asked once. But for those below.)
-        if (LIKELY(inside == gp::kInsideNone && !fx.counting)) return true;
+        if (LIKELY(inside == gp::kInsideNone && !fx.counting) && LIKELY(!w.names_all)) return true;
         // ...but powder snow's, to what has fallen far: the nine tenths of the block that hold it up
         // (PowderSnowBlock.getEntityInsideCollisionShape: its collision shape for that entity, where it has
         // one). What lands on that is not in the snow yet.
@@ -985,7 +985,7 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
     // No block in the dimension does anything to an entity in or on it, and there is no fluid
     // about? (What is left of the method then - a fire that is out is counted as out - changes
     // nothing: nothing here counts a fire below nothing.)
-    if (LIKELY(!w.blocks.has_entity_blocks() && !w.wet)) return;
+    if (LIKELY(!w.blocks.has_entity_blocks() && !w.wet) && LIKELY(!w.names_all)) return;
     u32 found;
     {
         // ...or none where it has been this tick: the sections that its box touched on the way,
@@ -1004,7 +1004,7 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
         if (LIKELY(hi[0] - lo[0] < 64.0 && hi[2] - lo[2] < 64.0))
             found = w.blocks.holds(floor_i(lo[0] - half) - 1, floor_i(lo[1]) - 2, floor_i(lo[2] - half) - 1,
                                    floor_i(hi[0] + half) + 1, floor_i(hi[1] + height) + 1, floor_i(hi[2] + half) + 1);
-        if (!(found & (world::Dimension::kEntityBlocks | world::Dimension::kFluids))) return;
+        if (!(found & (world::Dimension::kEntityBlocks | world::Dimension::kFluids)) && LIKELY(!w.names_all)) return;
     }
     const bool was_on_fire = !b.fire_immune && b.fire_ticks > 0;  // Entity.isOnFire
     const i32 fire_before = b.fire_ticks;

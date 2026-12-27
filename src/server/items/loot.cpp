@@ -158,7 +158,7 @@ void enchant(ItemStack& s, u32 enchantment, i32 level) {
 
 bool in_set(u32 set, u32 what) {
     const rows::ItemSet& of = rows::kItemSets[set];
-    const u16* first = rows::kSetItems + of.first;
+    const u16* first = rows::kSetItems.data() + of.first;
     return std::binary_search(first, first + of.n, static_cast<u16>(what));
 }
 // Enchantment.areCompatible
@@ -188,15 +188,21 @@ u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, std::span
     // getAvailableEnchantmentResults: of each that is for the item (isPrimaryItem) - any, for a
     // book - the highest level this cost buys
     const bool book = item == gen::item::kBook;
-    Chosen available[kMostChosen];
+    // (The jar's enchantments fit; of a pack's there may be a thousand.)
+    Chosen few[kMostChosen];
+    std::vector<Chosen> many;
+    if (UNLIKELY(options.size() > kMostChosen)) many.resize(options.size());
+    Chosen* const available = many.empty() ? few : many.data();
     u32 n = 0;
-    for (u32 k = 0; k < options.size() && n < kMostChosen; ++k) {
+    for (u32 k = 0; k < options.size(); ++k) {
         const u16 e = options[k];
         const rows::Enchantment& info = rows::kEnchantments[e];
         const bool primary = in_set(info.supported, item) && (info.primary == rows::kNone || in_set(info.primary, item));
         if (!primary && !book) continue;
         for (i32 lv = info.max_level; lv >= 1; --lv) {
-            if (cost < info.min_base + info.min_per * (lv - 1) || cost > info.max_base + info.max_per * (lv - 1)) continue;
+            if (cost < java_add(info.min_base, java_mul(info.min_per, lv - 1)) ||
+                cost > java_add(info.max_base, java_mul(info.max_per, lv - 1)))
+                continue;
             available[n++] = {e, static_cast<u8>(lv)};
             break;
         }
@@ -288,7 +294,7 @@ struct Run {
             case rows::cond::kMatchTool: {  // ItemPredicate: of these items, with these enchantments
                 if (c.a != rows::kNone) {
                     const rows::ItemSet& set = rows::kItemSets[c.a];
-                    const u16* items = rows::kSetItems + set.first;
+                    const u16* items = rows::kSetItems.data() + set.first;
                     if (!std::binary_search(items, items + set.n, static_cast<u16>(ctx.tool->item()))) return false;
                 }
                 for (u32 i = 0; i < c.n; ++i)
@@ -332,7 +338,7 @@ struct Run {
                     case rows::cond::kEntityVehicle: {
                         const u32 type = c.kind == rows::cond::kEntityType ? who->type : who->vehicle;
                         const rows::ItemSet& set = rows::kItemSets[c.a];
-                        const u16* types = rows::kSetItems + set.first;
+                        const u16* types = rows::kSetItems.data() + set.first;
                         return type <= 0xFFFF && std::binary_search(types, types + set.n, static_cast<u16>(type));
                     }
                     case rows::cond::kEntityFlag: return (c.a == 0 ? who->on_fire : who->baby) == (c.b != 0);

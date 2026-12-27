@@ -1,0 +1,24 @@
+{
+  "model": "warm",
+  "asset_id": "probe_login:entity/it",
+  "baby_asset_id": "probe_login:entity/it_baby",
+  "spawn_conditions": [
+    {
+      "priority": 5,
+      "condition": {
+        "type": "minecraft:biome",
+        "biomes": "minecraft:plains"
+      }
+    },
+    {
+      "priority": 5,
+      "condition": {
+        "type": "minecraft:moon_brightness",
+        "range": {
+          "min": 0.0,
+          "max": 1.0
+        }
+      }
+    }
+  ]
+}

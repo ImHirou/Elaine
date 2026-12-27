@@ -27,9 +27,10 @@ void Game::Tracks::tick(Game& g, u32 pi) {
     if (UNLIKELY(g.movers_[slot].body.fall_distance > 0.0) && !d.falls_from.set) {
         d.falls_from.put(g.ents_.x[pi], g.ents_.y[pi], g.ents_.z[pi]);
         if (UNLIKELY(d.thrown_at.set) && d.thrown_at.at[1] <= d.falls_from.at[1])
-            Criteria::fall_after_explosion(g, pi, d.thrown_at.at, d.thrown_by);
+            Criteria::fall_after_explosion(g, pi, d.thrown_at.at,
+                                           {d.thrown_by, d.thrown_by_whom ? g.ents_.resolve(d.thrown_by_whom) : kNone});
         d.thrown_at.set = false;
-        d.thrown_by = Deeds::kNothing;
+        d.thrown_by = Deeds::kNothing, d.thrown_by_whom = 0;
     }
     // trackEnteredOrExitedLavaOnVehicle: "if (getVehicle() != null && getVehicle().isInLava()) { if (enteredLavaOnVehiclePosition
     // == null) enteredLavaOnVehiclePosition = position(); else CriteriaTriggers.RIDE_ENTITY_IN_LAVA_TRIGGER.trigger(this,
@@ -71,6 +72,7 @@ void Game::Tracks::thrown(Game& g, u32 pi, u32 by) {
     const u32 what = by == kNone ? kNone : g.ents_.by_slot(by);
     d.thrown_at.put(g.ents_.x[pi], g.ents_.y[pi], g.ents_.z[pi]);
     d.thrown_by = what == kNone ? Deeds::kNothing : g.ents_.type[what];
+    d.thrown_by_whom = what == kNone ? 0 : g.ents_.handle(what);
 }
 
 // "if (effect.is(MobEffects.LEVITATION)) { levitationStartTime = tickCount; levitationStartPos = position(); }"; "...

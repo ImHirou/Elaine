@@ -24,6 +24,7 @@
 #include "server/hub.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/packs/library.hpp"
 #include "server/packs/start.hpp"
 #include "server/remote_console.hpp"
 #include "server/save/world_info.hpp"
@@ -112,7 +113,14 @@ int main(int argc, char** argv) {
     shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 
     std::atomic<u32> online{0};
-    server::Prelogin prelogin(s, online, shared.door(), shared.services_keys());
+    shared.burst().open(world.once.told, s.compression_threshold);
+    if (auto told = shared.burst().made(*world.packs.library, err)) {
+        shared.burst().set(std::move(told));
+    } else {
+        LOG_ERROR("%s", err.c_str());
+        return 1;
+    }
+    server::Prelogin prelogin(s, online, shared.door(), shared.services_keys(), shared.burst());
     prelogin.stands_behind(proxy);
 
     if (s.net_threads == 0) {

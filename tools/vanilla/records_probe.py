@@ -81,6 +81,7 @@ class Player(mc.Client):
         self.wrong: list[str] = []          # what the model could make nothing of
         self._passed_over: set[str] = set()
         self.put_out = None                 # the reason it was disconnected with
+        self.told_of: dict[str, dict] = {}  # of each registry what it was told an entry is, where that was more than its name
 
     def begin(self, lock: Lockstep) -> None:
         """Join, and be there: in step with the server, the view's chunks taken, the client loaded, its first ticks behind it."""
@@ -95,6 +96,9 @@ class Player(mc.Client):
                           mc.varint(1) + b"\x00\x01" + mc.varint(0))
                 self.send("custom_payload", mc.mc_str("minecraft:brand") + mc.mc_str("vanilla"))
                 self.send("select_known_packs", mc.varint(len(packs)) + b"".join(mc.mc_str(s) for pack in packs for s in pack))
+            elif got == "registry_data":
+                key, entries, self.told_of[key] = mc._read_registry(r)
+                self.registries[key] = entries
             elif got == "finish_configuration":
                 break
             elif got == "keep_alive":

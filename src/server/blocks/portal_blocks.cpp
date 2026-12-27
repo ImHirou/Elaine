@@ -278,7 +278,7 @@ bool Game::player_near_to_spawn(i32 cx, i32 cz) const {
 // stands on is ground for one. It has the cooldown of whoever has just crossed, and does not go straight back in.
 void Game::random_tick_portal(BlockPos pos) {
     if (!spawning_monsters() || difficulty_ == Difficulty::kPeaceful) return;
-    if (!type_of(kDimensions[dimension_]).nether_portal_spawns_piglins) return;
+    if (!dim_type_.nether_portal_spawns_piglins) return;
     if (random_int(2000) >= static_cast<u32>(difficulty_)) return;  // Difficulty.getId
     if (!player_near_to_spawn(pos.x >> 4, pos.z >> 4)) return;
     while (world::block_info_of(state_for_client(pos)).kind == block_kind::kNetherPortal) --pos.y;

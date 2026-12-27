@@ -1,0 +1,19 @@
+{
+  "wants": {
+    "id": "emerald",
+    "count": 2
+  },
+  "gives": "iron_hoe",
+  "merchant_predicate": {
+    "type": "entity_properties",
+    "entity": "this",
+    "predicate": {
+      "minecraft:predicates": {
+        "minecraft:villager/variant": [
+          "plains",
+          "desert"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "wants": {
+    "id": "emerald",
+    "count": 1
+  },
+  "gives": "porkchop",
+  "merchant_predicate": {
+    "type": "all_of",
+    "terms": [
+      {
+        "type": "location_check",
+        "predicate": {
+          "dimension": "overworld"
+        }
+      },
+      {
+        "type": "entity_properties",
+        "entity": "this",
+        "predicate": {
+          "minecraft:entity_type": "villager"
+        }
+      }
+    ]
+  }
+}

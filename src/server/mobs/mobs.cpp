@@ -889,17 +889,10 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
         if (cover < 0.1f) cover = 0.1f;
         percent = percent * (0.7 * static_cast<double>(cover));
     }
-    // A head that is worn halves it to the mob it is the head of (the stack's MOB_VISIBILITY, in the slot its
-    // EQUIPPABLE names: a skull to a skeleton, a zombie's head, a creeper's, a piglin's - and a carved pumpkin to
-    // an enderman, which is not asked here).
-    if (const ItemStack& head = equipment(target, item::equip::kHead); UNLIKELY(!head.empty())) {
-        const u32 worn = head.item();
-        if ((worn == gen::item::kSkeletonSkull && by_type == entity_type::kSkeleton) ||
-            (worn == gen::item::kZombieHead && by_type == entity_type::kZombie) ||
-            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper) ||
-            (worn == gen::item::kPiglinHead && (by_type == entity_type::kPiglin || by_type == entity_type::kPiglinBrute)))
-            percent = percent * 0.5;
-    }
+    // ...times what each stack says that lies where it is worn (MOB_VISIBILITY): a head halves it to the mob it is the head of.
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot)
+        if (const ItemStack& worn = equipment(target, slot); UNLIKELY(!worn.empty()))
+            percent = percent * item::seen_over(worn, slot, by_type);
     return std::clamp(percent, 0.0, 10.0);
 }
 
@@ -972,7 +965,7 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
 float Game::light_magic(BlockPos pos) const {
     const float v = static_cast<float>(raw_brightness(pos)) / 15.0f;
     const float curved = v / (4.0f - 3.0f * v);
-    return curved + type_of(kDimensions[dimension_]).ambient_light * (1.0f - curved);
+    return curved + dim_type_.ambient_light * (1.0f - curved);
 }
 
 // ---------------------------------------------------------------------------- what the game tells a mind
@@ -1531,15 +1524,13 @@ bool Game::sees_sky(BlockPos pos) const {
 
 // Level.isBrightOutside: "!dimensionType().hasFixedTime() && skyDarken < 4" - never in the nether nor the end, whatever
 // the clock they share with the overworld says.
-bool Game::bright_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && sky_darken_ < 4; }
+bool Game::bright_outside() const { return !dim_type_.fixed_time && sky_darken_ < 4; }
 
 bool Game::day_runs() const {
-    return type_of(kDimensions[dimension_]).has_day ||
-           (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kDay & 1));
+    return dim_type_.has_day || (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kDay & 1));
 }
 bool Game::moon_runs() const {
-    return type_of(kDimensions[dimension_]).has_moon ||
-           (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kMoon & 1));
+    return dim_type_.has_moon || (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kMoon & 1));
 }
 
 // EnvironmentAttributes.MONSTERS_BURN: not by itself, and where there is a day while its timeline says so

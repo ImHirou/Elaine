@@ -499,14 +499,21 @@ void Templates::clear() {
     for (auto& [name, out] : out_) out.forgotten = true;
 }
 
-void Templates::set_packs(std::shared_ptr<const Packs> packs) {
-    {
-        std::lock_guard lock(mutex_);
-        packs_.swap(packs);
-        said_.clear();
-        ++forgets_;  // (what is read of the packs that were is not kept from here on)
-    }
-    clear();
+std::shared_ptr<const void> Templates::set_packs(std::shared_ptr<const Packs> packs) {
+    struct Gone {
+        std::shared_ptr<const Packs> packs;
+        std::unordered_map<std::string, Kept> kept;
+    };
+    auto gone = std::make_shared<Gone>();
+    gone->packs = std::move(packs);
+    std::lock_guard lock(mutex_);
+    packs_.swap(gone->packs);
+    kept_.swap(gone->kept);
+    kept_bytes_ = own_bytes_ = 0;
+    said_.clear();
+    ++forgets_;  // (what is read of the packs that were is not kept from here on)
+    for (auto& [name, out] : out_) out.forgotten = true;
+    return gone;
 }
 
 // Vanilla keeps every template that was ever asked for, and every name there was none of. Here what would be found again goes,

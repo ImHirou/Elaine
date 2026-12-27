@@ -1809,6 +1809,9 @@ OWN_CONTROLS = {"Shulker$ShulkerLookControl", "Camel$CamelMoveControl", "Camel$C
 SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared",
              "NeutralMob.isAngryAt": "kSelectAngryAt", "grown": "kSelectGrown"}
 SELECTORS_HERE = len(SELECTORS)     # (a word that a family enters behind these is a function by name: kSelectFn<word>)
+# The registries of sound variants that mobs have their sounds of, and what gen::mobs calls the table of each (k<Name>Sounds): a data pack
+# makes it longer (gen_live.BASES).
+SOUND_TABLES = {"cow_sound_variant": "Cow", "pig_sound_variant": "Pig", "chicken_sound_variant": "Chicken", "wolf_sound_variant": "Wolf"}
 # The keys of a sound variant's set (CowSoundVariant; PigSoundVariant.PigSoundSet has them all), in the order of
 # gen::mobs::SoundSet; and which biomes give a farm animal its warm and its cold variant (the `spawn_conditions`
 # of its variants: one of priority 1 a biome tag, the temperate one of priority 0 with no condition).
@@ -2569,8 +2572,7 @@ inline constexpr unsigned char kFloor[] = {
     if not unlockable or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in unlockable):
         die(f"the entity type tag #cannot_be_age_locked is {unlockable}: gone, or with a tag or a type that is none in it")
     unlockable = sorted(entity_ids[v.split(":", 1)[1]] for v in unlockable)
-    sound_sets: list[tuple] = []
-    sets_of: dict[str, tuple] = {}      # a registry of sound variants -> (its first set, the classic one's id, a set for the young)
+    sets_of: dict[str, tuple] = {}      # a registry of sound variants -> (its rows, the classic one's id, a set for the young)
     items: list[int] = []
     foods: dict[str, tuple] = {}
 
@@ -2959,18 +2961,20 @@ inline constexpr unsigned char kFloor[] = {
         category = categories[t["category"]]
         short = t["name"].split(":", 1)[1]
         # Its sounds, where a sound variant names them: the sets of the registry, and whether it has one of its own.
-        sounds = sound_default = sound_count = 0
-        young_sounds = False
+        sounds, sound_default, young_sounds = "kSoundsNone", 0, False
         ambient_id = sound_ids["minecraft:" + ambient] if ambient else None
         if facts["sounds"]:
             if facts["sounds"] not in sets_of:
-                rows, classic, young = _sound_sets(data, facts["sounds"], sound_ids, facts["own_sounds"])
-                sets_of[facts["sounds"]] = (len(sound_sets), classic, young, len(rows) // (2 if young else 1))
-                sound_sets.extend(rows)
-            sounds, sound_default, young_sounds, sound_count = sets_of[facts["sounds"]]
-            ambient_id = sound_sets[sounds + sound_default * (2 if young_sounds else 1)][0]
+                if facts["sounds"] not in SOUND_TABLES:
+                    die(f"{t['name']}: its sounds are of {facts['sounds']}, which gen_mobs.SOUND_TABLES has no table for (Game::sound_set)")
+                sets_of[facts["sounds"]] = _sound_sets(data, facts["sounds"], sound_ids, facts["own_sounds"])
+            rows, sound_default, young_sounds = sets_of[facts["sounds"]]
+            ambient_id = rows[sound_default * (2 if young_sounds else 1)][0]
+            sounds = "kSounds" + SOUND_TABLES[facts["sounds"]]
             if not facts["sound_variants"]:     # (the classic one's, whatever the registry holds)
-                sounds, sound_default, sound_count = sounds + sound_default * (2 if young_sounds else 1), 0, 1
+                if facts["sounds"] != "cow_sound_variant":
+                    die(f"{t['name']} sounds like the classic one of {facts['sounds']}: Game::sound_set knows that of a mooshroom alone")
+                sounds = "kSoundsClassicCow"
         food = item_list(facts["food"], t["name"]) if facts["food"] and facts["food"] != "nothing" else (0, 0)
         if facts["offspring"] and facts["offspring"] != "nothing" and facts["offspring"] not in entity_ids:
             die(f"{t['name']}: its offspring, {facts['offspring']}, is no entity type")
@@ -3022,7 +3026,7 @@ inline constexpr unsigned char kFloor[] = {
             f"{'true' if in_part else 'false'},\n     "
             + (" | ".join(f"kClass{c}" for c in reversed(own)) if len(own) > 1 else f"kClass{own[0]}") + f", {food[0]}, {food[1]}, "
             f"{entity_ids[facts['offspring']] if facts['offspring'] not in (None, 'nothing') else 'kNoOffspring'}, "
-            f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
+            f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_default}, "
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
             f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}, "
             f"{{{turns[0]}, {turns[1]}, {'true' if turns[4] else 'false'}, {cfloat32(turns[2])}, {cfloat32(turns[3])}}}, "
@@ -3141,12 +3145,17 @@ struct Class {
 };
 """ + "".join(f"inline constexpr Class kClass{name}{{{i}}};\n" for i, name in enumerate(class_names)) + """inline constexpr unsigned kClassCount = """ + str(len(class_names)) + """;
 // What a mob sounds like, where a sound variant says (CowSoundVariant; PigSoundVariant.PigSoundSet): sound events,
-// kNoSound for one the set has not.
+// kNoSound for one the set has not. By the variant's id - of a kind whose young ones have sounds of their own two rows a
+// variant, the grown one's first (Mob::young_sounds).
 struct SoundSet {
     unsigned short ambient, hurt, death, step, eat;
 };
-inline constexpr SoundSet kSoundSets[] = {
-""" + "".join("    {" + ", ".join("kNoSound" if v is None else str(v) for v in row) + "},\n" for row in sound_sets) + """};
+""" + "".join(f"inline constexpr SoundSet k{SOUND_TABLES[registry]}Sounds[] = {{  // minecraft:{registry}\n" +
+              "".join("    {" + ", ".join("kNoSound" if v is None else str(v) for v in row) + "},\n" for row in sets_of[registry][0]) + "};\n"
+              for registry in SOUND_TABLES) + """// Mob::sounds: which of them a mob's are (Game::sound_set). kSoundsClassicCow: AbstractCow.getSoundSet - the classic cow's, that of
+// the program's own, whatever the registry has.
+inline constexpr unsigned char kSoundsNone = 0, kSoundsClassicCow = 1""" + "".join(
+              f", kSounds{name} = {i}" for i, name in enumerate(SOUND_TABLES.values(), 2)) + """;
 inline constexpr unsigned short kNoOffspring = 0xFFFF;
 inline constexpr unsigned char kNoArrowEffect = 0xFF;
 // BlockTags.EDIBLE_FOR_SHEEP: the blocks an EatBlockGoal eats where its mob stands in one (by block id).
@@ -3285,11 +3294,9 @@ struct Mob {
     unsigned short food, food_count;         // Animal.isFood: kItems[food .. food + food_count)
     unsigned short offspring;                // getBreedOffspring: the entity type of its young; kNoOffspring
     float baby[3];                           // its BABY_DIMENSIONS: width, height, eye height
-    // Its sounds by sound variant: kSoundSets[sounds + variant * (young_sounds ? 2 : 1) + (young_sounds && it is a
-    // baby)], of `sound_count` variants (0: its sounds are no variant's; 1: the classic one's, and no entity has its
-    // own), `sound_default` the one it is made with.
-    unsigned short sounds;
-    unsigned char sound_count, sound_default;
+    // Its sounds by sound variant: kSounds*, whose table has them at [variant * (young_sounds ? 2 : 1) + (young_sounds && it is
+    // a baby)] (kSoundsNone: its sounds are no variant's), `sound_default` the one it is made with.
+    unsigned char sounds, sound_default;
     bool young_sounds;
     unsigned char variants;                  // kVariants*
     // AbstractSkeleton.getHardAttackInterval, getAttackInterval: the least ticks between its shots, on hard and else.

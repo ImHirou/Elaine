@@ -271,6 +271,47 @@ TEST_F(PackLeaves, SoDoesWhatIsKeptByName) {
 
 // ...and of a set that a component has, a rule of a tool, what eating something does: each is by itself, and what need not be
 // there is not there. (A tag is a name as well, and a pack's goes with it.)
+// The same of what a file of ours says, which has its lists by their counts: one rule, one effect, one reduction is gone, and not
+// the tool, the meal, the shield. What need not be there and names a tag that is gone is not there.
+TEST_F(PackLeaves, AListInAComponentLosesWhatIsGoneAndKeepsTheRest) {
+    const auto none = run({});
+    const auto f32 = [](float v) {
+        Bytes b(4);
+        proto::put_f32(b.data(), v);
+        return b;
+    };
+    const Bytes soft = vi(0) + str("a:soft"), stone = vi(2) + vi(1);
+    const auto loses = [](u32 type, const Bytes& had, const Bytes& has) {
+        const Again s = again(stack(it::kStick, {{type, had}, kNamed}));
+        ASSERT_EQ(s.verdict, Verdict::kOk) << type;
+        EXPECT_EQ(s.written, again(stack(it::kStick, {{type, has}, kNamed})).written) << type;
+        EXPECT_EQ(again(stack(it::kStick, {{type, has}, kNamed})).written.size(), stack(it::kStick, {{type, has}, kNamed}).size())
+            << type;
+        EXPECT_EQ(again(s.written).written, s.written) << type;
+    };
+    const auto rule = [&](const Bytes& blocks, float speed) { return blocks + Bytes{1} + f32(speed) + Bytes{0}; };
+    const Bytes tail = f32(1.0f) + vi(1) + Bytes{1};
+    loses(comp::kTool, vi(3) + rule(soft, 5) + rule(stone, 2) + rule(soft, 7) + tail, vi(1) + rule(stone, 2) + tail);
+    loses(comp::kTool, vi(1) + rule(soft, 5) + tail, vi(0) + tail);
+    const Bytes meal = f32(1.6f) + vi(1) + vi(1) + Bytes{1}, clears = vi(2);
+    loses(comp::kConsumable, meal + vi(2) + (vi(1) + vi(0) + str("a:none")) + clears, meal + vi(1) + clears);
+    loses(comp::kDeathProtection, vi(3) + clears + (vi(1) + vi(0) + str("a:none")) + clears, vi(2) + clears + clears);
+    const auto shield = [&](const Bytes& of, const Bytes& by) {
+        return f32(0) + f32(1) + vi(2) + (f32(90) + of + f32(0) + f32(1)) + (f32(45) + Bytes{0} + f32(1) + f32(0)) + f32(1) +
+               f32(0) + f32(1) + by + Bytes{0, 0};
+    };
+    const Bytes gone = Bytes{1} + vi(0) + str("a:none");
+    loses(comp::kBlocksAttacks, shield(gone, gone), shield({0}, {0}));
+    const auto hat = [](const Bytes& who) { return vi(4) + vi(1) + Bytes{0, 0} + who + Bytes{1, 1, 1, 0, 0} + vi(1); };
+    loses(comp::kEquippable, hat(gone), hat({0}));
+    const auto asks = [&](u32 n, const Bytes& components) {
+        return vi(2) + Bytes{1} + stone + Bytes{0, 0} + vi(n) + components + vi(0) + Bytes{1} + stone + Bytes{0, 0} + vi(0) +
+               vi(0);
+    };
+    const Bytes damage = vi(comp::kDamage) + vi(3);
+    loses(comp::kCanBreak, asks(2, vi(comp::kInstrument) + vi(kInstruments + 1) + damage), asks(1, damage));
+}
+
 TEST_F(PackLeaves, SoDoesWhatAComponentSaysOfSets) {
     const auto none = run({});
     const std::pair<std::string, std::string> all[] = {

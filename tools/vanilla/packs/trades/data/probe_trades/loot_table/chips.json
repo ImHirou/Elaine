@@ -1,0 +1,17 @@
+{
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "item",
+          "name": "stick",
+          "modifier": {
+            "type": "set_count",
+            "count": 2
+          }
+        }
+      ]
+    }
+  ]
+}

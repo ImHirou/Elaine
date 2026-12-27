@@ -100,12 +100,18 @@ namespace proto::gen::mobs {
 struct SoundSet;
 struct ClassMask;
 }  // namespace proto::gen::mobs
+namespace entity {
+struct VariantChoice;  // entity/variant_choice.hpp
+}
 namespace worldgen {
 class Decorator;    // (worldgen/feature.hpp, which is large)
 struct PlaceWorld;  // (worldgen/place.hpp, which is with it)
 }  // namespace worldgen
 namespace server {
 struct LootWork;  // server/items/loot_context.hpp
+namespace packs {
+struct Draws;  // server/packs/int_provider.hpp
+}
 namespace loot {
 struct Who;
 struct Drop;
@@ -645,6 +651,11 @@ class Game {
         std::shared_ptr<const chat::SignedArguments> signing;  // cmd::Source's
         u64 until_ms = 0;                                      // Packs::Line's
     };
+    struct RewardOwed {  // (rewards_owed_)
+        entity::Handle who;
+        u16 advancement;
+        bool announced;  // who has made what is said already: of one that a command brought, whose function comes behind it
+    };
     struct Crossing final : Parcel {
         Player player;
         // Its connection's: the view it asked for, what its client was sent of the chat, what of that it
@@ -685,6 +696,7 @@ class Game {
         i32 portal_time = 0;
         Player::Use used;                  // (Departure::used)
         std::vector<WaitingLine> waiting;  // what it typed behind a `/reload` (Packs::send_along)
+        std::vector<RewardOwed> rewards;   // ...and what its advancements give it yet, by the numbers of the tables they are of
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;
@@ -982,6 +994,7 @@ class Game {
         set_acting(pi);
         on_packet(pi, body, n);
         set_acting(kNone);
+        if (owes_rewards()) give_owed_rewards();  // (ahead of the next packet, as whatever this one did)
     }
     // Whose packet is being handled (kNone: nobody's). What it has everyone near hear and see is counted (may_be_loud); what it
     // makes and changes that has a size is this player's to pay for when it is copied to those who look (entity/purses.hpp).
@@ -1000,7 +1013,9 @@ class Game {
     // and seen - and so many more with every tick; beyond that its packets do what they do unheard. An unmodified one is far from
     // it: some eighty when a second of its clicks comes in one loop, five hundred when it cuts the vine that as many hang from
     // (Block.updateOrDestroy, "updateLimit" from 512 down). What a command does is not counted, typed or on a sign that is
-    // clicked - a /fill that destroys is an operator's doing (run_command) -, nor what a tick does later of what it set off.
+    // clicked - a /fill that destroys is an operator's doing (run_command) -, nor what a tick does later of what it set off: but
+    // for the sounds that the components of a stack name, which its user has heard with every bite and every blow on a shield
+    // (play_sound of an item::Sound).
     static constexpr u32 kLoudBurst = 1024, kLoudPerTick = 32;
     static constexpr u32 kLoudBytes = 32;  // what one is taken to be, where something of another size is counted with them
     // What a click on a sign that runs a command is taken to be: whatever that command is. A key that is held down clicks every
@@ -1192,6 +1207,7 @@ class Game {
     void drop_at_feet(u32 pi, ItemStack stack);
     void on_punch(u32 pi);
     bool swing(u32 row, u32 hand, proto::Swing how, bool to_self);
+    void swing_for_use(u32 pi, u32 hand, proto::Swing how, bool to_self);  // ServerPlayer.swingAndResetAttackStrength
     void show_owed_swing(u32 pi);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
@@ -1417,7 +1433,7 @@ class Game {
                    double at[3]);
     static float shot_margin(const Shot& s);
     bool shot_deflected(u32 slot, u32 target);
-    bool shot_may_break(u32 slot);
+    bool shot_may_break(u32 slot, proto::BlockPos pos);
     bool shot_may_interact(u32 slot, proto::BlockPos pos);
     void deflect_shot(u32 slot, double power);
     void deflect_shot(u32 slot, const double (&power)[3]);  // ...an axis its own
@@ -2113,6 +2129,7 @@ class Game {
     void animal_hurt(u32 row);
     void set_variant(u32 row, u32 id);
     void set_sound_variant(u32 row, u32 id);
+    u32 choose_variant(const entity::VariantChoice& of, proto::BlockPos at);  // entity/variant_choice.hpp
     void set_wool(u32 row, u8 wool);
     u8 random_sheep_color(u32 climate);
     void finalize_animal(u32 row, SpawnGroup& group);
@@ -2246,7 +2263,7 @@ class Game {
     float brightness_of(u32 row) const;
     bool sees_sky(proto::BlockPos pos) const;
     bool bright_outside() const;
-    bool dark_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && !bright_outside(); }  // isDarkOutside
+    bool dark_outside() const { return !dim_type_.fixed_time && !bright_outside(); }  // isDarkOutside
     bool monsters_burn() const;
     // Whether the timelines `day` and `moon` run here: by the dimension's type, or because a test's environment says so.
     bool day_runs() const;
@@ -2999,8 +3016,8 @@ class Game {
     bool offers_ready(u32 pi, u32 row, u32 hand, bool& talks);
     u32 merchant_asker(u32 row) const;  // whose click that is, if it is one still
     // update_trades: updateTrades of its class. add_offers: addOffersFromTradeSet(level, getOffers(), a row of
-    // gen::trades::kSets). set_offers: setOffers, overriding what is due; drop_offers: "offers = null" - the next who asks has
-    // new ones made.
+    // gen::trades::kSets, by whose numbers the jar's sets go with packs too). set_offers: setOffers, overriding what is due;
+    // drop_offers: "offers = null" - the next who asks has new ones made.
     void update_trades(u32 row);
     void add_offers(u32 row, u32 set);
     void miss_due_offers(u32 row, i32 times);  // updateDemand, of what of them is still to come
@@ -3560,6 +3577,39 @@ class Game {
     void note_advancements(u32 pi);
     void tell_advancements();
     void reward_advancement(u32 pi, u32 advancement);
+    void announce_advancement(u32 pi, u32 advancement);
+    void award_recipes_of(u32 pi, std::span<const std::string> ids);
+    // What a data pack's advancement gives besides points and recipes - loot, a function - may do anything: move rows, kill who
+    // was just awarded. So it is owed, by whoever awards in the middle of something, and given where a command may run: behind a
+    // packet, behind the players' ticks, behind the command it happened in (docs/conventions/records.md, "Of data packs").
+    std::vector<RewardOwed> rewards_owed_;
+    usize rewards_first_ = 0;  // what stands ahead of this one is being given by somebody further out
+    bool owes_rewards() const { return UNLIKELY(rewards_owed_.size() > rewards_first_); }
+    void give_owed_rewards();
+    void give_reward(u32 pi, u32 advancement);
+    // What one brings on by what it gives is given within it, as in vanilla, where each is a call inside the other: so many deep
+    // at the most, and what is deeper comes behind. All that comes of one, outside of a run, may take as many commands as one
+    // run may (max_command_sequence_length), a reward counting for one and a table for kTableCosts: what is left then waits for
+    // the next tick, where all that has waited has as much between it. In a run the run's own end is theirs.
+    static constexpr u32 kDeepestReward = 32;
+    static constexpr i64 kTableCosts = 256;
+    static constexpr usize kMostLateRewards = 1u << 16;
+    std::vector<RewardOwed> rewards_late_;
+    i64 rewards_left_ = 0;         // of those commands
+    u32 rewards_depth_ = 0;        // give_owed_rewards in give_owed_rewards
+    u32 recipes_depth_ = 0;        // reward_advancement in award_recipes in reward_advancement
+    bool rewards_follow_ = false;  // what is awarded now is given as soon as that is done: it need not be announced ahead
+    bool rewards_waited_ = false;  // those that are given now have waited: they have one end for all of them
+    u64 late_said_ms_ = 0;         // when the log may say so again
+    void give_late_rewards();
+    void put_off_reward(const RewardOwed& owed);
+    void take_late_rewards(u32 pi, std::vector<RewardOwed>& out);  // who goes to another dimension has them along
+    void bring_late_rewards(u32 pi, std::span<const RewardOwed> brought);
+    // The packs' library is another, and with it what advancements there are: every player's are counted in the new ones'
+    // numbers. `was`: the tables that hold no more.
+    void renumber_advancements(const advancement::Tables& was);
+    bool enters_any_block_ = false;  // Criteria::enters_any_block, of those there are
+    bool unanswered_said_ = false;   // the log has said that these ask too much of one event (Criteria::World::met_by)
     void on_seen_advancements(u32 pi, const proto::sb::SeenAdvancements& seen);
     std::vector<entity::Handle> advancements_changed_;  // whose Advancements::noted is set
     AdvancementFrame advancement_frame_;                // what several are told of theirs, made once
@@ -3683,7 +3733,7 @@ class Game {
     bool spared_by_rules(const DamageSource& source) const;  // Player.isInvulnerableTo: drowning_damage and its like
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     bool immune_to(u32 row, const DamageSource& source) const;
-    float apply_item_blocking(u32 pi, const DamageSource& source, float damage);
+    float apply_item_blocking(u32 row, const DamageSource& source, float damage);
     void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
     float after_armor(u32 row, const DamageSource& source, float damage);
     float disables_blocking(u32 row) const;
@@ -3692,9 +3742,13 @@ class Game {
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
     void add_cooldown(u32 pi, const ItemStack& stack, i32 ticks);
+    // Player.blockActionRestricted, mayUseItemAt: who may not build does so all the same where his stack names the block.
+    bool action_restricted(u32 pi, proto::BlockPos pos);
+    bool may_use_at(u32 pi, proto::BlockPos at, u32 face, const ItemStack& held);
     void end_cooldown(u32 pi, usize at);
     // Consumable.startConsuming, by who may eat it: begun on - or, of what takes no time, had: which is paid for as so many times
-    // the bytes of its components, for there is no end to how often it is done in a tick.
+    // the bytes of its components, for there is no end to how often it is done in a tick. (And what takes a twentieth of a second
+    // is had with every tick, by whoever does not lose it.)
     static constexpr u64 kHadAtOnce = 16;
     Used use_consumable(u32 pi, const ItemStack& held, u32 hand);
     void consume_it(u32 pi, const item::Edible& e, const ItemStack& used, u32 hand);  // Consumable.onConsume
@@ -3703,7 +3757,6 @@ class Game {
     void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
-    static bool used_unheard(const ItemStack& stack);                // UseEffects.interactVibrations: no
     void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
@@ -3884,10 +3937,8 @@ class Game {
     // ---- attributes (server/entities/attributes.cpp). An entity's are entity::Attributes' (ents_.attrs),
     // which anybody reads; whoever writes one writes it here, because more follows from a write
     // than the value: who is told, whose tick reads it, what rests on it.
-    // What a tag, a command or a stack may put on one entity, in bytes of modifiers as a packet carries
-    // them (entity::Attributes::weight): vanilla has no end to it, and one update_attributes
-    // has to fit a frame. (Chosen without a measurement.)
-    static constexpr u32 kMaxModifierBytes = 8192;
+    // What a tag, a command or a stack may put on one entity, in bytes of modifiers as a packet carries them.
+    static constexpr u32 kMaxModifierBytes = entity::Attributes::kMostWeight;
     // `write(attributes, slot)` changes attribute `a` of the entity in `row`; then what follows.
     template <class F>
     void change_attribute(u32 row, u32 a, F&& write) {
@@ -5285,7 +5336,9 @@ class Game {
     void teleport_dragon_egg(world::BlockState state, proto::BlockPos pos);
     void attack_block(u32 pi, world::BlockState state, proto::BlockPos pos);
     void light_redstone_ore(world::BlockState state, proto::BlockPos pos);
-    world::BlockState compost(world::BlockState state, proto::BlockPos pos, u32 chance, u32 by);
+    // How many layers one of the stack would be in this composter: drawn, or worked out.
+    i32 compost_layers(const ItemStack& stack, world::BlockState state, proto::BlockPos pos);
+    world::BlockState compost(world::BlockState state, proto::BlockPos pos, i32 layers, u32 by);
     world::BlockState take_compost(world::BlockState state, proto::BlockPos pos, u32 by);
     void tick_clicked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void clicked_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
@@ -6018,6 +6071,25 @@ class Game {
     bool grow_crop(proto::BlockPos pos);
     void charge_anchor(proto::BlockPos pos, world::BlockState state, u32 by);  // (server/blocks/clicked.cpp)
     Used transform_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    // What a transform makes of a block, whoever says it: the jar's rows, or a data pack (Library::transformers).
+    struct Transformed {
+        world::BlockState into = world::kAir;
+        item::Sound sound;
+        u32 level_event = 0;
+        u32 loot = 0;                        // a row of gen::loot::kInteractTables; 0: none
+        const std::string* table = nullptr;  // ...or a table by its name
+        bool from_neighbors = true, copper_chest = false, drop_at_face = false, consume = true;
+        i32 item_damage = 0;
+    };
+    bool transform_by_rows(u32 transformer, world::BlockState old, proto::BlockPos pos, u32 face, Transformed& out) const;
+    bool transform_by_packs(const packs::BlockTransformers& all, u32 transformer, proto::BlockPos pos, u32 face,
+                            Transformed& out);
+    u64 transform_tick_ = ~0ull;  // the tick that is counted: what its clicks may still ask of a pack's transformers
+    i64 transform_left_ = 0;
+    packs::Draws provider_draws();  // the level's source, as what packs draw by asks it (server/packs/int_provider.hpp)
+    // EnchantmentHelper.enchantItemFromProvider(stack, registries, provider, difficulty, random): one of
+    // VanillaEnchantmentProviders (packs::kMobSpawnEquipment...). `special`: the difficulty's multiplier where that mob stands.
+    void enchant_by(u32 provider, ItemStack& stack, float special);
     // ---- spawn eggs (server/items/spawn_eggs.cpp)
     Used use_spawn_egg(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     Used use_spawn_egg(u32 pi, const ItemStack& held);
@@ -6119,6 +6191,7 @@ class Game {
     void end_merchant_map(entity::Handle merchant);
     ItemStack found_map(const ItemStack& stack, u32 row, const i32 at[3], std::span<const u8> watery);
     ItemStack found_map(const ItemStack& stack, u32 decoration, i32 zoom, const i32 at[3], std::span<const u8> watery);
+    static ItemStack map_of(const ItemStack& stack, u32 id, u32 decoration, const i32 at[3]);  // ...the stack of a map there is
     void claim_starts(const worldgen::Search& search);  // StructureManager.addReference: what a map leads to is found once
     void known_starts(worldgen::Search& search);        // ...and those that were, for a search that passes them over
     static bool same_loot(const MapWork& work, std::string_view table, i64 seed);
@@ -6196,8 +6269,10 @@ class Game {
     i64 framed_room_ = 0;     // how many bytes of what changed may be told of now; less than none: as many too many were
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
-    void play_sound(const item::Sound& sound, u32 source, double x, double y, double z, float volume, float pitch,
+    void play_sound(const item::Sound& sound, u32 whose, u32 source, double x, double y, double z, float volume, float pitch,
                     u32 but = kNone);
+    // A sound that is sent by its name, of so many letters: is that paid for, for as many as are within `range`?
+    bool pay_long_name(u32 purse, usize letters, double x, double y, double z, double range);
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat
     double random_double() { return static_cast<double>(random() >> 11) * (1.0 / 9007199254740992.0); }  // nextDouble
     u32 random_int(u32 bound) { return static_cast<u32>((random() >> 32) * bound >> 32); }               // nextInt(bound)
@@ -6290,7 +6365,8 @@ class Game {
     void nearest_looking_directions(u32 pi, u32 out[6]) const;
     void placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const;
     void entities_in(const world::Aabb& box, std::vector<u32>& rows, bool spectators = false) const;
-    bool anybody_in(std::span<const world::Box> boxes, const double origin[3]) const;
+    // (`looked`: how many were looked at for that is added to it.)
+    bool anybody_in(std::span<const world::Box> boxes, const double origin[3], u32* looked = nullptr) const;
     bool obstructed(world::BlockState s, proto::BlockPos pos) const;
     world::BlockState state_for_client(proto::BlockPos pos) const;
     void ack(u32 pi, i32 sequence) { ack_[pi] = std::max(ack_[pi], sequence); }
@@ -6427,6 +6503,7 @@ class Game {
     LootWork* loot_work_ = nullptr;
     // Which dimension this game is: its row of the table, and its index there.
     const DimensionRow& dim_;
+    const proto::gen::dimension::Type& dim_type_;  // type_of(dim_): what a tick asks of its own dimension's
     u32 dimension_;
     bool has_weather_;  // Level.canHaveWeather: of the server's dimensions, the overworld
     // Which dimensions the server runs, this one among them: whoever means another asks first (elaine.json: dimensions.*).

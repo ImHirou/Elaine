@@ -1,0 +1,30 @@
+{
+  "wants": {
+    "id": "emerald",
+    "count": 9
+  },
+  "gives": {
+    "id": "iron_helmet",
+    "components": {
+      "minecraft:repair_cost": 4
+    }
+  },
+  "given_item_modifier": [
+    {
+      "type": "set_name",
+      "name": {
+        "text": "Made",
+        "color": "red"
+      },
+      "target": "item_name"
+    },
+    {
+      "type": "set_components",
+      "components": {
+        "minecraft:unbreakable": {},
+        "minecraft:rarity": "epic"
+      }
+    }
+  ],
+  "xp": 7
+}

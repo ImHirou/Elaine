@@ -479,11 +479,43 @@ bool is_lectern_book(u32 item) {
 
 u32 brewing_fuel(const ItemStack& stack) {
     if (stack.empty()) return 0;
-    if (UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), component::kBrewingFuel).state == Patches::State::kRemoved)
+    if (UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), component::kBrewingFuel).state != Patches::State::kInherit)
         return 0;
     for (const gf::BrewingFuel& fuel : gf::kBrewingFuels)
         if (fuel.item == stack.item()) return fuel.uses;
     return 0;
+}
+
+bool said_brewing_fuel(const ItemStack& stack, Resolvable& uses, Resolvable& speed) {
+    if (LIKELY(!stack.has_patch())) return false;
+    const Patches::Found f = patches().find(stack.patch(), component::kBrewingFuel);
+    if (f.state != Patches::State::kSet) return false;
+    proto::Reader in(f.value);
+    uses = read_resolvable(in);
+    speed = read_resolvable(in);
+    return true;
+}
+
+bool is_brewing_fuel(const ItemStack& stack) {
+    Resolvable uses, speed;
+    return brewing_fuel(stack) != 0 || said_brewing_fuel(stack, uses, speed);
+}
+
+bool said_compostable(const ItemStack& stack, Resolvable& layers) {
+    if (LIKELY(!stack.has_patch())) return false;
+    const Patches::Found f = patches().find(stack.patch(), component::kCompostable);
+    if (f.state != Patches::State::kSet) return false;
+    proto::Reader in(f.value);
+    layers = read_resolvable(in);
+    return true;
+}
+
+bool compostable(const ItemStack& stack) {
+    if (stack.empty()) return false;
+    if (UNLIKELY(stack.has_patch()))
+        if (const auto state = patches().find(stack.patch(), component::kCompostable).state; state != Patches::State::kInherit)
+            return state == Patches::State::kSet;
+    return gf::kCompostChance[stack.item()] != 0;
 }
 
 bool douses_campfires(u32 item) {
@@ -505,18 +537,15 @@ bool song_of(const ItemStack& stack, Song& out) {
     return true;
 }
 
-const Instrument* instrument_of(const ItemStack& stack) {
-    if (stack.empty()) return nullptr;
+bool instrument_of(const ItemStack& stack, Instrument& out) {
+    if (stack.empty()) return false;
     const Patches::Found played = effective(stack, component::kInstrument);
-    if (played.state != Patches::State::kSet) return nullptr;
+    if (played.state != Patches::State::kSet) return false;
     const u32 holder = proto::Reader(played.value).varint();  // (a Holder: its id + 1 - one that is written out is not read)
-    static constexpr auto kAll = [] {
-        std::array<Instrument, std::size(gf::kInstruments)> all{};
-        for (usize i = 0; i < all.size(); ++i)
-            all[i] = {gf::kInstruments[i].sound, gf::kInstruments[i].ticks, gf::kInstruments[i].range};
-        return all;
-    }();
-    return holder == 0 || holder > kAll.size() ? nullptr : &kAll[holder - 1];
+    if (holder == 0 || holder > std::size(gf::kInstruments)) return false;
+    const gf::Instrument& its = gf::kInstruments[holder - 1];
+    out = {its.sound, its.ticks, its.range, its.wear};
+    return true;
 }
 
 bool is_note_block_top(u32 item) {

@@ -55,7 +55,8 @@ struct Gift {
 };
 std::map<u32, Gift> gifts(const tables::Archetype& a) {
     std::map<u32, Gift> out;
-    for (const tables::Given& g : std::span(tables::kGiven + a.given, a.given_count)) out[g.attribute] = {g.amount, g.operation};
+    for (const tables::Given& g : std::span(tables::kGiven.data() + a.given, a.given_count))
+        out[g.attribute] = {g.amount, g.operation};
     return out;
 }
 
@@ -94,7 +95,7 @@ TEST(SulfurCube, SwallowsWhatIsOfAnArchetype) {
     std::vector<unsigned short> items;
     for (const tables::Swallowed& s : tables::kSwallowed) {
         items.push_back(s.item);
-        EXPECT_TRUE(s.archetype > 0 && s.archetype < std::size(tables::kArchetypes)) << s.item;
+        EXPECT_TRUE(s.swallowed && s.archetype > 0 && s.archetype < std::size(tables::kArchetypes)) << s.item;
     }
     EXPECT_TRUE(std::is_sorted(items.begin(), items.end()));
     EXPECT_TRUE(std::equal(items.begin(), items.end(), std::begin(proto::gen::kSulfurCubeSwallowable),
@@ -108,7 +109,7 @@ TEST(SulfurCube, ItsBlockSaysWhatItIs) {
                             &stone = made_by(it::kStone), &wool = made_by(it::kWhiteWool);
     EXPECT_EQ(&none, &tables::kArchetypes[0]);
     EXPECT_EQ(none.given_count, 0);
-    EXPECT_FALSE(none.buoyant || none.fuse || none.touch_amount != 0.0f);
+    EXPECT_FALSE(none.buoyant || none.fuse || none.touch_count);
     EXPECT_EQ(none.horizontal_power, 0.33f);
     EXPECT_EQ(none.vertical_power, 0.06f);
     EXPECT_EQ(none.hit_sound, snd::kEntitySulfurCubeRegularHit);
@@ -125,12 +126,15 @@ TEST(SulfurCube, ItsBlockSaysWhatItIs) {
     EXPECT_EQ(tnt.hit_sound, snd::kEntitySulfurCubeExplosiveHit);
     EXPECT_EQ(tnt.push_sound_cooldown, 0.7f);
 
-    EXPECT_EQ(magma.touch_type, dmg::kSulfurCubeHot);
-    EXPECT_EQ(magma.touch_amount, 1.0f);
-    EXPECT_FALSE(magma.by_the_cube);
+    ASSERT_EQ(magma.touch_count, 1);
+    const tables::Touch& touch = tables::kTouches[magma.touch];
+    EXPECT_EQ(touch.type, dmg::kSulfurCubeHot);
+    EXPECT_EQ(touch.kind, tables::kAlways);
+    EXPECT_EQ(touch.amount[0], 1.0f);
+    EXPECT_FALSE(touch.by_the_cube);
     EXPECT_EQ(magma.fuse, 0);
     u32 hot = 0, explosive = 0;
-    for (const tables::Archetype& a : tables::kArchetypes) hot += a.touch_amount != 0.0f, explosive += a.fuse != 0;
+    for (const tables::Archetype& a : tables::kArchetypes) hot += a.touch_count != 0, explosive += a.fuse != 0;
     EXPECT_EQ(hot, 1u);
     EXPECT_EQ(explosive, 1u);
 
@@ -145,6 +149,33 @@ TEST(SulfurCube, ItsBlockSaysWhatItIs) {
     EXPECT_EQ(gifts(wool).at(attr::kBounciness), (Gift{1.0, attr::kAddValue}));
     EXPECT_EQ(gifts(wool).at(attr::kAirDragModifier), (Gift{0.7999999523162842, attr::kAddMultipliedTotal}));
     EXPECT_EQ(std::string_view(tables::kGiven[wool.given].id), "minecraft:light_add_knockback_resistance");
+}
+
+// FloatProvider.sample of the four kinds there are, of what a data pack may say of a touch: worked out by hand from the jar's
+// expressions. (The jar's own has a constant.)
+TEST(SulfurCube, HurtsAsMuchAsIsDrawn) {
+    struct Dice {
+        std::vector<double> of;
+        usize at = 0;
+        float next_float() { return static_cast<float>(of.at(at++)); }
+        double next_double() { return of.at(at++); }
+    };
+    const auto drawn = [](tables::Amount kind, std::array<float, 4> says, std::vector<double> dice) {
+        Dice from{std::move(dice)};
+        tables::Touch touch{0, false, kind, {}};
+        std::ranges::copy(says, touch.amount);
+        const float out = ball::sample(from, touch);
+        EXPECT_EQ(from.at, from.of.size());  // (no draw more than vanilla makes)
+        return out;
+    };
+    EXPECT_EQ(drawn(tables::kAlways, {2.5f}, {}), 2.5f);
+    EXPECT_EQ(drawn(tables::kUniform, {2.0f, 6.0f}, {0.25}), 3.0f);  // "nextFloat() * (max - min) + min"
+    // "min + nextFloat() * (range - (range - plateau) / 2) + nextFloat() * ((range - plateau) / 2)"
+    EXPECT_EQ(drawn(tables::kTrapezoid, {1.0f, 9.0f, 4.0f}, {0.5, 0.25}), 1.0f + 0.5f * 6.0f + 0.25f * 2.0f);
+    // x = 2 * 0.75 - 1 = 0.5, y = 0: x * sqrt(-2 ln(0.25) / 0.25) = 1.6651092223153954 deviations from the mean, within its ends
+    EXPECT_NEAR(drawn(tables::kClampedNormal, {10.0f, 2.0f, 0.0f, 20.0f}, {0.75, 0.5}), 13.330218f, 1e-5f);
+    EXPECT_EQ(drawn(tables::kClampedNormal, {10.0f, 2.0f, 0.0f, 12.0f}, {0.75, 0.5}), 12.0f);
+    EXPECT_EQ(drawn(tables::kClampedNormal, {-10.0f, 2.0f, 3.0f, 12.0f}, {0.75, 0.5}), 3.0f);
 }
 
 // AbstractCubeMob.registerGoals with SulfurCube's addBehaviourGoals. (SulfurCubeTemptGoal: "setFlags(EnumSet.of(Goal.Flag.LOOK))"

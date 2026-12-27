@@ -142,7 +142,7 @@ bool read_condition(LootReading& r, nbt::Tag tag, LootCondition& out) {
         bool active;
         return tag.get("active") ? read_flag(r, tag, "active", false, active) : r.missing("active");
     }
-    if (type == "environment_attribute_check") return r.no("The condition '" + name + "' is not read by this server yet");
+    if (type == "environment_attribute_check") return r.not_yet("The condition '" + name + "'");
     return r.no("Unknown type of condition '" + name + "'");
 }
 
@@ -152,7 +152,7 @@ i32 enchantment_level_of(LootLevel& level, u32 who, u32 enchantment) {
     if (who == LootLevel::kNobody || !level.flags(who).living) return 0;
     u32 most = 0;
     for (u32 slot = 0; slot < item::equip::kCount; ++slot)
-        if (item::enchantment_for_slot(enchantment, slot))
+        if (item::enchantment_matches_slot(enchantment, slot))
             most = std::max(most, level.worn(who, slot).enchantment_level(enchantment));
     return static_cast<i32>(most);
 }

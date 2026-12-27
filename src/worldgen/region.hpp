@@ -48,6 +48,8 @@
 
 namespace worldgen {
 
+struct References;  // worldgen/starts.hpp
+
 // What a thread decorates with, kept from one Region to the next: nothing is allocated for the
 // second area a thread works on.
 struct RegionWork {
@@ -295,6 +297,10 @@ class Region {
     // the piece made it. (A chunk in the making: worldgen/mobs.hpp.)
     void set_live_mobs(std::vector<std::vector<u8>>* mobs) { live_mobs_ = mobs; }
     std::vector<std::vector<u8>>* live_mobs() const { return live_mobs_; }
+    // The structures that the chunk which is decorated refers to, for a mob of one that asks in which it stands. Null: nobody has
+    // said.
+    void set_references(const References* of) { references_ = of; }
+    const References* references() const { return references_; }
     // What a piece of a structure knows from the chunks it was placed in before (world::GenNote):
     // the latest among the nine chunks that the piece stands in - (cx0, cz0) .. (cx1, cz1), in
     // chunks - or null; and what it knows now, left in those chunks for the next (its `seq` one more
@@ -348,6 +354,7 @@ class Region {
     std::vector<i32>* trace_ = nullptr;
     std::vector<u32>* trace_flags_ = nullptr;
     std::vector<std::vector<u8>>* live_mobs_ = nullptr;
+    const References* references_ = nullptr;
     u32 writing_ = 3;  // the flags of the set_block that is being logged
     WorldRandom random_{XoroshiroRandom{u64{0}, u64{0}}};
     Counts counts_;

@@ -1,0 +1,31 @@
+[
+  {
+    "block_state_provider": {
+      "type": "noise",
+      "seed": -77,
+      "scale": 0.8,
+      "noise": {
+        "base_octave": -3,
+        "octave_count": 5,
+        "base_amplitude": 2.5,
+        "amplitude_modifiers": [
+          1,
+          0,
+          0.5,
+          3,
+          0.25
+        ]
+      },
+      "states": [
+        "white_concrete",
+        "orange_concrete",
+        "magenta_concrete",
+        "light_blue_concrete",
+        "yellow_concrete",
+        "lime_concrete",
+        "pink_concrete",
+        "gray_concrete"
+      ]
+    }
+  }
+]

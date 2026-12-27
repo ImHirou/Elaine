@@ -6,6 +6,7 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/packs/kinds.hpp"
+#include "server/packs/of_the_start.hpp"
 
 namespace server::packs {
 
@@ -45,6 +46,8 @@ std::shared_ptr<const Library> read_library(const Resources* all, const Compilat
         broken = static_cast<u32>(problems.all().size());
         say(*out, base::now_ns() - began);
     }
+    follow_tags(out->tags.get(), last, *out, all ? &all->may() : nullptr);
+    if (all && all->may().over()) return nullptr;
     if (last) out->parts = parts_of(*last, *out);
     return out;
 }

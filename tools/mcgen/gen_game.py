@@ -2424,7 +2424,7 @@ class Recipes:
                 die(f"enchantment {name}: min_cost {cost}")
             costs.append(f"{{{cost['base']}, {cost['per_level_above_first']}}}")
         o.append("// Enchantment.Cost minCost of every enchantment, by id: {base, perLevelAboveFirst}.\n"
-                 f"inline constexpr short kEnchantmentMinCost[{len(costs)}][2] = {{\n    " + ", ".join(costs) + "\n};\n"
+                 f"inline constexpr int kEnchantmentMinCost[{len(costs)}][2] = {{\n    " + ", ".join(costs) + "\n};\n"
                  "// EnchantmentTags.CURSE, ascending.\n"
                  f"inline constexpr unsigned char kCurses[{len(curses)}] = {{{', '.join(map(str, sorted(curses)))}}};\n\n")
         return "".join(o)

@@ -88,7 +88,7 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | The scoreboard: objectives, scores, teams (`server/records/scoreboard.hpp`) | `server::Shared`'s, behind a mutex of its own (`records.md`, "The scoreboard: one for the server") | read and write it there; how far its players were told, and what its loop has counted and not written yet, is each game's own |
 | The command storages (`server/commands/storages.hpp`) | `server::Shared`'s, behind a mutex of their own: each is changed where it lies, and what is read of one is copied (`commands.md`, "/data") | read and write them there |
 | The bars of `/bossbar` (`CustomBossEvents`: `server/custom_bars.hpp`) | the hub, in `WorldKept::bars` | a copy each (`Game::custom_bars_`), and of each bar a `BossBar` that its own players are shown |
-| Which data packs there are and which are on (`packs::Repository`, `WorldKept::packs`), and what they hold (`packs::Library`) | the hub, which has a worker read them (`packs::Keeper`: `data-packs.md`) | every game the same two, whole and never written again; a new library is taken over between two ticks, by the overworld's game last |
+| Which data packs there are and which are on (`packs::Repository`, `WorldKept::packs`), and what they hold (`packs::Library`) | the hub, which has a worker read them (`packs::Keeper`: `data-packs.md`) | every game the same two, whole and never written again; a new library is put in force by the overworld's game while every other stands, and each takes it over as it goes on |
 | What `/schedule` has put off (`TimerQueue`) | `server::Shared`'s, behind a mutex of its own | any game writes it; the overworld's runs it, by its own game time |
 | A map's picture | the game of the dimension it shows (built: a map's file names its dimension, and a game reads only its own) | a copy, kept up to date by the map's own game for as long as somebody there carries it (built, step 8: "A map held where it is not drawn") |
 | The command tree | each game has the same one, made the same way | - |
@@ -881,7 +881,7 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    `enchant`, `experience`, `fetchprofile entity`, `function ... with entity`, `gamemode`, `give`, `item`, `kick`, `kill`, `loot`, `msg` of an operator, `particle`, `playsound`, `posteffect`, `recipe`,
    `ride`, `rotate`, `spawnpoint`, `spectate`, `spreadplayers`, `stopsound`, `swing`, `tag`, `teleport`, `tellraw`, `title`, `transfer`, `waypoint`, a text that shows somebody's data -, and `execute` with
    `as`, `at`, `positioned as`, `rotated as`, `facing entity`, `if`/`unless` `entity`, `data entity` and `items entity`, and `store ... entity`.
-   Which do not, for something else than a dimension answers: the list of who is online (`bossbar ... players`, `list`, `ban`, `ban-ip`, `pardon`, `op`, `deop`, `whitelist`), the
+   Which do not, for something else than a dimension answers: the list of who is online (`bossbar ... players`, `list`, `ban`, `ban-ip`, `pardon`, `op`, `deop`, `whitelist`, a name in a text or a message), the
    scoreboard (`scoreboard`, `team`, `trigger`, `if score`, `store ... score`), mail (`msg` of who may run no commands). Nor does a line of a function or a command block, one that has summoned something in
    front of it, or one that says `@a`. And a run that waits for the floor may have another game's done between two of its lines, in its own dimension
    (`command-execution.md`, "Where this differs from vanilla").

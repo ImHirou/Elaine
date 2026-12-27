@@ -370,16 +370,10 @@ bool Game::play_head_note(BlockPos note_block) {
         const double dx = x - ents_.x[i], dy = y - ents_.y[i], dz = z - ents_.z[i];
         return dx * dx + dy * dy + dz * dz < 48.0 * 48.0;
     };
-    // (The name of a sound may be 32767 characters, and a note block says it as often as it is played, by a clock that needs
-    // nobody too. A long one is paid for by the ground it stands on, for as many as hear it - or it is not heard. Those of
-    // a resource pack are some thirty characters.)
-    if (UNLIKELY(name.size() > entity::Tracker::kHeavyBytes)) {
-        u64 hearers = 0;
-        for (u32 i = 0; i < n; ++i) hearers += hears(i);
-        const u64 cost = entity::Purses::framing(name.size()) + entity::Purses::copies(name.size(), hearers);
-        if (hearers == 0 || !tracker_.purses().pay(tracker_.purses().ground(note_block.x >> 4, note_block.z >> 4, true), cost))
-            return true;
-    }
+    // (A long name is the ground's to pay for that it stands on.)
+    if (UNLIKELY(name.size() > entity::Tracker::kHeavyBytes) &&
+        !pay_long_name(tracker_.purses().ground(note_block.x >> 4, note_block.z >> 4, true), name.size(), x, y, z, 48.0))
+        return true;
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold,
                  cb::SoundByName{name, cb::Sound::kSourceRecords, x, y, z, 3.0f, 1.0f, random()});

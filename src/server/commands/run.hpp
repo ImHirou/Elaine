@@ -178,6 +178,7 @@ struct Game::Run {
     usize names_held_ = 0;  // see kMostNames
     Queue queue{*this};
     bool running = false;
+    u64 commands = 0;    // how many have been run here, in all runs there were
     bool last = false;   // the server stops, and this game does what it still has to (Game::run_last_lines)
     std::string broken;  // broke()
     Fault fault;         // what is wrong with the command that was run last, for say_wrong

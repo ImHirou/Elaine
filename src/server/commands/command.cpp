@@ -1685,9 +1685,14 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kHeightmap) {
             for (const std::string_view kind : kHeightmaps)
                 if (matches_sub_str(typed, kind)) offer(start, kind);
-        } else if (n.type == Type::kParticle || n.type == Type::kDialog) {  // suggestResource: the registry's elements
-            for (const std::string_view name : n.type == Type::kParticle ? particle_names() : item::dialog_names())
+        } else if (n.type == Type::kParticle) {  // suggestResource: the registry's elements
+            for (const std::string_view name : particle_names())
                 if (suggests_resource(typed, name)) offer(start, name);
+        } else if (n.type == Type::kDialog) {
+            const proto::reg::Registry& dialogs = proto::reg::registries[proto::reg::dialog::kRegistry];
+            proto::reg::each(dialogs, [&](u32 number) {
+                if (const std::string_view name = dialogs.names[number]; suggests_resource(typed, name)) offer(start, name);
+            });
         }
     }
     out = {};

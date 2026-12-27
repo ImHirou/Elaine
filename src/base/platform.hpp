@@ -66,6 +66,12 @@ std::string file_error();
 bool file_missing();
 bool file_taken();  // ...kOpenNew: there is one of that name
 
+// ---- the program's own pages -------------------------------------------------------------------
+// Whether the program may write `bytes` from `at` on, whole pages of its own data: whoever does where it may not is stopped there
+// and then. False: the system would not. (Windows: nothing is done, and nobody asks.)
+inline constexpr usize kPage = 4096;
+bool protect_pages(void* at, usize bytes, bool writable);
+
 // ---- threads ---------------------------------------------------------------------------------
 void set_thread_name(const char* name);  // of the calling thread; fifteen characters at most
 // From here on the calling thread gives way: where there is not a processor for each, the threads that did not ask for this

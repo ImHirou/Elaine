@@ -316,8 +316,23 @@ bool cooking_experience(std::string_view name, float& out) {
 
 u32 fuel_ticks(const ItemStack& s, bool fast) {
     if (s.empty()) return 0;
-    if (UNLIKELY(s.has_patch()) && patches().find(s.patch(), component::kCookingFuel).state == Patches::State::kRemoved) return 0;
+    if (UNLIKELY(s.has_patch()) && patches().find(s.patch(), component::kCookingFuel).state != Patches::State::kInherit) return 0;
     return fast ? s.info().fuel_ticks_fast : s.info().fuel_ticks;
+}
+
+bool said_fuel(const ItemStack& s, Resolvable& burns, Resolvable& speed) {
+    if (LIKELY(!s.has_patch())) return false;
+    const Patches::Found f = patches().find(s.patch(), component::kCookingFuel);
+    if (f.state != Patches::State::kSet) return false;
+    proto::Reader in(f.value);
+    burns = read_resolvable(in);
+    speed = read_resolvable(in);
+    return true;
+}
+
+bool is_fuel(const ItemStack& s) {
+    Resolvable burns, speed;
+    return fuel_ticks(s) != 0 || said_fuel(s, burns, speed);
 }
 
 // ---------------------------------------------------------------------------- the menus without a block entity
@@ -574,15 +589,16 @@ ItemStack grind(const ItemStack& input, const ItemStack& additional) {
     return merged(input, additional);
 }
 
-u32 grind_experience(const ItemStack& stack) {
+i32 grind_experience(const ItemStack& stack) {
     const Enchantments e = enchantments_of(stack, enchantments_type(stack));
     i32 amount = 0;
     for (u32 id = 0; id < reg::enchantment::count(); ++id) {
         if (!e.level[id] || is_curse(id)) continue;
         // Enchantment.getMinCost: base + perLevelAboveFirst * (level - 1)
-        amount += rc::kEnchantmentMinCost[id][0] + rc::kEnchantmentMinCost[id][1] * (e.level[id] - 1);
+        const auto& [base, per] = rc::kEnchantmentMinCost[id];
+        amount = java_add(amount, java_add(base, java_mul(per, e.level[id] - 1)));
     }
-    return static_cast<u32>(std::max(amount, 0));
+    return amount;
 }
 
 bool smithing_slot_takes(u32 slot, const ItemStack& stack) {

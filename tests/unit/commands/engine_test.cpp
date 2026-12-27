@@ -6,6 +6,7 @@
 #include <atomic>
 #include <random>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "base/clock.hpp"
@@ -221,6 +222,74 @@ TEST(Floor, SeveralAreAskedAtOnce) {
     over = true;
     second.join();
     EXPECT_GE(stood, FloorEnd::kMomentNs / 2);  // (it stood for as long, but for how late it came)
+}
+
+// All stand by for one of them (FloorEnd::have_all_stand_by): a line that is under way ends as ever, and is answered by whoever
+// stands by already and by the one that waits for them. What is left to one of them meanwhile it sees to first as it goes on:
+// before it answers whoever asks for it next.
+TEST(Floor, AllStandByInTheMiddleOfNothing) {
+    struct There {
+        u32 left = 0, seen_to = 0;
+    };
+    const auto see_to = [](void* g) {
+        There& there = *static_cast<There*>(g);
+        there.seen_to += std::exchange(there.left, 0u);
+    };
+    const auto leave = [](void* g, void*) { ++static_cast<There*>(g)->left; };
+    const auto look = [](void* g, void* what) { *static_cast<There*>(what) = *static_cast<const There*>(g); };
+    Mail mail(kGames + 1);
+    std::atomic<u32> step{0};
+    std::thread second([&] {
+        There there;
+        FloorEnd its(mail, 2, &there, nullptr, see_to);
+        while (step.load() < 9) its.wait(mail.bell(2).seen(), base::now_ns() + 200'000, true);
+        its.leave();
+    });
+    std::thread third([&] {
+        FloorEnd its(mail, 3, nullptr, nullptr);
+        There there;
+        EXPECT_TRUE(its.reach(2));  // a line of its own is under way
+        step = 1;
+        while (mail.floor().all() == 0) std::this_thread::yield();
+        sleep_for_us(2000);
+        EXPECT_FALSE(mail.floor().stands_by(3));  // (it is waited for)
+        EXPECT_FALSE(its.asked());                // (nothing asks it to stand in the middle of a line)
+        EXPECT_TRUE(its.reach(1));
+        its.call(1, leave, nullptr);
+        its.call(2, look, &there);
+        EXPECT_EQ(there.left + there.seen_to, 0u);
+        its.let_go();
+        EXPECT_TRUE(its.asked());
+        while (step.load() < 2) its.wait(mail.bell(3).seen(), base::now_ns() + 200'000, true);
+        EXPECT_TRUE(its.reach(2));
+        its.call(2, look, &there);
+        EXPECT_EQ(there.left, 0u);
+        EXPECT_EQ(there.seen_to, 1u);
+        its.let_go();
+        step = 9;
+        its.leave();
+    });
+    There mine;
+    FloorEnd end(mail, 1, &mine, nullptr);
+    while (step.load() < 1) std::this_thread::yield();
+    constexpr u32 kBoth = 1u << 2 | 1u << 3;
+    ASSERT_EQ(end.have_all_stand_by(kBoth, base::now_ns() + 20 * base::kNsPerSec), 0u);
+    EXPECT_EQ(mine.left, 1u);  // (asked by that line, as it waited)
+    EXPECT_FALSE(end.has());
+    EXPECT_TRUE(mail.floor().stands_by(2));
+    EXPECT_TRUE(mail.floor().stands_by(3));
+    ASSERT_TRUE(end.reach(2));
+    end.call(2, leave, nullptr);
+    end.let_go();
+    step = 2;
+    end.let_all_go_on();
+    EXPECT_GT(end.stood(), 2'000'000u);  // (nobody it could have seen loop did)
+    while (step.load() < 9) end.wait(mail.bell(1).seen(), base::now_ns() + 200'000, true);
+    second.join();
+    third.join();
+    // Whoever does not come in time is named, and all go on.
+    EXPECT_EQ(end.have_all_stand_by(1u << 2, base::now_ns() + 1'000'000), 1u << 2);
+    EXPECT_EQ(mail.floor().all(), 0u);
 }
 
 // The words by themselves: the floor goes round, and of two that change one word at once the first is.

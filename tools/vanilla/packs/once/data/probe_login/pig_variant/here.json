@@ -1,0 +1,13 @@
+{
+  "asset_id": "probe_login:entity/it",
+  "baby_asset_id": "probe_login:entity/it_baby",
+  "spawn_conditions": [
+    {
+      "priority": 3,
+      "condition": {
+        "type": "minecraft:biome",
+        "biomes": "#minecraft:is_overworld"
+      }
+    }
+  ]
+}

@@ -22,14 +22,26 @@
 //   kListens -> kBusy     by the one that has the floor, when it is through
 //   any     -> kGone      by itself, when it leaves its loop and before anything else
 //
+// ---- All of them at once. What every game reads and nobody locks - the data packs, and the program's tables that these change -
+// is changed while every game stands in the middle of nothing: no line is under way in any dimension, not even one that waits for
+// the floor. For that a game has all others *stand by* (have_all_stand_by): one word says who it is and how many-th time this is,
+// and nought when it is over. A game that reads it ends its line, if one is under way, and does what its loop still has to do; at
+// its next safe place that is no line's it stands, writes that word into one of its own, and stays for as long as the first says
+// the same. It answers whoever asks for it there: the line of one that has not come yet.
+//
+// Whoever has all stand by has not the floor meanwhile, and answers like the others: so every line there is comes to its end, and
+// with it whoever began it to such a place. That it is one word that lets all go is what keeps them apart from those who stand
+// still: who has read that it is over, and asks another by a new line, is answered by one that reads it as well then, and does
+// what it is to do first. One game has all stand by at a time, and one alone ever does (server/packs/standstill.hpp).
+//
 // Where two threads may want to change one word at once - a game that comes to listen as it is given up, one that leaves as it is
 // asked - it is a compare-and-swap: one of them is first, and the other reads what that one made of it.
 //
 // ---- No wake-up is lost. Whoever waits reads the count of its bell, looks at what it waits for, and sleeps on that count;
 // whoever changes what is looked at changes it first and rings then (base/bell.hpp). What is looked at is a word of these or a
-// record in a ring, and every change of either has its ring: ask, answer, release, leave, pass_on; call and its answer.
-// (pass_on: a game says that it waits, then looks who has the floor; the one that gives it up says so, then looks who waits.
-// All four are sequentially consistent, so at least one of the two sees the other.)
+// record in a ring, and every change of either has its ring: ask, answer, release, leave, pass_on; have_all, stand_by, all_go_on;
+// call and its answer. (pass_on: a game says that it waits, then looks who has the floor; the one that gives it up says so, then
+// looks who waits. All four are sequentially consistent, so at least one of the two sees the other.)
 //
 // ---- Nobody waits for ever.
 //   1. At any moment one thread at most acts under the floor: the game that has it, or the one that was called last. A call is a
@@ -44,9 +56,11 @@
 //      the start. One that hangs is given up after a while (kPatienceNs), and until it loops again nobody waits for it a second
 //      time.
 //   4. Who waits for the floor gets it: a run ends (its two limits), and the floor goes round (pass_on).
+//   5. One that stands by waits for one thing: that it is let go. Who has it stand by names a moment, and lets all go then,
+//      whoever has not come (have_all_stand_by).
 //
-// What a run costs that needs nobody is nothing: no word of these is written, and a safe place is one load of a line that this
-// thread alone reads as a rule.
+// What a run costs that needs nobody is nothing: no word of these is written, and a safe place is two loads: of a line that this
+// thread alone reads as a rule, and of one that nobody writes.
 #pragma once
 
 #include <atomic>
@@ -88,6 +102,13 @@ class Floor {
     void release(u32 game);
     void leave(u32 game);
 
+    // ---- all of them at once
+    u32 all() const { return all_.load(std::memory_order_seq_cst); }  // who has all others stand by, and which time; 0: nobody
+    void have_all(u32 asker);
+    void all_go_on();
+    void stand_by(u32 game, u32 all);  // `game`'s own: it stands for that one
+    bool stands_by(u32 game) const { return all() != 0 && words_[game].by.load(std::memory_order_seq_cst) == all(); }
+
     // Is there a processor for whoever waits a moment without sleeping?
     bool spins() const { return spins_; }
 
@@ -95,6 +116,7 @@ class Floor {
     struct CACHE_ALIGNED Word {
         std::atomic<u32> is{kBusy};  // the State, and above it who asked
         std::atomic<u32> wants{0};
+        std::atomic<u32> by{0};  // all(), of the last time that it stood by
     };
     void ring(u32 game) { bells_[game].ring(); }
 
@@ -103,6 +125,8 @@ class Floor {
     const bool spins_;
     std::unique_ptr<Word[]> words_;
     CACHE_ALIGNED std::atomic<u32> holder_{0};
+    CACHE_ALIGNED std::atomic<u32> all_{0};
+    u32 times_ = 0;  // have_all's
 };
 
 // One game's end of it, its thread's alone.
@@ -120,12 +144,15 @@ class FloorEnd {
     // (Hub::kStandsNs).
     static constexpr u64 kPatienceNs = 10'000'000'000ull;
 
-    FloorEnd(Mail& mail, u32 owner, void* here, Meanwhile meanwhile);
+    // What it does first when it goes on, having stood by: before it ticks, sleeps on or answers anybody.
+    using Behind = void (*)(void* here);
+
+    FloorEnd(Mail& mail, u32 owner, void* here, Meanwhile meanwhile, Behind behind = nullptr);
     FloorEnd(const FloorEnd&) = delete;
     FloorEnd& operator=(const FloorEnd&) = delete;
 
-    // ---- a safe place: is this game asked to listen? Then listen() - until it is let go.
-    bool asked() const { return UNLIKELY(floor_.state(owner_) == Floor::kAsked); }
+    // ---- a safe place: is this game asked to listen, or to stand by? Then listen() - until it is let go.
+    bool asked() const { return UNLIKELY(floor_.state(owner_) == Floor::kAsked) || UNLIKELY(is_to_stand_by()); }
     void listen();
     // Once, of a loop that waits for something else: `seen` was read of this game's bell, and what is waited for looked at behind
     // that. Listens if it is asked, takes what the workers have finished (`meanwhile`: if it is to), or sleeps until the bell is
@@ -145,10 +172,18 @@ class FloorEnd {
     u32 reach_all(u32 games, u32 hangs = 0);
     // It has not left, nor been given up and stood still since.
     bool is_there(u32 game) const;
+    bool has_left(u32 game) const { return floor_.state(game) == Floor::kGone; }  // its loop, for good
     // `work`, there, on what was reached: it is done when this returns.
     void call(u32 game, Work work, void* what);
     // The run is over: every game that stood for it goes on, and the floor is the next one's.
     void let_go();
+
+    // ---- all of them, in the middle of nothing
+    // Every other game stands by until let_all_go_on(). Asked where this one is in the middle of nothing itself, and has not the
+    // floor; it answers whose line still wants it meanwhile. Who of `games` (a bit each: all there are) has not come at
+    // `until_ns`, or has left its loop: then all have been let go again. 0: they stand, and no line is under way anywhere.
+    u32 have_all_stand_by(u32 games, u64 until_ns);
+    void let_all_go_on();
 
     // Once a loop of this game's: whether a run of it had the floor since it was last asked. Others did something for it then,
     // and what comes of that - mail, chunks that are asked for, somebody who is to be told - is theirs to see to in a loop of
@@ -166,6 +201,13 @@ class FloorEnd {
     static constexpr u32 bit(u32 game) { return 1u << game; }
     u32 gather(u32 games, u32 hangs, u64 patience_ns);
     void take();
+    // (A line of its own that waits here comes first.)
+    bool is_to_stand_by() const {
+        const u32 all = floor_.all();
+        return UNLIKELY(all != 0) && since_ns_ == 0 && (all & 0xFF) != owner_;
+    }
+    void answer();
+    void stand_by();
     void doze(u32 seen);
     bool finish(u64 until_ns);
     bool carry_out(u32 answers_from, bool* answered);
@@ -175,10 +217,12 @@ class FloorEnd {
     const u32 owner_;
     void* const here_;
     const Meanwhile meanwhile_;
+    const Behind behind_;
     bool has_ = false, had_ = false;
     u32 listens_ = 0;
     bool aside_ = false;        // it takes what its workers have finished
     u64 since_ns_ = 0;          // when it began to want the floor that it has, or waits for; 0: neither
+    u64 all_since_ns_ = 0;      // since when all others stand by for it, or are to; 0: they do not
     u64 stood_ns_ = 0;          // stood()
     std::vector<u64> gave_up_;  // by owner: its count of loops when it was given up, and one; 0: it was not
 };

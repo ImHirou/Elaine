@@ -35,6 +35,12 @@ struct Library;
 struct LootLevel;
 struct LootWork;
 
+// A tag that somebody read has named, and what was in it then: for who has to know when it is another.
+struct TagRead {
+    std::string registry, name;  // both in full: "minecraft:item", "minecraft:planks"
+    std::vector<u32> members;
+};
+
 // What reads one of these, or anything else of a loot table (loot_context.hpp has the rest of the readers). False from any of
 // them: `why` says what is wrong, in words of our own (vanilla's are DataFixerUpper's).
 struct LootReading {
@@ -45,12 +51,32 @@ struct LootReading {
     // How deep one lies in another: vanilla goes as deep as its stack. (A tag that was typed is bounded before it is read.)
     static constexpr u32 kDeepest = 160;
     u32 depth = 0;
+    // Where every tag that is named goes, each once; null: nobody asks.
+    std::vector<TagRead>* tags = nullptr;
+    // What tags held once that may be there no more, and still hold for who reads this (a HolderSet.Named that is not bound
+    // anew).
+    const std::vector<TagRead>* was = nullptr;
 
     bool no(std::string text) {
         why = std::move(text);
         return false;
     }
     bool missing(std::string_view key) { return no("No key " + std::string(key)); }
+    // What is wrong is that nobody here knows an entry or a tag of that name, or a kind of thing at all: the file under data/
+    // that would say what it is ("x/tags/block/mine.json"; "": there is none that would). For whoever leaves alone what names
+    // something that a pack has and this server does not read yet (server/packs/read/advancements.cpp).
+    std::string unknown = {};
+    bool not_here = false;
+    bool no_such(std::string_view registry, std::string_view name, bool tag, std::string text) {
+        const usize colon = name.find(':');
+        unknown.assign(name.substr(0, colon)).append(tag ? "/tags/" : "/");
+        unknown.append(registry.substr(registry.find(':') + 1)).append("/").append(name.substr(colon + 1)).append(".json");
+        return no(std::move(text));
+    }
+    bool not_yet(std::string what) {
+        not_here = true;
+        return no(std::move(what) + " is not read by this server yet");
+    }
     struct Deeper {
         explicit Deeper(LootReading& r) : in(r), ok(++r.depth <= kDeepest) {
             if (!ok) in.no("It is nested deeper than this server reads");
@@ -292,6 +318,7 @@ struct DistanceFilter {
     Bounds x, y, z, horizontal, absolute;
     bool matches(const double (&from)[3], const double (&to)[3]) const;
 };
+bool read_distance_filter(LootReading& r, nbt::Tag tag, DistanceFilter& out);
 // EntityPredicate: each EntitySubPredicate that is named, in the order they are asked (PREDICATE_TYPE_ORDER: the type first,
 // what is with it behind the rest, its tag last - and of those of one kind the order they stand in; vanilla's is a hash map's).
 struct EntityFilter {

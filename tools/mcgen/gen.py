@@ -6,6 +6,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   packet_ids.hpp      packet ids per state/direction, name tables
   registries.hpp      the registries a pack may add to: the numbers of the jar's entries (our order = sorted), which are network ids
                       where the registry is synchronized; registries.inc: each as proto/registries.cpp begins with it
+  live_tables.inc     the tables that a data pack may change, defined (gen_live.py); live_by_entry.inc: those by an entry's number
   registry_data.bin   pre-serialized configuration `registry_data` packet bodies (known-pack form)
   blobs.hpp           #embed wrappers for the packet .bin files
   tags.bin            pre-serialized `update_tags` packet body; tags_not_told.bin: the tags of the other registries, alike
@@ -93,6 +94,7 @@ import gen_commands
 import gen_criteria
 import gen_game
 import gen_leashes
+import gen_live
 import gen_loot_data
 import gen_poi
 import gen_mining
@@ -3213,6 +3215,18 @@ struct Type {
     return "".join(out)
 
 
+def _chat_style(name: str, style: dict | None) -> str:
+    """The Style of a ChatTypeDecoration as the tag of it (text::transcode_style), which is a string of C++ here."""
+    if not style:
+        return "{}"
+    if style != {"color": "gray", "italic": True}:
+        die(f"{name}: a style of {style} - this writes one that is grey and slanted alone")
+    # (color: a string; italic: a byte. Style.Serializer's codec has them in this order, and so has the HashMap of a CompoundTag, which is
+    # what is written: String.hashCode puts "color" into the fourth of its sixteen buckets and "italic" into the thirteenth.)
+    tag = b"\x0a" + b"\x08\x00\x05color\x00\x04gray" + b"\x01\x00\x06italic\x01" + b"\x00"
+    return f'{{"{"".join(f"{chr(92)}{b:03o}" for b in tag)}", {len(tag)}}}'
+
+
 def emit_chat_types(v: dict, regs: list[tuple[str, list[str]]], vanilla: "VanillaData") -> str:
     """ChatType.chat of every chat type: the translation a message of that type is shown through,
     and what goes into it. A client decorates the messages it is sent by itself; a server needs
@@ -3228,10 +3242,12 @@ namespace proto::gen::chat_type {
 
 enum Param : unsigned char { kSender, kTarget, kContent };  // ChatTypeDecoration.Parameter
 
+inline constexpr unsigned kMostParams = 16;  // (of the jar's none has more than three)
 struct Decoration {
     std::string_view translation_key;
     unsigned char count;
-    Param params[3];  // the translation's arguments, in order
+    Param params[kMostParams];  // the translation's arguments, in order
+    std::string_view style;     // Style, as a client is sent one: the bytes of a compound, its type first; none: Style.EMPTY
 };
 
 """]
@@ -3242,7 +3258,7 @@ struct Decoration {
         if len(given) > 3 or any(p not in params for p in given):
             die(f"{name}: chat parameters {given} - ChatTypeDecoration.Parameter has changed")
         row = ", ".join(params[p] for p in given)
-        out.append(f'    {{"{chat["translation_key"]}", {len(given)}, {{{row}}}}},  // {name}\n')
+        out.append(f'    {{"{chat["translation_key"]}", {len(given)}, {{{row}}}, {_chat_style(name, chat.get("style"))}}},  // {name}\n')
     out.append("};\n\n}  // namespace proto::gen::chat_type\n")
     return "".join(out)
 
@@ -4031,9 +4047,11 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
 
     out.mkdir(parents=True, exist_ok=True)
     saved: dict[str, bool] = {}  # file name -> did its content change
+    tables: dict[str, str | bytes] = {}
+    live = gen_live.Live(lambda name: len(tables[name]))  # (what a data pack may change of a header's tables is no constant)
 
     def save(name: str, content: str | bytes) -> None:
-        saved[name] = put(out / name, content)
+        saved[name] = put(out / name, live.header(name, content) if name.endswith(".hpp") else content)
 
     save("meta.hpp", emit_meta(v))
     save("packet_ids.hpp", emit_packet_ids(v, packets))
@@ -4052,14 +4070,20 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     entities, stats["entity_types"] = emit_entities(v, version, static_regs, d)
     save("entities.hpp", entities + emit_paintings(regs, data))
     synced = {p: {e: i for i, e in enumerate(entries)} for p, entries in regs}
+    # The registries that have tags. A tag may lie deeper than its registry's folder - minecraft:farmer/level_1 of villager_trade -, and of some registries
+    # all of them do.
+    tagged_registries: list[str] = []
     for path in data.tag_dirs():
+        while path and f"minecraft:{path}" not in static_regs and path not in synced and path not in added_to:
+            path = path.rpartition("/")[0]
+        if path and path not in tagged_registries:
+            tagged_registries.append(path)
+    for path in tagged_registries:
         key = f"minecraft:{path}"
         if key in static_regs:
             ids = {n: e["protocol_id"] for n, e in static_regs[key]["entries"].items()}
         elif path in synced:
             ids = synced[path]
-        elif path not in added_to:
-            continue  # a folder of tags inside a registry's (villager_trade/armorer): those are among the registry's
         else:  # not a network-visible registry (worldgen/structure, villager_trade, ...)
             not_told.append((key, flatten_tags(data.tags(path), {n: i for i, n in enumerate(data.entries(path))}, key)))
             continue
@@ -4074,7 +4098,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     blocks = json.loads(blk_report.read_text())
     save("blocks.hpp", emit_blocks(v, blocks))
     game = gen_game.load_gamedata(d)
-    tables = build_block_tables(v, blocks, json.loads(ext_report.read_text()), static_regs, data, comp_dir, game)
+    tables |= build_block_tables(v, blocks, json.loads(ext_report.read_text()), static_regs, data, comp_dir, game)
     stats.update(tables.pop("_stats"))
     placeable = tables.pop("_placeable")
     hdr = HEADER.format(id=v["id"], proto=v["protocol_version"])
@@ -4148,6 +4172,8 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     stats.update(tables.pop("_stats"))
     tables.update(gen_vanilla_pack.emit(hdr, data, varint, mc_str))
     for name, content in tables.items():
+        save(name, content)
+    for name, content in live.definitions(hdr, ns_ident).items():
         save(name, content)
     stats["files"] = len(saved)
     stats["names"] = sorted(saved)

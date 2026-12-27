@@ -172,7 +172,7 @@ u32 default_clock(u32 dimension_type) {
 // is of each (AttributeType.stateChangeLerp, Mth.lerp) - of thunder getThunderLevel(1), which is
 // the product, of rain what is left of it without that.
 i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level, float thunder_level, bool day) {
-    static_assert(tl::kTimelines[tl::kSkyLightTimeline].clock == reg::world_clock::kOverworld);
+    static_assert(tl::jar::kTimelines[tl::kSkyLightTimeline].clock == reg::world_clock::kOverworld);
     const dim::Type& type = dim::kTypes[dimension_type];
     float level = type.sky_light_level;
     if (type.has_day || day)
