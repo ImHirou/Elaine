@@ -1427,9 +1427,10 @@ struct ColumnCluster {
         + table("PatchySquare", "kPatchySquares", t.patchy_squares.rows) + table("ColumnCluster", "kColumnClusters", t.column_clusters.rows)
 
 
-def emit(hdr: str, version: str, vanilla, blocks, presets: list, pieces: dict) -> dict:
+def emit(hdr: str, version: str, vanilla, blocks, presets: list, pieces: dict, carvers: dict) -> dict:
     """`pieces`: what the structures that are made by code need of these tables (gen_structures.needs) - the
-    templates they place, by name, and the processors their classes build, each list under a name."""
+    templates they place, by name, and the processors their classes build, each list under a name. `carvers`: by name the height
+    each begins at and how many do ("y", "count")."""
     t = FeatureTables(version, vanilla, blocks)
     if list(t.preset_steps) != presets:
         die(f"gen_features: features.json has the presets {list(t.preset_steps)}, the generator's are {presets}")
@@ -1458,6 +1459,7 @@ def emit(hdr: str, version: str, vanilla, blocks, presets: list, pieces: dict) -
     # feature of the registry: a data pack's biome may name any.
     of_biomes = [t.biome_features(vanilla, name) for name in t.biome_ids]
     placed_of = [t.placed_ref(name) for name in vanilla.entries("worldgen/placed_feature")]
+    drawn = {name: (t.height_provider(its["y"]), t.int_provider(its["count"]) if "count" in its else 0) for name, its in carvers.items()}
     order = t.order
     for preset, steps in t.preset_steps.items():
         if len(steps) != len(STEPS):
@@ -2193,7 +2195,7 @@ inline constexpr unsigned char kCorrections[] = {
     (vdir(version) / "worldgen" / "ported_features.txt").write_text("".join(f"{t.placed_names[at]}\n" for at in range(t.named) if t.placed[at][3]))
     return {"worldgen_features.hpp": "".join(out), "worldgen_state_sets.bin": b"\0" + t.sets.bytes(),
             **t.blob.emit(hdr), "_template_ids": dict(t.blob.ids), **jigsaw.emit(hdr, t.blob.names),
-            "worldgen_math.hpp": math_hpp, "worldgen_math.bin": math,
+            "worldgen_math.hpp": math_hpp, "worldgen_math.bin": math, "_drawn": drawn,
             "_stats": {"placed_features": len(t.placed), "placed_features_named": t.named, "placed_features_ported": ported, "placed_features_whose_placements_are": where,
                        "features": len(t.features.rows), "feature_types_waiting": len(t.unported_types),
                        "placements": len(t.modifiers.rows), "predicates": len(t.predicates.rows), "state_sets": len(t.sets.kept)}}

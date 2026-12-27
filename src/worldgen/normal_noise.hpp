@@ -4,11 +4,16 @@
 // their amplitudes - noise.hpp, Noises.)
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "base/types.hpp"
+#include "proto/gen/current.hpp"
+#include "worldgen/interval.hpp"
 #include "worldgen/noise.hpp"
 #include "worldgen/random.hpp"
+
+#include PROTO_GEN_WORLDGEN_HPP
 
 namespace worldgen {
 
@@ -23,5 +28,13 @@ struct NoiseParameters {  // NormalNoise.Parameters
 
 // NormalNoise.create(new WorldgenRandom(new LegacyRandomSource(seed))): two for each octave that there is.
 std::vector<Layer> noise_layers(const NoiseParameters& of, i64 seed);
+
+// ...as rows of the generated tables: what a world makes a noise of the registry of, whose source it knows (Noises).
+std::vector<proto::gen::worldgen::NoiseLayer> layer_rows(const NoiseParameters& of);
+// createForLegacyNetherBiome: the same noise as a density function samples the nether's two. None, with `why`: vanilla makes
+// none.
+std::vector<proto::gen::worldgen::NoiseLayer> legacy_nether_rows(const NoiseParameters& of, std::string& why);
+// NormalNoise.range: six deviations to either side - which a noise does go beyond (interval.hpp).
+Interval range_of(const NoiseParameters& of);
 
 }  // namespace worldgen

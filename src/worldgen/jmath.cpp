@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/jmath.hpp"
 
-#include <cmath>
-
 #include <bit>
+#include <cmath>
+#include <limits>
 
 #include "proto/gen/current.hpp"
 
@@ -217,5 +217,31 @@ DD exp_pair(DD y) {
 
 double log(double x) { return log_pair(x).hi; }
 double pow(double x, double y) { return exp_pair(mul(log_pair(x), DD{y, 0.0})).hi; }
+
+namespace {
+
+// A double of the C library's, which is within a bit or two of the true value, as a float: where the float hangs on those bits
+// `exact` has the double.
+template <class F>
+float as_float(double v, F&& exact) {
+    if (static_cast<float>(v * (1.0 - 0x1p-50)) == static_cast<float>(v * (1.0 + 0x1p-50)) || !std::isfinite(v))
+        return static_cast<float>(v);
+    return static_cast<float>(exact());
+}
+
+}  // namespace
+
+float powf(double base, double exponent) {
+    // ("If the second argument is NaN, then the result is NaN"; "if the absolute value of the first argument equals 1 and the
+    // second argument is infinite, then the result is NaN": C says 1 of both.)
+    if (exponent != exponent || (std::isinf(exponent) && std::fabs(base) == 1.0)) return std::numeric_limits<float>::quiet_NaN();
+    const double v = std::pow(base, exponent);
+    return as_float(v, [&] { return std::copysign(pow(std::fabs(base), exponent), v); });
+}
+
+float logf(double v) {
+    if (v < 0.0) return std::numeric_limits<float>::quiet_NaN();
+    return as_float(std::log(v), [&] { return log(v); });
+}
 
 }  // namespace worldgen::jmath

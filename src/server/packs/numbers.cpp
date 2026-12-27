@@ -19,6 +19,7 @@
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_POI_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
+#include PROTO_GEN_WORLDGEN_HPP
 
 namespace server::packs {
 
@@ -29,9 +30,11 @@ namespace reg = proto::reg;
 namespace sreg = proto::gen::static_registry;
 
 // How many entries a registry may have in one run: whatever a table names is a u16, and what a mob is one of it keeps as a byte,
-// in which nought is none (entity::Cold::variant, sound). Of clocks fewer: server/clock.hpp.
+// in which nought is none (entity::Cold::variant, sound). Of clocks fewer: server/clock.hpp; and of noises, for behind those a
+// density function's node names the ones of old_blended_noise.
 u32 most_here(const reg::Registry& r) {
     if (r.key == "minecraft:world_clock") return kMostClocks;
+    if (r.key == "minecraft:worldgen/noise") return gen::worldgen::kBlendedNoise;
     return r.key.ends_with("_variant") && r.key != "minecraft:painting_variant" ? 0xfe : reg::kMostNumbers;
 }
 // ...and how many a file may tell apart, all that there ever were: a biome of a chunk is a u16, a structure of its boxes has

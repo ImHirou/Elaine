@@ -613,7 +613,7 @@ void expect_terrain(In& in, const NoiseWorld& world, bool with_biomes, TerrainSc
         build_surface(world, chunk, *grid, *terrain);
         expect_stage(in, *terrain, all, where + " after buildSurface");
 
-        mark_carved(world, cx, cz, *mask);
+        mark_carved(world, uncached, cx, cz, *mask);
         u32 bits = 0, last_word = 0;
         for (u32 i = 0; i < static_cast<u32>(mask->bits + 63) / 64; ++i) {
             bits += static_cast<u32>(std::popcount(mask->words[i]));
@@ -674,7 +674,7 @@ TEST(Worldgen, TerrainOfTheNetherAndTheEndIsVanillas) {
         EXPECT_GE(script.chunks, 28u) << name;
         EXPECT_EQ(script.whole, 4u) << name;
         // (The end has no carver.)
-        if (world.preset().carvers != 0) {
+        if (!world.generation().carvers.empty()) {
             EXPECT_GE(script.carved, script.chunks / 2) << name << ": the carvers came to few of the chunks";
         }
         world.preset().biomes.each([&](u32 biome) { EXPECT_TRUE(script.seen.has(biome)) << world::biome_name(biome); });
@@ -695,7 +695,7 @@ TEST(Worldgen, AWorldBeginsWhereVanillasDoes) {
         const Noises noises(seed);
         Sampler sampler(noises);
         i32 x = 0, z = 0;
-        spawn_origin(sampler, x, z);
+        spawn_origin(sampler, wg::kPresets[wg::preset::kOverworld], x, z);
         EXPECT_EQ(x, want_x) << "seed " << seed;
         EXPECT_EQ(z, want_z) << "seed " << seed;
         away += want_x != 0 || want_z != 0;

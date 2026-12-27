@@ -58,6 +58,11 @@ bool climate_is_indexed(const Generation& of);
 // The biome a leaf gives: its network id in worldgen/biome.
 u16 climate_biome(i32 leaf);
 
+// Whether the climate of a place - of a preset that has one - is the same numbers whoever asks: the cell by itself, a chunk, or a
+// square of them. So it is of every preset of the jar's; a data pack's functions may say otherwise (Bounds::same_either_way), and
+// then a chunk's biomes are what that chunk asks for, and a carver's what it does.
+bool one_climate(const Noises& noises, const proto::gen::worldgen::Preset& preset);
+
 // ChunkGenerator.doCreateBiomes and ChunkAccess.fillBiomesFromNoise: the biomes of a chunk's
 // 4x4x4 cells. `sampler` is a context of its own (vanilla makes one for a chunk's biomes, with
 // caches). `out` takes `sections` x 64 biomes, each section's by y << 4 | z << 2 | x. (Vanilla
@@ -168,9 +173,9 @@ class ZoomedBiomes {
 };
 
 // NoiseSpawnFinder.findSpawnPosition: the block a world begins at - where, within two thousand
-// blocks of 0, 0, the climate is nearest to what the overworld's settings ask of a place to begin
-// (land, and no river), nearer the middle being better. `sampler` is the overworld's, begun anew.
-void spawn_origin(Sampler& sampler, i32& x, i32& z);
+// blocks of 0, 0, the climate is nearest to what the preset asks of a place to begin (the overworld's: land, and no river),
+// nearer the middle being better. 0, 0 where it asks for nothing (ChunkGenerator.getOrigin). `sampler`: the world's, begun anew.
+void spawn_origin(Sampler& sampler, const proto::gen::worldgen::Preset& preset, i32& x, i32& z);
 
 // The biomes the carvers go by (BiomeSource.createUncachedResolver): not the cells a chunk was
 // filled with, but the climate asked again at the cell, a function at a time and by value.

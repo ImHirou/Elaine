@@ -46,4 +46,10 @@ double cos(double x);
 double log(double x);
 double pow(double x, double y);
 
+// (float) Math.pow(base, exponent) and (float) Math.log(v), of any two doubles: what a density function takes of either
+// (PowFunction, UnaryFunction.LogSampler). The float that the nearest double is, so that no library has a say in it. Where that
+// hangs on the double's last bit HotSpot may have the next float: of some hundred million arguments, one.
+float powf(double base, double exponent);
+float logf(double v);
+
 }  // namespace worldgen::jmath

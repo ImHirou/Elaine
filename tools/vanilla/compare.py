@@ -469,7 +469,7 @@ def main() -> int:
     for probe in args.probes:
         if not (HERE / f"{probe}.py").exists():
             raise SystemExit(f"no probe {probe}")
-        if args.pack and probe in SELF_STARTING | IN_TURN:
+        if args.pack and probe in (SELF_STARTING | IN_TURN) - {"terrain_probe"}:
             raise SystemExit(f"{probe} makes its worlds itself: --pack is for the probes that record a session")
     port = vanilla_port()
     work = Path(args.keep) if args.keep else Path(tempfile.mkdtemp(prefix="compare-"))
@@ -507,7 +507,7 @@ def record_all(args, work: Path, port: int, env: dict, stamp: str) -> dict:
     out = {}
     only = [f"--only={','.join(args.k)}"] if args.k else []
     for n, probe in enumerate(p for p in args.probes if p in SELF_STARTING):
-        names = [f"Q{n}a{stamp}", f"Q{n}b{stamp}"]
+        names = [f"Q{n}a{stamp}", f"Q{n}b{stamp}", *(f"--pack={pack}" for pack in args.pack)]
         recordings = {"vanilla": work / f"{probe}.vanilla.json", "ours": work / f"{probe}.ours.json"}
         mode = {"vanilla": ["vanilla"], "ours": ["ours", args.exe]}
         t1 = time.time()
