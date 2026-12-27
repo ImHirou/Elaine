@@ -45,6 +45,10 @@ std::string_view structure_tag_name(u32 tag);
 bool structure_tag(std::string_view name, std::vector<u16>& out);
 // The ones src/worldgen makes. A world has these, or fewer: of the program's the ones it was made with.
 base::Bits ported_structures();
+// ...and of the jar's those that this program makes, whatever packs are on: what a world keeps of the structures it was made
+// with.
+base::Bits own_structures();
+u32 own_structure_count();  // the jar's are the numbers under it
 // `own`: which of the program's a world has (WorldInfo::structures) - with those that data packs have brought, which a world has
 // for as long as the pack is there. None of either in one that was made without structures.
 base::Bits with_those_of_packs(base::Bits own);

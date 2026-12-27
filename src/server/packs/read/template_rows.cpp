@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
-#include <set>
 #include <span>
 
 #include "base/log.hpp"
@@ -23,6 +22,12 @@ namespace jg = proto::gen::worldgen::jigsaw;
 
 constexpr std::string_view kFolder = "structure", kEnding = ".nbt";
 constexpr usize kMostRows = 0xFFFF, kMostWords = 0xFFFE;
+
+tpl::Template nothing_called(std::string_view name) {
+    tpl::Template row{};
+    row.name = name;
+    return row;
+}
 
 }  // namespace
 
@@ -65,7 +70,7 @@ void TemplateRows::find(tpl::Template& row, const std::string& id, bool of_the_j
             std::string_view(id).substr(0, colon), std::string(kFolder) + "/" + id.substr(colon + 1) + std::string(kEnding));
         if (stack.empty()) {
             // (A filter has taken the jar's away: an empty one is what is placed.)
-            if (of_the_jars && files_->has_own()) row = {.name = row.name}, changed_ = true;
+            if (of_the_jars && files_->has_own()) row = nothing_called(row.name), changed_ = true;
             return;
         }
         const Resources::Resource& top = stack.back();
@@ -74,7 +79,7 @@ void TemplateRows::find(tpl::Template& row, const std::string& id, bool of_the_j
         made.files = files_->files_of(top), made.file = top.file;
     }
     slots_.push_back(std::move(made));
-    row = {.name = row.name}, row.palette = static_cast<u32>(slots_.size());
+    row = nothing_called(row.name), row.palette = static_cast<u32>(slots_.size());
     changed_ = true;
 }
 
@@ -110,29 +115,6 @@ u16 TemplateRows::word(Record& in, const std::string& text) {
     return new_word(text);
 }
 
-const std::vector<std::string>& TemplateRows::pools_in(u16 row) {
-    if (const u32 slot = rows_[row].palette; rows_[row].palettes == 0 && slot != 0) {
-        if (named_.size() < slots_.size()) {  // (all there are by now at once: a structure that asks for one asks for its others)
-            const std::span<TemplateFile> more = std::span(slots_).subspan(named_.size());
-            for (TemplateFile& f : more) f.there = true;
-            for (std::vector<std::string>& its : pools_named_in(more)) named_.push_back(std::move(its));
-        }
-        return named_[slot - 1];
-    }
-    const auto [known, is_new] = named_by_the_jars_.try_emplace(row);
-    if (is_new && rows_[row].palettes != 0) {
-        const worldgen::TemplateView t = worldgen::view_of_the_jars(row);
-        std::set<std::string_view> names;
-        for (const tpl::Palette& palette : t.palettes)
-            t.each_block(palette, [&](worldgen::Pos, u16, u32 tag) {
-                if (tag != 0 && t.tag(tag).kind == tpl::TagKind::kJigsaw)
-                    names.insert(t.names[t.jigsaws[t.tag(tag).jigsaw].pool]);
-            });
-        known->second.assign(names.begin(), names.end());
-    }
-    return known->second;
-}
-
 void TemplateRows::put(Once& out) {
     const std::span<const jg::Pool> made_pools = out.rows.made_for(jg::kPools);
     const std::span<const jg::Pool> pools = made_pools.empty() ? std::span(jg::jar::kPools) : made_pools;
@@ -147,7 +129,7 @@ void TemplateRows::put(Once& out) {
             pool_of[word->second] = static_cast<u16>(i);
     out.rows.take(jg::kPoolOfName, std::move(pool_of));
     if (!changed_) return;
-    look_through(slots_);
+    read_templates_of(slots_);
     for (const TemplateFile& f : slots_) {
         char hash[20];
         std::snprintf(hash, sizeof hash, " %016llx\n", static_cast<unsigned long long>(f.hash));

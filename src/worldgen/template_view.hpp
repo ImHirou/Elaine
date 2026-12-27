@@ -14,6 +14,7 @@
 
 #include "proto/gen/current.hpp"
 #include "worldgen/feature.hpp"
+#include "worldgen/template.hpp"
 
 #include PROTO_GEN_WORLDGEN_TEMPLATES_HPP
 
@@ -77,13 +78,10 @@ struct LoadedTemplate {
     std::vector<u8> bytes;
     std::string letters;  // of the names
     std::vector<std::string_view> names;
-
-    usize weighs() const {
-        return sizeof *this + blocks.size() * sizeof(tpl::Block) + wide.size() * sizeof(WideBlock) +
-               tags.size() * sizeof(tpl::Tag) + jigsaws.size() * sizeof(tpl::Jigsaw) + entities.size() * sizeof(tpl::Entity) +
-               bytes.size() + letters.size() + names.size() * sizeof(std::string_view);
-    }
+    std::vector<TurnedJigsaws> turned;  // of each palette
 };
+// Makes the last of these: `words` has the word of the tables (tpl::kNames) of every name that is a pool's or stands for one.
+void turn_jigsaws(LoadedTemplate& t, const std::unordered_map<std::string_view, u16>& words);
 
 // The templates that data packs have brought world generation, each read when a chunk first needs it: a pack may have thousands,
 // and most of them stand nowhere for hours. (server/packs/world_templates.cpp makes one of these as the server starts.)

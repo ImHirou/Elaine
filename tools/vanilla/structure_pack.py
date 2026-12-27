@@ -159,7 +159,7 @@ def files() -> dict[str, bytes | dict]:
             {"processor_type": "minecraft:capped", "limit": {"type": "minecraft:uniform", "min_inclusive": 1, "max_inclusive": 3},
              "delegate": rules(rule("chest", "=", "chest", tag=adds))},
             {"processor_type": "minecraft:capped", "limit": 2, "delegate": rules(rule("sand", "=", "red_sand"))}]})))
-    structures["carried"] = jigsaw_structure("carried", size=0)
+    structures["carried"] = jigsaw_structure("carried", size=1)
 
     # worn: every processor but those above, one over the other; rules that are made of rules, places that a chance goes by.
     template("worn", Template(11, 6, 5).put((5, 1, 2), "oak_log", axis="y").put((4, 1, 2), "stone_brick_stairs", facing="west", half="bottom", shape="straight",
@@ -176,7 +176,7 @@ def files() -> dict[str, bytes | dict]:
         single("worn", {"processors": [{"processor_type": "minecraft:gravity", "heightmap": "OCEAN_FLOOR_WG", "offset": -1}]}),
         single("worn", "minecraft:mossify_70_percent", "terrain_matching"),
         single("worn", kind="legacy_single", override_liquid_settings="ignore_waterlogging")))
-    structures["worn"] = jigsaw_structure("worn", size=0, liquid_settings="ignore_waterlogging")
+    structures["worn"] = jigsaw_structure("worn", size=1, liquid_settings="ignore_waterlogging")
 
     # many: palettes of which one is drawn by the place - with a jigsaw that only one of them has -, water, a list, features.
     many = (Template(5, 5, 5, "minecraft:oak_planks").put((2, 0, 2), "water", level="0").put((1, 1, 1), "oak_slab", type="bottom", waterlogged="true")
@@ -198,10 +198,13 @@ def files() -> dict[str, bytes | dict]:
                                            "Item": {"id": "minecraft:clock", "count": 1}}))
     template("lived_in", lived)
     pool_of("lived_in", pool(single("lived_in")))
-    structures["lived_in"] = jigsaw_structure("lived_in", size=0, start_height={
+    structures["lived_in"] = jigsaw_structure("lived_in", size=1, start_height={
         "type": "minecraft:weighted_list", "distribution": [{"weight": 1, "data": {"absolute": 3}},
                                                             {"weight": 2, "data": {"type": "minecraft:uniform", "min_inclusive": {"absolute": 1},
                                                                                    "max_inclusive": {"absolute": 6}}}]})
+
+    # nothing: of a size of nought not even the first piece is built.
+    structures["nothing"] = jigsaw_structure("lived_in", size=0)
 
     # another: a start's own pool has an alias; groups of them, drawn. Under the ground, from a trapezoid's height.
     structures["another"] = {**jigsaw_structure("unknown", step="underground_structures", start_height={
