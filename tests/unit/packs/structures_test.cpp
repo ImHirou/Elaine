@@ -6,27 +6,36 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "../void_region.hpp"
 #include "numbers.hpp"
 #include "oracle.hpp"
+#include "server/loaded_template.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/feature_rows.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/spawns.hpp"
+#include "server/packs/read/template_rows.hpp"
 #include "server/packs/tags.hpp"
+#include "server/templates.hpp"
 #include "world/block.hpp"
 #include "world/gen_chunk.hpp"
+#include "world/region.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/locate.hpp"
 #include "worldgen/names.hpp"
+#include "worldgen/place.hpp"
 #include "worldgen/starts.hpp"
 #include "worldgen/structure.hpp"
 #include "worldgen/template.hpp"
+#include "worldgen/template_view.hpp"
 
 #include PROTO_GEN_SPAWNING_HPP
 #include PROTO_GEN_WORLDGEN_FEATURES_HPP
@@ -105,6 +114,8 @@ bool does_the_same(const jg::Element& a, const jg::Element& b) {
 void put_rows(packs::Once& made) {
     if (made.features) made.features->put(made.rows), made.features.reset();
     if (made.world) made.world->done(), made.world.reset();
+    if (made.spawns) made.spawns->put(made.rows);
+    if (made.templates) made.templates->put(made);
 }
 
 #define SAME_ROWS(table) \
@@ -145,7 +156,8 @@ TEST(PackStructuresOracle, OfTheJarsFilesNothingIsNew) {
     SAME_ROWS(jg::kAliases);
     SAME_ROWS(jg::kAliasGroups);
     SAME_ROWS(jg::kAliasEntries);
-    SAME_ROWS(tpl::kTemplates);
+    EXPECT_TRUE(made.rows.made_for(tpl::kTemplates).empty());  // (nobody has another)
+    EXPECT_EQ(made.made_of, "");
     SAME_ROWS(ft::kProcessors);
     SAME_ROWS(ft::kProcessorRules);
     SAME_ROWS(ft::kPositionTests);
@@ -210,7 +222,8 @@ TEST(PackStructuresOracle, OfTheSameFilesInAPackTheRowsLeadToTheSame) {
     }
     SAME_ROWS(jg::kElements);
     SAME_ROWS(jg::kStructures);
-    SAME_ROWS(tpl::kTemplates);
+    EXPECT_TRUE(made.rows.made_for(tpl::kTemplates).empty());  // (nobody has another)
+    EXPECT_EQ(made.made_of, "");
     SAME_ROWS(ft::kProcessors);
     SAME_ROWS(ft::kStateSets);
 }
@@ -227,14 +240,15 @@ struct PackStructures : PackNumbers {
     std::vector<std::string> wrong;
 
     // A pack of these files, each by its name in `worldgen/`: "structure/a={...}".
-    void read(const Strings& files) {
-        Strings all;
+    void read(const Strings& files, const Strings& besides = {}) {
+        Strings all = besides;
         for (const std::string& f : files) {
             const usize says = f.find('=');
             all.push_back("x/worldgen/" + f.substr(0, says) + ".json" + f.substr(says));
         }
         put("p", all);
-        tables.undo(), registries.reset(), made.rows = {}, made.spawns.reset(), wrong.clear();
+        tables.undo(), registries.reset(), made.rows = {}, made.spawns.reset(), made.templates.reset(), made.made_of.clear(),
+                                           wrong.clear();
         registries = run({"p"});
         // (As the server lays them: of the jar's own files those of the kinds that somebody reads.)
         const packs::Resources laid_over(laid({"p"}).packs(), &packs::lies_there_at_the_start);
@@ -242,7 +256,6 @@ struct PackStructures : PackNumbers {
         packs::Problems problems(laid_over);
         packs::read_structures(packs::Reading{laid_over, numbers, problems, {}}, made);
         put_rows(made);
-        if (made.spawns) made.spawns->put(made.rows);
         for (const packs::Problems::Wrong& w : problems.all()) wrong.push_back(w.id + ": " + w.what);
         tables.apply(made.rows.patches());
     }
@@ -382,6 +395,123 @@ TEST_F(PackStructures, RulesOfEveryKind) {
     EXPECT_FALSE(in_set(static_cast<u32>(test(6).a), 0) || in_set(static_cast<u32>(test(6).a), blk::kStone));
     ASSERT_EQ(test(7).op, ft::RuleOp::kStateIn);  // (all of none hold)
     EXPECT_TRUE(in_set(static_cast<u32>(test(7).a), 0) && in_set(static_cast<u32>(test(7).a), blk::kStone));
+}
+
+// What a rule does to what a block carries (RuleBlockEntityModifier), and what the block entity reads then.
+TEST_F(PackStructures, RulesChangeWhatABlockCarries) {
+    namespace blk = proto::gen::block;
+    const auto rule = [](const std::string& in, const std::string& out, const std::string& gives) {
+        return R"({"input_predicate":{"predicate_type":"block_match","block":")" + in +
+               R"("},"location_predicate":{"predicate_type":"always_true"},"output_state":")" + out +
+               R"(","block_entity_modifier":)" + gives + "}";
+    };
+    const auto rules = [](const std::string& of) { return R"({"processor_type":"rule","rules":[)" + of + "]}"; };
+    const auto capped = [](const std::string& of) { return R"({"processor_type":"capped","limit":1,"delegate":)" + of + "}"; };
+    const std::string adds = R"({"type":"append_static","data":{"note":{"a":1},"id":"x:y","x":7}})";
+    read({"template_pool/clear=" + pool_of(single("[" + rules(rule("barrel", "barrel", R"({"type":"clear"})")) + "]")),
+          "template_pool/adds=" + pool_of(single("[" + rules(rule("barrel", "barrel", adds)) + "]")),
+          "template_pool/makes=" +
+              pool_of(single(
+                  "[" +
+                  rules(
+                      rule("stone", "barrel",
+                           R"({"type":"append_static","data":{"LootTable":"minecraft:chests/igloo_chest","LootTableSeed":7}})") +
+                      "," +
+                      rule("dirt", "suspicious_sand",
+                           R"({"type":"append_static","data":{"LootTable":"minecraft:chests/igloo_chest","LootTableSeed":7}})")) +
+                  "]")),
+          "template_pool/loot=" +
+              pool_of(single(
+                  "[" +
+                  rules(rule("barrel", "barrel", R"({"type":"append_loot","loot_table":"minecraft:chests/simple_dungeon"})") +
+                        "," +
+                        rule("stone", "suspicious_sand",
+                             R"({"type":"append_loot","loot_table":"minecraft:chests/simple_dungeon"})")) +
+                  "]")),
+          "template_pool/capped=" + pool_of(single("[" + capped(rules(rule("barrel", "barrel", adds))) + "]"))});
+    ASSERT_EQ(wrong, Strings{});
+
+    // Barrels that carry something, or nothing, in a row.
+    const auto row_of = [](std::vector<std::pair<u16, const char*>> blocks) {
+        worldgen::LooseTemplate t;
+        t.size = {static_cast<i32>(blocks.size()), 1, 1};
+        t.palettes.emplace_back();
+        for (const auto& [state, snbt] : blocks) {
+            i32 tag = -1;
+            if (snbt) {
+                base::ByteBuf bytes;
+                nbt::SnbtError err;
+                EXPECT_TRUE(nbt::read_snbt_fully(snbt, bytes, err)) << snbt;
+                tag = static_cast<i32>(t.tags.size());
+                t.tags.push_back({bytes.data, bytes.data + bytes.len});
+            }
+            t.palettes[0].push_back({{static_cast<i32>(t.palettes[0].size()), 0, 0}, state, tag});
+        }
+        std::string why;
+        auto made = server::load_template(t, why);
+        EXPECT_TRUE(made) << why;
+        return made;
+    };
+    const worldgen::NoiseWorld world(20261227);
+    const auto placed = [&](const worldgen::LoadedTemplate& t, std::string_view with) {
+        VoidRegion place(world);
+        worldgen::FeatureWork work;
+        worldgen::TemplateSettings s;
+        for (const ft::Processor& p : processors(with)) s.add(p);
+        worldgen::FeatureRandom random{worldgen::XoroshiroRandom{u64{1}, u64{2}}};
+        EXPECT_TRUE(worldgen::TemplatePlacer(*place.region, work).place(t.view, {0, 0, 0}, s, random, 2));
+        std::vector<std::string> tags;
+        for (i32 x = 0; x < t.view.size.x; ++x) tags.push_back(place.tag(x, 0, 0));
+        tags.push_back(std::to_string(random.next_long()));  // (how much was drawn)
+        return tags;
+    };
+    // The numbers that the source has for the seeds of what draws one.
+    worldgen::FeatureRandom source{worldgen::XoroshiroRandom{u64{1}, u64{2}}};
+    std::string drawn[4];
+    for (std::string& d : drawn) d = std::to_string(source.next_long());
+    // ...and AppendLoot's own: the rule's, made of the block's place.
+    const auto own = [](i32 x) {
+        worldgen::LegacyRandom random(worldgen::position_seed(x, 0, 0));
+        return std::to_string(random.next_long());
+    };
+    const auto at = [](i32 x) { return "x:" + std::to_string(x) + ",y:0,z:0}"; };
+    const std::string barrel = "id:\"minecraft:barrel\",", sand = "id:\"minecraft:brushable_block\",";
+
+    const auto three = row_of({{blk::kBarrel, R"({LootTable:"minecraft:chests/igloo_chest",LootTableSeed:5L,note:{b:2}})"},
+                               {blk::kBarrel, "{}"},
+                               {blk::kBarrel, nullptr}});
+    // Clear: what it had is gone; it draws a seed all the same - each that carries a tag, and it has one now -, and names no
+    // table.
+    EXPECT_EQ(placed(*three, "x:clear"), (Strings{"{components:{}," + barrel + at(0), "{components:{}," + barrel + at(1),
+                                                  "{components:{}," + barrel + at(2), drawn[3]}));
+    // AppendStatic: into what is there, compound within compound; what a block entity says of itself is not the rule's to say.
+    EXPECT_EQ(placed(*three, "x:adds"),
+              (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] + "L," + barrel +
+                           "note:{a:1b,b:2}," + at(0),
+                       "{" + barrel + "note:{a:1b}," + at(1), "{" + barrel + "note:{a:1b}," + at(2), drawn[3]}));
+    // ...into a block that carried nothing. A container is given a seed as it is placed, whatever the rule says; sand keeps its.
+    // (A whole number of a JSON file is as small a tag as holds it: JsonOps.)
+    const auto plain = row_of({{blk::kStone, nullptr}, {blk::kDirt, nullptr}});
+    EXPECT_EQ(placed(*plain, "x:makes"),
+              (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] + "L," + barrel + at(0),
+                       "{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:7b," + sand + at(1), drawn[1]}));
+    // AppendLoot, over a table that is there, and where nothing is.
+    const auto mixed =
+        row_of({{blk::kBarrel, R"({LootTable:"minecraft:chests/igloo_chest",note:{b:2}})"}, {blk::kStone, nullptr}});
+    EXPECT_EQ(
+        placed(*mixed, "x:loot"),
+        (Strings{
+            "{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + drawn[0] + "L," + barrel + "note:{b:2}," + at(0),
+            "{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + own(1) + "L,components:{}," + sand + at(1),
+            drawn[1]}));
+    // One of three at the most: of those that carried nothing, one. But what carries a tag has the rule's added to the compound
+    // it carries, which is no other then than it was (CappedProcessor compares it with itself): it is none of those that count.
+    const auto count = [&](const worldgen::LoadedTemplate& t) {
+        const Strings all = placed(t, "x:capped");
+        return std::ranges::count_if(all, [](const std::string& s) { return s.find("note:{a:1") != std::string::npos; });
+    };
+    EXPECT_EQ(count(*row_of({{blk::kBarrel, nullptr}, {blk::kBarrel, nullptr}, {blk::kBarrel, nullptr}})), 1);
+    EXPECT_EQ(count(*row_of({{blk::kBarrel, "{}"}, {blk::kBarrel, "{}"}, {blk::kBarrel, "{}"}})), 3);
 }
 
 TEST_F(PackStructures, PoolsWithinPoolsAndListsWithinLists) {
@@ -548,22 +678,172 @@ TEST_F(PackStructures, OneOfAPackStartsWhereItsSetSays) {
     EXPECT_EQ((box.x1 - box.x0 + 1) + (box.z1 - box.z0 + 1), size.x + size.z);  // (turned one of four ways)
 }
 
-// A structure that needs what nobody reads yet is there, and never starts: its place is another's seed. The jar's go on.
-TEST_F(PackStructures, WhatNeedsMoreThanThereIsDoesNotStart) {
-    const std::string clear =
-        R"([{"processor_type":"rule","rules":[{"input_predicate":{"predicate_type":"always_true"},)"
-        R"("location_predicate":{"predicate_type":"always_true"},"output_state":"dirt","block_entity_modifier":{"type":"clear"}}]}])";
+// ---------------------------------------------------------------------------- templates of packs
+
+// A template of stone, so large, with these jigsaws.
+struct JigsawOf {
+    worldgen::Pos at;
+    const char* faces;  // "east_up"
+    std::string name, target, pool;
+};
+worldgen::LooseTemplate hall(i32 x, i32 y, i32 z, const std::vector<JigsawOf>& jigsaws) {
+    worldgen::LooseTemplate t;
+    t.size = {x, y, z};
+    std::vector<worldgen::LooseTemplate::Block>& blocks = t.palettes.emplace_back();
+    for (i32 h = 0; h < y; ++h)
+        for (i32 a = 0; a < x; ++a)
+            for (i32 b = 0; b < z; ++b) blocks.push_back({{a, h, b}, proto::gen::block::kStone, -1});
+    for (const JigsawOf& j : jigsaws) {
+        base::ByteBuf tag;
+        nbt::Writer w(tag);
+        w.root(nbt::kCompound);
+        w.put_string("id", "minecraft:jigsaw");
+        w.put_string("name", j.name);
+        w.put_string("target", j.target);
+        w.put_string("pool", j.pool);
+        w.put_string("joint", "aligned");
+        w.put_string("final_state", "minecraft:gold_block");
+        w.end_compound();
+        const u32 block = world::find_block("minecraft:jigsaw");
+        const world::BlockProperty p = world::block_property(block, 0);
+        const auto at = std::ranges::find(p.values, std::string_view(j.faces));
+        EXPECT_NE(at, p.values.end()) << j.faces;
+        for (worldgen::LooseTemplate::Block& b : blocks)
+            if (b.at.x == j.at.x && b.at.y == j.at.y && b.at.z == j.at.z)
+                b.state = static_cast<u16>(world::block_info(block).first_state + (at - p.values.begin())),
+                b.tag = static_cast<i32>(t.tags.size());
+        t.tags.push_back({tag.data, tag.data + tag.len});
+    }
+    return t;
+}
+std::string file_of(const worldgen::LooseTemplate& t) {
+    base::ByteBuf raw;
+    server::write_template(t, raw);
+    std::vector<u8> bytes;
+    world::deflate_gzip({raw.data, raw.len}, bytes);
+    return {bytes.begin(), bytes.end()};
+}
+std::string of_template(const std::string& id) {
+    return R"({"weight":1,"element":{"element_type":"single_pool_element","location":")" + id +
+           R"(","projection":"rigid","processors":"empty"}})";
+}
+
+struct PackTemplatesOfAWorld : PackStructures {
+    // The boxes of the pieces that a structure comes to in the chunk 0, 0.
+    static std::vector<worldgen::Box> pieces(std::string_view id) {
+        static const worldgen::NoiseWorld world(20261227);
+        worldgen::OwnStart start;
+        std::vector<worldgen::Box> out;
+        if (!worldgen::start_anywhere({world}, worldgen::find_structure(id), 0, 0, start)) return out;
+        const worldgen::Piece* const p = worldgen::pieces_of(*start.start.start, start.start.base);
+        for (u32 i = 0; i < start.start.start->pieces; ++i) out.push_back(p[i].box);
+        return out;
+    }
+    static i32 volume(const worldgen::Box& b) { return (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1) * (b.z1 - b.z0 + 1); }
+};
+
+// A hall with a door, and a room that is looked for by the door's name, which no jigsaw of the jar's has: two templates of a pack
+// that know nothing of each other's words. And what stands for the pool the structure starts in stands for it there too.
+TEST_F(PackTemplatesOfAWorld, StandWhereTheirJigsawsMeet) {
+    const auto big = hall(
+        5, 4, 5, {{{4, 1, 2}, "east_up", "x:hall", "x:door", "x:rooms"}, {{0, 1, 2}, "west_up", "x:hall", "x:gate", "x:rooms"}});
+    const auto room = hall(3, 3, 3, {{{0, 1, 1}, "west_up", "x:door", "x:none", "minecraft:empty"}});
+    const Strings files = {
+        "template_pool/p=" + pool_of(of_template("x:hall")),
+        "template_pool/rooms=" + pool_of(of_template("x:room")),
+        "template_pool/q=" + pool_of(of_template("x:room")),
+        "structure/two=" + jigsaw_file(),
+        "structure/named=" + jigsaw_file(R"(,"start_jigsaw_name":"x:hall")"),
+        "structure/unnamed=" + jigsaw_file(R"(,"start_jigsaw_name":"x:nobody")"),
+        "structure/other=" + jigsaw_file(R"(,"pool_aliases":[{"type":"direct","alias":"x:p","target":"x:q"}])"),
+        "structure/gone=" + jigsaw_file(R"(,"pool_aliases":[{"type":"direct","alias":"x:p","target":"x:nowhere"}])")};
+    read(files, {"x/structure/hall.nbt=" + file_of(big), "x/structure/room.nbt=" + file_of(room)});
+    ASSERT_EQ(wrong, Strings{});
+    ASSERT_NE(worldgen::pack_templates, nullptr);
+    EXPECT_EQ(worldgen::pack_templates->slots(), 2u);
+
+    const std::vector<worldgen::Box> two = pieces("x:two");
+    ASSERT_EQ(two.size(), 2u);  // (the gate leads to the same pool, whose room has no jigsaw of that name)
+    EXPECT_EQ(volume(two[0]), 100);
+    EXPECT_EQ(volume(two[1]), 27);
+    EXPECT_FALSE(two[0].intersects(two[1]));
+    EXPECT_EQ(two[1].y0, two[0].y0);
+    worldgen::Box around = two[0];
+    around.take_in(two[1]);
+    EXPECT_EQ(std::max(around.x1 - around.x0, around.z1 - around.z0) + 1, 8);  // (door to door)
+
+    EXPECT_EQ(pieces("x:named").size(), 2u);
+    EXPECT_EQ(pieces("x:unnamed").size(), 0u);  // "No starting jigsaw {} found in start pool {}"
+    const std::vector<worldgen::Box> other = pieces("x:other");
+    ASSERT_EQ(other.size(), 1u);
+    EXPECT_EQ(volume(other[0]), 27);
+    EXPECT_EQ(pieces("x:gone").size(), 2u);  // ("orElse(startPool.value())")
+}
+
+// The jar's own code places a pack's template of that name, and the world's own `generated/` is ahead of every pack.
+TEST_F(PackTemplatesOfAWorld, TakeThePlaceOfTheJars) {
+    const u32 igloo = worldgen::find_template("minecraft:igloo/top");
+    const worldgen::Pos jars = worldgen::template_size(igloo);
+    const Strings files = {"template_pool/p=" + pool_of(single()), "structure/a=" + jigsaw_file()};
+    read(files, {"minecraft/structure/igloo/top.nbt=" + file_of(hall(2, 9, 3, {}))});
+    ASSERT_EQ(wrong, Strings{});
+    EXPECT_EQ(worldgen::template_size(igloo).y, 9);
+    ASSERT_EQ(pieces("x:a").size(), 1u);
+    EXPECT_EQ(volume(pieces("x:a")[0]), 54);
+    const std::string of_the_pack = made.made_of;
+    EXPECT_NE(of_the_pack.find("template minecraft:igloo/top "), std::string::npos);
+    // (Who asks for a template by its name in a command has the packs' of this moment: server/templates.hpp. These are the
+    // jar's.)
+    worldgen::LooseTemplate own;
+    worldgen::take_template(igloo, own);
+    EXPECT_EQ(own.size.y, jars.y);
+
+    std::filesystem::create_directories(dir.path + "/world/generated/minecraft/structure/igloo");
+    std::ofstream(dir.path + "/world/generated/minecraft/structure/igloo/top.nbt", std::ios::binary)
+        << file_of(hall(2, 11, 3, {}));
+    made.world_dir = dir.path + "/world";
+    read(files, {"minecraft/structure/igloo/top.nbt=" + file_of(hall(2, 9, 3, {}))});
+    EXPECT_EQ(worldgen::template_size(igloo).y, 11);
+    EXPECT_NE(made.made_of, of_the_pack);  // (a world that is made of another has another word)
+    made.world_dir.clear();
+    read({});
+    EXPECT_EQ(worldgen::template_size(igloo).y, jars.y);
+    EXPECT_EQ(worldgen::pack_templates, nullptr);
+}
+
+// getMaxSize is asked of a pool whose templates nobody has read yet: a low piece is given the height of what is set into it.
+TEST_F(PackTemplatesOfAWorld, APoolIsAsTallAsItsTallest) {
+    const auto low = hall(
+        5, 3, 5,
+        {{{0, 0, 2}, "west_up", "x:side", "x:none", "minecraft:empty"}, {{2, 1, 2}, "up_north", "x:low", "x:in", "x:towers"}});
+    const auto seen = [&](const char* hack) {
+        read({"template_pool/p=" + pool_of(of_template("x:foot")), "template_pool/lows=" + pool_of(of_template("x:low")),
+              "template_pool/towers=" + pool_of(of_template("x:tower") + "," + of_template("x:hut")),
+              std::string("structure/s=") +
+                  R"({"type":"jigsaw","biomes":"plains","step":"surface_structures","spawn_overrides":{},"start_pool":"x:p",)"
+                  R"("size":1,"start_height":{"absolute":3},"max_distance_from_center":80,"use_expansion_hack":)" +
+                  std::string(hack) + "}"},
+             {"x/structure/foot.nbt=" + file_of(hall(3, 2, 3, {{{2, 0, 1}, "east_up", "x:foot", "x:side", "x:lows"}})),
+              "x/structure/low.nbt=" + file_of(low), "x/structure/tower.nbt=" + file_of(hall(1, 12, 1, {})),
+              "x/structure/hut.nbt=" + file_of(hall(1, 4, 1, {}))});
+        EXPECT_EQ(wrong, Strings{});
+        const std::vector<worldgen::Box> all = pieces("x:s");
+        return all.size() == 2 ? all[1].y1 - all[1].y0 + 1 : -1;
+    };
+    EXPECT_EQ(seen("false"), 3);
+    EXPECT_EQ(seen("true"), 14);  // "newSize = max(expandTo + 1, ...); encapsulate(minY + newSize)": thirteen up from the lowest
+}
+
+// A pool's element may be any placed feature, one of a pack's too: in the pool, in what is fallen back to, behind an alias.
+TEST_F(PackStructures, APoolMayHaveAFeatureOfAPack) {
     const std::string feature =
         R"({"weight":1,"element":{"element_type":"feature_pool_element","feature":"x:hay","projection":"rigid"}})";
     read({R"(placed_feature/hay={"feature":{"type":"no_op"},"placement":[]})", "template_pool/p=" + pool_of(single()),
           "template_pool/hay=" + pool_of(feature), "template_pool/behind=" + pool_of(single(), "\"x:hay\""),
-          "template_pool/cleared=" + pool_of(single(clear)), "structure/a=" + jigsaw_file(),
-          "structure/b=" + jigsaw_file("", "\"x:hay\""), "structure/c=" + jigsaw_file("", "\"x:behind\""),
-          "structure/d=" + jigsaw_file("", "\"x:cleared\""),
+          "structure/a=" + jigsaw_file(), "structure/b=" + jigsaw_file("", "\"x:hay\""),
+          "structure/c=" + jigsaw_file("", "\"x:behind\""),
           "structure/e=" + jigsaw_file(R"(,"pool_aliases":[{"type":"direct","alias":"x:any","target":"x:hay"}])")});
     EXPECT_EQ(wrong, Strings{});
-    EXPECT_FALSE(structure("x:d").ported);
-    // (A placed feature in a pool, one of a pack's: in the pool, in what is fallen back to, behind an alias.)
     for (const char* id : {"x:a", "x:b", "x:c", "x:e"}) EXPECT_TRUE(structure(id).ported) << id;
     const jg::Element& hay = element("x:hay");
     ASSERT_EQ(hay.type, jg::ElementType::kFeature);

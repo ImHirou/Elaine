@@ -24,6 +24,7 @@ one neither ported nor known to be waiting: that is vanilla having changed.
 from __future__ import annotations
 
 import json
+import re
 import struct
 
 from mcgen import die, vdir
@@ -236,6 +237,57 @@ class Pool:
         return first
 
 
+# Where the types are registered that a placed feature is made of, as `register(.., "name", Class.CODEC)`.
+MADE_OF = ("net.minecraft.world.level.levelgen.feature.FeatureTypes", "net.minecraft.world.level.levelgen.blockpredicates.BlockPredicateType",
+           "net.minecraft.world.level.levelgen.feature.stateproviders.BlockStateProviderTypes",
+           "net.minecraft.world.level.levelgen.feature.treedecorators.TreeDecoratorType",
+           "net.minecraft.world.level.levelgen.placement.PlacementModifierTypes", "net.minecraft.util.valueproviders.IntProviders",
+           "net.minecraft.util.valueproviders.FloatProviders")
+# Records that always hold one of a class without `equals`: which. ("height_range" is the name of a predicate too, which has one: whoever goes
+# by the names looks for its "height".)
+HOLDS = {"tree": "net.minecraft.world.level.levelgen.feature.trunkplacers.TrunkPlacer", "geode": "net.minecraft.world.level.levelgen.GeodeLayerSettings",
+         "height_range": "net.minecraft.world.level.levelgen.heightproviders.HeightProvider"}
+
+
+def without_equals(version: str, jar) -> list[str]:
+    """The types of features, placements, predicates, state providers, decorators and numbers whose class is no record and has no `equals`: one of
+    them is equal to itself alone, and so is all that is made of one. (Not one that there is a single object of: MapCodec.unit.)"""
+    from gen import pseudo_of
+    import mcgen
+    found = re.findall(r'register\((?:registry, )?"([a-z_]+)", (\w+)\.(?:MAP_)?CODEC\)', pseudo_of(version, list(MADE_OF), None))
+    simple = {n.rsplit("/", 1)[1][:-6]: n[:-6].replace("/", ".") for n in jar.namelist()
+              if n.endswith(".class") and n.startswith(("net/minecraft/world/level/levelgen/", "net/minecraft/util/valueproviders/"))}
+    classes = {simple[c] for _, c in found}
+    texts = {}
+    for text in re.split(r"(?m)^Compiled from .*\n", mcgen.javap_text(version, ["-p"], sorted(classes | set(HOLDS.values()))))[1:]:
+        texts[re.search(r"(?:class|interface) ([\w.$]+)", text)[1]] = text
+    has = {c: "extends java.lang.Record" in text or "equals(java.lang.Object)" in text for c, text in texts.items()}
+    lone = sorted(c for c in classes if not has[c])
+    shared = {c for c in lone if "CODEC = MapCodec.unit(" in pseudo_of(version, [c], None)}
+    out = {name for name, c in found if simple[c] in lone and simple[c] not in shared}
+    for name, part in HOLDS.items():
+        if has[part] or not any(n == name and f" {part} " in texts[simple[c]] for n, c in found):
+            die(f"gen_features: {name} holds no {part}, or that has an equals now: see HOLDS")
+    out |= set(HOLDS) - {"height_range"}
+    if both := out & {name for name, c in found if simple[c] not in lone and name not in HOLDS}:
+        die(f"gen_features: types of one name, with an equals and without: {sorted(both)}")
+    if len(out) < 20:
+        die(f"gen_features: only {sorted(out)} are without an equals: the registrations are written otherwise now")
+    return sorted(out)
+
+
+def one_of_a_kind(value, lone: set[str]) -> bool:
+    """Whether what a file says is equal to nothing but itself. (As one_of_a_kind of server/packs/read/feature_rows.cpp.)"""
+    if isinstance(value, list):
+        return any(one_of_a_kind(v, lone) for v in value)
+    if not isinstance(value, dict):
+        return False
+    kind = strip(str(value.get("type", "")))
+    return (kind in lone or kind == "height_range" and "height" in value or strip(str(value.get("predicate_type", "always_true"))) != "always_true"
+            or any(not isinstance(value.get(k, ""), str) for k in ("processors", "fossil_processors", "overlay_processors")) or bool(value.get("spikes"))
+            or any(one_of_a_kind(v, lone) for v in value.values()))
+
+
 class FeatureTables(TreeTables, CaveTables, TemplateTables):
     def __init__(self, version: str, vanilla, blocks):
         self.vanilla, self.blocks, self.version = vanilla, blocks, version
@@ -281,6 +333,8 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         self.disks, self.magmas, self.springs, self.lakes = Pool(), Pool(), Pool(), Pool()
         self.placed: list = []                 # (feature, first modifier, modifiers, ported, where); None while it is made
         self.placed_names: list[str] = []      # "" for one that is written out inside a feature
+        self.lone = set(without_equals(version, vanilla.zip))
+        self.alone: set[int] = set()           # rows of `placed` that are equal to themselves alone
         self.named_placed: dict[str, int] = {}
         self.inline_placed: dict[str, int] = {}
         self.named_features: dict[str, int] = {}
@@ -903,6 +957,8 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         return at
 
     def fill_placed(self, at: int, value) -> None:
+        if one_of_a_kind(value, self.lone):
+            self.alone.add(at)
         if not isinstance(value, dict) or set(value) != {"feature", "placement"} or not isinstance(value["placement"], list):
             die(f"gen_features: a placed feature written as {canon(value)[:200]}")
         made = [self.modifier(m) for m in value["placement"]]
@@ -937,12 +993,14 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         return self.placed_lists.run(rows), len(rows), rows
 
     def same_placed(self) -> list[int]:
-        """PlacedFeature.equals, of a record: of each row the first that is equal to it. (Rows of one pool are equal where they are one row.)"""
+        """PlacedFeature.equals, of a record: of each row the first that is equal to it - which it is of itself alone where anything in it is of a
+        class without an equals. (Rows of one pool are equal where they are one row.)"""
         def placement(first: int, count: int) -> tuple:
             return tuple((op, *rest, placement(rest[1], rest[2])) if op == "kRandomlySelected" else (op, *rest)
                          for op, *rest in self.modifiers.rows[first:first + count])
         first: dict[tuple, int] = {}
-        return [first.setdefault((feature, placement(at, count)), row) for row, (feature, at, count, *_) in enumerate(self.placed)]
+        return [row if row in self.alone else first.setdefault((feature, placement(at, count)), row)
+                for row, (feature, at, count, *_) in enumerate(self.placed)]
 
     def biome_features(self, vanilla, biome: str) -> list[list[int]]:
         """PlacedFeature.LIST_OF_LISTS_CODEC of a biome's file: the rows of its placed features, step by step."""
@@ -2066,6 +2124,11 @@ struct MealList {
     same = t.same_placed()
     out.append(f"""// By the row of kPlaced: the first row that says the same - the same feature, placed the same way -, which for nearly all is itself. A
 // row is an object of vanilla's, and two that are equal are two to a FeatureSorter and one to hasFeature (a set of records).
+//
+// kWithoutEquals: the types of features, placements, predicates, state providers and numbers whose class has no `equals`, of the jar.
+// One that has such in it is equal to itself alone, though another file says the same word for word. (And so has every height, every
+// rule test but always_true, every list of processors: server/packs/read/feature_rows.cpp, one_of_a_kind.)
+inline constexpr std::string_view kWithoutEquals[{len(t.lone)}] = {{{', '.join(f'"{name}"' for name in sorted(t.lone))}}};
 inline constexpr u16 kPlacedSame[{len(same)}] = {{{', '.join(map(str, same))}}};
 """)
     out.append(f"inline constexpr std::string_view kPlacedNames[{len(t.placed_names)}] = {{\n")

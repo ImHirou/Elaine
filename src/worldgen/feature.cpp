@@ -1739,7 +1739,7 @@ namespace {
 // A feature that took more than one may, or that vanilla would have ended in an exception for: once a minute, for a pack that has
 // one has it in every chunk.
 void warn_of_stopped(u32 placed, Pos at) {
-    static std::atomic<u64> next{0};
+    static constinit std::atomic<u64> next{0};  // (shared on purpose: said once by whichever worker finds it)
     const u64 now = base::now_ns();
     u64 due = next.load(std::memory_order_relaxed);
     if (now < due || !next.compare_exchange_strong(due, now + 60'000'000'000ull, std::memory_order_relaxed)) return;

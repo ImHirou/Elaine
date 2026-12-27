@@ -17,6 +17,7 @@
 #include "server/packs/followed.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
+#include "server/packs/read/template_rows.hpp"
 #include "server/packs/reader.hpp"
 #include "server/packs/resources.hpp"
 #include "server/packs/tags.hpp"
@@ -371,13 +372,19 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     for (;;) {
         made.tables.undo();
         made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.environment.reset(),
-        made.sounds.reset(), made.spawns.reset(), made.features.reset(), made.world.reset(), made.told = {}, made.tags.reset(),
-        made.generation.clear();
+        made.sounds.reset(), made.spawns.reset(), made.features.reset(), made.world.reset(), made.templates.reset(),
+        made.made_of.clear(), made.told = {}, made.tags.reset(), made.generation.clear();
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
         made.tables.apply(made.numbers.patches());
-        if (!files) return true;
+        if (!files) {  // (the world may have templates of its own all the same)
+            TemplateRows(nullptr, made.world_dir).put(made);
+            if (made.made_of.empty()) return true;
+            made.generation = fingerprint(nullptr, made.made_of);
+            made.tables.apply(made.rows.patches());
+            return true;
+        }
         const Numbers numbers;
         const Compilation no_lines;
         made.tags = read_tags(files, numbers, nullptr);
@@ -387,7 +394,8 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         if (problems.none() || files->may().over()) {
             if (!told.all(made.told, err)) return false;
             made.start.files = kept_to_follow({*files, numbers, problems, no_lines, nullptr, made.tags.get()});
-            made.generation = fingerprint({*files, numbers, problems, no_lines, nullptr, made.tags.get()});
+            const Reading all{*files, numbers, problems, no_lines, nullptr, made.tags.get()};
+            made.generation = fingerprint(&all, made.made_of);
             break;
         }
         if (!leave_out(*files, problems, err)) return false;
@@ -423,6 +431,7 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
     Opened& o = world.packs;
     o.commands = commands;
     if (o.resources) warn_of_unread(*o.resources, When::kOnce);
+    if (!o.place.folder.empty()) world.once.world_dir = fs::path(o.place.folder).parent_path().string();
     for (u32 refused = 0;;) {
         KeptNumbers kept = world.kept.numbers;
         if (!read_once(o.resources.get(), kept, world.once, err)) return false;

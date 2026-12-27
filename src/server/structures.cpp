@@ -57,14 +57,6 @@ class ChunksOf {
     u64 last_[2] = {~0ull, ~0ull};
 };
 
-// "blockEntity instanceof RandomizableContainer": RandomizableContainerBlockEntity's classes, and DecoratedPotBlockEntity.
-bool draws_loot(u32 type) {
-    namespace of = gen::block_entity_type;
-    return type == of::kChest || type == of::kTrappedChest || type == of::kBarrel || type == of::kDispenser ||
-           type == of::kDropper || type == of::kHopper || type == of::kShulkerBox || type == of::kCrafter ||
-           type == of::kDecoratedPot;
-}
-
 bool vertical(u32 dir) { return dir == world::kUp || dir == world::kDown; }
 // Rotation.rotate(Direction)
 u32 turned_direction(u32 dir, u32 rotation) {
@@ -169,7 +161,7 @@ bool Game::Structures::place(Game& g, const LooseTemplate& t, BlockPos at, const
         }
         placed.push_back(&b);
         if (b.tag >= 0 && g.world_.block_entity(p.x, p.y, p.z)) {
-            const i64 seed = draws_loot(world::block_info_of(state).block_entity) ? loot.next_long() : 0;
+            const i64 seed = worldgen::draws_loot(world::block_info_of(state).block_entity) ? loot.next_long() : 0;
             load_block_entity(g, pos(p), t.tags[static_cast<usize>(b.tag)], seed);
         }
         // Water stays in what is put into it (LiquidSettings.APPLY_WATERLOGGING).

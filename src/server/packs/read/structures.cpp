@@ -252,9 +252,11 @@ class Structures {
         row.param = param(in, row, lacks);
         if (!in.good()) return;
         row.ported = lacks.empty();
-        if (!lacks.empty())
+        if (!lacks.empty()) {
+            out_.made_of += "not started " + std::string(id) + ": " + lacks + "\n";
             LOG_WARN("The structure %.*s does not start: it needs %s, which this server does not read yet",
                      static_cast<int>(id.size()), id.data(), lacks.c_str());
+        }
         // Whoever asks whether somebody is in one asks the boxes a chunk keeps: of the program's those are kept that something of
         // the program's asks about.
         if (!own) boxes_[n] |= st::kAskedPieces;

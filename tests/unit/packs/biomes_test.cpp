@@ -631,7 +631,8 @@ TEST_F(PackBiomes, TheWordOfGenerationIsOfFilesAndOfTags) {
         const Compilation lines;
         Problems problems(files);
         const std::shared_ptr<const proto::Tags> tags = read_tags(&files, numbers, nullptr);
-        return fingerprint({files, numbers, problems, lines, nullptr, tags.get()});
+        const Reading reading{files, numbers, problems, lines, nullptr, tags.get()};
+        return fingerprint(&reading, {});  // (and of no templates: structures_test.cpp)
     };
     put("none", {"x/recipe/a.json", "x/tags/block/mine.json={\"values\":[\"stone\"]}",
                  "minecraft/tags/item/planks.json={\"values\":[\"stick\"]}",

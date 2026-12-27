@@ -125,6 +125,39 @@ void say(yyjson_val* v, std::string& out) {
         out += yyjson_is_true(v) ? "true" : yyjson_is_false(v) ? "false" : "null";
     }
 }
+
+// Whether what is written here is equal to nothing but itself. A record is equal to one that says the same as long as all it is
+// made of is: of a class that has no `equals` each file makes one of its own (ft::kWithoutEquals: which those are, of the jar).
+bool one_of_a_kind(yyjson_val* v) {
+    usize i, n;
+    yyjson_val *key, *value;
+    if (yyjson_is_arr(v)) {
+        yyjson_arr_foreach(v, i, n, value) if (one_of_a_kind(value)) return true;
+        return false;
+    }
+    if (!yyjson_is_obj(v)) return false;
+    yyjson_obj_foreach(v, i, n, key, value) {
+        const std::string_view field = text_of(key);
+        std::string_view type = yyjson_is_str(value) ? text_of(value) : std::string_view();
+        if (type.starts_with("minecraft:")) type.remove_prefix(10);
+        if (field == "type") {
+            if (std::ranges::contains(ft::kWithoutEquals, type)) return true;
+            if (type == "height_range" && yyjson_obj_get(v, "height")) return true;  // (HeightProvider; the predicate has none)
+        }
+        if (field == "predicate_type" && type != "always_true") return true;      // RuleTest
+        if (field == "spikes" && yyjson_get_len(value) != 0) return true;         // EndSpikeFeature.EndSpike
+        if (field.ends_with("processors") && !yyjson_is_str(value)) return true;  // StructureProcessorList
+        if (one_of_a_kind(value)) return true;
+    }
+    return false;
+}
+
+// PlacedFeature.equals: what another one has to say to be the same. Nothing: there is none that is.
+std::string says_of(yyjson_val* feature, yyjson_val* placement) {
+    std::string out;
+    if (!one_of_a_kind(feature) && !one_of_a_kind(placement)) say(feature, out), say(placement, out);
+    return out;
+}
 }  // namespace
 
 // ...and what the jar's say, where none of these files is read (known): one that a biome writes out may be one of them.
@@ -138,20 +171,20 @@ void FeatureRows::jars_say() {
             std::string_view(id).substr(0, colon), std::string(kPlacedFolder) + "/" + id.substr(colon + 1) + ".json");
         Reading::Buffers buffers;
         if (std::string why; stack.empty() || !r_.read(stack.back(), buffers, why)) continue;
-        std::string& says = says_[at.row];
-        say(yyjson_obj_get(buffers.json.root(), "feature"), says), say(yyjson_obj_get(buffers.json.root(), "placement"), says);
+        says_[at.row] = says_of(yyjson_obj_get(buffers.json.root(), "feature"), yyjson_obj_get(buffers.json.root(), "placement"));
     }
 }
 
 // PlacedFeature.equals, of a record: the same entry of worldgen/feature, or two that are written out alike; and the same
-// placements. By what stands in the files: one that writes a default out and one that leaves it are two here.
+// placements - and nothing in either that is one of a kind. By what stands in the files: one that writes a default out and one
+// that leaves it are two here.
 void FeatureRows::put_same(base::LiveRows& rows) const {
     std::vector<u16> same(t_->placed.size());
     std::unordered_map<std::string_view, u16> first;
     for (u32 row = 0; row < same.size(); ++row) {
         same[row] = static_cast<u16>(row);
         if (const auto says = says_.find(row); says != says_.end()) {
-            same[row] = first.try_emplace(says->second, static_cast<u16>(row)).first->second;
+            if (!says->second.empty()) same[row] = first.try_emplace(says->second, static_cast<u16>(row)).first->second;
         } else if (row < std::size(ft::jar::kPlacedSame)) {
             // One of the program's that no file has said again: as it was, if the one it was the same as still is what it was.
             const u16 as = ft::jar::kPlacedSame[row];
@@ -825,9 +858,7 @@ std::vector<u16> FeatureRows::placed_set(Record& in, const Record::Both& at, boo
 // ---------------------------------------------------------------------------- where
 
 bool FeatureRows::placed_row(Record& in, ft::Placed& out) {
-    said_.clear();
-    say(in.json("feature"), said_), say(in.json("placement"), said_);
-    std::string said = std::move(said_);
+    std::string said = says_of(in.json("feature"), in.json("placement"));
     out.feature = feature(in, "feature");
     std::vector<ft::Modifier> made;
     in.each("placement", [&](Record& one) { modifier(one, made.emplace_back()); });

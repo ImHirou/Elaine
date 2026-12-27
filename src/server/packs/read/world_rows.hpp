@@ -35,7 +35,9 @@ inline auto says(const ft::Entry& r) { return std::tie(r.value, r.weight); }
 inline auto says(const ft::Height& r) { return std::tie(r.op, r.min, r.max, r.inner, r.min_anchor, r.max_anchor); }
 inline auto says(const ft::Rule& r) { return std::tie(r.op, r.a, r.b); }
 inline auto says(const ft::PositionTest& r) { return std::tie(r.min_chance, r.max_chance, r.min_dist, r.max_dist, r.axis); }
-inline auto says(const ft::ProcessorRule& r) { return std::tie(r.input, r.location, r.output_state, r.loot_table, r.position); }
+inline auto says(const ft::ProcessorRule& r) {
+    return std::tie(r.input, r.location, r.output_state, r.loot_table, r.position, r.gives, r.data);
+}
 inline auto says(const u16& r) { return std::tie(r); }
 
 // These rows behind those there are - or, where the same stand there already, one after the other, no more than where that is:

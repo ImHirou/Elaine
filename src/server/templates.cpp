@@ -9,7 +9,6 @@
 #include "base/platform.hpp"
 #include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
-#include "nbt/upgrade/upgrade.hpp"
 #include "proto/identifier.hpp"
 #include "server/save/files.hpp"
 #include "server/save/tag_values.hpp"
@@ -209,6 +208,43 @@ bool read_template(nbt::Tag root, LooseTemplate& out, std::string& why) {
     return true;
 }
 
+bool read_template_file(std::span<const u8> gzipped, LooseTemplate& out, nbt::upgrade::Said& said, std::string& why) {
+    std::vector<u8> bytes;
+    base::ByteBuf now;
+    nbt::Doc doc;
+    constexpr nbt::Limits kMost{limits::kWeight, 512};
+    if (!world::inflate_gzip(gzipped, bytes, limits::kBytes)) {
+        why = "it is no gzipped file, or larger than one of these may be";
+        return false;
+    }
+    if (doc.parse(bytes, nbt::Form::kNamed, kMost) != nbt::Error::kNone) {
+        why = "it is no tag, or larger than one of these may be";
+        return false;
+    }
+    if (nbt::upgrade::structure(doc.root(), nbt::upgrade::version_of(doc.root()), now, said) &&
+        (now.len > limits::kBytes || doc.parse({now.data, now.len}, nbt::Form::kNameless, kMost) != nbt::Error::kNone)) {
+        why = "it is of an older version, and larger in this one than one of these may be";
+        return false;
+    }
+    return read_template(doc.root(), out, why);
+}
+
+void say_not_understood(const nbt::upgrade::Said& said, std::string_view id, const std::string& from, std::mutex& mutex,
+                        std::set<std::string>& told) {
+    for (const nbt::upgrade::Said::Line& line : said.lines()) {
+        const std::string kind(nbt::upgrade::name_of(line.kind));
+        {
+            std::lock_guard lock(mutex);
+            if (!told.insert(from + "/" + kind).second) continue;
+        }
+        std::string what = line.what;
+        for (char& c : what)
+            if (static_cast<u8>(c) < 0x20 || c == 0x7f) c = '?';  // (a stranger's: no line of its own in the log)
+        LOG_WARN("Structures of %s are of an older version, and what they say of some %s is not understood: \"%s\", in %.*s",
+                 from.c_str(), kind.c_str(), what.c_str(), static_cast<int>(id.size()), id.data());
+    }
+}
+
 u64 write_template(const LooseTemplate& t, base::ByteBuf& out) {
     base::ByteBuf made;
     nbt::Writer w(made);
@@ -347,36 +383,12 @@ void Templates::open(const std::string& dir, bool writes) {
 // TemplateSource.readStructure: a file of any version, brought up to this one (DataFixTypes.STRUCTURE.updateToCurrentVersion).
 // `from`: whose it is, for the log.
 Templates::Ptr Templates::read(std::string_view id, std::span<const u8> gzipped, const std::string& from) {
-    std::vector<u8> bytes;
-    base::ByteBuf now;
     std::string why;
-    nbt::Doc doc;
     nbt::upgrade::Said said;
     auto made = std::make_shared<LooseTemplate>();
-    constexpr nbt::Limits kMost{limits::kWeight, 512};
-    if (!world::inflate_gzip(gzipped, bytes, limits::kBytes))
-        why = "it is no gzipped file, or larger than one of these may be";
-    else if (doc.parse(bytes, nbt::Form::kNamed, kMost) != nbt::Error::kNone)
-        why = "it is no tag, or larger than one of these may be";
-    else if (nbt::upgrade::structure(doc.root(), nbt::upgrade::version_of(doc.root()), now, said) &&
-             (now.len > limits::kBytes || doc.parse({now.data, now.len}, nbt::Form::kNameless, kMost) != nbt::Error::kNone))
-        why = "it is of an older version, and larger in this one than one of these may be";
-    else if (read_template(doc.root(), *made, why))
-        why.clear();
-    // What was not understood is placed as it stands, as vanilla has it: once a pack and kind.
-    for (const nbt::upgrade::Said::Line& line : said.lines()) {
-        const std::string kind(nbt::upgrade::name_of(line.kind));
-        {
-            std::lock_guard lock(mutex_);
-            if (!said_.insert(from + "/" + kind).second) continue;
-        }
-        std::string what = line.what;
-        for (char& c : what)
-            if (static_cast<u8>(c) < 0x20 || c == 0x7f) c = '?';  // (a stranger's: no line of its own in the log)
-        LOG_WARN("Structures of %s are of an older version, and what they say of some %s is not understood: \"%s\", in %.*s",
-                 from.c_str(), kind.c_str(), what.c_str(), static_cast<int>(id.size()), id.data());
-    }
-    if (why.empty()) return made;
+    const bool good = read_template_file(gzipped, *made, said, why);
+    say_not_understood(said, id, from, mutex_, said_);
+    if (good) return made;
     LOG_ERROR("Couldn't load structure %.*s from %s: %s", static_cast<int>(id.size()), id.data(), from.c_str(), why.c_str());
     return nullptr;
 }

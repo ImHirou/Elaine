@@ -15,6 +15,7 @@
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/read/spawns.hpp"
+#include "server/packs/read/template_rows.hpp"
 #include "server/packs/read/world_rows.hpp"
 #include "server/packs/resources.hpp"
 
@@ -189,6 +190,7 @@ void read_kinds(const Reading& r, Once& out) {
     if (out.world) out.world->done(), out.world.reset();
     if (out.generators) out.generators->put(out.rows), out.generators.reset();  // (it reads by `r`, which ends here)
     if (out.spawns) out.spawns->put(out.rows);
+    if (!r.files.may().over()) template_rows_of(r, out).put(out);
 }
 
 }  // namespace server::packs

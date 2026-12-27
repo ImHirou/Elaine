@@ -69,9 +69,9 @@ def timelines_a_world_may_be_made_with_the_trades_of_a_feature():
     kinds = {I["kLavaBucket"], I["kShield"], I["kBell"]}
 
     def sold(a: Client) -> set:
-        """What passes between an armorer and who buys, but emeralds: of six, two trades each."""
+        """What passes between an armorer and who buys, but emeralds: of fourteen, two trades each of three: all three come but for once in a million."""
         out = set()
-        for _ in range(6):
+        for _ in range(14):
             offers = _trades_sold(a, _villager_data("armorer", 3) + ",Xp:70")
             assert len(offers) == 2, offers
             out |= {asks[0] if gives[0] == I["kEmerald"] else gives[0] for asks, _, gives, _ in offers}
