@@ -31,7 +31,7 @@ EffectInstance read_instance(proto::Reader& r) {
     e.amplifier = static_cast<u8>(r.varint());
     e.duration = static_cast<i32>(r.varint());
     const bool ambient = r.u8v() != 0, particles = r.u8v() != 0, icon = r.u8v() != 0;
-    r.u8v();
+    while (r.u8v() != 0) r.varint(), r.varint(), r.bytes(3);  // (what is hidden under it: whoever is given it has it without)
     e.flags = static_cast<u8>((ambient ? 1 : 0) | (particles ? 2 : 0) | (icon ? 4 : 0));
     return e;
 }

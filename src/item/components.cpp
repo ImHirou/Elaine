@@ -243,22 +243,21 @@ Verdict t_identifier(Reader& in, Out& out) {
 // MobEffectInstance.Details.STREAM_CODEC: amplifier, duration, ambient, show particles, show
 // icon, then optionally the same again for the effect hidden beneath. The MobEffectInstance
 // constructor clamps the amplifier to 0..255.
-// The hidden effect is read and not kept: a vanilla 26.3 server that is sent one in an item's
-// potion contents - by a client or in a command's tag - holds the effect without it from then
-// on (tools/vanilla/component_probe.py, command_probe.py; observed, the code that drops it was
-// not found in the jar).
-Verdict t_effect_details(Reader& in, Out& out) {
+// The hidden effect of potion contents is read and not kept (`hidden_too`): a vanilla 26.3 server that is sent one there
+// - by a client or in a command's tag - holds the effect without it from then on. One in what is eaten gives stays where
+// it is. (tools/vanilla/component_probe.py, command_probe.py.)
+Verdict t_effect_details(Reader& in, Out& out, bool hidden_too) {
     for (u32 depth = 0;; ++depth) {
         const u32 amplifier = static_cast<u32>(std::clamp(vint(in), 0, 255)), duration = in.varint();
         const bool ambient = in.u8v() != 0, particles = in.u8v() != 0, icon = in.u8v() != 0, hidden = in.u8v() != 0;
         if (!in.ok) return Verdict::kMalformed;
-        if (depth == 0) {
+        if (depth == 0 || hidden_too) {
             out.varint(amplifier);
             out.varint(duration);
             out.u8v(ambient);
             out.u8v(particles);
             out.u8v(icon);
-            out.u8v(0);
+            out.u8v(hidden && hidden_too);
         }
         if (!hidden) return Verdict::kOk;
         if (depth == kMaxEffectDepth) return Verdict::kUnsupported;
@@ -266,9 +265,9 @@ Verdict t_effect_details(Reader& in, Out& out) {
 }
 
 // MobEffectInstance.STREAM_CODEC
-Verdict t_effect(Reader& in, Out& out) {
+Verdict t_effect(Reader& in, Out& out, bool hidden_too) {
     if (const Verdict v = t_registry_id(in, out, sreg::kMobEffectCount); v != Verdict::kOk) return v;
-    return t_effect_details(in, out);
+    return t_effect_details(in, out, hidden_too);
 }
 
 // PotionContents.STREAM_CODEC: optional potion, optional custom colour, custom effects, optional custom name.
@@ -285,7 +284,7 @@ Verdict t_potion_contents(Reader& in, Out& out) {
     if (!read_count(in, INT32_MAX, effects)) return Verdict::kMalformed;
     out.varint(effects);
     for (u32 i = 0; i < effects; ++i) {
-        if (const Verdict v = t_effect(in, out); v != Verdict::kOk) return v;
+        if (const Verdict v = t_effect(in, out, false); v != Verdict::kOk) return v;
     }
     const bool name = in.u8v() != 0;
     if (!in.ok) return Verdict::kMalformed;
@@ -558,7 +557,7 @@ Verdict t_consume_effect(Reader& in, Out& out) {
             if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
             out.varint(n);
             for (u32 i = 0; i < n; ++i)
-                if (const Verdict v = t_effect(in, out); v != Verdict::kOk) return v;
+                if (const Verdict v = t_effect(in, out, true); v != Verdict::kOk) return v;
             return t_float_range(in, out, 0.0f, 1.0f);
         }
         case consume_effect::kRemoveEffects: return t_holder_set(in, out, "minecraft:mob_effect", sreg::kMobEffectCount);

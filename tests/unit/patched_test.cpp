@@ -88,6 +88,32 @@ TEST(PatchedConsumable, AClientsBytes) {
     EXPECT_EQ(kept(comp::kConsumable, {}).verdict, Verdict::kMalformed);
 }
 
+// An effect with another hidden under it, and one under that: kept as they came, unlike a potion's; who eats it has the first.
+TEST(PatchedConsumable, WhatIsHiddenUnderAnEffect) {
+    const Bytes third = Bytes{1} + vi(0) + vi(900) + Bytes{0, 1, 1, 0},
+                second = Bytes{1} + vi(1) + vi(500) + Bytes{0, 1, 1} + third;
+    const auto gives = [](const Bytes& hidden) {
+        return consumable(1.0f, 1, kEatSound, 1,
+                          vi(1) + vi(0) + vi(2) + effect(fx::kSpeed, 2, 10, hidden) + effect(fx::kPoison, 0, 7) + f32(1.0f));
+    };
+    for (const Bytes& hidden : {second, third}) expect_kept(comp::kConsumable, gives(hidden), gives(hidden));
+    Bytes deep = {0};
+    for (u32 i = 0; i < 20; ++i) deep = Bytes{1} + vi(1) + vi(500) + Bytes{0, 1, 1} + deep;
+    EXPECT_EQ(kept(comp::kConsumable, gives(deep)).verdict, Verdict::kUnsupported);
+    const char* const said =
+        "{on_consume_effects:[{type:apply_effects,effects:[{id:speed,duration:10,amplifier:2,hidden_effect:{duration:500}},{id:"
+        "poison,duration:7}]}]}";
+    EXPECT_NE(through(comp::kConsumable, said).find("hidden_effect:{duration:500"), std::string::npos)
+        << through(comp::kConsumable, said);
+    item::ConsumeEffects effects = item::edible_of(stack(std::string("{id:stone,components:{consumable:") + said + "}}")).effects;
+    item::ConsumeEffect one;
+    std::vector<item::EffectInstance> room;
+    ASSERT_TRUE(effects.next(one, room));
+    ASSERT_EQ(one.given.size(), 2u);
+    EXPECT_TRUE(one.given[0].effect == fx::kSpeed && one.given[0].duration == 10 && one.given[1].effect == fx::kPoison &&
+                one.given[1].duration == 7);
+}
+
 TEST(PatchedConsumable, FoodAndWhatIsLeftOfIt) {
     const Bytes bread = vi(5) + f32(6.0f) + Bytes{0};
     expect_kept(comp::kFood, bread, bread);
