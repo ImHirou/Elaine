@@ -605,11 +605,11 @@ class Menu {
     // A station's one DataSlot: the recipe chosen at a stonecutter, the pattern at a loom (-1: none), whether a
     // smithing table's three make nothing (hasRecipeError). A DataSlot begins at 0.
     i32 data_ = 0;
-    i32 enchant_[10] = {};                       // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
-    u32 remove_count_ = 0;                       // ...removeCount of a result slot, between Slot.remove and onTake
-    i32 trade_hint_ = 0;                         // MerchantContainer.selectionHint
-    i32 trade_active_ = -1;                      // ...activeOffer: which of the merchant's, -1: none
-    u16 station_item_ = 0;                       // StonecutterMenu.input: the item its recipes were listed for
+    i32 enchant_[10] = {};   // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
+    u32 remove_count_ = 0;   // ...removeCount of a result slot, between Slot.remove and onTake
+    i32 trade_hint_ = 0;     // MerchantContainer.selectionHint
+    i32 trade_active_ = -1;  // ...activeOffer: which of the merchant's, -1: none
+    u16 station_item_ = 0;   // StonecutterMenu.input: the item its recipes were listed for
     // ...recipesForInput: those of that item by these, which hold until another item lies there. A `/reload` in between changes
     // neither this list nor the client's (StonecutterMenu.setupRecipeList is all that sets it, on both sides), so that a button
     // means what its picture shows. Null: the program's own.
