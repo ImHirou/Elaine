@@ -230,8 +230,9 @@ def pack_stops(exe: str, seed: int, packs: list[str], words: list[str], per: int
     return [(x, z, name) for (x, z), name in stops.items()]
 
 
-def isolation_pack(ported: list[str]):
-    """Writes a data pack in which every structure but `ported` has no biome to start in: the tag its `biomes` names, emptied."""
+def isolation_pack(ported: list[str], more: bool = False):
+    """Writes a data pack in which every structure but `ported` has no biome to start in: the tag its `biomes` names, emptied. `more`: some of
+    them are other data packs', whatever they are called."""
     def write(path: Path) -> None:
         import zipfile
         jar = zipfile.ZipFile(ROOT / ".cache" / "mc" / mc.META["version"] / "server-inner.jar")
@@ -247,7 +248,7 @@ def isolation_pack(ported: list[str]):
                 raise SystemExit(f"the structure {name} names its biomes as {biomes!r}: this probe empties a tag")
             tags.setdefault(biomes[len("#minecraft:"):], set()).add(name)
         for name in ported:
-            if ":" not in name and not any(name in of for of in tags.values()):
+            if not more and not any(name in of for of in tags.values()):
                 raise SystemExit(f"the jar has no structure {name}")
         for tag, of in sorted(tags.items()):
             if of <= set(ported):
@@ -273,7 +274,7 @@ def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name:
     before = set(debug.glob("*.jfr")) if debug.exists() else set()
     t0 = time.time()
     try:
-        write_world(world, seed, pack=None if ported is None else isolation_pack(ported), pack_name="only-some-structures", structures=True,
+        write_world(world, seed, pack=None if ported is None else isolation_pack(ported, bool(packs)), pack_name="only-some-structures", structures=True,
                     packs=[Path(p) for p in packs])
         v = Vanilla(WORLD, log, ("--jfrProfile",))
         try:

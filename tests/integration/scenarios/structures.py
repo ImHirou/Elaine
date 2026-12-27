@@ -122,7 +122,7 @@ def structures_of_a_pack_go_with_it():
         aside = os.path.join(w.path, "aside")
         _packs_write(w.path, "p", _structures_files())
         for step, args, mine, igloo in (("with it", {}, True, True), ("without it", {}, False, True), ("with it once more", {}, True, True),
-                                        ("in safe mode", {"safeMode": None}, False, True), ("with one that takes the game's", {}, True, True)):
+                                        ("in safe mode", {"safeMode": True}, False, True), ("with one that takes the game's", {}, True, True)):
             if step == "without it":
                 os.rename(there, aside)
             elif step == "with it once more":
@@ -130,7 +130,9 @@ def structures_of_a_pack_go_with_it():
             elif step == "with one that takes the game's":
                 _ground_pack(w.path, "q", {}, ["^worldgen/structure(_set)?/igloos?\\.json$"])
             a = _structures_op(w.start(**{"level-type": "minecraft:normal", "level-seed": 20261227, "view-distance": 2, "simulation-distance": 2, **args}))
-            assert asked(a, "x:tops", "minecraft:village_plains") == [mine, igloo], step
+            said = asked(a, "x:tops", "minecraft:village_plains")
+            assert said == [mine, igloo], (step, said)
+            assert ("Safe mode active" in w.srv.read_log()) == (step == "in safe mode"), step
             log = w.stop()
             assert "which this server does not make" not in log, (step, log)
             kept = json.load(open(os.path.join(w.path, "world.json")))["generator"]["structures"]

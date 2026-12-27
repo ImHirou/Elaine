@@ -943,6 +943,33 @@ TEST_F(PackStructures, HaveTheirNamesAheadOfTheirRows) {
     EXPECT_EQ(server::registry_entry("minecraft:worldgen/structure", "x:c"), -1);
 }
 
+// ...and without a pack a name of the game's is found in every registry that a condition may name, as most servers are: some of
+// those have no names of their own then, for nobody has counted them.
+TEST(PackStructuresOracle, WithoutAPackEveryNameIsFound) {
+    for (const auto& [registry, name] : std::initializer_list<std::pair<std::string_view, std::string_view>>{
+             {"minecraft:item", "minecraft:stick"},
+             {"minecraft:block", "minecraft:stone"},
+             {"minecraft:entity_type", "minecraft:pig"},
+             {"minecraft:worldgen/biome", "minecraft:plains"},
+             {"minecraft:worldgen/structure", "minecraft:igloo"},
+             {"minecraft:fluid", "minecraft:water"},
+             {"minecraft:enchantment", "minecraft:sharpness"},
+             {"minecraft:potion", "minecraft:swiftness"},
+             {"minecraft:mob_effect", "minecraft:speed"},
+             {"minecraft:instrument", "minecraft:ponder_goat_horn"},
+             {"minecraft:damage_type", "minecraft:lava"},
+             {"minecraft:jukebox_song", "minecraft:cat"},
+             {"minecraft:trim_material", "minecraft:gold"},
+             {"minecraft:trim_pattern", "minecraft:sentry"},
+             {"minecraft:villager_type", "minecraft:plains"},
+             {"minecraft:world_clock", "minecraft:overworld"},
+             {"minecraft:map_decoration_type", "minecraft:red_x"},
+             {"minecraft:attribute", "minecraft:scale"}}) {
+        EXPECT_GE(server::registry_entry(registry, name), 0) << registry;
+        EXPECT_EQ(server::registry_entry(registry, "x:none"), -1) << registry;
+    }
+}
+
 // What a world keeps of its structures are the game's own that this server makes: not a pack's, which is there or is not at each
 // start, and all of the game's though a pack has taken one away.
 TEST_F(PackStructures, AWorldIsHeldToTheGamesOwnAlone) {
