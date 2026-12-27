@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "base/few.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
@@ -507,18 +508,19 @@ i32 Game::frame_signal(BlockPos at, u32 dir) const {
 
 // Painting.create: of the pictures that fit there (#placeable) one of the largest, by a draw. kNone: none does.
 u32 Game::draw_painting(BlockPos pos, u32 dir) {
-    u32 fits[painting::kCount], n = 0;
+    base::Few<u32, 2 * painting::kCount> fits(reg::painting_variant::count());
+    u32 n = 0;
     i32 largest = 0;
-    for (u32 i = 0; i < painting::kCount; ++i) {
+    reg::each(reg::registries[reg::painting_variant::kRegistry], [&](u32 i) {
         const painting::Variant& v = painting::kVariants[i];
         const i32 area = v.width * v.height;
         // (What is smaller than one that fits is out of it whether it fits or not.)
         if (!v.placeable || area < largest ||
             !hung_fits(entity_type::kPainting, pos, dir, hanging::painting_box(pos, dir, v.width, v.height), kNone))
-            continue;
+            return;
         if (area > largest) largest = area, n = 0;
         fits[n++] = i;
-    }
+    });
     return n ? fits[random_int(n)] : kNone;
 }
 
@@ -542,7 +544,7 @@ Game::Used Game::hang_item(u32 pi, const sb::UseItemOn& u, const ItemStack& held
         if (const item::Patches::Found said = item::effective(held, item::component::kPaintingVariant);
             said.state == item::Patches::State::kSet && !said.value.empty()) {
             Reader r(said.value);
-            if (const u32 id = r.varint(); r.ok && id >= 1 && id <= painting::kCount) variant = id - 1;
+            if (const u32 id = r.varint(); r.ok && id >= 1 && id <= reg::painting_variant::count()) variant = id - 1;
         }
     }
     // updateCustomEntityTag: "if (entity.getType() != entityData.type()) return" - and what else there is, is loaded into it.

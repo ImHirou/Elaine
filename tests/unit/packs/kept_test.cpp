@@ -11,6 +11,7 @@
 #include "nbt/snbt.hpp"
 #include "numbers.hpp"
 #include "proto/packets.hpp"
+#include "server/items/loot.hpp"
 #include "server/packs/own.hpp"
 #include "server/packs/start.hpp"
 #include "server/save/world_info.hpp"
@@ -322,6 +323,65 @@ TEST_F(PackLeaves, AClientMayNameWhatAFilterTook) {
     base::ByteBuf b;
     item::write_kept(b, ItemStack(it::kDiamondSword, 1, id));
     EXPECT_EQ(Bytes(b.data, b.data + b.len), stack(it::kDiamondSword, {{comp::kEnchantments, both}}));
+}
+
+// A stack may have every enchantment there is, and packs add as many as they like: whoever goes over them has room for all.
+TEST_F(PackLeaves, AStackMayHaveMoreEnchantmentsThanTheJarHas) {
+    Strings files;
+    for (u32 i = 0; i < 100; ++i) files.push_back("x/enchantment/n" + std::to_string(100 + i) + ".json");
+    put("many", files);
+    const auto with = run({"many"});
+    ASSERT_EQ(reg::enchantment::count(), kEnchantments + 100);
+    ItemStack s(it::kDiamondSword, 1);
+    for (u32 e = 0; e < reg::enchantment::count(); ++e) server::loot::set_enchantment(s, e, 2, false);
+    for (u32 e = 0; e < reg::enchantment::count(); ++e) ASSERT_EQ(s.enchantment_level(e), 2) << e;
+    server::loot::set_enchantment(s, kEnchantments + 50, 0, false);
+    EXPECT_EQ(s.enchantment_level(kEnchantments + 50), 0);
+    EXPECT_EQ(s.enchantment_level(kEnchantments + 99), 2);
+}
+
+TEST_F(PackLeaves, WhatIsOneThingIsGoneAsOne) {
+    const auto none = run({});
+    const Values gone{
+        {comp::kInstrument, vi(kInstruments + 1)},
+        {comp::kWolfVariant, vi(kWolves)},
+        {comp::kProvidesTrimMaterial, vi(kMaterials + 1)},
+        {comp::kTrim, vi(kMaterials + 1) + vi(1)},
+        // A tag that a pack had, and a text with a stack in it that has the pack's enchantment: these are named where they stand.
+        {comp::kProvidesBannerPatterns, vi(0) + str("a:mine")},
+        {comp::kProvidesBannerPatterns, vi(2) + vi(kPatterns)},  // (a set of one is that one)
+    };
+    for (const Value& v : gone) {
+        const Again s = again(stack(it::kStick, {v, kNamed}));
+        ASSERT_EQ(s.verdict, Verdict::kOk) << v.type;
+        EXPECT_EQ(s.written, stack(it::kStick, {kNamed})) << v.type;
+    }
+    // Of a list of patterns those are left that are there.
+    const Again some = again(stack(it::kStick, {{comp::kProvidesBannerPatterns, vi(4) + vi(3) + vi(kPatterns) + vi(9)}}));
+    EXPECT_EQ(some.written, stack(it::kStick, {{comp::kProvidesBannerPatterns, vi(3) + vi(3) + vi(9)}}));
+}
+
+// A stack in a stack has its components without a length each: what is gone is read to its end, and the next one is found.
+TEST_F(PackLeaves, SoDoesAStackInAStack) {
+    const Values had{
+        {comp::kInstrument, vi(kInstruments + 1)}, kNamed, {comp::kEnchantments, levels({{kEnchantments, 1}, {kUnbreaking, 2}})}};
+    const Bytes bundle = inner(it::kStick, had) + inner(it::kStone, {});
+    const Bytes box = stack(it::kShulkerBox,
+                            {{comp::kContainer, vi(2) + Bytes{1} + inner(it::kBundle, {{comp::kBundleContents, vi(2) + bundle}}) +
+                                                    Bytes{1} + inner(it::kStick, had)}});
+    {
+        const auto all = run({"a", "b"});
+        ASSERT_EQ(again(box).verdict, Verdict::kOk);
+    }
+    const auto none = run({});
+    const Again s = again(box);
+    ASSERT_EQ(s.verdict, Verdict::kOk);
+    const Bytes stick = inner(it::kStick, {kNamed, {comp::kEnchantments, levels({{kUnbreaking, 2}})}});
+    EXPECT_EQ(s.written,
+              stack(it::kShulkerBox,
+                    {{comp::kContainer, vi(2) + Bytes{1} +
+                                            inner(it::kBundle, {{comp::kBundleContents, vi(2) + stick + inner(it::kStone, {})}}) +
+                                            Bytes{1} + stick}}));
 }
 
 // ---------------------------------------------------------------------------- chunks

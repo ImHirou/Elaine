@@ -189,10 +189,7 @@ struct ClassCode<Wolf> {
     }
 
     // WolfSoundVariants.pickRandomSoundVariant: Registry.getRandom.
-    static u32 random_sound(Game& g) {
-        const reg::Registry& all = reg::registries[reg::wolf_sound_variant::kRegistry];
-        return reg::drawn(all, g.random_int(reg::to_draw(all)));
-    }
+    static u32 random_sound(Game& g) { return g.random_entry(reg::wolf_sound_variant::kRegistry); }
 
     // finalizeSpawn: the first of a pack is what lives in its biome, and the others are what it is (WolfPackData: none of them is
     // young); each has a voice of its own.

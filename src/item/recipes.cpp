@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "base/buf.hpp"
+#include "base/few.hpp"
 #include "item/codec.hpp"
 #include "item/stations.hpp"
 #include "item/tool.hpp"
@@ -296,7 +297,7 @@ ItemStack rebuilt(u32 item, u32 count, PatchBuilder& patch) {
 
 // ItemEnchantments: levels by enchantment (in a patch: the count, then (enchantment, level) by enchantment).
 struct Enchantments {
-    std::vector<u8> level = std::vector<u8>(reg::enchantment::count());
+    base::Few<u8, 128> level{reg::enchantment::count()};
     bool present = false;  // the stack has the component at all
     u32 size() const {
         return static_cast<u32>(std::count_if(std::begin(level), std::end(level), [](u8 l) { return l != 0; }));

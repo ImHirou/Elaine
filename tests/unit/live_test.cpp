@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Tables that come to say something else, and are themselves again (base/live.hpp).
 #include "base/live.hpp"
+#include "base/few.hpp"
 
 #include <gtest/gtest.h>
 
@@ -57,4 +58,18 @@ TEST(LiveTables, SayWhatTheyAreGivenAndAreThemselvesAgain) {
         EXPECT_EQ(said(), "02745600 one1 two20 three3 7/8 more");
     }
     EXPECT_EQ(said(), own);
+}
+
+// An array that is as long as somebody says, on the stack or not.
+TEST(Few, IsAsLongAsItIsMadeAndBeginsWithNoughts) {
+    for (const usize n : {0u, 1u, 4u, 5u, 1000u}) {
+        base::Few<u16, 4> all(n);
+        ASSERT_EQ(all.size(), n);
+        EXPECT_EQ(std::count(all.begin(), all.end(), 0), static_cast<std::ptrdiff_t>(n));
+        for (usize i = 0; i < n; ++i) all[i] = static_cast<u16>(i + 1);
+        const base::Few<u16, 4> copy = all;
+        if (n) all[0] = 7;
+        for (usize i = 0; i < n; ++i) ASSERT_EQ(copy[i], i + 1);
+        EXPECT_EQ(copy.size(), n);
+    }
 }
