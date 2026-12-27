@@ -85,9 +85,12 @@ i32 drawn(const ft::Height& p, Random& random, const settings::Preset& preset) {
             if (min > max) return min;
             const i32 range = max - min;
             if (p.inner >= range) return random.next_int(range + 1) + min;
-            const i32 plateau_start = (range - p.inner) / 2, plateau_end = range - plateau_start;
-            const i32 first = random.next_int(plateau_end + 1);
-            return min + first + random.next_int(plateau_start + 1);
+            // (A plateau below nought is a trapeze that is wider below, as long as it is not below the range: then vanilla draws
+            // from a range without an end, and throws.)
+            const i64 plateau_start = (i64{range} - p.inner) / 2, plateau_end = range - plateau_start;
+            if (plateau_end < 0) return min;
+            const i32 first = random.next_int(static_cast<i32>(plateau_end) + 1);
+            return min + first + random.next_int(static_cast<i32>(plateau_start) + 1);
         }
         case ft::HeightOp::kBiasedToBottom: {
             if (i64{max} - min - p.inner + 1 <= 0) return min;

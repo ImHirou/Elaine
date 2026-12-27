@@ -123,6 +123,11 @@ struct TemplateJigsaw {
     const Words* words = nullptr;
 };
 static_assert(sizeof(TemplateJigsaw) == 40);  // (a start copies them by the hundred thousand)
+// Those of one palette of a template that stands at the origin, turned each of the four ways.
+struct TurnedJigsaws {
+    std::vector<TemplateJigsaw> by_rotation[4];
+    std::vector<TemplateJigsaw::Words> words;  // (which the others point into)
+};
 // StructureTemplate.getJigsaws(position, rotation): the jigsaws of a template that lies there, turned
 // so, in the template's order - added to `out`.
 void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out);

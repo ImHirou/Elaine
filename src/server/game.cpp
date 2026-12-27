@@ -88,7 +88,7 @@ void Game::find_spawn() {
 // its files have that has a block to stand on - near to where vanilla would have it, which is at the numbers the spawn has in the
 // other dimension (MinecraftServer.findRespawnDimension).
 void Game::find_spawn_in_files() {
-    if (!info_.spawn_elsewhere.has || info_.flat) return;
+    if (!info_.spawn_elsewhere.has || generator_.is_flat()) return;
     const i32* const at = info_.spawn_elsewhere.pos;
     constexpr usize kMost = 256;  // (chunks that are looked at: each is read for it)
     for (const auto& [cx, cz] : world_.store().nearest_in_files(at[0] >> 4, at[2] >> 4, kMost)) {
@@ -230,9 +230,9 @@ cb::SetDefaultSpawnPosition Game::spawn_position(BlockPos at) const {
 }
 
 // (By these numbers a dimension finds its terrain, and what a tree that grows in it asks of one: blocks/trees.cpp.)
-static_assert(kDimensions[kOverworldDimension].preset == worldgen::settings::preset::kOverworld &&
-              kDimensions[kNetherDimension].preset == worldgen::settings::preset::kNether &&
-              kDimensions[kEndDimension].preset == worldgen::settings::preset::kEnd);
+static_assert(kOwnDimensions[kOverworldDimension].preset == worldgen::settings::preset::kOverworld &&
+              kOwnDimensions[kNetherDimension].preset == worldgen::settings::preset::kNether &&
+              kOwnDimensions[kEndDimension].preset == worldgen::settings::preset::kEnd);
 
 Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
            const WorldInfo& world, base::Workers& workers, Shared& shared, std::vector<Op> ops)
@@ -260,19 +260,20 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
       // terrain, or nothing - or, of the nether and the end, their own terrain in a world that has
-      // it, and nothing in one that has not: what an import brought lies over the void.
+      // it, and nothing in one that has not: what an import brought lies over the void. Or what a data pack says.
       made_by_world_(dim_.generator == DimensionRow::kWorld),
-      flat_generator_(dim_type_.min_y, static_cast<u32>(dim_type_.height) / 16, world.layers, world.biome),
+      flat_generator_(dim_type_.min_y, static_cast<u32>(dim_type_.height) / 16, dim_.flat ? dim_.flat->layers : world.layers,
+                      dim_.flat ? dim_.flat->biome : world.biome),
       empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
-      noise_generator_(made_by_world_         ? world.noise ? std::make_unique<worldgen::NoiseGenerator>(
-                                                                  world.seed, worldgen::with_those_of_packs(world.structures))
-                                                            : nullptr
-                       : world.nether_and_end ? std::make_unique<worldgen::NoiseGenerator>(
-                                                    world.seed, worldgen::with_those_of_packs(world.structures), dim_.preset)
-                                              : nullptr),
-      generator_(made_by_world_ && world.flat ? static_cast<world::ChunkGenerator&>(flat_generator_)
-                 : noise_generator_           ? static_cast<world::ChunkGenerator&>(*noise_generator_)
-                                              : empty_generator_),
+      debug_generator_(dim_type_.min_y, dim_.biome),
+      noise_generator_(world.has_terrain(dim_)
+                           ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures_of(dim_), dim_.preset)
+                           : nullptr),
+      generator_(noise_generator_ ? static_cast<world::ChunkGenerator&>(*noise_generator_)
+                 : dim_.generator == DimensionRow::kFlat || (made_by_world_ && world.flat)
+                     ? static_cast<world::ChunkGenerator&>(flat_generator_)
+                 : dim_.generator == DimensionRow::kDebug ? static_cast<world::ChunkGenerator&>(debug_generator_)
+                                                          : empty_generator_),
       sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes, world.writes),
@@ -328,7 +329,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
         rain_level_ = 1.0f;
         if (weather_.thundering) thunder_level_ = 1.0f;
     }
-    world_.border().restore(world.kept.borders[dimension]);  // ServerLevel.getWorldBorder: applyInitialSettings
+    world_.border().restore(world.kept.of(dimension).border);  // ServerLevel.getWorldBorder: applyInitialSettings
     update_sky_brightness();
     world_.set_time(time_);
     world_.keep_adopted(true);
@@ -336,15 +337,16 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     load_portals();
     load_poi();
     load_raids();  // (before any chunk is: a raider's tag names the raid it is of)
-    // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
-    // it: over the void there is no arena, and nothing to win (docs/conventions/end.md).
-    if (dimension == kEndDimension && world.nether_and_end && dim_type_.dragon_fight) begin_fight();
+    // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - whichever dimension is of such
+    // a type, for a data pack may bring several -, but not of the world's own end where nothing makes it: over the void there is
+    // no arena, and nothing to win (docs/conventions/end.md).
+    if (dim_type_.dragon_fight && (world.nether_and_end || dim_.generator != DimensionRow::kOwn)) begin_fight();
     load_bars(world.kept.bars);
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     // (The spawn's chunk is here before anybody is, and so waited for by nobody who comes soon.)
     if (world_spawn_.dimension == dimension_) world_.load(world_begins().x >> 4, world_begins().z >> 4);
-    load_forced(world.kept.forced[dimension]);
+    load_forced(world.kept.of(dimension).forced);
     pump_chunks(0);  // (what it holds of the game's)
     pcx_.reserve(s.seats());
     pcz_.reserve(s.seats());
@@ -1376,8 +1378,8 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
 // "loadedPosition.position().map(CompletableFuture::completedFuture).orElseGet(...)".
 void Game::begin_at_spawn(PlayerData& d, const std::string& name, const Placed& at) {
     const u32 left = d.dimension;
-    const std::string_view was = kDimensions[left].name;
-    LOG_INFO("%s was in %.*s, which this server leaves out: it comes to the world's spawn", name.c_str(),
+    const std::string_view was = left != kNoDimension ? kDimensions[left].name : std::string_view("a dimension nobody knows");
+    LOG_INFO("%s was in %.*s, which this server does not have: it comes to the world's spawn", name.c_str(),
              static_cast<int>(was.size()), was.data());
     d.dimension = static_cast<u8>(dimension_);
     d.x = at.x, d.y = at.y, d.z = at.z;
@@ -1543,7 +1545,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
 
     // Same order as vanilla's PlayerList.placeNewPlayer, minus what we do not simulate yet.
     // (MinecraftServer.levelKeys: every level there is, in the order they were made.)
-    std::string_view dims[kDimensionCount];
+    std::string_view dims[kMostDimensions];
     usize levels = 0;
     for (const u32 d : there_) dims[levels++] = kDimensions[d].name;
     cb::Login login{};
@@ -1561,7 +1563,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.previous_game_mode = p.prev_mode;
     login.hashed_seed = static_cast<u64>(zoom_seed_);               // BiomeManager.obfuscateSeed
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
-    login.is_flat = info_.flat;  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
+    login.is_flat =
+        info_.is_flat();  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
     login.online_mode = s_.authenticates();
     login.enforces_secure_chat = enforces_secure_profile();
@@ -1693,7 +1696,7 @@ void Game::fill_respawn(cb::Respawn& packet, const Player& p, u8 data_to_keep) c
     packet.hashed_seed = static_cast<u64>(zoom_seed_);
     packet.game_mode = static_cast<u8>(p.mode);
     packet.previous_game_mode = p.prev_mode;
-    packet.is_flat = info_.flat;
+    packet.is_flat = info_.is_flat();
     packet.has_death = p.has_death_pos;
     packet.death_dimension = kDimensions[p.death_dimension].name;
     packet.death_pos = p.death_pos;

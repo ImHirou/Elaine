@@ -13,6 +13,7 @@
 #include "server/items/maps.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -159,8 +160,8 @@ std::vector<MapData::Said> MapData::take_word() {
 }
 
 void MapData::hear_word(u8 from, std::span<const Said> said, bool whole, u64 now) {
-    const u8 of = static_cast<u8>(1u << from);
-    for (Absent& a : absent) a.there &= static_cast<u8>(~of);  // (...but for those it says something of:)
+    const u32 of = 1u << from;
+    for (Absent& a : absent) a.there &= ~of;  // (...but for those it says something of:)
     bool carried = false;
     for (const Said& s : said) {
         carried |= s.what != Said::kGoneOn;
@@ -170,13 +171,13 @@ void MapData::hear_word(u8 from, std::span<const Said> said, bool whole, u64 now
             // (Where it went may have been heard of first. And one that was never said to have carried it has no mark.)
             if (a == absent.end() || a->there != 0) continue;
             a->there = Absent::kOnItsWay;
-            a->hiding = (a->hiding & of) != 0 ? Absent::kOnItsWay : u8{0};
+            a->hiding = (a->hiding & of) != 0 ? Absent::kOnItsWay : 0;
             a->until = now + Absent::kWait;
             continue;
         }
         Absent& who = a != absent.end() ? *a : absent.emplace_back(Absent{s.key, s.life});
-        who.there = static_cast<u8>((who.there & ~Absent::kOnItsWay) | of);
-        who.hiding = static_cast<u8>((who.hiding & ~of) | (s.what == Said::kHides ? of : 0));
+        who.there = (who.there & ~Absent::kOnItsWay) | of;
+        who.hiding = (who.hiding & ~of) | (s.what == Said::kHides ? of : 0);
     }
     Holder* h = watcher(from);
     if (!carried) {
@@ -225,8 +226,8 @@ bool MapData::leaves(const Uuid& who, bool on, bool hides, u64 now) {
         // (The next look would find it removed - "otherPlayer.isRemoved()" - and nobody sees the map before that.)
         remove_decoration(key);
     } else if (has(key)) {
-        const u8 way = Absent::kOnItsWay;
-        absent.push_back({key, life, carries ? way : u8{0}, hides ? way : u8{0}, now + Absent::kWait});
+        const u32 way = Absent::kOnItsWay;
+        absent.push_back({key, life, carries ? way : 0, hides ? way : 0, now + Absent::kWait});
         look_at_absent(carried_since(now - 1));
     }
     return true;
@@ -689,7 +690,7 @@ void write_map(const MapData& map, u32 dimension, std::vector<u8>& out) {
     put_be32(&out[5], static_cast<u32>(map.center_z));
     out[9] = map.scale;
     out[10] = static_cast<u8>(flags_of(map) | (map.colors.none() ? 0 : kMapHasColors) | (map.frames.empty() ? 0 : kMapHasFrames));
-    out[11] = static_cast<u8>(dimension);
+    out[11] = dimension_in_file(dimension);
     if (!map.colors.none()) map.colors.copy(0, MapColors::kCount, &out[kMapHead]);
     u8* p = out.data() + head;
     if (!map.frames.empty()) {
@@ -764,12 +765,12 @@ bool read_banners(std::span<const u8> bytes, MapData& map) {
 }  // namespace
 
 u32 map_dimension(std::span<const u8> head) {
-    if (head.size() < kMapHead || head[0] == 0 || head[0] > kMapFileVersion || head[9] > 4) return kDimensionCount;
-    return head[0] == 1 ? kOverworldDimension : std::min<u32>(head[11], kDimensionCount);
+    if (head.size() < kMapHead || head[0] == 0 || head[0] > kMapFileVersion || head[9] > 4) return kNoDimension;
+    return head[0] == 1 ? kOverworldDimension : dimension_from_file(head[11]);
 }
 
 bool read_map(std::span<const u8> file, MapData& map) {
-    if (map_dimension(file) == kDimensionCount) return false;
+    if (map_dimension(file) == kNoDimension) return false;
     std::span<const u8> colors = file.subspan(file[0] == 1 ? kMapHead - 1 : kMapHead), frames, banners;
     if (file[0] >= 4) {
         const usize n = file[10] & kMapHasColors ? MapColors::kCount : 0;
@@ -976,16 +977,16 @@ void Game::load_maps() {
         usize n = std::fread(bytes.data(), 1, kMapHead, f);
         // (One of a dimension that the server leaves out is the overworld's to keep: MapData::shows.)
         const u32 whose = map_dimension({bytes.data(), n});
-        const bool left_out = dimension_ == kOverworldDimension && whose != kDimensionCount && !there_.has(whose);
+        const bool left_out = dimension_ == kOverworldDimension && whose != kNoDimension && !there_.has(whose);
         if (whose == dimension_ || left_out) n += std::fread(bytes.data() + n, 1, bytes.size() - n, f);
         std::fclose(f);
-        if (whose != dimension_ && whose != kDimensionCount && !left_out) {
+        if (whose != dimension_ && whose != kNoDimension && !left_out) {
             maps_elsewhere_ = true;  // (its players may carry one: tick_maps)
             continue;
         }
         auto map = std::make_unique<MapData>();
         if (!read_map({bytes.data(), n}, *map)) {
-            // (Three games read the directory: of a file that is nobody's the overworld's says so, once.)
+            // (Every game reads the directory: of a file that is nobody's the overworld's says so, once.)
             if (whose == dimension_ || dimension_ == kOverworldDimension)
                 LOG_WARN("%s is not a map this server wrote: it is left alone", entry.path().string().c_str());
             continue;
@@ -1260,7 +1261,8 @@ void Game::tend_copies() {
         copies_changed_ |= drop_stale_holders(id);
         copies_changed_ |= again && !maps_[id]->known;
     }
-    for (u32 d = 0; d < kDimensionCount; ++d) copies_changed_ |= (copies_wait_ >> d & 1) != 0 && !game_stands(d);
+    for (u32 waits = copies_wait_; UNLIKELY(waits != 0); waits &= waits - 1)
+        copies_changed_ |= !game_stands(static_cast<u32>(std::countr_zero(waits)));
     if (!copies_changed_) return;
     copies_changed_ = false;
     copies_wait_ = 0;

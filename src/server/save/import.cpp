@@ -766,11 +766,11 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     if (const nbt::Tag spawn = data.get("spawn"); spawn.type == nbt::kCompound) {
         const nbt::Tag pos = spawn.get("pos"), yaw = spawn.get("yaw"), pitch = spawn.get("pitch");
         const auto within = [](nbt::Tag angle, float most) { return angle.numeric() && std::fabs(angle.as_float()) <= most; };
-        // (A dimension this server has none of - a data pack's - leaves the world to find its spawn anew, and so does a place
-        // outside the world: BlockPos.CODEC reads any three ints.)
+        // (A dimension nobody has - of a data pack that is not there - leaves the world to find its spawn anew, and so does a
+        // place outside the world: BlockPos.CODEC reads any three ints.)
         const u32 in = dimension_named(text(spawn.get("dimension")));
         if (i32 at[3]; pos.collection() && pos.size() == 3 && three_ints(pos, at) && in_spawnable_bounds(at[0], at[1], at[2]) &&
-                       in < kDimensionCount && within(yaw, 180.0f) && within(pitch, 90.0f)) {
+                       in != kNoDimension && within(yaw, 180.0f) && within(pitch, 90.0f)) {
             std::copy_n(at, 3, info.spawn.pos);
             info.spawn.has = true;
             info.spawn.dimension = static_cast<u8>(in);
@@ -839,10 +839,10 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     }
     // The world borders (WorldBorder's saved data, a dimension's own: WorldBorder.Settings' codec, whose fields have to be there,
     // all of them - of a file that is not so vanilla makes a new border).
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (u32 d = 0; d < dimension_count(); ++d) {
         std::vector<u8> border_bytes;
         nbt::Doc border_doc;
-        if (!read_nbt_gz(dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path) + "/data/minecraft/world_border.dat",
+        if (!read_nbt_gz(dir + "/dimensions/" + std::string(kDimensions[d].path) + "/data/minecraft/world_border.dat",
                          border_bytes, border_doc))
             continue;
         const nbt::Tag said = border_doc.root().get("data");
@@ -869,14 +869,14 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         real("size", border.size), number("lerp_time", border.lerp_time), real("lerp_target", border.lerp_target);
         whole = whole && std::fabs(border.center_x) <= world::Border::kMaxCenter &&
                 std::fabs(border.center_z) <= world::Border::kMaxCenter;
-        if (whole) info.kept.borders[d] = border;
+        if (whole) info.kept.of(d).border = border;
     }
     // The chunks that are forced (TicketStorage's saved data, a dimension's own: "tickets", each a "chunk_pos" beside Ticket's
     // fields). A portal's, which would be there for some seconds more, is not taken.
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (u32 d = 0; d < dimension_count(); ++d) {
         std::vector<u8> ticket_bytes;
         nbt::Doc ticket_doc;
-        if (!read_nbt_gz(dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path) + "/data/minecraft/chunk_tickets.dat",
+        if (!read_nbt_gz(dir + "/dimensions/" + std::string(kDimensions[d].path) + "/data/minecraft/chunk_tickets.dat",
                          ticket_bytes, ticket_doc))
             continue;
         const nbt::Tag tickets = ticket_doc.root().get("data").get("tickets");
@@ -886,7 +886,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             const nbt::Tag type = ticket.get("type");
             i32 at[2];
             if (type.type == nbt::kString && type.str() == "minecraft:forced" && ints_of(ticket.get("chunk_pos"), at))
-                keep_forced(info.kept.forced[d], at[0], at[1]);
+                keep_forced(info.kept.of(d).forced, at[0], at[1]);
         }
     }
     // The game rules (data/minecraft/game_rules.dat: GameRuleMap's saved data, a value by rule - vanilla writes them all). One
@@ -915,6 +915,8 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     if (read_nbt_gz(dir + "/data/minecraft/world_gen_settings.dat", gen_bytes, gen_doc)) {
         // WorldGenSettings.CODEC: the fields of WorldOptions - the seed first - beside the dimensions.
         if (const nbt::Tag seed = gen_doc.root().get("data").get("seed"); seed.numeric()) info.seed = seed.as_long();
+        if (const nbt::Tag any = gen_doc.root().get("data").get("generate_structures"); any.numeric())
+            info.generate_structures = any.as_double() != 0;
         const nbt::Tag generator = gen_doc.root().get("data").get("dimensions").get("minecraft:overworld").get("generator");
         if (generator.type == nbt::kCompound && text(generator.get("type")) == "minecraft:flat") {
             const nbt::Tag settings = generator.get("settings"), layers = settings.get("layers");
@@ -952,8 +954,8 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     };
     std::set<Region> regions;
     std::error_code ec;
-    for (u32 d = 0; d < kDimensionCount; ++d) {
-        const std::string from = dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path);
+    for (u32 d = 0; d < dimension_count(); ++d) {
+        const std::string from = dir + "/dimensions/" + std::string(kDimensions[d].path);
         for (const char* sub : {"/region", "/entities"}) {
             for (std::filesystem::directory_iterator it(from + sub, ec), end; !ec && it != end; it.increment(ec)) {
                 const std::string name = it->path().filename().string();
@@ -974,7 +976,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         const DimensionRow& dimension = kDimensions[region.dimension];
         const proto::gen::dimension::Type& type = type_of(dimension);
         const world::Layout layout{type.min_y, type.min_y >> 4, static_cast<u32>(type.height) / 16, type.has_skylight};
-        const std::string from = dir + "/dimensions/minecraft/" + std::string(dimension.path);
+        const std::string from = dir + "/dimensions/" + std::string(dimension.path);
         const std::string to = info.chunk_dir(region.dimension);
         std::filesystem::create_directories(to, ec);
         const std::string name = "/r." + std::to_string(region.rx) + "." + std::to_string(region.rz);
@@ -1005,10 +1007,10 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         return false;
     }
     // The points of interest: a file a dimension, of those that have any.
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (u32 d = 0; d < dimension_count(); ++d) {
         const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
         world::poi::Index index(type.min_y / 16, static_cast<u32>(type.height) / 16);
-        const std::string from = dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path) + "/poi";
+        const std::string from = dir + "/dimensions/" + std::string(kDimensions[d].path) + "/poi";
         for (std::filesystem::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string name = it->path().filename().string();
             int rx = 0, rz = 0, used = 0;

@@ -69,6 +69,21 @@ def test(fn=None, *, slow=False, alone=False, heavy=False, **server_args):
 PORT_CLAIMS = os.environ.get("MC_TEST_PORT_CLAIMS")
 COSTS = None        # --costs: the file each scenario writes its line to
 CLOCK = False       # --clock: no server is asked for its ticks
+MORE_DIMENSIONS: list = []      # --more-dimensions: what those are called that every world has beside the scenario's
+
+
+def more_dimensions(world: str) -> None:
+    """A pack that brings them, in a world's folder: each a flat one, where nobody ever is."""
+    root = os.path.join(world, "datapacks", "more")
+    if not MORE_DIMENSIONS or os.path.exists(root):
+        return
+    os.makedirs(os.path.join(root, "data", "more", "dimension"))
+    with open(os.path.join(root, "pack.mcmeta"), "w") as f:
+        json.dump({"pack": {"description": "more", "min_format": 121, "max_format": 121}}, f)
+    for name in MORE_DIMENSIONS:
+        with open(os.path.join(root, "data", "more", "dimension", name.removeprefix("more:") + ".json"), "w") as f:
+            json.dump({"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {
+                "layers": [{"height": 4, "block": "minecraft:stone"}], "biome": "minecraft:plains", "structure_overrides": []}}}, f)
 
 
 def free_port() -> int:
@@ -145,6 +160,7 @@ class Server:
         self.ops_file = args.get("ops_file") or os.path.join(self.own_lists, "ops.json")
         self.own_world = None if world else tempfile.mkdtemp(prefix="world-")
         self.world = world or self.own_world
+        more_dimensions(self.world)
         # No random ticks unless a scenario asks for them: grass under a stone that was placed dies
         # whenever chance has it, and what a scenario is told must not depend on when.
         # Nor does a player heal by itself (@test(natural_health_regeneration="true")): a health that a
@@ -186,7 +202,7 @@ class Server:
         # would pass, and what was said would go with its log. (It means nothing to a build without them.)
         env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ}
         # stdin is the server's console: a pipe, so that a test can type on it.
-        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
+        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}" if v is None else f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
                                      stdin=subprocess.PIPE, env=env, cwd=self.folder)
         deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
         pause = 0.002
@@ -467,7 +483,7 @@ def check_join(j: dict, name: str, view: int = 2, online: bool = False) -> None:
         assert cfg["tags"].get(key), f"no tags for {key}"
 
     # (MinecraftServer.levelKeys: every level, in the order they were made.)
-    assert login["dimensions"] == ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]
+    assert login["dimensions"] == ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", *MORE_DIMENSIONS]
     assert login["dimension"] == "minecraft:overworld"
     assert dims[login["dimension_type"]] == "minecraft:overworld"
     assert login["game_mode"] == 1 and login["previous_game_mode"] == -1
@@ -29473,7 +29489,7 @@ def three_dimensions():
         # ---- the login: every level there is, and the one this player is in (CommonPlayerSpawnInfo).
         types = jb["config"]["registries"]["minecraft:dimension_type"]
         for j in (ja, jb):
-            assert j["login"]["dimensions"] == ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"], j["login"]
+            assert j["login"]["dimensions"] == ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", *MORE_DIMENSIONS], j["login"]
         assert ja["login"]["dimension"] == "minecraft:overworld" and types[ja["login"]["dimension_type"]] == "minecraft:overworld"
         assert jb["login"]["dimension"] == "minecraft:the_nether" and types[jb["login"]["dimension_type"]] == "minecraft:the_nether"
         # (The world is flat - WorldData.isFlatWorld, which is the world's, not a level's - and the nether's sea is its own.)
@@ -53067,7 +53083,7 @@ def a_creaking_and_its_heart_are_kept_across_a_restart():
 
 
 def main() -> int:
-    global EXE, COSTS, CLOCK
+    global EXE, COSTS, CLOCK, MORE_DIMENSIONS
     ap = argparse.ArgumentParser()
     ap.add_argument("exe", nargs="+", help="the server binary; several are tested side by side, in one pool")
     ap.add_argument("-k", action="append", default=[], help="only tests whose name contains this (may be given more than once)")
@@ -53077,6 +53093,8 @@ def main() -> int:
     ap.add_argument("--slow", action="store_true", help="include tests that wait on real timers")
     ap.add_argument("--keep-log", action="store_true")
     ap.add_argument("--clock", action="store_true", help="the servers tick by the clock, a hundred times a second, and not when they are asked to")
+    ap.add_argument("--more-dimensions", type=int, default=0, metavar="N",
+                    help="every world has so many dimensions more, of a data pack: what a scenario of the dimensions says holds with any number")
     ap.add_argument("--costs", nargs="?", const="", metavar="FILE",
                     help="with -j: say at the end what the processor's time went to; FILE: a line of JSON a scenario, too")
     ap.add_argument("--one", help=argparse.SUPPRESS)    # (a scenario by its whole name: what -j starts)
@@ -53085,6 +53103,7 @@ def main() -> int:
     exes = [plat.exe(os.path.abspath(e)) for e in args.exe]
     plat.fine_timers()
     CLOCK = args.clock
+    MORE_DIMENSIONS = [f"more:d{i:02}" for i in range(args.more_dimensions)]
 
     if args.one:
         if len(exes) != 1:

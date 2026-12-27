@@ -670,7 +670,8 @@ bool read_template_entity(const LooseTemplate::Entity& e, TemplateEntity& out) {
         if (const std::string_view name = t.name();
             name != "Pos" && name != "UUID" && name != "Rotation" && name != "block_pos" && name != "Passengers")
             w.put_raw(name, t.type, t.bytes());
-    if (const nbt::Tag id = doc.root().get("id"); id.type == nbt::kString) out.id = id.str();
+    if (const nbt::Tag id = doc.root().get("id"); id.type == nbt::kString)
+        out.id = id.str().find(':') == std::string_view::npos ? "minecraft:" + std::string(id.str()) : std::string(id.str());
     float turned[2] = {0.0f, 0.0f};
     if (const nbt::Tag as_saved = doc.root().get("Rotation"); as_saved.type == nbt::kList && as_saved.size() >= 2) {
         u32 i = 0;
@@ -710,62 +711,68 @@ u32 hash_of(std::string_view name) {
     return h != 0 ? h : 1;
 }
 
-// The jigsaws of a palette of a template that stands at the origin, turned one way: some three among its hundreds of blocks. A
-// start asks for those of every template of a pool, turned every way, again for each jigsaw it follows - to look through all the
-// blocks for them each time was half of what starting structures cost.
-struct Jigsaws {
-    std::vector<TemplateJigsaw> all;
-    std::vector<TemplateJigsaw::Words> words;  // (`all` points into it)
-};
-void find_jigsaws(const TemplateView& t, const tpl::Palette& palette, u32 rotation, bool of_the_tables, Jigsaws& out) {
+// The jigsaws of a palette: some three among its hundreds of blocks. A start asks for those of every template of a pool, turned
+// every way, again for each jigsaw it follows - to look through all the blocks for them each time was half of what starting
+// structures cost. `pool_of`: the word of the tables that a pool's name is, by the row's.
+template <class F>
+TurnedJigsaws turned(const TemplateView& t, const tpl::Palette& palette, F&& pool_of) {
+    TurnedJigsaws out;
     std::vector<const tpl::Jigsaw*> rows;
     t.each_block(palette, [&](Pos at, u16 state, u32 tag) {
         if (tag == 0 || t.tag(tag).kind != tpl::TagKind::kJigsaw) return;
         const tpl::Jigsaw& j = t.jigsaws[t.tag(tag).jigsaw];
-        TemplateJigsaw& made = out.all.emplace_back();
-        made.pos = transform(at, kMirrorNone, rotation, Pos{0, 0, 0});
-        made.state = turned_state(state, kMirrorNone, rotation);
-        made.pool = j.pool;
-        if (!of_the_tables) {  // (its words are its own)
-            const auto known = pack_templates->words.find(t.names[j.pool]);
-            made.pool = known != pack_templates->words.end() ? known->second : u16{0xFFFF};
-        }
+        TemplateJigsaw made;
+        made.pool = pool_of(j.pool);
         made.placement_priority = j.placement_priority, made.selection_priority = j.selection_priority;
         made.name = hash_of(t.names[j.name]), made.target = hash_of(t.names[j.target]);
+        for (u32 rotation = 0; rotation < 4; ++rotation) {
+            made.pos = transform(at, kMirrorNone, rotation, Pos{0, 0, 0});
+            made.state = turned_state(state, kMirrorNone, rotation);
+            out.by_rotation[rotation].push_back(made);
+        }
         rows.push_back(&j);
     });
     out.words.reserve(rows.size());
     for (usize i = 0; i < rows.size(); ++i) {
         out.words.push_back({t.names[rows[i]->name], t.names[rows[i]->target], rows[i]->rollable});
-        out.all[i].words = &out.words[i];
+        for (std::vector<TemplateJigsaw>& its : out.by_rotation) its[i].words = &out.words[i];
     }
+    return out;
 }
 
 }  // namespace
 
+void turn_jigsaws(LoadedTemplate& t, const std::unordered_map<std::string_view, u16>& words) {
+    t.turned.reserve(t.palettes.size());
+    for (const tpl::Palette& palette : t.palettes)
+        t.turned.push_back(turned(t.view, palette, [&](u16 pool) {
+            const auto known = words.find(t.names[pool]);
+            return known != words.end() ? known->second : u16{0xFFFF};
+        }));
+}
+
 void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out) {
-    // (A thread's own, a template's when it first comes to it - and of the templates there are: a data pack's come before any
-    // thread has asked, but in a test.)
-    thread_local std::vector<std::vector<Jigsaws>> found;  // by template and rotation, then by palette
-    thread_local const tpl::Template* of = nullptr;
-    if (UNLIKELY(of != tpl::kTemplates.data())) {
-        of = tpl::kTemplates.data();
-        found.clear();
-        found.resize(usize{tpl::kTemplates.size()} * 4);
+    const tpl::Template& row = tpl::kTemplates[id];
+    std::span<const TurnedJigsaws> all;
+    if (LIKELY(row.palettes != 0)) {
+        // One of the jar's: a thread's own, when it first comes to it. (They and their words are the same with any pack.)
+        thread_local std::vector<std::vector<TurnedJigsaws>> found(std::size(tpl::jar::kTemplates));
+        std::vector<TurnedJigsaws>& its = found[id];
+        if (UNLIKELY(its.empty())) {
+            const TemplateView t = view_of_the_jars(id);
+            for (const tpl::Palette& palette : t.palettes) its.push_back(turned(t, palette, [](u16 pool) { return pool; }));
+        }
+        all = its;
+    } else if (row.palette != 0) {
+        all = pack_templates->get(row.palette - 1).turned;
     }
-    std::vector<Jigsaws>& f = found[usize{id} * 4 + rotation];
-    if (UNLIKELY(f.empty())) {
-        const TemplateView t = view_of(id);
-        f.resize(std::max<usize>(t.palettes.size(), 1));
-        for (usize i = 0; i < t.palettes.size(); ++i)
-            find_jigsaws(t, t.palettes[i], rotation, tpl::kTemplates[id].palettes != 0, f[i]);
-    }
+    if (all.empty()) return;
     // StructurePlaceSettings.getRandomPalette: by the place they are asked at. (The jar's that are pieces have one each.)
     usize palette = 0;
-    if (UNLIKELY(f.size() > 1))
+    if (UNLIKELY(all.size() > 1))
         palette = static_cast<usize>(
-            LegacyRandom(position_seed(position.x, position.y, position.z)).next_int(static_cast<i32>(f.size())));
-    const std::vector<TemplateJigsaw>& its = f[palette].all;
+            LegacyRandom(position_seed(position.x, position.y, position.z)).next_int(static_cast<i32>(all.size())));
+    const std::vector<TemplateJigsaw>& its = all[palette].by_rotation[rotation];
     const usize first = out.size();
     out.insert(out.end(), its.begin(), its.end());
     for (usize i = first; i < out.size(); ++i) {
@@ -854,10 +861,10 @@ void TemplatePlacer::replace_jigsaws(u32 id, Pos position, const TemplateSetting
 // processors. (A pack's own may have a million of them, and be placed as often as a file says.)
 static bool pay_for(Region& region, u32 id, u32 processors, u32 count) {
     const TemplateView t = view_of(id);
-    i64 blocks = 0, each = 1;
+    i64 blocks = 0, each = 24;  // (a block that is processed, set, and fitted to those beside it)
     for (const tpl::Palette& palette : t.palettes) blocks = std::max(blocks, i64{palette.count});
-    for (u32 i = processors; i < processors + count; ++i) each += 1 + i64{ft::kProcessors[i].rule_count};
-    return region.pay(1 + blocks * each + static_cast<i64>(t.entities.size()) * 16);
+    for (u32 i = processors; i < processors + count; ++i) each += 8 + 8 * i64{ft::kProcessors[i].rule_count};
+    return region.pay(100 + blocks * each + static_cast<i64>(t.entities.size()) * 256);
 }
 
 // TemplateFeature: one of its templates, turned one of four ways - or one of those that its entry names -, with the middle of

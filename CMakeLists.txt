@@ -596,6 +596,7 @@ add_library(core STATIC
   src/server/save/world_setup.cpp
   src/server/items/inventory.cpp
   src/server/clock.cpp
+  src/server/dimensions.cpp
   src/server/commands/command.cpp
   src/server/commands/command_args.cpp
   src/server/console.cpp

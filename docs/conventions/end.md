@@ -12,8 +12,8 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
 | a cloud (its breath, a lingering potion), what it spits | `server/entities/clouds.cpp` | `AreaEffectCloud`, `DragonFireball` |
 | a boss bar | `server/boss_bars.cpp` | `ServerBossEvent`, `ClientboundBossEventPacket` |
 
-- **The fight is the end's game's alone**, and only where the end is made by its generator (`ServerLevel.getDragonFight` is null in
-  every other level). It lives on that game's thread, is kept beside that dimension's chunks, and nothing of it is asked for from
+- **The fight is its game's alone**: the end's, where the end is made by its generator, and with a data pack that of any dimension whose type
+  has one (`has_ender_dragon_fight`; `ServerLevel.getDragonFight` is null in every other level). It lives on that game's thread, is kept beside that dimension's chunks, and nothing of it is asked for from
   another dimension: a player who leaves the end is taken off the bar before it goes.
 - **A dragon is a row of the entity table and eight network ids behind it.** A client numbers a dragon's parts itself - its id and
   one to eight (`EnderDragon.recreateFromPacket`) -, so a dragon takes nine slots in a row, and the eight behind its own have no row:

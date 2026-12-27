@@ -21,18 +21,15 @@ namespace {
 
 namespace dim = proto::gen::dimension;
 
-// The jar's own dimensions are to go the ordinary way (world/chunk_ways.hpp): 24 sections, 9-bit column maps. Checked as
-// this is compiled, so that a version with a taller world is noticed by who builds it, and not by who measures it.
-consteval bool dimension_types_fit() {
-    for (const dim::Type& t : dim::jar::kTypes) {
-        if (t.height < 16 || t.height / 16 > static_cast<int>(kMaxSections) || t.min_y % 16 || t.height % 16) return false;
-        // Heightmap: ceillog2(height + 1) bits; ChunkSkyLightSources: ceillog2(height + 2).
-        if (std::bit_width(static_cast<unsigned>(t.height)) != kHeightmapBits) return false;
-        if (std::bit_width(static_cast<unsigned>(t.height + 1)) != kHeightmapBits) return false;
-    }
+// The jar's own dimensions are to go the ordinary way (world/chunk_ways.hpp): no more than 24 sections, and column maps of nine
+// bits, which go to a client as they are. Checked as this is compiled, so that a version with a taller world is noticed by who
+// builds it, and not by who measures it. (A data pack's may be any: server/packs/read/dimensions.cpp.)
+consteval bool jar_goes_the_ordinary_way() {
+    for (const dim::Type& t : dim::jar::kTypes)
+        if (t.height < 256 || t.height > static_cast<i32>(kMaxSections) * 16 || t.height % 16 || t.min_y % 16) return false;
     return true;
 }
-static_assert(dimension_types_fit(), "a dimension type does not fit world::Chunk (kMaxSections / kHeightmapBits)");
+static_assert(jar_goes_the_ordinary_way(), "a dimension of the jar's does not fit world::Chunk");
 
 // Heightmap.update() for one map. `mask`/`want` select the map's predicate over state flags.
 template <class Columns>

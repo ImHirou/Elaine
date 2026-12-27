@@ -60,8 +60,7 @@ Pools::Pools(const Reading& r, WorldRows& rows, Once& out)
       structures_(of_the_program(jg::kStructures)),
       aliases_(of_the_program(jg::kAliases)),
       alias_groups_(of_the_program(jg::kAliasGroups)),
-      alias_entries_(of_the_program(jg::kAliasEntries)),
-      lacks_(elements_.size()) {
+      alias_entries_(of_the_program(jg::kAliasEntries)) {
     for (u32 i = 0; i < pools_.size(); ++i) named_.emplace(pools_[i].name, static_cast<u16>(i));
 }
 
@@ -112,8 +111,7 @@ void Pools::pool(Record& in, u16 row) {
     in.each("elements", [&](Record& its) {
         const i32 weight = its.whole("weight", 1, kMostWeight);
         its.within("element", [&](Record& what) {
-            std::string lacks;
-            const u16 made = element(what, nullptr, lacks, 0);
+            const u16 made = element(what, nullptr, 0);
             if (!what.good()) return;
             if (!r_.files.may().keep(static_cast<u64>(weight) * sizeof(u16)))
                 return void(what.no("there is more of it than is kept"));
@@ -141,10 +139,9 @@ void Pools::pool(Record& in, u16 row) {
     if (!in.good()) return;
     // (What there is of it already is not kept once more.)
     jg::Pool& its = pools_[row];
-    const bool as_it_was =
-        its.count == drawn.size() &&
-        std::equal(drawn.begin(), drawn.end(), pool_elements_.begin() + static_cast<std::ptrdiff_t>(its.first),
-                   [&](u16 a, u16 b) { return a == b || (lacks_[a] == lacks_[b] && same(elements_[a], elements_[b])); });
+    const bool as_it_was = its.count == drawn.size() &&
+                           std::equal(drawn.begin(), drawn.end(), pool_elements_.begin() + static_cast<std::ptrdiff_t>(its.first),
+                                      [&](u16 a, u16 b) { return a == b || same(elements_[a], elements_[b]); });
     if (!as_it_was) {
         its.first = static_cast<u32>(pool_elements_.size()), its.count = static_cast<u32>(drawn.size());
         pool_elements_.insert(pool_elements_.end(), drawn.begin(), drawn.end());
@@ -186,7 +183,7 @@ bool Pools::same(const jg::Element& a, const jg::Element& b) const {
 
 // StructurePoolElement.CODEC. `rigid`: how the list it is in is projected, which holds for what is in it
 // (ListPoolElement.setProjectionOnEachElement).
-u16 Pools::element(Record& in, const bool* rigid, std::string& lacks, u32 deep) {
+u16 Pools::element(Record& in, const bool* rigid, u32 deep) {
     if (deep > kDeepest) return in.no("It is nested deeper than this server reads"), 0;
     const std::string type = in.id("element_type");
     const std::string_view kind = plain(type);
@@ -201,13 +198,11 @@ u16 Pools::element(Record& in, const bool* rigid, std::string& lacks, u32 deep) 
     } else if (kind == "single_pool_element" || kind == "legacy_single_pool_element") {
         row.type = kind == "single_pool_element" ? jg::ElementType::kSingle : jg::ElementType::kLegacySingle;
         const std::string location = in.id("location");
-        rows_.lacks.clear();
         const ft::ProcessorList list = rows_.processors(in, "processors");
         projected();
         row.liquid =
             static_cast<u8>(in.has("override_liquid_settings") ? 1 + in.one_of("override_liquid_settings", kLiquids) : 0);
         if (!in.good()) return 0;
-        lacks = std::exchange(rows_.lacks, {});
         row.processors = list.first, row.processor_count = list.count;
         row.a = templates_.row(in, location);
     } else if (kind == "feature_pool_element") {
@@ -221,10 +216,8 @@ u16 Pools::element(Record& in, const bool* rigid, std::string& lacks, u32 deep) 
         std::vector<u16> all;
         bool any = false;
         in.each("elements", [&](Record& its) {
-            std::string its_lacks;
-            all.push_back(element(its, &as, its_lacks, deep + 1));
+            all.push_back(element(its, &as, deep + 1));
             if (its.good()) any |= elements_[all.back()].type != jg::ElementType::kEmpty;
-            if (!its_lacks.empty()) lacks = its_lacks;
         });
         if (!in.good()) return 0;
         if (all.empty()) return in.no("Elements are empty"), 0;
@@ -239,27 +232,21 @@ u16 Pools::element(Record& in, const bool* rigid, std::string& lacks, u32 deep) 
     if (!in.good()) return 0;
 
     for (usize i = 0; i < elements_.size(); ++i)
-        if (same(elements_[i], row) && lacks_[i] == lacks) return static_cast<u16>(i);
-    if (elements_.size() >= 0xFFFF || !r_.files.may().step(elements_.size()) ||
-        !r_.files.may().keep(sizeof row + sizeof(std::string)))
+        if (same(elements_[i], row)) return static_cast<u16>(i);
+    if (elements_.size() >= 0xFFFF || !r_.files.may().step(elements_.size()) || !r_.files.may().keep(sizeof row))
         return in.no("there are more elements of pools than there may be of all packs"), 0;
     elements_.push_back(row);
-    lacks_.push_back(lacks);
     return static_cast<u16>(elements_.size() - 1);
 }
 
 // ---------------------------------------------------------------------------- what a structure says of pools
 
 // PoolAliasBinding.CODEC. (What it stands for need not be there: a jigsaw that comes to it finds no pool.)
-void Pools::alias(Record& in, std::vector<jg::Alias>& out, u32 deep, std::set<u16>& targets) {
+void Pools::alias(Record& in, std::vector<jg::Alias>& out, u32 deep) {
     if (deep > kDeepest) return void(in.no("It is nested deeper than this server reads"));
     const std::string type = in.id("type");
     const std::string_view kind = plain(type);
-    const auto target = [&](const std::string& id) {
-        const u16 row = row_named(id);
-        if (row != kNoPool) targets.insert(row);
-        return row;
-    };
+    const auto target = [&](const std::string& id) { return row_named(id); };
     if (kind == "direct") {
         const std::string name = in.id("alias"), to = in.id("target");
         if (in.good()) out.push_back({jg::AliasKind::kDirect, templates_.word(in, name), target(to), 0, 0});
@@ -277,7 +264,7 @@ void Pools::alias(Record& in, std::vector<jg::Alias>& out, u32 deep, std::set<u1
             if (!Record::is_list(data.json)) return void(one.no("Not a json array: data"));
             std::vector<jg::Alias> all;
             for (const Record::Both& each : Record::parts(data))
-                one.record_of(each, [&](Record& its) { alias(its, all, deep + 1, targets); });
+                one.record_of(each, [&](Record& its) { alias(its, all, deep + 1); });
             if (!one.good()) return;
             const u16 first = append_rows(one, r_.files.may(), alias_groups_, std::span<const jg::Alias>(all), kSame);
             entries.push_back({first, static_cast<u16>(all.size()), 0});
@@ -293,39 +280,7 @@ void Pools::alias(Record& in, std::vector<jg::Alias>& out, u32 deep, std::set<u1
     }
 }
 
-std::string Pools::lacks_from(u16 start, const std::set<u16>& targets) {
-    // (Where nothing lacks anything nobody has to know where a jigsaw leads: no template is read for it.)
-    if (std::ranges::all_of(lacks_, [](const std::string& s) { return s.empty(); })) return {};
-    std::vector<u16> open{start};
-    open.insert(open.end(), targets.begin(), targets.end());
-    std::vector<bool> been(pools_.size());
-    const auto want = [&](u16 row) {
-        if (row != kNoPool && !been[row]) open.push_back(row);
-    };
-    std::string lacks;
-    const auto look = [&](const auto& self, u16 of) -> void {
-        const jg::Element& e = elements_[of];
-        if (lacks.empty()) lacks = lacks_[of];
-        if (e.type == jg::ElementType::kList)
-            for (u32 i = e.a; i < u32{e.a} + e.children; ++i) self(self, children_[i]);
-        if (e.type != jg::ElementType::kSingle && e.type != jg::ElementType::kLegacySingle) return;
-        for (const std::string& pool : templates_.pools_in(e.a)) want(row_named(pool));
-    };
-    while (!open.empty() && lacks.empty()) {
-        const u16 row = open.back();
-        open.pop_back();
-        if (been[row]) continue;
-        been[row] = true;
-        const jg::Pool& pool = pools_[row];
-        want(pool.fallback);
-        u16 last = 0xFFFF;
-        for (u32 i = pool.first; i < pool.first + pool.count; ++i)
-            if (pool_elements_[i] != last) look(look, last = pool_elements_[i]);
-    }
-    return lacks;
-}
-
-u16 Pools::structure(Record& in, bool bends, std::string& lacks) {
+u16 Pools::structure(Record& in, bool bends) {
     jg::Structure row{};
     row.start_pool = pool_of(in, "start_pool");
     row.start_jigsaw = 0xFFFF;
@@ -377,12 +332,10 @@ u16 Pools::structure(Record& in, bool bends, std::string& lacks) {
     }
     row.waterlog = in.one_of_or("liquid_settings", kLiquids, 0) == 0;
     std::vector<jg::Alias> all;
-    std::set<u16> targets;
-    if (in.has("pool_aliases")) in.each("pool_aliases", [&](Record& its) { alias(its, all, 0, targets); });
+    if (in.has("pool_aliases")) in.each("pool_aliases", [&](Record& its) { alias(its, all, 0); });
     if (!in.good()) return 0;
     row.aliases = append_rows(in, r_.files.may(), aliases_, std::span<const jg::Alias>(all), kSame);
     row.alias_count = static_cast<u16>(all.size());
-    lacks = lacks_from(row.start_pool, targets);
     const auto same = [&](const jg::Structure& a, const jg::Structure& b) {
         return says(a) == says(b) && std::equal(aliases_.begin() + a.aliases, aliases_.begin() + a.aliases + a.alias_count,
                                                 aliases_.begin() + b.aliases, kSame);

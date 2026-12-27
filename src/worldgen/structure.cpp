@@ -63,6 +63,14 @@ base::Bits ported_structures() {
     return ported;
 }
 
+u32 own_structure_count() { return std::size(st::jar::kStructures); }
+base::Bits own_structures() {
+    base::Bits own;
+    for (u32 i = 0; i < std::size(st::jar::kStructures); ++i)
+        if (st::jar::kStructures[i].ported) own.set(i);
+    return own;
+}
+
 base::Bits with_those_of_packs(base::Bits own) {
     if (!base::BitView(own).any()) return own;
     for (u32 i = st::kStructureCount; i < structure_count(); ++i)

@@ -67,33 +67,29 @@ namespace entity {
 
 inline constexpr u32 kNone = ~0u;
 
-// (slot, generation) in one integer, which a plugin will hold as it is (docs/plugins.md; 53 of its bits are used):
-// slot in the low 24 bits, generation in the 29 above. Of those 29 the top two are the index of
-// the store's dimension and the low 27 the generation proper, which is never 0: a handle of one
-// dimension's store resolves to nothing in another's (never to whatever has that slot there),
-// and 0 is never a live handle, whatever the dimension.
+// (dimension, generation, slot) in one integer, which a plugin will hold as it is (docs/plugins.md): the slot in the low 24 bits,
+// the generation in the 32 above, the index of the store's dimension in the top eight. The generation is never 0: a handle of one
+// dimension's store resolves to nothing in another's (never to whatever has that slot there), and 0 is never a live handle,
+// whatever the dimension.
 using Handle = u64;
-inline constexpr u32 kSlotBits = 24;
-inline constexpr u32 kGenBits = 27;
-inline constexpr u32 kDimensionBits = 2;
-inline constexpr u32 kDimensions = 3;                       // what the two bits name; the fourth value is unused
+inline constexpr u32 kSlotBits = 24, kGenBits = 32, kDimensionBits = 8;
+inline constexpr u32 kDimensions = 1u << kDimensionBits;  // what those bits can name (server/dimensions.hpp: how many there are)
 inline constexpr u32 kMaxEntities = (1u << kSlotBits) - 1;  // also the mask of a handle's slot
-inline constexpr u32 kGenMask = (1u << kGenBits) - 1;
-static_assert(kSlotBits + kGenBits + kDimensionBits <= 53 && kDimensions <= 1u << kDimensionBits);
+static_assert(kSlotBits + kGenBits + kDimensionBits == 64);
 static_assert(UuidIndex::kSlotBits == kSlotBits && UuidIndex::kNoSlot == kNone);
 
 // The slots a dragon takes: its own, and its parts' behind it (EnderDragon.subEntities).
 inline constexpr u32 kDragonParts = 8, kDragonSlots = 1 + kDragonParts;
 
-// The dimension a handle names (its store's dimension()).
-inline constexpr u32 handle_dimension(Handle h) {
-    return static_cast<u32>(h >> (kSlotBits + kGenBits)) & ((1u << kDimensionBits) - 1);
+inline constexpr Handle handle_of(u32 dimension, u32 generation, u32 slot) {
+    return u64{dimension} << (kSlotBits + kGenBits) | u64{generation} << kSlotBits | slot;
 }
-// What a slot's generation becomes when its entity goes: the next within its 27 bits, wrapping
-// past 0 to 1, the dimension's bits above kept.
-inline constexpr u32 next_generation(u32 g) {
-    const u32 low = (g + 1) & kGenMask;
-    return (g & ~kGenMask) | (low ? low : 1);
+// The dimension a handle names (its store's dimension()).
+inline constexpr u32 handle_dimension(Handle h) { return static_cast<u32>(h >> (kSlotBits + kGenBits)); }
+// What a slot's handle becomes when its entity goes: the next generation, wrapping past 0 to 1, of the same slot and dimension.
+inline constexpr Handle next_in_slot(Handle h) {
+    const u32 next = static_cast<u32>(h >> kSlotBits) + 1;
+    return handle_of(handle_dimension(h), next ? next : 1, static_cast<u32>(h) & kMaxEntities);
 }
 
 // Who hands out seats: a player's slot in every Store is its seat, a number below
@@ -415,7 +411,7 @@ class Store {
     u32 players() const { return players_; }
     u32 capacity() const { return cap_; }  // a multiple of 64; rows past size() are zeroed
     u32 seats() const { return seats_; }
-    u32 dimension() const { return gen_base_ >> kGenBits; }
+    u32 dimension() const { return dimension_; }
     // How long a freed slot rests: what a keep-alive may take (Game::keepalives), so longer than the line of any
     // client that is still here. No more than kMostResting rest at a time, for every array that is kept by slot is
     // as long as the highest slot: where a thousand entities a tick are made and gone, one rests for three seconds.
@@ -479,11 +475,11 @@ class Store {
         return h ? *h : kAsMade;
     }
 
-    Handle handle(u32 ei) const { return (static_cast<u64>(slot_gen_[slot[ei]]) << kSlotBits) | slot[ei]; }
+    Handle handle(u32 ei) const { return handle_of_slot_[slot[ei]]; }
     // The row a handle refers to, kNone if that entity is gone.
     u32 resolve(Handle h) const {
         const u32 s = static_cast<u32>(h) & kMaxEntities;
-        return s < slot_dense_.size() && slot_gen_[s] == static_cast<u32>(h >> kSlotBits) ? slot_dense_[s] : kNone;
+        return s < slot_dense_.size() && handle_of_slot_[s] == h ? slot_dense_[s] : kNone;
     }
     i32 net_id(u32 ei) const { return static_cast<i32>(slot[ei]) + 1; }
     u32 by_net_id(i32 id) const { return by_slot(static_cast<u32>(id) - 1); }
@@ -1119,10 +1115,11 @@ class Store {
     void new_slot();
 
     u32 n_ = 0, players_ = 0, cap_ = 0;
-    u32 seats_, most_;
-    u32 gen_base_;                 // the dimension's bits of every generation, and its first
+    u32 seats_, most_, dimension_;
     std::vector<u32> slot_dense_;  // slot -> dense index, kNone while free
-    std::vector<u32> slot_gen_;    // slot -> generation with the dimension's bits, bumped when the slot is freed
+    // slot -> the handle of what is in it, or of what comes into it next: another generation's from when it was freed. (Whole, so
+    // that a handle is made by one load, and held against by one comparison.)
+    std::vector<Handle> handle_of_slot_;
     // The freed slots from seats_ up (a seat is never among them), a list from the one that was freed first.
     struct Rest {
         u32 next = kNone, since = 0;  // clock_ms

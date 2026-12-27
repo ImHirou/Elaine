@@ -38,10 +38,10 @@ def _structures_files() -> dict:
             "x/tags/worldgen/structure/mine.json": ["x:tops"]}
 
 
-def _structures_located(a: Client, what: str) -> dict:
-    """What `/locate structure` answers: a search is a worker's, and takes as many ticks as it takes."""
+def _structures_told(a: Client, line: str) -> dict:
+    """What a line answers that a worker has something to do for: it takes as many ticks as it takes."""
     mark = len(a.chat)
-    a.send("chat_command", mc.mc_str("locate structure " + what))
+    a.send("chat_command", mc.mc_str(line))
     for _ in range(4000):
         collect(a, ticks=1)
         if len(a.chat) > mark:
@@ -49,6 +49,22 @@ def _structures_located(a: Client, what: str) -> dict:
     said = a.said(mark)
     assert len(said) == 1, said
     return said[0]
+
+
+def _structures_located(a: Client, what: str) -> dict:
+    return _structures_told(a, "locate structure " + what)
+
+
+def _structures_op(srv: Server) -> Client:
+    """Alice, an operator, in a world of noise that stands still. (Water that runs is nobody's question here.)"""
+    srv.console("tick freeze")
+    srv.wait_log("The game is frozen")
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    collect(a, ticks=4)
+    make_op(srv, a, "Alice")
+    return a
 
 
 def _structures_place(said: dict) -> tuple[int, int]:
@@ -69,13 +85,7 @@ def structures_of_a_pack_stand_where_their_set_puts_them():
     with _PacksWorld() as w:
         _packs_write(w.path, "p", _structures_files())
         srv = w.start(**{"level-type": "minecraft:normal", "level-seed": 20261227, "view-distance": 3, "simulation-distance": 3})
-        srv.console("tick freeze")      # (water that runs is nobody's question here)
-        srv.wait_log("The game is frozen")
-        a = srv.client()
-        join(a, "Alice")
-        a.send("player_loaded")
-        collect(a, ticks=4)
-        make_op(srv, a, "Alice")
+        a = _structures_op(srv)
         found = _structures_located(a, "x:tops")
         assert found["translate"] == "commands.locate.structure.success" and found["with"][0] == "x:tops", found
         again = _structures_located(a, "#x:mine")
@@ -85,11 +95,42 @@ def structures_of_a_pack_stand_where_their_set_puts_them():
             assert said_one(a, f"forceload add {x} {z}")["translate"] == "commands.forceload.added.single"
             there = said_one(a, f"execute positioned {x} 0 {z} positioned over motion_blocking_no_leaves if block ~ ~-1 ~ {block}")
             assert there["translate"] == "commands.execute.conditional.pass", (name, x, z, there)
+        # ...and where somebody has one placed, twice: the first time a worker reads its templates ahead of the line.
+        for _ in range(2):
+            assert _structures_told(a, f"place structure x:own {x} 0 {z}")["translate"] == "commands.place.structure.success"
         assert _structures_located(a, "x:none") == failure(tr("commands.locate.structure.invalid", "x:none"))
         offered = str(suggestions(a, "/locate structure x:"))
         assert "x:tops" in offered and "x:hay" in offered and "x:own" in offered and "minecraft:x:" not in offered, offered
         log = w.srv.read_log()
         assert "does not start" not in log and "Couldn't load structure" not in log, log
+
+
+@test()
+def structures_of_a_pack_go_with_it():
+    """One world, started with a pack that has structures of its own, without it, with it once more, in safe mode, and with a pack that takes one
+    of the game's away: it is the structures that are there which start, each time, and the world is nobody's (a world that was made with
+    a pack was one that no server started without)."""
+    def asked(a: Client, *names: str) -> list[bool]:
+        return [_structures_located(a, name) != failure(tr("commands.locate.structure.invalid", name)) for name in names]
+
+    with _PacksWorld() as w:
+        there = os.path.join(w.path, "datapacks", "p")
+        aside = os.path.join(w.path, "aside")
+        _packs_write(w.path, "p", _structures_files())
+        for step, args, mine, igloo in (("with it", {}, True, True), ("without it", {}, False, True), ("with it once more", {}, True, True),
+                                        ("in safe mode", {"safeMode": None}, False, True), ("with one that takes the game's", {}, True, True)):
+            if step == "without it":
+                os.rename(there, aside)
+            elif step == "with it once more":
+                os.rename(aside, there)
+            elif step == "with one that takes the game's":
+                _ground_pack(w.path, "q", {}, ["^worldgen/structure(_set)?/igloos?\\.json$"])
+            a = _structures_op(w.start(**{"level-type": "minecraft:normal", "level-seed": 20261227, "view-distance": 2, "simulation-distance": 2, **args}))
+            assert asked(a, "x:tops", "minecraft:village_plains") == [mine, igloo], step
+            log = w.stop()
+            assert "which this server does not make" not in log, (step, log)
+            kept = json.load(open(os.path.join(w.path, "world.json")))["generator"]["structures"]
+            assert "minecraft:igloo" in kept and not any(name.startswith("x:") for name in kept), (step, kept)
 
 
 @test()

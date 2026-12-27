@@ -68,6 +68,7 @@ struct TreeBuilder {
     bool keep_decorations = true;  // (a fallen tree's decorations are set and not remembered)
     // A number that a file may have as great as an int is no further than this: as far beyond any world.
     static constexpr i32 kFar = 1 << 20;
+    static constexpr i64 kLeaf = 16, kBlock = 128;  // Region::pay: a place that a leaf may be put in; a block of the tree
 
     // ----------------------------------------------------------------------------- what is asked
     u16 block(Pos p) { return region.block(p.x, p.y, p.z); }
@@ -530,7 +531,7 @@ struct TreeBuilder {
     }
     void leaves_row(Pos origin, i32 radius, i32 y, bool double_trunk) {
         const i32 more = double_trunk ? 1 : 0;
-        if (radius < 0 || !region.pay((2 * radius + 1 + more) * (2 * radius + 1 + more))) return;
+        if (radius < 0 || !region.pay((2 * radius + 1 + more) * (2 * radius + 1 + more) * kLeaf)) return;
         for (i32 dx = -radius; dx <= radius + more; ++dx)
             for (i32 dz = -radius; dz <= radius + more; ++dz)
                 if (!skip_signed(dx, y, dz, radius, double_trunk)) try_place_leaf({origin.x + dx, origin.y + y, origin.z + dz});
@@ -569,7 +570,7 @@ struct TreeBuilder {
     }
     void poplar_row(Pos origin, i32 radius, i32 y, bool double_trunk, i32 foliage_height, bool flip) {
         const i32 more = double_trunk ? 1 : 0;
-        if (radius < 0 || !region.pay((2 * radius + 1 + more) * (2 * radius + 1 + more))) return;
+        if (radius < 0 || !region.pay((2 * radius + 1 + more) * (2 * radius + 1 + more) * kLeaf)) return;
         for (i32 dx = -radius; dx <= radius + more; ++dx)
             for (i32 dz = -radius; dz <= radius + more; ++dz) {
                 const bool partial = partial_row(foliage_height, y);
@@ -686,7 +687,7 @@ struct TreeBuilder {
             case ft::FoliageType::kRandomSpread:
                 // ("random.nextInt(leafRadius)", which of nought is an exception)
                 if (f.b > 0 && UNLIKELY(leaf_radius <= 0 || foliage_height <= 0)) return region.stop();
-                if (!region.pay(f.b)) return;
+                if (!region.pay(f.b * 2 * kLeaf)) return;
                 for (i32 i = 0; i < f.b; ++i) {
                     // (Six draws, in the order they stand in vanilla's one expression.)
                     const i32 x0 = random.next_int(leaf_radius);
@@ -807,7 +808,7 @@ struct TreeBuilder {
         const ft::TreeSize& size = ft::kTreeSizes[tree->size];
         for (i32 y = 0; y <= max_height + 1; ++y) {
             const i32 r = size_at(size, max_height, y);
-            if (!region.pay((2 * r + 1) * (2 * r + 1))) return y - 2;
+            if (!region.pay((2 * r + 1) * (2 * r + 1) * 2)) return y - 2;
             for (i32 x = -r; x <= r; ++x)
                 for (i32 z = -r; z <= r; ++z) {
                     const Pos at{p.x + x, p.y + y, p.z + z};
@@ -823,6 +824,7 @@ struct TreeBuilder {
         const i32 second = random.next_int(t.height_rand_b + 1);
         const i32 tree_height = t.base_height + first + second;
         const i32 leaves_height = foliage_height(tree_height);
+        region.charge(200 + 16 * tree_height);
         const i32 trunk_height = tree_height - leaves_height;
         const i32 leaf_radius = foliage_radius(trunk_height);
         Pos trunk_origin = origin;
@@ -1038,7 +1040,7 @@ struct TreeBuilder {
             const Pos p = moved(leaf, direction);
             if (taken.contains(p.x, p.y, p.z)) continue;
             if (random.next_float() >= dec.f[0]) continue;
-            if (!region.pay(i64{2 * dec.a + 1} * (2 * dec.a + 1) * (2 * dec.b + 1))) return;
+            if (!region.pay(i64{2 * dec.a + 1} * (2 * dec.a + 1) * (2 * dec.b + 1) * 2)) return;
             bool empty = true;  // hasRequiredEmptyBlocks
             for (i32 n = 1; n <= dec.c && empty; ++n) empty = is_air(moved(leaf, direction, n));
             if (!empty) continue;
@@ -1074,7 +1076,7 @@ struct TreeBuilder {
             min_z = std::min(min_z, p.z), max_z = std::max(max_z, p.z);
         }
         // (A radius and a height of any size there is. In vanilla what they come to wraps, and mostly ends in an exception.)
-        if (dec.b > kFar || dec.c > kFar || !region.pay(dec.a)) return region.stop();
+        if (dec.b > kFar || dec.c > kFar || !region.pay(i64{dec.a} * 16)) return region.stop();
         min_x -= dec.b, max_x += dec.b, min_z -= dec.b, max_z += dec.b;
         const i32 low = min_y - dec.c, high = min_y + dec.c;
         for (i32 i = 0; i < dec.a; ++i) {
@@ -1165,7 +1167,7 @@ struct TreeBuilder {
         Pos origin = shuffled[0];  // Collections.min by height: the first of the lowest
         for (const Pos& p : shuffled)
             if (p.y < origin.y) origin = p;
-        if (random.next_float() < dec.f[2]) d.place_feature(static_cast<u32>(dec.a), random, {origin.x, origin.y + 1, origin.z});
+        if (random.next_float() < dec.f[2]) d.place_within(static_cast<u32>(dec.a), random, {origin.x, origin.y + 1, origin.z});
         for (usize i = 0; i < work.logs.size(); ++i) {
             const Pos log = work.logs[i];
             if (random.next_float() < dec.f[1] && is_air({log.x, log.y - 1, log.z})) moss_hanger({log.x, log.y - 1, log.z}, moss);
@@ -1194,7 +1196,9 @@ struct TreeBuilder {
     }
 
     void decorate(u32 first, u32 count) {
-        for (u32 i = first; i < first + count && !region.spent(); ++i) {
+        // (Each goes through the tree's blocks, most of them more than once.)
+        const i64 blocks = static_cast<i64>(work.logs.size() + work.leaves.size() + work.root_list.size());
+        for (u32 i = first; i < first + count && region.pay(8 + 4 * blocks); ++i) {
             const ft::TreeDecorator& dec = ft::kTreeDecorators[i];
             switch (dec.type) {
                 case ft::TreeDecoratorType::kBeehive: beehive(dec); break;
@@ -1265,6 +1269,8 @@ struct TreeBuilder {
         work.decorations.clear();
         if (!do_place(origin)) return false;
         if (work.trunks.empty() && work.foliage.empty()) return false;
+        // Each of its blocks is looked at again and again from here on: listed, given its distance, fitted to what is beside it.
+        if (!region.pay(static_cast<i64>(work.roots.size() + work.trunks.size() + work.foliage.size()) * kBlock)) return true;
         if (tree->decorator_count) {
             listed(work.roots, work.root_list);
             listed(work.trunks, work.logs);
@@ -1292,7 +1298,7 @@ struct TreeBuilder {
         grow(work.decorations);
         if (!any) return false;
         const usize cells = static_cast<usize>(box.xs()) * static_cast<usize>(box.ys()) * static_cast<usize>(box.zs());
-        if (!region.pay(static_cast<i64>(cells / 8))) return true;
+        if (!region.pay(static_cast<i64>(cells / 4))) return true;
         work.shape.assign((cells + 63) / 64, 0);
         Shape shape{work.shape, box};
         update_leaves(shape, box);
@@ -1304,6 +1310,18 @@ struct TreeBuilder {
         return true;
     }
 };
+
+// A feature that a tree's decorator places while the tree is not done: it may be a tree itself, or made of some, and works in
+// lists of its own. (What a level is told of the trees of both is one list, in the order they are done in.)
+bool Decorator::place_within(u32 feature, FeatureRandom& random, Pos at) {
+    if (!work_.within) work_.within = std::make_unique<FeatureWork>();
+    FeatureWork& own = *work_.within;
+    own.edge_is_callers = work_.edge_is_callers;
+    own.edges = std::move(work_.edges);
+    const bool placed = Decorator(region_, own).place_feature(feature, random, at);
+    work_.edges = std::move(own.edges);
+    return placed;
+}
 
 bool Decorator::place_tree(const ft::Tree& tree, FeatureRandom& random, Pos origin) {
     TreeBuilder builder{*this, region_, work_, random, &tree};
@@ -1334,6 +1352,7 @@ bool Decorator::place_fallen_tree(const ft::FallenTree& fallen, FeatureRandom& r
         builder.decorate(first, count);
     };
 
+    region.charge(600);
     place_log_block(origin, kNoAxis);
     work.logs.assign(1, origin);  // (Set.of(stump))
     decorate_logs(fallen.stump_decorators, fallen.stump_decorator_count);

@@ -71,7 +71,7 @@ static_assert(rebased(INT64_MAX, 1, 0) == INT64_MAX && rebased(INT64_MIN, -1, 1)
 // this.removeAfterChangingDimensions()". False - and nothing done: it is a player (server/travel.cpp), or there is
 // no such game, or that game does not tick ("A game does not send a traveller to a game that stands").
 bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
-    if (row < players_.size() || dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return false;
+    if (row < players_.size() || dimension == dimension_ || game_stands(dimension)) return false;
     const u32 slot = ents_.slot[row];
     if (UNLIKELY(ents_.mounted(row))) {
         stop_riding(row);  // "if (!transition.asPassenger()) stopRiding()"
@@ -100,13 +100,7 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
         put_uuid(put_u8(d.vehicle.data(), record::kEntitiesVersion), d.arrival.mount);
         d.vehicle.insert(d.vehicle.end(), cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     } else {
-        const u32 to = owner_of_dimension(dimension);
-        if (!crossing_[to]) {
-            crossing_[to] = std::make_unique<Crossers>();
-            crossing_[to]->version = record::kEntitiesVersion;
-            crossing_[to]->to = to;
-        }
-        Crossers::One& one = crossing_[to]->list.emplace_back();
+        Crossers::One& one = crossers_to(dimension, record::kEntitiesVersion)->list.emplace_back();
         one.arrival = a;
         one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
         one.time = time_;
@@ -202,8 +196,21 @@ bool Game::teleport_entity_across(u32 row, u32 dimension, double x, double y, do
 
 // What left in this loop is the hub's to hand on - with the loop's other mail, so that it is there in the next.
 void Game::mail_crossers() {
-    for (u32 to = 1; to < kOwners; ++to)
-        if (crossing_[to]) box_.send(kHub, MailKind::kCross, {}, std::move(crossing_[to]));
+    for (; UNLIKELY(crossing_to_ != 0); crossing_to_ &= crossing_to_ - 1)
+        box_.send(kHub, MailKind::kCross, {}, std::move(crossing_[std::countr_zero(crossing_to_)]));
+}
+
+// Those of this loop that go to that dimension; null: their records are of another version than these.
+Crossers* Game::crossers_to(u32 dimension, u8 version) {
+    const u32 to = owner_of_dimension(dimension);
+    std::unique_ptr<Crossers>& going = crossing_[to];
+    if (!going) {
+        going = std::make_unique<Crossers>();
+        going->version = version;
+        going->to = to;
+        crossing_to_ |= 1u << to;
+    }
+    return going->version == version ? going.get() : nullptr;
 }
 
 // ---------------------------------------------------------------------------- arriving
@@ -507,18 +514,12 @@ void Game::place_crossers(bool at_once) {
         if (found == Found::kBounces) {
             // Back the way it came, as it left - or, where that game ticks no more, it stays here, at the place it
             // left there: it is not lost.
-            const u32 from = c.one.arrival.from, to = owner_of_dimension(from);
-            if (c.one.arrival.kind != Arrival::kBounce && from != dimension_ && from < kDimensionCount && !game_stands(from) &&
-                !at_once) {
-                if (!crossing_[to]) {
-                    crossing_[to] = std::make_unique<Crossers>();
-                    crossing_[to]->version = c.version;
-                    crossing_[to]->to = to;
-                }
-                if (crossing_[to]->version == c.version) {
+            const u32 from = c.one.arrival.from;
+            if (c.one.arrival.kind != Arrival::kBounce && from != dimension_ && !game_stands(from) && !at_once) {
+                if (Crossers* const going = crossers_to(from, c.version)) {
                     c.one.arrival.kind = Arrival::kBounce;
                     c.one.arrival.from = static_cast<u8>(dimension_);
-                    crossing_[to]->list.push_back(std::move(c.one));
+                    going->list.push_back(std::move(c.one));
                     continue;
                 }
             }
@@ -823,14 +824,8 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
 // Nobody goes, by a game rule - which is asked behind "portalProcess.getPortalDestination(level, this)": by then the portal on
 // the other side has been found, or made. An arrival of nobody.
 void Game::open_other_side(u32 dimension, const Arrival& a) {
-    if (dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return;
-    std::unique_ptr<Crossers>& going = crossing_[owner_of_dimension(dimension)];
-    if (!going) {
-        going = std::make_unique<Crossers>();
-        going->version = record::kEntitiesVersion;
-        going->to = owner_of_dimension(dimension);
-    }
-    Crossers::One& one = going->list.emplace_back();
+    if (dimension == dimension_ || game_stands(dimension)) return;
+    Crossers::One& one = crossers_to(dimension, record::kEntitiesVersion)->list.emplace_back();
     one.arrival = a;
     one.arrival.from = static_cast<u8>(dimension_);
 }

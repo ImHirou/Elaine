@@ -565,14 +565,14 @@ TEST(Maps, AMapsFileHoldsWhatItIs) {
     EXPECT_TRUE(refused(file, [](auto& f) { f[10] = 1; }));  // (...which it says it has not)
     EXPECT_TRUE(refused(file, [](auto& f) { f[0] = 0; }));
     EXPECT_TRUE(refused(file, [](auto& f) { f[9] = 5; }));
-    EXPECT_TRUE(refused(file, [](auto& f) { f[11] = server::kDimensionCount; }));
+    EXPECT_TRUE(refused(file, [](auto& f) { f[11] = 3; }));
     EXPECT_TRUE(refused(file, [](auto& f) { f[1] = 0x7F; }));  // (its middle is two thousand million blocks out)
     EXPECT_TRUE(refused(file, [](auto& f) { f[5] = 0x80; }));
     EXPECT_TRUE(refused(second, [](auto& f) { f.resize(12); }));
     EXPECT_TRUE(refused(first, [](auto& f) { f.resize(12); }));
     EXPECT_TRUE(refused(file, [](auto& f) { f.resize(11); }));
     EXPECT_TRUE(refused({}, [](auto&) {}));
-    EXPECT_EQ(server::map_dimension({}), server::kDimensionCount);
+    EXPECT_EQ(server::map_dimension({}), server::kNoDimension);
 }
 
 // The frames a map hangs in are in its file (MapItemSavedData's "frames"), behind its colours or where there are none, and each
