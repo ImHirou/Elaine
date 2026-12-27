@@ -69,7 +69,7 @@ struct Rows {
     const u16* of_trigger = nullptr;
     const u32* item_first = nullptr;
     const u16* of_item = nullptr;
-    const u32* biome_first = nullptr;
+    std::span<const u32> biome_first = {};  // (the jar's by the jar's biomes: a pack may bring more, and say nothing of advancements)
     const u16* of_biome = nullptr;
     // ...inventory_changed of one stack that may be of any item (none of the jar's)...
     std::span<const u16> of_any_item = {};
@@ -302,6 +302,7 @@ inline std::span<const u16> of_item(u32 item) {
 }
 inline std::span<const u16> of_biome(u32 biome) {
     const Rows& r = rows();
+    if (UNLIKELY(usize{biome} + 1 >= r.biome_first.size())) return {};
     return {r.of_biome + r.biome_first[biome], r.of_biome + r.biome_first[biome + 1]};
 }
 // ...of any, those that ask for the player's advancements alone.

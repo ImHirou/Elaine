@@ -724,6 +724,9 @@ TEST(Criteria, WhereAPlayerIs) {
 
     // Of its biomes a player's place says which criterion it is (ServerPlayer.doTick asks once a second).
     const auto meadow = criteria::of_biome(reg::worldgen_biome::kMeadow);
+    // (A biome that a data pack brings is behind all that the table has.)
+    EXPECT_TRUE(criteria::of_biome(reg::worldgen_biome::kCount).empty());
+    EXPECT_TRUE(criteria::of_biome(0xffff).empty());
     ASSERT_EQ(meadow.size(), 1u);
     EXPECT_EQ(name_of(meadow[0]), "minecraft:adventure/adventuring_time, minecraft:meadow");
 }

@@ -2,6 +2,8 @@
 // A record read out of a pack's file (server/packs/record.hpp): what vanilla's codecs take of JSON and what they do not.
 #include "server/packs/record.hpp"
 
+#include <yyjson.h>
+
 #include "numbers.hpp"
 #include "server/packs/json.hpp"
 
@@ -186,4 +188,53 @@ TEST_F(PackRecords, ANullInAListTakesNobodysPlace) {
         return out;
     });
     EXPECT_EQ(types, "1 0 10 0 8 ");
+}
+
+// A map whose names are data: each name once, where it first stands and with what was last said of it, and a null is one.
+TEST_F(PackRecords, AMapHasEachNameOnce) {
+    using All = std::vector<std::pair<std::string, i32>>;  // (-1: a null; -2: the tag is another than the JSON)
+    const auto all = [&](std::string_view text) {
+        return read(text, [](Record& r) {
+            All out;
+            for (const auto& [name, value] : r.members("m")) {
+                const bool null = yyjson_is_null(value.json);
+                const i32 says = null ? -1 : yyjson_get_int(value.json);
+                out.emplace_back(name, null ? (value.tag ? -2 : -1) : value.tag.as_int() == says ? says : -2);
+            }
+            return out;
+        });
+    };
+    EXPECT_EQ(all("{\"m\":{\"b\":1,\"a\":2}}"), (All{{"b", 1}, {"a", 2}}));
+    EXPECT_EQ(all("{\"m\":{\"b\":1,\"a\":2,\"b\":3,\"c\":null,\"d\":4}}"), (All{{"b", 3}, {"a", 2}, {"c", -1}, {"d", 4}}));
+    EXPECT_EQ(all("{\"m\":{\"b\":1,\"b\":null}}"), (All{{"b", -1}}));
+    EXPECT_EQ(all("{\"m\":{}}"), All{});
+    all("{\"m\":[1]}");
+    EXPECT_TRUE(why.starts_with("Not a JSON object: ")) << why;
+}
+
+// ...and it is gone through as often as it is long, whatever it is long: what that comes to is taken of the reading's allowance,
+// ahead of it, and where there is not so much left it is not gone through at all.
+TEST_F(PackRecords, ALongMapIsGoneThroughOnce) {
+    constexpr u32 kMany = 200'000;
+    std::string text = "{\"m\":{";
+    for (u32 i = 0; i < kMany; ++i) text += (i ? ",\"" : "\"") + std::to_string(i % 150'000) + "\":" + std::to_string(i);
+    text += "}}";
+    Allowance& may = files.may();
+    may.of(1);  // (a pack's: what the jar's own files take is counted for nobody)
+    const u64 before = may.taken(Allowance::kSteps);
+    read(text, [](Record& r) {
+        const Record::Members all = r.members("m");
+        EXPECT_EQ(all.size(), 150'000u);
+        if (all.size() != 150'000) return false;
+        EXPECT_EQ(yyjson_get_int(all[7].second.json), 150'007);
+        EXPECT_EQ(all[7].second.tag.as_int(), 150'007);
+        EXPECT_EQ(yyjson_get_int(all[149'999].second.json), 149'999);
+        return true;
+    });
+    const u64 taken = may.taken(Allowance::kSteps) - before;
+    EXPECT_GE(taken, kMany);
+    EXPECT_LE(taken, 100u * kMany);
+    while (may.step(Allowance::kMost[Allowance::kSteps] / 1000)) {}
+    EXPECT_TRUE(read("{\"m\":{\"a\":1}}", [](Record& r) { return r.members("m").empty(); }));
+    EXPECT_EQ(why, "it takes more work than is done for data packs");
 }

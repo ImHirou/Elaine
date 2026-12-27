@@ -323,17 +323,50 @@ std::vector<Record::Both> Record::list(std::string_view key) {
     return out;
 }
 
-std::vector<std::pair<std::string_view, Record::Both>> Record::members(std::string_view key) {
-    std::vector<std::pair<std::string_view, Both>> out;
+Record::Members Record::members(std::string_view key) {
     yyjson_val* const v = needed(key);
-    if (!v) return out;
-    if (!yyjson_is_obj(v)) return no("Not a JSON object: " + shown(v)), out;
-    const nbt::Tag map = tag(key);
+    if (!v) return {};
+    if (!yyjson_is_obj(v)) return no("Not a JSON object: " + shown(v)), Members();
+    Members out = members_of({v, tag(key)}, r_.files.may());
+    if (r_.files.may().over()) return no(r_.files.may().why()), Members();
+    return out;
+}
+
+// (The two are gone through side by side: the tag has the same members in the same order, but for the nulls - to_tag -, and to
+// look each up by its name would be to go through all of them for each.)
+Record::Members Record::members_of(const Both& map, Allowance& may) {
+    constexpr u64 kSteps = 20;  // a member read, sorted and kept
+    Members out;
+    const usize many = yyjson_obj_size(map.json);
+    if (!may.step(many * kSteps)) return out;
+    out.reserve(many);
+    const bool tagged = map.tag.type == nbt::kCompound;
+    const nbt::Entries entries = tagged ? map.tag.entries() : nbt::Entries{};
+    auto at = entries.begin();
     usize i, n;
     yyjson_val *name, *value;
-    yyjson_obj_foreach(v, i, n, name, value) {
-        const std::string_view called = text_of(name);
-        out.push_back({called, {value, map.type == nbt::kCompound ? map.get(called) : nbt::Tag{}}});
+    yyjson_obj_foreach(map.json, i, n, name, value) {
+        nbt::Tag tag;
+        if (!yyjson_is_null(value) && at != entries.end()) tag = *at, ++at;
+        out.push_back({text_of(name), {value, tag}});
+    }
+    // Of those that are called the same the first has what the last says.
+    std::vector<u32> order(out.size());
+    for (u32 k = 0; k < order.size(); ++k) order[k] = k;
+    std::ranges::sort(order, [&](u32 a, u32 b) { return out[a].first != out[b].first ? out[a].first < out[b].first : a < b; });
+    std::vector<bool> gone(out.size());
+    bool any = false;
+    for (usize k = 0, first = 0; k < order.size(); ++k) {
+        if (out[order[k]].first != out[order[first]].first) first = k;
+        if (k == first) continue;
+        out[order[first]].second = out[order[k]].second;
+        gone[order[k]] = any = true;
+    }
+    if (any) {
+        usize kept = 0;
+        for (usize k = 0; k < out.size(); ++k)
+            if (!gone[k]) out[kept++] = out[k];
+        out.resize(kept);
     }
     return out;
 }
