@@ -196,7 +196,9 @@ u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, std::span
         const bool primary = in_set(info.supported, item) && (info.primary == rows::kNone || in_set(info.primary, item));
         if (!primary && !book) continue;
         for (i32 lv = info.max_level; lv >= 1; --lv) {
-            if (cost < info.min_base + info.min_per * (lv - 1) || cost > info.max_base + info.max_per * (lv - 1)) continue;
+            // Enchantment.Cost.calculate. (Whatever an int holds may stand in a pack's file.)
+            const auto at = [&](i32 base, i32 per) { return java_add(base, java_mul(per, lv - 1)); };
+            if (cost < at(info.min_base, info.min_per) || cost > at(info.max_base, info.max_per)) continue;
             available[n++] = {e, static_cast<u8>(lv)};
             break;
         }

@@ -556,9 +556,12 @@ void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
                 cx.fx.push_back(Effect::station(Effect::kTakeSound, gen::sound::kUiLoomTakeResult));
                 break;
             case Kind::kGrindstone:
-                // (the experience is counted before the two are taken away: "repairSlots.setItem(i, EMPTY)")
-                cx.fx.push_back(Effect::station(Effect::kGrindstoneTaken,
-                                                item::grind_experience(table_[0]) + item::grind_experience(table_[1])));
+                // (the experience is counted before the two are taken away: "repairSlots.setItem(i, EMPTY)"; of both together no
+                // less than nought: getExperienceAmount)
+                cx.fx.push_back(
+                    Effect::station(Effect::kGrindstoneTaken,
+                                    static_cast<u32>(std::max(
+                                        java_add(item::grind_experience(table_[0]), item::grind_experience(table_[1])), 0))));
                 table_[0] = {};
                 station_changed(cx);
                 table_[1] = {};
