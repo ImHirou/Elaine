@@ -156,6 +156,8 @@ struct SurfaceLevels {
     bool known = false;
     i32 depth[256];   // MaterialSystem.getSurfaceDepth
     i32 lowest[256];  // MaterialRuleContext.getMinSurfaceLevel: how far down it is built
+    // Between these heights alone can there be anything of an ore vein, of those that the noise goes over.
+    i32 veins_from = INT32_MIN, veins_to = INT32_MAX;
 };
 
 class NoiseChunk {

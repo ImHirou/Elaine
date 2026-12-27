@@ -82,19 +82,26 @@ class CarverArea::Recorder {
         a_.tunnels_.push_back({first, 0, 0, total, thickness, shape, kNowhere});
         return tunnel;
     }
-    void dig(u32 tunnel, double x, double y, double z, double horizontal_radius, double vertical_radius, i32 step) {
+    // How far what a tunnel digs goes: to the west and to the north, turned about, and to the east and to the south.
+    struct Way {
+        __m256d most = _mm256_set1_pd(-std::numeric_limits<double>::infinity());
+    };
+    void dig(u32 tunnel, Way& way, double x, double y, double z, double horizontal_radius, double vertical_radius, i32 step) {
         a_.digs_.push_back({x, y, z, horizontal_radius, vertical_radius, step});
-        Tunnel& t = a_.tunnels_[tunnel];
-        ++t.count;
-        // (As carveEllipsoid has it: the columns it goes through - or more, of one that is wider than the world.)
-        const auto block = [](double v) { return static_cast<i32>(std::clamp(std::floor(v), -1e9, 1e9)); };
-        t.reach.min_x = std::min(t.reach.min_x, block(x - horizontal_radius) - 1);
-        t.reach.max_x = std::max(t.reach.max_x, block(x + horizontal_radius));
-        t.reach.min_z = std::min(t.reach.min_z, block(z - horizontal_radius) - 1);
-        t.reach.max_z = std::max(t.reach.max_z, block(z + horizontal_radius));
+        ++a_.tunnels_[tunnel].count;
+        const __m128d middle = _mm_setr_pd(x, z);
+        const __m256d sides = _mm256_set_m128d(middle, _mm_xor_pd(middle, _mm_set1_pd(-0.0)));
+        way.most = _mm256_max_pd(way.most, _mm256_add_pd(sides, _mm256_set1_pd(horizontal_radius)));
     }
     // ...till here. What comes nowhere near the square is forgotten.
-    void end(u32 tunnel) {
+    void end(u32 tunnel, const Way& way) {
+        if (Tunnel& t = a_.tunnels_[tunnel]; t.count != 0) {
+            // (As carveEllipsoid has it: the columns it goes through - or more, of one that is wider than the world.)
+            alignas(32) double most[4];
+            _mm256_store_pd(most, way.most);
+            const auto block = [](double v) { return static_cast<i32>(std::clamp(std::floor(v), -1e9, 1e9)); };
+            t.reach = {block(-most[0]) - 1, block(-most[1]) - 1, block(most[2]), block(most[3])};
+        }
         for (u32 i = tunnel + 1; i < a_.tunnels_.size(); i = a_.tunnels_[i].next)
             a_.tunnels_[tunnel].reach.take_in(a_.tunnels_[i].reach);
         const i32 x0 = a_.chunk_x_ * 16, z0 = a_.chunk_z_ * 16, size = a_.chunks_ * 16;
@@ -111,6 +118,7 @@ class CarverArea::Recorder {
                      float thickness, float horizontal_rotation, float vertical_rotation, i32 step, i32 dist, double y_scale,
                      const Shape& shape) {
         const u32 tunnel = begin(shape, dist, thickness);
+        Way way;
         LegacyRandom r(seed);  // (RandomSource.createThreadLocalInstance: the same numbers)
         const i32 split = r.next_int(dist / 2) + dist / 4;
         const bool steep = r.next_int(6) == 0;
@@ -146,9 +154,9 @@ class CarverArea::Recorder {
             }
             if (r.next_int(4) == 0) continue;
             if (!reaches_any(x, z, current, dist, thickness)) break;
-            dig(tunnel, x, y, z, horizontal_radius * horizontal_multiplier, vertical_radius * vertical_multiplier, current);
+            dig(tunnel, way, x, y, z, horizontal_radius * horizontal_multiplier, vertical_radius * vertical_multiplier, current);
         }
-        end(tunnel);
+        end(tunnel, way);
     }
 
     // CaveWorldCarver.carve
@@ -172,8 +180,9 @@ class CarverArea::Recorder {
                 const double horizontal_radius = 1.5 + static_cast<double>(mth_sin(1.5707963705062866) * thickness);
                 // (Dug wherever it is: a tunnel of one step, with as many to go as reach anything.)
                 const u32 room = begin(shape, 1 << 24, thickness);
-                dig(room, x + 1.0, y, z, horizontal_radius, horizontal_radius * y_scale, 0);
-                end(room);
+                Way way;
+                dig(room, way, x + 1.0, y, z, horizontal_radius, horizontal_radius * y_scale, 0);
+                end(room, way);
                 tunnels += r.next_int(4);
             }
             for (i32 i = 0; i < tunnels; ++i) {
@@ -211,6 +220,7 @@ class CarverArea::Recorder {
             a_.widths_.push_back(static_cast<double>(factor * factor));
         }
         const u32 tunnel = begin({0.0, widths}, distance, thickness);
+        Way way;
         float y_rota = 0.0f, x_rota = 0.0f;
         for (i32 current = step; current < distance; ++current) {
             double horizontal_radius =
@@ -241,9 +251,9 @@ class CarverArea::Recorder {
             y_rota += turn(r) * 4.0f;
             if (r.next_int(4) == 0) continue;
             if (!reaches_any(x, z, current, distance, thickness)) break;
-            dig(tunnel, x, y, z, horizontal_radius, vertical_radius, current);
+            dig(tunnel, way, x, y, z, horizontal_radius, vertical_radius, current);
         }
-        end(tunnel);
+        end(tunnel, way);
         if (a_.tunnels_.size() == tunnel) a_.widths_.resize(widths);
     }
 

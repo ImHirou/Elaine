@@ -258,6 +258,25 @@ ALWAYS_INLINE void with_span(Op op, float f0, float f1, F&& loop) {
     }
 }
 
+// ...and of those of more.
+template <class F>
+ALWAYS_INLINE void with_span_of_more(Op op, float f0, float f1, F&& loop) {
+    switch (op) {
+#define SPAN(name) \
+    case Op::name: loop([=](const Span& a, const Span& b, const Span& c) { return span_of(Op::name, f0, f1, a, b, c); }); break
+        SPAN(kAdd);
+        SPAN(kSub);
+        SPAN(kMul);
+        SPAN(kMin);
+        SPAN(kMax);
+        SPAN(kRangeChoice);
+        SPAN(kLerp);
+        SPAN(kLerpConstFirst);
+        SPAN(kLerpConstSecond);
+#undef SPAN
+        default: DCHECK(false);
+    }
+}
 // Which of a column's vectors of eight a mask has something in: a bit a vector.
 ALWAYS_INLINE u32 vectors_of(u64 mask) {
     mask |= mask >> 4;
@@ -882,6 +901,11 @@ void CornerGrid::limit(u32 node, const u64* need, float* least, float* most, Bat
     looks_ -= looks;
     if (!plans_->noisy(node)) {
         eval(node, need, least, b);
+        if (LIKELY(plans_->least(node) != -kEndless))
+            return each([&](usize at) {
+                const __m256 v = load(least + at);
+                return Span{v, v};
+            });
         // (Which may be no number: then it may be anything.)
         return each([&](usize at) {
             const __m256 v = load(least + at), none = _mm256_cmp_ps(v, v, _CMP_UNORD_Q);
@@ -893,13 +917,14 @@ void CornerGrid::limit(u32 node, const u64* need, float* least, float* most, Bat
     if (!plans_->tame(node)) return each([&](usize) { return wide(node); });
     if (has_span(n.op)) {
         limit(n.a, need, least, most, b);
-        return each([&](usize at) { return span_of(n.op, first(at), n.f0, n.f1); });
+        return with_span(n.op, n.f0, n.f1, [&](auto&& f) { each([&](usize at) { return f(first(at)); }); });
     }
     if (!has_span_of_more(n.op)) return each([&](usize) { return wide(node); });
     limit(n.a, need, least, most, b);
     if (n.op == Op::kMin || n.op == Op::kMax) {
         const Span second = wide(n.b);
-        return each([&](usize at) { return span_of(n.op, n.f0, n.f1, first(at), second, second); });
+        return with_span_of_more(n.op, n.f0, n.f1,
+                                 [&](auto&& f) { each([&](usize at) { return f(first(at), second, second); }); });
     }
     const Scratch::Mark mark = scratch_.mark();
     const auto buffer = [&] { return scratch_.take(static_cast<u32>(b.columns) * stride); };
@@ -907,9 +932,11 @@ void CornerGrid::limit(u32 node, const u64* need, float* least, float* most, Bat
     limit(n.b, need, least_b, most_b, b);
     if (n.op == Op::kLerp) limit(n.c, need, least_c = buffer(), most_c = buffer(), b);
     const Span outside = n.op == Op::kRangeChoice ? wide(n.c) : anything();
-    each([&](usize at) {
-        const Span third = least_c ? Span{load(least_c + at), load(most_c + at)} : outside;
-        return span_of(n.op, n.f0, n.f1, first(at), {load(least_b + at), load(most_b + at)}, third);
+    with_span_of_more(n.op, n.f0, n.f1, [&](auto&& f) {
+        each([&](usize at) {
+            const Span third = least_c ? Span{load(least_c + at), load(most_c + at)} : outside;
+            return f(first(at), Span{load(least_b + at), load(most_b + at)}, third);
+        });
     });
     scratch_.release(mark);
 }
@@ -930,9 +957,10 @@ void ChunkCells::begin(const CellPlans& plans, CornerGrid& grid, Sampler& sample
     const usize steps = plans.steps.size();
     if (known_.size() < steps) {
         bounds_.resize(steps * kMostColumns), known_.resize(steps), second_.resize(steps), third_.resize(steps);
-        blocks_of_.resize(steps), values_.resize(steps);
+        blocks_of_.resize(steps);
     }
-    cell_of_.assign(steps, 0);
+    // (Of the chunk before, a step may have had its answer from another branch: nothing of that is to be believed.)
+    cell_of_.assign(steps, 0), told_.assign(std::max(told_.size(), steps), Told{});
     forget();
     layers_.resize(std::max(layers_.size(), plans.layers.size()));
     for (Layer& l : layers_) l.known = false;
@@ -1064,16 +1092,25 @@ ALWAYS_INLINE void write(ChunkCells::Bounds& to, i32 i, const Span& span, u64 mi
 // Bounds of a step from those of the steps it reads (span_of), for a column of cells at a time.
 void ChunkCells::bound(u32 at, const u64* need) {
     const Step& s = plans_->steps[at];
-    u64 missing[kMostColumns], kept[kMostColumns], any = 0;
-    for (i32 c = 0; c < columns_; ++c) any |= missing[c] = need[c] & ~known_[at].of[c];
+    u64 missing[kMostColumns], kept[kMostColumns], any = 0, any_kept = 0;
+    for (i32 c = 0; c < columns_; ++c) {
+        any_kept |= kept[c] = known_[at].of[c];
+        any |= missing[c] = need[c] & ~kept[c];
+    }
     if (any == 0) return;
-    for (i32 c = 0; c < columns_; ++c) kept[c] = known_[at].of[c], known_[at].of[c] |= missing[c];
+    for (i32 c = 0; c < columns_; ++c) known_[at].of[c] |= missing[c];
+    const bool fresh = any_kept == 0;  // (as nearly always: it is asked for once)
     Bounds* const out = &bounds_[usize{at} * kMostColumns];
     const auto over = [&](auto&& f) {
         for (i32 c = 0; c < columns_; ++c)
             for (u32 v = vectors_of(missing[c]); v; v &= v - 1) f(c, std::countr_zero(v) * 8);
     };
-    const auto put = [&](i32 c, i32 i, const Span& span) { write(out[c], i, span, missing[c], kept[c]); };
+    const auto put = [&](i32 c, i32 i, const Span& span) {
+        if (fresh)
+            store(out[c].least + i, span.least), store(out[c].most + i, span.most);
+        else
+            write(out[c], i, span, missing[c], kept[c]);
+    };
     const auto of = [&](u32 step, i32 c, i32 i) {
         const Bounds& b = bounds_[usize{step} * kMostColumns + static_cast<usize>(c)];
         return Span{load(b.least + i), load(b.most + i)};
@@ -1226,8 +1263,8 @@ void ChunkCells::bound(u32 at, const u64* need) {
         case Op::kLerpConstSecond: {
             bound(s.b, missing);
             if (s.op == Op::kLerp) bound(s.c, missing);
-            over([&](i32 c, i32 i) {
-                put(c, i, span_of(s.op, s.f0, s.f1, of(s.a, c, i), of(s.b, c, i), s.op == Op::kLerp ? of(s.c, c, i) : wide));
+            with_span_of_more(s.op, s.f0, s.f1, [&](auto&& f) {
+                over([&](i32 c, i32 i) { put(c, i, f(of(s.a, c, i), of(s.b, c, i), s.op == Op::kLerp ? of(s.c, c, i) : wide)); });
             });
             break;
         }
@@ -1235,15 +1272,27 @@ void ChunkCells::bound(u32 at, const u64* need) {
     }
 }
 
-const float* ChunkCells::values(u32 at, i32 column, i32 cell) {
+const float* ChunkCells::work_out(u32 at, i32 column, i32 cell) {
     const u32 mark = static_cast<u32>(column * kMostCells + cell) + 1;
-    if (cell_of_[at] == mark) return blocks_of_[at].v;
     const Step& s = plans_->steps[at];
     const i32 blocks = blocks_, xz = plans_->cell_xz, layer_blocks = xz * xz;
     float* const out = blocks_of_[at].v;
-    const auto done = [&] { return cell_of_[at] = mark, static_cast<const float*>(out); };
+    const auto done = [&] {
+        cell_of_[at] = mark, told_[at] = {mark, at};
+        return static_cast<const float*>(out);
+    };
+    // Its answer is another step's, throughout.
+    const auto as = [&](u32 step) {
+        const float* const its = values(step, column, cell);
+        told_[at] = {mark, told_[step].by};
+        return its;
+    };
+    // (Four vectors at a time: a cell has sixty-four blocks at the least.)
     const auto each = [&](auto&& f) {
-        for (i32 i = 0; i < blocks; i += 8) store(out + i, f(i));
+        for (i32 i = 0; i < blocks; i += 32) {
+            store(out + i, f(i)), store(out + i + 8, f(i + 8));
+            store(out + i + 16, f(i + 16)), store(out + i + 24, f(i + 24));
+        }
     };
     using Leaf = CellStep::Leaf;
     switch (s.leaf) {
@@ -1284,15 +1333,15 @@ const float* ChunkCells::values(u32 at, i32 column, i32 cell) {
         }
         case Leaf::kSampled: sample(s, column, cell, out); return done();
     }
-    // (A cell that nobody has asked the bounds of may take any branch.)
-    const bool open = !(known_[at].of[column] >> cell & 1);
-    const bool second = open || (second_[at].of[column] >> cell & 1), third = open || (third_[at].of[column] >> cell & 1);
-    const Node& n = wg::kNodes[s.node];
+    // Whether its second branch has a say there, or its third. (A cell that nobody has asked the bounds of may take any.)
+    const auto taken_by = [&](const std::vector<Cells>& which) {
+        return !(known_[at].of[column] >> cell & 1) || (which[at].of[column] >> cell & 1);
+    };
     switch (s.op) {
         case Op::kMin:
         case Op::kMax: {
+            if (!taken_by(second_)) return as(s.a);
             const float* const a = values(s.a, column, cell);
-            if (!second) return a;
             const float* const b = values(s.b, column, cell);
             if (s.op == Op::kMin)
                 each([&](i32 i) { return _mm256_min_ps(load(b + i), load(a + i)); });
@@ -1301,8 +1350,8 @@ const float* ChunkCells::values(u32 at, i32 column, i32 cell) {
             return done();
         }
         case Op::kRangeChoice: {
-            if (!third) return values(s.b, column, cell);
-            if (!second) return values(s.c, column, cell);
+            if (!taken_by(third_)) return as(s.b);
+            if (!taken_by(second_)) return as(s.c);
             const float *const in = values(s.a, column, cell), *const b = values(s.b, column, cell),
                                *const c = values(s.c, column, cell);
             each([&](i32 i) {
@@ -1342,7 +1391,7 @@ const float* ChunkCells::values(u32 at, i32 column, i32 cell) {
         }
         case Op::kAdd: {
             // (Where no structure reaches it adds nothing.)
-            if (plans_->steps[s.b].leaf == Leaf::kBeard && !added_to(column, cell)) return values(s.a, column, cell);
+            if (plans_->steps[s.b].leaf == Leaf::kBeard && !added_to(column, cell)) return as(s.a);
             const float *const a = values(s.a, column, cell), *const b = values(s.b, column, cell);
             each([&](i32 i) { return _mm256_add_ps(load(a + i), load(b + i)); });
             return done();
@@ -1365,7 +1414,7 @@ const float* ChunkCells::values(u32 at, i32 column, i32 cell) {
     }
     const float* const b = is_other(s.op) ? nullptr : values(s.b, column, cell);
     std::copy_n(a, blocks, out);
-    apply(n, out, b, static_cast<u32>(blocks));
+    apply(wg::kNodes[s.node], out, b, static_cast<u32>(blocks));
     return done();
 }
 
@@ -1448,9 +1497,12 @@ void ChunkCells::interpolate(u32 input, i32 column, i32 cell, float* out) const 
         const __m256 low = level(0), high = level(1);
         const __m256 step = _mm256_mul_ps(_mm256_sub_ps(high, low), all(plans_->cell_y_inv));
         __m256 v = low;
-        for (i32 y = 0; y < plans_->cell_y; ++y) {
-            store(out + y * layer + strip, v);
-            v = _mm256_add_ps(v, step);
+        float* to = out + strip;
+        for (i32 y = 0; y < plans_->cell_y; y += 4, to += 4 * layer) {  // (a cell is four high, or eight)
+            store(to, v), v = _mm256_add_ps(v, step);
+            store(to + layer, v), v = _mm256_add_ps(v, step);
+            store(to + 2 * layer, v), v = _mm256_add_ps(v, step);
+            store(to + 3 * layer, v), v = _mm256_add_ps(v, step);
         }
     }
 }

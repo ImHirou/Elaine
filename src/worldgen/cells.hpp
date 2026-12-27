@@ -236,7 +236,11 @@ class ChunkCells {
     static constexpr float kPlain = 1e-5f;
     // The function at every block of a cell: there until another cell is asked for. (What a cell was found to be by bounds() or
     // sides() says which of its branches are gone; of one nobody asked about all are worked out.)
-    const float* values(u32 step, i32 column, i32 cell);
+    const float* values(u32 step, i32 column, i32 cell) {
+        const u32 mark = static_cast<u32>(column * kMostCells + cell) + 1;
+        const Told& told = told_[step];
+        return LIKELY(told.cell == mark && cell_of_[told.by] == mark) ? blocks_of_[told.by].v : work_out(step, column, cell);
+    }
 
   private:
     using Step = CellStep;
@@ -268,6 +272,7 @@ class ChunkCells {
         return beard_->added + (static_cast<usize>(y) << 8 | static_cast<usize>(column / across_ * xz) << 4 |
                                 static_cast<usize>(column % across_ * xz));
     }
+    const float* work_out(u32 step, i32 column, i32 cell);
     void select(const Step& s, i32 column, i32 cell, float* out);
     void sample(const Step& s, i32 column, i32 cell, float* out);
     void interpolate(u32 input, i32 column, i32 cell, float* out) const;
@@ -284,8 +289,13 @@ class ChunkCells {
     std::vector<Bounds> bounds_;  // kMostColumns of each
     std::vector<Cells> known_, second_, third_;
     std::vector<Block> blocks_of_;
-    std::vector<const float*> values_;  // of the cell that was asked for last...
-    std::vector<u32> cell_of_;          // ...which is this: 0: none
+    std::vector<u32> cell_of_;  // the cell whose blocks those are; 0: none's
+    // Of which cell a step was asked last, and in which step's blocks its answer lies: a choice has none of its own where one of
+    // its branches is the answer throughout.
+    struct Told {
+        u32 cell = 0, by = 0;
+    };
+    std::vector<Told> told_;
     std::vector<Layer> layers_;
     std::vector<Whole> wholes_;
 };
