@@ -764,7 +764,9 @@ inline constexpr u16 kStepFirst[{len(STEPS) + 1}] = {{""")
 // A structure set (StructureSet): the structures one start is drawn from, and where the starts
 // are. Spread at random (RandomSpreadStructurePlacement): one chunk in every square of `spacing`
 // chunks, `separation` from the square's far edges at least. Or in rings around the origin
-// (ConcentricRingsStructurePlacement): `spacing` is its distance, `separation` its spread.
+// (ConcentricRingsStructurePlacement): `spacing` is its distance, `separation` its spread. Or in the chunk where a player of
+// this seed begins, and in no other (DimensionOriginStructurePlacement, which no set of the game has).
+enum class Placed : u8 {{ kSpread, kRings, kOrigin }};
 enum class Spread : u8 {{ kLinear, kTriangular }};  // RandomSpreadType
 enum class Reduction : u8 {{ kDefault, kLegacyType1, kLegacyType2, kLegacyType3 }};  // FrequencyReductionMethod
 struct Entry {{
@@ -772,7 +774,7 @@ struct Entry {{
 }};
 struct Set {{
     std::string_view name;
-    bool rings;
+    Placed placed;
     i32 spacing, separation;
     Spread spread;
     i32 salt;
@@ -787,16 +789,17 @@ struct Set {{
 }};
 
 // The sets of a world of the overworld, in the order a chunk tries them (ChunkGeneratorStructureState.possibleStructureSets).
+// (A data pack's come between them, by their names: kSetOrder says which comes after which.)
 inline constexpr u32 kSetCount = {len(t.sets)};
 inline constexpr Set kSets[kSetCount] = {{
 """)
     for name, rings, spacing, separation, spread, salt, frequency, reduction, zone, zone_chunks, locate, count, preferred, first, n in t.sets:
-        out.append(f"    {{{cstr(full(name))}, {'true' if rings else 'false'}, {spacing}, {separation}, Spread::{SPREADS[spread]}, {salt}, {cfloat(frequency)}, "
+        out.append(f"    {{{cstr(full(name))}, Placed::{'kRings' if rings else 'kSpread'}, {spacing}, {separation}, Spread::{SPREADS[spread]}, {salt}, {cfloat(frequency)}, "
                    f"Reduction::{REDUCTIONS[reduction]}, {zone}, {zone_chunks}, {{{locate[0]}, {locate[1]}, {locate[2]}}}, {count}, {sets.view(preferred)}, {first}, {n}}},\n")
     out.append(f"}};\ninline constexpr Entry kEntries[{len(t.entries)}] = {{\n")
     for structure, weight in t.entries:
         out.append(f"    {{{structure}, {weight}}},  // {t.structures[structure][0]}\n")
-    out.append("};\n")
+    out.append(f"}};\ninline constexpr u16 kSetOrder[kSetCount] = {{{', '.join(map(str, range(len(t.sets))))}}};\n")
     members = [i for _, of in t.tags for i in of]
     out.append(f"""
 // The tags of the structures (data/minecraft/tags/worldgen/structure): what "#village" stands for
@@ -910,12 +913,13 @@ struct OceanRuin {{
 }};
 inline constexpr OceanRuin kOceanRuins[{max(1, len(t.ocean_ruins))}] = {{{", ".join(f"{{{str(cold).lower()}, {cfloat(large)}, {cfloat(cluster)}}}" for cold, large, cluster in t.ocean_ruins)}}};
 // NetherFossilStructure, by Structure::param: the height it looks down from - uniform between two anchors
-// (their kinds as ft::Anchor has them).
+// (their kinds as ft::Anchor has them), or, where `height` is not 0, feature::kHeights[height - 1].
 struct FossilHeight {{
     u8 min_anchor;
     i32 min;
     u8 max_anchor;
     i32 max;
+    u16 height = 0;
 }};
 inline constexpr FossilHeight kFossilHeights[{max(1, len(t.fossil_heights))}] = {{{", ".join("{" + ", ".join(map(str, row)) + "}" for row in t.fossil_heights)}}};
 // RuinedPortalStructure, by Structure::param: its setups, kPortalSetups[first .. first + count), of

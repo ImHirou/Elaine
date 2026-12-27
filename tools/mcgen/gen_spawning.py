@@ -529,7 +529,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
                 die(f"gen_spawning: {of} spawns {e['type']} by a count that is not read: {c}")
             if e["type"] not in type_ids or not 0 < e["weight"] < 65536 or not 0 <= lo <= hi < 256:
                 die(f"gen_spawning: {of}: an entry that does not fit a row: {e}")
-            entries.append(f"    {{{type_ids[e['type']]}, {e['weight']}, {lo}, {hi}}},  // {of}: {e['type'].split(':', 1)[1]}")
+            entries.append(f"    {{{type_ids[e['type']]}, {lo}, {hi}, {e['weight']}}},  // {of}: {e['type'].split(':', 1)[1]}")
             total += e["weight"]
         return first, len(entries) - first, total
 
@@ -568,7 +568,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         if set(overrides) - set(CATEGORIES):
             die(f"gen_spawning: {name} spawns in categories that are not MobCategory's: {sorted(set(overrides) - set(CATEGORIES))}")
         if not overrides:
-            override_of.append(255)
+            override_of.append(0xFFFF)
             continue
         override_of.append(len(override_rows))
         row = []
@@ -702,7 +702,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
 
     o.append("// ---- a biome, by its id (its place among the names, sorted): what spawns there, a category at a time -\n"
              "// MobSpawnSettings.SpawnerData in the order of the biome's file, which is the order a draw walks them in.\n")
-    o.append("struct Entry {\n    unsigned short type, weight;\n    unsigned char min, max;  // how many at a time: a number, or one drawn between the two\n};\n")
+    o.append("struct Entry {\n    unsigned short type;\n    unsigned short min, max;  // how many at a time: a number, or one drawn between the two\n    int weight;\n};\n")
     o.append(f"inline constexpr Entry kEntries[{max(len(entries), 1)}] = {{\n" + "\n".join(entries) + "\n};\n")
     o.append("struct List {\n    unsigned short first, count;  // kEntries[first .. first + count)\n    unsigned total;               // of their weights\n};\n")
     o.append(f"inline constexpr unsigned kBiomes = {len(biomes)};\n")
@@ -713,8 +713,8 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append("inline constexpr unsigned char kNoBox = 0, kPieceBox = 1, kWholeBox = 2;\n")
     o.append("struct Override {\n    unsigned char box;\n    List list;\n};\n")
     o.append(f"inline constexpr unsigned kStructures = {len(structures)};\n")
-    o.append("inline constexpr unsigned char kNoOverride = 255;\n")
-    o.append(f"inline constexpr unsigned char kOverrideOf[kStructures] = {{{', '.join(map(str, override_of))}}};\n")
+    o.append("inline constexpr unsigned short kNoOverride = 0xFFFF;\n")
+    o.append(f"inline constexpr unsigned short kOverrideOf[kStructures] = {{{', '.join(map(str, override_of))}}};\n")
     o.append(f"inline constexpr Override kOverrides[{len(override_rows)}][kCategories] = {{\n" + "\n".join(override_rows) + "\n};\n")
     o.append("// ...and the one whose monsters come on its bricks too, wherever these lie in the box around it all\n"
              "// (NaturalSpawner.isInNetherFortressBounds).\n")

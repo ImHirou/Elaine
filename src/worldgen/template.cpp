@@ -17,6 +17,7 @@
 #include "worldgen/mobs.hpp"
 #include "worldgen/names.hpp"
 #include "worldgen/props.hpp"
+#include "worldgen/samples.hpp"
 #include "worldgen/shape.hpp"
 
 #include PROTO_GEN_WORLDGEN_TEMPLATES_HPP
@@ -120,9 +121,20 @@ void entity_tag(const double (&from)[3], Pos block, float saved_yaw, float saved
 
 // RuleTest.test, of a structure processor's rule: with the source of the block it is asked about.
 bool rule_holds(const ft::Rule& rule, u32 state, i32 y, LegacyRandom& random) {
-    if (rule.op == ft::RuleOp::kRandomStateIn)
-        return in_state_set(static_cast<u32>(rule.a), state) && random.next_float() < std::bit_cast<float>(rule.b);
-    return test(rule, state, y);
+    // (Rules within rules draw as well: AllOfRuleTest, AnyOfRuleTest ask no further than they have to.)
+    const auto each = [&](bool until) {
+        for (i32 i = rule.a; i < rule.a + rule.b; ++i)
+            if (rule_holds(ft::kRules[ft::kRuleLists[static_cast<u32>(i)]], state, y, random) == until) return true;
+        return false;
+    };
+    switch (rule.op) {
+        case ft::RuleOp::kRandomStateIn:
+            return in_state_set(static_cast<u32>(rule.a), state) && random.next_float() < std::bit_cast<float>(rule.b);
+        case ft::RuleOp::kNot: return !rule_holds(ft::kRules[static_cast<u32>(rule.a)], state, y, random);
+        case ft::RuleOp::kAllOf: return !each(false);
+        case ft::RuleOp::kAnyOf: return each(true);
+        default: return test(rule, state, y);
+    }
 }
 
 // BlockBehaviour.withPropertiesOf, to the block of mossy stone bricks that is stairs, a slab or a wall as the state is.
@@ -171,20 +183,19 @@ struct Placer {
 
     // RuleProcessor.processBlock: the first rule that holds - for the block as it is, and for what is
     // in the world there - says what the block becomes. Its source is one made of the block's place.
-    bool apply_rules(FeatureWork::TemplateBlock& b, const ft::Processor& p, Pos reference) {
+    void apply_rules(FeatureWork::TemplateBlock& b, const ft::Processor& p, Pos reference) {
         LegacyRandom own(position_seed(b.pos.x, b.pos.y, b.pos.z));
         for (u32 r = p.rules; r < p.rules + u32{p.rule_count}; ++r) {
             const ft::ProcessorRule& rule = ft::kProcessorRules[r];
             if (!rule_holds(ft::kRules[rule.input], b.state, b.pos.y, own)) continue;
             if (!rule_holds(ft::kRules[rule.location], region.block(b.pos.x, b.pos.y, b.pos.z), b.pos.y, own)) continue;
             if (rule.position != 0) {
-                // AxisAlignedLinearPosTest: its draw whatever the distance, against a chance that grows with it
+                // AxisAlignedLinearPosTest, LinearPosTest: their draw whatever the distance, against a chance that grows with it
                 // (Mth.inverseLerp, Mth.clampedLerp: in floats).
                 const ft::PositionTest& test = ft::kPositionTests[rule.position - 1];
-                const i32 along = test.axis == 0   ? b.pos.x - reference.x
-                                  : test.axis == 1 ? b.pos.y - reference.y
-                                                   : b.pos.z - reference.z;
-                const float distance = static_cast<float>(std::abs(along));
+                const i32 along[3] = {b.pos.x - reference.x, b.pos.y - reference.y, b.pos.z - reference.z};
+                const float distance = static_cast<float>(
+                    test.axis < 3 ? std::abs(along[test.axis]) : std::abs(along[0]) + std::abs(along[1]) + std::abs(along[2]));
                 const float drawn = own.next_float();
                 const float factor = (distance - static_cast<float>(test.min_dist)) /
                                      (static_cast<float>(test.max_dist) - static_cast<float>(test.min_dist));
@@ -199,22 +210,24 @@ struct Placer {
                 b.loot_seed = own.next_long();
                 b.tagged = true;
             }
-            return true;
+            return;
         }
-        return false;
     }
 
     // StructureProcessor.processBlock, one after the other: what becomes of a block, or nothing.
-    // `local_y`: how high the block is in its template.
-    bool process(FeatureWork::TemplateBlock& b, const TemplateSettings& s, i32 local_y) {
+    bool process(FeatureWork::TemplateBlock& b, const TemplateSettings& s) {
+        for (u32 i = 0; i < s.processor_count; ++i)
+            if (!process(b, s.processor(i), s)) return false;
+        return true;
+    }
+    bool process(FeatureWork::TemplateBlock& b, const ft::Processor& p, const TemplateSettings& s) {
         // (StructurePlaceSettings.getRandom(pos): the settings' source, or one of the block's place.)
         const auto drawn = [&](auto&& with) {
             if (s.random) return with(*s.random);
             LegacyRandom own(position_seed(b.pos.x, b.pos.y, b.pos.z));
             return with(own);
         };
-        for (u32 i = 0; i < s.processor_count; ++i) {
-            const ft::Processor& p = s.processors[i];
+        {
             switch (p.op) {
                 case ft::ProcessorOp::kBlockIgnore:
                     if (in_state_set(p.set, b.state)) return false;
@@ -260,30 +273,37 @@ struct Placer {
                     break;
                 }
                 case ft::ProcessorOp::kGravity:
-                    // GravityProcessor (WORLD_SURFACE_WG, -1): on the ground of its column, as the terrain was made.
-                    b.pos.y = region.height(world::heightmap::kWorldSurfaceWg, b.pos.x, b.pos.z) - 1 + local_y;
+                    // GravityProcessor: on the ground of its column, as the terrain was made.
+                    b.pos.y = java_add(java_add(region.height(p.set, b.pos.x, b.pos.z), p.number), b.local_y);
                     break;
             }
         }
         return true;
     }
 
-    // CappedProcessor.finalizeProcessing: its rules, block after block in an order drawn from the
+    // CappedProcessor.finalizeProcessing: the processor it is over, block after block in an order drawn from the
     // world's seed and the template's place, until so many blocks were changed.
-    void cap(const ft::Processor& p, Pos position, Pos reference) {
+    void cap(const ft::Processor& p, Pos position, const TemplateSettings& s) {
         std::vector<FeatureWork::TemplateBlock>& blocks = work.template_blocks;
-        if (p.set == 0 || blocks.empty()) return;
+        if (blocks.empty()) return;
         LegacyRandom random = LegacyRandom(region.world().seed()).fork_positional().at(position.x, position.y, position.z);
         const i32 count = static_cast<i32>(blocks.size());
-        const i32 most = std::min(static_cast<i32>(p.set), count);
+        const i32 most = std::min(p.set != 0 ? drawn(ft::kInts[p.set - 1u], random) : p.number, count);
+        if (most < 1) return;
         std::vector<i32>& order = work.template_order;
         order.resize(blocks.size());
         for (i32 i = 0; i < count; ++i) order[static_cast<usize>(i)] = i;
         for (i32 i = count; i > 1; --i)
             std::swap(order[static_cast<usize>(i - 1)], order[static_cast<usize>(random.next_int(i))]);  // Util.toShuffledList
+        const ft::Processor& of = ft::kProcessors[p.rules];
         i32 replaced = 0;
-        for (i32 i = 0; i < count && replaced < most; ++i)
-            replaced += apply_rules(blocks[static_cast<usize>(order[static_cast<usize>(i)])], p, reference);
+        for (i32 i = 0; i < count && replaced < most; ++i) {
+            FeatureWork::TemplateBlock& block = blocks[static_cast<usize>(order[static_cast<usize>(i)])];
+            FeatureWork::TemplateBlock altered = block;
+            if (!process(altered, of, s) || altered == block) continue;
+            block = altered;
+            ++replaced;
+        }
     }
 
     // SimpleWaterloggedBlock.placeLiquid: water handed to a block that can hold it.
@@ -377,7 +397,7 @@ struct Placer {
         // processBlockInfos: every block of the palette through the processors, before one is set -
         // of the blocks in the box only, unless a processor looks at the whole piece.
         bool whole = false;
-        for (u32 i = 0; i < s.processor_count; ++i) whole |= s.processors[i].op == ft::ProcessorOp::kCapped;
+        for (u32 i = 0; i < s.processor_count; ++i) whole |= s.processor(i).op == ft::ProcessorOp::kCapped;
         std::vector<FeatureWork::TemplateBlock>& blocks = work.template_blocks;
         blocks.clear();
         const tpl::Block* const of = blocks_of(palette);
@@ -390,9 +410,10 @@ struct Placer {
                                          static_cast<u16>(made.tag ? t.tag + made.tag : 0),
                                          made.tag != 0,
                                          0,
-                                         0};
+                                         0,
+                                         made.y};
             if (!whole && s.boxed && !s.box.contains(b.pos.x, b.pos.y, b.pos.z)) continue;
-            if (!process(b, s, made.y)) continue;
+            if (!process(b, s)) continue;
             // (A block entity's tag goes with the block it was made for: a processor that made another
             // block of it and left the tag is one this has no word for - but for a chest that lava took,
             // LavaSubmergedBlockProcessor: the tag is still there, and nothing reads it, as lava has no
@@ -406,7 +427,7 @@ struct Placer {
             blocks.push_back(b);
         }
         for (u32 i = 0; i < s.processor_count; ++i)
-            if (s.processors[i].op == ft::ProcessorOp::kCapped) cap(s.processors[i], position, s.reference);
+            if (s.processor(i).op == ft::ProcessorOp::kCapped) cap(s.processor(i), position, s);
 
         std::vector<Pos>& placed = work.template_placed;
         std::vector<Pos>& to_fill = work.template_fill;
@@ -791,10 +812,10 @@ bool Decorator::place_fossil(const ft::Fossil& fossil, FeatureRandom& random, Po
             }
     if (empty > fossil.max_empty_corners_allowed) return false;
     TemplatePlacer placer(region, work_);
-    settings.processor_count = 0;
+    settings.no_processors();
     settings.add(ft::ProcessorList{fossil.fossil_processors, fossil.fossil_processor_count});
     placer.place(pair.fossil, target, settings, random, 260);
-    settings.processor_count = 0;
+    settings.no_processors();
     settings.add(ft::ProcessorList{fossil.overlay_processors, fossil.overlay_processor_count});
     placer.place(pair.overlay, target, settings, random, 260);
     return true;

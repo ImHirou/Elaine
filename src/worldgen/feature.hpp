@@ -103,6 +103,8 @@ struct FeatureWork {
         bool tagged;  // it has a tag: its own, or one a rule gave it
         u16 loot;     // kLootTables: what a rule gave its block entity (0: nothing)
         i64 loot_seed;
+        i32 local_y;  // how high it is in its template
+        bool operator==(const TemplateBlock&) const = default;
     };
     std::vector<TemplateBlock> template_blocks;
     std::vector<i32> template_order;               // CappedProcessor: the blocks, shuffled
