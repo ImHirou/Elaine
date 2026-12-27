@@ -5258,7 +5258,8 @@ class Game {
     void tick_fluid(proto::BlockPos pos, u32 type);
     void spread_fluid(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, world::FluidState held);
     void spread_to_sides(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, world::FluidState held);
-    void spread_to(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, u32 dir, world::FluidState becomes);
+    void spread_to(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, u32 dir, world::FluidState becomes,
+                   world::FluidState self);
     i32 spread_delay(const world::FluidRules& r, proto::BlockPos pos, world::FluidState old, world::FluidState becomes);
     bool should_spread_liquid(proto::BlockPos pos, world::BlockState state);
     void liquid_changed(world::BlockState state, proto::BlockPos pos);

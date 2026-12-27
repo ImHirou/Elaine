@@ -511,9 +511,7 @@ void Game::dismount_location(u32 vehicle, u32 row, double at[3]) {
             }
             for (u32 i = 0; i < n; ++i) {
                 const BlockPos to = seen[i];
-                if (const world::FluidState f = world::fluid_of(world_.block(to.x, to.y, to.z));
-                    f && world::fluid_family(f) == world::fluid::kLavaFamily)
-                    continue;
+                if (world::holds_lava(world_.block(to.x, to.y, to.z))) continue;
                 const double floor = floor_height(to);
                 if (!valid(floor)) continue;
                 for (const u8 pose : poses)
@@ -526,9 +524,7 @@ void Game::dismount_location(u32 vehicle, u32 row, double at[3]) {
             phys::escape_vector(static_cast<double>(size.width * 1.4142135f), its, ents_.yaw[row], way);
             const double to_x = x + way[0], to_z = z + way[2];
             const BlockPos to{floor_int(to_x), floor_int(top), floor_int(to_z)}, below{to.x, to.y - 1, to.z};
-            if (const world::FluidState f = world::fluid_of(world_.block(below.x, below.y, below.z));
-                f && world::fluid_family(f) == world::fluid::kWaterFamily)
-                break;
+            if (world::holds_water(world_.block(below.x, below.y, below.z))) break;  // isWaterAt
             const double floors[2] = {floor_height(to), floor_height(below)};
             for (const u8 pose : poses)
                 for (u32 i = 0; i < 2; ++i)

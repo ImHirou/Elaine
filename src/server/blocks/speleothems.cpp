@@ -15,7 +15,7 @@
 // One that falls is server/blocks/falling.cpp's (what it hurts: FallingBlockEntity.causeFallDamage; what is heard of one
 // that broke: Fallable.onBrokenAfterFall).
 //
-// (the two have one layout: gen.py holds #speleothems to them). What falls onto a stalagmite's tip is hurt the
+// (the two blocks of the class have one layout: gen.py). What falls onto a stalagmite's tip is hurt the
 // more for it (PointedDripstoneBlock.fallOn: gen_physics, kFallStalagmite); what a cauldron does with a drop is
 // server/blocks/cauldrons.cpp. A trident that comes fast breaks one: Game::shot_hits_block (onProjectileHit).
 //
@@ -47,11 +47,10 @@ constexpr i32 kDripSearch = 11;
 constexpr float kWaterTransferChance = 0.17578125f, kLavaTransferChance = 0.05859375f;
 constexpr u32 kLevelEventDrip = 1504;  // LevelEvent.PARTICLES_DRIPSTONE_DRIP... : a drop is seen at the tip
 
-// BlockState.is(BlockTags.SPELEOTHEMS): the two blocks of the class (gen.py holds the tag to them).
+// BlockState.is(BlockTags.SPELEOTHEMS). (Whoever asks reads its tip and its thickness next, which the blocks of the class have:
+// what else a data pack puts into the tag is an exception there, and none of them here.)
 bool speleothem(BlockState s) {
-    const u32 block = world::block_of(s);
-    return block == world::block_of(static_cast<BlockState>(sp::kFirst)) ||
-           block == world::block_of(static_cast<BlockState>(props::pointed_dripstone::kFirst));
+    return world::is(s, world::tag::block::kSpeleothems) && world::block_info_of(s).kind == block_kind::kSpeleothem;
 }
 // The one that drips, grows only under water and lets no drop through what is in the way.
 bool drips(const BlockInfo& info) { return info.first_state == props::pointed_dripstone::kFirst; }

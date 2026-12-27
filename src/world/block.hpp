@@ -96,15 +96,17 @@ ALWAYS_INLINE bool fluid_falling(FluidState f) { return fluid::kFlags[f] & fluid
 ALWAYS_INLINE float fluid_own_height(FluidState f) { return static_cast<float>(fluid::kAmount[f]) / 9.0f; }
 // FluidState.createLegacyBlock(): the block state that is this fluid and nothing else (air for none).
 ALWAYS_INLINE BlockState fluid_block(FluidState f) { return fluid::kLegacy[f]; }
-// FluidState.is(FluidTags.WATER): water, still or flowing, as the block or with it (waterlogged) -
-// and FluidState.is(Fluids.WATER): a source of it.
-ALWAYS_INLINE bool holds_water(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kInWater; }
+// FluidState.is(FluidTags.WATER), is(FluidTags.LAVA): of the jar's tags the fluids of the family, still or flowing - and not that
+// question. Whoever asks the tag in vanilla asks these; whoever asks what the fluid is, its class or isSame, asks fluid_family.
+ALWAYS_INLINE bool is_water(FluidState f) { return fluid::kFlags[f] & fluid::kInWater; }
+ALWAYS_INLINE bool is_lava(FluidState f) { return fluid::kFlags[f] & fluid::kInLava; }
+// ...of the fluid that is the block, or is with it (waterlogged) - and FluidState.is(Fluids.WATER): a source of it.
+ALWAYS_INLINE bool holds_water(BlockState s) { return is_water(state::kFluid[s]); }
 ALWAYS_INLINE bool fluid_is(BlockState s, tag::Fluid set) { return tag::has(set, fluid::kType[state::kFluid[s]]); }
 // FluidState.is(FluidTags.ENTITY_FLOATABLE)
 ALWAYS_INLINE bool floats_things(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kFloatable; }
 ALWAYS_INLINE bool holds_water_source(BlockState s) { return fluid::kType[state::kFluid[s]] == fluid::kWater; }
-// FluidState.is(FluidTags.LAVA): lava, still or flowing.
-ALWAYS_INLINE bool holds_lava(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kInLava; }
+ALWAYS_INLINE bool holds_lava(BlockState s) { return is_lava(state::kFluid[s]); }
 // FlowingFluid.canPassThroughWall(dir, from, to): the collision shapes of two blocks that touch
 // do not, between them, cover the face they share - a fluid gets from one to the other.
 ALWAYS_INLINE bool fluid_passes(BlockState from, BlockState to, u32 dir) {
@@ -154,6 +156,8 @@ u32 waxed_block(u32 block);
 // is as new, or does not weather. And HoneycombItem.WAX_OFF_BY_BLOCK: is it one with wax on?
 u32 weathered_from(u32 block);
 bool has_wax_on(u32 block);
+// CarvedPumpkinBlock.getWeatherStateFromPattern: how far a block has weathered, with wax on or without; what does not is as new.
+u32 weathered(u32 block);
 // The item's default BLOCK_TRANSFORMER component: what block_transform takes, 0 = it has none.
 u32 transformer_of(u32 item);
 // BlockTransformer.transformBlock, as far as the tables go: the first transform of the transformer

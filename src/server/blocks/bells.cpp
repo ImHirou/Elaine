@@ -178,7 +178,7 @@ bool Game::bell_rings(BlockPos pos) {
                   b.near);
         std::erase_if(b.near, [&](entity::Handle who) {
             const u32 row = ents_.resolve(who);
-            return !listed(mobs::kRaiders, ents_.type[row]) && !ears(row, [](ai::Brain&, const ai::BrainDef&) {});
+            return !listed(mobs::raiders::kRaidersTag, ents_.type[row]) && !ears(row, [](ai::Brain&, const ai::BrainDef&) {});
         });
     }
     for (const entity::Handle who : b.near)
@@ -197,7 +197,7 @@ bool Game::bell_rings(BlockPos pos) {
 void Game::tick_bells() {
     const auto raider = [&](const RingingBell& b, entity::Handle who, double distance) {
         const u32 row = hears_bell(b, who, distance);
-        return row != kNone && listed(mobs::kRaiders, ents_.type[row]) ? row : kNone;
+        return row != kNone && listed(mobs::raiders::kRaidersTag, ents_.type[row]) ? row : kNone;
     };
     for (usize i = 0; i < bells_.size();) {
         RingingBell& b = bells_[i];
