@@ -428,7 +428,9 @@ TEST(TextComponent, HoverEvents) {
               kInvalid);
     EXPECT_EQ(hover({s("action", "show_item"), s("id", "minecraft:stone"), c("components", {i("minecraft:nonsense", 1)})}),
               kInvalid);
-    EXPECT_EQ(hover({s("action", "show_item"), s("id", "minecraft:stone"), c("components", {c("minecraft:food", {})})}),
+    // (A test of a component in what can be broken: no part of any component that is read.)
+    EXPECT_EQ(hover({s("action", "show_item"), s("id", "minecraft:stone"),
+                     c("components", {c("minecraft:can_break", {c("predicates", {c("minecraft:damage", {})})})})}),
               kUnsupported);
 
     // show_entity: the type, the UUID as four ints (however it was spelled), a name if there is one.

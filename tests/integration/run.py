@@ -20187,7 +20187,7 @@ def block_entity_tags():
         for gone in ("LootTableSeed", "Items"):
             assert run_command(a, f"data get block 8 -60 14 {gone}")["said"] == [failure(tr("arguments.nbtpath.nothing_found", gone))]
         assert run_command(a, "setblock 8 -60 14 air")["said"] == [tr("commands.setblock.success", 8, -60, 14)]
-        got = run_command(a, 'setblock 8 -60 14 chest{Items:[{id:"apple",components:{can_break:{blocks:"stone"}}}]}')
+        got = run_command(a, 'setblock 8 -60 14 chest{Items:[{id:"apple",components:{can_break:{predicates:{damage:{}}}}}]}')
         assert got["said"] == [failure("Items with components this server does not read are not supported by this server yet")], got
 
         # ---- its lock, and its name. An empty hand does not open it: a line over the hotbar, a rattle.

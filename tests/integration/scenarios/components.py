@@ -77,11 +77,12 @@ def components_a_stone_is_eaten(srv: Server):
     assert b.slots[36][1] == 1
     # ---- a snowball is thrown
     _bob_gets(a, b, "snowball[consumable={consume_seconds:0}] 2")
+    run_command(a, "tick freeze")
     before = set(a.entities)
     use(b, 5, 0.0, 0.0)
-    settle(a, b, ticks=1)
-    assert [a.entities[e].type for e in set(a.entities) - before] == [mc.ENTITY_TYPE["kSnowball"]], a.entities
     settle(a, b)
+    assert [a.entities[e].type for e in set(a.entities) - before] == [mc.ENTITY_TYPE["kSnowball"]], a.entities
+    run_command(a, "tick unfreeze")
     assert b.slots[36][:2] == (I["kSnowball"], 1), b.slots[36]
 
 
@@ -107,7 +108,7 @@ def components_a_stone_is_worn(srv: Server):
         return held, [s[:2] for s in a.sounds[mark:]]
 
     held, heard = click_with("stone[equippable={slot:head,equip_sound:{sound_id:'my:clink'},asset_id:'my:look'}]")
-    assert held[2]["kEquippable"][:3] == (4, ("my:clink"), "my:look"), held
+    assert held[2]["kEquippable"][:3] == (4, ("my:clink", None), "my:look"), held
     assert bob.equipment.get(HEAD) == held and b.slots[5] == held and b.slots[36] is None, (bob.equipment, b.slots[5])
     assert heard == [("my:clink", 7)], heard
     held, heard = click_with("dirt[equippable={slot:body}]")
@@ -161,7 +162,7 @@ def components_a_stick_mines(srv: Server):
     stone does not drop has it gone and nothing falls - whatever a second rule says -; the blocks may be a tag's. One that is not fast
     enough leaves it standing. In creative mode one that breaks nothing there breaks nothing, and its holder is shown the block again."""
     a, b, ida, idb = hurt_start(srv)
-    a.ignore = {"block_changed_ack", "section_blocks_update", "light_update"}
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
     x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
     seq = [50]
 
@@ -213,10 +214,18 @@ def components_what_burns_and_what_does_not(srv: Server):
     assert lies() == sorted([I["kDiamond"], I["kNetheriteScrap"], I["kEmerald"]]), lies()
     run_command(a, f"setblock {x} {y} {z} air")
     run_command(a, "kill @e[type=item]")
+    # Each kind of damage by itself: what resists lava and burning lies in lava, what resists lava alone does not for long.
+    drop_into(("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("dirt", 'damage_resistant:{types:"lava"}'))
+    settle(a)
+    run_command(a, f"setblock {x} {y} {z} lava")
+    settle(a, ticks=140)
+    assert lies() == [I["kCoal"]], lies()
+    run_command(a, f"setblock {x} {y} {z} air")
+    run_command(a, "kill @e[type=item]")
     drop_into(("stick", 'damage_resistant:{types:"#minecraft:is_explosion"}'), ("stone", ""))
     settle(a)
     run_command(a, f"summon tnt {x + 1.5} {y} {z + 0.5} {{fuse:1}}", ticks=8)
-    assert lies() == [I["kStick"]], lies()
+    assert I["kStick"] in lies() and I["kStone"] not in lies(), lies()         # (and what it blew out of the ground)
     # ---- on somebody
     for says, worn in (("cactus", 0), ("fall", 1)):
         run_command(a, f"item replace entity Bob armor.chest with stick[equippable={{slot:chest}},damage_resistant={{types:{says}}},max_stack_size=1,max_damage=50,damage=0]")
@@ -263,7 +272,7 @@ def components_what_is_used_is_waited_for(srv: Server):
     assert b.cooldowns[mark:][-1] == ("minecraft:ender_pearl", 1200) and uses("ender_pearl 4", 4) == 0, b.cooldowns
     # ---- thrown, and worn
     assert uses("snowball[use_cooldown={seconds:60}] 4", 5) == 1 and b.cooldowns[-1] == ("minecraft:snowball", 1200), b.cooldowns
-    assert uses() == 0 and uses("snowball 4", 6) == 0, "every snowball waits"
+    assert uses(slot=5) == 0 and uses("snowball 4", 6) == 0, "every snowball waits"
     _bob_gets(a, b, "diamond[equippable={slot:head},use_cooldown={seconds:60}]", 7)
     use(b, 200, 0.0, -90.0)
     settle(a, b)
