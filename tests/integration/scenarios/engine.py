@@ -643,7 +643,7 @@ def engine_a_typed_line_waits_for_who_is_on_the_way(srv: Server):
 def engine_a_line_that_waits_for_somebody_is_done_once(srv: Server):
     """Nothing of a typed line is done while it waits for who is on the way, and then all of it, once, whatever in it looked for them: its command, for the first of three sources; `if` and `unless`; whose data
     fills in a macro - and `store` is told then. One that has summoned something waits no more, or it would summon with every try. And it waits only for whom it looks for in the dimensions: a bar's players, whose
-    scores, a team's members, whose name a text shows and who may come in is said by the list of who is online, and is answered while they are on the way."""
+    scores, a team's members and who may come in is said by the list of who is online, and is answered while they are on the way."""
     a, b = _engine_functions(srv, {"says": ['$tellraw @a "<$(foodLevel)>"']}), srv.client()
     join(b, "Bob")
     a.expect("player_info_update")
@@ -653,17 +653,17 @@ def engine_a_line_that_waits_for_somebody_is_done_once(srv: Server):
         run_command(a, line)
     now = [("bossbar set x players Bob", "commands.bossbar.set.players.success.some"), ("bossbar set x players @s", "commands.bossbar.set.players.success.some"),
            ("scoreboard players add Bob n 1", "commands.scoreboard.players.add.success.single"), ("execute if score Bob n matches 1..", "commands.execute.conditional.pass"),
-           ("team join t Bob", "commands.team.join.success.single"), ("team leave Bob", "commands.team.leave.success.single"), ('tellraw @s {selector:"Bob"}', "Bob"),
+           ("team join t Bob", "commands.team.join.success.single"), ("team leave Bob", "commands.team.leave.success.single"),
            ("whitelist add Bob", "commands.whitelist.add.success"), ("whitelist remove Bob", "commands.whitelist.remove.success")]
     later = [("execute as @e[tag=three] run give Bob stone 1", *["commands.give.success.single"] * 3), ("execute unless entity Bob run say gone",),
              ("execute if entity Bob", "commands.execute.conditional.pass_count"), ("execute if data entity Bob foodLevel", "commands.execute.conditional.pass_count"),
              ("execute store result score #l n run clear Bob stone 0", "commands.clear.test.single"), ("scoreboard players get #l n", "commands.scoreboard.players.get.success"),
-             ("function e:says with entity Bob", "commands.function.scheduled.single", "<20>")]
+             ("function e:says with entity Bob", "commands.function.scheduled.single", "<20>"), ('tellraw @s ["=",{nbt:"foodLevel",entity:"Bob"}]', "=20")]
     summons = ("execute summon marker run effect clear Bob", "?")  # (done or not, as they are there or not; but once)
     counts = ("execute if entity @e[type=marker,tag=!three,distance=..20]", "commands.execute.conditional.pass_count")
 
     def key(m) -> str:
-        return m if isinstance(m, str) else m.get("translate") or m.get("text") or key(m["extra"][0])
+        return m if isinstance(m, str) else m.get("translate") or m.get("text", "") + "".join(map(key, m.get("extra", ())))
 
     on_the_way = 0
     for turn in range(3):
