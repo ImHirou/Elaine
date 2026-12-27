@@ -193,6 +193,7 @@ struct Placer {
             for (const nbt::Tag e : doc.root().entries())
                 if (!without_loot || (e.name() != "LootTable" && e.name() != "LootTableSeed"))
                     w.put_raw(e.name(), e.type, e.bytes());
+        if (!doc.root().get("components")) w.begin_compound("components"), w.end_compound();  // (as every block entity says)
         work.template_tags.emplace_back(entries.data, entries.data + entries.len);
         return static_cast<u32>(work.template_tags.size() - 1) | Block::kMade;
     }

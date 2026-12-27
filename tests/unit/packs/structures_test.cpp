@@ -487,25 +487,25 @@ TEST_F(PackStructures, RulesChangeWhatABlockCarries) {
     EXPECT_EQ(placed(*three, "x:clear"), (Strings{"{components:{}," + barrel + at(0), "{components:{}," + barrel + at(1),
                                                   "{components:{}," + barrel + at(2), drawn[3]}));
     // AppendStatic: into what is there, compound within compound; what a block entity says of itself is not the rule's to say.
-    EXPECT_EQ(placed(*three, "x:adds"),
-              (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] + "L," + barrel +
-                           "note:{a:1b,b:2}," + at(0),
-                       "{" + barrel + "note:{a:1b}," + at(1), "{" + barrel + "note:{a:1b}," + at(2), drawn[3]}));
+    EXPECT_EQ(placed(*three, "x:adds"), (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] +
+                                                     "L,components:{}," + barrel + "note:{a:1b,b:2}," + at(0),
+                                                 "{components:{}," + barrel + "note:{a:1b}," + at(1),
+                                                 "{components:{}," + barrel + "note:{a:1b}," + at(2), drawn[3]}));
     // ...into a block that carried nothing. A container is given a seed as it is placed, whatever the rule says; sand keeps its.
     // (A whole number of a JSON file is as small a tag as holds it: JsonOps.)
     const auto plain = row_of({{blk::kStone, nullptr}, {blk::kDirt, nullptr}});
-    EXPECT_EQ(placed(*plain, "x:makes"),
-              (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] + "L," + barrel + at(0),
-                       "{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:7b," + sand + at(1), drawn[1]}));
+    EXPECT_EQ(
+        placed(*plain, "x:makes"),
+        (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] + "L,components:{}," + barrel + at(0),
+                 "{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:7b,components:{}," + sand + at(1), drawn[1]}));
     // AppendLoot, over a table that is there, and where nothing is.
     const auto mixed =
         row_of({{blk::kBarrel, R"({LootTable:"minecraft:chests/igloo_chest",note:{b:2}})"}, {blk::kStone, nullptr}});
-    EXPECT_EQ(
-        placed(*mixed, "x:loot"),
-        (Strings{
-            "{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + drawn[0] + "L," + barrel + "note:{b:2}," + at(0),
-            "{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + own(1) + "L,components:{}," + sand + at(1),
-            drawn[1]}));
+    EXPECT_EQ(placed(*mixed, "x:loot"), (Strings{"{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + drawn[0] +
+                                                     "L,components:{}," + barrel + "note:{b:2}," + at(0),
+                                                 "{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + own(1) +
+                                                     "L,components:{}," + sand + at(1),
+                                                 drawn[1]}));
     // One of three at the most: of those that carried nothing, one. But what carries a tag has the rule's added to the compound
     // it carries, which is no other then than it was (CappedProcessor compares it with itself): it is none of those that count.
     const auto count = [&](const worldgen::LoadedTemplate& t) {

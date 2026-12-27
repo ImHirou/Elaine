@@ -8,7 +8,7 @@
     structure_probe.py ours <exe> <out.bin> <vanilla.json>                # src/worldgen, the same (build/<preset>/feature_dump)
     structure_probe.py diff <vanilla.json> <out.bin>
     structure_probe.py ported [-k WORD]... [--keep=DIR] <exe>             # vanilla with the ported structures only, src/worldgen, their diff
-    structure_probe.py ported --pack=PATH... [-k WORD]... <exe>           # ...of a world with those data packs: where their structures start
+    structure_probe.py ported --pack=PATH... [--per=N] [-k WORD]... <exe> # ...of a world with those data packs: where N of each of their structures start
     structure_probe.py attempts <exe> <vanilla.json>                      # what src/worldgen would try to start, chunk by chunk
     structure_probe.py window <exe> <vanilla.json> <x,z> [--radius=8]     # around a chunk that differs: src/worldgen against the jar's classes
     structure_probe.py locate [-k WORD]... [--places=X:Y:Z,...] <exe>     # `/locate structure` on both servers, their answers
@@ -1350,7 +1350,7 @@ def main() -> int:
         try:
             packs = [str(Path(a.split("=", 1)[1]).resolve()) for a in argv if a.startswith("--pack=")]
             ported = ported_structures(args[1], packs)
-            where_to = pack_stops(args[1], seed, packs, words) if packs and not option("stops") else ported_stops(ported)
+            where_to = pack_stops(args[1], seed, packs, words, int(option("per") or 1)) if packs and not option("stops") else ported_stops(ported)
             record_vanilla(str(work / "vanilla.json"), seed, where_to, None, ported, packs)
             record_ours(args[1], str(work / "ours.bin"), str(work / "vanilla.json"))
             failed = diff(str(work / "vanilla.json"), str(work / "ours.bin"))

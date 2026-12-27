@@ -5,9 +5,10 @@
 import gzip
 
 
-def _structures_template(x: int, y: int, z: int, block: str) -> bytes:
-    """A structure template as a file has it (StructureTemplate.save): so many of one block."""
-    said = {"DataVersion": mc.META["world_version"], "size": [x, y, z], "palette": [{"id": block}], "entities": [],
+def _structures_template(x: int, y: int, z: int, block: str, on_top: dict) -> bytes:
+    """A structure template as a file has it (StructureTemplate.save): so many of one block, and somebody on top."""
+    said = {"DataVersion": mc.META["world_version"], "size": [x, y, z], "palette": [{"id": block}],
+            "entities": [{"pos": [x / 2, float(y), z / 2], "blockPos": [x // 2, y - 1, z // 2], "nbt": on_top}],
             "blocks": [{"pos": [a, h, b], "state": 0} for h in range(y) for a in range(x) for b in range(z)]}
     return gzip.compress(b"\x0a\x00\x00" + mc.nbt(said)[1:])
 
@@ -31,7 +32,7 @@ def _structures_files() -> dict:
     hay = {"element_type": "minecraft:feature_pool_element", "feature": "x:hay"}
     gold = {"feature": {"type": "minecraft:simple_block", "to_place": {"type": "minecraft:simple", "state": "minecraft:gold_block"}}, "placement": []}
     return {"x/worldgen/template_pool/tops.json": piece(top), "x/worldgen/template_pool/hay.json": piece(hay), "x/worldgen/placed_feature/hay.json": json.dumps(gold),
-            "x/worldgen/template_pool/own.json": piece({**top, "location": "x:cube"}), "x/structure/cube.nbt": _structures_template(3, 3, 3, "minecraft:diamond_block"),
+            "x/worldgen/template_pool/own.json": piece({**top, "location": "x:cube"}), "x/structure/cube.nbt": _structures_template(3, 3, 3, "minecraft:diamond_block", {"id": "minecraft:zombie", "Tags": ["ours"]}),
             "x/worldgen/structure/own.json": jigsaw("x:own"), "x/worldgen/structure_set/own.json": spread("x:own", 7),
             "x/worldgen/structure/tops.json": jigsaw("x:tops"), "x/worldgen/structure/hay.json": jigsaw("x:hay"),
             "x/worldgen/structure_set/tops.json": spread("x:tops", 5), "x/worldgen/structure_set/hay.json": spread("x:hay", 6),
@@ -95,6 +96,9 @@ def structures_of_a_pack_stand_where_their_set_puts_them():
             assert said_one(a, f"forceload add {x} {z}")["translate"] == "commands.forceload.added.single"
             there = said_one(a, f"execute positioned {x} 0 {z} positioned over motion_blocking_no_leaves if block ~ ~-1 ~ {block}")
             assert there["translate"] == "commands.execute.conditional.pass", (name, x, z, there)
+        # (Who came with it is there, and is finalized: what the chunk had said of that is said no more.)
+        said = said_one(a, f"data get entity @e[tag=ours,x={x},z={z},y=0,limit=1,sort=nearest]")
+        assert said["translate"] == "commands.data.entity.query" and "minecraft:random_spawn_bonus" in str(said) and "finalize_spawn" not in str(said), said
         # ...and where somebody has one placed, twice: the first time a worker reads its templates ahead of the line.
         for _ in range(2):
             assert _structures_told(a, f"place structure x:own {x} 0 {z}")["translate"] == "commands.place.structure.success"

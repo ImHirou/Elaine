@@ -6,6 +6,9 @@
 // structure was made where the structure was placed, and is in the tag (worldgen/mobs.hpp). From then on it is an entity
 // like any other, and its chunk's to save; the chunk forgets the tag in the same breath, so that nobody is made twice.
 //
+// ...but of a mob of a data pack's template whose class generation does not know: then the game's own finalizeSpawn makes it what
+// it is, here (worldgen::kYetToSpawn).
+//
 // Whatever lives is made. A game rule does not ask about any of them: spawn_mobs is about those who come by themselves.
 //
 // ...and what hangs on a wall or lies as a cushion does, which is what brings an elytra into the world: the frame in the ship of
@@ -20,6 +23,7 @@
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
 #include "server/save/tag_values.hpp"
+#include "worldgen/mobs.hpp"
 
 namespace server {
 
@@ -58,6 +62,7 @@ bool Game::make_generated_entity(nbt::Tag tag, u32* made) {
         return false;
     }
     if (made) *made = slot;
+    if (UNLIKELY(tag.get(worldgen::kYetToSpawn))) finalize_spawn(slot, nullptr, SpawnReason::kStructure);
     // What hangs is in the block its tag says, beside which it may stand: a painting two blocks wide does.
     if (i32 pos[3]; entity::hangs(type) && three_ints(tag.get("block_pos"), pos) &&
                     hung_near(pos, {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])})) {
