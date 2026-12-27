@@ -38,7 +38,7 @@
           "type": "minecraft:entity_properties",
           "entity": "this",
           "predicate": {
-            "stepping_on": {
+            "minecraft:stepping_on": {
               "block": {
                 "blocks": "minecraft:gold_block"
               }
@@ -58,7 +58,7 @@
               "type": "minecraft:entity_properties",
               "entity": "this",
               "predicate": {
-                "stepping_on": {
+                "minecraft:stepping_on": {
                   "block": {
                     "blocks": "minecraft:gold_block"
                   }

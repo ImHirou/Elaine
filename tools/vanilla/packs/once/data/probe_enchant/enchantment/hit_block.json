@@ -38,10 +38,7 @@
             0
           ],
           "block_state": {
-            "type": "minecraft:simple",
-            "state": {
-              "id": "minecraft:gold_block"
-            }
+            "id": "minecraft:gold_block"
           }
         },
         "requirements": {
