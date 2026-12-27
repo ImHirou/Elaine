@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What the readers of worldgen/ have of one another. They run one behind the other, in the order of their kinds' rows
-// (server/packs/kinds.cpp: features, placed features and carvers, then biomes), and each hands its tables to Once::rows as it
-// is through: whoever comes later finds them there. So a biome names a placed feature by its number, and gets its row.
-//
-// What is written out where another file names it (RegistryCodecs.holder with a codec, holderSet) is read by whoever reads the
-// kind, into a row more: the `written_out_...` here, each its reader's own. They may be called when that reader has long handed
-// its tables on, by any reader behind it: what they make goes behind what is there, and there it is found.
+// What a reader of worldgen/ has of another's kind: the row of a table that an entry stands for where a biome names it - by its
+// name, or written out in its place (RegistryCodecs.holder with a codec, holderSet), which is a row more each time. Each is the
+// kind's own reader's to answer: a biome asks nothing else of it, and does not look into its tables.
 #pragma once
 
 #include <span>
-#include <vector>
+#include <string>
 
 #include "base/live.hpp"
 #include "base/types.hpp"
@@ -25,11 +21,15 @@ std::span<const T> so_far(const Once& made, const base::Rows<T>& table) {
     return its.empty() ? std::span<const T>(table.data(), table.size()) : its;
 }
 
+// The row of ft::kPlaced of an entry of worldgen/placed_feature, by its number. Numbers::kNone: there is none, and `why` says so.
+u32 row_of_placed_feature(const Reading& r, Once& made, u32 number, std::string& why);
 // PlacedFeature.DIRECT_CODEC, of a record that stands where a placed feature is named: its row of ft::kPlaced, a new one each
 // time - with it its row of ft::kPlacedMeal, and in ft::kPlacedNames "". Numbers::kNone, and the record says what is wrong.
 // (Whose it is: the reader of worldgen/placed_feature. An entry of that registry has the row ft::kPlacedOf says.)
 u32 written_out_placed_feature(const Reading& r, Record& its, Once& made);
-// WorldCarver.DIRECT_CODEC, likewise: a row of wg::kCarvers. (The reader of worldgen/carver; an entry's row: wg::kCarverOf.)
+// The row of wg::kCarvers of an entry of worldgen/carver; and WorldCarver.DIRECT_CODEC, likewise: a row of wg::kCarvers. (The
+// reader of worldgen/carver; an entry's row: wg::kCarverOf.)
+u32 row_of_carver(const Reading& r, Once& made, u32 number, std::string& why);
 u32 written_out_carver(const Reading& r, Record& its, Once& made);
 
 }  // namespace server::packs

@@ -106,6 +106,8 @@ def biomes_what_spawns_is_the_packs_to_say():
         step_game(a, 80)
         kinds: dict = {}
         for e in a.entities.values():
+            if e.passengers:    # (a young husk may have come on a chicken, a grown one on a camel husk: Husk.finalizeSpawn)
+                continue
             name = next((k for k, v in mc.ENTITY_TYPE.items() if v == e.type), str(e.type))
             if name in MONSTERS_THAT_SPAWN + ANIMALS_THAT_SPAWN + ("kHusk", "kCamelHusk", "kParched"):
                 kinds[name] = kinds.get(name, 0) + 1
@@ -128,8 +130,7 @@ def biomes_what_spawns_is_the_packs_to_say():
             json.dump(meta, f)
         world_of(w, {})
         kinds = come(w)
-        # (A camel husk may carry one, with a parched behind him: Husk.finalizeSpawn.)
-        assert 40 <= kinds.pop("kHusk", 0) <= 90 and set(kinds) <= {"kCamelHusk", "kParched"}, kinds
+        assert 40 <= kinds.pop("kHusk", 0) <= 90 and set(kinds) <= {"kParched"}, kinds     # (who sits behind it on the camel)
         with open(path, "w") as f:
             json.dump(meta, f)
         shutil.rmtree(os.path.join(w.path, "chunks"), ignore_errors=True)

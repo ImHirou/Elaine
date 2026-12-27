@@ -72,7 +72,7 @@ class Runs {
 // A registry whose entries are rows of a table, as a biome names them: RegistryCodecs.holderSet(registry, codec, always_a_list).
 struct Rows {
     std::string_view registry, called;  // ("Features": what vanilla's log calls them)
-    std::span<const u16> row_of;        // by an entry's number
+    u32 (*row_of)(const Reading&, Once&, u32 number, std::string& why);
     u32 (*written_out)(const Reading&, Record&, Once&);
     bool always_a_list;
 };
@@ -84,16 +84,20 @@ enum class Came : u8 { kRight, kNone, kUnbound };  // kNone: it is no such set, 
 Came set_of(const Reading& r, const Record::Both& at, const Rows& of, Once& made,
             const std::function<void(const std::string&)>& left_out, std::vector<u16>& out, std::string& why) {
     Allowance& may = r.files.may();
-    const auto entry = [&](u32 number) { out.push_back(of.row_of[number]); };
+    const auto entry = [&](u32 number, std::string& wrong) {
+        const u32 row = of.row_of(r, made, number, wrong);
+        if (row > UINT16_MAX) return Came::kUnbound;
+        return out.push_back(static_cast<u16>(row)), Came::kRight;
+    };
     const auto one = [&](yyjson_val* json, nbt::Tag tag, std::string& wrong) {
         std::string full;
         if (Record::is_id(json, full)) {
             const u32 number = r.numbers.find(of.registry, full);
-            if (number >= of.row_of.size()) {
+            if (number == Numbers::kNone) {
                 wrong = "Failed to get element " + full + " from registry minecraft:" + std::string(of.registry);
                 return Came::kUnbound;
             }
-            return entry(number), Came::kRight;
+            return entry(number, wrong);
         }
         Record its(r, json, tag, wrong);
         const u32 row = its.good() ? of.written_out(r, its, made) : Numbers::kNone;
@@ -125,7 +129,7 @@ Came set_of(const Reading& r, const Record::Both& at, const Rows& of, Once& made
         if (!tag) return why = "Missing tag: '" + full + "' in '" + registry + "'", Came::kUnbound;
         if (!may.step(tag->members.size())) return why = may.why(), Came::kNone;
         for (const u32 number : tag->members)
-            if (number < of.row_of.size()) entry(number);
+            if (entry(number, why) != Came::kRight) return Came::kUnbound;
         return Came::kRight;
     }
     if (of.always_a_list) return why = "Not a json array", Came::kNone;
@@ -182,14 +186,14 @@ void read_biomes(const Reading& r, Once& out) {
         std::vector<u16> all;
         const Record::Both cut = biome.look("carvers"), grows = biome.look("features");
         if (!biome.has("carvers")) return biome.no("No key carvers");
-        const Rows of_carvers{kCarver, "Carver", so_far(out, wg::kCarverOf), &written_out_carver, false};
+        const Rows of_carvers{kCarver, "Carver", &row_of_carver, &written_out_carver, false};
         if (set_of(r, cut, of_carvers, out, left_out, all, wrong) != Came::kRight) return biome.no("carvers: " + wrong);
         if (all.size() > UINT16_MAX) return biome.no("carvers: There are more of them than there is room for");
         carvers_of[at] = {carvers.of(all), static_cast<u16>(all.size())};
 
         if (!biome.has("features")) return biome.no("No key features");
         if (!yyjson_is_arr(grows.json)) return biome.no("features: Not a json array");
-        const Rows of_features{kPlacedFeature, "Features", so_far(out, ft::kPlacedOf), &written_out_placed_feature, true};
+        const Rows of_features{kPlacedFeature, "Features", &row_of_placed_feature, &written_out_placed_feature, true};
         std::vector<nbt::Tag> tags;
         if (grows.tag.type == nbt::kList)
             for (const nbt::Tag t : grows.tag.elements()) tags.push_back(t);

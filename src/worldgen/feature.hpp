@@ -137,8 +137,7 @@ class Decorator {
         u32 step, index;
     };
 
-    Decorator(Region& region, FeatureWork& work)
-        : region_(region), work_(work), order_(*region.world().generation().features) {}
+    Decorator(Region& region, FeatureWork& work) : region_(region), work_(work), order_(*region.world().generation().features) {}
 
     // ChunkGenerator.applyBiomeDecoration for the chunk the region has begun.
     void decorate();
