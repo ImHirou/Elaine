@@ -671,8 +671,8 @@ bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockP
     if (LIKELY(!stack.has_patch())) return false;
     const item::Patches::Found f = item::patches().find(stack.patch(), type);
     if (f.state != item::Patches::State::kSet) return false;
-    // (Sixteen kilobytes of them take some fifty microseconds, and a click is seventeen bytes.)
-    if (pi != kNone && !g.admit_copy(g.players_[pi], 4 * f.value.size())) return false;
+    // (Sixteen kilobytes of them, all of other blocks, take 45 to 150 microseconds, and a click is seventeen bytes.)
+    if (pi != kNone && !g.admit_copy(g.players_[pi], 16 * f.value.size())) return false;
     const world::BlockState state = g.world_.block(pos.x, pos.y, pos.z);
     std::optional<Level> level;
     item::BlockPredicates all(f.value);
