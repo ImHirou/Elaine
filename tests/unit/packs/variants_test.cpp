@@ -220,6 +220,42 @@ TEST_F(PackVariants, WhereNoneComesItIsWhatOneIsMadeAs) {
 }
 
 // "Registry must be non-empty": a cow is one of something.
+// The registries as the server has them: numbers for those alone whose files it takes, and it takes none of structures. By its
+// name and by a tag one is found all the same. (The rest of these tests number every registry.)
+TEST_F(PackVariants, AStructureIsFoundThoughNoFileOfOneIsTaken) {
+    put("a", {"x/cow_variant/a.json=" + cow("[" + when("structure", "\"structures\":\"#minecraft:village\"", 9) + "," +
+                                            when("structure", "\"structures\":\"igloo\"", 8) + "]")});
+    const Resources files = laid({"a"});
+    Run names;
+    ASSERT_TRUE(make_numbers(&files, kept, &takes_entries, names.rows, err)) << err;
+    names.tables.apply(names.rows.patches());
+    ASSERT_EQ(reg::registry_named("worldgen/structure")->names, nullptr);  // (when it has some this test asks nothing)
+    {
+        const Numbers numbers;
+        for (u32 i = 0; i < worldgen::structure_count(); ++i)
+            EXPECT_EQ(numbers.of("worldgen/structure").name(i), "minecraft:" + std::string(worldgen::structure_name(i)));
+        Problems problems(files);
+        read_variants(Reading{files, numbers, problems, {}}, made);
+        for (const Problems::Wrong& w : problems.all()) ADD_FAILURE() << w.id << ": " << w.what;
+    }
+    tables.apply(made.rows.patches());
+    std::vector<u16> villages;
+    ASSERT_TRUE(worldgen::structure_tag("village", villages));
+    ASSERT_NE(worldgen::structures_asked, nullptr);
+    std::vector<u32> asked;
+    for (u32 i = 0; i < worldgen::structure_count(); ++i)
+        if ((*worldgen::structures_asked)[i >> 6] >> (i & 63) & 1) asked.push_back(i);
+    std::vector<u32> want(villages.begin(), villages.end());
+    want.push_back(worldgen::find_structure("igloo"));
+    std::ranges::sort(want);
+    EXPECT_EQ(asked, want);
+    const u32 mine = reg::cow_variant::kCount;
+    EXPECT_EQ(outcomes(*entity::variant_choice[entity::kCowVariants], 0, 0.5, villages[0]), std::vector<u32>{mine});
+    EXPECT_EQ(outcomes(*entity::variant_choice[entity::kCowVariants], 0, 0.5, worldgen::find_structure("igloo")),
+              std::vector<u32>{mine});
+    tables.undo();
+}
+
 TEST_F(PackVariants, OneHasToBeLeft) {
     put("a", {}, "^cow_variant/");
     read({"a"});
