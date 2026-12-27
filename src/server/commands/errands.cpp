@@ -48,12 +48,13 @@ bool Game::call_there(u32 dimension, FloorEnd::Work work, void* what) {
 }
 
 // (Behind it the others are told how many entities this game has now: a line that is asked for `@e` goes by it - Game::asks.)
-Game::ForAnother::ForAnother(Game& g, LootWork* pays)
+Game::ForAnother::ForAnother(Game& g, LootWork* pays, std::vector<Begun>& begun)
     : g_(g),
       acting_(g.acting_),
       pays_(g.pays_),
       waited_(Tables::carrying_out(g, nullptr)),
-      work_(std::exchange(g.loot_work_, pays)) {
+      work_(std::exchange(g.loot_work_, pays)),
+      begun_(std::exchange(g.run_->begun, &begun)) {
     g.acting_ = kNone;
     g.set_payer(0);
 }
@@ -61,9 +62,14 @@ Game::ForAnother::~ForAnother() {
     g_.box_.holds(g_.ents_.size());
     Tables::carrying_out(g_, waited_);
     g_.loot_work_ = work_;
+    g_.run_->begun = begun_;
     const u32 row = pays_ ? g_.ents_.resolve(pays_) : kNone;
     g_.acting_ = acting_ == kNone ? kNone : row;  // (another row perhaps, or none)
     g_.set_payer(row == kNone ? 0 : pays_);
+}
+
+void Game::begin_here(std::vector<Begun>&& begun) {
+    for (Begun& b : begun) run_->begin(std::move(b));
 }
 
 // Whether all the selector asks of a player is what the list of who is online says of one: then this game knows by itself whom

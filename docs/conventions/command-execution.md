@@ -168,7 +168,8 @@ A run belongs to one game, the one it began in. A source in it may be anywhere:
 - **A callback** (`run::Told`, `Run::Write`) is a value, not a closure: what it writes and where, carried out in the game that has the target. It is counted by
   the run's thread and used again, its strings with it: **`Write::clear` lets go of what is dear and keeps the memory**.
 - **What a command begins** - a line, a function - comes behind it, in the same run (`Commands.executeCommandInContext`). Begun by another game that did
-  something for this one's run, it comes back with the deed (`Begun`).
+  something for this one's run, it comes back with the answer, whatever was asked (`Game::have`, `Begun`): that game may be waiting in the middle of a run of its own, and it is no part of
+  that. (`/test stop` from another dimension: the function that a test's environment has for its end.)
 - **What vanilla's own code throws** where nobody expects it - `store` into a score that is read-only - ends all of the run, and who began it is told
   `command.failed` (`Run::broke`).
 
