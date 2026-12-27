@@ -175,7 +175,8 @@ def login_an_animal_sounds_as_its_file_says():
             for line, sound in (("damage @e[tag=one,limit=1] 1 generic", "x:hurt" if kind == "cat" else ("x:hurt", 40.0)), ("kill @e[tag=one]", "x:death")):
                 mark = len(a.heard)
                 run_command(a, line)
-                got = [s[0] for s in a.heard[mark:] if not isinstance(s[0], int)]
+                # (What it says by itself comes when it comes.)
+                got = [s[0] for s in a.heard[mark:] if not isinstance(s[0], int) and s[0] not in ("x:ambient", "x:stray_ambient", "x:purr", "x:purreow", "x:pant")]
                 # (Thirty blocks off: what says how far it is heard is, and what does not is not.)
                 assert got == ([sound] if far < 16 or isinstance(sound, tuple) else []), (kind, far, line, got)
             run_command(a, "kill @e[type=!player]", 25)
@@ -207,6 +208,114 @@ def login_a_cube_is_what_the_packs_say_of_its_block():
             run_command(a, "damage @e[tag=ball,limit=1] 1 player_attack by @s")
             assert ("x:thud" in [s[0] for s in a.heard[mark:]]) == burns, (block, a.heard[mark:])
             run_command(a, "kill @e[type=!player]", 25)
+        w.stop()
+
+
+@test()
+def login_a_cube_takes_what_no_file_of_the_jars_says():
+    """Three archetypes of a pack's: one that goes off with more power than there is and after longer than anybody waits, one that throws it as far as
+    a number goes, and one that gives and hurts beside another's. A cube whose block of the last two is changed for one of the first has nothing
+    left of what they gave it; one that is thrown is somewhere; one that is lit counts from as far as an int goes."""
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {
+            "x/sulfur_cube_archetype/a.json": {**LOGIN_CUBE, "items": ["stone"]},
+            "x/sulfur_cube_archetype/b.json": {**LOGIN_CUBE, "items": ["stone"], "attribute_modifiers": [
+                {"attribute": "bounciness", "id": "x:b", "amount": 0.125, "operation": "add_value"}], "knockback_modifiers": {"horizontal_power": 3e38, "vertical_power": -3e38}},
+            "x/sulfur_cube_archetype/c.json": {**LOGIN_CUBE, "items": ["dirt"], "attribute_modifiers": [], "contact_damage": {
+                "damage_type": "cactus", "attribute_to_source": True, "amount": {"type": "uniform", "min_inclusive": 1, "max_exclusive": 2}},
+                "explosion": {"power": 2147483647, "causes_fire": False, "fuse": 2147483647}}})
+        a, _ = _login_in(w)
+        x, y, z = (int(v) for v in SPAWN)
+        ball = "@e[tag=ball,limit=1]"
+
+        def value(what: str) -> float:
+            return float(said_one(a, f"attribute {ball} minecraft:{what} get")["with"][2])
+        _mob(a, "kSulfurCube", f'summon sulfur_cube {x + 5} {y} {z} {{Size:1,NoAI:1b,Tags:[ball],equipment:{{body:{{id:"minecraft:stone"}}}}}}')
+        settle(a, ticks=4)
+        jars = 0.6      # (minecraft:slow_bouncy, which stone is of as well)
+        assert value("scale") == 2.0 and abs(value("bounciness") - (jars + 0.125)) < 1e-6, (value("scale"), value("bounciness"))
+        for _ in range(3):
+            run_command(a, f"damage {ball} 1 player_attack by @s")
+        assert "nan" not in _entity_tag(a, ball, "Pos").lower(), _entity_tag(a, ball, "Pos")
+        for _ in range(2):      # (what it leaves behind has its tag)
+            run_command(a, "kill @e[type=!player]")
+            settle(a, ticks=25)
+        assert not of_type(a, "kSulfurCube"), a.entities
+        _mob(a, "kSulfurCube", f'summon sulfur_cube {x + 5} {y} {z} {{Size:1,Tags:[ball],equipment:{{body:{{id:"minecraft:stone"}}}}}}')
+        settle(a, ticks=4)
+        run_command(a, f"data merge entity {ball} {{equipment:{{body:{{id:dirt}}}}}}")      # (/item puts nothing where there is a block)
+        settle(a, ticks=4)
+        assert value("scale") == 1.0, value("scale")
+        for what, given in (("scale", "x:larger"), ("bounciness", "x:b"), ("bounciness", "slow_bouncy_add_bounciness"), ("knockback_resistance", "slow_bouncy_add_knockback_resistance")):
+            said = json.dumps(run_command(a, f"attribute {ball} {what} modifier value get {given}")["said"])
+            assert "commands.attribute.failed.no_modifier" in said, (given, said)
+        run_command(a, f"damage {ball} 1 minecraft:in_fire")
+        settle(a, ticks=5)
+        fuse = int(_entity_tag(a, ball, "fuse"))
+        assert 2147483647 - 40 < fuse < 2147483647, fuse
+        # Behind its last tick it goes off, and the server is there still.
+        run_command(a, "gamerule mob_griefing false")
+        run_command(a, "tp @s ~ ~ ~400")
+        run_command(a, f"data merge entity {ball} {{fuse:1}}")
+        settle(a, ticks=10)
+        assert "argument.entity.notfound.entity" in json.dumps(run_command(a, f"data get entity {ball} fuse")["said"])
+        w.stop()
+
+
+@test()
+def login_whoever_is_made_is_what_there_is():
+    """Wolves that nothing brings here: no pack of them is of one kind, and each is the first there is. A tadpole that grows up is the frog that comes
+    here; a calf is what one of its parents is; and a /reload, whatever has been written into the files meanwhile, changes none of it."""
+    with _PacksWorld() as w:
+        never = [{"priority": 9, "condition": {"type": "biome", "biomes": "desert"}}]
+        files = {**LOGIN_ONE_OF_EACH, "minecraft/wolf_variant/pale.json": {"assets": _GROUND_LOOKS, "baby_assets": _GROUND_LOOKS, "spawn_conditions": never}}
+        _ground_pack(w.path, "p", files)
+        a, _ = _login_in(w)
+        x, y, z = (int(v) for v in SPAWN)
+        for _ in range(3):
+            _mob(a, "kWolf", f"summon wolf {x + 2} {y} {z + 2}")
+            assert _entity_tag(a, "@e[type=wolf,limit=1]", "variant") == '"minecraft:pale"'
+            run_command(a, "kill @e[type=wolf]")
+        run_command(a, f"summon tadpole {x + 2} {y} {z + 2} {{Age:23999}}")
+        settle(a, ticks=5)
+        assert _entity_tag(a, "@e[type=frog,limit=1]", "variant") == '"x:mine"'
+        run_command(a, "kill @e[type=!player]")
+        for side in (0, 1):
+            run_command(a, f'summon cow {x + 3 + side} {y} {z + 2} {{variant:"x:mine",sound_variant:"x:mine",InLove:600}}')
+        for _ in range(60):
+            settle(a, ticks=10)
+            if len(of_type(a, "kCow")) == 3:
+                break
+        assert _entity_tag(a, "@e[type=cow,nbt={ForcedAge:0},limit=1,sort=random]", "variant") == '"x:mine"' and len(of_type(a, "kCow")) == 3
+        kinds = {_entity_tag(a, _by_uuid(e), "variant") for e in of_type(a, "kCow").values()}
+        assert kinds == {'"x:mine"'}, kinds
+        _ground_pack(w.path, "p", {"x/cow_variant/other.json": {**LOGIN_COW, "spawn_conditions": [{"priority": 99}]}, "x/instrument/mine.json": {}})
+        _ground_read(a)
+        run_command(a, "kill @e[type=!player]", 25)
+        _mob(a, "kCow", f"summon cow {x + 2} {y} {z + 2}")
+        assert _entity_tag(a, "@e[type=cow,limit=1]", "variant") == '"x:mine"'
+        w.stop()
+
+
+@test()
+def login_a_song_goes_with_its_pack():
+    """A jukebox plays a pack's song as the server stops. Without the pack it has the disc still, which has no song any more, and nothing plays."""
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {"x/jukebox_song/long.json": {**LOGIN_ONE_OF_EACH["x/jukebox_song/mine.json"], "length_in_seconds": 1000}})
+        a, _ = _login_in(w)
+        x, y, z = (int(v) for v in SPAWN)
+        box = f"{x + 2} {y} {z}"
+        setblock(a, (x + 2, y, z), "jukebox")
+        run_command(a, f'item replace block {box} container.0 with music_disc_13[jukebox_playable="x:long"]')
+        settle(a)
+        assert "nothing_found" not in json.dumps(run_command(a, f"data get block {box} ticks_since_song_started")["said"])
+        w.stop()
+        shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
+        a, _ = _login_in(w)
+        settle(a, ticks=10)
+        said = json.dumps(run_command(a, f"data get block {box} RecordItem")["said"])
+        assert "music_disc_13" in said and "x:long" not in said, said
+        assert not [e for e in a.level_events if e[0] == 1010], a.level_events
         w.stop()
 
 
@@ -249,6 +358,20 @@ def login_what_is_played_is_as_the_files_say():
             assert [s[0] for s in a.entity_sounds[heard:]] == (["x:horn"] if not again else []) and len(b.entity_sounds) == own, a.entity_sounds[heard:]
             assert _entity_tag(a, "Bob", 'SelectedItem.components."minecraft:damage"') == "2", again
         assert ("minecraft:goat_horn", 25) in b.cooldowns, b.cooldowns
+
+        # One that breaks as it is played is gone by the time that something is not to be used again: the next one plays at once.
+        run_command(a, "clear Bob")
+        settle(a, b, ticks=30)
+        for slot in ("weapon.mainhand", "weapon.offhand"):
+            run_command(a, f'item replace entity Bob {slot} with goat_horn[instrument="x:mine",max_damage=1,max_stack_size=1]')
+        settle(a, b)
+        heard, mark = len(a.entity_sounds), len(b.cooldowns)
+        use(b, 5, 0.0, 0.0, 0)
+        settle(a, b, ticks=3)
+        use(b, 6, 0.0, 0.0, 1)
+        settle(a, b, ticks=3)
+        assert [s[0] for s in a.entity_sounds[heard:]] == ["x:horn"] * 2, a.entity_sounds[heard:]
+        assert {name for name, ticks in b.cooldowns[mark:] if ticks} == {"minecraft:air"}, b.cooldowns[mark:]
         w.stop()
 
 

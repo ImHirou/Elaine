@@ -176,6 +176,10 @@ TEST_F(PackVoices, ASoundThatIsWrittenOutHasANumber) {
     EXPECT_EQ(proto::sound_range(grown.ambient, 3.0f), 48.0);
     EXPECT_EQ(proto::sound_range(grown.step, 3.0f), 100.5);
     EXPECT_EQ(proto::sound_range(snd::kEntityPigAmbient, 0.4f), 16.0);
+    // (Only one that says it may reach further than how loud it is.)
+    EXPECT_TRUE(proto::sound_reaches_as_it_says(grown.step));
+    EXPECT_FALSE(proto::sound_reaches_as_it_says(grown.ambient));
+    EXPECT_FALSE(proto::sound_reaches_as_it_says(snd::kEntityPigAmbient));
     // ClientboundSoundPacket, ClientboundSoundEntityPacket: a holder of 0, the name, whether there is a range, the range.
     const std::vector<u8> at = bytes(proto::cb::Sound{grown.ambient, 6, 1.0, 2.0, 3.0, 1.0f, 1.0f, 7});
     std::vector<u8> want{0, 7, 'x', ':', 'g', 'r', 'o', 'w', 'l', 0, 6};
@@ -190,6 +194,20 @@ TEST_F(PackVoices, ASoundThatIsWrittenOutHasANumber) {
     EXPECT_NE(
         told(reg::cow_sound_variant::kRegistry, reg::cow_sound_variant::kCount).find("ambient_sound:{sound_id:\"x:growl\"}"),
         std::string::npos);
+}
+
+// A written sound's name goes to all who hear it, each time: it has an end.
+TEST_F(PackVoices, ANameHasAnEnd) {
+    const auto cow = [](usize length) {
+        return "{\"ambient_sound\":{\"sound_id\":\"x:" + std::string(length - 2, 'a') +
+               "\"},\"hurt_sound\":\"entity.cow.hurt\",\"death_sound\":\"entity.cow.death\",\"step_sound\":\"entity.cow.step\"}";
+    };
+    put("a", {"x/cow_sound_variant/a.json=" + cow(256), "x/cow_sound_variant/b.json=" + cow(257)});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 1u) << testing::PrintToString(wrong);
+    EXPECT_TRUE(wrong.begin()->first.ends_with("x:b")) << wrong.begin()->first;
+    ASSERT_EQ(proto::written_sounds.size(), 1u);
+    EXPECT_EQ(proto::written_sounds[0].name.size(), 256u);
 }
 
 // What has a voice whose file is wrong sounds like any other of its kind.
