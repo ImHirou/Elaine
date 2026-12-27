@@ -205,6 +205,6 @@ def _clouds(j) -> str:
 
 def emit(j) -> str:
     return (_clouds(j) +
-            j.ids("kAvoids", j.tag("block", "happy_ghast_avoids"), "BlockTags.HAPPY_GHAST_AVOIDS: what a happy ghast flies around") +
-            j.ids("kFollowable", j.tag("entity_type", "followable_friendly_mobs"),
+            j.set("kAvoids", "block", "happy_ghast_avoids", "BlockTags.HAPPY_GHAST_AVOIDS: what a happy ghast flies around") +
+            j.set("kFollowable", "entity_type", "followable_friendly_mobs",
                   "EntityTypeTags.FOLLOWABLE_FRIENDLY_MOBS: whom a ghastling follows"))

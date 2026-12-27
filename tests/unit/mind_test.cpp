@@ -20,6 +20,7 @@
 #include "world/block.hpp"
 #include "world/dimension.hpp"
 
+#include "members.hpp"
 #include "states.hpp"
 
 using namespace world;
@@ -414,7 +415,7 @@ TEST(Mind, ALandPlaceAwayIsMovedUpOutOfTheGround) {
 
 // BlockTags.HOGLIN_REPELLENTS, as the generator read it: what a hoglin's sensor looks for (mob_hoglins.cpp).
 TEST(Mind, AHoglinIsRepelledByFourBlocks) {
-    const std::vector<u32> had(std::begin(proto::gen::mobs::kHoglinRepellents), std::end(proto::gen::mobs::kHoglinRepellents));
+    const std::vector<u32> had = members_of(proto::gen::mobs::kHoglinRepellents);
     std::vector<u32> want;
     for (const world::BlockState s : {blk::kWarpedFungus, blk::kPottedWarpedFungus, blk::kNetherPortal, blk::kRespawnAnchor})
         want.push_back(block_of(s));

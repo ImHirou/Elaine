@@ -53,10 +53,6 @@ BlockPos step(BlockPos p, u32 dir) { return {p.x + world::kStepX[dir], p.y + wor
 bool same(BlockPos a, BlockPos b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 i32 manhattan(BlockPos a, BlockPos b) { return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z); }
 
-template <usize N>
-bool one_of(const unsigned short (&blocks)[N], BlockState state) {  // (block ids, in order)
-    return std::binary_search(std::begin(blocks), std::end(blocks), static_cast<unsigned short>(world::block_of(state)));
-}
 bool is_block(BlockState state, u32 default_state) {
     return world::block_of(state) == world::block_of(static_cast<BlockState>(default_state));
 }
@@ -100,8 +96,7 @@ struct Game::Sculk {
         // Round a corner, not through the block that makes it.
         if (manhattan(source, p) == 2 && g.face_sturdy_at(step(source, world::opposite(face)), face)) return false;
         if (world::fluid_of(existing) && !world::holds_water_source(existing)) return false;
-        if (const u32 kind = world::block_info_of(existing).kind; kind == block_kind::kFire || kind == block_kind::kSoulFire)
-            return false;  // #fire
+        if (world::is(existing, world::tag::block::kFire)) return false;
         if (!world::is_replaceable(existing) && !world::is_air(existing) && !is_vein(existing) &&
             !(is_block(existing, gen::block::kWater) && world::holds_water_source(existing)))
             return false;
@@ -190,7 +185,7 @@ struct Game::Sculk {
                 for (i32 y = p.y; y <= p.y + 2 && inhibitors < 3; ++y)
                     for (i32 z = p.z - 4; z <= p.z + 4 && inhibitors < 3; ++z)
                         for (i32 x = p.x - 4; x <= p.x + 4 && inhibitors < 3; ++x)
-                            inhibitors += one_of(gen::sculk::kGrowthInhibitors, at({x, y, z}));
+                            inhibitors += world::is(at({x, y, z}), gen::sculk::kGrowthInhibitors);
                 can_grow = inhibitors <= 2;
             }
         }
@@ -229,7 +224,7 @@ struct Game::Sculk {
             if (!has_face(state, support)) continue;
             const BlockPos on = step(p, support);
             const BlockState was = at(on);
-            if (!one_of(gen::sculk::kReplaceable, was)) continue;
+            if (!world::is(was, gen::sculk::kReplaceable)) continue;
             g.set_block(on, static_cast<BlockState>(gen::block::kSculk));
             // Block.pushEntitiesUp: of what was lower than a whole block (soul sand, mud).
             bool dynamic = false;
@@ -291,7 +286,7 @@ struct Game::Sculk {
             // SculkVeinBlock.hasSubstrateAccess
             bool access = false;
             for (u32 dir = 0; dir < 6 && !access; ++dir)
-                access = has_face(state, dir) && one_of(gen::sculk::kReplaceable, at(step(to, dir)));
+                access = has_face(state, dir) && world::is(at(step(to, dir)), gen::sculk::kReplaceable);
             if (access) break;
         }
         if (same(found, p)) return false;

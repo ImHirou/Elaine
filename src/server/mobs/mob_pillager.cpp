@@ -76,7 +76,7 @@ struct ClassCode<Pillager> {
     static void charging(Game& g, u32 row, bool charging) { g.ents_.set_shown(row, ed::pillager::kIsChargingCrossbow, charging); }
     static bool non_melee(const Game&, u32, const ItemStack& stack) { return stack.item() == gen::item::kCrossbow; }
 
-    static std::span<const unsigned short> preferred_weapon(const Game&, u32) { return mobs::raiders::kPillagerPreferredWeapons; }
+    static std::optional<gen::tag::Item> preferred_weapon(const Game&, u32) { return mobs::raiders::kPillagerPreferredWeapons; }
 
     // pickUpItem: "itemStack.getItem() instanceof BannerItem" - as a raider does, and any mob.
     static bool pick_up(Game& g, u32 slot, u32 lies) {

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "../members.hpp"
 #include "../states.hpp"
 #include "ai/brain.hpp"
 #include "world/block.hpp"
@@ -128,9 +129,9 @@ TEST(Axolotl, IdlesByAGateThatTriesAll) {
 
 // data/minecraft/tags/entity_type/axolotl_always_hostiles.json and axolotl_hunt_targets.json.
 TEST(Axolotl, IsAfterWhatHuntsAndWhatSwims) {
-    EXPECT_EQ(std::vector<u32>(std::begin(mobs::axolotl::kAlwaysHostiles), std::end(mobs::axolotl::kAlwaysHostiles)),
+    EXPECT_EQ(members_of(mobs::axolotl::kAlwaysHostiles),
               sorted({entity_type::kDrowned, entity_type::kGuardian, entity_type::kElderGuardian}));
-    EXPECT_EQ(std::vector<u32>(std::begin(mobs::axolotl::kHuntTargets), std::end(mobs::axolotl::kHuntTargets)),
+    EXPECT_EQ(members_of(mobs::axolotl::kHuntTargets),
               sorted({entity_type::kTropicalFish, entity_type::kPufferfish, entity_type::kSalmon, entity_type::kCod,
                       entity_type::kSquid, entity_type::kGlowSquid, entity_type::kTadpole}));
 }
@@ -166,8 +167,7 @@ TEST(Axolotl, SpawnsOverClayInLushCaves) {
     EXPECT_TRUE(type.flags & sp::kNatural);
     EXPECT_EQ(type.category, sp::kAxolotls);
     EXPECT_EQ(type.placement, sp::kInWater);
-    ASSERT_EQ(type.on_count, 1);
-    EXPECT_EQ(sp::kBlocks[type.on], world::block_of(state_of("minecraft:clay")));
+    EXPECT_EQ(members_of(type.on), std::vector<u32>{world::block_of(state_of("minecraft:clay"))});
     u32 lists = 0;
     for (u32 b = 0; b < biome::kCount; ++b) {
         const sp::List& list = sp::kSpawns[b][sp::kAxolotls];

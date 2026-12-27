@@ -1475,7 +1475,7 @@ bool Game::banner_stands(MapData::Banner& banner) const {
 // map's. A stack that names no map does nothing, and an arm swings.
 Game::Used Game::use_map(const ItemStack& held, BlockPos pos) {
     MapData::Banner banner;
-    if (!banner_kind(world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind)) return Used::kPass;
+    if (!world::is(world_.block(pos.x, pos.y, pos.z), world::tag::block::kBanners)) return Used::kPass;
     const i32 number = map_number_of(held);
     if (number < 0 || number > shared_.last_map()) return Used::kSuccess;
     const u32 id = static_cast<u32>(number);
@@ -1755,11 +1755,9 @@ void Game::leave_maps(u32 pi, bool crossing) {
 
 // ItemTags.MAP_INVISIBILITY_EQUIPMENT on any slot that is no hand.
 bool Game::hides_from_maps(u32 pi) const {
-    const gen::loot::ItemSet& hiding = gen::loot::kItemSets[gen::loot::kHidesFromMaps];
-    const u16* const first = gen::loot::kSetItems.data() + hiding.first;
     for (const u32 slot : {inv::kFeet, inv::kLegs, inv::kChest, inv::kHead, inv::kBody, inv::kSaddle}) {
         const ItemStack& worn = players_[pi].menu.inv.items[slot];
-        if (!worn.empty() && std::binary_search(first, first + hiding.n, static_cast<u16>(worn.item()))) return true;
+        if (!worn.empty() && gen::tag::has(gen::loot::kHidesFromMaps, worn.item())) return true;
     }
     return false;
 }

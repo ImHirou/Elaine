@@ -232,7 +232,7 @@ i32 Game::beacon_levels(BlockPos pos) const {
         if (y < world_.min_y()) break;
         for (i32 x = pos.x - step; x <= pos.x + step; ++x)
             for (i32 z = pos.z - step; z <= pos.z + step; ++z)
-                if (!tagged(gen::beacon::kBase, world_.block(x, y, z))) return levels;
+                if (!world::is(world_.block(x, y, z), gen::beacon::kBase)) return levels;
         levels = step;
     }
     return levels;

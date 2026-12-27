@@ -186,7 +186,7 @@ void Game::lay_disk(u32 row, const combat::Disk& disk, u32 level) {
 // (`unobstructed`: Level.isUnobstructed of a whole block).
 bool Game::freezes_over(BlockPos pos) const {
     if (world_.block(pos.x, pos.y, pos.z) != static_cast<BlockState>(gen::block::kWater)) return false;
-    if (!world::is_air(world_.block(pos.x, pos.y + 1, pos.z))) return false;
+    if (!world::is(world_.block(pos.x, pos.y + 1, pos.z), gen::combat::kIcedUnder)) return false;
     static constexpr world::Box kWhole[1] = {{{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}}};
     const double origin[3] = {static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z)};
     return !anybody_in(kWhole, origin);

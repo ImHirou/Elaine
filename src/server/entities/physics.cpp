@@ -815,7 +815,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // bears a strider).
     // And of any mob that may: it takes up what lies by it.
     if (UNLIKELY(mind != nullptr) && LIKELY(has_.think) &&
-        UNLIKELY(picks || own_code.after || mobs::kMobs[mobs::kMobOf[mind->type]].burns ||
+        UNLIKELY(picks || own_code.after || base::among(mobs::kBurnInDaylight, mind->type) ||
                  (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
                   (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse |
                    mobs::kClassStrider)))) {

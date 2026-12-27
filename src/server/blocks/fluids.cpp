@@ -344,12 +344,7 @@ namespace {
 // 1: bubbles rise over it (#enables_bubble_column_push_up: soul sand); 2: they drag down
 // (#enables_bubble_column_drag_down: magma); 0: neither.
 u32 makes_bubbles(BlockState s) {
-    const u32 block = world::block_of(s);
-    for (const u16 b : gen::bubbles::kPushUp)
-        if (b == block) return 1;
-    for (const u16 b : gen::bubbles::kDragDown)
-        if (b == block) return 2;
-    return 0;
+    return world::is(s, gen::bubbles::kPushUp) ? 1 : world::is(s, gen::bubbles::kDragDown) ? 2 : 0;
 }
 
 }  // namespace
@@ -357,7 +352,8 @@ u32 makes_bubbles(BlockState s) {
 // LiquidBlock.shouldBubbleColumnOccupy: a source of water (#bubble_column_can_occupy), which fills
 // its block.
 bool Game::bubbles_occupy(BlockState state) {
-    return world::block_info_of(state).kind == block_kind::kLiquid && world::holds_water_source(state);
+    return world::block_info_of(state).kind == block_kind::kLiquid && world::fluid_source(world::fluid_of(state)) &&
+           world::fluid_is(state, world::tag::fluid::kBubbleColumnCanOccupy);
 }
 
 // BubbleColumnBlock.canOccupy: more of the column, or such a source.

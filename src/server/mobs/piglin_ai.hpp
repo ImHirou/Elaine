@@ -99,7 +99,7 @@ struct ClassCode<Piglin> {
     static bool interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used);
     static Answer wants(const Game& g, u32 row, const ItemStack& stack);
     static Answer replaces(const Game& g, u32 row, const ItemStack& found, const ItemStack& current, u32 slot);
-    static std::span<const unsigned short> preferred_weapon(const Game& g, u32 row);
+    static std::optional<proto::gen::tag::Item> preferred_weapon(const Game& g, u32 row);
     static bool pick_up(Game& g, u32 slot, u32 lies);
     static std::span<const ItemStack> inventory(const Game& g, u32 row);
     static std::span<ItemStack> slots(Game& g, u32 row);

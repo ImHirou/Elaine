@@ -57,11 +57,12 @@ IN_PLACE = {
     "fluid::kFlags",
     "state::kFlags", "state::kHooks", "state::kRandom", "state::kRedstone", "state::kConnect", "state::kWallAbove", "state::kSupportBytes",
     "state::kGrow", "state::kHolds", "state::kTree", "state::kStand", "state::kFluidFacts",
-    "fire::kOdds", "kItems", "mining::kBlockSets",
-    "physics::kState", "physics::kMaterials",
-    "spawning::kState",
-    "path::kState", "path::kFloor", "path::kWalk",
-    "combat::kTypeSets", "damage::kEntity", "riding::kRows", "game_event::kRows",
+    "fire::kOdds", "mining::kBlockSets",
+    "physics::kTagged", "physics::kSuffocating",
+    "spawning::kState", "spawning::kEmptyIfDry",
+    "path::kState", "path::kWalk",
+    "combat::kTypeSets", "combat::kBurstImmune", "combat::kStruckBlocks", "combat::kQuickGround", "damage::kEntity", "effect::kImmune", "effect::kPotions", "riding::kRows", "game_event::kRows",
+    "tag::block::kSets", "tag::item::kSets", "tag::entity_type::kSets", "tag::fluid::kSets", "tag::point_of_interest_type::kSets",
     "worldgen::kHeightmaps", "worldgen::kStateFacts", "worldgen::feature::kStateSetsFile",
 }
 
@@ -138,14 +139,14 @@ class Live:
         text = "\n".join(out)
         return text.replace("#pragma once\n", '#pragma once\n\n#include "base/rows.hpp"\n', 1) if bases else text
 
-    def definitions(self, head: str, ns_ident) -> dict[str, str]:
-        """live_tables.inc, and live_by_entry.inc: how many rows each has to have."""
+    def definitions(self, head: str, ns_ident, more: list[tuple[str, str]] = ()) -> dict[str, str]:
+        """live_tables.inc, and live_by_entry.inc: how many rows each has to have. `more`: definitions of who makes his own (gen_tags.py)."""
         if missing := sorted((set(BASES) | LONGER | IN_PLACE) - set(self.found)):
             raise SystemExit(f"mcgen: gen_live names tables that no header has: {', '.join(missing)}")
         head = head.replace("#pragma once\n", "")
         tables = [head, "// What the headers declare and a data pack may change (tools/mcgen/gen_live.py): for proto/live.cpp.\n"]
         tables += [f'#include "{header}"\n' for header in sorted({header for header, _ in self.found.values()})]
-        tables += ["\n", *(self.found[t][1] for t in sorted(self.found))]
+        tables += ["\n", *(self.found[t][1] for t in sorted(self.found)), *(text for _, text in more)]
         rows = [head, "// The tables by an entry's number (proto/live.hpp, ByEntry): the name, how many rows it has, the registry, how many rows an\n"
                       "// entry has, and how many stand ahead of the first.\n"]
         rows += [f'    {{"{t}", &{t}.count, reg::{ns_ident(BASES[t][0])}::kRegistry, {BASES[t][1]}, {BASES[t][2]}}},\n' for t in sorted(BASES)]

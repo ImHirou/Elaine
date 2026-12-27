@@ -38,7 +38,7 @@ namespace events = proto::gen::game_event;
 
 namespace {
 
-bool stops_vibrations(BlockState s) { return events::in(events::kOccludes, world::block_of(s)); }
+bool stops_vibrations(BlockState s) { return base::among(events::kOccludes, world::block_of(s)); }
 
 // The blocks a line passes: most of them are in the chunk the last one was in.
 struct Cells {
@@ -241,7 +241,7 @@ bool Game::vibration_audible(u8 flags, u32 who, BlockState state) const {
         if ((flags & events::kIgnoredSneaking) && steps_carefully(who)) return false;
         if (dampens_vibrations(who)) return false;
     }
-    return state == world::Section::kNoState || !events::in(events::kDampens, world::block_of(state));
+    return state == world::Section::kNoState || !base::among(events::kDampens, world::block_of(state));
 }
 
 // User.isValidVibration, of a player who does carefully what is not heard then: "if (canTriggerAvoidVibration() && sourceEntity
@@ -284,7 +284,7 @@ bool Game::steps_carefully(u32 row) const {
 // Entity.dampensVibrations: a warden, and an item of wool that lies about (ItemEntity: "getItem().is(DAMPENS_VIBRATIONS)").
 bool Game::dampens_vibrations(u32 row) const {
     if (UNLIKELY(ents_.type[row] == entity_type::kWarden)) return true;
-    return UNLIKELY(ents_.type[row] == entity_type::kItem) && events::in(events::kDampensItem, ents_.item[row].item());
+    return UNLIKELY(ents_.type[row] == entity_type::kItem) && base::among(events::kDampensItem, ents_.item[row].item());
 }
 
 // "(float) origin.distanceTo(dest)": from where it was to the middle of who hears it.

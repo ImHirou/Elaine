@@ -65,11 +65,9 @@ BlockState with_state(BlockState s, u32 state) {
     return static_cast<BlockState>(s + (state - awakeness(s)) * heart::kCreaking_heart_stateStride);
 }
 
-// "state.is(BlockTags.PALE_OAK_LOGS)" (gen::creaking::kPaleOakLogs: gen.py holds them to being blocks of an axis alone).
-bool pale_oak_log(BlockState s) {
-    const u32 block = world::block_of(s);
-    return std::find(std::begin(logs::kPaleOakLogs), std::end(logs::kPaleOakLogs), block) != std::end(logs::kPaleOakLogs);
-}
+bool pale_oak_log(BlockState s) { return world::is(s, logs::kPaleOakLogs); }
+// "...&& neighbour.getValue(AXIS) == axis". (A block of that tag that has no axis is a crash in vanilla: here it is no log.)
+bool lies_along(BlockState log, u32 axis) { return world::property_value(log, "axis") == axis; }
 
 // MultifaceBlock.hasFace, of a clump of resin: down, east, north, south, up, waterlogged, west - a face that is there is `true`.
 bool has_clump(BlockState s, const BlockInfo& resin, u32 dir) {
@@ -110,7 +108,7 @@ bool Game::heart_has_logs(BlockState state, BlockPos pos) const {
     const u32 axis = axis_of(state);
     for (const u32 dir : kEnds[axis]) {
         const BlockState at = state_for_client(step(pos, dir));
-        if (!pale_oak_log(at) || offset_of(at) != axis) return false;
+        if (!pale_oak_log(at) || !lies_along(at, axis)) return false;
     }
     return true;
 }
@@ -403,7 +401,7 @@ u32 Game::spawn_protector(BlockPos pos) {
             const BlockState on = state_for_client(at);
             bool dynamic = false;
             // (Of a block whose shape is its block entity's - what a piston moves, a shulker box's lid -: what the tables have.)
-            if (world::collision_boxes(above, dynamic).empty() && world::block_info_of(on).kind != block_kind::kLeaves &&
+            if (world::collision_boxes(above, dynamic).empty() && !world::is(on, world::tag::block::kLeaves) &&
                 world::collision_face_full(on, world::kUp)) {
                 ++at.y;
                 return true;

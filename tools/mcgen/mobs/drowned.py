@@ -111,5 +111,5 @@ CLASSES = {
 
 
 def emit(j) -> str:
-    return j.ids("kPreferredWeapons", j.tag("item", "drowned_preferred_weapons"),
+    return j.set("kPreferredWeapons", "item", "drowned_preferred_weapons",
                  "Drowned.getPreferredWeaponType: ItemTags.DROWNED_PREFERRED_WEAPONS (server/mobs/pickup.cpp)")

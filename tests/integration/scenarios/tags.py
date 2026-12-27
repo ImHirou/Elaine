@@ -144,3 +144,118 @@ def tags_change_what_the_jars_loot_tables_draw(srv: Server):
     shutil.rmtree(os.path.join(srv.world, "datapacks", "p"))
     _tags_read(a)
     assert disc() == set()
+
+
+TAGS_BLOCKS = {
+    "minecraft:block/snow": ["stone"], "minecraft:block/supports_crops": ["stone"], "minecraft:block/walls": ["oak_fence"],
+    "minecraft:block/supports_sugar_cane": ["stone"]}
+
+
+@test()
+def tags_change_what_blocks_ask_of_one_another(srv: Server):
+    """What a block asks of the one beside it goes by the packs' tags from the reload on, in a chunk that has been there all along: grass is snowy
+    under what is #snow, wheat and sugar cane stay on what holds them, bars reach for what is one of #walls. With the pack gone it is as before."""
+    a = _packs_op(srv)
+    run_command(a, "gamemode creative")
+
+    def asks() -> dict:
+        run_command(a, "fill 0 -58 0 12 -54 4 air")
+        run_command(a, "setblock 0 -58 2 grass_block")
+        run_command(a, "setblock 0 -57 2 stone")            # (it is looked at as what is over it changes)
+        run_command(a, "setblock 3 -58 2 stone")
+        run_command(a, "setblock 3 -57 2 wheat")
+        run_command(a, "setblock 4 -57 2 glass")            # (...and this as what is beside it does: a crop that cannot stay breaks)
+        run_command(a, "setblock 6 -58 2 stone")
+        run_command(a, "setblock 7 -58 2 water")
+        run_command(a, "setblock 6 -57 2 sugar_cane")
+        run_command(a, "setblock 5 -57 2 glass")
+        settle(a, ticks=6)     # (a cane that cannot stay goes with a tick of its own)
+        run_command(a, "setblock 9 -58 2 iron_bars")
+        run_command(a, "setblock 10 -58 2 oak_fence")
+        return {what: _tags_holds(a, f"block {at}") for what, at in (
+            ("snowy", "0 -58 2 grass_block[snowy=true]"), ("wheat", "3 -57 2 wheat"), ("cane", "6 -57 2 sugar_cane"),
+            ("bars", "9 -58 2 iron_bars[east=true]"))}
+
+    jars, packs = dict.fromkeys(("snowy", "wheat", "cane", "bars"), False), dict.fromkeys(("snowy", "wheat", "cane", "bars"), True)
+    assert asks() == jars
+    _tags_pack(srv.world, "p", TAGS_BLOCKS)
+    _tags_read(a)
+    assert asks() == packs
+    shutil.rmtree(os.path.join(srv.world, "datapacks", "p"))
+    _tags_read(a)
+    assert asks() == jars
+
+
+@test()
+def tags_change_what_mobs_and_what_hurts_them_ask(srv: Server):
+    """A pig that a pack has among #inverted_healing_and_harm is hurt by what heals; a cow eats what is #cow_food, and wheat no more where the pack
+    says so; and a tag that is gone - of a file that names what is not there - has nobody in it."""
+    a = _packs_op(srv)
+    run_command(a, "gamemode creative")
+    cow = _mob(a, "kCow", 'summon cow 3 -60 3 {' + NO_SPEED + ',Tags:["cow"]}')
+    _mob(a, "kPig", 'summon pig 6 -60 3 {' + NO_SPEED + ',Tags:["pig"]}')
+
+    def loves(item: str) -> bool:
+        run_command(a, "data merge entity @e[tag=cow,limit=1] {InLove:0}")
+        run_command(a, f"item replace entity @s weapon.mainhand with {item}")
+        _use_on(a, cow, None)
+        return _entity_tag(a, "@e[tag=cow,limit=1]", "InLove") != "0"
+
+    def healed() -> float:
+        run_command(a, "data merge entity @e[tag=pig,limit=1] {Health:5f}")
+        run_command(a, "effect give @e[tag=pig] instant_health 1 0")
+        settle(a, ticks=3)
+        return float(_entity_tag(a, "@e[tag=pig,limit=1]", "Health").rstrip("f"))
+
+    assert (loves("wheat"), loves("stick"), healed()) == (True, False, 9.0)
+    _tags_pack(srv.world, "p", {"minecraft:item/cow_food": {"values": ["stick"], "replace": True}, "minecraft:entity_type/inverted_healing_and_harm": ["pig"]})
+    _tags_read(a)
+    assert (loves("wheat"), loves("stick")) == (False, True)
+    run_command(a, "data merge entity @e[tag=pig,limit=1] {Health:8f}")
+    run_command(a, "effect give @e[tag=pig] instant_health 1 0")
+    settle(a, ticks=3)
+    assert _entity_tag(a, "@e[tag=pig,limit=1]", "Health") == "2.0f"
+    _tags_pack(srv.world, "p", {"minecraft:item/cow_food": ["x:none"]})
+    _tags_read(a)
+    assert (loves("wheat"), loves("stick"), healed()) == (False, False, 9.0)
+    shutil.rmtree(os.path.join(srv.world, "datapacks", "p"))
+    _tags_read(a)
+    assert (loves("wheat"), loves("stick"), healed()) == (True, False, 9.0)
+
+
+@test()
+def tags_change_what_an_enchantment_goes_on():
+    """`/enchant` puts sharpness on a stick where #enchantable/sharp_weapon has one, and on no sword where that has none; so for an enchantment of a pack's that
+    names a tag of its own, which is read once and goes by what the tag holds now. A curse is what #curse says."""
+    sharp = {"x/enchantment/edge.json": {
+        "description": "edge", "supported_items": "#x:mine", "weight": 1, "max_level": 1, "min_cost": {"base": 1, "per_level_above_first": 1},
+        "max_cost": {"base": 9, "per_level_above_first": 1}, "anvil_cost": 1, "slots": ["mainhand"]}}
+    with _PacksWorld() as w:
+        _tags_pack(w.path, "p", {"x:item/mine": ["stick"]}, **sharp)
+        srv = w.start()
+        a = _packs_op(srv)
+
+        def takes(item: str, enchantment: str) -> dict | None:
+            run_command(a, f"item replace entity @s weapon.mainhand with {item}")
+            said = said_one(a, f"enchant @s {enchantment}")
+            return None if said["with"][0].get("translate") == "commands.enchant.failed.incompatible" or said.get("color") == "red" else said
+
+        assert takes("stick", "x:edge") and not takes("diamond_sword", "x:edge")
+        assert takes("diamond_sword", "sharpness")["with"][0]["color"] == "gray" and not takes("stick", "sharpness")
+        _tags_pack(w.path, "p", {"x:item/mine": ["diamond_sword"], "minecraft:item/enchantable/sharp_weapon": {"values": ["stick"], "replace": True},
+                                 "minecraft:enchantment/curse": ["sharpness"]}, **sharp)
+        _tags_read(a)
+        assert takes("diamond_sword", "x:edge") and not takes("stick", "x:edge")
+        assert takes("stick", "sharpness")["with"][0]["color"] == "red" and not takes("diamond_sword", "sharpness")
+
+
+@test()
+def tags_that_items_cannot_be_without_fail_a_reload(srv: Server):
+    """#is_fire is in the components that netherite has by itself: a pack that breaks the tag has the reload fail, and what there was is kept."""
+    a = _packs_op(srv)
+    _tags_pack(srv.world, "p", {"minecraft:damage_type/is_fire": ["x:none"], "x:item/mine": ["stick"]})
+    since = len(srv.read_log())
+    said = _packs_ask(a, "reload", answers=2)
+    assert said[1] == failure(tr("commands.reload.failure")), said
+    assert "Missing tag TagKey[minecraft:damage_type / minecraft:is_fire]" in srv.read_log()[since:]
+    assert _tags_of(a, "x:item/mine") is None and run_command(a, "clear @s #x:mine 0")["said"][0]["color"] == "red"

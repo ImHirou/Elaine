@@ -216,7 +216,7 @@ bool Game::redirect_shot(u32 slot, const double* way, const entity::Ref& owner) 
         ents_.flags[row] |= flag::kNeedsSync;
     }
     own_shot(slot, owner);
-    if (ents_.cold(row)) ents_.make_cold(row).power = 0.1;  // (one with nothing said of it has that)
+    if (hurting_kind(s.kind) && ents_.cold(row)) ents_.make_cold(row).power = 0.1;  // (one with nothing said of it has that)
     return true;
 }
 
@@ -224,7 +224,7 @@ bool Game::redirect_shot(u32 slot, const double* way, const entity::Ref& owner) 
 // is that one's. True: it was, and is not hit besides.
 bool Game::deflect_projectile(u32 pi, u32 row) {
     const u32 slot = ents_.slot[row];
-    if (LIKELY(!is_shot(slot)) || !redirectable_kind(shots_[slot].kind)) return false;
+    if (LIKELY(!is_shot(slot)) || !redirectable(ents_.type[row])) return false;
     double look[3];
     look_of(pi, ents_.yaw[pi], look);
     if (!redirect_shot(slot, look, refer_to(pi))) return false;
@@ -238,7 +238,7 @@ bool Game::deflect_projectile(u32 pi, u32 row) {
 // what it was known to move by itself (MOMENTUM_DEFLECT: "getKnownSpeed().normalize()").
 void Game::shot_redirects(u32 slot, u32 target, const double* momentum) {
     const u32 its = ents_.slot[target];
-    if (LIKELY(!is_shot(its)) || !redirectable_kind(shots_[its].kind)) return;
+    if (LIKELY(!is_shot(its)) || !redirectable(ents_.type[target])) return;
     const u32 owner = shot_owner(slot);
     double way[3] = {0, 0, 0};
     if (momentum) {

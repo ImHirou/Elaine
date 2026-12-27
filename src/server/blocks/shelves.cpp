@@ -56,8 +56,10 @@ constexpr u8 kConnectedLeft[4] = {kRight, kRight, kCenter, kCenter};
 constexpr u8 kDisconnectedRight[4] = {kUnconnected, kRight, kRight, kUnconnected};
 constexpr u8 kDisconnectedLeft[4] = {kUnconnected, kUnconnected, kLeft, kLeft};
 
-// ShelfBlock.isConnectable: a shelf (#wooden_shelves is every block of the class) that is powered.
-bool connectable(BlockState s, const BlockInfo& info) { return info.kind == block_kind::kShelf && shelf_powered(s, info); }
+// ShelfBlock.isConnectable: one of #wooden_shelves that is powered. (What is no shelf has no row to be in.)
+bool connectable(BlockState s, const BlockInfo& info) {
+    return info.kind == block_kind::kShelf && world::is(s, world::tag::block::kWoodenShelves) && shelf_powered(s, info);
+}
 
 // SelectableSlotContainer.getHitSlot, of one row of three: the third of the front that was hit, counted from the
 // left of who looks at it - or none, for a click on another face.

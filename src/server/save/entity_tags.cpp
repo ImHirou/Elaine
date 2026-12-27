@@ -533,7 +533,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.falling_time = number(tag, "Time", 0);
         // "defaultHurtEntities = blockState.is(BlockTags.ANVIL); hurtEntities = input.getBooleanOr("HurtEntities",
         // defaultHurtEntities)"
-        const bool anvil = out.has_falling && world::block_info_of(out.falling).kind == proto::gen::block_kind::kAnvil;
+        const bool anvil = out.has_falling && world::is(out.falling, world::tag::block::kAnvil);
         out.falling_hurts = bool_or(tag, "HurtEntities", anvil);
         out.falling_per_distance = float_or(tag, "FallHurtAmount", 0.0f);
         out.falling_most = number(tag, "FallHurtMax", 40);

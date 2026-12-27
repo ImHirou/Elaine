@@ -4,6 +4,7 @@
 
 #include <span>
 
+#include "../members.hpp"
 #include "server/mobs/goals.hpp"
 #include "world/block.hpp"
 
@@ -64,5 +65,5 @@ TEST(Rabbit, HasTheCoatOfItsBiome) {
     EXPECT_TRUE(server::is_food(rabbit(), it::kCarrot) && server::is_food(rabbit(), it::kDandelion));
     EXPECT_FALSE(server::is_food(rabbit(), it::kWheat));
     EXPECT_TRUE(server::listed(mobs::rabbit::kSupportsCrops, world::block_of(proto::gen::block::kFarmland)));
-    EXPECT_EQ(std::size(mobs::rabbit::kSupportsCrops), 1u);
+    EXPECT_EQ(members_of(mobs::rabbit::kSupportsCrops).size(), 1u);
 }

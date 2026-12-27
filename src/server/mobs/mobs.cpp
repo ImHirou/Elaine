@@ -592,7 +592,7 @@ bool Game::think_at_rest(u32 slot) {
     const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider)) != 0 || own_code.before;
     // (a snow golem's: its snow; an iron golem's: its anger; a camel's: a point of health now and then, and the grass; any
     // mob's that may: what lies by it; a strider's: lava bears it)
-    const bool after = picks || own_code.after || mobs::kMobs[mobs::kMobOf[ents_.type[row]]].burns ||
+    const bool after = picks || own_code.after || base::among(mobs::kBurnInDaylight, ents_.type[row]) ||
                        (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
                                    mobs::kClassAbstractHorse | mobs::kClassStrider)) != 0;
     u32 at = row;
@@ -1288,10 +1288,7 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
     if (source.cause == entity::kNoEntity) return;
     const u32 by = ents_.by_slot(source.cause);
     if (by == kNone || !living(by) || source.is(dmg::kTagNoAnger)) return;
-    if (UNLIKELY(source.type == dmg::kWindCharge)) {
-        for (const unsigned short calm : mobs::kNoAngerFromWindCharge)
-            if (calm == ents_.type[row]) return;
-    }
+    if (UNLIKELY(source.type == dmg::kWindCharge) && base::among(mobs::kNoAngerFromWindCharge, ents_.type[row])) return;
     entity::Vitals& v = vitals_of(row);
     v.by_mob = refer_to(by);
     v.by_mob_tick = tick_count(row);

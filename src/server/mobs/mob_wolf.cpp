@@ -23,6 +23,7 @@
 #include "item/codec.hpp"
 #include "item/combat.hpp"
 #include "item/components.hpp"
+#include "item/equippable.hpp"
 #include "server/items/loot.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
@@ -288,7 +289,7 @@ struct ClassCode<Wolf> {
             }
             const bool armored = g.wears_rightly(row, eq::kBody);  // isWearingBodyArmor
             // isEquippableInSlot(itemStack, BODY)
-            if (held.equip_slot() == eq::kBody && g.can_use_slot(row, eq::kBody) && pickup::fits(held, entity_type::kWolf) &&
+            if (held.equip_slot() == eq::kBody && g.can_use_slot(row, eq::kBody) && item::fits(held, entity_type::kWolf) &&
                 !armored && g.age_of(row) >= 0) {
                 g.equip_in_world(row, eq::kBody, held.with_count(1));  // setItemSlotAndDropWhenKilled
                 g.ents_.make_cold(row).drop_chance[eq::kBody] = pickup::kGuaranteedDrop;

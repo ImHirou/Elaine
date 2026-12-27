@@ -103,7 +103,10 @@ bool VillagerMind::taken(BlockState s) {
 poi::Types VillagerMind::places(const Game& g, u32 row, i32 kind) {
     switch (kind) {
         case of_brain::kPlacesHeldJobSite: return poi::kHeldJobSite[Villagers::data(g, row).profession];
-        case of_brain::kPlacesAcquirableJobSite: return poi::kAcquirableJobSite[Villagers::data(g, row).profession];
+        case of_brain::kPlacesAcquirableJobSite: {
+            const poi::Types its = poi::kAcquirableJobSite[Villagers::data(g, row).profession];
+            return its == poi::kAnyJob ? poi::job_site_types() : its;
+        }
         case of_brain::kPlacesHome: return poi::only(poi::kHome);
         default: return poi::only(poi::kMeeting);
     }

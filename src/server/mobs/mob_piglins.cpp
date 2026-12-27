@@ -807,17 +807,16 @@ Answer ClassCode<Piglin>::wants(const Game& g, u32 row, const ItemStack& stack) 
 // is bound to it stays on, in a hand too.
 Answer ClassCode<Piglin>::replaces(const Game& g, u32 row, const ItemStack& found, const ItemStack& current, u32) {
     if (UNLIKELY(current.enchantment_level(reg::enchantment::kBindingCurse) != 0)) return Answer::kNo;  // PREVENT_ARMOR_CHANGE
-    const std::span<const unsigned short> preferred = preferred_weapon(g, row);
+    const std::optional<gen::tag::Item> preferred = preferred_weapon(g, row);
     const auto wanted = [&](const ItemStack& s) {
-        return !s.empty() && (loved(s) || std::find(preferred.begin(), preferred.end(), static_cast<unsigned short>(s.item())) !=
-                                              preferred.end());
+        return !s.empty() && (loved(s) || (preferred && base::among(*preferred, s.item())));
     };
     const bool is_wanted = wanted(found), has_wanted = wanted(current);
     return is_wanted == has_wanted ? Answer::kSuper : answer(is_wanted);
 }
 
 // getPreferredWeaponType: "isBaby() ? null : ItemTags.PIGLIN_PREFERRED_WEAPONS"
-std::span<const unsigned short> ClassCode<Piglin>::preferred_weapon(const Game& g, u32 row) {
+std::optional<gen::tag::Item> ClassCode<Piglin>::preferred_weapon(const Game& g, u32 row) {
     if (!adult(g, row)) return {};
     return of::kPreferredWeapons;
 }

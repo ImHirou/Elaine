@@ -472,23 +472,27 @@ bool Game::mob_teleports_randomly(u32 slot, float diameter, bool trail) {
     return false;
 }
 
-// LivingEntity.randomTeleport(x, y, z, .., #consumable_does_not_teleport_to - a tag with nothing in it): down from there to the
-// first block that can be stood on (#entities_can_teleport_to), and there if a body so large fits in and is in no liquid. `y`:
-// where that is; and it is held within the world border ("worldBorder.clampVec3ToBound(xx, y, zz)"), which moves `x` and `z`.
-// (Where no chunk is there is air all the way down.)
+// LivingEntity.randomTeleport(x, y, z, .., #consumable_does_not_teleport_to - a tag that the jar has nothing in): down from there
+// to the first block that can be stood on (#entities_can_teleport_to), and there if a body so large fits in and is in no liquid,
+// nor in or on what is in that tag. `y`: where that is; and it is held within the world border ("worldBorder.clampVec3ToBound(xx,
+// y, zz)"), which moves `x` and `z`. (Where no chunk is there is air all the way down.)
 bool Game::lands_at(double& x, double& y, double& z, float width, float height) {
     x = world_.border().clamp_x(x), z = world_.border().clamp_z(z);
     const i32 bx = floor_int(x), bz = floor_int(z);
     for (i32 by = floor_int(y); by > world_.min_y(); y = y - 1.0) {
         --by;
-        if (!item::teleports_onto(world::block_of(world_.block(bx, by, bz)))) continue;
+        const u32 onto = world::block_of(world_.block(bx, by, bz));
+        if (!item::teleports_onto(onto)) continue;
         // checkPositionAndTeleport: this one, or none of this try.
+        if (UNLIKELY(item::keeps_consumers_off(onto))) return false;
         const world::Aabb box = world::entity_box(x, y, z, width, height);
         if (!no_collision(box)) return false;
         for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]); ++cy)  // containsAnyLiquid
             for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]); ++cz)
                 for (i32 cx = floor_int(box.min[0]); cx <= floor_int(box.max[0]); ++cx)
-                    if (world::fluid_of(world_.block(cx, cy, cz)) != 0) return false;
+                    if (const world::BlockState in = world_.block(cx, cy, cz);
+                        world::fluid_of(in) != 0 || UNLIKELY(item::keeps_consumers_off(world::block_of(in))))
+                        return false;
         return true;
     }
     return false;

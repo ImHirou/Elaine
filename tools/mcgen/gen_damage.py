@@ -21,6 +21,7 @@ import hashlib
 import json
 import re
 
+import gen_tags
 import mcgen
 import pseudo
 from mcgen import die
@@ -212,6 +213,7 @@ def emit(hdr: str, version: str, data, static_regs: dict, game: dict, flatten_ta
 #include <string_view>
 
 #include "entities.hpp"
+#include "tag_sets.hpp"
 
 // Damage types and what an entity type says of being hurt (tools/mcgen/gen_damage.py).
 namespace proto::gen::damage {
@@ -223,6 +225,8 @@ namespace proto::gen::damage {
     o.append(f"inline constexpr unsigned kCount = {len(names)};\n\n// Its tags (DamageTypeTags), a bit each\n")
     for i, t in enumerate(tag_names):
         o.append(f"inline constexpr unsigned long long kTag{_ident(t.split(':', 1)[1])[1:]} = 1ull << {i};\n")
+    o.append(f"// ...and what each is called, by its bit: for who makes `tags` of a data pack's (server/packs/tag_tables.cpp).\n"
+             f"inline constexpr std::string_view kTagNames[{len(tag_names)}] = {{\n" + "".join(f'    "{t}",\n' for t in tag_names) + "};\n")
     o.append("// DamageEffects, DamageScaling and DeathMessageType, by ordinal\n")
     for i, (name, _) in enumerate(effects):
         o.append(f"inline constexpr unsigned char kEffect{_ident(name)[1:]} = {i};\n")
@@ -262,11 +266,7 @@ namespace proto::gen::damage {
     if missing:
         die(f"gamedata/entities.json has no class record for {missing}")
     declared = methods_of(version, [full[c] for c in living])
-    entity_tag_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
-    etags = flatten_tags(data.tags("entity_type"), entity_tag_ids, "minecraft:entity_type")
-
-    def tagged(tag: str) -> set[int]:
-        return set(etags[f"minecraft:{tag}"])
+    all_tags = gen_tags.tags
 
     def variant(path: str, key: str) -> int:
         v = json.loads(data.zip.read(f"data/minecraft/{path}/classic.json"))
@@ -345,8 +345,13 @@ namespace proto::gen::damage {
         if (now := _air_digest(version, full[c])) != digest:
             die(f"{c}'s handleAirSupply is not the one Game::gasp was written from ({now}, gen_damage.GILLS has {digest}): read it")
     flag = {name: 1 << i for i, (name, _) in enumerate(ENTITY_FLAGS)}
-    fall_immune, breathes, undead = tagged("fall_damage_immune"), tagged("can_breathe_under_water"), tagged("undead")
-    freeze_immune, freeze_extra = tagged("freeze_immune_entity_types"), tagged("freeze_hurts_extra_types")
+    all_tags.table("damage::kEntity", len(entity_ids), of="entity_type", first="damage::kEntity[0].flags")
+    chain_of = {entity_ids[name.split(":", 1)[1]]: set(t["class"]) for name, t in types.items()}
+    lives = [None if "LivingEntity" in chain_of[i] else 0 for i in range(len(entity_ids))]   # (of nothing else is anything said)
+    never = [flag["kFreezeImmune"] if chain_of[i] & NEVER_FREEZES else None for i in range(len(entity_ids))]
+    of_tags = [all_tags.column("damage::kEntity", flag[name], [(None, None, lives), *more, ("entity_type", tag, flag[name]), (None, None, 0)])
+               for name, tag, *more in (("kFallImmune", "fall_damage_immune"), ("kBreathesWater", "can_breathe_under_water"), ("kUndead", "undead"),
+                                        ("kFreezeImmune", "freeze_immune_entity_types", (None, None, never)), ("kFreezeHurtsExtra", "freeze_hurts_extra_types"))]
     rows = {}
     for name, t in types.items():
         eid = entity_ids[name.split(":", 1)[1]]
@@ -359,12 +364,7 @@ namespace proto::gen::damage {
         volume = constant("getSoundVolume", chain, VOLUME_BY_HAND, "VOLUME_BY_HAND")
         air = constant("getMaxAirSupply", chain, {}, "its air")
         pitch = next(PITCH[c] for c in chain if (c, "getVoicePitch") in declared)
-        f = 0
-        f |= flag["kFallImmune"] if eid in fall_immune else 0
-        f |= flag["kBreathesWater"] if eid in breathes else 0
-        f |= flag["kFreezeImmune"] if eid in freeze_immune or set(chain) & NEVER_FREEZES else 0
-        f |= flag["kFreezeHurtsExtra"] if eid in freeze_extra else 0
-        f |= flag["kUndead"] if eid in undead else 0
+        f = sum(part[eid] for part in of_tags)
         sensitive = next(declared[(c, "isSensitiveToWater")] for c in chain if (c, "isSensitiveToWater") in declared)
         f |= flag["kWaterSensitive"] if sensitive[0] == "iconst_1" else 0
         f |= flag["kKeepsAir"] if next(c for c in chain if (c, "decreaseAirSupply") in declared) != "LivingEntity" else 0
@@ -404,9 +404,6 @@ namespace proto::gen::damage {
                  f"// {name.split(':', 1)[1]}\n")
     o.append("};\n\n")
     # LivingEntity.canFreeze: what is worn of #freeze_immune_wearables keeps the frost off.
-    item_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:item"]["entries"].items()}
-    warm = sorted(flatten_tags(data.tags("item"), item_ids, "minecraft:item")["minecraft:freeze_immune_wearables"])
-    o.append("// #freeze_immune_wearables: item ids. One of them in an armor slot, and its wearer does not freeze.\n")
-    o.append(f"inline constexpr unsigned short kFreezeImmuneWearables[] = {{{', '.join(str(i) for i in warm)}}};\n")
+    o.append(all_tags.named("kFreezeImmuneWearables", "item", "freeze_immune_wearables", "One of them in an armor slot, and its wearer does not freeze."))
     o.append("\n}  // namespace proto::gen::damage\n")
     return "".join(o)

@@ -50,11 +50,11 @@ TEST(Poi, WhatABlockIs) {
     EXPECT_EQ(poi::kValidRange[poi::kMeeting], 6);
     EXPECT_EQ(poi::kMaxTickets[poi::kHome], 1);
     EXPECT_EQ(poi::kMaxTickets[poi::kBeehive], 0);
-    EXPECT_EQ(poi::tag::kBeeHome, poi::only(poi::kBeehive) | poi::only(poi::kBeeNest));
-    EXPECT_EQ(poi::tag::kVillage, poi::tag::kAcquirableJobSite | poi::only(poi::kHome) | poi::only(poi::kMeeting));
+    EXPECT_EQ(poi::hive_types(), poi::only(poi::kBeehive) | poi::only(poi::kBeeNest));
+    EXPECT_EQ(poi::village_types(), poi::job_site_types() | poi::only(poi::kHome) | poi::only(poi::kMeeting));
     // VillagerProfession: NONE holds nothing and may take any, NITWIT neither, a farmer its composter.
     EXPECT_EQ(poi::kHeldJobSite[0], 0u);
-    EXPECT_EQ(poi::kAcquirableJobSite[0], poi::tag::kAcquirableJobSite);
+    EXPECT_EQ(poi::kAcquirableJobSite[0], poi::kAnyJob);  // (job_site_types(), which a data pack may change)
     EXPECT_EQ(poi::kHeldJobSite[11], 0u);
     EXPECT_EQ(poi::kAcquirableJobSite[11], 0u);
     EXPECT_EQ(poi::kHeldJobSite[5], poi::only(poi::kFarmer));
@@ -82,9 +82,9 @@ TEST(Poi, TicketsAreTakenAndGivenBack) {
     EXPECT_EQ(p.take(poi::only(poi::kHome), {0, 64, 0}, 48, [](u32, BlockPos) { return true; }), std::nullopt);
     // a hive has no tickets: it neither has space nor is it occupied
     EXPECT_FALSE(p.take_at(hive, poi::kAllTypes));
-    EXPECT_TRUE(all(p, poi::tag::kBeeHome, hive, 5, Occupancy::kHasSpace).empty());
-    EXPECT_TRUE(all(p, poi::tag::kBeeHome, hive, 5, Occupancy::kOccupied).empty());
-    EXPECT_EQ(all(p, poi::tag::kBeeHome, hive, 5, Occupancy::kAny).size(), 1u);
+    EXPECT_TRUE(all(p, poi::hive_types(), hive, 5, Occupancy::kHasSpace).empty());
+    EXPECT_TRUE(all(p, poi::hive_types(), hive, 5, Occupancy::kOccupied).empty());
+    EXPECT_EQ(all(p, poi::hive_types(), hive, 5, Occupancy::kAny).size(), 1u);
     // a block that goes takes what was held of it along; what comes in its place is held by nobody
     p.changed(bell, kBell, kAir);
     EXPECT_EQ(p.type_at(bell), poi::kNoType);

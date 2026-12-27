@@ -166,12 +166,7 @@ void Goals::follow_parent_tick(T& t, const Row& row, void* state) {
 namespace {
 
 // IS_EDIBLE: "state.is(BlockTags.EDIBLE_FOR_SHEEP)"
-ALWAYS_INLINE bool edible(world::BlockState s) {
-    const u32 block = world::block_of(s);
-    for (const unsigned short b : mobs::kEdibleForSheep)
-        if (b == block) return true;
-    return false;
-}
+ALWAYS_INLINE bool edible(world::BlockState s) { return world::is(s, mobs::kEdibleForSheep); }
 ALWAYS_INLINE bool grass_block(world::BlockState s) { return world::block_of(s) == world::block_of(gen::block::kGrassBlock); }
 
 }  // namespace

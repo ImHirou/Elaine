@@ -15,6 +15,7 @@ import json
 import re
 
 import gen_mobs
+import gen_tags
 import mcgen
 import pseudo
 from mcgen import die
@@ -30,14 +31,17 @@ PORTED = {
     "net.minecraft.world.level.chunk.storage.SectionStorage": "2f11f3710bcb",
 }
 PROFESSION = "net.minecraft.world.entity.npc.villager.VillagerProfession"
-TAGS = {"village": "kVillage", "acquirable_job_site": "kAcquirableJobSite", "bee_home": "kBeeHome"}
+TAGS = {"village": "village_types", "acquirable_job_site": "job_site_types", "bee_home": "hive_types"}
 
 
 def _camel(name: str) -> str:
     return "k" + "".join(part.capitalize() for part in name.split("_"))
 
 
-def emit(hdr: str, version: str, d, game: dict, static_regs: dict, tags: dict[str, list[int]]) -> dict[str, str | bytes]:
+ANY_JOB = 1 << 31       # VillagerProfession.ALL_ACQUIRABLE_JOBS: whatever the tag holds
+
+
+def emit(hdr: str, version: str, d, game: dict, static_regs: dict, data_tags: dict) -> dict[str, str | bytes]:
     problems = [f'PORTED["{cls}"]: the class reads {got}' for cls, want in PORTED.items()
                 if (got := gen_mobs._digest(version, cls)) != want]
     ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:point_of_interest_type"]["entries"].items()}
@@ -52,12 +56,12 @@ def emit(hdr: str, version: str, d, game: dict, static_regs: dict, tags: dict[st
         problems.append("gamedata's point_of_interest_type is not the registry's")
     if any(not 0 <= r["maxTickets"] < 64 for r in rows.values()):
         problems.append("a type has more tickets than the six bits a record has for them")
-    if set(tags) != {f"minecraft:{t}" for t in TAGS}:
-        problems.append(f"the tags of the registry are {sorted(tags)}: enter what is new in TAGS")
+    if set(data_tags) != {f"minecraft:{t}" for t in TAGS}:
+        problems.append(f"the tags of the registry are {sorted(data_tags)}: enter what is new in TAGS")
     # VillagerProfession.bootstrap: "register(registry, ARMORER, PoiTypes.ARMORER, ...)" - it holds and takes the one -, and the
     # two that name predicates: NONE ("PoiType.NONE, ALL_ACQUIRABLE_JOBS") and NITWIT ("PoiType.NONE, PoiType.NONE").
     professions = {n.split(":", 1)[1]: e["protocol_id"] for n, e in static_regs["minecraft:villager_profession"]["entries"].items()}
-    words = {"PoiType.NONE": 0, "ALL_ACQUIRABLE_JOBS": sum(1 << i for i in tags.get("minecraft:acquirable_job_site", []))}
+    words = {"PoiType.NONE": 0, "ALL_ACQUIRABLE_JOBS": ANY_JOB}
     held: dict[str, tuple[int, int]] = {}
     for line in pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [PROFESSION]), "bootstrap", fields=False).splitlines():
         m = re.search(r"\bregister\(registry, (\w+), ([\w.]+), ([\w.]+)", line)
@@ -77,7 +81,7 @@ def emit(hdr: str, version: str, d, game: dict, static_regs: dict, tags: dict[st
             "\n       ".join(problems))
     of_state = game["states"]["columns"]["poi_type"]
 
-    o = [hdr, "\n// Points of interest (tools/mcgen/gen_poi.py; docs/conventions/villages.md): read through world/poi.hpp.\n"
+    o = [hdr, "\n#include \"tag_sets.hpp\"\n\n// Points of interest (tools/mcgen/gen_poi.py; docs/conventions/villages.md): read through world/poi.hpp.\n"
          "namespace proto::gen::poi {\n\n"
          "// A type: its id in minecraft:point_of_interest_type.\n"]
     o += [f"inline constexpr unsigned char {_camel(n.split(':', 1)[1])} = {ids[n]};\n" for n in names]
@@ -86,15 +90,14 @@ def emit(hdr: str, version: str, d, game: dict, static_regs: dict, tags: dict[st
              "// PoiType.maxTickets: how many may hold one. PoiType.validRange: how near a way to it has to end.\n"
              "inline constexpr unsigned char kMaxTickets[] = {" + ", ".join(str(rows[n]["maxTickets"]) for n in names) + "};\n"
              "inline constexpr unsigned char kValidRange[] = {" + ", ".join(str(rows[n]["validRange"]) for n in names) + "};\n\n"
-             "// A set of types: a bit a type. The registry's tags:\nnamespace tag {\n")
+             "// A set of types is a bit a type. The registry's tags:\n")
     for tag, name in TAGS.items():
-        o.append(f"inline constexpr unsigned {name} = {sum(1 << i for i in tags['minecraft:' + tag]):#x};  // #minecraft:{tag}\n")
+        o.append(f"inline unsigned {name}() {{ return static_cast<unsigned>(gen::tag::point_of_interest_type::kSets[gen::{gen_tags.tags.ref('point_of_interest_type', tag)}.row][0]); }}"
+                 f"  // #minecraft:{tag}\n")
     order = sorted(professions, key=professions.get)
-    o.append("}  // namespace tag\n"
-             "struct Tag {\n    const char* name;\n    unsigned types;\n};\n"
-             "inline constexpr Tag kTags[] = {" + ", ".join(f'{{"minecraft:{t}", tag::{name}}}' for t, name in TAGS.items()) + "};\n"
-             "// VillagerProfession.heldJobSite and acquirableJobSite, by minecraft:villager_profession: of what a villager of it may hold\n"
-             "// one, and of what it may take one.\n"
+    o.append("// VillagerProfession.heldJobSite and acquirableJobSite, by minecraft:villager_profession: of what a villager of it may hold\n"
+             "// one, and of what it may take one. kAnyJob: job_site_types().\n"
+             f"inline constexpr unsigned kAnyJob = {ANY_JOB:#x};\n"
              "inline constexpr unsigned kHeldJobSite[] = {" + ", ".join(f"{held[p][0]:#x}" for p in order) + "};\n"
              "inline constexpr unsigned kAcquirableJobSite[] = {" + ", ".join(f"{held[p][1]:#x}" for p in order) + "};\n\n"
              "// PoiTypes.forState: the type a block state is, and one more; 0: it is none.\n"

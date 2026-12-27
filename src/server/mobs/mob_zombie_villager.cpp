@@ -241,10 +241,7 @@ void ZombieVillagers::start(Game& g, u32 row, ai::Mind& m, const Uuid* starter, 
 i32 ZombieVillagers::progress(Game& g, u32 row) {
     const i32 x0 = java_int(g.ents_.x[row]) - 4, y0 = java_int(g.ents_.y[row]) - 4, z0 = java_int(g.ents_.z[row]) - 4;
     return zombie_villager::conversion_progress(
-        [&](i32 x, i32 y, i32 z) {
-            const u32 block = world::block_of(g.world_.block(x0 + x, y0 + y, z0 + z));
-            return std::binary_search(std::begin(mobs::kCuresZombieVillager), std::end(mobs::kCuresZombieVillager), block);
-        },
+        [&](i32 x, i32 y, i32 z) { return world::is(g.world_.block(x0 + x, y0 + y, z0 + z), mobs::kCuresZombieVillager); },
         [&] { return g.random_float(); });
 }
 

@@ -13,6 +13,7 @@
 #include "proto/live.hpp"
 #include "proto/wire.hpp"
 #include "server/blocks/trial_config.hpp"
+#include "server/packs/followed.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/reader.hpp"
@@ -374,6 +375,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         read_kinds(Reading{*files, numbers, problems, no_lines, nullptr, made.tags.get(), false, &told}, made);
         if (problems.none() || files->may().over()) {
             if (!told.all(made.told, err)) return false;
+            made.start.files = kept_to_follow({*files, numbers, problems, no_lines, nullptr, made.tags.get()});
             break;
         }
         if (!leave_out(*files, problems, err)) return false;
@@ -389,6 +391,8 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         return false;
     }
     if (made.tests) set_tests(std::move(*made.tests));
+    made.start.tags = made.tags, made.start.sounds = made.sounds;
+    made.start.item_sets = proto::gen::loot::kItemSets, made.start.set_items = proto::gen::loot::kSetItems;
     set_of_the_start(made.start), set_trial_configs(made.trials);
     return true;
 }
@@ -415,7 +419,7 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
         world.once.numbered = kept != world.kept.numbers;
         world.kept.numbers = std::move(kept);
         o.resources.reset();
-        world.in_force->put(o.library->tables);
+        world.in_force->put(o.library->tables), world.in_force->started();
         base::LiveTables::seal();
         return true;
     }

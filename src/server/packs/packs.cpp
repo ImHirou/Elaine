@@ -218,6 +218,12 @@ void Game::Packs::take_over(Game& g) {
     const std::shared_ptr<const packs::Library> was = std::exchange(g.library_, std::exchange(p.next, nullptr));
     p.telling |= g.library_->parts != was->parts;
     finds(g);
+    if (g.library_->tables != was->tables) {
+        g.world_.follow_state_tables();
+        // (What rests does so by what the tables said: that what it stands on holds it, that nothing here does anything to it.)
+        for (u32 slot = 0; slot < g.movers_.size(); ++slot)
+            if (g.movers_[slot].asleep) g.wake(slot);
+    }
     g.follow_recipes(was->recipes);
     if (g.library_->advancements != was->advancements)
         g.renumber_advancements(was->advancements ? was->advancements->tables : advancement::kOwn);

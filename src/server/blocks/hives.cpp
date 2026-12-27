@@ -27,6 +27,7 @@
 #include "item/components.hpp"
 #include "item/tool.hpp"
 #include "nbt/nbt.hpp"
+#include "server/blocks/lit.hpp"
 #include "server/commands/command.hpp"
 #include "server/game.hpp"
 #include "server/mobs/goals.hpp"
@@ -91,23 +92,12 @@ constexpr std::string_view kIgnored[] = {"Air",
                                          "UUID"};
 bool ignored(std::string_view key) { return std::find(std::begin(kIgnored), std::end(kIgnored), key) != std::end(kIgnored); }
 
+bool is_hive(BlockState s) { return world::block_info_of(s).kind == block_kind::kBeehive; }
 // EntityTypeTags.BEEHIVE_INHABITORS: what a hive lets out (Occupant.createEntity: anything else is nothing).
-bool inhabits(u32 type) {
-    static const std::bitset<entity_type::kCount> of = [] {
-        std::bitset<entity_type::kCount> set;
-        std::vector<u16> members;
-        if (cmd::tag_members("minecraft:entity_type", "minecraft:beehive_inhabitors", members))
-            for (const u16 t : members) set.set(t);
-        return set;
-    }();
-    return type < entity_type::kCount && of[type];
-}
+bool inhabits(u32 type) { return gen::tag::has(gen::tag::entity_type::kBeehiveInhabitors, type); }
 
 // CampfireBlock.isLitCampfire: of #campfires, and lit.
-bool lit_campfire(BlockState s) {
-    const BlockInfo& info = world::block_info_of(s);
-    return info.kind == block_kind::kCampfire && (s - info.first_state) / fire::kLitStride % 2 == 0;
-}
+bool lit_campfire(BlockState s) { return lit::campfire_is(s); }
 
 // The tag a bee is kept as: a compound, as a tag of its own (type, payload).
 nbt::Tag bee_tag(const Hive::Bee& bee, nbt::Doc& doc) {
@@ -374,7 +364,7 @@ u32 Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, BeeR
         if (why == BeeRelease::kHoneyDelivered) {
             ents_.set_shown_flag(ents_.by_slot(slot), ed::bee::kFlags, kBeeHasNectar, false);
             its.crops_grown = 0;
-            const i32 honey = world::block_info_of(state).kind == block_kind::kBeehive ? honey_of(state) : kMaxHoney;
+            const i32 honey = is_hive(state) && world::is(state, world::tag::block::kBeehives) ? honey_of(state) : kMaxHoney;
             if (honey < kMaxHoney) {
                 i32 more = random_int(100) == 0 ? 2 : 1;
                 if (honey + more > kMaxHoney) --more;
@@ -547,7 +537,7 @@ bool Game::smoky(BlockPos pos) const {
 // BEE_RELEASED) - what a dispenser with a glass bottle does to a hive (server/items/bottles.cpp). False: it is none, or not full.
 bool Game::hive_gives_honey(BlockPos pos) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
-    if (world::block_info_of(state).kind != block_kind::kBeehive || honey_of(state) < kMaxHoney) return false;
+    if (!world::is(state, world::tag::block::kBeehives) || !is_hive(state) || honey_of(state) < kMaxHoney) return false;
     set_block(pos, with_honey(state, 0));
     if (Hive* h = hive_at(pos)) release_bees(pos, state, *h, BeeRelease::kBeeReleased);
     return true;
@@ -557,7 +547,7 @@ bool Game::hive_gives_honey(BlockPos pos) {
 // bees, whatever smoke there is. False: it is none, or not full.
 bool Game::shear_hive(BlockPos pos, const ItemStack& tool) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
-    if (world::block_info_of(state).kind != block_kind::kBeehive || honey_of(state) < kMaxHoney) return false;
+    if (!world::is(state, world::tag::block::kBeehives) || !is_hive(state) || honey_of(state) < kMaxHoney) return false;
     play_sound(gen::sound::kBlockBeehiveShear, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
     std::vector<ItemStack> combs;  // dropHoneycomb
     block_drops(state, pos, tool, true, combs, gen::loot::kHarvestBeehive);

@@ -23,6 +23,7 @@
 
 #include "item/codec.hpp"
 #include "item/components.hpp"
+#include "proto/tags.hpp"
 #include "server/commands/command.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
@@ -68,7 +69,12 @@ i64 option_seed(i32 seed, u32 slot) { return static_cast<i32>(static_cast<u32>(s
 u32 list_of(worldgen::LegacyRandom& r, const item::ItemStack& item, i32 seed, u32 slot, i32 cost, loot::Chosen* out) {
     r.set_seed(option_seed(seed, slot));
     const loot::Draws draws{&r, &next_int, &next_float};
-    u32 n = loot::select_enchantments(draws, item.item(), enchantable_value(item), cost, gen::loot::kInEnchantingTable, out);
+    // (In the tag's order: a draw goes along it.)
+    std::vector<u16> options;
+    if (const proto::Tags::Tag* const its = proto::tags().find("minecraft:enchantment", "minecraft:in_enchanting_table"))
+        options.assign(its->members.begin(), its->members.end());
+    if (options.empty()) return 0;  // ("Optional<HolderSet.Named<Enchantment>>": no tag, no list)
+    u32 n = loot::select_enchantments(draws, item.item(), enchantable_value(item), cost, options, out);
     // "if (itemStack.is(Items.BOOK) && list.size() > 1) list.remove(random.nextInt(list.size()))"
     if (item.item() == gen::item::kBook && n > 1) {
         const u32 gone = static_cast<u32>(r.next_int(static_cast<i32>(n)));
@@ -136,24 +142,6 @@ u32 enchantments_for(const item::ItemStack& item, i32 seed, u32 slot, i32 cost, 
 
 namespace {
 
-// BlockTags.ENCHANTMENT_POWER_PROVIDER and ENCHANTMENT_POWER_TRANSMITTER, by block: what the jar's tags hold, read
-// once (cmd::tag_members) - a block is in a tag for all of its states.
-struct ShelfTags {
-    std::bitset<gen::state::kBlockCount> provider, transmitter;
-    ShelfTags() {
-        std::vector<u16> members;
-        if (cmd::tag_members("minecraft:block", "minecraft:enchantment_power_provider", members))
-            for (const u16 b : members) provider.set(b);
-        members.clear();
-        if (cmd::tag_members("minecraft:block", "minecraft:enchantment_power_transmitter", members))
-            for (const u16 b : members) transmitter.set(b);
-    }
-};
-const ShelfTags& shelf_tags() {
-    static const ShelfTags tags;
-    return tags;
-}
-
 // A text component that is kept as an entry of a tag, as a tag of its own (type, payload): a menu's title.
 std::span<const u8> nameless(nbt::Tag entry, base::ByteBuf& scratch) {
     scratch.clear();
@@ -168,13 +156,15 @@ std::span<const u8> nameless(nbt::Tag entry, base::ByteBuf& scratch) {
 // EnchantmentMenu.slotsChanged, of the bookshelves: each place around the table where one stands with nothing but
 // what lets its power through (air, mostly) between it and the table (EnchantingTableBlock.isValidBookShelf).
 u32 Game::enchanting_shelves(BlockPos pos) const {
-    const ShelfTags& tags = shelf_tags();
     const enchanting::Offset* places = enchanting::shelf_places();
     u32 n = 0;
     for (u32 i = 0; i < enchanting::kShelfPlaces; ++i) {
         const enchanting::Offset o = places[i];
-        if (!tags.provider[world::block_of(world_.block(pos.x + o.x, pos.y + o.y, pos.z + o.z))]) continue;
-        if (!tags.transmitter[world::block_of(world_.block(pos.x + o.x / 2, pos.y + o.y, pos.z + o.z / 2))]) continue;
+        if (!world::is(world_.block(pos.x + o.x, pos.y + o.y, pos.z + o.z), world::tag::block::kEnchantmentPowerProvider))
+            continue;
+        if (!world::is(world_.block(pos.x + o.x / 2, pos.y + o.y, pos.z + o.z / 2),
+                       world::tag::block::kEnchantmentPowerTransmitter))
+            continue;
         ++n;
     }
     return n;

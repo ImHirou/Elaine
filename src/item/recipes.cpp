@@ -14,6 +14,7 @@
 #include "item/stations.hpp"
 #include "item/tool.hpp"
 #include "proto/static_data.hpp"
+#include "proto/tags.hpp"
 #include "proto/varint.hpp"
 #include "world/block.hpp"
 
@@ -22,13 +23,11 @@
 namespace item {
 
 namespace rc = proto::gen::recipe;
+namespace tag = proto::gen::tag;
 
 bool accepts(u32 ingredient, u32 item) { return recipes().takes(ingredient, item); }
 
 namespace {
-
-// ...of the program's own: what a menu asks of a tag that is an ingredient of its table (#loom_dyes).
-bool own_takes(u32 ingredient, u32 item) { return Recipes::the_jars().takes(ingredient, item); }
 
 // The components that recipe `patch` - 1 of a table puts on what it makes, as a patch of this thread's store: made when it is
 // first wanted and held until the thread has other recipes (Patches::recipe_results). 0: it has none.
@@ -303,7 +302,7 @@ bool brewing_reagent(const ItemStack& stack) {
 
 bool potion_input(const ItemStack& stack) {
     return !stack.empty() &&
-           (RecipeIndex::has(recipe_index().brewing_inputs, stack.item()) || listed(rc::kPotionInputs, stack.item()));
+           (RecipeIndex::has(recipe_index().brewing_inputs, stack.item()) || tag::has(rc::kPotionInputs, stack.item()));
 }
 
 bool cooking_experience(std::string_view name, float& out) {
@@ -407,9 +406,7 @@ void set_enchantments(PatchBuilder& patch, u32 type, const Enchantments& e) {
     patch.set(type, {bytes.data(), static_cast<usize>(p - bytes.data())});
 }
 
-bool is_curse(u32 enchantment) {
-    return std::find(std::begin(rc::kCurses), std::end(rc::kCurses), enchantment) != std::end(rc::kCurses);
-}
+bool is_curse(u32 enchantment) { return tag::has(rc::kCurses, enchantment); }
 
 // EnchantmentHelper.hasAnyEnchantments: on it, or stored in it.
 bool has_any_enchantments(const ItemStack& s) {
@@ -514,21 +511,23 @@ bool is_banner(const ItemStack& stack) {
 }
 
 bool is_loom_dye(const ItemStack& stack) {
-    return !stack.empty() && own_takes(rc::kLoomDyes, stack.item()) && has_component(stack, component::kDye);
+    return !stack.empty() && tag::has(rc::kLoomDyes, stack.item()) && has_component(stack, component::kDye);
 }
 
 bool is_loom_pattern(const ItemStack& stack) {
-    return !stack.empty() && own_takes(rc::kLoomPatterns, stack.item()) &&
+    return !stack.empty() && tag::has(rc::kLoomPatterns, stack.item()) &&
            has_component(stack, component::kProvidesBannerPatterns);
 }
 
 u32 loom_patterns(const ItemStack& pattern_item, u16 out[kMaxLoomPatterns]) {
-    const auto of_tag = [&](const rc::PatternTag& tag) {
-        const u32 n = std::min<u32>(tag.count, kMaxLoomPatterns);
-        std::copy_n(rc::kPatternTagIds + tag.first, n, out);
+    // (In the tag's own order, in which a client lists them: "ImmutableList.copyOf" of the set, LoomMenu.getSelectablePatterns.)
+    const auto of_tag = [&](std::string_view name) {
+        const proto::Tags::Tag* const tag = proto::tags().find("minecraft:banner_pattern", name);
+        const u32 n = tag ? std::min(static_cast<u32>(tag->members.size()), kMaxLoomPatterns) : 0;
+        for (u32 i = 0; i < n; ++i) out[i] = static_cast<u16>(tag->members[i]);
         return n;
     };
-    if (pattern_item.empty()) return of_tag(rc::kPatternTags[rc::kNoItemPatterns]);
+    if (pattern_item.empty()) return of_tag("minecraft:no_item_required");
     const Patches::Found f = effective(pattern_item, component::kProvidesBannerPatterns);
     if (f.state != State::kSet) return 0;
     // A HolderSet: 0 and a tag's name, or the count + 1 and the patterns.
@@ -536,10 +535,7 @@ u32 loom_patterns(const ItemStack& pattern_item, u16 out[kMaxLoomPatterns]) {
     const u32 head = varint_at(f.value, at);
     if (head == 0) {
         const u32 len = varint_at(f.value, at);
-        const std::string_view name(reinterpret_cast<const char*>(f.value.data()) + at, len);
-        for (const rc::PatternTag& tag : rc::kPatternTags)
-            if (name == tag.name) return of_tag(tag);
-        return 0;
+        return of_tag({reinterpret_cast<const char*>(f.value.data()) + at, len});
     }
     const u32 n = std::min(head - 1, kMaxLoomPatterns);
     for (u32 i = 0; i < n; ++i) out[i] = static_cast<u16>(varint_at(f.value, at));
@@ -638,7 +634,7 @@ ItemStack smith(const ItemStack& tmpl, const ItemStack& base, const ItemStack& a
     return {};
 }
 
-bool is_extendable_map(const ItemStack& stack) { return !stack.empty() && own_takes(rc::kExtendableMaps, stack.item()); }
+bool is_extendable_map(const ItemStack& stack) { return !stack.empty() && tag::has(rc::kExtendableMaps, stack.item()); }
 
 // ---------------------------------------------------------------------------- the recipes that work out what they make
 // The CustomRecipes, DyeRecipe and ImbueRecipe: rows of kCrafting whose kind comes after kTransmute. Each is its

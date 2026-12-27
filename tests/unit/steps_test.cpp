@@ -279,9 +279,7 @@ TEST(Steps, TheRowsOfTheTypes) {
 }
 
 TEST(Steps, TheBlocksAStepAsksAbout) {
-    const auto in = [](const auto& ids, const char* name) {
-        return std::find(std::begin(ids), std::end(ids), block_of(state_of(name))) != std::end(ids);
-    };
+    const auto in = [](proto::gen::tag::Block ids, const char* name) { return is(state_of(name), ids); };
     EXPECT_TRUE(in(steps::kCamelSand, "minecraft:sand"));
     EXPECT_TRUE(in(steps::kCamelSand, "minecraft:red_sand"));
     EXPECT_TRUE(in(steps::kCamelSand, "minecraft:white_concrete_powder"));

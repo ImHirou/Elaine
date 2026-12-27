@@ -439,17 +439,18 @@ ALWAYS_INLINE bool closer_to_center(proto::BlockPos p, const ai::Self& self, dou
 }
 
 // Animal.isFood: the item is of its class's tag (gen::mobs::Mob::food).
-constexpr bool is_food(const mobs::Mob& mob, u32 item) {
-    for (u32 i = 0; i < mob.food_count; ++i)
-        if (mobs::kItems[mob.food + i] == item) return true;
-    return false;
-}
+inline bool is_food(const mobs::Mob& mob, u32 item) { return mobs::wants(mob.food, item); }
 
-// Whether an entity type is in one of the tables' short lists (gen::mobs::kRaiders, kIllagers).
+// Whether an entity type is in one of the tables' short lists (gen::mobs::kRaiders, kIllagers) - or in the set of a tag.
 constexpr bool listed(std::span<const unsigned short> types, u32 type) {
     bool in = false;
     for (const unsigned short t : types) in |= t == type;
     return in;
+}
+template <class Set>
+    requires requires(Set set) { proto::gen::tag::has(set, 0u); }
+bool listed(Set set, u32 id) {
+    return proto::gen::tag::has(set, id);
 }
 
 struct GoalOps {

@@ -744,14 +744,14 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.flag = r.can_read() && r.peek() == '#';
             if (out.flag) ++r.at;
             if (!read_identifier(r, out.text, err)) return false;
-            const world::poi::Types types = world::poi::types_named(out.text, out.flag);
-            if (types == 0) {  // (told behind the name, a tag's too: the cursor vanilla then moves back is the reader's)
+            const std::optional<world::poi::Types> types = world::poi::types_named(out.text, out.flag);
+            if (!types) {  // (told behind the name, a tag's too: the cursor vanilla then moves back is the reader's)
                 err = error_at(r, Text::translatable(out.flag ? "argument.resource_tag.not_found" : "argument.resource.not_found")
                                       .arg(out.text)
                                       .arg("minecraft:point_of_interest_type"));
                 return false;
             }
-            out.integer = static_cast<i32>(types);
+            out.integer = static_cast<i32>(*types);
             break;
         }
         case Type::kBiomeOrTag: {  // ResourceOrTagArgument.parse over minecraft:worldgen/biome (the cursor: as above)

@@ -21,11 +21,7 @@ namespace entity_type = proto::gen::entity_type;
 namespace {
 
 // BlockTags.CONVERTIBLE_TO_MUD
-bool becomes_mud(BlockState state) {
-    const u32 block = world::block_of(state);
-    return block == world::block_of(gen::block::kDirt) || block == world::block_of(gen::block::kCoarseDirt) ||
-           block == world::block_of(gen::block::kRootedDirt);
-}
+bool becomes_mud(BlockState state) { return world::is(state, world::tag::block::kConvertibleToMud); }
 
 bool holds_water(BlockState state) {  // "getFluidState(pos).is(FluidTags.WATER)"
     const world::FluidState f = world::fluid_of(state);

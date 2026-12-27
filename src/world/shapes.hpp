@@ -86,14 +86,15 @@ inline constexpr u32 kCrossStride[6] = {
 // (in state `self`) reach out to `neighbour`, the block in direction `dir` of it? To a whole
 // face - unless the block is one that takes no arms -, to its own kind, and each to some of
 // the others.
-inline bool connects(u32 kind, BlockState self, BlockState neighbour, u32 dir) {
-    const u32 c = st::kConnect[neighbour];
+// `table`: st::kConnect, or what it was as the server started (generation's: world::start_tables).
+inline bool connects(u32 kind, BlockState self, BlockState neighbour, u32 dir, const u8* table = st::kConnect) {
+    const u32 c = table[neighbour];
     const bool face = !(c & st::kConnectException) && world::face_sturdy(neighbour, world::opposite(dir));
     // FenceGateBlock.connectsToDirection: a gate joins what stands in line with it.
     const bool gate = (c & (dir <= world::kSouth ? st::kConnectGateNS : st::kConnectGateWE)) != 0;
     switch (kind) {
         case block_kind::kFence:  // isSameFence: a fence, and wooden as this one is or is not
-            return face || ((c & st::kConnectFence) && !((c ^ st::kConnect[self]) & st::kConnectWoodenFence)) || gate;
+            return face || ((c & st::kConnectFence) && !((c ^ table[self]) & st::kConnectWoodenFence)) || gate;
         case block_kind::kBars: return face || (c & (st::kConnectBars | st::kConnectWall));
         default: return (c & st::kConnectWall) || face || (c & st::kConnectBars) || gate;  // a wall
     }
@@ -109,8 +110,9 @@ inline u32 wall_side(BlockState s, const BlockInfo& info, u32 dir) { return (s -
 // the underside of its collision shape covers. A shape that is moved about in its block by where
 // the block is (BlockBehaviour.Properties.offsetType: bamboo, pointed dripstone - two numbers of
 // four bits off Mth.getSeed(x, 0, z)) covers what it covers there.
-inline u32 wall_above(BlockState above, i32 x, i32 z) {
-    const u32 a = st::kWallAbove[above];
+// `table`: as connects has it.
+inline u32 wall_above(BlockState above, i32 x, i32 z, const u8* table = st::kWallAbove) {
+    const u32 a = table[above];
     if (LIKELY(!(a & st::kWallAboveMoves))) return a;
     u64 seed = static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(x) * 3129871u))) ^
                (static_cast<u64>(static_cast<i64>(z)) * 116129781ull);
@@ -118,7 +120,8 @@ inline u32 wall_above(BlockState above, i32 x, i32 z) {
     const u64 bits = static_cast<u64>(static_cast<i64>(seed) >> 16);
     const u32 at = static_cast<u32>(bits & 15) | static_cast<u32>((bits >> 8) & 15) << 4;
     const unsigned short* const row = std::lower_bound(std::begin(st::kWallMovedStates), std::end(st::kWallMovedStates), above);
-    return st::kWallAboveMoved[static_cast<usize>(row - st::kWallMovedStates) * 256 + at];
+    // (What a tag says of it, #wall_post_override, is in the state's own bits alone.)
+    return st::kWallAboveMoved[static_cast<usize>(row - st::kWallMovedStates) * 256 + at] | (a & st::kPostOverride);
 }
 
 // WallBlock.updateShape(level, state, topPos, topNeighbour, north, east, south, west): the sides

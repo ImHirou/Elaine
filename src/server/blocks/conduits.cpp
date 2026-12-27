@@ -77,8 +77,7 @@ u32 Game::conduit_frame(const Conduit& c) const {
                 if (!((ox == 0 && (ay == 2 || az == 2)) || (oy == 0 && (ax == 2 || az == 2)) ||
                       (oz == 0 && (ax == 2 || ay == 2))))
                     continue;
-                const u32 block = world::block_of(state_for_client({c.x + ox, c.y + oy, c.z + oz}));
-                for (const u16 b : gen::conduit::kFrame) found += b == block;
+                found += world::is(state_for_client({c.x + ox, c.y + oy, c.z + oz}), gen::conduit::kFrame);
             }
         }
     }

@@ -668,14 +668,11 @@ void Behaviors::sense_tempting(T& t) {
     Game::Targeting how;
     how.range = static_cast<double>(static_cast<float>(g.ents_.attrs.value(t.slot, attr::kTemptRange)));
     how.line_of_sight = false;
-    const std::span<const unsigned short> food{mobs::kItems + t.type.food, t.type.food_count};
     const u32 found = g.nearest_player(t, how, t.self.x, t.self.y, t.self.z, [&](u32 pi) {
         if (UNLIKELY(g.is_passenger(pi)) && g.vehicle_of(pi) == t.row) return false;
         for (const u32 hand : {item::equip::kMainhand, item::equip::kOffhand}) {
             const ItemStack& held = g.equipment(pi, hand);
-            if (held.empty()) continue;
-            for (const unsigned short item : food)
-                if (held.item() == item) return true;
+            if (!held.empty() && mobs::wants(t.type.food, held.item())) return true;
         }
         return false;
     });

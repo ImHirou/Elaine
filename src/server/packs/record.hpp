@@ -117,9 +117,10 @@ class Record {
         std::optional<float> range;
     };
     Sound sound(std::string_view key);
-    // RegistryCodecs.holderSet: "#" and a tag's name, an entry's name, or a list of them. In its order.
-    std::vector<u32> entries(std::string_view key, std::string_view registry);
-    std::vector<u32> entries_or_none(std::string_view key, std::string_view registry);
+    // RegistryCodecs.holderSet: "#" and a tag's name, an entry's name, or a list of them. In its order. `tag`: is given the name
+    // where it is one - whoever keeps what is read once has to go by what that holds later.
+    std::vector<u32> entries(std::string_view key, std::string_view registry, std::string* tag = nullptr);
+    std::vector<u32> entries_or_none(std::string_view key, std::string_view registry, std::string* tag = nullptr);
 
     // fn(record) for what stands in a field that is a record of its own; what is wrong within is wrong with this.
     template <class F>

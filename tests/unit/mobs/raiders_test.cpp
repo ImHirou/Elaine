@@ -22,6 +22,7 @@
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
+#include "../members.hpp"
 #include "../states.hpp"
 
 using namespace world;
@@ -116,9 +117,8 @@ TEST(Raiders, WhoTheyAre) {
     // #raiders: "evoker, pillager, ravager, vindicator, illusioner, witch"
     std::vector<unsigned> raiders{kEvoker, kIllusioner, kPillager, kRavager, kVindicator, kWitch};
     std::sort(raiders.begin(), raiders.end());
-    EXPECT_EQ(std::vector<unsigned>(std::begin(mobs::raiders::kRaidersTag), std::end(mobs::raiders::kRaidersTag)), raiders);
-    ASSERT_EQ(std::size(mobs::raiders::kPillagerPreferredWeapons), 1u);
-    EXPECT_EQ(mobs::raiders::kPillagerPreferredWeapons[0], proto::gen::item::kCrossbow);
+    EXPECT_EQ(members_of(mobs::raiders::kRaidersTag), raiders);
+    EXPECT_EQ(members_of(mobs::raiders::kPillagerPreferredWeapons), std::vector<unsigned>{proto::gen::item::kCrossbow});
     // A potion is what it is called.
     const std::pair<unsigned, std::string_view> potions[] = {{mobs::raiders::kWaterBreathing, "minecraft:water_breathing"},
                                                              {mobs::raiders::kFireResistance, "minecraft:fire_resistance"},

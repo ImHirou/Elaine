@@ -17,6 +17,7 @@ import re
 import struct
 import zipfile
 
+import gen_tags
 import mcgen
 import pseudo
 from mcgen import die, jar_for
@@ -116,8 +117,8 @@ def _declares(version: str) -> dict[str, set[str]]:
     return out
 
 
-def emit(hdr: str, version: str, game: dict, entity_ids: dict[str, int], entity_tags: dict[str, list[int]], cdouble) -> str:
-    """`entity_tags`: flattened to entity type ids."""
+def emit(hdr: str, version: str, game: dict, entity_ids: dict[str, int], cdouble) -> str:
+    tags = gen_tags.tags
     types = game["entities"]["types"]
     chains = [t["class"] for t in types]
     entities = {c for chain in chains for c in chain}
@@ -153,6 +154,9 @@ def emit(hdr: str, version: str, game: dict, entity_ids: dict[str, int], entity_
         riders = attachments["PASSENGER"]
         return (f"{{{entered(riders)}, {len(riders)}, {{{', '.join(cdouble(v) for v in vehicle[0])}}}}}", len(riders))
 
+    tags.table("riding::kRows", len(entity_ids), of="entity_type", first="riding::kRows[0].flags", width=2)
+    of_tags = {bit: tags.column("riding::kRows", 1 << FLAGS.index(bit), [("entity_type", tag, 1 << FLAGS.index(bit)), (None, None, 0)])
+               for tag, bit in TAGS.items()}
     nearest = lambda chain, table, other: next((table[c] for c in chain if c in table), other)     # noqa: E731
     rows = {}
     for t in types:
@@ -188,7 +192,7 @@ def emit(hdr: str, version: str, game: dict, entity_ids: dict[str, int], entity_
             flags.append("kLowInCarts")
         if "Animal" in chain:                                  # Camel's and AbstractBoat's: "passenger instanceof Animal"
             flags.append("kAnimal")
-        flags += [bit for tag, bit in TAGS.items() if entity_ids[name] in entity_tags[f"minecraft:{tag}"]]
+        flags += [bit for bit, members in of_tags.items() if members[entity_ids[name]]]
         climbs = nearest(chain, SPIDERS, 0.0)
         rows[entity_ids[name]] = (
             f"    {{{seats(grown)[0]}, {seats(young)[0]}, {cdouble(climbs)}, {nearest(chain, SEAT, 'kSeatPoints')}, {room}, "

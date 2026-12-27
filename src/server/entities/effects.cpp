@@ -81,17 +81,14 @@ bool applies_this_tick(u32 kind, i32 tick_count, u32 amplifier) {
 }  // namespace
 
 // LivingEntity.canBeAffected, and the two that answer every addEffect with no.
-bool Game::can_be_affected(u32 row, u32 effect) const { return living(row) && !((fx::kImmune[ents_.type[row]] >> effect) & 1); }
+bool Game::can_be_affected(u32 row, u32 effect) const {
+    return living(row) && !(fx::kImmune[ents_.type[row]] & (fx::kNeverAffected | u64{1} << effect));
+}
 
 // "!effects.stream().noneMatch(entity::canBeAffected)": can what is of this type be affected by one of these at the least? By
 // LivingEntity.canBeAffected and what overrides it alone - a wither and a dragon, who have no effect that is added, answer it as
 // anybody does (AreaEffectCloud.serverTick: an instant one is none that is added).
-bool Game::can_be_affected_by(u32 type, u64 effects) {
-    u64 immune = fx::kImmune[type];
-    for (const fx::Refused& r : fx::kRefused)
-        if (UNLIKELY(r.type == type)) immune = r.effects;
-    return (effects & ~immune) != 0;
-}
+bool Game::can_be_affected_by(u32 type, u64 effects) { return (effects & ~fx::kImmune[type]) != 0; }
 
 // Entity.tickCount: how many ticks it has had. Entity.commonTick counts one as the first thing of it, behind checkDespawn
 // and the question whether its chunk ticks: so it is nought until its first tick begins, and has that tick in it from then
@@ -337,7 +334,7 @@ bool Game::apply_effect_tick(u32& row, const entity::Effect& e) {
         case fx::kKindAbsorption: return ents_.absorption(row) > 0.0f;
         case fx::kKindHeal:
         case fx::kKindHarm: {  // HealOrHarmMobEffect.applyEffectTick
-            const bool inverted = (fx::kInverted[ents_.type[row] >> 6] >> (ents_.type[row] & 63)) & 1;
+            const bool inverted = base::among(fx::kInverted, ents_.type[row]);
             if ((fx::kInfo[e.effect].kind == fx::kKindHarm) == inverted)
                 heal(row, static_cast<float>(std::max(java_shl(4, e.amplifier), 0)));
             else
@@ -381,7 +378,7 @@ void Game::apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale
         apply_effect_tick(row, entity::Effect{1, static_cast<u8>(effect), static_cast<u8>(amplifier)});
         return;
     }
-    const bool inverted = (fx::kInverted[ents_.type[row] >> 6] >> (ents_.type[row] & 63)) & 1;
+    const bool inverted = base::among(fx::kInverted, ents_.type[row]);
     if ((kind == fx::kKindHarm) == inverted) {
         const i32 n = static_cast<i32>(scale * static_cast<double>(java_shl(4, amplifier)) + 0.5);
         heal(row, static_cast<float>(n));

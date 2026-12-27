@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "../members.hpp"
 #include "../states.hpp"
 #include "base/among.hpp"
 #include "item/components.hpp"
@@ -193,7 +194,7 @@ TEST(Piglins, LoveGold) {
         EXPECT_FALSE(among(of::kLoved, item)) << item;
     const auto are = [](const auto& tag, std::vector<u32> want) {
         std::sort(want.begin(), want.end());
-        return std::vector<u32>(std::begin(tag), std::end(tag)) == want;
+        return members_of(tag) == want;
     };
     EXPECT_TRUE(are(of::kFood, {it::kPorkchop, it::kCookedPorkchop}));
     EXPECT_TRUE(are(of::kSafeArmor, {it::kGoldenHelmet, it::kGoldenChestplate, it::kGoldenLeggings, it::kGoldenBoots}));
@@ -218,7 +219,7 @@ TEST(Piglins, GuardTheirGoldAndEveryChest) {
           "minecraft:light_weighted_pressure_plate", "minecraft:dispenser", "minecraft:air"})
         EXPECT_FALSE(server::piglins::guarded(world::find_block(what))) << what;
     // Three ores; a chest, a trapped one, a barrel, an ender chest; three blocks of gold; the shulker boxes; the copper chests.
-    EXPECT_EQ(std::size(of::kGuarded), 3u + 4u + 3u + 17u + 8u);
+    EXPECT_EQ(members_of(of::kGuarded).size(), 3u + 4u + 3u + 17u + 8u);
 }
 
 // ---------------------------------------------------------------------------- what it carries

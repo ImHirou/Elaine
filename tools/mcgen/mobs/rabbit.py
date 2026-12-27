@@ -83,6 +83,6 @@ HELD = {
 
 
 def emit(j) -> str:
-    return (j.ids("kWhiteBiomes", j.tag("biome", "spawns_white_rabbits"), "BiomeTags.SPAWNS_WHITE_RABBITS, by worldgen/biome's id, sorted")
-            + j.ids("kGoldBiomes", j.tag("biome", "spawns_gold_rabbits"), "...SPAWNS_GOLD_RABBITS")
-            + j.ids("kSupportsCrops", j.tag("block", "supports_crops"), "BlockTags.SUPPORTS_CROPS: what a garden is on, by block id, sorted"))
+    return (j.set("kWhiteBiomes", "biome", "spawns_white_rabbits", "BiomeTags.SPAWNS_WHITE_RABBITS, by worldgen/biome's id, sorted")
+            + j.set("kGoldBiomes", "biome", "spawns_gold_rabbits", "...SPAWNS_GOLD_RABBITS")
+            + j.set("kSupportsCrops", "block", "supports_crops", "BlockTags.SUPPORTS_CROPS: what a garden is on, by block id, sorted"))

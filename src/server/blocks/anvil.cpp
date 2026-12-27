@@ -348,7 +348,7 @@ void Game::anvil_taken(u32 pi, i32 cost) {
     const BlockPos pos = p.open_pos;
     if (!creative) give_experience_levels(pi, -cost);
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
-    if (!creative && world::block_info_of(state).kind == block_kind::kAnvil && random_float() < kChipChance) {
+    if (!creative && world::is(state, world::tag::block::kAnvil) && random_float() < kChipChance) {
         if (const BlockState worse = damaged_anvil(state); worse == world::Section::kNoState) {
             remove_block(pos);
             level_event(kAnvilBreak, pos, 0);

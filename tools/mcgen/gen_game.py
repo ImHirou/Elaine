@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 import struct
 
+import gen_tags
+
 from mcgen import die
 
 # ----------------------------------------------------------------------------- ported block classes
@@ -2382,40 +2384,12 @@ class Recipes:
 
     def stations(self) -> str:
         """What the loom, the grindstone and the cartography table ask of tags and registries."""
-        def item_tag(tag: str) -> int:
-            if f"minecraft:{tag}" not in self.item_tags:
-                die(f"the item tag #{tag} is gone: read the menu that asks for it again")
-            return self.ingredient_set(self.item_tags[f"minecraft:{tag}"])
-
-        o = ["// LoomMenu: #loom_dyes and #loom_patterns (isDyeItem, isPatternItem), as ingredients.\n"
-             f"inline constexpr unsigned short kLoomDyes = {item_tag('loom_dyes')}, kLoomPatterns = {item_tag('loom_patterns')};\n"
-             "// CartographyTableMenu: #extendable_maps.\n"
-             f"inline constexpr unsigned short kExtendableMaps = {item_tag('extendable_maps')};\n\n"]
-        # The tags of banner patterns, members in the order of the tag (LoomMenu.getSelectablePatterns:
-        # "ImmutableList.copyOf" of the set - the order a client lists the same tag in).
-        tags = self.flatten_tags(self.vanilla.tags("banner_pattern"), self.synced["banner_pattern"], "minecraft:banner_pattern")
-        if "minecraft:no_item_required" not in tags:
-            die("the banner pattern tag #no_item_required is gone: read LoomMenu.getSelectablePatterns again")
-        names = sorted(tags)
-        first = [0]
-        for n in names:
-            first.append(first[-1] + len(tags[n]))
-        o.append("// The tags of minecraft:banner_pattern, each with its patterns in the tag's own order: what an item of\n"
-                 "// PROVIDES_BANNER_PATTERNS offers a loom, and - kNoItemPatterns - what a loom offers without one.\n"
-                 "struct PatternTag {\n    const char* name;\n    unsigned short first, count;  // in kPatternTagIds\n};\n"
-                 f"inline constexpr unsigned kPatternTagCount = {len(names)};\n"
-                 f"inline constexpr PatternTag kPatternTags[kPatternTagCount] = {{\n")
-        for i, n in enumerate(names):
-            o.append(f'    {{"{n}", {first[i]}, {len(tags[n])}}},\n')
-        o.append(f"}};\ninline constexpr unsigned short kPatternTagIds[{first[-1]}] = {{\n    "
-                 + ", ".join(str(i) for n in names for i in tags[n]) + "\n};\n"
-                 f"inline constexpr unsigned kNoItemPatterns = {names.index('minecraft:no_item_required')};\n\n")
+        named = gen_tags.tags.named
+        o = [named("kLoomDyes", "item", "loom_dyes", "LoomMenu.isDyeItem, isPatternItem."), named("kLoomPatterns", "item", "loom_patterns"),
+             named("kExtendableMaps", "item", "extendable_maps", "CartographyTableMenu."), "\n"]
         # Enchantment.getMinCost(level): "minCost.calculate(level)" = base + perLevelAboveFirst * (level - 1) - what a
         # grindstone pays out for; and #curse, which it leaves on.
         enchantments = self.synced["enchantment"]
-        curses = self.flatten_tags(self.vanilla.tags("enchantment"), enchantments, "minecraft:enchantment").get("minecraft:curse")
-        if not curses:
-            die("the enchantment tag #curse is gone: read GrindstoneMenu again")
         costs = []
         for name in sorted(enchantments, key=enchantments.get):
             e = json.loads(self.vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[-1]}.json"))
@@ -2424,9 +2398,8 @@ class Recipes:
                 die(f"enchantment {name}: min_cost {cost}")
             costs.append(f"{{{cost['base']}, {cost['per_level_above_first']}}}")
         o.append("// Enchantment.Cost minCost of every enchantment, by id: {base, perLevelAboveFirst}.\n"
-                 f"inline constexpr int kEnchantmentMinCost[{len(costs)}][2] = {{\n    " + ", ".join(costs) + "\n};\n"
-                 "// EnchantmentTags.CURSE, ascending.\n"
-                 f"inline constexpr unsigned char kCurses[{len(curses)}] = {{{', '.join(map(str, sorted(curses)))}}};\n\n")
+                 f"inline constexpr int kEnchantmentMinCost[{len(costs)}][2] = {{\n    " + ", ".join(costs) + "\n};\n" +
+                 named("kCurses", "enchantment", "curse", "What is red, and what a grindstone leaves on.") + "\n")
         return "".join(o)
 
     def emit(self, header: str, packets: dict) -> dict:
@@ -2436,6 +2409,8 @@ class Recipes:
         if len(ings) >= 0xFFFF:
             die("too many distinct ingredients for 16-bit ids")
         o = [header, """
+#include "tag_sets.hpp"
+
 // Recipes of the vanilla data pack (data/minecraft/recipe), reduced to what the server matches:
 // an ingredient is a sorted list of item ids, a result an item, a count and - rarely - components.
 // Every table is in the order RecipeManager looks recipes up in (by id): the first match - of its type, for a cooking
@@ -2527,9 +2502,8 @@ struct Cooking {
         for name, inp, reagent, potions, item, count, patch in b["brewing"]:
             o.append(f"    {{{inp}, {reagent}, {item}, {patch}, {count}, kOfInput | kInputPotion, 0, 0, {potions:#x}, 0}},  // {name}\n")
         o.append("};\n")
-        tagged = self.item_tags.get("brewing_potion_inputs", self.item_tags.get("minecraft:brewing_potion_inputs"))
-        o.append("// #brewing_potion_inputs: what goes into a brewing stand's bottle slots beside the input of some recipe; ascending.\n"
-                 f"inline constexpr unsigned short kPotionInputs[{len(tagged)}] = {{{', '.join(map(str, sorted(tagged)))}}};\n\n")
+        o.append(gen_tags.tags.named("kPotionInputs", "item", "brewing_potion_inputs",
+                                     "What goes into a brewing stand's bottle slots beside the input of some recipe.") + "\n")
         o.append("// StonecutterRecipe, in the order RecipeManager.finalizeRecipeLoading lists them (by id): the recipes of an\n"
                  "// input are the rows whose ingredient takes it, and a client's button names one by its place among those.\n"
                  "struct Stonecutting {\n    unsigned short ingredient, result, patch;\n    unsigned char count;\n"

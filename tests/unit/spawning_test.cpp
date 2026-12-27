@@ -13,6 +13,7 @@
 #include <string>
 #include <utility>
 
+#include "members.hpp"
 #include "proto/frame.hpp"
 #include "server/mobs/spawning.hpp"
 #include "world/block.hpp"
@@ -166,15 +167,13 @@ TEST(Spawning, ATypeIsPutWhereSpawnPlacementsPutsIt) {
     const sp::Type& cow = sp::kTypes[entity_type::kCow];
     EXPECT_EQ(cow.category, sp::kCreature);
     EXPECT_EQ(cow.rule, sp::kRuleBrightOn);  // Animal::checkAnimalSpawnRules: #animals_spawnable_on
-    ASSERT_EQ(cow.on_count, 1);
-    EXPECT_EQ(sp::kBlocks[cow.on], world::block_of(block::kGrassBlock));
+    EXPECT_EQ(members_of(cow.on), std::vector<u32>{world::block_of(block::kGrassBlock)});
     EXPECT_EQ(cow.walk, sp::kWalkAnimal);
     EXPECT_TRUE(cow.flags & sp::kFar);
     EXPECT_TRUE(cow.flags & sp::kPeaceful);
 
     const sp::Type& mooshroom = sp::kTypes[entity_type::kMooshroom];
-    ASSERT_EQ(mooshroom.on_count, 1);
-    EXPECT_EQ(sp::kBlocks[mooshroom.on], world::block_of(block::kMycelium));  // #mooshrooms_spawnable_on
+    EXPECT_EQ(members_of(mooshroom.on), std::vector<u32>{world::block_of(block::kMycelium)});  // #mooshrooms_spawnable_on
     EXPECT_EQ(mooshroom.walk, sp::kWalkMooshroom);
 
     EXPECT_EQ(sp::kTypes[entity_type::kHusk].rule, sp::kRuleSurfaceMonster);

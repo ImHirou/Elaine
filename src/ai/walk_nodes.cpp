@@ -126,7 +126,8 @@ ALWAYS_INLINE PathType cached_type(Search& q, i32 x, i32 y, i32 z) {
 // WalkNodeEvaluator.getFloorLevel(pos): what one stands on in the cell - the top of the collision shape
 // below, as nobody in particular meets it; the middle of a cell of water, to what floats or swims.
 double floor_level(Search& q, i32 x, i32 y, i32 z) {
-    if ((q.who.can_float || q.who.amphibious) && world::holds_water(q.cells.block(x, y, z))) return static_cast<double>(y) + 0.5;
+    if ((q.who.can_float || q.who.amphibious) && world::floats_things(q.cells.block(x, y, z)))
+        return static_cast<double>(y) + 0.5;
     const BlockState below = q.cells.block(x, y - 1, z);
     const u32 f = path::kFloor[below];
     if (LIKELY(f != path::kFloorAsk)) return static_cast<double>(y - 1) + path::kFloorTops[f];
@@ -334,7 +335,7 @@ u32 walk_start(Search& q) {
         while (stands_on(state)) state = q.cells.block(bx, ++start_y, bz);
         --start_y;
     } else if (mob.can_float && mob.in_floatable_fluid) {
-        while (world::holds_water(state)) state = q.cells.block(bx, ++start_y, bz);
+        while (world::floats_things(state)) state = q.cells.block(bx, ++start_y, bz);
         --start_y;
     } else if (mob.on_ground) {
         start_y = floor_i(mob.y + 0.5);

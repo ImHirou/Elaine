@@ -125,9 +125,7 @@ TEST(Creaking, ALogAndAHeartLieAlongTheSameAxis) {
         for (const char* log : {"pale_oak_log", "pale_oak_wood", "stripped_pale_oak_log", "stripped_pale_oak_wood"}) {
             const BlockState s = state_of(std::string("minecraft:") + log + "[axis=" + name + "]");
             EXPECT_EQ(s - block_info_of(s).first_state, axis);
-            EXPECT_NE(std::find(std::begin(proto::gen::creaking::kPaleOakLogs), std::end(proto::gen::creaking::kPaleOakLogs),
-                                block_of(s)),
-                      std::end(proto::gen::creaking::kPaleOakLogs));
+            EXPECT_TRUE(is(s, proto::gen::creaking::kPaleOakLogs));
         }
         const BlockState s =
             state_of(std::string("minecraft:creaking_heart[axis=") + name + ",natural=true,creaking_heart_state=uprooted]");

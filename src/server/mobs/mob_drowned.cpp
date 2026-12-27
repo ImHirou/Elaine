@@ -157,7 +157,7 @@ struct ClassCode<struct Drowned> {
     static Answer replaces(const Game&, u32, const ItemStack&, const ItemStack& current, u32) {
         return !current.empty() && current.item() == it::kNautilusShell ? Answer::kNo : Answer::kSuper;
     }
-    static std::span<const unsigned short> preferred_weapon(const Game&, u32) { return mobs::drowned::kPreferredWeapons; }
+    static std::optional<gen::tag::Item> preferred_weapon(const Game&, u32) { return mobs::drowned::kPreferredWeapons; }
 
     // performRangedAttack(target, power): the trident in its hand, or a plain one if that is none by now, made at its eyes -
     // which it goes on holding, and which nobody takes up (pickup: DISALLOWED, for its owner is no player) -, thrown at a third

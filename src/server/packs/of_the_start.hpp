@@ -9,6 +9,15 @@
 #pragma once
 
 #include <memory>
+#include <string>
+#include <vector>
+
+#include "base/rows.hpp"
+#include "base/types.hpp"
+#include "proto/gen/current.hpp"
+#include "server/packs/files.hpp"
+
+#include PROTO_GEN_LOOT_HPP
 
 namespace proto {
 class Tags;
@@ -23,12 +32,29 @@ namespace packs {
 struct BlockTransformers;     // server/packs/block_transformer.hpp
 struct EnchantmentProviders;  // server/packs/enchantment_provider.hpp
 struct Library;
-class Allowance;
+class WrittenSounds;  // server/packs/read/sounds.hpp
+
+// A set of items, or of enchantments, that the rows of enchantments name by its place (loot::kItemSets), and that is what a tag
+// of a pack's holds. (One of the jar's that they name is no such set: loot::kTagSet.)
+struct SetOfTag {
+    u32 set;
+    std::string registry, tag;  // in full
+};
 
 struct OfTheStart {
     std::shared_ptr<const trades::Stock> trades;
     std::shared_ptr<const EnchantmentProviders> providers;
     std::shared_ptr<const BlockTransformers> transformers;
+    std::shared_ptr<const proto::Tags> tags;  // those it began with; null: the jar's
+    std::vector<SetOfTag> sets;
+    // loot::kItemSets and kSetItems as the start has left them: what a reload changes of `sets` lies on those.
+    base::Rows<proto::gen::loot::ItemSet> item_sets{nullptr, 0};
+    base::Rows<unsigned short> set_items{nullptr, 0};
+    // The files of the kinds that are read into rows and name tags, where the packs had a say in the kind as the server started -
+    // the one that counted of each name, a pack's or the jar's -: they are read again when the tags hold something else
+    // (followed.hpp).
+    PackFiles::Texts files;
+    std::shared_ptr<WrittenSounds> sounds;  // the numbers of the sounds that are written out in them
 };
 const OfTheStart& of_the_start();
 void set_of_the_start(OfTheStart its);  // before there is another thread

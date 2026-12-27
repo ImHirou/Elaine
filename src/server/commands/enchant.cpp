@@ -31,8 +31,7 @@ Text full_name(u32 which, i32 level) {
     std::string key = "enchantment.";
     key += enchantment::names()[which];
     std::replace(key.begin(), key.end(), ':', '.');
-    const auto& curses = proto::gen::recipe::kCurses;  // EnchantmentTags.CURSE
-    const bool curse = std::find(std::begin(curses), std::end(curses), which) != std::end(curses);
+    const bool curse = proto::gen::tag::has(proto::gen::recipe::kCurses, which);
     Text name = tr(key).color(curse ? Color::kRed : Color::kGray);
     if (level != 1 || loot::enchantment_max_level(which) != 1)
         name.append(Text::literal(" ")).append(tr("enchantment.level." + std::to_string(level)));

@@ -15,6 +15,8 @@
 // What is NOT here: the biome a block stands in is the one of its cell of four blocks (Game::biome_at), where
 // vanilla's BiomeManager moves the cells' edges about by the seed - bone meal at the very edge of a warm ocean
 // may grow seagrass where vanilla grew coral.
+#include "base/among.hpp"
+#include "proto/tags.hpp"
 #include "server/game.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -28,7 +30,6 @@ namespace blk = proto::gen::block;
 namespace block_kind = proto::gen::block_kind;
 namespace props = proto::gen::props;
 namespace st = world::state;
-namespace water_meal = proto::gen::water_meal;
 
 namespace {
 
@@ -161,7 +162,7 @@ bool Game::meal_seagrass(BlockPos pos, BlockState tall) {
 // block of water over coral.
 bool Game::meal_sea_pickle(BlockState state, const BlockInfo& info, BlockPos pos) {
     const auto on_coral = [&](BlockPos p) {
-        return world::block_info_of(state_for_client({p.x, p.y - 1, p.z})).kind == block_kind::kCoralBlock;
+        return world::is(state_for_client({p.x, p.y - 1, p.z}), world::tag::block::kCoralBlocks);
     };
     if (!world::holds_water(state) || !on_coral(pos)) return false;
     i32 z_span = 1, z_off = 0;
@@ -193,9 +194,16 @@ bool Game::meal_sea_pickle(BlockState state, const BlockInfo& info, BlockPos pos
 // afterwards. Where the thing can stand and the place is such water, it is set; where seagrass stands already,
 // it grows tall one time in ten. (`face`: that was clicked - world::kDown for none, a dispenser's: no fan is set for either.)
 bool Game::grow_water_plant(BlockPos pos, u32 face) {
+    // (HorizontalDirectionalBlock.FACING: north, south, west, east, as Direction has them. A `facing` that can be up is another.)
+    const auto has_facing = [](BlockState s) {
+        return world::property_value(s, "facing") != world::kNoId && world::with_property(s, "facing", 4) == s &&
+               world::with_property(s, "facing", 5) == s;
+    };
+    const auto turned = [&](BlockState s, u32 dir) {
+        return has_facing(s) ? world::with_property(s, "facing", dir - world::kNorth) : s;
+    };
     const BlockState at = state_for_client(pos);
     if (!water_block(at) || !full_water(at)) return false;
-    const u32 wall_strides = props::coral_wall_fan::kFacingStride;
     for (u32 j = 0; j < 128; ++j) {
         BlockPos test = pos;
         BlockState grow = static_cast<BlockState>(blk::kSeagrass);
@@ -209,25 +217,24 @@ bool Game::grow_water_plant(BlockPos pos, u32 face) {
             walled = (gen::physics::kState[state_for_client(test)] & gen::physics::kShapeMask) == gen::physics::kShapeCube;
         }
         if (walled) continue;
-        const u32 biome = biome_at(test.x, test.y, test.z);
-        bool corals = false;
-        for (const u16 b : water_meal::kCoralBiomes) corals |= b == biome;
-        if (corals) {
-            if (j == 0 && face >= world::kNorth) {
-                // "...getRandomElementOf(WALL_CORALS).defaultBlockState().setValue(FACING, clickedFace)"
-                const BlockState fan =
-                    static_cast<BlockState>(water_meal::kWallCorals[random_int(std::size(water_meal::kWallCorals))]);
-                grow = static_cast<BlockState>(world::block_info_of(fan).first_state + (face - world::kNorth) * wall_strides);
+        // "BuiltInRegistries.BLOCK.getRandomElementOf(tag, random).map(b -> b.defaultBlockState()).orElse(stateToGrow)"
+        const auto one_of = [&](std::string_view tag) {
+            const proto::Tags::Tag* const its = proto::tags().find("minecraft:block", tag);
+            if (its && !its->members.empty())
+                grow = world::block_info(its->members[random_int(static_cast<u32>(its->members.size()))]).default_state;
+        };
+        if (base::among(world::tag::biome::kProducesCoralsFromBonemeal, biome_at(test.x, test.y, test.z))) {
+            if (j == 0 && face >= world::kNorth) {  // "...setValue(FACING, clickedFace)", of what has one
+                one_of("minecraft:wall_corals");
+                grow = turned(grow, face);
             } else if (random_int(4) == 0) {
-                grow = static_cast<BlockState>(water_meal::kUnderwater[random_int(std::size(water_meal::kUnderwater))]);
+                one_of("minecraft:underwater_bonemeals");
             }
         }
-        const BlockInfo& info = world::block_info_of(grow);
-        if (info.kind == block_kind::kCoralWallFan) {
+        if (world::is(grow, world::tag::block::kWallCorals) && has_facing(grow)) {
             // (Direction.Plane.HORIZONTAL.getRandomDirection: of north, east, south, west)
             static constexpr u8 kHorizontal[4] = {world::kNorth, world::kEast, world::kSouth, world::kWest};
-            for (u32 d = 0; !can_survive(grow, test) && d < 4; ++d)
-                grow = static_cast<BlockState>(info.first_state + (kHorizontal[random_int(4)] - world::kNorth) * wall_strides);
+            for (u32 d = 0; !can_survive(grow, test) && d < 4; ++d) grow = turned(grow, kHorizontal[random_int(4)]);
         }
         if (!can_survive(grow, test)) continue;
         const BlockState there = state_for_client(test);

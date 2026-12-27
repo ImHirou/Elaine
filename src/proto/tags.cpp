@@ -48,10 +48,10 @@ bool told(const Tags::Registry& r) {
 
 }  // namespace
 
-Tags::Tags(std::vector<Registry> all) : all_(std::move(all)) {
+Tags::Tags(std::vector<Registry> all, std::vector<Registry> gone) : all_(std::move(all)), gone_(std::move(gone)) {
     static constinit std::atomic<u64> made{0};  // (whichever thread reads packs)
     number_ = made.fetch_add(1, std::memory_order_relaxed) + 1;
-    sort(all_);
+    sort(all_), sort(gone_);
     base::ByteBuf out;
     const auto varint = [&](usize n) { out.commit(put_varint(out.reserve(kVarIntMaxBytes), static_cast<u32>(n))); };
     const auto string = [&](std::string_view s) { out.commit(put_str(out.reserve(kVarIntMaxBytes + s.size()), s)); };
@@ -83,16 +83,21 @@ const Tags& Tags::of_the_jar() {
     return jars;
 }
 
-std::span<const Tags::Tag> Tags::of(std::string_view registry) const {
+std::span<const Tags::Tag> Tags::in(const std::vector<Registry>& all, std::string_view registry) {
     const auto at =
-        std::lower_bound(all_.begin(), all_.end(), registry, [](const Registry& r, std::string_view key) { return r.key < key; });
-    return at != all_.end() && at->key == registry ? std::span<const Tag>(at->tags) : std::span<const Tag>();
+        std::lower_bound(all.begin(), all.end(), registry, [](const Registry& r, std::string_view key) { return r.key < key; });
+    return at != all.end() && at->key == registry ? std::span<const Tag>(at->tags) : std::span<const Tag>();
 }
-
-const Tags::Tag* Tags::find(std::string_view registry, std::string_view name) const {
-    const std::span<const Tag> all = of(registry);
+const Tags::Tag* Tags::find(std::span<const Tag> all, std::string_view name) {
     const auto at = std::lower_bound(all.begin(), all.end(), name, [](const Tag& t, std::string_view n) { return t.name < n; });
     return at != all.end() && at->name == name ? &*at : nullptr;
+}
+
+std::span<const Tags::Tag> Tags::of(std::string_view registry) const { return in(all_, registry); }
+const Tags::Tag* Tags::find(std::string_view registry, std::string_view name) const { return find(of(registry), name); }
+const Tags::Tag* Tags::find_held(std::string_view registry, std::string_view name) const {
+    const Tag* const its = find(registry, name);
+    return its || gone_.empty() ? its : find(in(gone_, registry), name);
 }
 
 }  // namespace proto

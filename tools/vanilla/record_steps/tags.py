@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The tags of data packs (docs/conventions/data-packs.md, "Tags"): what a pack's files say of them together, as a client is told it and as a line
-knows it - before a /reload, after another, and with the pack off.
+knows it (`tags_names`), and what the game asks of them as it runs, of a block, a mob, a hit, a stack (`tags_asked`) - before a /reload, after another, and
+with the pack off.
 
 The packs are written as packs.py writes them, one for each part: a pack that a part has switched off is off for the next one too."""
 import json
 import shutil
 import time
 
+import mcproto as mc
+
 from . import packs
 
-PARTS = {"tags_names"}
+PARTS = {"tags_names", "tags_asked"}
 
 
 def write(name: str, tags: dict, files: dict | None = None, filtered: list | None = None) -> None:
@@ -82,8 +85,154 @@ def names(p) -> list:
     return out
 
 
+# What the pack of `tags_asked` says: each of these is asked below in one way at least.
+ASKED = {
+    "block/snow": ["stone"], "block/supports_crops": ["stone"], "block/supports_nether_wart": ["stone"], "block/supports_sugar_cane": ["stone"],
+    "block/supports_cactus": ["stone"], "block/supports_vegetation": ["stone"], "block/supports_bamboo": ["stone"], "block/walls": ["oak_fence"],
+    "block/fences": {"values": ["nether_brick_fence"], "replace": True}, "block/shulker_boxes": ["stone"], "block/nether_portal_frame": ["stone"],
+    "block/copper": ["stone"], "block/beacon_base_blocks": ["stone"], "block/anvil": ["stone"],
+    "block/rails": {"values": ["powered_rail"], "replace": True},
+    "block/causes_suffocation": {"values": ["dirt"], "replace": True}, "item/cow_food": {"values": ["stick"], "replace": True},
+    "item/enchantable/sharp_weapon": {"values": ["stick"], "replace": True}, "enchantment/curse": ["sharpness"],
+    "enchantment/exclusive_set/damage": {"values": ["unbreaking"], "replace": True}, "entity_type/inverted_healing_and_harm": ["pig"],
+    "entity_type/undead": ["cow"], "damage_type/bypasses_invulnerability": ["generic"]}
+
+
+def asked(p) -> list:
+    out = p.steps("tags_asked")
+    a, b = p.a, p.b
+
+    def holds(line: str) -> bool:
+        return packs.told(p, f"execute if {line}")[0].get("translate") == "commands.execute.conditional.pass"
+
+    def set_up(*blocks: tuple) -> None:
+        for (x, y, z), block in blocks:
+            p.console(f"setblock {p.w(x, y, z)} {block}")
+
+    def blocks() -> dict:
+        """Each on a stone of its own, and then the block beside it changes: what cannot stay goes."""
+        p.console(f"fill {p.w(0, 0, 4)} {p.w(24, 9, 12)} air")
+        p.run(2)
+        found = {}
+        for n, plant in enumerate(("wheat", "nether_wart", "sugar_cane", "cactus", "dandelion", "bamboo")):
+            x = 3 * n
+            set_up(((x, 0, 5), "stone"), ((x, 0, 6), "water" if plant == "sugar_cane" else "stone"), ((x, 1, 5), plant), ((x, 1, 6), "glass" if plant != "cactus" else "air"),
+                   ((x, 2, 5), "air"), ((x + 1, 0, 5), "stone"))
+            p.console(f"setblock {p.w(x, 0, 5)} dirt")       # (what is under it is another for a moment)
+            p.console(f"setblock {p.w(x, 0, 5)} stone")
+            p.run(3)
+            found[plant] = holds(f"block {p.w(x, 1, 5)} {plant}")
+        set_up(((0, 0, 9), "grass_block"), ((0, 1, 9), "stone"))
+        found["snowy"] = holds(f"block {p.w(0, 0, 9)} grass_block[snowy=true]")
+        set_up(((2, 0, 9), "iron_bars"), ((3, 0, 9), "oak_fence"))
+        found["bars reach for a fence"] = holds(f"block {p.w(2, 0, 9)} iron_bars[east=true]")
+        set_up(((5, 0, 9), "oak_fence"), ((6, 0, 9), "oak_fence"))
+        found["a fence for a fence"] = holds(f"block {p.w(5, 0, 9)} oak_fence[east=true]")
+        set_up(((8, 0, 9), "iron_bars"), ((9, 0, 9), "stone"))
+        found["bars for a stone"] = holds(f"block {p.w(8, 0, 9)} iron_bars[east=true]")
+        p.console(f"fill {p.w(11, 0, 9)} {p.w(14, 4, 9)} stone")
+        p.console(f"fill {p.w(12, 1, 9)} {p.w(13, 3, 9)} air")
+        p.console(f"setblock {p.w(12, 1, 9)} fire")
+        found["a portal in stone"] = holds(f"block {p.w(13, 3, 9)} nether_portal")
+        p.console(f"fill {p.w(16, 0, 8)} {p.w(18, 0, 10)} stone")
+        p.console(f"setblock {p.w(17, 1, 9)} beacon")
+        p.run(82)
+        found["a beacon on stone"] = p.said(a, f"data get block {p.w(17, 1, 9)} Levels")
+        set_up(((21, 0, 9), "stone"), ((21, 1, 9), "carved_pumpkin"))
+        p.run(1)
+        found["a golem on stone"] = (holds("entity @e[type=copper_golem]"), holds(f"block {p.w(21, 0, 9)} copper_chest"))
+        p.console("kill @e[type=copper_golem]")
+        set_up(((3, 0, 11), "stone"), ((4, 0, 11), "stone"), ((3, 1, 11), "rail"), ((4, 1, 11), "rail"))
+        found["a rail joins a rail"] = holds(f"block {p.w(4, 1, 11)} rail[shape=east_west]")
+        # What falls hurts by itself if it is an anvil.
+        p.console(f"summon falling_block {p.w(22, 5, 5)} {{BlockState:{{Name:\"minecraft:stone\"}},NoGravity:1b,Time:1}}")
+        found["a stone that falls"] = p.said(a, "data get entity @e[type=falling_block,limit=1] HurtEntities")
+        p.console("kill @e[type=falling_block]")
+        p.console(f"fill {p.w(0, 0, 4)} {p.w(24, 9, 12)} air")
+        p.run(2)
+        return found
+
+    def mobs() -> dict:
+        still = "Silent:1b,PersistenceRequired:1b,attributes:[{id:movement_speed,base:0}]"
+        p.console("kill @e[type=!player]")
+        p.run(25)
+        found = {}
+        # In a block: it chokes there or does not.
+        for block in ("stone", "dirt"):
+            p.console("kill @e[type=pig]")
+            p.run(25)
+            p.console(f"summon chicken {p.w(6, 0, 6)} {{{still},Tags:[in]}}")
+            p.run(2)
+            p.console(f"fill {p.w(5, 0, 5)} {p.w(7, 1, 7)} {block}")
+            p.run(11)
+            found[f"in {block}"] = p.said(a, "data get entity @e[tag=in,limit=1] Health")
+            p.console(f"fill {p.w(5, 0, 5)} {p.w(7, 1, 7)} air")
+            p.console("kill @e[type=chicken]")
+        p.console(f"summon pig {p.w(9, 0, 6)} {{{still},Tags:[ill],Health:8f}}")
+        p.console(f"summon cow {p.w(12, 0, 6)} {{{still},Tags:[cow]}}")
+        p.console(f"summon pig {p.w(15, 0, 6)} {{{still},Tags:[safe],Invulnerable:1b}}")
+        p.run(2)
+        p.console("effect give @e[tag=ill] instant_health 1 0")
+        p.run(1)
+        found["a pig that is healed"] = p.said(a, "data get entity @e[tag=ill,limit=1] Health")
+        found["one that nothing hurts"] = (packs.told(p, "damage @e[tag=safe,limit=1] 3 generic"), p.said(a, "data get entity @e[tag=safe,limit=1] Health"))
+        cow = next(e for e in b.entities if b.entities[e].type == mc.ENTITY_TYPE["kCow"])
+        for item in ("wheat", "stick"):
+            p.console("data merge entity @e[tag=cow,limit=1] {InLove:0}")
+            p.console(f"item replace entity {b.name} weapon.mainhand with {item} 2")
+            b.send("interact", mc.interact(cow))
+            for _ in range(3):
+                p.sync()
+            found[f"a cow and a {item}"] = p.said(a, "data get entity @e[tag=cow,limit=1] InLove")
+        # Smite is for #undead: of a sword that has it, on a cow.
+        p.console(f"item replace entity {b.name} weapon.mainhand with diamond_sword[enchantments={{smite:5}}]")
+        p.console(f"tp {b.name} {p.w(12, 0, 7)}")
+        p.console("data merge entity @e[tag=cow,limit=1] {Health:10f}")
+        p.console("attribute @e[tag=cow,limit=1] max_health base set 200")
+        p.console("data merge entity @e[tag=cow,limit=1] {Health:200f}")
+        p.run(20)
+        b.send("attack", mc.varint(cow))
+        for _ in range(3):
+            p.sync()
+        p.run(1)
+        found["smite on a cow"] = p.said(a, "data get entity @e[tag=cow,limit=1] Health")
+        p.console("kill @e[type=!player]")
+        p.run(25)
+        return found
+
+    def stacks() -> dict:
+        found = {}
+        for item, enchantment in (("stick", "sharpness"), ("diamond_sword", "sharpness"), ("diamond_sword[enchantments={sharpness:1}]", "smite"),
+                                  ("diamond_sword[enchantments={sharpness:1}]", "unbreaking"), ("diamond_sword[enchantments={smite:1}]", "sharpness")):
+            p.console(f"item replace entity {a.name} weapon.mainhand with {item}")
+            found[f"{enchantment} on {item}"] = packs.told(p, f"enchant @s {enchantment}")
+        p.console(f"clear {a.name}")
+        return found
+
+    def all_of(what: str) -> None:
+        for name, ask in (("blocks", blocks), ("mobs", mobs), ("stacks", stacks)):
+            for asked_of, answer in ask().items():
+                out.append((f"{what}, {name}: {asked_of}", {"is": answer}))
+
+    all_of("without a pack")
+    write("asked", {f"minecraft:{of}": what for of, what in ASKED.items()})
+    anew(p, "asked")
+    all_of("with it")
+    # A tag that is none any more, for it names what is not there.
+    write("asked", {"minecraft:item/cow_food": ["x:none"], "minecraft:block/fences": ["x:none"], "minecraft:entity_type/undead": ["x:none"],
+                    "minecraft:item/enchantable/sharp_weapon": ["x:none"], "minecraft:enchantment/exclusive_set/damage": ["x:none"], "minecraft:block/snow": ["x:none"],
+                    "minecraft:block/anvil": ["x:none"], "minecraft:block/rails": ["x:none"]})
+    anew(p, "asked")
+    all_of("with tags that are gone")
+    packs.off(p, "asked")
+    for _ in range(4):
+        p.sync()
+    all_of("with it off")
+    return out
+
+
 def record(p) -> dict:
-    parts = {"tags_names": names}
+    parts = {"tags_names": names, "tags_asked": asked}
     began = time.time()
     found = {}
     for name, play in parts.items():

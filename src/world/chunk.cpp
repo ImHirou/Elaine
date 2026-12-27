@@ -3,6 +3,10 @@
 
 #include <immintrin.h>
 
+#include <algorithm>
+#include <iterator>
+#include <utility>
+
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_POI_HPP
@@ -70,7 +74,7 @@ u32 section_traits(BlockState s) {
            ((m.inside != physics::kInsideNone || (m.flags & (physics::kStepSlime | physics::kHotFloor | physics::kStepTold)))
                 ? 2u
                 : 0u) |
-           ((m.flags & physics::kFallResetting) ? 4u : 0u) |
+           ((physics::kTagged[s] & physics::kFallResetting) ? 4u : 0u) |
            (((path::kDanger >> (path::kState[s] & path::kTypeMask)) & 1) ? 8u : 0u) | (proto::gen::poi::kOfState[s] ? 16u : 0u);
 }
 
@@ -185,9 +189,60 @@ void count_random_ticks(Chunk& c) {
     }
 }
 
+StateTables state_tables;
+constinit StartTables start_tables{
+    .biomes = {&proto::gen::tag::biome::kSets[0][0], proto::gen::tag::biome::kWords, proto::gen::reg::worldgen_biome::kCount}};
+
+void keep_start_tables() {
+    static std::vector<u8> connect, wall_above;
+    static std::vector<unsigned long long> biomes;
+    connect.assign(std::begin(state::kConnect), std::end(state::kConnect));
+    wall_above.assign(std::begin(state::kWallAbove), std::end(state::kWallAbove));
+    const proto::gen::tag::Rows& sets = proto::gen::tag::biome::kRows;
+    biomes.assign(sets.rows, sets.rows + usize{sets.words} * proto::gen::tag::biome::kCount);
+    start_tables = {connect.data(), wall_above.data(), {biomes.data(), sets.words, sets.entries}};
+}
+
+namespace {
+// What a chunk keeps of a state.
+u16 facts_of(BlockState s) { return static_cast<u16>(section_traits(s) | u32{state::kRandom[s]} << 8); }
+}  // namespace
+
+StateTablesChange::StateTablesChange() : was_(state::kCount) {
+    static_assert(sizeof state::kRandom[0] == 1);
+    for (u32 s = 0; s < was_.size(); ++s) was_[s] = facts_of(static_cast<BlockState>(s));
+}
+void StateTablesChange::done() {
+    bool any = false;
+    for (u32 s = 0; s < was_.size(); ++s) {
+        if (facts_of(static_cast<BlockState>(s)) == was_[s]) continue;
+        if (!any) ++state_tables.number, state_tables.changed.resize(state::kCount);
+        any = true;
+        state_tables.changed[s] = state_tables.number;
+    }
+}
+
+bool renew_facts(Chunk& c) {
+    const u32 by = std::exchange(c.facts_by, state_tables.number);
+    if (by == state_tables.number) return false;
+    const auto another = [by](BlockState s) { return state_tables.changed[s] > by; };
+    for (u32 si = 0; si < c.sections_count; ++si) {
+        const Section& s = c.sections[si];
+        const bool has = s.bits == 0                      ? another(s.single)
+                         : s.bits == Section::kDirectBits ? true
+                                                          : std::any_of(s.palette, s.palette + s.palette_len, another);
+        if (!has) continue;
+        count_random_ticks(c);
+        fill_section_masks(c);
+        return true;
+    }
+    return false;
+}
+
 u32 derive(Chunk& c, const Layout& l) {
     c.sections_count = static_cast<u8>(l.sections);
     c.light_count = static_cast<u8>(l.sections + 2);
+    c.facts_by = state_tables.number;
     count_random_ticks(c);
     const u32 any = fill_section_masks(c);
     prime_heightmaps(c);

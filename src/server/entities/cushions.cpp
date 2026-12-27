@@ -54,13 +54,7 @@ bool any_block(const world::Aabb& b, F&& see) {
 }
 
 // #cushion_uses_collision_shape: what is hollow. Where one was clicked is asked of what stops a body in it, not of its outline.
-bool is_hollow(BlockState s) {
-    namespace b = gen::block;
-    const u32 block = world::block_of(s);
-    return std::ranges::any_of(std::initializer_list<u32>{b::kCauldron, b::kWaterCauldron, b::kLavaCauldron,
-                                                          b::kPowderSnowCauldron, b::kHopper, b::kComposter},
-                               [&](u32 state) { return world::block_of(static_cast<BlockState>(state)) == block; });
-}
+bool is_hollow(BlockState s) { return world::is(s, world::tag::block::kCushionUsesCollisionShape); }
 
 // BlockGetter.clip's AABB.clip(boxes, from, to, pos): the first of the boxes' faces on the way, and where; false: none is.
 bool clip_boxes(std::span<const world::Box> boxes, BlockPos pos, const double from[3], const double to[3], double at[3],
@@ -236,10 +230,7 @@ void Game::put_cushion(u32 slot, const double at[3]) {
 // Cushion.destroyIfInFire: a block of fire it is in burns it. True: it is gone.
 bool Game::burn_cushion(u32 slot) {
     const world::Aabb box = next_deflated(hung_[hung_of_slot_[slot]].box);
-    if (!any_block(box, [&](BlockPos p) {
-            const u32 kind = world::block_info_of(world_.block(p.x, p.y, p.z)).kind;
-            return kind == gen::block_kind::kFire || kind == gen::block_kind::kSoulFire;  // BlockTags.FIRE
-        }))
+    if (!any_block(box, [&](BlockPos p) { return world::is(world_.block(p.x, p.y, p.z), world::tag::block::kFire); }))
         return false;
     hurt(ents_.by_slot(slot), entity::damage_of(dmg::kInFire), 1.0f);
     return slot >= hung_of_slot_.size() || hung_of_slot_[slot] == kNone;

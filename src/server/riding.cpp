@@ -4,6 +4,7 @@
 // entity/riding.hpp's, the places are gen_riding.py's and phys/riding.hpp's; what a boat, a cart, a pig, a horse does of its own
 // is in a file of its own. docs/conventions/riding.md.
 #include "phys/riding.hpp"
+#include "item/equippable.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +19,6 @@
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/cubes.hpp"
-#include "server/mobs/pickup.hpp"
 #include "server/mobs/piglins.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/tracks.hpp"
@@ -41,13 +41,7 @@ namespace {
 
 const gr::Row& rides_as(u32 type) { return gr::kRows[type]; }
 
-// BlockTags.PORTALS
-bool in_portals(world::BlockState s) {
-    const auto is = [block = world::block_of(s)](u32 state) {
-        return block == world::block_of(static_cast<world::BlockState>(state));
-    };
-    return is(gen::block::kNetherPortal) || is(gen::block::kEndPortal) || is(gen::block::kEndGateway);
-}
+bool in_portals(world::BlockState s) { return world::is(s, world::tag::block::kPortals); }
 
 }  // namespace
 
@@ -233,7 +227,7 @@ bool Game::wears_rightly(u32 row, u32 slot) const {
     const entity::Cold* c = ents_.cold(row);
     if (!c) return false;
     const ItemStack& worn = c->worn[slot];
-    return !worn.empty() && worn.equip_slot() == slot && can_use_slot(row, slot) && pickup::fits(worn, ents_.type[row]);
+    return !worn.empty() && worn.equip_slot() == slot && can_use_slot(row, slot) && item::fits(worn, ents_.type[row]);
 }
 
 bool Game::saddled(u32 row) const { return wears_rightly(row, equip::kSaddle); }

@@ -52,13 +52,12 @@ BlockPos step(BlockPos p, u32 dir, i32 n = 1) {
     return {p.x + world::kStepX[dir] * n, p.y + world::kStepY[dir] * n, p.z + world::kStepZ[dir] * n};
 }
 
-// PortalShape.FRAME: "state.is(BlockTags.NETHER_PORTAL_FRAME)" - obsidian (gen.py holds the tag to it).
-bool frame(BlockState s) { return world::block_of(s) == world::block_of(static_cast<BlockState>(gen::block::kObsidian)); }
-// PortalShape.isEmpty: "state.isAir() || state.is(BlockTags.FIRE) || state.is(Blocks.NETHER_PORTAL)" (#fire is fire and
-// soul fire: gen.py).
+// PortalShape.FRAME: "state.is(BlockTags.NETHER_PORTAL_FRAME)" - obsidian.
+bool frame(BlockState s) { return world::is(s, world::tag::block::kNetherPortalFrame); }
+// PortalShape.isEmpty: "state.isAir() || state.is(BlockTags.FIRE) || state.is(Blocks.NETHER_PORTAL)".
 bool empty(BlockState s) {
-    const u32 kind = world::block_info_of(s).kind;
-    return world::is_air(s) || kind == block_kind::kFire || kind == block_kind::kSoulFire || kind == block_kind::kNetherPortal;
+    return world::is_air(s) || world::is(s, world::tag::block::kFire) ||
+           world::block_info_of(s).kind == block_kind::kNetherPortal;
 }
 bool nether_portal(BlockState s) { return world::block_info_of(s).kind == block_kind::kNetherPortal; }
 

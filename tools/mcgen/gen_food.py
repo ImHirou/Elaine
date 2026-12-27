@@ -31,6 +31,7 @@ import json
 import math
 import struct
 
+import gen_tags
 from mcgen import die
 
 # Consumables that are not used here, each with what it would take.
@@ -216,56 +217,6 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if len(rows) > 255:
         die("more than 255 kinds of edible: widen gen::food::kEdibleOf")
 
-    # ---- where a random teleport may land (LivingEntity.randomTeleport): on a block of
-    # #entities_can_teleport_to, and - for a consumable's - not in or on one of #consumable_does_not_teleport_to,
-    # a tag the jar has no file of: nothing is in it.
-    block_tags = flatten_tags(vanilla.tags("block"), block_ids, "minecraft:block")
-    if "minecraft:entities_can_teleport_to" not in block_tags:
-        die("gen_food: #entities_can_teleport_to is gone: read LivingEntity.randomTeleport again")
-    if "minecraft:consumable_does_not_teleport_to" in block_tags:
-        die("gen_food: #consumable_does_not_teleport_to has blocks now: give server/items/eating.cpp the set")
-    words = (len(block_ids) + 63) // 64
-    lands = [0] * words
-    for block in block_tags["minecraft:entities_can_teleport_to"]:
-        lands[block >> 6] |= 1 << (block & 63)
-
-    # ---- #candles: what CakeBlock.useItemOn asks of the stack in the hand.
-    item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
-    if "minecraft:candles" not in item_tags:
-        die("gen_food: the item tag #candles is gone: read CakeBlock.useItemOn again")
-    candles = sorted(item_tags["minecraft:candles"])
-    # ---- #noteblock_top_instruments: the heads NoteBlock.useItemOn leaves to their own click on its top.
-    if "minecraft:noteblock_top_instruments" not in item_tags:
-        die("gen_food: the item tag #noteblock_top_instruments is gone: read NoteBlock.useItemOn again")
-    heads = sorted(item_tags["minecraft:noteblock_top_instruments"])
-    # ---- #axes: what the copper golem's statue leaves to the axe (CopperGolemStatueBlock.useItemOn).
-    if "minecraft:axes" not in item_tags:
-        die("gen_food: the item tag #axes is gone: read CopperGolemStatueBlock.useItemOn again")
-    axes = sorted(item_tags["minecraft:axes"])
-    # ---- #cauldron_can_remove_dye: what a cauldron of water washes the dye off (CauldronInteractions.WATER).
-    if "minecraft:cauldron_can_remove_dye" not in item_tags:
-        die("gen_food: the item tag #cauldron_can_remove_dye is gone: read CauldronInteractions.bootStrap again")
-    washed = sorted(item_tags["minecraft:cauldron_can_remove_dye"])
-    # ---- #bookshelf_books: what a chiseled bookshelf takes (ChiseledBookShelfBlockEntity.acceptsItemType).
-    if "minecraft:bookshelf_books" not in item_tags:
-        die("gen_food: the item tag #bookshelf_books is gone: read ChiseledBookShelfBlock.useItemOn again")
-    books = sorted(item_tags["minecraft:bookshelf_books"])
-    # ---- #lectern_books: what a lectern holds (LecternBlock.useItemOn).
-    if "minecraft:lectern_books" not in item_tags:
-        die("gen_food: the item tag #lectern_books is gone: read LecternBlock.useItemOn again")
-    lectern_books = sorted(item_tags["minecraft:lectern_books"])
-    # ---- #beacon_payment_items: what a beacon's menu takes as its payment (BeaconMenu.PaymentSlot.mayPlace).
-    if "minecraft:beacon_payment_items" not in item_tags:
-        die("gen_food: the item tag #beacon_payment_items is gone: read BeaconMenu again")
-    payments = sorted(item_tags["minecraft:beacon_payment_items"])
-    # ---- #douses_campfires: what puts a campfire out at a click (CampfireBlock.useItemOn).
-    if "minecraft:douses_campfires" not in item_tags:
-        die("gen_food: the item tag #douses_campfires is gone: read CampfireBlock.useItemOn again")
-    dousers = sorted(item_tags["minecraft:douses_campfires"])
-    # ---- #furnace_minecart_fuel: what a cart with a furnace is stoked with (MinecartFurnace.addFuel).
-    if "minecraft:furnace_minecart_fuel" not in item_tags:
-        die("gen_food: the item tag #furnace_minecart_fuel is gone: read MinecartFurnace.addFuel again")
-    cart_fuel = sorted(item_tags["minecraft:furnace_minecart_fuel"])
     # ---- BrewingFuel: the items that have the component, and how many brews one of them is good for. Its two
     # numbers name providers (context_int_provider, context_float_provider) that are plain numbers in the jar: the
     # uses, and a speed of one - server/blocks/brewing.cpp brews at no other.
@@ -316,6 +267,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
 
     o = [hdr, f"""
 #include "effects.hpp"
+#include "tag_sets.hpp"
 
 namespace proto::gen::food {{
 
@@ -369,30 +321,21 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
     for item, nutrition, name in uneaten:
         o.append(f"    {{{item}, {nutrition}}},  // {name.split(':', 1)[1]}\n")
     o.append("};\n")
-    o.append(f"\n// #entities_can_teleport_to, a bit a block: what a random teleport lands on.\n"
-             f"inline constexpr unsigned kBlockWords = {words};\n"
-             f"inline constexpr unsigned long long kTeleportsOnto[kBlockWords] = {{\n")
-    for i in range(0, words, 4):
-        o.append("    " + ", ".join(f"0x{w:016X}ull" for w in lands[i:i + 4]) + ",\n")
-    o.append(f"}};\n\n// The items of #candles: what makes a candle cake of a whole cake.\n"
-             f"inline constexpr unsigned short kCandles[{len(candles)}] = {{{', '.join(map(str, candles))}}};\n"
-             f"// The items of #noteblock_top_instruments: heads, which a note block's top does not take the click of.\n"
-             f"inline constexpr unsigned short kNoteTops[{len(heads)}] = {{{', '.join(map(str, heads))}}};\n"
-             f"// The items of #axes: what a copper golem's statue takes no pose from.\n"
-             f"inline constexpr unsigned short kAxes[{len(axes)}] = {{{', '.join(map(str, axes))}}};\n"
-             f"// The items of #cauldron_can_remove_dye: what a cauldron of water washes the dye off.\n"
-             f"inline constexpr unsigned short kWashed[{len(washed)}] = {{{', '.join(map(str, washed))}}};\n"
-             f"// The items of #bookshelf_books: what a chiseled bookshelf takes.\n"
-             f"inline constexpr unsigned short kBookshelfBooks[{len(books)}] = {{{', '.join(map(str, books))}}};\n"
-             f"// The items of #lectern_books: what a lectern holds.\n"
-             f"inline constexpr unsigned short kLecternBooks[{len(lectern_books)}] = {{{', '.join(map(str, lectern_books))}}};\n"
-             f"// The items of #beacon_payment_items: what a beacon's menu takes as its payment.\n"
-             f"inline constexpr unsigned short kBeaconPayments[{len(payments)}] = {{{', '.join(map(str, payments))}}};\n"
-             f"// The items of #douses_campfires: what puts a campfire out at a click.\n"
-             f"inline constexpr unsigned short kDousers[{len(dousers)}] = {{{', '.join(map(str, dousers))}}};\n"
-             f"// The items of #furnace_minecart_fuel: what a cart with a furnace burns.\n"
-             f"inline constexpr unsigned short kFurnaceMinecartFuel[{len(cart_fuel)}] = {{{', '.join(map(str, cart_fuel))}}};\n"
-             f"// BrewingFuel: an item that is fuel to a brewing stand, and the brews one of it is good for (at a\n"
+    o.append("\n// ---- what is asked of a tag\n")
+    o += [gen_tags.tags.named(name, kind, tag, why) for name, kind, tag, why in (
+        ("kTeleportsOnto", "block", "entities_can_teleport_to", "LivingEntity.randomTeleport: what a random teleport lands on,"),
+        ("kNoTeleportOf", "block", "consumable_does_not_teleport_to", "...and what one of a consumable's does not land in or on (TeleportRandomlyConsumeEffect)."),
+        ("kCandles", "item", "candles", "CakeBlock.useItemOn: what makes a candle cake of a whole cake."),
+        ("kNoteTops", "item", "noteblock_top_instruments", "NoteBlock.useItemOn: heads, which a note block's top does not take the click of."),
+        ("kAxes", "item", "axes", "CopperGolemStatueBlock.useItemOn: what a copper golem's statue takes no pose from."),
+        ("kWashed", "item", "cauldron_can_remove_dye", "CauldronInteractions.WATER: what a cauldron of water washes the dye off."),
+        ("kBookshelfBooks", "item", "bookshelf_books", "ChiseledBookShelfBlockEntity.acceptsItemType."),
+        ("kLecternBooks", "item", "lectern_books", "LecternBlock.useItemOn."),
+        ("kBeaconPayments", "item", "beacon_payment_items", "BeaconMenu.PaymentSlot.mayPlace."),
+        ("kDousers", "item", "douses_campfires", "CampfireBlock.useItemOn: what puts a campfire out at a click."),
+        ("kFurnaceMinecartFuel", "item", "furnace_minecart_fuel", "MinecartFurnace.addFuel."),
+        ("kLeftInFurnaces", "item", "furnace_fuel_bottom_takeable", "AbstractFurnaceBlockEntity.canTakeItemThroughFace: what of a furnace's fuel is taken out from below."))]
+    o.append(f"// BrewingFuel: an item that is fuel to a brewing stand, and the brews one of it is good for (at a\n"
              f"// speed of one).\n"
              f"struct BrewingFuel {{\n    unsigned short item, uses;\n}};\n"
              f"inline constexpr BrewingFuel kBrewingFuels[{len(fuels)}] = {{"

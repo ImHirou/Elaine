@@ -23,6 +23,7 @@ import re
 import zipfile
 
 import gen_damage
+import gen_tags
 import mcgen
 import pseudo
 from mcgen import die, jar_for
@@ -156,7 +157,7 @@ def _java(volume: float) -> str:
     return "1" if volume == 1 else f"{volume!r}f"       # (pseudo prints fconst_1 as an int)
 
 
-def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags: dict[str, list[int]], cfloat32, data) -> str:
+def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], cfloat32, data) -> str:
     """`sounds`: sound_event ids by name; `block_tags`: flattened to block ids."""
     problems: list[str] = []
     fields = gen_damage.sound_fields(version)
@@ -347,12 +348,10 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
                 by["most"] = most if most is not None else by["most"]
         rows.append((by, name))
 
-    def tag(name: str) -> str:
-        ids = sorted(block_tags[f"minecraft:{name}"])
-        return f"[{len(ids)}] = {{{', '.join(map(str, ids))}}};"
-
+    tags = gen_tags.tags
     o = [hdr, """
 #include "entities.hpp"
+#include "tag_sets.hpp"
 
 // What is heard of an entity as it walks and swims (tools/mcgen/gen_steps.py).
 namespace proto::gen::steps {
@@ -396,14 +395,11 @@ inline constexpr Row kRows[entity_type::kCount] = {
                  f"{by['other']}, {by['swim']}, {by['swim_young']}, {by['how']}, {by['when']}, {'true' if by['heard'] else 'false'}, "
                  f"{'true' if by['told'] else 'false'}, {'true' if by['lands'] else 'false'}, {'true' if by['set'] else 'false'}}},  // {name}\n")
     o.append("};\n\n"
-             "// #camel_sand_step_sound_blocks, by block id\n"
-             f"inline constexpr unsigned short kCamelSand{tag('camel_sand_step_sound_blocks')}\n"
-             "// #crystal_sound_blocks: a step on one rings as well (Entity.playAmethystStepSound)\n"
-             f"inline constexpr unsigned short kCrystal{tag('crystal_sound_blocks')}\n"
-             "// #inside_step_sound_blocks, #combination_step_sound_blocks: what a player's step sounds like, where one lies on the\n"
-             "// block it is on - in its place, or with the block muffled under it (Entity.getPrimaryStepSoundBlockPos)\n"
-             f"inline constexpr unsigned short kInsideStep{tag('inside_step_sound_blocks')}\n"
-             f"inline constexpr unsigned short kCombinationStep{tag('combination_step_sound_blocks')}\n"
+             "" + tags.named("kCamelSand", "block", "camel_sand_step_sound_blocks") +
+             tags.named("kCrystal", "block", "crystal_sound_blocks", "A step on one rings as well (Entity.playAmethystStepSound).") +
+             "// What a player's step sounds like, where one lies on the block it is on - in its place, or with the block muffled under it\n"
+             "// (Entity.getPrimaryStepSoundBlockPos).\n" + tags.named("kInsideStep", "block", "inside_step_sound_blocks") +
+             tags.named("kCombinationStep", "block", "combination_step_sound_blocks") +
              "// AbstractHorse.isWoodSoundType, by the sound the block is placed with\n"
              f"inline constexpr unsigned short kHorseWood[{len(HORSE_WOOD)}] = {{{', '.join(str(sound(w)) for w in wood)}}};\n"
              f"inline constexpr unsigned short kHorseStepWood = {sound('HORSE_STEP_WOOD')};\n"

@@ -435,7 +435,7 @@ void Game::stop_raid(Raid& r) {
 BlockPos Game::village_middle(BlockPos at) const {
     double x = 0.0, y = 0.0, z = 0.0;
     i32 count = 0;
-    poi_.in_range(world::poi::tag::kVillage, at, 64, world::poi::Occupancy::kOccupied, [&](const world::poi::Record& p) {
+    poi_.in_range(world::poi::village_types(), at, 64, world::poi::Occupancy::kOccupied, [&](const world::poi::Record& p) {
         x += static_cast<double>(p.pos.x), y += static_cast<double>(p.pos.y), z += static_cast<double>(p.pos.z);
         ++count;
         return false;

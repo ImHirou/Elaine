@@ -140,6 +140,8 @@ inline std::span<const EffectInstance> instances_of(const proto::gen::food::Cons
 
 // BlockState.is(BlockTags.ENTITIES_CAN_TELEPORT_TO), of a block: what a random teleport lands on.
 bool teleports_onto(u32 block);
+// ...#consumable_does_not_teleport_to: and of a consumable's what it does not land in or on.
+bool keeps_consumers_off(u32 block);
 
 // ItemStack.is(ItemTags.CANDLES), of an item: what CakeBlock.useItemOn puts on a whole cake.
 bool is_candle(u32 item);
@@ -150,6 +152,7 @@ bool is_bookshelf_book(u32 item);  // #bookshelf_books
 bool is_beacon_payment(u32 item);  // #beacon_payment_items
 bool is_lectern_book(u32 item);    // #lectern_books
 bool is_cart_fuel(u32 item);       // #furnace_minecart_fuel
+bool leaves_a_furnace(u32 item);   // #furnace_fuel_bottom_takeable
 // BREWING_FUEL of an item's own: the brews one of it is good for (BrewingFuel.uses), 0 for what is no fuel to a brewing stand.
 // (Its speed is one: mcgen holds every fuel to that.) What a patch says instead, and whether there is one at all.
 u32 brewing_fuel(const ItemStack& stack);

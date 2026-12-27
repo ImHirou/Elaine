@@ -20,6 +20,7 @@ import json
 import struct
 
 import gen_game
+import gen_tags
 import gen_trades
 from mcgen import die
 
@@ -149,7 +150,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
     names = sorted(block_ids, key=block_ids.get)
     words = (len(names) + 63) // 64
     cols = game["states"]["columns"]
-    block_tags = flatten_tags(vanilla.tags("block"), block_ids, "minecraft:block")
+    tags = gen_tags.tags
 
     # ---- blocks
     times, tool_only, hooks = [], set(), []
@@ -181,19 +182,20 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
     def block_set(spec, where: str) -> int:
         """A HolderSet<Block> as the codec reads it: `#tag`, one name, or a list of names."""
         if isinstance(spec, str) and spec.startswith("#"):
-            tag = spec[1:] if ":" in spec else "minecraft:" + spec[1:]
-            if tag not in block_tags:
-                die(f"{where}: #{tag} is no block tag of the jar")
-            members, label = tuple(sorted(block_tags[tag])), spec
+            label = spec if ":" in spec else "#minecraft:" + spec[1:]
+            if label in set_names:
+                return set_names.index(label)
+            members = tuple(sorted(tags.copy(f"mining::kBlockSets[{len(sets)}][0]", "block", label.split(":", 1)[1])))
         else:
             listed = [spec] if isinstance(spec, str) else spec
             if any(n not in block_ids for n in listed):
                 die(f"{where}: {listed} names a block that is none")
             members, label = tuple(sorted(block_ids[n] for n in listed)), ", ".join(n.split(":", 1)[1] for n in listed)
-        if members not in sets:
-            sets.append(members)
-            set_names.append(label)
-        return sets.index(members)
+            if label in set_names:
+                return set_names.index(label)
+        sets.append(members)     # (each by its name: two tags that hold the same may not when a data pack has had its say)
+        set_names.append(label)
+        return len(sets) - 1
 
     fire = block_set("#minecraft:fire", "ShearsItem.mineBlock")
     # IceBlock.playerDestroy: what ice over it turns to water - a tag, or anything BlockState.liquid() says yes for.
@@ -210,11 +212,6 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
     # EnchantmentHelper.hasTag(tool, ...): the enchantments that keep a block's own hook from running.
     enchantment_ids = {name: i for i, name in enumerate(enchantments)}
     enchantment_tags = flatten_tags(vanilla.tags("enchantment"), enchantment_ids, "minecraft:enchantment")
-
-    def enchantment_tag(tag: str) -> str:
-        if f"minecraft:{tag}" not in enchantment_tags:
-            die(f"enchantment tag #{tag} is missing: re-read the class that asks for it")
-        return ", ".join(map(str, sorted(enchantment_tags[f"minecraft:{tag}"])))
     tools: list[tuple] = [((), 1.0, 0, True, False, "no TOOL component")]
     tool_of = [0] * len(item_ids)
     for name in sorted(item_ids, key=item_ids.get):
@@ -252,11 +249,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
     # requirement names, or for all but those.
     item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
     # ---- DecoratedPotBlock.playerWillDestroy: #breaks_decorated_pots in the hand, less #prevents_decorated_pot_shattering on it.
-    if "minecraft:breaks_decorated_pots" not in item_tags or "minecraft:prevents_decorated_pot_shattering" not in enchantment_tags:
-        die("gen_mining: #breaks_decorated_pots or #prevents_decorated_pot_shattering is gone: read DecoratedPotBlock.playerWillDestroy")
-    pot_breakers = sorted(item_tags["minecraft:breaks_decorated_pots"])
-    pot_keepers = sorted(enchantment_tags["minecraft:prevents_decorated_pot_shattering"])
-    wear, wear_items = [], []
+    wear = []
     for name in enchantments:
         e = json.loads(vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[1]}.json"))
         for effect in e.get("effects", {}).get("minecraft:item_damage", []):
@@ -267,16 +260,14 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
             req, inverted = effect.get("requirements"), False
             if req is not None and req.get("type") == "minecraft:inverted" and set(req) == {"type", "term"}:
                 req, inverted = req["term"], True
-            members: list[int] = []
+            of = "kAnything"
             if req is not None:
                 items = req.get("predicate", {}).get("items")
                 if req.get("type") != "minecraft:match_tool" or set(req) != {"type", "predicate"} or set(req["predicate"]) != {
                         "items"} or not isinstance(items, str) or not items.startswith("#") or items[1:] not in item_tags:
                     die(f"{where}: a requirement that is not 'the item is in this tag', or not: {req}")
-                members = sorted(item_tags[items[1:]])
-            wear.append((enchantment_ids[name], len(wear_items), len(members), inverted or req is None,
-                         level_value(effect["effect"]["chance"], where), name.split(":", 1)[1]))
-            wear_items += members
+                of = f"{tags.ref('item', items.split(':', 1)[1])}.row"
+            wear.append((enchantment_ids[name], of, inverted, level_value(effect["effect"]["chance"], where), name.split(":", 1)[1]))
 
     # ---- the enchantments' ATTRIBUTES effects (EnchantmentHelper.forEachModifier): a modifier on an attribute of
     # whoever holds or wears the stack, in the slots the enchantment is for.
@@ -329,6 +320,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
     o = [hdr, """
 #include <string_view>
 
+#include "tag_sets.hpp"
+
 // What mining goes by: a block's destroy time and need of a tool, an item's default TOOL component.
 // Source: gamedata (mcgen gamedata), reports/item_components, the jar's block tags.
 namespace proto::gen::mining {
@@ -341,10 +334,9 @@ namespace proto::gen::mining {
         o.append("    " + ", ".join(cfloat32(x) for x in times[k:k + 12]) + ",\n")
     o.append("};\n// requiresCorrectToolForDrops, a bit a block.\n"
              f"inline constexpr unsigned long long kRequiresTool[kBlockWords] = {_bits(tool_only, words)};\n\n"
-             "// The items of #breaks_decorated_pots: in the hand that breaks a decorated pot they crack it - but under an\n"
-             "// enchantment of #prevents_decorated_pot_shattering.\n"
-             f"inline constexpr unsigned short kPotBreakers[{len(pot_breakers)}] = {{{', '.join(map(str, pot_breakers))}}};\n"
-             f"inline constexpr unsigned short kPotKeepers[{len(pot_keepers)}] = {{{', '.join(map(str, pot_keepers))}}};\n\n"
+             "// In the hand that breaks a decorated pot these items crack it - but under one of these enchantments.\n" +
+             tags.named("kPotBreakers", "item", "breaks_decorated_pots") +
+             tags.named("kPotKeepers", "enchantment", "prevents_decorated_pot_shattering") + "\n"
              "// What a player's breaking a block runs of its class (gen_mining.MINING_HOOKS).\nnamespace hook {\n")
     for i, kind in enumerate(HOOK_KINDS):
         o.append(f"inline constexpr unsigned char {kind} = {i};\n")
@@ -358,10 +350,10 @@ namespace proto::gen::mining {
     o.append(f"}};\ninline constexpr unsigned kFireSet = {fire};  // #minecraft:fire: what shears do not wear on\n"
              f"inline constexpr unsigned kIceMeltsOverSet = {melts_over};  // #minecraft:ice_melts_when_destroyed_above\n"
              f"inline constexpr unsigned kLiquidSet = {liquids};  // BlockState.liquid()\n"
-             "// Enchantment tags a block's hook asks the tool for (EnchantmentHelper.hasTag), as enchantment ids.\n"
-             f"inline constexpr unsigned short kPreventsIceMelting[] = {{{enchantment_tag('prevents_ice_melting')}}};\n"
-             f"inline constexpr unsigned short kPreventsInfestedSpawns[] = {{{enchantment_tag('prevents_infested_spawns')}}};\n"
-             f"inline constexpr unsigned short kPreventsBeeSpawns[] = {{{enchantment_tag('prevents_bee_spawns_when_mining')}}};\n\n"
+             "// Enchantments a block's hook asks the tool for (EnchantmentHelper.hasTag).\n" +
+             tags.named("kPreventsIceMelting", "enchantment", "prevents_ice_melting") +
+             tags.named("kPreventsInfestedSpawns", "enchantment", "prevents_infested_spawns") +
+             tags.named("kPreventsBeeSpawns", "enchantment", "prevents_bee_spawns_when_mining") + "\n"
              "// Tool.Rule: `speed` 0 and `correct` -1 are a rule that does not say.\n"
              "struct Rule {\n    unsigned char set;\n    signed char correct;\n    float speed;\n};\n"
              "// Tool, and what the item's class adds: ShearsItem.mineBlock wears on anything but fire.\n"
@@ -388,14 +380,15 @@ namespace proto::gen::mining {
     o.extend(f"inline constexpr unsigned char {k} = {i};\n" for i, k in enumerate(LEVEL_VALUES))
     o.append("}  // namespace level_value\nstruct LevelValue {\n    unsigned char kind;\n    float a, b, c, d;\n};\n"
              "// The enchantments' ITEM_DAMAGE effects, RemoveBinomial each: of the points a stack is to wear by, each is\n"
-             "// let off at `chance` (by the enchantment's level) - if the item is one of kWearItems[first_item .. +items),\n"
-             "// or, `inverted`, if it is none of them (no items, inverted: any).\n"
-             "struct Wear {\n    unsigned short enchantment, first_item, items;\n    bool inverted;\n    LevelValue chance;\n};\n"
+             "// let off at `chance` (by the enchantment's level) - if the item is one of `items` (a row of tag::item::kSets; kAnything: any),\n"
+             "// or, `inverted`, if it is none of them.\n"
+             "inline constexpr unsigned short kAnything = 0xFFFF;\n"
+             "struct Wear {\n    unsigned short enchantment, items;\n    bool inverted;\n    LevelValue chance;\n};\n"
              f"inline constexpr Wear kWear[{max(len(wear), 1)}] = {{\n")
-    for enchantment, first_item, n, inverted, chance, label in wear:
-        o.append(f"    {{{enchantment}, {first_item}, {n}, {'true' if inverted else 'false'}, {value_row(chance)}}},  // {label}\n")
+    for enchantment, of, inverted, chance, label in wear:
+        o.append(f"    {{{enchantment}, {of}, {'true' if inverted else 'false'}, {value_row(chance)}}},  // {label}\n")
     o.append(f"}};\ninline constexpr unsigned kWearCount = {len(wear)};\n"
-             f"inline constexpr unsigned short kWearItems[{max(len(wear_items), 1)}] = {{{', '.join(map(str, wear_items))}}};\n\n"
+             "\n"
              "// The enchantments' ATTRIBUTES effects: who holds or wears a stack with `enchantment` in one of `slots` (a bit\n"
              "// an EquipmentSlot) has a modifier of `amount` (by level) on `attribute` - its id is `id`, a slash and the\n"
              "// slot's name (EnchantmentAttributeEffect.idForSlot).\n"
@@ -1319,23 +1312,18 @@ class LootCompiler:
 
     def emit_enchantments(self, item_ids: dict) -> str:
         """What EnchantmentHelper.selectEnchantment asks of an enchantment, and of an item (its ENCHANTABLE value)."""
-        def items(spec) -> int:
+        def items(spec) -> int | str:
             if spec is None:
                 return NONE
             if isinstance(spec, str) and spec.startswith("#"):
-                tag = spec[1:]
-                if tag not in self.item_tags:
-                    die(f"enchantments: #{tag} is no item tag of the jar")
-                return self.set_of(self.item_tags[tag])
+                return f"kTagSet | {gen_tags.tags.ref('item', spec.split(':', 1)[1])}.row"
             return self.set_of(item_ids[n] for n in ([spec] if isinstance(spec, str) else spec))
 
-        def exclusive(spec) -> int:
+        def exclusive(spec) -> int | str:
             if spec is None:
                 return NONE
             if isinstance(spec, str) and spec.startswith("#"):
-                if spec[1:] not in self.enchantment_tags:
-                    die(f"enchantments: {spec} is no enchantment tag of the jar")
-                return self.set_of(self.enchantment_tags[spec[1:]])
+                return f"kTagSet | {gen_tags.tags.ref('enchantment', spec.split(':', 1)[1])}.row"
             return self.set_of(self.enchantment(n) for n in ([spec] if isinstance(spec, str) else spec))
         rows = []
         for name in self.enchantment_ids:
@@ -1372,12 +1360,6 @@ class LootCompiler:
         for k in range(0, len(mends), 24):
             o.append("    " + ", ".join(map(str, mends[k:k + 24])) + ",\n")
         o.append("};\n")
-        # EnchantmentMenu.getEnchantmentList: what an enchanting table offers out of - the tag
-        # EnchantmentTags.IN_ENCHANTING_TABLE in its order (selectEnchantment walks it so).
-        self.where = "the enchanting table"
-        table = self.enchantment_list("#minecraft:in_enchanting_table")
-        o.append(f"// EnchantmentTags.IN_ENCHANTING_TABLE in its order, as a row of kLists: what an enchanting table chooses from.\n"
-                 f"inline constexpr unsigned short kInEnchantingTable = {table};\n")
         # VanillaEnchantmentProviders.MOB_SPAWN_EQUIPMENT (Mob.enchantSpawnedEquipment): the provider is data -
         # data/minecraft/enchantment_provider/mob_spawn_equipment.json -, and server/mobs/equipment.cpp evaluates one kind of it.
         self.where = "the enchantment provider mob_spawn_equipment"
@@ -1397,14 +1379,13 @@ class LootCompiler:
     def emit(self, hdr: str, tables: list[int], entity_tables: list[int], block_most: int, entity_most: int, cfloat32, interact: dict,
              chests: list, equipment: list, item_ids: dict) -> str:
         enchantments = self.emit_enchantments(item_ids)     # (first: it makes item sets, which are written out below)
-        if "minecraft:map_invisibility_equipment" not in self.item_tags:
-            die("the item tag #map_invisibility_equipment is gone: read MapItemSavedData.hasMapInvisibilityItemEquipped again")
-        hides = self.set_of(self.item_tags["minecraft:map_invisibility_equipment"])
         o = [hdr, """
 // The loot tables of blocks and of entities (data/minecraft/loot_table/blocks, entities), as rows for
 // server/items/loot.cpp: a table is pools, a pool so many rolls over its entries behind a condition, an entry an
 // item, another table, the items of a tag, nothing, or the first of its alternatives that holds, and functions
 // shape each stack - the entry's, then the pool's, then the table's. Source: the jar.
+#include "tag_sets.hpp"
+
 namespace proto::gen::loot {
 
 inline constexpr unsigned short kNone = 0xFFFF;
@@ -1515,6 +1496,7 @@ struct Map {
 // a level costs at least and at most (Cost: `base` + `per` for each level past the first), the items it may be
 // put on (kItemSets) and those a table offers it for (`primary`; kNone: the same), and the enchantments it does
 // not go with (kItemSets, of enchantments; kNone: none).
+inline constexpr unsigned short kTagSet = 0x8000;  // ...or what a tag holds, of items or of enchantments: a row of tag::item::kSets, tag::enchantment's
 struct Enchantment {
     unsigned short weight, max_level;
     int min_base, min_per, max_base, max_per;
@@ -1559,8 +1541,7 @@ struct Chest {
         o.extend(f'    {{"{dest}", {dec}, {zoom}, {radius}, {"true" if skip else "false"}}},\n' for dest, dec, zoom, radius, skip in self.maps)
         o.append("};\n")
         o.append(enchantments)
-        o.append(f"// ItemTags.MAP_INVISIBILITY_EQUIPMENT (kItemSets): who wears one of these is on nobody's map.\n"
-                 f"inline constexpr unsigned short kHidesFromMaps = {hides};\n")
+        o.append(gen_tags.tags.named("kHidesFromMaps", "item", "map_invisibility_equipment", "Who wears one of these is on nobody's map (MapItemSavedData.hasMapInvisibilityItemEquipped)."))
         o.append(f"// The tables of containers, sorted by name.\ninline constexpr Chest kChests[{len(chests)}] = {{\n")
         o.extend(f'    {{"{name}", {at}, {"true" if self.makes_maps(at) else "false"}}},\n' for name, at in chests)
         o.append("};\n")

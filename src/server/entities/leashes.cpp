@@ -47,7 +47,7 @@ void centre_of(const world::Aabb& box, double at[3]) {
     for (u32 a = 0; a < 3; ++a) at[a] = box.min[a] + 0.5 * (box.max[a] - box.min[a]);
 }
 
-bool is_fence(world::BlockState s) { return world::block_info_of(s).kind == gen::block_kind::kFence; }  // BlockTags.FENCES
+bool is_fence(world::BlockState s) { return world::is(s, world::tag::block::kFences); }
 
 BlockPos block_at(double x, double y, double z) { return {floor_int(x), floor_int(y), floor_int(z)}; }
 

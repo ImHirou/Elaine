@@ -15,6 +15,7 @@
 #include <tuple>
 #include <vector>
 
+#include "../members.hpp"
 #include "../nbt_bytes.hpp"
 #include "ai/control.hpp"
 #include "server/mobs/drowned.hpp"
@@ -90,7 +91,7 @@ TEST(Drowned, AZombieVillagerThinksAsAZombieDoes) {
     EXPECT_EQ(rows(mob(et::kZombieVillager).targets, 5), rows(mob(et::kZombie).targets, 5));
     for (const u32 type : {et::kZombieVillager, et::kDrowned}) {
         EXPECT_TRUE(mob(type).classes & mobs::kClassZombie) << type;
-        EXPECT_TRUE(mob(type).burns) << type;  // #burn_in_daylight
+        EXPECT_TRUE(proto::gen::tag::has(mobs::kBurnInDaylight, type)) << type;
     }
 }
 
@@ -155,8 +156,7 @@ TEST(Drowned, WouldRatherHaveATrident) {
     // the better, whatever they do (Mob.compareWeapons) - a netherite sword hits as hard as a trident does.
     using item::ItemStack;
     const auto& preferred = mobs::drowned::kPreferredWeapons;
-    ASSERT_EQ(std::size(preferred), 1u);
-    EXPECT_EQ(preferred[0], it::kTrident);
+    EXPECT_EQ(members_of(preferred), std::vector<u32>{it::kTrident});
     const server::pickup::Bases bases{.attack = 3.0};
     const ItemStack trident(it::kTrident, 1), axe(it::kNetheriteAxe, 1);
     EXPECT_TRUE(server::pickup::can_replace(trident, axe, item::equip::kMainhand, bases, preferred));

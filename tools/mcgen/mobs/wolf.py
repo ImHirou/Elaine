@@ -139,4 +139,4 @@ inline constexpr Voice kVoices[] = {{
 """ + "".join(f"    {{{g}, {p}, {w}}},\n" for g, p, w in voices) + f"""}};
 // Crackiness.WOLF_ARMOR: how much of it is left where it is cracked a little, more, and nearly through - less than each of these.
 inline constexpr float kCracksLow = {j.cfloat32(low)}, kCracksMedium = {j.cfloat32(medium)}, kCracksHigh = {j.cfloat32(high)};
-""" + j.ids("kCollarDyes", j.tag("item", "wolf_collar_dyes"), "ItemTags.WOLF_COLLAR_DYES"))
+""" + j.set("kCollarDyes", "item", "wolf_collar_dyes", "ItemTags.WOLF_COLLAR_DYES"))

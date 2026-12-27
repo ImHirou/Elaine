@@ -107,7 +107,7 @@ TEST(Phantom, HasItsFourGoals) {
     const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[et::kPhantom]];
     EXPECT_TRUE(mob.classes & mobs::kClassPhantom);
     EXPECT_FALSE(mob.classes & mobs::kClassMonster);
-    EXPECT_TRUE(mob.burns) << "#burn_in_daylight";
+    EXPECT_TRUE(proto::gen::tag::has(mobs::kBurnInDaylight, et::kPhantom));
     EXPECT_FALSE(et::kInfo[et::kPhantom].prevents_rest);
 }
 

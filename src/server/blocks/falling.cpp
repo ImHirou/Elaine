@@ -103,7 +103,8 @@ void Game::falling_hurts(u32 slot, const double pos[3], BlockState on, double di
     const float damage = static_cast<float>(
         std::min(floor_int(static_cast<double>(static_cast<float>(whole) * f.damage_per_distance)), f.damage_max));
     // Fallable.getFallDamageSource - SpeleothemBlock's: a falling stalactite, the entity itself; AnvilBlock's: an anvil.
-    const u32 kind = world::block_info_of(ents_.block_state[ents_.by_slot(slot)]).kind;
+    const BlockState falls = ents_.block_state[ents_.by_slot(slot)];
+    const u32 kind = world::block_info_of(falls).kind;
     DamageSource source = entity::damage_of(kind == block_kind::kSpeleothem ? dmg::kFallingStalactite
                                             : kind == block_kind::kAnvil    ? dmg::kFallingAnvil
                                                                             : dmg::kFallingBlock);
@@ -122,7 +123,8 @@ void Game::falling_hurts(u32 slot, const double pos[3], BlockState on, double di
     }
     // "if (isAnvil && damage > 0 && random.nextFloat() < 0.05f + fallDistanceInt * 0.05f)": the anvil is the worse
     // for it - AnvilBlock.damage: chipped, then damaged, turned as it was - and one that was damaged is no more.
-    if (kind == block_kind::kAnvil && damage > 0.0f && random_float() < 0.05f + static_cast<float>(whole) * 0.05f) {
+    if (world::is(falls, world::tag::block::kAnvil) && damage > 0.0f &&
+        random_float() < 0.05f + static_cast<float>(whole) * 0.05f) {
         const u32 row = ents_.by_slot(slot);
         if (row == kNone) return;
         if (const BlockState worse = damaged_anvil(ents_.block_state[row]); worse != world::Section::kNoState)

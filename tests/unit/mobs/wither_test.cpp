@@ -55,12 +55,9 @@ std::vector<Packet> packets(base::ByteBuf& out) {
 
 }  // namespace
 
-// EntityTypeTags.WITHER_FRIENDS is #undead: whom it is not after. (Asked by a binary search.)
+// EntityTypeTags.WITHER_FRIENDS is #undead: whom it is not after.
 TEST(Wither, ItsFriendsAreTheUndead) {
-    const auto friends = [](u32 type) {
-        return std::binary_search(std::begin(wither::kFriends), std::end(wither::kFriends), type);
-    };
-    EXPECT_TRUE(std::is_sorted(std::begin(wither::kFriends), std::end(wither::kFriends)));
+    const auto friends = [](u32 type) { return base::among(wither::kFriends, type); };
     for (const u32 type : {entity_type::kZombie, entity_type::kWitherSkeleton, entity_type::kPhantom, entity_type::kZombieHorse,
                            entity_type::kWither})
         EXPECT_TRUE(friends(type)) << type;

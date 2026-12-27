@@ -1373,10 +1373,7 @@ bool Game::can_freeze(u32 row) const {
     if (dmg::kEntity[ents_.type[row]].flags & dmg::kFreezeImmune) return false;
     if (const auto fn = hooks_of(ents_.type[row]).freezes; UNLIKELY(fn != nullptr) && !fn(*this, row)) return false;
     const auto warm = [](const ItemStack& stack) {
-        if (stack.empty()) return false;
-        for (const u16 item : dmg::kFreezeImmuneWearables)
-            if (stack.item() == item) return true;
-        return false;
+        return !stack.empty() && gen::tag::has(dmg::kFreezeImmuneWearables, stack.item());
     };
     namespace eq = item::equip;  // EquipmentSlotGroup.ARMOR
     if (row < players_.size()) {
@@ -1812,7 +1809,7 @@ void Game::tick_food(u32 pi) {
 bool Game::climbable(proto::BlockPos pos) const {
     const world::BlockState in = world_.block(pos.x, pos.y, pos.z);
     if (LIKELY(in == world::kAir)) return false;
-    if (gp::kMaterials[gp::kState[in] >> gp::kMaterialShift].flags & gp::kClimbable) return true;
+    if (gp::kTagged[in] & gp::kClimbable) return true;
     const world::BlockInfo& info = world::block_info_of(in);
     namespace props = gen::props;
     if (LIKELY(info.kind != gen::block_kind::kTrapdoor) || (in - info.first_state) / props::trapdoor::kOpenStride % 2 != 0)
@@ -1945,12 +1942,12 @@ void Game::tick_player_body(u32 pi) {
             return block == world::block_of(static_cast<world::BlockState>(state));
         };
         namespace gb = gen::block;
-        p.climbed = is(gb::kLadder)                                         ? kFallLadder
-                    : is(gb::kVine)                                         ? kFallVines
-                    : is(gb::kWeepingVines) || is(gb::kWeepingVinesPlant)   ? kFallWeepingVines
-                    : is(gb::kTwistingVines) || is(gb::kTwistingVinesPlant) ? kFallTwistingVines
-                    : is(gb::kScaffolding)                                  ? kFallScaffolding
-                                                                            : kFallOtherClimbable;
+        p.climbed = is(gb::kLadder) || world::is(in, world::tag::block::kTrapdoors) ? kFallLadder
+                    : is(gb::kVine)                                                 ? kFallVines
+                    : is(gb::kWeepingVines) || is(gb::kWeepingVinesPlant)           ? kFallWeepingVines
+                    : is(gb::kTwistingVines) || is(gb::kTwistingVinesPlant)         ? kFallTwistingVines
+                    : is(gb::kScaffolding)                                          ? kFallScaffolding
+                                                                                    : kFallOtherClimbable;
     }
     // BlockBehaviour.entityInside of the blocks that do something about it (a plate, string) - once nothing here
     // holds on to the body any more: what a block does about it may make entities.

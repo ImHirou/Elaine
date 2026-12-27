@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iterator>
 
+#include "base/among.hpp"
 #include "server/game.hpp"
 
 #include "world/block.hpp"
@@ -30,13 +31,6 @@ namespace {
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
-ALWAYS_INLINE bool listed(u32 first, u32 count, world::BlockState s) {
-    const u32 block = world::block_of(s);
-    for (u32 i = first; i < first + count; ++i)
-        if (sp::kBlocks[i] == block) return true;
-    return false;
-}
-
 }  // namespace
 
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given.
@@ -59,7 +53,7 @@ namespace {
 bool not_dangerous(world::BlockState s, const sp::Type& t) {
     const u8 bits = sp::kState[s];
     if (LIKELY(!(bits & (sp::kBurning | sp::kHurting)))) return true;
-    if (listed(t.immune, t.immune_count, s)) return true;
+    if (world::is(s, t.immune)) return true;
     if (!(t.flags & sp::kFireImmune) && (bits & sp::kBurning)) return false;
     return !(bits & sp::kHurting);
 }
@@ -184,7 +178,7 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
     // "EntitySpawnReason.ignoresLightRequirements(reason) || isDarkEnoughToSpawn(level, pos, random)": Monster's rules, Drowned's
     const auto dark = [&] { return any_light || dark_enough_to_spawn(pos); };
     // Animal.checkAnimalSpawnRules, on what animals may be made on (a rabbit's rule and its like ask the light whoever makes it)
-    const auto animal = [&] { return listed(sp::kAnimalsOn.first, sp::kAnimalsOn.count, below) && (any_light || bright()); };
+    const auto animal = [&] { return world::is(below, sp::kAnimalsOn) && (any_light || bright()); };
     // Monster.checkMonsterSpawnRules: dark enough (only a trial spawner does not ask), and a mob's. (Peace is not
     // its question - check_spawn_rules has asked by now - and is asked again here, to no effect.)
     const auto monster = [&] { return !peaceful && dark() && mob(); };
@@ -194,24 +188,21 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
     const auto water_block_above = [&] {
         return world::block_of(world_.block(pos.x, pos.y + 1, pos.z)) == world::block_of(gen::block::kWater);
     };
-    const auto biome_in = [&](const unsigned long long* bits) {
-        const u32 biome = biome_at(pos.x, pos.y, pos.z);
-        return biome < sp::kBiomes && (bits[biome >> 6] >> (biome & 63) & 1);
-    };
+    const auto biome_in = [&](gen::tag::Biome set) { return base::among(set, biome_at(pos.x, pos.y, pos.z)); };
     const auto wart_below = [&] { return world::block_of(below) == world::block_of(gen::block::kNetherWartBlock); };
     // WaterAnimal.checkSurfaceWaterAnimalSpawnRules (and AgeableWaterCreature's, the same lines)
     const auto surface_water = [&] { return pos.y >= sea - 13 && pos.y <= sea && water_at(pos.y - 1) && water_block_above(); };
     switch (t.rule) {
         case sp::kRuleNone: return true;
-        case sp::kRuleBrightOn: return t.on == sp::kAnimalsOn.first ? animal() : listed(t.on, t.on_count, below) && bright();
+        case sp::kRuleBrightOn: return t.on.row == sp::kAnimalsOn.row ? animal() : world::is(below, t.on) && bright();
         case sp::kRulePolarBear:
-            if (biome_in(sp::kPolarBearAlternate)) return bright() && listed(t.on, t.on_count, below);
+            if (biome_in(sp::kPolarBearAlternate)) return bright() && world::is(below, t.on);
             return animal();
-        case sp::kRuleTurtle: return pos.y < sea + 4 && listed(t.on, t.on_count, below) && bright();
+        case sp::kRuleTurtle: return pos.y < sea + 4 && world::is(below, t.on) && bright();
         case sp::kRuleMonster: return dark() && mob();
         case sp::kRuleSurfaceMonster: return dark() && mob() && (spawner || sees_sky(pos));
         case sp::kRuleMob: return mob();
-        case sp::kRuleOn: return listed(t.on, t.on_count, below);
+        case sp::kRuleOn: return world::is(below, t.on);
         case sp::kRuleBat: {
             // under the surface (the heightmap WORLD_SURFACE: the first block over the top), a coin, darker than a
             // draw of four, on what lets a bat spawn
@@ -222,7 +213,7 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
             if (pos.y >= top) return false;
             if (random() >> 63) return false;  // "random.nextBoolean()"
             if (static_cast<i32>(raw_brightness(pos)) > static_cast<i32>(random_int(4))) return false;
-            return listed(t.on, t.on_count, below) && mob();
+            return world::is(below, t.on) && mob();
         }
         case sp::kRuleSurfaceWater: return surface_water();
         case sp::kRuleNautilus: return pos.y >= sea - 25 && pos.y <= sea - 5 && water_at(pos.y - 1) && water_block_above();
@@ -314,14 +305,14 @@ float Game::spawn_walk_value(u32 type, BlockPos at) const {
     const float cost = light_magic(at) - 0.5f;  // LevelReader.getPathfindingCostFromLightLevels
     switch (t.walk) {
         // Turtle's, of one that is not going home: water, or sand under it, is ten.
-        case sp::kWalkTurtle: return in(world::fluid::kInWater) || listed(t.on, t.on_count, below) ? 10.0f : cost;
+        case sp::kWalkTurtle: return in(world::fluid::kInWater) || world::is(below, t.on) ? 10.0f : cost;
         case sp::kWalkBee: return world::is_air(here) ? 10.0f : 0.0f;
         case sp::kWalkHappyGhast:
             if (!world::is_air(here)) return 0.0f;  // ("level.isEmptyBlock")
             return world::is_air(below) && !world::is_air(world_.block(at.x, at.y - 2, at.z)) ? 10.0f : 5.0f;
         case sp::kWalkGiant: return cost;
         case sp::kWalkGuardian: return in(world::fluid::kInWater) ? 10.0f + cost : -cost;
-        case sp::kWalkSilverfish: return listed(sp::kInfestedHosts.first, sp::kInfestedHosts.count, below) ? 10.0f : -cost;
+        case sp::kWalkSilverfish: return base::among(sp::kInfestedHosts, world::block_of(below)) ? 10.0f : -cost;
         case sp::kWalkStrider: return in(world::fluid::kInLava) ? 10.0f : 0.0f;
         case sp::kWalkHoglin: return world::block_of(below) == world::block_of(gen::block::kCrimsonNylium) ? 10.0f : 0.0f;
         default: return walk_target_value(t.walk, at);  // none, an animal's, a mooshroom's, a monster's
@@ -361,8 +352,7 @@ bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z
         case sp::kObstructOcelot: {
             if (!unobstructed() || liquid() || at.y < sea_level_) return false;
             const world::BlockState below = world_.block(at.x, at.y - 1, at.z);
-            return world::block_of(below) == world::block_of(gen::block::kGrassBlock) ||
-                   listed(sp::kLeaves.first, sp::kLeaves.count, below);
+            return world::block_of(below) == world::block_of(gen::block::kGrassBlock) || world::is(below, sp::kLeaves);
         }
         case sp::kObstructIronGolem: {
             // BlockState.entityCanStandOn: the top of its collision shape is whole
