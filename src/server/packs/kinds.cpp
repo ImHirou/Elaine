@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "base/log.hpp"
+#include "server/packs/read/readers.hpp"
 #include "server/packs/resources.hpp"
 
 namespace server::packs {
@@ -15,72 +16,79 @@ namespace {
 
 constexpr std::string_view kJson = ".json";
 constexpr u64 kLookSteps = 50;  // of an Allowance: a file's folder looked up and counted
+using ReadOnce = void (*)(const Reading&, Once&);
+constexpr Kind once(std::string_view folder, ReadOnce reader = nullptr) { return {folder, kJson, When::kOnce, nullptr, reader}; }
+constexpr Kind of_the_world(std::string_view folder, ReadOnce reader = nullptr) {
+    return {folder, kJson, When::kOnce, nullptr, reader, true};
+}
+
+// The registries first, the functions last: a line of one may name what stands in a registry (ReloadableServerResources).
 constexpr Kind kKinds[] = {
-    // ReloadableServerResources, ReloadableServerRegistries
-    {"function", ".mcfunction", When::kReload, true},
-    {"loot_table", kJson, When::kReload, true},
-    {"predicate", kJson, When::kReload, true},
-    {"item_modifier", kJson, When::kReload, true},
-    {"context_float_provider", kJson, When::kReload, true},
-    {"context_int_provider", kJson, When::kReload, true},
-    {"slot_source", kJson, When::kReload, true},
-    {"advancement", kJson, When::kReload, false},
-    {"recipe", kJson, When::kReload, false},
-    {"structure", ".nbt", When::kReload, true},  // (listed: each is read when it is first asked for)
+    // ReloadableServerRegistries (RELOADABLE_REGISTRIES), the templates, ReloadableServerResources
+    {"loot_table", kJson, When::kReload, &read_loot},
+    {"predicate", kJson, When::kReload, &read_loot},
+    {"context_float_provider", kJson, When::kReload, &read_loot},
+    {"context_int_provider", kJson, When::kReload, &read_loot},
+    {"item_modifier", kJson, When::kReload, &read_loot},
+    {"slot_source", kJson, When::kReload, &read_loot},
+    {"advancement", kJson, When::kReload},
+    {"recipe", kJson, When::kReload},
+    {"structure", ".nbt", When::kReload, &read_templates},  // (listed: each is read when it is first asked for)
+    {"function", ".mcfunction", When::kReload, &read_functions},
     // RegistryDataLoader.WORLD_REGISTRIES, in its order
-    {"dimension_type", kJson, When::kOnce, false},
-    {"worldgen/biome", kJson, When::kOnce, false},
-    {"chat_type", kJson, When::kOnce, false},
-    {"worldgen/carver", kJson, When::kOnce, false},
-    {"worldgen/feature", kJson, When::kOnce, false},
-    {"worldgen/placed_feature", kJson, When::kOnce, false},
-    {"worldgen/structure", kJson, When::kOnce, false},
-    {"worldgen/structure_set", kJson, When::kOnce, false},
-    {"worldgen/processor_list", kJson, When::kOnce, false},
-    {"worldgen/template_pool", kJson, When::kOnce, false},
-    {"worldgen/noise_settings", kJson, When::kOnce, false},
-    {"worldgen/noise", kJson, When::kOnce, false},
-    {"worldgen/density_function", kJson, When::kOnce, false},
-    {"worldgen/material_rule", kJson, When::kOnce, false},
-    {"worldgen/material_condition", kJson, When::kOnce, false},
-    {"worldgen/world_preset", kJson, When::kOnce, false},
-    {"worldgen/flat_level_generator_preset", kJson, When::kOnce, false},
-    {"trim_pattern", kJson, When::kOnce, false},
-    {"trim_material", kJson, When::kOnce, false},
-    {"trial_spawner", kJson, When::kOnce, false},
-    {"wolf_variant", kJson, When::kOnce, false},
-    {"wolf_sound_variant", kJson, When::kOnce, false},
-    {"pig_variant", kJson, When::kOnce, false},
-    {"pig_sound_variant", kJson, When::kOnce, false},
-    {"frog_variant", kJson, When::kOnce, false},
-    {"cat_variant", kJson, When::kOnce, false},
-    {"cat_sound_variant", kJson, When::kOnce, false},
-    {"cow_variant", kJson, When::kOnce, false},
-    {"cow_sound_variant", kJson, When::kOnce, false},
-    {"sulfur_cube_archetype", kJson, When::kOnce, false},
-    {"chicken_variant", kJson, When::kOnce, false},
-    {"chicken_sound_variant", kJson, When::kOnce, false},
-    {"zombie_nautilus_variant", kJson, When::kOnce, false},
-    {"painting_variant", kJson, When::kOnce, false},
-    {"damage_type", kJson, When::kOnce, false},
-    {"worldgen/multi_noise_biome_source_parameter_list", kJson, When::kOnce, false},
-    {"banner_pattern", kJson, When::kOnce, false},
-    {"enchantment", kJson, When::kOnce, false},
-    {"enchantment_provider", kJson, When::kOnce, false},
-    {"jukebox_song", kJson, When::kOnce, false},
-    {"instrument", kJson, When::kOnce, false},
-    {"test_environment", kJson, When::kOnce, false},
-    {"test_instance", kJson, When::kOnce, false},
-    {"dialog", kJson, When::kOnce, false},
-    {"world_clock", kJson, When::kOnce, false},
-    {"timeline", kJson, When::kOnce, false},
-    {"villager_trade", kJson, When::kOnce, false},
-    {"trade_set", kJson, When::kOnce, false},
-    {"decorated_pot_pattern", kJson, When::kOnce, false},
-    {"block_transformer", kJson, When::kOnce, false},
-    {"worldgen/block_state_provider", kJson, When::kOnce, false},
+    of_the_world("dimension_type"),
+    of_the_world("worldgen/biome"),
+    once("chat_type"),
+    of_the_world("worldgen/carver"),
+    of_the_world("worldgen/feature"),
+    of_the_world("worldgen/placed_feature"),
+    of_the_world("worldgen/structure"),
+    of_the_world("worldgen/structure_set"),
+    of_the_world("worldgen/processor_list"),
+    of_the_world("worldgen/template_pool"),
+    of_the_world("worldgen/noise_settings"),
+    of_the_world("worldgen/noise"),
+    of_the_world("worldgen/density_function"),
+    of_the_world("worldgen/material_rule"),
+    of_the_world("worldgen/material_condition"),
+    of_the_world("worldgen/world_preset"),
+    of_the_world("worldgen/flat_level_generator_preset"),
+    once("trim_pattern"),
+    once("trim_material"),
+    once("trial_spawner"),
+    once("wolf_variant"),
+    once("wolf_sound_variant"),
+    once("pig_variant"),
+    once("pig_sound_variant"),
+    once("frog_variant"),
+    once("cat_variant"),
+    once("cat_sound_variant"),
+    once("cow_variant"),
+    once("cow_sound_variant"),
+    once("sulfur_cube_archetype"),
+    once("chicken_variant"),
+    once("chicken_sound_variant"),
+    once("zombie_nautilus_variant"),
+    once("painting_variant"),
+    once("damage_type"),
+    of_the_world("worldgen/multi_noise_biome_source_parameter_list"),
+    once("banner_pattern"),
+    once("enchantment"),
+    once("enchantment_provider"),
+    once("jukebox_song"),
+    once("instrument"),
+    once("test_environment"),
+    once("test_instance"),
+    once("dialog"),
+    once("world_clock"),
+    once("timeline"),
+    once("villager_trade"),
+    once("trade_set"),
+    once("decorated_pot_pattern"),
+    once("block_transformer"),
+    of_the_world("worldgen/block_state_provider"),
     // ...DIMENSION_REGISTRIES
-    {"dimension", kJson, When::kOnce, false},
+    of_the_world("dimension"),
 };
 // Of the tags, those that are read here.
 constexpr std::string_view kTagsRead[] = {"tags/function"};
@@ -107,8 +115,22 @@ bool kind_of(std::string_view path, std::string* folder, When* when, bool* read)
     for (const Kind& k : kKinds)
         if (path.size() > k.folder.size() + k.ending.size() && path[k.folder.size()] == '/' && path.starts_with(k.folder) &&
             path.ends_with(k.ending))
-            return is(k.folder, k.when, k.read);
+            return is(k.folder, k.when, k.read());
     return false;
+}
+
+const Kind* kind_named(std::string_view folder) {
+    const auto at = std::ranges::find(kKinds, folder, &Kind::folder);
+    return at != std::end(kKinds) ? at : nullptr;
+}
+
+bool lies_there_at_the_start(std::string_view folder) {
+    if (folder.starts_with("tags/")) return std::ranges::find(kTagsRead, folder) != std::end(kTagsRead);
+    const Kind* const k = kind_named(folder);
+    return k && k->read();
+}
+bool lies_there_at_a_reload(std::string_view folder) {
+    return lies_there_at_the_start(folder) && (folder.starts_with("tags/") || kind_named(folder)->when == When::kReload);
 }
 
 void warn_of_unread(const Resources& all, When when) {
@@ -131,5 +153,21 @@ void warn_of_unread(const Resources& all, When when) {
         LOG_WARN("The data pack %s holds what this server does not read yet: %s", all.packs()[p].id.c_str(), list.c_str());
     }
 }
+
+namespace {
+
+// (The kinds a reader has stand in the table one behind the other, or not: it is called with the first.)
+template <class Fn, class Out>
+void call(Fn Kind::* which, const Reading& r, Out& out) {
+    for (const Kind* k = kKinds; k != std::end(kKinds); ++k)
+        if (k->*which && std::none_of(kKinds, k, [&](const Kind& ahead) { return ahead.*which == k->*which; }) &&
+            !r.files.may().over())
+            (k->*which)(r, out);
+}
+
+}  // namespace
+
+void read_kinds(const Reading& r, Library& out) { call(&Kind::reload, r, out); }
+void read_kinds(const Reading& r, Once& out) { call(&Kind::once, r, out); }
 
 }  // namespace server::packs

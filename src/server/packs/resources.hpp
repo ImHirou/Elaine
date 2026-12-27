@@ -10,7 +10,8 @@
 // The jar's own files lie among the others: they are the pack `vanilla` (server/packs/own.hpp), which has its place in the order
 // like any other, and a filter over it takes away of them what it says. What they hold this server has as tables - so whoever
 // reads a kind asks first whether the packs have touched it (touched): where none has, the tables hold and there is nothing to
-// read; where one has, the kind is read whole, the jar's files as well.
+// read; where one has, the kind is read whole, the jar's files as well. (Of the jar's only those lie here that somebody is going
+// to read: a filter is held against every name there is, and there are nine thousand.)
 //
 // It is made with the packs' folders and archives open, and holds them open: made, read and let go of by one thread, never a
 // tick's.
@@ -39,9 +40,12 @@ class Resources {
         PackFile file;
     };
 
+    // Which of the jar's kinds lie here (server/packs/kinds.hpp: lies_there_...); null: all of them (a test's).
+    using Jars = bool (*)(std::string_view folder);
+
     // The packs, the lowest first. `give_up`: Allowance's. What is wrong with a pack is said in the log, and the rest of it is
     // there - but where the packs are more than is read of any (may().over()): then this is not all of them.
-    explicit Resources(std::vector<Pack> packs, const std::atomic<bool>* give_up = nullptr,
+    explicit Resources(std::vector<Pack> packs, Jars jars = nullptr, const std::atomic<bool>* give_up = nullptr,
                        std::array<u64, 3> most = Allowance::kMost);
     ~Resources();
     Resources(const Resources&) = delete;
@@ -92,12 +96,22 @@ class Resources {
         return open_[r.pack]->read(r.file, may_, bytes, why);
     }
 
+    // What a pack has of one name on top of the others is none, for there is a mistake in it: what lies beneath it counts, or
+    // nothing is there. (As the server starts: server/packs/start.cpp.) False: it is the jar's.
+    bool leave_out(std::string_view space, std::string_view path);
+    // ...and all that the packs have in a folder: it is as the jar has it. False: they have nothing there.
+    bool leave_out(std::string_view folder);
+
+    // The jar's own pack, if it is among them (a test may leave it out: null).
+    const OwnPack* jar() const {
+        return own_ >= 0 && open_[static_cast<usize>(own_)] ? open_[static_cast<usize>(own_)]->own() : nullptr;
+    }
     // It is the jar's own file: what stands in it is what this server's tables were made of.
     bool own(const Resource& r) const { return static_cast<i32>(r.pack) == own_; }
     bool has_own() const { return own_ >= 0; }  // the jar's are among them, as they are but in a test
     // **Whether a kind is to be read**: a pack has a file of it, or has taken one of the jar's away, or has touched one of the
-    // tags that the jar's files of it name - else the generated tables are what there is. It is asked by the names of files, and
-    // says yes too often rather than once too seldom (a pack that says of a tag what the jar's says).
+    // tags that the jar's files of it name, if those are read - else the generated tables are what there is. It is asked by the
+    // names of files, and says yes too often rather than once too seldom (a pack that says of a tag what the jar's says).
     bool touched(std::string_view folder) const;
 
   private:
@@ -106,7 +120,7 @@ class Resources {
         auto operator<=>(const Key&) const = default;
     };
     void push(u32 number);
-    void push_own(u32 number);
+    void push_own(u32 number, Jars jars);
     bool as_the_jar_has_it(std::string_view path) const;
     void account(u32 pack) const { static_cast<i32>(pack) == own_ ? may_.of_own() : may_.of(pack); }
 

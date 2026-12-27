@@ -325,7 +325,7 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
             kept(sign.keep);
         } else if (chest_kind(kind)) {
             const Chest& chest = chests_[be.data];
-            for (const ItemStack& stack : chest.items) item::write_untrusted(out, stack);
+            for (const ItemStack& stack : chest.items) item::write_kept(out, stack);
             if (chest.hopper || chest.crafter) {  // kMachine
                 u8* p = out.reserve(11);
                 p = put_be32(p, static_cast<u32>(chest.timer));
@@ -341,7 +341,7 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
             kept(chest.keep);
         } else {
             const Furnace& f = furnaces_[be.data];
-            for (const ItemStack& stack : f.items) item::write_untrusted(out, stack);
+            for (const ItemStack& stack : f.items) item::write_kept(out, stack);
             u8* p = out.reserve(20);
             for (u32 d = 0; d < Furnace::kDataCount; ++d) p = put_be32(p, static_cast<u32>(f.data(d)));
             out.commit(put_f32(p, f.speed));
@@ -410,7 +410,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
     const auto stacks = [&](ItemStack* to, u32 n) {
         for (u32 i = 0; i < n; ++i) {
             // A stack this server would not take from a client it does not take from a file: the slot is empty.
-            if (item::read_untrusted(r, to[i]) != item::Verdict::kOk) to[i] = {};
+            if (item::read_kept(r, to[i]) != item::Verdict::kOk) to[i] = {};
         }
     };
     for (u32 i = 0; i < count && r.ok; ++i) {
@@ -804,7 +804,7 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         out.commit(put_f64(p, body ? body->fall_distance : 0.0));
         if (is_item) {
             const u32 k = item_of_slot_[slot];
-            item::write_untrusted(out, ents_.item[row]);
+            item::write_kept(out, ents_.item[row]);
             // ItemEntity.addAdditionalSaveData: three shorts.
             p = out.reserve(6);
             p = put_be16(p, static_cast<u16>(item_age(k)));
@@ -833,14 +833,14 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
                                           (s.arrow.has_last_state ? kShotLastState : 0)));
             if (s.has_owner) p = proto::put_uuid(p, s.owner_uuid);
             out.commit(p);
-            item::write_untrusted(out, ents_.item[row]);
+            item::write_kept(out, ents_.item[row]);
             if (arrow) {
                 p = out.reserve(12 + kVarIntMaxBytes);
                 p = put_be16(p, static_cast<u16>(static_cast<i16>(s.arrow.life)));
                 p = put_u8(put_u8(p, s.arrow.shake), s.pickup);
                 p = put_f64(p, s.base_damage);
                 out.commit(put_varint(p, s.arrow.last_state));
-                item::write_untrusted(out, s.weapon);
+                item::write_kept(out, s.weapon);
             } else if (s.kind == kShotBullet) {
                 // A ShulkerBullet: whom it is after, the way it goes, its steps, what it steers for.
                 p = out.reserve(1 + 16 + 1 + 4 + 24);
@@ -956,13 +956,13 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         if (record == kShot) {
             shot_flags = r.u8v();
             if (shot_flags & kShotOwner) shot_owner = r.uuid();
-            if (item::read_untrusted(r, stack) != item::Verdict::kOk) stack = {};
+            if (item::read_kept(r, stack) != item::Verdict::kOk) stack = {};
             if (arrow_kind(shot_kind(type))) {
                 shot_life = static_cast<i16>(r.be16());
                 shot_shake = r.u8v(), shot_pickup = r.u8v();
                 shot_damage = r.f64();
                 shot_state = r.varint();
-                if (item::read_untrusted(r, weapon) != item::Verdict::kOk) weapon = {};
+                if (item::read_kept(r, weapon) != item::Verdict::kOk) weapon = {};
             } else if (type == entity_type::kShulkerBullet) {
                 bullet_flags = r.u8v();
                 if (bullet_flags & 1) bullet_target = r.uuid();
@@ -971,7 +971,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 for (double& d : bullet_steer) d = r.f64();
             }
         } else if (record == kItem) {
-            const item::Verdict v = item::read_untrusted(r, stack);
+            const item::Verdict v = item::read_kept(r, stack);
             age = static_cast<i16>(r.be16()), delay = static_cast<i16>(r.be16());
             health = version >= 7 ? static_cast<i16>(r.be16()) : static_cast<i8>(r.u8v());
             if (v != item::Verdict::kOk) stack = {};

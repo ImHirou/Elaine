@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the packs make of what is read once, ahead of the world (docs/conventions/data-packs.md, "Two moments"): WorldInfo's, for
+// as long as the server runs. None of it changes with a `/reload`.
+#pragma once
+
+#include "base/live.hpp"
+#include "base/types.hpp"
+
+namespace server::packs {
+
+struct Once {
+    // In the place of the program's own: the registries as they are in this run (proto/registries.hpp), and the rows of whatever
+    // a kind that is read once is about - of a registry's entries as many as it has.
+    base::LiveRows numbers, rows;
+    base::LiveTables tables;  // ...where both have been put there
+    // The world has given numbers to entries that had none (KeptNumbers): its world.json is to say so before a file holds one.
+    bool numbered = false;
+};
+
+}  // namespace server::packs

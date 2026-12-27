@@ -71,7 +71,7 @@ inline void put_block_entity(base::ByteBuf& out, u8 xz, i32 y, u32 type, u8 kind
     out.commit(proto::put_u8(p, kind));
 }
 
-// A stack without components, in the form item::read_untrusted takes; count 0: an empty slot.
+// A stack without components, in the form item::read_kept takes; count 0: an empty slot.
 inline void put_plain_stack(base::ByteBuf& out, u32 item, u32 count) {
     u8* p = out.reserve(4 * proto::kVarIntMaxBytes);
     p = proto::put_varint(p, count);

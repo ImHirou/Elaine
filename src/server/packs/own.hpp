@@ -21,9 +21,13 @@ namespace server::packs {
 struct OwnKind {
     std::string_view folder, ending;      // "worldgen/biome", ".json"
     std::vector<std::string_view> names;  // of its files, "minecraft:blocks/stone", sorted
-    // The tags that these files name, and those that such a one is made of, each as its own file is called: "tags/item/planks".
-    // Where one of them holds something else than the jar's, so does what these files say.
-    std::vector<std::string_view> tags;
+    // The tags that these files name, and those that such a one is made of. Where one of them holds something else than the
+    // jar's, so does what these files say.
+    struct Tag {
+        std::string_view path;  // as its own file is called: "tags/item/planks"
+        u32 kind;               // of that file: its place in OwnPack::kinds()
+    };
+    std::vector<Tag> tags;
     // They are here by their names alone, for what they hold is rows of the program: the structures (worldgen/template.cpp).
     bool rows = false;
 };

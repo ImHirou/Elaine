@@ -350,7 +350,7 @@ TEST_F(Packs, TheOneAboveIsTheOneThatIsRead) {
     put("b/data/x/function/both.mcfunction", "say b");
     put("b/data/x/tags/function/t.json", "{\"values\":[\"x:deep/er\"]}");
     std::shared_ptr<const Library> l = read({"vanilla", "file/a", "file/b"});
-    ASSERT_EQ(l->functions.size(), 2u);
+    ASSERT_EQ(l->functions->all.size(), 2u);
     EXPECT_EQ(lines(l, "x:both"), (Strings{"say b"}));
     EXPECT_EQ(lines(l, "x:deep/er"), (Strings{"say deep"}));
     ASSERT_NE(l->function_tag("x:t"), nullptr);  // a tag is what all of them say of it
@@ -401,7 +401,7 @@ TEST_F(Packs, AnOverlayOfItselfAndAnEmptyTag) {
     put("a/data/x/tags/function/t.json", "{\"values\":[\"x:f\",\"#x:empty\"]}");
     put("a/data/x/tags/function/empty.json", "");
     const std::shared_ptr<const Library> l = read({"file/a"});
-    EXPECT_EQ(l->functions.size(), 1u);
+    EXPECT_EQ(l->functions->all.size(), 1u);
     EXPECT_EQ(lines(l, "x:f"), (Strings{"say pack"}));
     ASSERT_TRUE(l->function_tag("x:t") && l->function_tag("x:empty"));
     EXPECT_EQ(l->function_tag("x:t")->functions, (std::vector<u32>{0}));
@@ -574,8 +574,7 @@ TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
         ASSERT_TRUE(world.packs.resources);
         EXPECT_EQ(view(*world.packs.resources, "worldgen/biome"), (Strings{"x:b = {}"}));
         EXPECT_TRUE(world.dir.empty());  // nothing of the world has been opened
-        EXPECT_TRUE(read_once(world, err));
-        read_first(world, nullptr);
+        EXPECT_TRUE(read_packs(world, nullptr, err)) << err;
         EXPECT_TRUE(world.packs.library && !world.packs.resources);
     }
     std::ofstream(dir.path + "/level.dat", std::ios::binary) << [] {
@@ -606,11 +605,10 @@ TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
     EXPECT_EQ(safe.kept.packs, Config{});
     // With no pack on but the program's own nothing is laid over anything, and there is a library of nothing.
     EXPECT_FALSE(safe.packs.resources);
-    EXPECT_TRUE(read_once(safe, err));
-    read_first(safe, nullptr);
+    EXPECT_TRUE(read_packs(safe, nullptr, err)) << err;
     ASSERT_TRUE(safe.packs.library);
     EXPECT_EQ(safe.packs.library->version, 1u);
-    EXPECT_TRUE(safe.packs.library->functions.empty() && !safe.packs.library->loot->tables.touched);
+    EXPECT_TRUE(safe.packs.library->functions->all.empty() && !safe.packs.library->loot->tables.touched);
 }
 
 // A file that says which packs are off, and cannot be read, is no world without one: the server does not start - or every pack
@@ -666,14 +664,14 @@ TEST_F(Packs, APackThatIsTooMuchIsRefusedAndTheOthersAreRead) {
     // (A thousandth of what there is for a reading: the test is not to last as long as a server lets one.)
     std::vector<Pack> packs = look().those({"vanilla", "file/a", "file/z"});
     constexpr std::array<u64, 3> kLittle = {1 << 20, 1 << 20, 20'000'000};
-    const Resources all(packs, nullptr, kLittle);
+    const Resources all(packs, nullptr, nullptr, kLittle);
     u32 broken = 0;
     EXPECT_EQ(read_library(&all, {}, 1, broken), nullptr);
     EXPECT_TRUE(all.may().over());
     EXPECT_EQ(all.refused().id, "file/z");
     EXPECT_LE(all.may().taken(Allowance::kSteps), kLittle[Allowance::kSteps]);
     packs.pop_back();
-    const Resources rest(packs, nullptr, kLittle);
+    const Resources rest(packs, nullptr, nullptr, kLittle);
     const std::shared_ptr<const Library> l = read_library(&rest, {}, 1, broken);
     ASSERT_NE(l, nullptr);
     EXPECT_EQ(lines(l, "x:f"), (Strings{"say a"}));
@@ -695,7 +693,7 @@ TEST_F(Packs, APackOfAPersonsSizeIsFarBelowTheLimits) {
     u32 broken = 0;
     const std::shared_ptr<const Library> l = read_library(&all, {}, 1, broken);
     ASSERT_NE(l, nullptr);
-    EXPECT_EQ(l->functions.size(), 1000u);
+    EXPECT_EQ(l->functions->all.size(), 1000u);
     for (const Allowance::Of what : {Allowance::kRead, Allowance::kKept, Allowance::kSteps})
         EXPECT_LT(all.may().taken(what), Allowance::kMost[what] / 50) << what;
 }
@@ -842,8 +840,8 @@ TEST_F(Packs, ALibraryKnowsWhatItsLinesMayDo) {
     };
     for (const auto& [level, functions] : {std::pair<u8, usize>{1, 1}, {2, 2}, {4, 3}}) {
         const std::shared_ptr<const Library> l = with(level);
-        EXPECT_EQ(l->level, level);
-        EXPECT_EQ(l->functions.size(), functions) << u32{level};
+        EXPECT_EQ(l->functions->level, level);
+        EXPECT_EQ(l->functions->all.size(), functions) << u32{level};
     }
 }
 

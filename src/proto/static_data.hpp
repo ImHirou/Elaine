@@ -12,9 +12,12 @@ namespace proto {
 // `out`, framed for `threshold`. Built once; sent to every client with a single memcpy.
 void build_config_burst(base::ByteBuf& out, i32 threshold);
 
-// The body of that update_tags packet (packet id, then per registry its tags with the ids of
-// their members): the tags as every client was told them, for whoever asks what "#logs" is.
+// That update_tags packet without its id: per registry its tags with the ids of their members, as the jar has them. (Whoever
+// asks what "#logs" is asks proto/tags.hpp.)
 std::span<const u8> tags_body();
+
+// The tags of the registries that no client is told of, as they stand in that body behind its packet id.
+std::span<const u8> tags_not_told();
 
 // The components every item has of its own, as tags: per item, in id order, [varint n] then
 // n x ([varint component][varint length][a nameless tag]) - for item/codec.cpp.

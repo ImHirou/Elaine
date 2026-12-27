@@ -85,7 +85,7 @@ void Game::Run::begin(Begun&& what) {
     if (!what.function) return line(what.source, what.what, false, nullptr), void();
     // (By its name, which is the same in every game.)
     if (const packs::Function* const f = g.library_->function(what.what))
-        call(static_cast<u32>(f - g.library_->functions.data()), what.source);
+        call(static_cast<u32>(f - g.library_->functions->all.data()), what.source);
 }
 
 void Game::Run::go() {

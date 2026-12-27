@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A record read out of a pack's file (server/packs/record.hpp): what vanilla's codecs take of JSON and what they do not.
+#include "server/packs/record.hpp"
+
+#include "numbers.hpp"
+#include "server/packs/json.hpp"
+
+using namespace pack_numbers;
+
+namespace {
+
+struct PackRecords : PackNumbers {
+    const Resources files = laid({});
+    const Numbers numbers;
+    Problems problems{files};
+    const Compilation lines;
+    const Reading reading{files, numbers, problems, lines};
+    std::string why;
+
+    // What fn makes of this JSON; `why` says what was wrong with it.
+    template <class F>
+    auto read(std::string_view text, F&& fn) {
+        Json json;
+        base::ByteBuf bytes;
+        nbt::Doc doc;
+        why.clear();
+        EXPECT_TRUE(json.parse(text, why)) << text << why;
+        EXPECT_TRUE(to_tag(json.root(), bytes, why)) << text << why;
+        EXPECT_EQ(doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        Record record(reading, json.root(), doc.root(), why);
+        auto out = fn(record);
+        EXPECT_EQ(record.good(), why.empty()) << text << why;
+        return out;
+    }
+};
+
+}  // namespace
+
+TEST_F(PackRecords, ANumberIsANumber) {
+    const auto whole = [&](std::string_view text) { return read(text, [](Record& r) { return r.whole("n", -5, 1000); }); };
+    EXPECT_EQ(whole("{\"n\":7}"), 7);
+    EXPECT_EQ(whole("{\"n\":-5}"), -5);
+    EXPECT_EQ(whole("{\"n\":1.9}"), 1);         // Number.intValue: what stands before the point
+    EXPECT_EQ(whole("{\"n\":-1.9}"), -1);       // ...of a negative one as well
+    EXPECT_EQ(whole("{\"n\":4294967303}"), 7);  // ...and the low 32 bits of what is too large
+    EXPECT_EQ(whole("{\"n\":4294967303.5}"), 7);
+    EXPECT_EQ(why, "");
+    whole("{\"n\":1001}");
+    EXPECT_EQ(why, "Value 1001 outside of range [-5:1000] (n)");
+    for (const char* text : {"{\"n\":true}", "{\"n\":\"7\"}", "{\"n\":[7]}"}) {
+        whole(text);
+        EXPECT_TRUE(why.starts_with("Not a number: ")) << why;
+    }
+    for (const char* text : {"{}", "{\"n\":null}", "{\"m\":7}"}) {
+        whole(text);
+        EXPECT_TRUE(why.starts_with("No key n in ")) << why;
+    }
+    read("7", [](Record& r) { return r.good(); });
+    EXPECT_EQ(why, "Not a JSON object: 7");
+    const auto number = [&](std::string_view text) { return read(text, [](Record& r) { return r.number("n", kAboveNought); }); };
+    EXPECT_EQ(number("{\"n\":0.1}"), 0.1f);
+    EXPECT_EQ(number("{\"n\":3}"), 3.0f);
+    number("{\"n\":0}");
+    EXPECT_TRUE(why.starts_with("Value 0 outside of range [")) << why;
+}
+
+TEST_F(PackRecords, WhatNeedNotBeThereMayNotBeWrongEither) {
+    const auto both = [&](std::string_view text) {
+        return read(text, [](Record& r) { return std::pair(r.whole_or("n", 9, 0, 10), r.flag_or("b", true)); });
+    };
+    EXPECT_EQ(both("{}"), std::pair(9, true));
+    EXPECT_EQ(both("{\"n\":null,\"b\":false}"), std::pair(9, false));
+    EXPECT_EQ(both("{\"n\":3}"), std::pair(3, true));
+    EXPECT_EQ(why, "");
+    both("{\"n\":11}");
+    EXPECT_NE(why, "");
+    both("{\"b\":1}");
+    EXPECT_EQ(why, "Not a boolean: 1");
+}
+
+TEST_F(PackRecords, TheFirstThatIsWrongIsSaid) {
+    const bool good = read("{\"a\":true,\"b\":7}", [](Record& r) {
+        r.whole("a");
+        EXPECT_EQ(r.whole("b"), 0);  // (what is asked behind it is answered with nothing)
+        EXPECT_FALSE(r.has("b"));
+        return r.no("something else");
+    });
+    EXPECT_FALSE(good);
+    EXPECT_EQ(why, "Not a number: true");
+}
+
+TEST_F(PackRecords, NamesAreIdentifiersAndEntriesAreThere) {
+    const auto entry = [&](std::string_view text) { return read(text, [](Record& r) { return r.entry("e", "enchantment"); }); };
+    EXPECT_EQ(entry("{\"e\":\"sharpness\"}"), reg::enchantment::kSharpness);
+    EXPECT_EQ(entry("{\"e\":\"minecraft:smite\"}"), reg::enchantment::kSmite);
+    EXPECT_EQ(entry("{\"e\":\"x:none\"}"), Numbers::kNone);
+    EXPECT_EQ(why, "Failed to get element x:none from registry minecraft:enchantment");
+    entry("{\"e\":\"No\"}");
+    EXPECT_TRUE(why.starts_with("Not a valid resource location: ")) << why;
+    EXPECT_EQ(read("{\"i\":\"a/b\"}", [](Record& r) { return r.id("i"); }), "minecraft:a/b");
+    constexpr std::string_view kNames[] = {"never", "always"};
+    EXPECT_EQ(read("{\"i\":\"always\"}", [&](Record& r) { return r.one_of("i", kNames); }), 1u);
+    read("{\"i\":\"Always\"}", [&](Record& r) { return r.one_of("i", kNames); });
+    EXPECT_NE(why, "");
+}
+
+TEST_F(PackRecords, ASetIsATagAnEntryOrAList) {
+    const auto set = [&](std::string_view text) { return read(text, [](Record& r) { return r.entries("s", "enchantment"); }); };
+    using Set = std::vector<u32>;
+    EXPECT_EQ(set("{\"s\":\"sharpness\"}"), (Set{reg::enchantment::kSharpness}));
+    EXPECT_EQ(set("{\"s\":[\"smite\",\"sharpness\"]}"), (Set{reg::enchantment::kSmite, reg::enchantment::kSharpness}));
+    EXPECT_EQ(set("{\"s\":[]}"), Set{});
+    EXPECT_EQ(set("{\"s\":\"#curse\"}"), (Set{reg::enchantment::kBindingCurse, reg::enchantment::kVanishingCurse}));
+    EXPECT_EQ(why, "");
+    set("{\"s\":\"#x:none\"}");
+    EXPECT_EQ(why, "Missing tag: 'x:none' in 'minecraft:enchantment'");
+    set("{\"s\":[\"smite\",\"x:none\"]}");
+    EXPECT_NE(why, "");
+}
+
+TEST_F(PackRecords, OneLiesInAnother) {
+    const auto sum = [&](std::string_view text) {
+        return read(text, [](Record& r) {
+            i32 all = 0;
+            r.each("of", [&](Record& one) { all += one.whole("n"); });
+            r.within_if_there("more", [&](Record& one) {
+                all += one.whole("n");
+                EXPECT_EQ(one.tag("n").as_int(), one.whole("n"));  // (the same as a tag, for whoever reads those)
+            });
+            return all;
+        });
+    };
+    EXPECT_EQ(sum("{\"of\":[{\"n\":1},{\"n\":2}],\"more\":{\"n\":4}}"), 7);
+    EXPECT_EQ(sum("{\"of\":[]}"), 0);
+    EXPECT_EQ(why, "");
+    sum("{\"of\":[{\"n\":1},{}]}");
+    EXPECT_TRUE(why.starts_with("No key n in ")) << why;
+    sum("{\"of\":[1]}");
+    EXPECT_EQ(why, "Not a JSON object: 1");
+    sum("{\"of\":{\"n\":1}}");
+    EXPECT_TRUE(why.starts_with("Not a json array: ")) << why;
+}

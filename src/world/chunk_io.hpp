@@ -38,7 +38,8 @@
 //                     (ChunkGenerator::find_structure_boxes)
 //   i64               where the flag says so: Chunk::inhabited
 // Little-endian. State and biome ids are this version's: a world names the data version it was
-// saved by, and another version has to convert it.
+// saved by, and another version has to convert it. Biomes and structures that data packs brought
+// have the numbers the world has given them (proto/registries.hpp), which are for good.
 //
 // Heightmaps, sky light sources, the non-air counts and palette reference counts are not stored:
 // they follow from the blocks, and the worker that reads a chunk works them out.

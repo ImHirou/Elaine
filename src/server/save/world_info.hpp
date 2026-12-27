@@ -35,6 +35,8 @@
 #include "server/game_rules.hpp"
 #include "server/mail.hpp"
 #include "server/mobs/custom_spawners.hpp"
+#include "server/packs/numbers.hpp"
+#include "server/packs/once.hpp"
 #include "server/packs/repository.hpp"
 #include "server/packs/timers.hpp"
 #include "server/settings.hpp"
@@ -97,6 +99,7 @@ struct WorldKept {
     KeptRules rules;                                 // GameRuleMap: the game rules somebody has set
     world::BorderSettings borders[kDimensionCount];  // WorldBorder: a dimension's own
     packs::Config packs;                             // DataPackConfig: which data packs are on
+    packs::KeptNumbers numbers;                      // ...and which number each entry has that they ever added to a registry
     std::vector<ScheduledFunction> scheduled;        // TimerQueue: what `/schedule` has put off
     std::vector<i64> forced[kDimensionCount];        // TicketStorage, of TicketType.FORCED: ForcedChunks::all, a dimension's own
 
@@ -160,6 +163,7 @@ struct WorldInfo {
     bool imported = false;  // made from a vanilla world
     WorldKept kept;         // what it kept when it was last saved
     packs::Opened packs;    // the data packs that are on, and what they hold (server/packs/start.hpp)
+    packs::Once once;       // ...and what the server's tables are with what is read of them once, before the world is opened
     using Sequence = RandomSequence;
     using MapStart = server::MapStart;
     base::File lock_fd = base::kNoFile;          // session.lock: the world's, alone or with others that only read it

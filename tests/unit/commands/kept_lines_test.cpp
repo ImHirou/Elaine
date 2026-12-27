@@ -48,18 +48,20 @@ struct Kept {
     }
     // One version of the packs: a name and its lines, "name", "line", "line", "", "name", ...
     void packs(std::initializer_list<const char*> all, u8 level = 2) {
-        auto made = std::make_shared<packs::Library>();
-        static u32 versions = 0;
-        made->version = ++versions;
-        made->level = level;
+        auto functions = std::make_shared<packs::Functions>();
+        functions->level = level;
         bool name = true;
         for (const char* s : all) {
             if (name)
-                made->functions.push_back({s, {}, {}});
+                functions->all.push_back({s, {}, {}});
             else if (*s)
-                made->functions.back().lines.push_back(s);
+                functions->all.back().lines.push_back(s);
             name = !*s;
         }
+        auto made = std::make_shared<packs::Library>();
+        static u32 versions = 0;
+        made->version = ++versions;
+        made->functions = std::move(functions);
         library = std::move(made);
     }
     KeptLines::Body function(std::string_view id, std::string_view arguments = {}) {
@@ -76,7 +78,7 @@ struct Kept {
             EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
             root = doc.root();
         }
-        return lines->function(static_cast<u32>(f - library->functions.data()), root, said, thrown);
+        return lines->function(static_cast<u32>(f - library->functions->all.data()), root, said, thrown);
     }
     std::vector<std::string> words(const KeptLines::Body& b) {
         std::vector<std::string> out;

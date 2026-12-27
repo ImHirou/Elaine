@@ -296,7 +296,7 @@ ItemStack rebuilt(u32 item, u32 count, PatchBuilder& patch) {
 
 // ItemEnchantments: levels by enchantment (in a patch: the count, then (enchantment, level) by enchantment).
 struct Enchantments {
-    u8 level[reg::enchantment::kCount] = {};
+    std::vector<u8> level = std::vector<u8>(reg::enchantment::count());
     bool present = false;  // the stack has the component at all
     u32 size() const {
         return static_cast<u32>(std::count_if(std::begin(level), std::end(level), [](u8 l) { return l != 0; }));
@@ -320,20 +320,20 @@ Enchantments enchantments_of(const ItemStack& s, u32 type) {
     usize at = 0;
     for (u32 n = varint_at(f.value, at); n > 0 && at < f.value.size(); --n) {
         const u32 id = varint_at(f.value, at), level = varint_at(f.value, at);
-        if (id < reg::enchantment::kCount) e.level[id] = static_cast<u8>(level);
+        if (id < e.level.size()) e.level[id] = static_cast<u8>(level);
     }
     return e;
 }
 
 void set_enchantments(PatchBuilder& patch, u32 type, const Enchantments& e) {
-    u8 bytes[16 + reg::enchantment::kCount * 4];
-    u8* p = proto::put_varint(bytes, e.size());
-    for (u32 id = 0; id < reg::enchantment::kCount; ++id) {
+    std::vector<u8> bytes((1 + 2 * e.size()) * proto::kVarIntMaxBytes);
+    u8* p = proto::put_varint(bytes.data(), e.size());
+    for (u32 id = 0; id < e.level.size(); ++id) {
         if (!e.level[id]) continue;
         p = proto::put_varint(p, id);
         p = proto::put_varint(p, e.level[id]);
     }
-    patch.set(type, {bytes, static_cast<usize>(p - bytes)});
+    patch.set(type, {bytes.data(), static_cast<usize>(p - bytes.data())});
 }
 
 bool is_curse(u32 enchantment) {
@@ -354,7 +354,7 @@ ItemStack without_non_curses(const ItemStack& stack) {
     PatchBuilder patch(stack.patch());
     u32 left = 0;
     if (e.present) {  // updateEnchantments: a stack without the component is left as it is, and has none
-        for (u32 id = 0; id < reg::enchantment::kCount; ++id)
+        for (u32 id = 0; id < reg::enchantment::count(); ++id)
             if (!is_curse(id)) e.level[id] = 0;
         left = e.size();
         set_enchantments(patch, type, e);
@@ -399,7 +399,7 @@ ItemStack merged(const ItemStack& input, const ItemStack& additional) {
     const u32 type = enchantments_type(input);
     if (Enchantments mine = enchantments_of(input, type); mine.present) {
         const Enchantments theirs = enchantments_of(additional, enchantments_type(additional));
-        for (u32 id = 0; id < reg::enchantment::kCount; ++id) {
+        for (u32 id = 0; id < reg::enchantment::count(); ++id) {
             if (!theirs.level[id] || (is_curse(id) && mine.level[id] != 0)) continue;
             mine.level[id] = std::max(mine.level[id], theirs.level[id]);
         }
@@ -524,7 +524,7 @@ ItemStack grind(const ItemStack& input, const ItemStack& additional) {
 u32 grind_experience(const ItemStack& stack) {
     const Enchantments e = enchantments_of(stack, enchantments_type(stack));
     i32 amount = 0;
-    for (u32 id = 0; id < reg::enchantment::kCount; ++id) {
+    for (u32 id = 0; id < reg::enchantment::count(); ++id) {
         if (!e.level[id] || is_curse(id)) continue;
         // Enchantment.getMinCost: base + perLevelAboveFirst * (level - 1)
         amount += rc::kEnchantmentMinCost[id][0] + rc::kEnchantmentMinCost[id][1] * (e.level[id] - 1);
@@ -974,7 +974,7 @@ bool repair(const Input& in, ItemStack& out) {
     if (Enchantments e = enchantments_of(fresh, type); e.present) {
         const Enchantments a = enchantments_of(*first, enchantments_type(*first));
         const Enchantments b = enchantments_of(*second, enchantments_type(*second));
-        for (u32 id = 0; id < reg::enchantment::kCount; ++id)
+        for (u32 id = 0; id < reg::enchantment::count(); ++id)
             if (is_curse(id) && (a.level[id] || b.level[id])) e.level[id] = std::max(a.level[id], b.level[id]);
         set_enchantments(patch, type, e);
     }

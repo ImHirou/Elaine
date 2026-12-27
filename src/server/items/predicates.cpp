@@ -80,6 +80,10 @@ struct Registry {
     i32 (*find)(std::string_view name);
 };
 #define NAMES(names) [](std::string_view n) { return index_of(names, n); }
+// ...of one that a data pack may add to: those there are in this run (proto/registries.hpp).
+#define ADDED_TO(registry) \
+    [](std::string_view n) { return static_cast<i32>(reg::find(reg::registries[reg::registry::kRegistry], n)); }
+static_assert(static_cast<i32>(reg::kGone) == -1);
 constexpr Registry kRegistries[] = {
     {"minecraft:item", [](std::string_view n) { return or_none(world::find_item(n)); }},
     {"minecraft:block", [](std::string_view n) { return or_none(world::find_block(n)); }},
@@ -87,16 +91,16 @@ constexpr Registry kRegistries[] = {
     {"minecraft:worldgen/biome", [](std::string_view n) { return or_none(world::find_biome(n)); }},
     {kStructureKey, [](std::string_view n) { return static_cast<i32>(worldgen::find_structure(plain_loot_name(n))); }},
     {"minecraft:fluid", NAMES(kFluids)},
-    {"minecraft:enchantment", NAMES(reg::enchantment::kNames)},
+    {"minecraft:enchantment", ADDED_TO(enchantment)},
     {"minecraft:potion", NAMES(sreg::kPotionNames)},
     {"minecraft:mob_effect", NAMES(sreg::kMobEffectNames)},
-    {"minecraft:instrument", NAMES(reg::instrument::kNames)},
-    {"minecraft:damage_type", NAMES(reg::damage_type::kNames)},
-    {"minecraft:jukebox_song", NAMES(reg::jukebox_song::kNames)},
-    {"minecraft:trim_material", NAMES(reg::trim_material::kNames)},
-    {"minecraft:trim_pattern", NAMES(reg::trim_pattern::kNames)},
+    {"minecraft:instrument", ADDED_TO(instrument)},
+    {"minecraft:damage_type", ADDED_TO(damage_type)},
+    {"minecraft:jukebox_song", ADDED_TO(jukebox_song)},
+    {"minecraft:trim_material", ADDED_TO(trim_material)},
+    {"minecraft:trim_pattern", ADDED_TO(trim_pattern)},
     {"minecraft:villager_type", NAMES(sreg::kVillagerTypeNames)},
-    {"minecraft:world_clock", NAMES(reg::world_clock::kNames)},
+    {"minecraft:world_clock", ADDED_TO(world_clock)},
     {"minecraft:map_decoration_type", NAMES(sreg::kMapDecorationTypeNames)},
     {"minecraft:attribute",
      [](std::string_view n) {
@@ -106,6 +110,7 @@ constexpr Registry kRegistries[] = {
      }},
 };
 #undef NAMES
+#undef ADDED_TO
 
 bool tag_of(std::string_view registry, const std::string& name, std::vector<u16>& out) {
     if (registry != kStructureKey) return cmd::tag_members(registry, name, out);

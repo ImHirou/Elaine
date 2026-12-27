@@ -67,10 +67,15 @@ u32 find_entity_type(std::string_view name) {
     return find_by_name(cmd::kEntityTypesByName, name, [](u32 i) { return gen::entity_type::kNames[i]; });
 }
 u32 find_biome(std::string_view name) {
-    // Network ids of a synchronized registry are its names in order (registries.hpp).
-    const auto* end = gen::reg::worldgen_biome::kNames + gen::reg::worldgen_biome::kCount;
-    const auto* at = std::lower_bound(gen::reg::worldgen_biome::kNames, end, name);
-    return at != end && *at == name ? static_cast<u32>(at - gen::reg::worldgen_biome::kNames) : kNoId;
+    namespace reg = gen::reg;
+    namespace biome = gen::reg::worldgen_biome;
+    // (The jar's are its names in order, and nearly every one that is asked for is one of them: an import asks for each of a
+    // chunk's.)
+    const auto* const end = biome::kNames + biome::kCount;
+    const auto* const at = std::lower_bound(biome::kNames, end, name);
+    const u32 id =
+        at != end && *at == name ? static_cast<u32>(at - biome::kNames) : reg::find(reg::registries[biome::kRegistry], name);
+    return biome::has(id) ? id : kNoId;
 }
 u32 find_block_entity_type(std::string_view name) {
     for (u32 i = 0; i < gen::block_entity_type::kCount; ++i)
@@ -78,12 +83,13 @@ u32 find_block_entity_type(std::string_view name) {
     return kNoId;
 }
 std::string_view biome_name(u32 biome) {
-    return biome < gen::reg::worldgen_biome::kCount ? gen::reg::worldgen_biome::kNames[biome] : "?";
+    const std::span<const std::string_view> names = gen::reg::worldgen_biome::names();
+    return biome < names.size() ? names[biome] : "?";
 }
 std::string_view block_entity_type_name(u32 type) {
     return type < gen::block_entity_type::kCount ? gen::block_entity_type::kNames[type] : "?";
 }
-u32 biome_count() { return gen::reg::worldgen_biome::kCount; }
+u32 biome_count() { return gen::reg::worldgen_biome::count(); }
 std::string_view item_name(u32 item) { return item < std::size(cmd::kItems) ? cmd::kItems[item].name : "?"; }
 std::string_view item_text_key(u32 item) { return item < std::size(cmd::kItems) ? cmd::kItems[item].key : "?"; }
 u32 item_rarity(u32 item) { return item < std::size(cmd::kItems) ? cmd::kItems[item].rarity : 0; }

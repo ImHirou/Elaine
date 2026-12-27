@@ -11,10 +11,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <random>
+#include <utility>
 
 #include "nbt/nbt.hpp"
 #include "proto/identifier.hpp"
-#include "proto/static_data.hpp"
+#include "proto/tags.hpp"
 #include "text/component.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
@@ -36,10 +37,18 @@ constexpr u32 kMaxString = 32767;  // ByteBufCodecs.STRING_UTF8: at most this ma
 constexpr u32 kMaxEffectDepth = 8;
 constexpr u32 kMaxBlockStateProperties = 16;  // the block with the most properties has 9
 
+// Whose the numbers are of what a data pack may add to - enchantments, patterns, variants... -, in what is read and in what is
+// written: those of this run; or, on one of the two sides, those that the world has given (proto/registries.hpp).
+enum class Numbers : u8 { kOurs, kFromFile, kToFile };
+
 // The re-encoded value: small appends to a buffer that keeps kSlack bytes writable past every reserve.
 struct Out {
     base::ByteBuf& b;
     Known known = Known::kNothing;  // ...of what is being read
+    Numbers numbers = Numbers::kOurs;
+    // (kFromFile) What has just been read names something that is there no more. It is read to its end, is nothing, and may have
+    // left some bytes here: whoever reads several goes on without it.
+    bool gone = false;
     void u8v(u8 v) {
         *b.reserve(1) = v;
         ++b.len;
@@ -140,15 +149,61 @@ Verdict t_registry_id(Reader& in, Out& out, u32 size) {
     return Verdict::kOk;
 }
 
+// ...and an entry of a registry that a data pack may add to: `number` as it is to be written, `ahead` more than that. (A holder's
+// is one more.) Of a file what a pack held and is gone is nothing (Out::gone); what never was anything is no file of this world.
+Verdict t_entry(u32 number, Out& out, u32 registry, u32 ahead = 0) {
+    const reg::Registry& r = reg::registries[registry];
+    u32 its = number;
+    if (LIKELY(out.numbers == Numbers::kOurs)) {
+        if (UNLIKELY(!reg::has(r, number))) return Verdict::kMalformed;
+    } else if (out.numbers == Numbers::kToFile) {
+        its = reg::to_file(r, number);
+    } else if (its = reg::from_file(r, number); UNLIKELY(its == reg::kGone)) {
+        if (!reg::in_a_file(r, number)) return Verdict::kMalformed;
+        out.gone = true;
+        return Verdict::kOk;
+    }
+    out.varint(its + ahead);
+    return Verdict::kOk;
+}
+Verdict t_registry_entry(Reader& in, Out& out, u32 registry) {
+    const u32 number = in.varint();
+    return in.ok ? t_entry(number, out, registry) : Verdict::kMalformed;
+}
+
 // ByteBufCodecs.holder(registry, directCodec): id + 1, or 0 and the value itself. The inline
 // values of the registries used here (instruments, paintings, banner patterns) hold text
 // components or free-form assets, which nothing here checks yet.
-Verdict t_holder_reference(Reader& in, Out& out, u32 size) {
+Verdict t_holder_reference(Reader& in, Out& out, u32 registry) {
     const u32 id = in.varint();
     if (!in.ok) return Verdict::kMalformed;
     if (id == 0) return Verdict::kUnsupported;
-    if (id - 1 >= size) return Verdict::kMalformed;
-    out.varint(id);
+    return t_entry(id - 1, out, registry, 1);
+}
+
+// What stands from `behind` on is less than the count at `at` says, for some of it was gone: it is `n`.
+void count_again(Out& out, u32 at, u32 behind, u32 n) {
+    u8 count[proto::kVarIntMaxBytes];
+    const u32 len = static_cast<u32>(proto::put_varint(count, n) - count);
+    std::memmove(out.b.data + at + len, out.b.data + behind, out.b.len - behind);
+    std::memcpy(out.b.data + at, count, len);
+    out.b.len -= behind - at - len;
+}
+// A list of which some may be gone: its count - `ahead` more than that, as a holder set's is -, and one(), `n` times. (ListCodec
+// keeps the elements that could be read, and the component is what they are.)
+template <class One>
+Verdict t_list_of_entries(Out& out, u32 n, u32 ahead, One&& one) {
+    const u32 at = out.b.len;
+    out.varint(n + ahead);
+    const u32 behind = out.b.len;
+    u32 there = 0;
+    for (u32 i = 0; i < n; ++i) {
+        const u32 from = out.b.len;
+        if (const Verdict v = one(); v != Verdict::kOk) return v;
+        there += !out.gone;
+        if (UNLIKELY(std::exchange(out.gone, false))) out.b.len = from;
+    }
+    if (UNLIKELY(there != n)) count_again(out, at, behind, there + ahead);
     return Verdict::kOk;
 }
 
@@ -252,17 +307,23 @@ Verdict t_stew_effects(Reader& in, Out& out) {
 Verdict t_enchantments(Reader& in, Out& out) {
     u32 n;
     if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
-    u8 level[reg::enchantment::kCount] = {};
+    const reg::Registry& all = reg::registries[reg::enchantment::kRegistry];
+    thread_local std::vector<u8> level;  // by enchantment
+    level.assign(all.count, 0);
     for (u32 i = 0; i < n; ++i) {
-        const u32 id = in.varint();
+        const u32 number = in.varint();
         const i32 lv = vint(in);
-        if (!in.ok || id >= reg::enchantment::kCount || lv < 1 || lv > 255) return Verdict::kMalformed;
+        if (!in.ok || lv < 1 || lv > 255) return Verdict::kMalformed;
+        const u32 id = out.numbers != Numbers::kFromFile ? number : reg::from_file(all, number);
+        // (UnboundedMapCodec keeps the entries that could be read: a stack loses the one it does not know, and has the rest.)
+        if (UNLIKELY(id == reg::kGone) && reg::in_a_file(all, number)) continue;
+        if (!reg::has(all, id)) return Verdict::kMalformed;
         level[id] = static_cast<u8>(lv);
     }
-    out.varint(static_cast<u32>(std::count_if(std::begin(level), std::end(level), [](u8 l) { return l != 0; })));
-    for (u32 id = 0; id < reg::enchantment::kCount; ++id) {
+    out.varint(static_cast<u32>(std::count_if(level.begin(), level.end(), [](u8 l) { return l != 0; })));
+    for (u32 id = 0; id < all.count; ++id) {
         if (!level[id]) continue;
-        out.varint(id);
+        out.varint(out.numbers != Numbers::kToFile ? id : reg::to_file(all, id));
         out.varint(level[id]);
     }
     return Verdict::kOk;
@@ -322,12 +383,11 @@ Verdict t_fireworks(Reader& in, Out& out) {
 Verdict t_banner_patterns(Reader& in, Out& out) {
     u32 n;
     if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
-    out.varint(n);
-    for (u32 i = 0; i < n; ++i) {
-        if (const Verdict v = t_holder_reference(in, out, reg::banner_pattern::kCount); v != Verdict::kOk) return v;
+    return t_list_of_entries(out, n, 0, [&] {
+        if (const Verdict v = t_holder_reference(in, out, reg::banner_pattern::kRegistry); v != Verdict::kOk) return v;
         t_enum(in, out, 16);  // DyeColor
-    }
-    return Verdict::kOk;
+        return Verdict::kOk;
+    });
 }
 
 // BlockItemStateProperties.STREAM_CODEC: a map of property name -> value, both plain strings.
@@ -399,32 +459,13 @@ Verdict t_custom_model_data(Reader& in, Out& out) {
 
 }  // namespace
 
-bool registry_has_tag(std::string_view registry, std::string_view tag) {
-    using Name = std::pair<std::string_view, std::string_view>;  // the registry's, the tag's: where the packet has them
-    // By name, once: the packet is 58 KB to go through, and a stack of a few kilobytes may ask for hundreds of tags.
-    static const std::vector<Name> names = [] {
-        std::vector<Name> all;
-        const std::span<const u8> body = proto::tags_body();
-        Reader r(body.data(), body.size());
-        r.varint();  // the packet id
-        for (u32 registries = r.varint(); registries-- && r.ok;) {
-            const std::string_view of = r.str(kMaxString);
-            for (u32 tags = r.varint(); tags-- && r.ok;) {
-                all.emplace_back(of, r.str(kMaxString));
-                for (u32 ids = r.varint(); ids-- && r.ok;) r.varint();
-            }
-        }
-        std::sort(all.begin(), all.end());
-        return all;
-    }();
-    return std::binary_search(names.begin(), names.end(), Name(registry, tag));
-}
+bool registry_has_tag(std::string_view registry, std::string_view tag) { return proto::tags().find(registry, tag) != nullptr; }
 
 namespace {
 
 // ByteBufCodecs.holderSet: 0 and the name of a tag (which the registry must have), or the number
 // of entries + 1 and their ids.
-Verdict t_holder_set(Reader& in, Out& out, std::string_view registry, u32 size) {
+Verdict t_holder_set(Reader& in, Out& out, u32 registry) {
     const i32 count = vint(in) - 1;
     if (!in.ok) return Verdict::kMalformed;
     if (count == -1) {
@@ -433,18 +474,22 @@ Verdict t_holder_set(Reader& in, Out& out, std::string_view registry, u32 size) 
         if (!in.ok || !proto::parse_identifier(s, id)) return Verdict::kMalformed;
         std::string full(id.size(), '\0');
         id.put(reinterpret_cast<u8*>(full.data()));
-        if (!registry_has_tag(registry, full)) return Verdict::kMalformed;
+        if (!registry_has_tag(reg::registries[registry].key, full)) {
+            out.gone = out.numbers == Numbers::kFromFile;
+            return out.gone ? Verdict::kOk : Verdict::kMalformed;
+        }
         out.varint(0);
         out.varint(static_cast<u32>(full.size()));
         out.bytes({reinterpret_cast<const u8*>(full.data()), full.size()});
         return Verdict::kOk;
     }
     if (count < 0 || static_cast<u32>(count) > in.remaining()) return Verdict::kMalformed;
-    out.varint(static_cast<u32>(count) + 1);
-    for (i32 i = 0; i < count; ++i) {
-        if (const Verdict v = t_registry_id(in, out, size); v != Verdict::kOk) return v;
+    if (count ==
+        1) {  // (written by vanilla as the one it is, and no list: with that gone the set is - ExtraCodecs.compactListCodec)
+        out.varint(2);
+        return t_registry_entry(in, out, registry);
     }
-    return Verdict::kOk;
+    return t_list_of_entries(out, static_cast<u32>(count), 1, [&] { return t_registry_entry(in, out, registry); });
 }
 
 // LodestoneTracker.STREAM_CODEC: an optional GlobalPos - the dimension's key, which is any
@@ -576,7 +621,7 @@ Verdict t_patch(Reader& in, Out& out) {
     base::ByteBuf& values = scratch[patch_depth];
     values.clear();
     // (The values of a patch that a codec put together have each been through check_value: patch_wire_from.)
-    Out to{values, out.known == Known::kNothing ? Known::kNothing : Known::kAll};
+    Out to{values, out.known == Known::kNothing ? Known::kNothing : Known::kAll, out.numbers};
     for (i32 i = 0; i < added; ++i) {
         const u32 type = in.varint();
         if (!in.ok || type >= component::kCount) return Verdict::kMalformed;
@@ -588,7 +633,7 @@ Verdict t_patch(Reader& in, Out& out) {
         if (v == Verdict::kMalformed || !in.ok) return Verdict::kMalformed;
         // (What is behind a value that was not read cannot be found: there is no length.)
         if (v == Verdict::kUnsupported) return v;
-        slot[type] = {1, at, values.len - at};
+        slot[type] = std::exchange(to.gone, false) ? Patches::Slot{} : Patches::Slot{1, at, values.len - at};
     }
     for (i32 i = 0; i < removed; ++i) {
         const u32 type = in.varint();
@@ -750,6 +795,14 @@ Verdict t_bees(Reader& in, Out& out) {
     return Verdict::kOk;
 }
 
+// What is a tag says names, and those of a pack may be gone: what a file of ours has of that and its codec does not take is
+// nothing, as what a number stands for is. (The tag has been read to its end.) Of a client it is malformed.
+Verdict named_in(Out& out, Verdict v) {
+    if (v != Verdict::kMalformed || out.numbers != Numbers::kFromFile) return v;
+    out.gone = true;
+    return Verdict::kOk;
+}
+
 // A component without a StreamCodec of its own travels as the tag its Codec writes
 // (ByteBufCodecs.fromCodecWithRegistries): read by that Codec, kept as that Codec writes it
 // again (item/codec.cpp).
@@ -757,7 +810,7 @@ Verdict t_codec_tag(u32 type, Reader& in, Out& out) {
     if (out.known != Known::kNothing) return t_known_tag(in, out);
     TagLevel level;
     if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
-    return tag_component(type, level.doc.root(), out.b);
+    return named_in(out, tag_component(type, level.doc.root(), out.b));
 }
 
 Verdict t_text(Reader& in, Out& out) {
@@ -766,7 +819,7 @@ Verdict t_text(Reader& in, Out& out) {
     if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
     switch (text::transcode(level.doc.root(), out.b)) {
         case text::Result::kOk: return Verdict::kOk;
-        case text::Result::kInvalid: return Verdict::kMalformed;
+        case text::Result::kInvalid: return named_in(out, Verdict::kMalformed);
         default: return Verdict::kUnsupported;
     }
 }
@@ -924,9 +977,9 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kSuspiciousStewEffects: return t_stew_effects(in, out);
         case component::kFireworkExplosion: return t_firework_explosion(in, out);
         case component::kFireworks: return t_fireworks(in, out);
-        case component::kInstrument: return t_holder_reference(in, out, reg::instrument::kCount);
-        case component::kPaintingVariant: return t_holder_reference(in, out, reg::painting_variant::kCount);
-        case component::kJukeboxPlayable: return t_holder_reference(in, out, reg::jukebox_song::kCount);
+        case component::kInstrument: return t_holder_reference(in, out, reg::instrument::kRegistry);
+        case component::kPaintingVariant: return t_holder_reference(in, out, reg::painting_variant::kRegistry);
+        case component::kJukeboxPlayable: return t_holder_reference(in, out, reg::jukebox_song::kRegistry);
         case component::kBannerPatterns: return t_banner_patterns(in, out);
         case component::kBlockState: return t_block_state(in, out);
         // ---- stacks in stacks
@@ -938,19 +991,19 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kBees: return t_bees(in, out);
         // ---- what a mob is: ids of registries (ByteBufCodecs.holderRegistry) and of enums
         case component::kVillagerVariant: return t_registry_id(in, out, sreg::kVillagerTypeCount);
-        case component::kWolfVariant: return t_registry_id(in, out, reg::wolf_variant::kCount);
-        case component::kWolfSoundVariant: return t_registry_id(in, out, reg::wolf_sound_variant::kCount);
-        case component::kPigVariant: return t_registry_id(in, out, reg::pig_variant::kCount);
-        case component::kPigSoundVariant: return t_registry_id(in, out, reg::pig_sound_variant::kCount);
-        case component::kCowVariant: return t_registry_id(in, out, reg::cow_variant::kCount);
-        case component::kCowSoundVariant: return t_registry_id(in, out, reg::cow_sound_variant::kCount);
-        case component::kChickenVariant: return t_registry_id(in, out, reg::chicken_variant::kCount);
-        case component::kChickenSoundVariant: return t_registry_id(in, out, reg::chicken_sound_variant::kCount);
-        case component::kZombieNautilusVariant: return t_registry_id(in, out, reg::zombie_nautilus_variant::kCount);
-        case component::kFrogVariant: return t_registry_id(in, out, reg::frog_variant::kCount);
-        case component::kCatVariant: return t_registry_id(in, out, reg::cat_variant::kCount);
-        case component::kCatSoundVariant: return t_registry_id(in, out, reg::cat_sound_variant::kCount);
-        case component::kProvidesPotteryPattern: return t_registry_id(in, out, reg::decorated_pot_pattern::kCount);
+        case component::kWolfVariant: return t_registry_entry(in, out, reg::wolf_variant::kRegistry);
+        case component::kWolfSoundVariant: return t_registry_entry(in, out, reg::wolf_sound_variant::kRegistry);
+        case component::kPigVariant: return t_registry_entry(in, out, reg::pig_variant::kRegistry);
+        case component::kPigSoundVariant: return t_registry_entry(in, out, reg::pig_sound_variant::kRegistry);
+        case component::kCowVariant: return t_registry_entry(in, out, reg::cow_variant::kRegistry);
+        case component::kCowSoundVariant: return t_registry_entry(in, out, reg::cow_sound_variant::kRegistry);
+        case component::kChickenVariant: return t_registry_entry(in, out, reg::chicken_variant::kRegistry);
+        case component::kChickenSoundVariant: return t_registry_entry(in, out, reg::chicken_sound_variant::kRegistry);
+        case component::kZombieNautilusVariant: return t_registry_entry(in, out, reg::zombie_nautilus_variant::kRegistry);
+        case component::kFrogVariant: return t_registry_entry(in, out, reg::frog_variant::kRegistry);
+        case component::kCatVariant: return t_registry_entry(in, out, reg::cat_variant::kRegistry);
+        case component::kCatSoundVariant: return t_registry_entry(in, out, reg::cat_sound_variant::kRegistry);
+        case component::kProvidesPotteryPattern: return t_registry_entry(in, out, reg::decorated_pot_pattern::kRegistry);
         case component::kFoxVariant: return t_enum(in, out, std::size(variant::kFox));              // ZERO
         case component::kAxolotlVariant: return t_enum(in, out, std::size(variant::kAxolotl));      // ZERO
         case component::kSalmonSize: return t_enum_clamp(in, out, std::size(variant::kSalmon));     // CLAMP
@@ -967,12 +1020,11 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kAdditionalTradeCost: return t_varint(in, out);  // N VAR_INT, and no P
         case component::kMapPostProcessing: return t_enum(in, out, 2);   // N idMapper, ZERO; no P
         case component::kTrim: {  // N ArmorTrim: material, pattern - holders, an inline one is not read
-            const Verdict v = t_holder_reference(in, out, reg::trim_material::kCount);
-            return v == Verdict::kOk ? t_holder_reference(in, out, reg::trim_pattern::kCount) : v;
+            const Verdict v = t_holder_reference(in, out, reg::trim_material::kRegistry);
+            return v == Verdict::kOk ? t_holder_reference(in, out, reg::trim_pattern::kRegistry) : v;
         }
-        case component::kProvidesTrimMaterial: return t_holder_reference(in, out, reg::trim_material::kCount);
-        case component::kProvidesBannerPatterns:
-            return t_holder_set(in, out, reg::banner_pattern::kKey, reg::banner_pattern::kCount);
+        case component::kProvidesTrimMaterial: return t_holder_reference(in, out, reg::trim_material::kRegistry);
+        case component::kProvidesBannerPatterns: return t_holder_set(in, out, reg::banner_pattern::kRegistry);
         case component::kLodestoneTracker: return t_lodestone_tracker(in, out);
         case component::kBreakSound: return t_sound_event(in, out);
         case component::kProfile: return t_profile(in, out);
@@ -1014,7 +1066,7 @@ Patches::~Patches() {
     for (Patch* p : slots_) std::free(p);
 }
 
-Verdict Patches::read_untrusted(Reader& r, PatchId& out) {
+Verdict Patches::read_untrusted(Reader& r, PatchId& out, bool of_file) {
     out = 0;
     const i32 added = vint(r), removed = vint(r);
     // An added entry is at least a type and a length, a removed one a type.
@@ -1027,7 +1079,7 @@ Verdict Patches::read_untrusted(Reader& r, PatchId& out) {
     Slot slot[component::kCount] = {};
     Verdict verdict = Verdict::kOk;
     values_.clear();
-    Out values{values_};
+    Out values{values_, Known::kNothing, of_file ? Numbers::kFromFile : Numbers::kOurs};
     for (i32 i = 0; i < added; ++i) {
         const u32 type = r.varint(), len = r.varint();
         if (!r.ok || type >= component::kCount || len > r.remaining()) return Verdict::kMalformed;
@@ -1040,10 +1092,11 @@ Verdict Patches::read_untrusted(Reader& r, PatchId& out) {
         Verdict v = transcode(type, in, values);
         if (v == Verdict::kOk && !in.ok) v = Verdict::kMalformed;  // the value is longer than the client said
         if (v == Verdict::kMalformed) return v;
+        // (DispatchedMapCodec, of the patch: it keeps the components that could be read.)
         if (v == Verdict::kUnsupported)
             verdict = v;
         else
-            slot[type] = {1, at, values_.len - at};
+            slot[type] = std::exchange(values.gone, false) ? Slot{} : Slot{1, at, values_.len - at};
     }
     for (i32 i = 0; i < removed; ++i) {
         const u32 type = r.varint();
@@ -1151,6 +1204,17 @@ Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Kno
     Out to{out, known};
     const Verdict v = transcode(type, in, to);
     return v == Verdict::kOk && !in.ok ? Verdict::kMalformed : v;
+}
+
+void value_to_file(u32 type, std::span<const u8> value, base::ByteBuf& out) {
+    Reader in(value);
+    Out to{out, Known::kAll, Numbers::kToFile};
+    const u32 from = out.len;
+    if (const Verdict v = transcode(type, in, to); UNLIKELY(v != Verdict::kOk || !in.ok)) {  // (it is a store's: this is not so)
+        DCHECK(false);
+        out.len = from;
+        to.bytes(value);
+    }
 }
 
 Verdict skip_value(u32 type, Reader& in) {
