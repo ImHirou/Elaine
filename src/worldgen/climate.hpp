@@ -17,6 +17,7 @@
 #pragma once
 
 #include "base/bits.hpp"
+#include "world/bits.hpp"
 #include "worldgen/density.hpp"
 #include "worldgen/generation.hpp"
 
@@ -90,13 +91,17 @@ u16 biome_by_value(Sampler& sampler, const Generation& of, i32 qx, i32 qy, i32 q
 // a *block* is not its cell's (BiomeManager.getBiome): it is the biome of the nearest of the
 // eight cell corners around, each moved a little by the seed, and for a block near the edge that
 // is a neighbour's cell.
+//
+// (There is room for a world as tall as there are; one of 24 sections fills the first 96 cells of 1016 a column, one column
+// right behind the other, and the rest is not touched. So it is with all that has cells here.)
 struct BiomeGrid {
     static constexpr i32 kWidth = 6;  // quart columns -1 .. 4 of the chunk, in x and in z
-    i32 qx0 = 0, qy0 = 0, qz0 = 0;    // the quart coordinates of the first cell
-    i32 height = 0;                   // cells in y: four a section
-    u16 cells[kWidth * kWidth * 96];  // by (x * kWidth + z) * height + y
-    base::Bits present;               // the biomes that are in it
-    bool sure[kWidth * kWidth];       // by column: nowhere in it is another biome exactly as near - whoever asks is told the same
+    static constexpr i32 kMostCells = static_cast<i32>(world::kMostSections) * 4;  // of a column
+    i32 qx0 = 0, qy0 = 0, qz0 = 0;                                                 // the quart coordinates of the first cell
+    i32 height = 0;                                                                // cells in y: four a section
+    u16 cells[kWidth * kWidth * kMostCells];                                       // by (x * kWidth + z) * height + y
+    base::Bits present;                                                            // the biomes that are in it
+    bool sure[kWidth * kWidth];  // by column: nowhere in it is another biome exactly as near - whoever asks is told the same
 
     // ChunkAccess.getNoiseBiome: the biome of a quart cell, y clamped into the world.
     u16 at(i32 qx, i32 qy, i32 qz) const {
@@ -124,7 +129,7 @@ class BiomeColumns {
 
     const Generation* of_ = nullptr;
     i32 qx0_ = 0, qz0_ = 0, width_ = 0, min_y_ = 0, height_ = 0;  // the first column, the columns a side; the cells of one
-    u16 cells_[kWidth * kWidth * 96];                             // by (x * width + z) * height + y
+    u16 cells_[kWidth * kWidth * BiomeGrid::kMostCells];          // by (x * width + z) * height + y
     bool unsure_[kWidth * kWidth];  // a column in which another biome is somewhere exactly as near as the one it has here
 };
 
@@ -158,12 +163,11 @@ class ZoomedBiomes {
     }
     // The biome of all the cells around a block - or kSeveral. (y: up to a block above the world.)
     u16 around(i32 x, i32 y, i32 z) const {
-        return one_[((((x - 2) >> 2) - grid_.qx0) * kAcross + ((z - 2) >> 2) - grid_.qz0) * kHeights + ((y - 2) >> 2) + 1 -
-                    grid_.qy0];
+        return one_[static_cast<usize>((i64{(x - 2) >> 2} * kAcross + ((z - 2) >> 2)) * heights_ + ((y - 2) >> 2) + first_)];
     }
 
   private:
-    static constexpr i32 kAcross = BiomeGrid::kWidth - 1, kHeights = 104;
+    static constexpr i32 kAcross = BiomeGrid::kWidth - 1;
     struct Corners {
         i32 px, py, pz;
         bool known;
@@ -173,8 +177,11 @@ class ZoomedBiomes {
 
     const BiomeGrid& grid_;
     i64 seed_;
-    u16 one_[kAcross * kAcross * kHeights];  // by the lower corner's cell: (x * across + z) * heights + y + 1
-    mutable Corners near_[32];               // those last asked for, by where they are
+    // By the lower corner's cell: (x * across + z) * heights + y + 1, where x, z and y are counted from the grid's first - which
+    // `first_` does for all three at once.
+    i64 heights_, first_;
+    u16 one_[kAcross * kAcross * (BiomeGrid::kMostCells + 1)];
+    mutable Corners near_[32];  // those last asked for, by where they are
 };
 
 // NoiseSpawnFinder.findSpawnPosition: the block a world begins at - where, within two thousand

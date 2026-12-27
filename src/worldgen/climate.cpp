@@ -449,14 +449,17 @@ QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     return {(nearest & 4) == 0 ? px : px + 1, (nearest & 2) == 0 ? py : py + 1, (nearest & 1) == 0 ? pz : pz + 1};
 }
 
-ZoomedBiomes::ZoomedBiomes(const BiomeGrid& grid, i64 zoom_seed) : grid_(grid), seed_(zoom_seed) {
-    static_assert(kHeights > wg::kMaxLevelHeight / 4);
+ZoomedBiomes::ZoomedBiomes(const BiomeGrid& grid, i64 zoom_seed)
+    : grid_(grid),
+      seed_(zoom_seed),
+      heights_(grid.height + 1),
+      first_(1 - grid.qy0 - (i64{grid.qx0} * kAcross + grid.qz0) * heights_) {
     const i32 height = grid.height;
     for (i32 x = 0; x < kAcross; ++x)
         for (i32 z = 0; z < kAcross; ++z) {
             const u16* const a = &grid.cells[(x * BiomeGrid::kWidth + z) * height];
             const u16 *const b = a + height, *const c = a + BiomeGrid::kWidth * height, *const d = c + height;
-            u16* const out = &one_[(x * kAcross + z) * kHeights];
+            u16* const out = &one_[(x * kAcross + z) * heights_];
             // (Under the lowest cell and over the highest one there is that cell again.)
             const auto one = [&](i32 low, i32 high) {
                 const i32 differ = (b[low] ^ a[low]) | (c[low] ^ a[low]) | (d[low] ^ a[low]) | (a[high] ^ a[low]) |
@@ -540,7 +543,7 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
     }
     if (UNLIKELY(!one_climate_of_chunks(sampler.noises(), preset))) {
         // Each chunk that has a cell here by itself, as vanilla fills it.
-        u16 theirs[96 * 16];
+        u16 theirs[BiomeGrid::kMostCells * 16];
         DCHECK(static_cast<usize>(height_) * 16 <= std::size(theirs));
         for (i32 cz = -1; cz <= chunks; ++cz)
             for (i32 cx = -1; cx <= chunks; ++cx) {
@@ -610,7 +613,7 @@ void BiomeColumns::grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, BiomeGrid& g
     for (i32 nx = 0; nx < 3; ++nx)
         for (i32 nz = 0; nz < 3; ++nz) {
             if (LIKELY(!unsure[nx][nz])) continue;
-            u16 theirs[96 * 16];
+            u16 theirs[BiomeGrid::kMostCells * 16];
             DCHECK(static_cast<usize>(height_) * 16 <= std::size(theirs));
             sampler.reset();
             fill_biomes(sampler, *of_, chunk_x + nx - 1, chunk_z + nz - 1, min_y_, static_cast<u32>(height_) / 4, theirs);

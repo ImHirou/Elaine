@@ -9,6 +9,7 @@
 #include <random>
 #include <vector>
 
+#include "base/live.hpp"
 #include "worldgen/region.hpp"
 
 using namespace worldgen;
@@ -269,20 +270,64 @@ TEST(WorldgenRegion, AChunkIsDecoratedTheSameInAnyRectangle) {
     EXPECT_EQ(area.chunks[1 * 4 + 3]->sections[(10 - kMinY) >> 4].get(0, (10 - kMinY) & 15, 0), block::kOakLog);
 }
 
+// The biome of a block is that of the nearest of the cells around it, at the bottom, at the top and in between, however high the
+// world is: bone meal asks for it, and so does what freezes.
+TEST(WorldgenRegion, ABiomeIsFoundAtEveryHeight) {
+    for (const u32 sections : {24u, 25u, 62u, 63u, world::kMostSections}) {
+        const i32 lowest = sections == 24 ? -64 : -static_cast<i32>(sections / 2) * 16, cells = static_cast<i32>(sections) * 4;
+        std::vector<wg::Preset> rows(wg::kPresets.begin(), wg::kPresets.end());
+        rows.push_back(rows[settings::preset::kOverworld]);
+        rows.back().level_min_y = lowest, rows.back().level_height = static_cast<i32>(sections) * 16;
+        base::LiveRows made;
+        base::LiveTables tables;
+        made.take(wg::kPresets, std::move(rows));
+        tables.apply(made.patches());
+        const NoiseWorld world(1, wg::kPresets.size() - 1);
+        const auto work = std::make_unique<RegionWork>();
+        std::mt19937 rng(sections);
+        std::vector<std::unique_ptr<world::GenChunk>> owned;
+        world::GenChunk* chunks[9];
+        for (u32 i = 0; i < 9; ++i) {
+            owned.emplace_back(world::GenChunk::make(sections));
+            world::GenChunk& c = *(chunks[i] = owned.back().get());
+            c.x = static_cast<i32>(i % 3), c.z = static_cast<i32>(i / 3), c.sections_count = static_cast<u8>(sections);
+            for (u32 cell = 0; cell < sections * 64; ++cell) c.cells[cell] = static_cast<u16>(1 + rng() % 40);
+            prime_heightmaps(c, (1u << hm::kCount) - 1);
+        }
+        Region r(*work, world, chunks, 0, 0, 3, 3);
+        r.begin(1, 1);
+        const auto expected = [&](i32 x, i32 y, i32 z) {
+            const QuartCell q = zoom_cell(world.zoom_seed(), x, y, z);
+            const i32 up = std::clamp(q.y - (lowest >> 2), 0, cells - 1);
+            return chunks[(q.x >> 2) + (q.z >> 2) * 3]->cells[up * 16 + (q.z & 3) * 4 + (q.x & 3)];
+        };
+        for (i32 up = 0; up <= static_cast<i32>(sections) * 16; ++up)  // (a block above the world is asked for too)
+            for (u32 n = 0; n < 24; ++n) {
+                const i32 x = 16 + static_cast<i32>(rng() % 16), z = 16 + static_cast<i32>(rng() % 16), y = lowest + up;
+                ASSERT_EQ(r.biome(x, y, z), expected(x, y, z)) << sections << " sections, at " << x << ", " << y << ", " << z;
+            }
+        for (const i32 y : {lowest, lowest + static_cast<i32>(sections) * 16 - 1})  // (of a chunk beside it)
+            ASSERT_EQ(r.biome(20, y, 34), expected(20, y, 34)) << sections;
+        r.commit();
+    }
+}
+
 // A world as tall as one can be (4064 blocks, 254 sections): what is written at any height is there when the chunks are packed,
 // in its own section and in none that is 32 sections off; a tick over the 512th block is one of its own; and the same memory
 // serves an ordinary world behind it.
 TEST(WorldgenRegion, AWorldMayBeAsTallAsThereAre) {
     constexpr i32 kLowest = -2032;
     constexpr u32 kAll = world::kMostSections;
-    const base::Rows<wg::Preset> was = wg::kPresets;
-    std::vector<wg::Preset> rows(was.begin(), was.end());
+    std::vector<wg::Preset> rows(wg::kPresets.begin(), wg::kPresets.end());
     rows.push_back(rows[settings::preset::kOverworld]);
     rows.back().level_min_y = kLowest, rows.back().level_height = static_cast<i32>(kAll) * 16;
-    wg::kPresets = {rows.data(), static_cast<u32>(rows.size())};
+    base::LiveRows made;
+    base::LiveTables tables;
+    made.take(wg::kPresets, std::move(rows));
+    tables.apply(made.patches());
     RegionWork work;
     {
-        const NoiseWorld world(1, static_cast<u32>(rows.size()) - 1);
+        const NoiseWorld world(1, wg::kPresets.size() - 1);
         std::vector<std::unique_ptr<world::GenChunk>> owned;
         world::GenChunk* chunks[16];
         for (u32 i = 0; i < 16; ++i) {
@@ -333,7 +378,7 @@ TEST(WorldgenRegion, AWorldMayBeAsTallAsThereAre) {
                 }
         EXPECT_EQ(chunks[0]->cells[kAll * 64 - 1], 5);
     }
-    wg::kPresets = was;
+    tables.undo();
     const NoiseWorld world(1);
     Nine nine;
     Region r(work, world, nine.chunks, 10, -7, 3, 3);

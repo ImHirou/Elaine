@@ -453,6 +453,7 @@ void NoiseGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 
         RegionWork region;
         FeatureWork features;
         References starts;
+        Decoration() {}  // (or making one would fill it all with noughts first, and most of it is room for taller worlds)
     };
     thread_local std::unique_ptr<Decoration> work;
     if (!work) work = std::make_unique<Decoration>();

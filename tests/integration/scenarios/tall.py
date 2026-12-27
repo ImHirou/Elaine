@@ -15,6 +15,17 @@ def _tall_pack(world: str, min_y: int, height: int) -> None:
                               "x/dimension/tower.json": _worlds_flat([(1, "bedrock"), (20, "stone"), (1, "grass_block")], "minecraft:plains", "x:tall")})
 
 
+def _tall_join(w: _PacksWorld) -> tuple:
+    """(Something runs, falls or grows here at any moment, the light of it with it.)"""
+    a = w.start().client()
+    a.ignore = {"light_update"}
+    joined = join(a, "Alice")
+    a.send("player_loaded")
+    _packs_hear(a, ticks=4)
+    make_op(w.srv, a, "Alice")
+    return a, joined
+
+
 def _tall_light(c: Client, pos: tuple, sky: bool = False) -> int | None:
     """The light a client was sent of a block, with its chunk; None: of its section it was sent none."""
     low, sections = c.heights[c.dimension]
@@ -34,13 +45,13 @@ def _tall_again(c: Client, x: int, y: int, z: int) -> None:
 @test()
 def tall_a_world_of_4064_blocks():
     """A dimension as high as any may be: a client is sent all of its 254 sections, with heights of twelve bits and the light of each. She builds at the top
-    and is told where it ends, digs at the bottom, falls out of it and dies of that. Up there it is as anywhere: a lamp shines, water runs down, sand falls,
-    grass spreads, a cow that is put in the air lands. After a restart all of it is there."""
+    and is told where it ends, and digs at the bottom. Up there it is as anywhere: a lamp shines, water runs down, sand falls, grass spreads, a cow that is put in
+    the air lands. After a restart all of it is there. Then she falls out of the bottom, and dies of that."""
     B, I = mc.BLOCK, mc.ITEM
     low, high = -2032, 2031
     with _PacksWorld() as w:
         _tall_pack(w.path, low, 4064)
-        a, joined = _worlds_join(w)
+        a, joined = _tall_join(w)
         a.heights["x:tower"] = (low, 254)
         cross_over(a, f"execute in x:tower run tp @s 8.5 {low + 22} 8.5")
         parsed = a.chunks.of((0, 0), 254)
@@ -73,6 +84,7 @@ def tall_a_world_of_4064_blocks():
         run_command(a, "fill 0 1490 0 15 1490 15 dirt")
         run_command(a, "setblock 3 1490 3 grass_block")
         run_command(a, "setblock 12 1496 12 sand")
+        run_command(a, "setblock 4 1501 12 stone")  # (it is cold up there: water that nothing covers is ice at any moment)
         run_command(a, "setblock 4 1500 12 water")
         run_command(a, "summon cow 12.5 1494 3.5 {Tags:[\"c\"]}")
         run_command(a, "gamerule minecraft:random_tick_speed 400")
@@ -86,17 +98,13 @@ def tall_a_world_of_4064_blocks():
         # The bottom, and what is under it.
         run_command(a, f"tp @s 8.5 {low + 22} 8.5")
         run_command(a, f"fill 5 {low + 1} 5 5 {low + 21} 5 air")
+        run_command(a, f"tp @s 5.5 {low + 1} 5.5")
         dig(a, (5, low, 5), 4)
         assert collect(a).get((5, low, 5)) == AIR
-        change_mode(a, "gamemode survival")
-        run_command(a, f"tp @s 5.5 {low - 70} 5.5")
-        _packs_until(lambda: a.death_message is not None, "she is out of the world, and that is death", a)
-        assert a.death_message["translate"] == "death.attack.outOfWorld", a.death_message
-        a.mark_chat_read()
         a.close()
         w.stop()
 
-        a, joined = _worlds_join(w)
+        a, joined = _tall_join(w)
         a.heights["x:tower"] = (low, 254)
         if a.dimension != "x:tower":
             cross_over(a, f"execute in x:tower run tp @s 8.5 {high - 3} 8.5")
@@ -105,6 +113,13 @@ def tall_a_world_of_4064_blocks():
         assert [a.block_at(p) for p in ((8, high, 8), (8, high - 1, 8), (9, high - 2, 9), (5, low, 5), (12, 1491, 12))] == \
             [B["kGlowstone"], B["kStone"], AIR, AIR, B["kSand"]]
         assert _tall_light(a, (8, high, 8)) == 15 and _tall_light(a, (9, high, 9)) == 13, "the lamp's light, in the highest section there is"
+
+        # And out of it.
+        change_mode(a, "gamemode survival")
+        run_command(a, f"tp @s 5.5 {low - 70} 5.5")
+        _packs_until(lambda: a.death_message is not None, "she is out of the world, and that is death", a)
+        assert a.death_message["translate"] == "death.attack.outOfWorld", a.death_message
+        a.mark_chat_read()
         a.close()
 
 
@@ -114,7 +129,7 @@ def tall_a_low_world():
     B = mc.BLOCK
     with _PacksWorld() as w:
         _tall_pack(w.path, 0, 128)
-        a, _ = _worlds_join(w)
+        a, _ = _tall_join(w)
         a.heights["x:tower"] = (0, 8)
         cross_over(a, "execute in x:tower run tp @s 8.5 22 8.5")
         parsed = a.chunks.of((0, 0), 8)
@@ -136,7 +151,7 @@ def tall_a_world_grows_and_shrinks():
     B = mc.BLOCK
     with _PacksWorld() as w:
         _tall_pack(w.path, -64, 384)
-        a, _ = _worlds_join(w)
+        a, _ = _tall_join(w)
         cross_over(a, "execute in x:tower run tp @s 8.5 -42 8.5")
         for line in ("setblock 3 -60 3 diamond_block", "setblock 3 319 3 gold_block", "setblock 4 100 4 chest", "setblock 40 100 8 bell"):
             run_command(a, line)
@@ -146,7 +161,7 @@ def tall_a_world_grows_and_shrinks():
         def comes(low: int, height: int) -> Client:
             shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
             _tall_pack(w.path, low, height)
-            c, joined = _worlds_join(w)
+            c, joined = _tall_join(w)
             assert joined["login"]["dimension"] == "x:tower", joined["login"]
             c.heights["x:tower"] = (low, height // 16)
             _packs_until(lambda: {(0, 0), (2, 0)} <= set(c.chunks), "she has the chunks", c)
@@ -174,3 +189,30 @@ def tall_a_world_grows_and_shrinks():
         a = comes(-128, 1024)
         assert a.block_at((3, 800, 3)) == B["kEmeraldBlock"], "its chunk was read and not written meanwhile"
         a.close()
+
+
+@test()
+def tall_what_grows_asks_for_the_biome():
+    """Bone meal on grass asks what the biome puts there, and so does what freezes a chunk: at the bottom of a world and at its top, one section higher than an
+    ordinary one is, and as high as any."""
+    B, I = mc.BLOCK, mc.ITEM
+    grown = {B["kShortGrass"], B["kDandelion"], B["kPoppy"], B["kCornflower"], B["kOxeyeDaisy"], B["kAzureBluet"]}
+    for low, height in ((-128, 400), (-2032, 4064)):
+        with _PacksWorld() as w:
+            _tall_pack(w.path, low, height)
+            a, _ = _tall_join(w)
+            a.heights["x:tower"] = (low, height // 16)
+            cross_over(a, f"execute in x:tower run tp @s 8.5 {low + 22} 8.5")
+            high = low + height - 1
+            run_command(a, f"fill 0 {high - 1} 0 15 {high - 1} 15 grass_block")
+            give(a, 36, I["kBoneMeal"], 64)
+            a.send("set_carried_item", struct.pack(">h", 0))
+            for i, ground in enumerate((low + 21, high - 1)):
+                run_command(a, f"tp @s 8.5 {ground + 1} 8.5")
+                for k in range(4):
+                    click(a, (9, ground, 9), 1, i * 4 + k + 1)
+                    run_command(a, f"setblock 9 {ground + 1} 9 air")
+                has = [a.block_at((x, ground + 1, z)) for x in range(16) for z in range(16)]
+                assert sum(b in grown for b in has) > 10, (height, ground, set(has))
+                assert said_one(a, f"place feature minecraft:freeze_top_layer 8 {ground + 1} 8")["translate"] == "commands.place.feature.success"
+            a.close()
