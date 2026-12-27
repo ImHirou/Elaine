@@ -42,7 +42,8 @@ struct WorldTemplatesOfAPack : testing::Test {
         std::filesystem::create_directories(at.parent_path());
         std::ofstream(at, std::ios::binary) << bytes;
     }
-    std::unique_ptr<WorldTemplates> those(const std::vector<std::string>& names, u32 threads = 3) {
+    std::unique_ptr<WorldTemplates> those(const std::vector<std::string>& names, u32 threads = 3,
+                                          const server::packs::TemplateLimits& most = {}) {
         files->open_folder(dir.path);
         std::vector<TemplateFile> all;
         for (const std::string& name : names) {
@@ -50,7 +51,7 @@ struct WorldTemplatesOfAPack : testing::Test {
             f.id = "x:" + name, f.from = "a test", f.files = files;
             EXPECT_TRUE(files->find("data/x/structure/" + name + ".nbt", f.file)) << name;
         }
-        server::packs::look_through(all, threads);
+        server::packs::read_templates_of(all, threads, most);
         return std::make_unique<WorldTemplates>(std::move(all), 0);
     }
 };
@@ -85,23 +86,58 @@ TEST_F(WorldTemplatesOfAPack, AreFilledOnceWhoeverAsks) {
     }
 }
 
-// A chunk that is made in an hour is to be what it would have been now. So a file that was written over is none: not the new one,
-// and not half of either. What was read before stays.
-TEST_F(WorldTemplatesOfAPack, AFileThatIsAnotherLaterIsNone) {
-    for (const char* name : {"kept", "read", "other", "gone"}) put(name, of(5));
+// A chunk that is made in an hour is what it would have been now: whatever has become of the files, they are what they were when
+// the server started. And what was no template then is none.
+TEST_F(WorldTemplatesOfAPack, AreWhatTheirFilesWereAtTheStart) {
+    for (const char* name : {"kept", "other", "gone"}) put(name, of(5));
     put("broken", "no template");
-    const auto all = those({"kept", "read", "other", "gone", "broken"});
-    EXPECT_EQ(all->get(1).view.size.y, 5);
-    put("read", of(6)), put("other", of(6));
+    const auto all = those({"kept", "other", "gone", "broken"});
+    put("other", of(6));
     std::filesystem::remove(dir.path + "/data/x/structure/gone.nbt");
-    EXPECT_EQ(all->get(0).view.size.y, 5);
-    EXPECT_EQ(all->get(1).view.size.y, 5);
-    for (const u32 slot : {2u, 3u, 4u}) {
-        EXPECT_TRUE(all->get(slot).view.palettes.empty()) << slot;
-        EXPECT_EQ(all->get(slot).view.size.y, 0) << slot;
-    }
-    put("other", of(5));  // (and what is there again is too late: a slot does not change)
-    EXPECT_TRUE(all->get(2).view.palettes.empty());
+    put("broken", of(7));
+    for (const u32 slot : {0u, 1u, 2u}) EXPECT_EQ(all->get(slot).view.size.y, 5) << slot;
+    EXPECT_TRUE(all->get(3).view.palettes.empty());
+    EXPECT_EQ(all->get(3).view.size.y, 0);
+}
+
+// Which ones are too many goes by their order - and not by which is asked for first, or how many ask: a chunk would come out one
+// way today and another tomorrow.
+TEST_F(WorldTemplatesOfAPack, WhichAreTooManyIsSaidAtTheStart) {
+    std::vector<std::string> names;
+    for (u32 i = 0; i < 6; ++i) put(names.emplace_back("t" + std::to_string(i)), of(20));
+    const auto whole = those(names);
+    const u64 length = whole->files()[0].bytes.size(), unpacked = whole->files()[0].unpacked;
+    ASSERT_GT(unpacked, length);
+    for (const server::packs::TemplateLimits& most :
+         {server::packs::TemplateLimits{.kept = length * 4, .unpacked = ~u64{0}}, {.kept = ~u64{0}, .unpacked = unpacked * 4}})
+        for (const bool from_behind : {false, true})
+            for (const u32 threads : {1u, 4u}) {
+                const auto all = those(names, threads, most);
+                for (u32 k = 0; k < 6; ++k) (void)all->get(from_behind ? 5 - k : k);
+                for (u32 i = 0; i < 6; ++i) EXPECT_EQ(all->get(i).view.palettes.empty(), i >= 4) << i << " " << from_behind;
+            }
+}
+
+// A file of some kilobytes may say a thousand palettes, each of which is all of its blocks once more: that is more than one of
+// its length may come to. (One with as many as the game's own have is not.)
+TEST_F(WorldTemplatesOfAPack, AFileComesToWhatItsLengthAllows) {
+    const auto with = [](u32 palettes, i32 blocks) {
+        worldgen::LooseTemplate t;
+        t.size = {1, blocks, 1};
+        t.palettes.resize(palettes);
+        for (u32 p = 0; p < palettes; ++p)
+            for (i32 y = 0; y < blocks; ++y)
+                t.palettes[p].push_back({{0, y, 0}, static_cast<u16>(proto::gen::block::kStone), -1});
+        base::ByteBuf raw;
+        server::write_template(t, raw);
+        std::vector<u8> bytes;
+        world::deflate_gzip({raw.data, raw.len}, bytes);
+        return std::string(bytes.begin(), bytes.end());
+    };
+    put("eight", with(8, 400)), put("thousand", with(1000, 400));
+    const auto all = those({"eight", "thousand"});
+    EXPECT_EQ(all->get(0).view.palettes.size(), 8u);
+    EXPECT_TRUE(all->get(1).view.palettes.empty());
 }
 
 // The number that a world keeps of a file is the same however many threads have read, and another for another file.

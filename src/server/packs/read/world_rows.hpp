@@ -64,10 +64,6 @@ class WorldRows {
     WorldRows(const Reading& r, Once& out);
     void done();
 
-    // What a file needs that nobody here has yet - "the feature x:hay, which this server does not read" -: whatever is made of it
-    // is not to be had, though nothing is wrong with it. What was said last; empty: nothing. (structures.cpp says it in the log.)
-    std::string lacks;
-
     // RegistryCodecs.holderSet(Registries.BLOCK), of a field: the blocks, by all their states.
     States blocks(Record& in, std::string_view key);
     static void add_block(States& to, u32 block);
@@ -134,7 +130,6 @@ class WorldRows {
     std::vector<std::string_view> loot_tables_;
     struct Named {
         ft::ProcessorList rows{};
-        std::string lacks;
         bool good = false;
     };
     std::vector<Named> lists_;  // by the registry's numbers

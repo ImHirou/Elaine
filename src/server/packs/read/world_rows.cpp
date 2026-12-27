@@ -500,7 +500,6 @@ ft::ProcessorList WorldRows::processors(Record& in, std::string_view key) {
         in.holder(key, "worldgen/processor_list", [&](Record& its) { made = list(its, its.elements("processors"), 0); });
     if (number == Numbers::kNone || !in.good()) return made;
     if (number >= lists_.size() || !lists_[number].good) return in.no("a list of processors that is none is named"), made;
-    if (!lists_[number].lacks.empty()) lacks = lists_[number].lacks;
     return lists_[number].rows;
 }
 
@@ -510,13 +509,12 @@ void WorldRows::read_processor_lists() {
     lists_.resize(numbers.count());
     r_.each("worldgen/processor_list", [&](const Element& e, std::string& why) {
         const u32 number = numbers.find(e.id);
-        const std::string before = std::exchange(lacks, {});
         Named made;
         // DIRECT_CODEC: {processors: [...]}, or the list alone - which is no record.
         const bool alone = Record::is_list(e.json);
         Record in = alone ? Record(r_, why) : Record(r_, e, why);
         made.rows = list(in, alone ? Record::parts({e.json, e.tag}) : in.elements("processors"), 0);
-        made.good = in.good(), made.lacks = std::exchange(lacks, before);
+        made.good = in.good();
         if (made.good && number < lists_.size()) lists_[number] = std::move(made);
         return in.good();
     });

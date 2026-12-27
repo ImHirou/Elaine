@@ -202,7 +202,7 @@ class Server:
         # would pass, and what was said would go with its log. (It means nothing to a build without them.)
         env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ}
         # stdin is the server's console: a pipe, so that a test can type on it.
-        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
+        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}" if v is None else f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
                                      stdin=subprocess.PIPE, env=env, cwd=self.folder)
         deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
         pause = 0.002
