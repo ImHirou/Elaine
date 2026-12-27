@@ -17,6 +17,7 @@
 #include "../void_region.hpp"
 #include "numbers.hpp"
 #include "oracle.hpp"
+#include "server/items/predicates.hpp"
 #include "server/loaded_template.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/once.hpp"
@@ -441,17 +442,17 @@ TEST_F(PackStructures, RulesChangeWhatABlockCarries) {
             i32 tag = -1;
             if (snbt) {
                 base::ByteBuf bytes;
-                nbt::SnbtError err;
-                EXPECT_TRUE(nbt::read_snbt_fully(snbt, bytes, err)) << snbt;
+                nbt::SnbtError unread;
+                EXPECT_TRUE(nbt::read_snbt_fully(snbt, bytes, unread)) << snbt;
                 tag = static_cast<i32>(t.tags.size());
                 t.tags.push_back({bytes.data, bytes.data + bytes.len});
             }
             t.palettes[0].push_back({{static_cast<i32>(t.palettes[0].size()), 0, 0}, state, tag});
         }
         std::string why;
-        auto made = server::load_template(t, why);
-        EXPECT_TRUE(made) << why;
-        return made;
+        auto its = server::load_template(t, why);
+        EXPECT_TRUE(its) << why;
+        return its;
     };
     const worldgen::NoiseWorld world(20261227);
     const auto placed = [&](const worldgen::LoadedTemplate& t, std::string_view with) {
@@ -926,6 +927,20 @@ TEST_F(PackStructures, TheJarsPoolsAreReadBesideOneOfAPack) {
     }
     EXPECT_GT(features, 50u);
     for (u32 i = 0; i < std::size(st::jar::kStructures); ++i) EXPECT_TRUE(st::kStructures[i].ported) << st::kStructures[i].name;
+}
+
+// While files are read - a trade's, that has a map to a structure of its pack's - the names are those of this run already.
+TEST_F(PackStructures, HaveTheirNamesAheadOfTheirRows) {
+    read({"template_pool/p=" + pool_of(single()), "structure/a=" + jigsaw_file(), "structure/b=" + jigsaw_file()});
+    const u32 a = worldgen::find_structure("x:a"), b = worldgen::find_structure("x:b");
+    ASSERT_NE(a, ~0u);
+    tables.undo();  // (as it is before the rows are put in place)
+    ASSERT_EQ(worldgen::find_structure("x:b"), ~0u);
+    EXPECT_EQ(server::registry_entry("minecraft:worldgen/structure", "x:a"), static_cast<i32>(a));
+    EXPECT_EQ(server::registry_entry("minecraft:worldgen/structure", "x:b"), static_cast<i32>(b));
+    EXPECT_EQ(server::registry_entry("minecraft:worldgen/structure", "minecraft:igloo"),
+              static_cast<i32>(worldgen::find_structure("minecraft:igloo")));
+    EXPECT_EQ(server::registry_entry("minecraft:worldgen/structure", "x:c"), -1);
 }
 
 // What a world keeps of its structures are the game's own that this server makes: not a pack's, which is there or is not at each
