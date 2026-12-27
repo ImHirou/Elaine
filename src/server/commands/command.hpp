@@ -46,6 +46,8 @@
 // put into words (Invocation::heard). A game's thread only.
 #pragma once
 
+#include <algorithm>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -708,7 +710,19 @@ class Registry {
         u32 redirect = kNone;
         Onward onward;
         std::vector<u32> children;
+        // Of each of those the first eight letters of its name: the root has a hundred, and whoever reads a line looks for one
+        // word among them (parse_nodes).
+        std::vector<u64> heads;
     };
+    static u64 head_of(std::string_view name) {
+        u64 head = 0;
+        if (!name.empty()) std::memcpy(&head, name.data(), std::min(name.size(), sizeof head));
+        return head;
+    }
+    void enter_child(u32 parent, u32 id) {
+        nodes_[parent].children.push_back(id);
+        nodes_[parent].heads.push_back(head_of(nodes_[id].name));
+    }
     struct Reading;
 
     u32 child(u32 parent, const Node& like, std::string& err);

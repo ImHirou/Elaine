@@ -66,7 +66,7 @@ struct Idle {
     Types::Body function(u32, const Types::Source&, bool) {
         text::Text why;
         std::string thrown;
-        return lines.function(0, {}, why, thrown);
+        return lines.function(callee, {}, why, thrown);
     }
     Types::Source inner(Types::Source source) const { return source.silent = true, source; }
     bool hears(const Types::Source&) const { return false; }
@@ -80,6 +80,7 @@ struct Idle {
     server::KeptLines& lines;
     std::vector<Runner> next;
     u32 forks = 100;
+    u32 callee = 0;  // what is called, whatever a line says
     Queue queue{*this};
 };
 
@@ -90,12 +91,16 @@ void run_benchmarks() {
     enter_function(r);
     enter_return(r);
     r.add("say <message:message>", cmd::kGamemasters, &nothing);
+    for (u32 i = 0; i < 100; ++i)  // (the server has so many, and a line's first word is looked for among them)
+        r.add("command" + std::to_string(i), cmd::kGamemasters, &nothing);
     r.add("scoreboard players add <targets:score_holders> <objective:objective> <score:int(0)>", cmd::kGamemasters, &nothing);
     auto library = std::make_shared<packs::Library>();
     library->functions.push_back({"a:hundred", {}, {}});
     for (u32 i = 0; i < 100; ++i)
         library->functions[0].lines.push_back("scoreboard players add @s timer " + std::to_string(i % 10));
     library->functions.push_back({"a:macro", {"$scoreboard players add $(who) timer $(n)"}, {}});
+    library->functions.push_back({"a:calls", std::vector<std::string>(100, "function a:one"), {}});
+    library->functions.push_back({"a:one", {"scoreboard players add @s timer 1"}, {}});
     const std::shared_ptr<const packs::Library> packs = library;
     KeptLines lines(r, packs);
     cmd::Error error;
@@ -114,6 +119,13 @@ void run_benchmarks() {
     bench("run: ...that a line calls", 100, "M lines/s", [&] {
         idle.queue.begin(call, source);
         idle.queue.run(65536, 65536);
+    });
+    const KeptLines::Body calls = lines.function(2, {}, why, thrown);
+    bench("run: a call of a function of one line", 100, "M calls/s", [&] {
+        idle.callee = 3;
+        idle.queue.begin(calls, source);
+        idle.queue.run(65536, 65536);
+        idle.callee = 0;
     });
     const std::string words = "execute as @e[tag=x] at @s if block ~ ~-1 ~ stone run scoreboard players add @s timer 1";
     const KeptLines::Line forks = lines.read(words, cmd::kGamemasters, error);
