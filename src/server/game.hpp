@@ -97,6 +97,8 @@
 #include "world/poi.hpp"
 #include "worldgen/generator.hpp"
 
+#include PROTO_GEN_BIOMES_HPP
+
 namespace proto::gen::mobs {
 struct SoundSet;
 struct ClassMask;
@@ -109,10 +111,13 @@ class Decorator;    // (worldgen/feature.hpp, which is large)
 struct PlaceWorld;  // (worldgen/place.hpp, which is with it)
 }  // namespace worldgen
 namespace server {
-struct LootWork;  // server/items/loot_context.hpp
+struct LootWork;                                          // server/items/loot_context.hpp
+namespace of_place = proto::gen::environment::attribute;  // Game::says
 namespace packs {
 struct Draws;  // server/packs/int_provider.hpp
-}
+struct Environment;
+class Surroundings;  // server/packs/environment.hpp
+}  // namespace packs
 namespace loot {
 struct Who;
 struct Drop;
@@ -1986,11 +1991,11 @@ class Game {
     };
     static bool read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out);
     void load_brain(u32 row, std::span<const SavedMemory> kept);
-    void remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept);
+    void remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept, proto::BlockPos at);
     void change_brain(u32 row, u32 brain);  // (of who has no MobTick of it in hand: the caller's would keep the old brain's rows)
     void change_brain(MobTick& t, u32 brain);
     void renew_brain(MobTick& t, u32 brain);
-    u32 scheduled_activity(u32 schedule) const;
+    u32 scheduled_activity(u32 schedule, proto::BlockPos at) const;
     struct Sensed {  // one a sensor found, and how far off (squared)
         double distance;
         u32 row;
@@ -2281,11 +2286,23 @@ class Game {
     bool sees_sky(proto::BlockPos pos) const;
     bool bright_outside() const;
     bool dark_outside() const { return !dim_type_.fixed_time && !bright_outside(); }  // isDarkOutside
-    bool monsters_burn() const;
-    // Whether the timelines `day` and `moon` run here: by the dimension's type, or because a test's environment says so.
-    bool day_runs() const;
-    bool moon_runs() const;
-    float moon_brightness() const;
+    // ---- the attributes of a place (server/packs/environment.hpp; server/packs/places.cpp). **Who asks one** - each of those
+    // below, a bed, a portal, a fire - **asks `places_` first**: where that is set (a data pack says something of a dimension's
+    // type, a timeline, or what no row of a biome has; or a test's environment lets a timeline run) it is asked, and else a
+    // constant, a row, or one of the functions of server/clock.hpp has the answer.
+    bool burns_for_ever(world::BlockState state) const;  // DimensionType.infiniburn, where it is a pack's own set
+    bool water_evaporates(proto::BlockPos pos) const;    // EnvironmentAttributes.WATER_EVAPORATES
+    bool fast_lava() const { return LIKELY(places_ == nullptr) ? dim_type_.fast_lava : lava_is_fast_here(); }  // ...FAST_LAVA
+    bool lava_is_fast_here() const;
+    bool anchor_works(proto::BlockPos pos) const;
+    bool clouds_at(proto::BlockPos pos, float& bottom) const;  // whether there are any, and where they begin (of places_ alone)
+    i32 says(u32 attribute, proto::BlockPos pos) const;        // of a yes or no, and of what else is `whole` (AttributeWord)
+    float says_number(u32 attribute, proto::BlockPos pos) const;  // ...of a number
+    packs::Surroundings& surroundings();                          // whether or not anybody goes by it: made when first asked for
+    void run_timelines(std::span<const u32> more);  // TestEnvironmentDefinition.Timelines: these as well, or no more
+    void attributes_changed();                      // invalidateTickCache: a tick begins, or a clock was changed
+    bool monsters_burn(proto::BlockPos pos) const;
+    float moon_brightness(proto::BlockPos pos) const;
     float effective_difficulty(proto::BlockPos pos) const;
     float special_multiplier(proto::BlockPos pos) const;
     u32 count_of_types(std::span<const unsigned short> types) const;
@@ -3411,7 +3428,7 @@ class Game {
     bool spawn_unobstructed(const world::Aabb& box) const;
     bool sees_sky_from_below_water(proto::BlockPos pos) const;
     bool survival_player_within(double x, double y, double z, double range) const;
-    float slime_surface_chance() const;
+    float slime_surface_chance(proto::BlockPos pos) const;
     // SpawnUtil.trySpawnMob: a mob somewhere about a place, on the first ground there is in a column that is drawn. Its slot;
     // kNone: no try found a place (server/mobs/custom_spawners.cpp).
     u32 try_spawn_mob(u32 type, SpawnReason why, proto::BlockPos start, i32 attempts, i32 xz, i32 y, SpawnStrategy strategy,
@@ -3466,6 +3483,7 @@ class Game {
     void make_generated_entities(const world::Chunk& c, base::ByteBuf& left);
     bool make_generated_entity(nbt::Tag tag, u32* made = nullptr);
     void spawn_category_at(u32 category, world::Chunk& chunk, proto::BlockPos start);
+    u32 spawn_row(u32 biome) const;
     const proto::gen::spawning::List* spawns_at(const world::Chunk& c, u32 category, proto::BlockPos pos, u32 biome) const;
     void build_spawn_grid();
     u32 spawn_grid_head(i32 gx, i32 gz) const;
@@ -3476,6 +3494,7 @@ class Game {
     // enters the world). Any other would be tried in every chunk on every tick, for nothing ever fills its cap - a bat's in the
     // nether.
     u32 spawn_categories_ = 0;
+    u32 spawn_rows_ = 0;  // spawn_row
     u64 spawn_pass_ = 0;  // the ticks that spawned: what the grid and the lists below are of
     struct SpawnGridCell {
         i32 gx = 0, gz = 0;
@@ -4751,7 +4770,7 @@ class Game {
     void dripleaf_entity_inside(u32 row, world::BlockState state, proto::BlockPos pos);
     void dripleaf_shot(world::BlockState state, proto::BlockPos pos);
     bool meal_dripleaf(u32 how, world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
-    bool eyeblossom_opens(bool open) const;
+    bool eyeblossom_opens(bool open, proto::BlockPos pos) const;
     void eyeblossom_entity_inside(u32 row, const world::BlockInfo& info);
     // ---- the anvil (server/blocks/anvil.cpp; what falls of it: server/blocks/falling.cpp)
     world::BlockState anvil_for_placement(u32 pi, const world::BlockInfo& block) const;
@@ -5648,9 +5667,9 @@ class Game {
     void hive_freed(u32 gadget);
     void tick_hives();
     Used use_hive(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
-    bool smoky(proto::BlockPos pos) const;  // CampfireBlock.isSmokeyPos
-    Hive* hive_at(proto::BlockPos pos);     // the one of the block there; null where there is none
-    bool bees_stay_in() const;              // EnvironmentAttributes.BEES_STAY_IN_HIVE
+    bool smoky(proto::BlockPos pos) const;         // CampfireBlock.isSmokeyPos
+    Hive* hive_at(proto::BlockPos pos);            // the one of the block there; null where there is none
+    bool bees_stay_in(proto::BlockPos pos) const;  // EnvironmentAttributes.BEES_STAY_IN_HIVE
     bool hive_near_fire(proto::BlockPos pos) const;
     bool hive_blocked(proto::BlockPos pos, world::BlockState state) const;  // its front is
     void enter_hive(u32 slot, proto::BlockPos pos);                         // addOccupant
@@ -5726,7 +5745,7 @@ class Game {
     std::vector<u32> gateway_free_;
     // ---- the creaking heart (server/blocks/creaking_hearts.cpp): a Gadget, and an entry of hearts_ - whose creaking it is
     // (server/mobs/mob_creaking.cpp), and the blow that is on its way to it.
-    bool creaking_active() const;  // EnvironmentAttributes.CREAKING_ACTIVE
+    bool creaking_active(proto::BlockPos pos) const;  // EnvironmentAttributes.CREAKING_ACTIVE
     bool heart_has_logs(world::BlockState state, proto::BlockPos pos) const;
     world::BlockState heart_state(world::BlockState state, proto::BlockPos pos) const;
     world::BlockState heart_for_placement(const proto::sb::UseItemOn& u, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -5854,7 +5873,6 @@ class Game {
     bool structure_corners(proto::BlockPos self, std::string_view name, i32 offset[3], i32 size[3]);
     void on_test_instance_action(u32 pi, const proto::sb::TestInstanceBlockAction& p);
     std::shared_ptr<TestRun> tests_;  // the run of tests that is in this dimension just now (TestRunner); null: none is
-    u32 test_timelines_ = 0;          // by reg::timeline: those that a test's environment has let run here (day_runs)
     u32 structures_out_ = 0;          // templates that a worker is writing (Structures::to_disk), or reading (Packs::reads_first)
     struct SignalLoads {              // structures that signals have had loaded in this tick (Structures::may_load_by_signal)
         u64 tick = 0;
@@ -5949,7 +5967,8 @@ class Game {
                                         world::BlockState neighbour);
     void bed_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
     bool bed_rule_allows(u32 rule) const;
-    u32 bed_rule(const world::BlockInfo& info) const;
+    u32 bed_rule(const world::BlockInfo& info, proto::BlockPos pos) const;  // (server/packs/places.cpp)
+    text::Text bed_message(const world::BlockInfo& info, proto::BlockPos pos) const;
     void destroy_bed(proto::BlockPos pos);
     void destroy_bed_on_use(proto::BlockPos head, world::BlockState state);
     const char* start_sleep_in_bed(u32 pi, proto::BlockPos head, world::BlockState state);
@@ -5996,7 +6015,9 @@ class Game {
     void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
                               u32 dimension = kNone);
     bool respawn_chunks_ready(proto::BlockPos pos);
-    bool find_respawn_place(const Player::Respawn& r, double out[3], float& yaw, float& pitch) const;
+    // ...`uses_it`: consumeSpawnBlock, a charge of an anchor.
+    bool find_respawn_place(const Player::Respawn& r, bool uses_it, double out[3], float& yaw, float& pitch);
+    bool stand_beside_anchor(proto::BlockPos pos, double out[3]) const;  // (server/blocks/clicked.cpp)
     void update_sleeping_player_list();
     void tick_sleep_status();
     bool can_sleep_through_nights() const { return sleep::can_sleep_through_nights(sleeping_percentage_); }
@@ -6646,13 +6667,13 @@ class Game {
     std::unordered_map<std::string, u16> teams_since_;
     u32 teams_seen_ = 0;  // how often anything of them was new: for whoever keeps what was made of them
     bool teams_hold_ = false, teams_spare_ = false;
-    std::vector<u16> teams_had_;       // follow_teams': the numbers before
-    u32 latencies_told_ = 0;           // PlayerList.sendAllPlayerInfoIn: so many ticks ago (tell_latencies)
-    u64 keepalives_ns_ = 0;            // when keepalives() last looked
-    u32 clock_changes_[kClocks] = {};  // how many changes of each clock the hub has passed on (ClockSync)
-    WorldSpawn world_spawn_;           // the world's spawn: the hub's, and this is this game's copy
-    SpawnMoved spawn_moved_;           // ...and where it is instead, while the world border leaves it out (tend_world_spawn)
-    bool made_by_world_;               // its chunks are made by the world's own generator (DimensionRow::kWorld)
+    std::vector<u16> teams_had_;           // follow_teams': the numbers before
+    u32 latencies_told_ = 0;               // PlayerList.sendAllPlayerInfoIn: so many ticks ago (tell_latencies)
+    u64 keepalives_ns_ = 0;                // when keepalives() last looked
+    u32 clock_changes_[kMostClocks] = {};  // how many changes of each clock the hub has passed on (ClockSync)
+    WorldSpawn world_spawn_;               // the world's spawn: the hub's, and this is this game's copy
+    SpawnMoved spawn_moved_;               // ...and where it is instead, while the world border leaves it out (tend_world_spawn)
+    bool made_by_world_;                   // its chunks are made by the world's own generator (DimensionRow::kWorld)
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
     std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;  // this dimension's terrain, of a world that has it
@@ -6877,8 +6898,14 @@ class Game {
     u64 time_ = 0;  // Level.getGameTime: what scheduled ticks are due by
     // ServerClockManager: the world's clocks, and what is missing of the light of this dimension's
     // sky (Level.skyDarken, brought up to date once a tick: by the overworld's clock where the day runs).
-    Clock clocks_[kClocks];
+    Clock clocks_[kMostClocks];  // clock_count() of them
     i32 sky_darken_ = 0;
+    // What says what the attributes of a place are (packs::Environment; null: the jar's), what this dimension makes of it, and
+    // that once more where a tick is to go by it (says).
+    std::shared_ptr<const packs::Environment> environment_;
+    std::unique_ptr<packs::Surroundings> surroundings_;
+    packs::Surroundings* places_ = nullptr;
+    std::vector<u32> timelines_beside_;  // run_timelines
     // WeatherData, and how far the sky has come towards it (Level.rainLevel, thunderLevel: a
     // hundredth a tick) - which is what a client is told and what "it rains" is asked of.
     Weather weather_;

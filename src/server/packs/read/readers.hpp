@@ -38,7 +38,9 @@ void read_transformers(const Reading& r, Once& out);           // transformers.c
 void read_generation(const Reading& r,
                      Once& out);  // generation.cpp: what worlds of noise are made by, worldgen/{noise_settings,noise,
                                   // density_function,material_rule,material_condition,multi_noise_biome_source_parameter_list}/
-void read_biomes(const Reading& r, Once& out);  // biomes.cpp: worldgen/biome/ (behind all that a biome names: world.hpp)
+void read_environment(const Reading& r, Once& out);  // timelines.cpp: world_clock/, timeline/, dimension_type/ (environment.hpp)
+void lay_spawns(const Reading& r, Once& out);        // ...and what that makes of what spawns, behind all others
+void read_biomes(const Reading& r, Once& out);       // biomes.cpp: worldgen/biome/ (behind all that a biome names: world.hpp)
 
 // ---- ...and what of that is a part of the Library, for it goes by the tags (server/packs/of_the_start.hpp): all there is of a
 // kind. `jars`: the jar's files alone, whose numbers are their places - of registries that no client is told of the program has

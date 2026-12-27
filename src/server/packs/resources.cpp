@@ -22,7 +22,7 @@ Resources::Resources(std::vector<Pack> packs, Jars jars, const std::atomic<bool>
     for (u32 p = 0; p < packs_.size() && !may_.over(); ++p) {
         if (static_cast<i32>(p) == own_)
             push_own(p, jars);
-        else if (!packs_[p].path.empty())
+        else if (!packs_[p].path.empty() || packs_[p].of_a_feature())
             push(p);
     }
 }
@@ -65,7 +65,9 @@ void Resources::push(u32 number) {
     std::string why;
     may_.of(number);
     auto files = std::make_shared<PackFiles>();
-    if (!pack.archive) {
+    if (pack.of_a_feature()) {
+        files->open_texts(feature_files(pack.id));
+    } else if (!pack.archive) {
         files->open_folder(pack.path);
     } else if (!files->open_archive(pack.path, may_, why)) {
         LOG_ERROR("Failed to open pack %s: %s", pack.path.c_str(), why.c_str());

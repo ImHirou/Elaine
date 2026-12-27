@@ -20,6 +20,7 @@
 
 #include "base/log.hpp"
 #include "proto/gen/current.hpp"
+#include "proto/identifier.hpp"
 #include "proto/tags.hpp"
 #include "server/packs/attributes.hpp"
 #include "server/packs/json.hpp"

@@ -296,10 +296,17 @@ Format current_format() {
     return kNow;
 }
 
-std::string missing_features(const std::vector<std::string>& asked) {
+bool feature_is_here(std::string_view flag) {
+    return flag == kFeatureFlags[0] ||
+           std::find(std::begin(kFeaturesThereAre), std::end(kFeaturesThereAre), flag) != std::end(kFeaturesThereAre);
+}
+
+std::string missing_features(const std::vector<std::string>& asked, const std::vector<std::string>& has) {
     std::string out;
     for (const std::string_view flag : kFeatureFlags) {
-        if (flag == kFeatureFlags[0] || std::find(asked.begin(), asked.end(), flag) == asked.end()) continue;
+        if (flag == kFeatureFlags[0] || std::find(asked.begin(), asked.end(), flag) == asked.end() ||
+            std::find(has.begin(), has.end(), flag) != has.end())
+            continue;
         if (!out.empty()) out += ", ";
         out += flag;
     }

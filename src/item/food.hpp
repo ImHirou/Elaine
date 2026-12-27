@@ -153,6 +153,15 @@ bool is_beacon_payment(u32 item);  // #beacon_payment_items
 bool is_lectern_book(u32 item);    // #lectern_books
 bool is_cart_fuel(u32 item);       // #furnace_minecart_fuel
 bool leaves_a_furnace(u32 item);   // #furnace_fuel_bottom_takeable
+// **What an item's own fuel, brewing fuel and compost come to are numbers that have a name** ("minecraft:cooking/time_coal"),
+// which a data pack may say anew (packs::Loot::own_numbers). The program has them worked out, by the item; where one of a kind is
+// another with the packs of this thread's game, `said_fuel` and its two like say of an item what its component names, as of a
+// stack that has one of its own, and nobody asks those tables.
+enum OwnNumbers : u8 { kFuelNumbers = 1, kBrewingNumbers = 2, kCompostNumbers = 4 };
+extern constinit thread_local u8 t_own_numbers;
+// The value of a component that `stack` says itself, or its item does where `which` go by other numbers. False: neither.
+bool says_numbers(const ItemStack& stack, u32 component, OwnNumbers which, std::span<const u8>& value);
+
 // BREWING_FUEL of an item's own: the brews one of it is good for (BrewingFuel.uses), 0 for what is no fuel to a brewing stand.
 // (Its speed is one: mcgen holds every fuel to that.) What a patch says instead, and whether there is one at all.
 u32 brewing_fuel(const ItemStack& stack);

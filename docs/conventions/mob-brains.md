@@ -178,7 +178,7 @@ which has no Brain, `bees`: the hook `debug`.
   `FollowTemptationByEyes` (`lookInTheEyes`), `BabyFollowSomebody` (`BabyFollowAdult` with a memory of its own).
 - **Of those that swim**: `TryFindLiquid` (`behaviors_water.cpp`): `n` how far, `f` the speed.
 - **A schedule is an environment attribute** (`gameplay/villager_activity`, `baby_villager_activity`): a timeline says it by
-  the overworld's clock, in every dimension. `gen_brains.SCHEDULES` has the keyframes as tables, `Game::scheduled_activity`
+  the overworld's clock, in every dimension (a data pack's by any: `time.md`, "The attributes of a place"). `gen_brains.SCHEDULES` has the keyframes as tables, `Game::scheduled_activity`
   reads them, the brain asks once in twenty-one ticks. `ai::set_active_if_possible` is `setActiveActivityIfPossible`,
   `Brain::default_activity` what `setDefaultActivity` sets.
 - **A class that makes more than one brain** (a villager: by its age, its trade) has an entry each, behind one another,

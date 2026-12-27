@@ -243,7 +243,7 @@ struct ClassCode<Feline> {
             const u32 variant = g.choose_variant(*said, at);
             if (variant != entity::VariantChoice::kNothing) g.set_variant(row, variant);
         } else {
-            const bool bright = static_cast<double>(g.moon_brightness()) >= cats::kBrightMoon;
+            const bool bright = static_cast<double>(g.moon_brightness(at)) >= cats::kBrightMoon;
             const cats::Kinds& of = cats::kKinds[in_black_place(g, at)][bright];
             g.set_variant(row, of.ids[g.random_int(of.count)]);
         }
@@ -440,14 +440,16 @@ struct ClassCode<Feline> {
         Game& g = t.g;
         set_lying(g, t.row, false);
         const u32 owner = g.ents_.resolve(s.owner);
-        if (owner != kNone && g.players_[owner].sleep_counter >= 100 && g.random_float() < gift_chance(g)) give(t);
+        if (owner != kNone && g.players_[owner].sleep_counter >= 100 && g.random_float() < gift_chance(g, block_position(t.self)))
+            give(t);
         s.on_bed = 0;
         if (t.row == kNone) return;
         set_relaxed(g, t.row, false);
         ai::nav_stop(t.way().nav, t.env.pool);
     }
-    static float gift_chance(const Game& g) {
-        if (!g.day_runs()) return 0.0f;
+    static float gift_chance(const Game& g, BlockPos at) {  // EnvironmentAttributes.CAT_WAKING_UP_GIFT_CHANCE
+        if (UNLIKELY(g.places_ != nullptr)) return g.says_number(of_place::kGameplayCatWakingUpGiftChance, at);
+        if (!g.dim_type_.has_day) return 0.0f;
         const i64 day = ((g.clocks_[reg::world_clock::kOverworld].total_ticks % 24000) + 24000) % 24000;
         return day >= cats::kGiftFrom || day < cats::kGiftUntil ? cats::kGiftChance : 0.0f;
     }

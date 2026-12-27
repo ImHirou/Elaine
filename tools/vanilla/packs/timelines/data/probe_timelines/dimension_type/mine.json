@@ -1,0 +1,44 @@
+{
+  "ambient_light": 0.5,
+  "coordinate_scale": 2.5,
+  "default_clock": "probe_timelines:mine",
+  "has_ceiling": true,
+  "has_ender_dragon_fight": false,
+  "has_fixed_time": false,
+  "has_skylight": true,
+  "height": 4064,
+  "min_y": -2032,
+  "logical_height": 100,
+  "infiniburn": [
+    "stone",
+    "minecraft:dirt"
+  ],
+  "monster_spawn_block_light_limit": 3,
+  "monster_spawn_light_level": {
+    "type": "clamped",
+    "source": 4,
+    "min_inclusive": 1,
+    "max_inclusive": 9
+  },
+  "skybox": "overworld",
+  "cardinal_light": "nether",
+  "timelines": [
+    "probe_timelines:pulse"
+  ],
+  "attributes": {
+    "gameplay/sky_light_level": {
+      "modifier": "subtract",
+      "argument": 3
+    },
+    "gameplay/monsters_burn": true,
+    "visual/fog_color": "#ABCDEF",
+    "visual/cloud_color": {
+      "modifier": "multiply",
+      "argument": "#80FFFFFF"
+    },
+    "gameplay/fast_lava": {
+      "modifier": "override",
+      "argument": true
+    }
+  }
+}

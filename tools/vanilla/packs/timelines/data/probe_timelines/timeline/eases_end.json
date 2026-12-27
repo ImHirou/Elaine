@@ -1,0 +1,182 @@
+{
+  "clock": "probe_timelines:mine",
+  "period_ticks": 200,
+  "tracks": {
+    "visual/fog_start_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_back"
+    },
+    "visual/water_fog_start_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_bounce"
+    },
+    "visual/cloud_height": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_circ"
+    },
+    "visual/sun_angle": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_cubic"
+    },
+    "visual/moon_angle": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_elastic"
+    },
+    "visual/star_angle": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_expo"
+    },
+    "visual/fog_end_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_quad"
+    },
+    "visual/sky_fog_end_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_quart"
+    },
+    "visual/cloud_fog_end_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_quint"
+    },
+    "visual/water_fog_end_distance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 10
+        },
+        {
+          "ticks": 100,
+          "value": 1010
+        }
+      ],
+      "ease": "out_sine"
+    },
+    "gameplay/turtle_egg_hatch_chance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 0.125
+        },
+        {
+          "ticks": 100,
+          "value": 0.875
+        }
+      ],
+      "ease": "linear"
+    },
+    "gameplay/surface_slime_spawn_chance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 0.125
+        },
+        {
+          "ticks": 100,
+          "value": 0.875
+        }
+      ],
+      "ease": "constant"
+    },
+    "gameplay/cat_waking_up_gift_chance": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 0.125
+        },
+        {
+          "ticks": 100,
+          "value": 0.875
+        }
+      ],
+      "ease": {
+        "cubic_bezier": [
+          0.1,
+          -0.5,
+          0.9,
+          1.5
+        ]
+      }
+    }
+  }
+}

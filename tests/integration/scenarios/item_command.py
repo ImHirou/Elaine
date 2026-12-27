@@ -416,10 +416,10 @@ def item_modifies_what_lies_there(srv: Server):
     line = "item modify entity @s weapon my:pack"
     assert run_command(a, line)["said"] == [
         failure(tr("argument.resource_or_id.no_such_element", "my:pack", "minecraft:item_modifier")), here(line, 36)]
-    line = "item modify entity @s weapon {type:discard,condition:{type:environment_attribute_check}}"
+    line = "item modify entity @s weapon {type:discard,condition:{type:nothing_of_the_kind}}"
     assert run_command(a, line)["said"] == [
         failure(tr("argument.resource_or_id.failed_to_parse",
-                   "The condition 'minecraft:environment_attribute_check' is not read by this server yet")), here(line, len(line))]
+                   "Unknown type of condition 'minecraft:nothing_of_the_kind'")), here(line, len(line))]
     # Whose head it is: whoever runs the line's.
     run_command(a, "item replace entity @s weapon with player_head")
     assert _item(a, "modify entity @s weapon {type:fill_player_head,entity:this}") == f"{ok} 1 Alice"

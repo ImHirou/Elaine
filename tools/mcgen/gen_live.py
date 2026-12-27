@@ -81,7 +81,7 @@ WORLDGEN = {
         kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding""",
     "worldgen::tpl": "kTemplates kPalettes kTags kJigsaws kEntities kNames kBlockBytes kBytes",
 }
-LONGER = {"loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
+LONGER = {"timeline::kMarkers", "loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
           "spawning::kCosts", "spawning::kEntries", "spawning::kOverrides"}
 LONGER |= {f"{space}::{name}" for space, names in WORLDGEN.items() for name in names.split()}
 

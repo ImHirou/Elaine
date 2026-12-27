@@ -8,7 +8,7 @@
 //   LivingEntity (startSleeping, stopSleeping, and what its tick asks of one that sleeps), for whoever is no player
 //
 // What a bed is for is not its class's but its BedRule's - the value of an environment attribute
-// where it stands, which is its dimension's (dimension::Type::bed_rules; which of the two its class
+// where it stands, which is its dimension's (Game::bed_rule, dimension::Type::bed_rules; which of the two its class
 // asks, BlockInfo::alt[0] says): in the overworld a coloured bed is slept in when it is dark and is
 // where its sleeper comes back to, and one of straw is slept in when it is dark and is gone when
 // its sleeper rises; in the nether and the end a click destroys either - a coloured one blows up.
@@ -40,6 +40,8 @@ namespace block_kind = proto::gen::block_kind;
 namespace props = proto::gen::props;
 
 namespace {
+
+constexpr const char* kRuleSays = "block.minecraft.bed.no_sleep";  // start_sleep_in_bed: what the bed's rule says (bed_message)
 
 BlockPos step(BlockPos p, u32 dir) { return {p.x + world::kStepX[dir], p.y + world::kStepY[dir], p.z + world::kStepZ[dir]}; }
 
@@ -116,14 +118,11 @@ void Game::bed_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
 // ---------------------------------------------------------------------------- lying down
 
 // BedRule.Rule.test: always, never, or while it is dark outside (Level.isDarkOutside: the sky
-// has lost four levels of its light; the overworld has no fixed time).
+// has lost four levels of its light, where the hour is not fixed).
 bool Game::bed_rule_allows(u32 rule) const {
-    return rule == gen::bed_rule::kAlways || (rule == gen::bed_rule::kWhenDark && sky_darken_ >= 4);
+    return rule == gen::bed_rule::kAlways || (rule == gen::bed_rule::kWhenDark && dark_outside());
 }
-
-// AbstractBedBlock.getBedRule: the value, where the bed stands, of the environment attribute its class
-// names - this game's dimension's (no biome and no timeline says anything of it: mcgen looks).
-u32 Game::bed_rule(const BlockInfo& info) const { return dim_type_.bed_rules[info.alt[0] & gen::bed_rule::kStraw]; }
+// (AbstractBedBlock.getBedRule, and what a rule says: Game::bed_rule, bed_message - server/packs/places.cpp.)
 
 // StrawBedBlock.destroyBed: heard, and gone - "setBlockAndUpdate(pos, AIR)", the other half with it.
 void Game::destroy_bed(BlockPos pos) {
@@ -160,9 +159,8 @@ Game::Used Game::use_bed(u32 pi, BlockPos pos, BlockState state, u32 hand) {
         state = other;
     }
     // Where its rule says a click destroys it (the nether's, the end's): what it says first, if it has a message.
-    if (const u32 rule = bed_rule(info); rule & gen::bed_rule::kDestroyOnUse) {
-        if (rule & gen::bed_rule::kErrorMessage)
-            system_message(pi, text::Text::translatable("block.minecraft.bed.no_sleep"), true);
+    if (const u32 rule = bed_rule(info, pos); rule & gen::bed_rule::kDestroyOnUse) {
+        if (rule & gen::bed_rule::kErrorMessage) system_message(pi, bed_message(info, pos), true);
         destroy_bed_on_use(pos, state);
         return Used::kSuccessServer;
     }
@@ -173,19 +171,20 @@ Game::Used Game::use_bed(u32 pi, BlockPos pos, BlockState state, u32 hand) {
             system_message(pi, text::Text::translatable("block.minecraft.bed.occupied"), true);
         return Used::kSuccessServer;
     }
-    if (const char* problem = start_sleep_in_bed(pi, pos, state)) system_message(pi, text::Text::translatable(problem), true);
+    if (const char* problem = start_sleep_in_bed(pi, pos, state))
+        system_message(pi, problem == kRuleSays ? bed_message(info, pos) : text::Text::translatable(problem), true);
     return Used::kSuccessServer;
 }
 
 // ServerPlayer.startSleepInBed, in its order - which is why a bed is where its player comes back
 // to before anybody asks whether it is night. What it answers: the message of the problem, if
-// there is one with a message.
+// there is one with a message (kRuleSays: the rule's own).
 const char* Game::start_sleep_in_bed(u32 pi, BlockPos head, BlockState state) {
     Player& p = players_[pi];
     const BlockInfo& info = world::block_info_of(state);
     const u32 back = world::opposite(bed_facing(state, info));
     if (sleeping(pi) || p.dead || !alive(pi)) return nullptr;  // OTHER_PROBLEM
-    const u32 rule = bed_rule(info);
+    const u32 rule = bed_rule(info, head);
     const bool can_sleep = bed_rule_allows(rule & gen::bed_rule::kSleepMask);
     const bool can_set_spawn = bed_rule_allows((rule >> gen::bed_rule::kSpawnShift) & gen::bed_rule::kSleepMask);
     // bedInRange: within three blocks, and two up or down, of the middle of either half's floor.
@@ -200,7 +199,7 @@ const char* Game::start_sleep_in_bed(u32 pi, BlockPos head, BlockState state) {
     if (gen::physics::suffocating(state_for_client(above)) || gen::physics::suffocating(state_for_client(step(above, back))))
         return "block.minecraft.bed.obstructed";
     if (can_set_spawn) set_respawn_position(pi, head, ents_.yaw[pi], ents_.pitch[pi], false, true);
-    if (!can_sleep) return rule & gen::bed_rule::kErrorMessage ? "block.minecraft.bed.no_sleep" : nullptr;
+    if (!can_sleep) return rule & gen::bed_rule::kErrorMessage ? kRuleSays : nullptr;
     if (p.mode != GameType::kCreative) {
         // A monster within eight blocks, five up or down (Monster.isPreventingPlayerRest) - of a zombified piglin, one
         // that is angry at the player (its own: "isAngryAt(player, level)").
@@ -278,7 +277,7 @@ void Game::stop_sleep_in_bed(u32 pi, bool forceful, bool update_list) {
         if (bed_occupied(state, info)) set_block(bed, static_cast<BlockState>(state + props::bed::kOccupiedStride));
         // AbstractBedBlock.onStopSleeping -> destroyOnLeave: StrawBedBlock's is destroyBed - the foot goes
         // with the head, neither leaving anything; BedBlock's is nothing.
-        if ((bed_rule(info) & gen::bed_rule::kDestroyOnLeave) && !(info.alt[0] & gen::bed_rule::kBlasts)) destroy_bed(bed);
+        if ((bed_rule(info, bed) & gen::bed_rule::kDestroyOnLeave) && !(info.alt[0] & gen::bed_rule::kBlasts)) destroy_bed(bed);
         double stand[3];
         if (!find_stand_up_position(bed, facing, ents_.yaw[pi], entity_type::kPlayer, stand)) {
             stand[0] = static_cast<double>(bed.x) + 0.5;
@@ -307,9 +306,10 @@ void Game::tick_sleep(u32 pi) {
     }
     if (p.sleep_counter < 100) ++p.sleep_counter;
     // getInBlockState: the block it lies in, which is the head of its bed.
-    const BlockState in = state_for_client({floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])});
+    const BlockPos lies_in{floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])};
+    const BlockState in = state_for_client(lies_in);
     if (const BlockInfo& info = world::block_info_of(in);
-        info.kind == block_kind::kBed && !bed_rule_allows(bed_rule(info) & gen::bed_rule::kSleepMask)) {
+        info.kind == block_kind::kBed && !bed_rule_allows(bed_rule(info, lies_in) & gen::bed_rule::kSleepMask)) {
         stop_sleep_in_bed(pi, false, true);
         return;
     }
@@ -380,7 +380,7 @@ void Game::get_up(u32 row) {
     if (const BlockInfo& info = world::block_info_of(state); info.kind == block_kind::kBed) {
         const u32 facing = bed_facing(state, info);
         if (bed_occupied(state, info)) set_block(bed, static_cast<BlockState>(state + props::bed::kOccupiedStride));
-        if ((bed_rule(info) & gen::bed_rule::kDestroyOnLeave) && !(info.alt[0] & gen::bed_rule::kBlasts)) destroy_bed(bed);
+        if ((bed_rule(info, bed) & gen::bed_rule::kDestroyOnLeave) && !(info.alt[0] & gen::bed_rule::kBlasts)) destroy_bed(bed);
         if ((row = ents_.by_slot(slot)) == kNone) return;
         double stand[3];
         if (!find_stand_up_position(bed, facing, ents_.yaw[row], ents_.type[row], stand)) {
@@ -508,13 +508,21 @@ bool Game::respawn_chunks_ready(BlockPos pos) {
 
 // ServerPlayer.findRespawnAndUseSpawnBlock: beside the bed, if it is there and its rule makes it
 // such a place now, turned to it; else - of a place a command said - right there, if one can
-// stand in the two blocks. (A respawn anchor: its class is not ported, so it is no block here.)
-bool Game::find_respawn_place(const Player::Respawn& r, double out[3], float& yaw, float& pitch) const {
+// stand in the two blocks. And beside an anchor that works and has a charge, which that takes; one that a command said need have
+// none, and keeps what it has.
+bool Game::find_respawn_place(const Player::Respawn& r, bool uses_it, double out[3], float& yaw, float& pitch) {
     namespace st = world::state;
     const BlockState state = state_for_client(r.pos);
     const BlockInfo& info = world::block_info_of(state);
+    if (info.kind == block_kind::kRespawnAnchor && (r.forced || state != info.first_state) && anchor_works(r.pos)) {
+        if (!stand_beside_anchor(r.pos, out)) return false;
+        if (!r.forced && uses_it) set_block(r.pos, static_cast<BlockState>(state - 1));  // (CHARGE: one less)
+        yaw = look_at_yaw(out, r.pos);
+        pitch = 0.0f;
+        return true;
+    }
     if (info.kind == block_kind::kBed &&
-        bed_rule_allows((bed_rule(info) >> gen::bed_rule::kSpawnShift) & gen::bed_rule::kSleepMask)) {
+        bed_rule_allows((bed_rule(info, r.pos) >> gen::bed_rule::kSpawnShift) & gen::bed_rule::kSleepMask)) {
         if (!find_stand_up_position(r.pos, bed_facing(state, info), r.yaw, entity_type::kPlayer, out)) return false;
         yaw = look_at_yaw(out, r.pos);
         pitch = 0.0f;
@@ -562,9 +570,10 @@ void Game::tick_sleep_status() {
     i32 deep = 0;
     for (u32 pi = 0; pi < n; ++pi) deep += sleeping(pi) && players_[pi].sleep_counter >= 100;
     if (!sleep::enough_deep_sleeping(sleep_, sleeping_percentage_, deep)) return;
-    if (advance_time_) {  // (the game rule advance_time; DimensionType.defaultClock: the overworld's)
-        move_to_marker(clocks_[reg::world_clock::kOverworld], reg::world_clock::kOverworld, "minecraft:wake_up_from_sleep");
-        clock_changed(reg::world_clock::kOverworld);
+    // (the game rule advance_time; "dimensionType().defaultClock()": the overworld's, and none in the nether)
+    if (const u32 clock = default_clock(dim_.type); advance_time_ && clock < clock_count()) {
+        move_to_marker(clocks_[clock], clock, "minecraft:wake_up_from_sleep");
+        clock_changed(clock);
     }
     // wakeUpAllPlayers
     sleep_.sleeping = 0;

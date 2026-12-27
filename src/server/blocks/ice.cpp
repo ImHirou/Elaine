@@ -24,7 +24,7 @@ namespace block_kind = proto::gen::block_kind;
 // neighborChanged(pos, water, null)") - or nothing, where water does not stay.
 void Game::melt_ice(BlockPos pos) {
     const BlockState ice = world_.block(pos.x, pos.y, pos.z);
-    if (world_.water_evaporates()) {
+    if (water_evaporates(pos)) {
         remove_block(pos);
         return;
     }

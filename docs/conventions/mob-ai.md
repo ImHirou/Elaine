@@ -878,7 +878,7 @@ What the next mob does has often been done by one of those that are in:
 | is after whatever is an `Enemy`, or whatever lives | a snow golem and an iron golem (a row's `of`, and its `not`: no creeper), a vindicator (`kOptLiving`) |
 | does something behind `Mob.aiStep` and is no monster | a snow golem, an iron golem, a camel: `mob_after` is run of them too |
 | asks a village | an iron golem, a zombie by night, a fox: `villages.md`. What a villager about it thinks of a player is asked of what that one keeps (`Villagers::reputation`) |
-| asks an environment attribute | a snow golem (`SNOW_GOLEM_MELTS`: a dimension's flag and a list of biomes), a hoglin (`PIGLINS_ZOMBIFY`: a dimension's flag) |
+| asks an environment attribute (`time.md`: two ways, `places_` first) | a snow golem (`SNOW_GOLEM_MELTS`: a dimension's flag and a list of biomes), a hoglin (`PIGLINS_ZOMBIFY`: a dimension's flag) |
 
 ## Entering a mob
 

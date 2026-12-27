@@ -252,9 +252,10 @@ void Game::hive_from_stack(BlockPos pos, const ItemStack& stack) {
 
 // EnvironmentAttributes.BEES_STAY_IN_HIVE, of any place of this dimension: while it rains at all (WeatherAttributes: "or true"
 // from the first of its rain level on), and by the day's timeline at night, where there is a day (gen::mobs::bee).
-bool Game::bees_stay_in() const {
+bool Game::bees_stay_in(BlockPos pos) const {
+    if (UNLIKELY(places_ != nullptr)) return says(of_place::kGameplayBeesStayInHive, pos) != 0;
     if (rain_level_ > 0.0f) return true;
-    if (!day_runs()) return false;
+    if (!dim_type_.has_day) return false;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= mobs::bee::kStayFrom && day < mobs::bee::kStayUntil;
 }
@@ -314,7 +315,7 @@ bool Game::hive_blocked(BlockPos pos, BlockState state) const {
 // BeehiveBlockEntity.releaseOccupant: one bee out of the hive - its slot - or not, and it stays in (kNone). `hive`: what knows of
 // a flower, which goes to a bee that knows none, nine times in ten.
 u32 Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, BeeRelease why, const Hive& hive) {
-    if (why != BeeRelease::kEmergency && bees_stay_in()) return kNone;
+    if (why != BeeRelease::kEmergency && bees_stay_in(pos)) return kNone;
     const u32 facing = facing_of(state);
     const bool blocked = hive_blocked(pos, state);
     if (blocked && why != BeeRelease::kEmergency) return kNone;
@@ -491,7 +492,7 @@ void Game::tick_hives() {
             // (One that would not leave is not read: its time stays up for as long as it is in, and reading its tag
             // to refuse it is an allocation and a parse a bee a tick, in every nest that is loaded, all night.)
             if (been > bee.least && inhabits(bee.type)) {
-                if (lets_out < 0) lets_out = !bees_stay_in() && !hive_blocked(pos, state);
+                if (lets_out < 0) lets_out = !bees_stay_in(pos) && !hive_blocked(pos, state);
                 if (lets_out != 0) {
                     nbt::Doc doc;
                     const Hive::Bee leaving = bee;

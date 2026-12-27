@@ -20,6 +20,7 @@ struct TrialConfigs;
 
 namespace server::packs {
 
+struct Environment;   // server/packs/environment.hpp
 class WrittenSounds;  // server/packs/read/sounds.hpp
 class Generators;     // server/packs/read/generation.hpp
 class SpawnLists;     // server/packs/read/spawns.hpp
@@ -35,6 +36,9 @@ struct Once {
     // (server/blocks/trial_config.hpp, likewise).
     OfTheStart start;
     std::shared_ptr<const TrialConfigs> trials;
+    // What clocks, timelines, dimension types and biomes say of the attributes of a place, all there are; null: what the jar's
+    // do.
+    std::shared_ptr<const Environment> environment;
     // The tags as the server started with them (null: the jar's), by which all of this was read, and by which the world is
     // generated for as long as it runs (docs/conventions/data-packs.md, "Tags"): a `/reload` that changes one changes the
     // Library's.

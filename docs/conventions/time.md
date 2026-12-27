@@ -20,6 +20,33 @@ run (`dimension::Type::has_day`, `has_moon`): `sky_darken`, `sun_angle` and `tur
 dimension's type, and in the nether and the end give what the attribute is without a timeline (`dimensions.md`, "What
 of a dimension is its type's").
 
+**How many clocks there are is the run's** (`clock_count()`; a data pack brings more, 256 in all): each is an entry of the
+arrays that games and world.json have, by its number in memory and by its name on the disk, runs in every dimension, and
+is told to whoever joins. One that is no dimension's default is the overworld's to keep (`clock_owner`). A clock whose
+pack has gone is forgotten.
+
+# The attributes of a place
+
+What vanilla asks `level.environmentAttributes()` for (`EnvironmentAttributeSystem`): how much light the sky gives, whether
+monsters burn or bees stay in, what a bed is for, what a villager is about. **There are two ways to an answer, and whoever
+asks one takes the first ahead of the second:**
+
+| Way | When | What |
+|---|---|---|
+| `if (UNLIKELY(places_ != nullptr)) return says(of_place::kGameplay..., pos)` (`Game::says`, `says_number`; `server/packs/places.cpp`) | a data pack has something to say that no row has, or a test's environment lets timelines run | the general way: `packs::Surroundings` (`server/packs/environment.hpp`), layer over layer as vanilla has them - the attribute's default, the dimension's type, the biome, each timeline of the dimension's by its clock, the weather |
+| a constant, a field of `dimension::Type`, `environment::kSays` by the biome, a function of `server/clock.hpp` | else | what the jar's files come to, worked out by `mcgen` |
+
+- **The two are held to one another** by `tests/unit/packs/environment_test.cpp`: at each tick of eight days, in every dimension, in any weather and
+  biome. Who changes either sees it there, and **a new question of an attribute has both ways and a line in that test**.
+- What a track holds is worked out once a tick, when it is first asked (`next_tick`: a tick begins, or a clock was changed: `Game::attributes_changed`). Eases, keyframes and modifiers are vanilla's expressions in floats, for a client works
+  out the same; a track of what is no quantity steps from one keyframe to the next.
+- Whoever *names* an attribute - the condition `environment_attribute_check`, the number `environment_attribute` - asks `Game::surroundings()`, which is made when it is first asked for: without a pack of the jar's files (`environment_of_the_jar`, some milliseconds once), and no tick goes by it then. All fifty-one are there, a client's too: colours as floats, and what is no quantity
+  (a particle, a music) as the tag its codec writes, by which two are one.
+- `gameplay/natural_mob_spawns` is rows, by the biome (`spawning::kSpawns`). A dimension that has a say in it - its type, a timeline - has rows of its own behind them, as many again for each thing its timelines come to say, laid as the server starts (`lay_spawns`): `Game::spawn_row` is where a biome's are now. A chunk is populated as it is made by what
+  no hour has a say in (`spawn_rows_as_made`: `WorldGenRegion` has the static layers alone).
+- It is asked of a block, or of whoever stands there: the biome is that of the cell of four blocks (`noise_biome_at`), and only where a biome says anything of the attribute.
+- What the files may say, and what is refused: `data-packs.md`, "Clocks, timelines, dimension types". Compared by `compare.py records_probe -k timelines --pack tools/vanilla/packs/timelines`; scenarios `timelines_*`.
+
 # Weather
 
 What is kept of the weather is `server::Weather` (`server/weather.hpp`: `WeatherData`, and a tick of its cycle

@@ -129,7 +129,7 @@ inline void keep_forced(std::vector<i64>& to, i64 x, i64 z) {
 struct WorldState final : Parcel {
     u32 dimension = 0;
     i64 game_time = 0;
-    Clock clocks[kClocks];
+    Clock clocks[kMostClocks];  // clock_count() of them
     Weather weather;
     TraderVisits trader;
     world::BorderSettings border;

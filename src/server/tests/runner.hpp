@@ -68,7 +68,7 @@ struct TestActivation {
     i64 clock = 0;
     u8 difficulty = 0;
     std::vector<std::pair<u32, i32>> rules;
-    u32 timelines = 0;
+    std::vector<u32> timelines;
     TestEnvironment::Weather weather = TestEnvironment::kClear;
 };
 

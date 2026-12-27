@@ -96,8 +96,9 @@ void center_of(const world::Aabb& box, double out[3]) {
 
 // EnvironmentAttributes.CREAKING_ACTIVE: not by itself, and where there is a day while its timeline says so - in the nether
 // and in the end never.
-bool Game::creaking_active() const {
-    if (!day_runs()) return false;
+bool Game::creaking_active(BlockPos pos) const {
+    if (UNLIKELY(places_ != nullptr)) return says(of_place::kGameplayCreakingActive, pos) != 0;
+    if (!dim_type_.has_day) return false;
     const i64 day = clocks_[gen::reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= logs::kActiveFrom && day < logs::kActiveUntil;
 }
@@ -117,7 +118,7 @@ bool Game::heart_has_logs(BlockState state, BlockPos pos) const {
 // block entity's to find: updateCreakingState.)
 BlockState Game::heart_state(BlockState state, BlockPos pos) const {
     if (awakeness(state) != kUprooted || !heart_has_logs(state, pos)) return state;
-    return with_state(state, creaking_active() ? kAwake : kDormant);
+    return with_state(state, creaking_active(pos) ? kAwake : kDormant);
 }
 
 // CreakingHeartBlock.getStateForPlacement: "defaultBlockState().setValue(AXIS, context.getClickedFace().getAxis())"
@@ -356,7 +357,7 @@ void Game::heart_tick(u32 gadget, BlockPos pos, BlockState state) {
     // says.
     const BlockState now = !heart_has_logs(state, pos) && h->info == CreakingHeart::kNobody
                                ? with_state(state, kUprooted)
-                               : with_state(state, creaking_active() ? kAwake : kDormant);
+                               : with_state(state, creaking_active(pos) ? kAwake : kDormant);
     if (now != state) {
         set_block(pos, now);
         if (awakeness(now) == kUprooted) return;
@@ -367,7 +368,7 @@ void Game::heart_tick(u32 gadget, BlockPos pos, BlockState state) {
         if (row == kNone) return;
         const entity::Cold* c = ents_.cold(row);
         const bool persistent = c && (c->bits & entity::cold::kPersistent);  // Mob.isPersistenceRequired
-        if ((!creaking_active() && !persistent) || heart_distance(row, pos) > kTooFar || player_stuck_in(row))
+        if ((!creaking_active(pos) && !persistent) || heart_distance(row, pos) > kTooFar || player_stuck_in(row))
             remove_protector(gadget, nullptr);
         return;
     }

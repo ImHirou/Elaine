@@ -97,7 +97,7 @@ phys::World Game::phys_world(u32 mover) {
             static_cast<const Game*>(game)->walls_in(area, but, &out);
         };
     }
-    if (UNLIKELY(world_.fast_lava())) w.lava_flow_scale = 0.007;  // Entity.updateFluidInteraction: LAVA_FAST_FLOW_SCALE
+    if (UNLIKELY(fast_lava())) w.lava_flow_scale = 0.007;  // Entity.updateFluidInteraction: LAVA_FAST_FLOW_SCALE
     // ...and who sits in a boat is in no water that stands lower than its rim.
     if (UNLIKELY(!ents_.riding.none()) && mover != kNone)
         if (const u32 row = ents_.by_slot(mover); row != kNone)

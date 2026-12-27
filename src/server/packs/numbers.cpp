@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "proto/gen/current.hpp"
+#include "server/clock.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/own.hpp"
 #include "server/packs/resources.hpp"
@@ -28,8 +29,9 @@ namespace reg = proto::reg;
 namespace sreg = proto::gen::static_registry;
 
 // How many entries a registry may have in one run: whatever a table names is a u16, and what a mob is one of it keeps as a byte,
-// in which nought is none (entity::Cold::variant, sound).
+// in which nought is none (entity::Cold::variant, sound). Of clocks fewer: server/clock.hpp.
 u32 most_here(const reg::Registry& r) {
+    if (r.key == "minecraft:world_clock") return kMostClocks;
     return r.key.ends_with("_variant") && r.key != "minecraft:painting_variant" ? 0xfe : reg::kMostNumbers;
 }
 // ...and how many a file may tell apart, all that there ever were: a biome of a chunk is a u16, a structure of its boxes has

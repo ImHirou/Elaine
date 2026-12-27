@@ -60,7 +60,7 @@ namespace st = world::state;
 // WaterFluid's and LavaFluid's answers, as far as a game rule or the dimension decides one
 // (canConvertToSource is a rule of each, how fast lava is an attribute of the dimension).
 world::FluidRules Game::fluid_rules(u32 family) const {
-    return family == fluid::kLavaFamily ? world::lava_rules(world_.fast_lava(), lava_source_conversion_)
+    return family == fluid::kLavaFamily ? world::lava_rules(fast_lava(), lava_source_conversion_)
                                         : world::water_rules(water_source_conversion_);
 }
 
@@ -313,7 +313,7 @@ bool Game::remove_water_around(BlockPos start) {
 
 // WetSpongeBlock.onPlace: where water does not stay (the nether), a wet sponge is dry at once.
 void Game::wet_sponge_placed(BlockPos pos) {
-    if (!world_.water_evaporates()) return;
+    if (!water_evaporates(pos)) return;
     set_block(pos, blk::kSponge);
     level_event(kLevelEventWaterEvaporating, pos, 0);
     play_sound(gen::sound::kBlockWetSpongeDries, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,

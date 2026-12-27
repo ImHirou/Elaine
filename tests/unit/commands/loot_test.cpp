@@ -11,6 +11,9 @@
 #include "../loot_world.hpp"
 #include "entity/damage.hpp"
 #include "item/codec.hpp"
+#include "item/food.hpp"
+#include "item/patched.hpp"
+#include "item/recipes.hpp"
 #include "server/commands/command.hpp"
 #include "server/items/jar_loot.hpp"
 #include "server/items/loot_table.hpp"
@@ -434,6 +437,47 @@ TEST(JarLoot, KnowsWhichTablesAPackChanges) {
     EXPECT_TRUE(tables_changed_by(packs)[jar_table_named("minecraft:gameplay/fishing/fish")]);
     EXPECT_TRUE(tables_changed_by(packs)[jar_table_named("minecraft:gameplay/fishing")]);
     EXPECT_FALSE(tables_changed_by(packs)[jar_table_named("minecraft:gameplay/fishing/junk")]);
+}
+
+// What an item burns for is a number with a name, which asks a condition with a name: with either another, the program's table is
+// asked no more, and the item says what its component names - as a stack does that has one of its own.
+TEST(JarLoot, KnowsWhichNumbersOfItemsAPackChanges) {
+    EXPECT_EQ(own_numbers_changed_by(*packs::Loot::none()), 0);
+    packs::Loot packs = *loot_of_packs();
+    EXPECT_EQ(own_numbers_changed_by(packs), 0);
+    put(packs.ints, "a:cooking/time_coal", std::make_shared<LootNumber>());
+    EXPECT_EQ(own_numbers_changed_by(packs), 0);
+    put(packs.ints, "minecraft:cooking/time_coal", std::make_shared<LootNumber>());
+    EXPECT_EQ(own_numbers_changed_by(packs), item::kFuelNumbers);
+    packs = *loot_of_packs();
+    put(packs.predicates, "minecraft:block/fast_cooking", std::make_shared<LootCondition>());
+    EXPECT_EQ(own_numbers_changed_by(packs), item::kFuelNumbers);
+    packs = *loot_of_packs();
+    put(packs.floats, "minecraft:brewing/speed_default", std::make_shared<LootNumber>());
+    EXPECT_EQ(own_numbers_changed_by(packs), item::kBrewingNumbers);
+    packs = *loot_of_packs();
+    std::erase_if(packs.ints.all, [](const auto& e) { return e.id == "minecraft:compostable/low"; });
+    EXPECT_EQ(own_numbers_changed_by(packs), item::kCompostNumbers);
+
+    using item::ItemStack;
+    const ItemStack coal(proto::gen::item::kCoal, 1), powder(proto::gen::item::kBlazePowder, 1),
+        seeds(proto::gen::item::kWheatSeeds, 1), stone(proto::gen::item::kStone, 1);
+    item::Resolvable one, other;
+    EXPECT_FALSE(item::said_fuel(coal, one, other) || item::said_brewing_fuel(powder, one, other) ||
+                 item::said_compostable(seeds, one));
+    item::t_own_numbers = item::kFuelNumbers | item::kBrewingNumbers | item::kCompostNumbers;
+    ASSERT_TRUE(item::said_fuel(coal, one, other));
+    EXPECT_EQ(one.name, "minecraft:cooking/time_coal");
+    EXPECT_EQ(other.name, "minecraft:cooking/speed_default");
+    ASSERT_TRUE(item::said_brewing_fuel(powder, one, other));
+    EXPECT_EQ(one.name, "minecraft:brewing/uses_default");
+    ASSERT_TRUE(item::said_compostable(seeds, one));
+    EXPECT_EQ(one.name, "minecraft:compostable/low");
+    EXPECT_FALSE(item::said_fuel(stone, one, other) || item::said_brewing_fuel(coal, one, other) ||
+                 item::said_compostable(stone, one) || item::said_fuel(ItemStack(), one, other));
+    item::t_own_numbers = item::kCompostNumbers;
+    EXPECT_FALSE(item::said_fuel(coal, one, other));
+    item::t_own_numbers = 0;
 }
 
 // ---------------------------------------------------------------------------- numbers

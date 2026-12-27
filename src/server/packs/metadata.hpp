@@ -50,12 +50,17 @@ struct Metadata {
     std::vector<std::string> overlays;  // the folders laid over it by this version, the first the lowest
 };
 
-// The feature flags there are (FeatureFlags.REGISTRY), of which a world here has the first alone; the others in the order vanilla
-// names them in: a HashSet's of their identifiers (FeatureFlagRegistry.toNames).
+// The feature flags there are (FeatureFlags.REGISTRY). Every world has the first; the others in the order vanilla names them in:
+// a HashSet's of their identifiers (FeatureFlagRegistry.toNames).
 inline constexpr std::string_view kFeatureFlags[] = {"minecraft:vanilla", "minecraft:redstone_experiments",
                                                      "minecraft:trade_rebalance", "minecraft:minecart_improvements"};
-// FeatureFlags.printMissingFlags, of the flags of a pack that no world here has; empty: it has all it asks for.
-std::string missing_features(const std::vector<std::string>& asked);
+// ...of which a world here may be made with these. (`trade_rebalance` is nothing but the files of its pack; the other two are
+// features of code that nobody has written here.)
+inline constexpr std::string_view kFeaturesThereAre[] = {"minecraft:trade_rebalance"};
+bool feature_is_here(std::string_view flag);
+// FeatureFlags.printMissingFlags, of the flags of a pack that are not among `has` (Config::features); empty: it has all it asks
+// for.
+std::string missing_features(const std::vector<std::string>& asked, const std::vector<std::string>& has);
 
 // Pack.readPackMetadata, of the bytes of a pack.mcmeta. False: it is no pack. `log`: what vanilla says of it, a line each - for
 // one that is a pack as well; nothing of one that is none: it does not say that it is ("Missing metadata in pack").
