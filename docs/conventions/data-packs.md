@@ -3,6 +3,7 @@
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **tests and their environments (`game-tests.md`), functions and
 their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates** - and **recipes**, **advancements** and **what merchants sell** (`trading.md`, "Trades of packs"). The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+Why it is built as it is, what was counted for it, and what the others will take: `docs/data-packs-design.md`.
 
 ## Where things are
 
@@ -96,8 +97,8 @@ wrong - and what it makes goes into the one thing it is handed: a part of the `L
 void read_songs(const Reading& r, Once& out) {
     if (!r.wants("jukebox_song")) return;                      // no pack touches it: the program's rows hold
     const Numbers::Of& songs = r.numbers.of("jukebox_song");
-    auto rows = r.rows<food::JukeboxSong>("jukebox_song", food::kJukeboxSongs);  // by number: the jar's as they are, and for each
-    r.each("jukebox_song", [&](const Element& e, std::string& why) {             // that packs add what one is that does nothing
+    auto rows = r.rows<food::JukeboxSong>("jukebox_song", food::jar::kJukeboxSongs);  // by number: the jar's as they are, and for
+    r.each("jukebox_song", [&](const Element& e, std::string& why) {                  // each that packs add one that does nothing
         Record song(r, e, why);
         song.sound("sound_event");                             // by its name, or written out: how a pack has a sound of its own
         const float seconds = song.number("length_in_seconds", kAboveNought);
@@ -225,7 +226,7 @@ What a data pack may change in place - the tables of both kinds above, and the r
 
 - **A game and a worker** read what they like: they are the ones that stand. A task that runs for long has all of them wait for it: a search is cut into tasks of some milliseconds for that too.
 - **Whoever reads packs** - the hub's reader, a worker or a thread of its own ("Whose thread it is") - reads the tables as well. It is through before a library is put in force, and the next is begun behind that (`Keeper::tend`).
-- **No other thread reads any of it**: not the hub, which hands players' files on as bytes; not a reactor, nor who asks Mojang, the consoles, the lists of who may come in. `tools/ci/checks.sh` looks through their files for the names of the tables and for the headers that lead to them. What one of them has to know - the frames a client is told the registries by - is made for it by who starts the server, and handed over whole.
+- **No other thread reads any of it**: not the hub, which hands players' files on as bytes; not a reactor, nor who asks Mojang, the consoles, the lists of who may come in. `tools/ci/checks.sh` looks through their files for the names of the tables and for the headers that lead to them. What one of them has to know - the bytes a client is told the registries and the tags by - is made for it by who starts the server or reads a reload, and handed over whole.
 - What is worked out of such a table and kept - a cache, a mask of a chunk, a list by name - is worked out again when it has changed, or hangs in the part of the `Library` it came from. `static const auto x = [] {...}();` over one of them is a mistake: it is of what held when somebody first asked.
 
 **They lie in pages that cannot be written** (`LiveTables::seal`, as the server has started; `LiveTables` opens them while it writes): a stray write stops the server where it is made, and not a week later in another place. All of them are in one section (`LIVE_TABLE`), of which the linker says where it begins and ends; the last page may be something else's as well, and stays writable. (Linux. On Windows they are ordinary data.)
@@ -233,7 +234,7 @@ What a data pack may change in place - the tables of both kinds above, and the r
 ## What is read
 
 `function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `recipe/*.json`, `advancement/*.json`, `structure/*.nbt`, at any depth, in every
-namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`).
+namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`), `painting_variant/*.json`, `wolf_variant/*.json`, `enchantment/*.json`.
 
 - **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
   `Game::fill_commands`). The log has vanilla's words, and the line's number is that of the file. A macro's lines are held against `StringTemplate` alone: what they come to is known when they are run. A line that
@@ -356,7 +357,7 @@ and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.
 - A start (release, a flat world, a laptop with other work on it; the middle of nine): without a pack the server listens after 42 ms (the fastest 23) with 23 ms of processor time behind it and has 31 MB in memory; with one
   of 5000 functions of 20 lines and a tag of all of them after 1.3 s (0.9), 0.75 s of processor time, and 42 MB. Nearly all of it is the lines, each held against the commands there are: some 7 us a line. A reload of the same
   pack is as long, on a worker.
-- A reload costs no tick anything but the taking over, a pointer; what clients are told of it is above.
+- A reload costs every dimension a moment in which it stands (the log has it with `--debug`): a few words between threads where no table changes, the longest task of a worker where one does. Then each takes over what it keeps of the packs; what clients are told of it is above.
 - `load` and `tick` are places in the library: no name is looked up for them, and a line of theirs is read when it is first run and kept (`command-execution.md`, "Read once").
 
 ## Limits
@@ -408,4 +409,4 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 
 `compare.py records_probe -k packs -k datapack -k schedule` (`record_steps/packs.py`, which writes packs into the folder of either server's world) and `-k pack_recipes` (a recipe of each serializer, shown and made, before a reload and after it, and some that
 are none: a pack with one mistake is taken by neither server, and then both agree on everything - so its `anew` looks whether it was taken); scenarios `packs_*`, `trades_*`; unit suites `Pack*`, `Packs`,
-`TimerQueue`. (`Packs.AViewHasWhateverLiesUnderData` holds the layering to kinds that nobody reads.) The Python of the tests makes its archives with `zipfile`, the unit tests theirs byte by byte.
+`TimerQueue`. (`Packs.AViewHasWhateverLiesUnderData` holds the layering to kinds that nobody reads.) What a client is told of the registries the test client has as `join(...)["config"]["values"]`, by registry and name; a unit test reads the bytes back (`told_test.cpp`: `heard`). The Python of the tests makes its archives with `zipfile`, the unit tests theirs byte by byte.

@@ -2,7 +2,7 @@
 
 What it takes that everything a data pack of 26.3 may hold works on this server - and that a server without one stays as fast, as small and as quick to start as it is.
 
-**What is built of it: the ground (part 3; P0 of part 6), recipes (P2) and what a stack carries by itself (P4).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
+**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), and trades (of P7).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
 to come: world generation (part 4) and the other packages (part 6).
 
 How to read it. `item/recipes.cpp:299` is a place in our code as it was on 2026-12-26, below `src/` (`mobs/`, `blocks/`, `entities/`, `items/`, `commands/`, `records/`, `save/`, `login/` and `game.*` are in `src/server/`): the lines have moved, the names hold longer. `packs:`, `engine:`, `loot:`, `land:`,
@@ -41,11 +41,11 @@ Contents: 0 What was decided · 1 In short · 2 The inventory · 3 The mechanism
 4. **Tables of blocks, states, items and entity types are patched in place; tables of what a pack can add to are reached by a base.** The first never grow and are the hot
    ones: they cost the very same instructions as today. The second cost one load more, outside of the loop. No map, no virtual call, no branch on "is there a pack".
 5. **What a reload replaces is a part a kind in `packs::Library`,** immutable, taken over by each game with a pointer. What no row can say - an enchantment's effect with
-   a condition, a recipe of a pack's own shape - stands beside the rows, behind one bit test where the rows are asked, and is worked out by the evaluator of the branch
-   `loot`.
+   a condition, a recipe of a pack's own shape - stands beside the rows, behind one bit test where the rows are asked, and is worked out by the evaluator of loot
+   tables.
 6. **Numbers: the jar's stay what they are, a pack's come behind them** in the order the world first saw them, and the world keeps their names (`world.json`). So every
    file we write goes on holding numbers. What a pack that is gone had brought is gone; its number is given to nobody else.
-7. **A reload is one switch for the whole server.** A worker makes the new parts and a list of patches; then one game takes the floor (branch `engine`), every game
+7. **A reload is one switch for the whole server.** A worker makes the new parts and a list of patches; then one game takes the floor, every game
    stands, the workers are parked at the end of a task, the patches are written, each game is given the library, and all go on. A pause of some tens of milliseconds,
    where vanilla stands for as long as it reads.
 8. **World generation gets no second interpreter.** It already is one: rows and the code that walks them. A pack's density functions, features, structures and rules are
@@ -115,7 +115,7 @@ client learns; the 32 registries of `RegistryDataLoader.SYNCHRONIZED_REGISTRIES`
 | `trial_spawner` (28) | - | `blocks/trial_config.cpp:135-144` alone | - | 1 (230) |
 | `world_clock` (2), `timeline` (4) | whole; a timeline without what clients have no use for | `server/clock.cpp` alone, 26 lines | `Clock clocks[kClocks]` (`server/clock.hpp:39`, `game.hpp:6069,6295`, `save/world_info.hpp:95`) | 0, 2 |
 | `dimension_type` (4) | whole | `dimension::kTypes`: 13 reads in 4 files, `type_of` in some 50 lines more | `consteval dimension_types_fit` (`world/dimension.cpp:26`), `mobs/spawn_rules.cpp:127` | 9 / 6 (18) |
-| `test_environment`, `test_instance` (1, 1) | whole | the branch `test` (second wave) | - | 0 |
+| `test_environment`, `test_instance` (1, 1) | whole | built (`docs/conventions/game-tests.md`) | - | 0 |
 
 ### 2.4 Read once: world generation
 
@@ -246,6 +246,8 @@ one. It can afford that: its files hold names. Ours hold numbers, and our code h
   in a placed one) has none.
 - `proto/registries.hpp`: a `Registry` a registry - names, count, how many are the jar's -, `constinit` with the jar's. `reg::X::kCount` stays the jar's
   count (for tables of the jar's rows); `reg::X::count()` is how many there are, and replaces it wherever a number from outside is checked. `reg::find(registry, name)`.
+- **Left by the jar's count, on purpose**, for the tables are the jar's and whoever makes them longer writes these lines anyway: clocks and timelines (`server/clock.cpp`, `kClocks`: arrays in games and in `world.json`; W6), what a structure's mobs are drawn from (`worldgen/mobs.cpp`; W3, P6), `worldgen::structure_*` and the byte a chunk's
+  box has for its structure (W1), dimensions (W5: a player's and a map's file have an index, not a number of `reg::dimension`), biomes as `u64[2]` (W3).
 - A client numbers what it is sent in the order it is sent (`NetworkRegistryLoadTask.load`: `registerElements` in the packet's order), so our order is as good as
   vanilla's. What a player may notice: a pack's enchantment, painting or trim stands last in a list, not between the others.
 
@@ -344,6 +346,8 @@ the rows by the oracle of P5 anyway.
   the others the masks, the random-tick counts and the heightmaps are made again (`world/chunk.cpp:66-170`). A chunk that a worker handed back before the switch and
   nobody has adopted yet carries the number of the tags it was read by, and is looked at as it comes in. Vanilla goes on with a section's old counts until it is loaded
   anew; nobody will see the difference.
+- **Worked out once, of the tags of whoever asked first**, and wrong after a reload: `blocks/hives.cpp` `inhabits` (`#beehive_inhabitors`), `mobs/mob_hoglins.cpp` `repels_hoglins`. P1 makes them sets like the others.
+- **What P1 finds built:** the tables in place (`IN_PLACE` in `gen_live.py`), `base::LiveRows` for the patches, `Library::tables` to hang them in - the start and the switch put them there -, `Packs::take_over` for the facts of chunks, a number for each set of tags (`proto::Tags::number()`), and the client's frame.
 - **World generation keeps the tags it started with** until the server is started again (4.2).
 
 ### 3.5 The switch
@@ -487,7 +491,7 @@ the pack's wins; the order is overworld, nether, end, the others). Five of the s
 incendium): that part is worth more than new dimensions, and needs none of what follows but the preset table.
 
 - **The table.** `server/dimensions.hpp`'s rows are made at the start: 0, 1, 2 as now, a pack's from 3 on, in the order they were first seen (kept in `world.json` like
-  any number). `DimensionSet` of the branch `dims` is already how code walks "those there are"; its bits hold 32. `constexpr` users change by hand (some 105 lines).
+  any number). `DimensionSet` is already how code walks "those there are"; its bits hold 32. `constexpr` users change by hand (some 105 lines).
 - **How many.** A handle has two bits for it (`entity/store.hpp:75-78`: 24 for the slot, 27 for the generation, 2). W5 gives it eight of 64: 24, 32, 8. What bounds the number is what each takes - a thread, rings, memory -; more than W5 finds bearable, and sixteen at the least, are refused with a line in the log. No pack of the 105 brings more than two.
 - **Threads.** One each, as the three have. A dimension without players and forced chunks has nothing to tick and wakes twenty times a second to count; `dims` measured 70
   to 90 ms of processor time a minute for a whole idle server. Rings between two of the new ones are 64 KB, not 1 MB (`server/mail.hpp:117`), a reactor's port 1 MB, not 8
@@ -537,11 +541,9 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
                                    └── W5 dimensions   W6 attributes   W7 height
 ```
 
-- **P0 is built**, by one author alone, for it touches everything a little: each package finds a row for its reader, its part of the library, its registries and the oracle's frame. P2 and P4 are built on it.
-- **P1 and W0 beside each other,** then all in the third row at once: ten agents. W5 to W7 when W0 and W4 stand and `dims`, `engine`, `packs`, `loot`, `land` are merged;
-  they are three agents that must read each other's diffs. (Ten write at once; what they build goes by one lock, as in `groundwork`: the machine bears one wide build at a
-  time.)
-- Should fewer than ten run at once, the order is that of worth: P3, W1 with W2, P2, P5, P6, P4, W3, W4, P7.
+- **P0 is built**, by one author alone, for it touches everything a little: each package finds a row for its reader, its part of the library, its registries and the oracle's frame. P2, P3, P4 and most of P7 are built on it.
+- **P1 and W0 come next, beside each other,** then all in the third row, in any order. W5 to W7 when W0 and W4 stand; what those three change has to be read together.
+- What is left by its worth, in packs that are whole behind it: W1 with W2, P5, P6, W3, W4, the rest of P7.
 
 **Seams** (`src/server/packs/read/` has a file a kind, owned by one package):
 
@@ -553,7 +555,7 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
 | `Once::rows`: the rows of world generation's tables, by a base each | W0 and W1, W3 to W6 | each adds rows to its own tables only |
 | `worldgen/biomes.hpp`: a row a biome: climate, features, carvers, spawns, attributes, the client's tag | W3 owns; W4 reads the carvers, W6 the attributes, P6 sends the tag, P5 and P3 name biomes | read as one file by W3 |
 | `loot`'s evaluator (`loot_context.hpp`, `predicates.hpp`) | P3, P5 | used, not changed; what is missing is asked of whoever holds `loot` |
-| `worldgen::LooseTemplate` and `server/structures.hpp` | W1, W2, the branch `test` | W1 owns the type; `test` writes and saves templates; W2 changes the tag before either reads it |
+| `worldgen::LooseTemplate` and `server/structures.hpp` | W1, W2, `game-tests.md` | W1 owns the type; structure blocks and tests write and save templates; W2 changes the tag before either reads it |
 | `game.hpp`, `kinds.cpp`, `gen.py`, the generator of `registries.hpp` | nobody | a package that needs an edit there makes it as small as it can be |
 
 ### 6.2 How each is tested
@@ -571,7 +573,7 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
    `write_world(path, seed, pack, name, structures)` of `terrain_probe.py:112` writes a world's `level.dat` with a pack and a seed; `feature_probe.py` and
    `structure_probe.py` use it already and compare chunks block by block.
 5. **The corpus.** The 105 packs, fetched by a script into `.cache/packs/` (never committed, never run by us but on our own server; each has its licence). A tool starts
-   our server with each: it has to come up, name what it does not read, make 100 chunks, stop with code 0. Its table - whole, partly, refused - is what the wave is
+   our server with each: it has to come up, name what it does not read, make 100 chunks, stop with code 0. Its table - whole, partly, refused - is what all of this is
    measured by. Not in the gate: network and minutes.
 6. **Without packs nothing changes:** `bench` of what the package touched, `gen hash` the same, start and idle memory by `tools/idle_cost.py`.
 
@@ -583,7 +585,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - The jar's files in the program and `vanilla` a pack; numbers, `proto/registries.*`, `world.json`'s `registries`; the tables of 2.3 by a base and those of 2.5 in place; `Library` as parts; the switch; what a client is told, made as the server starts; `Reading`, `Record`, the oracle, `compare.py --pack`. Three kinds are read to see that it holds: paintings, what a wolf
   is one of, and enchantments but for what they do.
 
-**P1 Tags** · 2500 · risk high (breadth) · effort xhigh · behind P0
+**P1 Tags** · 2500 · risk high (breadth) · behind P0
 - *Scope.* 3.4 whole: `TagLoader` for all registries (the reader for functions' tags is there: `packs:server/packs/reader.cpp:124-149`), bitsets, `derive_tag_bits`, the
   hundred lists, physics' materials, equal tags apart, item facts, loaded chunks, the client's frame, names in commands and components, `tables_changed_by` for tables
   that name a changed tag, all tags of 2.5 written down.
@@ -602,7 +604,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
   be older than the reload: it is checked, not trusted. *Compared by.* A step beside `record_steps/recipes.py`: a pack with a recipe of each serializer, made on both
   servers, before and after a `/reload`.
 
-**P3 Advancements** · 2200 · risk middle · effort xhigh
+**P3 Advancements** · built (`docs/conventions/records.md`, "Of data packs")
 - *Scope.* Files to rows: tree, display, layout (`TreeNodePosition`: the client is told where each stands), requirements, criteria of all 58 triggers. A criterion whose
   conditions fit the rows gets rows; else its predicate is kept (way D) and `loot`'s evaluator asks it behind the same `heard()`. Rewards: experience, loot, recipes, and
   a function (`AdvancementRewards.grant`: the player as source, gamemaster, silent). `State` sized by the library: words and times in one block; trees as words. A reload
@@ -625,7 +627,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Order inside.* consumable and food, equippable, tool, damage_resistant, use_cooldown; then the rest. Each is a hand-over of its own. *Compared by.* `component_probe`
   (the codecs), `inventory_probe`, `mob_probe` and `swing_probe` with stacks that `/give` makes: no pack is needed.
 
-**P5 Enchantments and damage types** · 2500 · risk middle · effort xhigh
+**P5 Enchantments and damage types** · 2500 · risk middle
 - *Scope.* Way D: an enchantment of a pack has its effects as read, by the 31 components of `EnchantmentEffectComponents`; a word of bits says which components any such
   enchantment has, and each hook asks its bit ahead of the rows (3.3: where it is set, the evaluator answers for all of them). The hooks are the static functions of `EnchantmentHelper`, some 30 (`modifyDamage`, `doPostAttackEffects`,
   `runLocationChangedEffects`, ...). Values, conditions, 15 effects on an entity, 16 on a place, `run_function`, attributes; the enchanting table, anvil, loot and trades
@@ -636,7 +638,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Tested by* the oracle twice: the rows; and the general evaluator run over the jar's 43 has to give what the rows give, for every level and hook. *Compared by.* The
   pack `once` with an enchantment for each of the 31 components, used once each on both servers; a damage type with each scaling and message.
 
-**P6 What a login tells** · 1500 · risk low · effort high
+**P6 What a login tells** · 1500 · risk low
 - *Scope.* Readers for variants and their sounds (with `SpawnPrioritySelectors`: biome, structure, moon), paintings (size, `#placeable`), songs, instruments, trims,
   banner and pot patterns, archetypes, chat types, dialogs (with `show`), sounds written out by name; each parsed fully (5), used where the server uses it, told to the
   client. (Paintings and what a wolf is one of are read already, but for where a wolf comes.)
@@ -644,19 +646,19 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
   `world.entity.variant.*`, `PaintingVariant`, `JukeboxSong`, `Instrument`, `TrimPattern`, `BannerPattern`. *Compared by.* The pack `once`: `registry_data` entry by entry
   (6.4), what is spawned in each biome, a painting put up, a disc played.
 
-**P7 Trades and what is like them** · 700 · risk low · effort high
-- `villager_trade`, `trade_set` (with P1's tags of trades: `gen_trades.py` folded them), `trial_spawner`, `enchantment_provider`, `block_transformer`. *Owns.*
+**P7 Trades and what is like them** · risk low
+- Built: `villager_trade` and `trade_set` (`docs/conventions/trading.md`). Left: `trial_spawner`, `enchantment_provider`, `block_transformer`. *Owns.*
   `items/trades.*`, `blocks/trial_config.*`, `items/transformers.*`. `trade_rebalance` works then but for its feature flag. *Compared by.* The oracle, and the pack
   `once`: a farmer who sells what the pack says, a trial spawner of the pack's, a hoe of its own transformer.
 
-**W0 Widened** · 1500, mostly mechanical · risk middle (speed) · effort xhigh · beside P1
-- *Scope.* The 157 tables of `wg::`, `ft::`, `st::`, `tpl::`, `jg::` by a base (629 reads that stay as they are, 19 `std::size`s that do not). `struct Generation`. Sets
+**W0 Widened** · 1500, mostly mechanical · risk middle (speed) · beside P1
+- *Scope.* The 157 tables of `wg::`, `ft::`, `st::`, `tpl::`, `jg::` by a base (629 reads that stay as they are, 19 `std::size`s that do not); what is more than rows in `Once`. Sets
   of biomes, structures and sets of structures as words of run-time length; `kBiomeFeatures` with a stride; the structure's number in a chunk's box gets the seven bits
-  that `whole` leaves free (`world/chunk.hpp:156-167`): 32 768 structures, and a file of today reads the same. Presets, trees, rules made of `Generation`, not `static`.
+  that `whole` leaves free (`world/chunk.hpp:156-167`): 32 768 structures, and a file of today reads the same. Presets, trees, rules made of what is read, not `static`.
   Names with their namespace. `blocks/trees.cpp:110` by the dimension's own preset. The game's tables by biome (`spawning`, `mobs`) likewise.
 - *Owns.* `src/worldgen/*` until W1, W3 and W4 begin; `mobs/spawning.cpp`. *Done when.* `gen hash` is the same, `gen stages` within noise, `WorldgenWays` green.
 
-**W1 Structures** · 2800 · risk high · effort xhigh, with a second reader at max for the jigsaw part
+**W1 Structures** · 2800 · risk high
 - *Scope.* `structure`, `structure_set`, `template_pool`, `processor_list` read into rows; templates out of NBT (`StructureTemplate.load`): `template.cpp` reads a view
   that lies over the rows of the jar's, or over one that was loaded; all pool elements, processors, alias bindings; block entities and entities of a template, whose names
   and loot tables are packs'; tags of biomes for a structure; `/place` and `/locate` by full names; the world's `generated/` folder ahead of the packs.
@@ -670,20 +672,20 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Watch.* What a stranger's pools can grow to: vanilla's limits on size and reach, and a budget of pieces a start with a line in the log. *Compared by.*
   `structure_probe.py` with two of the corpus's packs and one of our own, block by block.
 
-**W2 Old templates** · 1200 · risk middle · effort high
+**W2 Old templates** · 1200 · risk middle
 - 4.5. *Owns.* `src/nbt/upgrade/*`: the walk, and a file of steps for blocks, one for block entities, items, entities. *Reads.* `DataFixers.addFixers`
   and the fixes from 1948 on that touch block states, block entities, items and entities. *Compared by.* The corpus's templates placed by
   `/place template` on both servers, each block and tag. It is also what an import of an older world would need, and what a stack in a pack's old NBT needs; those are not
   part of it.
 
-**W3 Features and biomes** · 3500 · risk high (size) · effort xhigh; may be two agents, features and biomes, if the seam `biomes.hpp` is written first
+**W3 Features and biomes** · 3500 · risk high (size); two pieces of work, features and biomes, if the seam `biomes.hpp` is written first
 - *Scope.* 58 features, 18 placement modifiers, 10 state providers, 16 block predicates, 10 rule tests to rows; `FeatureSorter`, its cycles named as vanilla names them;
   what stands where (4.4); biomes: climate, carvers, features, spawns and costs, effects, attributes, the client's tag; growers, bone meal and `/place feature` by the new
   rows; spawns of any type that has a mind.
 - *Owns.* `worldgen/{feature,tree,shape,survive,props}.*`, `mobs/spawning.cpp`, `spawn_rules.cpp`, `packs/read/{features,placed,providers,biomes}.cpp`. *Reads.*
   `FeatureSorter`, `levelgen.feature.*`, `levelgen.placement.*`, `BiomeGenerationSettings`, `MobSpawnSettings`. *Compared by.* `feature_probe.py` with a pack.
 
-**W4 Noise** · 3000 · risk high (bit for bit) · effort max
+**W4 Noise** · 3000 · risk high (bit for bit)
 - *Scope.* The compiler (4.3) with the samplers the jar does not use; noises, settings, routers, material rules and conditions, carvers by biome, the biome sources, the
   climate's tree (`Climate.RTree`), spawn targets; wider plans until most packs are on the quick way.
 - *Owns.* `worldgen/{density,cells,noise,material,climate,carver,terrain}.*`, a new `worldgen/compile.*`, `packs/read/{density,noise,settings,rules,carvers,sources}.cpp`.
@@ -691,16 +693,16 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Compared by.* The oracle against `kNodes`, `kClimate`, `kMaterialRules`; `terrain_probe.py` with a pack of our own that uses each new type, and with one of the corpus;
   `WorldgenWays` over a pack's preset: both ways the same.
 
-**W5 Dimensions** · 1800 · risk high (threads) · effort max · behind W4, `dims`, `engine`
+**W5 Dimensions** · 1800 · risk high (threads) · behind W4, `dims`, `engine`
 - *Scope.* 4.6. Files `dimension`, `dimension_type`, `world_preset`, `flat_level_generator_preset`; the table at run time; handles of 24, 32 and 8 bits; rings and ports
   by the set; threads by name (15 characters); saves, borders, clocks, forced chunks by dimension; portals; `/execute in`, suggestions; `elaine.json`'s switches for the
   nether and the end over all of it.
 - *Owns.* `server/dimensions.hpp`, `entity/store.hpp`'s handle, `server/mail.*`, `main.cpp`, `save/world_{info,setup}.*`. *Reads.* `WorldDimensions`, `LevelStem`,
   `MinecraftServer.createLevels`, `FlatLevelSource`.
-- *Compared by.* A probe with a flat, a noise and a void dimension of a pack; every scenario of `dims` and `engine` again with five dimensions; TSan is not in the gate,
-  so the hand-over of a player between seven threads is read by a second agent.
+- *Compared by.* A probe with a flat, a noise and a void dimension of a pack; every scenario of `dims` and `engine` again with five dimensions; ThreadSanitizer is not in the gate,
+  so the hand-over of a player between seven threads is read by somebody else as well.
 
-**W6 Attributes, timelines, clocks** · 900 · risk middle · effort xhigh · beside W5
+**W6 Attributes, timelines, clocks** · 900 · risk middle · beside W5
 - *Scope.* The 25 or so of 51 environment attributes that a server reads (`EnvironmentAttributeSystem`: dimension, then biome, then timelines, then weather), a value a
   dimension where nothing varies, asked by a table otherwise; timelines with their tracks and eases; clocks beyond two; the number and the condition
   `environment_attribute` that `loot` left out.
@@ -708,7 +710,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
   *Watch.* These are read by tick: the jar's answers stay what they are, constants and `clock.cpp`'s functions. *Compared by.* The pack `once` with a timeline of 200
   ticks that turns five attributes on and off, and a biome that says otherwise.
 
-**W7 Height** · 700 · risk middle (speed) · effort xhigh · behind W5
+**W7 Height** · 700 · risk middle (speed) · behind W5
 - 4.7. *Owns.* `world/chunk.hpp`, `chunk*.cpp`, `light*.cpp`, `section.cpp`, `gen_chunk.*`. 30 uses of `kMaxSections` in 16 files, the masks, heightmaps of 9 bits
   (`world/dimension.cpp:26-35`: 10 from 512 blocks on), the light's queue. *Done when.* `bench` of light, chunk and tick within noise; a client in a world of 576 blocks
   digs at the top and at the bottom; `terrain_probe.py` and a light probe there, against vanilla.

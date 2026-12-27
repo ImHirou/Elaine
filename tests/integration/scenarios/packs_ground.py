@@ -261,6 +261,7 @@ def packs_ground_a_reload_is_in_force_everywhere_at_once(srv: Server):
     Meanwhile command blocks of the nether and of the end want the overworld with every tick: a reload finds them in the middle of that."""
     a = _packs_op(srv)
     there, chest, beat = ("overworld", "the_nether", "the_end"), "8 100 8", "9 100 8"
+    run_command(a, "gamerule minecraft:command_block_output false")
 
     def put(d: str, block: str) -> None:
         """...where the chunk is there, which a worker has to make first."""
