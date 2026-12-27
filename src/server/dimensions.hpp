@@ -45,7 +45,7 @@ struct DimensionRow {
 
 inline constexpr DimensionRow kDimensions[] = {
     {"minecraft:overworld", "overworld", "tick-overworld", proto::reg::dimension_type::kOverworld, DimensionRow::kWorld, 0, 0, 0},
-    // (The presets are worldgen::settings::preset's kNether and kEnd - Game's constructor looks; the sea levels
+    // (The presets are worldgen::settings::preset's kNether and kEnd - game.cpp holds them to that; the sea levels
     // of the void are their noise settings': data/minecraft/worldgen/noise_settings/{nether,end}.json.)
     {"minecraft:the_nether", "the_nether", "tick-the_nether", proto::reg::dimension_type::kTheNether, DimensionRow::kOwn, 1,
      static_cast<u16>(proto::reg::worldgen_biome::kNetherWastes), 32},

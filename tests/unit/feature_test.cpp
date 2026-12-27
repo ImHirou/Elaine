@@ -195,7 +195,7 @@ TEST(WorldgenFeature, StateSetsAreVanillasPredicates) {
         const std::string_view source = ft::kStateSetSources[set];
         const auto found = vanilla.find(fnv_bytes(source.data(), source.size()));
         ASSERT_NE(found, vanilla.end()) << "vanilla has no predicate written " << source;
-        EXPECT_EQ(fnv_bytes(ft::kStateSets + usize{set} * ft::kStateSetBytes, ft::kStateSetBytes), found->second)
+        EXPECT_EQ(fnv_bytes(&ft::kStateSets[usize{set} * ft::kStateSetBytes], ft::kStateSetBytes), found->second)
             << "the block states of " << source;
     }
 }

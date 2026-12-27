@@ -155,15 +155,33 @@ struct RandomCounts {
 // far as it lies in the chunk. Which list that is, is the tables' to say (proto::gen::spawning::kOverrides); which boxes a
 // chunk has, whoever made it (worldgen/spawn_boxes.hpp). They are in the order of their structures.
 struct StructureBox {
-    u8 structure;  // its place in vanilla's registry (worldgen::structure_name)
-    u8 whole;      // 0: a piece's box; 1: the one around all the pieces of a start (StructureStart.getBoundingBox)
-    u8 x, z;       // the first block within the chunk | the last << 4
-    i16 y0, y1;    // the lowest block and the highest
+    // Which structure's, and which box: a chunk's file has these eight bytes as they are, and those written before there were
+    // more structures than a byte counts have the number's low bits first, then this one: 0: a piece's box; 1: the one around all
+    // the pieces of a start (StructureStart.getBoundingBox). The rest of the number is behind it.
+    u16 of;
+    u8 x, z;     // the first block within the chunk | the last << 4
+    i16 y0, y1;  // the lowest block and the highest
+
+    static constexpr u32 kMostStructures = 1u << 15;
+
+    StructureBox() = default;
+    constexpr StructureBox(u32 structure, bool whole, u8 across_x, u8 across_z, i16 low, i16 high)
+        : of(bits_of(structure, whole)), x(across_x), z(across_z), y0(low), y1(high) {}
+
+    // Its place in the registry (worldgen::structure_name).
+    constexpr u32 structure() const { return (of & 0xFFu) | (of >> 9u) << 8; }
+    constexpr bool whole() const { return (of >> 8 & 1) != 0; }
+    void set_structure(u32 structure) { of = bits_of(structure, whole()); }
 
     bool contains(u32 bx, i32 y, u32 bz) const {  // (a block of the chunk, by its place in it)
         return bx >= (x & 15u) && bx <= x >> 4 && bz >= (z & 15u) && bz <= z >> 4 && y >= y0 && y <= y1;
     }
     bool operator==(const StructureBox&) const = default;
+
+  private:
+    static constexpr u16 bits_of(u32 structure, bool whole) {
+        return static_cast<u16>((structure & 0xFF) | (whole ? 1u << 8 : 0u) | (structure >> 8) << 9);
+    }
 };
 static_assert(sizeof(StructureBox) == 8);
 

@@ -565,7 +565,8 @@ Noises::Noises(i64 seed, u32 preset_id) {
     layers_.resize(std::size(wg::kNoiseLayers) + kBlended);
     // Noises.instantiate -> NormalNoise.create: a source by the noise's name, two factories forked
     // from it, and each octave's two generators from the octave's name - one of either factory.
-    for (u32 id = 0; id < wg::noise::kCount; ++id) {
+    noises_.resize(std::size(wg::kNoises));
+    for (u32 id = 0; id < noises_.size(); ++id) {
         const wg::Noise& n = wg::kNoises[id];
         Layer* layers = &layers_[n.first_layer];
         for (u32 i = 0; i < n.layers; ++i) {

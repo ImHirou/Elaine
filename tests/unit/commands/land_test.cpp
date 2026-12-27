@@ -182,8 +182,7 @@ TEST(LocateBiome, IsTheFirstOfTheSpiralThatHasIt) {
     worldgen::NoiseGenerator generator(20261226);
     const auto found = [&](std::string_view biome, i32 x, i32 y, i32 z) {
         worldgen::BiomeSearch s;
-        const u32 id = world::find_biome(biome);
-        s.wanted[id >> 6] |= u64{1} << (id & 63);
+        s.wanted.set(world::find_biome(biome));
         s.x = x, s.y = y, s.z = z;
         while (!s.done) generator.locate_biome(s);
         return s;
@@ -200,7 +199,7 @@ TEST(LocateBiome, IsTheFirstOfTheSpiralThatHasIt) {
         while (!there && spiral.next()) {
             for (const i32 y : {70, 134, 6, 198, -58, 262}) {
                 const i32 bx = 100 + spiral.x * 32, bz = -300 + spiral.z * 32;
-                if (worldgen::biome_by_value(sampler, generator.world().preset(), bx >> 2, y >> 2, bz >> 2, last) != s.biome)
+                if (worldgen::biome_by_value(sampler, generator.world().generation(), bx >> 2, y >> 2, bz >> 2, last) != s.biome)
                     continue;
                 EXPECT_EQ((std::vector<i32>{s.at[0], s.at[1], s.at[2]}), (std::vector<i32>{bx, y, bz})) << biome;
                 there = true;

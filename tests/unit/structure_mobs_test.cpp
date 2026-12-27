@@ -41,7 +41,7 @@ struct Nine {
             c.sections_count = 24;
             for (u32 s = 0; s < 24; ++s) c.sections[s].fill(c.alloc, world::kAir);
             std::fill(std::begin(c.cells), std::end(c.cells), static_cast<u16>(biome));
-            c.biomes_present[biome >> 6] |= 1ull << (biome & 63);
+            c.biomes_present.set(biome);
             prime_heightmaps(c, (1u << world::heightmap::kCount) - 1);
             chunks[i] = &c;
         }
@@ -412,7 +412,7 @@ TEST(StructureMobs, ACamelIsTameSinceItWasPutThere) {
 TEST(StructureMobs, WhoWasPutThereBeforeIsFinalizedAsTheChunkIsRead) {
     const NoiseWorld noise{1};
     Sampler sampler(noise.noises());
-    StartClimate climate{sampler, noise.preset()};
+    StartClimate climate{sampler, noise.generation()};
     const auto begun = [&] { return noise.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(kX, 0, kZ); };
     WorldRandom random = begun(), source = begun();
     base::ByteBuf out;

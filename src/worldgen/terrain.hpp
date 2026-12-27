@@ -5,8 +5,8 @@
 //
 // Three things take part, as in vanilla:
 //   NoiseWorld  what a dimension has one of: the preset it is made by (the overworld's noise
-//               settings, the nether's, the end's), its noises and the random sources its parts
-//               draw from (RandomState)
+//               settings, the nether's, the end's) and what follows from its rows (Generation), its
+//               noises and the random sources its parts draw from (RandomState)
 //   NoiseChunk  what one chunk's making has: a context for the density functions, with its
 //               caches, and the chunk's aquifer (NoiseChunk)
 //   Terrain     the chunk as it is while it is made: blocks, the two heightmaps generation goes
@@ -18,16 +18,17 @@
 
 #include "worldgen/aquifer.hpp"
 #include "worldgen/cells.hpp"
+#include "worldgen/generation.hpp"
 
 namespace worldgen {
 
 namespace settings = proto::gen::worldgen;  // (the presets, the blocks and biomes vanilla's code names)
 
-// The preset by its name ("nether": noise_settings/nether.json); preset::kCount: there is none.
-constexpr u32 preset_named(std::string_view name) {
-    for (u32 i = 0; i < settings::preset::kCount; ++i)
+// The preset by its name ("nether": noise_settings/nether.json). ~0u: there is none.
+inline u32 preset_named(std::string_view name) {
+    for (u32 i = 0; i < std::size(settings::kPresets); ++i)
         if (settings::kPresets[i].name == name) return i;
-    return settings::preset::kCount;
+    return ~0u;
 }
 
 class NoiseWorld {
@@ -38,7 +39,11 @@ class NoiseWorld {
     // The seed as clients are told it, and as the biome of a block is zoomed by (BiomeManager).
     i64 zoom_seed() const { return zoom_seed_; }
     const settings::Preset& preset() const { return *preset_; }
-    u32 preset_id() const { return static_cast<u32>(preset_ - settings::kPresets); }
+    u32 preset_id() const { return static_cast<u32>(preset_ - settings::kPresets.data()); }
+    // What has been worked out of the preset's rows.
+    const Generation& generation() const { return *generation_; }
+    // No other world has it, nor will: what a thread keeps of a world it keeps by this. (Its address the next one may have.)
+    u64 number() const { return number_; }
     // NoiseSettings: where the noise is - what the terrain is made in (WorldGenerationContext's
     // getMinGenY and getGenDepth: the noise never reaches beyond the dimension).
     i32 min_y() const { return preset_->min_y; }
@@ -66,9 +71,11 @@ class NoiseWorld {
 
   private:
     i64 seed_, zoom_seed_;
-    const settings::Preset* preset_;
+    u64 number_;
+    std::shared_ptr<const Generation> generation_;
+    const settings::Preset* preset_;  // (the generation's)
     Noises noises_;
-    WorldPositional randoms_[settings::random_name::kCount];
+    std::vector<WorldPositional> randoms_;  // by proto::gen::worldgen::kRandomNames
     u16 clay_bands_[192];
     CellPlans cells_;
     bool one_climate_ = false;

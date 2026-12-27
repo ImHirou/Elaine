@@ -254,7 +254,7 @@ struct ClassCode<Feline> {
         const world::Chunk* c = g.world_.find(at.x >> 4, at.z >> 4);
         if (!c) return false;
         for (const world::StructureBox& box : world::boxes_of(*c))
-            if (!box.whole && base::among(cats::kBlackIn, box.structure) &&
+            if (!box.whole() && base::among(cats::kBlackIn, box.structure()) &&
                 box.contains(static_cast<u32>(at.x & 15), at.y, static_cast<u32>(at.z & 15)))
                 return true;
         return false;

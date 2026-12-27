@@ -2,7 +2,6 @@
 #include "worldgen/generator.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <limits>
 #include <memory>
 
@@ -31,9 +30,7 @@ namespace {
 // the terrain while it is made. Kept between chunks: nothing is allocated for the second chunk a
 // thread makes.
 struct Work {
-    const NoiseWorld* world;
-    i64 seed;  // ...and which it is: once it is gone another may be given its address (a test's)
-    u32 preset;
+    u64 world;  // NoiseWorld::number
     Sampler biomes, terrain_sampler, uncached;
     // What starts in a chunk asks the climate through one context (ChunkGenerator.createStructures);
     // the search for a stronghold's place has its own, and may come between two such questions.
@@ -51,9 +48,7 @@ struct Work {
     u16 biome[Terrain::kMaxSections * 64];
 
     explicit Work(const NoiseWorld& w)
-        : world(&w),
-          seed(w.seed()),
-          preset(w.preset_id()),
+        : world(w.number()),
           biomes(w.noises()),
           terrain_sampler(w.noises()),
           uncached(w.noises(), false),
@@ -64,15 +59,14 @@ struct Work {
 
 Work& work_for(const NoiseWorld& world) {
     thread_local std::unique_ptr<Work> work;
-    if (!work || work->world != &world || work->seed != world.seed() || work->preset != world.preset_id())
-        work = std::make_unique<Work>(world);
+    if (!work || work->world != world.number()) work = std::make_unique<Work>(world);
     return *work;
 }
 
 // The chunks (cx, cz) .. `chunks` a side are made next, from here on.
 void begin_area(Work& w, const NoiseWorld& world, i32 cx, i32 cz, i32 chunks) {
     w.biomes.reset();
-    w.columns.begin(w.biomes, world.preset(), cx, cz, chunks, world.level_min_y(), world.level_sections());
+    w.columns.begin(w.biomes, world.generation(), cx, cz, chunks, world.level_min_y(), world.level_sections());
     w.area.begin(world, w.terrain_sampler, cx, cz, chunks);
     w.carvers.begin(world, cx, cz, chunks);
 }
@@ -86,7 +80,7 @@ Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Be
     NoiseChunk chunk(world, w.terrain_sampler, cx, cz, beard, &w.area);
     fill_from_noise(chunk, t);
     build_surface(world, chunk, w.grid, t);
-    CarverBiomes carver_biomes{w.uncached, world.preset(), kNoLeaf, world.one_climate() ? &w.grid : nullptr};
+    CarverBiomes carver_biomes{w.uncached, world.generation(), kNoLeaf, world.one_climate() ? &w.grid : nullptr};
     carve(world, chunk, w.carvers, carver_biomes, w.mask, t);
     return t;
 }
@@ -106,7 +100,7 @@ namespace {
 void chunk_starts(Work& w, const NoiseWorld& world, const StructurePlacements& placements, i32 cx, i32 cz, StartsBuilder& made) {
     // One climate sampler for everything the chunk tries.
     w.starts.reset();
-    StartClimate climate{w.starts, world.preset()};
+    StartClimate climate{w.starts, world.generation()};
     StartContext chunk{world, placements, climate, w.column, cx, cz, made};
     create_structures(
         placements, world.seed(), cx, cz, w.rings,
@@ -142,24 +136,25 @@ void NoiseGenerator::locate(Search& search) {
     // ChunkGenerator.getStructureGeneratingAt: the start of one of `structures` in a chunk the set's
     // placement picked (at most one structure of a set starts in a chunk), named by the block the
     // placement gives for the chunk (StructurePlacement.getLocatePos).
-    const auto start_at = [&](u32 set, u64 structures, ChunkAt chunk) {
+    const auto start_at = [&](u32 set, const base::Bits& structures, ChunkAt chunk) {
         Found found;
         if (!placements_.is_structure_chunk(set, chunk.x, chunk.z, w.rings)) return found;
         // StructureCheck.canCreateStructure: whether one of them has a place to start at there at all -
         // which most chunks answer with a look at the climate, where the chunk's starts are a village built.
         bool could = false;
-        for (u64 left = structures; left != 0 && !could; left &= left - 1) {
+        structures.each([&](u32 structure) {
+            if (could) return;
             made.clear();
             w.starts.reset();
-            StartClimate climate{w.starts, world_.preset()};
+            StartClimate climate{w.starts, world_.generation()};
             StartContext asked{world_, placements_, climate, w.column, chunk.x, chunk.z, made, true};
-            could = make_start(asked, static_cast<u32>(std::countr_zero(left)));
-        }
+            could = make_start(asked, structure);
+        });
         if (!could) return found;
         made.clear();
         chunk_starts(w, world_, placements_, chunk.x, chunk.z, made);
         for (const Start& s : made.starts()) {
-            if (!(structures >> s.structure & 1)) continue;
+            if (!structures.has(s.structure)) continue;
             // "if (createReference && !tryAddReference(structureManager, start)) continue"
             if (search.skip_known && known({s.structure, chunk.x, chunk.z})) continue;
             const i32* offset = st::kSets[set].locate;
@@ -204,14 +199,14 @@ void NoiseGenerator::locate(Search& search) {
                   start_z = map_center(search.at[2], search.zoom) / scale - 64;
         const i64 zoom_seed = obfuscate_seed(world_.seed());
         w.starts.reset();
-        StartClimate climate{w.starts, world_.preset()};
+        StartClimate climate{w.starts, world_.generation()};
         search.watery.resize(128 * 128);
         for (i32 row = 0; row < 128; ++row)
             for (i32 column = 0; column < 128; ++column) {
                 const QuartCell cell =
                     zoom_cell(zoom_seed, (start_x + column) * scale, world_.sea_level(), (start_z + row) * scale);
                 const u16 biome = climate.biome(cell.x, cell.y, cell.z);
-                search.watery[static_cast<usize>(row * 128 + column)] = (st::kWaterOnMapOutlines[biome >> 6] >> (biome & 63)) & 1;
+                search.watery[static_cast<usize>(row * 128 + column)] = base::BitView(st::kWaterOnMapOutlines).has(biome);
             }
         search.done = true;
         return;
@@ -222,24 +217,24 @@ void NoiseGenerator::locate(Search& search) {
         // begins at - a start of the wanted whose box holds it, among those the block's chunk refers to
         // (starts no further than eight chunks). It is a map's from now on, though no map leads to it.
         if (search.skip_known) {
-            u64 wanted = 0;
-            for (const u16 structure : search.wanted) wanted |= u64{1} << structure;
+            base::Bits wanted;
+            for (const u16 structure : search.wanted) wanted.set(structure);
             const i32 cx = search.x >> 4, cz = search.z >> 4;
             for (i32 z = cz - 8; z <= cz + 8 && !search.inside; ++z)
                 for (i32 x = cx - 8; x <= cx + 8 && !search.inside; ++x) {
                     bool starts = false;
-                    for (u32 set = 0; set < st::kSetCount && !starts; ++set) {
+                    for (u32 set = 0; set < std::size(st::kSets) && !starts; ++set) {
                         const st::Set& s = st::kSets[set];
                         bool has = false;
                         for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e)
-                            has |= (wanted >> st::kEntries[e].structure & 1) != 0;
+                            has |= wanted.has(st::kEntries[e].structure);
                         starts = has && placements_.possible(set) && placements_.is_structure_chunk(set, x, z, w.rings);
                     }
                     if (!starts) continue;
                     made.clear();
                     chunk_starts(w, world_, placements_, x, z, made);
                     for (const Start& s : made.starts()) {
-                        if (!(wanted >> s.structure & 1) || !s.box.contains(search.x, search.y, search.z)) continue;
+                        if (!wanted.has(s.structure) || !s.box.contains(search.x, search.y, search.z)) continue;
                         search.inside = true;
                         search.here = {s.structure, x, z};
                         if (!known(search.here))
@@ -251,11 +246,10 @@ void NoiseGenerator::locate(Search& search) {
         // The placements of the wanted structures (ChunkGeneratorStructureState.getPlacementsForStructure:
         // of a structure with no biome of this world, none), each with the structures asked of it.
         u32 rings = ~0u;
-        u64 ring_structures = 0;
+        base::Bits ring_structures;
         for (const u16 structure : search.wanted) {
-            const u64* biomes = placements_.biomes(structure);
-            if (!((biomes[0] & world_.preset().biomes[0]) | (biomes[1] & world_.preset().biomes[1]))) continue;
-            for (u32 set = 0; set < st::kSetCount; ++set) {
+            if (!placements_.biomes(structure).meets(world_.preset().biomes)) continue;
+            for (u32 set = 0; set < std::size(st::kSets); ++set) {
                 const st::Set& s = st::kSets[set];
                 bool has = false;
                 for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e)
@@ -263,13 +257,13 @@ void NoiseGenerator::locate(Search& search) {
                 if (!has || !placements_.possible(set)) continue;
                 if (s.rings) {
                     rings = set;
-                    ring_structures |= u64{1} << structure;
+                    ring_structures.set(structure);
                     continue;
                 }
                 auto scan = search.spread.begin();
                 while (scan != search.spread.end() && scan->set != set) ++scan;
-                if (scan == search.spread.end()) scan = search.spread.insert(scan, {static_cast<u16>(set), 0});
-                scan->structures |= u64{1} << structure;
+                if (scan == search.spread.end()) scan = search.spread.insert(scan, {static_cast<u16>(set), {}});
+                scan->structures.set(structure);
             }
         }
         if (rings != ~0u) {
@@ -319,8 +313,9 @@ void NoiseGenerator::locate(Search& search) {
 
 void NoiseGenerator::locate_biome(BiomeSearch& search) {
     // "possibleBiomes().stream().filter(allowed)": of the source's own.
-    const u64 candidates[2] = {search.wanted[0] & world_.preset().biomes[0], search.wanted[1] & world_.preset().biomes[1]};
-    if (!(candidates[0] | candidates[1])) {
+    base::Bits candidates = search.wanted;
+    candidates.keep(world_.preset().biomes);
+    if (!candidates.any()) {
         search.done = true;
         return;
     }
@@ -336,8 +331,8 @@ void NoiseGenerator::locate_biome(BiomeSearch& search) {
         }
         const i32 x = search.x + search.spiral.x * BiomeSearch::kAcross, z = search.z + search.spiral.z * BiomeSearch::kAcross;
         out_from_origin(search.y, low, high, BiomeSearch::kUp, [&](i32 y) {
-            const u16 biome = biome_by_value(w.starts, world_.preset(), x >> 2, y >> 2, z >> 2, search.last);
-            if (!(candidates[biome >> 6] >> (biome & 63) & 1)) return true;
+            const u16 biome = biome_by_value(w.starts, world_.generation(), x >> 2, y >> 2, z >> 2, search.last);
+            if (!candidates.has(biome)) return true;
             search.at[0] = x, search.at[1] = y, search.at[2] = z;
             search.biome = biome;
             search.done = search.found = true;
@@ -391,8 +386,9 @@ void base_of(Work& w, const NoiseWorld& world, bool structures, i32 cx, i32 cz, 
     out.decorated = false;
     for (u32 si = 0; si < sections; ++si) out.sections[si].assign(out.alloc, &t.blocks[si * 4096]);
     std::copy_n(w.biome, sections * 64, out.cells);
-    out.biomes_present[0] = out.biomes_present[1] = 0;
-    for (u32 i = 0; i < sections * 64; ++i) out.biomes_present[w.biome[i] >> 6] |= u64{1} << (w.biome[i] & 63);
+    out.biomes_present.clear(std::size(wg::kBiomeTemperature));
+    u64* const present = out.biomes_present.words();
+    for (u32 i = 0; i < sections * 64; ++i) present[w.biome[i] >> 6] |= u64{1} << (w.biome[i] & 63);
 
     // The two heightmaps the terrain was made by stay as they are; the four a chunk keeps are
     // counted now, each column from the top down to the first block that counts for it.
@@ -477,7 +473,7 @@ void NoiseGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 
 void NoiseGenerator::finalize_entities(const world::Chunk& c, std::span<const u8> records, base::ByteBuf& out) {
     Work& w = work_for(world_);
     w.starts.reset();
-    StartClimate climate{w.starts, world_.preset()};
+    StartClimate climate{w.starts, world_.generation()};
     WorldRandom random = world_.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(c.x * 16, 0, c.z * 16);
     base::ByteBuf made;
     for (const u8 *p = records.data(), *end = p + records.size(); p != end;) {  // (whole records: load_chunk made them)
@@ -513,10 +509,8 @@ bool keeps_spawn_boxes_of(const st::Set& set) {
 // twice. And a square of these is less work: what starts in the one or two of its chunks where such a structure may.
 struct BoxedSquares {
     struct Square {
-        u64 used = 0;  // by which question last; 0: it is none
-        i64 seed = 0;
-        u32 preset = 0;
-        u64 structures = 0;  // StructurePlacements::enabled
+        u64 used = 0;   // by which question last; 0: it is none
+        u64 world = 0;  // NoiseWorld::number: a generator's own, and so its structures'
         std::unique_ptr<world::GenStarts> starts;
     };
     Square kept[64];
@@ -529,8 +523,7 @@ const world::GenStarts* boxed_starts(BoxedSquares& squares, const NoiseWorld& wo
                                      i32 sx, i32 sz) {
     BoxedSquares::Square* to = &squares.kept[0];
     for (BoxedSquares::Square& s : squares.kept) {
-        if (s.used && s.starts->sx == sx && s.starts->sz == sz && s.seed == world.seed() && s.preset == world.preset_id() &&
-            s.structures == placements.enabled()) {
+        if (s.used && s.starts->sx == sx && s.starts->sz == sz && s.world == world.number()) {
             s.used = squares.asked;
             return s.starts.get();
         }
@@ -542,13 +535,12 @@ const world::GenStarts* boxed_starts(BoxedSquares& squares, const NoiseWorld& wo
         for (i32 z = 0; z < 1 << world::kStartsShift; ++z) {
             const i32 cx = (sx << world::kStartsShift) + x, cz = (sz << world::kStartsShift) + z;
             bool may = false;
-            for (u32 set = 0; set < st::kSetCount && !may; ++set)
+            for (u32 set = 0; set < std::size(st::kSets) && !may; ++set)
                 may = keeps_spawn_boxes_of(st::kSets[set]) && placements.possible(set) &&
                       placements.is_structure_chunk(set, cx, cz, w.rings);
             if (may) chunk_starts(w, world, placements, cx, cz, made);
         }
-    *to = {squares.asked, world.seed(), world.preset_id(), placements.enabled(),
-           std::make_unique<world::GenStarts>(world::GenStarts{sx, sz, {}})};
+    *to = {squares.asked, world.number(), std::make_unique<world::GenStarts>(world::GenStarts{sx, sz, {}})};
     if (!made.empty()) to->starts->bytes = made.finish();
     return to->starts.get();
 }
@@ -585,12 +577,12 @@ bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<wor
     spawn_boxes(references, notes, c.x, c.z, out, false);
     if (c.boxes_known) {
         std::erase_if(out, [&](const world::StructureBox& b) {
-            return says_what_spawns(b.structure) || std::any_of(known.begin(), known.end(), [&](const world::StructureBox& k) {
-                       return k.structure == b.structure;
+            return says_what_spawns(b.structure()) || std::any_of(known.begin(), known.end(), [&](const world::StructureBox& k) {
+                       return k.structure() == b.structure();
                    });
         });
         out.insert(out.end(), known.begin(), known.end());
-        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.structure < b.structure; });
+        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.structure() < b.structure(); });
     }
     return true;
 }

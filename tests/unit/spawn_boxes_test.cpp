@@ -106,7 +106,7 @@ TEST_P(SpawnBoxes, AChunkAnswersAsTheStartsDo) {
             ASSERT_TRUE(gen.find_structure_boxes(*chunk, again));  // (of a hut without a floor: where it started)
             EXPECT_EQ(again, boxes) << cx << ", " << cz;
             EXPECT_TRUE(std::is_sorted(boxes.begin(), boxes.end(),
-                                       [](const auto& a, const auto& b) { return a.structure < b.structure; }));
+                                       [](const auto& a, const auto& b) { return a.structure() < b.structure(); }));
             std::vector<Box> asked;
             for (const References::Of& of : references.list) {
                 asked.push_back(of.start->box);
@@ -180,7 +180,7 @@ TEST_P(PieceBoxes, AChunkKnowsWhoIsInAPiece) {
                                 const bool want = in_a_piece(x, y, z);
                                 ASSERT_EQ(std::any_of(boxes.begin(), boxes.end(),
                                                       [&](const world::StructureBox& b) {
-                                                          return b.whole == 0 && b.structure == structure &&
+                                                          return !b.whole() && b.structure() == structure &&
                                                                  b.contains(static_cast<u32>(x) & 15, y,
                                                                             static_cast<u32>(z) & 15);
                                                       }),
@@ -213,8 +213,8 @@ TEST(SpawnBoxesOf, WhatAChunkKnowsStays) {
     std::vector<world::StructureBox> all, more;
     ASSERT_TRUE(gen.find_structure_boxes(*chunk, all));
     ASSERT_FALSE(all.empty());
-    EXPECT_TRUE(std::all_of(all.begin(), all.end(), [&](const auto& b) { return b.structure == hold; }));
-    world::StructureBox known[] = {{static_cast<u8>(hut), 0, 1 | 7 << 4, 2 | 10 << 4, 64, 70}};
+    EXPECT_TRUE(std::all_of(all.begin(), all.end(), [&](const auto& b) { return b.structure() == hold; }));
+    world::StructureBox known[] = {{hut, 0, 1 | 7 << 4, 2 | 10 << 4, 64, 70}};
     chunk->structure_boxes = {sizeof known, reinterpret_cast<u8*>(known)};
     chunk->boxes_known = true;
     ASSERT_TRUE(gen.find_structure_boxes(*chunk, more));
@@ -330,8 +330,8 @@ TEST(SpawnBoxesOf, AHutAreWhereItWasPut) {
     world::GenChunk& made = *area[1 + 1 * 4];
     ASSERT_EQ(made.structure_boxes.size(), 1u);
     const world::StructureBox box = made.structure_boxes[0];
-    EXPECT_EQ(box.structure, find_structure("swamp_hut"));
-    EXPECT_EQ(box.whole, 0);
+    EXPECT_EQ(box.structure(), find_structure("swamp_hut"));
+    EXPECT_FALSE(box.whole());
     EXPECT_EQ(box.y1 - box.y0, 6);
     nbt::Doc witch;
     ASSERT_GT(made.entities.size(), 4u);
@@ -409,7 +409,7 @@ TEST_P(GroundBoxes, AreWhereThePieceStands) {
     u32 boxes = 0, top = 0, in = 0, top_at = 0;
     for (const u32 i : {5u, 6u, 9u, 10u}) {
         const world::GenChunk& c = *made.area[i];
-        for (const world::StructureBox& b : c.structure_boxes) boxes += b.structure == structure && !b.whole;
+        for (const world::StructureBox& b : c.structure_boxes) boxes += b.structure() == structure && !b.whole();
         for (u32 at = 0; at < c.sections_count * 4096u; ++at) {
             const world::Section& s = c.sections[at >> 12];
             const u16 state = s.uniform() ? s.single : s.get(at & 4095);
@@ -422,7 +422,7 @@ TEST_P(GroundBoxes, AreWhereThePieceStands) {
     const i32 y = static_cast<i32>(top) - 64;
     EXPECT_TRUE(std::ranges::any_of(
         c.structure_boxes,
-        [&](const world::StructureBox& b) { return b.structure == structure && b.contains(top_at & 15, y, top_at >> 4); }))
+        [&](const world::StructureBox& b) { return b.structure() == structure && b.contains(top_at & 15, y, top_at >> 4); }))
         << (top_at & 15) << ", " << y << ", " << (top_at >> 4) << " of a chunk whose boxes are " << shown(c.structure_boxes);
     EXPECT_GT(boxes, 0u);
 }
@@ -502,8 +502,8 @@ TEST(SpawnBoxesOf, AChunkAreCutToItAndKeptOnce) {
     const Box around{-40, 40, 40, 0, 80, 80};
     add_spawn_boxes(fortress, std::vector<Box>{corridor}, around, -2, 3, out);
     ASSERT_EQ(out.size(), 2u);
-    EXPECT_EQ(out[0].whole, 0);
-    EXPECT_EQ(out[1], (world::StructureBox{static_cast<u8>(fortress), 1, 0 | 15 << 4, 0 | 15 << 4, 40, 80}));
+    EXPECT_FALSE(out[0].whole());
+    EXPECT_EQ(out[1], (world::StructureBox{fortress, 1, 0 | 15 << 4, 0 | 15 << 4, 40, 80}));
     // StructureStart.getBoundingBox: twelve blocks more each way where the ground gives way (an outpost, an ancient city).
     const std::vector<Box> two{{0, 60, 0, 5, 70, 5}, {4, 62, 4, 9, 75, 20}};
     EXPECT_EQ(box_around(fortress, two), (Box{0, 60, 0, 9, 75, 20}));

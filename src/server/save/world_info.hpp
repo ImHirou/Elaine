@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "server/clock.hpp"
@@ -156,12 +157,11 @@ struct WorldInfo {
     // client zooms biomes with. A world has one from the day it is made: `level-seed`, or a
     // random one; an imported world has vanilla's.
     i64 seed = 0;
-    // The structures a world of terrain has - the overworld's, the nether's and the end's - a bit each
-    // (worldgen/structure.hpp): the ones this
-    // server made when the world was made (`generate-structures`), and those ever after - a
+    // The structures a world of terrain has - the overworld's, the nether's and the end's (worldgen/structure.hpp): the ones
+    // this server made when the world was made (`generate-structures`), and those ever after - a
     // structure that came to the server later would end at the edge of what was there before it.
     // None in a world from before there were any.
-    u64 structures = 0;
+    base::Bits structures;
     WorldSpawn spawn;  // as the world was opened with it
     // Where the world's spawn is, if that is a dimension this server leaves out: `spawn` is none then, and the overworld says
     // where it begins. world.json has this one until somebody sets another.

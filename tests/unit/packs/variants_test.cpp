@@ -37,8 +37,7 @@ constexpr u32 kNowhere = ~0u;
 struct Structures {
     std::vector<std::string> all;
     Structures() {
-        for (u32 i = 0; i < worldgen::structure_count(); ++i)
-            all.push_back("minecraft:" + std::string(worldgen::structure_name(i)));
+        for (u32 i = 0; i < worldgen::structure_count(); ++i) all.emplace_back(worldgen::structure_name(i));
     }
     auto begin() const { return all.begin(); }
     auto end() const { return all.end(); }
@@ -232,7 +231,7 @@ TEST_F(PackVariants, AStructureIsFoundThoughNoFileOfOneIsTaken) {
     {
         const Numbers numbers;
         for (u32 i = 0; i < worldgen::structure_count(); ++i)
-            EXPECT_EQ(numbers.of("worldgen/structure").name(i), "minecraft:" + std::string(worldgen::structure_name(i)));
+            EXPECT_EQ(numbers.of("worldgen/structure").name(i), worldgen::structure_name(i));
         Problems problems(files);
         read_variants(Reading{files, numbers, problems, {}}, made);
         for (const Problems::Wrong& w : problems.all()) ADD_FAILURE() << w.id << ": " << w.what;

@@ -16,10 +16,10 @@ namespace worldgen {
 
 class NoiseGenerator final : public world::ChunkGenerator {
   public:
-    // `structures`: the structures the world has, a bit each (worldgen/structure.hpp) - of which
+    // `structures`: the structures the world has (worldgen/structure.hpp) - of which
     // it gets the ones src/worldgen makes. None: a world without structures.
-    explicit NoiseGenerator(i64 seed, u64 structures = 0, u32 preset = settings::preset::kOverworld)
-        : world_(seed, preset), placements_(world_, structures & ported_structures()) {}
+    explicit NoiseGenerator(i64 seed, base::Bits structures = {}, u32 preset = settings::preset::kOverworld)
+        : world_(seed, preset), placements_(world_, made_here(std::move(structures))) {}
 
     // The chunk as the `biomes` and `terrain` statuses leave it, with the heightmaps a chunk keeps
     // from then on (Heightmap.primeHeightmaps, at the end of buildTerrain).
@@ -57,6 +57,11 @@ class NoiseGenerator final : public world::ChunkGenerator {
     const StructurePlacements& placements() const { return placements_; }
 
   private:
+    static base::Bits made_here(base::Bits structures) {
+        structures.keep(ported_structures());
+        return structures;
+    }
+
     NoiseWorld world_;
     StructurePlacements placements_;
 };

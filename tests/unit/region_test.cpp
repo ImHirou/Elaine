@@ -16,8 +16,8 @@ namespace block = proto::gen::block;
 
 namespace {
 
-constexpr i32 kMinY = settings::kPresets[settings::preset::kOverworld].level_min_y;
-constexpr i32 kHeight = settings::kPresets[settings::preset::kOverworld].level_height;
+constexpr i32 kMinY = settings::jar::kPresets[settings::preset::kOverworld].level_min_y;
+constexpr i32 kHeight = settings::jar::kPresets[settings::preset::kOverworld].level_height;
 constexpr u32 kSections = static_cast<u32>(kHeight) / 16;
 
 // A chunk of stone up to `ground`, water from there to y 62, and a pocket of cave air low down.
@@ -36,7 +36,7 @@ std::unique_ptr<world::GenChunk> chunk_at(i32 cx, i32 cz, i32 ground) {
         c->sections[si].assign(c->alloc, states.data());
     }
     std::fill(std::begin(c->cells), std::end(c->cells), u16{3});
-    c->biomes_present[0] = 1u << 3;
+    c->biomes_present.set(3);
     prime_heightmaps(*c, (1u << hm::kCount) - 1);
     return c;
 }
@@ -86,9 +86,9 @@ TEST(WorldgenRegion, ReadsWhatAProtoChunkAnswers) {
     EXPECT_EQ(r.counts().far_reads, 2u);
     EXPECT_FALSE(r.set_block(13 * 16, 10, -6 * 16, block::kStone));
     EXPECT_EQ(r.counts().refused_writes, 1u);
-    u64 biomes[2];
+    base::Bits biomes;
     r.possible_biomes(biomes);
-    EXPECT_EQ(biomes[0], 1u << 3);
+    EXPECT_TRUE(biomes == base::Bits(1u << 3));
     EXPECT_EQ(r.biome(11 * 16 + 8, 64, -6 * 16 + 8), 3);
     r.commit();
 }

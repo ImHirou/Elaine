@@ -5,12 +5,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <barrier>
 #include <bit>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <random>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -37,6 +39,11 @@ i32 between(std::mt19937& random, i32 low, i32 high) { return std::uniform_int_d
 // (A nought is a nought: which sign it has is where the two ways may differ, and nothing asks.)
 u32 bits(float v) { return std::bit_cast<u32>(v == 0.0f ? 0.0f : v); }
 
+// Every noise there is, one after the other - the registry's, and behind them old_blended_noise's three -, by the number that a
+// node of the density program has for it.
+constexpr u32 kEveryNoise = wg::noise::kCount + 3;
+u32 number_of(u32 i) { return i < wg::noise::kCount ? i : wg::kBlendedNoise + i - wg::noise::kCount; }
+
 TEST(WorldgenWays, EightPointsOfANoiseAreEachWhatItIsAlone) {
     const Noises noises(kSeed);
     std::mt19937 random(1);
@@ -61,7 +68,7 @@ TEST(WorldgenWays, WhatIsWantedOfAColumnOfNoiseIsWhatAVolumeHasThere) {
     const Noises noises(kSeed);
     std::mt19937 random(2);
     for (u32 round = 0; round < 400; ++round) {
-        const u32 id = static_cast<u32>(between(random, 0, static_cast<i32>(wg::noise::kCount) + 2));
+        const u32 id = number_of(static_cast<u32>(between(random, 0, static_cast<i32>(kEveryNoise) - 1)));
         const Noise& noise = noises.sampled(id);
         if (noise.count == 0) continue;
         static constexpr i32 kSteps[] = {1, 2, 4, 8};
@@ -147,15 +154,47 @@ TEST(WorldgenWays, TheNearestClimateIsTheTreesOwn) {
         }
     };
     for (const u32 preset : {settings::preset::kOverworld, settings::preset::kNether}) {
-        const u32 root = settings::kPresets[preset].climate_root;
-        ASSERT_TRUE(climate_is_indexed(root));  // (else both of these go by the tree)
+        const Generation of(preset);
+        const u32 root = of.preset.climate_root;
+        ASSERT_TRUE(climate_is_indexed(of));  // (else both of these go by the tree)
         i32 last = kNoLeaf;
         for (u32 i = 0; i < 60000; ++i) {
             ClimateTarget t{{parameter(), parameter(), parameter(), parameter(), parameter(), parameter(), 0}};
             if (preset == settings::preset::kNether) t.v[2] = t.v[3] = t.v[4] = t.v[5] = 0;
             const i32 want = climate_search_tree(t, last, root);
-            ASSERT_EQ(climate_search(t, last, root), want) << "search " << i << " from leaf " << last;
+            ASSERT_EQ(climate_search(of, t, last), want) << "search " << i << " from leaf " << last;
             last = random() % 16 ? want : kNoLeaf;  // (what was found before stays where two are as near)
+        }
+    }
+}
+
+// A world's index of climates is made when it is first asked for, by whichever worker that is, while others ask as well: they all
+// have the one, and nobody reads it half made. (That is for a build with ThreadSanitizer to say; here, that what they find is
+// right.)
+TEST(WorldgenWays, AClimateIsMadeOnceThoughAllAskAtOnce) {
+    constexpr u32 kThreads = 8;
+    for (u32 round = 0; round < 6; ++round) {
+        const Generation of(round % 2 ? settings::preset::kNether : settings::preset::kOverworld);
+        std::barrier together(kThreads);
+        const ClimateIndex* had[kThreads] = {};
+        u32 wrong[kThreads] = {};
+        std::vector<std::thread> threads;
+        for (u32 t = 0; t < kThreads; ++t)
+            threads.emplace_back([&, t] {
+                std::mt19937 random(t);
+                together.arrive_and_wait();
+                had[t] = &of.climate();
+                for (u32 i = 0; i < 500; ++i) {
+                    ClimateTarget at{};
+                    for (u32 k = 0; k < 6; ++k) at.v[k] = between(random, -11000, 11000);
+                    if (round % 2) at.v[2] = at.v[3] = at.v[4] = at.v[5] = 0;
+                    wrong[t] += climate_search(of, at, kNoLeaf) != climate_search_tree(at, kNoLeaf, of.preset.climate_root);
+                }
+            });
+        for (std::thread& thread : threads) thread.join();
+        for (u32 t = 0; t < kThreads; ++t) {
+            EXPECT_EQ(had[t], had[0]);
+            EXPECT_EQ(wrong[t], 0u) << "thread " << t;
         }
     }
 }
@@ -169,7 +208,7 @@ TEST(WorldgenWays, TheBiomeOfABlockIsThatOfTheNearestCell) {
     u32 several = 0;
     for (u32 round = 0; round < 12; ++round) {
         const i32 cx = between(random, -3000, 3000), cz = between(random, -3000, 3000);
-        fill_biome_grid(climate, world.preset(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
+        fill_biome_grid(climate, world.generation(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
         const ZoomedBiomes zoomed(grid, world.zoom_seed());
         for (u32 i = 0; i < 6000; ++i) {
             const i32 x = cx * 16 + between(random, 0, 15), z = cz * 16 + between(random, 0, 15);
@@ -195,8 +234,8 @@ TEST(WorldgenWays, ACarversBiomeIsTheSearchesAlsoWhereTwoAreAsNear) {
     u32 columns = 0, hang_on_the_last = 0;
     for (u32 round = 0; round < 6000 && hang_on_the_last < 40; ++round) {
         climate.reset();
-        fill_biome_grid(climate, world.preset(), between(random, -9000, 9000), between(random, -9000, 9000), world.level_min_y(),
-                        world.level_sections(), grid, own.data());
+        fill_biome_grid(climate, world.generation(), between(random, -9000, 9000), between(random, -9000, 9000),
+                        world.level_min_y(), world.level_sections(), grid, own.data());
         for (i32 column = 0; column < kW * kW; ++column) {
             if (grid.sure[column]) continue;
             ++columns;
@@ -208,7 +247,7 @@ TEST(WorldgenWays, ACarversBiomeIsTheSearchesAlsoWhereTwoAreAsNear) {
             i32 first = -1;
             for (const auto& [bx, bz] : {std::pair{x - 1, z}, {x + 1, z}, {x, z - 1}, {x, z + 1}}) {
                 if (bx < 0 || bz < 0 || bx >= kW || bz >= kW) continue;
-                CarverBiomes by_search{by_value, world.preset()}, by_grid{by_value, world.preset(), kNoLeaf, &grid};
+                CarverBiomes by_search{by_value, world.generation()}, by_grid{by_value, world.generation(), kNoLeaf, &grid};
                 std::vector<QuartCell> asked;
                 const auto height = [&] { return between(random, 0, grid.height - 1); };
                 for (i32 i = between(random, 0, 5); i > 0; --i)
@@ -324,7 +363,8 @@ TEST(WorldgenWays, NoNoiseComesToMoreThanItCan) {
     for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
         const NoiseWorld world(kSeed, preset);
         u32 smeared = 0;
-        for (u32 id = 0; id < wg::noise::kCount + 3; ++id) {
+        for (u32 n = 0; n < kEveryNoise; ++n) {
+            const u32 id = number_of(n);
             const Noise& noise = world.noises().sampled(id);
             double most = 0.0, amplitudes = 0.0;
             for (u32 i = 0; i < noise.count; ++i) {
@@ -602,17 +642,19 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
     for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
         const NoiseWorld world(kSeed, preset);
         Sampler climate(world.noises()), sampler(world.noises());
-        u64 seen[2] = {};
+        base::Bits seen;
         u32 tested = 0;
         for (u32 tried = 0; tried < (preset == settings::preset::kOverworld ? 1500 : 60); ++tried) {
             const i32 cx = between(random, -4000, 4000), cz = between(random, -4000, 4000);
             climate.reset();
             BiomeColumns columns;
-            columns.begin(climate, world.preset(), cx, cz, 1, world.level_min_y(), world.level_sections());
+            columns.begin(climate, world.generation(), cx, cz, 1, world.level_min_y(), world.level_sections());
             BiomeGrid grid;
             columns.grid(climate, cx, cz, grid, own.data());
-            if (tried >= 6 && !(grid.present[0] & ~seen[0]) && !(grid.present[1] & ~seen[1])) continue;
-            seen[0] |= grid.present[0], seen[1] |= grid.present[1];
+            bool fresh = false;
+            grid.present.each([&](u32 biome) { fresh |= !seen.has(biome); });
+            if (tried >= 6 && !fresh) continue;
+            seen.add(grid.present);
             ++tested;
             {
                 quick->begin(world, cx, cz);
@@ -629,10 +671,11 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
             }
             ASSERT_NO_FATAL_FAILURE(expect_same(*quick, *plain)) << "preset " << preset << ", chunk " << cx << ", " << cz;
         }
-        const int biomes = std::popcount(seen[0]) + std::popcount(seen[1]);
-        EXPECT_GE(biomes, preset == settings::preset::kOverworld ? 45
-                          : preset == settings::preset::kNether  ? 5
-                                                                 : 4)
+        u32 biomes = 0;
+        seen.each([&](u32) { ++biomes; });
+        EXPECT_GE(biomes, preset == settings::preset::kOverworld ? 45u
+                          : preset == settings::preset::kNether  ? 5u
+                                                                 : 4u)
             << tested << " chunks";
     }
 }
@@ -651,7 +694,7 @@ TEST(WorldgenWays, WithoutCellsAChunkIsMadeBlockByBlock) {
     for (u32 round = 0; round < 6; ++round) {
         const i32 cx = between(random, -4000, 4000), cz = between(random, -4000, 4000);
         climate.reset();
-        fill_biome_grid(climate, world.preset(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
+        fill_biome_grid(climate, world.generation(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
         {
             fallen_back->begin(world, cx, cz);
             NoiseChunk chunk(world, sampler, cx, cz);
@@ -679,7 +722,7 @@ void expect_same(const world::GenChunk& a, const world::GenChunk& b) {
         for (u32 at = 0; at < 4096; ++at)
             ASSERT_EQ(a.sections[si].get(at), b.sections[si].get(at)) << "section " << si << ", block " << at;
     ASSERT_EQ(std::memcmp(a.cells, b.cells, usize{a.sections_count} * 64 * sizeof(u16)), 0);
-    ASSERT_EQ(std::memcmp(a.biomes_present, b.biomes_present, sizeof a.biomes_present), 0);
+    ASSERT_TRUE(a.biomes_present == b.biomes_present);
     ASSERT_EQ(std::memcmp(a.height, b.height, sizeof a.height), 0);
     ASSERT_EQ(a.marks, b.marks);
 }

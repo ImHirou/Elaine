@@ -523,7 +523,7 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
         EXPECT_EQ(c.biome[3], kPlains);
         const auto boxes = world::boxes_of(c);
         ASSERT_EQ(boxes.size(), 2u);
-        EXPECT_EQ(boxes[0].structure, 7);
+        EXPECT_EQ(boxes[0].structure(), 7u);
         EXPECT_EQ(boxes[1], (world::StructureBox{kStructures, 0, 0x10, 0x10, 3, 4}));
         // Written, b's have the numbers they were given.
         const Bytes written = chunk_bytes(const_cast<world::Chunk&>(c));
@@ -533,7 +533,7 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
         EXPECT_FALSE(back.chunk().dirty);
         EXPECT_EQ(back.chunk().biome[0], kPlains);  // a is there again, and what was its is not
         EXPECT_EQ(back.chunk().biome[1], kBiomes + 1);
-        EXPECT_EQ(world::boxes_of(back.chunk())[1].structure, kStructures + 1);
+        EXPECT_EQ(world::boxes_of(back.chunk())[1].structure(), kStructures + 1);
     }
     // A number that the world gave to nothing - its world.json is older than the chunk - is plains as well: a chunk is worth more
     // than a biome of it.
@@ -549,12 +549,64 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
     EXPECT_TRUE(r.chunk().dirty);
 }
 
+// A structure's box has fifteen bits for which one it is, and a file from before it had more than eight reads as it did.
+TEST_F(PackLeaves, AStructureHasANumberBeyondAByte) {
+    std::vector<std::string> many;
+    for (u32 i = 0; i < 400; ++i) many.push_back("m/worldgen/structure/n" + std::to_string(i) + ".json");
+    put("many", many);
+    constexpr u32 kFar = kStructures + 350;
+    const std::vector<world::StructureBox> boxes{
+        {7, true, 0xf0, 0x21, -5, 5}, {kFar, false, 0xf0, 0xf0, 0, 9}, {kFar, true, 0xf0, 0xf0, 0, 9}};
+    const u8* const bytes = reinterpret_cast<const u8*>(boxes.data());
+    const Bytes as_ever{7, 1, 0xf0, 0x21, 0xfb, 0xff, 5, 0};
+    EXPECT_EQ(Bytes(bytes, bytes + 8), as_ever);
+    EXPECT_EQ(boxes[1].structure(), kFar);
+    EXPECT_FALSE(boxes[1].whole());
+    EXPECT_EQ(boxes[2].structure(), kFar);
+    EXPECT_TRUE(boxes[2].whole());
+    const auto held = [](const ReadChunk& r) {
+        const auto of = world::boxes_of(r.chunk());
+        return std::vector<world::StructureBox>(of.begin(), of.end());
+    };
+    Bytes file;
+    {
+        const auto all = run_all({"a", "b", "many"});
+        ASSERT_TRUE(reg::worldgen_structure::has(kFar));
+        world::Chunk c;
+        c.x = 3, c.z = -7, c.sections_count = 24, c.light_count = 26;
+        std::vector<world::StructureBox> its = boxes;
+        c.structure_boxes = {static_cast<u32>(its.size() * sizeof its[0]), reinterpret_cast<u8*>(its.data())},
+        c.boxes_known = true;
+        file = chunk_bytes(c);
+        const ReadChunk same(file);
+        ASSERT_TRUE(same.ok) << same.err;
+        EXPECT_EQ(held(same), boxes);
+    }
+    {
+        // The first is gone: each of the others is one less here, and has the number it was given in the file.
+        const auto rest = run_all({"b", "many"});
+        const ReadChunk r(file);
+        ASSERT_TRUE(r.ok) << r.err;
+        ASSERT_EQ(held(r).size(), 3u);
+        EXPECT_EQ(held(r)[1].structure(), kFar - 1);
+        const Bytes written = chunk_bytes(const_cast<world::Chunk&>(r.chunk()));
+        const auto all = run_all({"a", "b", "many"});
+        const ReadChunk back(written);
+        ASSERT_TRUE(back.ok) << back.err;
+        EXPECT_EQ(held(back), boxes);
+    }
+    const auto none = run({});
+    const ReadChunk r(file);
+    ASSERT_TRUE(r.ok) << r.err;
+    EXPECT_EQ(held(r), std::vector<world::StructureBox>{boxes[0]});
+}
+
 // A structure's number in a chunk is its place among worldgen's rows and in the registry: one and the same.
 TEST(Registries, StructuresAndBiomesAreNumberedAsTheJarsFiles) {
     const OwnPack jar;
     const auto& structures = jar.kinds()[jar.kind_of("worldgen/structure")].names;
     ASSERT_EQ(structures.size(), worldgen::structure_count());
-    for (u32 i = 0; i < structures.size(); ++i) EXPECT_EQ(structures[i], "minecraft:" + std::string(worldgen::structure_name(i)));
+    for (u32 i = 0; i < structures.size(); ++i) EXPECT_EQ(structures[i], worldgen::structure_name(i));
     // And of what a client is told the jar's order is that of its files. (Not of the dimensions, which no file of the jar's
     // says.)
     for (const reg::Registry& r : std::span(reg::registries, reg::kRegistries)) {

@@ -1635,7 +1635,7 @@ void Game::claim_starts(const worldgen::Search& search) {
         const std::string name(worldgen::structure_name(c.structure));
         Shared::Held held(shared_);
         for (const MapStart& s : held.map_starts())
-            if (s.structure == name && s.cx == c.cx && s.cz == c.cz) return;
+            if (worldgen::is_named(name, s.structure) && s.cx == c.cx && s.cz == c.cz) return;
         held.map_starts().push_back({name, c.cx, c.cz});
     };
     if (search.inside) claim(search.here);

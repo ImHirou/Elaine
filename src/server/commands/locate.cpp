@@ -44,13 +44,6 @@ namespace {
 
 Text tr(std::string_view key) { return Text::translatable(key); }
 
-// Identifier.toString of a name of the default namespace.
-std::string minecraft(std::string_view path) {
-    std::string id = "minecraft:";
-    id += path;
-    return id;
-}
-
 // LocateCommand.showLocateResult, the last of it: the place in brackets, green; a click on it writes a /tp there. `y`: its
 // height, or "~" where that is not known.
 Text located_at(std::string_view key, const std::string& name, i32 at_x, const std::string& y, i32 at_z, i32 distance) {
@@ -91,10 +84,9 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     auto asked = std::make_unique<Locating>();
     // getHolders: the structure of that name, or the structures of the tag - if the registry has one.
     bool known = tag && cmd::tag_members("minecraft:worldgen/structure", id, asked->search.wanted);
-    if (!tag && id.starts_with("minecraft:")) {
-        const u32 structure = worldgen::find_structure(id.substr(10));
-        known = structure != ~0u;
-        if (known) asked->search.wanted.push_back(static_cast<u16>(structure));
+    if (const u32 structure = tag ? ~0u : worldgen::find_structure(id); structure != ~0u) {
+        asked->search.wanted.push_back(static_cast<u16>(structure));
+        known = true;
     }
     if (!known) return in.fail(tr("commands.locate.structure.invalid").arg(printable));
     // A world whose generator starts no structures has none to find ("if (!generateStructures) return null",
@@ -132,7 +124,8 @@ i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const
         // FixedBiomeSource.findClosestBiome3d: a flat world has one biome, and that is right here - "Mth.clamp(origin.getY(),
         // level.getMinY() + 1, level.getMaxY() + 1)".
         const u16 biome = own_biome();
-        if (!(wanted[biome >> 6] >> (biome & 63) & 1)) return in.fail(tr("commands.locate.biome.not_found").arg(printable));
+        if (!base::BitView(wanted.data(), static_cast<u32>(wanted.size())).has(biome))
+            return in.fail(tr("commands.locate.biome.not_found").arg(printable));
         const i32 at[3] = {from[0], std::clamp(from[1], world_.min_y() + 1, world_.max_y() + 1), from[2]};
         i32 distance = 0;
         in.success(
@@ -150,7 +143,7 @@ i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const
     asked->tag = tag;
     asked->biomes = std::make_unique<worldgen::BiomeSearch>();
     asked->biomes->x = from[0], asked->biomes->y = from[1], asked->biomes->z = from[2];
-    asked->biomes->wanted[0] = wanted[0], asked->biomes->wanted[1] = wanted[1];
+    asked->biomes->wanted = base::Bits(base::BitView(wanted.data(), static_cast<u32>(wanted.size())));
     asked->began_ns = base::now_ns();
     if (UNLIKELY(in.wanted)) {  // (as of a structure: at once)
         while (!asked->biomes->done) noise_generator_->locate_biome(*asked->biomes);
@@ -290,7 +283,7 @@ i32 Game::answer_locating(const Locating& l) {
         return 0;
     }
     // What was found: the structure asked for, or the tag with the one of it that was found.
-    const std::string found = minecraft(worldgen::structure_name(s.structure));
+    const std::string found(worldgen::structure_name(s.structure));
     const std::string name = l.tag ? l.name + " (" + found + ")" : l.name;
     i32 distance = 0;
     command_success(l.source, located("commands.locate.structure.success", name, s.x, s.z, s.at[0], s.at[2], distance), false);

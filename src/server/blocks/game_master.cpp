@@ -468,7 +468,7 @@ void Game::on_jigsaw_generate(u32 pi, const sb::JigsawGenerate& p) {
     nbt::Doc doc;
     const nbt::Tag e = game_master_entries(p.pos, bytes, doc);
     const std::string pool(str_or(e, "pool", "")), target(str_or(e, "target", ""));
-    const u32 from = pool.starts_with("minecraft:") ? worldgen::find_pool(std::string_view(pool).substr(10)) : ~0u;
+    const u32 from = worldgen::find_pool(pool);
     if (from == ~0u) {
         LOG_WARN("The jigsaw block at %d, %d, %d draws from %s, a pool there is not", p.pos.x, p.pos.y, p.pos.z, pool.c_str());
         return;

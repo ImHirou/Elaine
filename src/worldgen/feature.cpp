@@ -24,9 +24,8 @@ namespace {
 // Mth.nextInt(random, min, max): nothing is drawn where there is nothing to choose.
 i32 next_between(FeatureRandom& random, i32 min, i32 max) { return min >= max ? min : random.next_int(max - min + 1) + min; }
 
-template <usize N>
-u32 pick(const ft::Entry (&entries)[N], u32 first, u32 count, i32 total, FeatureRandom& random) {
-    return pick_weighted(entries, first, count, total, random);
+u32 pick(const base::Rows<ft::Entry>& entries, u32 first, u32 count, i32 total, FeatureRandom& random) {
+    return pick_weighted(entries.data(), first, count, total, random);
 }
 
 }  // namespace
@@ -197,7 +196,7 @@ Decorator::Carried Decorator::carry(const ft::Modifier& m, FeatureRandom& random
             DCHECK(top != nullptr);  // (vanilla throws: gen_features.py stops at a feature within a feature that asks)
             if (!top) return Carried::kGone;
             const u32 biome = region.biome(at.x, at.y, at.z);
-            return on(ft::kBiomeFeatures[biome][top->step][top->index >> 6] >> (top->index & 63) & 1);
+            return on(ft::kBiomeFeatures[biome][top->step].has(top->index));
         }
         case ft::ModifierOp::kRarityFilter: return on(random.next_float() < 1.0f / static_cast<float>(m.a));
         case ft::ModifierOp::kRandomChance: return on(random.next_float() < m.f);
@@ -728,39 +727,30 @@ bool should_snow(Region& region, u16 biome, i32 x, i32 y, i32 z) {
 
 }  // namespace
 
-namespace {
-
 // The noises of the state providers that go by one (NoiseBasedStateProvider): made of a fixed seed, so
 // the same in every world - laid out once as the layers they are.
-const Noise& provider_noise(u32 first, u32 count) {
-    static const std::vector<Layer> layers = [] {
-        std::vector<Layer> made(std::size(ft::kProviderLayers));
-        for (usize i = 0; i < made.size(); ++i) {
+struct FlowerNoises {
+    std::vector<Layer> layers;  // by ft::kProviderLayers
+
+    FlowerNoises() : layers(std::size(ft::kProviderLayers)) {
+        for (usize i = 0; i < layers.size(); ++i) {
             const ft::ProviderLayer& from = ft::kProviderLayers[i];
-            made[i].noise.offset_x = from.offsets[0];
-            made[i].noise.offset_y = from.offsets[1];
-            made[i].noise.offset_z = from.offsets[2];
-            made[i].noise.fudge_y_scale = 0.0;
-            std::copy(std::begin(from.perms), std::end(from.perms), made[i].noise.perms);
-            made[i].noise.pair_up();
-            made[i].frequency = from.frequency;
-            made[i].amplitude = from.amplitude;
+            Layer& made = layers[i];
+            made.noise.offset_x = from.offsets[0];
+            made.noise.offset_y = from.offsets[1];
+            made.noise.offset_z = from.offsets[2];
+            made.noise.fudge_y_scale = 0.0;
+            std::copy(std::begin(from.perms), std::end(from.perms), made.noise.perms);
+            made.noise.pair_up();
+            made.frequency = from.frequency;
+            made.amplitude = from.amplitude;
         }
-        return made;
-    }();
-    static const std::vector<Noise> noises = [] {
-        // (One for every run of layers that a provider names.)
-        std::vector<Noise> made;
-        for (const ft::NoiseProvider& p : ft::kNoiseProviders) {
-            made.push_back({layers.data() + p.noise, p.layers, false});
-            made.push_back({layers.data() + p.slow, p.slow_layers, false});
-        }
-        return made;
-    }();
-    for (const Noise& n : noises)
-        if (n.layers == layers.data() + first && n.count == count) return n;
-    return noises[0];
-}
+    }
+    Noise of(u32 first, u32 count) const { return {&layers[first], count, false}; }
+};
+std::shared_ptr<const FlowerNoises> make_flower_noises() { return std::make_shared<const FlowerNoises>(); }
+
+namespace {
 
 // NoiseProvider.getRandomState(states, noiseValue): which of so many states a noise value picks.
 u32 by_noise(float noise_value, u32 count) {
@@ -781,7 +771,8 @@ double clamped_map(double value, double from_min, double from_max, double to_min
 
 // NoiseProvider, NoiseThresholdProvider, DualNoiseProvider: the flowers of a field go by where they are.
 u16 Decorator::noise_state(const ft::NoiseProvider& p, FeatureRandom& random, Pos at) {
-    const Noise& noise = provider_noise(p.noise, p.layers);
+    const FlowerNoises& flowers = *region_.world().generation().flowers;
+    const Noise noise = flowers.of(p.noise, p.layers);
     const double scale = static_cast<double>(p.scale);
     // NoiseBasedStateProvider.getNoiseValue
     const float value =
@@ -797,7 +788,7 @@ u16 Decorator::noise_state(const ft::NoiseProvider& p, FeatureRandom& random, Po
         }
         case ft::NoiseKind::kDualNoise: {
             // A slower noise says how many kinds grow here, and which: each from a place of its own on it.
-            const Noise& slow = provider_noise(p.slow, p.slow_layers);
+            const Noise slow = flowers.of(p.slow, p.slow_layers);
             const auto slow_value = [&](i32 x, i32 y, i32 z) {
                 return slow.get(static_cast<double>(static_cast<float>(x) * p.slow_scale),
                                 static_cast<double>(static_cast<float>(y) * p.slow_scale),
@@ -1752,39 +1743,34 @@ void Decorator::decorate() {
     // feature left undrawn is the next feature's first.)
     FeatureRandom random{XoroshiroRandom{u64{0}, u64{0}}};
     const i64 decoration_seed = random.set_decoration_seed(region.world().seed(), origin.x, origin.z);
-    u64 biomes[2];
+    base::Bits& biomes = work_.biomes;
     region.possible_biomes(biomes);
-    biomes[0] &= region.world().preset().biomes[0];
-    biomes[1] &= region.world().preset().biomes[1];
+    biomes.keep(region.world().preset().biomes);
     for (u32 step = 0; step < ft::kSteps; ++step) {
         // The structures of the step come before its features.
         if (starts_ && !record_) place_structures(region, work_, random, decoration_seed, step, *starts_);
         // The features of every biome that is somewhere in the nine chunks, each once, by index.
-        u64 has[ft::kStepWords] = {};
-        for (u32 half = 0; half < 2; ++half)
-            for (u64 bits = biomes[half]; bits; bits &= bits - 1) {
-                const u32 biome = half * 64 + static_cast<u32>(std::countr_zero(bits));
-                for (u32 word = 0; word < ft::kStepWords; ++word) has[word] |= ft::kBiomeFeatures[biome][step][word];
+        base::Bits& has = work_.step;
+        has.clear();
+        biomes.each([&](u32 biome) { has.add(ft::kBiomeFeatures[biome][step]); });
+        const u32 first = ft::kStepFirst[region.world().preset_id()][step];
+        has.each([&](u32 index) {
+            const u32 slot = first + index;
+            const u32 placed = ft::kStepPlaced[slot];
+            if (!only_.empty() && !only_[slot]) return;
+            if (record_ ? !ft::kPlaced[placed].where : !ft::kPlaced[placed].ported) return;
+            random.set_feature_seed(decoration_seed, static_cast<i32>(index), static_cast<i32>(step));
+            const Top top{step, index};
+            if (log_) log_->push_back(top);
+            u64 writes = 0xcbf29ce484222325ull;
+            if (trace_) region.set_log(&writes);
+            place(placed, random, origin, &top);
+            if (trace_) {
+                region.set_log(nullptr);
+                // (The source is the feature's own until the next is seeded: a long more of it moves nothing.)
+                trace_->push_back({step, index, writes, random.next_long()});
             }
-        for (u32 word = 0; word < ft::kStepWords; ++word)
-            for (u64 bits = has[word]; bits; bits &= bits - 1) {
-                const u32 index = word * 64 + static_cast<u32>(std::countr_zero(bits));
-                const u32 slot = ft::kStepFirst[region.world().preset_id()][step] + index;
-                const u32 placed = ft::kStepPlaced[slot];
-                if (!only_.empty() && !only_[slot]) continue;
-                if (record_ ? !ft::kPlaced[placed].where : !ft::kPlaced[placed].ported) continue;
-                random.set_feature_seed(decoration_seed, static_cast<i32>(index), static_cast<i32>(step));
-                const Top top{step, index};
-                if (log_) log_->push_back(top);
-                u64 writes = 0xcbf29ce484222325ull;
-                if (trace_) region.set_log(&writes);
-                place(placed, random, origin, &top);
-                if (trace_) {
-                    region.set_log(nullptr);
-                    // (The source is the feature's own until the next is seeded: a long more of it moves nothing.)
-                    trace_->push_back({step, index, writes, random.next_long()});
-                }
-            }
+        });
     }
     if (!record_) region.center().decorated = true;  // (ChunkStatus.FEATURES)
 }

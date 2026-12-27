@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "world/chunk_io.hpp"
 #include "world/ticks.hpp"
 
@@ -72,9 +73,9 @@ struct GenChunk {
     bool decorated = false;  // its own features have run (ChunkStatus.FEATURES)
     Section sections[kMaxSections];
     // The biome of every cell (4x4x4 blocks), by section, and in one by y << 4 | z << 2 | x - and
-    // which biomes there are among them, a bit each.
+    // which biomes there are among them.
     u16 cells[kMaxSections * 64];
-    u64 biomes_present[2] = {0, 0};
+    base::Bits biomes_present;
     // The first free y of every column for each heightmap, counted from the bottom of the world;
     // by x + z * 16.
     i16 height[heightmap::kCount][256];

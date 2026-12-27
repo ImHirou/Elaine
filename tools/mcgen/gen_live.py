@@ -22,8 +22,9 @@ import re
 # Not here, on purpose: the rows of what an enchantment does (combat.hpp: kDamage, kProtection...). They are walked, not indexed, at every
 # hit, and say constants of the jar's: what a pack's enchantment does stands beside them. Nor what merchants sell and what trial
 # spawners are (trades.hpp, trials.hpp): with a pack that says something of either all there is of it is read into another thing (server/items/trade_stock.hpp,
-# TrialConfigs), and the rows are asked by numbers of the jar's alone. And tables by a biome or
-# a structure, which are entered when a pack's are read.
+# TrialConfigs), and the rows are asked by numbers of the jar's alone. Nor what an animal is by its biome (mobs::kClimate, kFrogVariantOf,
+# wolf::kVariantOf: the tags that they are made of name no biome of a pack's but in a pack, and then VariantChoice says it) and what a
+# villager is (mobs::kVillagerOf: VillagerType.BY_BIOME is a list in the code): who asks them of a biome beyond their end says the default.
 BASES: dict[str, tuple[str, int, int]] = {
     "chat_type::kChat": ("chat_type", 1, 0),
     "combat::kDoes": ("enchantment", 1, 0),
@@ -44,12 +45,45 @@ BASES: dict[str, tuple[str, int, int]] = {
     "painting::kVariants": ("painting_variant", 1, 0),
     "raids::kCanStart": ("dimension_type", 1, 0),
     "recipe::kEnchantmentMinCost": ("enchantment", 1, 0),
+    "spawning::kCreatureChance": ("worldgen/biome", 1, 0),
     "spawning::kMonsterLight": ("dimension_type", 1, 0),
+    "spawning::kOverrideOf": ("worldgen/structure", 1, 0),
+    "spawning::kSpawns": ("worldgen/biome", 1, 0),
     "timeline::kDefaultClock": ("dimension_type", 1, 0),
     "timeline::kTimelines": ("timeline", 1, 0),
+    "worldgen::feature::kBiomeFeatures": ("worldgen/biome", 1, 0),
+    "worldgen::feature::kBiomeMeal": ("worldgen/biome", 1, 0),
+    "worldgen::kBiomeTemperature": ("worldgen/biome", 1, 0),
+    "worldgen::kNoises": ("worldgen/noise", 1, 0),
+    "worldgen::structure::kSets": ("worldgen/structure_set", 1, 0),
+    "worldgen::structure::kSpawnBoxes": ("worldgen/structure", 1, 0),
+    "worldgen::structure::kStructures": ("worldgen/structure", 1, 0),
 }
 
-LONGER = {"loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches"}
+# What a world is made of (docs/conventions/world-generation.md, "What can grow"): all its rows but those by a block or a block state, and
+# those that only the code names - the templates of a mansion, what a stone brick becomes with age, the growers of saplings.
+WORLDGEN = {
+    "worldgen": """kNoiseLayers kBlendedLayers kNodes kSelect kSelectThresholds kSplineCoordinates kSplines kSplinePoints kMaterialRules kRuleChildren
+        kMaterialConditions kConditionBiomes kOreVeins kRandomNames kRandomNameText kCarvers kSpawnPoints kSpawnParameters kPresets kClimate""",
+    "worldgen::feature": """kInts kIntEntries kHeights kHeightEntries kPredicates kPredicateLists kDoubles kFixedPositions kModifiers kFeatures kChances
+        kPlacedLists kWeighted kRules kRuleLists kOreTargets kOres kProviders kProviderEntries kProviderStates kRotations kIntStates kProviderLayers
+        kNoiseProviders kSurvive kSurvivePairs kColumnLayers kColumns kBamboos kMushrooms kFungi kSimpleBlocks kProviderRules kDisks kMagmas kSprings
+        kLakes kDeltas kNeighborSpreads kPillars kPatchySquares kColumnClusters kTrunks kFoliages kTreeSizes kRoots kTreeDecorators kTrees kFallenTrees
+        kFloats kPatches kRootSystems kSpeleothems kSpeleothemClusters kLargeDripstones kGeodes kMultifaces kSculkPatches kProcessors kPositionTests
+        kProcessorRules kLootTables kTemplateEntries kTemplateFeatures kFossilTemplates kFossils kPlaced kMealFeatures kPlacedNames kNamedFeatures
+        kStepFirst kStepPlaced""",
+    "worldgen::jigsaw": "kElements kChildren kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
+    "worldgen::structure": """kStepFirst kStepStructures kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals
+        kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding kWaterOnMapOutlines""",
+    "worldgen::tpl": "kTemplates kPalettes kTags kJigsaws kEntities kNames kBlockBytes kBytes",
+}
+LONGER = {"loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
+          "spawning::kCosts", "spawning::kEntries", "spawning::kOverrides"}
+LONGER |= {f"{space}::{name}" for space, names in WORLDGEN.items() for name in names.split()}
+
+# A name for what lies within a table of the program's own - `inline constexpr const T* kX = kXFile + 1;` -, and how many rows that are: it is
+# reached by a base as well, and packs append to it.
+WITHIN = {"worldgen::feature::kStateSets": "kStateSetCount * kStateSetBytes"}
 
 # By the table's name behind proto::gen: those of which some value is a tag's to say (the generators' tagged()). (A list of what a tag holds -
 # `kHoglinRepellents`, asked with base::among - is none of these: it would have to become longer. Who has the packs' tags count for it makes
@@ -67,7 +101,8 @@ IN_PLACE = {
     "worldgen::kHeightmaps", "worldgen::kStateFacts", "worldgen::feature::kStateSetsFile",
 }
 
-ARRAY = re.compile(r"inline constexpr ([\w:]+(?: [\w:]+)*) (k\w+)((?:\[[^\]]*\])+) = \{")
+ARRAY = re.compile(r"(?:alignas\(\d+\) )?inline constexpr ([\w:]+(?: [\w:]+)*) (k\w+)((?:\[[^\]]*\])+) = \{")
+POINTER = re.compile(r"inline constexpr const ([\w:]+(?: [\w:]+)*)\* (k\w+) = (.+);")
 NAMESPACE = re.compile(r"namespace ([\w:]+) \{")
 
 
@@ -129,6 +164,12 @@ class Live:
                 self.found[table] = (name, f"namespace {space} {{\nLIVE_TABLE constinit {rows} {m.group(2)}{{jar::{m.group(2)}}};\n}}\n")
                 bases = True
                 continue
+            if (m := POINTER.match(line)) and (table := f"{space}::{m.group(2)}".removeprefix("proto::gen::")) in WITHIN:
+                rows = f"base::Rows<{m.group(1)}>"
+                out.append(f"extern constinit {rows} {m.group(2)};  // a data pack may append to it")
+                self.found[table] = (name, f"namespace {space} {{\nLIVE_TABLE constinit {rows} {m.group(2)}{{{m.group(3)}, {WITHIN[table]}}};\n}}\n")
+                bases = True
+                continue
             if m := NAMESPACE.match(line):
                 if not code(line).endswith("}"):
                     open_.append(m.group(1))
@@ -142,7 +183,7 @@ class Live:
 
     def definitions(self, head: str, ns_ident, more: list[tuple[str, str]] = ()) -> dict[str, str]:
         """live_tables.inc, and live_by_entry.inc: how many rows each has to have. `more`: definitions of who makes his own (gen_tags.py)."""
-        if missing := sorted((set(BASES) | LONGER | IN_PLACE) - set(self.found)):
+        if missing := sorted((set(BASES) | LONGER | set(WITHIN) | IN_PLACE) - set(self.found)):
             raise SystemExit(f"mcgen: gen_live names tables that no header has: {', '.join(missing)}")
         head = head.replace("#pragma once\n", "")
         tables = [head, "// What the headers declare and a data pack may change (tools/mcgen/gen_live.py): for proto/live.cpp.\n"]

@@ -35,9 +35,12 @@ namespace st = proto::gen::worldgen::structure;
 
 namespace {
 
+// The probes know what is vanilla's by its path alone.
+std::string_view path_of(std::string_view id) { return id.starts_with("minecraft:") ? id.substr(10) : id; }
+
 int attempts(i64 seed, bool ported) {
     const NoiseWorld world(seed);
-    const StructurePlacements placements(world, ported ? ported_structures() : (u64{1} << st::kStructureCount) - 1);
+    const StructurePlacements placements(world, ported ? ported_structures() : ~u64{0});
     RingSearch search(world.noises());
     struct Told {
         const char* next;
@@ -51,7 +54,7 @@ int attempts(i64 seed, bool ported) {
             [](void* ctx, u32 structure) {
                 Told& t = *static_cast<Told*>(ctx);
                 t.tried += ' ';
-                t.tried += st::kStructures[structure].name;
+                t.tried += path_of(st::kStructures[structure].name);
                 if (*t.next == 0) {
                     t.tried += '?';
                     return false;
@@ -69,8 +72,8 @@ int attempts(i64 seed, bool ported) {
 int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "ported") == 0) {
         for (u32 i = 0; i < structure_count(); ++i)
-            if (ported_structures() >> i & 1)
-                std::printf("%.*s\n", static_cast<int>(structure_name(i).size()), structure_name(i).data());
+            if (const std::string_view name = path_of(structure_name(i)); ported_structures().has(i))
+                std::printf("%.*s\n", static_cast<int>(name.size()), name.data());
         return 0;
     }
     if (argc >= 3 && std::strcmp(argv[1], "attempts") == 0)
@@ -90,7 +93,7 @@ int main(int argc, char** argv) {
             }
             u32 steps = 0;
             for (; !search.done; ++steps) generator.locate(search);
-            const std::string_view found = structure_name(search.structure);
+            const std::string_view found = path_of(structure_name(search.structure));
             if (search.found)
                 std::printf("%s %d %d %d %.*s (%u steps)\n", argv[i], search.at[0], search.at[1], search.at[2],
                             static_cast<int>(found.size()), found.data(), steps);

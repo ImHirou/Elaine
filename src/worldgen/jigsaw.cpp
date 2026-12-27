@@ -200,7 +200,7 @@ struct Placer {
     // StructureTemplatePool.getShuffledTemplates, added to `targets`.
     void shuffled_templates(const jg::Pool& pool) {
         const usize from = targets.size();
-        targets.insert(targets.end(), jg::kPoolElements + pool.first, jg::kPoolElements + pool.first + pool.count);
+        targets.insert(targets.end(), &jg::kPoolElements[pool.first], &jg::kPoolElements[pool.first] + pool.count);
         shuffle(targets, from, random);
     }
 
@@ -322,7 +322,7 @@ struct Placer {
 
 // JigsawPlacement.addPieces, from the place `start` on: the pieces, into `placer`. False: the structure has no place there - and
 // where ctx asks for no more than that (point_only), that is all that is found out.
-bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, const u64* biomes, Pos start, Placer& placer) {
+bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, base::BitView biomes, Pos start, Placer& placer) {
     const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
     const jg::Pool& pool = jg::kPools[j.start_pool];
     if (pool.count == 0) return false;
@@ -484,14 +484,14 @@ void place_jigsaw(Placing& p, const Piece& piece, const References::Of& of) {
 
 // ---------------------------------------------------------------------------- `/place jigsaw` (worldgen/place.hpp)
 
-u32 pool_count() { return jg::kPoolCount; }
+u32 pool_count() { return std::size(jg::kPools); }
 std::string_view pool_name(u32 pool) { return jg::kPools[pool].name; }
 
 // JigsawPlacement.generateJigsaw, up to its pieces.
 bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 max_depth, Pos at, std::vector<JigsawPart>& out) {
     out.clear();
     Sampler climate_sampler(in.world.noises()), column(in.world.noises());
-    StartClimate climate{climate_sampler, in.world.preset()};
+    StartClimate climate{climate_sampler, in.world.generation()};
     if (in.ground) climate.only = in.biome;
     const StructurePlacements none(in.world, 0);
     StartsBuilder unused;
@@ -509,9 +509,8 @@ bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 m
     ask.waterlog = true;
     StartRandom random{LegacyRandom(0)};
     random.set_large_feature_seed(in.world.seed(), ctx.cx, ctx.cz);  // Structure.GenerationContext.makeRandom
-    constexpr u64 kAny[2] = {~u64{0}, ~u64{0}};
     Placer placer{ctx, random, ask, {}, {}, {}, {}, {}, {}, {}};
-    if (!add_pieces(ctx, random, ask, kAny, at, placer)) return false;
+    if (!add_pieces(ctx, random, ask, {}, at, placer)) return false;
     if (max_depth <= 0) return true;  // "pieces.add(centerPiece); if (maxDepth > 0) { ... }": not even the first is built
     for (const Made& made : placer.pieces) out.push_back({made.element, made.at, made.rotation, made.box});
     return true;
@@ -536,7 +535,7 @@ void write_jigsaw(nbt::Writer& w, const Start& start, const Piece& piece, const 
     w.put_int("PosZ", piece.own[kPosZ]);
     w.put_int("ground_level_delta", piece.own[kGroundDelta]);
     w.begin_compound("pool_element");
-    w.put_raw({jg::kTagBytes + e.tag, e.tag_len});
+    w.put_raw({&jg::kTagBytes[e.tag], e.tag_len});
     w.end_compound();
     w.put_string("rotation", kRotations[piece.own[kTurned]]);
     const u32 count = static_cast<u32>(piece.own[kJunctionCount]);

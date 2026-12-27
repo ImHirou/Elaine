@@ -240,14 +240,10 @@ u16 Region::biome_around(i32 x, i32 y, i32 z) const {
                 (static_cast<u32>(qy & 3) << 4 | static_cast<u32>(cell.z & 3) << 2 | static_cast<u32>(cell.x & 3))];
 }
 
-void Region::possible_biomes(u64 out[2]) const {
-    out[0] = out[1] = 0;
+void Region::possible_biomes(base::Bits& out) const {
+    out.clear();
     for (u32 dz = 0; dz < 3; ++dz)
-        for (u32 dx = 0; dx < 3; ++dx) {
-            const world::GenChunk& c = *chunks_[nine_ + dx + dz * width_];
-            out[0] |= c.biomes_present[0];
-            out[1] |= c.biomes_present[1];
-        }
+        for (u32 dx = 0; dx < 3; ++dx) out.add(chunks_[nine_ + dx + dz * width_]->biomes_present);
 }
 
 void Region::mark_post_process(i32 x, i32 y, i32 z) {

@@ -224,7 +224,7 @@ class Region {
         return biome_around(x, y, z);
     }
     // The biomes there are in the nine chunks, a bit each (what applyBiomeDecoration collects).
-    void possible_biomes(u64 out[2]) const;
+    void possible_biomes(base::Bits& out) const;
 
     // LevelLightEngine.getRawBrightness.
     i32 raw_brightness(i32 x, i32 y, i32 z) {

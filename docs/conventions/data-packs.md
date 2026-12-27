@@ -157,7 +157,7 @@ Everything that has a name in a registry has a number, by which our tables, pack
 - One of the jar's that a pack's filter takes away keeps its number and its row - constants name them -, but has no name and is not there: `has` says no. (A client is told of it all the same, for numbers must not move: one entry more in its lists than vanilla's. A stack that it sends with one comes without it, and nobody is
   thrown out for that.) A tag of the jar's that names it is none ("Couldn't load tag {} as it is missing following references": `read_tags`).
 - One whose file is wrong has its number and its name, and is not to be had either: "What becomes of what is wrong".
-- A registry has 65 535 entries at the most in one run, and of what a mob is one of 254 (`entity::Cold::variant` is a byte). In a file as many again may have come and gone; of structures 255 in all (a chunk's box has a byte for them).
+- A registry has 65 535 entries at the most in one run, and of what a mob is one of 254 (`entity::Cold::variant` is a byte). In a file as many again may have come and gone; of structures 32 768 in all (a chunk's box has fifteen bits for one).
 
 **In a file of ours an entry keeps the number that the world has given it, for good.** `world.json` has the names of all that packs ever added (`registries`: of each registry how many the jar had, and the names in the order they came), written before
 anything else can hold a number; one is never given twice, whatever goes and comes. So a file's number and this run's part as soon as a pack is gone that another came behind:
@@ -240,7 +240,7 @@ A tag that a generator asks for in none of these ways stops the generation, unle
 - who reads one row needs to know nothing of this, and pays a load. Who goes through all of them in a loop that writes bytes takes the base ahead of it (`const auto types = damage::kTypes;`), or the compiler loads it anew each time around;
 - what does not hold for a pack's entry - "row 3 is the overworld's" - is asked of `jar::`, in a `static_assert`;
 - a new table by such a number is entered there in the change that brings it. **One that is not is read beyond its end by the first pack that adds an entry.** One that is entered and that nobody fills is found as the server starts: `tables_by_entry` (`proto/live.hpp`) says how many rows each needs, and `read_once` refuses to go on.
-  By a biome or a structure there is none in the list yet: whoever reads those kinds enters them;
+- **the rows of world generation are reached so as well**, all but those by a block or a block state and those that only the code names (`WORLDGEN` in the same file; `world-generation.md`, "What can grow"): of a biome, a structure, a set of structures and a noise by their numbers, the rest by whichever row points there;
 - a game has its dimension's type at hand (`Game::dim_type_`).
 
 **What a tag says of something that is read once** is of the last reload, though the thing is not read again (in vanilla a `HolderSet.Named` is bound anew). It is a part of the `Library` then, made from what was read at the start and the tags: `Library::trades`, `providers`, `transformers`.
@@ -450,6 +450,7 @@ and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.
   of 5000 functions of 20 lines and a tag of all of them after 1.3 s (0.9), 0.75 s of processor time, and 42 MB. Nearly all of it is the lines, each held against the commands there are: some 7 us a line. A reload of the same
   pack is as long, on a worker.
 - A reload costs every dimension a moment in which it stands (the log has it with `--debug`): a few words between threads where no table changes, the longest task of a worker where one does. Then each takes over what it keeps of the packs; what clients are told of it is above.
+- World generation by a base, no pack in it: +0.17 % instructions for a chunk of the overworld over all its steps (`bench "gen stages"`, 2026-12-27: density +0.7 %, decoration +0.2 %, biomes and carvers a little less than before), cycles within what two runs of one build differ by.
 - `load` and `tick` are places in the library: no name is looked up for them, and a line of theirs is read when it is first run and kept (`command-execution.md`, "Read once").
 
 ## Limits
