@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "entity/attributes.hpp"
 #include "proto/gen/current.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
@@ -24,9 +25,9 @@ namespace {
 
 namespace cube = proto::gen::mobs::sulfur_cube;
 
-// What touches a cube is hurt by each of its archetypes, and what each gives it comes and goes with the block: so an item is of
-// no more of them than this, and one gives no more attributes. (Of the jar's an item is of one, which gives five.)
-constexpr usize kMostOfOne = 64, kMostGiven = 256;
+// What touches a cube is hurt by each of its archetypes: an item is of no more of them than this. (Of the jar's it is of one.)
+// And what all of them together give it is no more than any entity may have (entity::Attributes::kMostWeight).
+constexpr usize kMostOfOne = 64;
 constexpr usize kMostRows = 0xFFFF;
 
 struct Gift {
@@ -39,6 +40,7 @@ struct Made {
     cube::Archetype row{};
     std::vector<Gift> gifts;
     std::vector<cube::Touch> touches;
+    u32 weight = 0;  // of the gifts, as entity::Attributes counts them
 };
 
 // FloatProviders.codec(0.0f): a number, or one of four by its `type`; the least of it is no less than nought.
@@ -95,7 +97,9 @@ Made archetype(Record& of, WrittenSounds& sounds) {
         gift.id = its.id("id");
         gift.amount = its.real("amount");
         gift.operation = static_cast<u8>(its.one_of("operation", kOperations));
-        if (out.gifts.size() == kMostGiven) its.no("It gives more attributes than there is room for");
+        out.weight += entity::Attributes::weight_of(gift.id);
+        if (out.weight > entity::Attributes::kMostWeight)
+            its.no("It gives more attribute modifiers than an entity can have here");
         out.gifts.push_back(std::move(gift));
     });
     out.row.buoyant = of.flag_or("buoyant", false);
@@ -150,6 +154,7 @@ void read_archetypes(const Reading& r, Once& out) {
     std::vector<cube::Archetype> rows(all.count() + 1, cube::jar::kArchetypes[0]);
     std::vector<Made> made(all.count());
     std::map<u32, std::vector<u32>> of_item;  // an item, and the numbers of what it is of, in the order they are asked
+    std::map<u32, u32> weights;               // ...and what they give together
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Record its(r, e, why);
         Made one = archetype(its, sounds_of(out));
@@ -158,12 +163,14 @@ void read_archetypes(const Reading& r, Once& out) {
         items.erase(std::ranges::unique(items).begin(), items.end());
         const auto full = [&](u32 item) {
             const auto at = of_item.find(item);
-            return at != of_item.end() && at->second.size() == kMostOfOne;
+            return at != of_item.end() &&
+                   (at->second.size() == kMostOfOne || weights[item] + one.weight > entity::Attributes::kMostWeight);
         };
-        if (its.good() && std::ranges::any_of(items, full)) its.no("An item of it is of more archetypes than there is room for");
+        if (its.good() && std::ranges::any_of(items, full))
+            its.no("An item of it is of more archetypes than there is room for, or they give more than an entity can have here");
         if (!its.good() || !may.keep(items.size() * 2 * sizeof(u32))) return false;
         const u32 number = all.find(e.id);
-        for (const u32 item : items) of_item[item].push_back(number);
+        for (const u32 item : items) of_item[item].push_back(number), weights[item] += one.weight;
         made[number] = std::move(one);
         return true;
     });

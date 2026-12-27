@@ -3934,10 +3934,8 @@ class Game {
     // ---- attributes (server/entities/attributes.cpp). An entity's are entity::Attributes' (ents_.attrs),
     // which anybody reads; whoever writes one writes it here, because more follows from a write
     // than the value: who is told, whose tick reads it, what rests on it.
-    // What a tag, a command or a stack may put on one entity, in bytes of modifiers as a packet carries
-    // them (entity::Attributes::weight): vanilla has no end to it, and one update_attributes
-    // has to fit a frame. (Chosen without a measurement.)
-    static constexpr u32 kMaxModifierBytes = 8192;
+    // What a tag, a command or a stack may put on one entity, in bytes of modifiers as a packet carries them.
+    static constexpr u32 kMaxModifierBytes = entity::Attributes::kMostWeight;
     // `write(attributes, slot)` changes attribute `a` of the entity in `row`; then what follows.
     template <class F>
     void change_attribute(u32 row, u32 a, F&& write) {

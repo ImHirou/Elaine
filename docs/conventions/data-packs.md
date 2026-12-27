@@ -307,6 +307,7 @@ What an animal is one of and sounds like, what a block makes of a sulfur cube, p
 - **A sound that a pack has written out** (`{"sound_id": "x:growl", "range": 40}`, which is how a pack has a sound of its own) has a number behind those of the registry (`proto/sounds.hpp`), so a row of a table has a sound in two bytes whichever it is. A reader takes it by `sounds_of(out).of(record, key)`;
   who sends one writes it by `put_sound` and asks `sound_range` how far it is heard. `cb::Sound` and `cb::SoundEntity` do.
 - **A block may be of several archetypes of a sulfur cube**, and a cube takes what all of them say. Such an item has a row of its own, behind those of the registry. Whether a cube swallows it is the tag's to say (`Swallowed::swallowed`), and what is swallowed may be of none.
+  What it gives the cube's attributes goes the way of what is worn (`change_worn_modifiers`), under the bound that all have who give an entity any (`entity::Attributes::kMostWeight`): an archetype over it is a mistake, and so is the one with which an item comes to be. (Of `scale`: a client shows the cube so large, and to the server it is as large as ever, as with a stack that gives it.)
 - One of these whose file is wrong: an animal looks like the first of the jar's and sounds like the classic one; a song is over at once, a horn is silent; a chat type reads as a player's word does; an archetype is of no item; a dialog is none that anybody can name.
 - Chat types: the seven that code names are used, whatever a pack says of them; one that a pack adds nobody speaks by, in vanilla either.
 
@@ -379,7 +380,7 @@ and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.
 
 What stands in a pack is somebody else's number, so each has an end. **All packs of one reading together** (`Allowance`, `allowance.hpp`): 512 MiB read, as it lies there and as it is unpacked; 256 MiB of memory kept of
 them; 2000 million steps of work, which are some twenty seconds of one processor. Five thousand functions of twenty lines with tags of thousands of entries are a fortieth of the steps, a fifteenth of the memory and next to nothing of the bytes.
-Of one kind: 4096 conditions of an animal's variants, all of which are asked as one spawns; 64 archetypes that one item is of, and 256 attributes that one gives; 65 534 sounds with those of the registry.
+Of one kind: 4096 conditions of an animal's variants, all of which are asked as one spawns; 64 archetypes that one item is of, and 8192 bytes of attribute modifiers that they give together; 65 534 sounds with those of the registry, a written one's name of 256 bytes.
 Whoever writes a reader says to it what each thing costs *before* doing it, in every loop that a pack decides the length of, and stops where it is refused.
 
 **A pack that goes over one is refused**: the one that took the most of what ran out, and the log says what that was. A reload fails then, and all stays as it was; at the start the packs are read again without it - with
