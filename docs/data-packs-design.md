@@ -355,13 +355,13 @@ the rows by the oracle of P5 anyway.
 What a reload replaces, in one go for the whole server (`docs/conventions/data-packs.md`, "The switch").
 
 1. A worker reads: a `Library` whose untouched parts are the old ones, and in it the patches of the tables (`Library::tables`). A mistake: "Reload failed; keeping old data", as in vanilla.
-2. The overworld's game takes it at the top of a loop and has all games stand: the floor (`server/floor.hpp`). A game that hangs is given up after ten seconds, and then nothing has happened yet: the reload fails and says so. One that stands in the
-   middle of a line of its own, which waits for the floor, is let through with that, and all is tried again in the next loop: no line begins by the old and ends by the new.
+2. The overworld's game takes it at the top of a loop and has all games stand by (`server/floor.hpp`, "All of them at once"): in the middle of nothing, so that no line is under way in any dimension, and none begins by the old and ends by the new. One that is at something long is not waited for at one go: all stand for a quarter of a second at the
+   most, go on, and stand for twice as long the next time. When ten seconds have gone by nothing has happened yet: the reload fails and says so.
 3. Where tables change it parks the workers: `WorkerPool::stand()` sets a flag that a worker looks at ahead of a task (one load), and waits until all have said that they stand. The longest task of a running server is an area of 16 chunks being decorated, some 25 ms (4.6 M cycles a chunk); a search (`/locate`) is cut into tasks of five.
    Games stand first, workers second: a standing game goes on taking what workers hand back (rule 2 of the floor), so no worker waits for ever.
 4. What the last reload changed is taken back, and what this one does is put in.
-5. Each game is given the library: a call under the floor is one at a time, and this one is a pointer.
-6. The workers go on, the floor is given back. **The first thing each game does as it goes on, before it ticks or answers again,** is to take over: its thread's pointers, the facts of its chunks (P1), what its players are told (5). So all games work at once, and a command that needs another dimension waits for that one's next safe place, which
+5. Each game is given the library, one after the other: a pointer.
+6. All go on. **The first thing each game does as it goes on, before it ticks or answers again,** is to take over: its thread's pointers, the facts of its chunks (P1), what its players are told (5). So all games work at once, and a command that needs another dimension waits for that one's next safe place, which
    lies behind this. The overworld's tick runs `#minecraft:load`.
 7. The hub hears of it, and only then is it what the server has: which packs are on, what `world.json` says of them, what whoever logs in is told of the tags.
 

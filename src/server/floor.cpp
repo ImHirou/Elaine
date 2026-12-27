@@ -95,17 +95,35 @@ void Floor::release(u32 game) {
 void Floor::leave(u32 game) {
     const u32 word = words_[game].is.exchange(word_of(kGone, 0), std::memory_order_seq_cst);
     if ((word & 0xFF) == kAsked) ring(asker_of(word));
+    if (const u32 who = all(); who != 0) ring(who & 0xFF);
+}
+
+void Floor::have_all(u32 asker) {
+    all_.store(asker | ++times_ << 8, std::memory_order_seq_cst);
+    for (u32 game = 1; game < owners_; ++game)
+        if (game != asker && has(game)) ring(game);
+}
+
+void Floor::all_go_on() {
+    all_.store(0, std::memory_order_seq_cst);
+    for (u32 game = 1; game < owners_; ++game)
+        if (has(game)) ring(game);
+}
+
+void Floor::stand_by(u32 game, u32 all) {
+    words_[game].by.store(all, std::memory_order_seq_cst);
+    ring(all & 0xFF);
 }
 
 // ---------------------------------------------------------------------------- one game's end
 
-FloorEnd::FloorEnd(Mail& mail, u32 owner, void* here, Meanwhile meanwhile, Between between)
+FloorEnd::FloorEnd(Mail& mail, u32 owner, void* here, Meanwhile meanwhile, Behind behind)
     : mail_(mail),
       floor_(mail.floor()),
       owner_(owner),
       here_(here),
       meanwhile_(meanwhile),
-      between_(between),
+      behind_(behind),
       gave_up_(mail.owners(), 0) {
     DCHECK(owner != 0 && owner < mail.owners());
 }
@@ -169,10 +187,20 @@ void FloorEnd::doze(u32 seen) {
 
 void FloorEnd::listen() {
     DCHECK(!has_ && listens_ == 0);
-    const bool waits = since_ns_ != 0;  // (for the floor itself)
-    if (!waits && between_) between_(here_);
-    if (!floor_.answer(owner_)) return;
+    if (since_ns_ != 0) return answer();  // (what it stands is counted from where it began to wait: let_go)
+    const bool by = is_to_stand_by();
     const u64 began = base::now_ns();
+    if (by)
+        stand_by();
+    else
+        answer();
+    stood_ns_ += base::now_ns() - began;
+    if (by && behind_) behind_(here_);
+}
+
+// For whoever has the floor: until that lets this one go.
+void FloorEnd::answer() {
+    if (!floor_.answer(owner_)) return;
     base::Bell& bell = mail_.bell(owner_);
     for (;;) {
         const u32 seen = bell.seen();
@@ -183,9 +211,26 @@ void FloorEnd::listen() {
         if (finish(0)) continue;
         doze(seen);
     }
-    if (waits) return;  // (what it stands is counted from where it began to: let_go)
-    stood_ns_ += base::now_ns() - began;
-    if (between_) between_(here_);
+}
+
+void FloorEnd::stand_by() {
+    const u32 all = floor_.all();
+    if (all == 0) return;  // (it is over by now)
+    floor_.stand_by(owner_, all);
+    base::Bell& bell = mail_.bell(owner_);
+    for (;;) {
+        const u32 seen = bell.seen();
+        if (floor_.all() != all) break;
+        if (floor_.state(owner_) == Floor::kAsked) {
+            // (By whose line is under way still - or by one that has read that it is over, and has begun another: then this one
+            // reads it as well now, and answers when it has done what it is to do first.)
+            if (floor_.all() != all) break;
+            answer();
+            continue;
+        }
+        if (finish(0)) continue;
+        doze(seen);
+    }
 }
 
 void FloorEnd::wait(u32 seen, u64 until_ns, bool meanwhile) {
@@ -208,7 +253,8 @@ void FloorEnd::take() {
 
 bool FloorEnd::is_there(u32 game) const {
     if (floor_.state(game) == Floor::kGone) return false;
-    return LIKELY(gave_up_[game] == 0) || gave_up_[game] != u64{mail_.box(owner_).loops_of(game)} + 1;  // (it has moved since)
+    return LIKELY(gave_up_[game] == 0) || gave_up_[game] != u64{mail_.box(owner_).loops_of(game)} + 1 ||  // (it has moved since)
+           floor_.stands_by(game);
 }
 
 bool FloorEnd::reach(u32 game, u64 patience_ns) {
@@ -286,12 +332,47 @@ void FloorEnd::call(u32 game, Work work, void* what) {
     }
 }
 
+u32 FloorEnd::have_all_stand_by(u32 games, u64 until_ns) {
+    DCHECK(!has_ && listens_ == 0 && since_ns_ == 0 && all_since_ns_ == 0);
+    all_since_ns_ = base::now_ns();
+    floor_.have_all(owner_);
+    base::Bell& bell = mail_.bell(owner_);
+    for (;;) {
+        const u32 seen = bell.seen();
+        u32 missing = 0;
+        bool left = false;
+        for (u32 of = games; of != 0; of &= of - 1) {
+            const u32 game = static_cast<u32>(std::countr_zero(of));
+            left |= has_left(game);
+            if (has_left(game) || !floor_.stands_by(game)) missing |= bit(game);
+        }
+        if (missing == 0) return 0;
+        if (!left && floor_.state(owner_) == Floor::kAsked) {
+            answer();
+            continue;
+        }
+        if (!left && finish(0)) continue;
+        const u64 now = base::now_ns();
+        if (left || now >= until_ns) {
+            let_all_go_on();
+            return missing;
+        }
+        bell.sleep(seen, std::min(kLookNs, until_ns - now));
+    }
+}
+
+void FloorEnd::let_all_go_on() {
+    floor_.all_go_on();
+    stood_ns_ += base::now_ns() - std::exchange(all_since_ns_, 0);
+}
+
 void FloorEnd::let_go() {
     if (!has_) return;
     for (u32 game = 1; game < floor_.owners(); ++game)
         if (game != owner_ && floor_.state(game) == Floor::kListens) floor_.release(game);
     has_ = false;
-    stood_ns_ += base::now_ns() - std::exchange(since_ns_, 0);
+    const u64 since = std::exchange(since_ns_, 0);
+    if (all_since_ns_ == 0) stood_ns_ += base::now_ns() - since;  // (else it is counted from longer ago: let_all_go_on)
     floor_.pass_on(owner_);
 }
 

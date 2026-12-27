@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "proto/live.hpp"
 
+#include <cstdint>
+
 #include "base/live.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/sounds.hpp"
@@ -20,5 +22,14 @@ constexpr ByEntry kByEntry[] = {
 }  // namespace
 
 std::span<const ByEntry> tables_by_entry() { return kByEntry; }
+
+bool read_by_the_hub(const void* at) {
+    const auto in = [&](const void* table, usize bytes) {
+        const auto from = reinterpret_cast<std::uintptr_t>(table), it = reinterpret_cast<std::uintptr_t>(at);
+        return it >= from && it < from + bytes;
+    };
+    return in(reg::registries, reg::kRegistries * sizeof(reg::Registry)) || in(&dimension::kTypes, sizeof dimension::kTypes) ||
+           in(&timeline::kDefaultClock, sizeof timeline::kDefaultClock);
+}
 
 }  // namespace proto::gen
