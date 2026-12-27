@@ -51,6 +51,7 @@ Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors
       files_(io_, s.sync_chunk_writes),
       touched_(reactors.size(), 0),
       roster_(s.seats()),
+      counts_(mail.owners()),
       seats_(s.seats()),
       spawn_(world.spawn),
       ops_(std::move(ops)),
@@ -449,7 +450,7 @@ bool Hub::route(Joining& j) {
 // - PrepareSpawnTask.start; where it stands there, Game::begin_at_spawn).
 u32 Hub::game_of(const Joining& j) const {
     if (j.has_file)
-        if (const u32 game = owner_of_dimension(player_dimension(j.file)); is_game(game)) return game;
+        if (const u32 d = player_dimension(j.file); d != kNoDimension && is_game(owner_of_dimension(d))) return owner_of_dimension(d);
     const u32 game = owner_of_dimension(spawn_.dimension);
     return is_game(game) ? game : kOverworldGame;
 }
@@ -560,8 +561,8 @@ void Hub::on_travel(u32 from, const Travel& travel, std::unique_ptr<Parcel>& par
     box_.send(to, MailKind::kArrival, {}, std::move(parcel));
     said_.each(said_count_ - SaidLog<Said>::kMost, said_count_, [&](const Said& e, u32) {
         const bool missed = e.origin == from ? static_cast<i32>(e.from_index - travel.said) > 0
-                                             : e.sent[from] && static_cast<i32>(e.index_for[from] - travel.heard) > 0;
-        if (missed) say_to(seat, e.kind, e.bytes);
+                                             : (e.sent >> from & 1) && static_cast<i32>(e.index_for(from) - travel.heard) > 0;
+        if (missed) say_to(seat, e.kind, e.record());
     });
 }
 
@@ -610,12 +611,16 @@ void Hub::say(u32 from, MailKind kind, std::span<const u8> bytes, bool to_all) {
     e.origin = from;
     e.kind = kind;
     e.from_index = ++counts_[from].read;
+    e.length = bytes.size();
+    e.bytes.reserve(bytes.size() + counts_.size() * sizeof(u32));
     e.bytes.assign(bytes.begin(), bytes.end());
+    e.bytes.resize(bytes.size() + counts_.size() * sizeof(u32));
     for (const u32 game : games_) {
         const Loop& l = loops_[game];
-        e.sent[game] = to_all || (game != from && !l.stopped && !l.stands);
-        if (!e.sent[game]) continue;
-        e.index_for[game] = ++counts_[game].sent;
+        if (!to_all && (game == from || l.stopped || l.stands)) continue;
+        e.sent |= 1u << game;
+        const u32 index = ++counts_[game].sent;
+        std::memcpy(e.bytes.data() + e.length + game * sizeof index, &index, sizeof index);
         box_.send(game, kind, bytes);
     }
     said_.put(++said_count_, std::move(e));
@@ -868,14 +873,14 @@ void Hub::on_bar(u32 from, std::span<const u8> record) {
 // A game hands over what world.json keeps of it: its count of ticks, the clocks it owns, its world border, and - of
 // the one that advances it (weather_owner) - the weather, and of the one it comes to when a trader does.
 void Hub::on_world(const WorldState& state) {
-    if (state.dimension >= kDimensionCount) return;
+    if (state.dimension >= dimension_count()) return;
     kept_.set_game_time(state.dimension, state.game_time);
     for (u32 clock = 0; clock < clock_count(); ++clock)
         if (clock_owner(clock, DimensionSet::of_owners(box_.there())) == state.dimension)
             kept_.time.clocks[clock] = state.clocks[clock];
     if (weather_owner(DimensionSet::of_owners(box_.there())) == state.dimension) kept_.time.weather = state.weather;
-    kept_.borders[state.dimension] = state.border;
-    kept_.forced[state.dimension] = state.forced;
+    kept_.of(state.dimension).border = state.border;
+    kept_.of(state.dimension).forced = state.forced;
     if (state.dimension == kOverworldDimension) kept_.trader = state.trader;
     write_world();
     // The scoreboard is one for all of them, and to write it is to hold it - tens of milliseconds of a hundred thousand scores,
@@ -1146,8 +1151,7 @@ void Hub::watch_loops(u64 now) {
         Loop& l = loops_[game];
         const u32 loops = box_.loops_of(game);
         if (l.stopped || loops == 0) continue;  // (it has not begun: it opens its world)
-        const u32 d = dimension_of(game);
-        const std::string_view name = d < kDimensionCount ? kDimensions[d].name : std::string_view("a game");
+        const std::string_view name = kDimensions[dimension_of(game)].name;
         // (One that stands for another one's run hangs in nothing, and hears what is said meanwhile: the one whose run it is
         // does.)
         if (loops != l.loops || l.moved_ns == 0 || (paused_ && l.waiting) || box_.stands_for_another(game)) {

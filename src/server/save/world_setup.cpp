@@ -140,7 +140,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             // The dimension it is in: absent in a world from before there was more than one.
             if (yyjson_val* in = yyjson_obj_get(root, "spawn_dimension"); yyjson_is_str(in)) {
                 const u32 d = dimension_named({yyjson_get_str(in), yyjson_get_len(in)});
-                if (d < kDimensionCount) out.spawn.dimension = static_cast<u8>(d);
+                if (d != kNoDimension) out.spawn.dimension = static_cast<u8>(d);
             }
         }
         out.imported = yyjson_get_bool(yyjson_obj_get(root, "imported"));
@@ -151,10 +151,10 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         // ...and of the other dimensions' games, each its own count: absent - in a world from
         // before they ticked by themselves - one begins at the overworld's.
         yyjson_val* games = yyjson_obj_get(time, "games");
-        for (u32 d = 0; d < kDimensionCount; ++d) {
+        for (u32 d = 0; d < kDimensions.size(); ++d) {
             if (d == kOverworldDimension) continue;
             yyjson_val* t = yyjson_obj_getn(games, kDimensions[d].name.data(), kDimensions[d].name.size());
-            if (yyjson_is_int(t)) out.kept.other_time[d] = std::max<i64>(0, yyjson_get_sint(t));
+            if (yyjson_is_int(t)) out.kept.of(d).game_time = std::max<i64>(0, yyjson_get_sint(t));
         }
         yyjson_val* clocks = yyjson_obj_get(time, "clocks");
         for (u32 i = 0; i < clock_count(); ++i) {
@@ -195,10 +195,10 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         // The world borders, by the names of WorldBorder.Settings' codec: one that is as it is made is not there. What a number
         // may be, Border::restore knows.
         yyjson_val* borders = yyjson_obj_get(root, "world_border");
-        for (u32 d = 0; d < kDimensionCount; ++d) {
+        for (u32 d = 0; d < kDimensions.size(); ++d) {
             yyjson_val* b = yyjson_obj_getn(borders, kDimensions[d].name.data(), kDimensions[d].name.size());
             if (!yyjson_is_obj(b)) continue;
-            world::BorderSettings& to = out.kept.borders[d];
+            world::BorderSettings& to = out.kept.of(d).border;
             const auto number = [&](const char* key, double& v) {
                 if (yyjson_val* n = yyjson_obj_get(b, key); yyjson_is_num(n)) v = yyjson_get_num(n);
             };
@@ -215,13 +215,13 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         }
         // The chunks that are forced: by the dimension's name, each as [x, z]. (One beyond where a player may be is none.)
         yyjson_val* forced = yyjson_obj_get(root, "forced_chunks");
-        for (u32 d = 0; d < kDimensionCount; ++d) {
+        for (u32 d = 0; d < kDimensions.size(); ++d) {
             usize at, count;
             yyjson_val* chunk;
             yyjson_arr_foreach(yyjson_obj_getn(forced, kDimensions[d].name.data(), kDimensions[d].name.size()), at, count,
                                chunk) {
                 yyjson_val *x = yyjson_arr_get(chunk, 0), *z = yyjson_arr_get(chunk, 1);
-                if (yyjson_is_int(x) && yyjson_is_int(z)) keep_forced(out.kept.forced[d], yyjson_get_sint(x), yyjson_get_sint(z));
+                if (yyjson_is_int(x) && yyjson_is_int(z)) keep_forced(out.kept.of(d).forced, yyjson_get_sint(x), yyjson_get_sint(z));
             }
         }
     }
@@ -365,10 +365,10 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_val* time = yyjson_mut_obj_add_obj(doc, root, "time");
     yyjson_mut_obj_add_sint(doc, time, "game", now.game_time);
     yyjson_mut_val* games = yyjson_mut_obj_add_obj(doc, time, "games");
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (u32 d = 0; d < kDimensions.size(); ++d) {
         // (Of one that has none of its own yet - it has never been run, or not since it had - nothing: it begins at the
         // overworld's.)
-        if (d == kOverworldDimension || kept.other_time[d] < 0) continue;
+        if (d == kOverworldDimension || kept.of(d).game_time < 0) continue;
         const std::string_view name = kDimensions[d].name;
         yyjson_mut_obj_add(games, yyjson_mut_strncpy(doc, name.data(), name.size()), yyjson_mut_sint(doc, kept.game_time(d)));
     }
@@ -392,8 +392,8 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_obj_add_int(doc, trader, "spawn_delay", kept.trader.spawn_delay);
     yyjson_mut_obj_add_int(doc, trader, "spawn_chance", kept.trader.spawn_chance);
     yyjson_mut_val* borders = nullptr;
-    for (u32 d = 0; d < kDimensionCount; ++d) {
-        const world::BorderSettings& b = kept.borders[d];
+    for (u32 d = 0; d < kDimensions.size(); ++d) {
+        const world::BorderSettings& b = kept.of(d).border;
         if (b == world::Border().settings() || b == world::BorderSettings()) continue;
         if (!borders) borders = yyjson_mut_obj_add_obj(doc, root, "world_border");
         yyjson_mut_val* border = yyjson_mut_obj(doc);
@@ -410,11 +410,11 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         yyjson_mut_obj_add(borders, yyjson_mut_strncpy(doc, name.data(), name.size()), border);
     }
     yyjson_mut_val* forced = nullptr;
-    for (u32 d = 0; d < kDimensionCount; ++d) {
-        if (kept.forced[d].empty()) continue;
+    for (u32 d = 0; d < kDimensions.size(); ++d) {
+        if (kept.of(d).forced.empty()) continue;
         if (!forced) forced = yyjson_mut_obj_add_obj(doc, root, "forced_chunks");
         yyjson_mut_val* chunks = yyjson_mut_arr(doc);
-        for (const i64 key : kept.forced[d]) {
+        for (const i64 key : kept.of(d).forced) {
             yyjson_mut_val* chunk = yyjson_mut_arr_add_arr(doc, chunks);
             yyjson_mut_arr_add_int(doc, chunk, ForcedChunks::x_of(key));
             yyjson_mut_arr_add_int(doc, chunk, ForcedChunks::z_of(key));
@@ -643,8 +643,8 @@ bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::
     if (out.spawn.has && !dimensions_of(s.options).has(out.spawn.dimension)) {
         const std::string_view in = kDimensions[out.spawn.dimension].name;
         LOG_WARN(
-            "the world's spawn is in %.*s, which this server leaves out: whoever is new, or has no place of its own to come back "
-            "to, appears where the overworld begins",
+            "the world's spawn is in %.*s, which this server does not have: whoever is new, or has no place of its own to come "
+            "back to, appears where the overworld begins",
             static_cast<int>(in.size()), in.data());
         out.spawn_elsewhere = std::exchange(out.spawn, {});
     }

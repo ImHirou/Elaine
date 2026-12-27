@@ -98,6 +98,12 @@ class FlatGenerator final : public ChunkGenerator {
     std::vector<BlockState> column_;  // one state per y, from the bottom up (FlatLevelGeneratorSettings.getLayers)
 };
 
+// A flat dimension of a data pack's (FlatLevelGeneratorSettings, out of its `generator`).
+struct FlatSettings {
+    std::vector<FlatGenerator::Layer> layers;
+    u16 biome = 0;
+};
+
 // Nothing: air from the bottom to the top. What stands in for the terrain of a world that was
 // imported from vanilla and whose generator this server does not have - beyond what was explored
 // there, the world ends.

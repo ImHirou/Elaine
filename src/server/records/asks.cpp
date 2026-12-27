@@ -223,7 +223,7 @@ u32 Maker::fold(EntityFilter&& f) {
                 l.position[1] = {};
                 if (!l.any_dimension) {
                     const u32 d = dimension_named(l.dimension);
-                    all.push_back(d == kDimensionCount ? cond(cond::kAny) : cond(cond::kDimension, d));
+                    all.push_back(d == kNoDimension ? cond(cond::kAny) : cond(cond::kDimension, d));
                 }
                 l.any_dimension = true;
                 if (!l.any_biome) all.push_back(of_set(cond::kBiome, {l.biomes.begin(), l.biomes.end()}));
@@ -599,7 +599,7 @@ bool Maker::dimension(nbt::Tag in, std::string_view key, u8 field, std::vector<T
     const std::string name = loot_name(tag);
     if (name.empty()) return r_->no("Not the name of a dimension: " + std::string(key));
     const u32 d = dimension_named(name);
-    add(out, field, d == kDimensionCount ? cond(cond::kAny) : cond(cond::kDimension, d));
+    add(out, field, d == kNoDimension ? cond(cond::kAny) : cond(cond::kDimension, d));
     return true;
 }
 

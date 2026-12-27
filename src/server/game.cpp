@@ -230,9 +230,9 @@ cb::SetDefaultSpawnPosition Game::spawn_position(BlockPos at) const {
 }
 
 // (By these numbers a dimension finds its terrain, and what a tree that grows in it asks of one: blocks/trees.cpp.)
-static_assert(kDimensions[kOverworldDimension].preset == worldgen::settings::preset::kOverworld &&
-              kDimensions[kNetherDimension].preset == worldgen::settings::preset::kNether &&
-              kDimensions[kEndDimension].preset == worldgen::settings::preset::kEnd);
+static_assert(kOwnDimensions[kOverworldDimension].preset == worldgen::settings::preset::kOverworld &&
+              kOwnDimensions[kNetherDimension].preset == worldgen::settings::preset::kNether &&
+              kOwnDimensions[kEndDimension].preset == worldgen::settings::preset::kEnd);
 
 Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
            const WorldInfo& world, base::Workers& workers, Shared& shared, std::vector<Op> ops)
@@ -328,7 +328,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
         rain_level_ = 1.0f;
         if (weather_.thundering) thunder_level_ = 1.0f;
     }
-    world_.border().restore(world.kept.borders[dimension]);  // ServerLevel.getWorldBorder: applyInitialSettings
+    world_.border().restore(world.kept.of(dimension).border);  // ServerLevel.getWorldBorder: applyInitialSettings
     update_sky_brightness();
     world_.set_time(time_);
     world_.keep_adopted(true);
@@ -344,7 +344,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     // (The spawn's chunk is here before anybody is, and so waited for by nobody who comes soon.)
     if (world_spawn_.dimension == dimension_) world_.load(world_begins().x >> 4, world_begins().z >> 4);
-    load_forced(world.kept.forced[dimension]);
+    load_forced(world.kept.of(dimension).forced);
     pump_chunks(0);  // (what it holds of the game's)
     pcx_.reserve(s.seats());
     pcz_.reserve(s.seats());
@@ -1376,8 +1376,8 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
 // "loadedPosition.position().map(CompletableFuture::completedFuture).orElseGet(...)".
 void Game::begin_at_spawn(PlayerData& d, const std::string& name, const Placed& at) {
     const u32 left = d.dimension;
-    const std::string_view was = kDimensions[left].name;
-    LOG_INFO("%s was in %.*s, which this server leaves out: it comes to the world's spawn", name.c_str(),
+    const std::string_view was = left != kNoDimension ? kDimensions[left].name : std::string_view("a dimension nobody knows");
+    LOG_INFO("%s was in %.*s, which this server does not have: it comes to the world's spawn", name.c_str(),
              static_cast<int>(was.size()), was.data());
     d.dimension = static_cast<u8>(dimension_);
     d.x = at.x, d.y = at.y, d.z = at.z;
@@ -1543,7 +1543,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
 
     // Same order as vanilla's PlayerList.placeNewPlayer, minus what we do not simulate yet.
     // (MinecraftServer.levelKeys: every level there is, in the order they were made.)
-    std::string_view dims[kDimensionCount];
+    std::string_view dims[kMostDimensions];
     usize levels = 0;
     for (const u32 d : there_) dims[levels++] = kDimensions[d].name;
     cb::Login login{};

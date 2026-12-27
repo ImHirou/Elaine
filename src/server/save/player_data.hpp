@@ -5,7 +5,7 @@
 // `players/`, which an imported world brings along and this server leaves alone):
 //
 //     u8      version (21)
-//     u8      the dimension it is in, by its index (server/dimensions.hpp)   - not before version 12: the overworld
+//     u8      the dimension it is in, by its number in a file (dimension_in_file)   - not before version 12: the overworld
 //     u8      flags: 1 on the ground, 2 flying, 4 gliding                - the last not before version 14
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
@@ -32,7 +32,7 @@
 //     u8      Player.sleepCounter (SleepTimer), at most 110                          - this and what follows
 //     u8      where it comes back to (ServerPlayer.respawnConfig): 0 nowhere of its     not before version 7
 //             own, 1 a place, 3 a place a command forced; and of a place
-//               u8 the dimension it is in (not before version 12: the overworld),
+//               u8 the dimension it is in, likewise (not before version 12: the overworld),
 //               i32 x3 the block, f32 x2 the yaw and pitch it had there
 //     i32     its level (Player.experienceLevel)                                    - this and what follows
 //     f32     ...how far into it (experienceProgress), 0 to 1                         not before version 8
@@ -93,7 +93,7 @@ namespace server {
 
 struct PlayerData {
     // Which dimension it is in: the first thing after the version, so that the hub - which hands a
-    // file on unread - can say whose player it is (player_dimension).
+    // file on unread - can say whose player it is (player_dimension). kNoDimension: one that the world knows nothing of.
     u8 dimension = 0;
     double x = 0, y = 0, z = 0;
     float yaw = 0, pitch = 0;
@@ -201,7 +201,7 @@ void write_player(base::ByteBuf& out, const PlayerData& d);
 bool read_player(std::span<const u8> bytes, PlayerData& out);
 // The dimension a player's file says it is in, without reading the rest: for the hub, which gives
 // the player to that dimension's game. The overworld, of a file that says none or cannot be read
-// (its game then finds that out, and the player begins anew).
+// (its game then finds that out, and the player begins anew). kNoDimension: one that the world knows nothing of.
 u32 player_dimension(std::span<const u8> bytes);
 
 }  // namespace server

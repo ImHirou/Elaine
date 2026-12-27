@@ -134,7 +134,7 @@ bool FloorEnd::carry_out(u32 answers_from, bool* answered) {
     Mail::Box& box = mail_.box(owner_);
     bool any = false;
     for (u32 from = 1; from < mail_.owners(); ++from) {
-        if (from == owner_ || !floor_.has(from)) continue;  // (from one that was never made there is no ring)
+        if (from == owner_) continue;  // (one that is not there, or has never called this one, has no ring to it)
         // (Taken out of the ring before it is done: what is called may call back, and that is read from the same ring. There is
         // never more than one in it.)
         Call call;
