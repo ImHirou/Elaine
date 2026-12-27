@@ -962,7 +962,7 @@ def a_world_of_terrain_comes_back():
             Server(EXE, world=world).stop()
             raise AssertionError("a world with a structure the server does not make was taken")
         except RuntimeError as e:
-            assert "the world has the structure sky_castle, which this server does not make" in str(e), e
+            assert "the world has the structure minecraft:sky_castle, which this server does not make" in str(e), e
     finally:
         if srv:
             srv.stop()
