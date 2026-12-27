@@ -16,16 +16,20 @@ namespace server::packs {
 namespace {
 
 // A registry, each entry by its codec (ResourceManagerRegistryLoadTask). What is the jar's still is entered by its name, and read
-// when somebody asks for it (server/items/jar_loot.hpp).
+// when somebody asks for it (server/items/jar_loot.hpp) - but where it names a tag that holds something else now: what is read
+// there is kept for good, and is of the jar's tags. So that is read here, as if a pack said it.
 template <class T>
 void read_registry(const Reading& r, LootRegistry which, bool (*read)(nbt::Tag, T&, std::string&), Loot::Registry<T>& out) {
     const std::string_view folder = loot_folder(which);
     if (!r.wants(folder)) return;
     out.touched = true;
+    std::vector<std::string> tags;  // (as a set of entries says one, and as an entry of a pool does: "#minecraft:planks")
+    for (const std::string_view tag : r.changed_tags_of(folder)) tags.push_back("#" + std::string(tag));
+    const LootNames changed(tags.begin(), tags.end());
     Reading::Buffers buffers;
     r.files.each(folder, ".json", [&](std::string id, std::span<const Resources::Resource> stack) {
         const Resources::Resource& top = stack.back();
-        if (r.files.own(top)) {
+        if (r.files.own(top) && (changed.empty() || says_one(r.files.own_text(top), changed).empty())) {
             out.all.push_back({std::move(id), nullptr});
             return;
         }

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A data pack's functions as they stand in their files, and the tags of them (CommandFunction.fromLines, StringTemplate,
-// TagFile, TagEntry, TagLoader, DependencySorter).
+// A data pack's functions as they stand in their files (CommandFunction.fromLines, StringTemplate), and the tags of them.
 #pragma once
 
-#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -12,6 +10,7 @@
 #include "base/types.hpp"
 #include "server/packs/allowance.hpp"
 #include "server/packs/library.hpp"
+#include "server/packs/tags.hpp"
 
 namespace server::packs {
 
@@ -31,20 +30,7 @@ bool read_function(std::string_view bytes, const LineCheck& check, Allowance& ma
 // StringTemplate.fromString of a macro's line, without its '$': "say $(what)". False, with `why`.
 bool good_template(std::string_view line, std::string& why);
 
-// A tag's file.
-struct TagEntry {
-    std::string id;  // in full, without the '#'
-    u32 pack = 0;    // whose file said it: its place among those that are read
-    bool tag = false, required = true;
-    std::string shown() const;  // "#foo:bar?"
-};
-// False, with `why`. `began`: it is JSON - vanilla knows of the tag from there on, whatever is wrong with what it says.
-bool read_tag(std::string_view bytes, Allowance& may, bool& replaces, std::vector<TagEntry>& out, bool& began, std::string& why);
-
-// TagLoader.build, of the functions in `made`: of every tag what it holds, tags in it opened, each function once and in the order
-// it is first named. A tag that names something that is not there and has to be is no tag, and `log` says what it misses.
-// `packs`: what the packs are called, by TagEntry::pack. Where `may` runs out these are not all.
-using TagFiles = std::map<std::string, std::vector<TagEntry>>;
+// The tags of the functions in `made` (tags.hpp: resolve_tags).
 void build_tags(const TagFiles& files, Functions& made, std::span<const std::string> packs, Allowance& may,
                 std::vector<std::string>& log);
 

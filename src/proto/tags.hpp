@@ -24,10 +24,12 @@ class Tags {
         std::string name;  // in full
         std::vector<u32>
             members;  // numbers of the registry's entries, each once, in the tag's own order - which a client is told
+        bool operator==(const Tag&) const = default;
     };
     struct Registry {
         std::string key;        // "minecraft:worldgen/biome"
         std::vector<Tag> tags;  // sorted by name
+        bool operator==(const Registry&) const = default;
     };
 
     // Of these, in any order: whoever has read a world's packs.

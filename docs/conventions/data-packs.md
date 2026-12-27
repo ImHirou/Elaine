@@ -119,6 +119,8 @@ void read_songs(const Reading& r, Once& out) {
 - **A field is read by `Record`** (`record.hpp`): by its name, with what may stand there, as vanilla's codec takes it out of JSON - `true` is no number, a field that is null is not there - and says it in vanilla's words. A reader asks for all it needs and looks once whether it is
   good. For what somebody else's reader takes - a predicate, a text, a stack - it has the same field as a tag.
 - **It writes what it makes and nothing else.** What another registry has it finds by `r.numbers` and `r.tags()`, which are there before the first reader runs, never by asking another reader: so files name one another in whatever order they are read.
+- **Of a registry whose kind nobody reads here yet it finds the jar's entries**, by their names, their numbers and their tags (`Numbers::of`), and of what a pack has nothing: who names that is told that there is none, as of any name there is not. It asks `r.numbers`, never `reg::registries`, which has no
+  names of a registry that no client is told of until somebody reads it. And two kinds that name one another in one pack - a biome and what grows in it - are readable with the second of them, not with the first.
 - **Its rows begin as `r.rows(folder, the program's, none)`**: of the jar's entries the program's own - constants name them, and one that a filter took keeps its row -, and behind them, for each that packs add, `none`: what an entry is that does nothing.
   For an entry whose file is wrong has its number all the same ("What becomes of what is wrong"), and that is its row. Say what `none` is with care: a painting of no size, a song that never ends are worse than nothing.
 - **A field may take an entry's name, or the entry itself, written out where it stands**: `RegistryCodecs.holder(registry, codec)` in the class, `Record::holder` here - and `Record::sound` for a sound event, which is the one most kinds have. Only `RegistryCodecs.holder(registry)` is
@@ -139,6 +141,7 @@ and their types) nothing may be wrong, or the server does not start and says whi
 `tests/unit/packs/oracle.hpp` has the frame - `oracle::Jar`, `oracle::same_rows`, which names the first row that differs and what in it does -, and **a reader has its oracle before it is shown a pack**. What the generator folded - inlined,
 merged, sorted - the reader folds too, or the test does and says so. **It asks twice**: of the jar's files, and of the same files as a pack's (`oracle::Twice`: `x:13` beside `minecraft:13`), whose rows have to be the jar's once more. The first question alone is answered by a reader that reads nothing, for its rows begin
 as the program's. And **what no file of the jar's says no oracle sees**: a field that none of them has, an entry written out where all of them name one. That is a list at the head of the reader's test, with a pack for each.
+In both frames, `oracle.hpp`'s and that of a pack by hand (`PackNumbers::run`), the registries are as the server has them (`takes_entries`): what a pack brings has a number once its kind has its reader in `kinds.cpp`. (`run_all` numbers every kind: it is for the tests of the numbers, not for a reader's.)
 
 ## Numbers
 
@@ -311,7 +314,7 @@ takes is counted (`item::recipe_steps`): where it is more than any of the jar's 
 - **All of it is paid for** (`Enchants::Purse`), in the units of loot (fifty nanoseconds): a condition and a value by what is walked, two draws of a binomial for one, an effect by what it costs - a block that is set 64, an entity 1024, a blast 1024 and 1200 for each block of its radius. One hook has 2^16 of them, and all the enchantments of a dimension 2^19 in a tick, some 26 ms: what is behind the end
   is not done, and the log says so once a minute. An effect that has begun is done whole and may cost more than there was - a wide blast does -, and that is taken off the ticks that follow. Functions have four times `max_command_sequence_length` commands in a tick, and each as many as any function.
 - **And by number**: a blast has a radius of 254 at the most, a disk one of 64, nobody is thrown by more than a hundred blocks a tick, a bow shoots a thousand arrows at a time, a block or a mob is worth a million points. What is no number does nothing; of damage it is the most there is, as in `LivingEntity.hurtServer`. An enchantment has 4096 effects and values in all, nested 64 deep, a blast 64 clouds, a particle 8 KiB of options.
-- A damage type's `message_id` has 1024 letters at the most. What a tag says of a damage type of a pack's comes with the tags of packs.
+- A damage type's `message_id` has 1024 letters at the most. A condition that asks for one by a tag goes by the tags as they are now, and so do the sets that an enchantment or an effect names. **What the game asks of a hit by the bits of its row** (`damage::Type::tags`: what goes past armor, what is fire) is nought for a type of a pack's, until the rows are made by a pack's tags.
 
 Compared by `compare.py records_probe -k enchant_ --pack tools/vanilla/packs/once`: each component and each kind of effect; scenarios `enchant_*`.
 

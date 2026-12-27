@@ -221,7 +221,7 @@ TEST_F(PackVariants, WhereNoneComesItIsWhatOneIsMadeAs) {
 
 // "Registry must be non-empty": a cow is one of something.
 // The registries as the server has them: numbers for those alone whose files it takes, and it takes none of structures. By its
-// name and by a tag one is found all the same. (The rest of these tests number every registry.)
+// name and by a tag one is found all the same.
 TEST_F(PackVariants, AStructureIsFoundThoughNoFileOfOneIsTaken) {
     put("a", {"x/cow_variant/a.json=" + cow("[" + when("structure", "\"structures\":\"#minecraft:village\"", 9) + "," +
                                             when("structure", "\"structures\":\"igloo\"", 8) + "]")});

@@ -7,6 +7,7 @@
 
 #include "base/log.hpp"
 #include "proto/gen/current.hpp"
+#include "server/packs/own.hpp"
 #include "server/packs/told.hpp"
 
 namespace server::packs {
@@ -30,6 +31,24 @@ void Problems::wrong(std::string_view folder, std::string_view what) {
     Wrong& w = all_.emplace_back();
     w.folder = folder, w.what = what;
     LOG_ERROR("Registry loading errors: in registry minecraft:%s: %s", w.folder.c_str(), w.what.c_str());
+}
+
+std::vector<std::string_view> Reading::changed_tags_of(std::string_view folder) const {
+    std::vector<std::string_view> out;
+    const OwnPack* const jar = changed_tags ? files.jar() : nullptr;
+    const u32 kind = jar ? jar->kind_of(folder) : OwnPack::kNone;
+    if (kind == OwnPack::kNone) return out;
+    const proto::Tags& own = proto::Tags::of_the_jar();
+    for (const OwnKind::Tag& tag : jar->kinds()[kind].tags) {
+        // ("tags/item/planks", of the folder "tags/item")
+        const std::string_view registry = jar->kinds()[tag.kind].folder.substr(std::string_view("tags/").size());
+        const std::string key = "minecraft:" + std::string(registry),
+                          name = "minecraft:" + std::string(tag.path.substr(jar->kinds()[tag.kind].folder.size() + 1));
+        const proto::Tags::Tag* const was = own.find(key, name);
+        const proto::Tags::Tag* const now = changed_tags->find(key, name);
+        if (was && (!now || now->members != was->members)) out.push_back(was->name);
+    }
+    return out;
 }
 
 void Reading::not_empty(std::string_view folder) const {
@@ -72,22 +91,6 @@ bool Reading::read(const Resources::Resource& file, Buffers& b, std::string& why
     if (b.doc.parse({b.tag.data, b.tag.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) return true;
     why = "it is too deep";
     return false;
-}
-
-std::shared_ptr<const proto::Tags> tags_as_they_are() {
-    namespace reg = proto::reg;
-    const std::span<const reg::Registry> registries(reg::registries, reg::kRegistries);
-    if (LIKELY(std::ranges::all_of(registries, [](const reg::Registry& r) { return !r.absent; }))) return nullptr;
-    std::vector<proto::Tags::Registry> all = proto::Tags::of_the_jar().all();
-    for (proto::Tags::Registry& of : all) {
-        const reg::Registry* const r = reg::registry_named(of.key);
-        if (!r || !r->absent) continue;
-        std::erase_if(of.tags, [&](const proto::Tags::Tag& t) {
-            return !std::ranges::all_of(t.members, [&](u32 n) { return reg::carried(*r, n); });
-        });
-        for (proto::Tags::Tag& t : of.tags) std::erase_if(t.members, [&](u32 n) { return !reg::has(*r, n); });
-    }
-    return std::make_shared<const proto::Tags>(std::move(all));
 }
 
 }  // namespace server::packs

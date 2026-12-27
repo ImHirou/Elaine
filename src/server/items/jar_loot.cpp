@@ -209,19 +209,6 @@ u32 jar_table_of_type(u32 type) {
 
 namespace {
 
-using Names = std::unordered_set<std::string_view>;
-
-// The first of these names that a file of the jar's says: a string of its JSON, the whole of it. Empty: none.
-std::string_view says_one(std::string_view json, const Names& names) {
-    for (usize at = 0; (at = json.find('"', at)) != std::string_view::npos;) {
-        usize end = ++at;
-        while (json[end] != '"') end += json[end] == '\\' ? 2 : 1;
-        if (const auto name = names.find(json.substr(at, end - at)); name != names.end()) return *name;
-        at = end + 1;
-    }
-    return {};
-}
-
 // Of the names the jar has in a registry, fn(what it has there, by its place) for each that is another with these packs, or gone.
 template <class F>
 void each_changed(const packs::Loot& loot, Kind kind, F&& fn) {
@@ -237,10 +224,21 @@ void each_changed(const packs::Loot& loot, Kind kind, F&& fn) {
 
 }  // namespace
 
+// (A file of the jar's ends no string without its quote.)
+std::string_view says_one(std::string_view json, const LootNames& names) {
+    for (usize at = 0; (at = json.find('"', at)) != std::string_view::npos;) {
+        usize end = ++at;
+        while (json[end] != '"') end += json[end] == '\\' ? 2 : 1;
+        if (const auto name = names.find(json.substr(at, end - at)); name != names.end()) return *name;
+        at = end + 1;
+    }
+    return {};
+}
+
 std::vector<bool> tables_changed_by(const packs::Loot& loot) {
     // The names that say something else now; and then those of the tables that name one of these, and so on until there are no
     // more.
-    Names names;
+    LootNames names;
     for (const Kind kind : {kPredicates, kInts, kFloats})
         each_changed(loot, kind, [&](const Jar::One& o, u32, bool) { names.insert(o.name); });
     std::vector<bool> changed(jar_table_count());
@@ -416,7 +414,7 @@ bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
     // What a filter has taken away of the jar's is named by others of the jar's still: a name that nothing is bound to is no
     // registry ("Unbound values in registry": MappedRegistry.freeze). Each that a pack has another of, or that is gone itself, is
     // not asked.
-    Names gone;
+    LootNames gone;
     for (u32 k = 0; k < kKinds; ++k)
         each_changed(loot, static_cast<Kind>(k), [&](const Jar::One& o, u32, bool is_gone) {
             if (is_gone) gone.insert(o.name);

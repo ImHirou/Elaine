@@ -175,12 +175,12 @@ TEST_F(PackTold, WhatOneOfTheJarsDoesIsToldWithIt) {
     put("a", {"minecraft/enchantment/riptide.json={\"description\":\"Riptide\",\"supported_items\":\"trident\",\"weight\":1,"
               "\"max_level\":3,\"min_cost\":{\"base\":17,\"per_level_above_first\":7},\"max_cost\":{\"base\":50,"
               "\"per_level_above_first\":0},\"anvil_cost\":4,\"slots\":[\"hand\"],\"effects\":{"
-              "\"minecraft:trident_spin_attack_strength\":[{\"effect\":{\"type\":\"minecraft:add\",\"value\":1.5}}]}}"});
+              "\"minecraft:trident_spin_attack_strength\":{\"type\":\"minecraft:add\",\"value\":1.5}}}"});
     const Burst b = told({"a"});
     EXPECT_EQ(wrong, Strings{});
     const auto& [name, what] = b.registries.at("minecraft:enchantment").at(reg::enchantment::kRiptide);
     EXPECT_EQ(name, "minecraft:riptide");
-    EXPECT_NE(what.find("\"minecraft:trident_spin_attack_strength\":[{effect:"), std::string::npos) << what;
+    EXPECT_NE(what.find("\"minecraft:trident_spin_attack_strength\":{type:"), std::string::npos) << what;
     EXPECT_EQ(gen::loot::kEnchantments[reg::enchantment::kRiptide].weight, 1);
 }
 

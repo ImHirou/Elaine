@@ -113,10 +113,6 @@ constexpr Registry kRegistries[] = {
 #undef NAMES
 #undef ADDED_TO
 
-bool tag_of(std::string_view registry, const std::string& name, std::vector<u16>& out) {
-    return cmd::tag_members(registry, name, out);
-}
-
 }  // namespace
 
 i32 registry_entry(std::string_view registry, std::string_view name) {
@@ -151,7 +147,7 @@ bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, std::
         std::string name = nbt::to_utf8(tag.str()).substr(1);
         if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
         const auto is = [&](const TagRead& t) { return t.name == name && t.registry == registry; };
-        if (!tag_of(registry, name, out)) {
+        if (!cmd::tag_members(registry, name, out)) {
             const auto had = r.was ? std::ranges::find_if(*r.was, is) : std::vector<TagRead>::const_iterator();
             if (r.was && had != r.was->end()) {
                 out.insert(out.end(), had->members.begin(), had->members.end());

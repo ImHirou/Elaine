@@ -90,15 +90,11 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     printable += id;
     auto asked = std::make_unique<Locating>();
     // getHolders: the structure of that name, or the structures of the tag - if the registry has one.
-    bool known = false;
-    if (id.starts_with("minecraft:")) {
-        const std::string_view path = id.substr(10);
-        if (tag) {
-            known = worldgen::structure_tag(path, asked->search.wanted);
-        } else if (const u32 structure = worldgen::find_structure(path); structure != ~0u) {
-            asked->search.wanted.push_back(static_cast<u16>(structure));
-            known = true;
-        }
+    bool known = tag && cmd::tag_members("minecraft:worldgen/structure", id, asked->search.wanted);
+    if (!tag && id.starts_with("minecraft:")) {
+        const u32 structure = worldgen::find_structure(id.substr(10));
+        known = structure != ~0u;
+        if (known) asked->search.wanted.push_back(static_cast<u16>(structure));
     }
     if (!known) return in.fail(tr("commands.locate.structure.invalid").arg(printable));
     // A world whose generator starts no structures has none to find ("if (!generateStructures) return null",

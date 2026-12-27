@@ -27,6 +27,7 @@
 
 namespace server::packs {
 
+class OwnPack;
 class Resources;
 
 // What world.json has of them ("registries"): by a registry's key, what packs have added to it. A world that never had a pack
@@ -53,6 +54,8 @@ bool takes_entries(std::string_view folder);
 bool make_numbers(const Resources* all, KeptNumbers& kept, bool (*takes)(std::string_view folder), base::LiveRows& out,
                   std::string& err);
 
+class OwnPack;
+
 // Names looked up by whoever reads packs: of every registry, those too that no pack adds to (blocks, items, entity types...). It
 // has what holds when a name of a registry is first asked for; one reading's, on its thread.
 class Numbers {
@@ -77,12 +80,20 @@ class Numbers {
         std::unordered_map<std::string_view, u32> by_name_;
         std::set<std::string_view, std::less<>> wrong_;
     };
-    // Of a registry as its folder is called: "block", "worldgen/biome". One this server has no names of has nothing in it.
+    Numbers();
+    ~Numbers();
+    // Of a registry as its folder is called: "block", "worldgen/biome". One this server has no names of has nothing in it. **Of
+    // one that packs add to the jar's entries are always there**, though nobody reads its kind here yet and no client is told of
+    // it; what a pack has of such a kind is not (takes_entries).
     const Of& of(std::string_view registry) const;
     u32 find(std::string_view registry, std::string_view id) const { return of(registry).find(id); }
 
+    static bool has(std::string_view registry);         // it has names of it, or packs add to it
+    static std::vector<std::string_view> registries();  // all of those, as their folders are called
+
   private:
     mutable std::unordered_map<std::string, std::unique_ptr<const Of>> made_;
+    mutable std::unique_ptr<const OwnPack> jar_;  // whose names some of these are; null: it was not needed
 };
 
 }  // namespace server::packs

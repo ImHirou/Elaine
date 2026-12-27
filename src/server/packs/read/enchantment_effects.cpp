@@ -475,6 +475,7 @@ std::shared_ptr<const EnchantmentDoes> read_enchantment_effects(const Reading& r
     auto made = std::make_shared<EnchantmentDoes>();
     EffectReader reader(r, out, functions, why);
     if (!r.files.may().keep(sizeof *made)) its.no("there is more of it than is kept");
+    // (Asked for whole ahead of its parts: so a client is told of it as it stands.)
     const std::vector<std::pair<std::string_view, Record::Both>> all = its.members("effects");
     its.within("effects", [&](Record& components) {
         for (const auto& [name, value] : all) {
