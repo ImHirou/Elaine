@@ -6671,8 +6671,12 @@ class Game {
     std::unique_ptr<LiveFeatures, LiveFeaturesFree>
         live_features_;  // what a tree grows with, once one has (server/blocks/trees.cpp)
     world::ChunkGenerator& generator_;
-    // FlatLevelSource's and DebugLevelSource's getMinY and getGenDepth: 0 and 384, whatever the dimension is.
+    // FlatLevelSource's and DebugLevelSource's getMinY and getGenDepth are 0 and 384, whatever the dimension is; what is counted
+    // from the bottom or the top of such a world goes by these (WorldGenerationContext: "Math.max(level.getMinY(),
+    // generator.getMinY())", "Math.min(level.getHeight(), generator.getGenDepth())").
     bool of_no_noise() const { return generator_.is_flat() || dim_.generator == DimensionRow::kDebug; }
+    i32 plain_min_y() const { return std::max(world_.min_y(), 0); }
+    i32 plain_depth() const { return std::min(static_cast<i32>(world_.sections()) * 16, 384); }
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
     world::poi::Index poi_;  // the dimension's points of interest, and its villages (docs/conventions/villages.md)

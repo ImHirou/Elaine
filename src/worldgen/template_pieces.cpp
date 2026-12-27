@@ -553,7 +553,7 @@ void place_end_city(Placing& p, const Piece& piece) {
 // or there is none - one of the fossils, turned one of four ways.
 bool start_nether_fossil(StartContext& ctx, u32 structure, StartRandom& random) {
     const st::FossilHeight& height = st::kFossilHeights[st::kStructures[structure].param];
-    const settings::Preset& preset = ctx.world.preset();
+    const settings::Preset& preset = counted_from(ctx);
     const i32 x = ctx.cx * 16 + random.next_int(16);
     const i32 z = ctx.cz * 16 + random.next_int(16);
     const i32 sea = sea_level(ctx);

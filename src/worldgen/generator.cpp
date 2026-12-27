@@ -125,15 +125,18 @@ std::unique_ptr<const NoiseGenerator::Plain> NoiseGenerator::make_plain(const No
     if (layers) {
         const u32 most = static_cast<u32>(world.level_height());
         for (const world::FlatGenerator::Layer& layer : layers->layers)
-            for (u32 i = 0; i < layer.height && out->column.size() < most; ++i) {
+            for (u32 i = 0; i < layer.height; ++i) {
                 // "if (!Heightmap.Types.MOTION_BLOCKING.isOpaque().test(layer)) { layers.set(i, null); addFeature(..., new
                 // FillLayerFeature(i, layer)) }"
                 const bool stays = wg::kHeightmaps[layer.state] & wg::kMotionBlocking;
-                if (!stays) out->fills.push_back({static_cast<i32>(out->column.size()), layer.state});
+                if (!stays && out->column.size() < most)
+                    out->fills.push_back({static_cast<i32>(out->column.size()), layer.state});
                 out->column.push_back(stays ? layer.state : u16{world::kAir});
             }
-        out->spawn_height = world.level_min_y() + static_cast<i32>(out->column.size());
-        for (usize y = 0; y < out->column.size(); ++y) {
+        // ("Math.min(heightAccessor.getHeight(), layers.size())": there may be more of them than the level is high.)
+        const usize there = std::min<usize>(out->column.size(), most);
+        out->spawn_height = world.level_min_y() + static_cast<i32>(there);
+        for (usize y = 0; y < there; ++y) {
             const u32 counts = wg::kHeightmaps[out->column[y]];
             for (u32 type = 0; type < world::heightmap::kCount; ++type)
                 if (counts >> type & 1) out->height[type] = static_cast<i16>(y + 1);

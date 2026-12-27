@@ -20,11 +20,10 @@ struct Game::Here final : packs::StateLevel {
     explicit Here(Game& game) : g(game) {
         min_y = g.world_.min_y(), height = static_cast<i32>(g.world_.sections() * 16), sea_level = g.sea_level_;
         // WorldGenerationContext(generator, level): "Math.max(level.getMinY(), generator.getMinY())", "Math.min(
-        // level.getHeight(), generator.getGenDepth())" - of a flat world 0 and 384, wherever its layers begin, and so of a world
-        // of every state there is.
+        // level.getHeight(), generator.getGenDepth())"
         const auto& noise = worldgen::settings::kPresets[g.dim_.preset];
-        const bool plain = g.of_no_noise();
-        gen_min_y = std::max(min_y, plain ? 0 : noise.min_y), gen_height = std::min(height, plain ? 384 : noise.height);
+        gen_min_y = std::max(min_y, noise.min_y), gen_height = std::min(height, noise.height);
+        if (g.of_no_noise()) gen_min_y = g.plain_min_y(), gen_height = g.plain_depth();
     }
     // (Level.getBlockState: above and below the world there is VOID_AIR.)
     world::BlockState state(proto::BlockPos p) override { return g.state_for_client(p); }

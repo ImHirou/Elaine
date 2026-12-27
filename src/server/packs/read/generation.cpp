@@ -176,7 +176,7 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     const Settings& its = settings_[number];
     out.level_min_y = level_min_y, out.level_height = level_height;
     // NoiseSettings.clampToHeightAccessor: what of the noise lies in the level.
-    out.min_y = std::max(its.min_y, level_min_y);
+    out.min_y = std::max(its.min_y, level_min_y), out.noise_under = out.min_y - its.min_y;
     out.height = std::max(std::min(its.min_y + its.height, level_min_y + level_height) - out.min_y, 0);
     // WorldGenerationContext: "Math.max(heightAccessor.getMinY(), generator.getMinY())", "Math.min(heightAccessor.getHeight(),
     // generator.getGenDepth())" - which is not what clampToHeightAccessor says where the noise begins above the level's bottom.

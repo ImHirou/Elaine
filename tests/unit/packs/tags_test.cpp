@@ -172,6 +172,7 @@ TEST_F(PackTags, AnEntryThatHasNoRowIsInATag) {
         {"x/worldgen/world_preset/mine.json", "minecraft/tags/worldgen/world_preset/" + file + ".json={\"values\":[\"x:mine\"]}",
          R"(x/tags/worldgen/world_preset/other.json={"values":["x:mine","x:not_there"]})",
          R"(x/tags/worldgen/world_preset/one.json={"values":["x:mine"]})"});
+    const auto run_with = run({"a"});
     const Made a = read({"a"});
     Strings with = of(nullptr, kPreset, own);
     with.push_back("x:mine");

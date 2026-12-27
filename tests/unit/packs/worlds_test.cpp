@@ -334,14 +334,14 @@ TEST_F(PackWorlds, LayersLieInAWorldOfAnyHeight) {
                         R"(,"block":"minecraft:stone"},{"height":1,"block":"minecraft:grass_block"})",
                     more);
     };
-    constexpr char kForest[] = R"(,"biome":"minecraft:forest","features":true,"structure_overrides":[])";
+    constexpr char kForest[] = R"(,"biome":"minecraft:forest","features":true,"structure_overrides":[])",
+                   kVillages[] = R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:villages"])";
     has("a", {type("high", -2032, 4064), type("low", 0, 16), "x/dimension/a.json=" + of("x:high", 3000, kForest),
               "x/dimension/b.json=" + of("x:high", 4062, kForest), "x/dimension/c.json=" + of("x:low", 3, kForest),
-              "x/dimension/d.json=" +
-                  of("x:high", 3000, R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:villages"])")});
+              "x/dimension/d.json=" + of("x:high", 1500, kVillages), "x/dimension/e.json=" + of("x:high", 3000, kVillages)});
     WorldInfo world;
     ASSERT_TRUE(starts(world)) << err;
-    ASSERT_EQ(server::dimension_count(), 7u);
+    ASSERT_EQ(server::dimension_count(), 8u);
     const auto on_top = [&](const Area& a, i32 y) {  // (how much there is that is no air)
         u32 n = 0;
         for (i32 x = 16; x < 48; ++x)
@@ -359,17 +359,22 @@ TEST_F(PackWorlds, LayersLieInAWorldOfAnyHeight) {
     EXPECT_GT(on_top(full, 2031), 0u) << "one block is left over the ground, for what is no higher";
     EXPECT_GT(on_top(low, 4), 20u);
 
-    const auto villages = server::generator_of(kDimensions[6], 7, worldgen::own_structures());
-    u32 found = 0;
-    for (i32 sx = 0; sx < 4; ++sx) {
-        const std::unique_ptr<world::GenStarts> square(villages->make_starts(sx, 0));
-        for (const worldgen::Start& start : worldgen::Starts(*square)) {
-            EXPECT_LE(start.box.y0, kTop);
-            EXPECT_GT(start.box.y1, kTop);
-            ++found;
+    // FlatLevelSource.getBaseHeight begins at the layer that has the number of the world's highest y (2031): a village stands on
+    // top where there are fewer, and where there are more in the stone, that far from the bottom.
+    for (const auto& [d, stands] : {std::pair{6u, -2032 + 1501}, {7u, 0}}) {
+        const auto villages = server::generator_of(kDimensions[d], 7, worldgen::own_structures());
+        u32 found = 0;
+        for (i32 sx = 0; sx < 4; ++sx) {
+            const std::unique_ptr<world::GenStarts> square(villages->make_starts(sx, 0));
+            for (const worldgen::Start& start : worldgen::Starts(*square)) {
+                EXPECT_LE(start.box.y0, stands);
+                EXPECT_GE(start.box.y0, stands - 24);
+                EXPECT_GT(start.box.y1, stands);
+                ++found;
+            }
         }
+        EXPECT_GE(found, 1u) << d;
     }
-    EXPECT_GE(found, 1u);
 }
 
 // WorldDimensions.bake: a file of a pack's is ahead of what the world was made with, of the three as well.
@@ -557,6 +562,7 @@ TEST_F(PackWorlds, TheOverworldMayBeginElsewhere) {
         EXPECT_EQ(preset().level_height, 256);
         EXPECT_EQ(preset().min_y, -32);
         EXPECT_EQ(preset().height, 256);
+        EXPECT_EQ(preset().noise_under, 32);  // (ChunkGenerator.getMinY is the settings' -64 yet)
         EXPECT_EQ(world.kept.of(0).min_y, -32);
         EXPECT_EQ(world.kept.of(0).height, 256);
         EXPECT_EQ(preset().biome_source, wg::BiomeSource::kMultiNoise);

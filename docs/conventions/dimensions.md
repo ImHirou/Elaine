@@ -1068,6 +1068,8 @@ answered as vanilla answers a level that is null, and nobody waits. So:
   `dimension_named` and `dimension_count()` alone: a command says "Unknown dimension", as of any other name.
 - A dimension that something keeps - a player's place to come back to, a villager's workplace, a lodestone - stays what it is and is asked of nobody.
 - What only leads there is not made: the strongholds are not looked for where there is no end.
+- **So it is of one that the world was made without** (`WorldInfo::without`: a preset of worlds may have no nether or no end, `data-packs.md`, "Dimensions"), until a
+  data pack brings it: `dimensions_of(options, without)` is the one place that knows both.
 
 What it looks like from inside: a fire lights no nether portal, and a portal of either kind that is there takes nobody; an end portal opens still
 (`EnderEyeItem.useOn` asks for no level). Whoever joins from there, the world's spawn, maps, the end's clock: `what-is-kept-on-disk.md`.

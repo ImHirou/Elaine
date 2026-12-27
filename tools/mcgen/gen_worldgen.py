@@ -692,6 +692,7 @@ struct Preset {
     u32 first_square;  // of a source that is one of the last two; a tile is 2^square_shift cells of four blocks wide
     u16 squares;
     u8 square_shift;
+    i32 noise_under = 0;  // how far its settings' noise begins under the dimension: ChunkGenerator.getMinY is min_y less that (a data pack's)
 };
 namespace preset {
 """]
