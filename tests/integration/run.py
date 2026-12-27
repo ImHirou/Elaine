@@ -8684,6 +8684,28 @@ def frosted_ice_melts(srv: Server):
     assert step_game(a, 150) == {}
 
 
+@test()
+def frosted_ice_in_the_end_melts_by_a_light_alone(srv: Server):
+    """The sky of the end is as bright at any hour, and melts no frosted ice: in that dimension the light of blocks alone is asked
+    (FrostedIceBlock.tick: "level.dimension() == Level.END ? level.getBrightness(LightLayer.BLOCK, pos) : ..."). Beside a lamp it goes as anywhere."""
+    a = wet_start(srv)
+    B = mc.BLOCK
+    ice, water = B["kFrostedIce"], B["kWater"]
+    cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
+    run_command(a, "fill 2 68 2 14 69 14 stone")
+    plate = {(x, 69, z): ice for x in (3, 4) for z in (4, 5)}
+    assert run_command(a, "fill 3 69 4 4 69 5 frosted_ice")["blocks"] == plate
+    assert step_game(a, 400) == {}
+    run_command(a, "fill 3 70 4 4 70 5 glowstone")
+    seen: dict = {}
+    for _ in range(12):
+        seen.update(step_game(a, 100))
+        if all(seen.get(pos) == water for pos in plate):
+            break
+    else:
+        raise AssertionError(f"twelve hundred ticks beside a lamp and ice is left: {seen}")
+
+
 @test(random_tick_speed=4096, simulation_distance=2)
 def ice_melts_beside_a_light(srv: Server):
     """Ice is water where the light of blocks at it is eleven or more (IceBlock.randomTick: above eleven less what it takes of the
