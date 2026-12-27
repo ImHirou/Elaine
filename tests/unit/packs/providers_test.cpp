@@ -892,7 +892,7 @@ TEST_F(Provided, WhatIsEitherOfTwoAndNotBoth) {
 // ---------------------------------------------------------------------------- more of tags
 
 // "state.is(this.tag)" asks the tag there is, and there may be none any more; a HolderSet has what it had.
-TEST_F(Provided, ATagThatIsGoneHoldsNothingWhereItIsAskedItself) {
+TEST_F(Provided, ATagThatIsGoneHoldsNothingForWhoAsks) {
     const auto asks = [](const std::string& name, const std::string& predicate) {
         return transform(name, R"({"type":"rule_based","rules":[{"if_true":)" + predicate + R"(,"then":{"id":"clay"}}]})");
     };
@@ -909,9 +909,9 @@ TEST_F(Provided, ATagThatIsGoneHoldsNothingWhereItIsAskedItself) {
     EXPECT_TRUE(makes("x:tag", place) >= 0 && makes("x:set", place) >= 0);
     made.start.transformers = with_tags(made.start.transformers, without, nullptr);
     EXPECT_EQ(makes("x:tag", place), -1);
-    EXPECT_GE(makes("x:set", place), 0);
+    EXPECT_EQ(makes("x:set", place), -1);  // ("state.is(blocks)" asks a set by the tag's name too: gone_tags_test.cpp)
     made.start.transformers = with_tags(made.start.transformers, proto::Tags::of_the_jar(), nullptr);
-    EXPECT_GE(makes("x:tag", place), 0);
+    EXPECT_TRUE(makes("x:tag", place) >= 0 && makes("x:set", place) >= 0);
 }
 
 // What a tag comes to hold is counted, for as many as name it.

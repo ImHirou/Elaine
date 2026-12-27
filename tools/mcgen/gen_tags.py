@@ -203,7 +203,7 @@ namespace proto::gen::tag {
         for kind, name, longer in kinds:
             tags = sorted(self.sets[kind])
             words = (self.sizes[kind] + 63) // 64
-            o.append(f"\nnamespace {_space(kind)} {{\ninline constexpr unsigned kCount = {len(tags)}, kWords = {words};\n")
+            o.append(f"\nnamespace {_space(kind)} {{\ninline constexpr unsigned kCount = {len(tags)}, kWords = {words}, kEntries = {self.sizes[kind]};\n")
             seen: dict[str, str] = {}
             for i, tag in enumerate(tags):
                 if (const := camel(tag)) in seen:
@@ -220,14 +220,14 @@ namespace proto::gen::tag {
                 # (Longer where packs have added to the registry: then `words` and the rows are others.)
                 o.append("extern constinit Rows kRows;  // (a data pack may change it)\n")
             o.append(f"}}  // namespace {_space(kind)}\n")
-        o.append("\n")
+        o.append("\n// Is it in there? What is no entry of the registry is in none: whoever asks may have nothing in its hand, and nobody before it (0xFFFFFFFF).\n")
         for kind, name, longer in kinds:
             space = _space(kind)
             if longer:
                 o.append(f"inline bool has({name} set, unsigned id) {{\n    const Rows& all = {space}::kRows;\n"
                          "    return id < all.entries && (all.rows[set.row * all.words + (id >> 6)] >> (id & 63) & 1);\n}\n")
             else:
-                o.append(f"inline bool has({name} set, unsigned id) {{ return {space}::kSets[set.row][id >> 6] >> (id & 63) & 1; }}\n")
+                o.append(f"inline bool has({name} set, unsigned id) {{ return id < {space}::kEntries && ({space}::kSets[set.row][id >> 6] >> (id & 63) & 1); }}\n")
         o.append("// f(number) of each that is in it, from the least up.\n")
         for kind, name, longer in kinds:
             space = _space(kind)

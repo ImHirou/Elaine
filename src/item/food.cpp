@@ -67,7 +67,7 @@ bool ConsumeEffects::next(ConsumeEffect& out, std::vector<EffectInstance>& room)
             case consume_effect::kRemoveEffects: {
                 static_assert(proto::gen::effect::kCount <= 64);
                 const Holders which(in, "minecraft:mob_effect");
-                for (u32 e = 0; e < proto::gen::effect::kCount; ++e) out.removes |= u64{which.has(e)} << e;
+                which.each([&](u32 e) { out.removes |= e < proto::gen::effect::kCount ? u64{1} << e : 0; });
                 break;
             }
             case consume_effect::kTeleportRandomly: out.amount = in.f32(), out.trail = in.u8v() != 0; break;

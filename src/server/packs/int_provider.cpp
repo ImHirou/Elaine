@@ -25,8 +25,7 @@ void NamedSet::of(std::vector<u16> all) {
 }
 bool NamedSet::with(const proto::Tags& tags, Allowance* may) {
     if (tag.empty()) return false;
-    const proto::Tags::Tag* const now = tags.find(registry, tag);
-    if (!now && !by_tag) return false;
+    const proto::Tags::Tag* const now = tags.find(registry, tag, use);
     std::vector<u16> all;
     if (now) all.assign(now->members.begin(), now->members.end());
     if (all == members || (may && !may->keep(all.size() * 3))) return false;
@@ -34,8 +33,9 @@ bool NamedSet::with(const proto::Tags& tags, Allowance* may) {
     return true;
 }
 
-NamedSet read_set(const Reading& r, Record& in, std::string_view key, std::string_view registry) {
+NamedSet read_set(const Reading& r, Record& in, std::string_view key, std::string_view registry, proto::Tags::Use use) {
     NamedSet out;
+    out.use = use;
     const std::vector<u32> all = in.entries(key, registry);
     if (!in.good()) return out;
     if (!r.files.may().keep(sizeof out + all.size() * 3)) return in.no("there is more of it than is kept"), out;

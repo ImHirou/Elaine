@@ -95,9 +95,9 @@ const Tags::Tag* Tags::find(std::span<const Tag> all, std::string_view name) {
 
 std::span<const Tags::Tag> Tags::of(std::string_view registry) const { return in(all_, registry); }
 const Tags::Tag* Tags::find(std::string_view registry, std::string_view name) const { return find(of(registry), name); }
-const Tags::Tag* Tags::find_held(std::string_view registry, std::string_view name) const {
+const Tags::Tag* Tags::find(std::string_view registry, std::string_view name, Use use) const {
     const Tag* const its = find(registry, name);
-    return its || gone_.empty() ? its : find(in(gone_, registry), name);
+    return its || use == Use::kAsked || gone_.empty() ? its : find(in(gone_, registry), name);
 }
 
 }  // namespace proto

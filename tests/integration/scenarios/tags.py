@@ -5,11 +5,12 @@
 
 
 def _tags_pack(world: str, name: str, tags: dict, **files) -> None:
-    """A pack of these tags and nothing else but `files`: "x:block/mine" -> what it names; a dict is the whole file."""
+    """A pack of these tags and nothing else but `files`: "x:block/mine" -> what it names; a dict is the whole file, of either."""
     root = os.path.join(world, "datapacks", name)
     shutil.rmtree(root, ignore_errors=True)
     _packs_write(world, name, {**{f"{of.split(':')[0]}/tags/{of.split(':')[1]}.json": json.dumps(what) if isinstance(what, dict) else what
-                                  for of, what in tags.items()}, **files})
+                                  for of, what in tags.items()},
+                               **{path: json.dumps(what) if isinstance(what, dict) else what for path, what in files.items()}})
 
 
 def _tags_read(c: Client, *others: Client, line: str = "reload") -> None:
@@ -158,6 +159,7 @@ def tags_change_what_blocks_ask_of_one_another(srv: Server):
     under what is #snow, wheat and sugar cane stay on what holds them, bars reach for what is one of #walls. With the pack gone it is as before."""
     a = _packs_op(srv)
     run_command(a, "gamemode creative")
+    a.ignore = {"block_update", "section_blocks_update", "light_update"}      # (water runs on for a while; what is where is asked)
 
     def asks() -> dict:
         run_command(a, "fill 0 -58 0 12 -54 4 air")
@@ -239,7 +241,7 @@ def tags_change_what_an_enchantment_goes_on():
         def takes(item: str, enchantment: str) -> dict | None:
             run_command(a, f"item replace entity @s weapon.mainhand with {item}")
             said = said_one(a, f"enchant @s {enchantment}")
-            return None if said["with"][0].get("translate") == "commands.enchant.failed.incompatible" or said.get("color") == "red" else said
+            return None if said.get("color") == "red" else said       # (a failure is red, whatever it is)
 
         assert takes("stick", "x:edge") and not takes("diamond_sword", "x:edge")
         assert takes("diamond_sword", "sharpness")["with"][0]["color"] == "gray" and not takes("stick", "sharpness")
@@ -287,3 +289,25 @@ def tags_that_items_cannot_be_without_fail_a_reload(srv: Server):
     assert said[1] == failure(tr("commands.reload.failure")), said
     assert "Missing tag TagKey[minecraft:damage_type / minecraft:is_fire]" in srv.read_log()[since:]
     assert _tags_of(a, "x:item/mine") is None and run_command(a, "clear @s #x:mine 0")["said"][0]["color"] == "red"
+
+
+@test()
+def tags_have_no_empty_hand_in_them(srv: Server):
+    """A right click with nothing in either hand, on one of each class that asks a tag what it is given: nobody takes it for food, a dye or a
+    seed, and the server goes on (whoever has no item asks with a number that is none's)."""
+    a = wet_start(srv)
+    change_mode(a, "gamemode survival")
+    run_command(a, "clear @s")
+    for kind in ("parrot", "wolf", "cat", "sniffer", "bee", "horse", "allay", "piglin", "cow", "goat", "axolotl", "frog", "strider", "llama", "panda",
+                 "turtle", "armadillo", "nautilus", "happy_ghast", "sulfur_cube", "copper_golem", "ocelot", "fox"):
+        const = "k" + "".join(word.capitalize() for word in kind.split("_"))
+        one = _mob(a, const, f"summon {kind} 10 -60 8 {{{NO_SPEED},NoAI:1b,Tags:[\"one\"]}}")
+        for hand in (0, 1):
+            a.send("interact", mc.interact(one.id, hand))
+            collect(a, 2, teleports=[])      # (a horse is sat upon)
+        assert _entity_tag(a, "@e[tag=one,limit=1]", "Health") is not None, kind
+        run_command(a, "ride @s dismount")
+        run_command(a, "kill @e[tag=one]")
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 21)
+    assert srv.proc.poll() is None

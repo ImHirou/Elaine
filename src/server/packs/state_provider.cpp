@@ -421,7 +421,7 @@ bool ProviderReader::typed(Record& its, Record::Both at, StateProvider& out) {
             out.weights = summed(read_weighted(
                 its, "entries", [&](Record& one, Record::Both data) { state(one, data, out.states.emplace_back()); }));
             break;
-        case P::kRandomBlock: out.blocks = read_set(r_, its, "blocks", "block"); break;
+        case P::kRandomBlock: out.blocks = read_set(r_, its, "blocks", "block", proto::Tags::Use::kWalked); break;
         case P::kRandomizedInt:
             provider(its, "source", out.terms.emplace_back());
             out.property = its.text("property");
@@ -502,13 +502,14 @@ bool ProviderReader::predicate(Record& in, Record::Both at, BlockPredicate& out)
     switch (out.kind) {
         case P::kMatchingBlockTag: {  // TagKey.codec: a name, whether there is such a tag or not
             out.set.registry = "minecraft:block", out.set.tag = its.id("tag");
-            out.set.by_tag = true;
             out.set.with(r_.tags(), &r_.files.may());
             break;
         }
-        case P::kMatchingBlocks: out.set = read_set(r_, its, "blocks", "block"); break;
-        case P::kMatchingFluids: out.set = read_set(r_, its, "fluids", "fluid"); break;
-        case P::kMatchingBiomes: out.set = read_set(r_, its, "biomes", "worldgen/biome"); return its.good() || in.no(why_);
+        case P::kMatchingBlocks: out.set = read_set(r_, its, "blocks", "block", proto::Tags::Use::kAsked); break;
+        case P::kMatchingFluids: out.set = read_set(r_, its, "fluids", "fluid", proto::Tags::Use::kAsked); break;
+        case P::kMatchingBiomes:
+            out.set = read_set(r_, its, "biomes", "worldgen/biome", proto::Tags::Use::kAsked);
+            return its.good() || in.no(why_);
         case P::kHasSturdyFace: out.direction = static_cast<u8>(its.one_of("direction", kDirections)); break;
         case P::kWouldSurvive: state(its, "state", out.state); break;
         case P::kAnyOf:

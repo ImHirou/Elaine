@@ -33,7 +33,7 @@ class Tags {
     };
 
     // Of these, in any order: whoever has read a world's packs. `gone`: those that there are none of any more, with what each
-    // held when it was last there.
+    // held when it was last there (Use::kWalked).
     explicit Tags(std::vector<Registry> all, std::vector<Registry> gone = {});
     Tags(const Tags&) = delete;
     Tags& operator=(const Tags&) = delete;
@@ -41,9 +41,15 @@ class Tags {
     // Null: the registry has no tag of that name. (One that holds nothing is one.)
     const Tag* find(std::string_view registry, std::string_view name) const;
     std::span<const Tag> of(std::string_view registry) const;
-    // ...or, where it is gone, what it held. For what is read once, as the server starts, and names tags: what vanilla keeps of
-    // one there is a HolderSet.Named, which a `/reload` fills anew only where the tag is there (MappedRegistry.prepareTagReload).
-    const Tag* find_held(std::string_view registry, std::string_view name) const;
+    // ...for what was read once, as the server started, and names a tag: a HolderSet.Named, which has the tag's name and a list.
+    // A
+    // `/reload` that leaves no tag of that name leaves the list as it is (MappedRegistry.prepareTagReload), and takes the name
+    // from everybody who had it. So there are two ways to go by such a set, and every user of one says which is its own:
+    enum class Use : u8 {
+        kAsked,   // is it in there - `contains`, which is `holder.is(this.key)`: where the tag is gone, nobody is
+        kWalked,  // who is in there - `stream`, `iterator`, `size`, `getRandomElement`: where it is gone, who last was
+    };
+    const Tag* find(std::string_view registry, std::string_view name, Use use) const;
     std::span<const Tag> gone_of(std::string_view registry) const { return in(gone_, registry); }
     const std::vector<Registry>& all() const { return all_; }  // sorted by key
 

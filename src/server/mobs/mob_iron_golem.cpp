@@ -207,7 +207,7 @@ void Goals::defend_village_start(T& t, const Row&, void* state) {
 // #candidate_for_iron_golem_gift - a villager, a copper golem - whose box touches its own grown by 6, 2 and 6
 // ("getNearestEntity(EntityTypeTags.CANDIDATE_FOR_IRON_GOLEM_GIFT, TargetingConditions.forNonCombat().range(6.0), golem,
 // getX(), getY(), getZ(), getGolemBoundingBox())": in sight, within six of where it stands).
-bool Goals::offer_flower_can_use(T& t, const Row& row, void* state) {
+bool Goals::offer_flower_can_use(T& t, const Row&, void* state) {
     OfferFlowerState& s = *static_cast<OfferFlowerState*>(state);
     Game& g = t.g;
     if (!g.bright_outside()) return false;
@@ -215,8 +215,8 @@ bool Goals::offer_flower_can_use(T& t, const Row& row, void* state) {
     const world::Aabb area = about(t);
     Game::Targeting how;
     how.range = 6.0;
-    const u32 found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.y, t.self.z,
-                                   [](u32) { return true; });
+    const auto may_have_one = [](u32 type) { return gen::tag::has(mobs::copper_golem::kCandidates, type); };
+    const u32 found = g.nearest_where(t, may_have_one, area, how, t.self.x, t.self.y, t.self.z, [](u32) { return true; });
     s.entity = found == kNone ? 0 : g.ents_.handle(found);
     return found != kNone;
 }

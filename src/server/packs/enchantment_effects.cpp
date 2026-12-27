@@ -67,17 +67,14 @@ void modify(const EnchantmentDoes& does, Does which, i32 level, LootContext& ctx
 // ---------------------------------------------------------------------------- tags
 
 bool Requirements::other_with(const proto::Tags& now) const {
-    return std::ranges::any_of(tags, [&](const TagRead& was) {
-        const proto::Tags::Tag* const its = now.find(was.registry, was.name);
-        return its && !std::ranges::equal(its->members, was.members);
-    });
+    return std::ranges::any_of(tags, [&](const TagRead& read) { return read.is_another_in(now); });
 }
 void Requirements::read_again(Allowance* may) {
     nbt::Doc doc;
     std::string why;
     Requirements again;
     LootReading r{nullptr, why};
-    r.tags = &again.tags, r.was = &tags;
+    r.tags = &again.tags, r.again = true;
     if (doc.parse(said, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
         !read_condition(r, doc.root(), again.condition.emplace_back()))
         return;

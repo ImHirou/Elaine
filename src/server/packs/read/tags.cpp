@@ -63,8 +63,8 @@ bool same(std::span<const proto::Tags::Registry> all, const std::vector<proto::T
            });
 }
 
-// The tags that there were before `now` and are none of it, with what they held: proto::Tags::find_held. Of those that something
-// which is read once can name - the jar's, and what there was as the server started -, so that there is an end of them.
+// The tags that there were before `now` and are none of it, with what they held: proto::Tags::Use::kWalked. Of those that
+// something which is read once can name - the jar's, and what there was as the server started -, so that there is an end of them.
 std::vector<proto::Tags::Registry> what_is_gone(std::span<const proto::Tags::Registry> now, const proto::Tags& was) {
     const std::shared_ptr<const proto::Tags> started = of_the_start().tags;
     const auto named = [&](std::string_view registry, std::string_view name) {

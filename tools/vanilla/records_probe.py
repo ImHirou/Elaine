@@ -96,6 +96,8 @@ class Player(mc.Client):
                           mc.varint(1) + b"\x00\x01" + mc.varint(0))
                 self.send("custom_payload", mc.mc_str("minecraft:brand") + mc.mc_str("vanilla"))
                 self.send("select_known_packs", mc.varint(len(packs)) + b"".join(mc.mc_str(s) for pack in packs for s in pack))
+            elif got == "update_tags":      # (what it knows of them from the start: a reload tells it anew)
+                self.tags = mc.read_tags(r)
             elif got == "registry_data":
                 key, entries, self.told_of[key] = mc._read_registry(r)
                 self.registries[key] = entries

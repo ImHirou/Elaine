@@ -135,7 +135,12 @@ bool read_entry(LootReading& r, nbt::Tag in, std::string_view key, std::string_v
     return true;
 }
 
-bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, std::vector<u16>& out) {
+bool TagRead::is_another_in(const proto::Tags& now) const {
+    const proto::Tags::Tag* const its = now.find(registry, name);
+    return its ? !there || its->members != members : there;
+}
+
+bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, proto::Tags::Use use, std::vector<u16>& out) {
     const auto one = [&](nbt::Tag t) {
         const std::string name = loot_name(t);
         const i32 id = registry_entry(registry, name);
@@ -146,19 +151,16 @@ bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, std::
     if (tag.type == nbt::kString && tag.str().starts_with('#')) {
         std::string name = nbt::to_utf8(tag.str()).substr(1);
         if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
+        const proto::Tags& tags = proto::tags();
+        const bool there = tags.find(registry, name) != nullptr;
+        if (!there && !r.again) return r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
+        if (const proto::Tags::Tag* const its = tags.find(registry, name, use))
+            out.insert(out.end(), its->members.begin(), its->members.end());
         const auto is = [&](const TagRead& t) { return t.name == name && t.registry == registry; };
-        if (!cmd::tag_members(registry, name, out)) {
-            const auto had = r.was ? std::ranges::find_if(*r.was, is) : std::vector<TagRead>::const_iterator();
-            if (r.was && had != r.was->end()) {
-                out.insert(out.end(), had->members.begin(), had->members.end());
-                if (r.tags && std::ranges::none_of(*r.tags, is)) r.tags->push_back(*had);
-                return true;
-            }
-            return r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
+        if (r.tags && std::ranges::none_of(*r.tags, is)) {
+            const proto::Tags::Tag* const last = tags.find(registry, name, proto::Tags::Use::kWalked);
+            r.tags->push_back({std::string(registry), name, last ? last->members : std::vector<u32>(), there});
         }
-        if (r.tags && std::ranges::none_of(*r.tags, is))
-            if (const proto::Tags::Tag* const its = proto::tags().find(registry, name))
-                r.tags->push_back({std::string(registry), name, its->members});
         return true;
     }
     if (tag.type == nbt::kString) return one(tag);
@@ -302,7 +304,7 @@ bool read_item_filter(LootReading& r, nbt::Tag tag, ItemFilter& out) {
     if (tag.type != nbt::kCompound) return r.no("Not an item filter");
     if (const nbt::Tag items = tag.get("items")) {
         out.any_item = false;
-        if (!read_entries(r, items, "minecraft:item", out.items)) return false;
+        if (!read_entries(r, items, "minecraft:item", proto::Tags::Use::kAsked, out.items)) return false;
         std::sort(out.items.begin(), out.items.end());
     }
     return read_bounds(r, tag, "count", true, out.count) && read_components_filter(r, tag, out.components);
@@ -412,7 +414,7 @@ bool read_part(LootReading& r, nbt::Tag tag, Test::Kind of, Test::Part& out) {
             if (tag.type != nbt::kCompound) return r.no("Not a predicate of an attribute modifier");
             if (const nbt::Tag attribute = tag.get("attribute")) {
                 out.any_attribute = false;
-                if (!read_entries(r, attribute, "minecraft:attribute", out.attributes)) return false;
+                if (!read_entries(r, attribute, "minecraft:attribute", proto::Tags::Use::kAsked, out.attributes)) return false;
             }
             if (const nbt::Tag id = tag.get("id")) {
                 out.any_id = false;
@@ -545,7 +547,7 @@ bool read_component_test(LootReading& r, nbt::Tag tag, ComponentTest& out) {
     if (out.kind == Test::kCustomData) return read_compound(r, tag, out.tag);  // NbtPredicate.CODEC
     if (out.kind == Test::kVillagerVariant) {
         out.any[0] = false;
-        return read_entries(r, tag, "minecraft:villager_type", out.set[0]);
+        return read_entries(r, tag, "minecraft:villager_type", proto::Tags::Use::kAsked, out.set[0]);
     }
     if (out.kind == Test::kEnchantments) {
         if (!tag.collection()) return r.no("Not a list of predicates of enchantments");
@@ -554,18 +556,19 @@ bool read_component_test(LootReading& r, nbt::Tag tag, ComponentTest& out) {
             EnchantmentFilter& e = out.enchantments.emplace_back();
             if (const nbt::Tag of = t.get("enchantments")) {
                 e.any_enchantment = false;
-                if (!read_entries(r, of, "minecraft:enchantment", e.enchantments)) return false;
+                if (!read_entries(r, of, "minecraft:enchantment", proto::Tags::Use::kWalked, e.enchantments)) return false;
             }
             if (!read_bounds(r, t, "levels", true, e.levels)) return false;
         }
         return true;
     }
     if (tag.type != nbt::kCompound) return r.no("Not a predicate of a component");
-    const auto set = [&](std::string_view key, std::string_view registry, u32 i) {
+    const auto set = [&](std::string_view key, std::string_view registry, u32 i,
+                         proto::Tags::Use use = proto::Tags::Use::kAsked) {
         const nbt::Tag of = tag.get(key);
         if (!of) return true;
         out.any[i] = false;
-        return read_entries(r, of, registry, out.set[i]);
+        return read_entries(r, of, registry, use, out.set[i]);
     };
     switch (out.kind) {
         case Test::kDamage: return read_bounds(r, tag, "durability", true, out.a) && read_bounds(r, tag, "damage", true, out.b);
@@ -585,7 +588,8 @@ bool read_component_test(LootReading& r, nbt::Tag tag, ComponentTest& out) {
                    read_bounds(r, tag, "generation", true, out.a) && read_flag(r, tag, "resolved", out.resolved);
         case Test::kAttributeModifiers: return read_collection(r, tag, "modifiers", out.kind, out.all);
         case Test::kTrim: return set("material", "minecraft:trim_material", 0) && set("pattern", "minecraft:trim_pattern", 1);
-        case Test::kJukeboxPlayable: return set("song", "minecraft:jukebox_song", 0);
+        case Test::kJukeboxPlayable:  // (this one goes through its songs)
+            return set("song", "minecraft:jukebox_song", 0, proto::Tags::Use::kWalked);
         default: return true;  // AnyValue: Unit.CODEC, any map
     }
 }
@@ -875,7 +879,7 @@ bool read_block_filter(LootReading& r, nbt::Tag tag, BlockFilter& out) {
     if (tag.type != nbt::kCompound) return r.no("Not a predicate of a block");
     if (const nbt::Tag blocks = tag.get("blocks")) {
         out.any_block = false;
-        if (!read_entries(r, blocks, "minecraft:block", out.blocks)) return false;
+        if (!read_entries(r, blocks, "minecraft:block", proto::Tags::Use::kAsked, out.blocks)) return false;
         std::sort(out.blocks.begin(), out.blocks.end());
     }
     const nbt::Tag its = tag.get("nbt");
@@ -894,11 +898,11 @@ bool read_location_filter(LootReading& r, nbt::Tag tag, LocationFilter& out) {
     }
     if (const nbt::Tag biomes = tag.get("biomes")) {
         out.any_biome = false;
-        if (!read_entries(r, biomes, "minecraft:worldgen/biome", out.biomes)) return false;
+        if (!read_entries(r, biomes, "minecraft:worldgen/biome", proto::Tags::Use::kAsked, out.biomes)) return false;
     }
     if (const nbt::Tag structures = tag.get("structures")) {
         out.any_structure = false;
-        if (!read_entries(r, structures, kStructureKey, out.structures)) return false;
+        if (!read_entries(r, structures, kStructureKey, proto::Tags::Use::kAsked, out.structures)) return false;
     }
     if (const nbt::Tag dimension = tag.get("dimension")) {
         out.any_dimension = false;
@@ -918,7 +922,7 @@ bool read_location_filter(LootReading& r, nbt::Tag tag, LocationFilter& out) {
         FluidFilter& f = out.fluid.emplace_back();
         if (const nbt::Tag fluids = fluid.get("fluids")) {
             f.any_fluid = false;
-            if (!read_entries(r, fluids, "minecraft:fluid", f.fluids)) return false;
+            if (!read_entries(r, fluids, "minecraft:fluid", proto::Tags::Use::kAsked, f.fluids)) return false;
         }
         if (!read_state(r, fluid, f.state)) return false;
     }
@@ -1086,7 +1090,7 @@ bool read_player(LootReading& r, nbt::Tag tag, E::Part& out) {
 bool read_part(LootReading& r, nbt::Tag tag, E::Part& out) {
     // ---- those that are no compound
     switch (out.kind) {
-        case E::kType: return read_entries(r, tag, "minecraft:entity_type", out.types);
+        case E::kType: return read_entries(r, tag, "minecraft:entity_type", proto::Tags::Use::kAsked, out.types);
         case E::kNbt: return read_compound(r, tag, out.tag);
         case E::kPeriodicTick:
             out.period = tag.numeric() ? tag.as_int() : 0;
@@ -1368,7 +1372,7 @@ bool read_damage_filter(LootReading& r, nbt::Tag tag, DamageFilter& out) {
             if (!id || !expected.numeric()) return r.missing(id ? "expected" : "id");
             DamageFilter::Tagged& of = out.tags.emplace_back();
             of.expected = expected.as_bool();
-            if (!read_entries(r, id, "minecraft:damage_type", of.types)) return false;
+            if (!read_entries(r, id, "minecraft:damage_type", proto::Tags::Use::kAsked, of.types)) return false;
         }
     }
     if (const nbt::Tag direct = tag.get("direct_entity"))

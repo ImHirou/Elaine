@@ -29,7 +29,7 @@ bool read_provider(const Reading& r, const Element& e, std::string& why, Enchant
         out.enchantment = static_cast<u16>(in.entry("enchantment", "enchantment"));
         read_int_provider(r, in, "level", why, out.number);
     } else {
-        out.enchantments = read_set(r, in, "enchantments", "enchantment");
+        out.enchantments = read_set(r, in, "enchantments", "enchantment", proto::Tags::Use::kWalked);
         if (out.kind == EnchantmentProvider::kByCost)
             read_int_provider(r, in, "cost", why, out.number);
         else

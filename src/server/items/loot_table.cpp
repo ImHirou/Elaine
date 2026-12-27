@@ -82,7 +82,8 @@ bool read_loot_entry(LootReading& r, nbt::Tag tag, LootEntry& out) {
     } else if (type == "tag") {
         out.kind = Entry::kTag;
         if (!tag.get("items")) return r.missing("items");
-        if (!read_entries(r, tag.get("items"), "minecraft:item", out.items) || !read_flag(r, tag, "expand", false, out.expand))
+        if (!read_entries(r, tag.get("items"), "minecraft:item", proto::Tags::Use::kWalked, out.items) ||
+            !read_flag(r, tag, "expand", false, out.expand))
             return false;
     } else if (type == "loot_table") {
         out.kind = Entry::kLootTable;

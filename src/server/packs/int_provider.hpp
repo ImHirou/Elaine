@@ -31,21 +31,20 @@ struct Draws {
 
 // HolderSet: entries by their names, or a tag's - whose members are another reload's to say (with).
 struct NamedSet {
-    std::string registry;      // "minecraft:block"
-    std::string tag;           // in full; "": they are named one by one
-    std::vector<u16> members;  // in their order, by the registry's numbers
-    std::vector<u64> bits;     // ...the same, a bit each
-    // What asks for the tag itself, "state.is(tag)", and holds no set of it: one that is there no more holds nothing.
-    bool by_tag = false;
+    std::string registry;                             // "minecraft:block"
+    std::string tag;                                  // in full; "": they are named one by one
+    std::vector<u16> members;                         // in their order, by the registry's numbers
+    std::vector<u64> bits;                            // ...the same, a bit each
+    proto::Tags::Use use = proto::Tags::Use::kAsked;  // what is done with it: `has`, or `members`
 
     void of(std::vector<u16> all);
     bool has(u32 number) const { return number >> 6 < bits.size() && bits[number >> 6] >> (number & 63) & 1; }
-    // What the tag holds among these; false: it is as it was - or there is none of that name any more, and it keeps what it had
-    // (a HolderSet.Named that nobody binds anew). `may`: what is kept of it is counted there; it says so if that is too much.
+    // What the tag holds among these, or has left where it is gone; false: it is as it was. `may`: what is kept of it is counted
+    // there; it says so if that is too much.
     bool with(const proto::Tags& tags, Allowance* may);
 };
 // RegistryCodecs.holderSet(registry), of a field: `registry` as its folder is called.
-NamedSet read_set(const Reading& r, Record& in, std::string_view key, std::string_view registry);
+NamedSet read_set(const Reading& r, Record& in, std::string_view key, std::string_view registry, proto::Tags::Use use);
 
 // WeightedList.nonEmptyCodec - or WeightedList.codec (`may_be_empty`) -, of a field: fn(the element's record, its `data`) reads
 // one. What each weighs; their sum fits an int and is not nought.
