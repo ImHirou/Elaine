@@ -31,8 +31,6 @@ constexpr ServersOwn kServersOwn[] = {
     {"frog_variant", "spawn_conditions"},
     {"cat_variant", "spawn_conditions"},
     {"zombie_nautilus_variant", "spawn_conditions"},
-    // (Nobody here has read what one does (read/enchantments.cpp), and a mistake in it would keep every client out.)
-    {"enchantment", "effects"},
 };
 // ...and what of one of the jar's is not said of an entry that is nothing: what it is called, and what it does.
 constexpr std::string_view kCalled[] = {"description", "title"}, kNotOfNothing[] = {"author", "effects"};

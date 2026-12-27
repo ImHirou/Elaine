@@ -227,7 +227,8 @@ What a data pack may change in place - the tables of both kinds above, and the r
 
 - **A game and a worker** read what they like: they are the ones that stand. A task that runs for long has all of them wait for it: a search is cut into tasks of some milliseconds for that too.
 - **Whoever reads packs** - the hub's reader, a worker or a thread of its own ("Whose thread it is") - reads the tables as well. It is through before a library is put in force, and the next is begun behind that (`Keeper::tend`).
-- **No other thread reads any of it**: not the hub, which hands players' files on as bytes; not a reactor, nor who asks Mojang, the consoles, the lists of who may come in. `tools/ci/checks.sh` looks through their files for the names of the tables and for the headers that lead to them. What one of them has to know - the bytes a client is told the registries and the tags by - is made for it by who starts the server or reads a reload, and handed over whole.
+- **No other thread reads what a reload may change**: not a reactor, nor who asks Mojang, the consoles, the lists of who may come in. `tools/ci/checks.sh` looks through their files for the names of the tables and for the headers that lead to them - by name alone: what a function behind them reads it does not see. What one of them has to know - the bytes a client is told the registries and the tags by - is made for it by who starts the server or reads a reload, and handed over whole.
+- **The hub reads what the start alone changes**: whose clock a dimension has and whether it has weather (`timeline::kDefaultClock`, `dimension::kTypes`), what a biome is called (`reg::registries`), as it writes `world.json`. So none of these may be a reload's to change: `proto::gen::read_by_the_hub` names them, and `InForce::put` stops a build with `DCHECK`s that does. Whoever has the hub ask for more enters it there.
 - What is worked out of such a table and kept - a cache, a mask of a chunk, a list by name - is worked out again when it has changed, or hangs in the part of the `Library` it came from. `static const auto x = [] {...}();` over one of them is a mistake: it is of what held when somebody first asked.
 
 **They lie in pages that cannot be written** (`LiveTables::seal`, as the server has started; `LiveTables` opens them while it writes): a stray write stops the server where it is made, and not a week later in another place. All of them are in one section (`LIVE_TABLE`), of which the linker says where it begins and ends; the last page may be something else's as well, and stays writable. (Linux. On Windows they are ordinary data.)
@@ -325,16 +326,19 @@ What an animal is one of and sounds like, what a block makes of a sulfur cube, p
 
 **The switch** (`Packs::put_in_force`, `server/packs/standstill.hpp`). In vanilla one thread does it between two of its ticks. Here:
 
-1. The overworld's game takes the floor and **has every other game stand** at its next safe place (`command-execution.md`, "The floor"). One that does not come there in ten seconds hangs: nothing has been done yet, the reload fails, and the log says so. **One that stands in the middle of a
-   line of its own** - it wants another dimension as well, and waits for its turn - is let through with that, and all of this is tried again in the next loop: the line would begin by the old packs and end by the new.
-2. If the program's tables say something else with the new packs (`Library::tables`), **it has every worker stand** between two of its tasks (`WorkerPool::stand`), for as long as the longest of them takes - an area of chunks, some 25 ms -, takes back what the last reload changed of the tables and puts in what this one does. The games first and the
-   workers second: a worker comes to no end with a task while its owner takes nothing back, and a game that stands goes on with that.
-3. Each game is told of the library, which is a pointer. All go on.
-4. **The first thing a game does then is to take it over** (`Packs::take_over`; `FloorEnd::Between`): before it ticks, sleeps on, or answers whoever asks for it next. So all of them do that at once, and what a `load` function does in another dimension finds the same packs there. **Whatever a game keeps that was made of the packs - a frame, a number by a
+1. The overworld's game **has every other game stand by** (`command-execution.md`, "All of them at once"): each goes on to its next safe place where no line of its own is under way, and stands there. A line that has begun, wherever it reaches, ends as ever - whoever stands by answers it, and so does the one that waits -; so when all stand no line is under way
+   in any dimension, however many of them want one another with every tick.
+2. If the program's tables say something else with the new packs (`Library::tables`), **it has every worker stand** between two of its tasks (`WorkerPool::stand`), for as long as the longest of them takes - an area of chunks, some 25 ms. The games first and the workers second: a worker comes to no end with a task while its owner takes nothing back, and a game that stands goes
+   on with that.
+3. It takes back what the last reload changed of the tables, puts in what this one does, and hands each game the library, which is a pointer. All go on.
+4. **The first thing a game does then is to take it over** (`Packs::take_over`; `FloorEnd::Behind`): before it ticks, sleeps on, or answers whoever asks for it next. So all of them do that at once, and what a `load` function does in another dimension finds the same packs there. **Whatever a game keeps that was made of the packs - a frame, a number by a
    library's order, a fact of a chunk that is a tag's - is made anew there**, with the library before still at hand (`follow_recipes` is the pattern).
 
-So whoever reads a library or a table asks nobody and locks nothing, and no line, wherever it is run and whichever dimensions it reaches, finds the old packs in one and the new in another. (But for a dimension whose lines want another at just that moment in forty loops one after the other: then it is done all the same.)
-Where nothing of the tables changes the workers are left alone. A test of what a reload changes for the other threads is `Standstill.*`, and proves something under ThreadSanitizer.
+So whoever reads a library or a table asks nobody and locks nothing, and no line, wherever it is run and whichever dimensions it reaches, finds the old packs in one and the new in another.
+
+**Nobody stands for long because one is at something long** (`Tries`, `standstill.hpp`): a tick of seconds, a slow disk. All that have come stand for a quarter of a second at the most; then all go on for as long, and stand twice as long the next time. A dimension that has not looped for longer than that is not tried with at all. When ten seconds have
+gone by since the first time the reload fails, nothing has changed, and the log says which dimension it was, or that it was a worker. Where nothing of the tables changes the workers are left alone.
+Tests: `Standstill.*`, `InForce.*`, which prove something under ThreadSanitizer - three games whose lines want one another at any time, and workers that read a table all the while.
 
 **Lines that wait.** Vanilla stands still while it reads (`MinecraftServer.reloadResources`: "managedBlock(result::isDone)"), and reads packets and the console's lines between two ticks: whatever anybody types behind a
 `/reload` is done with the new packs. Here everything goes on. So the lines of whoever asked, and every line by whomever that is about packs or names something they hold (`about_packs`: `function`, `loot`, `place`...,
@@ -378,7 +382,7 @@ tick. So a player's book knows whose numbers its client has (`RecipeBook::client
 stonecutter lists by them what it cuts, and what it learns meanwhile is owed (`owe`) - it comes behind the book, each with its toast, as it would have if it had been told at once. A new packet that names a recipe or a display
 asks the same. (What is on its way from a client as it is told is read by the new numbers, as in vanilla.)
 
-What it costs then (500 players, measured with nothing else running): the tags are 16 KB a player and one frame for all, the recipes 2 KB; the book and the advancements are each player's own, 15 to 35 KB, put together
+What it costs then (500 players, measured with nothing else running): the tags are 16 KB a player and one frame for all of a dimension (`Packs::tags_frame`), the recipes 2 KB; the book and the advancements are each player's own, 15 to 35 KB, put together
 and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.4 ms for one with 1000. All in one tick that is 0.7 to 1.7 s, which is why it is two a loop: 3 to 7 ms, and twelve seconds for all.
 
 ## What it costs
@@ -414,7 +418,7 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 ## Where this differs from vanilla
 
 - Between a reload and its end the game goes on. A line of the *same function* or command block tick behind a `/reload` still finds what was there before; in vanilla it finds the new.
-- A reload fails where a dimension or a worker does not come to rest for it within ten seconds ("The switch"); vanilla has one thread, which waits for itself.
+- A reload fails where within ten seconds there is no moment at which every dimension and every worker can stand for it ("The switch"); vanilla has one thread, which waits for itself.
 - A reload tells a client only what is another than it has, and not every client in one tick ("What a client is told"). What a player could see of vanilla's: an advancements screen that is open is emptied and filled again, and loses
   the tab that was chosen; here it stays as it is.
 - A line that is typed behind a `/reload` and has nothing to do with packs is done after two seconds at the most, whether they are read or not; somebody else's at once. (A tag that it names, `#a:b`, is the one there was.)

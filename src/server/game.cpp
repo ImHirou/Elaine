@@ -246,7 +246,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       there_(DimensionSet::of_owners(mail.there())),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
-      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished, &Packs::between),
+      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished, &Packs::behind),
       others_(s.seats()),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's

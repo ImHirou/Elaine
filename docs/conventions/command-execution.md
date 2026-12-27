@@ -65,8 +65,6 @@ let go. So nobody reads another game's memory, as ever: what is asked and answer
   do not loop by themselves - a server that sleeps because nobody is on.
 - **While it stands** it takes what its workers finish, wherever it stands (`Game::take_finished`): a worker waits where a game's ring of answers is
   full, and the game it is needed for next may be the one that has the floor.
-- **What it is left to do for itself it does first**: at a safe place that is no wait for the floor `FloorEnd::Between` is called ahead of its answer, and as it goes on. So
-  a new version of the data packs, which is put in force while every game stands, is taken over by each before anybody asks it anything (`data-packs.md`, "The switch").
 - **No mutex is held by who asks for another game**: not `Shared::Held`, not the scoreboard's. The one that is asked may want it before it comes to a safe
   place, and neither would go on.
 - **Behind the wait for the floor a game's own world may be another** - somebody else's run was done in it. So a run waits between two commands and never
@@ -74,6 +72,11 @@ let go. So nobody reads another game's memory, as ever: what is asked and answer
 - What it costs: the game that runs the line waits until the slowest of those it needs has come to a safe place - a part of a tick - and those stand for
   as long as the run takes. That is the price of a line that reaches further; vanilla pays it for every line. What does not reach further
   pays nothing.
+
+
+**All of them at once.** What every game reads and nobody locks - the data packs, and the program's tables that these change - is changed while every game stands *in the middle of nothing*: where no line of any dimension is under way, not even one that waits for the floor (`data-packs.md`, "The switch"). That is another way to stand than the one above
+(`FloorEnd::have_all_stand_by`): whoever asks for it has not the floor. Each of the others is bid to stand by, does what its loop still has to do, its lines among it, and stands at its next safe place that is no line's. It answers whoever asks for it there, and so does the one that waits: so every line comes to its end, and with it whoever began it to such a
+place. When all stand by, the one that asked has the floor for the asking, and tells them what there is to tell. **What it is left to do then a game does first as it goes on** (`FloorEnd::Behind`), before it answers anybody. One game asks for this, the overworld's, and for a time that it names: then all go on, whoever has not come.
 
 ### Who may have a dimension stand still
 
