@@ -133,8 +133,8 @@ struct Library {
     std::shared_ptr<const trades::Stock> trades;
     std::shared_ptr<const EnchantmentProviders> providers;
     std::shared_ptr<const BlockTransformers> transformers;
-    // What the program's own tables come to say with these tags: the rows, and the patches that lead there. (Nobody makes any
-    // yet, and nobody puts them in place.)
+    // What the program's own tables come to say with these tags: the rows, and the patches that lead there. Put in place as the
+    // server starts, and at a reload while everybody stands (Game::Packs::put_in_force). (Nobody makes any yet.)
     std::shared_ptr<const base::LiveRows> tables;
 
     Parts parts;

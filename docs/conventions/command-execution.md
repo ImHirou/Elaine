@@ -65,6 +65,8 @@ let go. So nobody reads another game's memory, as ever: what is asked and answer
   do not loop by themselves - a server that sleeps because nobody is on.
 - **While it stands** it takes what its workers finish, wherever it stands (`Game::take_finished`): a worker waits where a game's ring of answers is
   full, and the game it is needed for next may be the one that has the floor.
+- **What it is left to do for itself it does first**: at a safe place that is no wait for the floor `FloorEnd::Between` is called ahead of its answer, and as it goes on. So
+  a new version of the data packs, which is put in force while every game stands, is taken over by each before anybody asks it anything (`data-packs.md`, "The switch").
 - **No mutex is held by who asks for another game**: not `Shared::Held`, not the scoreboard's. The one that is asked may want it before it comes to a safe
   place, and neither would go on.
 - **Behind the wait for the floor a game's own world may be another** - somebody else's run was done in it. So a run waits between two commands and never

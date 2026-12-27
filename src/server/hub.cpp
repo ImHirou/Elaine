@@ -56,7 +56,7 @@ Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors
       ops_(std::move(ops)),
       access_(shared.door().look()->access),
       access_files_(s),
-      packs_(world.packs, world.kept.packs, io_, box_),
+      packs_(world.packs, world.kept.packs, io_, box_, &shared.burst()),
       kept_(world.kept),
       loops_(mail.owners()) {
     for (u32 owner = kHub + 1; owner < mail.owners(); ++owner)
@@ -278,7 +278,7 @@ void Hub::read_mail(u32 game) {
                     if (!stopping_) packs_.ask(game, std::unique_ptr<PackRequest>(static_cast<PackRequest*>(parcel.release())));
                 } else if (bytes.size() == sizeof taken) {
                     std::memcpy(&taken, bytes.data(), sizeof taken);
-                    packs_.taken(game, taken.version);
+                    packs_.taken(game, taken);
                 }
                 break;
             }
@@ -1131,13 +1131,10 @@ void Hub::start_games() {
 
 // What a worker has read of the data packs is handed to the games, and the next that was asked for is begun.
 void Hub::tend_packs() {
-    u32 loops = 0, there = 0;
-    for (const u32 game : games_) {
-        if (loops_[game].stopped) continue;
-        there |= 1u << game;
-        if (!loops_[game].stands && !loops_[game].quiet) loops |= 1u << game;
-    }
-    packs_.tend(loops, there);
+    u32 there = 0;
+    for (const u32 game : games_)
+        if (!loops_[game].stopped) there |= 1u << game;
+    packs_.tend(there);
 }
 
 // A game that has not looped for ten seconds stands: the log says so, once - and again when it
