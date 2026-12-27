@@ -41,6 +41,8 @@ TEST(Dimensions, OnlyTheOverworldHasWeather) {
     EXPECT_TRUE(can_have_weather(0));
     EXPECT_FALSE(can_have_weather(1));  // a ceiling, and no sky's light
     EXPECT_FALSE(can_have_weather(2));  // a sky's light and no ceiling: the end all the same
+    EXPECT_EQ(weather_owner(), kOverworldDimension);
+    EXPECT_EQ(weathers(), 1u);
 }
 
 // EnvironmentAttributes.PIGLINS_ZOMBIFY ("gameplay/piglins_zombify"): everywhere, but where a type says no - the nether's does.

@@ -4112,6 +4112,7 @@ class Game {
     void send_weather(u32 pi);
     void set_weather(i32 clear_time, i32 rain_time, bool raining, bool thundering);
     void reset_weather_cycle();
+    void tell_weather();
     i32 draw_weather(WeatherSpan span) {
         return span.min + static_cast<i32>(random_int(static_cast<u32>(span.max - span.min + 1)));
     }
@@ -6584,9 +6585,12 @@ class Game {
     const DimensionRow& dim_;
     const proto::gen::dimension::Type& dim_type_;  // type_of(dim_): what a tick asks of its own dimension's
     u32 dimension_;
-    bool has_weather_;  // Level.canHaveWeather: of the server's dimensions, the overworld
+    bool has_weather_;  // Level.canHaveWeather: of the server's dimensions the overworld, or what a data pack makes of them
     // Which dimensions the server runs, this one among them: whoever means another asks first (elaine.json: dimensions.*).
     const DimensionSet there_;
+    // How many of them can have weather, and how often this game advances the one there is in a tick: once for each of them, of
+    // the game that does (weather_owner), and never in the others.
+    const u8 weathers_, weather_steps_;
     // ---- this game among the server's owners (docs/conventions/dimensions.md)
     Mail::Box& box_;
     u32 owner_;              // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)

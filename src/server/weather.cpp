@@ -47,13 +47,18 @@ bool Game::raining_at(BlockPos pos) const {
     return biome != kNone && worldgen::warm_enough_to_rain(static_cast<u16>(biome), pos.x, pos.y, pos.z, sea_level_);
 }
 
-// ServerLevel.advanceWeatherCycle, in a game that runs: the cycle if the rule lets it go, the two
-// levels a step on, and whoever is here told of what moved - then, when "it rains" changed, of
-// that and of both levels once more.
+// ServerLevel.advanceWeatherCycle, in a game that runs: the cycle if the rule lets it go - in the game that advances it, for all
+// that have weather, and those are told when it turns (weather_owner) -, the two levels a step on, and whoever is here told of
+// what moved - then, when "it rains" changed, of that and of both levels once more.
 void Game::tick_weather() {
     if (!has_weather_) return;  // ("if (!this.canHaveWeather())": the levels stay at none, and nobody is told anything)
     const bool was_raining = raining();
-    if (advance_weather_) advance_weather(weather_, [this](WeatherSpan span) { return draw_weather(span); });
+    if (advance_weather_ && weather_steps_ != 0) {
+        const bool rains = weather_.raining, thunders = weather_.thundering;
+        for (u32 i = 0; i < weather_steps_; ++i)
+            advance_weather(weather_, [this](WeatherSpan span) { return draw_weather(span); });
+        if (UNLIKELY(weathers_ > 1) && (rains != weather_.raining || thunders != weather_.thundering)) tell_weather();
+    }
     const float rain_before = rain_level_, thunder_before = thunder_level_;
     thunder_level_ = weather_level(thunder_level_, weather_.thundering);
     rain_level_ = weather_level(rain_level_, weather_.raining);
@@ -81,11 +86,15 @@ void Game::send_weather(u32 pi) {
 }
 
 // MinecraftServer.setWeatherParameters (/weather): the thunder's timer is the rain's.
-// The weather is the server's, and one game has it (Level.canHaveWeather: the overworld's): the hub is
-// told, and that game takes it a loop later where the command was typed elsewhere.
+// The weather is the server's: the hub is told, and whoever can have any (Level.canHaveWeather: the overworld's game, without a
+// data pack) takes it, a loop later where the command was typed elsewhere.
 void Game::set_weather(i32 clear_time, i32 rain_time, bool raining, bool thundering) {
     weather_ = {clear_time, rain_time, rain_time, raining, thundering};
-    const WeatherWord word{clear_time, rain_time, rain_time, raining, thundering, {}};
+    tell_weather();
+}
+void Game::tell_weather() {
+    const Weather& w = weather_;
+    const WeatherWord word{w.clear_time, w.rain_time, w.thunder_time, w.raining, w.thundering, {}};
     tell_hub(Setting::kWeather, {reinterpret_cast<const u8*>(&word), sizeof word});
 }
 
@@ -95,6 +104,7 @@ void Game::reset_weather_cycle() {
     weather_.raining = false;
     weather_.thunder_time = 0;
     weather_.thundering = false;
+    if (UNLIKELY(weathers_ > 1)) tell_weather();  // (who advances it may be another, and the others have to hear)
 }
 
 // Entity.isInWaterOrRain: in water as of its last tick, or in the rain (isInRain) - where its feet are, or the top of its box.

@@ -308,6 +308,13 @@ void apply(const AttributeWord& word, AttributeValue& subject) {
             if (word.op == Op::kAppend) {
                 const std::vector<AttributeThing::Particle>&more = particles_of(word.thing), &there = particles_of(subject.thing);
                 if (more.empty()) return;
+                // (What the subject alone holds was made here, of the first that was appended: it grows where it is, for a level
+                // may have hundreds of tracks that append. All others hold what is somebody's: a file's, a tick's.)
+                if (!there.empty() && subject.thing.use_count() == 1) {
+                    auto& all = const_cast<AttributeThing&>(*subject.thing).particles;
+                    all.insert(all.end(), more.begin(), more.end());
+                    return;
+                }
                 if (!there.empty()) {
                     auto all = std::make_shared<AttributeThing>();
                     all->particles = there;
@@ -385,6 +392,19 @@ AttributeValue static_value(const Environment& of, u32 type, u32 attribute, u32 
     if (biome < of.biomes.size())
         if (const AttributeWord* const word = of.biomes[biome].find(attribute)) apply(*word, out);
     into_range(env::kAttributes[attribute], out.number);
+    return out;
+}
+
+u64 weight_of(const AttributeWord& word) {
+    u64 out = 0;
+    if (word.thing) {
+        out += word.thing->said.size() / 64;
+        for (const AttributeThing::Particle& p : word.thing->particles) out += 1 + p.said.size() / 64;
+    }
+    if (word.spawns) {
+        for (const auto& list : word.spawns->of) out += list.size();
+        out += word.spawns->costs.size();
+    }
     return out;
 }
 
@@ -527,6 +547,8 @@ Surroundings::Surroundings(std::shared_ptr<const Environment> of, u32 type, cons
     if (level_.rain)
         for (const AttributeWord& word : weather_words().rain) of_[word.attribute].by_weather = true;  // (THUNDER has the same)
     run(more);
+    for (Attribute& a : of_)
+        for (const Track& t : a.tracks) a.cost += 1 + 4 * t.track->heaviest;  // (faded from two to one, and appended)
 }
 Surroundings::~Surroundings() = default;
 
@@ -553,6 +575,16 @@ const AttributeValue& Surroundings::at(u32 attribute, u32 biome) {
     if (a.by_biome) return work_out(attribute, biome, scratch_), scratch_;
     if (!a.cached || a.cached_at != now_) work_out(attribute, biome, a.now), a.cached = true, a.cached_at = now_;
     return a.now;
+}
+
+u64 Surroundings::cost(u32 attribute, u32 biome) const {
+    const Attribute& a = of_[attribute];
+    u64 out = 1 + a.cost;
+    if (type_ < environment_->types.size())
+        if (const AttributeWord* const word = environment_->types[type_].attributes.find(attribute)) out += 2 * weight_of(*word);
+    if (a.by_biome && biome < environment_->biomes.size())
+        if (const AttributeWord* const word = environment_->biomes[biome].find(attribute)) out += 2 * weight_of(*word);
+    return out;
 }
 
 u32 Surroundings::spawn_rows_as_made() const {

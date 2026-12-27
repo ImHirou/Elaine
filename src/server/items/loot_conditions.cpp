@@ -14,6 +14,8 @@
 #include "server/items/slot_source.hpp"
 #include "server/packs/environment.hpp"
 
+#include PROTO_GEN_BIOMES_HPP
+
 namespace server {
 
 std::unique_ptr<SlotHolder> LootLevel::block_slots(proto::BlockPos) { return nullptr; }
@@ -252,6 +254,8 @@ bool holds(const LootCondition& c, LootContext& ctx) {
         case C::kEnchantmentActiveCheck: return ctx.enchantment_active == static_cast<i8>(c.active);
         case C::kEnvironmentAttributeCheck: {
             const packs::AttributeWord& its = *c.attribute;
+            // (MobSpawnSettings has no `equals`: no two are the same, and nothing is worked out for that.)
+            if (its.attribute == proto::gen::environment::attribute::kGameplayNaturalMobSpawns) return false;
             return packs::same_value(its.attribute, packs::value_of(its),
                                      ctx.level.environment(its.attribute, ctx.has_origin ? ctx.origin : nullptr));
         }
