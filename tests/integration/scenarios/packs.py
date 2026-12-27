@@ -276,6 +276,7 @@ def packs_a_line_that_names_what_they_hold_waits_whoever_typed_it():
         b.send("player_loaded")
         _packs_hear(a, b, ticks=4)
         make_op(srv, b, "Bob")
+        settle(a, b)  # (she is told of it as well)
         _packs_write(srv.world, "p", {"a/function/which.mcfunction": ['tellraw @a "old"']})
         _packs_ask(a, "reload", "datapack list available", answers=2)
         rcon = _RconClient(port).login()
