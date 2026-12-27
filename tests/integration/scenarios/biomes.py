@@ -86,6 +86,29 @@ def biomes_one_of_a_packs_stands_in_a_chunk_and_is_told():
 
 
 @test()
+def biomes_whoever_stands_in_one_goes_on_standing_there():
+    """Where a player stands is asked once a second, of the criteria that name a biome (Adventuring Time): a pack's biome is in none of them, and
+    is behind all that the jar's tables have. Alice stands in one for three seconds in survival, walks out of it, and is given the biome she
+    comes to."""
+    with _PacksWorld() as w:
+        _packs_write(w.path, "ember", {"x/worldgen/biome/ember.json": json.dumps(BIOMES_EMBER)})
+        a, _ = _biomes_start(w)
+        x, y, z = (int(v) for v in SPAWN)
+        run_command(a, f"fillbiome {x - 8} -64 {z - 8} {x + 8} -52 {z + 8} x:ember")
+        run_command(a, "advancement revoke @s everything", 2)
+        change_mode(a, "gamemode survival")
+        settle(a, ticks=60)
+        met = lambda biome: run_command(a, f"execute if entity @s[advancements={{adventure/adventuring_time={{{biome}=true}}}}]")["said"]     # noqa: E731
+        passed, failed = [tr("commands.execute.conditional.pass_count", 1)], [failure(tr("commands.execute.conditional.fail"))]
+        assert run_command(a, f"execute if biome {x} {y} {z} x:ember")["said"] == [tr("commands.execute.conditional.pass")]
+        assert met("minecraft:plains") == failed, "she was given a biome that she is not in"
+        run_command(a, f"fillbiome {x - 8} -64 {z - 8} {x + 8} -52 {z + 8} minecraft:plains")
+        settle(a, ticks=45)
+        assert met("minecraft:plains") == passed, met("minecraft:plains")
+        a.close()
+
+
+@test()
 def biomes_what_spawns_is_the_packs_to_say():
     """In a world that is a pack's biome, which names husks and nothing else, by night husks come and nothing else does - and none where one of
     them is one too many ("energyChange <= budget")."""

@@ -400,6 +400,34 @@ TEST_F(PackNumbers, ThreeKeyframesOfOneTick) {
     }
 }
 
+// A name that is twice in a map is what was last said of it, whatever stood there before (JsonObject.add); and a null is a value.
+TEST_F(PackNumbers, ATrackOrAMarkerThatIsNamedTwice) {
+    const auto burns = [](const std::string& value) {
+        return "\"gameplay/monsters_burn\":" + track("{\"ticks\":0,\"value\":" + value + "}");
+    };
+    const auto timeline = [](const std::string& tracks, const std::string& markers = "") {
+        return "x/timeline/a.json={\"clock\":\"overworld\",\"tracks\":{" + tracks + "},\"time_markers\":{" + markers + "}}";
+    };
+    put("a", {timeline(burns("7") + "," + burns("true"), "\"x:m\":-5,\"x:n\":3,\"x:m\":40")});
+    {
+        const Read of(*this, {"a"});
+        ASSERT_EQ(of.first(), "");
+        const TimelineTracks& its = of.made.environment->timelines.back();
+        ASSERT_EQ(its.tracks.size(), 1u);
+        EXPECT_EQ(its.tracks[0].keyframes.at(0).argument.whole, 1);
+        Clock c;
+        EXPECT_EQ(server::move_to_marker(c, reg::world_clock::kOverworld, "x:m"), server::Move::kMoved);
+        EXPECT_EQ(c.total_ticks, 40);
+    }
+    // (Two spellings are two names, and one attribute.)
+    put("a", {timeline(burns("true") + ",\"minecraft:" + burns("true").substr(1))});
+    EXPECT_EQ(Read(*this, {"a"}).first(), "Duplicate entry for key: 'minecraft:gameplay/monsters_burn'");
+    put("a", {timeline("\"gameplay/monsters_burn\":null")});
+    EXPECT_EQ(Read(*this, {"a"}).first(), "minecraft:gameplay/monsters_burn: Not a JSON object: null");
+    put("a", {timeline("", "\"x:m\":null")});
+    EXPECT_NE(Read(*this, {"a"}).first(), "");
+}
+
 // Which packs have a game go the general way: one that says something of a type or a timeline, or which timelines a type has. Not
 // one that puts a block into a tag that a type names, nor one that only brings a clock.
 TEST_F(PackNumbers, WhatIsBeyondTheRows) {
