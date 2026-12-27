@@ -1531,26 +1531,21 @@ bool Game::sees_sky(BlockPos pos) const {
 // the clock they share with the overworld says.
 bool Game::bright_outside() const { return !dim_type_.fixed_time && sky_darken_ < 4; }
 
-bool Game::day_runs() const {
-    return dim_type_.has_day || (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kDay & 1));
-}
-bool Game::moon_runs() const {
-    return dim_type_.has_moon || (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kMoon & 1));
-}
-
 // EnvironmentAttributes.MONSTERS_BURN: not by itself, and where there is a day while its timeline says so
 // (gen::mobs::kBurnFrom) - never in the end, under whose sky it is as bright as on any day.
-bool Game::monsters_burn() const {
-    if (!day_runs()) return false;
+bool Game::monsters_burn(BlockPos pos) const {
+    if (UNLIKELY(places_ != nullptr)) return says(of_place::kGameplayMonstersBurn, pos) != 0;
+    if (!dim_type_.has_day) return false;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= mobs::kBurnFrom || day < mobs::kBurnUntil;
 }
 
 // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first - and where
 // that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
-float Game::moon_brightness() const {
+float Game::moon_brightness(BlockPos pos) const {
     static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
-    if (!moon_runs()) return kMoon[0];
+    if (UNLIKELY(places_ != nullptr)) return kMoon[says(of_place::kVisualMoonPhase, pos) & 7];
+    if (!dim_type_.has_moon) return kMoon[0];
     const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
     return kMoon[((total % 192000) + 192000) % 192000 / 24000];
 }
@@ -1569,7 +1564,7 @@ float Game::effective_difficulty(BlockPos pos) const {
     const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
     const float here = chunk ? static_cast<float>(chunk->inhabited) : 0.0f;
     local = local + hit::clamp(here / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
-    local = local + hit::clamp((chunk ? moon_brightness() : 0.0f) * 0.25f, 0.0f, global);
+    local = local + hit::clamp((chunk ? moon_brightness(pos) : 0.0f) * 0.25f, 0.0f, global);
     if (difficulty_ == Difficulty::kEasy) local = local * 0.5f;
     scale = scale + local;
     return static_cast<float>(static_cast<i32>(difficulty_)) * scale;

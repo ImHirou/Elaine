@@ -169,7 +169,7 @@ inline constexpr RaiderRow kRaiderRows[{len(kinds)}] = {{
     o.append(f"""}};
 
 // EnvironmentAttributes.CAN_START_RAID, by dimension type (dimension::kTypes): no biome and no timeline says anything of it.
-inline constexpr bool kCanStart[{len(start)}] = {{{flags(start)}}};
+inline constexpr unsigned char kCanStart[{len(start)}] = {{{flags(start)}}};
 // EnvironmentAttributes.CAN_PILLAGER_PATROL_SPAWN: as the biome says (environment::kSays); and in a dimension type whose timelines have
 // the one that says so (kPatrolsWait), not before the overworld's clock is at this many ticks.
 inline constexpr long long kPatrolsFrom = {patrol_from};

@@ -157,7 +157,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             if (yyjson_is_int(t)) out.kept.other_time[d] = std::max<i64>(0, yyjson_get_sint(t));
         }
         yyjson_val* clocks = yyjson_obj_get(time, "clocks");
-        for (u32 i = 0; i < kClocks; ++i) {
+        for (u32 i = 0; i < clock_count(); ++i) {
             yyjson_val* c = yyjson_obj_getn(clocks, clock_name(i).data(), clock_name(i).size());
             if (!yyjson_is_obj(c)) continue;
             Clock read;
@@ -373,7 +373,7 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         yyjson_mut_obj_add(games, yyjson_mut_strncpy(doc, name.data(), name.size()), yyjson_mut_sint(doc, kept.game_time(d)));
     }
     yyjson_mut_val* clocks = yyjson_mut_obj_add_obj(doc, time, "clocks");
-    for (u32 i = 0; i < kClocks; ++i) {
+    for (u32 i = 0; i < clock_count(); ++i) {
         const Clock& c = now.clocks[i];
         yyjson_mut_val* clock = yyjson_mut_obj(doc);
         yyjson_mut_obj_add_sint(doc, clock, "total_ticks", c.total_ticks);
@@ -476,6 +476,10 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     for (const auto& [key, ids] : {std::pair{"enabled", &kept.packs.enabled}, std::pair{"disabled", &kept.packs.disabled}}) {
         yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, key);
         for (const std::string& id : *ids) yyjson_mut_arr_append(list, text_value(id));
+    }
+    if (!kept.packs.features.empty()) {
+        yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, "features");
+        for (const std::string& flag : kept.packs.features) yyjson_mut_arr_append(list, text_value(flag));
     }
     if (!kept.scheduled.empty()) {
         yyjson_mut_val* events = yyjson_mut_obj_add_arr(doc, root, "scheduled_events");

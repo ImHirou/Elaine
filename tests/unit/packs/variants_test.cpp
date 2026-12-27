@@ -218,16 +218,14 @@ TEST_F(PackVariants, WhereNoneComesItIsWhatOneIsMadeAs) {
 }
 
 // "Registry must be non-empty": a cow is one of something.
-// The registries as the server has them: numbers for those alone whose files it takes, and it takes none of structures. By its
-// name and by a tag one is found all the same.
-TEST_F(PackVariants, AStructureIsFoundThoughNoFileOfOneIsTaken) {
+// A structure of the jar's is found by its name and by a tag, in a pack that has no file of one.
+TEST_F(PackVariants, AStructureIsFoundByItsNameAndByATag) {
     put("a", {"x/cow_variant/a.json=" + cow("[" + when("structure", "\"structures\":\"#minecraft:village\"", 9) + "," +
                                             when("structure", "\"structures\":\"igloo\"", 8) + "]")});
     const Resources files = laid({"a"});
     Run names;
     ASSERT_TRUE(make_numbers(&files, kept, &takes_entries, names.rows, err)) << err;
     names.tables.apply(names.rows.patches());
-    ASSERT_EQ(reg::registry_named("worldgen/structure")->names, nullptr);  // (when it has some this test asks nothing)
     {
         const Numbers numbers;
         for (u32 i = 0; i < worldgen::structure_count(); ++i)

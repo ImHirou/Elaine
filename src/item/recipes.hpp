@@ -123,7 +123,8 @@ bool potion_input(const ItemStack& stack);
 // AbstractFurnaceBlockEntity.getBurnDuration, of an item's own COOKING_FUEL: 0 for what does not burn; `fast`: in a smoker or a
 // blast furnace.
 u32 fuel_ticks(const ItemStack& s, bool fast = false);
-// ...and what a patch says instead: for how long it burns, how fast it cooks by that. True: it says so.
+// ...and what a patch says instead, or the item itself where packs have changed its numbers (item/food.hpp, OwnNumbers): for how
+// long it burns, how fast it cooks by that. True: it says so.
 bool said_fuel(const ItemStack& s, Resolvable& burns, Resolvable& speed);
 // ItemStack.has(DataComponents.COOKING_FUEL)
 bool is_fuel(const ItemStack& s);

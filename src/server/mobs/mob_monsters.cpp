@@ -294,7 +294,8 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
 // light makes likelier, dry, with the sky over its eyes) it is set alight for eight seconds - unless something
 // is on its head, which wears for it one time in two.
 void Game::burn_undead(u32 row) {
-    if (dead_or_dying(row) || !monsters_burn()) return;
+    // (The place is worked out where a pack has it asked for: this is every undead's, in every tick.)
+    if (dead_or_dying(row) || !monsters_burn(LIKELY(places_ == nullptr) ? BlockPos{} : block_position(ents_, row))) return;
     const float br = brightness_of(row);
     if (!(br > 0.5f)) return;
     const u32 slot = ents_.slot[row];

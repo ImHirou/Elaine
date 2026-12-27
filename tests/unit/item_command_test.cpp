@@ -563,13 +563,17 @@ TEST(ItemModifiers, WhatIsNotReadIsRefusedByItsName) {
         return got.starts_with(begins) ? got.substr(begins.size(), got.rfind(" @") - begins.size()) : "taken: " + got;
     };
     EXPECT_EQ(refused("{type:set_count,count:{type:score}}"), "No key target");
-    EXPECT_EQ(refused("{type:set_count,count:{type:environment_attribute}}"),
-              "The number 'minecraft:environment_attribute' is not read by this server yet");
+    EXPECT_EQ(refused("{type:set_count,count:{type:environment_attribute}}"), "No key attribute");
+    EXPECT_EQ(refused("{type:set_count,count:{type:environment_attribute,attribute:\"visual/sun_angle\"}}"),
+              "minecraft:visual/sun_angle cannot be converted to an integer");
     EXPECT_EQ(refused("{type:set_count}"), "No key count");
     EXPECT_EQ(refused("{count:1}"), "No key type");
     EXPECT_EQ(refused("7b"), "taken: Can't find element 'minecraft:7b' in registry 'minecraft:item_modifier' @2");
-    EXPECT_EQ(refused("{type:discard,condition:{type:environment_attribute_check}}"),
-              "The condition 'minecraft:environment_attribute_check' is not read by this server yet");
+    EXPECT_EQ(refused("{type:discard,condition:{type:environment_attribute_check}}"), "No key attribute");
+    EXPECT_EQ(refused("{type:discard,condition:{type:environment_attribute_check,attribute:\"gameplay/monsters_burn\"}}"),
+              "No key value");
+    EXPECT_EQ(refused("{type:discard,condition:{type:environment_attribute_check,attribute:\"gameplay/monsters_burn\",value:x}}"),
+              "Not a boolean: value");
     EXPECT_EQ(refused(R"({type:set_lore,lore:["x"],mode:append,entity:nonsense})"), "Unknown entity target 'nonsense'");
     // A list is no element of a list.
     EXPECT_EQ(refused("[[{type:discard}]]"), "Not an item modifier");

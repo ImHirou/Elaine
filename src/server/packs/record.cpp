@@ -230,7 +230,7 @@ u32 Record::entry_of(yyjson_val* value, std::string_view registry) {
     if (!is_id(value, full)) return no("Not a valid resource location: " + shown(value)), Numbers::kNone;
     const u32 number = r_.numbers.find(registry, full);
     if (number == Numbers::kNone) {
-        unbound_ |= good_ && proto::reg::registry_named(registry) != nullptr;
+        unbound_ |= good_ && proto::gen::reg::registry_named(registry) != nullptr;
         no("Failed to get element " + full + " from registry minecraft:" + std::string(registry));
     }
     return number;
@@ -289,7 +289,7 @@ std::vector<u32> Record::entries(std::string_view key, std::string_view registry
         if (!proto::parse_identifier(name.substr(1), id)) return no("Not a tag id: " + shown(v)), out;
         const std::string of = "minecraft:" + std::string(registry), full = std::string(id.ns) + ":" + std::string(id.path);
         const proto::Tags::Tag* const tag = r_.tags().find(of, full);
-        unbound_ |= good_ && !tag && proto::reg::registry_named(registry) != nullptr;
+        unbound_ |= good_ && !tag && proto::gen::reg::registry_named(registry) != nullptr;
         if (!tag) return no("Missing tag: '" + full + "' in '" + of + "'"), out;
         if (writes(key)) nbt::Writer(*out_).put_string(called(key), "#" + full);
         if (named) *named = full;
@@ -311,14 +311,21 @@ std::vector<Record::Both> Record::elements(std::string_view key) {
     return out;
 }
 std::vector<Record::Both> Record::list(std::string_view key) {
-    std::vector<Both> out;
     yyjson_val* const v = needed(key);
-    if (!v) return out;
-    if (!yyjson_is_arr(v)) return no("Not a json array: " + shown(v)), out;
+    if (!v) return {};
+    if (!yyjson_is_arr(v)) return no("Not a json array: " + shown(v)), std::vector<Both>();
+    return parts({v, tag_of(key)});
+}
+bool Record::is_list(yyjson_val* value) { return yyjson_is_arr(value); }
+bool Record::is_number(yyjson_val* value) { return yyjson_is_num(value); }
+std::vector<Record::Both> Record::parts(const Both& of) {
+    std::vector<Both> out;
+    yyjson_val* const v = of.json;
+    if (!yyjson_is_arr(v)) return out;
     // (The tag of the same list: an element that is no compound where others are lies in one there, under "" - nbt::Tag undoes
     // that as it is walked.)
     std::vector<nbt::Tag> tags;
-    if (const nbt::Tag its = tag_of(key))
+    if (const nbt::Tag its = of.tag)
         for (const nbt::Tag one : its.elements()) tags.push_back(one);
     usize i, n, at = 0;
     yyjson_val* one;

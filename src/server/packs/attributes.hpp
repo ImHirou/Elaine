@@ -62,13 +62,29 @@ struct MobSpawns {
     std::vector<Cost> costs;
 };
 
-// What is said of one attribute. (Of one that is a colour, a sound, a particle: nothing but that it is right. No server asks.)
+// What is no number, and is asked for by nobody but whoever compares it (environment_attribute_check): a particle, a music, the
+// sounds of a place, the message of a bed.
+struct AttributeThing {
+    std::vector<u8> said;  // the tag that its codec writes: its type, and its payload
+    struct Particle {      // AmbientParticle
+        std::vector<u8> said;
+        float probability;
+        bool operator==(const Particle&) const = default;
+    };
+    std::vector<Particle> particles;  // of a list of them, which are joined and faded: `said` is empty then
+    bool operator==(const AttributeThing&) const = default;
+};
+
+// What is said of one attribute.
 struct AttributeWord {
     u32 attribute = 0;  // proto::gen::environment::kAttributes
     AttributeOp op = AttributeOp::kOverride;
-    float number = 0.0f, alpha = 1.0f;  // of a number; `alpha`: of an alpha blend
-    i32 whole = 0;                      // of a boolean; TriState (true, false, default), MoonPhase, Activity: which
-    std::shared_ptr<const MobSpawns> spawns;
+    float number = 0.0f, alpha = 1.0f;  // of a number; `alpha`: of an alpha blend. Of a blend to gray: brightness, factor
+    i32 whole = 0;                      // of a boolean; TriState (true, false, default), MoonPhase, Activity: which; of a bed
+                                        // rule: as proto::gen::bed_rule has it
+    float colour[4] = {};               // red, green, blue, alpha
+    std::shared_ptr<const MobSpawns> spawns{};
+    std::shared_ptr<const AttributeThing> thing{};
 
     bool of_flag(bool subject) const;      // BooleanModifier.apply, and what overrides
     float of_number(float subject) const;  // FloatModifier.apply; AttributeRange.sanitize behind it
@@ -91,6 +107,22 @@ enum class AttributesOf : u8 { kABiome, kADimension };
 // of a list of spawns, which goes, and `left_out` hears why ("promotePartial(Util.prefix("Spawn data: ", LOGGER::error))").
 AttributeMap read_attributes(const Reading& r, Record& in, std::string_view key, AttributesOf whose,
                              const std::function<void(const std::string&)>& left_out);
+
+// One of these by itself: a value (AttributeType.valueCodec, with the attribute's range), and what a modifier is given
+// (AttributeModifier.argumentCodec), of `word.op` - which has to be one that the attribute has: attribute_op, of the name in a
+// file. What is wrong is wrong with `in`.
+void read_attribute_value(const Reading& r, Record& in, std::string_view key, AttributeWord& word,
+                          const std::function<void(const std::string&)>& left_out);
+void read_attribute_argument(const Reading& r, Record& in, std::string_view key, AttributeWord& word,
+                             const std::function<void(const std::string&)>& left_out);
+bool attribute_op(u32 attribute, std::string_view name, AttributeOp& out);
+// The attribute of that name, however it is written ("gameplay/monsters_burn"); ~0u: there is none.
+u32 attribute_named(std::string_view name);
+std::string in_full(std::string_view identifier);  // "minecraft:a" of "a"; what is none stays what it is
+
+// ...and a value as it stands in a tag, which is what somebody types, or a loot table's file is read as (AttributeType.valueCodec
+// over NbtOps). False, with `why`.
+bool read_attribute_tag(u32 attribute, nbt::Tag tag, AttributeWord& out, std::string& why);
 
 // WeightedList.codec(SpawnerData.CODEC), of what stands at a place: a biome's of a category, a structure's of its own
 // (StructureSpawnOverride.spawns). False, and `why`: it is no list, or what it weighs fits no int.

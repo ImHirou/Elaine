@@ -251,7 +251,8 @@ bool Code::turn_body(Game& g, u32 row, ai::Mind& m, ai::Self& self, double, doub
 
 // Entity.isInClouds: some of it is, where the dimension has clouds - which no weather and no hour of the day takes away.
 bool Code::in_clouds(const Game& g, u32 row) {
-    const tables::Clouds& clouds = tables::kClouds[g.dim_.type];
+    tables::Clouds clouds = tables::kClouds[g.dim_.type];
+    if (UNLIKELY(g.places_ != nullptr)) clouds.any = g.clouds_at(block_position(g.ents_, row), clouds.bottom);
     if (!clouds.any) return false;
     const double y = g.ents_.y[row];
     return y + static_cast<double>(g.size_of(row).height) >= static_cast<double>(clouds.bottom) &&

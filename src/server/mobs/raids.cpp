@@ -394,7 +394,9 @@ Raid& Game::add_raid(const KeptRaid& kept) {
 // itself where none is -, a new one if none is there; and the player's omen is taken up by one that has not begun, or has room
 // for more. Null: a spectator's, or no raid may be here.
 Raid* Game::create_or_extend_raid(u32 pi, BlockPos at) {
-    if (players_[pi].spectator() || !raids_on_ || !raids::kCanStart[dim_.type]) return nullptr;
+    if (players_[pi].spectator() || !raids_on_) return nullptr;
+    // "level.environmentAttributes().getValue(EnvironmentAttributes.CAN_START_RAID, raidPosition)"
+    if (UNLIKELY(places_ != nullptr) ? !says(of_place::kGameplayCanStartRaid, at) : !raids::kCanStart[dim_.type]) return nullptr;
     const BlockPos centre = village_middle(at);
     Raid* r = raid_at(centre);
     if (!r) {

@@ -24,6 +24,7 @@ constexpr u32 kPatroller = entity_type::kPillager;
 // "level.environmentAttributes().getValue(EnvironmentAttributes.CAN_PILLAGER_PATROL_SPAWN, pos)": not on the mushrooms' fields,
 // and not in the first five days of the overworld's clock.
 bool Game::patrols_come_to(BlockPos pos) const {
+    if (UNLIKELY(places_ != nullptr)) return says(of_place::kGameplayCanPillagerPatrolSpawn, pos) != 0;
     if (raids::kPatrolsWait[dim_.type] && clocks_[reg::world_clock::kOverworld].total_ticks < raids::kPatrolsFrom) return false;
     namespace environment = proto::gen::environment;
     return environment::says(noise_biome_at(pos.x, pos.y, pos.z), environment::kAsksCanPillagerPatrolSpawn, true);

@@ -77,11 +77,11 @@ WORLDGEN = {
         kProcessorRules kLootTables kTemplateEntries kTemplateFeatures kFossilTemplates kFossils kPlaced kMealFeatures kPlacedMeal kPlacedSame kPlacedNames kNamedFeatures
         kStepLists kStepRows""",
     "worldgen::jigsaw": "kElements kChildren kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
-    "worldgen::structure": """kStepFirst kStepStructures kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals
-        kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding""",
+    "worldgen::structure": """kStepFirst kStepStructures kSetOrder kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals
+        kSetIce kSetFeaturesCannotReplace kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding""",
     "worldgen::tpl": "kTemplates kPalettes kTags kJigsaws kEntities kNames kBlockBytes kBytes",
 }
-LONGER = {"loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
+LONGER = {"timeline::kMarkers", "loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
           "spawning::kCosts", "spawning::kEntries", "spawning::kOverrides"}
 LONGER |= {f"{space}::{name}" for space, names in WORLDGEN.items() for name in names.split()}
 

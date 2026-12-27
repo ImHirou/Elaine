@@ -71,6 +71,7 @@ void read_loot(const Reading& r, Library& out) {
     read_registry(r, LootRegistry::kSlotSource, &read_typed<SlotSource, &read_slot_source>, loot->slot_sources);
     if (r.files.may().over()) return;
     loot->tables_changed = tables_changed_by(*loot);
+    loot->own_numbers = own_numbers_changed_by(*loot);
     out.loot = std::move(loot);
     std::vector<std::string> problems;
     if (!loot_problems(out, problems))

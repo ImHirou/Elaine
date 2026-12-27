@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // World clocks: the time of a world, as 26.x keeps it. There is no "day time" any more - the
-// server has clocks (minecraft:world_clock: the overworld's, the end's), each a count of ticks
+// server has clocks (minecraft:world_clock: the overworld's, the end's, a data pack's), each a count of ticks
 // that runs at its own rate or stands still, and timelines (minecraft:timeline) that read a
 // clock: `day` turns the overworld's clock into the day of 24000 ticks - where the sun is, how
 // much light the sky gives - and names moments of it (time markers: day, noon, night, midnight).
@@ -16,11 +16,15 @@
 
 #include "base/types.hpp"
 #include "proto/gen/current.hpp"
+#include "proto/registries.hpp"
 #include "server/weather.hpp"
 
 namespace server {
 
-inline constexpr u32 kClocks = proto::gen::reg::world_clock::kCount;
+// How many clocks there are (minecraft:world_clock: the jar's two, and what data packs bring), and may be: each runs with every
+// tick in every dimension, and whoever joins is told of all.
+inline u32 clock_count() { return proto::gen::reg::world_clock::count(); }
+inline constexpr u32 kMostClocks = 256;
 
 // ServerClockInstance (ClockState, as it is saved).
 struct Clock {
@@ -36,7 +40,7 @@ struct Clock {
 // weather - which counts ticks down as they do.
 struct WorldTime {
     i64 game_time = 0;
-    Clock clocks[kClocks];
+    Clock clocks[kMostClocks];  // clock_count() of them
     Weather weather;
 };
 
@@ -69,6 +73,9 @@ bool at_marker(const Clock& c, u32 clock, std::string_view marker);
 // The clock a dimension's `/time` means (DimensionType.defaultClock); ~0u: none.
 u32 default_clock(u32 dimension_type);
 
+// EasingType.CubicBezier.apply: the curve's y where its x is `x`, by the controls x1, y1, x2, y2 (`x1`, `x2` within [0, 1]).
+float cubic_bezier(const float (&controls)[4], float x);
+
 // What a dimension of this type (reg::dimension_type) has of the overworld's clock is what its timelines read off
 // it: the day runs in the overworld alone (dimension::Type::has_day). In the nether and the end none of
 // these three changes with the hour.
@@ -77,13 +84,12 @@ u32 default_clock(u32 dimension_type);
 // clock, under this much rain and thunder (Level.rainLevel, thunderLevel: none but where there is weather).
 // In the overworld under a clear sky 0 by day and 11 in the middle of the night; a noon of full rain is 3,
 // of a thunderstorm 5. In the end always 0, in the nether always 11.
-// `day`, here and below: the day runs there whatever its type says (Game::day_runs).
-i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level = 0.0f, float thunder_level = 0.0f, bool day = false);
+i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level = 0.0f, float thunder_level = 0.0f);
 // EnvironmentAttributes.SUN_ANGLE, in degrees: 0 at noon, on round the day (a daylight detector reads the hour
 // off it) - and always where there is no day.
-float sun_angle(u32 dimension_type, i64 overworld_ticks, bool day = false);
+float sun_angle(u32 dimension_type, i64 overworld_ticks);
 // EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE: how likely a random tick is to crack a turtle's egg at this time
 // of the overworld's clock - certain for a while before dawn, rare by day, and rare always where there is no day.
-float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks, bool day = false);
+float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks);
 
 }  // namespace server

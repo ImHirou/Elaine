@@ -5,8 +5,6 @@
 //   EntityHasScoreCondition, MatchBlock, MatchTool, BonusLevelTableCondition, ExplosionCondition, DamageSourceCondition,
 //   LocationCheck, WeatherCheck, TimeCheck, IntValueCheck, FloatValueCheck, EnchantmentActiveCheck; LootItemCondition's codecs.
 // A draw is made where vanilla makes it: what is not reached draws nothing.
-//
-// Not read: `environment_attribute_check`.
 #include <algorithm>
 
 #include "item/combat.hpp"
@@ -14,6 +12,9 @@
 #include "server/items/jar_loot.hpp"
 #include "server/items/loot_context.hpp"
 #include "server/items/slot_source.hpp"
+#include "server/packs/environment.hpp"
+
+#include PROTO_GEN_BIOMES_HPP
 
 namespace server {
 
@@ -141,7 +142,21 @@ bool read_condition(LootReading& r, nbt::Tag tag, LootCondition& out) {
         out.kind = C::kEnchantmentActiveCheck;
         return tag.get("active") ? read_flag(r, tag, "active", false, out.active) : r.missing("active");
     }
-    if (type == "environment_attribute_check") return r.not_yet("The condition '" + name + "'");
+    if (type == "environment_attribute_check") {
+        // EnvironmentAttributeCheck: "EnvironmentAttributes.CODEC.dispatchMap("attribute", ...)", with a value by its codec
+        out.kind = C::kEnvironmentAttributeCheck;
+        const std::string attribute = loot_name(tag.get("attribute"));
+        if (attribute.empty()) return r.missing("attribute");
+        const u32 its = packs::attribute_named(attribute);
+        if (its == ~0u)
+            return r.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: " + attribute);
+        const nbt::Tag value = tag.get("value");
+        if (!value) return r.missing("value");
+        auto word = std::make_shared<packs::AttributeWord>();
+        if (!packs::read_attribute_tag(its, value, *word, r.why)) return false;
+        out.attribute = std::move(word);
+        return true;
+    }
     return r.no("Unknown type of condition '" + name + "'");
 }
 
@@ -237,8 +252,17 @@ bool holds(const LootCondition& c, LootContext& ctx) {
         case C::kIntValueCheck: return c.range.test(ctx, int_of(c.number, ctx));
         case C::kFloatValueCheck: return c.range.test(ctx, float_of(c.number, ctx));
         case C::kEnchantmentActiveCheck: return ctx.enchantment_active == static_cast<i8>(c.active);
+        case C::kEnvironmentAttributeCheck: {
+            const packs::AttributeWord& its = *c.attribute;
+            // (MobSpawnSettings has no `equals`: no two are the same, and nothing is worked out for that.)
+            if (its.attribute == proto::gen::environment::attribute::kGameplayNaturalMobSpawns) return false;
+            return packs::same_value(its.attribute, packs::value_of(its),
+                                     ctx.level.environment(its.attribute, ctx.has_origin ? ctx.origin : nullptr));
+        }
     }
     return false;
 }
+
+packs::AttributeValue LootLevel::environment(u32 attribute, const double*) { return packs::default_value(attribute); }
 
 }  // namespace server

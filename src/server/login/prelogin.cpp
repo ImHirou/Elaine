@@ -349,7 +349,7 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         if (pre.stage != Stage::Ack) return illegal("Unexpected login acknowledgement packet");
         r.set_phase(c, Phase::Config);
         r.send(c, cb::ConfigBrand{s_.brand});
-        r.send(c, cb::EnabledFeatures{});
+        r.send(c, cb::EnabledFeatures{burst_.features()});
         r.send(c, cb::SelectKnownPacks{});
         pre.stage = Stage::KnownPacks;
     } else if (id == sbid::kCustomQueryAnswer || id == sbid::kCookieResponse) {

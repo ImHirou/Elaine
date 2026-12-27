@@ -781,7 +781,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     nbt::Doc clock_doc;
     if (read_nbt_gz(dir + "/data/minecraft/world_clocks.dat", clock_bytes, clock_doc)) {
         const nbt::Tag clocks = clock_doc.root().get("data");
-        for (u32 i = 0; i < kClocks; ++i) {
+        for (u32 i = 0; i < clock_count(); ++i) {
             const nbt::Tag state = clocks.get(clock_name(i));
             if (state.type != nbt::kCompound) continue;
             Clock c;

@@ -25,6 +25,7 @@
 #include "server/items/slots.hpp"
 #include "server/items/trade_stock.hpp"
 #include "server/mobs/cubes.hpp"
+#include "server/packs/environment.hpp"
 #include "server/records/advancements.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/recipe_book.hpp"
@@ -158,6 +159,21 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
         });
     }
     bool smoky(BlockPos p) override { return g.smoky(p); }
+    packs::AttributeValue environment(u32 attribute, const double* origin) override {
+        namespace environment = gen::environment;
+        packs::Surroundings& here = g.surroundings();
+        // (A pack may have a thousand tracks run, each with a list as long as it likes: who asks pays for what is there.)
+        const auto value = [&](u32 biome) {
+            const bool paid = work->pay(4 + static_cast<i64>(here.cost(attribute, biome)));
+            return paid ? here.value(attribute, biome) : packs::AttributeValue{};
+        };
+        const bool placed = environment::kAttributes[attribute].positional;
+        if (placed && !origin) return work->pay(4) ? packs::default_value(attribute) : packs::AttributeValue{};
+        if (!placed || !here.by_biome(attribute)) return value(~0u);
+        const BlockPos at{floor_int(origin[0]), floor_int(origin[1]), floor_int(origin[2])};
+        const bool whole = attribute == environment::attribute::kGameplayNaturalMobSpawns;  // isFullResolutionBiomes
+        return value(whole ? g.biome_at(at.x, at.y, at.z) : g.noise_biome_at(at.x, at.y, at.z));
+    }
     i32 light(BlockPos p) override { return static_cast<i32>(g.raw_brightness(p)); }
     bool sees_sky(BlockPos p) override { return g.sees_sky(p); }
 

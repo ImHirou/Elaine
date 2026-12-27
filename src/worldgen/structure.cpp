@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/structure.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -27,7 +28,14 @@ i32 spread(st::Spread type, StartRandom& random, i32 limit) {
 }
 
 // Math.round(double): the nearest long, a half up - and the int a cast makes of it.
-i32 java_round(double v) { return static_cast<i32>(static_cast<i64>(std::floor(v + 0.5))); }
+// (A file may say what makes it no number at all - rings of a spread of nought -: that is nought, as in Java.)
+i32 java_round(double v) { return v == v ? static_cast<i32>(static_cast<i64>(std::floor(v + 0.5))) : 0; }
+
+// (int)float, as Java casts.
+i32 java_int(float v) {
+    if (v != v) return 0;
+    return v >= 2147483648.0f ? INT32_MAX : v < -2147483648.0f ? INT32_MIN : static_cast<i32>(v);
+}
 
 }  // namespace
 
@@ -53,6 +61,13 @@ base::Bits ported_structures() {
     for (u32 i = 0; i < structure_count(); ++i)
         if (st::kStructures[i].ported) ported.set(i);
     return ported;
+}
+
+base::Bits with_those_of_packs(base::Bits own) {
+    if (!base::BitView(own).any()) return own;
+    for (u32 i = st::kStructureCount; i < structure_count(); ++i)
+        if (st::kStructures[i].ported) own.set(i);
+    return own;
 }
 
 // ---------------------------------------------------------------------------- the climate of a start
@@ -95,38 +110,52 @@ bool StartClimate::could_exist_in_column(base::BitView biomes, i32 x, i32 z, i32
 
 StructurePlacements::StructurePlacements(const NoiseWorld& world, base::Bits enabled)
     : world_(world), enabled_(std::move(enabled)) {
-    for (u32 set = 0; set < std::size(st::kSets); ++set) {
+    bool at_origin = false;
+    for (const u32 set : st::kSetOrder) {
         const st::Set& s = st::kSets[set];
         // ChunkGeneratorStructureState.hasBiomesForStructureSet: one of its structures has a biome of this world.
         for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e) {
             if (biomes(st::kEntries[e].structure).meets(world.preset().biomes)) possible_.set(set), any_ = true;
         }
-        if (!s.rings || !possible(set)) continue;
-        // ChunkGeneratorStructureState.generateRingPositions: the places the rings alone give, and
-        // for each the source its search for a biome will draw from.
-        DCHECK(ring_set_ == ~0u);
-        ring_set_ = set;
-        ring_count_ = static_cast<u32>(s.count);
-        rings_ = std::make_unique<Ring[]>(ring_count_);
-        const i32 distance = s.spacing, count = s.count;
-        i32 spread_now = s.separation;
-        LegacyRandom random(world.seed());  // (createForNormal: the rings' seed is the world's)
-        double angle = random.next_double() * 3.141592653589793 * 2.0;
-        i32 in_circle = 0, circle = 0;
-        for (i32 i = 0; i < count; ++i) {
-            const double dist = static_cast<double>(4 * distance + distance * circle * 6) +
-                                (random.next_double() - 0.5) * (static_cast<double>(distance) * 2.5);
-            const i32 x = java_round(jmath::cos(angle) * dist);
-            const i32 z = java_round(jmath::sin(angle) * dist);
-            rings_[i] = {x, z, random.next_long()};  // (RandomSource.fork: a source of the next long)
-            angle += 6.283185307179586 / static_cast<double>(spread_now);
-            if (++in_circle == spread_now) {
-                ++circle;
-                in_circle = 0;
-                spread_now += 2 * spread_now / (circle + 1);
-                spread_now = std::min(spread_now, count - i);
-                angle += random.next_double() * 3.141592653589793 * 2.0;
-            }
+        if (!possible(set)) continue;
+        if (s.placed == st::Placed::kRings) lay_rings(set);
+        at_origin |= s.placed == st::Placed::kOrigin;
+    }
+    // NoiseBasedChunkGenerator.getOrigin: where the search for a player's first place ends, of a preset that has points to look
+    // for (the overworld's); of any other the middle.
+    if (UNLIKELY(at_origin) && world.preset_id() == settings::preset::kOverworld) {
+        Sampler climate(world.noises());
+        i32 x = 0, z = 0;
+        spawn_origin(climate, x, z);
+        origin_ = {x >> 4, z >> 4};
+    }
+}
+
+// ChunkGeneratorStructureState.generateRingPositions: the places the rings alone give, and for each the source its search for a
+// biome will draw from.
+void StructurePlacements::lay_rings(u32 set) {
+    const st::Set& s = st::kSets[set];
+    const i32 distance = s.spacing, count = s.count;
+    ring_sets_.push_back({set, ring_count(), static_cast<u32>(count)});
+    i32 spread_now = s.separation;
+    LegacyRandom random(world_.seed());  // (createForNormal: the rings' seed is the world's)
+    double angle = random.next_double() * 3.141592653589793 * 2.0;
+    i32 in_circle = 0, circle = 0;
+    for (i32 i = 0; i < count; ++i) {
+        const double dist = static_cast<double>(4 * distance + distance * circle * 6) +
+                            (random.next_double() - 0.5) * (static_cast<double>(distance) * 2.5);
+        // (Math.cos of an angle that is no number, or has none that is as large, is none.)
+        const bool turns = std::isfinite(angle);
+        const i32 x = turns ? java_round(jmath::cos(angle) * dist) : 0;
+        const i32 z = turns ? java_round(jmath::sin(angle) * dist) : 0;
+        rings_.push_back({x, z, random.next_long(), set});  // (RandomSource.fork: a source of the next long)
+        angle += 6.283185307179586 / static_cast<double>(spread_now);
+        if (++in_circle == spread_now) {
+            ++circle;
+            in_circle = 0;
+            spread_now += 2 * spread_now / (circle + 1);
+            spread_now = std::min(spread_now, count - i);
+            angle += random.next_double() * 3.141592653589793 * 2.0;
         }
     }
 }
@@ -162,7 +191,7 @@ bool StructurePlacements::passes_frequency(u32 set, i32 cx, i32 cz) const {
             const i32 x = cx >> 4, z = cz >> 4;
             random.set_seed(static_cast<i64>(x ^ static_cast<i32>(static_cast<u32>(z) << 4)) ^ seed);
             random.next_int();
-            return random.next_int(static_cast<i32>(1.0f / s.frequency)) == 0;
+            return random.next_int(java_int(1.0f / s.frequency)) == 0;
         }
         case st::Reduction::kLegacyType2:
             random.set_large_feature_with_salt(seed, cx, cz, 10387320);  // legacyArbitrarySaltProbabilityReducer
@@ -175,16 +204,16 @@ bool StructurePlacements::passes_frequency(u32 set, i32 cx, i32 cz) const {
 }
 
 ChunkAt StructurePlacements::ring(u32 index, RingSearch& search) const {
-    if (search.known.size() != ring_count_) {
-        search.known.assign(ring_count_, 0);
-        search.found.assign(ring_count_, {});
+    if (search.known.size() != rings_.size()) {
+        search.known.assign(rings_.size(), 0);
+        search.found.assign(rings_.size(), {});
     }
     if (search.known[index]) return search.found[index];
     // BiomeSource.findBiomeHorizontal around the middle of the chunk the rings gave, 112 blocks
     // each way, cell by cell - z, then x: the first cell of a preferred biome, and each later one
     // instead with one chance in as many as were found (a draw each).
     const Ring& ring = rings_[index];
-    const base::BitView preferred = st::kSets[ring_set_].preferred;
+    const base::BitView preferred = st::kSets[ring.set].preferred;
     const i32 centre_x = (ring.x * 16 + 8) >> 2, centre_z = (ring.z * 16 + 8) >> 2;
     constexpr i32 kRadius = 112 >> 2;
     search.sampler.reset();  // (createCachingResolver: a context of the search's own)
@@ -206,10 +235,13 @@ ChunkAt StructurePlacements::ring(u32 index, RingSearch& search) const {
 
 bool StructurePlacements::placement_chunk(u32 set, i32 cx, i32 cz, RingSearch& search) const {
     const st::Set& s = st::kSets[set];
-    if (!s.rings) return potential_chunk(set, cx, cz) == ChunkAt{cx, cz};
+    if (s.placed == st::Placed::kSpread) return potential_chunk(set, cx, cz) == ChunkAt{cx, cz};
+    if (s.placed == st::Placed::kOrigin) return origin_ == ChunkAt{cx, cz};
     // ConcentricRingsStructurePlacement: one of the ring's places. A search moves a start seven
     // chunks at most from where the rings put it, so only the starts that near are asked where they are.
-    for (u32 i = 0; i < ring_count_; ++i) {
+    const auto of = std::ranges::find(ring_sets_, set, &RingSet::set);
+    if (of == ring_sets_.end()) return false;  // (one that another keeps away from, and that has no biome here)
+    for (u32 i = of->first; i < of->first + of->count; ++i) {
         if (std::abs(rings_[i].x - cx) > 8 || std::abs(rings_[i].z - cz) > 8) continue;
         if (ring(i, search) == ChunkAt{cx, cz}) return true;
     }
@@ -218,6 +250,7 @@ bool StructurePlacements::placement_chunk(u32 set, i32 cx, i32 cz, RingSearch& s
 
 bool StructurePlacements::is_structure_chunk(u32 set, i32 cx, i32 cz, RingSearch& search) const {
     if (!placement_chunk(set, cx, cz, search) || !passes_frequency(set, cx, cz)) return false;
+    // (Which keeps away from which leads back to none: a reader of a pack's files sees to that.)
     // ExclusionZone.isPlacementForbidden: no chunk of the other set within so many chunks
     // (ChunkGeneratorStructureState.hasStructureChunkInRange - where that set's starts may be, not where one is).
     const st::Set& s = st::kSets[set];
@@ -233,7 +266,7 @@ bool StructurePlacements::is_structure_chunk(u32 set, i32 cx, i32 cz, RingSearch
 
 void create_structures(const StructurePlacements& placements, i64 seed, i32 cx, i32 cz, RingSearch& search, StartAttempt attempt,
                        void* ctx) {
-    for (u32 set = 0; set < std::size(st::kSets); ++set) {
+    for (const u32 set : st::kSetOrder) {
         if (!placements.possible(set) || !placements.is_structure_chunk(set, cx, cz, search)) continue;
         const st::Set& s = st::kSets[set];
         const st::Entry* entries = &st::kEntries[s.first];

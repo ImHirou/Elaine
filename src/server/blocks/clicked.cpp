@@ -12,8 +12,6 @@
 // server/redstone/diodes.cpp.)
 //
 // What is NOT here:
-//   * an anchor that works (EnvironmentAttributes.RESPAWN_ANCHOR_WORKS, the nether's): it blows up there too, as in
-//     the overworld and the end (mcgen stops if the overworld's changes) - where it would be a place to come back to;
 //   * experience of a redstone ore that is mined.
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
@@ -151,6 +149,20 @@ bool Game::composter_gives(const ContainerView& c, ItemStack& out) {
     return true;
 }
 
+// RespawnAnchorBlock.findStandUpPosition: a place about it - its own height first, then a step down, a step up -, or on it; one
+// that does not hurt, if there is one.
+bool Game::stand_beside_anchor(BlockPos pos, double out[3]) const {
+    static constexpr i32 kAround[8][2] = {{0, -1}, {-1, 0}, {0, 1}, {1, 0}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+    for (const bool careful : {true, false}) {
+        for (const i32 up : {0, -1, 1})
+            for (const auto& by : kAround)
+                if (safe_dismount_location({pos.x + by[0], pos.y + up, pos.z + by[1]}, careful, gen::entity_type::kPlayer, out))
+                    return true;
+        if (safe_dismount_location({pos.x, pos.y + 1, pos.z}, careful, gen::entity_type::kPlayer, out)) return true;
+    }
+    return false;
+}
+
 // RespawnAnchorBlock.charge: one more, of an anchor that holds fewer than four; heard by everybody. (`by`: kNone, a dispenser.)
 void Game::charge_anchor(BlockPos pos, BlockState state, u32 by) {
     const BlockState charged = static_cast<BlockState>(state + 1);
@@ -196,7 +208,15 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
             }
             // "PASS": the main hand leaves the click to an off hand that would charge it.
             if (!main_hand || (fuel(p.menu.inv.items[inv::kOffhand]) && charges < 4) || charges == 0) return Used::kPass;
-            // useWithoutItem, where anchors do not work: explode - the block gone first; beside water that
+            if (anchor_works(pos)) {  // useWithoutItem: a place to come back to, if it is none yet
+                const Player::Respawn& now = p.respawn;
+                if (now.set && now.dimension == dimension_ && now.pos == pos) return Used::kConsume;
+                set_respawn_position(pi, pos, 0.0f, 0.0f, false, true);
+                play_sound(gen::sound::kBlockRespawnAnchorSetSpawn, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5,
+                           pos.z + 0.5, 1.0f, 1.0f);
+                return Used::kSuccessServer;
+            }
+            // Where anchors do not work: explode - the block gone first; beside water that
             // would flow, or under water, it breaks no block (its calculator gives the place water's resistance).
             remove_block(pos);
             bool in_water = world::holds_water(state_for_client({pos.x, pos.y + 1, pos.z}));

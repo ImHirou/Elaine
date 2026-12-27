@@ -30,8 +30,31 @@ def camel(name: str) -> str:
     return "k" + "".join(part.capitalize() for part in re.split(r"[/_]", name))
 
 
-def attributes(version: str, static_regs: dict) -> list[tuple[str, str, str, str, bool, bool]]:
-    """(name, kind, least, most, told, positional) of each, in the order of the registry."""
+# EnvironmentAttribute.defaultValue, as javac has it, of what is not a number: what a word of its has as `whole` (attributes.hpp). A particle, a
+# music, sounds, what spawns: nought - those four stand in server/packs/environment.cpp (default_value), which this holds to these names.
+DEFAULTS = {
+    "TRI_STATE": {"TriState.DEFAULT": 2}, "MOON_PHASE": {"MoonPhase.FULL_MOON": 0}, "ACTIVITY": {"Activity.IDLE": 1},
+    # BedRule: can_sleep | can_set_spawn << 2 | 32 (destroy_on_leave) | 64 (error_message): gen_game's bed_rule
+    "BED_RULE": {"BedRule.CAN_SLEEP_WHEN_DARK": 1 | 0 << 2 | 64, "BedRule.DESTROY_ON_LEAVE": 1 | 2 << 2 | 32 | 64},
+    "PARTICLE": {"ParticleTypes.DRIPPING_DRIPSTONE_WATER": 0}, "AMBIENT_PARTICLES": {"List.of()": 0}, "BACKGROUND_MUSIC": {"BackgroundMusic.EMPTY": 0},
+    "AMBIENT_SOUNDS": {"AmbientSounds.EMPTY": 0}, "MOB_SPAWN_SETTINGS": {"MobSpawnSettings.EMPTY": 0}}
+
+
+def default_of(name: str, kind: str, said: str) -> tuple[str, str]:
+    """(number, whole)"""
+    if kind in ("FLOAT", "ANGLE_DEGREES") and (m := re.fullmatch(r"Float\.valueOf\((-?[\d.]+)f?\)", said)):
+        return f"{float(m.group(1))}f", "0"
+    if kind == "BOOLEAN" and (m := re.fullmatch(r"Boolean\.valueOf\(([01])\)", said)):
+        return "0.0f", m.group(1)
+    if kind in ("RGB_COLOR", "ARGB_COLOR") and (m := re.fullmatch(r"ARGB\.vector(?:3fFromRGB24|4fFromARGB32)\((-?\d+)\)", said)):
+        return "0.0f", m.group(1)
+    if said not in DEFAULTS.get(kind, {}):
+        die(f"gen_biomes: {name} is {said} where nobody says anything of it: enter it in DEFAULTS")
+    return "0.0f", str(DEFAULTS[kind][said])
+
+
+def attributes(version: str, static_regs: dict) -> list[tuple]:
+    """(name, kind, least, most, told, positional, number, whole) of each, in the order of the registry; the last two are its default."""
     text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [ATTRIBUTES]), None, fields=False)
     found = {}
     for line in text.splitlines():
@@ -56,7 +79,8 @@ def attributes(version: str, static_regs: dict) -> list[tuple[str, str, str, str
             die(f"gen_biomes: {name} has a range where none is looked for: {line.strip()[:200]}")
         if kind not in KINDS:
             die(f"gen_biomes: {name} is of the type {kind}: server/packs/attributes.cpp has no word for it")
-        found[f"minecraft:{name}"] = (name, kind, least, most, ".syncable()" in tail, ".notPositional()" not in tail)
+        found[f"minecraft:{name}"] = (name, kind, least, most, ".syncable()" in tail, ".notPositional()" not in tail,
+                                      *default_of(name, kind, rest[:len(rest) - len(tail)].removesuffix(")")))
         if (".syncable()" in line) != (".syncable()" in tail) or ("notPositional" in line) != (".notPositional()" in tail):
             die(f"gen_biomes: {name}: {line.strip()[:200]}")
     entries = static_regs["minecraft:environment_attribute"]["entries"]
@@ -100,12 +124,14 @@ struct Attribute {
     bool told;         // isSyncable: a client is told what a biome or a dimension type says of it
     bool positional;   // isPositional: a biome may say something of it
     float least, most; // AttributeRange, of a number
+    float number;      // its defaultValue: of a number, and of what else is one word (AttributeWord::whole; a colour as 0xaarrggbb)
+    int whole;
 };
 """)
     o.append(f"inline constexpr Attribute kAttributes[{len(rows)}] = {{\n")
     flag = lambda v: "true" if v else "false"
-    o += [f'    {{"minecraft:{name}", Kind::{camel(kind.lower())}, {flag(told)}, {flag(positional)}, {least}, {most}}},\n'
-          for name, kind, least, most, told, positional in rows]
+    o += [f'    {{"minecraft:{name}", Kind::{camel(kind.lower())}, {flag(told)}, {flag(positional)}, {least}, {most}, {number}, {whole}}},\n'
+          for name, kind, least, most, told, positional, number, whole in rows]
     o.append("};\nnamespace attribute {\n")
     o += [f"inline constexpr unsigned {camel(row[0])} = {i};\n" for i, row in enumerate(rows)]
     o.append("""}  // namespace attribute

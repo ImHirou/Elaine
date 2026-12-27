@@ -84,6 +84,7 @@ void Game::Packs::begin(Game& g) {
 void Game::Packs::finds(const Game& g) {
     proto::t_tags = g.library_->tags.get();
     item::use_recipes(g.library_->recipes.get());
+    item::t_own_numbers = g.library_->loot->own_numbers;
     const packs::Advancements* const own = g.library_->advancements.get();
     advancement::t_tables = own ? &own->tables : &advancement::kOwn;
     criteria::t_rows = advancement::t_tables->asks;

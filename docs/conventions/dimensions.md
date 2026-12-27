@@ -78,7 +78,7 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | The tick rate, frozen, stepping, sprinting (`TickRate`) | the hub's word is what holds (`Setting::kTickRate`, `kPace`) | a copy each, whole: a game counts its own steps - and its sprint, if it is the one that was asked - and is told when to loop while conducted |
 | The game time (`time_`), the count of loops (`tick_`), the passes over the entities | each game its own | - |
 | A world clock | the game of the first dimension whose default it is (built: `clock_owner` in `dimensions.hpp` - the overworld's clock the overworld's game, the end's the end's; the nether has none) | a copy that runs by itself, as a client's does, and is set right when the clock is changed (`Setting::kClock`) and every twentieth tick (`MailKind::kClockSync`: "What everyone hears") |
-| The weather (`Weather`, the two levels) | the overworld's game: no other level can have any (built: `can_have_weather`, `Game::has_weather_` - `Level.canHaveWeather`) | have none, tick none, and pass on what vanilla tells every player (it began, it stopped, and the two levels as they were then: `ServerLevel.advanceWeatherCycle`'s `broadcastAll` without a dimension) |
+| The weather (`Weather`: one for the server, as `MinecraftServer.getWeatherData`) | the game of the first dimension that can have any (built: `weather_owner`; `can_have_weather`, `Game::has_weather_` - `Level.canHaveWeather`): the overworld's, and without a data pack no other can | one that can as well - the nether, where a pack gives it a sky and takes its roof - has a copy, is told when the weather turns (`Setting::kWeather`), and has its own two levels, which follow; the rest have none, tick none, and pass on what vanilla tells every player (it began, it stopped, and the two levels as they were then: `ServerLevel.advanceWeatherCycle`'s `broadcastAll` without a dimension) |
 | The random sequences and what a new one begins from, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind its mutex ("At once, and one for the server"); the hub copies them out when it writes `world.json` | - |
 | The stopwatches (`server/commands/stopwatches.hpp`), what Mojang said of somebody's profile (`server/profiles.hpp`) | `server::Shared`'s, each behind a mutex of its own, which only a command takes; the hub copies the stopwatches out for `world.json` | ask it there |
 | The world border (`world_.border()`: a level's own in vanilla too), kept in `WorldKept::borders` | its game | never see it; where a world's spawn is that it leaves out, the game that spawn is in tells them (`Setting::kSpawnMoved`, `Game::spawn_moved_`: `world-border.md`) |
@@ -1024,12 +1024,14 @@ end) - and which timelines run in it. **The day and the moon run in the
 overworld alone** (`has_day`, `has_moon`): in the nether and the end whatever they say something of is its attribute's
 default, whatever the overworld's clock is at - eleven levels are missing of the sky's light in the nether and none in
 the end, the sun stands at noon, no undead burns, a turtle's egg hatches rarely, an eyeblossom stays as it is, the moon
-is full. So who reads the overworld's clock for something that vanilla reads as an environment attribute asks the
+is full. Respawn anchors work in the nether alone (`anchors_work`). So who reads the overworld's clock for something that vanilla reads as an environment attribute asks the
 type first, as `server/clock.cpp` does; `gen.TIMELINE_ATTRIBUTES` lists the attributes, and the generator stops when a
 biome or another timeline sets one. (How dark a monster wants it is by the type too: `spawning::kMonsterLight`.)
 
-**What a game still takes for the overworld's**: nothing that is known of. A respawn anchor's rule
-(`respawn_anchor_works`) is read by nobody yet: read it from the generated type when it is needed.
+**With a data pack** all of these may be otherwise, and by the biome and the hour: whoever asks for one asks `Game::places_`
+first (`time.md`, "The attributes of a place").
+
+**What a game still takes for the overworld's**: nothing that is known of.
 
 What the count is bound by:
 

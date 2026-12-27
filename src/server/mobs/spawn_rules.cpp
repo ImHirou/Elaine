@@ -9,6 +9,7 @@
 
 #include "base/among.hpp"
 #include "server/game.hpp"
+#include "server/packs/environment.hpp"
 
 #include "world/block.hpp"
 #include "world/collide.hpp"
@@ -134,6 +135,8 @@ bool Game::dark_enough_to_spawn(BlockPos pos) {
         return false;
     const i32 brightness = static_cast<i32>(thundering() ? raw_brightness(pos, 10) : raw_brightness(pos));
     if (limit.min == limit.max) return brightness <= limit.min;
+    if (UNLIKELY(limit.min > limit.max))  // a data pack's dimension type, whose number is drawn in another way
+        return brightness <= environment_->types[dim_.type].monster_light.sample(provider_draws());
     return brightness <= limit.min + static_cast<i32>(random_int(static_cast<u32>(limit.max - limit.min + 1)));
 }
 
@@ -248,7 +251,7 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
             if (peaceful) return false;
             if (spawner) return mob();
             if (biome_in(sp::kSurfaceSlimes) && pos.y > 50 && pos.y < 70) {
-                if (random_float() < slime_surface_chance() &&
+                if (random_float() < slime_surface_chance(pos) &&
                     static_cast<i32>(raw_brightness(pos)) <= static_cast<i32>(random_int(8)))
                     return mob();
             }
@@ -275,8 +278,9 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
 
 // EnvironmentAttributes.SURFACE_SLIME_SPAWN_CHANCE: the timeline `moon`'s, by the day of its period - and nought, its
 // default, where that does not run.
-float Game::slime_surface_chance() const {
-    if (!moon_runs()) return 0.0f;
+float Game::slime_surface_chance(BlockPos pos) const {
+    if (UNLIKELY(places_ != nullptr)) return says_number(of_place::kGameplaySurfaceSlimeSpawnChance, pos);
+    if (!dim_type_.has_moon) return 0.0f;
     const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
     const i64 at = ((total % sp::kMoonPeriod) + sp::kMoonPeriod) % sp::kMoonPeriod;
     return sp::kSurfaceSlimeChance[at / sp::kMoonDay];

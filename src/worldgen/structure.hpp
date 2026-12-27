@@ -14,7 +14,7 @@
 // All of it is a function of the seed and the chunk; nothing of another chunk is read.
 #pragma once
 
-#include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -43,8 +43,11 @@ u32 structure_tag_count();
 std::string_view structure_tag_name(u32 tag);
 // The structures of the tag of that name, in the tag's order. False: there is no such tag.
 bool structure_tag(std::string_view name, std::vector<u16>& out);
-// The ones src/worldgen makes. A world has these, or fewer: the ones it was made with.
+// The ones src/worldgen makes. A world has these, or fewer: of the program's the ones it was made with.
 base::Bits ported_structures();
+// `own`: which of the program's a world has (WorldInfo::structures) - with those that data packs have brought, which a world has
+// for as long as the pack is there. None of either in one that was made without structures.
+base::Bits with_those_of_packs(base::Bits own);
 
 // The climate a chunk's starts are asked of. ChunkGenerator.createStructures makes one sampler,
 // with caches, for everything that may start in the chunk, and every question goes through it in
@@ -100,25 +103,33 @@ class StructurePlacements {
     // AbstractSpreadingStructurePlacement.applyAdditionalChunkRestrictions: the set's frequency.
     bool passes_frequency(u32 set, i32 cx, i32 cz) const;
 
-    // ChunkGeneratorStructureState.getRingPositionsFor: the starts of the set in rings, 128 of
-    // them. Vanilla finds them all when a world is loaded; here each is found when a chunk within
-    // its reach is first asked about (a search is 3249 questions about the climate).
-    u32 ring_count() const { return ring_count_; }
-    u32 ring_set() const { return ring_set_; }  // ~0: this world has none (and no places: ring_count() is 0)
+    // ChunkGeneratorStructureState.getRingPositionsFor: the starts of the sets in rings - the game's one has 128 of them, and
+    // here they are counted through, one set's behind the other's. Vanilla finds them all when a world is loaded; here each is
+    // found when a chunk within its reach is first asked about (a search is 3249 questions about the climate).
+    struct RingSet {
+        u32 set, first, count;
+    };
+    std::span<const RingSet> ring_sets() const {
+        return ring_sets_;
+    }  // in the order a chunk tries them; none: this world has none
+    u32 ring_count() const { return static_cast<u32>(rings_.size()); }
     ChunkAt ring(u32 index, RingSearch& search) const;
 
   private:
     struct Ring {
         i32 x, z;  // the chunk the rings alone put it in
         i64 fork;  // the seed of the source its search for a biome draws from
+        u32 set;
     };
+    void lay_rings(u32 set);
     bool placement_chunk(u32 set, i32 cx, i32 cz, RingSearch& search) const;
 
     const NoiseWorld& world_;
     base::Bits enabled_, possible_;  // the structures; the sets
     bool any_ = false;
-    u32 ring_set_ = ~0u, ring_count_ = 0;
-    std::unique_ptr<Ring[]> rings_;
+    std::vector<RingSet> ring_sets_;
+    std::vector<Ring> rings_;
+    ChunkAt origin_{0, 0};  // ChunkGenerator.getOrigin, where a set asks for it (Placed::kOrigin)
 };
 
 // ChunkGenerator.createStructures: what a chunk tries, set by set. `attempt(ctx, structure)` makes

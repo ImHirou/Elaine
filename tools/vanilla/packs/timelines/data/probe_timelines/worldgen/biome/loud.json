@@ -1,0 +1,21 @@
+{
+  "has_precipitation": true,
+  "temperature": 1.0,
+  "downfall": 0.0,
+  "effects": {
+    "water_color": "#3f76e4"
+  },
+  "carvers": [],
+  "features": [],
+  "attributes": {
+    "gameplay/monsters_burn": {
+      "modifier": "or",
+      "argument": true
+    },
+    "gameplay/villager_activity": "meet",
+    "visual/fog_color": "#808080",
+    "visual/star_brightness": 0.5,
+    "gameplay/can_start_raid": false,
+    "visual/sun_angle": 45
+  }
+}

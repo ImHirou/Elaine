@@ -74,7 +74,9 @@ std::string written_out(const TestEnvironment& e) {
         case TestEnvironment::kGameRules:
             for (const auto& [rule, value] : e.rules) out += std::to_string(rule) + "=" + std::to_string(value) + ",";
             break;
-        case TestEnvironment::kTimelines: out += std::to_string(e.timelines); break;
+        case TestEnvironment::kTimelines:
+            for (const u32 t : e.timelines) out += std::to_string(t) + ",";
+            break;
         case TestEnvironment::kWeather: out += std::to_string(e.weather); break;
     }
     return out + ")";

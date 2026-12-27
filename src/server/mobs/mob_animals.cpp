@@ -110,7 +110,7 @@ u32 Game::choose_variant(const entity::VariantChoice& of, BlockPos at) {
                    b.contains(static_cast<u32>(at.x) & 15, at.y, static_cast<u32>(at.z) & 15);
         });
     };
-    return of.pick({biome_at(at.x, at.y, at.z), static_cast<double>(moon_brightness())}, in_piece,
+    return of.pick({biome_at(at.x, at.y, at.z), static_cast<double>(moon_brightness(at))}, in_piece,
                    [this](u32 bound) { return random_int(bound); });
 }
 

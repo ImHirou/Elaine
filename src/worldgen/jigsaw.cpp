@@ -20,6 +20,7 @@
 #include "worldgen/beard.hpp"
 #include "worldgen/place.hpp"
 #include "worldgen/placing.hpp"
+#include "worldgen/samples.hpp"
 #include "worldgen/template.hpp"
 
 #include PROTO_GEN_WORLDGEN_HPP
@@ -171,27 +172,24 @@ struct Placer {
             }
             return jg::kAliasEntries[a.first + a.count - 1u];
         };
-        const auto resolve = [&](const jg::Alias& a) {
-            if (a.kind == jg::AliasKind::kDirect)
-                aliases.emplace_back(a.alias, a.first);
-            else
-                aliases.emplace_back(a.alias, drawn(a).a);
-        };
-        for (u32 i = structure.aliases; i < u32{structure.aliases} + structure.alias_count; ++i) {
-            const jg::Alias& a = jg::kAliases[i];
-            if (a.kind != jg::AliasKind::kRandomGroup) {
-                resolve(a);
-                continue;
+        const auto resolve = [&](const auto& self, const jg::Alias& a) -> void {
+            switch (a.kind) {
+                case jg::AliasKind::kDirect: aliases.emplace_back(a.alias, a.first); break;
+                case jg::AliasKind::kRandom: aliases.emplace_back(a.alias, drawn(a).a); break;
+                case jg::AliasKind::kRandomGroup: {
+                    const jg::AliasEntry& group = drawn(a);
+                    for (u32 k = group.a; k < u32{group.a} + group.n; ++k) self(self, jg::kAliasGroups[k]);
+                }
             }
-            const jg::AliasEntry& group = drawn(a);
-            for (u32 k = group.a; k < u32{group.a} + group.n; ++k) resolve(jg::kAliasGroups[k]);
-        }
+        };
+        for (u32 i = structure.aliases; i < u32{structure.aliases} + structure.alias_count; ++i)
+            resolve(resolve, jg::kAliases[i]);
     }
 
     const jg::Pool* pool_of(u16 word) const {
         if (word == kNoName) return nullptr;
         for (const auto& [alias, row] : aliases)
-            if (alias == word) return &jg::kPools[row];
+            if (alias == word) return row == 0xFFFF ? nullptr : &jg::kPools[row];
         const u16 row = jg::kPoolOfName[word];
         return row == 0xFFFF ? nullptr : &jg::kPools[row];
     }
@@ -394,7 +392,9 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     const st::Structure& s = st::kStructures[structure];
     const jg::Structure& j = jg::kStructures[s.param];
     // (HeightProvider.sample: a number, or one drawn between two - UniformHeight.)
-    const i32 height = j.start_low == j.start_high ? j.start_low : random.next_int(j.start_high - j.start_low + 1) + j.start_low;
+    const i32 height = UNLIKELY(j.height != 0)       ? drawn(ft::kHeights[j.height - 1u], random, ctx.world.preset())
+                       : j.start_low == j.start_high ? j.start_low
+                                                     : random.next_int(j.start_high - j.start_low + 1) + j.start_low;
     Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, {}};
     if (!add_pieces(ctx, random, j, ctx.placements.biomes(structure), {ctx.cx * 16, height, ctx.cz * 16}, placer)) return false;
     if (ctx.point_only) return true;
@@ -464,7 +464,7 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog,
     s.keep_jigsaws = keep_jigsaws;
     if (!keep_jigsaws) s.add(ft::Processor{ft::ProcessorOp::kJigsawReplacement, 0.0f, 0, 0, 0});
     s.add(ft::ProcessorList{e.processors, e.processor_count});
-    if (!e.rigid) s.add(ft::Processor{ft::ProcessorOp::kGravity, 0.0f, 0, 0, 0});
+    if (!e.rigid) s.add(ft::Processor{ft::ProcessorOp::kGravity, 0.0f, world::heightmap::kWorldSurfaceWg, 0, 0, -1});
     if (legacy) s.add(ft::piece::kIgnoreStructureAndAir);
     // (The element's markers go through the processors once more and are handed to handleDataMarker,
     // which does nothing: no source of numbers they share is drawn from, and nothing is set.)

@@ -16,6 +16,7 @@
 
 #include "worldgen/material.hpp"
 #include "worldgen/placing.hpp"
+#include "worldgen/samples.hpp"
 #include "worldgen/template.hpp"
 
 namespace worldgen {
@@ -225,7 +226,8 @@ void place_ocean_ruin(Placing& p, const Piece& piece, bool cold, const world::Ge
             i32 floor = at.y - 1;
             for (;; --floor) {
                 const u16 state = region.block(x, floor, z);
-                const bool open = world::is_air(state) || in_state_set(ft::kSetHoldsWater, state) || in(st::kSetIce, state);
+                const bool open =
+                    world::is_air(state) || in_state_set(ft::kSetHoldsWater, state) || in(st::kSetIce.data(), state);
                 if (!open || floor <= region.min_y() + 1) break;
             }
             lowest = std::min(lowest, floor);
@@ -358,7 +360,7 @@ void place_portal(Placing& p, const Piece& piece) {
     const bool lava_stays = setup.placement != Placement::kInNether;
     const auto may_replace = [&](i32 x, i32 y, i32 z) {
         const u16 state = region.block(x, y, z);
-        return !(state == ps::kAir || is_block(state, ps::kObsidian) || in(st::kSetFeaturesCannotReplace, state) ||
+        return !(state == ps::kAir || is_block(state, ps::kObsidian) || in(st::kSetFeaturesCannotReplace.data(), state) ||
                  (lava_stays && is_block(state, ps::kLava)));
     };
     // placeNetherrackOrMagma
@@ -558,7 +560,9 @@ bool start_nether_fossil(StartContext& ctx, u32 structure, StartRandom& random) 
     // UniformHeight.sample (Mth.randomBetweenInclusive; an empty range gives its lower end).
     const i32 low = resolve(static_cast<ft::Anchor>(height.min_anchor), height.min, preset);
     const i32 high = resolve(static_cast<ft::Anchor>(height.max_anchor), height.max, preset);
-    i32 y = low <= high ? low + random.next_int(high - low + 1) : low;
+    i32 y = UNLIKELY(height.height != 0) ? drawn(ft::kHeights[height.height - 1u], random, preset)
+            : low <= high                ? low + random.next_int(high - low + 1)
+                                         : low;
     u16 column[Terrain::kMaxSections * 16];
     base_column(ctx, x, z, column);
     // NoiseColumn.getBlock: air outside of it.
