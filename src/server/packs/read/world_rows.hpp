@@ -110,7 +110,7 @@ class WorldRows {
         return append(in, to, std::span<const T>(&row, 1));
     }
     bool same(const ft::Processor& a, const ft::Processor& b) const;
-    bool anchor(Record& in, Record::Both at, i32& by, ft::Anchor& from);
+    bool anchor(Record& in, Record::Both at, std::string_view what, i32& by, ft::Anchor& from);
     ft::ProcessorList list(Record& in, std::span<const Record::Both> all, u32 deep);
     bool processor(Record& in, ft::Processor& out, bool& any, u32 deep);
     void rules(Record& in, std::vector<ft::ProcessorRule>& out);

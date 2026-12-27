@@ -170,8 +170,8 @@ struct Placer {
         LegacyRandom own(position_seed(b.pos.x, b.pos.y, b.pos.z));
         for (u32 r = p.rules; r < p.rules + u32{p.rule_count}; ++r) {
             const ft::ProcessorRule& rule = ft::kProcessorRules[r];
-            if (!rule_holds(ft::kRules[rule.input], b.state, b.pos.y, own)) continue;
-            if (!rule_holds(ft::kRules[rule.location], region.block(b.pos.x, b.pos.y, b.pos.z), b.pos.y, own)) continue;
+            if (!rule_holds(region, ft::kRules[rule.input], b.state, b.pos.y, own)) continue;
+            if (!rule_holds(region, ft::kRules[rule.location], region.block(b.pos.x, b.pos.y, b.pos.z), b.pos.y, own)) continue;
             if (rule.position != 0) {
                 // AxisAlignedLinearPosTest, LinearPosTest: their draw whatever the distance, against a chance that grows with it
                 // (Mth.inverseLerp, Mth.clampedLerp: in floats).

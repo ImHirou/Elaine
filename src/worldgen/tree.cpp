@@ -66,6 +66,8 @@ struct TreeBuilder {
     FeatureRandom& random;
     const ft::Tree* tree;
     bool keep_decorations = true;  // (a fallen tree's decorations are set and not remembered)
+    // A number that a file may have as great as an int is no further than this: as far beyond any world.
+    static constexpr i32 kFar = 1 << 20;
 
     // ----------------------------------------------------------------------------- what is asked
     u16 block(Pos p) { return region.block(p.x, p.y, p.z); }
@@ -336,7 +338,7 @@ struct TreeBuilder {
                 const u32 direction = random_horizontal(random);
                 const i32 branch_length = sample(ft::kInts[t.b], random);
                 const i32 shorter = sample(ft::kInts[t.b], random);
-                const i32 branch_pos = std::max(0, branch_length - shorter - 1);
+                const i32 branch_pos = std::clamp(branch_length - shorter - 1, 0, kFar);
                 i32 branch_steps = sample(ft::kInts[t.a], random);
                 // placeBranch
                 i32 along = current + branch_pos;
@@ -824,7 +826,7 @@ struct TreeBuilder {
         const i32 trunk_height = tree_height - leaves_height;
         const i32 leaf_radius = foliage_radius(trunk_height);
         Pos trunk_origin = origin;
-        if (tree->roots) trunk_origin.y += sample(ft::kInts[roots().trunk_offset_y], random);
+        if (tree->roots) trunk_origin.y += std::clamp(sample(ft::kInts[roots().trunk_offset_y], random), -kFar, kFar);
         const i32 min_y = std::min(origin.y, trunk_origin.y);
         const i32 max_y = std::max(origin.y, trunk_origin.y) + tree_height + 1;
         if (min_y < region.min_y() + 1 || max_y > region.min_y() + region.world_height()) return false;
@@ -1072,7 +1074,6 @@ struct TreeBuilder {
             min_z = std::min(min_z, p.z), max_z = std::max(max_z, p.z);
         }
         // (A radius and a height of any size there is. In vanilla what they come to wraps, and mostly ends in an exception.)
-        constexpr i32 kFar = 1 << 20;
         if (dec.b > kFar || dec.c > kFar || !region.pay(dec.a)) return region.stop();
         min_x -= dec.b, max_x += dec.b, min_z -= dec.b, max_z += dec.b;
         const i32 low = min_y - dec.c, high = min_y + dec.c;

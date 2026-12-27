@@ -5,6 +5,7 @@
 
 #include <algorithm>
 
+#include "proto/entity_codec.hpp"
 #include "worldgen/feature.hpp"
 
 namespace worldgen {
@@ -53,7 +54,7 @@ i32 drawn(const ft::Int& p, Random& random) {
             // Mth.normal, then Mth.clamp of floats: all of it in float.
             const float value = p.fa + static_cast<float>(random.next_gaussian()) * p.fb;
             const float min = static_cast<float>(p.a), max = static_cast<float>(p.b);
-            return static_cast<i32>(value < min ? min : std::min(value, max));
+            return proto::java_int(static_cast<double>(value < min ? min : std::min(value, max)));  // (a pack may name any two)
         }
         case ft::IntOp::kBiasedToBottom: {
             const i32 limit = random.next_int(p.b - p.a + 1);
@@ -89,12 +90,12 @@ i32 drawn(const ft::Height& p, Random& random, const settings::Preset& preset) {
             return min + first + random.next_int(plateau_start + 1);
         }
         case ft::HeightOp::kBiasedToBottom: {
-            if (max - min - p.inner + 1 <= 0) return min;
+            if (i64{max} - min - p.inner + 1 <= 0) return min;
             const i32 limit = random.next_int(max - min - p.inner + 1);
             return random.next_int(limit + p.inner) + min;
         }
         case ft::HeightOp::kVeryBiasedToBottom: {
-            if (max - min - p.inner + 1 <= 0) return min;
+            if (i64{max} - min - p.inner + 1 <= 0) return min;
             const i32 upper = next_between(random, min + p.inner, max);
             const i32 biased = next_between(random, min, upper - 1);
             return next_between(random, min, biased - 1 + p.inner);
