@@ -1461,6 +1461,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         p.warnings = saved->warnings;          // ...and warden_spawn_tracker
         p.post_effects = saved->post_effects;  // ...post_effects
         p.has_raid_omen_at = saved->has_raid_omen_at, p.raid_omen_at = saved->raid_omen_at;  // raid_omen_position
+        p.has_death_pos = saved->died, p.death_dimension = saved->death_dimension,
+        p.death_pos = saved->death_at;  // LastDeathLocation
         // ...entered_nether_pos and last_explosion_impact_pos (what blew up is in no file: null), and LivingEntity's impulse
         p.deeds.left_for_nether = saved->left_for_nether, p.deeds.thrown_at = saved->thrown_at;
         p.impulse = saved->impulse.set, p.impulse_grace = saved->impulse_grace;
@@ -1469,8 +1471,6 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             if (UNLIKELY(!saved->shoulders[side].empty())) put_on_shoulder(pi, side, std::move(saved->shoulders[side]));
         // What it did (server/records/records.hpp). One of the three that cannot be read is begun anew, and the others stay.
         const auto keep = [&](auto& into, std::span<const u8> bytes, const char* what) {
-            p.has_death_pos = saved->died, p.death_dimension = saved->death_dimension,
-            p.death_pos = saved->death_at;  // LastDeathLocation
             if (bytes.empty() || into.load(bytes)) return;
             LOG_ERROR("the %s of %s cannot be read: they begin anew", what, p.name.c_str());
             into = {};
@@ -1567,6 +1567,9 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat =
         info_.is_flat();  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
+    login.has_death = p.has_death_pos;
+    login.death_dimension = kDimensions[p.death_dimension].name;
+    login.death_pos = p.death_pos;
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
     login.online_mode = s_.authenticates();
     login.enforces_secure_chat = enforces_secure_profile();
@@ -1575,9 +1578,6 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
 
     ents_.set_shared_flag(pi, entity::shared_flag::kInvisible, p.spectator());  // updateInvisibilityStatus
     if (p.spectator()) ents_.flags[pi] |= entity::flag::kSpectator;
-    login.has_death = p.has_death_pos;
-    login.death_dimension = kDimensions[p.death_dimension].name;
-    login.death_pos = p.death_pos;
     send(pi, cb::PlayerAbilities{p.abilities().flags});
     send(pi, cb::SetHeldSlot{p.menu.inv.selected});
     // What a client's screens ask about recipes: which items a furnace takes (the shift-click
@@ -2118,6 +2118,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.warnings = p.warnings;
     d.post_effects = p.post_effects;
     d.has_raid_omen_at = p.has_raid_omen_at, d.raid_omen_at = p.raid_omen_at;
+    d.died = p.has_death_pos, d.death_dimension = p.death_dimension, d.death_at = p.death_pos;
     d.left_for_nether = p.deeds.left_for_nether, d.thrown_at = p.deeds.thrown_at;
     if (p.impulse) d.impulse.put(p.impulse_x, p.impulse_y, p.impulse_z);
     d.impulse_grace = p.impulse_grace;
@@ -2126,7 +2127,6 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.since_rest = std::max(p.records.stats.get(stat::gen::kTimeSinceRest), 0);  // (its statistics have it too)
     // (What the options leave out goes back as it was read: nothing, of a player whose file had none of it.)
     const auto keep = [&](std::vector<u8>& into, const auto& of, bool has, std::vector<u8> Records::Kept::* as_read) {
-        d.died = p.has_death_pos, d.death_dimension = p.death_dimension, d.death_at = p.death_pos;
         if (UNLIKELY(!has)) {
             if (p.records.kept) into = p.records.kept.get()->*as_read;
             return;
