@@ -69,7 +69,8 @@ struct Rows {
     const u16* of_trigger = nullptr;
     const u32* item_first = nullptr;
     const u16* of_item = nullptr;
-    std::span<const u32> biome_first = {};  // (the jar's by the jar's biomes: a pack may bring more, and say nothing of advancements)
+    std::span<const u32> biome_first =
+        {};  // (the jar's by the jar's biomes: a pack may bring more, and say nothing of advancements)
     const u16* of_biome = nullptr;
     // ...inventory_changed of one stack that may be of any item (none of the jar's)...
     std::span<const u16> of_any_item = {};

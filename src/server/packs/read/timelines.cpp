@@ -157,26 +157,25 @@ bool read_timeline(const Reading& r, const Element& e, std::string& why, Timelin
     if (in.has("tracks")) {
         const Record::Both all = in.look("tracks");
         if (!Record::is_record(all.json)) return in.no("Not a map: tracks");
-        usize i, n;
-        yyjson_val *key, *its;
+        const Record::Members said = Record::members_of(all, r.files.may());
+        if (r.files.may().over()) return in.no(r.files.may().why());
         bool any = false;
-        yyjson_obj_foreach(all.json, i, n, key, its) {
-            if (yyjson_is_null(its)) continue;
+        for (const auto& [key, of_it] : said) {  // (one that is null is a value that no codec takes)
+            yyjson_val* const its = of_it.json;
             AttributeTrack& track = out.tracks.emplace_back();
-            track.attribute = attribute_named(text_of(key));
+            track.attribute = attribute_named(key);
             if (track.attribute == ~0u)
                 return in.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: " +
-                             in_full(text_of(key)));
+                             in_full(key));
             const env::Attribute& of = env::kAttributes[track.attribute];
             if (std::ranges::count(out.tracks, track.attribute, &AttributeTrack::attribute) > 1)
                 return in.no("Duplicate entry for key: '" + std::string(of.name) + "'");
-            const nbt::Tag tag = all.tag.type == nbt::kCompound ? all.tag.get(text_of(key)) : nbt::Tag{};
             any |= of.told;  // (NETWORK_CODEC takes the others away before it looks whether there is any)
             if (e.said && of.told && Record::is_record(its)) nbt::Writer(tracks.said()).begin_compound(of.name);
             std::string wrong;
             bool good, unbound;
             {
-                Record its_own(r, its, tag, wrong, e.said && of.told && Record::is_record(its) ? &tracks.said() : nullptr);
+                Record its_own(r, its, of_it.tag, wrong, e.said && of.told && Record::is_record(its) ? &tracks.said() : nullptr);
                 read_track(r, its_own, out.period, track, left_out);
                 good = its_own.good(), unbound = its_own.unbound();
             }
@@ -191,20 +190,20 @@ bool read_timeline(const Reading& r, const Element& e, std::string& why, Timelin
         const Record::Both all = in.look("time_markers");
         if (!Record::is_record(all.json)) return in.no("Not a map: time_markers");
         nbt::Writer w(named.said());
-        usize i, n;
-        yyjson_val *key, *its;
+        const Record::Members said = Record::members_of(all, r.files.may());
+        if (r.files.may().over()) return in.no(r.files.may().why());
         bool any = false;
-        yyjson_obj_foreach(all.json, i, n, key, its) {
-            if (yyjson_is_null(its)) continue;
-            Marker one{in_full(text_of(key)), out.clock, 0, out.period, false};
+        for (const auto& [key, of_it] : said) {  // (one that is null is a value that no codec takes)
+            yyjson_val* const its = of_it.json;
+            Marker one{in_full(key), out.clock, 0, out.period, false};
             if (proto::Identifier id; !proto::parse_identifier(one.name, id))
-                return in.no("Not a valid resource location: " + std::string(text_of(key)));
+                return in.no("Not a valid resource location: " + std::string(key));
             std::string wrong;
             if (yyjson_is_num(its)) {
                 one.ticks = Record::int_of(its);
                 if (one.ticks < 0) wrong = "Value must be non-negative: " + std::to_string(one.ticks);
             } else {
-                Record full(r, its, all.tag.type == nbt::kCompound ? all.tag.get(text_of(key)) : nbt::Tag{}, wrong);
+                Record full(r, its, of_it.tag, wrong);
                 one.ticks = full.whole("ticks", 0), one.shown = full.flag_or("show_in_commands", false);
             }
             if (!wrong.empty()) return in.no("Time Marker " + one.name + ": " + wrong);
