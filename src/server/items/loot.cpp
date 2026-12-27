@@ -188,15 +188,21 @@ u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, std::span
     // getAvailableEnchantmentResults: of each that is for the item (isPrimaryItem) - any, for a
     // book - the highest level this cost buys
     const bool book = item == gen::item::kBook;
-    Chosen available[kMostChosen];
+    // (The jar's enchantments fit; of a pack's there may be a thousand.)
+    Chosen few[kMostChosen];
+    std::vector<Chosen> many;
+    if (UNLIKELY(options.size() > kMostChosen)) many.resize(options.size());
+    Chosen* const available = many.empty() ? few : many.data();
     u32 n = 0;
-    for (u32 k = 0; k < options.size() && n < kMostChosen; ++k) {
+    for (u32 k = 0; k < options.size(); ++k) {
         const u16 e = options[k];
         const rows::Enchantment& info = rows::kEnchantments[e];
         const bool primary = in_set(info.supported, item) && (info.primary == rows::kNone || in_set(info.primary, item));
         if (!primary && !book) continue;
         for (i32 lv = info.max_level; lv >= 1; --lv) {
-            if (cost < info.min_base + info.min_per * (lv - 1) || cost > info.max_base + info.max_per * (lv - 1)) continue;
+            if (cost < java_add(info.min_base, java_mul(info.min_per, lv - 1)) ||
+                cost > java_add(info.max_base, java_mul(info.max_per, lv - 1)))
+                continue;
             available[n++] = {e, static_cast<u8>(lv)};
             break;
         }

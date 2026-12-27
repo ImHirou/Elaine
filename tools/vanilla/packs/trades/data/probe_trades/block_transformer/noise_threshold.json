@@ -1,0 +1,21 @@
+[
+  {
+    "block_state_provider": {
+      "type": "noise_threshold",
+      "seed": 5,
+      "scale": 0.4,
+      "noise": {
+        "base_octave": -1
+      },
+      "threshold": 0.0,
+      "high_chance": 1,
+      "default_state": "clay",
+      "low_states": [
+        "gold_block"
+      ],
+      "high_states": [
+        "iron_block"
+      ]
+    }
+  }
+]

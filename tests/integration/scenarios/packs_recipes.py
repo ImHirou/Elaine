@@ -356,21 +356,39 @@ def packs_recipes_are_what_a_loot_function_smelts_by(srv: Server):
 
 
 @test()
-def packs_recipes_that_an_advancement_would_have_taught(srv: Server):
-    """One of the jar's that a filter takes away while an advancement of the jar's teaches it: the advancement is awarded, and teaches nothing."""
-    a = _packs_op(srv)
-    _pr_pack(srv.world, "p", {})
-    with open(os.path.join(srv.world, "datapacks", "p", "pack.mcmeta"), "w") as f:
-        json.dump({"pack": {"description": "p", **PACKS_META}, "filter": {"block": [{"path": "^recipe/stick\\.json$"}]}}, f)
-    _pr_read(a)
-    run_command(a, "advancement revoke @s everything")
-    run_command(a, "recipe take @s *")
-    settle(a)
-    assert _pr_give(a, "Alice", "stick") == failure(tr("recipe.notFound", "minecraft:stick"))
-    had = set(a.book)
-    assert said_one(a, "advancement grant @s only minecraft:recipes/misc/stick")["translate"] == "commands.advancement.grant.one.to.one.success"
-    settle(a)
-    assert set(a.book) == had and not _pr_makes(a, "kStick", 4), a.book
+def packs_recipes_that_an_advancement_would_have_taught():
+    """One of the jar's that a filter takes away while an advancement of the jar's asks for it: a reload fails of it, and what there was stays;
+    with the advancement taken away as well it is gone. As the server starts it is a mistake that the log names, the recipe is gone all the same,
+    and the advancement is awarded and teaches nothing."""
+    def takes(*paths: str) -> None:
+        with open(os.path.join(w.path, "datapacks", "p", "pack.mcmeta"), "w") as f:
+            json.dump({"pack": {"description": "p", **PACKS_META}, "filter": {"block": [{"path": path} for path in paths]}}, f)
+    stick, its = "^recipe/stick\\.json$", "^advancement/recipes/misc/stick\\.json$"
+    gone = failure(tr("recipe.notFound", "minecraft:stick"))
+    unbound = "Unbound values in registry ResourceKey[minecraft:root / minecraft:recipe]: [minecraft:stick]"
+    with _PacksWorld() as w:
+        a = _packs_op(w.start())
+        _pr_pack(w.path, "p", {})
+        takes(stick)
+        answers = _packs_ask(a, "reload", "datapack list available", answers=3)
+        assert failure(tr("commands.reload.failure")) in answers and unbound in w.srv.read_log(), answers
+        assert _pr_give(a, "Alice", "stick") != gone
+        takes(stick, its)
+        _pr_read(a)
+        assert _pr_give(a, "Alice", "stick") == gone
+        assert "advancement.advancementNotFound" in str(said_one(a, "advancement grant @s only minecraft:recipes/misc/stick"))
+        w.stop()
+
+        takes(stick)
+        a = _packs_op(w.start())
+        assert unbound in w.srv.read_log() and _pr_give(a, "Alice", "stick") == gone
+        run_command(a, "advancement revoke @s everything")
+        run_command(a, "recipe take @s *")
+        settle(a)
+        had = set(a.book)
+        assert said_one(a, "advancement grant @s only minecraft:recipes/misc/stick")["translate"] == "commands.advancement.grant.one.to.one.success"
+        settle(a)
+        assert set(a.book) == had and not _pr_makes(a, "kStick", 4), a.book
 
 
 @test()
@@ -394,8 +412,8 @@ def packs_recipes_with_a_mistake_are_not_taken():
 
 @test()
 def packs_recipes_go_with_who_changes_dimension(srv: Server):
-    """The dimensions take what a reload brings one after the other: who goes from one to the other meanwhile has its book by the numbers of
-    where it is, and knows there what it knew. (Which of the two is first is the machine's to say.)"""
+    """Who is between two dimensions as the packs change comes with a book by the numbers there were, and has it there by those there are, and
+    knows what it knew. (Which of the two is first, the switch or the crossing, is the machine's to say.)"""
     # (Those that go stand ahead of a stick in the order of the names: every number behind them is another.)
     gone = {f"x:a{i}": _pr_shapeless("emerald", "dirt", "dirt") for i in range(5)}
     _pr_pack(srv.world, "p", gone | {"x:mine": _pr_shapeless("diamond", "dirt")})

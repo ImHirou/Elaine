@@ -17,7 +17,6 @@
 #include "proto/body_limits.hpp"
 #include "proto/frame.hpp"
 #include "proto/gen/current.hpp"
-#include "proto/static_data.hpp"
 #include "server/access.hpp"
 #include "server/console.hpp"
 #include "server/dimensions.hpp"
@@ -114,12 +113,14 @@ int main(int argc, char** argv) {
     shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 
     std::atomic<u32> online{0};
-    base::ByteBuf told;  // (the registries as the packs have left them, for every client that comes)
-    if (!proto::build_config_burst(told, s.compression_threshold, world.once.told, world.packs.library->tags.get(), err)) {
+    shared.burst().open(world.once.told, s.compression_threshold);
+    if (auto told = shared.burst().made(*world.packs.library, err)) {
+        shared.burst().set(std::move(told));
+    } else {
         LOG_ERROR("%s", err.c_str());
         return 1;
     }
-    server::Prelogin prelogin(s, online, shared.door(), shared.services_keys(), std::move(told));
+    server::Prelogin prelogin(s, online, shared.door(), shared.services_keys(), shared.burst());
     prelogin.stands_behind(proxy);
 
     if (s.net_threads == 0) {

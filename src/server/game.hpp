@@ -6367,7 +6367,8 @@ class Game {
     void nearest_looking_directions(u32 pi, u32 out[6]) const;
     void placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const;
     void entities_in(const world::Aabb& box, std::vector<u32>& rows, bool spectators = false) const;
-    bool anybody_in(std::span<const world::Box> boxes, const double origin[3]) const;
+    // (`looked`: how many were looked at for that is added to it.)
+    bool anybody_in(std::span<const world::Box> boxes, const double origin[3], u32* looked = nullptr) const;
     bool obstructed(world::BlockState s, proto::BlockPos pos) const;
     world::BlockState state_for_client(proto::BlockPos pos) const;
     void ack(u32 pi, i32 sequence) { ack_[pi] = std::max(ack_[pi], sequence); }

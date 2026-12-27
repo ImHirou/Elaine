@@ -398,6 +398,7 @@ TEST_F(PackTrade, WhatIsNoTrade) {
         {trade("{\"id\":\"emerald\",\"components\":{\"!repair_cost\":{}}}", apple), "repair_cost"},
         {with("\"additional_wants\":{}"), "id"},
         {with("\"max_uses\":\"many\""), "Registry does not exist: minecraft:context_int_provider"},
+        {with("\"reputation_discount\":{\"type\":\"length\",\"inputs\":[]}"), "Must have at least 1 element"},
         {with("\"reputation_discount\":{\"type\":\"nothing\"}"), "nothing"},
         {with("\"reputation_discount\":\"x:some\""), "Registry does not exist: minecraft:context_float_provider"},
         {with("\"double_trade_price_enchantments\":\"#x:none\""), "x:none"},
@@ -506,7 +507,7 @@ TEST_F(PackTrade, AReloadBringsOtherTags) {
     ASSERT_NE(stock, nullptr);
     EXPECT_TRUE(wrong.empty()) << wrong[0].what;
     const proto::Tags& jar = proto::Tags::of_the_jar();
-    EXPECT_EQ(trades::with_tags(stock, jar), stock);
+    EXPECT_EQ(trades::with_tags(stock, jar, nullptr), stock);
 
     const u32 a = number("x:a"), b = number("x:b"), s = set("x:s");
     const auto other = [&](const std::vector<u32>* treasure, const std::vector<u32>* farmer) {
@@ -526,18 +527,48 @@ TEST_F(PackTrade, AReloadBringsOtherTags) {
     };
     const std::vector<u32> treasure{reg::enchantment::kSharpness}, farmer{a, b};
     const auto tags = other(&treasure, &farmer);
-    const Stock now = trades::with_tags(stock, *tags);
+    const Stock now = trades::with_tags(stock, *tags, nullptr);
     ASSERT_NE(now, stock);
     EXPECT_EQ(now->trades[a], stock->trades[a]);
     ASSERT_NE(now->trades[b], stock->trades[b]);
     EXPECT_EQ(now->trades[b]->doubles, (std::vector<u16>{reg::enchantment::kSharpness}));
     EXPECT_EQ(now->sets[s].trades, (std::vector<u16>{static_cast<u16>(a), static_cast<u16>(b)}));
-    EXPECT_EQ(trades::with_tags(now, *tags), now);
+    EXPECT_EQ(trades::with_tags(now, *tags, nullptr), now);
     const auto gone = other(nullptr, nullptr);
-    EXPECT_EQ(trades::with_tags(now, *gone), now);
-    const Stock back = trades::with_tags(now, jar);
+    EXPECT_EQ(trades::with_tags(now, *gone, nullptr), now);
+    const Stock back = trades::with_tags(now, jar, nullptr);
     EXPECT_EQ(back->trades[b]->doubles, stock->trades[b]->doubles);
     EXPECT_EQ(back->sets[s].trades, stock->sets[s].trades);
+}
+
+// Each set is bound by itself: of a trade that names two tags, of which one is another and one is gone, the one is followed and
+// the other holds what it held.
+TEST_F(PackTrade, OfTwoTagsOneIsAnotherAndOneIsGone) {
+    put("a",
+        {"x/villager_trade/a.json=" +
+         trade(kOneEmerald, "\"book\"",
+               ",\"double_trade_price_enchantments\":\"#treasure\",\"given_item_modifier\":{\"type\":\"enchant_with_levels\","
+               "\"levels\":30,\"options\":\"#curse\"}")});
+    const Stock stock = read({"a"});
+    ASSERT_NE(stock, nullptr);
+    EXPECT_TRUE(wrong.empty()) << wrong[0].what;
+    const u32 a = number("x:a");
+    std::vector<proto::Tags::Registry> all = proto::Tags::of_the_jar().all();
+    for (proto::Tags::Registry& r : all) {
+        if (r.key != "minecraft:enchantment") continue;
+        std::erase_if(r.tags, [](const proto::Tags::Tag& t) { return t.name == "minecraft:curse"; });
+        for (proto::Tags::Tag& t : r.tags)
+            if (t.name == "minecraft:treasure") t.members = {reg::enchantment::kSharpness};
+    }
+    const proto::Tags tags(std::move(all));
+    const Stock now = trades::with_tags(stock, tags, nullptr);
+    ASSERT_NE(now->trades[a], stock->trades[a]);
+    EXPECT_EQ(now->trades[a]->doubles, (std::vector<u16>{reg::enchantment::kSharpness}));
+    EXPECT_FALSE(now->trades[a]->modifier.front().ids.empty());
+    EXPECT_EQ(now->trades[a]->modifier.front().ids, stock->trades[a]->modifier.front().ids);
+    EXPECT_EQ(now->trades[a]->tags.size(), 2u);
+    // ...and it is there again, and followed.
+    EXPECT_EQ(trades::with_tags(now, proto::Tags::of_the_jar(), nullptr)->trades[a]->doubles, stock->trades[a]->doubles);
 }
 
 // No pack says anything of trades: they are rows, until a tag that they name is another - then all of them are read.
@@ -545,7 +576,7 @@ TEST(PackTrades, TheJarsGoByOtherTagsToo) {
     ASSERT_EQ(of_the_start().trades, nullptr);
     const auto trades_with = [](const proto::Tags* with, const Library* last) {
         Library made;
-        follow_tags(with, last, made);
+        follow_tags(with, last, made, nullptr);
         return made.trades;
     };
     EXPECT_EQ(trades_with(nullptr, nullptr), nullptr);

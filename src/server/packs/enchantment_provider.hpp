@@ -33,6 +33,7 @@ struct EnchantmentProviders {
     std::vector<std::shared_ptr<const EnchantmentProvider>>
         all;  // by their numbers; null: there is none to be had, and nothing is done
 };
-std::shared_ptr<const EnchantmentProviders> with_tags(std::shared_ptr<const EnchantmentProviders> of, const proto::Tags& tags);
+std::shared_ptr<const EnchantmentProviders> with_tags(std::shared_ptr<const EnchantmentProviders> of, const proto::Tags& tags,
+                                                      Allowance* may);
 
 }  // namespace server::packs

@@ -78,13 +78,14 @@ void read_transformers(const Reading& r, Once& out) {
     if (r.wants(kFolder)) out.start.transformers = read_transformers(r, false);
 }
 
-std::shared_ptr<const BlockTransformers> with_tags(std::shared_ptr<const BlockTransformers> of, const proto::Tags& tags) {
+std::shared_ptr<const BlockTransformers> with_tags(std::shared_ptr<const BlockTransformers> of, const proto::Tags& tags,
+                                                   Allowance* may) {
     std::shared_ptr<BlockTransformers> made;
     for (usize i = 0; i < of->all.size(); ++i) {
         if (!of->all[i]) continue;
         auto its = std::make_shared<BlockTransformers::One>(*of->all[i]);
         bool other = false;
-        for (BlockTransform& t : *its) other |= t.provider.with(tags);
+        for (BlockTransform& t : *its) other |= t.provider.with(tags, may);
         if (!other) continue;
         if (!made) made = std::make_shared<BlockTransformers>(*of);
         made->all[i] = std::move(its);

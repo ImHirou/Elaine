@@ -21,6 +21,7 @@ WorkerPool::WorkerPool(u32 threads, u32 owners, const char* name, u32 there) : o
     for (u32 i = 0; i < threads; ++i) {
         workers_.push_back(std::make_unique<Worker>());
         Worker* w = workers_.back().get();
+        w->pool = this;
         w->index = i;
         w->name = name;
         w->background = threads > 1 && i < long_threads_of(threads);
@@ -65,6 +66,7 @@ void WorkerPool::run(Worker& w) {
         // A task of each owner in turn: a dimension that has a thousand chunks to make does not
         // hold up the one chunk of another, nor a player's file.
         for (auto& lane : w.lanes) {
+            while (UNLIKELY(w.pool->halt_.load(std::memory_order_acquire))) w.pool->stands();
             Task t;
             if (!lane || !lane->in.pop(t)) continue;
             any = true;
@@ -76,6 +78,43 @@ void WorkerPool::run(Worker& w) {
         if (w.stop.load(std::memory_order_acquire)) return;
         w.signal.wait(seen, std::memory_order_acquire);
     }
+}
+
+void WorkerPool::stands() {
+    // (All that a task of this one's has read it has read before this, and what it reads next it reads behind whoever let it go.)
+    standing_.fetch_add(1, std::memory_order_acq_rel);
+    halt_.wait(true, std::memory_order_acquire);
+    standing_.fetch_sub(1, std::memory_order_acq_rel);
+}
+
+bool WorkerPool::stand(u64 patience_ns, void (*meanwhile)(void*), void* with) {
+    const u64 until = now_ns() + patience_ns;
+    const auto come_to = [&](u32 many) {
+        for (u32 looks = 0; standing_.load(std::memory_order_acquire) != many; ++looks) {
+            if (meanwhile) meanwhile(with);
+            if (now_ns() >= until) return false;
+            if (looks < 64)
+                std::this_thread::yield();
+            else
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
+        }
+        return true;
+    };
+    // (Whoever stood the last time and has not been woken since would be counted, and go on in the middle of this.)
+    if (!come_to(0)) return false;
+    halt_.store(true, std::memory_order_seq_cst);
+    for (auto& w : workers_) {  // (one that sleeps for want of a task is to say that it stands as well)
+        w->signal.fetch_add(1, std::memory_order_release);
+        w->signal.notify_one();
+    }
+    if (come_to(threads())) return true;
+    go_on();
+    return false;
+}
+
+void WorkerPool::go_on() {
+    halt_.store(false, std::memory_order_release);
+    halt_.notify_all();
 }
 
 Workers::Workers(u32 threads, Bell* bell, const char* name) : bell_(bell ? bell : &own_bell_) {
@@ -130,15 +169,26 @@ void Workers::submit_to(Task& t, u32 weight, u32 workers) {
     l.load.store(load_[best], std::memory_order_relaxed);
     while (UNLIKELY(!l.in.push(t))) {
         // 4096 tasks behind. Let it work - and take what it has finished off its hands, or it
-        // stands at a full ring of answers while this thread stands at a full ring of tasks. The
+        // stands at a full ring of answers while this thread stands at a full ring of tasks. (Off every
+        // worker's: this one may stand until all of them do - WorkerPool::stand.) The
         // answers are kept for poll(): a `done` does not run in the middle of whoever is submitting.
         w.signal.fetch_add(1, std::memory_order_release);
         w.signal.notify_one();
-        Task finished;
-        while (l.out.pop(finished)) held_.push_back(finished);
+        take_off_hands();
         std::this_thread::yield();
     }
     touched_[best] = 1;
+}
+
+void Workers::take_off_hands() {
+    Task finished;
+    for (u32 i = 0; i < load_.size(); ++i)
+        while (lane(i).out.pop(finished)) held_.push_back(finished);
+}
+
+bool Workers::stand(u64 patience_ns) {
+    if (!pool_) return true;
+    return pool_->stand(patience_ns, [](void* self) { static_cast<Workers*>(self)->take_off_hands(); }, this);
 }
 
 void Workers::kick() {

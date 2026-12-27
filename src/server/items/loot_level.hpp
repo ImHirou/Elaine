@@ -49,6 +49,9 @@ struct Game::Tables {
         // until this is said.
         void draws_of(const LootTable& table, i64 seed = 0) { draws_of(table.random_sequence, seed); }
         void draws_of(const std::string& sequence, i64 seed);  // ("": there is none)
+        // ...a sequence that whoever asks has taken out, and puts back: for who draws twice from where it stands. It is left
+        // where this has drawn it to, but where what is drawn is put off.
+        void draws_lent(Shared::Taken& from);
 
         void origin(double x, double y, double z) {
             ctx.has_origin = true, ctx.origin[0] = x, ctx.origin[1] = y, ctx.origin[2] = z;
