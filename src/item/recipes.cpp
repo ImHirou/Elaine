@@ -10,6 +10,7 @@
 #include "base/buf.hpp"
 #include "base/few.hpp"
 #include "item/codec.hpp"
+#include "item/food.hpp"
 #include "item/recipe_tables.hpp"
 #include "item/stations.hpp"
 #include "item/tool.hpp"
@@ -320,10 +321,9 @@ u32 fuel_ticks(const ItemStack& s, bool fast) {
 }
 
 bool said_fuel(const ItemStack& s, Resolvable& burns, Resolvable& speed) {
-    if (LIKELY(!s.has_patch())) return false;
-    const Patches::Found f = patches().find(s.patch(), component::kCookingFuel);
-    if (f.state != Patches::State::kSet) return false;
-    proto::Reader in(f.value);
+    std::span<const u8> value;
+    if (!says_numbers(s, component::kCookingFuel, kFuelNumbers, value)) return false;
+    proto::Reader in(value);
     burns = read_resolvable(in);
     speed = read_resolvable(in);
     return true;
