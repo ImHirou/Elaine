@@ -186,12 +186,24 @@ def structures_of(tag: dict) -> dict | None:
     return out or None
 
 
-def ported_structures(exe: str) -> list[str]:
-    """The structures src/worldgen makes (build/<preset>/structure_dump beside the server `exe`)."""
-    tool = Path(exe).resolve().parent / plat.exe("structure_dump")
-    built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "structure_dump"], cwd=ROOT, capture_output=True, text=True)
+def tool_beside(exe: str, name: str) -> Path:
+    """The program `name` that is built beside the server `exe`, as its preset builds it now. A folder that is no preset's has it ready or not at
+    all: then whoever put the server there puts this there too."""
+    tool = Path(exe).resolve().parent / plat.exe(name)
+    presets = {p["name"] for p in json.loads((ROOT / "CMakePresets.json").read_text())["buildPresets"]}
+    if tool.parent.name not in presets:
+        if not tool.exists():
+            raise SystemExit(f"{tool} is not there, and {tool.parent.name} is no preset that it could be built of")
+        return tool
+    built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", name], cwd=ROOT, capture_output=True, text=True)
     if built.returncode != 0 or not tool.exists():
         raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
+    return tool
+
+
+def ported_structures(exe: str) -> list[str]:
+    """The structures src/worldgen makes (build/<preset>/structure_dump beside the server `exe`)."""
+    tool = tool_beside(exe, "structure_dump")
     return subprocess.run([str(tool), "ported"], capture_output=True, text=True, check=True).stdout.split()
 
 
@@ -632,10 +644,7 @@ def diff(a_path: str, b_path: str) -> int:
 def attempts(exe: str, vanilla_path: str) -> int:
     """Every chunk the server gave its starts: the structures it tried there against the ones src/worldgen would."""
     theirs = json.loads(Path(vanilla_path).read_text())
-    tool = Path(exe).resolve().parent / plat.exe("structure_dump")
-    built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "structure_dump"], cwd=ROOT, capture_output=True, text=True)
-    if built.returncode != 0 or not tool.exists():
-        raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
+    tool = tool_beside(exe, "structure_dump")
     tried: dict[tuple[int, int], list[dict]] = {}
     for a in theirs["attempts"]:           # (in the order they began)
         tried.setdefault((a["x"], a["z"]), []).append(a)

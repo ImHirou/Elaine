@@ -475,7 +475,7 @@ class TemplateTables:
                 inner = self.processors.rows[inner_first]
                 if inner_count != 1 or inner[0] != "kRule":
                     die("gen_features: a capped processor over another than a rule processor: src/worldgen/template.cpp has none")
-                rows.append(("kCapped", 0.0, p["limit"], inner[3], inner[4]))
+                rows.append(("kCapped", 0.0, p["limit"], inner_first, 1))
             elif kind == "block_rot":
                 if not set(p) <= {"processor_type", "integrity", "rottable_blocks"}:
                     die(f"gen_features: a block_rot processor written as {p!r}")
@@ -674,11 +674,12 @@ def emit_templates(t, out: list[str]) -> None:
 // only, where set is not 0). kProtectedBlocks: nothing, where what is in the world is of the set.
 // kRule: kProcessorRules[rules .. rules + rule_count), the first that holds says what the block
 // becomes. kBlockAge: stone cracks and gathers moss, `value` its mossiness. kLavaSubmerged: lava
-// stays where the block does not fill its place. kCapped: its rules, for no more than `set` blocks
-// of the whole template. kBlackstoneReplace: stone becomes blackstone (kBlackstone). And two that no file names,
+// stays where the block does not fill its place. kCapped: what kProcessors[rules] makes of them, for no more than
+// `number` blocks of the whole template - or as many as are drawn of kInts[set - 1], where set is not 0.
+// kBlackstoneReplace: stone becomes blackstone (kBlackstone). And two that no file of the game names,
 // which a piece of a jigsaw structure has (SinglePoolElement.getSettings): kJigsawReplacement - a
-// jigsaw block becomes the state it names; kGravity - a block lies on the ground of its column, as
-// high over it as it is in the template less one (GravityProcessor on WORLD_SURFACE_WG, -1).
+// jigsaw block becomes the state it names; kGravity - a block lies on the ground of its column (world::heightmap `set`), as
+// high over it as it is in the template and `number` more (GravityProcessor: there on WORLD_SURFACE_WG, -1).
 enum class ProcessorOp : u8 {
     kBlockIgnore, kBlockRot, kProtectedBlocks, kRule, kBlockAge, kLavaSubmerged, kCapped, kJigsawReplacement, kGravity, kBlackstoneReplace,
 };
@@ -687,6 +688,7 @@ struct Processor {
     float value;
     u16 set;
     u16 rules, rule_count;
+    i32 number = 0;
 };
 struct ProcessorRule {
     u16 input, location;  // kRules: of the block that would be placed, of the block that is there
@@ -695,7 +697,8 @@ struct ProcessorRule {
     u16 position;    // 0: anywhere; or one more than a row of kPositionTests
 };
 // AxisAlignedLinearPosTest: a draw against a chance that goes from min_chance to max_chance as the block is
-// from min_dist to max_dist blocks along the axis (0 x, 1 y, 2 z) from the place its structure refers to.
+// from min_dist to max_dist blocks along the axis (0 x, 1 y, 2 z) from the place its structure refers to. LinearPosTest (3): from
+// that place by all three together.
 struct PositionTest {
     float min_chance, max_chance;
     i32 min_dist, max_dist;
@@ -724,7 +727,7 @@ struct Fossil {
 """)
     emit_age(t, out)
     out.append(f"inline constexpr Processor kProcessors[{max(1, len(t.processors.rows))}] = {{"
-               + ", ".join(f"{{ProcessorOp::{op}, {cfloat(integrity)}, {in_set}, {rules}, {count}}}" for op, integrity, in_set, rules, count in t.processors.rows) + "};\n")
+               + ", ".join(f"{{ProcessorOp::{op}, {cfloat(integrity)}, {0 if op == 'kCapped' else in_set}, {rules}, {count}{f', {in_set}' if op == 'kCapped' else ''}}}" for op, integrity, in_set, rules, count in t.processors.rows) + "};\n")
     out.append("// BlackstoneReplaceProcessor: a state, and the state it becomes - in the order of the first.\n"
                "struct Replaced {\n    u16 from, to;\n};\n"
                f"inline constexpr u32 kBlackstoneCount = {len(t.blackstone_states)};\n"

@@ -262,10 +262,12 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       made_by_world_(dim_.generator == DimensionRow::kWorld),
       flat_generator_(dim_type_.min_y, static_cast<u32>(dim_type_.height) / 16, world.layers, world.biome),
       empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
-      noise_generator_(
-          made_by_world_ ? world.noise ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures) : nullptr
-          : world.nether_and_end ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures, dim_.preset)
-                                 : nullptr),
+      noise_generator_(made_by_world_         ? world.noise ? std::make_unique<worldgen::NoiseGenerator>(
+                                                                  world.seed, worldgen::with_those_of_packs(world.structures))
+                                                            : nullptr
+                       : world.nether_and_end ? std::make_unique<worldgen::NoiseGenerator>(
+                                                    world.seed, worldgen::with_those_of_packs(world.structures), dim_.preset)
+                                              : nullptr),
       generator_(made_by_world_ && world.flat ? static_cast<world::ChunkGenerator&>(flat_generator_)
                  : noise_generator_           ? static_cast<world::ChunkGenerator&>(*noise_generator_)
                                               : empty_generator_),

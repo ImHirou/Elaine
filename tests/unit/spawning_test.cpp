@@ -367,7 +367,7 @@ TEST(Spawning, AStructureSpawnsWhatItsFileSays) {
         }
     }
     u32 without = 0;
-    for (const u8 row : sp::kOverrideOf) without += row == sp::kNoOverride;
+    for (const u16 row : sp::kOverrideOf) without += row == sp::kNoOverride;
     EXPECT_EQ(without, sp::kStructures - std::size(wants));
     EXPECT_EQ(sp::kFortress, worldgen::find_structure("fortress"));
 }

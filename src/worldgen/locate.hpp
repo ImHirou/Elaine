@@ -79,28 +79,43 @@ struct RingStarts {
     std::vector<u16> wanted;
     struct Place {
         i32 cx, cz;
-        bool starts;  // one of the wanted starts in that chunk
+        bool starts;                // one of the wanted starts in that chunk
+        u32 set = 0;                // of those in rings
+        i32 offset[3] = {0, 0, 0};  // the placement's locate_offset
     };
     std::vector<Place> places;  // in the order of the rings, as many as are found
-    i32 offset[3] = {0, 0, 0};  // the placement's locate_offset
     bool done = false;
 
     // ChunkGenerator.getNearestGeneratedStructure over the rings: in their order, each place that is nearer - by the middle of
     // its chunk, at y 32 - than the last that had a start; the last that had one, as the block vanilla names for it
-    // (StructurePlacement.getLocatePos). False: there is none.
+    // (StructurePlacement.getLocatePos). Of several sets, each asked so by itself, the one whose block is nearest. False: there
+    // is none.
     bool nearest(i32 x, i32 y, i32 z, i32 at[3]) const {
-        const Place* found = nullptr;
-        double closest = std::numeric_limits<double>::max();
-        for (const Place& p : places) {
-            const double dx = static_cast<double>(p.cx * 16 + 8) - x, dy = 32.0 - y, dz = static_cast<double>(p.cz * 16 + 8) - z;
-            const double distance = dx * dx + dy * dy + dz * dz;
-            if ((found && distance >= closest) || !p.starts) continue;
-            found = &p;
-            closest = distance;
+        const auto squared = [&](double px, double py, double pz) {
+            const double dx = px - x, dy = py - y, dz = pz - z;
+            return dx * dx + dy * dy + dz * dz;
+        };
+        double nearest_block = std::numeric_limits<double>::max();
+        bool any = false;
+        for (usize i = 0; i < places.size();) {
+            const Place* found = nullptr;
+            double closest = std::numeric_limits<double>::max();
+            for (const u32 set = places[i].set; i < places.size() && places[i].set == set; ++i) {
+                const Place& p = places[i];
+                const double distance = squared(p.cx * 16 + 8, 32.0, p.cz * 16 + 8);
+                if ((found && distance >= closest) || !p.starts) continue;
+                found = &p;
+                closest = distance;
+            }
+            if (!found) continue;
+            const i32 block[3] = {found->cx * 16 + found->offset[0], found->offset[1], found->cz * 16 + found->offset[2]};
+            const double distance = squared(block[0], block[1], block[2]);
+            if (any && distance >= nearest_block) continue;
+            std::copy_n(block, 3, at);
+            nearest_block = distance;
+            any = true;
         }
-        if (!found) return false;
-        at[0] = found->cx * 16 + offset[0], at[1] = offset[1], at[2] = found->cz * 16 + offset[2];
-        return true;
+        return any;
     }
 };
 

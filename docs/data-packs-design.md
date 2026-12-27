@@ -642,7 +642,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Limits that are left.* W4: the caches of a preset's program (`kCacheCells` 18), `CellPlans`' inputs, flats, steps and veins (beyond them the plain way, not a mistake), a spline's coordinates and a select's samplers (`density.cpp`: 8, 16: a check is wanted), the octaves whose names are hashed (`kOctaveHash`: -16 to 1),
   carvers by the preset. W3: the layers of a column (16), an ore's size (64), the kinds of a dual noise (64) - vanilla's codecs bound the last two so. W1: one set in rings a world (`StructurePlacements::ring_set`), the processors of one placing (`TemplateSettings`: 8), a template's side (a byte). W7: `kMaxLevelHeight`.
 
-**W1 Structures** · 2800 · risk high
+**W1 Structures** · 2800 · risk high · in steps: the readers and their oracles stand (`docs/conventions/world-generation.md`, "Structures of data packs"); templates of packs, the fingerprint and the probe with packs do not
 - *Scope.* `structure`, `structure_set`, `template_pool`, `processor_list` read into rows; templates out of NBT (`StructureTemplate.load`): `template.cpp` reads a view
   that lies over the rows of the jar's, or over one that was loaded; all pool elements, processors, alias bindings; block entities and entities of a template, whose names
   and loot tables are packs'; tags of biomes for a structure; `/place` and `/locate` by full names; the world's `generated/` folder ahead of the packs.
