@@ -15,7 +15,8 @@ def _tags_pack(world: str, name: str, tags: dict, **files) -> None:
 def _tags_read(c: Client, *others: Client, line: str = "reload") -> None:
     """A line about packs, and they are read; and who is here has been told what there is to tell (two players a loop)."""
     _packs_ask(c, line, "datapack list available", answers=2)
-    settle(c, *others, ticks=4 + len(others))
+    for who in (c, *others):    # (a block that has changed since is no surprise)
+        collect(who, 4 + len(others))
 
 
 def _tags_holds(c: Client, what: str) -> bool:
@@ -110,7 +111,7 @@ def tags_are_there_from_the_start_and_told_as_a_client_is_configured():
             else:
                 shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
             a = w.start().client()
-            tags = join(a)["tags"]
+            tags = join(a, "Alice")["config"]["tags"]
             assert ("x:mine" in tags["minecraft:item"]) == on and ("minecraft:boats" in tags["minecraft:item"]) != on
             assert (I["kBedrock"] in tags["minecraft:item"]["minecraft:planks"]) == on
             settle(a)
@@ -169,7 +170,7 @@ def tags_change_what_blocks_ask_of_one_another(srv: Server):
         run_command(a, "setblock 7 -58 2 water")
         run_command(a, "setblock 6 -57 2 sugar_cane")
         run_command(a, "setblock 5 -57 2 glass")
-        settle(a, ticks=6)     # (a cane that cannot stay goes with a tick of its own)
+        collect(a, 6)     # (a cane that cannot stay goes with a tick of its own)
         run_command(a, "setblock 9 -58 2 iron_bars")
         run_command(a, "setblock 10 -58 2 oak_fence")
         return {what: _tags_holds(a, f"block {at}") for what, at in (
@@ -204,7 +205,7 @@ def tags_change_what_mobs_and_what_hurts_them_ask(srv: Server):
     def healed() -> float:
         run_command(a, "data merge entity @e[tag=pig,limit=1] {Health:5f}")
         run_command(a, "effect give @e[tag=pig] instant_health 1 0")
-        settle(a, ticks=3)
+        collect(a)
         return float(_entity_tag(a, "@e[tag=pig,limit=1]", "Health").rstrip("f"))
 
     assert (loves("wheat"), loves("stick"), healed()) == (True, False, 9.0)
@@ -213,7 +214,7 @@ def tags_change_what_mobs_and_what_hurts_them_ask(srv: Server):
     assert (loves("wheat"), loves("stick")) == (False, True)
     run_command(a, "data merge entity @e[tag=pig,limit=1] {Health:8f}")
     run_command(a, "effect give @e[tag=pig] instant_health 1 0")
-    settle(a, ticks=3)
+    collect(a)
     assert _entity_tag(a, "@e[tag=pig,limit=1]", "Health") == "2.0f"
     _tags_pack(srv.world, "p", {"minecraft:item/cow_food": ["x:none"]})
     _tags_read(a)
@@ -263,7 +264,7 @@ def tags_say_what_a_packs_damage_goes_past():
 
         def left(kind: str) -> str:
             run_command(a, "data merge entity @e[tag=pig,limit=1] {Health:10f}")
-            settle(a, ticks=12)     # (what was hurt a moment ago is hurt by more alone)
+            collect(a, 12)     # (what was hurt a moment ago is hurt by more alone)
             run_command(a, f"damage @e[tag=pig,limit=1] 3 {kind}")
             return _entity_tag(a, "@e[tag=pig,limit=1]", "Health")
 
