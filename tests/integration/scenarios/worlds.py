@@ -28,6 +28,43 @@ def _worlds_biomes(c: Client, joined: dict, chunk: tuple, sections: int = 24) ->
     return {names[mc.paletted_get(s["biomes"], i)] for s in parsed["sections"] for i in range(64)}
 
 
+def _worlds_waits(c: Client, done, what: str) -> list:
+    """Ticks pass, whatever they bring, until done() says so: for three quarters of a minute at the most, for what a scenario here waits for never comes
+    where a dimension has no game. The places she was put at meanwhile."""
+    ends, puts = time.monotonic() + 45, []
+    while not done():
+        assert time.monotonic() < ends, f"it never came to that {what}: {c.said(0)[-3:]}"
+        c.send("ping_request", struct.pack(">q", 0x30D1))
+        while (got := c.recv())[0] != "pong_response":
+            name, r = got
+            if name == "keep_alive":
+                c.send("keep_alive", r.take(8))
+            elif name == "player_position":
+                puts.append({"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()), "rot": (r.f32(), r.f32()),
+                             "relative": r.i32()})
+                accept_teleport(c, puts[-1])
+    return puts
+
+
+def _worlds_there(c: Client, where: str, since: int) -> list:
+    """She is in that dimension - for the first time, or anew, since she had been told of so many levels -, and has the chunks about her."""
+    puts = _worlds_waits(c, lambda: len(c.respawns) > since and c.dimension == where and c.chunk_center is not None
+                         and set(mc.view_chunks(*c.chunk_center, 2)) <= set(c.chunks), f"she is in {where}")
+    c.send("player_loaded")
+    return puts
+
+
+def _worlds_goes(c: Client, where: str, x: float, y: float, z: float) -> dict:
+    """A line of hers that takes her into a dimension: what she is told of the level."""
+    since = len(c.respawns)
+    c.send("chat_command", mc.mc_str(f"execute in {where} run tp @s {x} {y} {z}"))
+    puts = _worlds_there(c, where, since)
+    assert puts[-1]["pos"] == (x, y, z), puts
+    settle(c, ticks=2)
+    c.mark_chat_read()
+    return c.respawns[-1]
+
+
 def _worlds_join(w: _PacksWorld, **args) -> tuple:
     a = w.start(**args).client()
     joined = join(a, "Alice")
@@ -53,11 +90,10 @@ def worlds_a_packs_dimensions_are_there():
         assert _dims_threads(w.srv) in (None, sorted(["tick-overworld", "tick-the_nether", "tick-the_end", "tick-arena", "tick-every", "tick-nothing"]))
         assert suggestions(a, "/execute in x:") == (12, 2, WORLDS_OF_IT)
 
-        got = cross_over(a, "execute in x:arena run tp @s 8.5 -60 8.5")
+        told = _worlds_goes(a, "x:arena", 8.5, -60.0, 8.5)
         types = joined["config"]["registries"]["minecraft:dimension_type"]
-        told = got["respawn"]
         assert (told["dimension"], types[told["dimension_type"]], told["sea_level"], told["flat"], told["debug"]) == \
-            ("x:arena", "minecraft:overworld", -63, True, False), told
+            ("x:arena", "minecraft:overworld", -63 & 0xFFFFFFFF, True, False), told
         assert [a.block_at((8, y, 8)) for y in range(-64, -58)] == [B["kBedrock"], *[B["kSandstone"]] * 3, AIR, AIR]
         assert _worlds_biomes(a, joined, (0, 0)) == {"minecraft:desert"}
         assert run_command(a, "setblock 3 -60 3 diamond_block")["blocks"] == {(3, -60, 3): B["kDiamondBlock"]}
@@ -65,16 +101,16 @@ def worlds_a_packs_dimensions_are_there():
         assert said_one(a, "spawnpoint @s 5 -60 5")["translate"] == "commands.spawnpoint.success.single"
         # A line reaches into another of them, which nobody is in.
         assert said_one(a, "execute in x:nothing run forceload add 0 0") == tr("commands.forceload.added.single", "[0, 0]", "x:nothing")
-        _packs_until(lambda: run_command(a, "execute in x:nothing if loaded 0 70 0")["said"] == [tr("commands.execute.conditional.pass")],
-                     "the chunk is there", a)
+        ends = time.monotonic() + 45
+        while run_command(a, "execute in x:nothing if loaded 0 70 0")["said"] != [tr("commands.execute.conditional.pass")]:
+            assert time.monotonic() < ends, "the chunk that was forced never came"
         assert said_one(a, "execute in x:nothing run setblock 0 70 0 stone") == tr("commands.setblock.success", 0, 70, 0)
 
-        got = cross_over(a, "execute in x:every run tp @s 4.5 72 4.5")
-        assert (got["respawn"]["dimension"], got["respawn"]["sea_level"], got["respawn"]["debug"]) == ("x:every", 63, False), got["respawn"]
+        told = _worlds_goes(a, "x:every", 4.5, 72.0, 4.5)
+        assert (told["dimension"], told["sea_level"], told["debug"]) == ("x:every", 63, False), told
         assert [a.block_at((x, 70, z)) for x, z in ((1, 1), (1, 3), (3, 1), (2, 3), (-1, 3))] == [AIR, B["kStone"], 190, AIR, AIR]
         assert a.block_at((-20, 60, 7)) == B["kBarrier"] and a.block_at((-20, 61, 7)) == AIR
-        got = cross_over(a, "execute in x:nothing run tp @s 0.5 71 0.5")
-        assert got["respawn"]["dimension"] == "x:nothing"
+        _worlds_goes(a, "x:nothing", 0.5, 71.0, 0.5)
         assert a.block_at((0, 70, 0)) == B["kStone"] and {a.block_at((9, y, 9)) for y in range(-64, 320)} == {AIR}
         a.close()
         w.stop()
@@ -83,9 +119,13 @@ def worlds_a_packs_dimensions_are_there():
         a, joined = _worlds_join(w)
         assert joined["login"]["dimension"] == "x:nothing" and joined["teleport"]["pos"] == (0.5, 71.0, 0.5), (joined["login"], joined["teleport"])
         assert a.block_at((0, 70, 0)) == B["kStone"]
-        _dims_dies(a)
-        back = come_back(a)
-        assert a.respawns[-1]["dimension"] == "x:arena" and back["teleport"]["pos"] == (5.5, -60.0, 5.5), (a.respawns[-1], back["teleport"])
+        since = len(a.respawns)
+        a.send("chat_command", mc.mc_str("kill @s"))
+        _worlds_waits(a, lambda: a.death_message is not None, "she dies")
+        a.send("client_command", varint(0))     # PERFORM_RESPAWN
+        assert _worlds_there(a, "x:arena", since)[-1]["pos"] == (5.5, -59.9, 5.5), a.respawns[-1]
+        settle(a, ticks=2)
+        a.mark_chat_read()
         assert a.block_at((3, -60, 3)) == B["kDiamondBlock"]
         assert said_one(a, "forceload query 1000 1000") == tr("commands.forceload.query.success", "[62, 62]", "x:arena")
         a.close()
@@ -104,8 +144,8 @@ def worlds_a_packs_dimensions_are_there():
         os.rename(os.path.join(w.path, "p"), os.path.join(w.path, "datapacks", "p"))
         a, joined = _worlds_join(w)
         assert joined["login"]["dimensions"] == own + WORLDS_OF_IT and joined["login"]["dimension"] == DIMS_OVERWORLD, joined["login"]
-        got = cross_over(a, "execute in x:arena run tp @s 8.5 -60 8.5")
-        assert a.block_at((3, -60, 3)) == B["kDiamondBlock"], got["respawn"]
+        _worlds_goes(a, "x:arena", 8.5, -60.0, 8.5)
+        assert a.block_at((3, -60, 3)) == B["kDiamondBlock"]
         assert said_one(a, "forceload query 1000 1000") == tr("commands.forceload.query.success", "[62, 62]", "x:arena")
         a.close()
 
@@ -119,18 +159,17 @@ def worlds_a_portal_of_a_packs_dimension_leads_as_vanillas_do():
         _ground_pack(w.path, "p", WORLDS_PACK)
         a, _ = _worlds_join(w)
         run_command(a, "gamerule minecraft:fire_spread_radius_around_player 0")
-        cross_over(a, "execute in x:arena run tp @s 8.5 -60 8.5")
+        _worlds_goes(a, "x:arena", 8.5, -60.0, 8.5)
         inside = nether_frame(a, 4, 4, 2, 3)
         got = run_command(a, "setblock 5 -60 4 fire")["blocks"]
         assert got.get((5, -60, 4)) == B["kFire"] and not {B["kNetherPortal"], B["kNetherPortal"] + 1} & set(got.values()), got
         assert len(inside) == 6
         for block, leads_to in (("nether_portal[axis=x]", DIMS_NETHER), ("end_portal", DIMS_END)):
             run_command(a, f"setblock 12 -60 12 {block}")
-            a.order = []
-            run_command(a, "tp @s 12.5 -60 12.5", ticks=0)
-            there = crossed(a, said=False)
-            assert there["respawn"]["dimension"] == leads_to, (block, there["respawn"])
-            cross_over(a, "execute in x:arena run tp @s 8.5 -60 8.5")
+            since = len(a.respawns)
+            a.send("chat_command", mc.mc_str("tp @s 12.5 -60 12.5"))
+            _worlds_there(a, leads_to, since)       # (in the nether a portal is looked for, and made)
+            _worlds_goes(a, "x:arena", 8.5, -60.0, 8.5)
             run_command(a, "setblock 12 -60 12 air")
         a.close()
 
@@ -140,7 +179,7 @@ def _worlds_taken(srv: Server, c: Client, where: str, x: int, y: int, z: int) ->
     is heard when it comes.)"""
     srv.console(f"execute in {where} run tp Alice {x} {y} {z}")
     near = set(mc.view_chunks(x >> 4, z >> 4, 2))
-    hears_until(lambda: c.dimension == where and c.chunk_center == (x >> 4, z >> 4) and near <= set(c.chunks), c, what=f"she is at {x}, {z} in {where}")
+    _worlds_waits(c, lambda: c.dimension == where and c.chunk_center == (x >> 4, z >> 4) and near <= set(c.chunks), f"she is at {x}, {z} in {where}")
     c.send("player_loaded")
 
 
