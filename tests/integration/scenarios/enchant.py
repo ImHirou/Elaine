@@ -674,7 +674,7 @@ def enchant_soul_speed_wears_who_stands_still_once(srv: Server):
     x, y, z = (int(v) for v in SPAWN)
     run_command(a, f"fill {x} {y - 1} {z} {x + 7} {y - 1} {z + 7} soul_sand")
     for i in range(64):
-        run_command(a, f"summon husk {x + i % 8}.5 {y - 0.125} {z + i // 8}.5 {{NoAI:1b,Silent:1b}}", ticks=1)
+        run_command(a, f"summon husk {x + i % 8}.5 {y - 0.125} {z + i // 8}.5 {{{NO_SPEED},Silent:1b}}", ticks=1)       # (one without a mind has no ground under it)
     step_game(a, 3)
     once = 0
     for i in range(64):
