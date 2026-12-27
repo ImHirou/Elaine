@@ -30,7 +30,7 @@ bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Sou
     called_by_line_ = stage == line->stages();
     const KeptLine::Part& part = called_by_line_ ? line->last : line->parts[stage];
     const cmd::Value& name = *part.v[0];
-    called_of_ = g.library_;
+    if (called_of_ != g.library_) called_of_ = g.library_;  // (counted by three threads: not with every call)
     const packs::Library& library = *called_of_;
     called_.clear();
     arguments_ = {};

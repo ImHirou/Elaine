@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -357,7 +358,8 @@ class Queue {
             kCommands,  // ContinuationTask over ExecuteCommand: the command of `line`, for each of `who` from `at` on
             kGoOn,      // BuildContexts.Continuation: `line` from the stage `at` on, for `who`; `original`: who began it
             kCalls,     // `calls` from `at` on
-            kTests,     // IsolatedCall, for each of `who` from `at` on: which of `calls` returns what
+            kCall,   // ...of which there is one, a function: its lines, once that has been paid for. Its frame is its own already
+            kTests,  // IsolatedCall, for each of `who` from `at` on: which of `calls` returns what
         };
         Entry(Kind k, Frame f) : kind(k), frame(std::move(f)) {}
         Kind kind;
@@ -444,6 +446,14 @@ class Queue {
                 go(e.line, e.at, e.who, e.original->of[0], e.frame, e.forked, e.returns);
                 break;
             case Entry::kCalls: calls(e); break;
+            case Entry::kCall:  // CallFunction.execute
+                spend(1);
+                if (UNLIKELY(over_)) return;
+                if (UNLIKELY(tracer_ != nullptr)) tracer_->on_call(e.frame.depth - 1, e.body->name(), e.body->size());
+                e.kind = Entry::kBody;
+                if (UNLIKELY(quota_ <= 0)) return stack_.push_back(std::move(e));  // (run() says that there are none left)
+                lines(e);
+                break;
             case Entry::kTests: test(e); break;
         }
     }
@@ -471,7 +481,10 @@ class Queue {
     void line(const Line& l, const Runner& r, const Frame& f) {
         if (UNLIKELY(tracer_ != nullptr)) tracer_->on_command(f.depth, l->text());
         purse_ = Purse();
-        if (LIKELY(l->stages() == 0 && l->end() == End::kCommand)) return command(l, r, f, false);
+        if (LIKELY(l->stages() == 0)) {
+            if (LIKELY(l->end() == End::kCommand)) return command(l, r, f, false);
+            if (l->end() == End::kFunction) return call(l, {&r, 1}, f, false, false);
+        }
         go(l, 0, alone(r), r, f, false, false);
     }
 
@@ -515,16 +528,7 @@ class Queue {
                 }
                 return;
             }
-            case End::kFunction: {
-                Ref<Calls> c = calls_.make();
-                c->who = lists_.make();
-                for (const Runner& r : who->of) {
-                    function(l, r, f, forked, returns, *c);
-                    if (UNLIKELY(!room_ || over_)) return;
-                }
-                if (!c->of.empty()) push_calls(std::move(c), f);
-                return;
-            }
+            case End::kFunction: return call(l, who->of, f, forked, returns);
             case End::kCommand: break;
         }
         if (returns) {  // "returningSource = currentSources.get(0)": it, and no other
@@ -532,6 +536,27 @@ class Queue {
             who->of[0].told = both(who->of[0].told, f.back);
         }
         if (quota_ > 0) commands(l, who, 0, f, forked);
+    }
+
+    // `function`, for each of them: they are queued one behind the other, in one frame.
+    void call(const Line& l, std::span<const Runner> who, const Frame& f, bool forked, bool returns) {
+        Ref<Calls> c = calls_.make();
+        c->who = lists_.make();
+        for (const Runner& r : who) {
+            function(l, r, f, forked, returns, *c);
+            if (UNLIKELY(!room_ || over_)) return;
+        }
+        if (c->of.empty()) return;
+        if (c->of.size() != 1 || c->of[0].kind != Call::kFunction || UNLIKELY(!fresh_.empty()))
+            return push_calls(std::move(c), f);
+        // (What a pack's lines call is one function for one source, as a rule. Nothing else is queued by this line, so it comes
+        // to lie on the rest of the function right here.)
+        if (UNLIKELY(!room_for(1))) return;
+        Call& one = c->of[0];
+        Entry e(Entry::kCall, {f.depth + 1, one.parent ? f.discard : f.depth + 1, std::move(one.back)});
+        e.body = std::move(one.body), e.who = std::move(c->who), e.which = one.which;
+        settle();
+        stack_.push_back(std::move(e));
     }
 
     // The command for each of them, until one of them has queued something - which comes before the next.

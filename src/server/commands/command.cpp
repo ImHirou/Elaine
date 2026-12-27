@@ -357,7 +357,7 @@ u32 Registry::child(u32 parent, const Node& like, std::string& err) {
     }
     const u32 id = static_cast<u32>(nodes_.size());
     nodes_.push_back(like);
-    nodes_[parent].children.push_back(id);
+    enter_child(parent, id);
     return id;
 }
 
@@ -508,8 +508,8 @@ bool Registry::alias(std::string_view name, std::string_view target, Level level
     n.name = name;
     n.level = level;
     n.redirect = to;
-    nodes_[0].children.push_back(static_cast<u32>(nodes_.size()));
     nodes_.push_back(std::move(n));
+    enter_child(0, static_cast<u32>(nodes_.size() - 1));
     ++version_;
     return true;
 }
@@ -577,6 +577,8 @@ bool Registry::remove(std::string_view name) {
     if (it == top.end()) return false;
     const u32 gone = *it;
     std::erase_if(top, [&](u32 c) { return c == gone || nodes_[c].redirect == gone; });
+    nodes_[0].heads.clear();
+    for (const u32 c : top) nodes_[0].heads.push_back(head_of(nodes_[c].name));
     ++version_;
     return true;
 }
@@ -1141,22 +1143,27 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
     u32 word_end = cursor;
     while (word_end < line.size() && line[word_end] != ' ') ++word_end;
     const std::string_view word = line.substr(cursor, word_end - cursor);
-    u32 literal = kNone;
-    for (const u32 c : parent.children)
-        if (nodes_[c].kind == Node::kLiteral && nodes_[c].name == word) literal = c;
+    const u64 head = head_of(word);
+    u32 literal = kNone;  // (no two children of one have the same name)
+    for (usize i = 0; i < parent.heads.size() && literal == kNone; ++i)
+        if (UNLIKELY(parent.heads[i] == head))
+            if (const Node& n = nodes_[parent.children[i]]; n.kind == Node::kLiteral && n.name == word)
+                literal = parent.children[i];
+    const std::span<const u32> candidates = literal != kNone ? std::span<const u32>(&literal, 1) : parent.children;
     const auto tried = [&](u32 c) {
         const Node& n = nodes_[c];
-        return (literal != kNone ? c == literal : n.kind == Node::kArgument) && n.level <= level;  // canUse
+        return (literal != kNone || n.kind == Node::kArgument) && n.level <= level;  // canUse
     };
     // (What was read so far is the last one's own that is tried - the only one, as a rule: a copy for each node of a line would
     // be the square of them, and a step is eight hundred bytes.)
-    u32 last = kNone;
-    for (const u32 c : parent.children)
-        if (tried(c)) last = c;
+    u32 first = kNone, last = kNone;
+    for (const u32 c : candidates)
+        if (tried(c)) first = first == kNone ? c : first, last = c;
+    const bool alone = first == last;  // ...and what comes of that one is what comes of all
 
     std::vector<Error> errors;
     std::vector<Reading> potentials;
-    for (const u32 c : parent.children) {
+    for (const u32 c : candidates) {
         if (!tried(c)) continue;
         const Node& n = nodes_[c];
         u32 at = cursor;
@@ -1195,10 +1202,12 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
                 out = std::move(reading);
                 return;
             }
+            if (alone) return parse_nodes(c, line, at, level, std::move(reading), out);
             Reading deeper;
             parse_nodes(c, line, at, level, std::move(reading), deeper);
             potentials.push_back(std::move(deeper));
         } else {
+            if (alone) return void(out = std::move(reading));
             potentials.push_back(std::move(reading));
         }
     }
@@ -1234,6 +1243,7 @@ void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
         }
         Reading begin, next;
         begin.cursor = r.cursor;
+        begin.steps.reserve(4);
         parse_nodes(from, line, r.cursor, level, std::move(begin), next);
         r.steps.insert(r.steps.end(), std::make_move_iterator(next.steps.begin()), std::make_move_iterator(next.steps.end()));
         r.run = next.run;
@@ -1246,6 +1256,7 @@ void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
 
 void Registry::parse(std::string_view line, u8 level, Parsed& out) const {
     Reading start, got;
+    start.steps.reserve(8);  // (a list that grows moves what it has, and a step is eight hundred bytes)
     parse_nodes(0, line, 0, level, std::move(start), got);
     read_on(line, level, got);
     out.steps = std::move(got.steps);
