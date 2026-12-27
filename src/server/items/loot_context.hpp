@@ -189,6 +189,13 @@ struct LootLevel {
         i32 zoom = 0, radius = 0;
         bool skip = false;
     };
+    struct MapPlace {  // ...and where such a map leads, once somebody has looked (Game::Tables)
+        MapWanted wanted;
+        proto::BlockPos from{};
+        bool done = false, found = false;
+        i32 at[3] = {0, 0, 0};
+        std::vector<u8> watery;
+    };
     virtual item::ItemStack make_map(const item::ItemStack& stack, const MapWanted&, const double (&)[3]) { return stack; }
 };
 
@@ -292,7 +299,9 @@ struct LootNumber {
     bool of_target = false;  // ...or somebody's
     LootTarget target = LootTarget::kThis;
     nbt::Path path;  // kStorage
-    // kEnchantmentLevel: LevelBasedValue of no level at all, which is all that any caller here has.
+    // kEnchantmentLevel: LevelBasedValue of no level at all, which is all that any caller here has - a constant, then, and
+    // `of_level`: for who asks whether its context has one (server/packs/read/trades.cpp).
+    bool of_level = false;
 
     // Worked out as it is read, of an int that depends on nothing but draws (`bounded`): what it may come to at the least and at
     // the most.

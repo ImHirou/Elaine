@@ -22,6 +22,7 @@
 #include "server/dimensions.hpp"
 #include "server/entities/fishing.hpp"
 #include "server/items/slots.hpp"
+#include "server/items/trade_stock.hpp"
 #include "server/mobs/cubes.hpp"
 #include "server/records/advancements.hpp"
 #include "server/records/criteria.hpp"
@@ -108,6 +109,14 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
     world::BlockState left = world::kAir;
     std::vector<MapPlace> wanted;                   // maps whose places nobody has looked for
     const std::vector<MapPlace>* places = nullptr;  // ...and those that are known, for a line that is run again
+    // A merchant's set is drawn (Tables::sell). It walks about while a place is looked for, so where it stood is not asked. The
+    // places are looked for one at a time, for whether it comes to the next goes by what the last one was; and while not all are
+    // known no map is made, for one is there for good.
+    struct Sale {
+        bool dry = false;    // ...none is made
+        bool leads = false;  // "if (!generateStructures) return null": else a map leads nowhere, and nothing is looked for
+    };
+    std::optional<Sale> sale;
 
     // Somebody who is gone, of whom nothing is left to ask but what it was (Asked::gone_one).
     static constexpr u32 kGone = kNobody - 1;
@@ -440,8 +449,9 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
         constexpr i32 kFarthest = 2'000'000'000;
         const BlockPos from{std::clamp(floor_int(at[0]), -kFarthest, kFarthest), floor_int(at[1]),
                             std::clamp(floor_int(at[2]), -kFarthest, kFarthest)};
+        if (sale && (!sale->leads || !wanted.empty())) return stack;
         const auto same = [&](const MapPlace& p) {
-            return p.from == from && p.wanted.structures == map.structures && p.wanted.radius == map.radius &&
+            return (sale || p.from == from) && p.wanted.structures == map.structures && p.wanted.radius == map.radius &&
                    p.wanted.skip == map.skip;
         };
         // The how manyeth of such maps this is: each leads to a place of its own, where those that are a map's are passed over.
@@ -453,8 +463,13 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
         if (places) {
             usize n = 0;
             for (const MapPlace& p : *places)
-                if (same(p) && n++ == nth) return p.found ? g.found_map(stack, map.decoration, map.zoom, p.at, p.watery) : stack;
+                if (same(p) && n++ == nth) {
+                    if (!p.found) return stack;
+                    return sale && sale->dry ? map_of(stack, 0, map.decoration, p.at)
+                                             : g.found_map(stack, map.decoration, map.zoom, p.at, p.watery);
+                }
             nth -= n;
+            if (sale && places->size() >= kMostMaps) return stack;
         }
         if (static_cast<usize>(std::count_if(wanted.begin(), wanted.end(), same)) <= nth) wanted.push_back(mine);
         return stack;
@@ -604,13 +619,13 @@ Game::Tables::Asked::~Asked() {
     Shared::Held(source_->g.shared_).put_back(source_->taken);
 }
 
-void Game::Tables::Asked::draws_of(const LootTable& table, i64 seed) {
+void Game::Tables::Asked::draws_of(const std::string& sequence, i64 seed) {
     if (seed != 0) {
         source_->by = Source::kSeed;
         source_->seeded = worldgen::LegacyRandom(seed);
-    } else if (!table.random_sequence.empty()) {
+    } else if (!sequence.empty()) {
         source_->by = Source::kSequence;
-        source_->taken = Shared::Held(source_->g.shared_).take_out(table.random_sequence);
+        source_->taken = Shared::Held(source_->g.shared_).take_out(sequence);
         source_->sequence = worldgen::XoroshiroRandom(source_->taken.its.lo, source_->taken.its.hi);
     }
 }
@@ -939,6 +954,40 @@ bool Game::Tables::wait_for_chest(Game& g, BlockPos pos, Asked& asked, u32 by) {
         held->has_finder = true, held->finder = g.players_[who].uuid;
     if (!wait(g, std::move(held), asked)) return false;
     made.take(g.tick_, maps * (by != kNone ? MapThrottle::kPlayer : MapThrottle::kWorld));
+    return true;
+}
+
+bool Game::Tables::sell(Game& g, u32 row, const trades::Stock& stock, u32 set, i64 seed, std::shared_ptr<MerchantPlaces>& places,
+                        item::Offers& out) {
+    const trades::Stock::Set* const of = stock.set(set);
+    if (!of) return true;
+    const std::vector<MapPlace> known = places ? std::move(places->all) : std::vector<MapPlace>();
+    const bool leads = g.noise_generator_ && g.noise_generator_->has_starts() && !g.locating_.stopped;
+    std::optional<MapPlace> missing;
+    // "new LootParams.Builder(level).withParameter(ORIGIN, position()).withParameter(THIS_ENTITY, this)
+    // .withParameter(ADDITIONAL_COST_COMPONENT_ALLOWED, Unit.INSTANCE)", and "create(tradeSet.randomSequence())"
+    const auto draw = [&](bool dry) {
+        Asked asked(g, kTheGame);
+        asked.origin(g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]);
+        asked.who(LootTarget::kThis, row);
+        asked.ctx.priced = true;
+        asked.level_->places = &known, asked.level_->sale = {dry, leads};
+        asked.draws_of(of->sequence, of->sequence.empty() ? seed : 0);
+        out.clear();
+        trades::add_offers(stock, set, asked.ctx, out);
+        if (!asked.level_->wanted.empty()) missing = std::move(asked.level_->wanted.front());
+        asked.put_off_ = missing || (dry && !known.empty());  // (it is drawn once more, from where the sequence stood)
+    };
+    draw(true);
+    if (missing) {
+        out.clear();
+        places = std::make_shared<MerchantPlaces>();
+        places->all = known;
+        places->all.push_back(std::move(*missing));
+        return false;
+    }
+    if (!known.empty()) draw(false);
+    places.reset();
     return true;
 }
 void Game::Tables::opens_for(Game& g, BlockPos pos, u32 pi, u32 hand, u32 face) {

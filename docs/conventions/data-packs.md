@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **tests and their environments (`game-tests.md`), functions and
-their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates** - and **recipes** and **advancements**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates** - and **recipes**, **advancements** and **what merchants sell** (`trading.md`, "Trades of packs"). The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
 
 ## Where things are
 
@@ -74,7 +74,8 @@ Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs 
 
 - **Once**: `RegistryDataLoader.WORLD_REGISTRIES` and `DIMENSION_REGISTRIES` - what a world is made of and what a client is told of as it logs in: biomes and what makes them,
   dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. What the readers make of it is `WorldInfo`'s to keep, for as long as the server runs (`WorldInfo::once`).
-  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`), paintings, what a wolf is one of, and enchantments - these but for what they do (`effects`): one that a pack brings goes on a stack, is offered and shown, and does nothing yet, and the log says how many there are.
+  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`), trades and their sets (`read/trades.cpp`, `trading.md`), paintings, what a wolf is one of, and enchantments - these but for what they do (`effects`): one that a pack brings goes on a stack, is offered and shown, and does nothing yet, and the log says how many there are.
+  **What a file of these names it finds among what is read once and what the program has**: a predicate, an item modifier, a number, a loot table of a file is not there yet ("Registry does not exist"), and may stand in it written out alone.
 - **With the start and with every `/reload`**: `ReloadableServerRegistries.RELOADABLE_REGISTRIES` (loot tables, predicates, item modifiers, number providers, slot sources, advancements, recipes), the functions, the
   tags of every registry, the templates. The place is `read_library`; what it makes is the `Library`.
 
@@ -208,12 +209,15 @@ reading, `ThreadTags` in `read_kinds`: a predicate of a new pack is not held aga
   By a biome or a structure there is none in the list yet: whoever reads those kinds enters them;
 - a game has its dimension's type at hand (`Game::dim_type_`).
 
+**What a tag says of something that is read once** is of the last reload, though the thing is not read again (in vanilla a `HolderSet.Named` is bound anew). It is a part of the `Library` then, made from what was read at the start and the tags: `Library::trades`, by
+`trades_with`, is the first.
+
 **What the jar's enchantments do** (`combat::kDamage`, `kProtection`...) are constants that a hit walks, and stay so: what a pack's enchantment does stands beside them (the fourth way), and one of the jar's that a pack has changed is asked there as well.
 
 ## What is read
 
 `function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `recipe/*.json`, `advancement/*.json`, `structure/*.nbt`, at any depth, in every
-namespace.
+namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`).
 
 - **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
   `Game::fill_commands`). The log has vanilla's words, and the line's number is that of the file. A macro's lines are held against `StringTemplate` alone: what they come to is known when they are run. A line that
@@ -360,6 +364,7 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - `/datapack list`, `create`: above. `vanilla` cannot be disabled.
 - A pack with a mistake in a table, a predicate or a modifier does not keep the server from starting; nor does one in what is read once, but for what a world is made of: its entry is there and does nothing until it is mended (vanilla does not start: "Failed to load datapacks, can't proceed with server load").
 - A pack that the world has on, that lies there and cannot be read - an archive that is none, a `pack.mcmeta` with a mistake in it - keeps the server from starting where it holds something of the world's, or may; vanilla starts without it, and forgets what it brought.
+- A trade whose template makes no stack is not offered, and what one set draws has an end (`trading.md`, "Trades of packs").
 - A registry's entries stand in another order: the jar's, then what packs add, by when the world first saw it; in vanilla all by their names. A player sees it in lists (an enchantment book, a painting, a trim of a pack stands last), a
   client in the packet; and where vanilla takes the first there is (`Registry.getAny`: a painting without a variant) it may be another.
 - One of the jar's own entries that a filter takes away is told to a client all the same ("Numbers").
@@ -376,5 +381,5 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 ## Compared by
 
 `compare.py records_probe -k packs -k datapack -k schedule` (`record_steps/packs.py`, which writes packs into the folder of either server's world) and `-k pack_recipes` (a recipe of each serializer, shown and made, before a reload and after it, and some that
-are none: a pack with one mistake is taken by neither server, and then both agree on everything - so its `anew` looks whether it was taken); scenarios `packs_*`; unit suites `Pack*`, `Packs`,
+are none: a pack with one mistake is taken by neither server, and then both agree on everything - so its `anew` looks whether it was taken); scenarios `packs_*`, `trades_*`; unit suites `Pack*`, `Packs`,
 `TimerQueue`. (`Packs.AViewHasWhateverLiesUnderData` holds the layering to kinds that nobody reads.) The Python of the tests makes its archives with `zipfile`, the unit tests theirs byte by byte.

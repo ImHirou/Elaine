@@ -3007,8 +3007,8 @@ class Game {
     bool offers_ready(u32 pi, u32 row, u32 hand, bool& talks);
     u32 merchant_asker(u32 row) const;  // whose click that is, if it is one still
     // update_trades: updateTrades of its class. add_offers: addOffersFromTradeSet(level, getOffers(), a row of
-    // gen::trades::kSets). set_offers: setOffers, overriding what is due; drop_offers: "offers = null" - the next who asks has
-    // new ones made.
+    // gen::trades::kSets, by whose numbers the jar's sets go with packs too). set_offers: setOffers, overriding what is due;
+    // drop_offers: "offers = null" - the next who asks has new ones made.
     void update_trades(u32 row);
     void add_offers(u32 row, u32 set);
     void miss_due_offers(u32 row, i32 times);  // updateDemand, of what of them is still to come
@@ -6164,6 +6164,7 @@ class Game {
     void end_merchant_map(entity::Handle merchant);
     ItemStack found_map(const ItemStack& stack, u32 row, const i32 at[3], std::span<const u8> watery);
     ItemStack found_map(const ItemStack& stack, u32 decoration, i32 zoom, const i32 at[3], std::span<const u8> watery);
+    static ItemStack map_of(const ItemStack& stack, u32 id, u32 decoration, const i32 at[3]);  // ...the stack of a map there is
     void claim_starts(const worldgen::Search& search);  // StructureManager.addReference: what a map leads to is found once
     void known_starts(worldgen::Search& search);        // ...and those that were, for a search that passes them over
     static bool same_loot(const MapWork& work, std::string_view table, i64 seed);

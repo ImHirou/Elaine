@@ -1,0 +1,8 @@
+{
+  "trades": [
+    "probe_trades:level_4",
+    "probe_trades:fletcher"
+  ],
+  "amount": 5,
+  "random_sequence": "probe_trades:one"
+}

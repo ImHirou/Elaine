@@ -1574,8 +1574,14 @@ void Game::merchant_map_found(MapWork& work) {
     Merchant* const m = row == kNone ? nullptr : merchants_.find(ents_.slot[row]);
     if (m) {
         MapWork::Answer& answer = work.answers.front();
-        m->maps.push_back(
-            {work.rows.front(), answer.found, {answer.at[0], answer.at[1], answer.at[2]}, std::move(answer.watery)});
+        if (work.rows.front() != Merchant::kWritten) {
+            m->maps.push_back(
+                {work.rows.front(), answer.found, {answer.at[0], answer.at[1], answer.at[2]}, std::move(answer.watery)});
+        } else if (m->places && !m->places->all.empty()) {
+            Tables::MapPlace& place = m->places->all.back();
+            place.done = true, place.found = answer.found, place.watery = std::move(answer.watery);
+            std::copy_n(answer.at, 3, place.at);
+        }
         m->searching = false;
     }
     erase_map_work(&work);
@@ -1604,6 +1610,10 @@ void Game::wait_for_loot(proto::BlockPos pos, u32 pi, u32 hand, u32 face) {
 // The search for the next of the work's maps: ExplorationMapFunction.run up to
 // "level.findNearestMapStructure(destination, lootBlockPos, searchRadius, skipKnownStructures)".
 void Game::locate_for_map(MapWork& work) {
+    if (work.merchant && work.rows.front() == Merchant::kWritten) {  // (a data pack's trade: Tables::sell has said which)
+        const u32 row = ents_.resolve(work.merchant);
+        return queue_map_search(work, Tables::search_of(*this, merchants_.find(ents_.slot[row])->places->all.back()));
+    }
     const gen::loot::Map& map = gen::loot::kMaps[work.rows[work.answers.size()]];
     worldgen::Search search;
     const std::string_view tag = map.destination.starts_with("minecraft:") ? map.destination.substr(10) : map.destination;
@@ -1695,6 +1705,9 @@ ItemStack Game::found_map(const ItemStack& stack, u32 row, const i32 at[3], std:
 ItemStack Game::found_map(const ItemStack& stack, u32 decoration, i32 zoom, const i32 at[3], std::span<const u8> watery) {
     const u32 id = new_map(at[0], at[2], zoom);
     if (watery.size() == MapData::kSide * MapData::kSide) map_preview(watery.data(), *maps_[id]);
+    return map_of(stack, id, decoration, at);
+}
+ItemStack Game::map_of(const ItemStack& stack, u32 id, u32 decoration, const i32 at[3]) {
     item::PatchBuilder patch(stack.patch());
     u8 number[16];  // (put_varint stores eight bytes, whatever the number's length)
     patch.set(item::component::kMapId, {number, static_cast<usize>(put_varint(number, id) - number)});

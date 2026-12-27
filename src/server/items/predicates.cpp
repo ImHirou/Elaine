@@ -21,6 +21,7 @@
 #include "nbt/snbt.hpp"
 #include "proto/entity_codec.hpp"
 #include "proto/identifier.hpp"
+#include "proto/tags.hpp"
 #include "server/commands/command.hpp"
 #include "server/items/loot_context.hpp"
 #include "server/items/slot_source.hpp"
@@ -150,8 +151,12 @@ bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, std::
     if (tag.type == nbt::kString && tag.str().starts_with('#')) {
         std::string name = nbt::to_utf8(tag.str()).substr(1);
         if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
-        return tag_of(registry, name, out) ||
-               r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
+        if (!tag_of(registry, name, out))
+            return r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
+        if (r.tags && std::ranges::none_of(*r.tags, [&](const TagRead& t) { return t.name == name && t.registry == registry; }))
+            if (const proto::Tags::Tag* const its = proto::tags().find(registry, name))
+                r.tags->push_back({std::string(registry), name, its->members});
+        return true;
     }
     if (tag.type == nbt::kString) return one(tag);
     if (!tag.collection()) return r.no("Not a list of names of " + std::string(registry));

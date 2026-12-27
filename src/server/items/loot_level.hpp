@@ -25,6 +25,10 @@
 
 namespace server {
 
+namespace trades {
+struct Stock;  // server/items/trade_stock.hpp
+}
+
 struct Game::Tables {
     struct Level;  // LootLevel (loot_level.cpp)
 
@@ -43,7 +47,8 @@ struct Game::Tables {
         // LootContext.Builder.create: by a seed that is not nought, else by the table's random sequence, if it has one - the
         // server's, taken out until this is gone (server/shared.hpp) -, else the level's own source, which is what it draws from
         // until this is said.
-        void draws_of(const LootTable& table, i64 seed = 0);
+        void draws_of(const LootTable& table, i64 seed = 0) { draws_of(table.random_sequence, seed); }
+        void draws_of(const std::string& sequence, i64 seed);  // ("": there is none)
 
         void origin(double x, double y, double z) {
             ctx.has_origin = true, ctx.origin[0] = x, ctx.origin[1] = y, ctx.origin[2] = z;
@@ -151,13 +156,7 @@ struct Game::Tables {
     // ExplorationMapFunction with `skip_existing_chunks` - "createReference" - makes what it finds a map's own: the next that
     // asks for the same finds another. So the places one run asks for are looked for one after the other, and are given out in
     // that order when it is run again.
-    struct MapPlace {
-        LootLevel::MapWanted wanted;
-        proto::BlockPos from{};
-        bool done = false, found = false;
-        i32 at[3] = {0, 0, 0};
-        std::vector<u8> watery;
-    };
+    using MapPlace = LootLevel::MapPlace;
     // The line of `in` is held until the places its maps lead to are known, and is then run again. False: nothing is looked for -
     // no map is wanted, they are too many, or this world has no structures -, and it is to be carried out as it is. Where
     // somebody takes what comes of the line (Invocation::wanted) they are looked for here and now, as vanilla does, and the
@@ -167,6 +166,14 @@ struct Game::Tables {
     // ...the same of the container at `pos`: Game::unpack_loot is asked again.
     static bool wait_for_chest(Game& g, proto::BlockPos pos, Asked& asked, u32 by);
     static bool chest_waits(Game& g, proto::BlockPos pos);
+    // AbstractVillager.addOffersFromTradeSet, of what data packs say of trades (server/items/trade_stock.hpp): what the merchant
+    // in `row` comes to sell of that set, into `out`. A map among it is no line's and no container's to wait for, but its
+    // merchant's (server/mobs/merchants.cpp): false - nothing was drawn, and the last of `places` is to be looked for first.
+    // Those that are known are in it in the order they were asked for; when all is drawn it is let go of. `seed`: what a set
+    // without a sequence is drawn by.
+    static bool sell(Game& g, u32 row, const trades::Stock& stock, u32 set, i64 seed, std::shared_ptr<MerchantPlaces>& places,
+                     item::Offers& out);
+    static worldgen::Search search_of(Game& g, const MapPlace& p);
     // Who has clicked it, and how: it opens for them when it is filled (Game::wait_for_loot).
     static void opens_for(Game& g, proto::BlockPos pos, u32 pi, u32 hand, u32 face);
     static bool again(const Game& g);  // what is carried out now has waited: the places are known
@@ -214,9 +221,13 @@ struct Game::Tables {
     struct Waiting;
     static bool wait(Game& g, std::unique_ptr<Waiting> what, Asked& asked);
     static void look_for_next(Game& g, Waiting& what);
-    static worldgen::Search search_of(Game& g, const MapPlace& p);
     static void leads_to(Game& g, MapPlace& p, const worldgen::Search& search);
     static void found(Game& g, entity::Handle which, const worldgen::Search& search);
+};
+
+// Where the maps lead that a merchant's set asks for: those that are known, and behind them the one that is looked for.
+struct MerchantPlaces {
+    std::vector<LootLevel::MapPlace> all;
 };
 
 }  // namespace server

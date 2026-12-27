@@ -1,0 +1,35 @@
+{
+  "wants": {
+    "id": "emerald",
+    "count": 2
+  },
+  "gives": "iron_sword",
+  "given_item_modifier": [
+    {
+      "type": "set_enchantments",
+      "enchantments": {
+        "sharpness": 3,
+        "looting": 1
+      }
+    },
+    {
+      "type": "filtered",
+      "item_filter": {
+        "predicates": {
+          "minecraft:enchantments": [
+            {
+              "enchantments": "sharpness",
+              "levels": {
+                "min": 3
+              }
+            }
+          ]
+        }
+      },
+      "on_pass": {
+        "type": "set_damage",
+        "damage": 0.5
+      }
+    }
+  ]
+}

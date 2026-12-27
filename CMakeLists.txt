@@ -398,6 +398,7 @@ set(MC_GAME_SOURCES
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
   src/server/items/merchant_menu.cpp
+  src/server/items/trade_stock.cpp
   src/server/items/trades.cpp
 )
 # The mobs of a family have a file or two each (docs/conventions/mob-ai.md, "A class's hooks"): whatever is there is built, and
@@ -785,7 +786,7 @@ if(MC_TESTS)
     # (A class of these derives from one of the server's with functions of its own in a .cpp: that is built without RTTI, and there
     # is no type information of it to point to.)
     set_source_files_properties(tests/unit/item_command_test.cpp tests/unit/commands/loot_test.cpp  # (loot_world.hpp)
-      tests/unit/packs/advancements_test.cpp
+      tests/unit/packs/advancements_test.cpp tests/unit/packs/trades_test.cpp
       PROPERTIES COMPILE_OPTIONS -fno-rtti SKIP_PRECOMPILE_HEADERS ON)
     mc_needs_generated(unit_tests)
     mc_lto_cache(unit_tests)

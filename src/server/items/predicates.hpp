@@ -35,6 +35,12 @@ struct Library;
 struct LootLevel;
 struct LootWork;
 
+// A tag that somebody read has named, and what was in it then: for who has to know when it is another.
+struct TagRead {
+    std::string registry, name;  // both in full: "minecraft:item", "minecraft:planks"
+    std::vector<u32> members;
+};
+
 // What reads one of these, or anything else of a loot table (loot_context.hpp has the rest of the readers). False from any of
 // them: `why` says what is wrong, in words of our own (vanilla's are DataFixerUpper's).
 struct LootReading {
@@ -45,6 +51,8 @@ struct LootReading {
     // How deep one lies in another: vanilla goes as deep as its stack. (A tag that was typed is bounded before it is read.)
     static constexpr u32 kDeepest = 160;
     u32 depth = 0;
+    // Where every tag that is named goes, each once; null: nobody asks.
+    std::vector<TagRead>* tags = nullptr;
 
     bool no(std::string text) {
         why = std::move(text);
