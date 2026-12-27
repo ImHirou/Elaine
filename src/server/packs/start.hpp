@@ -4,17 +4,15 @@
 //
 // Vanilla reads what packs hold at two moments, and so does this server:
 //
-//   once      ahead of the world: the registries a world is made of and everything a client is told of as it logs in - biomes and
-//   what
-//             generates them, dimensions, enchantments, damage types, variants, trims, dialogs, tests... A `/reload` does not
-//             touch them: read_once.
-//   anew      behind it, and again with every `/reload`: recipes, advancements, loot tables, predicates, the tags of every
-//   registry,
-//             functions, templates: read_first here, the keeper's worker later (server/packs/keeper.cpp) - both by read_library.
+//   once      the registries a world is made of and everything a client is told of as it logs in - biomes and what generates
+//             them, dimensions, enchantments, damage types, variants, trims, dialogs, tests... A `/reload` does not touch them.
+//   anew      with the start, and again with every `/reload`: recipes, advancements, loot tables, predicates, the tags of every
+//             registry, functions, templates: by read_library, here and on the keeper's worker (server/packs/keeper.cpp).
 //
-// Both ask one view of the packs (`WorldInfo::packs.resources`), which is laid once, in find_packs, and let go of when the second
-// is over. **Where no pack is on but the program's own there is none**: what that holds is the server's tables, and nobody looks
-// at a file of it - neither of the two moments costs anything then.
+// As it starts both come ahead of the world, one behind the other (read_packs), and ask one view of the packs
+// (`WorldInfo::packs.resources`), which is laid once, in find_packs, and let go of when they are done: so a pack that is refused
+// is in neither. **Where no pack is on but the program's own there is none**: what that holds is the server's tables, and nobody
+// looks at a file of it - neither of the two moments costs anything then.
 //
 // All of it is the thread's that opens the world, before any other is there.
 #pragma once
@@ -40,16 +38,13 @@ namespace packs {
 // that was switched off would be on again.
 bool find_packs(const Settings& s, WorldInfo& world, std::string& err);
 
-// What is read once. **Here a reader for one of those kinds is called** (server/packs/kinds.hpp: When::kOnce), with
-// `world.packs.resources` in its hand - where there are any - and the world not opened; what it makes is WorldInfo's to keep.
-// There is none yet: what the packs have of them is named in the log. False, with `err`: the server does not start (vanilla:
-// "Failed to load datapacks, can't proceed with server load").
-bool read_once(WorldInfo& world, std::string& err);
-
-// What a `/reload` reads, for the first time: `world.packs.library`. A loot table, a predicate or a modifier that is wrong is
-// left out, and so is a pack that is more than is read of any; the log says so (vanilla does not start with the one, and may not
-// come to an end with the other). `commands`: Game::fill_commands.
-void read_first(WorldInfo& world, void (*commands)(cmd::Registry&));
+// WorldLoader.load, but for what is there already: gives numbers to what the packs add to a registry (`world.kept.numbers`;
+// Once::numbered says that some are new), reads what is read once (`world.once`) and what a `/reload` reads
+// (`world.packs.library`), by the readers of server/packs/kinds.hpp, and lets go of `world.packs.resources`. The world is not
+// opened yet. What is wrong is left out and the log says so - vanilla does not start then -, and so is a pack that is more than
+// is read of any. But of what a world is made of nothing may be wrong: false, with `err`, and the server does not start.
+// `commands`: Game::fill_commands. On a thread that has a store for stacks.
+bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string& err);
 
 }  // namespace packs
 }  // namespace server

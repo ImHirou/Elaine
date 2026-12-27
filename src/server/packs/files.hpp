@@ -50,9 +50,11 @@ class PackFiles {
     void open_folder(std::string root);
     // False, with `why`: it is no archive that can be read (java.util.zip.ZipFile's constructor throws).
     bool open_archive(const std::string& path, Allowance& may, std::string& why);
-    // The jar's own data pack. (It has no pack.mcmeta here: what that says is built_in's, repository.cpp.)
-    void open_own();
-    const OwnPack* own() const { return own_.get(); }  // null: it is another
+    // The jar's own data pack, and in it those of its kinds that `jars` says yes of (null: all). (It has no pack.mcmeta here:
+    // what that says is built_in's, repository.cpp.)
+    void open_own(bool (*jars)(std::string_view folder));
+    const OwnPack* own() const { return own_.get(); }           // null: it is another
+    bool has_of_own(u32 kind) const { return own_has_[kind]; }  // ...by the place among its kinds
 
     // Every file whose path begins with `under` ("data/"), sorted by its path, appended. What cannot be looked at is named in
     // `why`, and the rest is there.
@@ -74,6 +76,7 @@ class PackFiles {
     u64 begins_ = 0;               // where in the file the archive begins: something else may stand ahead of it
     std::vector<PackFile> files_;  // of an archive, sorted by path, each once
     std::unique_ptr<OwnPack> own_;
+    std::vector<bool> own_has_;
 };
 
 }  // namespace server::packs

@@ -282,7 +282,7 @@ bool Game::hatch_chick(double x, double y, double z, float yaw, const ItemStack&
     if (const item::Patches::Found f = item::effective(egg, gen::component::kChickenVariant);
         f.state == item::Patches::State::kSet) {
         Reader r(f.value.data(), f.value.size());
-        if (const u32 variant = r.varint(); r.ok && variant < reg::chicken_variant::kCount) {
+        if (const u32 variant = r.varint(); r.ok && reg::chicken_variant::has(variant)) {
             ents_.make_cold(row).variant = static_cast<u8>(variant + 1);
             // (SynchedEntityData.set: told where it is another than the one a chicken is made with.)
             if (variant != reg::chicken_variant::kTemperate) ents_.dirty[row] |= 1u << ed::chicken::kVariant;

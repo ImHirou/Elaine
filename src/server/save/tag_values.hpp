@@ -65,13 +65,13 @@ inline i32 dye_or(nbt::Tag in, std::string_view key, i32 fallback) {
 // An entry of a registry by its name (Identifier.CODEC, ResourceKey.codec: `ids` - "minecraft:" where no
 // namespace is said) or a constant of an enum by its (StringRepresentable): 1 + its index, 0 where the tag has none
 // that is one - a reader's empty Optional.
-inline u8 named_entry(nbt::Tag in, std::string_view key, std::span<const std::string_view> names, bool ids) {
+inline u16 named_entry(nbt::Tag in, std::string_view key, std::span<const std::string_view> names, bool ids) {
     const nbt::Tag t = in.get(key);
     if (t.type != nbt::kString) return 0;
     std::string id = nbt::to_utf8(t.str());
     if (ids && id.find(':') == std::string::npos) id.insert(0, "minecraft:");
     for (u32 i = 0; i < names.size(); ++i)
-        if (names[i] == id) return static_cast<u8>(i + 1);
+        if (names[i] == id) return static_cast<u16>(i + 1);
     return 0;
 }
 inline std::string_view str_or(nbt::Tag in, std::string_view key, std::string_view fallback) {

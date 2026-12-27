@@ -53,7 +53,10 @@ PackFiles::~PackFiles() {
 
 void PackFiles::open_folder(std::string root) { root_ = std::move(root); }
 
-void PackFiles::open_own() { own_ = std::make_unique<OwnPack>(); }
+void PackFiles::open_own(bool (*jars)(std::string_view folder)) {
+    own_ = std::make_unique<OwnPack>();
+    for (const OwnKind& kind : own_->kinds()) own_has_.push_back(!jars || jars(kind.folder));
+}
 
 // ZipFile.Source.initCEN: the archive's end says where the list of its files is; the list is read whole, and kept.
 bool PackFiles::open_archive(const std::string& path, Allowance& may, std::string& why) {
@@ -219,6 +222,7 @@ bool PackFiles::walk(const std::string& under, u32 deep, Allowance& may, std::ve
 void PackFiles::list(std::string_view under, Allowance& may, std::vector<PackFile>& out, std::string& why) const {
     if (own_) {
         for (u64 k = 0; k < own_->kinds().size(); ++k) {
+            if (!own_has_[k]) continue;
             const OwnKind& kind = own_->kinds()[k];
             const std::string folder = "data/minecraft/" + std::string(kind.folder) + "/";
             for (u64 f = 0; f < kind.names.size(); ++f) {

@@ -108,7 +108,7 @@ struct KeptBody {
     u32 size() const { return static_cast<u32>(lines.size()); }
     const run::Ref<KeptLine>& line(u32 i) const;
     std::string_view name() const { return called; }
-    const std::string& id() const { return library->functions[function].id; }  // CommandFunction.id
+    const std::string& id() const { return library->functions->all[function].id; }  // CommandFunction.id
     void clear();
 };
 

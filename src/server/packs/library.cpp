@@ -8,7 +8,7 @@ namespace server::packs {
 namespace {
 
 template <class T>
-const T* named(const std::vector<T>& all, std::string_view id) {
+const T* by_name(const std::vector<T>& all, std::string_view id) {
     const auto at =
         std::lower_bound(all.begin(), all.end(), id, [](const T& one, std::string_view name) { return one.id < name; });
     return at != all.end() && at->id == id ? &*at : nullptr;
@@ -16,17 +16,25 @@ const T* named(const std::vector<T>& all, std::string_view id) {
 
 }  // namespace
 
+const Function* Functions::function(std::string_view id) const { return by_name(all, id); }
+const FunctionTag* Functions::tag(std::string_view id) const { return by_name(tags, id); }
+
+const std::shared_ptr<const Functions>& Functions::none() {
+    static const std::shared_ptr<const Functions> nothing = std::make_shared<const Functions>();
+    return nothing;
+}
 const std::shared_ptr<const Loot>& Loot::none() {
     static const std::shared_ptr<const Loot> nothing = std::make_shared<const Loot>();
     return nothing;
 }
 
-const Function* Library::function(std::string_view id) const { return named(functions, id); }
-const FunctionTag* Library::function_tag(std::string_view id) const { return named(function_tags, id); }
-
-// (None of the three is read out of packs yet: they are the program's, and what a client has of them is what it would be told.
-// Whoever puts one into the Library compares it here - by what is sent of it, not by its files - and gives it `now.version` where
-// it differs; Game::Packs::tell_some tells it.)
-Parts parts_of(const Library& last, const Library&) { return last.parts; }
+// (A reader that finds what was there before hands that on: another object is something else to tell.)
+Parts parts_of(const Library& last, const Library& now) {
+    Parts parts = last.parts;
+    if (now.tags != last.tags) parts.tags = now.version;
+    if (now.recipes != last.recipes) parts.recipes = now.version;
+    if (now.advancements != last.advancements) parts.advancements = now.version;
+    return parts;
+}
 
 }  // namespace server::packs

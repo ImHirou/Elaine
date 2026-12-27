@@ -4309,10 +4309,10 @@ class Game {
     struct HungTag {
         i32 pos[3] = {0, 0, 0};  // `block_pos`
         bool has_pos = false, fixed = false;
-        u8 dir = 3;      // `Facing`, `facing`
-        u8 color = 0;    // a cushion's
-        u8 variant = 0;  // a painting's, and one; 0: the tag has none
-        i32 turn = 0;    // `ItemRotation`
+        u8 dir = 3;       // `Facing`, `facing`
+        u8 color = 0;     // a cushion's
+        u16 variant = 0;  // a painting's, and one; 0: the tag has none
+        i32 turn = 0;     // `ItemRotation`
         float drop_chance = 1.0f;
     };
     struct EntityTag {

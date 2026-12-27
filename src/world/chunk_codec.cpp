@@ -105,9 +105,9 @@ void classify(const Chunk& c, bool sky, u32 filter, u64& data, u64& empty) {
 
 // Strategy.createForBiomes: one biome is no bits; up to eight are a palette of 1, 2 or 3 bits; more
 // are the registry's ids at their full width. 64 cells in vanilla's word layout.
-constexpr u32 biome_wire_bits(u32 count) {
+u32 biome_wire_bits(u32 count) {
     const u32 bits = static_cast<u32>(std::bit_width(count - 1));
-    return bits <= 3 ? bits : static_cast<u32>(std::bit_width(proto::gen::reg::worldgen_biome::kCount - 1));
+    return bits <= 3 ? bits : static_cast<u32>(std::bit_width(proto::reg::worldgen_biome::count() - 1));
 }
 
 u8* put_biomes(u8* p, u32 biome, const BiomeSection* b) {

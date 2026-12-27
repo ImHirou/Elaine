@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What the data packs hold that a command reaches (ReloadableServerResources, ServerFunctionLibrary): one version of it, made
-// whole by whoever read the packs, shared by every game, and never changed. A reload makes another, and each game takes it over
-// (docs/conventions/data-packs.md).
+// What the data packs hold that a `/reload` reads again (ReloadableServerResources, ServerFunctionLibrary, the tags): one version
+// of it, made whole by whoever read the packs, shared by every game, and never changed. A reload makes another, and each game
+// takes it over (docs/conventions/data-packs.md).
+//
+// It is made of parts, one for each lot of files that has one reader. **A part is immutable, and one that says what it said is
+// the same object as before**: whoever has worked something out of a part keeps the part beside it and asks whether it is that
+// one still, and a client is told of what is another. A part that is null is one that no pack touches: the program's own tables
+// hold.
 //
 // Nothing in it is a thread's own: a stack's components are bytes here, never an item::PatchId.
 #pragma once
@@ -12,7 +17,13 @@
 #include <string_view>
 #include <vector>
 
+#include "base/live.hpp"
 #include "base/types.hpp"
+#include "proto/tags.hpp"
+
+namespace item {
+struct Recipes;
+}
 
 namespace server {
 
@@ -35,7 +46,22 @@ struct Function {
 // A tag of functions ("#minecraft:tick"): those it holds, in its order, each once.
 struct FunctionTag {
     std::string id;
-    std::vector<u32> functions;  // indices into Library::functions
+    std::vector<u32> functions;  // their places in Functions::all
+};
+// The functions and the tags of them. (One part: a tag knows a function by its place, and so does whoever runs one.)
+struct Functions {
+    // function-permission-level: what the lines may do. They were read with it, a macro's line is read with it when the function
+    // is called - and nobody asks again when a line runs, nor what whoever runs the function may do.
+    u8 level = 2;
+    // Each sorted by its id.
+    std::vector<Function> all;
+    std::vector<FunctionTag> tags;
+
+    // By an id in full; null: there is none.
+    const Function* function(std::string_view id) const;
+    const FunctionTag* tag(std::string_view id) const;
+
+    static const std::shared_ptr<const Functions>& none();  // no pack has any
 };
 // Something that has a name.
 template <class T>
@@ -85,23 +111,26 @@ struct Parts {
     bool operator==(const Parts&) const = default;
 };
 
-struct Templates;  // where the templates of `structure/` lie (server/packs/templates.hpp)
+struct Advancements;  // (what `advancement/` says: nobody reads it yet)
+struct Templates;     // where the templates of `structure/` lie (server/packs/templates.hpp)
 
 struct Library {
-    u32 version = 0;  // another for each that is made: whoever keeps something worked out of one compares it
-    // function-permission-level: what the lines of its functions may do. They were read with it, a macro's line is read with it
-    // when the function is called - and nobody asks again when a line runs, nor what whoever runs the function may do.
-    u8 level = 2;
-    Parts parts;
-    // Each sorted by its id.
-    std::vector<Function> functions;
-    std::vector<FunctionTag> function_tags;
-    std::shared_ptr<const Loot> loot = Loot::none();  // never null
-    std::shared_ptr<const Templates> templates;       // null: no pack touches any, and what there is is the jar's
+    u32 version = 0;  // another for each that is made: of whatever is worked out of several parts
+    std::shared_ptr<const Functions> functions = Functions::none();  // never null
+    std::shared_ptr<const Loot> loot = Loot::none();                 // never null
+    // ---- null: the program's own hold
+    std::shared_ptr<const proto::Tags> tags;  // by name (proto/tags.hpp)
+    std::shared_ptr<const item::Recipes> recipes;
+    std::shared_ptr<const Advancements> advancements;
+    std::shared_ptr<const Templates> templates;
+    // What the program's own tables come to say with these tags: the rows, and the patches that lead there. (Nobody makes any
+    // yet, and nobody puts them in place.)
+    std::shared_ptr<const base::LiveRows> tables;
 
-    // By an id in full; null: there is none.
-    const Function* function(std::string_view id) const;
-    const FunctionTag* function_tag(std::string_view id) const;
+    Parts parts;
+
+    const Function* function(std::string_view id) const { return functions->function(id); }
+    const FunctionTag* function_tag(std::string_view id) const { return functions->tag(id); }
 };
 
 // Library::parts of `now`, which comes after `last`.
