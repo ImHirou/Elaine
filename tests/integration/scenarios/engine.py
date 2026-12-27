@@ -745,11 +745,17 @@ def engine_who_runs_a_line_may_go_while_it_waits(srv: Server):
 @test()
 def engine_a_run_is_not_waited_for_when_the_server_stops(srv: Server):
     """`max_command_sequence_length` as high as it goes, and a function that calls itself: no game comes to the end of its loop, where it would read that the server
-    stops. The run looks for itself, and the log says what was not carried out."""
+    stops. The run looks for itself, and the log says what was not carried out - and so does who typed it read, ahead of being put out."""
     a = _engine_functions(srv, {"begins": ["say it begins", "function e:ever"], "ever": [ENGINE_ADDS + "1", "function e:ever"]})
     run_command(a, "gamerule minecraft:max_command_sequence_length 2147483647")
-    since = len(srv.read_log())
-    srv.console("function e:begins")
+    since, mark = len(srv.read_log()), len(a.chat)
+    a.send("chat_command", mc.mc_str("function e:begins"))
     srv.wait_log("it begins", since=since)
     assert srv.stop() == 0
     assert "the server stops, and this is not carried out to its end: e:ever" in srv.read_log()[since:]
+    try:
+        while a.recv():
+            pass
+    except ConnectionError:
+        pass
+    assert "The server stops, and this is not carried out to its end" in str(a.chat[mark:]), a.chat[mark:]
