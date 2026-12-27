@@ -24,9 +24,7 @@
           "type": "minecraft:explode",
           "attribute_to_user": true,
           "knockback_multiplier": 1.5,
-          "immune_blocks": [
-            "minecraft:stone"
-          ],
+          "immune_blocks": "minecraft:stone",
           "radius": 3,
           "block_interaction": "trigger",
           "small_particle": {

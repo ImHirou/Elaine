@@ -463,6 +463,7 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - One of the jar's own entries that a filter takes away is told to a client all the same ("Numbers").
 - An animal comes as a variant that asks for a structure only in chunks that were made since there was such a pack ("What a client is told of, kind by kind").
 - A function that an enchantment runs is run behind the packet, the tick or the command that brought it about, not in the middle of it ("What an enchantment does"); so is what that function does to the rest of the same hit.
+- Of what an enchantment does a client is told as its file has it, not as the codec would write it: a default that is written out, a list of one, a colour as three numbers. It reads the same of either.
 - What enchantments of packs ask and do has an end in a tick, and so have a blast's radius, a disk's, a throw's. Vanilla goes on for as long as they say.
 - A block is replaced where its chunk is loaded; vanilla loads it.
 - A sulfur cube blows up with no more power than 254, whatever its archetype says: vanilla's rays go on for as long as they carry.

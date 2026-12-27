@@ -32,10 +32,7 @@
             "blocks": "minecraft:grass_block"
           },
           "block_state": {
-            "type": "minecraft:simple",
-            "state": {
-              "id": "minecraft:gold_block"
-            }
+            "id": "minecraft:gold_block"
           },
           "trigger_game_event": "minecraft:block_place"
         }

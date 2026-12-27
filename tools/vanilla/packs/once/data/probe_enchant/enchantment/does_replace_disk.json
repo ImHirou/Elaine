@@ -34,10 +34,7 @@
             0
           ],
           "block_state": {
-            "type": "minecraft:simple",
-            "state": {
-              "id": "minecraft:glass"
-            }
+            "id": "minecraft:glass"
           }
         }
       }
