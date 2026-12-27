@@ -684,3 +684,65 @@ def components_a_stone_brews(srv: Server):
 def stand_fuel(a: Client, at: tuple) -> int:
     """`/data get block ... Fuel`: the brews that are left of what burns in a brewing stand."""
     return int(plain_text(said_one(a, "data get block {} {} {} Fuel".format(*at))["with"][-1]).rstrip("bsL"))
+
+
+@test(gamemode="survival")
+def components_an_adventurer_may_where_his_stack_says(srv: Server):
+    """`can_break` and `can_place_on` of a stack's own: in adventure mode Bob breaks the stone that his pickaxe names and no dirt, a log that lies
+    the way it says and no other; he puts a torch on what it names and on nothing else, empties a bucket over it, and lights TNT with what
+    may break it. In survival nobody asks."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = {"block_changed_ack", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    seq = iter(range(1, 200))
+    run_command(a, "gamemode adventure Bob")
+
+    def is_there(block: str, at: tuple) -> bool:
+        return said_one(a, "execute if block {} {} {} {}".format(*at, block)) == tr("commands.execute.conditional.pass")
+
+    def breaks(block: str, tool: str) -> bool:
+        run_command(a, f"setblock {x} {y} {z} {block}")
+        _bob_gets(a, b, f"{tool}")
+        dig(b, (x, y, z), seq=next(seq))
+        settle(a, b, ticks=4)
+        gone = is_there("air", (x, y, z))
+        dig(b, (x, y, z), seq=next(seq), action=1)
+        run_command(a, f"setblock {x} {y} {z} air")
+        run_command(a, "kill @e[type=item]")
+        return gone
+    fast = "tool={rules:[],default_mining_speed:10000}"
+    assert breaks("stone", f"stick[{fast},can_break={{blocks:stone}}]") and not breaks("dirt", f"stick[{fast},can_break={{blocks:stone}}]")
+    assert not breaks("stone", f"stick[{fast}]") and not breaks("stone", f"stick[{fast},can_place_on={{blocks:stone}}]")
+    log = f"stick[{fast},can_break=[{{blocks:dirt}},{{blocks:'#logs',state:{{axis:x}}}}]]"
+    assert breaks("oak_log[axis=x]", log) and not breaks("oak_log[axis=y]", log) and breaks("dirt", log)
+
+    def puts(what: str, on: str, block: str, look: bool = False) -> bool:
+        run_command(a, f"setblock {x} {y - 1} {z} {on}")
+        _bob_gets(a, b, what)
+        if look:
+            run_command(a, f"tp Bob {x + 0.5} {y + 1} {z + 0.5} 0 90")
+            settle(a, b, ticks=2)
+            use(b, next(seq), 0.0, 90.0)
+        else:
+            click(b, (x, y - 1, z), 1, seq=next(seq))
+        settle(a, b, ticks=3)
+        there = is_there(block, (x, y, z))
+        run_command(a, f"setblock {x} {y} {z} air")
+        run_command(a, f"setblock {x} {y - 1} {z} grass_block")
+        return there
+    torch = "torch[can_place_on={blocks:gold_block}]"
+    assert puts(torch, "gold_block", "torch") and not puts(torch, "stone", "torch") and not puts("torch", "gold_block", "torch")
+    lit = "flint_and_steel[can_place_on={blocks:gold_block},can_break={blocks:tnt}]"
+    run_command(a, "gamerule tnt_explodes true")
+    for tool, gone in (("flint_and_steel[can_place_on={blocks:tnt}]", False), (lit, True)):
+        run_command(a, f"setblock {x} {y} {z + 3} tnt")
+        _bob_gets(a, b, tool)
+        click(b, (x, y, z + 3), 1, seq=next(seq))
+        settle(a, b, ticks=3)
+        assert is_there("air", (x, y, z + 3)) == gone, tool
+        run_command(a, "kill @e[type=tnt]")
+        run_command(a, f"setblock {x} {y} {z + 3} air")
+    bucket = "water_bucket[can_place_on={blocks:gold_block}]"
+    assert puts(bucket, "gold_block", "water", True) and not puts(bucket, "stone", "water", True)
+    run_command(a, "gamemode survival Bob")
+    assert puts("torch", "stone", "torch")

@@ -1414,7 +1414,7 @@ class Game {
                    double at[3]);
     static float shot_margin(const Shot& s);
     bool shot_deflected(u32 slot, u32 target);
-    bool shot_may_break(u32 slot);
+    bool shot_may_break(u32 slot, proto::BlockPos pos);
     bool shot_may_interact(u32 slot, proto::BlockPos pos);
     void deflect_shot(u32 slot, double power);
     void deflect_shot(u32 slot, const double (&power)[3]);  // ...an axis its own
@@ -3689,6 +3689,9 @@ class Game {
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
     void add_cooldown(u32 pi, const ItemStack& stack, i32 ticks);
+    // Player.blockActionRestricted, mayUseItemAt: who may not build does so all the same where his stack names the block.
+    bool action_restricted(u32 pi, proto::BlockPos pos);
+    bool may_use_at(u32 pi, proto::BlockPos at, u32 face, const ItemStack& held);
     void end_cooldown(u32 pi, usize at);
     // Consumable.startConsuming, by who may eat it: begun on - or, of what takes no time, had: which is paid for as so many times
     // the bytes of its components, for there is no end to how often it is done in a tick.

@@ -668,6 +668,14 @@ def acting_cases() -> list[tuple]:
     # ---- brewing_fuel: for how many brews, how fast
     add("brewing fuel", "kBrewingFuel", b"\x01" + struct.pack(">i", 3) + b"\x01" + f32(4))
     add("brewing fuel: by names", "kBrewingFuel", b"\x00" + utf8("minecraft:brewing/uses_default") + b"\x00" + utf8("probe:nothing"))
+    # ---- can_break, can_place_on: block predicates - blocks, properties, a tag, components, tests of some
+    stone_alone = b"\x01" + varint(2) + varint(1) + b"\x00\x00\x00\x00"
+    for name in ("Break", "PlaceOn"):
+        add(f"can {name}: a stone", f"kCan{name}", varint(1) + stone_alone)
+        add(f"can {name}: a tag and a property, and a range", f"kCan{name}", varint(2) + b"\x01" + varint(0) + utf8("minecraft:logs") + b"\x01" + varint(1) + utf8("axis") + b"\x01" + utf8("x") + b"\x00\x00\x00"
+            + b"\x00\x01" + varint(1) + utf8("age") + b"\x00\x01" + utf8("2") + b"\x00\x00\x00\x00")
+        add(f"can {name}: nothing", f"kCan{name}", varint(0))
+        add(f"can {name}: anything", f"kCan{name}", varint(1) + b"\x00\x00\x00\x00\x00")
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

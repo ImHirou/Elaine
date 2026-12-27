@@ -1188,4 +1188,49 @@ TEST(PatchedFuel, HowManyBrewsAndHowFast) {
     EXPECT_EQ(item::brewing_fuel(stack("{id:blaze_powder,components:{rarity:epic}}")), 20u);
 }
 
+// ---------------------------------------------------------------------------- can_break, can_place_on
+
+TEST(PatchedAdventure, WhichBlocks) {
+    const u32 stone = block_named("minecraft:stone"), log = block_named("minecraft:oak_log");
+    const Bytes nothing_else = {0, 0};  // no components as they are, no tests of some
+    // Blocks alone; blocks and a property as it is; a property between two; a tag; a component.
+    const Bytes blocks = Bytes{1} + vi(2) + vi(stone) + Bytes{0, 0} + nothing_else;
+    const Bytes exact =
+        Bytes{1} + vi(2) + vi(log) + Bytes{1} + vi(1) + str("axis") + Bytes{1} + str("x") + Bytes{0} + nothing_else;
+    const Bytes ranged = Bytes{0, 1} + vi(1) + str("age") + Bytes{0, 1} + str("2") + Bytes{0} + Bytes{0} + nothing_else;
+    const Bytes tagged = Bytes{0, 0, 1} + Bytes{10, 1, 0, 1, 'a', 5, 0} + nothing_else;
+    const Bytes with = Bytes{0, 0, 0} + vi(1) + vi(comp::kDamage) + vi(3) + vi(0);
+    for (const u32 type : {comp::kCanBreak, comp::kCanPlaceOn}) {
+        const Bytes all = vi(5) + blocks + exact + ranged + tagged + with;
+        expect_kept(type, all, all);
+        expect_kept(type, vi(1) + blocks, vi(1) + blocks);
+        EXPECT_EQ(kept(type, vi(0)).verdict, Verdict::kMalformed) << "nonEmptyList";
+        EXPECT_EQ(kept(type, vi(2) + blocks).verdict, Verdict::kMalformed);
+        EXPECT_EQ(kept(type, vi(1) + Bytes{1} + vi(2) + vi(world::state::kBlockCount) + Bytes{0, 0} + nothing_else).verdict,
+                  Verdict::kMalformed);
+        // A test of a component (DataComponentPredicate) is not read; nor is what is longer than anybody means.
+        EXPECT_EQ(kept(type, vi(1) + Bytes{0, 0, 0, 0} + vi(1) + vi(0)).verdict, Verdict::kUnsupported);
+        Bytes many = vi(4000);
+        for (u32 i = 0; i < 4000; ++i) many = many + Bytes{0, 0, 0, 0, 0};
+        EXPECT_EQ(kept(type, many).verdict, Verdict::kUnsupported);
+        // One in a component of one, and so on: to an end (kMaxPatchDepth), whatever stack there is to go down.
+        Bytes deep = blocks;
+        for (u32 i = 0; i < 3000; ++i) deep = Bytes{0, 0, 0} + vi(1) + vi(type) + vi(1) + deep + vi(0);
+        EXPECT_NE(kept(type, vi(1) + deep).verdict, Verdict::kOk);
+    }
+    EXPECT_EQ(through(comp::kCanBreak, "{blocks:stone}"), "{blocks:\"minecraft:stone\"}");
+    EXPECT_EQ(through(comp::kCanBreak, "[{blocks:stone}]"), "{blocks:\"minecraft:stone\"}");
+    EXPECT_EQ(through(comp::kCanBreak, "{}"), "{}");
+    EXPECT_EQ(through(comp::kCanBreak,
+                      "[{blocks:\"#logs\",state:{axis:x}},{state:{age:{min:\"2\"}},nbt:{a:5b},components:{damage:3}}]"),
+              "[{blocks:\"#minecraft:logs\",state:{axis:\"x\"}},{components:{\"minecraft:damage\":3},nbt:{a:5b},state:{age:{min:"
+              "\"2\"}}}]");
+    EXPECT_EQ(through(comp::kCanBreak, "{nbt:\"{a:5b}\"}"), "{nbt:{a:5b}}");
+    EXPECT_EQ(through(comp::kCanBreak, "{predicates:{damage:{}}}"), "unsupported");
+    for (const char* wrong :
+         {"[]", "{blocks:nothing_there}", "{state:{axis:5}}", "{state:3}", "{components:{nothing:1}}", "stone", "[stone]"})
+        EXPECT_EQ(through(comp::kCanBreak, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kCanPlaceOn, "{blocks:\"#logs\",state:{axis:x}}"), 0xe768ec7fu);
+}
+
 }  // namespace

@@ -21,6 +21,7 @@
 #include "item/using.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/records/criteria.hpp"
 #include "server/viewers.hpp"
 #include "world/chunk_codec.hpp"
@@ -324,11 +325,12 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             item_took_ ? Criteria::item_used_on_block(*this, pi, pos, held) : Criteria::default_block_use(*this, pi, pos);
         // ...then the item's useOn: of a block item BlockItem.place, of an egg SpawnEggItem.useOn,
         // of a honeycomb its own - and of any other Item.useOn, which asks the stack's transformer.
-        // ItemStack.useOn: not of who may not build - an adventurer, a spectator (no stack has a
-        // can_place_on here). What was used is used up (ItemStack.consume, in each of them) and a
+        // ItemStack.useOn: not of who may not build - an adventurer, a spectator -, but on what his stack's
+        // CAN_PLACE_ON names. What was used is used up (ItemStack.consume, in each of them) and a
         // tool wears (hurtAndBreak: the axe) - but for a creative player. Nothing of a stack on its
         // cooldown: "if (itemStack.isEmpty() || player.getCooldowns().isOnCooldown(itemStack)) return PASS".
-        if (used == Used::kPass && !unknown && !held.empty() && !on_cooldown(p, held) && p.may_build()) {
+        if (used == Used::kPass && !unknown && !held.empty() && !on_cooldown(p, held) &&
+            (LIKELY(p.may_build()) || (!p.spectator() && Tables::names_block(*this, held, item::component::kCanPlaceOn, pos)))) {
             if (held.info().kind == gen::item_kind::kSpawnEgg) {
                 used = use_spawn_egg(pi, u, held);
                 if (used != Used::kPass) consume(pi, u.hand);
@@ -601,9 +603,8 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         dirty_[pi] |= kEquipDirty;
         return;
     }
-    // (A bucket and an egg both ask Player.mayUseItemAt of what they look at,
-    // and FAIL: who may not build uses neither.)
-    if (!p.may_build()) return;
+    // (A bucket and an egg both ask Player.mayUseItemAt of what they look at, and FAIL. What is put on water asks nobody:
+    // PlaceOnWaterBlockItem.use is no ItemStack.useOn.)
     const Used used = kind == gen::item_kind::kBucket         ? use_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kMobBucket    ? use_mob_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kSpawnEgg     ? use_spawn_egg(pi, held)

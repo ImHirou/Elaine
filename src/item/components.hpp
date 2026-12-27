@@ -264,6 +264,9 @@ inline constexpr u32 kPlaySound = 4;
 inline constexpr u32 kMostReductionBytes = 8u << 10;
 // SwingAnimationType by its id.
 inline constexpr std::string_view kSwings[] = {"none", "whack", "stab"};
+// CAN_BREAK, CAN_PLACE_ON: so many bytes of block predicates are read, more are no component here. An adventurer who holds one
+// has them asked with every block he begins to break and every click.
+inline constexpr u32 kMostPredicateBytes = 16u << 10;
 // The most bytes that the rules of a tool may take in a stack that is kept: whoever digs with one has them compared with every
 // tick (item/tool.cpp). Twenty rules that name every block one by one are within it.
 inline constexpr u32 kMostToolBytes = 64u << 10;

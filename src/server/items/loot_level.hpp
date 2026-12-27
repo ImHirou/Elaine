@@ -110,6 +110,10 @@ struct Game::Tables {
     static i32 resolved(Game& g, const item::Resolvable& n, proto::BlockPos pos, world::BlockState state, i32 otherwise);
     static float resolved(Game& g, const item::Resolvable& n, proto::BlockPos pos, world::BlockState state, float otherwise);
 
+    // ItemStack.canBreakBlockInAdventureMode, canPlaceOnBlockInAdventureMode (`type`: CAN_BREAK, CAN_PLACE_ON): does what the
+    // stack says name the block at `pos`? (No item says so of itself.)
+    static bool names_block(Game& g, const ItemStack& stack, u32 type, proto::BlockPos pos);
+
     // ---- where the game draws
     // Is any of the jar's tables another with the packs this game has?
     static bool any_changed(Game& g) { return UNLIKELY(!g.library_->loot->tables_changed.empty()); }

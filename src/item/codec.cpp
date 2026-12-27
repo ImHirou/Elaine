@@ -1119,6 +1119,95 @@ constexpr struct {
 } kReaches[] = {{"min_reach", 0.0f},          {"max_reach", 3.0f},     {"min_creative_reach", 0.0f},
                 {"max_creative_reach", 5.0f}, {"hitbox_margin", 0.3f}, {"mob_factor", 1.0f}};
 
+// AdventureModePredicate.CODEC (ExtraCodecs.compactListCodec): one BlockPredicate, or a list of some.
+Verdict block_predicate_from(Tag t, Out& out) {
+    if (t.type != nbt::kCompound) return kBad;
+    const Tag state = t.get("state"), components = t.get("components"), tests = t.get("predicates");
+    if (const Verdict v = maybe(t.get("blocks"), out,
+                                [](Tag of, Out& to) { return holders_from(of, to, "minecraft:block", world::find_block); });
+        v != kOk)
+        return v;
+    const Verdict properties = maybe(state, out, [](Tag all, Out& to) {
+        if (all.type != nbt::kCompound) return kBad;
+        return all_of(all.entries(), to, [](Tag e, Out& one) {  // Codec.unboundedMap
+            one.str(nbt::to_utf8(e.name()));
+            std::string value;
+            const bool exact = as_string(e, value);
+            one.u8v(exact);
+            if (exact) {
+                one.str(value);
+                return kOk;
+            }
+            if (e.type != nbt::kCompound) return kBad;
+            for (const char* const end : {"min", "max"}) {
+                const Verdict v = maybe(e.get(end), one, [](Tag limit, Out& at) {
+                    std::string text;
+                    if (!as_string(limit, text)) return kBad;
+                    at.str(text);
+                    return kOk;
+                });
+                if (v != kOk) return v;
+            }
+            return kOk;
+        });
+    });
+    if (properties != kOk) return properties;
+    if (const Verdict v = maybe(t.get("nbt"), out, [](Tag tag, Out& to) { return from(component::kCustomData, tag, to); });
+        v != kOk)
+        return v;  // TagParser.LENIENT_CODEC
+    if (components && components.type != nbt::kCompound) return kBad;
+    if (components && components.size() != 0 && patch_depth == kMaxPatchDepth) return kNotRead;
+    if (tests && tests.type != nbt::kCompound) return kBad;
+    if (tests && tests.size() != 0) return kNotRead;
+    const InPatch deeper;
+    if (!components) {
+        out.varint(0);
+    } else if (const Verdict v = all_of(components.entries(), out,
+                                        [](Tag e, Out& to) {
+                                            const u32 type = find_component(nbt::to_utf8(e.name()));
+                                            if (type == kNoComponent || transient(type)) return kBad;
+                                            to.varint(type);
+                                            return from(type, e, to);
+                                        });
+               v != kOk) {
+        return v;
+    }
+    out.varint(0);  // (tests)
+    return kOk;
+}
+// ...the entries of one, into the compound that is open.
+void block_predicate_to(Reader& in, nbt::Writer& w) {
+    if (in.u8v()) holders_to(in, w, "blocks", world::block_name);
+    if (in.u8v()) {
+        w.begin_compound("state");
+        for (u32 n = in.varint(); n > 0; --n) {
+            const std::string name(take_str(in));
+            if (in.u8v()) {
+                w.put_string(name, take_str(in));
+                continue;
+            }
+            w.begin_compound(name);
+            for (const char* const end : {"min", "max"})
+                if (in.u8v()) w.put_string(end, take_str(in));
+            w.end_compound();
+        }
+        w.end_compound();
+    }
+    if (in.u8v()) {
+        const Stored t = take_tag(in);
+        w.put_raw("nbt", passed_on(t.type), t.payload);
+    }
+    if (const u32 n = in.varint()) {
+        w.begin_compound("components");
+        for (u32 i = 0; i < n; ++i) {
+            const u32 type = in.varint();
+            to(type, in, w, component::kNames[type]);
+        }
+        w.end_compound();
+    }
+    in.varint();  // (no tests: t_block_predicates)
+}
+
 Verdict from(u32 type, Tag t, Out& out) {
     if (const u32 registry = registry_of(type); registry != kNoRegistry || type == component::kVillagerVariant) {
         u32 id;
@@ -1483,6 +1572,14 @@ Verdict from(u32 type, Tag t, Out& out) {
                            resolvable_from(t.get("speed_multiplier"), false, out)
                        ? kOk
                        : kBad;
+        case component::kCanBreak:
+        case component::kCanPlaceOn: {
+            if (t.type == nbt::kCompound) {
+                out.varint(1);
+                return block_predicate_from(t, out);
+            }
+            return t.collection() ? all_of(t.elements(), out, [](Tag e, Out& to) { return block_predicate_from(e, to); }) : kBad;
+        }
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -2142,6 +2239,19 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             resolvable_to(in, w, "speed_multiplier", false);
             w.end_compound();
             break;
+        case component::kCanBreak:
+        case component::kCanPlaceOn: {
+            const u32 n = in.varint();
+            if (n == 1)
+                w.begin_compound(name);
+            else
+                w.begin_list(name, nbt::kCompound, n);
+            for (u32 i = 0; i < n; ++i) {
+                block_predicate_to(in, w);
+                w.end_compound();
+            }
+            break;
+        }
         case component::kWeapon:
             w.begin_compound(name);
             if (const i32 wear = static_cast<i32>(in.varint()); wear != 1) w.put_int("item_damage_per_attack", wear);

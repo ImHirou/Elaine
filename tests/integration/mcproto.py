@@ -2582,6 +2582,21 @@ def _resolvable(value):            # ResolvableInt, ResolvableFloat: a number, o
     return lambda r: value(r) if r.bool() else r.str()
 
 
+def _block_predicate(r: Reader) -> tuple:
+    """BlockPredicate.STREAM_CODEC: blocks, properties, a part of a tag, components as they are. (Of tests of components there are none here.)"""
+    def limit():
+        return r.str() if r.bool() else None
+    blocks = _holder_set(r) if r.bool() else None
+    state = {r.str(): r.str() if r.bool() else (limit(), limit()) for _ in range(r.varint())} if r.bool() else None
+    tag = r.nbt() if r.bool() else None
+    exact = {}
+    for _ in range(r.varint()):
+        name = _COMPONENT_NAME[r.varint()]
+        exact[name] = COMPONENT_READERS[name](r)
+    assert r.varint() == 0, "tests of components"
+    return blocks, state, tag, exact
+
+
 def _optional(r: Reader, value):
     """ByteBufCodecs.optional: a flag, and the value where it is set."""
     return value(r) if r.bool() else None
@@ -2644,6 +2659,8 @@ COMPONENT_READERS = {
     "kCompostable": _resolvable(Reader.i32),
     "kCookingFuel": lambda r: (_resolvable(Reader.i32)(r), _resolvable(Reader.f32)(r)),
     "kBrewingFuel": lambda r: (_resolvable(Reader.i32)(r), _resolvable(Reader.f32)(r)),
+    "kCanBreak": lambda r: [_block_predicate(r) for _ in range(r.varint())],
+    "kCanPlaceOn": lambda r: [_block_predicate(r) for _ in range(r.varint())],
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

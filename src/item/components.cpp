@@ -1006,6 +1006,58 @@ Verdict t_compound(Reader& in, Out& out, bool or_snbt = false, std::string_view 
 // ByteBufCodecs.registry, which is Registry.byIdOrThrow - and the registry of entity types is a
 // DefaultedRegistry: an id it does not have is not an error there but its default, the pig.
 // (Block entity types have no default. Nor does holderRegistry ever give one: see t_registry_id.)
+// AdventureModePredicate.STREAM_CODEC: block predicates (P a list that is not empty) - BlockPredicate: perhaps the blocks,
+// perhaps what of their properties (StatePropertiesPredicate: each by its name, a value or the least and the most of it), perhaps
+// a tag that is a part of the block entity's, and components (DataComponentMatchers): some as they are, and tests of some, which
+// are not read.
+Verdict t_block_predicates(Reader& in, Out& out) {
+    u32 n;
+    if (!read_count(in, INT32_MAX, n) || n == 0) return Verdict::kMalformed;
+    const u32 at = out.b.len;
+    out.varint(n);
+    const auto text = [&] { return t_string(in, out); };
+    for (u32 i = 0; i < n; ++i) {
+        if (const Verdict v =
+                t_optional(in, out, [&] { return t_holder_set(in, out, "minecraft:block", world::state::kBlockCount); });
+            v != Verdict::kOk)
+            return v;
+        const auto properties = [&] {
+            u32 count;
+            if (!read_count(in, INT32_MAX, count)) return Verdict::kMalformed;
+            out.varint(count);
+            for (u32 k = 0; k < count; ++k) {
+                if (const Verdict v = text(); v != Verdict::kOk) return v;
+                const bool exact = in.u8v() != 0;  // ByteBufCodecs.either
+                if (!in.ok) return Verdict::kMalformed;
+                out.u8v(exact);
+                for (u32 end = 0; end < (exact ? 1u : 2u); ++end)
+                    if (const Verdict v = exact ? text() : t_optional(in, out, text); v != Verdict::kOk) return v;
+            }
+            return Verdict::kOk;
+        };
+        if (const Verdict v = t_optional(in, out, properties); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional(in, out, [&] { return t_compound(in, out); }); v != Verdict::kOk) return v;
+        u32 components, tests;
+        if (!read_count(in, INT32_MAX, components)) return Verdict::kMalformed;
+        if (components != 0 && patch_depth == kMaxPatchDepth) return Verdict::kUnsupported;
+        out.varint(components);
+        {
+            const InPatch deeper;
+            for (u32 k = 0; k < components; ++k) {  // TypedDataComponent.STREAM_CODEC
+                const u32 type = in.varint();
+                if (!in.ok || type >= component::kCount) return Verdict::kMalformed;
+                out.varint(type);
+                if (const Verdict v = transcode(type, in, out); v != Verdict::kOk) return v;
+            }
+        }
+        if (!read_count(in, 64, tests)) return Verdict::kMalformed;
+        if (tests != 0) return Verdict::kUnsupported;  // (DataComponentPredicate: a codec for each kind)
+        out.varint(0);
+        if (out.b.len - at > kMostPredicateBytes) return Verdict::kUnsupported;
+    }
+    return Verdict::kOk;
+}
+
 constexpr u32 kNoDefault = ~0u;
 Verdict t_typed_data(Reader& in, Out& out, u32 types, u32 fallback) {
     const u32 id = in.varint();
@@ -1201,6 +1253,8 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kCookingFuel:  // CookingFuel.STREAM_CODEC: how long it burns, and how fast it cooks by that
             if (const Verdict v = t_resolvable(in, out); v != Verdict::kOk) return v;
             return t_resolvable(in, out);
+        case component::kCanBreak:
+        case component::kCanPlaceOn: return t_block_predicates(in, out);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning", "components_brewed"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning", "components_brewed", "components_allowed"}
 
 
 class Bench:
@@ -807,8 +807,50 @@ def brewed(p) -> list:
     return out
 
 
+def allowed(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+    fast = "tool={rules:[],default_mining_speed:10000}"
+
+    def there(at: tuple) -> list:
+        return [b for b in ("air", "stone", "dirt", "oak_log", "chest", "tnt", "torch", "water", "lily_pad", "gold_block") if any("conditional.pass" in str(m) for m in p.said(p.a, "execute if block {} {} {} {}".format(*at, b)))]
+    for mode in ("adventure", "spectator", "survival"):
+        p.console(f"gamemode {mode} {p.b.name}")
+        for block, says in (("stone", "can_break={blocks:stone}"), ("dirt", "can_break={blocks:stone}"), ("stone", "can_break={}"), ("stone", "can_place_on={blocks:stone}"), ("oak_log[axis=x]", "can_break={blocks:'#logs',state:{axis:x}}"),
+                            ("oak_log[axis=y]", "can_break={blocks:'#logs',state:{axis:x}}"), ("chest{Items:[{Slot:0b,id:'minecraft:stone',count:1}]}", "can_break={nbt:{Items:[{id:'minecraft:stone'}]}}"),
+                            ("chest", "can_break={nbt:{Items:[{id:'minecraft:stone'}]}}"), ("chest", "can_break={blocks:chest,components:{custom_name:x}}"), ("dirt", "can_break=[{blocks:stone},{blocks:dirt}]")):
+            p.console(f"setblock {x} {y} {z} {block}")
+            h.hold(f"stick[{fast},{says}]")
+            h.seq += 1
+            facts = h.facts(lambda: p.b.send("player_action", mc.varint(0) + mc.pack_block_pos(x, y, z) + bytes([1]) + mc.varint(h.seq)), 3)
+            out.append((f"{mode}: {block.split('{')[0]} with {says}", {"left": there((x, y, z)), "has": facts["has"]}))
+            p.b.send("player_action", mc.varint(1) + mc.pack_block_pos(x, y, z) + bytes([1]) + mc.varint(0))
+            p.console(f"setblock {x} {y} {z} air")
+            p.console("kill @e[type=item]")
+        for what, on in (("torch[can_place_on={blocks:gold_block}]", "gold_block"), ("torch[can_place_on={blocks:gold_block}]", "stone"), ("torch", "gold_block"), ("torch[can_break={blocks:gold_block}]", "gold_block")):
+            p.console(f"setblock {x} {y - 1} {z} {on}")
+            h.hold(what)
+            facts = h.facts(lambda: h.use_on((x, y - 1, z)), 2)
+            out.append((f"{mode}: {what} on {on}", {"there": there((x, y, z)), "has": facts["has"]}))
+            p.console(f"setblock {x} {y} {z} air")
+        for says in ("can_place_on={blocks:tnt}", "can_break={blocks:tnt}"):
+            p.console(f"setblock {x} {y} {z} tnt")
+            h.hold(f"flint_and_steel[{says}]")
+            facts = h.facts(lambda: h.use_on((x, y, z)), 2)
+            out.append((f"{mode}: TNT, {says}", {"there": there((x, y, z)), "has": facts["has"], "A hears": facts["A hears"]}))
+            p.console("kill @e[type=tnt]")
+            p.console(f"setblock {x} {y} {z} air")
+        p.console(f"setblock {x} {y - 1} {z} grass_block")
+    p.console(f"gamemode survival {p.b.name}")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed, "components_allowed": allowed}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")
