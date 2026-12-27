@@ -164,4 +164,5 @@ def a_structure_is_known_by_its_name_without_a_pack(srv: Server):
     a = _packs_op(srv)
     asks = 'execute if predicate {{type:location_check,predicate:{{structures:"{}"}}}}'
     assert said_one(a, asks.format("minecraft:fortress")) == failure(tr("commands.execute.conditional.fail"))
-    assert said_one(a, asks.format("minecraft:sky_castle")) != failure(tr("commands.execute.conditional.fail"))
+    said = run_command(a, asks.format("minecraft:sky_castle"))["said"]
+    assert said[0]["extra"][0]["translate"] == "argument.resource_or_id.failed_to_parse", said
