@@ -412,8 +412,8 @@ def packs_recipes_with_a_mistake_are_not_taken():
 
 @test()
 def packs_recipes_go_with_who_changes_dimension(srv: Server):
-    """The dimensions take what a reload brings one after the other: who goes from one to the other meanwhile has its book by the numbers of
-    where it is, and knows there what it knew. (Which of the two is first is the machine's to say.)"""
+    """Who is between two dimensions as the packs change comes with a book by the numbers there were, and has it there by those there are, and
+    knows what it knew. (Which of the two is first, the switch or the crossing, is the machine's to say.)"""
     # (Those that go stand ahead of a stick in the order of the names: every number behind them is another.)
     gone = {f"x:a{i}": _pr_shapeless("emerald", "dirt", "dirt") for i in range(5)}
     _pr_pack(srv.world, "p", gone | {"x:mine": _pr_shapeless("diamond", "dirt")})
