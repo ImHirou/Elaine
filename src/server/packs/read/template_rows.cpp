@@ -74,7 +74,7 @@ void TemplateRows::find(tpl::Template& row, const std::string& id, bool of_the_j
         made.files = files_->files_of(top), made.file = top.file;
     }
     slots_.push_back(std::move(made));
-    row = {.name = row.name}, row.slot = static_cast<u32>(slots_.size());
+    row = {.name = row.name}, row.palette = static_cast<u32>(slots_.size());
     changed_ = true;
 }
 
@@ -111,7 +111,7 @@ u16 TemplateRows::word(Record& in, const std::string& text) {
 }
 
 const std::vector<std::string>& TemplateRows::pools_in(u16 row) {
-    if (const u32 slot = rows_[row].slot; slot != 0) {
+    if (const u32 slot = rows_[row].palette; rows_[row].palettes == 0 && slot != 0) {
         if (named_.size() < slots_.size()) {  // (all there are by now at once: a structure that asks for one asks for its others)
             const std::span<TemplateFile> more = std::span(slots_).subspan(named_.size());
             for (TemplateFile& f : more) f.there = true;

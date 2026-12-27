@@ -110,7 +110,8 @@ void element_jigsaws(u32 element, Pos at, u32 rotation, StartRandom& random, std
         case ElementType::kFeature:
             // One that looks down, at the feature's place: what looks up at it from below takes it.
             // (It has no name. What it looks for itself is asked by nobody: the pool it draws from is the empty one.)
-            out.push_back({.pos = at, .state = jg::kJigsawDownSouth, .pool = jg::kEmptyName, .rollable = true});
+            static constexpr TemplateJigsaw::Words kFeatures{{}, "minecraft:empty", true};
+            out.push_back({.pos = at, .state = jg::kJigsawDownSouth, .pool = jg::kEmptyName, .words = &kFeatures});
             return;
         default: return;
     }
@@ -119,8 +120,8 @@ void element_jigsaws(u32 element, Pos at, u32 rotation, StartRandom& random, std
 // JigsawBlock.canAttach
 bool can_attach(const TemplateJigsaw& source, const TemplateJigsaw& target) {
     if (front(source.state) != world::opposite(front(target.state))) return false;
-    if (!source.rollable && top(source.state) != top(target.state)) return false;
-    return !target.words || (source.target == target.name && source.words && source.words->target == target.words->name);
+    if (!source.words->rollable && top(source.state) != top(target.state)) return false;
+    return target.name == 0 || (source.target == target.name && source.words->target == target.words->name);
 }
 
 // The room there is for pieces: a box, less the boxes of what was set into it. (Shapes.joinIsNotEmpty
@@ -374,7 +375,7 @@ bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, 
         element_jigsaws(element, start, rotation, random, placer.source_jigsaws);
         bool found = false;
         for (const TemplateJigsaw& jigsaw : placer.source_jigsaws)
-            if (jigsaw.words && jigsaw.words->name == *start_name) {  // "targetJigsawId.equals(jigsaw.name())"
+            if (jigsaw.name != 0 && jigsaw.words->name == *start_name) {  // "targetJigsawId.equals(jigsaw.name())"
                 anchored = jigsaw.pos;
                 found = true;
                 break;

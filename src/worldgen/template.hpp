@@ -113,15 +113,16 @@ bool template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirro
 struct TemplateJigsaw {
     struct Words {
         std::string_view name, target;
+        bool rollable;
     };
     Pos pos{0, 0, 0};
     u16 state = 0;
     u16 pool = 0xFFFF;
-    bool rollable = false;
     i32 placement_priority = 0, selection_priority = 0;
-    u32 name = 0, target = 0;
-    const Words* words = nullptr;  // null: it has no name, and whatever looks its way may take it
+    u32 name = 0, target = 0;  // (name 0: it has none, and whatever looks its way may take it)
+    const Words* words = nullptr;
 };
+static_assert(sizeof(TemplateJigsaw) == 40);  // (a start copies them by the hundred thousand)
 // StructureTemplate.getJigsaws(position, rotation): the jigsaws of a template that lies there, turned
 // so, in the template's order - added to `out`.
 void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out);

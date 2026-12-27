@@ -602,13 +602,13 @@ TemplateView of_the_tables(const tpl::Template& t) {
 
 TemplateView view_of(u32 id) {
     const tpl::Template& t = tpl::kTemplates[id];
-    return LIKELY(t.slot == 0) ? of_the_tables(t) : pack_templates->get(t.slot - 1).view;
+    return LIKELY(t.palettes != 0 || t.palette == 0) ? of_the_tables(t) : pack_templates->get(t.palette - 1).view;
 }
 TemplateView view_of_the_jars(u32 id) { return of_the_tables(tpl::jar::kTemplates[id]); }
 
 Pos template_size(u32 id) {
     const tpl::Template& t = tpl::kTemplates[id];
-    if (UNLIKELY(t.slot != 0)) return pack_templates->get(t.slot - 1).view.size;
+    if (UNLIKELY(t.palettes == 0)) return view_of(id).size;
     return {t.size_x, t.size_y, t.size_z};
 }
 
@@ -719,11 +719,12 @@ bool template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirro
 
 namespace {
 
-// FNV-1a: names that are not the same are told apart by this in all but one of some billions, and then by their letters.
+// FNV-1a: names that are not the same are told apart by this in all but one of some billions, and then by their letters. (Never
+// nought, which is no name.)
 u32 hash_of(std::string_view name) {
     u32 h = 0x811c9dc5u;
     for (const char c : name) h = (h ^ static_cast<u8>(c)) * 0x01000193u;
-    return h;
+    return h != 0 ? h : 1;
 }
 
 // The jigsaws of a palette of a template that stands at the origin, turned one way: some three among its hundreds of blocks. A
@@ -746,14 +747,13 @@ void find_jigsaws(const TemplateView& t, const tpl::Palette& palette, u32 rotati
             const auto known = pack_templates->words.find(t.names[j.pool]);
             made.pool = known != pack_templates->words.end() ? known->second : u16{0xFFFF};
         }
-        made.rollable = j.rollable;
         made.placement_priority = j.placement_priority, made.selection_priority = j.selection_priority;
         made.name = hash_of(t.names[j.name]), made.target = hash_of(t.names[j.target]);
         rows.push_back(&j);
     });
     out.words.reserve(rows.size());
     for (usize i = 0; i < rows.size(); ++i) {
-        out.words.push_back({t.names[rows[i]->name], t.names[rows[i]->target]});
+        out.words.push_back({t.names[rows[i]->name], t.names[rows[i]->target], rows[i]->rollable});
         out.all[i].words = &out.words[i];
     }
 }
@@ -775,7 +775,7 @@ void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJi
         const TemplateView t = view_of(id);
         f.resize(std::max<usize>(t.palettes.size(), 1));
         for (usize i = 0; i < t.palettes.size(); ++i)
-            find_jigsaws(t, t.palettes[i], rotation, tpl::kTemplates[id].slot == 0, f[i]);
+            find_jigsaws(t, t.palettes[i], rotation, tpl::kTemplates[id].palettes != 0, f[i]);
     }
     // StructurePlaceSettings.getRandomPalette: by the place they are asked at. (The jar's that are pieces have one each.)
     usize palette = 0;

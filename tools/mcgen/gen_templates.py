@@ -287,7 +287,7 @@ class TemplateBlob:
                             "src/worldgen/mobs.cpp takes it to say nothing, which is to stand")
                 entities.append((*e["pos"], *e["block"], e["yaw"], e["pitch"], e["block_pos"], e["bonus"], word(e["id"]), len(held), len(e["bytes"])))
                 held += e["bytes"]
-            rows.append((name, *made["size"], len(made["palettes"]), first_palette, first_entity, len(made["entities"]), first_tag))
+            rows.append((name, *made["size"], len(made["palettes"]), first_palette if made["palettes"] else 0, first_entity, len(made["entities"]), first_tag))
         if len(tags) > 65535 or len(names) > 65535 or len(jigsaws) > 65535:
             die("gen_templates: more tags, names or jigsaws than 16 bits count")
         cstr = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -304,7 +304,8 @@ namespace proto::gen::worldgen::tpl {{
 
 // A StructureTemplate: its size, its palettes - kPalettes[palette .. palette + palettes), of which
 // one is drawn when it is placed - its entities, and where its tags begin (a block's tag t is
-// kTags[tag + t - 1]).
+// kTags[tag + t - 1]). Without a palette it is none of the program's: `palette` is 0 - there is no such template -, or a data
+// pack has it, in the slot before that one of worldgen::pack_templates.
 struct Template {{
     std::string_view name;
     u8 size_x, size_y, size_z, palettes;
@@ -312,8 +313,6 @@ struct Template {{
     u32 entity;
     u16 entities;
     u16 tag;
-    // 0: all of that. Else it is a data pack's, and lies in the slot before this one of worldgen::pack_templates.
-    u32 slot = 0;
 }};
 // A palette: its blocks, kBlocks[first .. first + count), in the order they are kept, processed and set.
 struct Palette {{
