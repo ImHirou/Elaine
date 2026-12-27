@@ -72,6 +72,7 @@ void Game::Packs::hear(Game& g, const PackWord& word) {
         p.telling |= word.library->parts != g.library_->parts;
         g.library_ = word.library;
         finds(g);
+        g.packs_changed();
         const PackTaken taken{word.library->version};
         g.box_.send_as(kHub, MailKind::kPacks, taken);
         took(g);

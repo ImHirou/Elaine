@@ -37,8 +37,8 @@
 // It reads what was typed by name (in.integer("count"), in.has("hollow")), asks the game for
 // what a name stands for once the line runs (Game::select: "@e[type=item]" is whoever matches
 // *now*), and answers through in.success / in.fail. This is the whole surface a plugin needs:
-// a Lua plugin's command will be the same registration with one C trampoline as the handler
-// and the script's function as `user`.
+// a plugin's command will be the same registration with one C trampoline as the handler and what
+// names the module's function as `user` (docs/plugins.md).
 //
 // To read a line is a cold path, and allocates as it pleases: one that a person types is rate-limited (Game::on_chat_command),
 // and one that a pack or a command block says over and over is read once (server/commands/kept_lines.hpp). To run one is not - a

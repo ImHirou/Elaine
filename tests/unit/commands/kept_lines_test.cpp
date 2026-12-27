@@ -4,6 +4,7 @@
 // `/execute`, `/function` and `/return` (server/commands/execute_tree.hpp), read as the server reads them.
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -219,7 +220,9 @@ TEST(KeptLines, WhatALineIsAbout) {
     // The biomes of `if biome`, a bit each: of a tag all of its own.
     const auto biomes = [&](const char* which) {
         const KeptLines::Line l = k.read(std::string("execute if biome ~ ~ ~ ") + which);
-        return static_cast<u32>(__builtin_popcountll(l->last.set[0]) + __builtin_popcountll(l->last.set[1]));
+        u32 n = 0;
+        for (const u64 word : l->last.set) n += static_cast<u32>(std::popcount(word));
+        return n;
     };
     EXPECT_EQ(biomes("minecraft:plains"), 1u);
     EXPECT_GT(biomes("#minecraft:is_ocean"), 5u);
@@ -366,6 +369,26 @@ TEST(KeptLines, ARunGoesOnWithThePacksItBeganWith) {
 }
 
 // MacroFunction: a line with a '$' is filled in with what the function is called with, and read then.
+// Other packs: nothing keeps the old ones when they have been looked at - but for a run that is under way with them.
+TEST(KeptLines, OldPacksAreLetGo) {
+    Kept k;
+    k.packs({"a:b", "say $", "", "a:m", "$say $(x)"});
+    const std::weak_ptr<const packs::Library> old = k.library;
+    ReadLine beside;
+    cmd::Error why;
+    ASSERT_TRUE(k.lines->read("execute if function a:b run list", cmd::kGamemasters, why, &beside));
+    EXPECT_EQ(k.words(k.function("a:m", "{x:1}")), (Words{"say 1"}));
+    KeptLines::Body under_way = k.function("a:b");
+    EXPECT_EQ(under_way->line(0)->text(), "say $");
+    const u32 edition = k.lines->edition();
+    k.packs({"a:b", "say new"});
+    k.lines->look();
+    EXPECT_NE(k.lines->edition(), edition);
+    EXPECT_FALSE(old.expired());
+    under_way = {};
+    EXPECT_TRUE(old.expired());
+}
+
 TEST(KeptLines, AMacroIsFilledIn) {
     Kept k;
     k.packs({"a:m", "say plain", "$say $(what) and $(n), $(what)", "$scoreboard players set @s x $(n)"});

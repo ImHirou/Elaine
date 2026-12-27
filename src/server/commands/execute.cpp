@@ -268,7 +268,7 @@ void Game::Run::ask_there(Game& g, Asked& ask) {
         if (!own || ask.stage > own->parts.size()) return;
         part = ask.stage < own->parts.size() ? &own->parts[ask.stage] : &own->last;
     }
-    for (usize k = 0; k < ask.who.size() && !(g.shared_.stopping() && !ask.goes_on); ++k)
+    for (usize k = 0; k < ask.who.size() && !enough(g, ask.goes_on); ++k)
         ask.answers[k] = here(g, *part, ask.who[k].source, ask.why, ask.count);
 }
 void Game::Run::ask_levels(const KeptLines::Line& line, u32 stage, std::span<Runner> who, Text* why, i32* count) {
@@ -288,9 +288,16 @@ void Game::Run::ask_levels(const KeptLines::Line& line, u32 stage, std::span<Run
 
 bool Game::Run::modify(const KeptLines::Line& line, u32 stage, std::vector<Runner>& who, const Runner& original, bool forked,
                        usize most) {
-    const KeptLine::Part& part = line->parts[stage];
     if (who.empty()) return true;
-    const Tables::Line pays(g, &original.source);
+    const bool goes_on = stage_of(line, stage, who, original, forked, most);
+    if (LIKELY(!queue.purse().spent)) return goes_on;
+    // (Some have not been asked, and nobody is done anything to for having been among the first: the line is over.)
+    if (overspent()) g.command_failure(original.source, Text::literal(Tables::kTooMuch));
+    return false;
+}
+bool Game::Run::stage_of(const KeptLines::Line& line, u32 stage, std::vector<Runner>& who, const Runner& original, bool forked,
+                         usize most) {
+    const KeptLine::Part& part = line->parts[stage];
     // "forkedMode ? Collections.emptyList() : throw": of one that is wrong nothing is left - or of the line, where it is alone.
     bool over = false;
     const auto no = [&](const cmd::Source& s, const Text& why) {

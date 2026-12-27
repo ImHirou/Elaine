@@ -153,7 +153,10 @@ KeptLines::Line KeptLines::keep(std::string_view words, u8 level, bool share, cm
             else
                 biomes.push_back(static_cast<u16>(std::min(world::find_biome(of.text), 0xFFFFu)));
             for (const u16 b : biomes)
-                if (b < 128) p.set[b >> 6] |= u64{1} << (b & 63);
+                if (b != 0xFFFF) {
+                    if (p.set.size() <= b >> 6) p.set.resize((b >> 6) + 1);
+                    p.set[b >> 6] |= u64{1} << (b & 63);
+                }
         }
         return p;
     };

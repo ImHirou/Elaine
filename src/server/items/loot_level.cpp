@@ -588,10 +588,7 @@ Game::Tables::Line::~Line() {
     if (UNLIKELY(source_ && work_.spent && !work_.told)) g_.command_failure(*source_, text::Text::literal(kTooMuch));
 }
 
-i32 Game::Tables::too_much(cmd::Invocation& in) {
-    if (in.game.loot_work_) in.game.loot_work_->told = true;
-    return in.fail(text::Text::literal(kTooMuch));
-}
+i32 Game::Tables::too_much(cmd::Invocation& in) { return in.fail(text::Text::literal(kTooMuch)); }
 
 void Game::Tables::Asked::who(LootTarget as, u32 row) { ctx.of(as) = level_->slot_of(row); }
 void Game::Tables::Asked::given(const loot::Params& all) {

@@ -39,6 +39,8 @@ build/release/bench [filter]                               # micro-benchmarks (r
                                                            # `bench 'gen view'`, `'gen flight'` = how fast a new world comes, by the number of
                                                            # workers; `bench 'gen hash'` = is it still the same world (before a change and after)
                                                            # `bench 'ai: paths'` = a mob's path search, by length and by ground (us a search)
+                                                           # `bench flush` = the end of a tick for 500 players: the game's part and the reactors',
+                                                           # `bench cfb8`, `bench 'chat:'` = a line to 500, signed and not, `bench waypoints`
 tools/idle_cost.py build/release/elaine                    # what a server costs that nobody is on - memory, threads, processor time -, with
                                                            # three dimensions and fewer; `--asleep`: when it stands (pause-when-empty-seconds)
 build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
@@ -80,6 +82,10 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # banned-ips.json and usercache.json, in vanilla's formats, lie beside it)
                                                            # (`allow-flight`: nobody is put out who hangs in the air for eighty ticks;
                                                            # false unless it is set, as in vanilla)
+                                                           # (`pause-when-empty-seconds`: with nobody on for so long the world is saved and nothing
+                                                           # ticks until somebody comes; 60 as in vanilla, 0: never)
+                                                           # (what this server can leave out, and the proxy: elaine.json, or `--dimensions.nether=false`
+                                                           # and its like - docs/config.md; `--options=<path>`: another file)
                                                            # (`function-permission-level`: what a data pack's functions may do, 2 as in vanilla;
                                                            # `initial-enabled-packs`, `initial-disabled-packs`: of a world that is made
                                                            # new; `--safeMode`: no pack but the server's own)

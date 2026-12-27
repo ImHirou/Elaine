@@ -10899,8 +10899,10 @@ def make_op(srv: Server, c: Client, name: str) -> None:
     """`op` on the console; the client is told its new level and sent the tree that goes with it."""
     srv.console(f"op {name}")
     srv.wait_log(f"Made {name} a server operator")
-    # An operator by the time the console's answer goes round: it is the first thing it reads as one.
-    assert c.recv_pending_chat() == [admin("Server", tr("commands.op.success", name))]
+    # An operator by the time the console's answer goes round: it is the first thing it reads as one. (Who is in another dimension
+    # than the console's reads it a loop or two later.)
+    said = next((said for said in (c.recv_pending_chat() for _ in range(10)) if said), None)
+    assert said == [admin("Server", tr("commands.op.success", name))], said
     assert c.permission_level == 4, c.permission_level
 
 
