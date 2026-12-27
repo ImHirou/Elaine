@@ -14,13 +14,13 @@ short form, `docs/blocks-roadmap.md` the blocks that are still to come.
                  ┌──────────────────────── reactor thread "net-N" (one io_uring) ─────────────────────┐
   TCP ──recv──▶  │ decrypt ─▶ split frames ─▶ inflate ─┬─▶ pre-play: Prelogin (handshake…config)      │
                  │                                     └─▶ play: copy into its owner's `inbound` ─────┼──┐
-  TCP ◀─send───  │ send queue per connection ◀── its owner's outbox (SpscRing<OutMsg>) ◀──────────────┼─┐│
+  TCP ◀─send───  │ encipher, 8 streams at once ◀─ send queue ◀── its owner's outbox (SpscRing<OutMsg>) ┼─┐│
                  │ sent buffers ──▶ their owner's `recycled` (SpscRing<ByteBuf*>) ────────────────────┼┐││
                  └──────────── a port for each owner: the hub's, each game's ─────────────────────────┘│││
                  ┌──── a game's thread: "tick-overworld", "tick-the_nether", "tick-the_end" (20 Hz) ──┐│││
                  │ 1. mail; drain every reactor: recycled buffers → pool; Routed / Leave / Packet ◀───┼┘│◀┘
                  │ 2. game logic writes packets into one ByteBuf per player                           │ │
-                 │ 3. flush: encrypt all dirty streams in one batch, post Send per player, wake ──────┼─┘
+                 │ 3. flush: post Send per player, plain, wake ───────────────────────────────────────┼─┘
                  └──────────────────────────────────────────────────────────▲─────────────────────────┘
                                                               mail (a ring each way)
                  ┌──────────────────────── hub "hub" (the main thread; no tick) ────────────────────────┐
@@ -28,17 +28,21 @@ short form, `docs/blocks-roadmap.md` the blocks that are still to come.
                  │ who is online and each one's seat; players' files, world.json, ops.json              │
                  │ what the server is set to; when a game that stands begins a loop; stopping           │
                  └──────────────────────────────────────────────────────────────────────────────────────┘
-                   auth workers (2 threads, libcurl): session-server HTTPS, result → Reactor::run_on_loop
+                   auth workers (4 threads, libcurl): session-server HTTPS, result → Reactor::run_on_loop
+                   keys: one thread in online mode or behind a proxy, asleep but for a request a day (services_keys);
+                   names, profiles: a thread each for what a command asks of Mojang, made with the first question
+                   "rcon": the remote console and the query, only where one is switched on; it sleeps in poll
                    workers "work-N": files, deflate, the generator - a task out, its result back,
                    each through an SPSC ring of that worker's; one pool, and a pair of rings to every
                    worker for each owner - the hub and each game (see "The world's life cycle")
 ```
 
 The tick thread is one **game**: a dimension and everything in it. There are three - the overworld's, the
-nether's, the end's (`server::kDimensions`) - each on its thread, and that is what the **hub** is for: what
+nether's, the end's (`server::kDimensions`; fewer where `elaine.json` leaves them out: `server::DimensionSet`) - each on its thread, and that is what the **hub** is for: what
 a server has one of belongs to no dimension. A game never reads another's memory; what one says to the
-whole server reaches the others as mail, through the hub, a loop later. `docs/conventions/dimensions.md` is
-the design, and says how far it is built (a player crosses from one dimension to another; nothing else does yet). Where this
+whole server reaches the others as mail, through the hub, a loop later; and a command that reaches into another
+dimension has that one's game stand still for it, and do what it is asked (`server/floor.hpp`,
+`docs/conventions/command-execution.md`). `docs/conventions/dimensions.md` is the design. Where this
 document says "the tick thread", it is the thread of the game in question.
 
 There is no shared mutable state on any hot path. Each arrow between threads is a single-producer /
@@ -69,9 +73,16 @@ split is no call on the path of a packet. `docs/conventions/platforms.md`.
 - **Recv**: one multishot recv per connection with a provided-buffer ring (2048 × 2 KiB). There is no
   recv syscall and no per-connection read buffer; a frame is parsed straight out of the kernel-filled
   buffer, and only a frame that straddles two buffers is copied into `Conn::in`.
-- **Send**: one in-flight `send` (`MSG_WAITALL`, a mebibyte at the most) per connection, the rest queued as an
-  intrusive list of `ByteBuf`. Short sends are resubmitted. `TCP_NODELAY` is on because the tick flush is
-  already one write per player.
+- **Send**: one in-flight `send` (`MSG_WAITALL`, a mebibyte at the most, 64 KiB of a stream that is enciphered) per
+  connection, the rest queued as an intrusive list of `ByteBuf`. Short sends are resubmitted. `TCP_NODELAY` is on because
+  the tick flush is already one write per player.
+- **The cipher** (online mode) is the connection's, in both directions. What is next of a connection's queue waits in a line, is
+  enciphered in place in one of eight lanes (`crypto::Cfb8Lanes`), and is sent; a connection is in one of the three at a time, so
+  its bytes go through in the order they were queued in, whoever posted them. A lane is filled again as soon as its stream is
+  through. A pass of the loop does 8 KiB of each stream (0.2 ms), or as much as makes sixteen sends, and then submits and looks
+  for completions without sleeping; every 2 KiB it looks whether an owner has rung, and reads what that has posted ahead of
+  the submit. Who is sent much (more than 16 KiB) has at most half of the lanes while anybody is told little. What was queued
+  before the key goes plain (`Conn::ready`).
 - **Close**: `shutdown(SHUT_RDWR)` forces the armed recv and any in-flight send to complete; the fd is
   closed only after both completions arrived (so no stale completion can hit a reused slot — and the
   24-bit generation in `user_data` guards anyway). A kick is `close_after_flush`: send what is queued (it has
@@ -97,8 +108,8 @@ split is no call on the path of a packet. `docs/conventions/platforms.md`.
 - **Slots**: `Settings::seats()` (`max-players`, and those whom `ops.json` lets in past it) + 256 for each reactor. With fewer than sixteen free a newcomer takes the place of one
   that was told to go, or else of the one, not yet in play, that has let us wait longest for what an honest
   client does soon (`Reactor::make_room`).
-- **The last resort** (`ReactorConfig`): closed is who lets 16 MiB wait to be sent to it while it takes nothing
-  for ten seconds, or 256 MiB whatever it takes - and who has the most, when all together have four gigabytes. An
+- **The last resort** (`ReactorConfig`): closed is who lets 16 MiB wait to be sent to it while it takes less
+  than a mebibyte in ten seconds, or 256 MiB whatever it takes - and who has the most, when all together have four gigabytes. An
   honest client comes to none of them. What could pile up for one that reads slowly is its chunks:
   `Game::send_chunks` begins no batch while more than a megabyte waits (`Reactor::unsent`), which slows no line
   down. Who reads nothing at all is put out by the keep-alive, as in vanilla: fifteen seconds after a question that it has
@@ -121,7 +132,7 @@ every state, and an answer to what nobody asked (a keep-alive, a cookie) does to
 log (`Game::on_packet`, `Prelogin::config`).
 
 Before `promote_to_play`, `Prelogin` (reactor thread) owns the protocol and writes to `Conn::out`. The
-promotion emits a Join record `[InHeader][JoinTransport{cipher, threshold}][profile blob]` into the hub's
+promotion emits a Join record `[InHeader][JoinTransport{threshold}][profile blob]` into the hub's
 port; from then on the reactor only forwards, to the port of whoever owns the connection. A connection
 closed while in play becomes a *zombie* slot until its owner acknowledges with `Release`, so a
 `(slot, gen)` an owner still holds can never point at a new connection.
@@ -131,11 +142,11 @@ not hand a Join on at once: it sees that the profile is in the world once (whoev
 out by its game, and the newcomer waits for that), asks its worker for what is kept of the player, gives
 it a seat - and then gives the connection away (`OutKind::Route`): the reactor tells both the old owner
 and the new (`InKind::Routed`), in the order of everything else it writes, and the hub mails the game the
-player (`server::Traveller`: the seat, the cipher, what the login said, the file's bytes, and whatever
+player (`server::Traveller`: the seat, what the login said, the file's bytes, and whatever
 the connection sent meanwhile). The game makes it a player behind the loop's packets, a tick later as a
 rule ("Players" under "The world's life cycle"). A connection that closes meanwhile never was a player;
 its slot is released by whoever owns it then. `server/travel.hpp` has the order of a handover, and it is
-the one a player will cross from one dimension to the next by.
+the one a player crosses from one dimension to the next by.
 
 ### Tick thread (src/server/game.*)
 
@@ -167,9 +178,8 @@ ack and output buffer are parallel arrays at that index; everything else is a co
 Removal swaps with the last element so bulk passes stay dense. `slot_to_player_[reactor][slot]`
 maps inbound records to the index.
 
-`Game::flush` is where outbound cost concentrates: all streams with output are encrypted by
-`cfb8_encrypt_batch`, then each buffer is posted to its reactor and comes back through `recycled` after
-the send completes. Buffers never cross threads any other way, so both pools are lock-free by
+`Game::flush` posts each buffer that has something in it to its connection's reactor, plain, and it comes back through
+`recycled` after the send completes. Buffers never cross threads any other way, so both pools are lock-free by
 construction.
 
 ## Entities (src/entity/, src/server/players.cpp)
@@ -194,7 +204,7 @@ set of columns for plugins. What differs between kinds lives *beside* the table:
 
 A dense index is only valid until the next create/destroy. Everything that outlives that uses the
 **slot**: a stable index, reused once its entity is gone, with a generation. `Handle` packs both
-into 53 bits (it survives being a Lua number); the **network entity id is slot + 1**, so ids stay
+into 53 bits of a 64-bit integer; the **network entity id is slot + 1**, so ids stay
 one or two VarInt bytes for the whole uptime - they are in every movement packet - and "which
 entity is id N" is an array lookup. A despawn tells its viewers at once, in order, before the slot can
 be handed out again; but a client goes on hitting what is gone for as long as its line takes to say so,
@@ -207,8 +217,8 @@ above them, and two bits of a handle's generation name the store's dimension
 (`docs/conventions/dimensions.md`, "Ids and handles").
 
 Columns are 64-byte aligned, their capacity a multiple of 64 rows with zeros past the end, so SIMD
-loops read whole blocks. `entity::Columns` is the same data as a plain C struct: the view the
-LuaJIT FFI will get.
+loops read whole blocks. `entity::Columns` is the same data as a plain C struct: the view that whatever hands
+entities to a plugin will read ("Plugins", below).
 
 ### Who sees whom, and telling them (`entity::Tracker`)
 
@@ -766,8 +776,7 @@ measurement can show, and none that it can rule out.
 - The frost of powder snow on the speed is written: `Game::frost_speed`. And `oxygen_bonus` is asked for when something's
   eyes are under water and it cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as
   there: "Health and damage".
-- What nobody reads yet is kept, shown and told all the same: the waypoint ranges (no locator bar),
-  `flying_speed` (nothing that flies thinks) and `luck` (no table of the jar asks for it).
+- `luck` is asked for by fishing and by the bonus rolls of a data pack's table; no other table of the jar asks for it.
 - `ServerPlayer.updatePlayerAttributes` runs when something it asks about changed, not every
   tick: the same modifiers at the same ticks, for everything a command or the game can do.
 - The amount of a mob's spawn bonus is made of its UUID, not drawn.
@@ -777,7 +786,7 @@ measurement can show, and none that it can rule out.
 
 `bench tracker` (i5-9300H, `release`), every player walking and turning every tick:
 
-| scenario | pairs | tracker | bytes per tick | + AES-CFB8 |
+| scenario | pairs | tracker | bytes per tick | + AES-CFB8, now the reactors' |
 |---|---|---|---|---|
 | 500 players, all within sight of each other | 249 500 | 0.2 - 0.3 ms | 2.5 MB | 8 - 9 ms |
 | 500 players spread over 5 x 5 km | 800 | 0.13 ms | 8 KB | 0.16 ms |
@@ -804,14 +813,12 @@ machine, bots included:
 (Three runs of each. The tracker's 0.6 ms against the benchmark's 0.3 is the output buffers: here
 they come back from the reactor cold, there they are the same 500 every tick.)
 
-The second row is the finding of this exercise. A crowd of 500 is 50 MB/s of ciphertext, CFB8
-makes that one AES block per byte, and all of it happens on the tick thread: 8 ms when the core
-is alone at full clock (the benchmark above), three times that with the bots competing for the
-same four cores and their one AES port each. The entity system is 2 % of that tick. Encryption
-has to leave the tick thread before a crowd like this is safe in online mode - the streams are
-independent, so it parallelises cleanly: either the reactors encrypt what they send (it scales
-with `net-threads` and needs the cipher state to stay where the socket is), or the flush is split
-across workers.
+Both rows are of when the game's own thread enciphered what it sent (before 2026-12-26). The second was the finding of
+this exercise: a crowd of 500 is 50 MB/s of ciphertext, CFB8 makes that one AES block per byte - 8 ms when the core is
+alone at full clock (the benchmark above), three times that with the bots competing for the same four cores and their one
+AES port each -, and the entity system is 2 % of that tick. Since then the reactors encipher what they send ("Reactor",
+**The cipher**), and the flush only posts. The online row has not been measured again: `run.py -k crowd_500_online --slow`
+prints the tick and the reactors' share of a core.
 
 ### Where this differs from vanilla, on purpose
 
@@ -836,17 +843,17 @@ Read off a diff against a vanilla 26.3 server (`tools/vanilla/entity_probe.py`: 
 watching the other walk, turn, sneak, sprint, jump, swim, leave and return). Walking, turning, the head
 lagging a tick, sneaking, sprinting flags, swimming (the flag and the pose), options, range, leaving: the same bytes. What differs:
 
-- The locator bar (`waypoint`): not sent. (`update_attributes` is, and compared: "Attributes", above -
-  with what a viewer is not told of another's left out of both recordings. So are a player's steps,
-  strokes and splashes, to those who can hear them: `docs/conventions/physics.md`.)
+- (`update_attributes` is compared: "Attributes", above - with what a viewer is not told of another's left out of both
+  recordings. So are a player's steps, strokes and splashes, to those who can hear them: `docs/conventions/physics.md`.)
 - Vanilla 26.x simulates a player's movement on the server as well as on the client, and so do we as
   far as its velocity goes ("A player's body"): a jump is told to its viewers as `set_entity_motion`.
   What vanilla knows from that and we do not is the ground: there a player stands on it before its
   client says so, here the flag is that of the client's packets - visible in the stream as one
   `entity_position_sync` arriving with the client's first packet instead of right after the join.
-- Movement checks: a 12-block step is refused as vanilla refuses it ("moved too quickly!", `Game::moved_too_quickly`; said in the
-  log once a second of a player at the most, where vanilla says it of each packet). A step through a wall is not ("moved
-  wrongly!", the check behind that one): that is passed on.
+- Movement checks (`docs/conventions/physics.md`, "What a client says of its place"): vanilla says "moved too quickly!" and
+  "moved wrongly!" in its log for each packet; here either is said once a second of a player at the most, with how often it was so
+  since. A way longer than 231 blocks, which only a game rule or a frozen game lets a client say, is not looked at (vanilla
+  reads every block of the box between): what it ends in is.
 
 ### Mobs and AI
 
@@ -940,10 +947,11 @@ what it cannot vouch for. Read today:
   `container_loot`, `map_decorations`, `debug_stick_state`, `intangible_projectile`. They are
   read by a port of their Codec and kept as that Codec and vanilla's tag writer put them out
   again (`item::tag_component`: every compound in the order of its HashMap);
-- and one of what an item does: `villager_food` (what a villager takes for food, and how much of it), one positive number.
+- and two of what an item does: `villager_food` (what a villager takes for food, and how much of it), one positive number, and
+  `attribute_modifiers`, which stand in the place of the item's own.
 
 That is 97 of the 122. Not read: the behaviour components - what an item *does* (food,
-consumable, tool, weapon, equippable, attribute modifiers - an item's own of these, and of what a
+consumable, tool, weapon, equippable - an item's own of these, and of what a
 spear and a shield are made of, are tables the server reads, a stack's own is refused; death
 protection, what it may be placed on or break, what it is as fuel or compost...) - which wait for the behaviour; a registry
 entry written out in place of its name (a trim material, an instrument); and in a text the
@@ -995,7 +1003,8 @@ have changed: then the old ones are seen until the new ones come. An item that l
 a client takes one that is none away with its next tick (`ItemEntity.tick`: "if (getItem().isEmpty()) discard()", on either
 side), and what comes for it later finds nothing.
 
-**What a tick has room for.** The numbers are time, as bytes at the speed of eight buffers side by side (1 MiB: 3 ms). What one
+**What a tick has room for.** The numbers are the reactors' time, as bytes at the speed of eight buffers side by side (1 MiB: 3 ms);
+the tick itself only copies. What one
 player alone is sent goes through the cipher at a quarter of that, so a copy to fewer than four counts as four; and to
 deflate a thing is taken to cost what three copies do. Over all purses there is room for 2 MiB at once and 2 MiB of what is
 owed. What is over 64 KiB a copy costs more than that by itself - a stack of a megabyte 7 MiB, so counted: one is told in a tick that
@@ -2032,7 +2041,7 @@ one of the two is a source (`LiquidBlock.onPlace`, `neighborChanged`, `updateSha
 any block's, kind `kLiquid`). The tick is `FlowingFluid.tick` (`Game::tick_fluid`). A cell that
 flows first becomes what stands around it - one level less than the most beside it; a falling
 column, under the fluid; a source, between two sources and over solid ground or a third, if
-`water-source-conversion` (a game rule in vanilla, a setting here) allows; or nothing - and if
+the rule `water_source_conversion` allows; or nothing - and if
 that changed it, it is ticked again five game ticks on. Then the fluid goes on from the cell:
 down, if the block below takes it; else to its sides - all four on flat ground, and only towards
 the nearest way down when there is one within four blocks of the cell beside it
@@ -2073,7 +2082,7 @@ block takes its place - a torch, a flower, three petals as a stack of three.
 
 Lava is the same algorithm with other numbers (`world::FluidRules`: `LavaFluid`'s answers) -
 thirty ticks a block, two levels a block, a way down within two blocks: three blocks from its
-source and no further; no source between two sources unless `lava-source-conversion` says so;
+source and no further; no source between two sources unless the rule `lava_source_conversion` says so;
 in a dimension whose lava is fast (`EnvironmentAttributes.FAST_LAVA`: the nether's type, read
 by mcgen into `dimension::Type`) water's numbers but for the ten ticks. What it reaches burns
 with a hiss and leaves nothing (level event 1501, which a client turns into the sound and the
@@ -2297,36 +2306,14 @@ tick queue under load and the random pass belong with the first claim that any o
 
 ### What is not there
 
-- **Of the fluids.** A block of an imported world that holds water and is of a class that is not ported (a
-  ladder, leaves, a candle) neither takes water nor gives any. Fire: lava's random tick sets fire to what burns around it, and there is no fire - a
-  gap with a name (`RANDOM_TICK_GAPS`), so lava lights no block (what falls into it burns: see "Physics"). A block of an imported world that is not placeable here and
-  gives way to water (a lever, a rail) goes without a drop: what a block drops is known for
-  the blocks that can be placed.
-- **Of the plants**: everything that grows or spreads (saplings, crops, stems, mushrooms,
-  bamboo, vines, bone meal on anything - so tall seagrass is set by a command and grown by
-  nothing, and the pitcher crop is not there), the ones that act
-  on who walks into them (the wither rose, sweet berries), eyeblossoms, flower pots; and
-  candles, which lie four to a block as petals do but are lit and put out.
-- **Of the shapes**: a fence takes no lead (`FenceBlock.useWithoutItem`: nothing is on one, and
-  the click passes as it does in vanilla then); a wall under bamboo or pointed dripstone -
-  blocks whose collision shape depends on where they stand - reads the shape they have in the
-  middle of their cell; and what is not ported is not placed:
-  the path, the light block, carved pumpkins, what grows on faces.
-- **Of what opens**: no mob opens a door (`DoorBlock.setOpen` with an entity, `isPathfindable`);
-  the signal is a block
-  of redstone's and nothing else's; and in a packet that names several blocks of one section -
-  both halves of a door - the order is this server's, where vanilla's is a hash set's.
-- **Game rules.** `advance-time` is a setting of the server.
-- **Comparators** (`updateNeighbourForOutputSignal`) and redstone wire's shape updates at a
-  distance (`updateIndirectNeighbourShapes`): neither block exists. A signal is still "a block
-  of redstone beside me".
+- **Of the shapes**: a wall under bamboo or pointed dripstone - blocks whose collision shape depends on where they stand -
+  reads the shape they have in the middle of their cell.
+- **Of what opens**: in a packet that names several blocks of one section - both halves of a door - the order is this server's,
+  where vanilla's is a hash set's.
 - **The scheduled block ticks of an imported world.** A vanilla chunk's `block_ticks` are kept
   with the rest of its tags, unread: sand that vanilla had saved in the middle of its two ticks
   waits for the next change beside it. (Its `fluid_ticks` are read: the fluids are all here, so
   water that was saved in the middle of its flow flows on.)
-- **The game time across a restart**: it starts at zero. Delays do not mind; the day will.
-- Falling: a falling block's own tag from `/summon` (it is sand); what one that hurts - an anvil, a
-  stalactite - is kept as on disk (it comes back as one that hurts nothing).
 
 ## Redstone (src/server/redstone/signals.cpp, wire.cpp, diodes.cpp, switches.cpp, detectors.cpp, pistons.cpp, hoppers.cpp, dispensers.cpp, rails.cpp, redstone.hpp)
 
@@ -2488,7 +2475,8 @@ runs `travel` every tick. But what lies still does the same thing every tick, ex
   the ground stops it, and what is left of its sideways velocity (under 1e-7, which moves
   nothing) shrinks by the ground's friction.
 
-So an entity found at rest is not ticked in full (`Game::sleep`): a living one is passed by -
+So an entity found at rest is not ticked in full (`Game::sleep`; a mob at rest still thinks, unless the option
+`mobs.awake_within` has it doze: `docs/conventions/mob-ai.md`, "Who dozes"): a living one is passed by -
 the tick list carries a bit for it, nothing is looked up - and an item gets
 `phys::item_rest_tick`, which is its velocity and nothing else. Whether an item is at rest is
 not reasoned out from blocks: `phys::item_rests` takes its next four ticks on a copy and
@@ -2667,9 +2655,6 @@ latter, and one cache miss an item was two thirds of the pass.
   (`ClipContext.Fluid.WATER`). Vanilla keeps the shape of each fluid state as it was first
   asked for (`FlowingFluid.getShape`, a map by state): whether a cell under more water counts
   as full there depends on what an earlier fall happened to ask. Here it is what the cell is.
-- A mind for most types (`docs/status.md`, Mobs). `living_tick` is `LivingEntity.travel` with no input: a mob without
-  one falls, slides, steps where it is pushed, and stands. The classes that move in a way of their own - what flies,
-  swims, hangs, climbs or flops (`gen_physics.OWN_MOVEMENT`) - are not moved at all.
 - What a tick takes of what lives - a fall, a wall, its breath, fire, lava, the void - is the
   game's, by what `phys` says of the tick: "Health and damage".
 - A player is moved by its client. It and the mobs it walks into push each other: what it gets is a
@@ -2867,8 +2852,7 @@ that a block which is there for it alone goes. (Whoever lands says so in a packe
 falls by itself, need not have come down by then: now and then that is sent to a player who stands on the
 ground it sees, as on a vanilla server.)
 
-Left out: a teleport told again to a client that has not answered it for twenty ticks (`updateAwaitingTeleport`);
-the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel had taken it,
+A teleport that is not answered is told again after twenty ticks (`Game::awaits_answer`). Left out: the sync of one that bounces (`Entity.syncPosition`); what it picks up from where that travel had taken it,
 which is from where its client has it here.
 
 ### Compared with vanilla
@@ -2898,8 +2882,7 @@ told that somebody glides, and when it is over.
 
 ### What is not there
 
-The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
-`DeathLootTable`. What a hit and a death say of who did it is counted and told: `docs/conventions/records.md`,
+A mob's own `DeathLootTable` is kept and dropped by, and the game rules of what hurts a player and what the dead leave are asked. What a hit and a death say of who did it is counted and told: `docs/conventions/records.md`,
 "What a body, a fight and a death say".
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
@@ -3080,8 +3063,7 @@ rest or on the ground; the cooldown.
 
 What an item gives of effects is given ("Mob effects": the order of `Consumable.onConsume`).
 How loud and how high a bite sounds is drawn from the game's source,
-not the entity's own sequence. A candle on a whole cake makes a candle cake in vanilla; that
-block's class is not ported, and the click does nothing.
+not the entity's own sequence.
 
 ### Compared with vanilla
 
@@ -3185,7 +3167,7 @@ it is gone before, and no bottle is left to the dead either way.
 
 An effect whose consequence needs what this server has not is kept, ticked, shown, told and
 saved all the same - the precedent is an attribute nothing reads: luck
-(no loot table here has bonus rolls: the generator stops at one), and night vision, nausea, darkness,
+(no table of the jar's has bonus rolls: the generator stops at one; a data pack's may), and night vision, nausea, darkness,
 which only a client makes something of.
 
 Where a player goes its client says (see "A player's body"): its levitation, its jump and its slow
@@ -3341,7 +3323,7 @@ it lives five minutes at most. Whom it follows is asked of every player while th
 
 Not there: the order vanilla's entity sections hand orbs out in (which of several an award goes
 into, which a tick merges first); an orb whose player has left - vanilla's keeps a reference to an
-entity that is gone, and flies on to where it was; the rule `keep_inventory`.
+entity that is gone, and flies on to where it was.
 
 ## Projectiles (src/server/entities/projectiles.cpp, ageable.cpp, src/phys/physics.*)
 
@@ -3764,15 +3746,10 @@ What does differ, and is a gap rather than a difference of the import:
 ### What is not there
 
 - **Players of an imported world.** `players/` of a vanilla world is left alone: whoever played
-  there starts anew here. Of our own players, what is not kept is what does not exist yet -
-  an ender chest.
-- **A whole terrain generator.** Flat ground, the overworld's bare rock ("World generation"), or
-  nothing.
+  there starts anew here.
+- **An imported world of terrain goes on with nothing**: beyond its chunks the world ends.
 - **Export** back to Anvil; a converter for worlds saved by another data version.
 - **lz4** region files (`region-file-compression=lz4`): the import says so and stops.
-- **Other dimensions**: one dimension is all there is; the nether and the end of an imported world
-  are not read.
-- **`save-all`, `save-off`**: the server saves on its own schedule and at shutdown.
 
 ## World generation (src/worldgen/, tools/mcgen/gen_worldgen.py, tools/mcgen/extract/Worldgen*.java)
 
@@ -4147,16 +4124,12 @@ the search needs chunks that are finished, and those are the dimension's to make
 From then on the spawn is what `/setworldspawn` makes it (`Game::set_world_spawn`:
 `MinecraftServer.setRespawnData`): a block and the way one faces there (`LevelData.RespawnData`),
 kept in world.json beside the rest, everyone told where it changed. Where a newcomer - or whoever
-comes back with no place of its own - stands is `Game::place_spawn`: on the ground of the spawn's
-column (`worldgen::spawn_in_column`), turned as the spawn says - and where there is no room for a
-player there, in a liquid, a slab or a boat, on what is under the first place with room from the spawn
-up (`PlayerSpawnFinder.noCollisionNoLiquid`, `fixupSpawnHeight`). It is looked for whenever somebody
-appears, as the column is then. Vanilla's `PlayerSpawnFinder.findSpawn` draws one of the
-columns within `respawn_radius` (ten blocks) instead, in an order of a random draw of its own, and
-waits for their chunks; here the column is the spawn's alone, and nobody waits: its chunk is read when
-the spawn is set, the way `/fill` reads its own, and looked at once more as it leaves the world - what
-is not in the world does not change. (`command_probe.py`, section spawn, sets vanilla's radius to 0 to
-compare where the dead come back.)
+comes back with no place of its own - stands is `Game::find_spawn_place`,
+which is `PlayerSpawnFinder` whole: the columns within `respawn_radius` of it (ten blocks), in vanilla's order from a draw of
+its own (`server/spawn_search.hpp`), held to the border, the first with ground to stand on and room for a player. It is
+looked for whenever somebody appears, as the columns are then, and it waits for their chunks: who joins is nobody's player
+until then. (`command_probe.py`, section spawn, sets the radius to 0 on both servers to compare where the dead come back;
+the tests have a setting for it, `respawn-radius`.)
 
 ### Features: what a decoration is, before any is ported
 
@@ -4311,7 +4284,8 @@ themselves:
   (`getFaceOcclusionShape`: asked of every state by the extractor - the light engine's table
   answers only for states that are lit by their shape), whether a layer of snow may lie on it
   (`SnowLayerBlock.canSurvive`, asked of every state too).
-- *Light.* Snow and ice ask for block light under 10; while a chunk is decorated there is none.
+- *Light.* Snow and ice ask for block light under 10; while a chunk is decorated there is none (`Region::block_light`: what is placed
+  in the live world - a tree, `/place feature` - asks the world's).
 
 26.3 again is not 1.21: a spring's fluid is written as a falling source and placed as a full
 one (`FlowingFluid.getLegacyLevel`), the lake's hollow is cave air with a tick of its own, the
@@ -5032,11 +5006,11 @@ tags that way, and `/data get` shows them that way.
   the exponent form below a thousandth and from ten million).
 - **Two tags** (`nbt/ops.*`): `equal` (`Tag.equals`), `matches` (`NbtUtils.compareNbt`: a
   compound may hold more than is asked, a list too, in any order - what `nbt=` and a path's
-  `{...}` ask), `merge` (`CompoundTag.merge`). Nothing changes a tag where it lies; what makes
-  a new one writes it out.
+  `{...}` ask), `merge` (`CompoundTag.merge`). A tag that is changed where it lies is `nbt/tree.*`,
+  and what changes one along a path, and takes it back, `nbt/edit.*`: `/data` and the storages.
 - **Paths** (`nbt::Path`, read by `cmd::parse_nbt_path` from `NbtPathArgument`): six kinds of
   node, evaluated over the tape - a list's elements, an array's numbers - into views of the
-  tags they name. Only reading: `/data` has no `merge`, `modify` or `remove` here.
+  tags they name.
 
 Compared with a vanilla 26.3 server by `tools/vanilla/command_probe.py`: some 130 lines of
 `/data get`, `/tellraw` and `nbt=` - 50 of them tags that are wrong in a way of their own - with
@@ -5080,9 +5054,13 @@ Nothing is taken that vanilla throws out, and nothing thrown out that vanilla ta
 found one such case: an entity type that does not exist is a pig to vanilla, not an error - its
 registry has a default.)
 
-Not read, and answered "unsupported" (the stack is refused): the contents selector, nbt
-and object (a selector is a parser of its own); the hover events `show_item` and `show_entity`;
-the click events `show_dialog` and `custom`; a shadow colour given as four floats; a URL that is
+The contents `selector`, `nbt` and `object` are read too, and so are the hover events `show_item` and `show_entity` and the
+click events `show_dialog` (through the item layer: `text::set_dialogs`, as a stack's components through
+`set_item_components`) and `custom` - since the table above was made. A selector or a path that cannot be read makes the text none
+(`text::set_compilers`); where a text is resolved something is put in their place (`docs/conventions/commands.md`, "In a
+text"). Texts lie in texts twelve deep at the most.
+
+Not read, and answered "unsupported" (the stack is refused): a shadow colour given as four floats; a URL that is
 not plainly one (`java.net.URI` decides those; `http(s)://host[:port]/path?query#fragment` in
 RFC 2396's characters is taken).
 
@@ -5141,8 +5119,8 @@ name (`in.integer("count", 1)`, `in.has("hollow")`, `in.value("pos")`), asks the
 name stands for at that moment - a selector is kept as parsed and resolved when the command
 runs, as `EntitySelector` is - and answers through `in.success(text, broadcast)` or
 `return in.fail(text)`. No templates, no captures, no exceptions: this is the surface a plugin
-gets. A Lua plugin's command is the same `add` with one C trampoline as the handler and the
-script's function as `user`; adding or removing a command bumps `Registry::version()`, and the
+gets. A plugin's command will be the same `add` with one trampoline as the handler and what names the
+plugin's function as `user`; adding or removing a command bumps `Registry::version()`, and the
 tick that sees it sends everyone their tree again.
 
 The server's own commands are written against exactly this (`Game::Commands`,
@@ -5162,7 +5140,8 @@ SPSC ring (`Console`), which mails them to the overworld's game - the lines of o
 together, so that one loop runs them all. There they run after the players' packets, as in
 vanilla, with level 4, from the world's spawn. It is how the first operator is made. The
 operators are the hub's to keep: a game that runs `/op` changes its own list and tells the hub,
-which writes `ops.json` and tells the other games.
+which writes `ops.json` and tells the other games. The remote console is a third source, and a function a fourth
+(`docs/conventions/remote-console.md`, `data-packs.md`).
 
 `CommandSourceStack.sendSuccess` is `Game::command_success`: the source reads the message; if
 the command says so, every other operator reads `[Steve: message]` in grey italics and the log
@@ -5173,9 +5152,10 @@ blocks, items and entities - 215 KiB of text in the binary).
 
 The tenth command in a row disconnects a player who is not an operator (`TickThrottler`: 20 a
 command, 1 back a tick, `command-spam-threshold-seconds` x 20 at most). That, and the 32768
-blocks a `/fill` may touch, is what bounds the cost of this path - which is why it allocates
+blocks a `/fill` may touch (the rule `max_block_modifications`), is what bounds the cost of this path - which is why it allocates
 freely: a line a person typed is parsed into vectors and strings, a `Text` owns its parts, and
-none of it is ever per tick. What it costs when it is used is under "What it costs" below.
+none of it is ever per tick. (What a data pack or a command block says over and over is another matter: it is read once
+and run without a string: `docs/conventions/command-execution.md`, "Read once".) What it costs when it is used is under "What it costs" below.
 
 ### What a command says (`text::Text`)
 
@@ -5193,8 +5173,8 @@ transcode did not read; they are read now for clients' components too.
 `Game::select` is `EntitySelector.findEntities` / `findPlayers` over the entity table: by name,
 by UUID, or `@p @a @r @s @e @n` with the options `type` (and `#tags`, negated or not), `name`,
 `distance`, `x y z`, `dx dy dz`, `x_rotation`, `y_rotation`, `limit`, `sort`, `gamemode`,
-`level`, `tag`, `team` (of what is tame its owner's, where it has none of its own), `scores` and
-`advancements`. Entities are found by a scan of the table's columns, players by a scan of the player
+`level`, `tag`, `team` (of what is tame its owner's, where it has none of its own), `scores`,
+`advancements` and `predicate`. Entities are found by a scan of the table's columns, players by a scan of the player
 rows: no index is kept for a question a person types.
 
 A block argument is a block's name and properties (`chest[facing=east,type=left]`), resolved
@@ -5266,8 +5246,7 @@ is, 32768 blocks, takes the tick it runs in: 50 - 57 ms for a 32 x 32 x 32 cube 
 for clearing it again (the block changes, their light, one `section_blocks_update` per
 section), 33 ms for a hollow shell of 5768 glowstone, where the light is most of it. (Release
 build; measured while two game clients were running on the same four cores, so on the high
-side.) The limit is vanilla's (`maxBlockModifications`); it is the one command here that costs
-a tick, and only an operator can type it.
+side.) The limit is vanilla's (`max_block_modifications`); only who may run commands can type it.
 
 The binary grew from 1.2 to 2.2 MiB: en_us (215 KiB of text and its index), the names of
 1658 items with their translation keys, the property tables of 1286 blocks, and the parsers.
@@ -5276,15 +5255,13 @@ None of it is touched unless a command runs.
 
 ### Not there
 
-- `/data` reads only: `get`, of an entity, a block entity or a storage - and no command writes
-  a storage, so every one is the empty compound vanilla gives one nobody wrote to. What an
-  entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
-  `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
-  stand's; of what the server does not keep, the value a fresh one has. Not written: of a player
-  its recipe book and its ender chest. `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
-  where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's
-  follow range is made of its UUID here. A player's `Motion` is zero where vanilla's stands under one
-  tick of gravity.
+- What an entity saves as (`Game::save_entity`: `/data`) is what `Entity`, `LivingEntity`, `Mob` and `AgeableMob` save, and in full an
+  item's, a primed TNT's, a falling block's and an armor stand's; of what the server does not keep, the value a fresh one has.
+  `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids where vanilla's is that of a map of
+  objects; the bonus `Mob.finalizeSpawn` draws for a mob's follow range is made of its UUID here. A player's `Motion` is zero
+  where vanilla's stands under one tick of gravity.
+- Keys vanilla keeps of a tag and this server does not, so that a `/data merge` of one is answered as done and it is gone:
+  `HasVisualFire`, `TileEntityData` of a falling block, `block_state` and `explosion_power` of a TNT, `can_break` of a projectile.
 - `/tellraw`: a component this server does not read (see "A text component is read by a codec")
   is refused; why a tag is no component is said in words of our own, where vanilla quotes
   DataFixerUpper.
@@ -5294,33 +5271,23 @@ None of it is touched unless a command runs.
   its zone's short name - on Windows that name is the system's (unverified there).
 - What no tick here moves (a mannequin) and a client would let fall by itself is flagged `NO_GRAVITY`. `/summon item` makes an item without a stack, which its first tick discards,
   as in vanilla.
-- `/kill`: what lives dies of it as of any hit ("Health and damage") - with nothing dropped by a
-  mob, yet.
-- `/debug function` (who follows a run line by line has a place in it: `run::Tracer`), and every command about something that does not exist here.
+- `/debug` (who follows a run line by line has a place in it: `run::Tracer`) and `/perf`; `/test` is being written
+  (`docs/conventions/game-tests.md`).
   (`/op`, `/ban` and `/whitelist` of somebody who is not here: `docs/conventions/access.md`, "Names".)
 
 ## Chat (src/server/chat.cpp)
 
-What a player types reaches the others as vanilla sends the message of a player **without a
-chat session** - and that is every player here. A chat session is a key pair Mojang signed for
-the player; a server takes one (`chat_session_update`) only if it can check that signature,
-which needs Mojang's Services keys. This server has not got them yet. Vanilla knows that state -
-offline mode, or a server that could not fetch the keys - and what it does then is what is done
-here: `login` says `enforcesSecureChat = false`, `chat_session_update` is read and ignored
-("Ignoring chat session ... due to missing Services public key"), and a message is
-`PlayerChatMessage.unsigned`: `player_chat` with no signature, index 0, the server's own time,
-salt 0 and an empty list of what its sender had seen - whatever signature, time and salt the
-client sent along (`SignedMessageChain.Decoder.unsigned` does not look). A client shows such a
-message with a "Not Secure" tag, and not at all if it is set to show secure chat only; one that
-has the server in its list is told once that chat here cannot be verified. `enforce-secure-profile`
-is read and, in online mode, answered in the log: it cannot be honoured.
+What a player types reaches the others as `player_chat`, signed where its player has a chat session: a key pair that Mojang signed
+for the player, whose public half the server holds against Mojang's keys. That is so in online mode and behind a proxy that has asked
+Mojang; the sessions, the chain of what was said in one, what a client has seen and what one mistake costs are
+`docs/conventions/chat.md`, "Secure chat". Offline there is none, and a message is `PlayerChatMessage.unsigned`: no signature, index
+0, the server's own time, salt 0 and an empty list of what its sender had seen. A client shows such a message as "Not Secure".
 
 **In** (`Game::on_chat`, in `handleChat`'s order): what the sender says it has seen
 (`LastSeenMessages.Update`), the characters, whether the sender shows chat at all, the message,
-the rate. A client acknowledges the *signed* messages it was sent; none ever is, so the
-validator is the one of an empty window - offset 0, no bit, a checksum of 0 or 1 - and anything
-else (also in `chat_command_signed`, and an offset in `chat_ack`) is a client out of step,
-which is put out with vanilla's `chat_validation_failed`. A control character or a section
+the rate. A client acknowledges the *signed* messages it was sent; one that names what it was not
+sent (also in `chat_command_signed`, and an offset in `chat_ack`) is a client out of step,
+and is put out with vanilla's `chat_validation_failed`. A control character or a section
 sign puts its sender out too; a sender with the chat hidden is told so in red and read by
 nobody; ten messages at once (`chat-spam-threshold-seconds`, `TickThrottler`) are one too many
 for anyone who is not an operator.
@@ -5329,9 +5296,9 @@ for anyone who is not an operator.
 system messages, "hidden" only what goes above the hotbar - `Game::system_message` asks, so a
 command's answer does not reach them either). `player_chat` begins with a number the server
 counts per recipient (`nextChatIndex`, from 0) and the client counts along - it leaves on the
-first disagreement - so the packet cannot be one buffer for all. Everything behind that number
-is: `PlayerChatTail` is encoded once per message and `proto::frame_stored` writes each
-recipient's frame as its count and a copy of the tail. That frame is stored, never deflated,
+first disagreement - so the packet cannot be one buffer for all. Everything behind that number is encoded once
+for all who are to read the same (`chat::Relay`: what the sender had seen is in each reader's own numbers), and
+`proto::frame_stored` writes each recipient's frame as its count and a copy of the rest. That frame is stored, never deflated,
 whatever its size: deflating is per frame, which would be per recipient here, and a client
 takes a stored frame of any length (`CompressionDecoder`: a length of 0 is "not compressed" and
 is not held against the threshold). The two columns this reads for every recipient of every
@@ -5347,7 +5314,7 @@ as in vanilla: as `chat_command_signed` - how a client sends any line with a mes
 with a signature per such argument if it has a key - they are the player's (`player_chat`, with
 what the selectors became as its "unsigned content"); as a plain `chat_command`, or from the
 console, they are nobody's (`disguised_chat`, the text as shown and no sender). The signatures
-are not checked, their names are: they must be the line's message arguments, all of them and
+are checked, and so are their names: they must be the line's message arguments, all of them and
 no others, or the line is not run (`collectSignedArguments`).
 
 "Steve joined the game" and "left the game" are system messages to everyone but Steve - vanilla
@@ -5368,14 +5335,7 @@ the pseudo-code of the jar shows as a pre-increment); with that, nothing differs
 
 ### Not there
 
-- **Secure chat.** Fetching Mojang's Services keys, checking a session's key
-  (`RemoteChatSession.Data.validate`) and every message's signature, the chain of a session's
-  messages, telling everyone of a session (`player_info_update`: `INITIALIZE_CHAT`), and per
-  recipient a `MessageSignatureCache` and the window of what it has been sent
-  (`LastSeenMessagesValidator`, `chat_ack`). Until then `enforcesSecureChat` is false, honestly.
 - Text filtering (`FilterMask`: everything passes).
-- A packet that is no chat packet - a message of more than 256 characters - is skipped; vanilla
-  disconnects its sender.
 
 ## Time (src/server/clock.*, time.cpp)
 
@@ -5530,7 +5490,7 @@ is in "Beds, sleep and the night".)
   views into the packet. Handlers check `ok` once.
 - **AES-CFB8** (`crypto/cfb8.*`) costs one AES block per byte and encryption is serial per stream.
   Decryption runs 8 blocks in parallel (the feedback is ciphertext we already have). Encryption
-  interleaves up to 8 *connections* so the AES unit's pipeline is full. Measured on an i5-9300H
+  interleaves up to 8 *connections* (`Cfb8Lanes`, a kernel for every number of lanes) so the AES unit's pipeline is full. Measured on an i5-9300H
   (one AES port): 83 MB/s single stream → 358 MB/s batched, i.e. the port's throughput limit.
 - **Pre-baked packets**: the 32 `registry_data` packets and `update_tags` are serialized by `mcgen`
   at build time (`#embed`), framed/compressed once at startup, and sent to each client as one `memcpy`.
@@ -5548,25 +5508,23 @@ Registry entries are sent by name only (the `select_known_packs` handshake prove
 vanilla `minecraft:core` pack of our version), in sorted order, which fixes the network ids that
 `registries.hpp` exposes as constants.
 
-## Lua plugins (design constraints, not built yet)
+## Plugins (design constraints, not built yet)
 
-LuaJIT, one state, tick thread only. The intended shape:
+Plugins will be WebAssembly modules, one instance of each a game, on that game's thread only. Which runtime carries them and what
+the interface looks like is not decided. What the rest of the code keeps true for it is `docs/plugins.md`; what there is already:
 
-- A C ABI (`extern "C"`, POD arguments, integer handles with generations) that LuaJIT FFI binds
-  directly; the Lua C API stays off the hot path.
-- Bulk data is exposed as columns (`double* x, y, z; u32 count`) so a script can loop over players or
-  entities without a boundary crossing per element.
-- Events: a bitmask of "has listeners" per event type is checked before anything is marshalled; packet
+- Handles are plain 64-bit integers with a generation, never pointers; state is read by value and by id.
+- Bulk data lies in columns (`entity::Columns`). A module has a memory of its own and sees none of ours: what it is given is copied into that,
+  many rows in one call.
+- Events: a bitmask of "has listeners" per event type is checked before anything is put together for one; packet
   hooks sit at the two choke points that already exist (`Game::on_packet` for inbound, `write_packet`
   callers for outbound).
-- Lua errors never unwind through C++ frames (no exceptions here): all calls go through `lua_pcall`.
 - An entity's attributes are read by value (`entity::Attributes::value(slot, attribute)`: plain numbers by
   integer ids) and written through the game's one way in (`Game::change_attribute`), which is what a
   binding has to call: a write past it tells no client and wakes nothing.
 - Commands are the first piece of this that exists: `Game::commands()` takes a syntax line, a C
-  function and a pointer (see "Commands"), and the handler reads typed values by name. A plugin's
-  `register_command("heal <targets:players> [<amount:int(1,20)>]", fn)` is that call with a
-  trampoline that pushes the `Invocation` and `lua_pcall`s the function kept under `user`.
+  function and a pointer (see "Commands"), and the handler reads typed values by name. A plugin's command is that call with
+  a trampoline that hands the `Invocation`'s values to the module's function.
 
 ## Known gaps and next steps
 
@@ -5577,31 +5535,14 @@ Roughly in dependency order:
    the players of an imported world, the update tags of the block entities that are kept as tags,
    export to Anvil.
 2. **Entities**: the table, the tracker, physics and attributes exist (see "Entities", "Physics"). Next:
-   an entity of another size (`scale`: its box everywhere, and vanilla's search for room when it grows), what
-   equipment adds to attributes, the inferred jump, then mobs - spawning, AI. Known headroom in the tracker at 20 000 mobs: a
+   an entity of another size (`scale`: its box everywhere, and vanilla's search for room when it grows). Known headroom in the tracker at 20 000 mobs: a
    summary bitmap over each row (the fan-out and the "what do I see" walk scan 320 mostly-zero words
    per player: 17 % and part of 53 % of that tick).
 3. (Chunk pacing is there: `PlayerChunkSender`.)
 4. Network follow-ups, none needed for correctness: `SEND_ZC` for chunk bursts, VAES (4 streams per
-   zmm) for `cfb8_encrypt_batch` on AVX-512 machines, per-connection rate limits, thread pinning, proxy
-   forwarding (Velocity modern forwarding), IPv6 dual-stack by default.
-5. **Encryption off the tick thread.** Needed, not optional, for crowds in online mode: 500 players
-   in one place cost 8 - 25 ms of AES per tick there (see "What a tick of this costs"). Encrypt on
-   the reactors, or split the flush across workers.
-6. **Items**: the rest of the components (stacks in
-   stacks, the behaviour components). Survival
-   needs none of that first, only a game mode.
-   Text: selectors and the other contents that are not read. (The server's own components are
-   built with `text::Text`.)
-7. **Blocks**: `docs/blocks-roadmap.md`. Neighbour updates, scheduled ticks and random ticks
-   are there (see "Block updates"), so a block class is its own hooks now and no longer a
-   missing system; slabs, stairs, fences, panes and walls are done ("A state that is a
-   shape"); so are the blocks that open at a click - doors, trapdoors, fence gates - and the
-   plants of two blocks ("What opens, and what is two blocks"). Next: what else needs something
-   to stand on, and what grows. Fluid ticks are there, water and lava flow
-   ("Water and lava"), the water of a waterlogged block with them, and the sponge takes it up;
-   what is in them floats, sinks, is carried and burns ("In water and lava"); buckets pour them out and take them up ("Buckets"). Then redstone, the other block entities.
-8. **Commands**: tags into the world - block entity data, `/summon`'s tag
-   (the SNBT reader is there) - `facing`, then the commands that wait for their subject. **Chat**: signed (see "Chat").
-   **Time**: the weather, game rules.
-9. Lua plugin host.
+   zmm) for `Cfb8Lanes` on AVX-512 machines, per-connection rate limits, thread pinning, IPv6 dual-stack by default.
+5. (Encryption is off the tick thread: "Reactor". What a crowd of 500 in online mode costs with it is still to be measured.)
+6. **Items**: the rest of the components (the behaviour components of a stack's own).
+7. (Blocks are done: `docs/blocks-roadmap.md`.)
+8. **Commands**: `/test`, `/debug`, `/perf`. **Data packs**: the kinds that are not read yet (`docs/conventions/data-packs.md`).
+9. Plugins (WebAssembly).
