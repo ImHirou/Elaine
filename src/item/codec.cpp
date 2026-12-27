@@ -1088,6 +1088,30 @@ bool as_ever(Reader& in, std::span<const u8> otherwise) {
     return true;
 }
 
+// ResolvableInt.CODEC, ResolvableFloat.CODEC (`whole`: the first): a number, or a name.
+bool resolvable_from(Tag t, bool whole, Out& out) {
+    i32 number;
+    float v;
+    std::string name;
+    if (whole ? as_int(t, number) : as_float(t, v)) {
+        out.u8v(1);
+        out.be32(whole ? static_cast<u32>(number) : std::bit_cast<u32>(v));
+        return true;
+    }
+    if (!as_identifier(t, name)) return false;
+    out.u8v(0);
+    out.str(name);
+    return true;
+}
+void resolvable_to(Reader& in, nbt::Writer& w, std::string_view key, bool whole) {
+    if (!in.u8v())
+        w.put_string(key, take_str(in));
+    else if (whole)
+        w.put_int(key, static_cast<i32>(in.be32()));
+    else
+        w.put_float(key, in.f32());
+}
+
 // AttackRange.CODEC, in the order of its StreamCodec: what each of the six is called, and what it is where nothing is said.
 constexpr struct {
     std::string_view name;
@@ -1448,6 +1472,7 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.varint(static_cast<u32>(ticks));
             return kOk;
         }
+        case component::kCompostable: return t.type == nbt::kCompound && resolvable_from(t.get("layers"), true, out) ? kOk : kBad;
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -2088,6 +2113,11 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             if (const u32 how = in.varint(); how != proto::gen::swing_animation::kDefaultType) w.put_string("type", kSwings[how]);
             if (const u32 ticks = in.varint(); ticks != proto::gen::swing_animation::kDefaultTicks)
                 w.put_int("duration", static_cast<i32>(ticks));
+            w.end_compound();
+            break;
+        case component::kCompostable:
+            w.begin_compound(name);
+            resolvable_to(in, w, "layers", true);
             w.end_compound();
             break;
         case component::kWeapon:

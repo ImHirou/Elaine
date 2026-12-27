@@ -2578,6 +2578,10 @@ def _condition(r: Reader):         # KineticWeapon.Condition: for how many ticks
     return r.varint(), r.f32(), r.f32()
 
 
+def _resolvable(value):            # ResolvableInt, ResolvableFloat: a number, or the name of one
+    return lambda r: value(r) if r.bool() else r.str()
+
+
 def _optional(r: Reader, value):
     """ByteBufCodecs.optional: a flag, and the value where it is set."""
     return value(r) if r.bool() else None
@@ -2637,6 +2641,7 @@ COMPONENT_READERS = {
     "kUseEffects": lambda r: (r.bool(), r.bool(), r.f32()),             # whether its user sprints, is heard, and how fast it goes
     "kAttackAnimation": lambda r: (r.varint(), r.varint()),             # none, a whack or a stab, for so many ticks
     "kInteractAnimation": lambda r: (r.varint(), r.varint()),
+    "kCompostable": _resolvable(Reader.i32),
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

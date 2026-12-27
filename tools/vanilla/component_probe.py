@@ -655,6 +655,12 @@ def acting_cases() -> list[tuple]:
         add(f"{name.lower()} animation: what it is anyway", f"k{name}Animation", varint(1) + varint(6))
         add(f"{name.lower()} animation: none there is", f"k{name}Animation", varint(7) + varint(3))
         add(f"{name.lower()} animation: backwards", f"k{name}Animation", varint(1) + varint(0xFFFFFFFF))
+    # ---- compostable: a number, or the name of one
+    add("compostable", "kCompostable", b"\x01" + struct.pack(">i", 3))
+    add("compostable: less than none", "kCompostable", b"\x01" + struct.pack(">i", -2))
+    add("compostable: by a name", "kCompostable", b"\x00" + utf8("minecraft:compostable/low"))
+    add("compostable: by a name there is not", "kCompostable", b"\x00" + utf8("probe:nothing"))
+    add("compostable: by no name", "kCompostable", b"\x00" + utf8("No Name"))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

@@ -717,6 +717,15 @@ Verdict t_swing_animation(Reader& in, Out& out) {
     return t_int_range(in, out, 0, INT32_MAX);
 }
 
+// ResolvableInt, ResolvableFloat (ByteBufCodecs.either): a number of four bytes - any -, or the name of one that is worked out
+// where it is asked for (a ResourceKey: that there is one of that name nobody asks before).
+Verdict t_resolvable(Reader& in, Out& out) {
+    const bool constant = in.u8v() != 0;
+    if (!in.ok) return Verdict::kMalformed;
+    out.u8v(constant);
+    return constant ? t_int(in, out) : t_identifier(in, out);
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1187,6 +1196,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kUseEffects: return t_use_effects(in, out);
         case component::kAttackAnimation:
         case component::kInteractAnimation: return t_swing_animation(in, out);
+        case component::kCompostable: return t_resolvable(in, out);  // Compostable.STREAM_CODEC
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

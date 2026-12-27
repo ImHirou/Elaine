@@ -601,6 +601,25 @@ void Game::Tables::Asked::given(const loot::Params& all) {
     ctx.tool = all.tool, ctx.luck = all.luck;
 }
 void Game::Tables::Asked::gone(BlockPos pos, world::BlockState left) { level_->gone = pos, level_->left = left; }
+i32 Game::Tables::resolved(Game& g, const item::Resolvable& n, BlockPos pos, world::BlockState state, i32 otherwise) {
+    if (n.name.empty()) return static_cast<i32>(n.bits);
+    const LootNumber* const number = named_number(g.library_.get(), n.name, true);
+    if (!number) return otherwise;
+    Asked asked(g, kTheGame);
+    asked.middle_of(pos);
+    asked.block(pos, state);
+    return int_of(*number, asked.ctx);
+}
+float Game::Tables::resolved(Game& g, const item::Resolvable& n, BlockPos pos, world::BlockState state, float otherwise) {
+    if (n.name.empty()) return std::bit_cast<float>(n.bits);
+    const LootNumber* const number = named_number(g.library_.get(), n.name, false);
+    if (!number) return otherwise;
+    Asked asked(g, kTheGame);
+    asked.middle_of(pos);
+    asked.block(pos, state);
+    return float_of(*number, asked.ctx);
+}
+
 void Game::Tables::Asked::block(BlockPos pos, world::BlockState state) {
     ctx.has_state = true, ctx.state = state, ctx.block = pos;
     ctx.has_entity = level_->block_entity(pos);

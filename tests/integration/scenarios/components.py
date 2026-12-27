@@ -599,3 +599,28 @@ def components_the_arm_goes_as_the_stack_says(srv: Server):
         settle(a, b, ticks=4)
         lost.append(was - a.entities[pig].data[D_HEALTH][1])
     assert lost[0] == 10.0 and 0 < lost[1] < 5.0, lost
+
+
+@test(gamemode="survival")
+def components_a_stone_is_compost(srv: Server):
+    """`compostable` of a stack's own: a stone that says three layers is three, one that says none is used up for nothing, one whose number is
+    called what nobody is called neither; by the name of the jar's own number the first is always one. Seeds that are none are not taken."""
+    a, b, ida, idb = hurt_start(srv)
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    seq = iter(range(1, 100))
+
+    def level(what: str, before: int = 0) -> tuple:
+        """How full it is once he has put one in, and how many he has left."""
+        run_command(a, f"setblock {x} {y} {z} composter[level={before}]")
+        _bob_gets(a, b, f"{what} 5")
+        click(b, (x, y, z), 1, seq=next(seq))
+        settle(a, b)
+        now = next(n for n in range(9) if said_one(a, f"execute if block {x} {y} {z} composter[level={n}]") == tr("commands.execute.conditional.pass"))
+        run_command(a, f"setblock {x} {y} {z} air")
+        run_command(a, f"setblock {x} {y + 1} {z} air")
+        return now, b.slots[36][1]
+    assert level("stone[compostable={layers:3}]") == (3, 4) and level("stone[compostable={layers:3}]", 2) == (5, 4)
+    assert level("stone[compostable={layers:0}]", 2) == (2, 4) and level("stone[compostable={layers:'my:number'}]", 2) == (2, 4)
+    assert level("stone[compostable={layers:'compostable/low'}]") == (1, 4) and level("stone[compostable={layers:'compostable/always_add_one'}]", 4) == (5, 4)
+    assert level("wheat_seeds[!compostable]", 2) == (2, 5)
+    assert level("stone[compostable={layers:2147483647}]", 1) == (0, 4), "as Java adds"

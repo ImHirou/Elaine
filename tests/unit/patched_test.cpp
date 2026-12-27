@@ -1115,4 +1115,31 @@ TEST(PatchedSwing, HowTheArmGoes) {
     EXPECT_EQ(ItemStack().interact_swing(), usual);
 }
 
+// ---------------------------------------------------------------------------- compostable, cooking_fuel, brewing_fuel
+
+Bytes be32(u32 v) { return {static_cast<u8>(v >> 24), static_cast<u8>(v >> 16), static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
+
+TEST(PatchedFuel, LayersOfACompost) {
+    const Bytes number = Bytes{1} + be32(3), below = Bytes{1} + be32(static_cast<u32>(-2)), named = Bytes{0} + str("my:layers");
+    for (const Bytes& b : {number, below, named}) expect_kept(comp::kCompostable, b, b);
+    EXPECT_EQ(kept(comp::kCompostable, Bytes{0} + str("No Name")).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kCompostable, {1, 0, 0}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kCompostable, "{layers:3}"), "{layers:3}");
+    EXPECT_EQ(through(comp::kCompostable, "{layers:\"compostable/low\"}"), "{layers:\"minecraft:compostable/low\"}");
+    for (const char* wrong : {"{}", "{layers:\"No Name\"}", "{layers:{type:constant,value:1}}", "3"})
+        EXPECT_EQ(through(comp::kCompostable, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kCompostable, "{layers:3}"), 0xa17976d1u);
+
+    item::Resolvable n;
+    EXPECT_TRUE(item::compostable(ItemStack(it::kWheatSeeds, 1)) && !item::said_compostable(ItemStack(it::kWheatSeeds, 1), n));
+    EXPECT_FALSE(item::compostable(ItemStack(it::kStone, 1)) || item::compostable(ItemStack()));
+    const ItemStack three = stack("{id:stone,components:{compostable:{layers:3}}}"),
+                    low = stack("{id:stone,components:{compostable:{layers:\"compostable/low\"}}}");
+    ASSERT_TRUE(item::compostable(three) && item::said_compostable(three, n));
+    EXPECT_TRUE(n.bits == 3 && n.name.empty());
+    ASSERT_TRUE(item::said_compostable(low, n));
+    EXPECT_EQ(n.name, "minecraft:compostable/low");
+    EXPECT_FALSE(item::compostable(stack("{id:wheat_seeds,components:{\"!compostable\":{}}}")));
+}
+
 }  // namespace

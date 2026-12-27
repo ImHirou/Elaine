@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted"}
 
 
 class Bench:
@@ -747,8 +747,32 @@ def swung(p) -> list:
     return out
 
 
+def composted(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+    for what in ("stone[compostable={layers:1}]", "stone[compostable={layers:3}]", "stone[compostable={layers:0}]", "stone[compostable={layers:-3}]", "stone[compostable={layers:2147483647}]",
+                 "stone[compostable={layers:'compostable/low'}]", "stone[compostable={layers:'compostable/always_add_one'}]", "stone[compostable={layers:'probe:nothing'}]", "wheat_seeds[!compostable]"):
+        for level in (0, 1, 5, 7):
+            if level and "low" in what:         # (by a chance)
+                continue
+            p.console(f"setblock {x} {y} {z} composter[level={level}]")
+            h.hold(f"{what} 5")
+            facts = h.facts(lambda: h.use_on((x, y, z)), 2)
+            now = [n for n in range(9) if any("conditional.pass" in str(m) for m in p.said(p.a, f"execute if block {x} {y} {z} composter[level={n}]"))]
+            p.run(22)
+            later = [n for n in range(9) if any("conditional.pass" in str(m) for m in p.said(p.a, f"execute if block {x} {y} {z} composter[level={n}]"))]
+            out.append((f"{what} into {level}", {"level": now, "a second later": later, "has": facts["has"]}))
+            p.console(f"setblock {x} {y} {z} air")
+            p.console(f"setblock {x} {y + 1} {z} air")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")

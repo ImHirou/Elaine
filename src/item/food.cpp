@@ -486,6 +486,23 @@ u32 brewing_fuel(const ItemStack& stack) {
     return 0;
 }
 
+bool said_compostable(const ItemStack& stack, Resolvable& layers) {
+    if (LIKELY(!stack.has_patch())) return false;
+    const Patches::Found f = patches().find(stack.patch(), component::kCompostable);
+    if (f.state != Patches::State::kSet) return false;
+    proto::Reader in(f.value);
+    layers = read_resolvable(in);
+    return true;
+}
+
+bool compostable(const ItemStack& stack) {
+    if (stack.empty()) return false;
+    if (UNLIKELY(stack.has_patch()))
+        if (const auto state = patches().find(stack.patch(), component::kCompostable).state; state != Patches::State::kInherit)
+            return state == Patches::State::kSet;
+    return gf::kCompostChance[stack.item()] != 0;
+}
+
 bool douses_campfires(u32 item) {
     for (const u16 douser : gf::kDousers)
         if (douser == item) return true;

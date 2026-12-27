@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "item/patched.hpp"
 #include "server/game.hpp"
 #include "server/items/jar_loot.hpp"
 #include "server/items/loot_context.hpp"
@@ -102,6 +103,12 @@ struct Game::Tables {
     // EntitySelectorOptions, "predicate": is it so of whoever is in this row? A name there is no predicate of: nobody is anything
     // with that, whichever way round it is asked.
     static bool selects(Game& g, std::string_view predicate, bool inverted, u32 row);
+
+    // ---- numbers of a stack's own (item::Resolvable), in the block at `pos` that uses it
+    // ResolvableInt.get(context, otherwise), ResolvableFloat.get: the number, or what is worked out by its name - with the block,
+    // its entity and its middle, and the level's own source; `otherwise` where nothing is called that.
+    static i32 resolved(Game& g, const item::Resolvable& n, proto::BlockPos pos, world::BlockState state, i32 otherwise);
+    static float resolved(Game& g, const item::Resolvable& n, proto::BlockPos pos, world::BlockState state, float otherwise);
 
     // ---- where the game draws
     // Is any of the jar's tables another with the packs this game has?

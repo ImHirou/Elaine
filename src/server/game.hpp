@@ -5281,7 +5281,9 @@ class Game {
     void teleport_dragon_egg(world::BlockState state, proto::BlockPos pos);
     void attack_block(u32 pi, world::BlockState state, proto::BlockPos pos);
     void light_redstone_ore(world::BlockState state, proto::BlockPos pos);
-    world::BlockState compost(world::BlockState state, proto::BlockPos pos, u32 chance, u32 by);
+    // How many layers one of the stack would be in this composter: drawn, or worked out.
+    i32 compost_layers(const ItemStack& stack, world::BlockState state, proto::BlockPos pos);
+    world::BlockState compost(world::BlockState state, proto::BlockPos pos, i32 layers, u32 by);
     world::BlockState take_compost(world::BlockState state, proto::BlockPos pos, u32 by);
     void tick_clicked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void clicked_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
