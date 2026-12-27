@@ -27,7 +27,7 @@ i32 use_duration(const ItemStack& stack) {
         default: break;
     }
     if (const Edible e = edible_of(stack); e.consumed()) return e.ticks;
-    return blocks_of(stack) || kinetic_of(stack) ? kHeldUp : 0;
+    return blocks_attacks(stack) || is_kinetic(stack) ? kHeldUp : 0;
 }
 
 }  // namespace item

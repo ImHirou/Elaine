@@ -290,7 +290,7 @@ def packs_recipes_that_go_leave_a_furnace_burning(srv: Server):
     assert _pr_lies(srv, fire) == {0: ("dirt", 6), 2: ("brick", 6)}, _pr_lies(srv, fire)
     assert int(block_data(srv, fire, "lit_time_remaining")) == lit - 30
     assert _pr_lies(srv, crafter) == {0: ("dirt", 2), 1: ("bone", 2)}, "it crafted by a recipe that there is not"
-    setblock(a, fire, "air")
+    setblock(a, fire, "air destroy")    # (without the word nothing of what it holds or owes comes out of it)
     step_game(a, 2)
     assert not of_type(a, "kExperienceOrb"), "it is worth something by a recipe that there is not"
     # With the pack back both go on. What the furnace has made by then pays: ten points and more.
@@ -301,7 +301,7 @@ def packs_recipes_that_go_leave_a_furnace_burning(srv: Server):
     step_game(a, 5)
     assert _pr_lies(srv, crafter) == {0: ("dirt", 1), 1: ("bone", 1)}, _pr_lies(srv, crafter)
     setblock(a, fire, 'furnace{RecipesUsed:{"x:melt":2}}')
-    setblock(a, fire, "air")
+    setblock(a, fire, "air destroy")
     step_game(a, 2)
     assert of_type(a, "kExperienceOrb"), "ten points were owed"
 

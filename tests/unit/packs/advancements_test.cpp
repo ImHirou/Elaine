@@ -293,6 +293,8 @@ TEST(PackAdvancements, OfTheJarsCriteriaEachIsFoundAsInTheProgram) {
 
 namespace {
 
+// Its bytes in update_advancements, behind its own name: of which the first is how long that is.
+std::span<const u8> said_of(u32 a) { return advancement::wire(a).subspan(1 + advancement::id(a).size()); }
 // All there is to an advancement but where it is drawn, in words and by names.
 Strings all_there_is(u32 a) {
     const advancement::Tables& t = advancement::tables();
@@ -301,11 +303,10 @@ Strings all_there_is(u32 a) {
     const u32 parent = advancement::parent(a);
     Strings out{"below " + std::string(parent == advancement::kNone ? "none" : advancement::id(parent)),
                 "flags " + std::to_string(row.flags), "points " + std::to_string(advancement::reward(a).experience),
-                std::to_string(advancement::wire(a).size()) + " bytes"};
+                std::to_string(said_of(a).size()) + " bytes"};
     if (row.gives != gen::kNone)
         out.push_back("gives " + (t.packs ? t.packs->gifts[row.gives].recipes.at(0) : std::string(recipe_id(row.gives))));
-    for (u32 i = row.requirements; i < t.rows[a + 1].requirements; ++i)
-        out.push_back("one of " + std::to_string(t.requirements[i]));
+    for (u32 i = 0; i < row.requirements; ++i) out.push_back("one of " + std::to_string(t.requirements[row.requirement + i]));
     for (u32 c = criteria.first; c < criteria.first + criteria.count; ++c)
         out.push_back(std::string(advancement::criterion_name(c)) + ", trigger " + std::to_string(advancement::trigger_of(c)) +
                       ": " + all_said(c));
@@ -326,7 +327,7 @@ TEST(PackAdvancements, OfTheSameFilesInAPackItMakesTheSameRows) {
     for (u32 a = 0; a < gen::kCount; ++a) ids.emplace_back(advancement::id(a)), own.push_back(all_there_is(a));
     std::vector<std::vector<u8>> bytes;
     for (u32 a = 0; a < gen::kCount; ++a) {
-        const auto of = advancement::wire(a);
+        const auto of = said_of(a);
         bytes.emplace_back(of.begin(), of.end());
     }
 
@@ -353,7 +354,7 @@ TEST(PackAdvancements, OfTheSameFilesInAPackItMakesTheSameRows) {
         }
         // (The bytes: a twin's are the jar's but for the eight that say where it is drawn, and for the order of what the two
         // icons with the raiders' banner have.)
-        const auto of = advancement::wire(packs);
+        const auto of = said_of(packs);
         ASSERT_EQ(of.size(), bytes[a].size()) << ids[a];
         usize first = 0, last = of.size();
         while (first < last && of[first] == bytes[a][first]) ++first;
@@ -1047,7 +1048,7 @@ TEST_F(PackAdvancement, AFilterOverARecipeThatOneAsksFor) {
         "^recipe/torch\\\\.json");
     EXPECT_TRUE(read({"c", "d"})->advancements);
     ASSERT_EQ(wrong.size(), 1u);
-    EXPECT_EQ(wrong[0], "minecraft:recipes/decorations/torch: Unknown recipe 'minecraft:torch'");
+    EXPECT_EQ(wrong[0], "minecraft:recipes/decorations/torch: criteria.has_the_recipe: Unknown recipe 'minecraft:torch'");
     put("e", {}, "^(advancement/recipes/decorations|recipe)/torch\\\\.json");
     EXPECT_TRUE(read({"e"})->advancements);
     EXPECT_EQ(wrong, Strings{});
