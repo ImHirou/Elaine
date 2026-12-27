@@ -8,6 +8,7 @@
 
 #include "base/log.hpp"
 #include "proto/registries.hpp"
+#include "worldgen/carver.hpp"
 #include "worldgen/generation.hpp"
 
 namespace worldgen {
@@ -241,6 +242,12 @@ bool biomes_are_whole(std::string& why) {
                 return false;
             }
         if (!order.make(possible_biomes(preset), why)) return false;
+        for (const u16 b : possible_biomes(preset))
+            if (UNLIKELY(most_dug(b) > kMostDug)) {
+                why = "The carvers of " + std::string(biome::kNames[b]) + " may begin " + std::to_string(most_dug(b)) +
+                      " caves in a chunk, and this server digs no more than " + std::to_string(kMostDug);
+                return false;
+            }
     }
     return true;
 }

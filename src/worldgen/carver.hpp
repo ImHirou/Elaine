@@ -120,6 +120,11 @@ class CarverArea {
     u64 sources_of_ = 0;  // NoiseWorld::number
 };
 
+// How many caves and canyons the carvers of a biome may have begin in one chunk of it. (Every one within eight chunks is followed
+// for every chunk: a data pack's biome may have no more than kMostDug, biomes_are_whole.)
+u32 most_dug(u32 biome);
+inline constexpr u32 kMostDug = 1024;
+
 // What the carvers that begin in the chunks around (chunk_x, chunk_z) mark in it, by itself.
 void mark_carved(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, CarvingMask& mask);
 

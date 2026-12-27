@@ -92,9 +92,9 @@ class FeatureOrder {
     std::vector<u64> bits_;
 };
 
-// Whether every biome that a preset's source names is there - a data pack may have taken one of the jar's away -, and they can be
-// sorted (ChunkGenerator.validate). False, with `why`. Asked once as the server starts, when all the rows that packs bring stand
-// in their places: where it is not so the start is refused.
+// Whether every biome that a preset's source names is there - a data pack may have taken one of the jar's away -, they can be
+// sorted (ChunkGenerator.validate), and their carvers have an end. False, with `why`. Asked once as the server starts, when all
+// the rows that packs bring stand in their places: where it is not so the start is refused.
 bool biomes_are_whole(std::string& why);
 
 }  // namespace worldgen

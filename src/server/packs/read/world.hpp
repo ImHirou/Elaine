@@ -31,8 +31,8 @@ u32 row_of_placed_feature(const Reading& r, Once& made, u32 number, std::string&
 // time - with it its row of ft::kPlacedMeal, and in ft::kPlacedNames "". Numbers::kNone, and the record says what is wrong.
 // (Whose it is: the reader of worldgen/placed_feature. An entry of that registry has the row ft::kPlacedOf says.)
 u32 written_out_placed_feature(const Reading& r, Record& its, Once& made);
-// The row of wg::kCarvers of an entry of worldgen/carver, which is its number; and WorldCarver.DIRECT_CODEC, likewise: a row behind
-// those. (read/carvers.cpp)
+// The row of wg::kCarvers of an entry of worldgen/carver, which is its number; and WorldCarver.DIRECT_CODEC, likewise: a row
+// behind those. (read/carvers.cpp)
 u32 row_of_carver(const Reading& r, Once& made, u32 number, std::string& why);
 u32 written_out_carver(const Reading& r, Record& its, Once& made);
 

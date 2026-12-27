@@ -436,6 +436,32 @@ bool CarvingMask::empty() const {
     return true;
 }
 
+namespace {
+
+// IntProvider.maxInclusive
+i32 most_of(const ft::Int& p) {
+    switch (p.op) {
+        case ft::IntOp::kConstant: return p.a;
+        case ft::IntOp::kWeightedList: {
+            i32 most = 0;
+            for (i32 i = p.a; i < p.a + p.b; ++i) most = std::max(most, most_of(ft::kInts[ft::kIntEntries[i].value]));
+            return most;
+        }
+        default: return p.b;
+    }
+}
+
+}  // namespace
+
+u32 most_dug(u32 biome) {
+    u32 all = 0;
+    for (const u16 row : carvers_of(biome)) {
+        const wg::Carver& c = wg::kCarvers[row];
+        if (c.probability > 0.0f) all += c.canyon ? 1 : static_cast<u32>(std::max(most_of(ft::kInts[c.count]), 0));
+    }
+    return all;
+}
+
 void mark_carved(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, CarvingMask& mask) {
     thread_local CarverArea area;
     area.begin(world, uncached, chunk_x, chunk_z, 1);

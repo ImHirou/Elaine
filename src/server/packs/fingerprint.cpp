@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "proto/gen/current.hpp"
 #include "server/packs/kinds.hpp"
 
 #include PROTO_GEN_WORLDGEN_FEATURES_HPP
