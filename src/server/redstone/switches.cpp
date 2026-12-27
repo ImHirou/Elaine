@@ -2,7 +2,7 @@
 // What a hand switches - the lever and the buttons - and, for every block of redstone, the hooks
 // that are not about a signal: where it can be, how it is placed, what a click and a burst of wind
 // do to it. Ports of (26.3):
-//   FaceAttachedHorizontalDirectionalBlock (canSurvive, canAttach, getStateForPlacement, updateShape,
+//   FaceAttachedHorizontalDirectionalBlock (canAttach, getStateForPlacement, updateShape,
 //   getConnectedDirection)
 //   LeverBlock (useWithoutItem, onExplosionHit, pull, playSound, affectNeighborsAfterRemoval,
 //   updateNeighbours), ButtonBlock (useWithoutItem, onExplosionHit, press, tick, checkPressed,
@@ -90,27 +90,6 @@ void Game::button_check_pressed(BlockState state, const BlockInfo& info, BlockPo
 }
 
 // ---------------------------------------------------------------------------- the hooks that are not a signal's
-
-// BlockBehaviour.canSurvive
-bool Game::redstone_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    switch (info.kind) {
-        case block_kind::kRedstoneTorch:  // BaseTorchBlock: Block.canSupportCenter(level, below, UP)
-            return face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
-        case block_kind::kRedstoneWallTorch: {  // WallTorchBlock.canSurvive: the block behind it has a whole face towards it
-            const u32 facing = wall_torch_facing(state, info);
-            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
-        }
-        case block_kind::kRepeater:
-        case block_kind::kComparator:  // DiodeBlock.canSurviveOn: isFaceSturdy(UP, SupportType.RIGID)
-            return supports_rigid({pos.x, pos.y - 1, pos.z});
-        case block_kind::kLever:
-        case block_kind::kButton: {  // FaceAttachedHorizontalDirectionalBlock.canAttach
-            const u32 out = attached_direction(state, info);
-            return face_sturdy_at(step(pos, world::opposite(out)), out);
-        }
-        default: return detector_survives(state, info, pos);  // server/redstone/detectors.cpp
-    }
-}
 
 // Block.getStateForPlacement of the classes that are placed as kPlaceRedstone.
 BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const BlockInfo& block, BlockPos at,

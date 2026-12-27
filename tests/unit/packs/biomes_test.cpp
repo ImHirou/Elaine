@@ -640,10 +640,11 @@ TEST_F(PackBiomes, TheWordOfGenerationIsOfFilesAndOfTags) {
     put("stone", {"minecraft/tags/block/base_stone_overworld.json={\"values\":[\"obsidian\"]}"});
     put("glass", {"minecraft/tags/block/base_stone_overworld.json={\"values\":[\"glass\"]}"});
     put("code", {"minecraft/tags/block/features_cannot_replace.json={\"values\":[\"dirt\"]}"});
+    put("set", {"minecraft/tags/block/sculk_growth_inhibitors.json={\"values\":[\"dirt\"]}"});  // (ft::kTagSets)
     put("biome", {"x/worldgen/biome/mine.json=" + biome_of("")});
     put("other", {"x/worldgen/biome/mine.json=" + biome_of("", "[]", "[[]]")});
     std::set<std::string> all;
-    for (const char* name : {"stone", "glass", "code", "biome", "other"}) {
+    for (const char* name : {"stone", "glass", "code", "set", "biome", "other"}) {
         const std::string one = word({name});
         EXPECT_EQ(one.size(), 16u) << name;
         EXPECT_EQ(one, word({name})) << name;

@@ -509,12 +509,12 @@ TEST_F(Provided, EveryKindOfBlockStateProvider) {
          transform(
              "w5",
              R"({"type":"noise","states":["dirt"],"seed":1,"scale":1,"noise":{"base_octave":0,"octave_count":2,"amplitude_modifiers":[1]}})"),
-         transform("w6", "\"x:nobody\""), transform("w7", "\"x:mine\""),
-         R"(x/worldgen/block_state_provider/mine.json={"id":"dirt"})",
+         transform("w6", "\"x:nobody\""), transform("w7", "\"x:round\""),
+         R"(x/worldgen/block_state_provider/round.json={"type":"randomized_int","source":"x:round","property":"age","values":1})",
+         transform("mine", "\"x:dirt\""), R"(x/worldgen/block_state_provider/dirt.json={"id":"dirt"})",
          transform("w8", R"({"type":"rotated","state":{"id":"stone"},"direction":"left"})")});
     read({"a"});
     for (u32 i = 0; i < 9; ++i) EXPECT_NE(why("x:w" + std::to_string(i)), "") << i;
-    EXPECT_NE(why("x:w7").find("not read by this server yet"), std::string::npos) << why("x:w7");
     EXPECT_EQ(wrong.size(), 9u) << wrong[0].id << ": " << wrong[0].what;
     const BlockState stone = blk::kStone, dirt = first_of("minecraft:dirt"), clay = first_of("minecraft:clay"),
                      sand = first_of("minecraft:sand"), wood = first_of("minecraft:oak_log");
@@ -523,6 +523,7 @@ TEST_F(Provided, EveryKindOfBlockStateProvider) {
     EXPECT_EQ(makes("x:simple", place), stone);
     EXPECT_EQ(makes("x:copy", place), first_of("minecraft:stripped_oak_log") + 1);
     EXPECT_EQ(makes("x:none", place), -1);
+    EXPECT_EQ(makes("x:mine", place), dirt) << "one of the registry, by its name";
     EXPECT_EQ(makes("x:int_none", place), stone);
     EXPECT_EQ(makes("x:int_far", place), -1) << "(vanilla throws)";
     EXPECT_EQ(makes("x:turned", place), wood + 1);

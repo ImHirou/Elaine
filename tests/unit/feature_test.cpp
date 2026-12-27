@@ -193,11 +193,20 @@ TEST(WorldgenFeature, StateSetsAreVanillasPredicates) {
     ASSERT_GT(ft::kStateSetCount, 0u);
     for (u32 set = 0; set < ft::kStateSetCount; ++set) {
         const std::string_view source = ft::kStateSetSources[set];
+        if (source.empty()) continue;  // (a part of others: kTagSets)
         const auto found = vanilla.find(fnv_bytes(source.data(), source.size()));
         ASSERT_NE(found, vanilla.end()) << "vanilla has no predicate written " << source;
         EXPECT_EQ(fnv_bytes(&ft::kStateSets[usize{set} * ft::kStateSetBytes], ft::kStateSetBytes), found->second)
             << "the block states of " << source;
     }
+}
+
+// What a feature may cost is there for data packs' (Region::kFeatureWork): none of the jar's comes near it, wherever it is
+// placed.
+void expect_cheap(const Region::Counts& counts) {
+    EXPECT_EQ(counts.stopped, 0u);
+    EXPECT_LT(counts.dearest, Region::kFeatureWork / 4);
+    if (std::getenv("FEATURE_COST")) std::fprintf(stderr, "COST %lld\n", static_cast<long long>(counts.dearest));
 }
 
 // `in`: at the placements of a script. Returns how many placed features were compared.
@@ -367,6 +376,7 @@ void expect_decorations(In& in, NoiseGenerator& generator, std::vector<u32>* wro
                 }
                 EXPECT_TRUE(sixteen[(cx - x0) + (cz - z0) * 4]->decorated);
             }
+            expect_cheap(region.counts());
             EXPECT_EQ(region.counts().far_reads, 0u);
             EXPECT_EQ(region.counts().refused_writes, 0u);
             EXPECT_EQ(region.counts().unported_shapes, 0u) << name;
@@ -459,7 +469,11 @@ void expect_attempts(In& in, NoiseGenerator& generator) {
                     if (wanted &&
                         wanted == name + ":" + std::to_string(cx) + ":" + std::to_string(cz) + ":" + std::to_string(attempt))
                         region.set_trace(&trace);
-                    decorator.place(row, random, origin, &top);
+                    region.allow(Region::kChunkWork);  // (so many attempts are more than a chunk's)
+                    {
+                        const Region::Share its(region, Region::kFeatureWork);
+                        decorator.place(row, random, origin, &top);
+                    }
                     if (attempt == 0 && std::getenv("FEATURE_SITES"))
                         std::fprintf(stderr, "SITE %s %d %d\n", name.c_str(), cx, cz);
                     region.set_log(nullptr);
@@ -482,6 +496,7 @@ void expect_attempts(In& in, NoiseGenerator& generator) {
                 }
                 ASSERT_EQ(writers, 0u);
             }
+            expect_cheap(region.counts());
             EXPECT_EQ(region.counts().far_reads, 0u);
             // (No block at the edge of a tree was of a class whose updateShape is not ported.)
             EXPECT_EQ(region.counts().unported_shapes, 0u) << name << " at chunk " << cx << ", " << cz;
@@ -585,10 +600,8 @@ TEST(WorldgenFeature, BlocksStayWhereVanillasWould) {
         const u8* answers = in.p;
         in.skip((usize{trials} + 7) / 8);
         ASSERT_LT(rule, std::size(ft::kSurvive));
-        if (ft::kSurvive[rule].op == ft::SurviveOp::kUnported) {
-            ++waiting;
-            continue;
-        }
+        // (One that no table is made for is asked of the block's own rule, as all are that a data pack places: world::can_stay.)
+        waiting += ft::kSurvive[rule].op == ft::SurviveOp::kUnported;
         ++held;
         for (u32 trial = 0; trial < trials; ++trial) {
             Mix mix{u64{state} * 1000003ull + trial};
@@ -601,10 +614,13 @@ TEST(WorldgenFeature, BlocksStayWhereVanillasWould) {
             cells.rest = pick();
             for (u16& cell : cells.cell) cell = pick();
             const bool want = answers[trial >> 3] >> (trial & 7) & 1;
-            ASSERT_EQ(survives(cells, ft::kSurvive[rule], 0, 0, 0), want)
+            ASSERT_EQ(survives(cells, ft::kSurvive[rule], static_cast<u16>(state), 0, 0, 0), want)
                 << world::block_name(world::block_of(static_cast<world::BlockState>(state))) << " (state " << state << "), world "
                 << trial << ", on state " << cells.block(0, -1, 0) << " ("
                 << world::block_name(world::block_of(static_cast<world::BlockState>(cells.block(0, -1, 0)))) << ")";
+            ASSERT_EQ(stays_by_rule(cells, state, 0, 0, 0), want)
+                << "by its own rule: " << world::block_name(world::block_of(static_cast<world::BlockState>(state))) << " (state "
+                << state << "), world " << trial << ", on state " << cells.block(0, -1, 0);
             (want ? stayed : went) += 1;
         }
     }
@@ -650,6 +666,7 @@ TEST(WorldgenFeature, BlocksTakeTheShapeVanillasWould) {
             return source;
         }
         void reset_countdown(i32, i32, i32) { ticks.push_back(1u << 21); }
+        i32 min_y() const { return -64; }
         u16 block(i32 x, i32 y, i32 z) const {
             if (x < -1 || x > 1 || y < -2 || y > 2 || z < -1 || z > 1) return rest;
             return cell[((x + 1) * 5 + (y + 2)) * 3 + (z + 1)];
@@ -673,7 +690,7 @@ TEST(WorldgenFeature, BlocksTakeTheShapeVanillasWould) {
         if (!said) continue;
         const world::BlockInfo& info = world::block_info_of(static_cast<u16>(id));
         Cells level;
-        u64 fold = kFnv, unported = 0;
+        u64 fold = kFnv;
         for (u32 trial = 0; trial < trials; ++trial) {
             Mix mix{u64{id} * 1000003ull + trial};
             const auto pick = [&]() {
@@ -694,7 +711,7 @@ TEST(WorldgenFeature, BlocksTakeTheShapeVanillasWould) {
             const u16 beside = level.block(world::kStepX[direction], world::kStepY[direction], world::kStepZ[direction]);
             level.ticks.clear();
             level.has_tick = (mix.next() & 1) != 0;
-            const u16 made = update_shape(level, static_cast<u16>(id), 0, 0, 0, direction, beside, unported);
+            const u16 made = update_shape(level, static_cast<u16>(id), 0, 0, 0, direction, beside);
             std::sort(level.ticks.begin(), level.ticks.end());
             level.ticks.erase(std::unique(level.ticks.begin(), level.ticks.end()), level.ticks.end());
             fold = fnv(fold, made);
@@ -703,7 +720,6 @@ TEST(WorldgenFeature, BlocksTakeTheShapeVanillasWould) {
         }
         EXPECT_EQ(fold, want) << "the shape of state " << id << " (" << world::block_name(world::block_of(static_cast<u16>(id)))
                               << ")";
-        EXPECT_EQ(unported, 0u) << "state " << id;
         EXPECT_FALSE(level.elsewhere);
         ++held;
     }

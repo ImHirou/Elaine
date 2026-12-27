@@ -40,7 +40,7 @@ class Pools {
     u16 element(Record& in, const bool* rigid, std::string& lacks, u32 deep);
     bool same(const jg::Element& a, const jg::Element& b) const;  // whether they do the same, however each is written
     u16 template_of(Record& in, const std::string& id, std::string& lacks);
-    u16 feature_of(Record& in, std::string& lacks);
+    u16 feature_of(Record& in);
     u16 word(std::string_view id) const;  // of tpl::kNames; kNoWord: no template says it
     u16 row_named(std::string_view id) const;
     void alias(Record& in, std::vector<jg::Alias>& out, u32 deep, std::set<u16>& targets);

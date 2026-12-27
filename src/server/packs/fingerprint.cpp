@@ -8,7 +8,10 @@
 #include <utility>
 #include <vector>
 
+#include "proto/gen/current.hpp"
 #include "server/packs/kinds.hpp"
+
+#include PROTO_GEN_WORLDGEN_FEATURES_HPP
 
 namespace server::packs {
 
@@ -74,6 +77,11 @@ std::string fingerprint(const Reading& r) {
         for (const u32 member : its->members) hash.add(names.name(member));
     };
     for (const auto& [registry, name] : kAsked) tag(registry, name);
+    // ...and those by which the code of features was made (FeatureRows::go_by_tags): a block's own, some of them.
+    for (const proto::gen::worldgen::feature::TagSet& set : proto::gen::worldgen::feature::kTagSets)
+        for (const std::string_view name : {set.with[0], set.with[1], set.without})
+            if (!name.empty())
+                tag(name.starts_with('#') ? "minecraft:fluid" : "minecraft:block", name.substr(name.starts_with('#')));
     std::vector<std::string> registries;
     for (const std::string_view registry : Numbers::registries()) registries.push_back("minecraft:" + std::string(registry));
     for (const Kind& kind : kinds()) {

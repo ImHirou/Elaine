@@ -2,7 +2,7 @@
 // Pistons. Ports of (26.3):
 //   PistonBaseBlock (setPlacedBy, neighborChanged, onPlace, getStateForPlacement, checkIfExtend,
 //   getNeighborSignal, triggerEvent, isPushable, moveBlocks), PistonStructureResolver (all of it)
-//   PistonHeadBlock (isFittingBase, canSurvive, updateShape, neighborChanged, affectNeighborsAfterRemoval,
+//   PistonHeadBlock (isFittingBase, updateShape, neighborChanged, affectNeighborsAfterRemoval,
 //   playerWillDestroy), MovingPistonBlock (destroy, useWithoutItem)
 //   PistonMovingBlockEntity (tick, finalTick, moveCollidedEntities, moveStuckEntities, getMovement,
 //   moveByPositionAndProgress, fixEntityWithinPistonBase), PistonMath.getMovementArea
@@ -30,6 +30,7 @@
 
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
+#include "world/shapes.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -914,30 +915,14 @@ i32 Game::moving_piston_shape(BlockPos pos, double out[][6]) const {
 void Game::piston_neighbor_changed(BlockState state, const BlockInfo& info, BlockPos pos, u32 source_block) {
     if (info.kind == block_kind::kPiston) return piston_check_if_extend(state, pos);
     // PistonHeadBlock.neighborChanged: the base behind it hears what it heard.
-    if (info.kind == block_kind::kPistonHead && piston_head_survives(state, pos))
+    if (info.kind == block_kind::kPistonHead && can_survive(state, pos))
         neighbor_changed_at(step(pos, world::opposite(head_facing(state))), source_block);
-}
-
-// PistonHeadBlock.isFittingBase / canSurvive
-bool Game::piston_head_survives(BlockState state, BlockPos pos) const {
-    const u32 facing = head_facing(state);
-    const BlockPos behind = step(pos, world::opposite(facing));
-    const BlockState base = world_.block(behind.x, behind.y, behind.z);
-    if (piston_head_fits(state, base)) return true;
-    return is_moving(base) && moving_facing(base) == facing;
-}
-
-bool Game::piston_head_fits(BlockState head, BlockState base) {
-    const u32 want = world::block_of(head_sticky(head) ? gen::block::kStickyPiston : gen::block::kPiston);
-    if (world::block_of(base) != want) return false;
-    const BlockInfo& info = world::block_info_of(base);
-    return piston_extended(base, info) && piston_facing(base, info) == head_facing(head);
 }
 
 // PistonHeadBlock.affectNeighborsAfterRemoval: the base goes with its head, and drops.
 void Game::piston_head_removed(BlockState old, BlockPos pos) {
     const BlockPos behind = step(pos, world::opposite(head_facing(old)));
-    if (piston_head_fits(old, world_.block(behind.x, behind.y, behind.z))) break_block(behind, true);
+    if (world::shapes::fits_head(old, world_.block(behind.x, behind.y, behind.z))) break_block(behind, true);
 }
 
 }  // namespace server

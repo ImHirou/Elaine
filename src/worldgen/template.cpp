@@ -17,6 +17,7 @@
 #include "worldgen/mobs.hpp"
 #include "worldgen/names.hpp"
 #include "worldgen/props.hpp"
+#include "worldgen/rules.hpp"
 #include "worldgen/samples.hpp"
 #include "worldgen/shape.hpp"
 
@@ -119,24 +120,6 @@ void entity_tag(const double (&from)[3], Pos block, float saved_yaw, float saved
     w.end_compound();
 }
 
-// RuleTest.test, of a structure processor's rule: with the source of the block it is asked about.
-bool rule_holds(const ft::Rule& rule, u32 state, i32 y, LegacyRandom& random) {
-    // (Rules within rules draw as well: AllOfRuleTest, AnyOfRuleTest ask no further than they have to.)
-    const auto each = [&](bool until) {
-        for (i32 i = rule.a; i < rule.a + rule.b; ++i)
-            if (rule_holds(ft::kRules[ft::kRuleLists[static_cast<u32>(i)]], state, y, random) == until) return true;
-        return false;
-    };
-    switch (rule.op) {
-        case ft::RuleOp::kRandomStateIn:
-            return in_state_set(static_cast<u32>(rule.a), state) && random.next_float() < std::bit_cast<float>(rule.b);
-        case ft::RuleOp::kNot: return !rule_holds(ft::kRules[static_cast<u32>(rule.a)], state, y, random);
-        case ft::RuleOp::kAllOf: return !each(false);
-        case ft::RuleOp::kAnyOf: return each(true);
-        default: return test(rule, state, y);
-    }
-}
-
 // BlockBehaviour.withPropertiesOf, to the block of mossy stone bricks that is stairs, a slab or a wall as the state is.
 u16 mossy_of(u16 state) {
     const auto* const end = ft::age::kMossy + ft::age::kMossyCount;
@@ -187,8 +170,8 @@ struct Placer {
         LegacyRandom own(position_seed(b.pos.x, b.pos.y, b.pos.z));
         for (u32 r = p.rules; r < p.rules + u32{p.rule_count}; ++r) {
             const ft::ProcessorRule& rule = ft::kProcessorRules[r];
-            if (!rule_holds(ft::kRules[rule.input], b.state, b.pos.y, own)) continue;
-            if (!rule_holds(ft::kRules[rule.location], region.block(b.pos.x, b.pos.y, b.pos.z), b.pos.y, own)) continue;
+            if (!rule_holds(region, ft::kRules[rule.input], b.state, b.pos.y, own)) continue;
+            if (!rule_holds(region, ft::kRules[rule.location], region.block(b.pos.x, b.pos.y, b.pos.z), b.pos.y, own)) continue;
             if (rule.position != 0) {
                 // AxisAlignedLinearPosTest, LinearPosTest: their draw whatever the distance, against a chance that grows with it
                 // (Mth.inverseLerp, Mth.clampedLerp: in floats).
@@ -496,7 +479,7 @@ struct Placer {
             update_shape_at_edge(region, shape, flags & ~1u);
             for (const Pos p : placed) {
                 const u16 state = region.block(p.x, p.y, p.z);
-                const u16 made = update_from_neighbour_shapes(region, state, p.x, p.y, p.z, unported);
+                const u16 made = update_from_neighbour_shapes(region, state, p.x, p.y, p.z);
                 if (made != state) region.set_block(p.x, p.y, p.z, made, (flags & ~1u) | 16);
                 region.told(p.x, p.y, p.z, made);  // "level.updateNeighborsAt(blockPos, newState.getBlock())"
             }
@@ -744,11 +727,18 @@ void TemplatePlacer::replace_jigsaws(u32 id, Pos position, const TemplateSetting
     }
 }
 
-// TemplateFeature: one of its templates, turned one of four ways, with the middle of its floor at
-// the origin.
+// TemplateFeature: one of its templates, turned one of four ways - or one of those that its entry names -, with the middle of
+// its floor at the origin.
 bool Decorator::place_template(const ft::TemplateFeature& feature, FeatureRandom& random, Pos origin) {
-    const u32 id = pick_weighted(ft::kTemplateEntries.data(), feature.entries, feature.entry_count, feature.total_weight, random);
-    const u32 rotation = static_cast<u32>(random.next_int(4));  // Util.getRandom(entry.rotations()): all four, by ordinal
+    // (WeightedList.getRandomOrThrow, Util.getRandom: of nothing there is none, and vanilla throws.)
+    if (UNLIKELY(feature.total_weight == 0)) return region_.stop(), false;
+    const u32 entry =
+        pick_weighted(ft::kTemplateEntries.data(), feature.entries, feature.entry_count, feature.total_weight, random);
+    const u32 id = entry & 0xFFFF;
+    const u8* const ways = entry >> 16 ? &ft::kTemplateRotations[entry >> 16] : nullptr;
+    if (UNLIKELY(ways && *ways == 0)) return region_.stop(), false;
+    const i32 way = random.next_int(ways ? *ways : 4);  // Util.getRandom(entry.rotations()): all four, by ordinal
+    const u32 rotation = ways ? ways[1 + way] : static_cast<u32>(way);
     const Pos size = template_size(id);
     // getRotatedOffset: half the template's size to the west and half to the north, as the template is turned.
     const Pos offset = transform(Pos{-(size.x / 2), 0, -(size.z / 2)}, kMirrorNone, rotation, Pos{0, 0, 0});

@@ -125,12 +125,13 @@ struct StateProvider {
     i32 state_at(StateLevel& level, const Draws& draws, proto::BlockPos pos) const;
 };
 
-// BlockStateProvider.CODEC: a state, one that is written out, or the name of one of the registry worldgen/block_state_provider -
-// of the jar's, for what packs have there is not read yet. BlockPredicate.CODEC. False: `in` says what is wrong.
+// BlockStateProvider.CODEC: a state, one that is written out, or the name of one of the registry worldgen/block_state_provider,
+// whose file is read then. BlockPredicate.CODEC. False: `in` says what is wrong.
 bool read_state_provider(const Reading& r, Record& in, std::string_view key, std::string& why, StateProvider& out);
+// BlockStateProvider.DIRECT_CODEC, of what stands somewhere: a state or a provider, and no name.
+bool read_written_state_provider(const Reading& r, const Record::Both& at, std::string& why, StateProvider& out);
+// VerticalAnchor.CODEC, of what stands somewhere. False: it is none.
+bool read_anchor(const Reading& r, const Record::Both& at, BlockPredicate::Anchor& out);
 bool read_block_predicate(const Reading& r, Record& in, std::string_view key, std::string& why, BlockPredicate& out);
-
-// BlockState.withPropertiesOf: `into` with every property of `from` that it has too.
-world::BlockState with_properties_of(world::BlockState into, world::BlockState from);
 
 }  // namespace server::packs

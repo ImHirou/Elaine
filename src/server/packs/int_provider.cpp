@@ -108,6 +108,23 @@ i32 IntProvider::most() const {
     for (const IntProvider& one : terms) out = std::max(out, one.most());
     return out;
 }
+bool IntProvider::drawable() const {
+    const i64 range = i64{max} - min;
+    switch (kind) {
+        case kConstant:
+        case kClampedNormal: return true;
+        case kUniform:
+        case kBiasedToBottom:
+        case kVeryBiasedToBottom: return range < INT32_MAX;
+        case kClamped:
+        case kWeightedList: return std::ranges::all_of(terms, &IntProvider::drawable);
+        case kTrapezoid: {
+            if (range >= INT32_MAX || range - plateau >= INT32_MAX) return false;
+            return plateau == range || range - (range - plateau) / 2 >= 0;
+        }
+    }
+    return false;
+}
 
 namespace {
 

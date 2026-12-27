@@ -5,7 +5,7 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   FenceGateBlock (getStateForPlacement, updateShape, useWithoutItem, neighborChanged, onExplosionHit)
 //   TrapDoorBlock (getStateForPlacement, useWithoutItem, toggle, neighborChanged, onExplosionHit)
-//   DoorBlock (getStateForPlacement, getHinge, setPlacedBy, updateShape, canSurvive, useWithoutItem,
+//   DoorBlock (getStateForPlacement, getHinge, setPlacedBy, updateShape, useWithoutItem,
 //   setOpen, neighborChanged, onExplosionHit), WeatheringCopperDoorBlock.randomTick
 //
 // A family has one layout of properties (props::gate, props::trapdoor, props::door). What a block
@@ -149,13 +149,6 @@ BlockState Game::openable_update(BlockState state, const BlockInfo& info, BlockP
         return static_cast<BlockState>(lower ? neighbour + props::door::kHalfStride : neighbour - props::door::kHalfStride);
     }
     return lower && dir == world::kDown && !can_survive(state, pos) ? world::kAir : state;
-}
-
-// DoorBlock.canSurvive: the lower half on a whole face, the upper half on its own block.
-bool Game::door_can_survive(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
-    return door_lower(state, info) ? face_sturdy_at({pos.x, pos.y - 1, pos.z}, world::kUp)
-                                   : world::block_of(below) == world::block_of(state);
 }
 
 // WeatheringCopperDoorBlock.randomTick: the lower half weathers, and the upper one is what it is.

@@ -3,7 +3,7 @@
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   AbstractSkullBlock (getStateForPlacement, neighborChanged), SkullBlock, WallSkullBlock, SkullBlockEntity
-//   AbstractBannerBlock (getCloneItemStack), BannerBlock, WallBannerBlock (canSurvive, updateShape,
+//   AbstractBannerBlock (getCloneItemStack), BannerBlock, WallBannerBlock (updateShape,
 //   getStateForPlacement), BannerBlockEntity
 //   StandingAndWallBlockItem.getPlacementState, BlockEntity (applyComponents, collectComponents, getUpdateTag)
 //   NoteBlock.getCustomSoundId, CopyComponentsFunction
@@ -322,17 +322,6 @@ BlockState Game::decor_for_placement(u32 pi, const sb::UseItemOn& u, const Block
         if (possible != none && can_survive(possible, at)) return possible;  // (canPlace)
     }
     return none;
-}
-
-// BannerBlock / WallBannerBlock.canSurvive: on, or against, a block that is solid. (A head stands anywhere.)
-bool Game::decor_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    switch (info.kind) {
-        case block_kind::kBanner: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));
-        case block_kind::kWallBanner:
-            return world::is_solid(
-                state_for_client(step(pos, world::opposite(wall_facing(state, info, props::horizontal::kFacingStride)))));
-        default: return true;
-    }
 }
 
 // BannerBlock / WallBannerBlock.updateShape: gone with what it stands on, or hangs against.

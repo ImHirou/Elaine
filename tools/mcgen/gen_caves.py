@@ -215,7 +215,8 @@ struct RootSystem {
     u16 hanging_root_provider;
     i32 hanging_root_placement_attempts, allowed_vertical_water_for_tree;
     u16 allowed_tree_position;  // a predicate
-    u16 hanging, hanging_count;
+    u32 hanging;  // (no such rows, of a data pack's: whatever hangs is asked for by its block's own rule)
+    u16 hanging_count;
 };
 // SpeleothemFeature, SpeleothemClusterFeature: the base and the pointed block as their default states.
 struct Speleothem {
@@ -248,7 +249,8 @@ struct LargeDripstone {
 // GeodeFeature. kProviderStates[inner_placements .. + inner_placement_count): what grows inside.
 struct Geode {
     u16 filling, inner_layer, alternate_inner_layer, middle_layer, outer_layer;  // providers
-    u16 inner_placements, inner_placement_count;
+    u32 inner_placements;
+    u16 inner_placement_count;
     u16 cannot_replace, invalid_blocks;  // state sets
     double filling_size, inner_layer_size, middle_layer_size, outer_layer_size;
     double generate_crack_chance, base_crack_size;

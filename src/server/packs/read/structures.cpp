@@ -120,7 +120,7 @@ class Structures {
     Structures(const Reading& r, Once& out)
         : r_(r),
           out_(out),
-          rows_(r, out),
+          rows_(world_rows_of(r, out)),
           pools_(r, rows_, out),
           structures_(r.rows<st::Structure>(kStructure, st::jar::kStructures, kNoStructure)),
           boxes_(r.rows<u8>(kStructure, st::jar::kSpawnBoxes)),
@@ -165,7 +165,7 @@ class Structures {
             return in.good();
         });
         keep_away();
-        rows_.done(), pools_.done();
+        pools_.done();
         out_.rows.take(st::kSetOrder, std::move(order));
         out_.rows.take(st::kStructures, std::move(structures_));
         out_.rows.take(st::kSpawnBoxes, std::move(boxes_));
@@ -470,7 +470,7 @@ class Structures {
 
     const Reading& r_;
     Once& out_;
-    WorldRows rows_;
+    WorldRows& rows_;
     Pools pools_;
     std::vector<st::Structure> structures_;
     std::vector<u8> boxes_;

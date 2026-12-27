@@ -4,14 +4,22 @@
 #include <immintrin.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
+#include <limits>
 
+#include "base/clock.hpp"
+#include "base/few.hpp"
+#include "base/log.hpp"
 #include "phys/mth.hpp"
+#include "proto/entity_codec.hpp"
 #include "worldgen/jmath.hpp"
 #include "worldgen/material.hpp"
 #include "worldgen/mth.hpp"
 #include "worldgen/pieces.hpp"
+#include "worldgen/props.hpp"
+#include "worldgen/rules.hpp"
 #include "worldgen/samples.hpp"
 #include "worldgen/survive.hpp"
 
@@ -24,6 +32,24 @@ namespace {
 
 u32 pick(const base::Rows<ft::Entry>& entries, u32 first, u32 count, i32 total, FeatureRandom& random) {
     return pick_weighted(entries.data(), first, count, total, random);
+}
+
+constexpr i64 kPlace = 4;  // Region::pay: a place that is kept until its turn comes
+
+// Biome.BIOME_INFO_NOISE.getValue(x, z) of places that a file may have moved anywhere (a `noise_factor` of nought): out where no
+// int counts any more SimplexNoise finds none of its corners near, which is 0, and of what is no number it makes none.
+double noise_far_out(double x, double z) {
+    constexpr double kFar = 1073741824.0;
+    if (std::isnan(x + z) || std::isnan(x - z)) return std::numeric_limits<double>::quiet_NaN();
+    return std::fabs(x) < kFar && std::fabs(z) < kFar ? static_cast<double>(biome_info_noise(x, z)) : 0.0;
+}
+
+// The row of a state, of rows in the order of their states. Null: it has none.
+template <class Row>
+const Row* row_of(const Row* rows, u32 count, u32 state) {
+    const Row* const end = rows + count;
+    const Row* const at = std::lower_bound(rows, end, state, [](const Row& r, u32 s) { return r.state < s; });
+    return at != end && at->state == state ? at : nullptr;
 }
 
 }  // namespace
@@ -53,23 +79,32 @@ bool test(Region& region, const ft::Predicate& p, Pos at) {
         case ft::PredicateOp::kStateIn: return in_state_set(p.a, region.block(at.x + p.dx, at.y + p.dy, at.z + p.dz));
         case ft::PredicateOp::kNot: return !test(region, ft::kPredicates[p.a], at);
         case ft::PredicateOp::kAllOf:
+            if (!region.pay(p.b)) return false;
             for (u32 i = p.a; i < p.a + p.b; ++i)
                 if (!test(region, ft::kPredicates[ft::kPredicateLists[i]], at)) return false;
             return true;
         case ft::PredicateOp::kAnyOf:
+            if (!region.pay(p.b)) return false;
             for (u32 i = p.a; i < p.a + p.b; ++i)
                 if (test(region, ft::kPredicates[ft::kPredicateLists[i]], at)) return true;
             return false;
         case ft::PredicateOp::kInsideWorld: return !region.outside_height(at.y + p.dy);
         case ft::PredicateOp::kVolume: {
             const ft::Predicate& match = ft::kPredicates[p.a];
+            // (A box holds 35 937 places at the most, and what is asked of each may be another box.)
+            if (!region.pay((p.to[0] - p.dx + 1) * (p.to[1] - p.dy + 1) * (p.to[2] - p.dz + 1))) return false;
             for (i32 x = p.dx; x <= p.to[0]; ++x)
                 for (i32 z = p.dz; z <= p.to[2]; ++z)
                     for (i32 y = p.dy; y <= p.to[1]; ++y)
                         if (!test(region, match, {at.x + x, at.y + y, at.z + z})) return false;
             return true;
         }
-        case ft::PredicateOp::kWouldSurvive: return survives(region, ft::kSurvive[p.a], at.x + p.dx, at.y + p.dy, at.z + p.dz);
+        case ft::PredicateOp::kWouldSurvive:
+            return survives(region, ft::kSurvive[p.a], p.b, at.x + p.dx, at.y + p.dy, at.z + p.dz);
+        case ft::PredicateOp::kBiomeIn:  // MatchingBiomesPredicate: "level.getBiome(pos)"
+            return base::BitView{&ft::kPredicateBiomes[p.a], p.b}.has(region.biome(at.x, at.y, at.z));
+        case ft::PredicateOp::kUnobstructed:  // "level.isUnobstructed(null, Shapes.block().move(pos))"
+            return region.unobstructed(at.x, at.y, at.z);
         case ft::PredicateOp::kHeightRange: {
             // HeightRangePredicate: its anchors in the world it is asked in (WorldGenerationContext.of).
             const settings::Preset& preset = region.world().preset();
@@ -77,25 +112,6 @@ bool test(Region& region, const ft::Predicate& p, Pos at) {
                    at.y <= resolve(static_cast<ft::Anchor>(p.to[1]), static_cast<i32>(p.b), preset);
         }
     }
-    return false;
-}
-
-bool test(const ft::Rule& rule, u32 state, i32 y) {
-    switch (rule.op) {
-        case ft::RuleOp::kStateIn: return in_state_set(static_cast<u32>(rule.a), state);
-        case ft::RuleOp::kHeight: return rule.a <= y && y <= rule.b;
-        case ft::RuleOp::kNot: return !test(ft::kRules[rule.a], state, y);
-        case ft::RuleOp::kAllOf:
-            for (i32 i = rule.a; i < rule.a + rule.b; ++i)
-                if (!test(ft::kRules[ft::kRuleLists[i]], state, y)) return false;
-            return true;
-        case ft::RuleOp::kAnyOf:
-            for (i32 i = rule.a; i < rule.a + rule.b; ++i)
-                if (test(ft::kRules[ft::kRuleLists[i]], state, y)) return true;
-            return false;
-        case ft::RuleOp::kRandomStateIn: break;  // (a structure processor's, asked with its source: template.cpp)
-    }
-    DCHECK(false);
     return false;
 }
 
@@ -115,8 +131,9 @@ Decorator::Carried Decorator::carry(const ft::Modifier& m, FeatureRandom& random
             at.y = region.height(static_cast<u32>(m.a), at.x, at.z);
             return on(at.y > region.min_y());
         case ft::ModifierOp::kBiome: {
-            DCHECK(top != nullptr);  // (vanilla throws: gen_features.py stops at a feature within a feature that asks)
-            if (!top) return Carried::kGone;
+            // (Within a feature there is none, and vanilla throws: "Tried to biome check an unregistered feature, or a feature
+            // that should not restrict the biome".)
+            if (UNLIKELY(!top)) return region.stop(), Carried::kGone;
             const u32 biome = region.biome(at.x, at.y, at.z);
             return on(order_.has(biome, top->step, top->index));  // hasFeature
         }
@@ -158,6 +175,11 @@ Decorator::Carried Decorator::carry(const ft::Modifier& m, FeatureRandom& random
 
 void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, const Top* top, std::vector<Pos>& out) {
     Region& region = region_;
+    // (Intrinsic to all that repeat: "IntStream.range(0, count).mapToObj(_ -> origin)", of a number that may be any.)
+    const auto repeat = [&](i32 count) {
+        if (count <= 0 || !region.pay(kPlace * count)) return;
+        out.insert(out.end(), static_cast<usize>(count), at);
+    };
     Pos to = at;
     if (const Carried carried = carry(m, random, to, top); carried != Carried::kMany) {
         if (carried == Carried::kOn) out.push_back(to);
@@ -165,30 +187,24 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
     }
     switch (m.op) {
         case ft::ModifierOp::kCount: {
-            const i32 count = sample(ft::kInts[m.a], random);
-            for (i32 i = 0; i < count; ++i) out.push_back(at);
-            return;
+            return repeat(sample(ft::kInts[m.a], random));
         }
         case ft::ModifierOp::kNoiseThresholdCount: {
             const double noise =
                 static_cast<double>(biome_info_noise(static_cast<double>(at.x) / 200.0, static_cast<double>(at.z) / 200.0));
-            const i32 count = noise < ft::kDoubles[m.d] ? m.a : m.b;
-            for (i32 i = 0; i < count; ++i) out.push_back(at);
-            return;
+            return repeat(noise < ft::kDoubles[m.d] ? m.a : m.b);
         }
         case ft::ModifierOp::kNoiseBasedCount: {
             const double factor = ft::kDoubles[m.d], offset = ft::kDoubles[m.d + 1];
-            const double noise =
-                static_cast<double>(biome_info_noise(static_cast<double>(at.x) / factor, static_cast<double>(at.z) / factor));
-            const i32 count = static_cast<i32>(std::ceil((noise + offset) * static_cast<double>(m.a)));
-            for (i32 i = 0; i < count; ++i) out.push_back(at);
-            return;
+            const double noise = noise_far_out(static_cast<double>(at.x) / factor, static_cast<double>(at.z) / factor);
+            return repeat(proto::java_int(std::ceil((noise + offset) * static_cast<double>(m.a))));
         }
         case ft::ModifierOp::kCuboid: {
             const i32 height = sample(ft::kInts[m.b], random);
             const i32 width = sample(ft::kInts[m.a], random);
             const i32 length = sample(ft::kInts[m.a], random);
             const bool edges = m.flags & 1, inside = m.flags & 2;
+            if (!region.pay(kPlace * (width + 1) * (height + 1) * (length + 1))) return;
             for (i32 x = 0; x <= width; ++x)
                 for (i32 y = 0; y <= height; ++y)
                     for (i32 z = 0; z <= length; ++z) {
@@ -216,6 +232,7 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
                     const i32 x = random.next_int(16) + at.x;
                     const i32 z = random.next_int(16) + at.z;
                     // findOnGroundYPosition: the layer-th block, from the top, that is empty over one that is not.
+                    if (!region.pay(region.height(hm::kMotionBlocking, x, z) - region.min_y())) return;
                     i32 floors = 0;
                     u16 current = region.block(x, region.height(hm::kMotionBlocking, x, z), z);
                     for (i32 y = region.height(hm::kMotionBlocking, x, z); y >= region.min_y() + 1; --y) {
@@ -235,6 +252,7 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
             }
         }
         case ft::ModifierOp::kFixedPlacement:
+            if (!region.pay(m.b)) return;
             for (i32 i = 0; i < m.b; ++i) {
                 const i32* p = ft::kFixedPositions[m.a + i];
                 if (p[0] >> 4 == at.x >> 4 && p[2] >> 4 == at.z >> 4) out.push_back({p[0], p[1], p[2]});
@@ -262,6 +280,10 @@ bool Decorator::place(u32 placed_at, FeatureRandom& random, Pos origin, const To
     w.waiting.push_back(origin);
     w.waiting_at.push_back(0);
     while (w.waiting.size() > waiting) {
+        if (UNLIKELY(!region_.pay(1))) {  // (Region::Share: it has cost all it may)
+            w.waiting.resize(waiting), w.waiting_at.resize(waiting);
+            break;
+        }
         Pos at = w.waiting.back();
         u32 index = w.waiting_at.back();
         w.waiting.pop_back();
@@ -284,7 +306,7 @@ bool Decorator::place(u32 placed_at, FeatureRandom& random, Pos origin, const To
             }
         } else {
             const usize end = w.made.size();
-            for (usize i = made; i < end; ++i) {
+            for (usize i = made; i < end && !region_.spent(); ++i) {
                 const Pos next = w.made[i];
                 any |= feature(next);
             }
@@ -300,22 +322,24 @@ bool Decorator::place_feature(u32 feature, FeatureRandom& random, Pos at) {
         case ft::FeatureType::kUnported: return false;
         case ft::FeatureType::kNoOp: return true;
         case ft::FeatureType::kRandomSelector:
+            if (!region_.pay(f.b)) return false;
             for (u32 i = f.a; i < f.a + f.b; ++i)
                 if (random.next_float() < ft::kChances[i].chance) return place(ft::kChances[i].placed, random, at, nullptr);
             return place(f.c, random, at, nullptr);
         case ft::FeatureType::kSimpleRandomSelector:
+            if (UNLIKELY(f.b == 0)) return region_.stop(), false;  // (a tag that nothing is in: "bound must be positive")
             return place(ft::kPlacedLists[f.a + static_cast<u32>(random.next_int(static_cast<i32>(f.b)))], random, at, nullptr);
         case ft::FeatureType::kWeightedRandomSelector:
-            if (f.b == 0) return false;
+            if (f.c == 0 || !region_.pay(f.b)) return false;  // (WeightedList.getRandom: of no weight there is none)
             return place(pick(ft::kWeighted, f.a, f.b, static_cast<i32>(f.c), random), random, at, nullptr);
         case ft::FeatureType::kRandomBooleanSelector: return place(random.next_boolean() ? f.a : f.b, random, at, nullptr);
         case ft::FeatureType::kSequence:
             for (u32 i = f.a; i < f.a + f.b; ++i)
-                if (!place(ft::kPlacedLists[i], random, at, nullptr)) return false;
+                if (!place(ft::kPlacedLists[i], random, at, nullptr) || region_.spent()) return false;
             return true;
         case ft::FeatureType::kOverlay: {
             bool any = false;
-            for (u32 i = f.a; i < f.a + f.b; ++i) any |= place(ft::kPlacedLists[i], random, at, nullptr);
+            for (u32 i = f.a; i < f.a + f.b && !region_.spent(); ++i) any |= place(ft::kPlacedLists[i], random, at, nullptr);
             return any;
         }
         case ft::FeatureType::kOre: return place_ore(ft::kOres[f.a], random, at);
@@ -363,12 +387,14 @@ bool Decorator::place_feature(u32 feature, FeatureRandom& random, Pos at) {
         case ft::FeatureType::kEndIsland: return place_end_island(random, at);
         case ft::FeatureType::kEndGateway:
             return place_end_gateway(f.a & 1 ? ft::kFixedPositions[f.b] : nullptr, (f.a & 2) != 0, at);
-        case ft::FeatureType::kEndSpike: return place_end_spike(f.a != 0, random, at);
+        case ft::FeatureType::kEndSpike: return place_end_spike(f, random, at);
         case ft::FeatureType::kChorusPlant: return place_chorus_plant(f.a, static_cast<u16>(f.b), random, at);
         case ft::FeatureType::kEndPlatform: return place_end_platform(at);
         case ft::FeatureType::kEndPodium: return place_end_podium(f.a != 0, at);
         case ft::FeatureType::kBonusChest: return place_bonus_chest(random, at);
         case ft::FeatureType::kVoidStartPlatform: return place_void_start_platform(at);
+        case ft::FeatureType::kFillLayer: return place_fill_layer(static_cast<i32>(f.a), static_cast<u16>(f.b), at);
+        case ft::FeatureType::kReplaceBlock: return place_replacement(f.a, f.b, random, at);
     }
     return false;
 }
@@ -488,7 +514,7 @@ bool lay_ore(Region& region, const ft::Ore& ore, const Spheres& spheres, Region:
 bool Decorator::place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin) {
     Region& region = region_;
     const i32 size = ore.size;
-    DCHECK(size >= 1 && size <= OreLine::kMost);
+    DCHECK(size <= OreLine::kMost);
     const float dir = random.next_float() * 3.1415927f;
     const float spread_xy = static_cast<float>(size) / 8.0f;
     const i32 max_radius = ceil_int((static_cast<float>(size) / 16.0f * 2.0f + 1.0f) / 2.0f);
@@ -497,6 +523,7 @@ bool Decorator::place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin)
     const i32 y_start = origin.y - 2 - max_radius;
     const i32 z_start = origin.z - ceil_int(spread_xy) - max_radius;
     const i32 size_xz = 2 * (ceil_int(spread_xy) + max_radius), size_y = 2 * (2 + max_radius);
+    if (!region.pay(size_xz * size_y * size_xz / 4 * i64{ore.targets})) return false;
     // Only where the box the blob lies in reaches down to the ground somewhere.
     if (y_start > region.highest_floor()) return false;
     bool buried = false;
@@ -600,7 +627,7 @@ bool Decorator::place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin)
                     for (u32 t = ore.first; t < static_cast<u32>(ore.first) + ore.targets; ++t) {
                         // AbstractOreFeature.canPlaceOre: the target's test; then, for an ore that shuns the
                         // open, a draw - and failing that, no air on any of its six sides.
-                        if (!test(ft::kRules[ft::kOreTargets[t].rule], state, y)) continue;
+                        if (!rule_holds(region_, ft::kRules[ft::kOreTargets[t].rule], state, y, random)) continue;
                         bool can = true;
                         if (discard > 0.0f && (discard >= 1.0f || random.next_float() < discard)) {
                             can = !(world::is_air(region.raw(x, y - 1, z)) || world::is_air(region.raw(x, y + 1, z)) ||
@@ -677,7 +704,7 @@ namespace {
 // NoiseProvider.getRandomState(states, noiseValue): which of so many states a noise value picks.
 u32 by_noise(float noise_value, u32 count) {
     const float v = (1.0f + noise_value) / 2.0f;
-    const float placement = v < 0.0f ? 0.0f : std::min(v, 0.9999f);
+    const float placement = v >= 0.0f ? std::min(v, 0.9999f) : 0.0f;  // (what is no number is the first: "(int) NaN" is nought)
     return static_cast<u32>(static_cast<i32>(placement * static_cast<float>(count)));
 }
 
@@ -693,6 +720,7 @@ double clamped_map(double value, double from_min, double from_max, double to_min
 
 // NoiseProvider, NoiseThresholdProvider, DualNoiseProvider: the flowers of a field go by where they are.
 u16 Decorator::noise_state(const ft::NoiseProvider& p, FeatureRandom& random, Pos at) {
+    if (!region_.pay(p.layers + i64{p.slow_layers} * (1 + std::max(p.variety_max, 0)))) return ft::kProviderStates[p.states];
     const FlowerNoises& flowers = *region_.world().generation().flowers;
     const Noise noise = flowers.of(p.noise, p.layers);
     const double scale = static_cast<double>(p.scale);
@@ -717,10 +745,12 @@ u16 Decorator::noise_state(const ft::NoiseProvider& p, FeatureRandom& random, Po
                                 static_cast<double>(static_cast<float>(z) * p.slow_scale));
             };
             const double variety_noise = static_cast<double>(slow_value(at.x, at.y, at.z));
-            const i32 variety = static_cast<i32>(clamped_map(variety_noise, -1.0, 1.0, static_cast<double>(p.variety_min),
-                                                             static_cast<double>(p.variety_max + 1)));
-            u16 possible[64];
-            DCHECK(variety > 0 && variety <= 64);
+            const i32 variety = proto::java_int(clamped_map(variety_noise, -1.0, 1.0, static_cast<double>(p.variety_min),
+                                                            static_cast<double>(p.variety_max + 1)));
+            u16 possible[65];  // (InclusiveRange.codec(Codec.INT, 1, 64), and one more where the noise is at its most)
+            DCHECK(variety <= 65);
+            // (A `slow_scale` of 1e38 leaves no number of a place: of a list of none "get(0)" is an exception.)
+            if (UNLIKELY(variety < 1)) return region_.stop(), ft::kProviderStates[p.states];
             for (i32 i = 0; i < variety; ++i)
                 possible[i] =
                     ft::kProviderStates[p.states + by_noise(slow_value(at.x + i * 54545, at.y, at.z + i * 34234), p.state_count)];
@@ -735,6 +765,7 @@ i32 Decorator::optional_state(const ft::Provider& p, FeatureRandom& random, Pos 
     switch (p.op) {
         case ft::ProviderOp::kSimple: return static_cast<i32>(p.a);
         case ft::ProviderOp::kRuleBased:
+            if (!region_.pay(p.b)) return -1;
             for (u32 i = p.a; i < p.a + p.b; ++i) {
                 const ft::ProviderRule& rule = ft::kProviderRules[i];
                 if (!test(region_, ft::kPredicates[rule.predicate], at)) continue;
@@ -743,30 +774,30 @@ i32 Decorator::optional_state(const ft::Provider& p, FeatureRandom& random, Pos 
             }
             return p.c ? optional_state(ft::kProviders[p.c - 1], random, at) : -1;
         case ft::ProviderOp::kWeighted:
+            if (!region_.pay(p.b / 8)) return -1;
             return static_cast<i32>(pick(ft::kProviderEntries, p.a, p.b, static_cast<i32>(p.c), random));
         case ft::ProviderOp::kRotated: {
             // RotatedBlockProvider: the direction first (Direction.getRandom), then the state it turns.
             const u32 direction = p.d ? p.d - 1 : static_cast<u32>(random.next_int(6));
             const u16 inner = state_of(ft::kProviders[p.a], random, at);
-            for (u32 i = p.b; i < p.b + p.c; ++i)
-                if (ft::kRotations[i].state == inner) return ft::kRotations[i].to[direction];
-            return inner;
+            if (const ft::Rotation* const row = row_of(&ft::kRotations[p.b], p.c, inner)) return row->to[direction];
+            return prop::turned_to(inner, direction);  // (what stood there, where the provider had nothing to give)
         }
         case ft::ProviderOp::kRandomizedInt: {
             // RandomizedIntStateProvider: a number is drawn only for a state that has the property.
             const u16 inner = state_of(ft::kProviders[p.a], random, at);
-            for (u32 i = p.b; i < p.b + p.c; ++i) {
-                const ft::IntStates& row = ft::kIntStates[i];
-                if (row.state != inner) continue;
-                const i32 value = sample(ft::kInts[p.d], random);
-                DCHECK(value >= row.min && value < row.min + row.count);
-                return ft::kProviderStates[row.first + static_cast<u32>(value - row.min)];
-            }
-            return inner;
+            const ft::IntStates* const row = row_of(&ft::kIntStates[p.b], p.c, inner);
+            if (!row) return inner;
+            const i64 value = i64{sample(ft::kInts[p.d], random)} - row->min;
+            // (StateHolder.setValue: "Cannot set property {} to {} on {}, it is not an allowed value")
+            if (UNLIKELY(value < 0 || value >= row->count)) return region_.stop(), inner;
+            return ft::kProviderStates[row->first + static_cast<u32>(value)];
         }
         case ft::ProviderOp::kRandomBlock:  // HolderSet.getRandomElement
             return p.b ? ft::kProviderStates[p.a + static_cast<u32>(random.next_int(static_cast<i32>(p.b)))] : -1;
         case ft::ProviderOp::kNoise: return noise_state(ft::kNoiseProviders[p.a], random, at);
+        case ft::ProviderOp::kCopyProperties:
+            return world::with_properties_of(state_of(ft::kProviders[p.a], random, at), region_.block(at.x, at.y, at.z));
         case ft::ProviderOp::kUnported: break;
     }
     DCHECK(false);  // (a feature with a provider that is not ported is not placed)
@@ -788,20 +819,42 @@ void Decorator::mark_above(i32 x, i32 y, i32 z) {
     }
 }
 
+// What the tables have of a state that is placed so, but how it stays: "instanceof DoublePlantBlock" is two blocks, each half as
+// it is where there is no water, then as it is in water (DoublePlantBlock.placeAt).
+ft::SimpleBlock simple_block_of(u16 state) {
+    namespace kind = proto::gen::block_kind;
+    ft::SimpleBlock out{state, 0, {}};
+    const u32 its = world::block_info_of(state).kind;
+    if (its != kind::kDoublePlant && its != kind::kTallSeagrass && its != kind::kSmallDripleaf && its != kind::kPitcherCrop)
+        return out;
+    for (u32 i = 0; i < 4; ++i)  // (upper, lower)
+        out.halves[i] = prop::with_flag(prop::with(state, prop::Prop::kHalf, i & 1 ? 0 : 1), prop::Prop::kWaterlogged, i >= 2);
+    return out;
+}
+
 // SimpleBlockFeature: one block of what a provider says, if that could stay there - a plant of two
 // blocks with both its halves.
 bool Decorator::place_simple_block(const ft::Feature& f, FeatureRandom& random, Pos o) {
     Region& region = region_;
     const i32 made = optional_state(ft::kProviders[f.a], random, o);
     if (made < 0) return false;
+    // (Of the jar's features the table has every state that the provider can give. A data pack's have none there.)
     const ft::SimpleBlock* row = nullptr;
-    for (u32 i = f.b & 0xFFFFF; i < (f.b & 0xFFFFF) + (f.b >> 20) && !row; ++i)
+    for (u32 i = f.b; i < f.b + (f.c >> 1) && !row; ++i)
         if (ft::kSimpleBlocks[i].state == made) row = &ft::kSimpleBlocks[i];
-    DCHECK(row);  // (the table has every state the provider can give)
-    if (!row || !survives(region, ft::kSurvive[row->survive], o.x, o.y, o.z)) return false;
+    ft::SimpleBlock any;
+    if (UNLIKELY(!row)) {
+        if (!stays_by_rule(region, static_cast<u32>(made), o.x, o.y, o.z)) return false;
+        row = &(any = simple_block_of(static_cast<u16>(made)));
+    } else if (!survives(region, ft::kSurvive[row->survive], static_cast<u32>(made), o.x, o.y, o.z)) {
+        return false;
+    }
     if (row->halves[0] | row->halves[1]) {
         const u16 above = region.block(o.x, o.y + 1, o.z);
-        if (!world::is_air(above) && !world::is_replaceable(above)) return false;
+        // ("Objects.equals(stateToPlace.getFluidState(), aboveState.getFluidState()) && aboveState.canBeReplaced()")
+        const bool same_fluid =
+            world::fluid_of(static_cast<world::BlockState>(made)) == world::fluid_of(static_cast<world::BlockState>(above));
+        if (!world::is_air(above) && !(same_fluid && world::is_replaceable(above))) return false;
         // DoublePlantBlock.placeAt: each half as it is where it stands - in water, or not (copyWaterloggedFrom).
         const auto water_at = [&](i32 y) {
             return world::fluid_family(world::fluid_of(region.block(o.x, y, o.z))) == kWaterFamily;
@@ -813,7 +866,7 @@ bool Decorator::place_simple_block(const ft::Feature& f, FeatureRandom& random, 
     } else {
         region.set_block(o.x, o.y, o.z, static_cast<u16>(made), 2);
     }
-    if (f.c) region.schedule_tick(o.x, o.y, o.z, world::block_of(region.block(o.x, o.y, o.z)), false);
+    if (f.c & 1) region.schedule_tick(o.x, o.y, o.z, world::block_of(region.block(o.x, o.y, o.z)), false);
     return true;
 }
 
@@ -821,18 +874,19 @@ bool Decorator::place_simple_block(const ft::Feature& f, FeatureRandom& random, 
 // kelp with its tip - as far as the way is free; what does not fit is taken off the layers at one end.
 bool Decorator::place_block_column(const ft::Column& column, FeatureRandom& random, Pos origin) {
     Region& region = region_;
-    i32 heights[16];
-    DCHECK(column.layers <= std::size(heights));
+    if (!region.pay(column.layers)) return false;
+    base::Few<i32, 16> heights(column.layers);
     i32 total = 0;
     for (u32 i = 0; i < column.layers; ++i) {
         heights[i] = sample(ft::kInts[ft::kColumnLayers[column.first + i].height], random);
-        total += heights[i];
+        total = java_add(total, heights[i]);
     }
     if (total == 0) return false;
     const i32 dx = world::kStepX[column.direction], dy = world::kStepY[column.direction], dz = world::kStepZ[column.direction];
     const ft::Predicate& allowed = ft::kPredicates[column.allowed_placement];
     Pos next{origin.x + dx, origin.y + dy, origin.z + dz};
     for (i32 y = 0; y < total; ++y) {
+        if (!region.pay(1)) return false;
         if (!test(region, allowed, next)) {
             // truncate: from the first layer on where the tip counts, else from the last.
             i32 remove = total - y;
@@ -851,6 +905,7 @@ bool Decorator::place_block_column(const ft::Column& column, FeatureRandom& rand
     for (u32 i = 0; i < column.layers; ++i) {
         const ft::Provider& provider = ft::kProviders[ft::kColumnLayers[column.first + i].provider];
         for (i32 y = 0; y < heights[i]; ++y) {
+            if (!region.pay(1)) return false;
             region.set_block(place.x, place.y, place.z, state_of(provider, random, place), 2);
             place = {place.x + dx, place.y + dy, place.z + dz};
         }
@@ -862,7 +917,7 @@ bool Decorator::place_block_column(const ft::Column& column, FeatureRandom& rand
 bool Decorator::place_bamboo(const ft::Bamboo& bamboo, FeatureRandom& random, Pos origin) {
     Region& region = region_;
     if (!world::is_air(region.block(origin.x, origin.y, origin.z))) return false;
-    if (!survives(region, ft::kSurvive[bamboo.survive], origin.x, origin.y, origin.z)) return true;
+    if (!survives(region, ft::kSurvive[bamboo.survive], blk::kBamboo, origin.x, origin.y, origin.z)) return true;
     const i32 height = random.next_int(12) + 5;
     if (random.next_float() < bamboo.probability) {
         const i32 r = random.next_int(4) + 1;
@@ -902,7 +957,6 @@ bool Decorator::place_block_pile(const ft::Provider& provider, FeatureRandom& ra
                              : in_state_set(ft::kSetSturdy[world::kUp], below);
         if (!may) return;
         const i32 made = optional_state(provider, random, {x, y, z});
-        DCHECK(made >= 0);  // (the providers of the piles always say something)
         if (made >= 0) region.set_block(x, y, z, static_cast<u16>(made), 260);
     };
     // (BlockPos.betweenClosed: x goes fastest, then y, then z.)
@@ -1120,10 +1174,29 @@ bool Decorator::place_huge_fungus(const ft::Fungus& fungus, FeatureRandom& rando
     return true;
 }
 
+namespace {
+
+// A cap's block of a data pack's with those faces (place_huge_mushroom: `faces`, `up`) - as it is, if it has not all of them:
+// "state.hasProperty(WEST) && state.hasProperty(EAST) && ...".
+u16 with_faces(u16 state, i32 up, u32 faces) {
+    using prop::Prop;
+    constexpr Prop kSides[] = {Prop::kSouth, Prop::kNorth, Prop::kEast, Prop::kWest};
+    for (const Prop side : kSides)
+        if (!prop::has(state, side)) return state;
+    if (up >= 0 && !prop::has(state, Prop::kUp)) return state;
+    for (u32 i = 0; i < 4; ++i) state = prop::with_flag(state, kSides[i], faces >> i & 1);
+    return up < 0 ? state : prop::with_flag(state, Prop::kUp, up != 0);
+}
+
+}  // namespace
+
 // AbstractHugeMushroomFeature, HugeBrownMushroomFeature and HugeRedMushroomFeature: a stem and a
 // cap - flat and wide, or a dome - whose blocks show their skin on the sides that are outside.
 bool Decorator::place_huge_mushroom(const ft::Mushroom& mushroom, bool red, FeatureRandom& random, Pos origin) {
     Region& region = region_;
+    // (`foliage_radius` is any int. With one below nought no loop below begins.)
+    const i64 across = 2 * i64{std::max(mushroom.foliage_radius, 0)} + 1;
+    if (across > 1024 || !region.pay(across * across * 12)) return region.stop(), false;
     // getTreeHeight
     i32 height = random.next_int(3) + 4;
     if (random.next_int(12) == 0) height *= 2;
@@ -1149,7 +1222,7 @@ bool Decorator::place_huge_mushroom(const ft::Mushroom& mushroom, bool red, Feat
         for (u32 i = mushroom.caps; i < static_cast<u32>(mushroom.caps) + mushroom.cap_count; ++i)
             if (ft::kMushroomCaps[i].state == state)
                 return ft::kMushroomCaps[i].to[static_cast<u32>(up < 0 ? ft::kMushroomCaps[i].up : up) << 4 | faces];
-        return state;
+        return with_faces(state, up, faces);
     };
     const i32 r = mushroom.foliage_radius;
     if (!red) {
@@ -1189,6 +1262,7 @@ bool Decorator::place_disk(const ft::Disk& disk, FeatureRandom& random, Pos orig
     bool placed_any = false;
     const i32 top = origin.y + disk.half_height, bottom = origin.y - disk.half_height - 1;
     const i32 r = sample(ft::kInts[disk.radius], random);
+    if (!region.pay((2 * r + 1) * (2 * r + 1) * (top - bottom))) return false;
     const ft::Predicate& target = ft::kPredicates[disk.target];
     const ft::Provider& provider = ft::kProviders[disk.provider];
     for (i32 z = origin.z - r; z <= origin.z + r; ++z) {  // (BlockPos.betweenClosed: x first)
@@ -1228,6 +1302,7 @@ bool Decorator::place_underwater_magma(const ft::Magma& magma, FeatureRandom& ra
         return !in_state_set(ft::kSetFaceOccludes[static_cast<u32>(covered)], region.block(x, y, z));
     };
     const i32 r = magma.placement_radius_around_floor;
+    if (!region.pay(i64{2 * r + 1} * (2 * r + 1) * (2 * r + 1))) return false;
     i32 placed = 0;
     for (i32 z = origin.z - r; z <= origin.z + r; ++z) {  // (BlockPos.betweenClosedStream: x first, then y)
         for (i32 y = floor - r; y <= floor + r; ++y) {
@@ -1251,7 +1326,8 @@ bool Decorator::place_underwater_magma(const ft::Magma& magma, FeatureRandom& ra
 // that it may lie on (the mossy rocks of an old forest).
 bool Decorator::place_block_blob(u16 state, const ft::Predicate& can_place_on, FeatureRandom& random, Pos origin) {
     Region& region = region_;
-    while (origin.y > region.min_y() + 3 && !test(region, can_place_on, {origin.x, origin.y - 1, origin.z})) --origin.y;
+    while (origin.y > region.min_y() + 3 && !test(region, can_place_on, {origin.x, origin.y - 1, origin.z}) && region.pay(1))
+        --origin.y;
     if (origin.y <= region.min_y() + 3) return false;
     for (i32 c = 0; c < 3; ++c) {
         const i32 xr = random.next_int(2);
@@ -1364,6 +1440,7 @@ bool Decorator::place_lake(const ft::Lake& lake, FeatureRandom& random, Pos orig
                 }
     }
     // A lake of water has ice on it where it is cold.
+    // (LakeFeature: "fluid.getFluidState().is(FluidTags.WATER)")
     if (world::fluid_family(world::fluid_of(fluid)) == kWaterFamily) {
         for (i32 xx = 0; xx < 16; ++xx)
             for (i32 zz = 0; zz < 16; ++zz) {
@@ -1413,7 +1490,8 @@ bool Decorator::place_blue_ice(FeatureRandom& random, Pos o) {
 bool Decorator::place_spike(u16 state, const ft::Predicate& can_place_on, const ft::Predicate& can_replace, FeatureRandom& random,
                             Pos origin) {
     Region& region = region_;
-    while (world::is_air(region.block(origin.x, origin.y, origin.z)) && origin.y > region.min_y() + 2) --origin.y;
+    while (world::is_air(region.block(origin.x, origin.y, origin.z)) && origin.y > region.min_y() + 2 && region.pay(1))
+        --origin.y;
     if (!test(region, can_place_on, origin)) return false;
     origin.y += random.next_int(4);
     const i32 height = random.next_int(4) + 7;
@@ -1657,6 +1735,24 @@ bool Decorator::place_freeze_top_layer(Pos origin) {
     return true;
 }
 
+namespace {
+
+// A feature that took more than one may, or that vanilla would have ended in an exception for: once a minute, for a pack that has
+// one has it in every chunk.
+void warn_of_stopped(u32 placed, Pos at) {
+    static std::atomic<u64> next{0};
+    const u64 now = base::now_ns();
+    u64 due = next.load(std::memory_order_relaxed);
+    if (now < due || !next.compare_exchange_strong(due, now + 60'000'000'000ull, std::memory_order_relaxed)) return;
+    const std::string_view name = ft::kPlacedNames[placed];
+    LOG_WARN(
+        "The feature %.*s was not placed to its end in the chunk at %d, %d: it takes more work than one may, or draws a "
+        "number out of none. (Said once a minute at the most)",
+        static_cast<int>(name.size()), name.data(), at.x >> 4, at.z >> 4);
+}
+
+}  // namespace
+
 void Decorator::decorate() {
     Region& region = region_;
     // SectionPos.origin of the chunk at the world's lowest section: its corner, at the bottom.
@@ -1681,12 +1777,14 @@ void Decorator::decorate() {
             const u32 placed = order_.placed(step, index);
             if (!only_.empty() && !only_[order_.slot(step, index)]) return;
             if (record_ ? !ft::kPlaced[placed].where : !ft::kPlaced[placed].ported) return;
+            const Region::Share share(region, Region::kFeatureWork);
             random.set_feature_seed(decoration_seed, static_cast<i32>(index), static_cast<i32>(step));
             const Top top{step, index};
             if (log_) log_->push_back(top);
             u64 writes = 0xcbf29ce484222325ull;
             if (trace_) region.set_log(&writes);
             place(placed, random, origin, &top);
+            if (UNLIKELY(region.spent())) warn_of_stopped(placed, origin);
             if (trace_) {
                 region.set_log(nullptr);
                 // (The source is the feature's own until the next is seeded: a long more of it moves nothing.)
@@ -1695,6 +1793,30 @@ void Decorator::decorate() {
         });
     }
     if (!record_) region.center().decorated = true;  // (ChunkStatus.FEATURES)
+}
+
+// ---------------------------------------------------------------------------- what data packs alone have
+
+// FillLayerFeature: a layer of a block, wherever there is air so many blocks over the world's floor.
+bool Decorator::place_fill_layer(i32 height, u16 state, Pos origin) {
+    const i32 y = region_.min_y() + height;
+    for (i32 dx = 0; dx < 16; ++dx)
+        for (i32 dz = 0; dz < 16; ++dz) {
+            const i32 x = origin.x + dx, z = origin.z + dz;
+            if (world::is_air(region_.block(x, y, z))) region_.set_block(x, y, z, state, 2);
+        }
+    return true;
+}
+
+// ReplaceBlockFeature: the block there becomes what the first of the targets that it is of says.
+bool Decorator::place_replacement(u32 first, u32 count, FeatureRandom& random, Pos o) {
+    if (!region_.pay(count)) return false;
+    for (u32 t = first; t < first + count; ++t) {
+        if (!rule_holds(region_, ft::kRules[ft::kOreTargets[t].rule], region_.block(o.x, o.y, o.z), o.y, random)) continue;
+        region_.set_block(o.x, o.y, o.z, ft::kOreTargets[t].state, 2);
+        break;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------- what no biome has

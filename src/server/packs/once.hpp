@@ -22,6 +22,8 @@ namespace server::packs {
 
 struct Environment;   // server/packs/environment.hpp
 class WrittenSounds;  // server/packs/read/sounds.hpp
+class FeatureRows;    // server/packs/read/feature_rows.hpp
+class WorldRows;      // server/packs/read/world_rows.hpp
 class SpawnLists;     // server/packs/read/spawns.hpp
 
 struct Once {
@@ -44,6 +46,9 @@ struct Once {
     std::shared_ptr<const proto::Tags> tags;
     // While it is read: the sounds that packs have written out, whichever kind they stand in; then they are rows as all else.
     std::shared_ptr<WrittenSounds> sounds;
+    // ...and the rows of world generation's features, which its other kinds point into.
+    std::shared_ptr<FeatureRows> features;
+    std::shared_ptr<WorldRows> world;    // ...and what structures have in common with those: sets of states, heights, processors
     std::shared_ptr<SpawnLists> spawns;  // ...and the lists of what spawns, a biome's and a structure's
     // What a client is told of all that beyond its own copy of the game (server/packs/told.hpp): once, as it is configured.
     proto::ToldEntries told;
