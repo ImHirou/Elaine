@@ -340,12 +340,14 @@ def worlds_one_that_is_wrong_keeps_the_server_from_starting():
     not start, and says which file it is and what is wrong with it. Without that file it starts, and has no other than its own."""
     plain = WORLDS_PACK["x/dimension/arena.json"]
     with _PacksWorld() as w:
-        for files, says in (({"x/dimension/a.json": {**plain, "type": "x:none"}}, "Failed to get element x:none from registry minecraft:dimension_type"),
-                            ({"x/dimension/a.json": {"type": "minecraft:overworld", "generator": {"type": "x:swirl"}}}, "worldgen/chunk_generator]: x:swirl"),
-                            ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": _worlds_type(0, 4080)}, "height")):
+        for files, which, says in (({"x/dimension/a.json": {**plain, "type": "x:none"}}, "dimension/a", "Failed to get element x:none from registry minecraft:dimension_type"),
+                                   ({"x/dimension/a.json": {"type": "minecraft:overworld", "generator": {"type": "x:swirl"}}}, "dimension/a",
+                                    "worldgen/chunk_generator]: x:swirl"),
+                                   ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": _worlds_type(0, 4080)}, "dimension_type/low",
+                                    "Value 4080 outside of range [16:4064] (height)")):
             log = _noise_refused(w, files)
-            assert "Failed to load the data packs" in log and "data/x/dimension/a.json of file/p" in log and says in log, (says, log[-3000:])
-        os.unlink(os.path.join(w.path, "datapacks", "p", "data", "x", "dimension", "a.json"))
+            assert "Failed to load the data packs" in log and f"data/x/{which}.json of file/p" in log and says in log, (says, log[-3000:])
+        shutil.rmtree(os.path.join(w.path, "datapacks", "p", "data", "x"))
         a, joined = _worlds_join(w)
         assert joined["login"]["dimensions"] == [DIMS_OVERWORLD, DIMS_NETHER, DIMS_END], joined["login"]
         a.close()
