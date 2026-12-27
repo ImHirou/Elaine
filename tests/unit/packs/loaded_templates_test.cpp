@@ -124,8 +124,9 @@ void same_template(const TemplateView& made, const TemplateView& jar, const std:
             const std::string where = name + ", block " + std::to_string(i);
             ASSERT_EQ(a.kind, b.kind) << where;
             EXPECT_EQ(std::tie(a.draws, a.keeps), std::tie(b.draws, b.keeps)) << where;
-            if (b.kind == tpl::TagKind::kBlockEntity || b.kind == tpl::TagKind::kMarker)
+            if (b.kind == tpl::TagKind::kBlockEntity || b.kind == tpl::TagKind::kMarker) {
                 EXPECT_EQ(made.names[a.name], jar.names[b.name]) << where;
+            }
             if (b.kind == tpl::TagKind::kJigsaw) {
                 const tpl::Jigsaw &j = made.jigsaws[a.jigsaw], &k = jar.jigsaws[b.jigsaw];
                 EXPECT_EQ(made.names[j.name], jar.names[k.name]) << where;
