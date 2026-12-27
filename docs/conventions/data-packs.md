@@ -64,8 +64,8 @@ overlays or filters.
 What the jar's data pack holds this server has as tables, made of it by `tools/mcgen`. It has the files themselves as well: `vanilla_pack.deflate`, all of its JSON in 276 KB of the program, and the structures by their names.
 
 - **Without a pack nobody looks at them**: there is no `Resources` then (`Opened::resources` is null, `read_library` is handed none), and not a page of them is read.
-- **A kind is read when a pack touches it, and then whole** - the jar's files and the packs', by one reader, into what the table is for the program's own. `Resources::touched(folder)` is that question: a pack has a file of the kind, or a
-  filter has taken one of the jar's, or one of the two is so of a tag that the jar's files of the kind name (`#planks`: its recipes; the generator writes down which each kind names, and what those are made of). Where the answer is
+- **A kind is read when a pack touches it, and then whole** - the jar's files and the packs', by one reader, into what the table is for the program's own. `Reading::wants(folder)` is that question: a pack has a file of the kind, or a
+  filter has taken one of the jar's, or a tag that the jar's files of the kind name holds something else than the jar's (`#planks`: its recipes; the generator writes down which each kind names, and what those are made of). Where the answer is
   no, the generated table holds and the reader has nothing to do. It says yes too often rather than once too seldom: that costs milliseconds, not a mistake.
 - **So a reader is held to the generator**: given the jar's files alone it makes the generated table, row for row.
 - They are deflated a kind at a time and unpacked when the first file of it is read. All of it: some 5 ms to unpack, 15 to parse; to lay all 9777 names among the packs' another 5 to 10. (Measured beside other work.)
@@ -150,7 +150,7 @@ Everything that has a name in a registry has a number, by which our tables, pack
   `names()`, who has one asks `reg::find`. `kCount` and `kNames` are the jar's: the length of the program's own tables. A count is a load; where a hook runs with every entity, take it once.
 - They are taken from the names of the files, ahead of all reading (`make_numbers`), for the registries whose kind has a reader, and put in place before the world is opened; a `/reload` changes none.
 - One of the jar's that a pack's filter takes away keeps its number and its row - constants name them -, but has no name and is not there: `has` says no. (A client is told of it all the same, for numbers must not move: one entry more in its lists than vanilla's. A stack that it sends with one comes without it, and nobody is
-  thrown out for that.) A tag of the jar's that names it is none ("Couldn't load tag {} as it is missing following references": `tags_as_they_are`).
+  thrown out for that.) A tag of the jar's that names it is none ("Couldn't load tag {} as it is missing following references": `read_tags`).
 - One whose file is wrong has its number and its name, and is not to be had either: "What becomes of what is wrong".
 - A registry has 65 535 entries at the most in one run, and of what a mob is one of 254 (`entity::Cold::variant` is a byte). In a file as many again may have come and gone; of structures 255 in all (a chunk's box has a byte for them).
 
@@ -187,9 +187,33 @@ a name that is none, is what vanilla's codec makes of a name it does not know:
 
 ## Tags
 
-By their names the tags of every registry are `proto::Tags`: sorted, each with its members in the tag's own order, which a client is told and some data counts by. The jar's are the program's (`Tags::of_the_jar`, unpacked when a name is first asked
-for); a world whose packs change one has its own, a part of the `Library`. Whoever has a name in his hand - a command, a predicate, a component - asks `proto::tags()`, which is this thread's (`t_tags`: a game sets it as it takes a library over, `Packs::finds`; while packs are read they are those of the
-reading, `ThreadTags` in `read_kinds`: a predicate of a new pack is not held against the tags of the old). What the game asks with every tick is no question of a name: those are bits of the generated tables, made of the same tags.
+A pack may say of any tag what it likes, and with a `/reload` something else. There are three questions of one, and each has its own answer:
+
+| Who asks | What | How |
+|---|---|---|
+| whoever has a **name** in his hand: a command, a predicate, a component, a packet, a recipe | `proto::tags()` | by the registry and the name; sorted, each with its members in the tag's own order, which a client is told and some data counts by |
+| the game, of a **number**, now and then: is this what a cow eats, does a wither break that | `tag::item::kCowFood` (`tag_sets.hpp`) | `world::is(state, set)`, `base::among(set, id)`: a bit of a set in the program's own memory, two shifts and a load whatever the tag holds |
+| what is asked **with every tick**: is this block a fence, does a path keep away from that | a bit of a table by the block state, the item, the entity type | as ever: the table is read, and the tag has written its bit there |
+
+**By name.** `read_tags` (`read/tags.cpp`) makes the tags of every registry of the files: `TagLoader`, a cycle and all; one that names what is not there is none, with its line in the log. They are the first that a reading makes, before any other kind, and with the entries of this run: an entry whose file is wrong is in none, one of a kind that nobody reads here yet is left out of
+the tag, which stays. The jar's are the program's (`Tags::of_the_jar`, unpacked when a name is first asked for), and a world whose packs change none has those: null in the `Library`, number 0 (`Tags::number`). `proto::tags()` is this thread's (`t_tags`: a game sets it as it takes a library over, `Packs::finds`; while packs are read they are those of the reading, `ThreadTags` in `read_kinds`).
+A registry that is left without a single tag at a reload keeps what it had (`TagLoader.loadPendingTags`).
+
+**By number.** A generator that made a table of a tag no longer does so by itself: `tools/mcgen/gen_tags.py` does, in one of three forms, and the server makes the same of a pack's tags (`tag_tables.cpp`), by the same steps, as patches of the program's tables (`Library::tables`):
+
+- a **set**: `tags.named("kLoved", "item", "piglin_loved", why)` writes `inline constexpr tag::Item kLoved = tag::item::kPiglinLoved;` into the generator's header. What the C++ asks by itself, with no table beside it, stands in `gen_tags.CODE`;
+- a **column**: the part of a state's (a type's, an item's) bits that a tag has a say in, as steps of which the first that holds says the value: `tags.column("path::kState", 0x1F, [where(air, OPEN), ("block", "trapdoors", TRAPDOOR), ..., (None, None, OPEN)], keys)`. The generator fills its table by it. **Write it down from the method in the jar, line for line**, with all that is no tag's as well: what a state is when
+  the tag has gone is in the steps behind it. What vanilla's method answered of every state (gamedata) is held against it;
+- a **copy**: words of a set in the middle of some other table's rows.
+
+A tag that a generator asks for in none of these ways stops the generation, unless `gen_tags.ELSEWHERE` says who sees to it. Two tags are never one because the jar has the same in both, nor is a class (`block_kind::kFire`) asked where vanilla asks a tag (`#fire`): packs take them apart. A block that a tag has brought need not have the property that vanilla reads of it then:
+`world::property_value` says so.
+
+- **What holds a set keeps it.** What is read once and names a tag has a `HolderSet.Named`, which a reload fills anew where the tag is there and leaves alone where it is gone: a dimension's `infiniburn_*`, what an enchantment goes on, the rules of a tool, whom a saddle fits. `Tags::find_held` has what such a tag held last; whoever asks "is it in that tag" (`is(TagKey)`) finds nothing in it. Which of the sets are held is `Asked::is_held`.
+- **Without some a reload fails**: those that the components every item has by itself are made of anew (`#is_fire` of netherite, the pattern items' tags): `missing_for_items`.
+- **Loaded chunks**: a section's masks (what breaks a fall, what a path keeps away from) and its counts of random ticks were made by what the tables said. `world::StateTables` has which states are something else since when; a game goes through its chunks as it takes a library over (`Dimension::follow_state_tables`: a section whose palette has none of those is left), and one that a worker read before
+  is looked at as it is adopted. Heightmaps stay until a block changes, as vanilla's do. Whatever rested is woken.
+- **The world is generated by the tags the server started with** (`Once::tags`), for as long as it runs: a chunk is a function of the seed (AGENTS.md, rule 12).
 
 ## Four ways to keep a table
 
@@ -212,12 +236,13 @@ reading, `ThreadTags` in `read_kinds`: a predicate of a new pack is not held aga
 - a game has its dimension's type at hand (`Game::dim_type_`).
 
 **What a tag says of something that is read once** is of the last reload, though the thing is not read again (in vanilla a `HolderSet.Named` is bound anew). It is a part of the `Library` then, made from what was read at the start and the tags: `Library::trades`, `providers`, `transformers`.
-**A new kind of that sort** has a member in `OfTheStart` (`of_the_start.hpp`), a reader that can be given the jar's files alone (`Reading, bool`), a `with_tags(what there is, tags, may)` that hands back the same thing where no tag of its is another and has what it keeps counted (a tag that a thousand entries name may come to hold a thousand), and a line in
+What is read once and becomes *rows* - what an animal is one of, what a block makes of a sulfur cube - is read again out of what was kept of its files (`OfTheStart::files`), by the tags of now, and lies on what the start has made: `followed.cpp`, where a new kind of that sort is entered.
+**A new kind that is a tree** has a member in `OfTheStart` (`of_the_start.hpp`), a reader that can be given the jar's files alone (`Reading, bool`), a `with_tags(what there is, tags, may)` that hands back the same thing where no tag of its is another and has what it keeps counted (a tag that a thousand entries name may come to hold a thousand), and a line in
 `follow_tags`, which `read_library` calls behind all readers. Null is "the program's rows", there as everywhere: no pack says anything of the kind, and no tag that the jar's files name is another.
 
-**In place.** The tables by what no pack adds to - a state, a block, an item, an entity type -, of which some value is a tag's to say, stand in `IN_PLACE` of the same file: `world::state::kFlags`, `physics::kState`, `kItems`... The header has `extern constinit T kX[N];`, and the rows are defined once, in `proto/live.cpp`:
-the same array at one address, read by the same instructions as the constant it was - but it is none, so nothing of it stands in a `static_assert` or a `constexpr`. One value of it is changed by `LiveRows::set(kFlags[state], value)`, a stretch by `set(kFlags + first, span)`; whoever makes such patches makes them for all the tables that a tag has a bit in.
-A new table with a bit that is a tag's is entered there in the change that brings it.
+**In place.** The tables by what no pack adds to - a state, a block, an item, an entity type -, of which some value is a tag's to say, stand in `IN_PLACE` of the same file: `world::state::kFlags`, `physics::kTagged`, `tag::block::kSets`... The header has `extern constinit T kX[N];`, and the rows are defined once, in `proto/live.cpp`:
+the same array at one address, read by the same instructions as the constant it was - but it is none, so nothing of it stands in a `static_assert` or a `constexpr`. One value of it is changed by `LiveRows::set(kFlags[state], value)`, a stretch by `set(kFlags + first, span)`; `tag_tables.cpp` makes those patches, for all the tables that a tag has a bit in ("Tags").
+A new table with a bit that is a tag's is entered there in the change that brings it, and made with `gen_tags`.
 
 **What the jar's enchantments do** (`combat::kDamage`, `kProtection`...) are constants that a hit walks, and stay so: what a pack's enchantment does stands beside them (the fourth way), and one of the jar's that a pack has changed is asked there as well.
 
@@ -235,7 +260,7 @@ What a data pack may change in place - the tables of both kinds above, and the r
 
 ## What is read
 
-`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `recipe/*.json`, `advancement/*.json`, `structure/*.nbt`, at any depth, in every
+`function/*.mcfunction`, `tags/**/*.json` of functions and of every registry of whose entries this server has the names, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `recipe/*.json`, `advancement/*.json`, `structure/*.nbt`, at any depth, in every
 namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`), `trial_spawner/*.json`, `enchantment_provider/*.json`, `block_transformer/*.json`, `painting_variant/*.json`, `wolf_variant/*.json`, `enchantment/*.json`.
 
 **What several kinds have in them is read in one place**: a number that is drawn (`IntProvider`: `int_provider.hpp`; a loot table's, which asks its context as well, is `LootNumber`), a set of a registry's entries (`NamedSet`), a list by weights (`read_weighted`), a block state that is
@@ -255,7 +280,7 @@ there, though the jar's own files in these folders use four; features will ask t
   that is broken fails no reload, and an archive with structures stays open for as long as the library that has them. World generation places the jar's still.
 - **An advancement** may name a predicate, a loot table, a recipe that it asks for: those have to be there. A parent, a function it runs and a recipe it gives need not
   (`records.md`, "Of data packs"). An icon with a component that this server does not read yet is shown without any, and the log says so. One that names what
-  a pack brings and nobody reads yet - its own tag, a biome of its own - is left out, with a line in the log, and is no mistake: nothing fails of it.
+  a pack brings and nobody reads yet - a biome of its own - is left out, with a line in the log, and is no mistake: nothing fails of it.
 - **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does. So does a filter that
   takes away what one of the jar's own still names.
 - **A line of a function may name what the same packs hold** (`loot spawn ~ ~ ~ loot my:table`): the registry the lines are read by has the library that is being made (`cmd::Registry::names_of`), never a game's - which is
@@ -421,7 +446,7 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - A reload fails where within ten seconds there is no moment at which every dimension and every worker can stand for it ("The switch"); vanilla has one thread, which waits for itself.
 - A reload tells a client only what is another than it has, and not every client in one tick ("What a client is told"). What a player could see of vanilla's: an advancements screen that is open is emptied and filled again, and loses
   the tab that was chosen; here it stays as it is.
-- A line that is typed behind a `/reload` and has nothing to do with packs is done after two seconds at the most, whether they are read or not; somebody else's at once. (A tag that it names, `#a:b`, is the one there was.)
+- A line that is typed behind a `/reload` and has nothing to do with packs is done after two seconds at the most, whether they are read or not; somebody else's at once. One that names a tag, `#a:b`, waits for the packs.
 - A pack that takes more than there is for a reading is refused ("Limits"); vanilla reads it for as long as that lasts, or dies. No more than 100 000 functions can be put off at a time.
 - `/datapack list`, `create`: above. `vanilla` cannot be disabled.
 - A pack with a mistake in a table, a predicate, a modifier, a recipe or an advancement does not keep the server from starting (a filter over a recipe that an advancement asks for is one: the recipe is gone then, and the advancement is there); nor does one in what is read once, but for what a world is made of: its entry is there and does nothing until it is mended (vanilla does not start: "Failed to load datapacks, can't proceed with server load").
@@ -434,7 +459,8 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - One of the jar's own entries that a filter takes away is told to a client all the same ("Numbers").
 - An animal comes as a variant that asks for a structure only in chunks that were made since there was such a pack ("What a client is told of, kind by kind").
 - A sulfur cube blows up with no more power than 254, whatever its archetype says: vanilla's rays go on for as long as they carry.
-- A tag that one of these files names, or that says of them which is which (`#placeable`, `#sulfur_cube_swallowable`), is as it was when the server started; in vanilla a `/reload` changes what it holds.
+- **Of tags**: `minecraft:empty` in a tag of fluids has no effect (a section without a fluid is one that nobody looks into for one). A creature's body floats on what is `#water`, whatever `#entity_floatable` says beside it - paths and swimming up go by the tag. What a pack puts into `#redirectable_projectile` is sent back by a blow and by an explosion, and by nothing else that flies. A
+  structure that it puts into `#cats_spawn_in` has cats only if it says itself what spawns in it. What a state lacks that vanilla asks of a block in the tag - an axis of one of `#pale_oak_logs` - is an exception there, and here the block is none of them. World generation goes by the tags of the start; vanilla's by those of the last reload.
 - A dialog, a style or a text with something in it that this server does not read is left out, and so is one with more than 1024 columns (`item/dialog.hpp`).
 - An overlay called `..` is a mistake (vanilla's pattern lets it through, and it is the folder of all packs).
 - A filter's regular expression that refers back (`\1`, `\k<name>`), has a flag of `(?m)` or `(?x)`, or a class such as `\p{L}` is refused (`pattern.hpp` has the list): then that pack's *whole* filter is not applied, and
@@ -447,6 +473,8 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - A link that is not absolute is followed from where it lies; vanilla looks from where the server was started.
 
 ## Compared by
+
+Tags: `compare.py records_probe -k tags_names -k tags_asked` (`record_steps/tags.py`: what is known by its name and told; and a pack that changes two dozen of them, what blocks, mobs, hits and stacks ask of each before it, with it, with tags that are gone and behind it), scenarios `tags_*`, unit suites `PackTags*`, `PackTagTables.*` (that the tables are what the jar's tags say, and what any others would).
 
 `compare.py records_probe -k packs -k datapack -k schedule` (`record_steps/packs.py`, which writes packs into the folder of either server's world) and `-k pack_recipes` (a recipe of each serializer, shown and made, before a reload and after it, and some that
 are none: a pack with one mistake is taken by neither server, and then both agree on everything - so its `anew` looks whether it was taken); scenarios `packs_*`; `-k login_ --pack tools/vanilla/packs/once` (an entry of each kind that a client is told of, told and used: the pack lies in the world of both servers from the start); scenarios `login_*`, `trades_*`; unit suites `Pack*`, `Packs`,
