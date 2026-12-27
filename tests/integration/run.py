@@ -52611,7 +52611,9 @@ def a_creaking_does_not_move_while_it_is_looked_at(srv: Server):
     settle(a)
     had, mark = a.health, len(a.entity_log)
     del a.sounds[:], a.entity_sounds[:]
-    assert _until(a, lambda: a.health < had, 120) is not None, (e.pos, _brain(a, e))
+    # (Its way may have begun just as she looked at it: one that got nowhere is given up when the navigation looks whether it is stuck,
+    # every hundred ticks. One run in twenty.)
+    assert _until(a, lambda: a.health < had, 300) is not None, (e.pos, _brain(a, e))
     assert had - a.health == 3.0 and "fight" in _brain(a, e)["activities"], (had, a.health, _brain(a, e))
     assert ("entity_event", e.id, 4) in a.entity_log[mark:] and _heard(a, "kEntityCreakingAttack") == 1, a.entity_sounds
     # She is given everything: it lets her be.
