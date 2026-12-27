@@ -51,9 +51,12 @@ BASES: dict[str, tuple[str, int, int]] = {
     "spawning::kSpawns": ("worldgen/biome", 1, 0),
     "timeline::kDefaultClock": ("dimension_type", 1, 0),
     "timeline::kTimelines": ("timeline", 1, 0),
-    "worldgen::feature::kBiomeFeatures": ("worldgen/biome", 1, 0),
     "worldgen::feature::kBiomeMeal": ("worldgen/biome", 1, 0),
+    "worldgen::feature::kBiomeSteps": ("worldgen/biome", 1, 0),
+    "worldgen::feature::kPlacedOf": ("worldgen/placed_feature", 1, 0),
+    "worldgen::kBiomeCarvers": ("worldgen/biome", 1, 0),
     "worldgen::kBiomeTemperature": ("worldgen/biome", 1, 0),
+    "worldgen::kCarverOf": ("worldgen/carver", 1, 0),
     "worldgen::kNoises": ("worldgen/noise", 1, 0),
     "worldgen::structure::kSets": ("worldgen/structure_set", 1, 0),
     "worldgen::structure::kSpawnBoxes": ("worldgen/structure", 1, 0),
@@ -64,14 +67,14 @@ BASES: dict[str, tuple[str, int, int]] = {
 # those that only the code names - the templates of a mansion, what a stone brick becomes with age, the growers of saplings.
 WORLDGEN = {
     "worldgen": """kNoiseLayers kBlendedLayers kNodes kSelect kSelectThresholds kSplineCoordinates kSplines kSplinePoints kMaterialRules kRuleChildren
-        kMaterialConditions kConditionBiomes kOreVeins kRandomNames kRandomNameText kCarvers kSpawnPoints kSpawnParameters kPresets kClimate""",
+        kMaterialConditions kConditionBiomes kOreVeins kRandomNames kRandomNameText kCarvers kBiomeCarverRows kPresetBiomes kSpawnPoints kSpawnParameters kPresets kClimate""",
     "worldgen::feature": """kInts kIntEntries kHeights kHeightEntries kPredicates kPredicateLists kDoubles kFixedPositions kModifiers kFeatures kChances
         kPlacedLists kWeighted kRules kRuleLists kOreTargets kOres kProviders kProviderEntries kProviderStates kRotations kIntStates kProviderLayers
         kNoiseProviders kSurvive kSurvivePairs kColumnLayers kColumns kBamboos kMushrooms kFungi kSimpleBlocks kProviderRules kDisks kMagmas kSprings
         kLakes kDeltas kNeighborSpreads kPillars kPatchySquares kColumnClusters kTrunks kFoliages kTreeSizes kRoots kTreeDecorators kTrees kFallenTrees
         kFloats kPatches kRootSystems kSpeleothems kSpeleothemClusters kLargeDripstones kGeodes kMultifaces kSculkPatches kProcessors kPositionTests
-        kProcessorRules kLootTables kTemplateEntries kTemplateFeatures kFossilTemplates kFossils kPlaced kMealFeatures kPlacedNames kNamedFeatures
-        kStepFirst kStepPlaced""",
+        kProcessorRules kLootTables kTemplateEntries kTemplateFeatures kFossilTemplates kFossils kPlaced kMealFeatures kPlacedMeal kPlacedNames kNamedFeatures
+        kStepLists kStepRows""",
     "worldgen::jigsaw": "kElements kChildren kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
     "worldgen::structure": """kStepFirst kStepStructures kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals
         kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding kWaterOnMapOutlines""",

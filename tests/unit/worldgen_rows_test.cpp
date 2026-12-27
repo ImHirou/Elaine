@@ -129,7 +129,10 @@ TEST(WorldgenRows, BiomesMayHaveNumbersBeyondTwoWords) {
             rows.hold(std::vector<u64>(base::BitView(all).words, base::BitView(all).words + base::BitView(all).count));
         return {its.data(), static_cast<u32>(its.size())};
     };
-    by_biome(wg::kBiomeTemperature), by_biome(ft::kBiomeMeal), by_biome(ft::kBiomeFeatures);
+    by_biome(wg::kBiomeTemperature), by_biome(ft::kBiomeMeal), by_biome(ft::kBiomeSteps), by_biome(wg::kBiomeCarvers);
+    auto possible = copied(wg::kPresetBiomes);
+    for (u16& b : possible) b = static_cast<u16>(moved(b));
+    rows.take(wg::kPresetBiomes, std::move(possible));
     auto climate = copied(wg::kClimate);
     for (wg::ClimateNode& n : climate)
         if (n.children == 0) n.first = static_cast<u16>(moved(n.first));

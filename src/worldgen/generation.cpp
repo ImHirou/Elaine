@@ -5,7 +5,11 @@ namespace worldgen {
 
 namespace wg = proto::gen::worldgen;
 
-Generation::Generation(u32 of) : preset(wg::kPresets[of]), surface(make_surface_rules(preset)), flowers(make_flower_noises()) {}
+Generation::Generation(u32 of)
+    : preset(wg::kPresets[of]),
+      surface(make_surface_rules(preset)),
+      flowers(make_flower_noises()),
+      features(make_feature_order(preset)) {}
 
 const ClimateIndex& Generation::first_climate() const {
     DCHECK(preset.biome_source == wg::BiomeSource::kMultiNoise);

@@ -505,6 +505,7 @@ add_library(core STATIC
   src/worldgen/end_city.cpp
   src/worldgen/template_pieces.cpp
   src/worldgen/jigsaw.cpp
+  src/worldgen/biomes.cpp
   src/worldgen/generation.cpp
   src/worldgen/generator.cpp
   src/phys/minecart.cpp
@@ -615,7 +616,7 @@ if(MC_SANITIZE)
   set_source_files_properties(
     src/worldgen/generator.cpp src/worldgen/region.cpp src/worldgen/feature.cpp src/worldgen/nether_feature.cpp src/worldgen/end_feature.cpp
     src/worldgen/jmath.cpp src/worldgen/tree.cpp src/worldgen/java_hash.cpp src/worldgen/cave.cpp src/worldgen/template.cpp
-    src/worldgen/structure.cpp src/worldgen/starts.cpp src/worldgen/beard.cpp src/worldgen/pieces.cpp
+    src/worldgen/structure.cpp src/worldgen/starts.cpp src/worldgen/beard.cpp src/worldgen/pieces.cpp src/worldgen/biomes.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
   # Tags and components: what every server reads as it starts, and every scenario hands about.
   set_source_files_properties(src/item/codec.cpp src/item/components.cpp src/nbt/nbt.cpp
@@ -774,6 +775,7 @@ if(MC_TESTS)
       tests/unit/worldgen_test.cpp
       tests/unit/worldgen_ways_test.cpp
       tests/unit/worldgen_rows_test.cpp
+      tests/unit/biomes_test.cpp
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
