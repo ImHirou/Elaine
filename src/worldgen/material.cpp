@@ -122,8 +122,8 @@ struct Rule {
     u32 block_noise = ~0u;
 };
 
-// What has been asked of a noise is remembered for the first so many of a preset's rule (Rules::noises): more than any of the
-// jar's asks for. One beyond them is found each time.
+// What has been asked of a noise is remembered beside the bits that say so for the first so many of a preset's rule
+// (Rules::noises): more than the jar's ask for. Of those beyond them it is remembered where they were asked (Context::Last).
 constexpr u32 kRemembered = 64;
 
 struct Rules {
@@ -490,7 +490,7 @@ class ColumnNoises {
 // MaterialRuleContext: where the surface is being asked about, and what was worked out for this column or this block already.
 struct Context {
     const NoiseWorld& world;
-    const u16* noises;  // Rules::noises
+    std::span<const u16> noises;  // Rules::noises
     Sampler& sampler;
     // A chunk's own (buildSurface); null for a carver's block (topMaterial), whose biome is the climate asked anew.
     ChunkVeins* veins;
@@ -508,9 +508,15 @@ struct Context {
     static_assert(kRemembered <= 64);
     u64 have_2d = 0, have_3d = 0;
     double noise_of_column[kRemembered], noise_of_block[kRemembered];
+    struct Last {  // where a noise was asked last
+        i32 x = 0, y = 0, z = 0;
+        bool asked = false;
+        double value = 0.0;
+    };
+    std::vector<Last> beyond;  // of the noises behind those, each of a column and of a block
 
     Context(const NoiseWorld& w, const Rules& r, Sampler& s, ChunkVeins* v, ColumnNoises* n, CarverBiomes* c = nullptr)
-        : world(w), noises(r.noises.data()), sampler(s), veins(v), columns(n), carver_biomes(c) {}
+        : world(w), noises(r.noises), sampler(s), veins(v), columns(n), carver_biomes(c) {}
 
     // MaterialRuleContext.updateXZ, updateY
     void update_xz(i32 block_x, i32 block_z, i32 gx, i32 gz, i32 depth) {
@@ -553,7 +559,7 @@ struct Context {
     }
     // MaterialRuleContext.getNoiseSampler: a noise at the column, or at the block. (By its place in Rules::noises.)
     double noise_2d(u32 which) {
-        if (UNLIKELY(which >= kRemembered)) return of_column(which);
+        if (UNLIKELY(which >= kRemembered)) return noise_beyond(which, false);
         if (!(have_2d >> which & 1)) {
             have_2d |= u64{1} << which;
             noise_of_column[which] = of_column(which);
@@ -566,7 +572,7 @@ struct Context {
                                            : world.noises()[id].get(static_cast<double>(x), 0.0, static_cast<double>(z)));
     }
     double noise_3d(u32 which) {
-        if (UNLIKELY(which >= kRemembered)) return of_block(which);
+        if (UNLIKELY(which >= kRemembered)) return noise_beyond(which, true);
         if (!(have_3d >> which & 1)) {
             have_3d |= u64{1} << which;
             noise_of_block[which] = of_block(which);
@@ -576,6 +582,13 @@ struct Context {
     double of_block(u32 which) const {
         return static_cast<double>(
             world.noises()[noises[which]].get(static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)));
+    }
+    NOINLINE double noise_beyond(u32 which, bool of_the_block) {
+        if (beyond.empty()) beyond.resize(2 * (noises.size() - kRemembered));
+        Last& last = beyond[2 * (which - kRemembered) + of_the_block];
+        if (!last.asked || last.x != x || last.z != z || (of_the_block && last.y != y))
+            last = {x, y, z, true, of_the_block ? of_block(which) : of_column(which)};
+        return last.value;
     }
     // MaterialSystem.getBand
     u16 band() {

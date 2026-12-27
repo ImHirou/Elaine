@@ -692,6 +692,9 @@ struct Preset {
     u32 first_square;  // of a source that is one of the last two; a tile is 2^square_shift cells of four blocks wide
     u16 squares;
     u8 square_shift;
+    // Nanoseconds that a chunk of it may take, but for what the carvers of its biomes dig: of one that a data pack makes
+    // (worldgen/budget.hpp). Of the jar's nobody reckons it.
+    u64 reckoned = 0;
 };
 namespace preset {
 """]

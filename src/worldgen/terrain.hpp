@@ -24,8 +24,8 @@ namespace worldgen {
 
 namespace settings = proto::gen::worldgen;  // (the presets, the blocks and biomes vanilla's code names)
 
-// The preset of one of the game's three dimensions, by the name of its settings ("nether": noise_settings/nether.json) - whatever a data
-// pack has put in that place. ~0u: there is none.
+// The preset of one of the game's three dimensions, by the name of its settings ("nether": noise_settings/nether.json) - whatever
+// a data pack has put in that place. ~0u: there is none.
 inline u32 preset_named(std::string_view name) {
     for (u32 i = 0; i < std::size(settings::jar::kPresets); ++i)
         if (settings::jar::kPresets[i].name == name) return i;

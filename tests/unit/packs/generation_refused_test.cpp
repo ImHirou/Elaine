@@ -59,9 +59,10 @@ std::string settings(const std::string& density, const std::string& rule = R"({"
            density + R"(},"material_rule":)" + rule + "," + more +
            R"(,"sea_level":63,"disable_mob_generation":false,"legacy_random_source":false})";
 }
-std::string cave(const std::string& y, const std::string& more = R"("probability":0.5,"count":2)") {
-    return R"({"type":"cave",)" + (y.empty() ? "" : "\"y\":" + y + ",") + more +
-           R"(,"thickness":2.0,"room_vertical_radius_multiplier":0.8,"horizontal_radius_multiplier":1.0,)"
+std::string cave(const std::string& y, const std::string& more = R"("probability":0.5,"count":2)",
+                 const std::string& thickness = "2.0") {
+    return R"({"type":"cave",)" + (y.empty() ? "" : "\"y\":" + y + ",") + more + R"(,"thickness":)" + thickness +
+           R"(,"room_vertical_radius_multiplier":0.8,"horizontal_radius_multiplier":1.0,)"
            R"("vertical_radius_multiplier":1.0,"floor_level":-0.5})";
 }
 
@@ -186,17 +187,18 @@ TEST_F(GenerationRefused, ACarverThatIsNone) {
     of(cave(R"({"absolute":30})", R"("probability":1,"count":100000000)"), "count");  // (vanilla would dig them, one by one)
 }
 
-// What digs in a biome is counted together, for every cave that begins within eight chunks is followed for every chunk: more than
-// so many in one, and the server does not start.
+// What digs in a biome is reckoned together (CarverArea::digging): how many caves begin, and how wide they are - of one that is
+// wider than the world every step comes upon every chunk around.
 TEST_F(GenerationRefused, ABiomeWithTooManyCaves) {
-    const auto of = [&](i32 carvers) {
+    const auto of = [&](i32 carvers, const std::string& thickness) {
         Strings files;
         std::string names;
         for (i32 i = 0; i < carvers; ++i) {
             const std::string name = "k" + std::to_string(i);
             files.push_back("x/worldgen/carver/" + name + ".json=" +
                             cave(R"({"absolute":30})",
-                                 R"("probability":0.1,"count":{"type":"uniform","min_inclusive":0,"max_inclusive":256})"));
+                                 R"("probability":1,"count":{"type":"uniform","min_inclusive":0,"max_inclusive":10})",
+                                 thickness));
             names += (i ? ",\"x:" : "\"x:") + name + "\"";
         }
         files.push_back(R"(minecraft/worldgen/biome/plains.json={"has_precipitation":true,"temperature":0.8,"downfall":0.4,)"
@@ -223,15 +225,18 @@ TEST_F(GenerationRefused, ABiomeWithTooManyCaves) {
         EXPECT_EQ(whole, why.empty());
         return why;
     };
-    EXPECT_EQ(of(4), "");
-    EXPECT_EQ(of(5), "The carvers of minecraft:plains may begin 1280 caves in a chunk, and this server digs no more than 1024");
+    EXPECT_EQ(of(5, "2.0"), "");
+    for (const std::string& why : {of(1000, "2.0"), of(1, "9000")}) {
+        EXPECT_TRUE(why.starts_with("What the carvers of minecraft:plains dig may take ")) << why;
+        EXPECT_NE(why.find(", and a server has 1000 ms and 64 MiB for them"), std::string::npos) << why;
+    }
 }
 
 // ...and so is one of a pack's own, by its name.
 TEST_F(GenerationRefused, ABiomeOfAPacksWithTooManyCaves) {
     Strings files{
         "x/worldgen/carver/k.json=" +
-        cave(R"({"absolute":30})", R"("probability":0.1,"count":{"type":"uniform","min_inclusive":0,"max_inclusive":256})")};
+        cave(R"({"absolute":30})", R"("probability":1,"count":{"type":"uniform","min_inclusive":0,"max_inclusive":256})", "100")};
     for (i32 i = 0; i < 40; ++i)
         files.push_back("x/worldgen/biome/b" + std::to_string(i) +
                         R"(.json={"has_precipitation":true,"temperature":0.8,"downfall":0.4,"effects":{"water_color":4159204},)"
@@ -261,7 +266,7 @@ TEST_F(GenerationRefused, ABiomeOfAPacksWithTooManyCaves) {
     base::LiveTables tables;
     tables.apply(made.rows.patches());
     EXPECT_FALSE(worldgen::biomes_are_whole(why));
-    EXPECT_EQ(why, "The carvers of x:b39 may begin 1280 caves in a chunk, and this server digs no more than 1024");
+    EXPECT_TRUE(why.starts_with("What the carvers of x:b39 dig may take ")) << why;
 }
 
 // What a world is made by has an end, or there is no world: it is said of the settings that ask for it.
@@ -296,4 +301,87 @@ TEST_F(GenerationRefused, WhatHasNoEnd) {
     world("0", "The material condition goes round in a circle",
           {R"(x/worldgen/material_condition/c.json={"type":"not","invert":"x:c"})"},
           R"({"type":"condition","if_true":"x:c","then_run":{"type":"block","result_state":"stone"}})");
+}
+
+// ...and what a chunk of it takes, all together, has an end as well (worldgen/budget.hpp), and so has finding where it begins.
+// What of it is dearest is named.
+TEST_F(GenerationRefused, WhatTakesTooLong) {
+    const std::string stone = R"({"type":"block","result_state":"stone"})";
+    const auto all = [](const Strings& of) {
+        std::string out;
+        for (const std::string& one : of) out += (out.empty() ? "" : ",") + one;
+        return "[" + out + "]";
+    };
+    const auto fine = [&](const Strings& files) {
+        for (const std::string& what : wrong(files)) ADD_FAILURE() << what.substr(0, 400);
+    };
+    const auto too_long = [&](Strings files, const std::string& what, const std::string& of) {
+        const std::string last = files.back();
+        files.pop_back();
+        expect(last, kSettings, what, files);
+        expect(last, kSettings, of, files);
+    };
+    // A surface that asks sixty-four noises of each block of it; or one of them sixty-four times.
+    const auto of_noises = [&](i32 noises) {
+        Strings files, rules;
+        for (i32 i = 0; i < 64; ++i) {
+            if (i < noises)
+                files.push_back("x/worldgen/noise/n" + std::to_string(i) + R"(.json={"base_octave":-32,"octave_count":32})");
+            rules.push_back(R"({"type":"condition","if_true":{"type":"noise_threshold","noise":"x:n)" +
+                            std::to_string(i % noises) + R"(","min_threshold":8,"max_threshold":9,"is_3d":true},"then_run":)" +
+                            stone + "}");
+        }
+        files.push_back(settings("0", R"({"type":"sequence","sequence":)" + all(rules) + "}"));
+        return files;
+    };
+    fine(of_noises(1));
+    too_long(of_noises(64), "A chunk of it may take ", ", and a server has 1000 ms (material_rule)");
+    // Rules that are cheap, but for how many they are: in one biome all of them - or each in another, of which a block is in one.
+    const auto of_rules = [&](bool one_biome) {
+        Strings rules;
+        static constexpr const char* kBiomes[] = {"plains", "desert", "river", "ocean", "swamp", "taiga", "jungle", "savanna"};
+        for (i32 i = 0; i < 4000; ++i)
+            rules.push_back(R"({"type":"condition","if_true":{"type":"biome","biome_is":")" +
+                            std::string(kBiomes[one_biome ? 0 : i % 8]) +
+                            R"("},"then_run":{"type":"condition","if_true":{"type":"hole"},"then_run":)" + stone + "}}");
+        return Strings{settings("0", R"({"type":"sequence","sequence":)" + all(rules) + "}")};
+    };
+    too_long(of_rules(true), "A chunk of it may take ", "(material_rule)");
+    // Ore veins, twice as many with each file: what they are is kept of a whole chunk.
+    Strings veins{
+        R"(x/worldgen/material_rule/v0.json={"type":"ore_vein","density":0.5,"richness":0.5,"filler_gap":0,"raw_ore_chance":0,)"
+        R"("ore_block":"stone","raw_ore_block":"stone","filler_block":"stone"})"};
+    for (i32 i = 1; i <= 7; ++i) {
+        const std::string last = "\"x:v" + std::to_string(i - 1) + "\"";
+        veins.push_back("x/worldgen/material_rule/v" + std::to_string(i) + R"(.json={"type":"sequence","sequence":)" +
+                        all({last, last}) + "}");
+    }
+    veins.push_back(settings("0", R"("x:v7")"));
+    too_long(veins, "It has 128 ore veins, and there is room for 85", "(material_rule)");
+    // A surface that is looked for from nobody knows where.
+    const std::string noise = R"({"type":"noise","noise":"surface","xz_scale":1,"y_scale":1})";
+    too_long({settings(R"({"type":"find_top_surface","density":{"type":"add","left":-100,"right":)" + noise +
+                       R"(},"upper_bound":{"type":"reciprocal","input":{"type":"mul","left":0.001,"right":)" + noise +
+                       R"(}},"lower_bound":-64,"cell_height":1})")},
+             "It takes longer to work out than a server has", "(final_density)");
+    // Where a world begins is looked for at nine hundred places: a function is asked once at each, however many points have it.
+    Strings dear{R"(x/worldgen/noise/n.json={"base_octave":-32,"octave_count":32})",
+                 R"(x/worldgen/density_function/d0.json={"type":"noise","noise":"x:n","xz_scale":1,"y_scale":1})"};
+    for (i32 i = 1; i <= 10; ++i) {
+        const std::string last = "\"x:d" + std::to_string(i - 1) + "\"";
+        dear.push_back("x/worldgen/density_function/d" + std::to_string(i) + R"(.json={"type":"add","left":)" + last +
+                       R"(,"right":{"type":"mul","left":1.5,"right":)" + last + "}}");
+    }
+    for (i32 i = 0; i < 8; ++i)
+        dear.push_back("x/worldgen/density_function/s" + std::to_string(i) + R"(.json={"type":"add","left":)" +
+                       std::to_string(i + 1) + R"(,"right":"x:d10"})");
+    const auto of_points = [&](i32 points, i32 functions) {
+        Strings files = dear, its;
+        for (i32 i = 0; i < points; ++i)
+            its.push_back("{\"x:s" + std::to_string(i % functions) + "\":" + std::to_string(i % 2) + "}");
+        files.push_back(settings("0", stone, R"({"min_y":-64,"height":384})", R"("spawn_target":)" + all(its)));
+        return files;
+    };
+    fine(of_points(400, 1));
+    too_long(of_points(8, 8), "To find where it begins may take ", ", and a start has 5000 ms (spawn_target)");
 }

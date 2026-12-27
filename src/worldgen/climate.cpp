@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <vector>
 
 #include "worldgen/bounds.hpp"
@@ -639,21 +640,46 @@ void fill_biome_grid(Sampler& sampler, const Generation& of, i32 chunk_x, i32 ch
 
 u16 climate_biome(i32 leaf) { return wg::kClimate[leaf].first; }
 
+std::vector<u16> asked_to_begin(std::span<const wg::SpawnParameter> parameters, const Bounds& bounds) {
+    std::vector<u16> all;
+    for (const wg::SpawnParameter& p : parameters) all.push_back(p.node);
+    std::vector<u16> each = all;
+    std::ranges::sort(each);
+    each.erase(std::ranges::unique(each).begin(), each.end());
+    return std::ranges::all_of(each, [&](u16 node) { return bounds.steady_by_value(node); }) ? each : all;
+}
+
 void spawn_origin(Sampler& sampler, const wg::Preset& preset, i32& x, i32& z) {
     sampler.reset();
     x = z = 0;
     if (preset.spawn.points == 0) return;
     // getSpawnPositionAndFitness: how far the climate at a block is from the nearest of the
     // points asked for, and - counting two thousand times less - how far the block is from 0, 0.
+    // (Points may have a function in common, and a pack's may be a hundred thousand: each function is asked once a place - as
+    // long as for none of them it matters what was asked before.)
+    const std::span<const u16> counts =
+        std::span(wg::kSpawnPoints.begin(), wg::kSpawnPoints.end()).subspan(preset.spawn.first, preset.spawn.points);
+    const std::span<const wg::SpawnParameter> parameters =
+        std::span(wg::kSpawnParameters.begin(), wg::kSpawnParameters.end())
+            .subspan(preset.spawn.parameter, std::accumulate(counts.begin(), counts.end(), usize{0}));
+    const std::vector<u16> functions = asked_to_begin(parameters, sampler.noises().bounds());
+    std::vector<u32> which;                        // of each parameter: its function's place among those
+    for (usize i = 0; i < parameters.size(); ++i)  // (all of them as they stand there, or each once, in order)
+        which.push_back(static_cast<u32>(i < functions.size() && functions[i] == parameters[i].node
+                                             ? i
+                                             : std::ranges::lower_bound(functions, parameters[i].node) - functions.begin()));
+    std::vector<i64> values(functions.size());
     const auto fitness = [&](i32 block_x, i32 block_z) {
         const i32 qx = (block_x >> 2) << 2, qz = (block_z >> 2) << 2;
+        for (usize i = 0; i < functions.size(); ++i) values[i] = quantize_coord(sampler.value(functions[i], qx, 0, qz));
         i64 least = std::numeric_limits<i64>::max();
-        const wg::SpawnParameter* p = &wg::kSpawnParameters[preset.spawn.parameter];
-        for (u32 point = 0; point < preset.spawn.points; ++point) {
+        const wg::SpawnParameter* p = parameters.data();
+        const u32* its = which.data();
+        for (const u32 count : counts) {
             i64 of_point = 0;
-            for (u32 i = wg::kSpawnPoints[preset.spawn.first + point]; i != 0; --i, ++p) {
+            for (u32 i = count; i != 0; --i, ++p) {
                 // Climate.Parameter.distance
-                const i64 value = quantize_coord(sampler.value(p->node, qx, 0, qz));
+                const i64 value = values[*its++];
                 const i64 above = value - p->max, below = p->min - value;
                 const i64 d = above > 0 ? above : std::max<i64>(below, 0);
                 of_point += d * d;

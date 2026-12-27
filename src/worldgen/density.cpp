@@ -249,18 +249,15 @@ float Sampler::spline(u32 at, Input& in) {
 
 namespace {
 // Where one begins to look for a surface: the last step that is not above the bound - as an int has it, if it is one.
-ALWAYS_INLINE i64 top_of(const Node& n, float upper_bound) {
-    return i64{java_int(std::floor(static_cast<double>(upper_bound / static_cast<float>(n.i1))))} * n.i1;
+ALWAYS_INLINE i32 top_of(const Node& n, float upper_bound) {
+    return java_mul(java_int(std::floor(static_cast<double>(upper_bound / static_cast<float>(n.i1)))), n.i1);
 }
-// ...and how many steps are gone down at the most. A pack's bound may be anything: from the end of an int down it is two thousand
-// million, for which vanilla's server stands still.
-constexpr i64 kMostProbes = 1 << 16;
 }  // namespace
 
 // FindTopSurfaceFunction.Sampler.findSurfaceFrom: down from the upper bound in steps of a cell,
 // the first place the density is above nothing.
 i32 Sampler::find_surface_from(const Node& n, i32 x, i32 z, float upper_bound) {
-    const i64 lower = n.i0, cell = n.i1, top = static_cast<i32>(top_of(n, upper_bound));
+    const i64 lower = n.i0, cell = n.i1, top = top_of(n, upper_bound);
     const i64 last = std::max(lower, top - (kMostProbes - 1) * cell);
     if (top > lower)
         for (i64 y = top; y >= last; y -= cell)
@@ -870,8 +867,8 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             volume(n.b, out, v);
             const i64 lower = n.i0, cell = n.i1;
             i64 top = lower;
-            for (u32 i = 0; i < size; ++i) top = std::max(top, top_of(n, out[i]));
-            if (!noises_.bounds().same_either_way(n.a) || top - lower >= kMostProbes * cell || top > INT32_MAX) {
+            for (u32 i = 0; i < size; ++i) top = std::max<i64>(top, top_of(n, out[i]));
+            if (!noises_.bounds().same_either_way(n.a) || top - lower >= kMostProbes * cell) {
                 u32 index = 0;
                 for (i32 z = 0; z < v.size_z; ++z)
                     for (i32 x = 0; x < v.size_x; ++x, ++index)
@@ -884,8 +881,8 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             i32* const from = reinterpret_cast<i32*>(scratch_.take(size));
             u32 left = 0;
             for (u32 i = 0; i < size; ++i) {
-                const i64 begin = top_of(n, out[i]);
-                from[i] = begin <= lower ? kFound : static_cast<i32>(begin);
+                const i32 begin = top_of(n, out[i]);
+                from[i] = begin <= lower ? kFound : begin;
                 left += from[i] != kFound;
                 out[i] = static_cast<float>(lower);
             }

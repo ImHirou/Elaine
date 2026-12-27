@@ -57,6 +57,15 @@ class CarverArea {
     // What is dug of one of them, added to its mask.
     void mark(i32 chunk_x, i32 chunk_z, CarvingMask& mask) const;
 
+    // What the carvers of a biome may take of a chunk where every chunk around is of it: nanoseconds, as Budget reckons them
+    // (worldgen/budget.hpp), and how many bytes of what they dig a square of sixteen has to keep. (Every cave that begins within
+    // eight chunks is followed; how much of it comes upon a chunk is said by how wide it is, and a pack's may be wider than all
+    // of them.)
+    struct Digging {
+        u64 nanoseconds, bytes;
+    };
+    static Digging digging(u32 biome, const proto::gen::worldgen::Preset& preset);
+
   private:
     static constexpr i32 kReach = 8;  // the chunks around a chunk whose carvers it asks
     static constexpr u32 kNoWidths = ~0u;
@@ -119,11 +128,6 @@ class CarverArea {
     std::vector<Source> sources_;
     u64 sources_of_ = 0;  // NoiseWorld::number
 };
-
-// How many caves and canyons the carvers of a biome may have begin in one chunk of it. (Every one within eight chunks is followed
-// for every chunk: a data pack's biome may have no more than kMostDug, biomes_are_whole.)
-u32 most_dug(u32 biome);
-inline constexpr u32 kMostDug = 1024;
 
 // What the carvers that begin in the chunks around (chunk_x, chunk_z) mark in it, by itself.
 void mark_carved(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, CarvingMask& mask);

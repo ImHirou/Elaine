@@ -10,7 +10,7 @@
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
 #include "worldgen/bounds.hpp"
-#include "worldgen/cost.hpp"
+#include "worldgen/budget.hpp"
 
 namespace server::packs {
 
@@ -214,12 +214,7 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     }
     RuleReader::World world{{out.min_y, out.gen_depth, its.sea_level}, compiler, material_};
     out.first_vein = static_cast<u16>(material_.veins.size());
-    const usize rules = material_.rules.size();
     if (!rules_.compile(its.rule, world, out.material_root, why)) return why += " (material_rule)", false;
-    // (A block may be asked all of them one after the other, and a chunk has a hundred thousand.)
-    constexpr usize kMostRules = 10'000;
-    if (material_.rules.size() - rules > kMostRules)
-        return why = "The rule of its surface is made of more than ten thousand (material_rule)", false;
     out.veins = static_cast<u16>(material_.veins.size() - out.first_vein);
     out.caches = static_cast<u16>(compiler.caches());
     constexpr u32 kSet = wg::kBlendedMinLimit + wg::kBlendedMaxLimit + wg::kBlendedMain;
@@ -232,7 +227,7 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     return affordable(out, why);
 }
 
-bool Generators::affordable(const wg::Preset& p, std::string& why) const {
+bool Generators::affordable(wg::Preset& p, std::string& why) const {
     const worldgen::Program program{program_.nodes, program_.select, program_.coordinates, program_.splines, program_.points};
     // What each noise comes to at the most, and what it is made of.
     std::vector<float> most, blended, amplitudes;
@@ -251,45 +246,13 @@ bool Generators::affordable(const wg::Preset& p, std::string& why) const {
         }
     const worldgen::Bounds bounds(program, std::move(most), std::move(blended));
     worldgen::Costs costs(program, bounds, layers, p.caches);
-    // Over a chunk, and at one place - in the middle of the world and at two of its ends, for a cell that is wider than a chunk
-    // lies about it as it may.
-    constexpr i32 kPlaces[][2] = {{0, 0}, {29'999'952, -29'999'952}, {-30'000'000, 29'999'984}};
-    const auto over = [&](u32 node, i32 height) {
-        for (const auto& [x, z] : kPlaces)
-            if (!costs.over(node, {16, height, 16, x, p.min_y, z}, why)) return false;
-        return true;
-    };
-    const auto at = [&](u32 node) {
-        for (const auto& [x, z] : kPlaces)
-            if (!costs.at(node, x + 1, p.min_y + 3, z + 1, why)) return false;
-        return true;
-    };
-    const i32 height = std::max(p.height, 16);
-    const auto say = [&](std::string_view what) { return why += " (" + std::string(what) + ")", false; };
-    if (!over(p.final_density, height)) return say("final_density");
-    for (const u32 node : {p.temperature, p.vegetation, p.continents, p.erosion, p.depth, p.ridges})
-        if (!over(node, height) || !at(node)) return say("noise_router");
-    if (!over(p.chunk_surface_level, 1) || !at(p.chunk_surface_level)) return say("chunk_surface_level");
-    if (p.aquifers) {
-        if (!over(p.aquifer.surface_level, 1)) return say("aquifers");
-        for (const u32 node : {p.aquifer.barrier, p.aquifer.floodedness, p.aquifer.spread, p.aquifer.lava, p.aquifer.exclusion,
-                               p.aquifer.surface_level})
-            if (!at(node)) return say("aquifers");
-    }
-    // (Of the veins vanilla samples every one over every chunk, whether anybody comes to ask or not.)
-    u64 of_veins = 0;
-    for (u32 i = 0; i < p.veins; ++i) {
-        const wg::OreVein& v = material_.veins[p.first_vein + i];
-        for (const u32 node : {v.density, v.richness}) {
-            if (!over(node, height)) return say("material_rule");
-            of_veins += costs.last();
-        }
-        if (!at(v.filler_gap)) return say("material_rule");
-        if (of_veins > worldgen::Costs::kMostOfAChunk)
-            return why = "Its ore veins take longer to work out than a server has", say("material_rule");
-    }
-    for (usize i = p.spawn.parameter; i < spawn_parameters_.size(); ++i)
-        if (!at(spawn_parameters_[i].node)) return say("spawn_target");
+    const worldgen::Rows rows{material_.rules,      material_.children,
+                              material_.conditions, material_.biomes,
+                              material_.veins,      std::span(spawn_parameters_).subspan(p.spawn.parameter),
+                              sources.biomes_of(p), layers};
+    worldgen::Budget its;
+    if (!worldgen::reckon(p, rows, costs, its, why)) return false;
+    p.reckoned = its.chunk();
     return true;
 }
 
@@ -334,11 +297,11 @@ void read_generation(const Reading& r, Once& out) {
             if (r.problems.none()) wrong("there is no " + std::string(kOfTheJar[i]) + ", which it is made by");
             continue;
         }
-        if (!made.preset(settings, own.level_min_y, own.level_height, made.presets[i], why))
-            wrong(std::string(kOfTheJar[i]) + ": " + why);
         // The world preset "normal" has the lists of biomes by their names, the end its own source.
         if (own.biome_source == wg::BiomeSource::kMultiNoise && !made.sources.of_the_list(kOfTheJar[i], made.presets[i], why))
             wrong(why);
+        if (!made.preset(settings, own.level_min_y, own.level_height, made.presets[i], why))
+            wrong(std::string(kOfTheJar[i]) + ": " + why);
     }
 }
 
