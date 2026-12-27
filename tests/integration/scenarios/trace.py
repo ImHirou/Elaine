@@ -275,7 +275,7 @@ def trace_the_clock_counts_ticks(srv: Server):
 def trace_perf_writes_what_every_dimension_did(srv: Server):
     """`/perf start`, `stop`: PerfCommand's answers, and an archive under debug/profiling with the phases of each dimension's loop."""
     a = srv.client()
-    join(a, "Alice")
+    dimensions = join(a, "Alice")["login"]["dimensions"]
     a.send("player_loaded")
     settle(a)
     make_op(srv, a, "Alice")
@@ -298,10 +298,10 @@ def trace_perf_writes_what_every_dimension_did(srv: Server):
         names = set(z.namelist())
         of = {name: z.read(name).decode() for name in names}
     assert names == {"system.txt", "server/profiling.txt", "server/profiling.json", "server/gamerules.txt",
-                     *(f"server/metrics/ticking-{d}.csv" for d in ("overworld", "the_nether", "the_end"))}, names
+                     *(f"server/metrics/ticking-{d.removeprefix('minecraft:').replace(':', '/')}.csv" for d in dimensions)}, names
     report = json.loads(of["server/profiling.json"])
     assert report["ticks"] == ticks and report["stood"] == [], report
-    assert [d["name"] for d in report["dimensions"]] == ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]
+    assert [d["name"] for d in report["dimensions"]] == dimensions
     overworld = report["dimensions"][0]
     assert overworld["loops"] == ticks and overworld["loops_not_measured"] == 0 and overworld["entity_types"] == {"minecraft:cow": 1, "minecraft:player": 1}, overworld
     assert overworld["players"] == {"mean": 1.0, "p95": 1, "most": 1} and overworld["bytes_sent"]["most"] > 0, overworld

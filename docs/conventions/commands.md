@@ -290,7 +290,7 @@ record for ten seconds, or until they are told to stop, into `debug/profiling/<w
   recorded that is a test of a pointer each, and a look at one word a loop.
 - What the reactors, the workers and the hub did is what the system says of their threads (`base::thread_times`: how long each ran, and how long it was ready and no processor was free), asked as it begins and as it ends.
 - The files: `server/profiling.txt` is to be read (a table for each dimension: mean, the ninety-fifth of a hundred, the worst; its five slowest loops and what they did; what it holds), `profiling.json` is the same for a
-  program, `metrics/ticking-<dimension>.csv` has every loop, `system.txt` and `gamerules.txt` the rest. **Nothing in them says who plays**, where anybody stands, or what `server.properties` has: somebody sends this to somebody.
+  program, `metrics/ticking-<dimension>.csv` has every loop (`ticking-overworld.csv`; `ticking-x/arena.csv` of a data pack's `x:arena`), `system.txt` and `gamerules.txt` the rest. **Nothing in them says who plays**, where anybody stands, or what `server.properties` has: somebody sends this to somebody.
   **But the world's seed is in `system.txt`**, and the names of its packs, as in vanilla's; and the archive is called by all that `level-name` says, a path too.
 - Not in it, and in vanilla's: the JVM (heap, threads' stacks, class path, native modules), its profiler's tree of methods, `deviations/`, lists of all chunks and entities, `server.properties.txt`, `stats.txt`, the load of each processor;
   of `system.txt` the packs that are not on, the feature flags, the lifecycle of the world's generation, suppressed exceptions, the server's id.

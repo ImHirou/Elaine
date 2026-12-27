@@ -21,6 +21,13 @@ WORLDS_PACK = {
 WORLDS_OF_IT = ["x:arena", "x:every", "x:nothing"]
 
 
+def _worlds_type(min_y: int, height: int) -> dict:
+    """A dimension type with a sky, as high as that."""
+    return {"ambient_light": 0, "coordinate_scale": 1, "has_skylight": True, "has_ceiling": False, "has_ender_dragon_fight": False, "monster_spawn_light_level": 0,
+            "monster_spawn_block_light_limit": 0, "logical_height": min(height, 256), "min_y": min_y, "height": height,
+            "infiniburn": "#minecraft:infiniburn_overworld"}
+
+
 def _worlds_biomes(c: Client, joined: dict, chunk: tuple, sections: int = 24) -> set:
     """The biomes of a chunk the client holds, by their names."""
     names = joined["config"]["registries"]["minecraft:worldgen/biome"]
@@ -151,6 +158,50 @@ def worlds_a_packs_dimensions_are_there():
 
 
 @test()
+def worlds_none_lies_where_anothers_files_are():
+    """The folder of x:a/b lies in that of x:a, beside its regions and what else is kept there. Whatever a pack calls a dimension - as the overworld's
+    first region, as another's points of interest -, what was built in each of them is there after a restart. And nobody was ever in x:low, only in
+    x:low/in it: its type may say another height at the next start, for no chunk is there that has the old one."""
+    B = mc.BLOCK
+    arena = WORLDS_PACK["x/dimension/arena.json"]
+    wild = [DIMS_OVERWORLD, "minecraft:overworld/r.0.0.rgn", "x:a", "x:a/poi.bin", "x:a/r.0.0.rgn", "x:low/in"]
+    files = {**{f"{name.replace(':', '/dimension/')}.json": arena for name in wild[1:]}, "x/dimension/low.json": {**arena, "type": "x:low"}}
+    kept = [B["kGoldBlock"], B["kDiamondBlock"], B["kEmeraldBlock"], B["kIronBlock"], B["kLapisBlock"], B["kCoalBlock"]]
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {**files, "x/dimension_type/low.json": _worlds_type(0, 256)})
+        a, joined = _worlds_join(w)
+        assert set(joined["login"]["dimensions"]) == {*wild, "x:low", DIMS_NETHER, DIMS_END}, joined["login"]
+        for where, block, state in zip(wild, ("gold", "diamond", "emerald", "iron", "lapis", "coal"), kept):
+            if where != DIMS_OVERWORLD:
+                _worlds_goes(a, where, 8.5, -60.0, 8.5)
+            assert run_command(a, f"setblock 3 -58 3 {block}_block")["blocks"] == {(3, -58, 3): state}, where
+            if where == "x:a":
+                assert run_command(a, "setblock 5 -60 5 lectern")["blocks"], "a point of interest"
+        a.close()
+        w.stop()
+
+        chunks = os.path.join(w.path, "chunks")
+        assert os.path.isfile(os.path.join(chunks, "minecraft", "overworld", "r.0.0.rgn")) and os.path.isfile(os.path.join(chunks, "x", "a", "poi.bin"))
+        assert not [f for f in os.listdir(os.path.join(chunks, "x", "low")) if f.startswith("r.")], "somebody was in x:low"
+        _ground_pack(w.path, "p", {**files, "x/dimension_type/low.json": _worlds_type(0, 320)})
+        a, joined = _worlds_join(w)
+        assert joined["login"]["dimension"] == wild[-1], joined["login"]
+        for where, state in zip(reversed(wild), reversed(kept)):
+            if where != wild[-1]:
+                _worlds_goes(a, where, 8.5, -60.0, 8.5)
+            assert a.block_at((3, -58, 3)) == state, (where, a.block_at((3, -58, 3)))
+        assert said_one(a, "execute in x:a positioned 5 -60 5 run locate poi minecraft:librarian")["translate"] == "commands.locate.poi.success"
+        assert said_one(a, "execute in x:low run forceload add 0 0") == tr("commands.forceload.added.single", "[0, 0]", "x:low")
+        ends = time.monotonic() + 45
+        while run_command(a, "execute in x:low if loaded 0 70 0")["said"] != [tr("commands.execute.conditional.pass")]:
+            assert time.monotonic() < ends, "the chunk that was forced never came"
+        assert said_one(a, "execute in x:low run setblock 0 300 0 stone") == tr("commands.setblock.success", 0, 300, 0)
+        assert "in this world lie" not in w.srv.read_log(), "a chunk of x:low was taken for lost"
+        a.close()
+        w.stop()
+
+
+@test()
 def worlds_a_portal_of_a_packs_dimension_leads_as_vanillas_do():
     """A dimension of a pack is neither the nether nor the end (NetherPortalBlock, EndPortalBlock.getPortalDestination, BaseFireBlock.inPortalDimension):
     a fire in a frame of obsidian lights no portal there; a nether portal that is put there leads to the nether, an end portal to the end."""
@@ -246,12 +297,10 @@ def worlds_one_that_is_wrong_keeps_the_server_from_starting():
     """A world is made of its dimensions, for good: with one that is none, of a type there is not or that no world may be as high as the server does
     not start, and says which file it is and what is wrong with it. Without that file it starts, and has no other than its own."""
     plain = WORLDS_PACK["x/dimension/arena.json"]
-    low = {"ambient_light": 0, "coordinate_scale": 1, "has_skylight": True, "has_ceiling": False, "has_ender_dragon_fight": False, "monster_spawn_light_level": 0,
-           "monster_spawn_block_light_limit": 0, "logical_height": 128, "min_y": 0, "height": 4080, "infiniburn": "#minecraft:infiniburn_overworld"}
     with _PacksWorld() as w:
         for files, says in (({"x/dimension/a.json": {**plain, "type": "x:none"}}, "Failed to get element x:none from registry minecraft:dimension_type"),
                             ({"x/dimension/a.json": {"type": "minecraft:overworld", "generator": {"type": "x:swirl"}}}, "worldgen/chunk_generator]: x:swirl"),
-                            ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": low}, "height")):
+                            ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": _worlds_type(0, 4080)}, "height")):
             log = _noise_refused(w, files)
             assert "Failed to load the data packs" in log and "data/x/dimension/a.json of file/p" in log and says in log, (says, log[-3000:])
         os.unlink(os.path.join(w.path, "datapacks", "p", "data", "x", "dimension", "a.json"))

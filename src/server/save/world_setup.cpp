@@ -13,6 +13,7 @@
 #include "server/save/import.hpp"
 #include "server/save/world_info.hpp"
 #include "world/block.hpp"
+#include "world/store.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/random.hpp"
 #include "worldgen/terrain.hpp"
@@ -629,8 +630,9 @@ void note_heights(WorldInfo& out, bool ran) {
         const bool as_ever = own && type.min_y == always.min_y && type.height == always.height;
         was.min_y = as_ever ? 0 : type.min_y, was.height = as_ever ? 0 : type.height;
         if (LIKELY(!ran || (min_y == type.min_y && height == type.height))) continue;
-        std::error_code ec;
-        if (std::filesystem::is_empty(out.chunk_dir(d), ec) || ec) continue;  // (no chunk of it was ever kept)
+        // (No chunk of it was ever kept. What else may lie there: its points of interest, a dragon's fight - and the folder of
+        // another dimension, x:a/b in that of x:a.)
+        if (!world::has_regions(out.chunk_dir(d))) continue;
         const auto from_to = [](i32 lowest, i32 blocks) {
             return "from " + std::to_string(lowest) + " to " + std::to_string(i64{lowest} + blocks);
         };

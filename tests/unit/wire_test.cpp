@@ -842,6 +842,57 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
         EXPECT_EQ(q.u8v(), 1);
         EXPECT_TRUE(q.done());
     }
+    // The same of a login (ClientboundLoginPacket): what is the server's, CommonPlayerSpawnInfo, and who is trusted.
+    for (const bool died : {false, true}) {
+        const std::string_view levels[] = {"minecraft:overworld", "x:arena"};
+        cb::Login pkt{};
+        pkt.entity_id = 70000;
+        pkt.hardcore = true;
+        pkt.dimensions = levels;
+        pkt.max_players = 500, pkt.view_distance = 10, pkt.simulation_distance = 8;
+        pkt.show_death_screen = true;
+        pkt.dimension_type = 3;
+        pkt.dimension = "x:arena";
+        pkt.hashed_seed = 0x0102030405060708ull;
+        pkt.game_mode = 1;
+        pkt.previous_game_mode = -1;
+        pkt.is_flat = true;
+        pkt.has_death = died;
+        if (died) pkt.death_dimension = "minecraft:the_end", pkt.death_pos = {-5, 70, 12};
+        pkt.portal_cooldown = 7;
+        pkt.sea_level = static_cast<u32>(-63);
+        pkt.enforces_secure_chat = true;
+        Reader r = encoded(pkt);
+        EXPECT_EQ(r.be32(), 70000u);
+        EXPECT_TRUE(r.boolean());  // hardcore
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_EQ(r.str(64), "minecraft:overworld");
+        EXPECT_EQ(r.str(64), "x:arena");
+        EXPECT_EQ(r.varint(), 500u);
+        EXPECT_EQ(r.varint(), 10u);
+        EXPECT_EQ(r.varint(), 8u);
+        EXPECT_FALSE(r.boolean());  // reducedDebugInfo
+        EXPECT_TRUE(r.boolean());   // showDeathScreen
+        EXPECT_FALSE(r.boolean());  // doLimitedCrafting
+        EXPECT_EQ(r.varint(), 3u);
+        EXPECT_EQ(r.str(64), "x:arena");
+        EXPECT_EQ(r.be64(), 0x0102030405060708ull);
+        EXPECT_EQ(r.varint(), 1u);
+        EXPECT_EQ(r.varint(), 0u);
+        EXPECT_FALSE(r.boolean());  // debug
+        EXPECT_TRUE(r.boolean());   // flat
+        EXPECT_EQ(r.boolean(), died);
+        if (died) {
+            EXPECT_EQ(r.str(64), "minecraft:the_end");
+            const BlockPos at = unpack_block_pos(r.be64());
+            EXPECT_TRUE(at.x == -5 && at.y == 70 && at.z == 12);
+        }
+        EXPECT_EQ(r.varint(), 7u);
+        EXPECT_EQ(static_cast<i32>(r.varint()), -63);
+        EXPECT_FALSE(r.boolean());  // onlineMode
+        EXPECT_TRUE(r.boolean());   // enforcesSecureChat
+        EXPECT_TRUE(r.done());
+    }
     const u8 respawn[] = {0x00}, stats[] = {0x01};  // ServerboundClientCommandPacket.Action, by ordinal
     Reader r0(respawn, sizeof respawn), r1(stats, sizeof stats);
     EXPECT_EQ(sb::ClientCommand::decode(r0).action, sb::ClientCommand::kPerformRespawn);

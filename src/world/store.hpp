@@ -42,6 +42,9 @@
 
 namespace world {
 
+// Whether any chunk was ever kept in that directory: whether a region's file is in it.
+bool has_regions(const std::string& dir);
+
 class ChunkStore {
   public:
     // `dir`: the directory of the dimension's region files, made if it is not there. Empty:
