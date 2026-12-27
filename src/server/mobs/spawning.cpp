@@ -92,7 +92,7 @@ u32 natural_categories(const world::Chunk& c) {
             for (u32 i = 0; i < many->count; ++i) add(many->palette[i]);
     }
     for (const world::StructureBox& b : world::boxes_of(c))
-        if (const u8 row = sp::kOverrideOf[b.structure]; row != sp::kNoOverride)
+        if (const u8 row = sp::kOverrideOf[b.structure()]; row != sp::kNoOverride)
             for (u32 cat = 0; cat < sp::kCategories; ++cat)
                 if (cat != sp::kMisc && has_natural(sp::kOverrides[row][cat].list)) mask |= 1u << cat;
     return mask;
@@ -103,16 +103,16 @@ const sp::List* structure_spawns(std::span<const world::StructureBox> boxes, u32
     // isInNetherFortressBounds, and "NetherFortressStructure.FORTRESS_ENEMIES": the same list as its pieces have.
     if (UNLIKELY(on_nether_bricks))
         for (const world::StructureBox& b : boxes)
-            if (b.structure == sp::kFortress && b.whole && b.contains(x, y, z))
+            if (b.structure() == sp::kFortress && b.whole() && b.contains(x, y, z))
                 return &sp::kOverrides[sp::kOverrideOf[sp::kFortress]][category].list;
     // ChunkGenerator.getMobsAt: the first structure that has a list for the category and holds the place - with a piece, or with
     // the box around them all, as the list says. (Which of two that overlap is first is where the JVM put them: here it is the
     // registry's order, which the boxes are in.)
     for (const world::StructureBox& b : boxes) {
-        const u8 row = sp::kOverrideOf[b.structure];
+        const u8 row = sp::kOverrideOf[b.structure()];
         if (row == sp::kNoOverride) continue;
         const sp::Override& own = sp::kOverrides[row][category];
-        if (own.box == (b.whole ? sp::kWholeBox : sp::kPieceBox) && b.contains(x, y, z)) return &own.list;
+        if (own.box == (b.whole() ? sp::kWholeBox : sp::kPieceBox) && b.contains(x, y, z)) return &own.list;
     }
     return nullptr;
 }

@@ -15,7 +15,7 @@ namespace {
 
 // Whether everything in `b` is in `a`, a box of the same kind.
 bool holds(const world::StructureBox& a, const world::StructureBox& b) {
-    return a.whole == b.whole && (a.x & 15) <= (b.x & 15) && a.x >> 4 >= b.x >> 4 && (a.z & 15) <= (b.z & 15) &&
+    return a.whole() == b.whole() && (a.x & 15) <= (b.x & 15) && a.x >> 4 >= b.x >> 4 && (a.z & 15) <= (b.z & 15) &&
            a.z >> 4 >= b.z >> 4 && a.y0 <= b.y0 && a.y1 >= b.y1;
 }
 
@@ -26,11 +26,11 @@ void keep(u32 structure, bool whole, const Box& box, i32 cx, i32 cz, std::vector
         return static_cast<u8>((std::max(first, from) - from) | (std::min(last, from + 15) - from) << 4);
     };
     const auto height = [](i32 y) { return static_cast<i16>(std::clamp<i32>(y, INT16_MIN, INT16_MAX)); };
-    const world::StructureBox made{static_cast<u8>(structure), static_cast<u8>(whole), within(box.x0, box.x1, x),
-                                   within(box.z0, box.z1, z),  height(box.y0),         height(box.y1)};
+    const world::StructureBox made{structure,      whole,         within(box.x0, box.x1, x), within(box.z0, box.z1, z),
+                                   height(box.y0), height(box.y1)};
     // (The rooms of a trial chamber stand in one another: of a dozen boxes in a chunk half say nothing new.)
     auto first = out.end();
-    while (first != out.begin() && (first - 1)->structure == made.structure) --first;
+    while (first != out.begin() && (first - 1)->structure() == made.structure()) --first;
     if (std::any_of(first, out.end(), [&](const world::StructureBox& b) { return holds(b, made); })) return;
     out.erase(std::remove_if(first, out.end(), [&](const world::StructureBox& b) { return holds(made, b); }), out.end());
     out.push_back(made);

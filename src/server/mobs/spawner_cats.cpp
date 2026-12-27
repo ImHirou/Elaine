@@ -64,7 +64,7 @@ void Game::tick_cat_spawner(bool) {
         const u32 x = static_cast<u32>(at.x) & 15, z = static_cast<u32>(at.z) & 15;
         bool in_hut = false;
         for (const world::StructureBox& b : world::boxes_of(*c))
-            in_hut |= b.structure == sp::kSwampHut && !b.whole && b.contains(x, at.y, z);
+            in_hut |= b.structure() == sp::kSwampHut && !b.whole() && b.contains(x, at.y, z);
         if (!in_hut || cats_within(16.0) != 0) return;
         stays = true;
     }

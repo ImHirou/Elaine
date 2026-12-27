@@ -7,6 +7,7 @@
 #include "proto/live.hpp"
 #include "proto/tags.hpp"
 #include "server/packs/reading.hpp"
+#include "world/chunk.hpp"
 
 using namespace pack_numbers;
 
@@ -266,12 +267,12 @@ TEST_F(PackNumbers, HowManyThereMayBeIsAskedOfThisRunAndOfTheFiles) {
     many.pop_back();
     put("many", many);
     EXPECT_FALSE(refuses({"many"})) << err;
-    // A structure is a byte in a chunk's file, which knows all there ever were.
+    // A structure has fifteen bits in a chunk's file, which knows all there ever were.
     constexpr u32 kStructures = reg::worldgen_structure::kCount;
     put("house", {"x/worldgen/structure/new.json"});
-    kept.of = {of("minecraft:worldgen/structure", kStructures, 0xff - kStructures - 1)};
+    kept.of = {of("minecraft:worldgen/structure", kStructures, world::StructureBox::kMostStructures - kStructures - 1)};
     EXPECT_FALSE(refuses({"house"})) << err;
-    kept.of = {of("minecraft:worldgen/structure", kStructures, 0xff - kStructures)};
+    kept.of = {of("minecraft:worldgen/structure", kStructures, world::StructureBox::kMostStructures - kStructures)};
     EXPECT_TRUE(refuses({"house"}));
     EXPECT_NE(err.find("worldgen/structure"), std::string::npos) << err;
 }

@@ -152,7 +152,7 @@ Everything that has a name in a registry has a number, by which our tables, pack
 - One of the jar's that a pack's filter takes away keeps its number and its row - constants name them -, but has no name and is not there: `has` says no. (A client is told of it all the same, for numbers must not move: one entry more in its lists than vanilla's. A stack that it sends with one comes without it, and nobody is
   thrown out for that.) A tag of the jar's that names it is none ("Couldn't load tag {} as it is missing following references": `tags_as_they_are`).
 - One whose file is wrong has its number and its name, and is not to be had either: "What becomes of what is wrong".
-- A registry has 65 535 entries at the most in one run, and of what a mob is one of 254 (`entity::Cold::variant` is a byte). In a file as many again may have come and gone; of structures 255 in all (a chunk's box has a byte for them).
+- A registry has 65 535 entries at the most in one run, and of what a mob is one of 254 (`entity::Cold::variant` is a byte). In a file as many again may have come and gone; of structures 32 768 in all (a chunk's box has fifteen bits for one).
 
 **In a file of ours an entry keeps the number that the world has given it, for good.** `world.json` has the names of all that packs ever added (`registries`: of each registry how many the jar had, and the names in the order they came), written before
 anything else can hold a number; one is never given twice, whatever goes and comes. So a file's number and this run's part as soon as a pack is gone that another came behind:

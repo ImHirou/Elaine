@@ -168,7 +168,7 @@ inline bool of_dimension(u32 which, u32 dimension) {
 // (worldgen/spawn_boxes.hpp). `x`, `z`: within the chunk.
 inline bool in_piece(std::span<const world::StructureBox> boxes, u32 structures, u32 x, i32 y, u32 z) {
     return std::any_of(boxes.begin(), boxes.end(), [&](const world::StructureBox& b) {
-        return b.whole == 0 && in(structures, b.structure) && b.contains(x, y, z);
+        return !b.whole() && in(structures, b.structure()) && b.contains(x, y, z);
     });
 }
 

@@ -206,7 +206,7 @@ def emit(j) -> str:
     for inside in (False, True):
         o.append("    {" + ", ".join(f"{{{len(kinds[inside, moon])}, {{{', '.join(map(str, kinds[inside, moon]))}}}}}" for moon in (False, True)) + "},\n")
     o.append(f"}};\ninline constexpr double kBrightMoon = {bright!r};\n")
-    o.append(j.ids("kBlackIn", places, "#cats_spawn_as_black: the structures, by their places in the registry (world::StructureBox::structure)"))
+    o.append(j.ids("kBlackIn", places, "#cats_spawn_as_black: the structures, by their places in the registry (world::StructureBox)"))
 
     begins, ends, chance = _gift(j)
     o.append("// EnvironmentAttributes.CAT_WAKING_UP_GIFT_CHANCE: from the one tick of the day on, round its end, to the other - and nought else.\n"

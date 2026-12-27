@@ -1847,8 +1847,7 @@ TEST(Import, AStructuresBoxesAreReadWhereItStarts) {
         read.push_back({x, z});
         return x == 3 && z == 5 ? starting_doc.root() : nbt::Tag{};
     };
-    const u8 city = static_cast<u8>(worldgen::find_structure("ancient_city")),
-             chamber = static_cast<u8>(worldgen::find_structure("trial_chambers"));
+    const u32 city = worldgen::find_structure("ancient_city"), chamber = worldgen::find_structure("trial_chambers");
     // (Around the city: 40 .. 60, -51 .. -30, 60 .. 75, and twelve more each way.)
     const std::vector<StructureBox> want{{city, 1, 0 | 8 << 4, 0 | 7 << 4, -63, -18},
                                          {chamber, 0, 0 | 6 << 4, 0 | 10 << 4, -30, -20},

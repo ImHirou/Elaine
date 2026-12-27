@@ -106,7 +106,7 @@ u32 Game::choose_variant(const entity::VariantChoice& of, BlockPos at) {
         if (!c) return false;
         const auto boxes = world::boxes_of(*c);
         return std::any_of(boxes.begin(), boxes.end(), [&](const world::StructureBox& b) {
-            return !b.whole && asked(u32{b.structure}) &&
+            return !b.whole() && asked(b.structure()) &&
                    b.contains(static_cast<u32>(at.x) & 15, at.y, static_cast<u32>(at.z) & 15);
         });
     };

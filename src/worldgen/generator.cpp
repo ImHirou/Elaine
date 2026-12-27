@@ -583,12 +583,12 @@ bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<wor
     spawn_boxes(references, notes, c.x, c.z, out);
     if (c.boxes_known) {
         std::erase_if(out, [&](const world::StructureBox& b) {
-            return says_what_spawns(b.structure) || std::any_of(known.begin(), known.end(), [&](const world::StructureBox& k) {
-                       return k.structure == b.structure;
+            return says_what_spawns(b.structure()) || std::any_of(known.begin(), known.end(), [&](const world::StructureBox& k) {
+                       return k.structure() == b.structure();
                    });
         });
         out.insert(out.end(), known.begin(), known.end());
-        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.structure < b.structure; });
+        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.structure() < b.structure(); });
     }
     return true;
 }

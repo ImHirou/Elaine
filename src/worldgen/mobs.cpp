@@ -244,7 +244,7 @@ class Finalizing {
     bool in_piece(Asked&& asked) const {
         if (by_.in_hut && asked(u32{st::id::kSwampHut})) return true;
         for (const world::StructureBox& b : place_.boxes)
-            if (!b.whole && asked(u32{b.structure}) &&
+            if (!b.whole() && asked(b.structure()) &&
                 b.contains(static_cast<u32>(at_.x) & 15, at_.y, static_cast<u32>(at_.z) & 15))
                 return true;
         if (!place_.references) return false;
@@ -627,7 +627,7 @@ void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& c
         const u32 biome = climate.biome(cell.x, std::clamp(cell.y, lowest, lowest + cells - 1), cell.z);  // (Region::biome)
         // StructureCheck: "structureManager().getStructureWithPieceAt(pos, #cats_spawn_as_black)"
         const auto its_hut = [&](const world::StructureBox& b) {
-            return b.structure == st::id::kSwampHut && !b.whole &&
+            return b.structure() == st::id::kSwampHut && !b.whole() &&
                    b.contains(static_cast<u32>(at.x) & 15, at.y, static_cast<u32>(at.z) & 15);
         };
         const SpawnedBy by{.has_bonus = has_bonus(doc.root()), .in_hut = std::any_of(boxes.begin(), boxes.end(), its_hut)};

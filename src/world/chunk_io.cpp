@@ -135,10 +135,10 @@ bool structure_boxes_here(std::span<u8>& bytes, bool& gone) {
     for (usize i = 0; i < bytes.size(); i += sizeof(StructureBox)) {
         StructureBox b;
         std::memcpy(&b, bytes.data() + i, sizeof b);
-        if (b.whole > 1 || (b.x & 15) > b.x >> 4 || (b.z & 15) > b.z >> 4 || b.y0 > b.y1) return false;
-        const u32 here = reg::from_file(structures(), b.structure);
+        if ((b.x & 15) > b.x >> 4 || (b.z & 15) > b.z >> 4 || b.y0 > b.y1) return false;
+        const u32 here = reg::from_file(structures(), b.structure());
         if (UNLIKELY(here == reg::kGone)) continue;
-        b.structure = static_cast<u8>(here);
+        b.set_structure(here);
         std::memcpy(bytes.data() + kept, &b, sizeof b);
         kept += sizeof b;
     }
@@ -312,8 +312,12 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
     std::vector<u8> numbered;  // ...as the file numbers them
     if (UNLIKELY(reg::apart) && !boxes.empty()) {
         numbered.assign(boxes.begin(), boxes.end());
-        for (usize i = offsetof(StructureBox, structure); i < numbered.size(); i += sizeof(StructureBox))
-            numbered[i] = static_cast<u8>(reg::to_file(structures(), numbered[i]));
+        for (usize i = 0; i < numbered.size(); i += sizeof(StructureBox)) {
+            StructureBox b;
+            std::memcpy(&b, numbered.data() + i, sizeof b);
+            b.set_structure(reg::to_file(structures(), b.structure()));
+            std::memcpy(numbered.data() + i, &b, sizeof b);
+        }
         boxes = numbered;
     }
     const std::span<const u8> tail[8] = {parts.block_entities,

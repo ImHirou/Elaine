@@ -734,8 +734,8 @@ TEST(Criteria, InAPieceOfAStructure) {
     const u32 set = table::kConds[criteria::terms_of(c)[0].cond].a;
     ASSERT_EQ(table::kConds[criteria::terms_of(c)[0].cond].kind, cond::kStructure);
     const auto box = [](u32 of, bool whole, u32 x0, u32 x1, i32 y0, i32 y1) {
-        return world::StructureBox{static_cast<u8>(of), static_cast<u8>(whole), static_cast<u8>(x0 | x1 << 4),
-                                   0 | 15 << 4,         static_cast<i16>(y0),   static_cast<i16>(y1)};
+        return world::StructureBox{
+            of, whole, static_cast<u8>(x0 | x1 << 4), 0 | 15 << 4, static_cast<i16>(y0), static_cast<i16>(y1)};
     };
     const std::vector<world::StructureBox> chunk = {box(structure::kFortress, true, 0, 15, 40, 90),
                                                     box(structure::kFortress, false, 2, 5, 48, 60),
