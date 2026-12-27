@@ -71,6 +71,7 @@ bool can_replace_equal(const ItemStack& found, const ItemStack& current) {
 }  // namespace
 
 bool fits(const ItemStack& stack, u32 type) {
+    if (const std::optional<bool> says = item::patched_wearer(stack, type); UNLIKELY(says.has_value())) return *says;
     if (LIKELY(!(stack.info().flags & world::item_flag::kEquipRestricted))) return true;
     const auto* const row = std::lower_bound(std::begin(mobs::kWearers), std::end(mobs::kWearers), stack.item(),
                                              [](const mobs::Wearers& w, u32 item) { return w.item < item; });
@@ -173,15 +174,16 @@ constexpr bool wears_saddle(u32 type) {
 // LivingEntity.getEquipSound(slot, stack, equippable): "equippable.equipSound()" - but of a saddle Pig's PIG_SADDLE,
 // Strider's STRIDER_SADDLE, and Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE. (A nautilus' is
 // its hook's.)
-u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
+item::Sound equip_sound(u32 type, u32 slot, const ItemStack& stack) {
     if (slot == eq::kSaddle) {
-        if (type == entity_type::kPig) return gen::sound::kEntityPigSaddle;
-        if (type == entity_type::kStrider) return gen::sound::kEntityStriderSaddle;
-        if (type == entity_type::kCamel) return gen::sound::kEntityCamelSaddle;
-        if (type == entity_type::kCamelHusk) return gen::sound::kEntityCamelHuskSaddle;
-        if (entity::is_horse(type)) return gen::sound::kEntityHorseSaddle;  // AbstractHorse's
+        using item::Sound;
+        if (type == entity_type::kPig) return Sound::of(gen::sound::kEntityPigSaddle);
+        if (type == entity_type::kStrider) return Sound::of(gen::sound::kEntityStriderSaddle);
+        if (type == entity_type::kCamel) return Sound::of(gen::sound::kEntityCamelSaddle);
+        if (type == entity_type::kCamelHusk) return Sound::of(gen::sound::kEntityCamelHuskSaddle);
+        if (entity::is_horse(type)) return Sound::of(gen::sound::kEntityHorseSaddle);  // AbstractHorse's
     }
-    return stack.info().equip_sound;
+    return item::equip_sound(stack);
 }
 
 }  // namespace
@@ -224,7 +226,7 @@ void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
     const entity::Cold* c = ents_.cold(row);
     if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
         const u32 type = ents_.type[row];
-        u32 sound = equip_sound(type, slot, stack);
+        item::Sound sound = equip_sound(type, slot, stack);
         if (const auto fn = hooks_of(type).equip_sound; UNLIKELY(fn != nullptr)) sound = fn(*this, row, slot, sound);
         play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     }
@@ -468,7 +470,8 @@ void Game::living_in_block(BlockPos at, std::vector<u32>& slots, bool led_too) {
 // armour stand do, a mob that may pick things up does, and a pig, a strider and a camel their saddle. False: nobody there.
 bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
     const u32 where = stack.equip_slot();
-    // LivingEntity.canEquipWithDispenser. (Its `dispensable` is true of every item: gen_mobs looks.)
+    if (!item::dispensable(stack)) return false;
+    // LivingEntity.canEquipWithDispenser
     const auto can = [&](u32 row) {
         if (dead_or_dying(row) || (ents_.flags[row] & entity::flag::kGone)) return false;
         const u32 type = ents_.type[row];

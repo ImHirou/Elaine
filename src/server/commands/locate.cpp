@@ -115,7 +115,7 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     asked->search.y = proto::floor_int(in.source.y);
     asked->search.z = std::clamp(proto::floor_int(in.source.z), -kFarthest, kFarthest);
     asked->began_ns = base::now_ns();
-    if (UNLIKELY(in.wanted || in.traced)) {
+    if (UNLIKELY(in.wanted)) {
         while (!asked->search.done) noise_generator_->locate(asked->search);
         if (!asked->search.found) return in.fail(tr("commands.locate.structure.not_found").arg(asked->name));
         return answer_locating(*asked);
@@ -156,7 +156,7 @@ i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const
     asked->biomes->x = from[0], asked->biomes->y = from[1], asked->biomes->z = from[2];
     asked->biomes->wanted[0] = wanted[0], asked->biomes->wanted[1] = wanted[1];
     asked->began_ns = base::now_ns();
-    if (UNLIKELY(in.wanted || in.traced)) {  // (as of a structure: at once)
+    if (UNLIKELY(in.wanted)) {  // (as of a structure: at once)
         while (!asked->biomes->done) noise_generator_->locate_biome(*asked->biomes);
         if (!asked->biomes->found) return in.fail(tr("commands.locate.biome.not_found").arg(asked->name));
         return answer_locating(*asked);

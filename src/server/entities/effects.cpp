@@ -397,22 +397,32 @@ void Game::apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale
     }
 }
 
-// ConsumeEffect.apply of each of a list, in their order: what an item gives its eater of effects
-// (Consumable.onConsumeEffects), and a totem its holder (DeathProtection.applyEffects).
-void Game::consume_effects(u32 row, std::span<const gen::food::Consumed> effects) {
-    namespace gf = gen::food;
-    for (const gf::Consumed& c : effects) {
+// ConsumeEffect.apply of each of a list, in their order: what an item gives its eater
+// (Consumable.onConsumeEffects), and a totem its holder (DeathProtection.applyEffects). What the list stands in is the caller's
+// to hold on to. A mob may be gone behind it.
+void Game::consume_effects(u32 row, item::ConsumeEffects effects) {
+    const u32 slot = ents_.slot[row];
+    item::ConsumeEffect c;
+    std::vector<item::EffectInstance> room;
+    while (effects.next(c, room)) {
+        if (UNLIKELY((row = ents_.by_slot(slot)) == kNone)) return;
         switch (c.kind) {
-            case gf::kApplyEffects:
+            case item::consume_effect::kApplyEffects:
                 // ApplyStatusEffectsConsumeEffect: "if (!(user.getRandom().nextFloat() < probability)) return
                 // false" - drawn where the chance is one too - then "addEffect(new MobEffectInstance(effect))" of each.
-                if (!(random_float() < c.probability)) break;
-                for (const item::EffectInstance& i : item::instances_of(c)) add_effect(row, entity::Effect::of(i));
+                if (!(random_float() < c.amount)) break;
+                for (const item::EffectInstance& i : c.given) add_effect(row, entity::Effect::of(i));
                 break;
-            case gf::kRemoveEffects:  // RemoveStatusEffectsConsumeEffect
+            case item::consume_effect::kRemoveEffects:  // RemoveStatusEffectsConsumeEffect
                 for (u64 left = c.removes; left; left &= left - 1) remove_effect(row, static_cast<u32>(std::countr_zero(left)));
                 break;
-            case gf::kClearAllEffects: remove_all_effects(row); break;
+            case item::consume_effect::kClearAllEffects: remove_all_effects(row); break;
+            case item::consume_effect::kTeleportRandomly:
+                if (row < players_.size())
+                    teleport_randomly(row, c.amount, c.trail);
+                else
+                    mob_teleports_randomly(slot, c.amount, c.trail);
+                break;
             default:  // PlaySoundConsumeEffect: "level.playSound(null, user.blockPosition(), sound, user.getSoundSource(), 1, 1)"
                 play_sound(c.sound, sound_source(row), static_cast<double>(floor_int(ents_.x[row])) + 0.5,
                            static_cast<double>(floor_int(ents_.y[row])) + 0.5, static_cast<double>(floor_int(ents_.z[row])) + 0.5,
@@ -451,7 +461,7 @@ void Game::drink_potion(u32 pi, const ItemStack& stack) {
 // everything (#bypasses_invulnerability: the void, /kill).
 bool Game::death_protection(u32 row, const DamageSource& source) {
     if (source.is(dmg::kTagBypassesInvulnerability)) return false;
-    std::span<const gen::food::Consumed> effects;
+    item::ConsumeEffects effects;
     u32 hand = item::equip::kCount;
     for (const u32 slot : {item::equip::kMainhand, item::equip::kOffhand})
         if (item::death_protection(equipment(row, slot), effects)) {

@@ -40,7 +40,7 @@ namespace {
 
 constexpr i32 kEyeLife = 80;                      // EyeOfEnder.tick: "if (life > 80 && !level().isClientSide())"
 constexpr u32 kLevelEventEyeOfEnderDeath = 2003;  // LevelEvent.PARTICLES_EYE_OF_ENDER_DEATH
-constexpr u32 kHeldUp = 1;                        // (start_using's ticks, which nothing counts down: Game::tick_use)
+constexpr i32 kHeldUp = 1;                        // (start_using's ticks, which nothing counts down: Game::tick_use)
 
 }  // namespace
 

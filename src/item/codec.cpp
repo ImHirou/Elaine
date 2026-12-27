@@ -17,6 +17,7 @@
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ENTITIES_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace item {
 
@@ -25,6 +26,7 @@ using proto::Reader;
 namespace reg = proto::reg;
 namespace sreg = proto::gen::static_registry;
 namespace variant = proto::gen::variant;
+namespace snd = proto::gen::sound;
 
 namespace {
 
@@ -37,6 +39,11 @@ constexpr std::string_view kDyes[] = {"white",      "orange", "magenta", "light_
                                       "light_gray", "cyan",   "purple",  "blue",       "brown",  "green", "red",  "black"};
 constexpr std::string_view kRarities[] = {"common", "uncommon", "rare", "epic"};
 constexpr std::string_view kFireworkShapes[] = {"small_ball", "large_ball", "star", "creeper", "burst"};
+constexpr std::string_view kItemUseAnimations[kUseAnimations] = {
+    "none", "eat", "drink", "block", "bow", "trident", "crossbow", "spyglass", "toot_horn", "brush", "bundle", "spear"};
+constexpr std::string_view kConsumeEffects[] = {"minecraft:apply_effects", "minecraft:remove_effects",
+                                                "minecraft:clear_all_effects", "minecraft:teleport_randomly",
+                                                "minecraft:play_sound"};  // consume_effect::
 
 // The value in the wire form, as it is put together from a tag.
 struct Out {
@@ -53,6 +60,14 @@ struct Out {
         b.append(s.data(), s.size());
     }
 };
+
+// Equippable's five yes or no, in the order they travel in, and what each is where it is left out.
+constexpr std::pair<std::string_view, bool> kEquippableBits[] = {{"dispensable", true},
+                                                                 {"swappable", true},
+                                                                 {"damage_on_hurt", true},
+                                                                 {"equip_on_interact", false},
+                                                                 {"can_be_sheared", false}};
+constexpr float kConsumeSeconds = 1.6f;  // Consumable.DEFAULT_CONSUME_SECONDS
 
 constexpr Verdict kOk = Verdict::kOk, kBad = Verdict::kMalformed, kNotRead = Verdict::kUnsupported;
 
@@ -364,6 +379,114 @@ void typed_data_to(Reader& in, nbt::Writer& w, bool entity) {
     const Stored t = take_tag(in);
     w.put_raw(t.payload.first(t.payload.size() - 1));  // its entries, without the end
     w.put_string("id", entity ? world::entity_type_name(id) : world::block_entity_type_name(id));
+}
+
+// ---------------------------------------------------------------------------- a sound, a set of a registry's entries
+
+// (By a table in the order of their names: a value may name a thousand of them.)
+u32 find_sound(std::string_view name) {
+    static const std::vector<u16> by_name = [] {
+        std::vector<u16> ids(sreg::kSoundEventCount);
+        for (u32 i = 0; i < ids.size(); ++i) ids[i] = static_cast<u16>(i);
+        std::sort(ids.begin(), ids.end(), [](u16 a, u16 b) { return sreg::kSoundEventNames[a] < sreg::kSoundEventNames[b]; });
+        return ids;
+    }();
+    const auto at = std::partition_point(by_name.begin(), by_name.end(), [&](u16 i) { return sreg::kSoundEventNames[i] < name; });
+    return at != by_name.end() && sreg::kSoundEventNames[*at] == name ? *at : world::kNoId;
+}
+// SoundEvent.CODEC, a Holder<SoundEvent>: its name, or {sound_id, range}.
+Verdict sound_from(Tag t, Out& out) {
+    std::string sound;
+    if (t.type == nbt::kCompound) {
+        if (!as_identifier(t.get("sound_id"), sound)) return kBad;
+        const Tag range = t.get("range");  // (lenient: a range that is no number is none)
+        out.varint(0);
+        out.str(sound);
+        out.u8v(range.numeric());
+        if (range.numeric()) out.be32(std::bit_cast<u32>(static_cast<float>(range.as_double())));
+        return kOk;
+    }
+    if (!as_identifier(t, sound)) return kBad;
+    const u32 id = find_sound(sound);
+    if (id == world::kNoId) return kBad;
+    out.varint(id + 1);
+    return kOk;
+}
+// ...of a field that is `otherwise` (a sound_event) where it is left out.
+Verdict sound_from(Tag record, std::string_view key, u32 otherwise, Out& out) {
+    if (const Tag t = record.get(key)) return sound_from(t, out);
+    out.varint(otherwise + 1);
+    return kOk;
+}
+void sound_to(Reader& in, nbt::Writer& w, std::string_view name) {
+    const u32 id = in.varint();
+    if (id != 0) return w.put_string(name, sreg::kSoundEventNames[id - 1]);
+    w.begin_compound(name);
+    w.put_string("sound_id", take_str(in));
+    if (in.u8v()) w.put_float("range", std::bit_cast<float>(in.be32()));
+    w.end_compound();
+}
+void sound_to(Reader& in, nbt::Writer& w, std::string_view name, u32 otherwise) {
+    if (Reader ahead = in; ahead.varint() == otherwise + 1) {
+        in = ahead;
+        return;
+    }
+    sound_to(in, w, name);
+}
+
+// HolderSetCodec (RegistryCodecs.holderSet): "#tag", one name, or a list of names. `find`: an entry's id by its name in full,
+// world::kNoId. (That there is such a tag: check_value.)
+template <class Find>
+Verdict holders_from(Tag t, Out& out, Find find) {
+    std::string name;
+    if (t.type == nbt::kString && t.str().starts_with('#')) {
+        proto::Identifier id;
+        const std::string tag = nbt::to_utf8(t.str()).substr(1);
+        if (!proto::parse_identifier(tag, id)) return kBad;
+        out.varint(0);
+        out.str(std::string(id.ns).append(":").append(id.path));
+        return kOk;
+    }
+    const auto one = [&](Tag e) {
+        const u32 id = as_identifier(e, name) ? find(std::string_view(name)) : world::kNoId;
+        if (id == world::kNoId) return false;
+        out.varint(id);
+        return true;
+    };
+    if (t.type == nbt::kString) {
+        out.varint(2);
+        return one(t) ? kOk : kBad;
+    }
+    if (!t.collection()) return kBad;
+    out.varint(t.size() + 1);
+    for (const Tag e : t.elements())
+        if (!one(e)) return kBad;
+    return kOk;
+}
+// ...and back: "#tag"; one name alone; else a list. `named`: an entry's name by its id.
+template <class Named>
+void holders_to(Reader& in, nbt::Writer& w, std::string_view name, Named named) {
+    const u32 n = in.varint();
+    if (n == 0) {
+        std::string tag = "#";
+        tag += take_str(in);
+        w.put_string(name, tag);
+    } else if (n == 2) {
+        w.put_string(name, named(in.varint()));
+    } else {
+        w.begin_list(name, n > 1 ? nbt::kString : nbt::kEnd, n - 1);
+        for (u32 i = 1; i < n; ++i) w.put_string(named(in.varint()));
+    }
+}
+// An entry's id by its name, and its name by its id, of a registry that is a list of names.
+auto find_in(Names names) {
+    return [names](std::string_view name) {
+        const auto it = std::find(names.begin(), names.end(), name);
+        return it == names.end() ? world::kNoId : static_cast<u32>(it - names.begin());
+    };
+}
+auto named_in(Names names) {
+    return [names](u32 id) { return names[id]; };
 }
 
 // ---------------------------------------------------------------------------- a player's profile
@@ -797,6 +920,78 @@ void explosion_to(Reader& in, nbt::Writer& w) {
     if (in.u8v()) w.put_byte("has_twinkle", 1);
 }
 
+// ConsumeEffect.CODEC: its type by name, and beside it what that one has.
+Verdict consume_effects_from(Tag list, Out& out) {
+    if (list && !list.collection()) return kBad;
+    out.varint(list ? list.size() : 0);
+    if (!list) return kOk;
+    for (const Tag e : list.elements()) {
+        u32 type;
+        if (e.type != nbt::kCompound || !as_entry(e.get("type"), kConsumeEffects, type)) return kBad;
+        out.varint(type);
+        switch (type) {
+            case consume_effect::kApplyEffects: {
+                const Tag effects = e.get("effects");
+                float probability;
+                if (!effects || !effects.collection() || !optional(e, "probability", probability, 1.0f, as_float)) return kBad;
+                out.varint(effects.size());
+                for (const Tag effect : effects.elements())
+                    if (const Verdict v = effect_from(effect, out); v != kOk) return v;
+                out.be32(std::bit_cast<u32>(probability));
+                break;
+            }
+            case consume_effect::kRemoveEffects:
+                if (const Verdict v = holders_from(e.get("effects"), out, find_in(sreg::kMobEffectNames)); v != kOk) return v;
+                break;
+            case consume_effect::kTeleportRandomly: {
+                float diameter;
+                bool trail;
+                if (!optional(e, "diameter", diameter, 16.0f, as_float) ||
+                    !optional(e, "directional_particles", trail, true, as_bool))
+                    return kBad;
+                out.be32(std::bit_cast<u32>(diameter));
+                out.u8v(trail);
+                break;
+            }
+            case consume_effect::kPlaySound:
+                if (const Verdict v = sound_from(e.get("sound"), out); v != kOk) return v;
+                break;
+            default: break;  // clear_all_effects: nothing beside it
+        }
+    }
+    return kOk;
+}
+// ...as a list that is left out where there is nothing in it.
+void consume_effects_to(Reader& in, nbt::Writer& w, std::string_view name) {
+    const u32 n = in.varint();
+    if (n == 0) return;
+    w.begin_list(name, nbt::kCompound, n);
+    for (u32 i = 0; i < n; ++i) {
+        const u32 type = in.varint();
+        w.put_string("type", kConsumeEffects[type]);
+        switch (type) {
+            case consume_effect::kApplyEffects: {
+                const u32 effects = in.varint();
+                w.begin_list("effects", effects ? nbt::kCompound : nbt::kEnd, effects);
+                for (u32 k = 0; k < effects; ++k) {
+                    effect_to(in, w);
+                    w.end_compound();
+                }
+                if (const float probability = in.f32(); probability != 1.0f) w.put_float("probability", probability);
+                break;
+            }
+            case consume_effect::kRemoveEffects: holders_to(in, w, "effects", named_in(sreg::kMobEffectNames)); break;
+            case consume_effect::kTeleportRandomly:
+                if (const float diameter = in.f32(); diameter != 16.0f) w.put_float("diameter", diameter);
+                if (!in.u8v()) w.put_byte("directional_particles", 0);
+                break;
+            case consume_effect::kPlaySound: sound_to(in, w, "sound"); break;
+            default: break;
+        }
+        w.end_compound();
+    }
+}
+
 Verdict from(u32 type, Tag t, Out& out) {
     if (const Names names = registry_names(type); !names.empty()) {
         u32 id;
@@ -966,6 +1161,96 @@ Verdict from(u32 type, Tag t, Out& out) {
             i32 v;
             if (t.type != nbt::kCompound || !as_int(t.get("nutrition"), v) || v <= 0) return kBad;
             out.varint(static_cast<u32>(v));
+            return kOk;
+        }
+        case component::kFood: {  // FoodProperties.DIRECT_CODEC
+            i32 nutrition;
+            float saturation;
+            bool always;
+            if (t.type != nbt::kCompound || !as_int(t.get("nutrition"), nutrition) ||
+                !as_float(t.get("saturation"), saturation) || !optional(t, "can_always_eat", always, false, as_bool))
+                return kBad;
+            out.varint(static_cast<u32>(nutrition));
+            out.be32(std::bit_cast<u32>(saturation));
+            out.u8v(always);
+            return kOk;
+        }
+        case component::kConsumable: {
+            float seconds;
+            u32 animation;
+            bool crumbs;
+            if (t.type != nbt::kCompound || !optional(t, "consume_seconds", seconds, kConsumeSeconds, as_float) ||
+                !optional(t, "animation", animation, kAnimationEat,
+                          [](Tag f, u32& v) { return as_enum(f, kItemUseAnimations, v); }) ||
+                !optional(t, "has_consume_particles", crumbs, true, as_bool))
+                return kBad;
+            out.be32(std::bit_cast<u32>(seconds));
+            out.varint(animation);
+            if (const Verdict v = sound_from(t, "sound", snd::kEntityGenericEat, out); v != kOk) return v;
+            out.u8v(crumbs);
+            return consume_effects_from(t.get("on_consume_effects"), out);
+        }
+        case component::kUseRemainder: return template_from(t, out);  // UseRemainder.CODEC: a template and nothing around it
+        case component::kEquippable: {
+            u32 slot;
+            if (t.type != nbt::kCompound || !as_enum(t.get("slot"), equip::kNames, slot)) return kBad;
+            out.varint(equip::kIds[slot]);
+            if (const Verdict v = sound_from(t, "equip_sound", snd::kItemArmorEquipGeneric, out); v != kOk) return v;
+            for (const std::string_view key : {"asset_id", "camera_overlay"}) {
+                std::string id;
+                const Tag given = t.get(key);
+                if (given && !as_identifier(given, id)) return kBad;
+                out.u8v(static_cast<bool>(given));
+                if (given) out.str(id);
+            }
+            const Tag allowed = t.get("allowed_entities");
+            out.u8v(static_cast<bool>(allowed));
+            if (allowed)
+                if (const Verdict v = holders_from(allowed, out, world::find_entity_type); v != kOk) return v;
+            for (const auto& [key, otherwise] : kEquippableBits) {
+                bool is;
+                if (!optional(t, key, is, otherwise, as_bool)) return kBad;
+                out.u8v(is);
+            }
+            return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
+        }
+        case component::kUseCooldown: {
+            float seconds;
+            std::string group;
+            if (t.type != nbt::kCompound || !as_float(t.get("seconds"), seconds)) return kBad;
+            const Tag shared = t.get("cooldown_group");
+            if (shared && !as_identifier(shared, group)) return kBad;
+            out.be32(std::bit_cast<u32>(seconds));
+            out.u8v(static_cast<bool>(shared));
+            if (shared) out.str(group);
+            return kOk;
+        }
+        case component::kDamageResistant:  // {types: a HolderSet}
+            return t.type == nbt::kCompound ? holders_from(t.get("types"), out, find_in(reg::damage_type::names())) : kBad;
+        case component::kTool: {
+            const Tag rules = t.get("rules");
+            if (t.type != nbt::kCompound || !rules || !rules.collection()) return kBad;
+            out.varint(rules.size());
+            for (const Tag rule : rules.elements()) {
+                if (rule.type != nbt::kCompound) return kBad;
+                if (const Verdict v = holders_from(rule.get("blocks"), out, world::find_block); v != kOk) return v;
+                const Tag speed = rule.get("speed"), correct = rule.get("correct_for_drops");
+                if ((speed && !speed.numeric()) || (correct && !correct.numeric())) return kBad;
+                out.u8v(static_cast<bool>(speed));
+                if (speed) out.be32(std::bit_cast<u32>(speed.as_float()));
+                out.u8v(static_cast<bool>(correct));
+                if (correct) out.u8v(correct.as_bool());
+            }
+            float speed;
+            i32 damage;
+            bool creative;
+            if (!optional(t, "default_mining_speed", speed, 1.0f, as_float) ||
+                !optional(t, "damage_per_block", damage, 1, as_int) ||
+                !optional(t, "can_destroy_blocks_in_creative", creative, true, as_bool))
+                return kBad;
+            out.be32(std::bit_cast<u32>(speed));
+            out.varint(static_cast<u32>(damage));
+            out.u8v(creative);
             return kOk;
         }
         case component::kUnbreakable:
@@ -1271,31 +1556,7 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.varint(id + 1);
             return kOk;
         }
-        case component::kProvidesBannerPatterns: {  // a HolderSet: "#tag", one name, or a list of names
-            std::string name;
-            if (t.type == nbt::kString && t.str().starts_with('#')) {
-                proto::Identifier id;
-                const std::string tag = nbt::to_utf8(t.str()).substr(1);
-                if (!proto::parse_identifier(tag, id)) return kBad;
-                out.varint(0);
-                out.str(std::string(id.ns).append(":").append(id.path));  // (that the tag exists: check_value)
-                return kOk;
-            }
-            u32 id;
-            if (t.type == nbt::kString) {
-                if (!as_entry(t, reg::banner_pattern::names(), id)) return kBad;
-                out.varint(2);
-                out.varint(id);
-                return kOk;
-            }
-            if (!t.collection()) return kBad;
-            out.varint(t.size() + 1);
-            for (const Tag e : t.elements()) {
-                if (!as_entry(e, reg::banner_pattern::names(), id)) return kBad;
-                out.varint(id);
-            }
-            return kOk;
-        }
+        case component::kProvidesBannerPatterns: return holders_from(t, out, find_in(reg::banner_pattern::names()));
         case component::kLodestoneTracker: {  // target: {dimension, pos} or left out; tracked: true if left out
             if (t.type != nbt::kCompound) return kBad;
             bool tracked;
@@ -1327,22 +1588,7 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.u8v(tracked);
             return kOk;
         }
-        case component::kBreakSound: {  // a Holder<SoundEvent>: its name, or {sound_id, range}
-            if (t.type == nbt::kCompound) {
-                std::string sound;
-                if (!as_identifier(t.get("sound_id"), sound)) return kBad;
-                const Tag range = t.get("range");  // (lenient: a range that is no number is none)
-                out.varint(0);
-                out.str(sound);
-                out.u8v(range.numeric());
-                if (range.numeric()) out.be32(std::bit_cast<u32>(static_cast<float>(range.as_double())));
-                return kOk;
-            }
-            u32 id;
-            if (!as_entry(t, sreg::kSoundEventNames, id)) return kBad;
-            out.varint(id + 1);
-            return kOk;
-        }
+        case component::kBreakSound: return sound_from(t, out);
         case component::kProfile: return profile_from(t, out);
         case component::kIntangibleProjectile:
         case component::kMapDecorations:
@@ -1481,6 +1727,63 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.put_int("nutrition", static_cast<i32>(in.varint()));
             w.end_compound();
             break;
+        case component::kFood:
+            w.begin_compound(name);
+            w.put_int("nutrition", static_cast<i32>(in.varint()));
+            w.put_float("saturation", in.f32());
+            if (in.u8v()) w.put_byte("can_always_eat", 1);
+            w.end_compound();
+            break;
+        case component::kConsumable:
+            w.begin_compound(name);
+            if (const float seconds = in.f32(); seconds != kConsumeSeconds) w.put_float("consume_seconds", seconds);
+            if (const u32 animation = in.varint(); animation != kAnimationEat)
+                w.put_string("animation", kItemUseAnimations[animation]);
+            sound_to(in, w, "sound", snd::kEntityGenericEat);
+            if (!in.u8v()) w.put_byte("has_consume_particles", 0);
+            consume_effects_to(in, w, "on_consume_effects");
+            w.end_compound();
+            break;
+        case component::kEquippable: {
+            w.begin_compound(name);
+            w.put_string("slot", equip::kNames[equip::kById[in.varint()]]);
+            sound_to(in, w, "equip_sound", snd::kItemArmorEquipGeneric);
+            for (const std::string_view key : {"asset_id", "camera_overlay"})
+                if (in.u8v()) w.put_string(key, take_str(in));
+            if (in.u8v()) holders_to(in, w, "allowed_entities", world::entity_type_name);
+            for (const auto& [key, otherwise] : kEquippableBits)
+                if (const bool is = in.u8v() != 0; is != otherwise) w.put_byte(key, is);
+            sound_to(in, w, "shearing_sound", snd::kItemShearsSnip);
+            w.end_compound();
+            break;
+        }
+        case component::kUseCooldown:
+            w.begin_compound(name);
+            w.put_float("seconds", in.f32());
+            if (in.u8v()) w.put_string("cooldown_group", take_str(in));
+            w.end_compound();
+            break;
+        case component::kDamageResistant:
+            w.begin_compound(name);
+            holders_to(in, w, "types", named_in(reg::damage_type::names()));
+            w.end_compound();
+            break;
+        case component::kTool: {
+            w.begin_compound(name);
+            const u32 rules = in.varint();
+            w.begin_list("rules", rules ? nbt::kCompound : nbt::kEnd, rules);
+            for (u32 i = 0; i < rules; ++i) {
+                holders_to(in, w, "blocks", world::block_name);
+                if (in.u8v()) w.put_float("speed", in.f32());
+                if (in.u8v()) w.put_byte("correct_for_drops", in.u8v() != 0);
+                w.end_compound();
+            }
+            if (const float speed = in.f32(); speed != 1.0f) w.put_float("default_mining_speed", speed);
+            if (const i32 damage = static_cast<i32>(in.varint()); damage != 1) w.put_int("damage_per_block", damage);
+            if (!in.u8v()) w.put_byte("can_destroy_blocks_in_creative", 0);
+            w.end_compound();
+            break;
+        }
         case component::kUnbreakable:
         case component::kGlider:
         case component::kWaxed:
@@ -1615,6 +1918,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             }
             break;
         }
+        case component::kUseRemainder:
         case component::kSulfurCubeContent:
             w.begin_compound(name);
             template_to(in, w);
@@ -1672,20 +1976,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         case component::kProvidesTrimMaterial: w.put_string(name, reg::trim_material::names()[in.varint() - 1]); break;
-        case component::kProvidesBannerPatterns: {  // HolderSetCodec: "#tag"; one name alone; else a list
-            const u32 n = in.varint();
-            if (n == 0) {
-                std::string tag = "#";
-                tag += take_str(in);
-                w.put_string(name, tag);
-            } else if (n == 2) {
-                w.put_string(name, reg::banner_pattern::names()[in.varint()]);
-            } else {
-                w.begin_list(name, n > 1 ? nbt::kString : nbt::kEnd, n - 1);
-                for (u32 i = 1; i < n; ++i) w.put_string(reg::banner_pattern::names()[in.varint()]);
-            }
-            break;
-        }
+        case component::kProvidesBannerPatterns: holders_to(in, w, name, named_in(reg::banner_pattern::names())); break;
         case component::kLodestoneTracker: {
             w.begin_compound(name);
             if (in.u8v()) {
@@ -1702,18 +1993,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
-        case component::kBreakSound: {
-            const u32 id = in.varint();
-            if (id != 0) {
-                w.put_string(name, sreg::kSoundEventNames[id - 1]);
-                break;
-            }
-            w.begin_compound(name);
-            w.put_string("sound_id", take_str(in));
-            if (in.u8v()) w.put_float("range", std::bit_cast<float>(in.be32()));
-            w.end_compound();
-            break;
-        }
+        case component::kBreakSound: sound_to(in, w, name); break;
         case component::kProfile:
             w.begin_compound(name);
             profile_to(in, w);

@@ -265,6 +265,47 @@ def packs_two_dimensions_ask_at_once(srv: Server):
 
 
 @test()
+def packs_a_line_that_names_what_they_hold_waits_whoever_typed_it():
+    """MinecraftServer.reloadResources stands still until the packs are there, and packets are read between two ticks: whatever anybody types behind a `/reload` is done with the new ones. Here a
+    line of somebody else's waits for them if it names something of theirs, wherever in it that stands, and is done at once if it does not. What comes by RCON is a task, which vanilla does while it
+    stands still: with the packs there were."""
+    srv, port = _rcon_server()
+    try:
+        a, b = _packs_op(srv), srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        _packs_hear(a, b, ticks=4)
+        make_op(srv, b, "Bob")
+        _packs_write(srv.world, "p", {"a/function/which.mcfunction": ['tellraw @a "old"']})
+        _packs_ask(a, "reload", "datapack list available", answers=2)
+        rcon = _RconClient(port).login()
+        _packs_hear(a, b, ticks=4)
+        since, mark = len(srv.read_log()), len(b.chat)
+        _packs_long(srv, "long", 300_000)
+        _packs_write(srv.world, "p", {"a/function/which.mcfunction": ['tellraw @a "new"'], "a/predicate/sure.json": '{"type":"minecraft:random_chance","chance":2.0}'})
+        a.send("chat_command", mc.mc_str("reload"))
+        _packs_until(_packs_begun(srv, since), "the packs were being read", a, b)
+        for line in ("execute as @s run function a:which", "execute if predicate a:sure run difficulty", "time query gametime"):
+            b.send("chat_command", mc.mc_str(line))
+        answer = rcon.run("function a:which")
+        meanwhile = "Loaded " not in srv.read_log()[since:]
+        # (What is said to him, and not what operators read of the others: five things, however it goes.)
+        heard = lambda: [m for m in b.said(mark) if not (isinstance(m, dict) and m.get("translate") == "chat.type.admin")]
+        _packs_until(lambda: len(heard()) >= 5, "Bob was answered", a, b)
+        said = [m.get("translate") if isinstance(m, dict) else m for m in heard()]
+        assert "Running function a:which" in answer, answer
+        # (By the time RCON is answered the packs may have been read, on a machine that is quick: then it was the new one.)
+        assert "commands.difficulty.query" in said and "new" in said, (meanwhile, said)
+        assert not meanwhile or (said.count("old"), said.count("new")) == (1, 1), said
+        assert said.index("commands.function.scheduled.single") < said.index("commands.difficulty.query"), said
+        if meanwhile:
+            assert said.index("commands.time.query.gametime") < said.index("commands.function.scheduled.single"), said
+            assert said.index("old") < said.index("commands.function.scheduled.single") < said.index("new"), said
+    finally:
+        srv.stop()
+
+
+@test()
 def packs_a_line_goes_along_through_a_portal(srv: Server):
     """Who typed a line behind his `/reload` and is sent to another dimension before the packs are read has it done there; who leaves has not, and the
     log says so. And a line that has nothing to do with packs is done while they are still being read."""

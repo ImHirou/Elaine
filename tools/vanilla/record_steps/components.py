@@ -1,0 +1,327 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""What a stack does because it says so itself (src/item/patched.hpp; docs/conventions/item-stacks.md, "What a stack says of
+itself"): eaten, worn, mined with, whatever its item is. `compare.py records_probe -k components_eaten`, ...
+
+Whoever uses one is B, in survival; A stands by and hears. What is drawn - how loud and how high a bite is, where a leap ends - is left out."""
+import struct
+
+import mcproto as mc
+
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited"}
+
+
+class Bench:
+    """B with something in the hand, and what came of what B did with it."""
+
+    def __init__(self, p):
+        self.p, self.seq = p, 0
+        self.name_of = {i: "minecraft:" + n for n, i in mc.SOUND_IDS.items()}
+        p.console("clear @a")
+        p.console(f"effect clear {p.b.name}")
+        p.console(f"gamemode survival {p.b.name}")
+        p.b.send("set_carried_item", struct.pack(">h", 0))
+        p.sync()
+
+    def hold(self, what: str, where: str = "weapon.mainhand") -> None:
+        """`/item replace`: "stone[food={...}] 2"."""
+        self.p.console(f"item replace entity {self.p.b.name} {where} with {what}")
+        self.p.sync()
+
+    def use(self, hand: int = 0, yaw: float = 0.0, pitch: float = 0.0) -> None:
+        self.seq += 1
+        self.p.b.send("use_item", mc.varint(hand) + mc.varint(self.seq) + struct.pack(">ff", yaw, pitch))
+
+    def use_on(self, pos: tuple, face: int = 1, hand: int = 0) -> None:
+        self.seq += 1
+        self.p.b.send("use_item_on", mc.varint(hand) + mc.pack_block_pos(*pos) + mc.varint(face) + struct.pack(">fff", 0.5, 1.0, 0.5) + b"\x00\x00" + mc.varint(self.seq))
+
+    def let_go(self) -> None:
+        self.p.b.send("player_action", mc.varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
+
+    def heard(self, client, since: int) -> list:
+        """What a client heard: the sound - by its name - and its source."""
+        return [[self.name_of.get(s[0], s[0]) if isinstance(s[0], int) else s[0], s[1]] for s in client.heard[since:]]
+
+    def facts(self, do, ticks: int) -> dict:
+        """`do`, and what came of it in so many ticks."""
+        p, b = self.p, self.p.b
+        a_heard, b_heard, news, waits, packets = len(p.a.heard), len(b.heard), len(b.entity_log), len(b.cooldowns), len(b.log)
+        do()
+        p.run(ticks)
+        return {"A hears": self.heard(p.a, a_heard), "B hears": self.heard(b, b_heard),
+                "B is told of B": [what for name, eid, what in b.entity_log[news:] if name == "entity_event" and eid == b.entity_id],
+                "waits": b.cooldowns[waits:], "food": [b.food, b.saturation], "health": b.health,
+                "has": [[i, s] for i, s in enumerate(b.slots) if s], "effects": sorted(b.effects.get(b.entity_id, {})),
+                "moved": sum(1 for name, _ in b.log[packets:] if name == "player_position")}
+
+
+def eaten(p) -> list:
+    out: list = []
+    h = Bench(p)
+    p.console(f"effect give {p.b.name} hunger 60 255")
+    for _ in range(300):
+        if p.b.food is not None and p.b.food <= 12:
+            break
+        p.run(1)
+    p.console(f"effect clear {p.b.name}")
+    p.run(2)
+    gives = ("on_consume_effects:[{type:apply_effects,effects:[{id:speed,duration:2000},{id:poison,duration:2000}]},{type:remove_effects,effects:poison},"
+             "{type:play_sound,sound:'entity.pig.ambient'}]")
+    out.append(("how it begins", h.facts(lambda: None, 1)))
+    for name, what, ticks in (
+            ("a stone in no time, of two", "stone[consumable={consume_seconds:0,sound:{sound_id:'probe:gulp',range:8},%s},food={nutrition:1,saturation:0.5},use_remainder={id:bowl}] 2" % gives, 2),
+            ("a stone, the last", "stone[consumable={consume_seconds:0},food={nutrition:1,saturation:0.5},use_remainder={id:bowl,count:3}]", 2),
+            ("a tenth of a tick", "stone[consumable={consume_seconds:0.004}] 2", 2),
+            ("a diamond in ten ticks", "diamond[consumable={consume_seconds:0.5,animation:drink},food={nutrition:1,saturation:0}]", 14),
+            ("no food at all", "diamond[consumable={consume_seconds:0.2}] 2", 8),
+            ("food that takes away", "diamond[consumable={consume_seconds:0.2},food={nutrition:0,saturation:-3}]", 8),
+            ("a stew of a stick", "stick[consumable={consume_seconds:0.2},suspicious_stew_effects=[{id:night_vision,duration:2000}],potion_contents={potion:'swiftness'},"
+                                  "ominous_bottle_amplifier=2]", 8),
+            ("an apple with a potion in it", "apple[potion_contents={potion:'leaping'}]", 36),
+            ("an apple that is none", "apple[!consumable] 2", 36),
+            ("milk that leaves its bucket and more", "milk_bucket[use_remainder={id:bucket,count:2}]", 36),
+            ("a leap", "stone[consumable={consume_seconds:0,on_consume_effects:[{type:teleport_randomly,diameter:0.001,directional_particles:false}]}] 2", 2),
+            ("cleared", "stone[consumable={consume_seconds:0,on_consume_effects:[{type:clear_all_effects}]}] 2", 2),
+            ("a snowball is thrown", "snowball[consumable={consume_seconds:0},use_remainder={id:bowl}]", 1),
+            ("a pearl that is eaten is thrown", "ender_pearl[consumable={}] 2", 1)):
+        h.hold(what)
+        out.append((name, h.facts(h.use, ticks)))
+    # Against a block: placed where it can be; eaten where the block that is clicked leaves no room.
+    x, y, z = p.at(1, 0, 0)
+    h.hold("stone[consumable={consume_seconds:0},food={nutrition:1,saturation:0,can_always_eat:true},use_remainder={id:bowl}] 3")
+    out.append(("a stone against the ground", h.facts(lambda: h.use_on((x, y - 1, z)), 2)))
+    h.hold("sweet_berries[consumable={consume_seconds:0}] 3")
+    out.append(("berries on a stone, at once", h.facts(lambda: h.use_on((x, y, z)), 2)))
+    # One who is full: only what can always be eaten.
+    p.console(f"effect give {p.b.name} saturation 1 10")
+    p.run(3)
+    for always in ("false", "true"):
+        h.hold(f"stone[consumable={{consume_seconds:0}},food={{nutrition:1,saturation:0,can_always_eat:{always}}}] 2")
+        out.append((f"full, can_always_eat {always}", h.facts(h.use, 2)))
+    # In the off hand, and by somebody who has everything.
+    h.hold("air")
+    h.hold("stone[consumable={consume_seconds:0},use_remainder={id:bowl}]", "weapon.offhand")
+    out.append(("out of the off hand", h.facts(lambda: h.use(1), 2)))
+    p.console(f"gamemode creative {p.b.name}")
+    h.hold("stone[consumable={consume_seconds:0},use_remainder={id:bowl}] 2")
+    out.append(("in creative mode", h.facts(h.use, 2)))
+    p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=!player]")
+    p.console(f"effect clear {p.b.name}")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def worn(p) -> list:
+    out: list = []
+    h = Bench(p)
+    p.console("difficulty normal")
+    b = p.b
+
+    def on(client, eid: int) -> list:
+        """What a client sees somebody wear."""
+        e = client.entities.get(eid)
+        return sorted([slot, stack] for slot, stack in e.equipment.items()) if e else []
+
+    def wears(do, ticks: int = 2) -> dict:
+        return {**h.facts(do, ticks), "seen on B": on(p.a, b.entity_id)}
+    for name, what in (
+            ("a stone on the head", "stone[equippable={slot:head,equip_sound:{sound_id:'probe:clink',range:8},asset_id:'probe:look',camera_overlay:'probe:eyes'}]"),
+            ("two more of them", "stone[equippable={slot:head,equip_sound:{sound_id:'probe:clink',range:8},asset_id:'probe:look',camera_overlay:'probe:eyes'}] 2"),
+            ("dirt on it, for the stone", "dirt[equippable={slot:head}]"),
+            ("two of dirt with a name", "dirt[equippable={slot:head},custom_name='x'] 2"),
+            ("in the off hand", "stick[equippable={slot:offhand}] 5"), ("in the main hand", "stick[equippable={slot:mainhand}]"),
+            ("on the body", "stick[equippable={slot:body}]"), ("where a saddle is", "stick[equippable={slot:saddle}]"),
+            ("a helmet on the legs", "iron_helmet[equippable={slot:legs}]"), ("a helmet that is none", "iron_helmet[!equippable]"),
+            ("not swapped", "stick[equippable={slot:feet,swappable:false}]"), ("for a pig", "stick[equippable={slot:feet,allowed_entities:pig}]"),
+            ("for a player", "stick[equippable={slot:feet,allowed_entities:[pig,player]},use_remainder={id:bowl}]"),
+            ("eaten, not worn", "stick[equippable={slot:feet},consumable={consume_seconds:0}] 2"), ("a saddle", "saddle"),
+            ("a bow is drawn", "bow[equippable={slot:feet}]")):
+        h.hold(what)
+        out.append((name, wears(h.use)))
+        h.let_go()
+        p.run(1)
+    p.console(f"clear {b.name}")
+    # What hits its wearer wears it; the shift-click that puts it on; and what a mob is given.
+    for says in ("true", "false"):
+        h.hold(f"stick[equippable={{slot:chest,damage_on_hurt:{says}}},max_stack_size=1,max_damage=50,damage=0]", "armor.chest")
+        p.console(f"effect give {b.name} instant_health 1 4")
+        p.run(12)
+        out.append((f"hit, damage_on_hurt {says}", wears(lambda: p.console(f"damage {b.name} 9 minecraft:mob_attack"))))
+    h.hold("air", "armor.chest")
+    for name, what in (("shift-clicked", "stone[equippable={slot:chest}] 3"), ("shift-clicked, for a pig", "stone[equippable={slot:chest,allowed_entities:pig}]")):
+        h.hold(what)
+        out.append((name, wears(lambda: b.send("container_click", mc.varint(0) + mc.varint(b.state_id) + struct.pack(">hb", 36, 0) + mc.varint(1) + mc.varint(0) + b"\x00"))))
+    p.console(f"clear {b.name}")
+    p.console(f"summon cow {p.w(1, 0, 2)} {{NoAI:1b,Tags:[c]}}")
+    p.run(2)
+    cow = next(i for i, e in p.b.entities.items() if e.type == mc.ENTITY_TYPE["kCow"])
+    for name, what in (("for a cow", "stick[equippable={slot:head,equip_on_interact:true,can_be_sheared:true,shearing_sound:'entity.pig.ambient',allowed_entities:cow}] 3"),
+                       ("one more", "stick[equippable={slot:head,equip_on_interact:true}]"), ("on its feet", "stick[equippable={slot:feet,equip_on_interact:true}]"),
+                       ("not by a click", "stick[equippable={slot:legs}]"), ("for a pig", "stick[equippable={slot:legs,equip_on_interact:true,allowed_entities:pig}]"),
+                       ("shears", "shears"), ("shears again", "shears")):
+        h.hold(what)
+        out.append((f"on a cow: {name}", {**wears(lambda: b.send("interact", mc.interact(cow, 0))), "seen on the cow": on(p.b, cow)}))
+    p.console("kill @e[type=!player]")
+    # Out of a dispenser, on who stands before it.
+    p.console(f"clear {b.name}")
+    x, y, z = p.at(4, 0, 0)
+    p.console(f"tp {b.name} {x - 0.5} {y} {z + 0.5}")
+    p.run(2)
+    for name, item, says in (("dispensable", "stone", '{slot:"head"}'), ("not dispensable", "stone", '{slot:"feet",dispensable:false}'), ("for a pig", "stone", '{slot:"feet",allowed_entities:"pig"}'),
+                             ("on the body", "stone", '{slot:"body"}'), ("a boot on the legs", "iron_boots", '{slot:"legs"}')):
+        p.console(f'setblock {x} {y} {z} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1,components:{{equippable:{says}}}}}]}}')
+        out.append((f"out of a dispenser: {name}", {**wears(lambda: p.console(f"setblock {x} {y + 1} {z} redstone_block"), 8),
+                                                    "fell": p.said(p.a, "execute if entity @e[type=item,distance=..20]")}))
+        p.console(f"fill {x} {y} {z} {x} {y + 1} {z} air")
+        p.console("kill @e[type=item]")
+        p.run(2)
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def mined(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+
+    def dig(action: int) -> None:
+        h.seq += 1
+        p.b.send("player_action", mc.varint(action) + mc.pack_block_pos(x, y, z) + bytes([1]) + mc.varint(h.seq))
+
+    def broke(ticks: int) -> dict:
+        """He begins, says after so many ticks that it is done, and what came of it by then and later."""
+        dig(0)
+        p.run(ticks)
+        dig(2)
+        p.run(2)
+        there = p.said(p.a, f"execute if block {x} {y} {z} air")
+        fell = p.said(p.a, "execute if entity @e[type=item,distance=..20]")
+        return {"gone": there, "fell": fell, "has": [[i, s] for i, s in enumerate(p.b.slots) if s]}
+    rows = (
+        ("at once, and it drops", "stone", "rules:[{blocks:stone,speed:1000,correct_for_drops:true}],damage_per_block:2", 0),
+        ("at once, and it drops nothing", "stone", "rules:[{blocks:stone,speed:1000,correct_for_drops:false}]", 0),
+        ("by a tag", "iron_block", "rules:[{blocks:'#mineable/pickaxe',speed:150,correct_for_drops:true}]", 1),
+        ("the first rule that names it", "stone", "rules:[{blocks:stone,correct_for_drops:true},{blocks:[dirt,stone],speed:1000,correct_for_drops:false}]", 0),
+        ("the speed of the rest", "stone", "rules:[],default_mining_speed:1000", 0),
+        ("not so fast", "stone", "rules:[],default_mining_speed:10", 5),
+        ("ten a tick, and long enough", "dirt", "rules:[],default_mining_speed:4", 4),
+        ("backwards", "dirt", "rules:[],default_mining_speed:-4", 4),
+        ("what breaks at once wears nothing", "torch", "rules:[],damage_per_block:3", 0),
+        ("and what does not is worn by a block", "dirt", "rules:[],default_mining_speed:1000,damage_per_block:9", 0),
+        ("...to its end", "dirt", "rules:[],default_mining_speed:1000,damage_per_block:10", 0))
+    for name, block, tool, ticks in rows:
+        p.console(f"setblock {x} {y} {z} {block}")
+        h.hold(f"stick[tool={{{tool}}},max_stack_size=1,max_damage=10,damage=0]")
+        p.run(1)
+        out.append((name, broke(ticks)))
+        p.console("kill @e[type=item]")
+        p.run(1)
+    p.console(f"setblock {x} {y} {z} stone")
+    h.hold("diamond_pickaxe[!tool]")
+    out.append(("a pickaxe that is none", broke(8)))
+    p.console(f"gamemode creative {p.b.name}")
+    for creative in ("false", "true"):
+        p.console(f"setblock {x} {y} {z} stone")
+        h.hold(f"stick[tool={{rules:[],can_destroy_blocks_in_creative:{creative}}}]")
+        out.append((f"in creative mode, {creative}", broke(0)))
+    p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def burnt(p) -> list:
+    out: list = []
+    x, y, z = p.at(3, 0, 3)
+    p.console("clear @a")
+
+    def lies(ticks: int) -> list:
+        """What lies there after so many ticks: each by its tag."""
+        p.run(ticks)
+        return [i for i in range(8) if any("Test passed" in str(m) or "conditional.pass" in str(m) for m in p.said(p.a, f"execute if entity @e[type=item,tag=i{i}]"))]
+
+    def drop(*stacks: tuple) -> None:
+        for i, (item, says) in enumerate(stacks):
+            p.console(f'summon item {x + 0.5} {y} {z + 0.5} {{Tags:["i{i}"],PickupDelay:32767,Item:{{id:"minecraft:{item}",count:1,components:{{{says}}}}}}}')
+    fires = (("stone", ""), ("diamond", 'damage_resistant:{types:"#is_fire"}'), ("netherite_ingot", '"!damage_resistant":{}'), ("netherite_scrap", ""),
+             ("stick", 'damage_resistant:{types:"in_fire"}'), ("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("dirt", 'damage_resistant:{types:"#is_explosion"}'),
+             ("nether_star", ""))
+    for name, block in (("fire", "fire"), ("lava", "lava"), ("a campfire", "campfire"), ("a cactus", "cactus")):
+        drop(*fires)
+        p.run(1)
+        if name == "fire":
+            p.console(f"setblock {x} {y - 1} {z} netherrack")
+        p.console(f"setblock {x} {y} {z} {block}")
+        out.append((f"in {name}", {"after ten": lies(10), "after thirty": lies(20), "after eighty": lies(50)}))
+        p.console(f"setblock {x} {y} {z} air")
+        p.console("kill @e[type=item]")
+        p.run(2)
+    drop(*fires)
+    p.run(1)
+    p.console(f"summon tnt {x + 1.5} {y} {z + 0.5} {{fuse:1}}")
+    out.append(("blown up", {"left": lies(4)}))
+    p.console("kill @e[type=item]")
+    drop(("stone", ""))
+    p.run(1)
+    p.console("item replace entity @e[type=item,tag=i0] contents with stick[damage_resistant={types:'#is_fire'}]")
+    p.console(f"setblock {x} {y} {z} lava")
+    out.append(("another in its place, in lava", {"after thirty": lies(30)}))
+    p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=item]")
+    h = Bench(p)
+    for says in ("cactus", "fall", "'#is_fire'"):
+        h.hold(f"stick[equippable={{slot:chest}},damage_resistant={{types:{says}}},max_stack_size=1,max_damage=50,damage=0]", "armor.chest")
+        for kind in ("cactus", "in_fire"):
+            p.run(12)
+            out.append((f"worn, resists {says}, hurt by {kind}", h.facts(lambda k=kind: p.console(f"damage {p.b.name} 2 minecraft:{k}"), 2)))
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def waited(p) -> list:
+    out: list = []
+    h = Bench(p)
+    at_once = "consumable={consume_seconds:0}"
+    for name, what, ticks in (
+            ("a stone", f"stone[{at_once},use_cooldown={{seconds:0.5}}] 9", 1), ("...again, in five ticks", "", 5), ("...and in ten", "", 10), ("...and then", "", 1),
+            ("of a group", f"stick[{at_once},use_cooldown={{seconds:5,cooldown_group:'probe:group'}}] 9", 1), ("another of the group", f"dirt[{at_once},use_cooldown={{seconds:1,cooldown_group:'probe:group'}}] 9", 1),
+            ("one that says no group", f"dirt[{at_once}] 9", 1), ("for a pearl", f"dirt[{at_once},use_cooldown={{seconds:5,cooldown_group:ender_pearl}}] 9", 1), ("the pearl", "ender_pearl 4", 1),
+            ("less than a tick", f"coal[{at_once},use_cooldown={{seconds:0.01}}] 9", 3), ("for ever", f"clay[{at_once},use_cooldown={{seconds:3e38}}] 9", 3), ("...again", "", 3),
+            ("three years", f"flint[{at_once},use_cooldown={{seconds:107000000}}] 9", 3), ("...again", "", 3),
+            ("eaten in a while", "apple[consumable={consume_seconds:0.2},food={nutrition:1,saturation:1,can_always_eat:true},use_cooldown={seconds:0.5}] 9", 20),
+            ("a snowball", "snowball[use_cooldown={seconds:0.5}] 9", 1), ("a second", "", 12), ("a third", "", 1), ("a pearl with none", "ender_pearl[!use_cooldown] 9", 1),
+            ("a hat", "diamond[equippable={slot:head},use_cooldown={seconds:0.5}]", 12), ("a horn", "goat_horn[instrument=ponder_goat_horn,use_cooldown={seconds:0.5,cooldown_group:'probe:horn'}]", 3),
+            ("a book", "written_book[written_book_content={title:x,author:y,pages:[]},use_cooldown={seconds:0.5}]", 12),
+            ("a bucket", "milk_bucket[use_cooldown={seconds:0.5}]", 45), ("a bow with nothing to shoot", "bow[use_cooldown={seconds:0.5}]", 12)):
+        if what:
+            h.hold(what)
+        named = name
+        while named in {n for n, _ in out}:
+            named += " (again)"
+        facts = h.facts(h.use, ticks)
+        facts.pop("moved")                  # (a pearl comes down when it does)
+        facts.pop("health")
+        out.append((named, facts))
+        h.let_go()
+        p.run(1)
+    # Used on a block: placed; and what a shield's holder waits for that an axe put down is a cooldown of the shield's group.
+    x, y, z = p.at(1, 0, 0)
+    h.hold("stone[use_cooldown={seconds:0.5}] 9")
+    for name in ("placed", "placed again, at once"):
+        out.append((name, h.facts(lambda: h.use_on((x, y - 1, z)), 1)))
+        p.console(f"setblock {x} {y} {z} air")
+    p.run(12)
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def record(p) -> dict:
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited}
+    return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

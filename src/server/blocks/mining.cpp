@@ -364,8 +364,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
 void Game::mine_block(u32 pi, BlockState state) {
     const ItemStack& tool = players_[pi].menu.inv.selected_item();
     const u32 used = item::has_tool(tool) ? tool.item() : 0;
-    if (const u32 wear = item::mining_wear(tool, world::block_of(state)))
-        hurt_and_break(pi, cb::SwingAnimation::kMainHand, static_cast<i32>(wear));
+    if (const i32 wear = item::mining_wear(tool, world::block_of(state))) hurt_and_break(pi, cb::SwingAnimation::kMainHand, wear);
     if (used) award_stat(pi, stat::used(used));
 }
 

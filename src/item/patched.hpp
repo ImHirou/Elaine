@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a patch says of the components the server acts by - what is eaten, worn, mined with -, read where it is acted on.
+//
+// An item's own components are rows of the generated tables, and that is what is asked of nearly every stack. One whose patch
+// sets such a component is read here, from the bytes its StreamCodec writes, by the accessor of that component (item/food.hpp,
+// tool.hpp, combat.hpp, stack.hpp) and by nobody else: the row, or this. What is read of a value is bounded where it is read -
+// whoever is in creative mode decides how long a list is, and it is gone through again with every bite and every hit.
+#pragma once
+
+#include <span>
+#include <string_view>
+
+#include "base/types.hpp"
+#include "item/components.hpp"
+
+namespace item {
+
+// Holder<SoundEvent>: an entry of the registry - or, of a patch, an event that is written out: the name of a sound, and how far
+// it is heard where it says so (SoundEvent.fixedRange). The name lies in the patch and is good for as long as somebody has that.
+struct Sound {
+    static constexpr u32 kNone = ~0u;
+    u32 id = kNone;         // a sound_event; kNone: `name` is it, or there is none
+    std::string_view name;  // "minecraft:entity.generic.eat"
+    bool fixed = false;     // it has a range of its own:
+    float range = 0.0f;
+    explicit operator bool() const { return id != kNone || !name.empty(); }
+    static Sound of(u32 id) {
+        Sound s;
+        s.id = id;
+        return s;
+    }
+    // ...and of a row of the generated tables, where 65535 is none.
+    static Sound of_row(u16 id) { return of(id == 0xFFFF ? kNone : id); }
+};
+Sound read_sound(proto::Reader& in);
+// Optional<Holder<SoundEvent>>
+inline Sound read_optional_sound(proto::Reader& in) { return in.u8v() ? read_sound(in) : Sound{}; }
+
+// HolderSet (ByteBufCodecs.holderSet): a tag by its name, or entries one by one - which a stack has no more of than their
+// registry has (item/components.cpp).
+class Holders {
+  public:
+    Holders() = default;  // of nothing
+    Holders(proto::Reader& in, std::string_view registry);
+    bool has(u32 id) const;
+
+  private:
+    std::string_view registry_, tag_;
+    std::span<const u8> ids_;  // a VarInt each
+};
+// Optional<HolderSet>: `there` says whether it is.
+inline Holders read_optional_holders(proto::Reader& in, std::string_view registry, bool& there) {
+    there = in.u8v() != 0;
+    return there ? Holders(in, registry) : Holders{};
+}
+
+}  // namespace item

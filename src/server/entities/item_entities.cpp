@@ -73,6 +73,14 @@ u32 Game::spawn_item(ItemStack stack, double x, double y, double z, double vx, d
     return add_item(uuid, yaw, std::move(stack), x, y, z, vx, vy, vz, pickup_delay, age, kHealth);
 }
 
+void Game::set_lying(u32 slot, ItemStack stack) {
+    const u32 row = ents_.by_slot(slot);
+    // (ItemEntity.fireImmune: start_ticking asks the same of the stack it is made with, and a lying item always has a Mover.)
+    DCHECK(slot < movers_.size() && movers_[slot].kind == gen::physics::kMoverItem);
+    movers_[slot].body.fire_immune = item::resists(stack, gen::damage::kInFire);
+    ents_.set_item(row, std::move(stack));
+}
+
 // An item entity with everything about it said: a new one (spawn_item), or one that comes back
 // with its chunk (server/save/persist.cpp). Returns its slot.
 u32 Game::add_item(Uuid uuid, float yaw, ItemStack stack, double x, double y, double z, double vx, double vy, double vz,

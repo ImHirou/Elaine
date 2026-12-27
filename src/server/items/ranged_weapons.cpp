@@ -200,14 +200,24 @@ void Game::release_using(u32 pi) {
         const ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
         // "if (!useItem.isEmpty() && ItemStack.isSameItem(itemInUsedHand, useItem))"
         if (!stack.empty() && stack.item() == p.use.item) {
-            if (stack.info().kind == item_kind::kBow)
-                release_bow(pi, hand, kWeaponUse - p.use.remaining);  // "getUseDuration(stack, entity) - remainingTime"
-            else if (stack.info().kind == item_kind::kCrossbow)
-                tick_use(pi);
-            else if (stack.info().kind == item_kind::kSpyglass)
-                spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);  // SpyglassItem.releaseUsing
-            else if (stack.info().kind == item_kind::kTrident)
-                release_trident(pi, hand, kWeaponUse - p.use.remaining);  // (server/entities/tridents.cpp)
+            // ItemStack.releaseUsing: where Item.releaseUsing says yes, what a use leaves behind it.
+            const ItemStack before = stack;
+            const i32 held_for = kWeaponUse - p.use.remaining;  // "getUseDuration(stack, entity) - remainingTime"
+            bool used = false;
+            switch (stack.info().kind) {
+                case item_kind::kBow: used = release_bow(pi, hand, held_for); break;
+                case item_kind::kTrident: used = release_trident(pi, hand, held_for); break;  // (server/entities/tridents.cpp)
+                case item_kind::kCrossbow:  // ("getPowerForTime(...) >= 1.0f && isCharged(itemStack)")
+                    used = item::charged(stack) && held_for >= item::crossbow_charge_ticks(stack);
+                    break;
+                case item_kind::kSpyglass:
+                    used = true;
+                    spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);  // SpyglassItem.releaseUsing
+                    break;
+                default: break;
+            }
+            if (used) after_use(pi, before, hand);
+            if (before.info().kind == item_kind::kCrossbow) tick_use(pi);
         }
     }
     stop_using(pi);
@@ -215,23 +225,23 @@ void Game::release_using(u32 pi) {
 
 // BowItem.releaseUsing: drawn for `held_for` ticks, a bow with arrows to shoot shoots one - as hard as it was
 // drawn ("pow = time / 20; pow = (pow * pow + pow * 2) / 3", one at most; under a tenth: nothing), critical at
-// full draw - is heard, and wears by one.
-void Game::release_bow(u32 pi, u32 hand, i32 held_for) {
+// full draw - is heard, and wears by one. False: it did not shoot.
+bool Game::release_bow(u32 pi, u32 hand, i32 held_for) {
     Inventory& inv = players_[pi].menu.inv;
     const ItemStack& weapon = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     const u32 shot_by = weapon.item();  // (the shot may be its last)
     const i32 at = find_arrows(pi, weapon);
-    if (at == kNoArrows) return;
+    if (at == kNoArrows) return false;
     float pow = static_cast<float>(held_for) / 20.0f;
     pow = (pow * pow + pow * 2.0f) / 3.0f;
     if (pow > 1.0f) pow = 1.0f;
-    if (static_cast<double>(pow) < 0.1 || UNLIKELY(ents_.full())) return;
+    if (static_cast<double>(pow) < 0.1 || UNLIKELY(ents_.full())) return false;
     // What the shot copies is paid for: the bow, made anew as worn as it leaves it, and what it shoots, once for each. (Its
     // client has taken the arrow out of the quiver already, and is shown it again.)
     const ItemStack ammo = ammo_at(pi, at);
     if (UNLIKELY(!admit_copy(players_[pi], item::patch_bytes(weapon) + static_cast<u64>(item::patch_bytes(ammo)) *
                                                                            static_cast<u64>(drawn_at_once(weapon, ammo)))))
-        return owe_menu(pi);
+        return owe_menu(pi), false;
     std::vector<ItemStack> drawn;
     if (const u32 used = draw_ammo(pi, weapon, at, drawn)) {
         inv.items[at].shrink(used);
@@ -243,6 +253,7 @@ void Game::release_bow(u32 pi, u32 hand, i32 held_for) {
                1.0f / (random_float() * 0.4f + 1.2f) + pow * 0.5f);
     award_stat(pi, stat::used(shot_by));
     touch_inventory(pi);
+    return true;
 }
 
 // ---------------------------------------------------------------------------- a crossbow
@@ -260,7 +271,7 @@ void Game::use_crossbow(u32 pi, const ItemStack& held, u32 hand) {
     }
     if (find_arrows(pi, held) == kNoArrows) return;
     crossbow_start_heard_ = crossbow_mid_heard_ = false;
-    start_using(pi, hand, static_cast<u32>(kWeaponUse));
+    start_using(pi, hand, kWeaponUse);
 }
 
 // CrossbowItem.onUseTick, of whoever has drawn it for `used` ticks: a fifth of the way it is heard, and again at half; drawn in

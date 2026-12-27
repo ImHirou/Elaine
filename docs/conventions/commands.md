@@ -274,7 +274,7 @@ things with it: an error has no end of its line.
 - What is wrong is told to the tracer by `Run::wrong` and `say_wrong`, of a silent source too (`Invocation::traced`) - and never what is wrong with a stage or a command of a line that
   has forked: brigadier keeps that to itself (`ContextChain`). Whoever leaves an error unsaid because nobody hears it asks `Run::traced()` first; `quick.cpp` is passed by while one is followed.
 
-- **What is answered later.** Vanilla has done a command when it returns. So a search is done at once for who follows (`/locate`, the maps of a loot table: `Tables::with_its_maps`), and
+- **What is answered later.** Vanilla has done a command when it returns. So a line that is followed is one whose result somebody takes (`Invocation::wanted`): its searches are done at once (`/locate`, the maps of a loot table), and
   `/datapack list` says what is known without a look at the folder. A line that has to wait - for Mojang, for chunks (`/spreadplayers`), for the disk (`/save-all`, `/datapack create`) - says that in
   the file ("[L]"), and who asked for the trace is told what came of it. **Whoever puts a source by for later keeps `Game::for_later` of it**, and says there whether vanilla would have had the answer at once.
 - **A file is one run's**: where the name is taken it has a number behind it (vanilla's second trace of a second takes the place of the first; two dimensions here may be at one each at the same time). It ends at

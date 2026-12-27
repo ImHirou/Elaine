@@ -1,0 +1,272 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# What a stack does because it says so itself, whatever its item is (item/patched.hpp): eaten, worn, mined with. What a client may
+# send of each component and what comes back is tests/unit/patched_test.cpp's, and tools/vanilla/component_probe.py's; the same
+# steps are compared with a vanilla server by tools/vanilla/record_steps/components.py.
+
+
+def _bob_gets(a: Client, b: Client, what: str, slot: int = 0) -> tuple:
+    """`/item replace` puts it into that slot of Bob's hotbar, which he then has in his hand: the stack as his client has it."""
+    b.send("set_carried_item", struct.pack(">h", slot))
+    run_command(a, f"item replace entity Bob hotbar.{slot} with {what}")
+    settle(a, b)
+    assert b.slots[36 + slot], what
+    return b.slots[36 + slot]
+
+
+def _meals(c: Client, eid: int, since: int = 0) -> int:
+    """How often it was told that it is done using something (entity event 9)."""
+    return log_of(c, eid, since).count(("entity_event", 9))
+
+
+@test(gamemode="survival")
+def components_a_stone_is_eaten(srv: Server):
+    """`consumable`, `food` and `use_remainder` of a stack's own. In no time: a stone that takes none is gone as it is clicked with -
+    Bob is fed, heard with a sound that nobody has registered and as far as that says, has the effects in their order, and is not
+    told that he finished anything; there is a bowl for each, beside the rest of the stones or where the last was. Over time: a
+    diamond that takes ten ticks is drunk (heard as a draught is), and by who is full only if it may always be. A stone that is
+    clicked against a block is placed. What throws itself is thrown, whatever it says of being eaten."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    BURP, EAT = mc.SOUND["kEntityPlayerBurp"], mc.SOUND["kEntityGenericEat"]
+    run_command(a, "effect give Bob hunger 30 255")
+    for _ in range(300):
+        if b.food is not None and b.food <= 10:
+            break
+        settle(a, b, ticks=2)
+    run_command(a, "effect clear Bob")
+    settle(a, b)
+    hungry = b.food
+    held = _bob_gets(a, b, "stone[consumable={consume_seconds:0,sound:{sound_id:'my:gulp',range:8},on_consume_effects:[{type:apply_effects,"
+                           "effects:[{id:speed,duration:200},{id:poison,duration:200}]},{type:remove_effects,effects:poison},"
+                           "{type:play_sound,sound:'entity.pig.ambient'}]},food={nutrition:3,saturation:0.5},use_remainder={id:bowl}] 2")
+    assert held[2]["kFood"] == (3, 0.5, False) and held[2]["kUseRemainder"] == (I["kBowl"], 1, {}), held
+    assert held[2]["kConsumable"][2] == ("my:gulp", 8.0) and [e[0] for e in held[2]["kConsumable"][4]] == [
+        "apply_effects", "remove_effects", "play_sound"], held
+    mark, heard_a, heard_b = len(b.entity_log), len(a.sounds), len(b.sounds)
+    use(b, 1, 0.0, 0.0)
+    settle(a, b)
+    assert b.food == hungry + 3 and _meals(b, idb, mark) == 0, (hungry, b.food)
+    assert b.slots[36] == (held[0], 1, held[2]) and [s for s in b.slots if s and s[0] == I["kBowl"]] == [plain("kBowl")], b.slots
+    # The others hear his last bite and the one that food is; he the second alone. Behind it the burp, and the effect's sound.
+    gulp = ("my:gulp", 8.0)
+    assert [s[:2] for s in a.sounds[heard_a:]] == [(gulp, 7), (gulp, 6), (BURP, 7)] and a.ambient_sounds, a.sounds[heard_a:]
+    assert [s[:2] for s in b.sounds[heard_b:]] == [(gulp, 6), (BURP, 7)], b.sounds[heard_b:]
+    active = said_one(a, "data get entity Bob active_effects")["with"][1]
+    assert "minecraft:speed" in str(active) and "minecraft:poison" not in str(active), active
+    use(b, 2, 0.0, 0.0)                                     # the last: its bowl is where it was
+    settle(a, b)
+    assert b.slots[36] == plain("kBowl") and server_menu(b)[36] == plain("kBowl"), b.slots[36]
+    # ---- over time, and by who is full
+    run_command(a, "effect give Bob saturation 1 10")
+    settle(a, b, ticks=8)
+    assert b.food == 20
+    for always, eaten in ((False, 0), (True, 1)):
+        _bob_gets(a, b, f"diamond[consumable={{consume_seconds:0.5,animation:drink}},food={{nutrition:1,saturation:1,can_always_eat:{str(always).lower()}}}]")
+        mark, heard = len(b.entity_log), len(a.sounds)
+        use(b, 3, 0.0, 0.0)
+        settle(a, b, ticks=20)
+        assert _meals(b, idb, mark) == eaten and (b.slots[36] is None) == bool(eaten), (always, b.slots[36])
+        # (Heard four ticks from its end and at the end, half as loud as a bite, and once more as food.)
+        assert [(s[0], s[3]) for s in a.sounds[heard:] if s[0] == EAT] == ([(EAT, 0.5)] * 2 + [(EAT, 1.0)]) * eaten or not eaten, a.sounds[heard:]
+    # ---- a block is placed where it can be, and eaten where there is none
+    _bob_gets(a, b, "stone[consumable={consume_seconds:0}] 2")
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    click(b, (x, y - 1, z), 1, seq=4)
+    settle(a, b)
+    assert said_one(a, f"execute if block {x} {y} {z} stone") == tr("commands.execute.conditional.pass"), "it is placed"
+    assert b.slots[36][1] == 1
+    # ---- a snowball is thrown
+    _bob_gets(a, b, "snowball[consumable={consume_seconds:0}] 2")
+    before = set(a.entities)
+    use(b, 5, 0.0, 0.0)
+    settle(a, b, ticks=1)
+    assert [a.entities[e].type for e in set(a.entities) - before] == [mc.ENTITY_TYPE["kSnowball"]], a.entities
+    settle(a, b)
+    assert b.slots[36][:2] == (I["kSnowball"], 1), b.slots[36]
+
+
+@test(gamemode="survival")
+def components_a_stone_is_worn(srv: Server):
+    """`equippable` of a stack's own. A right click puts a stone on Bob's head, heard as it says it is, and on his body, where an animal
+    wears its armor - a player has that slot too; and does not where the stack says it is not swapped (it is eaten then, or held up: here
+    nothing), or is made for a pig. A cow is given a stick to wear, which shears take off again. What hits him wears what he wears, but
+    where that says no. A dispenser puts a stone on him, and drops one that is not dispensable. A helmet that says it is no helmet stays in the hand."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    HEAD, CHEST, BODY = mc.EQUIPMENT_SLOT["kHead"], mc.EQUIPMENT_SLOT["kChest"], mc.EQUIPMENT_SLOT["kBody"]
+    bob = a.entities[idb]
+    seq = [10]
+
+    def click_with(what: str) -> tuple:
+        """The stack, and what Alice heard as he clicked with it."""
+        held = _bob_gets(a, b, what)
+        mark = len(a.sounds)
+        seq[0] += 1
+        use(b, seq[0], 0.0, 0.0)
+        settle(a, b)
+        return held, [s[:2] for s in a.sounds[mark:]]
+
+    held, heard = click_with("stone[equippable={slot:head,equip_sound:{sound_id:'my:clink'},asset_id:'my:look'}]")
+    assert held[2]["kEquippable"][:3] == (4, ("my:clink"), "my:look"), held
+    assert bob.equipment.get(HEAD) == held and b.slots[5] == held and b.slots[36] is None, (bob.equipment, b.slots[5])
+    assert heard == [("my:clink", 7)], heard
+    held, heard = click_with("dirt[equippable={slot:body}]")
+    assert bob.equipment.get(BODY) == held and b.slots[36] is None and heard == [(mc.SOUND["kItemArmorEquipGeneric"], 7)], (bob.equipment, heard)
+    for what in ("stick[equippable={slot:chest,swappable:false}]", "stick[equippable={slot:chest,allowed_entities:pig}]", "iron_chestplate[!equippable]",
+                 "saddle"):
+        held, heard = click_with(what)
+        assert CHEST not in bob.equipment and b.slots[36] == held and heard == [], (what, bob.equipment, heard)
+    # ---- what hits its wearer wears it: a quarter of the hit, one at the least
+    for says, worn in ((True, 2), (False, 0)):
+        run_command(a, f"item replace entity Bob armor.chest with stick[equippable={{slot:chest,damage_on_hurt:{str(says).lower()}}},max_stack_size=1,max_damage=50,damage=0]")
+        run_command(a, "effect give Bob instant_health 1 4")
+        run_command(a, "damage Bob 8 minecraft:mob_attack")
+        settle(a, b)
+        assert b.slots[6][2].get("kDamage", 0) == worn, (says, b.slots[6])
+    run_command(a, "item replace entity Bob armor.chest with air")
+    # ---- on a cow, and off again
+    x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2] + 2
+    run_command(a, f"summon cow {x} {y} {z} {{NoAI:1b,Tags:[c]}}")
+    settle(a, b)
+    (cow,) = [e for e in a.entities.values() if e.type == mc.ENTITY_TYPE["kCow"]]
+    held = _bob_gets(a, b, "stick[equippable={slot:head,equip_on_interact:true,can_be_sheared:true,shearing_sound:'entity.pig.ambient',allowed_entities:cow}] 3")
+    b.send("interact", mc.interact(cow.id, 0))
+    settle(a, b)
+    assert cow.equipment == {HEAD: (held[0], 1, held[2])} and b.slots[36][1] == 2, (cow.equipment, b.slots[36])
+    b.send("interact", mc.interact(cow.id, 0))              # it has one on
+    settle(a, b)
+    assert b.slots[36][1] == 2
+    _bob_gets(a, b, "shears")
+    b.send("interact", mc.interact(cow.id, 0))
+    settle(a, b)
+    assert cow.equipment == {} and b.slots[36] == (I["kShears"], 1, {"kDamage": 1}), (cow.equipment, b.slots[36])
+    # ---- out of a dispenser
+    run_command(a, "clear Bob")
+    bx, by, bz = int(SPAWN[0]) + 4, int(SPAWN[1]), int(SPAWN[2])
+    b.send("move_player_pos", struct.pack(">dddB", bx - 0.5, by, bz + 0.5, 1))
+    for says, worn in (("false", False), ("true", True)):
+        run_command(a, f'setblock {bx} {by} {bz} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:stone",count:1,components:{{equippable:{{slot:"head",dispensable:{says}}}}}}}]}}')
+        run_command(a, f"setblock {bx} {by + 1} {bz} redstone_block")
+        settle(a, b, ticks=10)
+        assert (HEAD in bob.equipment) == worn, (says, bob.equipment)
+        run_command(a, f"fill {bx} {by} {bz} {bx} {by + 1} {bz} air")
+        run_command(a, "kill @e[type=item]")
+        run_command(a, "clear Bob")
+        settle(a, b)
+
+
+@test(gamemode="survival")
+def components_a_stick_mines(srv: Server):
+    """`tool` of a stack's own. A stick that says so has a stone gone at once, which drops, and is worn by two; one whose first rule says the
+    stone does not drop has it gone and nothing falls - whatever a second rule says -; the blocks may be a tag's. One that is not fast
+    enough leaves it standing. In creative mode one that breaks nothing there breaks nothing, and its holder is shown the block again."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = {"block_changed_ack", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    seq = [50]
+
+    def mines(block: str, tool: str) -> tuple:
+        """Is it gone, what fell, and how worn is the stick, once he has begun."""
+        run_command(a, f"setblock {x} {y} {z} {block}")
+        _bob_gets(a, b, f"stick[tool={{{tool}}},max_stack_size=1,max_damage=10,damage=0]")
+        seq[0] += 1
+        dig(b, (x, y, z), seq=seq[0])
+        collect(b)
+        settle(a)
+        gone = said_one(a, f"execute if block {x} {y} {z} air") == tr("commands.execute.conditional.pass")
+        fell = [e.data[D_ITEM][1][0] for e in of_type(a, "kItem").values()]
+        run_command(a, "kill @e[type=item]")
+        collect(b)
+        return gone, fell, b.slots[36] and b.slots[36][2].get("kDamage", 0)
+    assert mines("stone", "rules:[{blocks:stone,speed:1000,correct_for_drops:true}],damage_per_block:2") == (True, [I["kCobblestone"]], 2)
+    assert mines("stone", "rules:[{blocks:stone,correct_for_drops:false},{blocks:'#mineable/pickaxe',speed:1000,correct_for_drops:true}]") == (True, [], 1)
+    assert mines("iron_block", "rules:[{blocks:'#mineable/pickaxe',speed:1000,correct_for_drops:true}]") == (True, [I["kIronBlock"]], 1)
+    assert mines("stone", "rules:[{blocks:dirt,speed:1000}],default_mining_speed:2") == (False, [], 0)
+    dig(b, (x, y, z), seq=99, action=1)
+    a.send("chat_command", mc.mc_str("gamemode creative Bob"))
+    hears(4, a, b)
+    assert mines("stone", "rules:[],default_mining_speed:1000,can_destroy_blocks_in_creative:false")[0] is False
+    assert mines("stone", "rules:[]")[0] is True
+
+
+@test(gamemode="survival")
+def components_what_burns_and_what_does_not(srv: Server):
+    """`damage_resistant` of a stack's own, on the ground and on somebody. Of three stones in a fire the one that resists fire lies there
+    when the others are gone; so does a stone that a command puts in the place of one that burns; netherite that says it resists
+    nothing burns. A stick that resists explosions is left by one. And what Bob wears that resists a kind of damage is not worn by it."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 6, int(SPAWN[1]), int(SPAWN[2])
+    lies = lambda: sorted(e.data[D_ITEM][1][0] for e in of_type(a, "kItem").values())     # noqa: E731
+    run_command(a, f"setblock {x} {y - 1} {z} netherrack")
+
+    def drop_into(*stacks: tuple) -> None:
+        for i, (item, says) in enumerate(stacks):
+            run_command(a, f'summon item {x + 0.5} {y} {z + 0.5} {{Tags:["i{i}"],PickupDelay:32767,Item:{{id:"minecraft:{item}",count:1,components:{{{says}}}}}}}')
+    drop_into(("stone", ""), ("diamond", 'damage_resistant:{types:"#minecraft:is_fire"}'), ("netherite_ingot", '"!damage_resistant":{}'), ("netherite_scrap", ""),
+              ("stick", ""))
+    run_command(a, "item replace entity @e[tag=i4] contents with emerald[damage_resistant={types:[in_fire,on_fire]}]")
+    settle(a)
+    assert lies() == sorted([I["kStone"], I["kDiamond"], I["kNetheriteIngot"], I["kNetheriteScrap"], I["kEmerald"]]), lies()
+    run_command(a, f"setblock {x} {y} {z} fire")
+    settle(a, ticks=60)
+    assert lies() == sorted([I["kDiamond"], I["kNetheriteScrap"], I["kEmerald"]]), lies()
+    run_command(a, f"setblock {x} {y} {z} air")
+    run_command(a, "kill @e[type=item]")
+    drop_into(("stick", 'damage_resistant:{types:"#minecraft:is_explosion"}'), ("stone", ""))
+    settle(a)
+    run_command(a, f"summon tnt {x + 1.5} {y} {z + 0.5} {{fuse:1}}", ticks=8)
+    assert lies() == [I["kStick"]], lies()
+    # ---- on somebody
+    for says, worn in (("cactus", 0), ("fall", 1)):
+        run_command(a, f"item replace entity Bob armor.chest with stick[equippable={{slot:chest}},damage_resistant={{types:{says}}},max_stack_size=1,max_damage=50,damage=0]")
+        run_command(a, "damage Bob 2 minecraft:cactus")
+        settle(a, b, ticks=12)
+        assert b.slots[6][2].get("kDamage", 0) == worn, (says, b.slots[6])
+
+
+@test(gamemode="survival")
+def components_what_is_used_is_waited_for(srv: Server):
+    """`use_cooldown` of a stack's own, behind every use that is over as it is done. A stone that is had at once has its group wait - its
+    client is told of the group by its name, for how long, and when it is over -, and another item of the same group is not used till
+    then; a group that goes by an item's name is that item's: a pearl waits for a stick. A snowball that is thrown waits as long as it says, one
+    that is worn too, and what was taken away of a pearl lets it be thrown at once."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "player_position"}
+    seq = [70]
+
+    def uses(what: str | None = None, slot: int = 0) -> int:
+        """He uses what he is given there, or has: how many fewer there are."""
+        if what:
+            _bob_gets(a, b, what, slot)
+        else:
+            b.send("set_carried_item", struct.pack(">h", slot))
+        had = b.slots[36 + slot][1]
+        seq[0] += 1
+        use(b, seq[0], 0.0, -90.0)
+        settle(a, b, ticks=2)
+        return had - (b.slots[36 + slot][1] if b.slots[36 + slot] else 0)
+    had_at_once = "consumable={consume_seconds:0}"
+    assert uses(f"stone[{had_at_once},use_cooldown={{seconds:2,cooldown_group:'my:group'}}] 5") == 1
+    assert b.cooldowns == [("my:group", 40)], b.cooldowns
+    assert uses() == 0 and uses(f"dirt[{had_at_once},use_cooldown={{seconds:1,cooldown_group:'my:group'}}] 5", 1) == 0, "of the same group"
+    assert uses(f"dirt[{had_at_once}] 5", 2) == 1, "of none"
+    for _ in range(60):
+        if len(b.cooldowns) == 2:
+            break
+        settle(a, b, ticks=1)
+    assert b.cooldowns[1:] == [("my:group", 0)], b.cooldowns
+    assert uses(slot=1) == 1 and b.cooldowns[2:] == [("my:group", 20)], b.cooldowns
+    # ---- the group of an item
+    mark = len(b.cooldowns)
+    assert uses(f"stick[{had_at_once},use_cooldown={{seconds:60,cooldown_group:ender_pearl}}] 5", 3) == 1
+    assert b.cooldowns[mark:][-1] == ("minecraft:ender_pearl", 1200) and uses("ender_pearl 4", 4) == 0, b.cooldowns
+    # ---- thrown, and worn
+    assert uses("snowball[use_cooldown={seconds:60}] 4", 5) == 1 and b.cooldowns[-1] == ("minecraft:snowball", 1200), b.cooldowns
+    assert uses() == 0 and uses("snowball 4", 6) == 0, "every snowball waits"
+    _bob_gets(a, b, "diamond[equippable={slot:head},use_cooldown={seconds:60}]", 7)
+    use(b, 200, 0.0, -90.0)
+    settle(a, b)
+    assert b.slots[5] and b.cooldowns[-1] == ("minecraft:diamond", 1200), (b.slots[5], b.cooldowns)
+    told = len(b.cooldowns)
+    assert uses("wind_charge[!use_cooldown] 4", 8) == 1 and uses(slot=8) == 1 and len(b.cooldowns) == told, b.cooldowns

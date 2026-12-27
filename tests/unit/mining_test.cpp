@@ -89,12 +89,12 @@ TEST(Mining, AToolsRulesInTheirOrder) {
 
     // Item.mineBlock: a tool wears by its damage_per_block - but not on what breaks at once;
     // ShearsItem.mineBlock: on anything but fire.
-    EXPECT_EQ(item::mining_wear(iron, block(bl::kStone)), 1u);
-    EXPECT_EQ(item::mining_wear(iron, block(bl::kTorch)), 0u);
-    EXPECT_EQ(item::mining_wear(sword, block(bl::kStone)), 2u);
-    EXPECT_EQ(item::mining_wear(stick, block(bl::kStone)), 0u);
-    EXPECT_EQ(item::mining_wear(shears, block(bl::kTorch)), 1u);
-    EXPECT_EQ(item::mining_wear(shears, block(bl::kFire)), 0u);
+    EXPECT_EQ(item::mining_wear(iron, block(bl::kStone)), 1);
+    EXPECT_EQ(item::mining_wear(iron, block(bl::kTorch)), 0);
+    EXPECT_EQ(item::mining_wear(sword, block(bl::kStone)), 2);
+    EXPECT_EQ(item::mining_wear(stick, block(bl::kStone)), 0);
+    EXPECT_EQ(item::mining_wear(shears, block(bl::kTorch)), 1);
+    EXPECT_EQ(item::mining_wear(shears, block(bl::kFire)), 0);
 
     // A patch that takes the component away leaves a stick of iron.
     item::PatchBuilder b;
@@ -105,7 +105,7 @@ TEST(Mining, AToolsRulesInTheirOrder) {
     EXPECT_FALSE(item::has_tool(blunt));
     EXPECT_EQ(item::mining_speed(blunt, block(bl::kStone)), 1.0f);
     EXPECT_FALSE(item::correct_for_drops(blunt, block(bl::kStone)));
-    EXPECT_EQ(item::mining_wear(blunt, block(bl::kStone)), 0u);
+    EXPECT_EQ(item::mining_wear(blunt, block(bl::kStone)), 0);
     item::patches().retain(bare);
     const ItemStack soft(it::kIronSword, 1, bare);
     EXPECT_TRUE(item::can_destroy_block(soft, true));

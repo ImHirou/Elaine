@@ -5,6 +5,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,10 +16,18 @@
 namespace server {
 
 struct Game::Assorted {
-    // What was done to how many, for Commands::feedback: of one by its name, of more by their number (Text::kHole).
+    // What was done to how many, for Commands::feedback: of one by its name, of more by their number (Text::kHole). Where nobody
+    // hears of it (Invocation::heard) there are no words, not even empty ones: three texts are three hundred bytes each, and to
+    // make them and let go of them was a seventh of what `tag @s add x` takes in a pack.
     struct Tally {
+        struct Words {
+            text::Text single, multiple, failed;
+        };
         u32 count = 0;
-        text::Text single, multiple, failed;
+        std::optional<Words> words;
+        explicit Tally(const cmd::Invocation& in) {
+            if (in.heard()) words.emplace();
+        }
     };
 
     // Whom a selector names, everywhere, where the line only reads them (Game::selectors_of): nobody is a failure.
