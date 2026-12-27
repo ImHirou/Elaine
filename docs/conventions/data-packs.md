@@ -382,6 +382,7 @@ and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.
   of 5000 functions of 20 lines and a tag of all of them after 1.3 s (0.9), 0.75 s of processor time, and 42 MB. Nearly all of it is the lines, each held against the commands there are: some 7 us a line. A reload of the same
   pack is as long, on a worker.
 - A reload costs every dimension a moment in which it stands (the log has it with `--debug`): a few words between threads where no table changes, the longest task of a worker where one does. Then each takes over what it keeps of the packs; what clients are told of it is above.
+- World generation by a base, no pack in it: +0.17 % instructions for a chunk of the overworld over all its steps (`bench "gen stages"`, 2026-12-27: density +0.7 %, decoration +0.2 %, biomes and carvers a little less than before), cycles within what two runs of one build differ by.
 - `load` and `tick` are places in the library: no name is looked up for them, and a line of theirs is read when it is first run and kept (`command-execution.md`, "Read once").
 
 ## Limits
