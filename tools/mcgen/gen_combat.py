@@ -28,6 +28,13 @@ import gen_tags
 from mcgen import die
 from gen_mining import EQUIPMENT_SLOTS, LEVEL_VALUES, OPERATIONS, SLOT_GROUPS, level_value
 
+# EnchantmentEffectComponents, in the order its class registers them: a bit each in kDoes.
+COMPONENTS = ("damage_protection", "damage_immunity", "damage", "smash_damage_per_fallen_block", "knockback", "armor_effectiveness",
+              "post_attack", "post_piercing_attack", "hit_block", "item_damage", "equipment_drops", "location_changed", "tick",
+              "ammo_use", "projectile_piercing", "projectile_spawned", "projectile_spread", "projectile_count",
+              "trident_return_acceleration", "fishing_time_reduction", "fishing_luck_bonus", "block_experience", "mob_experience",
+              "repair_with_xp", "attributes", "crossbow_charge_time", "crossbow_charging_sounds", "trident_sound",
+              "prevent_equipment_drop", "prevent_armor_change", "trident_spin_attack_strength")
 # POST_ATTACK effects that are not run, by (enchantment, type of the effect), each with what it would take.
 LEFT_OUT: dict[tuple[str, str], str] = {}
 # What an enchantment does to what a weapon shoots, by the kinds that are read: a bow's (PROJECTILE_SPAWNED, AMMO_USE) and a
@@ -297,6 +304,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     def effects_of(name: str) -> dict:
         return json.loads(vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[1]}.json"))
 
+    does: list[int] = []
     slots, values = [], {"damage": [], "knockback": [], "smash_damage_per_fallen_block": [], "armor_effectiveness": []}
     protection, immunity, ignites, thorns, explodes, lunges, applies = [], [], [], [], [], [], []
     shot_ignites, ammo_uses = [], []
@@ -315,6 +323,10 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             mask |= sum(1 << EQUIPMENT_SLOTS.index(s) for s in SLOT_GROUPS[group])
         slots.append(mask)
         effects = e.get("effects", {})
+        for kind in effects:
+            if kind.removeprefix("minecraft:") not in COMPONENTS:
+                die(f"{name}: {kind} is none of EnchantmentEffectComponents")
+        does.append(sum(1 << i for i, kind in enumerate(COMPONENTS) if f"minecraft:{kind}" in effects))
         for kind, rows_of in values.items():
             for effect in effects.get(f"minecraft:{kind}", []):
                 where = f"{name}, {kind}"
@@ -661,6 +673,11 @@ inline constexpr unsigned short kWearerTypes[] = {{{', '.join(map(str, wearer_ty
 
 // EnchantmentDefinition.slots, by enchantment: a bit an EquipmentSlot (Enchantment.matchingSlot).
 inline constexpr unsigned short kSlots[{len(slots)}] = {{{', '.join(f'0x{m:02X}' for m in slots)}}};
+
+// EnchantmentEffectComponents: what an enchantment may do. kDoes, by enchantment: a bit for each of them that it has.
+enum Does : unsigned char {{{', '.join('kDoes' + ''.join(w.capitalize() for w in c.split('_')) for c in COMPONENTS)}}};
+inline constexpr std::string_view kDoesNames[{len(COMPONENTS)}] = {{{', '.join(f'"{c}"' for c in COMPONENTS)}}};
+inline constexpr unsigned kDoes[{len(does)}] = {{{', '.join(f'0x{m:X}' for m in does)}}};
 
 // Sets of entity types, a bit a type: what a requirement asks an entity to be.
 inline constexpr unsigned kTypeWords = {type_words};

@@ -288,7 +288,8 @@ void Game::dragon_strikes(entity::Handle self, const world::Aabb& area, bool win
         // "EnchantmentHelper.doPostAttackEffects(level, entity, source)": what it wears that hurts back, whether or not it hurt
         const u32 now = ents_.resolve(self);
         if (now == kNone) return;
-        post_attack_effects(who, source, &equipment(now, item::equip::kMainhand));
+        const ItemStack held = equipment(now, item::equip::kMainhand);  // (a copy: what the effects do may move what holds it)
+        post_attack_effects(who, source, &held);
     }
 }
 

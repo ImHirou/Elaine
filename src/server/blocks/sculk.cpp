@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
@@ -405,7 +406,9 @@ i32 Game::death_experience(u32 row) {
 void Game::catalyst_hears_death(u32 gadget, u32 row, double x, double y, double z) {
     if (row == kNone || !living(row)) return;
     if (vitals_of(row).experience_taken) return;
-    const i32 experience = death_experience(row);
+    // "getExperienceReward(level, Optionull.map(livingEntity.getLastDamageSource(), DamageSource::getEntity))"
+    const entity::Handle killer = vitals_of(row).last_damage_by;
+    const i32 experience = Enchants::mob_experience(*this, killer ? ents_.resolve(killer) : kNone, row, death_experience(row));
     if (should_drop_experience(row) && experience > 0) {
         add_sculk_cursors(gadget, {floor_int(x), floor_int(y + 0.5), floor_int(z)}, experience);
         // tryAwardItSpreadsAdvancement: whoever hurt it last, if that is a player, and by what - "mob.getLastDamageSource() ==

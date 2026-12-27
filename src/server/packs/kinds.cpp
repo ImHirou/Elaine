@@ -73,7 +73,7 @@ constexpr Kind kKinds[] = {
     once("chicken_sound_variant", &read_voices),
     once("zombie_nautilus_variant", &read_variants),
     once("painting_variant", &read_paintings),
-    once("damage_type"),
+    once("damage_type", &read_damage_types),
     of_the_world("worldgen/multi_noise_biome_source_parameter_list"),
     once("banner_pattern", &read_looks),
     once("enchantment", &read_enchantments),

@@ -30,6 +30,7 @@ struct Stock;  // server/items/trade_stock.hpp
 namespace packs {
 
 struct BlockTransformers;     // server/packs/block_transformer.hpp
+struct EnchantmentEffects;    // server/packs/enchantment_effects.hpp
 struct EnchantmentProviders;  // server/packs/enchantment_provider.hpp
 struct Library;
 class WrittenSounds;  // server/packs/read/sounds.hpp
@@ -55,14 +56,17 @@ struct OfTheStart {
     // (followed.hpp).
     PackFiles::Texts files;
     std::shared_ptr<WrittenSounds> sounds;  // the numbers of the sounds that are written out in them
+    // What enchantments do, all there are, where a pack says anything of one.
+    std::shared_ptr<const EnchantmentEffects> effects;
 };
 const OfTheStart& of_the_start();
 void set_of_the_start(OfTheStart its);  // before there is another thread
 
 // Library::trades, providers and transformers of `out`, with these tags (null: the jar's), behind `last` (null: there is none
 // before it). Where no pack says anything of a kind but one of the tags that the jar's name holds something else, that is all of
-// the jar's, read out of its files. What they come to hold is counted by `may` (null: by nobody); where that is too much it says
-// so (Allowance::over), and `out` is none to be used.
+// the jar's, read out of its files. (Library::effects not: what the jar's enchantments do are rows, and what a tag says of those
+// is patched where they lie.) What they come to hold is counted by `may` (null: by nobody); where that is too much it says so
+// (Allowance::over), and `out` is none to be used.
 void follow_tags(const proto::Tags* tags, const Library* last, Library& out, Allowance* may);
 
 }  // namespace packs

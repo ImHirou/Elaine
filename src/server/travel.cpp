@@ -27,6 +27,7 @@
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/locator.hpp"
 #include "server/packs/packs.hpp"
@@ -462,6 +463,8 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
         c->in_water = mv.body.in_water, c->came_down = mv.body.vertical_collision_below;
         c->chimed = mv.chimed, c->chime = mv.chime;
         c->quick = mv.quick, std::copy_n(mv.boots_at, 3, c->boots_at);
+        if (UNLIKELY(enchants_ != nullptr))
+            for (const Enchants::AtWork& a : Enchants::leaves(*this, seat)) c->at_work.push_back(Enchants::packed(a));
     }
     // (Who hurt it is an entity of this world, whose handle names nobody where it goes. The two that vanilla keeps as a
     // reference it is still hurt by: found there by their UUID, if they come after it - or here, if it comes back.)
@@ -702,6 +705,11 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     // with the others -, and are run where it is in another block than it was in there.
     mv.boots &= static_cast<u8>(~Mover::kBootsFresh);
     mv.quick = c.quick, std::copy_n(c.boots_at, 3, mv.boots_at);
+    if (UNLIKELY(enchants_ != nullptr)) {
+        std::vector<Enchants::AtWork> at_work;
+        for (const u64 one : c.at_work) at_work.push_back(Enchants::unpacked(one));
+        Enchants::arrives(*this, ents_.slot[pi], std::move(at_work));
+    }
     ents_.shared_flags[pi] = c.shared_flags;
     ents_.pose[pi] = c.pose;
     if (UNLIKELY(p.spin.ticks > 0)) ents_.living_flags[pi] |= entity::living_flag::kSpinAttack;  // (the same trident takes it on)

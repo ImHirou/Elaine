@@ -167,7 +167,7 @@ class Server:
                 "session-server": "http://127.0.0.1:9",                         # nor what a skin is,
                 "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
                 "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
-        start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
+        start_timeout = float(args.pop("start_timeout", 30))  # (one that ends is noticed at once: this is for a machine that has much to do)
         # (`own_folder`: it runs in the directory of its lists, for what it writes where it stands: debug/, of `/debug` and `/perf`.)
         self.folder = self.own_lists if args.pop("own_folder", False) else None
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
@@ -22652,6 +22652,9 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = (), ride
                 accept_teleport(c, own)
                 out["own"] = own
                 continue
+            if name == "keep_alive":    # (fifteen seconds of a busy machine)
+                c.send("keep_alive", r.take(8))
+                continue
             if name in ("light_update", "block_update", "section_blocks_update"):
                 continue                # (what goes on about it where it is now: a chunk beside its own is lit)
             assert name in ("player_info_update", "player_info_remove"), f"unexpected {name} behind a change of dimension"
@@ -33923,6 +33926,57 @@ def hoppers_droppers_and_dispensers(srv: Server):
     step_game(a, 4)
     settle(a)
     assert len(of_type(a, "kTnt")) == 1
+
+
+
+@test()
+def a_composter_is_filled_and_emptied_by_hoppers(srv: Server):
+    """ComposterBlock.getContainer: a hopper over it puts in one thing that is compost every eighth tick, and passes over what is none; full, it is
+    ready a second later, and a hopper under it takes the bone meal. One that has no place for that has lost it. A dropper gives through its top
+    alone, and keeps what it cannot give; what lies in a composter no hopper takes. A cart with a hopper takes as a hopper does."""
+    a = wet_start(srv)
+    y = -60
+    top, mid, low = (8, y + 2, 12), (8, y + 1, 12), (8, y, 12)
+    EMPTY = mc.BLOCK["kComposter"]
+    pies = 'Items:[{Slot:0b,id:"minecraft:stone",count:1},{Slot:1b,id:"minecraft:pumpkin_pie",count:%d}]'
+    setblock(a, mid, "composter")
+    setblock(a, top, "hopper[facing=down]{" + pies % 9 + "}")
+    levels = [now[mid] - EMPTY for _ in range(90) if mid in (now := step_game(a, 1))]
+    assert levels == [1, 2, 3, 4, 5, 6, 7, 8], levels
+    assert "stone" in tag_of(a, top, "Items[0].id") and "'text': '2'" in tag_of(a, top, "Items[1].count"), tag_of(a, top, "Items")
+    setblock(a, low, "hopper[facing=down]")
+    levels = [now[mid] - EMPTY for _ in range(20) if mid in (now := step_game(a, 1))]
+    assert levels == [0, 1, 2] and "bone_meal" in tag_of(a, low, "Items[0].id"), (levels, tag_of(a, low, "Items"))
+    # ---- no place for it: gone
+    setblock(a, top, "air")
+    setblock(a, low, "air")
+    setblock(a, mid, "composter[level=8]")
+    setblock(a, low, "hopper[facing=down]{Items:[" + ",".join('{Slot:%db,id:"minecraft:%s",count:1}' % (i, what) for i, what in enumerate(("stone", "dirt", "sand", "gravel", "clay"))) + "]}")
+    assert step_game(a, 2).get(mid) == EMPTY and "bone_meal" not in tag_of(a, low, "Items") and not items_of(a, "kBoneMeal")
+    # ---- what lies in it stays there
+    setblock(a, low, "hopper[facing=down]")
+    run_command(a, f'summon item 8.5 {y + 1.6} 12.5 {{NoGravity:1b,Item:{{id:"minecraft:apple",count:1}}}}')
+    step_game(a, 20)
+    settle(a)
+    assert len(items_of(a, "kApple")) == 1 and "apple" not in tag_of(a, low, "Items")
+    run_command(a, "kill @e[type=item]")
+    # ---- droppers: onto it, and at its side
+    for level, facing, at, takes in ((0, "down", (12, y + 1, 12), True), (7, "down", (12, y + 1, 12), False), (8, "down", (12, y + 1, 12), False), (0, "west", (13, y, 12), False)):
+        setblock(a, (12, y, 12), f"composter[level={level}]")
+        setblock(a, at, f'dropper[facing={facing}]{{Items:[{{Slot:4b,id:"minecraft:pumpkin_pie",count:2}}]}}')
+        power = (at[0], at[1] + 1, at[2])
+        setblock(a, power, "redstone_block")
+        step_game(a, 6)
+        settle(a)
+        assert f"'text': '{1 if takes else 2}'" in tag_of(a, at, "Items[0].count") and not items_of(a, "kPumpkinPie"), (level, facing)
+        assert said_one(a, f"execute if block 12 {y} 12 composter[level={level + takes}]" if level != 7 else f"execute unless block 12 {y} 12 composter[level=0]") == tr("commands.execute.conditional.pass")
+        for place in (power, at):
+            setblock(a, place, "air")
+    # ---- a cart under a ready one
+    setblock(a, (15, y, 12), "rail[shape=east_west]")
+    setblock(a, (15, y + 1, 12), "composter[level=8]")
+    put_cart(a, "hopper_minecart", 15.5, 12.5)
+    assert step_game(a, 3).get((15, y + 1, 12)) == EMPTY and "bone_meal" in cart_says(a, "hopper_minecart", "Items[0].id")
 
 
 @test()

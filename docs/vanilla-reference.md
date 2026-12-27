@@ -16,7 +16,7 @@ not change as it was and names the ones it rewrote, so the build after it recomp
 
 **The generated directory is not in git; its lock is.** The tables are Mojang's data, so every clone makes
 them from the jar (`./install.sh`, or `mcgen.py setup`), and `src/proto/gen/v<protocol>.sha256` says what
-they must be. `generate` rewrites the lock - when it changes, commit it with the change of the generator that
+they must be (of a `.deflate` what it unpacks to: two machines' zlib make other bytes of one thing). `generate` rewrites the lock - when it changes, commit it with the change of the generator that
 moved it (`PORTED_BLOCKS`, a new table) - and every build begins with `mcgen.py check`: tables that are not
 what the lock says stop it (after a pull: `mcgen.py setup`). Never commit anything under `src/proto/gen/v*/`,
 the jars, or anything else from `.cache/`.
@@ -117,6 +117,8 @@ upgrade old worlds before importing them. Rules:
   structures, and a data pack of the jar's biomes without their features, made of the jar each time - and reads its
   region files: the chunks around what a player sees that were saved before anything ran in them. Its other side is
   no server but the generator (`terrain_dump`, built when the probe runs).
+  `gone_probe.py` (`compare.py gone_probe`) starts both servers itself, twice each in one world: with a data pack, and then without it - what
+  is left of a stack in a player's file and in a chunk's that named what the pack had.
   `end_probe.py` (`compare.py end_probe`) starts both servers itself in a world of one seed that it writes, flat but for its end,
   which each makes for itself: the fight with the dragon, its crystals, the way home, the gateways.
   `feature_probe.py run` is the world of `terrain_probe.py` with the game's features in it and the server started with `--jfrProfile`:

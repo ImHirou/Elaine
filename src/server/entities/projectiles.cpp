@@ -25,6 +25,7 @@
 
 #include "item/ammo.hpp"
 #include "item/codec.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
 #include "server/records/criteria.hpp"
@@ -158,8 +159,13 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     const entity::Handle by = owner == kNone ? 0 : ents_.handle(owner);
     const Uuid by_uuid = owner == kNone ? Uuid{} : ents_.uuid[owner];
     entity::Store::Moves moved;
-    const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, pitch, moved);
-    ents_.vx[row] = velocity[0], ents_.vy[row] = velocity[1], ents_.vz[row] = velocity[2];
+    // (Entity.setYRot, setXRot, setDeltaMovement: what is no number is not taken.)
+    const u32 row =
+        tracker_.spawn(type, false, uuid, x, y, z, std::isfinite(yaw) ? yaw : 0.0f, std::isfinite(pitch) ? pitch : 0.0f, moved);
+    if (LIKELY(std::isfinite(velocity[0]) && std::isfinite(velocity[1]) && std::isfinite(velocity[2])))
+        ents_.vx[row] = velocity[0], ents_.vy[row] = velocity[1], ents_.vz[row] = velocity[2];
+    else
+        ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
     tracker_.created_with_velocity(row);
     ents_.set_shot_owner(row, by);
     if (arrow_kind(kind)) {
@@ -167,7 +173,7 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
         // ThrownTrident's constructors: "entityData.set(ID_LOYALTY, getLoyaltyFromItem(...))".)
         ents_.fuse[row] = kind == kShotTrident ? 0 : shot::kNoColor;
         // (...which is set, and so is news with its first tick to who has just been told it: SynchedEntityData.set.)
-        if (UNLIKELY(kind == kShotTrident)) ents_.set_trident(row, item::trident_loyalty(stack), false);
+        if (UNLIKELY(kind == kShotTrident)) ents_.set_trident(row, Enchants::loyalty(*this, stack, row), false);
         ents_.item[row] = std::move(stack);
     } else if (has_item(kind)) {
         static_assert(proto::gen::entity_data::fireball::kItemStack ==
@@ -345,19 +351,22 @@ u32 Game::make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, boo
     s.pickup = pickup;
     s.weapon = item::fired_from(weapon, 1);
     if (UNLIKELY(weapon.enchanted()))
-        if (const i32 pierces = item::piercing_count(weapon); pierces > 0) ents_.set_arrow_pierce(row, static_cast<i8>(pierces));
+        if (const i32 pierces = Enchants::piercing(*this, weapon, ents_.item[row], shot_owner(slot)); pierces > 0)
+            ents_.set_arrow_pierce(row, static_cast<i8>(pierces));
     ents_.set_arrow_flag(row, shot::kCritical, critical);
     if (type == entity_type::kArrow) ents_.set_arrow_color(row, item::potion_color(ents_.item[row]));
     // (The stack it is made of first, then the weapon where that is another item: EnchantmentHelper.onProjectileSpawned.)
-    spawned_of(slot, ents_.item[row]);
-    if (!weapon.empty() && weapon.item() != ents_.item[row].item()) spawned_of(slot, weapon);
-    return row;
+    const u32 made_of = ents_.item[row].item();
+    spawned_of(slot, ents_.item[row], Enchants::kNowhere);
+    if (!weapon.empty() && weapon.item() != made_of) spawned_of(slot, weapon, Enchants::kShotWeapon);
+    return ents_.by_slot(slot);
 }
 
 // EnchantmentHelper.onProjectileSpawned(level, stack, projectile): what the enchantments of a stack do to what was made of it or
 // shot by it, once it is in the level - flame alone does anything (PROJECTILE_SPAWNED), and asks for nothing: a rocket that
 // carries it burns as an arrow does. Ignite.apply: "entity.igniteForSeconds(duration)".
-void Game::spawned_of(u32 slot, const ItemStack& stack) {
+void Game::spawned_of(u32 slot, const ItemStack& stack, u32 at) {
+    if (beside(gen::combat::kDoesProjectileSpawned)) return is_shot(slot) ? Enchants::spawned(*this, slot, stack, at) : void();
     const float seconds = item::shot_ignite_seconds(stack);
     if (LIKELY(!(seconds > 0.0f))) return;
     phys::Body& body = movers_[slot].body;
@@ -1099,6 +1108,10 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
         trident_hit_block(slot, hit);
         if (!is_shot(slot)) return;
     }
+    if (arrow_kind(kind) && beside(gen::combat::kDoesHitBlock)) {
+        shot_struck_block(slot, hit);
+        if (!is_shot(slot)) return;
+    }
     if (arrow_kind(kind)) {
         arrow_hit_block(slot, hit, state);
         return shot_landed_in(slot, {hit.x, hit.y, hit.z});
@@ -1294,7 +1307,8 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     double arrow_damage = s.base_damage;
     const item::Hit who{ents_.type[victim], owner == kNone ? ents_.type[row] : ents_.type[owner], ents_.type[row]};
     if (!s.weapon.empty())
-        arrow_damage = static_cast<double>(item::enchanted_damage(s.weapon, who, static_cast<float>(arrow_damage)));
+        arrow_damage =
+            static_cast<double>(Enchants::damage(*this, s.weapon, who, victim, source, static_cast<float>(arrow_damage)));
     const double hard = std::clamp(static_cast<double>(speed) * arrow_damage, 0.0, 2.147483647E9);
     i32 damage = java_int(std::ceil(hard));
     const bool pierces = UNLIKELY(ents_.arrow_pierce(row) > 0);
@@ -1328,7 +1342,7 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     if (hurt_part(victim, part, source, static_cast<float>(damage))) {
         // (The hit may have made entities: rows are asked for again. And "entity instanceof LivingEntity": a part is none, no
         // arrow sticks in it, and it takes no potion.)
-        if (LIKELY(part == kNone)) arrow_hurt(slot, target);
+        if (LIKELY(part == kNone)) arrow_hurt(slot, target, source);
         if (victim_lives) arrow_killed(slot, owner, target, victim_type);
         if (!silent) play_sound(sound, sound_source, x, y, z, 1.0f, 1.2f / (random_float() * 0.2f + 0.9f));
         if (!pierces && is_shot(slot)) remove_shot(slot);
@@ -1360,12 +1374,11 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
 // -, it is thrown the way the arrow flew if the weapon says so (doKnockback: punch - six tenths of a block a level, less what it
 // resists), what the arrow carries is its (doPostHurtEffects: a potion's effects, a spectral arrow's glow), and a player whose
 // arrow hit another player hears it (game event 6).
-void Game::arrow_hurt(u32 slot, entity::Handle target) {
-    const u32 victim = ents_.resolve(target);
-    const u32 row = ents_.by_slot(slot);
+void Game::arrow_hurt(u32 slot, entity::Handle target, const DamageSource& source) {
+    u32 victim = ents_.resolve(target), row = ents_.by_slot(slot);
     if (victim == kNone || row == kNone || !is_shot(slot) || !living(victim)) return;
     const Shot& s = shots_[slot];
-    const u32 owner = shot_owner(slot);
+    u32 owner = shot_owner(slot);
     if (LIKELY(ents_.arrow_pierce(row) <= 0)) {  // "if (!level().isClientSide() && getPierceLevel() <= 0)"
         entity::Vitals& v = vitals_of(victim);
         if (v.arrows < 255) ++v.arrows;  // "mob.setArrowCount(mob.getArrowCount() + 1)"
@@ -1374,13 +1387,24 @@ void Game::arrow_hurt(u32 slot, entity::Handle target) {
         // (What nothing ticks has its counters looked at beside the others' ticks: Game::hurt entered it.)
         wake(vs);
     }
-    shot_knocks(slot, victim, owner);
+    shot_knocks(slot, victim, owner, source);
+    // "EnchantmentHelper.doPostAttackEffectsWithItemSource(serverLevel, mob, damageSource, getWeaponItem())": thorns, of whom it
+    // hit. (Of the jar's nothing on a bow does anything here: it asks for a hit that is its dealer's own.)
+    {
+        const ItemStack weapon = s.weapon;
+        const entity::Handle by = owner == kNone ? 0 : ents_.handle(owner);
+        post_attack_effects(target, source, &weapon, Enchants::kShotWeapon);
+        victim = ents_.resolve(target), row = ents_.by_slot(slot);
+        if (victim == kNone || row == kNone || !is_shot(slot)) return;
+        owner = by ? ents_.resolve(by) : kNone;
+    }
+    const Shot& now = shots_[slot];  // (what an enchantment has made may have moved them)
     // doPostHurtEffects. Arrow: "potionContents.forEachEffect(effect -> mob.addEffect(effect, effectSource), scale)";
     // SpectralArrow: "mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, duration, 0), getEffectSource())".
     const u32 source_slot = owner == kNone ? slot : ents_.slot[owner];
-    if (s.kind == kShotSpectral) {
+    if (now.kind == kShotSpectral) {
         add_effect(victim,
-                   {s.glow, static_cast<u8>(gen::effect::kGlowing), 0, entity::Effect::kVisible | entity::Effect::kShowIcon},
+                   {now.glow, static_cast<u8>(gen::effect::kGlowing), 0, entity::Effect::kVisible | entity::Effect::kShowIcon},
                    source_slot);
     } else if (ents_.fuse[row] != shot::kNoColor) {
         std::vector<item::EffectInstance> given;
@@ -1388,9 +1412,9 @@ void Game::arrow_hurt(u32 slot, entity::Handle target) {
         item::potion_effects(carried, given);
         const float scale = item::potion_duration_scale(carried);
         for (const item::EffectInstance& i : given) {
-            const u32 now = ents_.resolve(target);
-            if (now == kNone) break;
-            add_effect(now, entity::Effect::of(i).scaled(scale), source_slot);
+            const u32 whom = ents_.resolve(target);
+            if (whom == kNone) break;
+            add_effect(whom, entity::Effect::of(i).scaled(scale), source_slot);
         }
     }
     // "if (mob instanceof Player && owner instanceof ServerPlayer && !isSilent() && mob != owner)"
@@ -1427,12 +1451,12 @@ void Game::arrow_killed(u32 slot, u32 owner, entity::Handle target, u32 type) {
 
 // AbstractArrow.doKnockback: whom the arrow - or the trident - hit is thrown the way that flew, as the weapon it was shot with
 // says (punch).
-void Game::shot_knocks(u32 slot, u32 victim, u32 owner) {
+void Game::shot_knocks(u32 slot, u32 victim, u32 owner, const DamageSource& source) {
     const Shot& s = shots_[slot];
     if (LIKELY(s.weapon.empty())) return;
     const u32 row = ents_.by_slot(slot);
     const item::Hit who{ents_.type[victim], owner == kNone ? ents_.type[row] : ents_.type[owner], ents_.type[row]};
-    const double knockback = static_cast<double>(item::enchanted_knockback(s.weapon, who, 0.0f));
+    const double knockback = static_cast<double>(Enchants::knockback(*this, s.weapon, who, victim, source, 0.0f));
     if (!(knockback > 0.0)) return;
     const double resisted = std::max(0.0, 1.0 - ents_.attrs.value(ents_.slot[victim], entity::attr::kKnockbackResistance));
     // "getDeltaMovement().multiply(1.0, 0.0, 1.0).normalize().scale(knockback * 0.6 * resistance)"

@@ -32,11 +32,12 @@ void Game::tick_custom_spawners(bool enemies) {
 // EntityType.spawn(level, pos, reason): create, "snapTo(x + 0.5, y, z + 0.5, wrapDegrees(random.nextFloat() * 360.0f), 0.0f)",
 // its head and its body as it is turned, finalizeSpawn, addFreshEntityWithPassengers, playAmbientSound. (Of a kind that peace
 // allows: EntityType.canSpawn is the caller's.)
-u32 Game::spawn_type(u32 type, BlockPos at, SpawnReason why) {
+u32 Game::spawn_type(u32 type, BlockPos at, SpawnReason why, const double* exactly) {
     if (ents_.full()) return kNone;
     const float yaw = ai::wrap_degrees(random_float() * 360.0f);
     const u32 slot =
-        summon(type, static_cast<double>(at.x) + 0.5, static_cast<double>(at.y), static_cast<double>(at.z) + 0.5, yaw);
+        exactly ? summon(type, exactly[0], exactly[1], exactly[2], yaw)
+                : summon(type, static_cast<double>(at.x) + 0.5, static_cast<double>(at.y), static_cast<double>(at.z) + 0.5, yaw);
     if (slot == kNone) return kNone;
     finalize_spawn(slot, nullptr, why);
     const u32 row = ents_.by_slot(slot);

@@ -81,6 +81,7 @@ struct BlockPredicate {
     std::vector<BlockPredicate> terms;
 
     bool test(StateLevel& level, proto::BlockPos pos) const;
+    bool with(const proto::Tags& tags, Allowance* may);  // (as StateProvider::with)
 };
 
 struct StateProvider {

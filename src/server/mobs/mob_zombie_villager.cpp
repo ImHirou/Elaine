@@ -274,7 +274,7 @@ bool ZombieVillagers::finish(Game& g, u32 row, const Own& how) {
     ItemStack undropped[4];
     for (u32 s = 0; s < item::equip::kCount; ++s) {
         if (was.worn[s].empty()) continue;
-        if (was.worn[s].enchantment_level(reg::enchantment::kBindingCurse))
+        if (item::enchantments_do(was.worn[s], gen::combat::kDoesPreventArmorChange))
             undropped[kIndex[s]] = was.worn[s];
         else if (was.drop_chance[s] > 1.0f)
             g.spawn_item(was.worn[s], x, y, z, 10);

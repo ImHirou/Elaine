@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Packs of files that say nothing but their names, and the registries as they are with some of them on.
+// Packs of files that say nothing but their names, and the registries as they are with some of them on - as the server has them,
+// which is what a reader's test is to ask (docs/conventions/data-packs.md, "A kind of its own").
 #pragma once
 
 #include <gtest/gtest.h>
@@ -66,11 +67,16 @@ struct PackNumbers : testing::Test {
         }
         return Resources(std::move(on));
     }
-    // (Every registry takes what they bring, whether this server reads its kind or not.)
-    std::unique_ptr<Run> run(const Strings& packs) {
+    // As the server has them: what the packs bring of a kind that nobody reads is not there.
+    std::unique_ptr<Run> run(const Strings& packs) { return run(packs, &takes_entries); }
+    // ...and as if every kind were read: of the numbers themselves, and of what the world's files keep of them.
+    std::unique_ptr<Run> run_all(const Strings& packs) { return run(packs, nullptr); }
+
+  private:
+    std::unique_ptr<Run> run(const Strings& packs, bool (*takes)(std::string_view folder)) {
         auto made = std::make_unique<Run>();
         const Resources all = laid(packs);
-        EXPECT_TRUE(make_numbers(packs.empty() ? nullptr : &all, kept, nullptr, made->rows, err)) << err;
+        EXPECT_TRUE(make_numbers(packs.empty() ? nullptr : &all, kept, takes, made->rows, err)) << err;
         made->tables.apply(made->rows.patches());
         return made;
     }

@@ -190,6 +190,13 @@ TEST_F(PackVoices, ASoundThatIsWrittenOutHasANumber) {
     ASSERT_EQ(with.size(), want.size() + 8 + 8);
     EXPECT_TRUE(std::equal(want.begin(), want.end(), with.begin()));
     EXPECT_EQ(bytes(proto::cb::Sound{68, 7, 0, 0, 0, 1.0f, 1.0f, 0})[0], 69);
+    // ClientboundExplodePacket: behind the place, the radius, the count, no push and the particle.
+    proto::cb::Explode blast{};
+    blast.particle = 5, blast.sound = grown.step;
+    const std::vector<u8> loud = bytes(blast);
+    want = {5, 0, 5, 'x', ':', 'f', 'a', 'r', 1, 0x42, 0xC9, 0, 0, 0, 0};
+    ASSERT_EQ(loud.size(), 24 + 4 + 4 + 1 + want.size());
+    EXPECT_TRUE(std::equal(want.begin(), want.end(), loud.begin() + 33));
     // A client is told of what stands in the file.
     EXPECT_NE(
         told(reg::cow_sound_variant::kRegistry, reg::cow_sound_variant::kCount).find("ambient_sound:{sound_id:\"x:growl\"}"),

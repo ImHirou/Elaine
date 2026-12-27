@@ -250,6 +250,33 @@ def tags_change_what_an_enchantment_goes_on():
 
 
 @test()
+def tags_say_what_a_packs_damage_goes_past():
+    """A kind of damage that a pack brings is, as the server starts, what the packs' tags say of it: one of #bypasses_resistance hurts who resists
+    everything. With a reload that takes it out of the tag it does not, and with another it does again."""
+    ray = {"x/damage_type/ray.json": {"message_id": "ray", "scaling": "never", "exhaustion": 0}}
+    past = {"minecraft:damage_type/bypasses_resistance": ["x:ray"]}
+    with _PacksWorld() as w:
+        _tags_pack(w.path, "p", past, **ray)
+        a = _packs_op(w.start())
+        _mob(a, "kPig", 'summon pig 6 -60 3 {' + NO_SPEED + ',Tags:["pig"]}')
+        run_command(a, "effect give @e[tag=pig] resistance infinite 4")
+
+        def left(kind: str) -> str:
+            run_command(a, "data merge entity @e[tag=pig,limit=1] {Health:10f}")
+            settle(a, ticks=12)     # (what was hurt a moment ago is hurt by more alone)
+            run_command(a, f"damage @e[tag=pig,limit=1] 3 {kind}")
+            return _entity_tag(a, "@e[tag=pig,limit=1]", "Health")
+
+        assert (left("x:ray"), left("generic")) == ("7.0f", "10.0f")
+        _tags_pack(w.path, "p", {}, **ray)
+        _tags_read(a)
+        assert (left("x:ray"), left("generic")) == ("10.0f", "10.0f")
+        _tags_pack(w.path, "p", past, **ray)
+        _tags_read(a)
+        assert (left("x:ray"), left("generic")) == ("7.0f", "10.0f")
+
+
+@test()
 def tags_that_items_cannot_be_without_fail_a_reload(srv: Server):
     """#is_fire is in the components that netherite has by itself: a pack that breaks the tag has the reload fail, and what there was is kept."""
     a = _packs_op(srv)

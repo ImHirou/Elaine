@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // `enchantment/*.json` (Enchantment.DIRECT_CODEC): what an enchantment is to whoever puts one on a stack - what it goes on, how
-// often and how high it is drawn, what a level of it costs, what it does not go with -, as rows by its number.
+// often and how high it is drawn, what a level of it costs, what it does not go with -, as rows by its number; and what it does
+// (`effects`: read/enchantment_effects.cpp), which no row says.
 //
-// **What it does is not read yet** (`effects`: EnchantmentEffectComponents). One that a pack brings is on the stack, is shown and
-// is offered, and does nothing; one of the jar's that a pack has put another in the place of does what the jar's does. The log
-// says so.
+// The jar's own effects are rows that a hit walks, and stay so: which hooks have to ask what is read here instead is
+// EnchantmentEffects::components. Those are the components that a pack's have, and those of the jar's that are not there as the
+// jar has them: another's file stands in their place, a filter took them, or theirs is wrong.
 #include <yyjson.h>
 
 #include <algorithm>
@@ -12,10 +13,10 @@
 #include <map>
 #include <vector>
 
-#include "base/log.hpp"
 #include "item/codec.hpp"
 #include "proto/gen/current.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/enchantment_effects.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/record.hpp"
 
@@ -27,6 +28,7 @@ namespace server::packs {
 
 namespace {
 
+namespace combat = proto::gen::combat;
 namespace loot = proto::gen::loot;
 
 constexpr u16 kNoSet = 0xffff;
@@ -116,11 +118,15 @@ void read_enchantments(const Reading& r, Once& out) {
     // (One whose file is wrong goes on nothing, and is in the way of nothing.)
     std::vector<loot::Enchantment> rows =
         r.rows<loot::Enchantment>(kFolder, loot::jar::kEnchantments, {1, 1, 0, 0, 0, 0, sets.of({}), kNoSet, kNoSet, 0});
-    std::vector<u16> worn = r.rows<u16>(kFolder, proto::gen::combat::jar::kSlots);
+    std::vector<u16> worn = r.rows<u16>(kFolder, combat::jar::kSlots);
     std::vector<std::array<i32, 2>> least(rows.size());
     for (u32 i = 0; i < std::size(proto::gen::recipe::jar::kEnchantmentMinCost); ++i)
         least[i] = std::to_array(proto::gen::recipe::jar::kEnchantmentMinCost[i]);
-    u32 without = 0;
+    std::vector<unsigned> does = r.rows<unsigned>(kFolder, combat::jar::kDoes);
+    auto effects = std::make_shared<EnchantmentEffects>();
+    if (!r.files.may().keep(rows.size() * (sizeof(void*) * 2 + sizeof(EnchantmentDoes)))) return;
+    effects->all.resize(rows.size());
+    std::vector<bool> as_in_the_jar(rows.size());
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Record its(r, e, why);
         its.shown_text("description");
@@ -142,6 +148,8 @@ void read_enchantments(const Reading& r, Once& out) {
         const u16 bits = slots(its);
         if (its.good() && supported == kNoSet) its.no("there are more sets of items than there is room for");
         if (!its.good()) return false;
+        const std::shared_ptr<const EnchantmentDoes> what = read_enchantment_effects(r, its, e.own, out, effects->functions, why);
+        if (!its.good()) return false;
         const u32 number = all.find(e.id);
         rows[number] = {static_cast<u16>(weight),
                         static_cast<u16>(max_level),
@@ -155,17 +163,23 @@ void read_enchantments(const Reading& r, Once& out) {
                         anvil};
         worn[number] = bits;
         least[number] = {min.base, min.per};
-        without += !e.own && its.has("effects");
+        does[number] = what ? what->has : 0;
+        if (!e.own) effects->components |= does[number];
+        as_in_the_jar[number] = e.own;
+        effects->all[number] = what;
         return true;
     });
-    if (without)
-        LOG_WARN(
-            "%u enchantments of the data packs have effects, which this server does not read yet: they are there and do nothing",
-            without);
+    for (u32 n = 0; n < rows.size(); ++n) {
+        if (as_in_the_jar[n]) continue;
+        if (n < std::size(combat::jar::kDoes)) effects->components |= combat::jar::kDoes[n];
+        if (!effects->all[n]) does[n] = 0;
+    }
+    out.start.effects = std::move(effects);
     out.rows.take(loot::kItemSets, std::move(sets.sets));
     out.rows.take(loot::kSetItems, std::move(sets.members));
     out.rows.take(loot::kEnchantments, std::move(rows));
-    out.rows.take(proto::gen::combat::kSlots, std::move(worn));
+    out.rows.take(combat::kSlots, std::move(worn));
+    out.rows.take(combat::kDoes, std::move(does));
     out.rows.take(proto::gen::recipe::kEnchantmentMinCost, std::move(least));
 }
 

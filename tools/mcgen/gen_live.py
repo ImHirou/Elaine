@@ -26,6 +26,7 @@ import re
 # a structure, which are entered when a pack's are read.
 BASES: dict[str, tuple[str, int, int]] = {
     "chat_type::kChat": ("chat_type", 1, 0),
+    "combat::kDoes": ("enchantment", 1, 0),
     "combat::kSlots": ("enchantment", 1, 0),
     "damage::kTypes": ("damage_type", 1, 0),
     "dimension::kTypes": ("dimension_type", 1, 0),

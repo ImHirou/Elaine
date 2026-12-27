@@ -71,8 +71,8 @@ def login_a_client_is_told_of_one_of_each():
             assert "spawn_conditions" not in values[name], (kind, values[name])
         values = config["values"]
         assert values["minecraft:cow_sound_variant"]["x:mine"]["ambient_sound"] == {"sound_id": "x:ambient"}
-        assert values["minecraft:dialog"]["x:mine"] == {"type": "notice", "title": "Mine"}
-        assert "does not read yet" not in w.srv.read_log()
+        assert values["minecraft:dialog"]["x:mine"] == {"type": "minecraft:notice", "title": "Mine"}, values["minecraft:dialog"]
+        assert "does not read yet" not in w.srv.read_log(), [line for line in w.srv.read_log().splitlines() if "not read" in line]
 
         run_command(a, "dialog show @s x:mine")
         assert a.dialog_log == ["x:mine"], a.dialog_log
@@ -124,7 +124,9 @@ def login_a_condition_asks_where_a_structure_stands():
             join(a, "Alice", view=3)
             a.send("player_loaded")
             make_op(w.srv, a, "Alice")
-            run_command(a, "gamemode spectator")
+            if run == "made":      # (she is one still when she comes back)
+                collect(a)
+                change_mode(a, "gamemode spectator")
             taken_to(w.srv, a, "Alice", x, 120, z, 3)
             chests = [at for at in blocks_in(a.chunks, mc.BLOCK["kChest"] - 1, 24) if (at[0], at[2]) == (x, z)]
             assert len(chests) == 1, (run, chests)
@@ -179,6 +181,7 @@ def login_an_animal_sounds_as_its_file_says():
                 got = [s[0] for s in a.heard[mark:] if not isinstance(s[0], int) and s[0] not in ("x:ambient", "x:stray_ambient", "x:purr", "x:purreow", "x:pant")]
                 # (Thirty blocks off: what says how far it is heard is, and what does not is not.)
                 assert got == ([sound] if far < 16 or isinstance(sound, tuple) else []), (kind, far, line, got)
+                settle(a, ticks=12)      # (within ten ticks of a hit the next one makes no sound, be it the last)
             run_command(a, "kill @e[type=!player]", 25)
         w.stop()
 
@@ -195,19 +198,22 @@ def login_a_cube_is_what_the_packs_say_of_its_block():
 
         def value(what: str) -> float:
             return said_one(a, f"attribute @e[tag=ball,limit=1] minecraft:{what} get")["with"][2]
-        for block, scale, bounces, burns in (("stone", 2.0, 0.6, True), ("stick", 2.0, 0.0, True), ("dirt", 1.0, 0.6, False)):
+        for block, scale, bounces, burns in (("stone", 2.0, 0.6, True), ("stick", 2.0, 0.0, True), ("dirt", 1.0, 0.5, False)):
             _mob(a, "kSulfurCube", f'summon sulfur_cube {x + 5} {y} {z} {{Size:1,Tags:[ball],equipment:{{body:{{id:"minecraft:{block}"}}}}}}')
             settle(a, ticks=5)
             assert float(value("scale")) == scale and abs(float(value("bounciness")) - bounces) < 1e-6, (block, value("scale"), value("bounciness"))
-            cow = _mob(a, "kCow", f"summon cow {x + 5.6} {y} {z} {{NoAI:1b,Tags:[by]}}")
-            mark = len(a.damage_events)
+            mark = len(a.damage_events)      # (it is touched in the tick it comes in)
+            cow = _mob(a, "kCow", f"summon cow {x + 5.6} {y} {z} {{{NO_SPEED},Tags:[by]}}")
             settle(a, ticks=5)
             hits = {hit[1] for hit in a.damage_events[mark:] if hit[0] == cow.id}
             assert hits == ({mc.DAMAGE_TYPE["minecraft:cactus"]} if burns else set()), (block, hits)
             mark = len(a.heard)
             run_command(a, "damage @e[tag=ball,limit=1] 1 player_attack by @s")
-            assert ("x:thud" in [s[0] for s in a.heard[mark:]]) == burns, (block, a.heard[mark:])
-            run_command(a, "kill @e[type=!player]", 25)
+            # (Of several the last says how it sounds, and they go by their paths: `slow_bouncy` is behind `mine`. Vanilla's: the probe, login_cube.)
+            assert ("x:thud" in [s[0] for s in a.heard[mark:]]) == (block == "stick"), (block, a.heard[mark:])
+            for _ in range(2):      # (what it leaves behind has its tag)
+                run_command(a, "kill @e[type=!player]")
+                settle(a, ticks=25)
         w.stop()
 
 
@@ -339,22 +345,24 @@ def login_what_is_played_is_as_the_files_say():
         song = mc.load_registry("jukebox_song")
         assert len(a.registries["minecraft:jukebox_song"]) == len(song) + 1
         # (1.51 s are 31 ticks, rounded up, and twenty more.)
+        collect(a)
         played = [e for e in a.level_events if e[0] == 1010]
         assert played and played[-1][2] == len(song), a.level_events
         for ticks, plays in ((40, True), (15, False)):
             run_command(a, f"tick step {ticks}", 6)
-            settle(a, ticks=ticks)
+            collect(a, ticks=ticks)
             said = json.dumps(run_command(a, f"data get block {box} ticks_since_song_started")["said"])
             assert ("nothing_found" not in said) == plays, (ticks, said)
         run_command(a, "tick unfreeze")
 
-        run_command(a, 'item replace entity Bob weapon.mainhand with goat_horn[instrument="x:mine",max_damage=9,max_stack_size=1]')
+        run_command(a, 'item replace entity Bob weapon.mainhand with goat_horn[instrument="x:mine",damage=0,max_damage=9,max_stack_size=1]')
         run_command(a, "gamemode survival Bob")
+        mode_packets(b, besides=("block_update",))
         settle(a, b)
         for again in range(2):
             heard, own = len(a.entity_sounds), len(b.entity_sounds)
             use(b, 1 + again, 0.0, 0.0)
-            settle(a, b, ticks=3)
+            collect(b), settle(a, ticks=3)
             assert [s[0] for s in a.entity_sounds[heard:]] == (["x:horn"] if not again else []) and len(b.entity_sounds) == own, a.entity_sounds[heard:]
             assert _entity_tag(a, "Bob", 'SelectedItem.components."minecraft:damage"') == "2", again
         assert ("minecraft:goat_horn", 25) in b.cooldowns, b.cooldowns
@@ -363,13 +371,13 @@ def login_what_is_played_is_as_the_files_say():
         run_command(a, "clear Bob")
         settle(a, b, ticks=30)
         for slot in ("weapon.mainhand", "weapon.offhand"):
-            run_command(a, f'item replace entity Bob {slot} with goat_horn[instrument="x:mine",max_damage=1,max_stack_size=1]')
+            run_command(a, f'item replace entity Bob {slot} with goat_horn[instrument="x:mine",damage=0,max_damage=1,max_stack_size=1]')
         settle(a, b)
         heard, mark = len(a.entity_sounds), len(b.cooldowns)
         use(b, 5, 0.0, 0.0, 0)
-        settle(a, b, ticks=3)
+        collect(b), settle(a, ticks=3)
         use(b, 6, 0.0, 0.0, 1)
-        settle(a, b, ticks=3)
+        collect(b), settle(a, ticks=3)
         assert [s[0] for s in a.entity_sounds[heard:]] == ["x:horn"] * 2, a.entity_sounds[heard:]
         assert {name for name, ticks in b.cooldowns[mark:] if ticks} == {"minecraft:air"}, b.cooldowns[mark:]
         w.stop()

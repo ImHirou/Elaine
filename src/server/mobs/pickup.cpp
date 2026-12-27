@@ -109,7 +109,7 @@ bool can_replace(const ItemStack& found, const ItemStack& current, u32 slot, con
     bool better = false;
     if (armor_slot(slot)) {  // compareArmor
         // "EnchantmentHelper.has(currentItemStack, EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE)": the curse of binding
-        if (current.enchantment_level(gen::reg::enchantment::kBindingCurse)) return false;
+        if (item::enchantments_do(current, gen::combat::kDoesPreventArmorChange)) return false;
         if (differs(gen::attribute::kArmor, bases.armor, better)) return better;
         if (differs(gen::attribute::kArmorToughness, bases.toughness, better)) return better;
         return can_replace_equal(found, current);

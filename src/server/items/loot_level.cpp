@@ -98,8 +98,10 @@ struct OneKept {
 struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
     // `line`: it is paid by the line that asks, together with all else it asks (Budget); else by itself, as a draw of the game's
     // own.
-    Level(Game& game, bool line) : g(game) {
-        if (line && g.loot_work_)
+    Level(Game& game, bool line, LootWork* purse) : g(game) {
+        if (purse)
+            work = purse;
+        else if (line && g.loot_work_)
             work = g.loot_work_;
         else if (!line)
             own.left = kWorkOfTheGame;
@@ -586,8 +588,8 @@ struct Game::Tables::Asked::Source : OneKept<Game::Tables::Asked::Source> {
     worldgen::LegacyRandom seeded{0};
 };
 
-Game::Tables::Asked::Asked(Game& game, Payer payer)
-    : level_(std::make_unique<Level>(game, payer == kTheLine)),
+Game::Tables::Asked::Asked(Game& game, Payer payer, LootWork* purse)
+    : level_(std::make_unique<Level>(game, payer == kTheLine, purse)),
       source_(new Source{{}, game, Source::kLevel, {}}),
       outer_(std::exchange(game.loot_work_, level_->work)),  // (a selector in a text it resolves asks conditions too)
       ctx{*level_,
@@ -671,8 +673,8 @@ bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockP
     if (LIKELY(!stack.has_patch())) return false;
     const item::Patches::Found f = item::patches().find(stack.patch(), type);
     if (f.state != item::Patches::State::kSet) return false;
-    // (Sixteen kilobytes of them take some fifty microseconds, and a click is seventeen bytes.)
-    if (pi != kNone && !g.admit_copy(g.players_[pi], 4 * f.value.size())) return false;
+    // (Sixteen kilobytes of them, all of other blocks, take 45 to 150 microseconds, and a click is seventeen bytes.)
+    if (pi != kNone && !g.admit_copy(g.players_[pi], 16 * f.value.size())) return false;
     const world::BlockState state = g.world_.block(pos.x, pos.y, pos.z);
     std::optional<Level> level;
     item::BlockPredicates all(f.value);
@@ -698,7 +700,7 @@ bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockP
             paid = true;
             filter.has_nbt = true, filter.nbt.assign(one.nbt.begin(), one.nbt.end());
         }
-        if (!level) level.emplace(g, false);
+        if (!level) level.emplace(g, false, nullptr);
         if (filter.matches(*level, pos)) return true;
     }
     return false;

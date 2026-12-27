@@ -17,6 +17,7 @@
 // (a mannequin) has no such tick either.
 #include "item/combat.hpp"
 #include "item/tool.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -65,6 +66,7 @@ void Game::boots_changed(u32 row, const ItemStack& now, bool changed) {
 
 // EnchantmentHelper.stopLocationBasedEffects(entity): what is at work of it is no more (onDeactivated).
 void Game::stop_boots(u32 row) {
+    if (Enchants::walks(*this)) return Enchants::stop(*this, row);
     Mover& mv = movers_[ents_.slot[row]];
     for (u32 q = 0; q < combat::kQuickensCount; ++q)
         if (mv.quick >> q & 1) quicken(row, combat::kQuickens[q], 0);
@@ -103,6 +105,7 @@ bool Game::on_quick_ground(u32 row) {
 // its end, of who is alive, "if (!Objects.equal(lastPos, pos)) { lastPos = pos; onChangedBlock(level, pos); }". (Nothing between
 // the two - its fire, its breath, the wall about its head - says anything to either.) Its row may be another behind it, or none.
 void Game::tick_boots(u32 row) {
+    if (Enchants::walks(*this)) return Enchants::tick(*this, row);
     const u32 slot = ents_.slot[row];
     walk_effects(row);
     Mover& mv = movers_[slot];
@@ -120,6 +123,7 @@ void Game::tick_boots(u32 row) {
 // EnchantmentHelper.runLocationChangedEffects(level, entity), of the stack at its feet - the one slot such an enchantment is for.
 // Its row may be another behind it, or none: ice takes the place of water, and what follows of that is the world's.
 void Game::run_boots(u32 row) {
+    if (Enchants::walks(*this)) return Enchants::run(*this, row);
     const u32 slot = ents_.slot[row];
     if (Mover& mv = movers_[slot]; mv.boots & Mover::kBootsFresh) {  // (just put on, where its base tick has just looked)
         mv.boots &= static_cast<u8>(~Mover::kBootsFresh);

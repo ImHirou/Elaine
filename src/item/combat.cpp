@@ -347,6 +347,33 @@ bool acts_where_it_goes(const ItemStack& stack) {
            any(combat::kWalkSounds);
 }
 
+namespace {
+
+// fn(number) for each enchantment of the stack that has the component.
+template <class F>
+void each_that(const ItemStack& stack, combat::Does which, F&& fn) {
+    if (LIKELY(!stack.enchanted()) || stack.empty()) return;
+    proto::Reader in(patches().find(stack.patch(), component::kEnchantments).value);
+    for (u32 n = in.varint(); n > 0 && in.ok; --n) {
+        const u32 number = in.varint();
+        in.varint();  // its level
+        if (number < combat::kDoes.size() && (combat::kDoes[number] >> which & 1)) fn(number);
+    }
+}
+
+}  // namespace
+
+bool enchantments_do(const ItemStack& stack, combat::Does which) {
+    bool does = false;
+    each_that(stack, which, [&](u32) { does = true; });
+    return does;
+}
+u32 enchantments_that(const ItemStack& stack, combat::Does which, u32 slot) {
+    u32 n = 0;
+    each_that(stack, which, [&](u32 number) { n += enchantment_matches_slot(number, slot); });
+    return n;
+}
+
 bool is_sword(const ItemStack& stack) { return !stack.empty() && proto::gen::tag::has(combat::kSwords, stack.item()); }
 
 float enchanted_damage(const ItemStack& weapon, const Hit& hit, float value) {

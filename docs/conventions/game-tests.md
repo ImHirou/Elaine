@@ -107,7 +107,6 @@ new one that does asks them, never `dimension::Type::has_day`.
 - `verify` drops the others of a batch when one fails, where vanilla has them tick once more.
 - A timeline that runs in a dimension already does not run there twice.
 - A server that stops in the middle of a run puts nothing back, as in vanilla: rules, time and forced chunks stay as they are.
-- The clients are not told of the tests of packs yet (`ClientboundRegistryDataPacket`: the data packs' ground sends registries): the screen of a test instance block knows the jar's alone.
 
 ## How it is tested
 

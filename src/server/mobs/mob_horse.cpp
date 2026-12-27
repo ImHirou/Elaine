@@ -503,7 +503,7 @@ void Game::horse_drops(u32 row) {
     const Hold* h = holds_.find(slot);
     for (u32 i = 0; h && i < h->size; ++i) {
         const ItemStack stack = h->items[i];
-        if (stack.empty() || stack.enchantment_level(gen::reg::enchantment::kVanishingCurse)) continue;
+        if (stack.empty() || loot::never_drops(stack)) continue;
         spawn_item(stack, x, y, z, 10);  // spawnAtLocation: setDefaultPickUpDelay
         h = holds_.find(slot);
     }

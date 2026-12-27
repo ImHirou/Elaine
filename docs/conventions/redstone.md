@@ -45,7 +45,8 @@ around a push and nowhere else. A move from outside an entity's tick sets no syn
 **Containers of redstone** are `Chest` entries (`chest_kind`): a hopper's five stacks, a dropper's nine, a crafter's
 nine and its shut slots. One container seen from outside is a `ContainerView` (`Game::container_at`:
 `HopperBlockEntity.getContainerAt` for blocks) and the one way in is `add_item_to_container` (`HopperBlockEntity.addItem`). Whoever would take a cart's or a boat's too - a hopper, a
-dropper, a crafter - asks `Game::any_container_at` (riding.md, "A cart").
+dropper, a crafter - asks `Game::any_container_at` (riding.md, "A cart"). That also finds a composter, which has no block entity: a view of no stacks
+that holds its state (`ContainerView::composter`), takes one thing through its top and gives its bone meal through its bottom.
 Block entities tick by kind, each kind in the order its entries were made - not in one list as vanilla's do.
 
 **What a dispenser does** with an item is a `DispenseItemBehavior`: of the items in `gen::dispenser::kSpecial`

@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **tests and their environments (`game-tests.md`), functions and
-their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates** - and **recipes**, **advancements** and **what merchants sell** (`trading.md`, "Trades of packs"). The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**; then **recipes**, **advancements**, **what merchants sell** (`trading.md`, "Trades of packs") and what a client is told of but biomes, dimension types, damage types and clocks. The others - tags, what an enchantment does, world generation - come next; until then the log names them, pack by pack ("A kind of its own").
 Why it is built as it is, what was counted for it, and what the others will take: `docs/data-packs-design.md`.
 
 ## Where things are
@@ -76,7 +76,7 @@ Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs 
 
 - **Once**: `RegistryDataLoader.WORLD_REGISTRIES` and `DIMENSION_REGISTRIES` - what a world is made of and what a client is told of as it logs in: biomes and what makes them,
   dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. What the readers make of it is `WorldInfo`'s to keep, for as long as the server runs (`WorldInfo::once`).
-  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`); trades and their sets (`read/trades.cpp`, `trading.md`), trial spawners' configs (`read/trial_spawners.cpp`, `spawning.md`), what enchants a mob's things (`read/enchantment_providers.cpp`, `mob-ai.md`), what an item makes of a block (`read/transformers.cpp`, `item-stacks.md`); all that a client is told of but biomes, dimension types, damage types, clocks and timelines ("What a client is told of, kind by kind"); and enchantments - these but for what they do (`effects`): one that a pack brings goes on a stack, is offered and shown, and does nothing yet, and the log says how many there are.
+  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`); trades and their sets (`read/trades.cpp`, `trading.md`), trial spawners' configs (`read/trial_spawners.cpp`, `spawning.md`), what enchants a mob's things (`read/enchantment_providers.cpp`, `mob-ai.md`), what an item makes of a block (`read/transformers.cpp`, `item-stacks.md`); all that a client is told of but biomes, dimension types, clocks and timelines ("What a client is told of, kind by kind"); enchantments, with what they do ("What an enchantment does"), and damage types.
   **What a file of these names it finds among what is read once and what the program has**: a predicate, an item modifier, a number, a loot table of a file is not there yet ("Registry does not exist"), and may stand in it written out alone.
 - **With the start and with every `/reload`**: `ReloadableServerRegistries.RELOADABLE_REGISTRIES` (loot tables, predicates, item modifiers, number providers, slot sources, advancements, recipes), the functions, the
   tags of every registry, the templates. The place is `read_library`; what it makes is the `Library`.
@@ -119,6 +119,8 @@ void read_songs(const Reading& r, Once& out) {
 - **A field is read by `Record`** (`record.hpp`): by its name, with what may stand there, as vanilla's codec takes it out of JSON - `true` is no number, a field that is null is not there - and says it in vanilla's words. A reader asks for all it needs and looks once whether it is
   good. For what somebody else's reader takes - a predicate, a text, a stack - it has the same field as a tag.
 - **It writes what it makes and nothing else.** What another registry has it finds by `r.numbers` and `r.tags()`, which are there before the first reader runs, never by asking another reader: so files name one another in whatever order they are read.
+- **Of a registry whose kind nobody reads here yet it finds the jar's entries**, by their names, their numbers and their tags (`Numbers::of`), and of what a pack has nothing: who names that is told that there is none, as of any name there is not. It asks `r.numbers`, never `reg::registries`, which has no
+  names of a registry that no client is told of until somebody reads it. And two kinds that name one another in one pack - a biome and what grows in it - are readable with the second of them, not with the first.
 - **Its rows begin as `r.rows(folder, the program's, none)`**: of the jar's entries the program's own - constants name them, and one that a filter took keeps its row -, and behind them, for each that packs add, `none`: what an entry is that does nothing.
   For an entry whose file is wrong has its number all the same ("What becomes of what is wrong"), and that is its row. Say what `none` is with care: a painting of no size, a song that never ends are worse than nothing.
 - **A field may take an entry's name, or the entry itself, written out where it stands**: `RegistryCodecs.holder(registry, codec)` in the class, `Record::holder` here - and `Record::sound` for a sound event, which is the one most kinds have. Only `RegistryCodecs.holder(registry)` is
@@ -139,6 +141,7 @@ and their types) nothing may be wrong, or the server does not start and says whi
 `tests/unit/packs/oracle.hpp` has the frame - `oracle::Jar`, `oracle::same_rows`, which names the first row that differs and what in it does -, and **a reader has its oracle before it is shown a pack**. What the generator folded - inlined,
 merged, sorted - the reader folds too, or the test does and says so. **It asks twice**: of the jar's files, and of the same files as a pack's (`oracle::Twice`: `x:13` beside `minecraft:13`), whose rows have to be the jar's once more. The first question alone is answered by a reader that reads nothing, for its rows begin
 as the program's. And **what no file of the jar's says no oracle sees**: a field that none of them has, an entry written out where all of them name one. That is a list at the head of the reader's test, with a pack for each.
+In both frames, `oracle.hpp`'s and that of a pack by hand (`PackNumbers::run`), the registries are as the server has them (`takes_entries`): what a pack brings has a number once its kind has its reader in `kinds.cpp`. (`run_all` numbers every kind: it is for the tests of the numbers, not for a reader's.)
 
 ## Numbers
 
@@ -177,6 +180,7 @@ a name that is none, is what vanilla's codec makes of a name it does not know:
 | an enchantment of a stack, a layer of a banner, one of several patterns in `provides_banner_patterns` | that one is gone, the rest stays | `BaseMapCodec`, `ListCodec`: the entries that could be read |
 | something of a stack that lies in a stack: a sword in a box in a bundle | the sword loses it, and lies where it lay | the same, `ItemContainerContents.CODEC`, `ItemStackTemplate.CODEC` |
 | what a component names as the one thing it is: a trim's material or pattern, an instrument, a song, a variant, a tag | the component is gone, the stack keeps the rest | `DispatchedMapCodec` of `DataComponentPatch`, `TagValueInput.read` ("`error.partialValue()`") |
+| what a component need not say: the blocks of a `can_break`, whom a hat is for, what goes by a shield | it does not say it: such a `can_break` is one of any block, the hat is anybody's (`tools/vanilla/gone_probe.py`) | `RecordCodecBuilder`, `optionalFieldOf`: the partial result |
 | a biome of a chunk | plains, each entry of a section's palette by itself | `PalettedContainerFactory.defaultBiome`, `ExtraCodecs.orElsePartial` |
 | a structure of a chunk's boxes | the box is gone | - |
 | the variant of an entity, a painting | the default of its kind | `VariantUtils.readVariant` |
@@ -244,7 +248,7 @@ What is read once and becomes *rows* - what an animal is one of, what a block ma
 the same array at one address, read by the same instructions as the constant it was - but it is none, so nothing of it stands in a `static_assert` or a `constexpr`. One value of it is changed by `LiveRows::set(kFlags[state], value)`, a stretch by `set(kFlags + first, span)`; `tag_tables.cpp` makes those patches, for all the tables that a tag has a bit in ("Tags").
 A new table with a bit that is a tag's is entered there in the change that brings it, and made with `gen_tags`.
 
-**What the jar's enchantments do** (`combat::kDamage`, `kProtection`...) are constants that a hit walks, and stay so: what a pack's enchantment does stands beside them (the fourth way), and one of the jar's that a pack has changed is asked there as well.
+**What the jar's enchantments do** (`combat::kDamage`, `kProtection`...) are constants that a hit walks, and stay so: what a pack's enchantment does stands beside them (the fourth way), and one of the jar's that a pack has changed is asked there as well ("What an enchantment does").
 
 ## Who may read what
 
@@ -261,7 +265,7 @@ What a data pack may change in place - the tables of both kinds above, and the r
 ## What is read
 
 `function/*.mcfunction`, `tags/**/*.json` of functions and of every registry of whose entries this server has the names, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `recipe/*.json`, `advancement/*.json`, `structure/*.nbt`, at any depth, in every
-namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`), `trial_spawner/*.json`, `enchantment_provider/*.json`, `block_transformer/*.json`, `painting_variant/*.json`, `wolf_variant/*.json`, `enchantment/*.json`.
+namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`), `trial_spawner/*.json`, `enchantment_provider/*.json`, `block_transformer/*.json`, `enchantment/*.json`, `damage_type/*.json`, and what "What a client is told of, kind by kind" is about: the variants and voices of animals, `sulfur_cube_archetype/`, `painting_variant/`, `jukebox_song/`, `instrument/`, `trim_pattern/`, `trim_material/`, `banner_pattern/`, `decorated_pot_pattern/`, `chat_type/`, `dialog/`. `kinds.cpp` has the list that counts.
 
 **What several kinds have in them is read in one place**: a number that is drawn (`IntProvider`: `int_provider.hpp`; a loot table's, which asks its context as well, is `LootNumber`), a set of a registry's entries (`NamedSet`), a list by weights (`read_weighted`), a block state that is
 provided and a question about blocks (`StateProvider`, `BlockPredicate`: `state_provider.hpp`), a noise by its parameters and a seed (`worldgen/normal_noise.hpp`). They know no game: what they ask is a `StateLevel`. **It has so much work to give** (`pay`: a unit is some fifty nanoseconds), and whoever answers a question or adds a kind pays for what it goes through - a layer of a noise, everybody who might be in the way -, not for having been asked. When that is spent, or where vanilla ends in an exception (`throws`: a number its property cannot be, a list of which nothing is possible, a number between ends that no int counts: `Draws::threw`), it is `over`, and nothing is made. **No number of a file is trusted to stay one**: a float that is multiplied may be infinite and what a noise makes of that is NaN, so an index out of it goes through `java_int` or is the first, as in Java. It has two pairs of heights: the level's, for what lies in the world, and what its generator fills (`gen_min_y`, `gen_height`), for a `VerticalAnchor`. All kinds there are of each are
@@ -320,9 +324,34 @@ Its limits, beside the reading's: 65 534 recipes, different ingredients and diff
 against the recipes that name the item which the fewest name, one after the other - so **no item may be named by more than 2048 recipes of a grid, and no reagent have more** (of a hundred packs that are to be had none has more than 506 for one). The game's own are counted with them, and are never the ones that are refused. What a grid
 takes is counted (`item::recipe_steps`): where it is more than any of the jar's ever is, whoever laid it pays for it as for heavy stacks (`Menu::looked`), a shift-click ends at what one click may take, and the crafters pay out of the dispensers' purse.
 
+## What an enchantment does
+
+`effects` of an enchantment - the thirty-one components of `EnchantmentEffectComponents` - is read whole (`read/enchantment_effects.cpp`) into `packs::EnchantmentEffects` (`enchantment_effects.hpp`): six kinds of value, sixteen effects, what each asks first. That is a part of the `Library`: read once, and with the tags of the last `/reload`.
+
+- **The rows are asked, or this is, by the component.** `Game::beside(component)` is one bit of a word of the game's. It is set for a component that a pack's enchantment has, and for one that one of the jar's had which is not there as the jar has it: another stands in its place, a filter took it, its file is wrong. A hook whose bit is set
+  asks `Game::Enchants` (`server/entities/enchantment_effects.hpp`) of every enchantment there is, and no row; one whose bit is not set is what it is without packs. So nothing is asked twice, and a new hook begins with the bit.
+- **What a stack's enchantments have is a table by number** (`combat::kDoes`, by a base): whether a stack may be taken off, or falls where its wearer dies, asks that (`item::enchantments_do`) and no list of curses.
+- **The general way is held to the rows** by a test that needs no game: of each of the jar's forty-three, at seven levels, every hook has to say what the rows say (`OfTheJar.*`, `tests/unit/packs/enchantment_effects_test.cpp`). Who changes a row or a value sees it there.
+- **The order is the stack's**, by number; in vanilla it is that of a map by identity, another in every run. In a component the effects are run in the file's order, each asked behind what the one ahead of it has done.
+- **What an effect does is done where vanilla does it** - in the middle of the hit, of the tick - but a **function**: that may do anything, so it is owed (`Enchants::owe`, `RewardOwed::call`) and run at the next place where a command may be, behind the packet, the entities' ticks, or the command that it is a part of, in the order in which they were owed, with what
+  advancements give. It runs as whom the effect is about, where that stood, with a gamemaster's rights and in silence; one that is gone by then is nobody, and `@s` finds none. Its name was looked up when the library was taken over.
+- **What a hit takes away at once** - an armor stand, a crystal, a boat - is remembered for as long as the hit (`Enchants::gone`), for vanilla has the object still: a blast at its victim is where that stood.
+- **Where a wearer goes**: `Mover::boots` says whether anything of what it holds and wears has `location_changed` or `tick`, and only then is it looked at. What is at work of it (`Enchants::AtWork`) is by slot, enchantment and effect, and two effects that are written alike are one, as records are in a set. One that has `tick` does not rest.
+- **What a pack's do is paid for, by whoever has the stack** (`Enchants::Purse`, `share_of`), in the units of loot (some fifty nanoseconds): a condition and a value by what is walked, an effect by what it costs. A player or a mob has 2^13 of them a tick and saves up to 2^16, which is what one hook has at the most; what cost more than there was - a wide blast - is
+  taken off what comes. All of a dimension have 2^18 together in a tick. What there is nothing for is not done, and the log says so once a minute. So nobody's stack takes from another's, and no client from anybody by what it sends. **Every hook is told whose stack it asks**: `kNone` is nobody's, a dispenser's.
+- **The jar's own never ask a purse** (`EnchantmentDoes::of_the_jar`): where a component is asked here for the sake of a pack's, they do what they do without one, whatever the pack's cost. They are not left to the rows then, which would have to leave out those that a pack replaces.
+- **What is walked is what is charged**: the points of a blast's rays, its lines of sight by their length, each block it breaks; the rows of a disk, whether or not anything of it is near enough; what is told, by its bytes and by who hears of it; a context for each effect that is asked. What is known only behind it is owed. The worst of one thing done at once is
+  a blast of radius 32 in soil, some 20 000 blocks broken: 30 to 60 ms by estimate, once in 160 ticks for one who has it; its rays alone are 4 to 7 ms, measured.
+- Functions have a quarter of `max_command_sequence_length` commands in a tick of a dimension, 16 384, and those of one who has the stacks a sixty-fourth, saved up to that quarter; one that has begun runs as far as any function. **That is the dearest there is**: a command is a microsecond and more, so all of them are some 20 to 50 ms by estimate.
+- **An effect moves things**: it makes entities, and takes some away. Behind `after_hit`, `after_stab`, `spawned`, `hit_block`, `tick`, `run` a row is asked for anew, and nothing that points into a mob's things (`equipment`, `Cold`) is held across one.
+- **And by number**: a blast has a radius of 32 at the most, a disk one of 64, nobody is thrown by more than a hundred blocks a tick, a bow shoots a thousand arrows at a time, a block or a mob is worth a million points. What is no number does nothing, nor does a shot fly along one; of damage it is the most there is, as in `LivingEntity.hurtServer`. An enchantment has 4096 effects and values in all, nested 64 deep, a blast 64 clouds and 8 KiB of options, a particle 1 KiB.
+- A damage type's `message_id` has 1024 letters at the most. A condition that asks for one by a tag goes by the tags as they are now, and so do the sets that an enchantment or an effect names. **What the game asks of a hit by the bits of its row** (`damage::Type::tags`: what goes past armor, what is fire) the reader leaves at nought for a type of a pack's: `tag_tables.cpp` puts the tags' bits over all rows, with the start and with each `/reload`.
+
+Compared by `compare.py records_probe -k enchant_ --pack tools/vanilla/packs/once`: each component and each kind of effect; scenarios `enchant_*`.
+
 ## What a client is told of, kind by kind
 
-(**Read from the jar and held to the generated tables; not yet run in a server, nor compared with a vanilla one: that is `records_probe -k login_`, below.**)
+(Read from the jar, held to the generated tables, and compared with a vanilla server entry by entry: `records_probe -k login_`, below.)
 
 What an animal is one of and sounds like, what a block makes of a sulfur cube, paintings, songs, instruments, trims, the patterns of banners and pots, chat types, dialogs: all read once, each by a reader that has the whole of its codec
 (`read/{variants,voices,archetypes,paintings,songs,looks,words}.cpp`), and used where the server has a use for it.
@@ -458,6 +487,9 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
   client in the packet; and where vanilla takes the first there is (`Registry.getAny`: a painting without a variant) it may be another.
 - One of the jar's own entries that a filter takes away is told to a client all the same ("Numbers").
 - An animal comes as a variant that asks for a structure only in chunks that were made since there was such a pack ("What a client is told of, kind by kind").
+- A function that an enchantment runs is run behind the packet, the tick or the command that brought it about, not in the middle of it ("What an enchantment does"); so is what that function does to the rest of the same hit.
+- What enchantments of packs ask and do has an end in a tick, and so have a blast's radius, a disk's, a throw's. Vanilla goes on for as long as they say.
+- A block is replaced where its chunk is loaded; vanilla loads it.
 - A sulfur cube blows up with no more power than 254, whatever its archetype says: vanilla's rays go on for as long as they carry.
 - **Of tags**: `minecraft:empty` in a tag of fluids has no effect (a section without a fluid is one that nobody looks into for one). A creature's body floats on what is `#water`, whatever `#entity_floatable` says beside it - paths and swimming up go by the tag. What a pack puts into `#redirectable_projectile` is sent back by a blow and by an explosion, and by nothing else that flies. A
   structure that it puts into `#cats_spawn_in` has cats only if it says itself what spawns in it. What a state lacks that vanilla asks of a block in the tag - an axis of one of `#pale_oak_logs` - is an exception there, and here the block is none of them. World generation goes by the tags of the start; vanilla's by those of the last reload.

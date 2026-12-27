@@ -58,7 +58,7 @@ TEST_F(PackNumbers, WhatPacksAddComesBehindTheJars) {
     put("a", {"x/enchantment/b.json", "x/enchantment/a.json", "a/enchantment/b.json", "minecraft/enchantment/sharpness.json",
               "x/worldgen/template_pool/deep/er.json", "x/recipe/r.json"});
     {
-        const auto with = run({"a"});
+        const auto with = run_all({"a"});
         EXPECT_EQ(reg::enchantment::count(), kJars + 3);
         EXPECT_EQ(added(), (Strings{"x:a", "a:b", "x:b"}));  // in vanilla's order: the path, then the namespace
         EXPECT_EQ(reg::enchantment::names()[reg::enchantment::kSharpness], "minecraft:sharpness");
@@ -238,6 +238,38 @@ TEST_F(PackNumbers, HowManyThereMayBeIsAskedOfThisRunAndOfTheFiles) {
     kept.of = {of("minecraft:worldgen/structure", kStructures, 0xff - kStructures)};
     EXPECT_TRUE(refuses({"house"}));
     EXPECT_NE(err.find("worldgen/structure"), std::string::npos) << err;
+}
+
+// Whoever reads a file may name an entry of any registry, one too whose kind nobody reads yet: the jar's are there, by the
+// numbers that its tags have them by, with a pack and without one; and of what a pack has those are whose kind is read.
+TEST_F(PackNumbers, TheJarsAreThereOfEveryRegistry) {
+    const std::span<const reg::Registry> registries(reg::registries, reg::kRegistries);
+    const auto folder = [](const reg::Registry& r) { return std::string(r.key.substr(std::string_view("minecraft:").size())); };
+    Strings one_of_each;
+    for (const reg::Registry& r : registries) one_of_each.push_back("x/" + folder(r) + "/mine.json");
+    put("a", one_of_each);
+    for (const Strings& on : {Strings{}, Strings{"a"}}) {
+        const auto with = run(on);
+        const Numbers names;
+        u32 without_names = 0, tags = 0;
+        for (const reg::Registry& r : registries) {
+            const std::string its = folder(r);
+            const Numbers::Of& of = names.of(its);
+            ASSERT_EQ(of.count(), r.count) << its;
+            for (u32 n = 0; n < r.jar; ++n) {
+                EXPECT_TRUE(of.name(n).starts_with("minecraft:")) << its << " " << n;
+                EXPECT_EQ(of.find(of.name(n)), n) << its;
+            }
+            EXPECT_EQ(of.find("x:mine"), !on.empty() && takes_entries(its) ? r.jar : Numbers::kNone) << its;
+            for (const proto::Tags::Tag& tag : proto::Tags::of_the_jar().of(r.key)) {
+                EXPECT_TRUE(std::ranges::all_of(tag.members, [&](u32 n) { return n < of.count(); })) << its << " " << tag.name;
+                ++tags;
+            }
+            without_names += !r.names;
+        }
+        EXPECT_GT(without_names, 0u) << "every kind is read now: this asks nothing any more";
+        EXPECT_GT(tags, 0u);
+    }
 }
 
 // Of a registry whose kind nobody reads what a pack has is as if it were not there.

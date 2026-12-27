@@ -286,9 +286,13 @@ enum class BlastRule : u8 {
     // WitherSkull.getBlockExplosionResistance, of a blue one: "isDangerous() && WitherBoss.canDestroy(block) ? Math.min(0.8f,
     // resistance) : resistance".
     kBlueSkull,
+    // SimpleExplosionDamageCalculator with immune blocks of a data pack's (`immune`, a bit a block): as kWind.
+    kListed,
 };
 bool wither_breaks(BlockState state);  // WitherBoss.canDestroy
-void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
-                     BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule = BlastRule::kPlain);
+// How many points the rays have looked at, three to a block: what it costs.
+u64 blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
+                    BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule = BlastRule::kPlain,
+                    std::span<const u64> immune = {});
 
 }  // namespace world

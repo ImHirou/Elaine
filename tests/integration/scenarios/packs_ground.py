@@ -310,9 +310,16 @@ def packs_ground_a_reload_is_in_force_everywhere_at_once(srv: Server):
                           f'"execute in minecraft:overworld run data modify storage x:s beat_{d} set from block {GROUND_CHEST} Items[0].id"}}')
     for turn, item in enumerate(("emerald", "diamond", "coal", "stick", "bone", "feather", "emerald", "coal")):
         _ground_pack(srv.world, "p", _ground_draws(item))
-        if turn % 3 == 2:
-            run_command(a, "tick sprint 60")
+        sprints = turn % 3 == 2
+        if sprints:
+            said_one(a, "tick sprint 1000000")      # (it is stopped behind the reload: a worker reads for longer than some ticks of one take)
         _ground_read(a)
+        if sprints:
+            mark = len(a.chat)
+            a.send("chat_command", mc.mc_str("tick sprint stop"))
+            _packs_until(lambda: len(a.said(mark)) >= 2, "the sprint is over, and reported", a)      # noqa: B023
+            assert "commands.tick.sprint.report" in json.dumps(a.said(mark)), a.said(mark)
+            a.mark_chat_read()
         shown = _data_storage(a, "x:s")
         assert all(f'{d}: "minecraft:{item}"' in shown for d in (*GROUND_THERE, *beats)), (item, shown)
     # (A reload takes a loop or two of these, whatever the command blocks do: it is not put off for their lines.)
@@ -342,6 +349,8 @@ def packs_ground_a_dimension_in_a_long_tick_is_let_end_it(srv: Server):
         assert re.search(r"Failed to execute reload: in 1\d\.\d seconds minecraft:the_nether did not come to the end of a tick\. What there was is kept", log), log
         assert failure(tr("commands.reload.failure")) in a.said(mark), a.said(mark)
         item = "emerald"
+        # (The tick that was not waited for goes on: what it counts to is asked behind it.)
+        _packs_until(lambda: _packs_score(a, "#n") > 3_000_000, "the nether's tick has come to its end", a)
     settle(a, ticks=4)
     a.mark_chat_read()
     shown = _data_storage(a, "x:s")

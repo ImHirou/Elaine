@@ -1,0 +1,38 @@
+{
+  "description": "does_play_sound",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "mainhand"
+  ],
+  "effects": {
+    "minecraft:post_attack": [
+      {
+        "enchanted": "attacker",
+        "affected": "victim",
+        "effect": {
+          "type": "minecraft:play_sound",
+          "sound": [
+            "minecraft:block.bell.use",
+            {
+              "sound_id": "probe_enchant:own",
+              "range": 24
+            }
+          ],
+          "volume": 1.5,
+          "pitch": 0.5
+        }
+      }
+    ]
+  }
+}
