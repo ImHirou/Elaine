@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/game.hpp"
+#include "server/entities/enchantment_effects.hpp"
 
 #include <cmath>
 #include <ctime>
@@ -1786,6 +1787,7 @@ void Game::respawn(u32 pi) {
     mv.order = static_cast<u32>(tick_order_.size());  // (a new entity's, behind all there are)
     mv.attr_update = 0;
     mv.boots = mv.quick = 0;  // (its boots are a new one's: Game::show_equipment, with its first tick)
+    if (UNLIKELY(enchants_ != nullptr)) Enchants::forget(*this, ents_.slot[pi]);
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
     p.leg_count = 0, p.heard = 0, p.climbed = 0;

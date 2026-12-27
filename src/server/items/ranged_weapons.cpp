@@ -15,6 +15,7 @@
 #include <algorithm>
 
 #include "item/ammo.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
 
@@ -64,8 +65,8 @@ ItemStack Game::ammo_at(u32 pi, i32 at) const {
 // EnchantmentHelper.processProjectileCount(level, weapon, shooter, 1): how many `weapon` shoots at once. Of arrows that are heavy
 // (item::kHeavyPatchBytes) no more, here, than are together what a player may have copied at once: each is an entity that is kept
 // on disk with the whole of its stack. (Sixteen, of the heaviest there may be.)
-i32 Game::drawn_at_once(const ItemStack& weapon, const ItemStack& ammo) {
-    const i32 n = item::projectile_count(weapon, 1);
+i32 Game::drawn_at_once(const ItemStack& weapon, const ItemStack& ammo, u32 shooter) {
+    const i32 n = Enchants::projectiles(*this, weapon, shooter, 1);
     const u32 heavy = item::heavy_bytes(ammo);
     return LIKELY(!heavy) ? n : static_cast<i32>(std::min<u64>(static_cast<u64>(n), kCopiedAtOnce / heavy));
 }
@@ -74,17 +75,17 @@ i32 Game::drawn_at_once(const ItemStack& weapon, const ItemStack& ammo) {
 // which only the first is taken out of the quiver. Returns how many of that stack are used up - which the caller takes: none of
 // who has everything, or where the weapon says so (infinity, of a plain arrow). What costs nothing is nobody's to pick up again
 // (INTANGIBLE_PROJECTILE).
-u32 Game::draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const {
-    return draw_ammo(weapon, ammo_at(pi, at), players_[pi].instabuild(), drawn);
+u32 Game::draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) {
+    return draw_ammo(weapon, ammo_at(pi, at), players_[pi].instabuild(), pi, drawn);
 }
 
 // ...of whoever draws `ammo`. `free_of_it`: who has everything (hasInfiniteMaterials: no mob).
-u32 Game::draw_ammo(const ItemStack& weapon, const ItemStack& ammo, bool free_of_it, std::vector<ItemStack>& drawn) {
-    const i32 n = drawn_at_once(weapon, ammo);
+u32 Game::draw_ammo(const ItemStack& weapon, const ItemStack& ammo, bool free_of_it, u32 shooter, std::vector<ItemStack>& drawn) {
+    const i32 n = drawn_at_once(weapon, ammo, shooter);
     u32 used = 0;
     ItemStack free;  // "copy.set(DataComponents.INTANGIBLE_PROJECTILE, Unit.INSTANCE)", made when it is first asked for
     for (i32 i = 0; i < n; ++i) {
-        const i32 use = i > 0 || free_of_it ? 0 : item::ammo_use(weapon, ammo, 1);
+        const i32 use = i > 0 || free_of_it ? 0 : Enchants::ammo_use(*this, weapon, ammo, 1);
         if (use > static_cast<i32>(ammo.count())) continue;
         if (use > 0) {
             used = static_cast<u32>(use);
@@ -109,7 +110,7 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
     const u32 shooter = ents_.slot[row], slot = slot_of(hand);
     const entity::Handle aim = target == kNone ? 0 : ents_.handle(target);
     const bool crossbow = equipment(row, slot).info().kind == item_kind::kCrossbow;
-    const float most = item::projectile_spread(equipment(row, slot), 0.0f);  // maxAngle
+    const float most = Enchants::spread(*this, equipment(row, slot), row, 0.0f);  // maxAngle
     const i32 n = static_cast<i32>(projectiles.size());
     const float step = n == 1 ? 0.0f : 2.0f * most / static_cast<float>(n - 1);
     const float offset = static_cast<float>((n - 1) % 2) * step / 2.0f;
@@ -179,7 +180,7 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
         if (!wears) continue;
         // ItemStack.hurtAndBreak(getDurabilityUse(projectile)): three for a rocket, one for an arrow (Game::wear, but for its
         // end)
-        const i32 amount = item::wear_after_enchantments(fired, rocket ? 3 : 1, &Game::random_float_of, this);
+        const i32 amount = Enchants::wear(*this, fired, rocket ? 3 : 1);
         if (amount == 0) continue;
         // applyDamage: "CriteriaTriggers.ITEM_DURABILITY_CHANGED.trigger(player, this, newDamage)", a use at a time
         if (player && UNLIKELY(Criteria::heard(*this, row, trigger::kItemDurabilityChanged)))
@@ -208,7 +209,7 @@ void Game::release_using(u32 pi) {
                 case item_kind::kBow: used = release_bow(pi, hand, held_for); break;
                 case item_kind::kTrident: used = release_trident(pi, hand, held_for); break;  // (server/entities/tridents.cpp)
                 case item_kind::kCrossbow:  // ("getPowerForTime(...) >= 1.0f && isCharged(itemStack)")
-                    used = item::charged(stack) && held_for >= item::crossbow_charge_ticks(stack);
+                    used = item::charged(stack) && held_for >= Enchants::crossbow_charge_ticks(*this, stack);
                     break;
                 case item_kind::kSpyglass:
                     used = true;
@@ -240,7 +241,7 @@ bool Game::release_bow(u32 pi, u32 hand, i32 held_for) {
     // client has taken the arrow out of the quiver already, and is shown it again.)
     const ItemStack ammo = ammo_at(pi, at);
     if (UNLIKELY(!admit_copy(players_[pi], item::patch_bytes(weapon) + static_cast<u64>(item::patch_bytes(ammo)) *
-                                                                           static_cast<u64>(drawn_at_once(weapon, ammo)))))
+                                                                           static_cast<u64>(drawn_at_once(weapon, ammo, pi)))))
         return owe_menu(pi), false;
     std::vector<ItemStack> drawn;
     if (const u32 used = draw_ammo(pi, weapon, at, drawn)) {
@@ -280,9 +281,9 @@ void Game::crossbow_tick(u32 row, u32 hand, i32 used) {
     const ItemStack& stack = equipment(row, slot_of(hand));
     // (Quick charge past its fourth level leaves no time to load at all: 0.0f / 0.0f in the first tick, which is no number and
     // passes none of these, and more than any in the next.)
-    const float percent = static_cast<float>(used) / static_cast<float>(item::crossbow_charge_ticks(stack));
+    const float percent = static_cast<float>(used) / static_cast<float>(Enchants::crossbow_charge_ticks(*this, stack));
     if (percent < 0.2f) crossbow_start_heard_ = crossbow_mid_heard_ = false;
-    const item::ChargingSounds sounds = item::crossbow_charging_sounds(stack);
+    const item::ChargingSounds sounds = Enchants::charging_sounds(*this, stack);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     if (percent >= 0.2f && !crossbow_start_heard_) {
         crossbow_start_heard_ = true;
@@ -308,7 +309,7 @@ bool Game::load_crossbow(u32 pi, u32 hand) {
     const i32 at = find_arrows(pi, weapon);
     if (at == kNoArrows) return false;
     const ItemStack ammo = ammo_at(pi, at);
-    const u64 loaded = static_cast<u64>(item::patch_bytes(ammo)) * static_cast<u64>(drawn_at_once(weapon, ammo));
+    const u64 loaded = static_cast<u64>(item::patch_bytes(ammo)) * static_cast<u64>(drawn_at_once(weapon, ammo, pi));
     if (UNLIKELY(loaded > item::kMaxPatchBytes) || !admit_copy(p, item::patch_bytes(weapon) + loaded)) return false;
     std::vector<ItemStack> drawn;
     const u32 used = draw_ammo(pi, weapon, at, drawn);

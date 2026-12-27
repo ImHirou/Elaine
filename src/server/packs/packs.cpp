@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/packs/packs.hpp"
+#include "server/entities/enchantment_effects.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -66,6 +67,7 @@ void Game::Packs::begin(Game& g) {
     p.repository = g.info_.packs.repository ? g.info_.packs.repository : std::make_shared<const packs::Repository>();
     if (g.info_.packs.library) g.library_ = g.info_.packs.library;
     finds(g);
+    Enchants::library_changed(g);
     g.frame_recipes();
     g.renumber_advancements(advancement::kOwn);
     took(g);
@@ -198,6 +200,7 @@ void Game::Packs::take_over(Game& g) {
     const std::shared_ptr<const packs::Library> was = std::exchange(g.library_, std::exchange(p.next, nullptr));
     p.telling |= g.library_->parts != was->parts;
     finds(g);
+    Enchants::library_changed(g);
     g.follow_recipes(was->recipes);
     if (g.library_->advancements != was->advancements)
         g.renumber_advancements(was->advancements ? was->advancements->tables : advancement::kOwn);

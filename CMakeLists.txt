@@ -550,6 +550,7 @@ add_library(core STATIC
   src/server/entities/leashes.cpp
   src/server/entities/tridents.cpp
   src/server/entities/boots.cpp
+  src/server/entities/enchantment_effects.cpp
   src/server/entities/wind_charges.cpp
   src/server/entities/ender_eyes.cpp
   src/server/entities/fishing.cpp
@@ -789,6 +790,7 @@ if(MC_TESTS)
     # is no type information of it to point to.)
     set_source_files_properties(tests/unit/item_command_test.cpp tests/unit/commands/loot_test.cpp  # (loot_world.hpp)
       tests/unit/packs/advancements_test.cpp tests/unit/packs/trades_test.cpp tests/unit/packs/providers_test.cpp
+      tests/unit/packs/enchantment_effects_test.cpp
       PROPERTIES COMPILE_OPTIONS -fno-rtti SKIP_PRECOMPILE_HEADERS ON)
     mc_needs_generated(unit_tests)
     mc_lto_cache(unit_tests)

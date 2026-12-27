@@ -187,12 +187,15 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     float strengths[world::kBlastRays];
     for (float& strength : strengths) strength = random_float();
     world::blast_positions(world_, x, y, z, radius, strengths, blast_scratch_, blown_,
-                           !kind.breaks          ? world::BlastRule::kWind
+                           kind.of_a_pack        ? (kind.immune ? world::BlastRule::kListed : world::BlastRule::kPlain)
+                           : !kind.breaks        ? world::BlastRule::kWind
                            : kind.spares_rails   ? world::BlastRule::kSparesRails
                            : kind.spares_portals ? world::BlastRule::kSparesPortals
                            : kind.blue_skull     ? world::BlastRule::kBlueSkull
-                                                 : world::BlastRule::kPlain);
+                                                 : world::BlastRule::kPlain,
+                           kind.immune ? std::span<const u64>(*kind.immune) : std::span<const u64>{});
     if (kind.spares_blocks) blown_.clear();  // (every ray ends where it begins)
+    if (kind.reached) *kind.reached = static_cast<u32>(blown_.size());
     for (usize i = blown_.size(); i > 1; --i) std::swap(blown_[i - 1], blown_[random_int(static_cast<u32>(i))]);
 
     const u64 rays_done = base::now_ns();
@@ -225,6 +228,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     if (kind.by_source && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = source;
     if (kind.cause != kNone && source != kNone) blast.type = gen::damage::kPlayerExplosion, blast.cause = kind.cause;
     if (kind.from_centre) blast.has_position = true, blast.pos[0] = x, blast.pos[1] = y, blast.pos[2] = z;
+    if (UNLIKELY(kind.hurts_as != nullptr)) blast = *kind.hurts_as;
     // ServerExplosion.shouldAffectBlocklikeEntities: false of a wind charge that bursts (WIND_CHARGE, BREEZE_WIND_CHARGE), true
     // of all else - a mace's burst of wind and a dying mob's too: it is asked of what blew up, and of the BlockInteraction only
     // with the game rule mob_griefing off: "shouldAffectBlocklikeEntities" of DESTROY and DESTROY_WITH_DECAY alone. Where it is
@@ -541,9 +545,11 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     pkt.radius = radius;
     pkt.block_count = static_cast<i32>(blown_.size());
     // ServerExplosion.isSmall: a radius under 2 (or one that leaves the blocks alone).
-    pkt.particle = radius < 2.0f || kind.keeps_blocks ? kind.small_particle : kind.large_particle;
+    const bool small = radius < 2.0f || kind.keeps_blocks;
+    pkt.particle = small ? kind.small_particle : kind.large_particle;
+    pkt.made = small ? kind.small_made : kind.large_made;
     pkt.sound = kind.sound;
-    if (kind.block_particles) pkt.block_particles = kBlockParticles;
+    pkt.block_particles = kind.block_particles ? std::span<const cb::ExplosionParticle>(kBlockParticles) : kind.rises;
     pkt.play_sound = !silent;  // "source == null || !source.isSilent()"
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, pkt);  // the same for everyone it does not push

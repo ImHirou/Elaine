@@ -636,7 +636,8 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     ItemStack& in_hand = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     ItemStack& worn = slot == item::equip::kMainhand ? inv.selected_item() : inv.items[kSlots[slot]];
     const bool creative = p.mode == GameType::kCreative;
-    if ((worn.enchantment_level(reg::enchantment::kBindingCurse) && !creative) || item::same_item_same_components(in_hand, worn))
+    if ((item::enchantments_do(worn, gen::combat::kDoesPreventArmorChange) && !creative) ||
+        item::same_item_same_components(in_hand, worn))
         return Used::kFail;
     award_stat(pi, stat::used(in_hand.item()));
     const ItemStack before = worn;

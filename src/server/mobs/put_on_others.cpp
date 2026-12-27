@@ -74,7 +74,7 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     for (; where < eq::kCount; ++where) {
         const ItemStack& worn = equipment(row, where);
         if (!item::shorn_off(worn)) continue;
-        if (!worn.enchantment_level(gen::reg::enchantment::kBindingCurse) || p.instabuild()) break;
+        if (!item::enchantments_do(worn, gen::combat::kDoesPreventArmorChange) || p.instabuild()) break;
     }
     if (where == eq::kCount) return Used::kPass;
 

@@ -18,6 +18,7 @@
 #include "base/log.hpp"
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/records/criteria.hpp"
@@ -377,8 +378,13 @@ void Game::show_equipment(u32 pi, bool ticks) {
     // collectEquipmentChanges: what the stacks give its attributes, before anybody is shown them.
     equipment_changed(pi, tracker_.shown_equipment(pi), now);
     if (UNLIKELY(ticks && (movers_[ents_.slot[pi]].boots & Mover::kBootsFresh))) {
-        run_boots(pi);
-        now[equip::kFeet] = inv.items[inv::kFeet];  // (they may have worn by it: that is no other pair with the next tick)
+        // (Of data packs' only what is put on now, whatever else it wears.)
+        if (Enchants::walks(*this))
+            Enchants::run(*this, pi, movers_[ents_.slot[pi]].quick);
+        else
+            run_boots(pi);
+        // (They may have worn by it - or, of a data pack's enchantment, any other piece: that is no other with the next tick.)
+        for (u32 slot = 0; slot < equip::kCount; ++slot) now[slot] = equipment(pi, slot);
     }
     tracker_.show_equipment(pi, now, out_.data());
 }

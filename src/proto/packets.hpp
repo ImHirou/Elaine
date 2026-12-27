@@ -2246,6 +2246,7 @@ struct ExplosionParticle {  // Weighted<ExplosionParticleInfo>: where the cloud'
     u32 particle;           // particle_type id; only particles without options of their own
     float scaling, speed;
     u32 weight;
+    std::span<const u8> made = {};  // ...or the particle whole, with its options (LevelParticles::made)
 };
 struct Explode {
     static constexpr u32 kId = ids::play::cb::kExplode;
@@ -2255,19 +2256,28 @@ struct Explode {
     bool knocked;     // Optional<Vec3> playerKnockback
     double kx, ky, kz;
     u32 particle;  // ParticleOptions of the explosion itself, by id
-    u32 sound;     // sound_event id
+    u32 sound;     // sound_event id, or the number of one that a data pack has written out (proto/sounds.hpp)
     std::span<const ExplosionParticle> block_particles;
     bool play_sound;
-    usize bound() const { return 24 + 4 + 4 + 1 + 24 + 5 + 5 + 5 + block_particles.size() * (5 + 8 + 5) + 1; }
+    std::span<const u8> made = {};  // `particle` whole, with its options
+    usize bound() const {
+        usize clouds = 0;
+        for (const ExplosionParticle& b : block_particles) clouds += 5 + 8 + 5 + b.made.size();
+        return 24 + 4 + 4 + 1 + 24 + 5 + made.size() + sound_bound(sound) + 5 + clouds + 1;
+    }
     u8* encode(u8* p) const {
         p = put_f64(put_f64(put_f64(p, x), y), z);
         p = put_be32(put_f32(p, radius), static_cast<u32>(block_count));
         p = put_bool(p, knocked);
         if (knocked) p = put_f64(put_f64(put_f64(p, kx), ky), kz);
-        p = put_varint(put_varint(p, particle), sound + 1);  // a holder: id + 1
+        p = put_sound(made.empty() ? put_varint(p, particle) : put_bytes(p, made.data(), made.size()), sound);
         p = put_varint(p, static_cast<u32>(block_particles.size()));
         for (const ExplosionParticle& b : block_particles)
-            p = put_varint(put_f32(put_f32(put_varint(p, b.particle), b.scaling), b.speed), b.weight);
+            p = put_varint(
+                put_f32(
+                    put_f32(b.made.empty() ? put_varint(p, b.particle) : put_bytes(p, b.made.data(), b.made.size()), b.scaling),
+                    b.speed),
+                b.weight);
         return put_bool(p, play_sound);
     }
 };

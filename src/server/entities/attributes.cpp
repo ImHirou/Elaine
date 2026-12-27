@@ -29,6 +29,7 @@
 #include "item/combat.hpp"
 #include "item/tool.hpp"
 #include "proto/identifier.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
@@ -279,17 +280,18 @@ void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* 
         const ItemStack& was = before ? before[slot] : kNothing;
         if (was.empty() || item::matches(was, now[slot])) continue;
         item::item_modifiers(was, slot, gone);
-        item::enchantment_modifiers(was, slot, gone);
+        Enchants::modifiers(*this, was, slot, gone);
     }
     // ...then the new stacks': "instance.removeModifier(modifier.id()); instance.addTransientModifier(modifier)".
     for (u32 slot = 0; slot < item::equip::kCount; ++slot) {
         const ItemStack& is = now[slot];
         if (is.empty() || item::matches(before ? before[slot] : kNothing, is) || item::broken(is)) continue;
         item::item_modifiers(is, slot, come);
-        item::enchantment_modifiers(is, slot, come);
+        Enchants::modifiers(*this, is, slot, come);
     }
     if (!gone.empty() || !come.empty()) change_worn_modifiers(row, gone, come);
     // ...and of either what its boots do where it goes: EnchantmentHelper.stopLocationBasedEffects, runLocationChangedEffects.
+    if (Enchants::walks(*this)) return Enchants::worn_changed(*this, row, before, now);
     const ItemStack& boots = now[item::equip::kFeet];
     boots_changed(row, boots, !item::matches(before ? before[item::equip::kFeet] : kNothing, boots));
 }

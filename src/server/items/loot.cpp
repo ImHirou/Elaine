@@ -31,6 +31,7 @@
 // A stack two enchantments are put on holds them in the order of a map by the JVM's identities
 // (ItemEnchantments): which is first is nobody's to say, and here it is the smaller id.
 #include "server/items/loot.hpp"
+#include "server/entities/enchantment_effects.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -908,11 +909,7 @@ bool mends(const ItemStack& stack, const ItemStack& with) {
     return repairs(stack.item(), with.item());
 }
 
-bool never_drops(const ItemStack& stack) {
-    bool never = false;
-    for (const u16 e : rows::kNeverDrops) never |= stack.enchantment_level(e) > 0;
-    return never;
-}
+bool never_drops(const ItemStack& stack) { return item::enchantments_do(stack, proto::gen::combat::kDoesPreventEquipmentDrop); }
 
 }  // namespace loot
 
@@ -1003,6 +1000,7 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const u32 self = ents_.slot[row];  // (what drops are entities: the row is found again after them)
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    const entity::Handle whose = killer == kNone ? 0 : ents_.handle(killer);
     const entity::Cold* const own = ents_.cold(row);
     if (own && UNLIKELY(!own->death_table.empty())) {  // Mob.getLootTable: "this.lootTable.isPresent() ? this.lootTable : ..."
         const LootTable* const its = named_loot_table(library_.get(), own->death_table);
@@ -1038,7 +1036,12 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
         float chance = chances[slot];
         if (chance == 0.0f) continue;         // "if (dropChance != 0.0f)"
         const bool preserve = chance > 1.0f;  // DropChances.isPreserved
-        if (looting != 0.0f) chance = chance + looting;
+        if (beside(gen::combat::kDoesEquipmentDrops)) {
+            if (const u32 by = whose ? ents_.resolve(whose) : kNone; by != kNone && living(by))
+                chance = Enchants::drop_chance(*this, by, source, chance);
+        } else if (looting != 0.0f) {
+            chance = chance + looting;
+        }
         ItemStack stack = now[slot];
         if (stack.empty()) continue;
         if (loot::never_drops(stack) || (!player_killed && !preserve)) continue;

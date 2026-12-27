@@ -26,6 +26,7 @@
 // tick (a game knows nobody else's players).
 //
 #include "server/entities/fishing.hpp"
+#include "server/entities/enchantment_effects.hpp"
 
 #include <cmath>
 #include <utility>
@@ -157,8 +158,8 @@ Game::Used Game::use_fishing_rod(u32 pi, const ItemStack& held, u32 hand) {
     const u32 slot =
         add_shot(entity_type::kFishingBobber, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], ItemStack{}, pi);
     FishingHook& h = *hooks_.find(slot);
-    h.luck = item::fishing_luck(held);
-    h.lure = item::fishing_lure_ticks(held);
+    h.luck = Enchants::fishing_luck(*this, held, pi);
+    h.lure = Enchants::fishing_lure_ticks(*this, held, pi);
     // Projectile.applyOnProjectileSpawned(level, rod): one with flame - by a command - has a hook that burns.
     spawned_of(slot, held);
     award_stat(pi, stat::used(gen::item::kFishingRod));  // (one that is drawn in again is not counted)
