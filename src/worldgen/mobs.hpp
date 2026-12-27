@@ -40,6 +40,9 @@ struct SpawnedBy {
     bool in_hut = false;
 };
 
+// Whether the tag of a mob has it ("hasModifier(RANDOM_SPAWN_BONUS_ID)" of its follow range).
+bool has_spawn_bonus(nbt::Tag mob);
+
 // Mob.finalizeSpawn and its class's, of the mob of type `type` that `tag` - one nameless compound: what its piece or
 // its template makes it of - puts at `at` (its blockPosition), and the mob into the chunk it stands in
 // (WorldGenRegion.addFreshEntityWithPassengers): what finalizeSpawn draws is drawn from the region's source, in

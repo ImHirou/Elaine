@@ -2,11 +2,12 @@
 // Structure templates: what StructureTemplate.placeInWorld does with one, for whoever places it - a
 // feature (the desert's well, a fossil) or a piece of a structure (an igloo, a shipwreck).
 //
-// The templates are tables (tools/mcgen/gen_templates.py): the jar's .nbt as the game holds them
+// The game's templates are tables (tools/mcgen/gen_templates.py): the jar's .nbt as the game holds them
 // once they are loaded - each palette's blocks in the order StructureTemplate keeps them, which is
 // the order they are processed and set in, draw by draw; what a block entity saves once it has read
 // the tag its block carries; the entities as the tags they are made of. A template is named by its
-// row (proto::gen::worldgen::tpl::kTemplates), which the tables of whoever places it hold.
+// row (proto::gen::worldgen::tpl::kTemplates), which the tables of whoever places it hold. What of a file
+// has the same form (worldgen/template_view.hpp).
 #pragma once
 
 #include <string>
@@ -35,8 +36,6 @@ struct TemplateSettings {
     bool known_shape = false;
     // finalizeEntities: a mob of the template is made as one that spawns (Mob.finalizeSpawn).
     bool finalize_entities = false;
-    // A jigsaw block stays one, with what its tag says of it. (In a chunk that is made none does, and nothing reads the tag.)
-    bool keep_jigsaws = false;
     // setRandom: the source a palette and a processor draw from. None: one made of the place asked
     // about - the template's for its palette, a block's for what becomes of it.
     FeatureRandom* random = nullptr;
@@ -63,11 +62,11 @@ struct TemplateSettings {
     }
 };
 
+struct TemplateView;  // worldgen/template_view.hpp
+
 // StructureTemplate.getSize
 Pos template_size(u32 id);
 // (Their names: worldgen/names.hpp.)
-// A word of the template tables (the name of a jigsaw, of a pool), by its number; 0xFFFF: no template says it.
-u16 template_word(std::string_view word);
 
 // A template as the game holds one once it is loaded (StructureTemplate), out of whatever it came from - a file (a pack's, the
 // world's own: server/templates.hpp), the jar's tables, the world itself -: what is placed in the live world
@@ -90,20 +89,38 @@ struct LooseTemplate {
     std::vector<Entity> entities;
 };
 void take_template(u32 id, LooseTemplate& out);
+// What a template says of an entity, taken apart: the entries of its tag but for where it stands and how it is turned, for its
+// UUID and for who rides on it.
+struct TemplateEntity {
+    base::ByteBuf entries;
+    std::string id;
+    float yaw = 0.0f, pitch = 0.0f;
+    bool hangs = false;  // it says which block it hangs at (block_pos)
+    bool bonus = false;  // it was saved with the bonus of a mob that has spawned (SpawnedBy::has_bonus)
+};
+bool read_template_entity(const LooseTemplate::Entity& e, TemplateEntity& out);  // false: it is none
+// "blockEntity instanceof RandomizableContainer": a block entity that draws a seed for its loot as a template is placed.
+bool draws_loot(u32 block_entity_type);
 // StructureTemplate.placeEntities, of one of them: the tag it is made of where the template lies at `position`, turned and
 // mirrored so - appended to `tag` - and in which block it is then (`block`), and where it stands (`at`). False: it is none.
 bool template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirror, u32 rotation, Pos pivot, base::ByteBuf& tag,
                          Pos& block, double at[3]);
 // A jigsaw block of a template, as StructureTemplate.JigsawBlockInfo has it: where it is, its state
-// (which way it looks and where its top is), its name, the name it looks for and the pool it draws
-// from - words of the template tables, compared and looked up by number - whether what joins it may
+// (which way it looks and where its top is), its name and the name it looks for - as hashes, and as they
+// are written: two templates of packs know nothing of each other's words -, the pool it draws from, a word of
+// the template tables (0xFFFF: none of a pool, and of nothing that stands for one), whether what joins it may
 // be turned about it, and its priorities.
 struct TemplateJigsaw {
-    Pos pos;
-    u16 state;
-    u16 name, target, pool;
-    bool rollable;
-    i32 placement_priority, selection_priority;
+    struct Words {
+        std::string_view name, target;
+    };
+    Pos pos{0, 0, 0};
+    u16 state = 0;
+    u16 pool = 0xFFFF;
+    bool rollable = false;
+    i32 placement_priority = 0, selection_priority = 0;
+    u32 name = 0, target = 0;
+    const Words* words = nullptr;  // null: it has no name, and whatever looks its way may take it
 };
 // StructureTemplate.getJigsaws(position, rotation): the jigsaws of a template that lies there, turned
 // so, in the template's order - added to `out`.
@@ -123,6 +140,7 @@ class TemplatePlacer {
     // StructureTemplate.placeInWorld: the template `id` at `position`, its blocks set with `flags`.
     // `random` is what a container's seed is drawn from. False: nothing of it was placed.
     bool place(u32 id, Pos position, const TemplateSettings& settings, FeatureRandom& random, u32 flags);
+    bool place(const TemplateView& of, Pos position, const TemplateSettings& settings, FeatureRandom& random, u32 flags);
 
     // StructureTemplate.filterBlocks(position, settings, Blocks.STRUCTURE_BLOCK), as far as
     // TemplateStructurePiece reads it: the template's structure blocks that mark a place

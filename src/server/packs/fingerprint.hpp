@@ -6,6 +6,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include "server/packs/reading.hpp"
 
@@ -13,7 +14,7 @@ namespace server::packs {
 
 // Of the kinds that a world is made of (Kind::refuses) and that are read here: which entries there are, what the packs' files say
 // - their bytes, so one that is written otherwise and says the same is another -, and what is in the tags that those kinds go by.
-// "": it is the jar's, all of it.
-std::string fingerprint(const Reading& r);
+// `r`: null where no pack is on; `more`: what else goes into it (Once::made_of). "": it is the jar's, all of it.
+std::string fingerprint(const Reading* r, std::string_view more);
 
 }  // namespace server::packs

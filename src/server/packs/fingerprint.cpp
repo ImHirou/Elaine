@@ -19,11 +19,9 @@ struct Hash {
     }
 };
 
-}  // namespace
-
-std::string fingerprint(const Reading& r) {
+// Whether there is anything of theirs.
+bool add_files(const Reading& r, Hash& hash) {
     constexpr std::string_view kTags = "tags/worldgen";
-    Hash hash;
     bool any = false;
     std::string bytes, why;
     for (const Kind& kind : kinds()) {
@@ -51,7 +49,16 @@ std::string fingerprint(const Reading& r) {
                 hash.add(space), hash.add(path), hash.add(bytes);
             }
         });
-    if (!any) return {};
+    return any;
+}
+
+}  // namespace
+
+std::string fingerprint(const Reading* of, std::string_view more) {
+    Hash hash;
+    const bool any = of && add_files(*of, hash);
+    if (!more.empty()) hash.add(more);
+    if (!any && more.empty()) return {};
     char text[17];
     std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(hash.is));
     return text;

@@ -11,17 +11,22 @@
 // height. What is left for a chunk's decoration is to place each piece's element where the start
 // put it (PoolElementStructurePiece.postProcess).
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 
+#include "base/log.hpp"
 #include "worldgen/beard.hpp"
 #include "worldgen/place.hpp"
 #include "worldgen/placing.hpp"
 #include "worldgen/samples.hpp"
 #include "worldgen/template.hpp"
+#include "worldgen/template_view.hpp"
 
 #include PROTO_GEN_WORLDGEN_HPP
 #include PROTO_GEN_WORLDGEN_JIGSAW_HPP
@@ -45,7 +50,10 @@ struct Junction {
 };
 
 constexpr i32 kUnset = INT32_MIN;
-constexpr u16 kNoName = 0xFFFF;  // (the jigsaw FeaturePoolElement makes has no name: any jigsaw that looks its way takes it)
+constexpr u16 kNoPool = 0xFFFF;  // a word that is no pool's, a row there is none of
+// So many pieces a start at the most: as many as a Start counts. (Vanilla has no end but a pool's own. Of the packs looked at one
+// has starts of twenty thousand.)
+constexpr usize kMostPieces = 0xFFFF;
 
 u32 front(u16 jigsaw_state) { return jg::kFront[jigsaw_state - jg::kJigsawFirst]; }
 u32 top(u16 jigsaw_state) { return jg::kTop[jigsaw_state - jg::kJigsawFirst]; }
@@ -101,7 +109,8 @@ void element_jigsaws(u32 element, Pos at, u32 rotation, StartRandom& random, std
             return;
         case ElementType::kFeature:
             // One that looks down, at the feature's place: what looks up at it from below takes it.
-            out.push_back({at, jg::kJigsawDownSouth, kNoName, jg::kEmptyName, jg::kEmptyName, true, 0, 0});
+            // (It has no name. What it looks for itself is asked by nobody: the pool it draws from is the empty one.)
+            out.push_back({.pos = at, .state = jg::kJigsawDownSouth, .pool = jg::kEmptyName, .rollable = true});
             return;
         default: return;
     }
@@ -111,7 +120,7 @@ void element_jigsaws(u32 element, Pos at, u32 rotation, StartRandom& random, std
 bool can_attach(const TemplateJigsaw& source, const TemplateJigsaw& target) {
     if (front(source.state) != world::opposite(front(target.state))) return false;
     if (!source.rollable && top(source.state) != top(target.state)) return false;
-    return target.name == kNoName || source.target == target.name;
+    return !target.words || (source.target == target.name && source.words && source.words->target == target.words->name);
 }
 
 // The room there is for pieces: a box, less the boxes of what was set into it. (Shapes.joinIsNotEmpty
@@ -151,7 +160,7 @@ struct Placer {
     };
     // SequencedPriorityIterator: the pieces whose jigsaws are still to be followed - those of the
     // highest placement priority first, and of one priority in the order they were added.
-    std::map<i32, std::vector<State>, std::greater<i32>> placing;
+    std::map<i32, std::deque<State>, std::greater<i32>> placing;
     std::vector<TemplateJigsaw> source_jigsaws, target_jigsaws;
     std::vector<u16> targets;
 
@@ -187,11 +196,38 @@ struct Placer {
     }
 
     const jg::Pool* pool_of(u16 word) const {
-        if (word == kNoName) return nullptr;
+        if (word == kNoPool) return nullptr;
         for (const auto& [alias, row] : aliases)
-            if (alias == word) return row == 0xFFFF ? nullptr : &jg::kPools[row];
+            if (alias == word) return row == kNoPool ? nullptr : &jg::kPools[row];
         const u16 row = jg::kPoolOfName[word];
-        return row == 0xFFFF ? nullptr : &jg::kPools[row];
+        return row == kNoPool ? nullptr : &jg::kPools[row];
+    }
+    // "startPool.unwrapKey().flatMap(key -> pools.getOptional(poolAliasLookup.lookup(key))).orElse(startPool.value())"
+    const jg::Pool& start_pool() const {
+        const jg::Pool& own = jg::kPools[structure.start_pool];
+        for (const auto& [alias, row] : aliases)
+            if (tpl_name(alias) == own.name) return row == kNoPool ? own : jg::kPools[row];
+        return own;
+    }
+    static std::string_view tpl_name(u16 word) { return proto::gen::worldgen::tpl::kNames[word]; }
+
+    // StructureTemplatePool.getMaxSize: the tallest of its elements but the empty one. The tables know it of the jar's; where
+    // packs have templates it is worked out once, when it is first asked for.
+    static i32 max_size(const jg::Pool& pool) {
+        if (LIKELY(!pack_templates)) return pool.max_size;
+        std::atomic<i32>& known = pack_templates->pool_size(static_cast<u32>(&pool - jg::kPools.data()));
+        i32 most = known.load(std::memory_order_relaxed);
+        if (LIKELY(most != PackTemplates::kUnknown)) return most;
+        most = 0;
+        u32 last = ~0u;  // (as often as it weighs, one behind the other)
+        for (u32 i = pool.first; i < pool.first + pool.count; ++i) {
+            const u32 element = jg::kPoolElements[i];
+            if (element == std::exchange(last, element) || jg::kElements[element].type == ElementType::kEmpty) continue;
+            const Box box = element_box(element, Pos{0, 0, 0}, kRotationNone);
+            most = std::max(most, box.y1 - box.y0 + 1);
+        }
+        known.store(most, std::memory_order_relaxed);
+        return most;
     }
     static bool usable(const jg::Pool* pool) { return pool && (pool->count != 0 || pool == &jg::kPools[jg::kEmptyPool]); }
 
@@ -205,6 +241,7 @@ struct Placer {
     // JigsawPlacement.Placer.tryPlacingChildren: for every jigsaw of the piece, the first element of
     // its pool - then of the pool's fallback - that, turned some way, has a jigsaw to match and room.
     void try_placing_children(u32 source_index, u32 context_room, i32 depth) {
+        if (UNLIKELY(pieces.size() == kMostPieces)) return;
         const u32 source_element = pieces[source_index].element;
         const Pos source_at = pieces[source_index].at;
         const u32 source_rotation = pieces[source_index].rotation;
@@ -216,6 +253,7 @@ struct Placer {
         const std::vector<TemplateJigsaw> jigsaws =
             source_jigsaws;  // (the list is the thread's: what is placed below fills it anew)
         for (const TemplateJigsaw& sj : jigsaws) {
+            if (UNLIKELY(pieces.size() == kMostPieces)) return;
             const u32 direction = front(sj.state);
             const Pos target_jigsaw_at{sj.pos.x + world::kStepX[direction], sj.pos.y + world::kStepY[direction],
                                        sj.pos.z + world::kStepZ[direction]};
@@ -223,7 +261,7 @@ struct Placer {
             i32 base_height_here = kUnset;
             const jg::Pool* const pool = pool_of(sj.pool);
             if (!usable(pool)) continue;
-            const jg::Pool* const fallback = pool->fallback == 0xFFFF ? nullptr : &jg::kPools[pool->fallback];
+            const jg::Pool* const fallback = pool->fallback == kNoPool ? nullptr : &jg::kPools[pool->fallback];
             if (!usable(fallback)) continue;
             u32 room = context_room;
             if (source_box.contains(target_jigsaw_at.x, target_jigsaw_at.y, target_jigsaw_at.z)) {
@@ -259,8 +297,8 @@ struct Placer {
                                 continue;
                             const jg::Pool* const child = pool_of(tj.pool);
                             if (!child) continue;
-                            const i32 fallback_size = child->fallback == 0xFFFF ? 0 : jg::kPools[child->fallback].max_size;
-                            expand_to = std::max(expand_to, std::max(child->max_size, fallback_size));
+                            const i32 fallback_size = child->fallback == kNoPool ? 0 : max_size(jg::kPools[child->fallback]);
+                            expand_to = std::max(expand_to, std::max(max_size(*child), fallback_size));
                         }
                     }
                     for (const TemplateJigsaw& tj : target_jigsaws) {
@@ -320,21 +358,23 @@ struct Placer {
 
 // JigsawPlacement.addPieces, from the place `start` on: the pieces, into `placer`. False: the structure has no place there - and
 // where ctx asks for no more than that (point_only), that is all that is found out.
-bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, base::BitView biomes, Pos start, Placer& placer) {
+// `start_name`: startJigsawName; null: it is not said.
+bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, const std::string_view* start_name,
+                base::BitView biomes, Pos start, Placer& placer) {
+    placer.resolve_aliases(start);                              // (JigsawStructure.findGenerationPoint: ahead of it all)
     const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
-    const jg::Pool& pool = jg::kPools[j.start_pool];
+    const jg::Pool& pool = placer.start_pool();
     if (pool.count == 0) return false;
     const u32 element =
         jg::kPoolElements[pool.first + static_cast<u32>(random.next_int(static_cast<i32>(pool.count)))];  // getRandomTemplate
     if (jg::kElements[element].type == ElementType::kEmpty) return false;
-    placer.resolve_aliases(start);
     // (getRandomNamedJigsaw: the start is set so that its jigsaw of that name comes to lie at the place asked for.)
     Pos anchored = start;
-    if (j.start_jigsaw != 0xFFFF) {
+    if (start_name) {
         element_jigsaws(element, start, rotation, random, placer.source_jigsaws);
         bool found = false;
         for (const TemplateJigsaw& jigsaw : placer.source_jigsaws)
-            if (jigsaw.name == j.start_jigsaw) {
+            if (jigsaw.words && jigsaw.words->name == *start_name) {  // "targetJigsawId.equals(jigsaw.name())"
                 anchored = jigsaw.pos;
                 found = true;
                 break;
@@ -377,7 +417,7 @@ bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, 
         while (!placer.placing.empty()) {
             auto first = placer.placing.begin();
             const Placer::State state = first->second.front();
-            first->second.erase(first->second.begin());
+            first->second.pop_front();
             if (first->second.empty()) placer.placing.erase(first);
             placer.try_placing_children(state.piece, state.room, state.depth);
         }
@@ -396,8 +436,15 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
                        : j.start_low == j.start_high ? j.start_low
                                                      : random.next_int(j.start_high - j.start_low + 1) + j.start_low;
     Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, {}};
-    if (!add_pieces(ctx, random, j, ctx.placements.biomes(structure), {ctx.cx * 16, height, ctx.cz * 16}, placer)) return false;
+    const bool named = j.start_jigsaw != 0xFFFF;
+    const std::string_view start_name = named ? Placer::tpl_name(j.start_jigsaw) : std::string_view();
+    if (!add_pieces(ctx, random, j, named ? &start_name : nullptr, ctx.placements.biomes(structure),
+                    {ctx.cx * 16, height, ctx.cz * 16}, placer))
+        return false;
     if (ctx.point_only) return true;
+    if (static std::atomic<bool> said; UNLIKELY(placer.pieces.size() == kMostPieces) && !said.exchange(true))
+        LOG_WARN("The structure %.*s in the chunk %d, %d has more than %zu pieces, and ends there (this is said once)",
+                 static_cast<int>(s.name.size()), s.name.data(), ctx.cx, ctx.cz, kMostPieces);
 
     std::vector<Piece> pieces(placer.pieces.size());
     std::vector<Junction> junctions;
@@ -437,7 +484,9 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog,
     switch (e.type) {
         case ElementType::kEmpty: return true;
         case ElementType::kFeature: {
-            // FeaturePoolElement: the placed feature, at the element's place.
+            // FeaturePoolElement: the placed feature, at the element's place. (0xFFFF: one that a pack has and nobody reads yet. Its
+            // structure starts nowhere by itself; `/place` leaves it out.)
+            if (e.a == 0xFFFF) return true;
             if (p.once && (at.x >> 4 != p.region.center_x() || at.z >> 4 != p.region.center_z())) return true;
             Decorator decorator(p.region, p.work);
             return decorator.place(e.a, p.random, at, nullptr);
@@ -461,7 +510,6 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog,
     s.waterlog = e.liquid == 0 ? waterlog : e.liquid == 1;
     const bool legacy = e.type == ElementType::kLegacySingle;
     if (!legacy) s.add(ft::piece::kIgnoreStructureBlock);
-    s.keep_jigsaws = keep_jigsaws;
     if (!keep_jigsaws) s.add(ft::Processor{ft::ProcessorOp::kJigsawReplacement, 0.0f, 0, 0, 0});
     s.add(ft::ProcessorList{e.processors, e.processor_count});
     if (!e.rigid) s.add(ft::Processor{ft::ProcessorOp::kGravity, 0.0f, world::heightmap::kWorldSurfaceWg, 0, 0, -1});
@@ -496,21 +544,17 @@ bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 m
     const StructurePlacements none(in.world, 0);
     StartsBuilder unused;
     StartContext ctx{in.world, none, climate, column, at.x >> 4, at.z >> 4, unused, false, true, in.ground};
-    // "Optional.of(target)": the jigsaw the start is set by. (A name no jigsaw of any template has is found at none.)
-    u16 name = template_word(target);
-    if (name == 0xFFFF) name = 0xFFFE;
     // "maxDepth, position, false, Optional.empty(), new MaxDistance(128), PoolAliasLookup.EMPTY, DEFAULT_DIMENSION_PADDING,
     // DEFAULT_LIQUID_SETTINGS": no expansion, no heightmap, no padding, and water stays in what is put into it.
     jg::Structure ask{};
     ask.start_pool = static_cast<u16>(pool);
-    ask.start_jigsaw = name;
     ask.max_depth = max_depth;
     ask.max_horizontal = ask.max_vertical = 128;
     ask.waterlog = true;
     StartRandom random{LegacyRandom(0)};
     random.set_large_feature_seed(in.world.seed(), ctx.cx, ctx.cz);  // Structure.GenerationContext.makeRandom
     Placer placer{ctx, random, ask, {}, {}, {}, {}, {}, {}, {}};
-    if (!add_pieces(ctx, random, ask, {}, at, placer)) return false;
+    if (!add_pieces(ctx, random, ask, &target, {}, at, placer)) return false;  // "Optional.of(target)"
     if (max_depth <= 0) return true;  // "pieces.add(centerPiece); if (maxDepth > 0) { ... }": not even the first is built
     for (const Made& made : placer.pieces) out.push_back({made.element, made.at, made.rotation, made.box});
     return true;

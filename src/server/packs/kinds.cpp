@@ -12,6 +12,7 @@
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/read/spawns.hpp"
+#include "server/packs/read/template_rows.hpp"
 #include "server/packs/resources.hpp"
 
 namespace server::packs {
@@ -181,6 +182,7 @@ void read_kinds(const Reading& r, Once& out) {
     if (!r.files.may().over()) lay_spawns(r, out);
     if (out.sounds) out.sounds->put(out.rows);
     if (out.spawns) out.spawns->put(out.rows);
+    if (!r.files.may().over()) template_rows_of(r, out).put(out);
 }
 
 }  // namespace server::packs

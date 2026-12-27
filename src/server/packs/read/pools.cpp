@@ -5,7 +5,7 @@
 #include <utility>
 
 #include "server/packs/kinds.hpp"
-#include "worldgen/template.hpp"
+#include "worldgen/template_view.hpp"
 
 #include PROTO_GEN_WORLDGEN_HPP
 
@@ -52,6 +52,7 @@ Pools::Pools(const Reading& r, WorldRows& rows, Once& out)
     : r_(r),
       rows_(rows),
       out_(out),
+      templates_(template_rows_of(r, out)),
       pools_(of_the_program(jg::kPools)),
       elements_(of_the_program(jg::kElements)),
       children_(of_the_program(jg::kChildren)),
@@ -60,19 +61,11 @@ Pools::Pools(const Reading& r, WorldRows& rows, Once& out)
       aliases_(of_the_program(jg::kAliases)),
       alias_groups_(of_the_program(jg::kAliasGroups)),
       alias_entries_(of_the_program(jg::kAliasEntries)),
-      template_rows_(of_the_program(tpl::kTemplates)),
       lacks_(elements_.size()) {
     for (u32 i = 0; i < pools_.size(); ++i) named_.emplace(pools_[i].name, static_cast<u16>(i));
-    for (u32 i = 0; i < tpl::kNames.size(); ++i) words_.emplace(tpl::kNames[i], static_cast<u16>(i));
-    for (u32 i = 0; i < template_rows_.size(); ++i) templates_.emplace(template_rows_[i].name, static_cast<u16>(i));
 }
 
 void Pools::done() {
-    // The pool a word of the templates is the name of: of packs' as well.
-    std::vector<u16> of_name(tpl::kNames.size(), kNoPool);
-    for (u32 i = 0; i < of_name.size(); ++i)
-        if (const auto at = named_.find(tpl::kNames[i]); at != named_.end()) of_name[i] = at->second;
-    out_.rows.take(jg::kPoolOfName, std::move(of_name));
     out_.rows.take(jg::kPools, std::move(pools_));
     out_.rows.take(jg::kElements, std::move(elements_));
     out_.rows.take(jg::kChildren, std::move(children_));
@@ -81,13 +74,8 @@ void Pools::done() {
     out_.rows.take(jg::kAliases, std::move(aliases_));
     out_.rows.take(jg::kAliasGroups, std::move(alias_groups_));
     out_.rows.take(jg::kAliasEntries, std::move(alias_entries_));
-    out_.rows.take(tpl::kTemplates, std::move(template_rows_));
 }
 
-u16 Pools::word(std::string_view id) const {
-    const auto at = words_.find(id);
-    return at != words_.end() ? at->second : kNoWord;
-}
 u16 Pools::row_named(std::string_view id) const {
     const auto at = named_.find(id);
     return at != named_.end() ? at->second : kNoPool;
@@ -141,8 +129,8 @@ void Pools::pool(Record& in, u16 row) {
                         for (u32 i = e.a; i < u32{e.a} + e.children; ++i) most = std::max(most, self(self, children_[i]));
                         return most;
                     }
-                    default: {  // (one of no size has a box from -1 to 0)
-                        const i32 size = template_rows_[e.a].size_y;
+                    default: {  // (one of no size has a box from -1 to 0. Of a pack's it is asked once it is read: jigsaw.cpp)
+                        const i32 size = templates_.at(e.a).size_y;
                         return (size > 0 ? size - 1 : 1) + 1;
                     }
                 }
@@ -183,23 +171,6 @@ u16 Pools::pool_of(Record& in, std::string_view key) {
 
 // ---------------------------------------------------------------------------- elements
 
-u16 Pools::template_of(Record& in, const std::string& id, std::string& lacks) {
-    const usize colon = id.find(':');
-    const std::string path = "structure/" + id.substr(colon + 1) + ".nbt";
-    const std::span<const Resources::Resource> stack = r_.files.stack(id.substr(0, colon), path);
-    const auto known = templates_.find(id);
-    // (StructureTemplateManager.getOrCreate: of a name there is none of an empty one is handed out.)
-    if (!stack.empty() && !r_.files.own(stack.back())) lacks = "the template " + id + " of a data pack";
-    if (known != templates_.end()) return known->second;
-    if (template_rows_.size() >= 0xFFFF || !r_.files.may().keep(sizeof(tpl::Template) + id.size() * 2))
-        return in.no("there are more templates than there may be of all packs"), 0;
-    const std::span<const char> name = out_.rows.hold(std::vector<char>(id.begin(), id.end()));
-    const std::string_view its(name.data(), name.size());
-    templates_.emplace(its, static_cast<u16>(template_rows_.size()));
-    template_rows_.push_back({its, 0, 0, 0, 0, 0, 0, 0, 0});
-    return static_cast<u16>(template_rows_.size() - 1);
-}
-
 // PlacedFeature.CODEC: the program has those that its own features and biomes come to, by their names.
 u16 Pools::feature_of(Record& in, std::string& lacks) {
     const Record::Both at = in.look("feature");
@@ -208,7 +179,7 @@ u16 Pools::feature_of(Record& in, std::string& lacks) {
     if (!Record::is_id(at.json, id)) {
         if (!Record::is_record(at.json)) return in.no("No placed feature"), 0;
         lacks = "a placed feature that is written out in a pool";
-        return 0;
+        return kNoFeature;
     }
     const usize colon = id.find(':');
     const std::span<const Resources::Resource> stack =
@@ -219,7 +190,7 @@ u16 Pools::feature_of(Record& in, std::string& lacks) {
     if (stack.empty() && row != ft::kPlacedNames.end() && !kind_named("worldgen/placed_feature")->read())
         return static_cast<u16>(row - ft::kPlacedNames.begin());
     if (stack.empty()) return in.no("Failed to get element ResourceKey[minecraft:worldgen/placed_feature / " + id + "]"), 0;
-    if (!r_.files.own(stack.back()) || row == ft::kPlacedNames.end()) return lacks = "the placed feature " + id, u16{0};
+    if (!r_.files.own(stack.back()) || row == ft::kPlacedNames.end()) return lacks = "the placed feature " + id, kNoFeature;
     return static_cast<u16>(row - ft::kPlacedNames.begin());
 }
 
@@ -258,7 +229,7 @@ u16 Pools::element(Record& in, const bool* rigid, std::string& lacks, u32 deep) 
         if (!in.good()) return 0;
         lacks = std::exchange(rows_.lacks, {});
         row.processors = list.first, row.processor_count = list.count;
-        row.a = template_of(in, location, lacks);
+        row.a = templates_.row(in, location);
     } else if (kind == "feature_pool_element") {
         row.type = jg::ElementType::kFeature;
         row.a = feature_of(in, lacks);
@@ -311,7 +282,7 @@ void Pools::alias(Record& in, std::vector<jg::Alias>& out, u32 deep, std::set<u1
     };
     if (kind == "direct") {
         const std::string name = in.id("alias"), to = in.id("target");
-        if (in.good()) out.push_back({jg::AliasKind::kDirect, word(name), target(to), 0, 0});
+        if (in.good()) out.push_back({jg::AliasKind::kDirect, templates_.word(in, name), target(to), 0, 0});
     } else if (kind == "random" || kind == "random_group") {
         const bool group = kind == "random_group";
         const std::string name = group ? std::string() : in.id("alias");
@@ -335,14 +306,16 @@ void Pools::alias(Record& in, std::vector<jg::Alias>& out, u32 deep, std::set<u1
         i32 total = 0;
         for (usize i = 0; i < entries.size(); ++i) entries[i].weight = weights[i], total += weights[i];
         const u16 first = append_rows(in, r_.files.may(), alias_entries_, std::span<const jg::AliasEntry>(entries), kSame);
-        out.push_back({group ? jg::AliasKind::kRandomGroup : jg::AliasKind::kRandom, group ? kNoWord : word(name), first,
-                       static_cast<u16>(entries.size()), total});
+        out.push_back({group ? jg::AliasKind::kRandomGroup : jg::AliasKind::kRandom,
+                       group ? u16{0xFFFE} : templates_.word(in, name), first, static_cast<u16>(entries.size()), total});
     } else {
         in.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:worldgen/pool_alias_binding]: " + type);
     }
 }
 
-std::string Pools::lacks_from(u16 start, const std::set<u16>& targets) const {
+std::string Pools::lacks_from(u16 start, const std::set<u16>& targets) {
+    // (Where nothing lacks anything nobody has to know where a jigsaw leads: no template is read for it.)
+    if (std::ranges::all_of(lacks_, [](const std::string& s) { return s.empty(); })) return {};
     std::vector<u16> open{start};
     open.insert(open.end(), targets.begin(), targets.end());
     std::vector<bool> been(pools_.size());
@@ -356,15 +329,7 @@ std::string Pools::lacks_from(u16 start, const std::set<u16>& targets) const {
         if (e.type == jg::ElementType::kList)
             for (u32 i = e.a; i < u32{e.a} + e.children; ++i) self(self, children_[i]);
         if (e.type != jg::ElementType::kSingle && e.type != jg::ElementType::kLegacySingle) return;
-        const tpl::Template& t = template_rows_[e.a];
-        if (t.palettes == 0) return;
-        const tpl::Palette& palette = tpl::kPalettes[t.palette];
-        const tpl::Block* const blocks = reinterpret_cast<const tpl::Block*>(tpl::kBlockBytes.data()) + palette.first;
-        for (u32 i = 0; i < palette.count; ++i) {
-            if (blocks[i].tag == 0) continue;
-            const tpl::Tag& tag = tpl::kTags[t.tag + blocks[i].tag - 1u];
-            if (tag.kind == tpl::TagKind::kJigsaw) want(row_named(tpl::kNames[tpl::kJigsaws[tag.jigsaw].pool]));
-        }
+        for (const std::string& pool : templates_.pools_in(e.a)) want(row_named(pool));
     };
     while (!open.empty() && lacks.empty()) {
         const u16 row = open.back();
@@ -384,7 +349,7 @@ u16 Pools::structure(Record& in, bool bends, std::string& lacks) {
     jg::Structure row{};
     row.start_pool = pool_of(in, "start_pool");
     row.start_jigsaw = 0xFFFF;
-    if (in.has("start_jigsaw_name")) row.start_jigsaw = word(in.id("start_jigsaw_name"));
+    if (in.has("start_jigsaw_name")) row.start_jigsaw = templates_.word(in, in.id("start_jigsaw_name"));
     row.max_depth = in.whole("size", 0, 20);
     if (const Record::Both at = in.look("start_height"); !at.json) {
         in.no("No key start_height");

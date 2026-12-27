@@ -100,7 +100,8 @@ void Game::Land::suggest(const cmd::Registry::Asked& asked, Templates& templates
             for (u32 i = 0; i < worldgen::named_feature_count(); ++i) offer(worldgen::named_feature(i));
             break;
         case cmd::Type::kTemplatePool:
-            for (u32 i = 0; i < worldgen::pool_count(); ++i) offer(worldgen::pool_name(i));
+            for (u32 i = 0; i < worldgen::pool_count(); ++i)
+                if (const std::string_view name = worldgen::pool_name(i); !name.empty()) offer(name);  // (else: written out in a file)
             break;
         case cmd::Type::kStructureKey:
             for (u32 i = 0; i < worldgen::structure_count(); ++i) offer(worldgen::structure_name(i));

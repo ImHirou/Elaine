@@ -282,7 +282,7 @@ TEST_F(PackTold, WhoeverComesBehindAReloadIsToldItsTags) {
     told({"a"});
     ConfigBurst login;
     EXPECT_FALSE(login.look());
-    login.open(made.told, 256);
+    login.open(made.told, 256, {});
     Library library;
     const std::shared_ptr<const ConfigBurst::Told> first = login.made(library, err);
     ASSERT_TRUE(first) << err;
@@ -293,7 +293,7 @@ TEST_F(PackTold, WhoeverComesBehindAReloadIsToldItsTags) {
     library.parts.tags = 7;
     library.tags = std::make_shared<const proto::Tags>(
         std::vector<proto::Tags::Registry>{{"minecraft:item", {{"x:mine", {5, 3}}, {"x:none", {}}}}});
-    login.open(made.told, -1);
+    login.open(made.told, -1, {});
     const std::shared_ptr<const ConfigBurst::Told> second = login.made(library, err), plain = login.made(Library(), err);
     ASSERT_TRUE(second && plain) << err;
     EXPECT_EQ(second->tags, 7u);

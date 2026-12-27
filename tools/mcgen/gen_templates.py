@@ -294,7 +294,7 @@ class TemplateBlob:
         out = [hdr, f"""
 // The structure templates of the game (tools/mcgen/gen_templates.py), as it holds them
 // once they are loaded: made of worldgen/templates.bin, which `mcgen.py worldgen` writes of the
-// jar's data/minecraft/structure/, and of those files. Included by src/worldgen/template.cpp only.
+// jar's data/minecraft/structure/, and of those files. Included by src/worldgen/template_view.hpp only.
 
 #include <string_view>
 
@@ -312,6 +312,8 @@ struct Template {{
     u32 entity;
     u16 entities;
     u16 tag;
+    // 0: all of that. Else it is a data pack's, and lies in the slot before this one of worldgen::pack_templates.
+    u32 slot = 0;
 }};
 // A palette: its blocks, kBlocks[first .. first + count), in the order they are kept, processed and set.
 struct Palette {{
@@ -334,7 +336,7 @@ struct Tag {{
     bool draws, keeps;
     u16 name;
     u32 bytes, len;
-    u16 jigsaw;
+    u32 jigsaw;
 }};
 // A jigsaw block, as the game reads its tag (StructureTemplate.JigsawBlockInfo): its name, the name
 // it looks for and the pool it draws from (kNames), whether what joins it may be turned about it
@@ -690,11 +692,16 @@ struct Processor {
     u16 rules, rule_count;
     i32 number = 0;
 };
+enum class Gives : u8 { kNoMore, kNothing, kData };
 struct ProcessorRule {
     u16 input, location;  // kRules: of the block that would be placed, of the block that is there
     u16 output_state;
     u16 loot_table;  // kLootTables: what AppendLoot gives the block entity (0: nothing)
     u16 position;    // 0: anywhere; or one more than a row of kPositionTests
+    // What else it may do to what the block entity is to read, which no rule of the game does: Clear leaves nothing of it,
+    // AppendStatic merges `data` into it - the entries of a compound, but for those that a block entity says itself.
+    Gives gives = Gives::kNoMore;
+    std::string_view data{};
 };
 // AxisAlignedLinearPosTest: a draw against a chance that goes from min_chance to max_chance as the block is
 // from min_dist to max_dist blocks along the axis (0 x, 1 y, 2 z) from the place its structure refers to. LinearPosTest (3): from

@@ -275,6 +275,7 @@ set(MC_GAME_SOURCES
   src/server/blocks/trees.cpp
   src/server/structures.cpp
   src/server/templates.cpp
+  src/server/loaded_template.cpp
   src/server/tests/registry.cpp
   src/server/tests/plan.cpp
   src/server/tests/instance.cpp
