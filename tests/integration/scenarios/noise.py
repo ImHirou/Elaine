@@ -40,16 +40,25 @@ NOISE_WHOLE = {**{f"minecraft/worldgen/carver/{name}.json": NOISE_NEVER for name
                   for name in ("amethyst_geode", "lake_lava_underground", "lake_lava_surface", "monster_room", "monster_room_deep")}}
 
 
-def _noise_world(w: _PacksWorld, files: dict, **args) -> Client:
+def _noise_joined(srv: Server) -> tuple[Client, tuple]:
+    """Alice in the world, and the block she stands in. (The world runs: what flows, grows and falls in it comes when it likes.)"""
+    a = srv.client()
+    a.ignore = {"light_update"}
+    at = join(a, "Alice")["teleport"]["pos"]
+    a.send("player_loaded")
+    hears(4, a)
+    return a, tuple(math.floor(v) for v in at)
+
+
+def _noise_world(w: _PacksWorld, files: dict, **args) -> tuple[Client, tuple]:
     _ground_pack(w.path, "p", files)
-    return _packs_op(w.start(**{**NOISE_TERRAIN, **args}))
+    return _noise_joined(w.start(**{**NOISE_TERRAIN, **args}))
 
 
-def _noise_near(a: Client, reach: int = 1) -> list:
-    """The chunks about the player, there."""
-    x, _, z = (math.floor(v) for v in a.pos)
-    near = [((x >> 4) + dx, (z >> 4) + dz) for dx in range(-reach, reach + 1) for dz in range(-reach, reach + 1)]
-    let(a, lambda: all(c in a.chunks for c in near), ticks=2000)
+def _noise_near(a: Client, at: tuple, reach: int = 1) -> list:
+    """The chunks about a place, there."""
+    near = [((at[0] >> 4) + dx, (at[2] >> 4) + dz) for dx in range(-reach, reach + 1) for dz in range(-reach, reach + 1)]
+    hears_until(lambda: all(c in a.chunks for c in near), a, what="the chunks about her came")
     return near
 
 
@@ -70,11 +79,10 @@ def noise_the_ground_is_what_a_pack_says():
              "x/worldgen/material_condition/on_top.json": NOISE_ON_TOP}
     air, tuff, lava, gold, bedrock = (mc.BLOCK[k] for k in ("kAir", "kTuff", "kLava", "kGoldBlock", "kBedrock"))
     with _PacksWorld() as w:
-        a = _noise_world(w, files, view_distance=3)
-        stands = tuple(math.floor(v) for v in a.pos)
+        a, stands = _noise_world(w, files, view_distance=3)
         assert a.block_at((stands[0], stands[1] - 1, stands[2])) == gold and a.block_at(stands) == air, stands
         heights = set()
-        for cx, cz in _noise_near(a):
+        for cx, cz in _noise_near(a, stands):
             for x, z in ((cx * 16 + 1, cz * 16 + 3), (cx * 16 + 9, cz * 16 + 12)):
                 column = _noise_column(a, x, z)
                 top = max(y for y, state in enumerate(column) if state not in (air, lava)) - 64
@@ -107,8 +115,8 @@ def noise_a_chunk_is_the_same_whoever_makes_it():
     seen, kinds = [], set()
     for workers in (1, 4):
         with _PacksWorld() as w:
-            a = _noise_world(w, files, worker_threads=workers, view_distance=3)
-            near = _noise_near(a)
+            a, stands = _noise_world(w, files, worker_threads=workers, view_distance=2)
+            near = _noise_near(a, stands)
             seen.append([a.block_at((cx * 16 + dx, y, cz * 16 + dz)) for cx, cz in near for dx in range(0, 16, 3) for dz in range(0, 16, 5)
                          for y in range(-64, 140)])
             kinds |= set(seen[-1])
@@ -120,15 +128,16 @@ def noise_a_chunk_is_the_same_whoever_makes_it():
 def noise_a_cave_is_where_a_biome_says():
     """What digs in a chunk is what its biome's carvers say: with those of the jar's biomes told to do nothing the ground is whole from the lowest
     layer to the top, and with one that a pack says anew there are hollows in it - where the pack's carver begins, and nowhere above."""
-    solid = _noise_settings(_noise_slope(100), _noise_if(NOISE_LOWEST, _noise_block("bedrock")))
+    # (With a sea under the world: else what is dug beneath it would be full of water.)
+    solid = _noise_settings(_noise_slope(100), _noise_if(NOISE_LOWEST, _noise_block("bedrock")), sea_level=-64)
     files = {**NOISE_WHOLE, "minecraft/worldgen/noise_settings/overworld.json": solid}
     always = {**NOISE_NEVER, "probability": 1.0, "count": 3, "thickness": 3.0, "y": {"type": "uniform", "min_inclusive": {"absolute": 8}, "max_inclusive": {"absolute": 24}}}
     hollows = []
     for carver in (NOISE_NEVER, always):
         with _PacksWorld() as w:
-            a = _noise_world(w, {**files, "minecraft/worldgen/carver/cave.json": carver}, view_distance=3)
+            a, stands = _noise_world(w, {**files, "minecraft/worldgen/carver/cave.json": carver}, view_distance=3)
             open_at = set()
-            for cx, cz in _noise_near(a):
+            for cx, cz in _noise_near(a, stands):
                 for dx in range(0, 16, 3):
                     for dz in range(0, 16, 3):
                         open_at |= {y for y in range(-60, 60) if a.block_at((cx * 16 + dx, y, cz * 16 + dz)) in (mc.BLOCK["kAir"], mc.BLOCK["kCaveAir"])}
@@ -177,20 +186,21 @@ def noise_a_reload_leaves_the_ground_as_it_is():
     """A pack that says another ground, there since the world runs: behind `/reload` a chunk that nobody has seen is still made of what the server
     started with - a world is not made of two halves in the middle of a run -, and the next start makes the pack's, and says in the log that new
     chunks may not meet the old ones."""
-    gold = {"minecraft/worldgen/noise_settings/overworld.json": _noise_settings(_noise_slope(100), _noise_block("gold_block"))}
+    gold = {**NOISE_WHOLE, "minecraft/worldgen/noise_settings/overworld.json": _noise_settings(_noise_slope(100), _noise_block("gold_block"))}
     with _PacksWorld() as w:
-        a = _packs_op(w.start(**NOISE_TERRAIN))
+        a, _ = _noise_joined(w.start(**NOISE_TERRAIN))
         _ground_pack(w.path, "p", gold)
-        _ground_read(a)
-        a.ignore = {"light_update"}
+        w.srv.console("reload")
+        w.srv.console("datapack list available")    # (which is answered behind it, when a worker has read them)
+        w.srv.wait_log("no more data packs available")
         taken_to(w.srv, a, "Alice", 1608, 200, 1608, 2)
         there = _noise_column(a, 1608, 1608)
         assert mc.BLOCK["kDeepslate"] in there and mc.BLOCK["kGoldBlock"] not in there, there
         a.close()
         w.stop()
-        a = _packs_op(w.start(**NOISE_TERRAIN))
+        a, _ = _noise_joined(w.start(**NOISE_TERRAIN))
         assert "do not say of world generation what they said" in w.srv.read_log(), w.srv.read_log()[-3000:]
-        a.ignore = {"light_update"}
         taken_to(w.srv, a, "Alice", -1592, 200, 1608, 2)
         there = _noise_column(a, -1592, 1608)
-        assert there[:164] == [mc.BLOCK["kGoldBlock"]] * 164 and set(there[164:]) == {mc.BLOCK["kAir"]}, there[150:180]
+        assert there[:164] == [mc.BLOCK["kGoldBlock"]] * 164 and set(there[164:]) == {mc.BLOCK["kAir"]}, \
+            [(y - 64, state) for y, state in enumerate(there) if state != mc.BLOCK["kGoldBlock" if y < 164 else "kAir"]]
