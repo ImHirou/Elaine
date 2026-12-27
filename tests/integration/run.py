@@ -189,7 +189,7 @@ class Server:
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
         opts.update(args.pop("options", {}))
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
-        opts = {k: v for k, v in opts.items() if v is not None}     # (None: the server's own default)
+        opts = {k: v for k, v in opts.items() if v is not None}     # (None: the server's own default. True: a flag that has no value)
         self.tick = 1.0 / float(opts["tick-rate"])   # seconds a tick
         self.asks_ticks = opts.get("tick-on-ping") == "true"
         self.log = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False)
@@ -202,7 +202,7 @@ class Server:
         # would pass, and what was said would go with its log. (It means nothing to a build without them.)
         env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ}
         # stdin is the server's console: a pipe, so that a test can type on it.
-        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}" if v is None else f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
+        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}" if v is True else f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
                                      stdin=subprocess.PIPE, env=env, cwd=self.folder)
         deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
         pause = 0.002

@@ -67,7 +67,28 @@ class Finalizing {
             case et::kAllay:
             case et::kElderGuardian:
             case et::kIronGolem:
-            case et::kVillager: mob(); return true;
+            case et::kVillager:
+            // (...nor do those of these, whom a data pack's template may have.)
+            case et::kArmadillo:
+            case et::kBat:
+            case et::kBee:
+            case et::kBlaze:
+            case et::kBreeze:
+            case et::kCreaking:
+            case et::kCreeper:
+            case et::kEnderman:
+            case et::kEndermite:
+            case et::kGhast:
+            case et::kGiant:
+            case et::kGuardian:
+            case et::kHappyGhast:
+            case et::kMooshroom:
+            case et::kPufferfish:
+            case et::kSilverfish:
+            case et::kSniffer:
+            case et::kSnowGolem:
+            case et::kTadpole:
+            case et::kWither: mob(); return true;
             // Camel.finalizeSpawn has it stand since 53 ticks before now, so that it is done getting up: one that says nothing
             // stands since tick nought, and is so too. And what goes into a chunk in the making is saved there and then
             // (ProtoChunk.addEntity: entity.save), a camel as a tame one, whatever it was: "Tame" is isTamed(), which Camel
@@ -606,9 +627,20 @@ bool add_spawned(Region& region, u32 type, std::span<const u8> tag, Region::Pos 
         region.live_mobs()->emplace_back(tag.begin(), tag.end());
         return true;
     }
-    if (!mob || !finalize(place_in(region, at), type, tag, at, by, made)) {
+    if (!mob) {
         region.add_entity(at.x, at.z, tag);
-        return !mob;
+        return true;
+    }
+    if (!finalize(place_in(region, at), type, tag, at, by, made)) {
+        // Whatever the game itself makes of one of its class, when the chunk first ticks. (What that draws is the game's to draw
+        // then, and not the region's source: of what a chunk is by its seed this alone is not the same twice.)
+        nbt::Doc doc;
+        if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+        nbt::Writer w(made);
+        w.root(nbt::kCompound);
+        w.put_raw(doc.root().bytes().first(doc.root().bytes().size() - 1));  // (but for its end)
+        w.put_byte(kYetToSpawn, 1);
+        w.end_compound();
     }
     region.add_entity(at.x, at.z, {made.data, made.len});
     return true;

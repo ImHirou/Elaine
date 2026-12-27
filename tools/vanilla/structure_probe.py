@@ -8,7 +8,7 @@
     structure_probe.py ours <exe> <out.bin> <vanilla.json>                # src/worldgen, the same (build/<preset>/feature_dump)
     structure_probe.py diff <vanilla.json> <out.bin>
     structure_probe.py ported [-k WORD]... [--keep=DIR] <exe>             # vanilla with the ported structures only, src/worldgen, their diff
-    structure_probe.py ported --pack=PATH... [-k WORD]... <exe>           # ...of a world with those data packs: where their structures start
+    structure_probe.py ported --pack=PATH... [--per=N] [-k WORD]... <exe> # ...of a world with those data packs: where N of each of their structures start
     structure_probe.py attempts <exe> <vanilla.json>                      # what src/worldgen would try to start, chunk by chunk
     structure_probe.py window <exe> <vanilla.json> <x,z> [--radius=8]     # around a chunk that differs: src/worldgen against the jar's classes
     structure_probe.py locate [-k WORD]... [--places=X:Y:Z,...] <exe>     # `/locate structure` on both servers, their answers
@@ -230,8 +230,9 @@ def pack_stops(exe: str, seed: int, packs: list[str], words: list[str], per: int
     return [(x, z, name) for (x, z), name in stops.items()]
 
 
-def isolation_pack(ported: list[str]):
-    """Writes a data pack in which every structure but `ported` has no biome to start in: the tag its `biomes` names, emptied."""
+def isolation_pack(ported: list[str], more: bool = False):
+    """Writes a data pack in which every structure but `ported` has no biome to start in: the tag its `biomes` names, emptied. `more`: some of
+    them are other data packs', whatever they are called."""
     def write(path: Path) -> None:
         import zipfile
         jar = zipfile.ZipFile(ROOT / ".cache" / "mc" / mc.META["version"] / "server-inner.jar")
@@ -247,7 +248,7 @@ def isolation_pack(ported: list[str]):
                 raise SystemExit(f"the structure {name} names its biomes as {biomes!r}: this probe empties a tag")
             tags.setdefault(biomes[len("#minecraft:"):], set()).add(name)
         for name in ported:
-            if ":" not in name and not any(name in of for of in tags.values()):
+            if not more and not any(name in of for of in tags.values()):
                 raise SystemExit(f"the jar has no structure {name}")
         for tag, of in sorted(tags.items()):
             if of <= set(ported):
@@ -273,7 +274,7 @@ def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name:
     before = set(debug.glob("*.jfr")) if debug.exists() else set()
     t0 = time.time()
     try:
-        write_world(world, seed, pack=None if ported is None else isolation_pack(ported), pack_name="only-some-structures", structures=True,
+        write_world(world, seed, pack=None if ported is None else isolation_pack(ported, bool(packs)), pack_name="only-some-structures", structures=True,
                     packs=[Path(p) for p in packs])
         v = Vanilla(WORLD, log, ("--jfrProfile",))
         try:
@@ -1350,7 +1351,7 @@ def main() -> int:
         try:
             packs = [str(Path(a.split("=", 1)[1]).resolve()) for a in argv if a.startswith("--pack=")]
             ported = ported_structures(args[1], packs)
-            where_to = pack_stops(args[1], seed, packs, words) if packs and not option("stops") else ported_stops(ported)
+            where_to = pack_stops(args[1], seed, packs, words, int(option("per") or 1)) if packs and not option("stops") else ported_stops(ported)
             record_vanilla(str(work / "vanilla.json"), seed, where_to, None, ported, packs)
             record_ours(args[1], str(work / "ours.bin"), str(work / "vanilla.json"))
             failed = diff(str(work / "vanilla.json"), str(work / "ours.bin"))

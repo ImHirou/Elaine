@@ -4,7 +4,8 @@
     python3 tools/vanilla/structure_pack.py <folder>      # the pack, to be looked at
 
 Each structure is there for some of what a file may say (docs/conventions/world-generation.md, "Structures of data packs"): when one of them
-differs, its name says where to look. They stand close to one another and are small, so a few places show all of them.
+differs, its name says where to look. They are small, and stand far enough from one
+another that where a player is taken to one the next is not of the world yet: a chunk is compared as generation left it.
 """
 from __future__ import annotations
 
@@ -138,7 +139,7 @@ def files() -> dict[str, bytes | dict]:
     pool_of("towers", pool(single("tower")))
     structures["doors"] = jigsaw_structure("halls", start_jigsaw_name=f"{NS}:hall", use_expansion_hack=True, terrain_adaptation="beard_thin")
 
-    # carried: what a rule does to what a block carries, over tags that are there and where there is none; what is capped.
+    # cleared, added, looted, capped: what a rule does to what a block carries, over tags that are there and where there is none; what is capped.
     carried = Template(9, 4, 5)
     for x in range(1, 8):
         carried.put((x, 1, 1), "barrel", {"id": "minecraft:barrel", "Items": [{"Slot": mc.Byte(x), "count": x, "id": "minecraft:stick"}]} if x % 2 else
@@ -147,19 +148,18 @@ def files() -> dict[str, bytes | dict]:
         carried.put((x, 1, 3), "sand").put((x, 2, 3), "gravel")
     template("carried", carried)
     adds = {"type": "minecraft:append_static", "data": {"CustomName": "probe", "lock": {"items": "minecraft:stick"}}}
-    pool_of("carried", pool(
-        single("carried", {"processors": [rules(rule("barrel", "=", "barrel[facing=up,open=false]", tag={"type": "minecraft:clear"}))]}),
-        single("carried", {"processors": [rules(rule("barrel", "?", "barrel[facing=up,open=false]", tag=adds), rule("chest", "=", "barrel", tag=adds))]}),
-        single("carried", {"processors": [
-            rules(rule("sand", "?", "suspicious_sand", tag={"type": "minecraft:append_loot", "loot_table": "minecraft:archaeology/desert_well"}),
-                  rule("barrel", "=", "chest", tag={"type": "minecraft:append_loot", "loot_table": "minecraft:chests/igloo_chest"}),
-                  rule("gravel", "=", "suspicious_gravel", tag={"type": "minecraft:append_static", "data": {
-                      "LootTable": "minecraft:archaeology/ocean_ruin_cold", "LootTableSeed": 7}}))]}),
-        single("carried", {"processors": [
-            {"processor_type": "minecraft:capped", "limit": {"type": "minecraft:uniform", "min_inclusive": 1, "max_inclusive": 3},
-             "delegate": rules(rule("chest", "=", "chest", tag=adds))},
-            {"processor_type": "minecraft:capped", "limit": 2, "delegate": rules(rule("sand", "=", "red_sand"))}]})))
-    structures["carried"] = jigsaw_structure("carried", size=1)
+    for name, processors in {
+            "cleared": [rules(rule("barrel", "=", "barrel[facing=up,open=false]", tag={"type": "minecraft:clear"}))],
+            "added": [rules(rule("barrel", "?", "barrel[facing=up,open=false]", tag=adds), rule("chest", "=", "barrel", tag=adds))],
+            "looted": [rules(rule("sand", "?", "suspicious_sand", tag={"type": "minecraft:append_loot", "loot_table": "minecraft:archaeology/desert_well"}),
+                             rule("barrel", "=", "chest", tag={"type": "minecraft:append_loot", "loot_table": "minecraft:chests/igloo_chest"}),
+                             rule("gravel", "=", "suspicious_gravel", tag={"type": "minecraft:append_static", "data": {
+                                 "LootTable": "minecraft:archaeology/ocean_ruin_cold", "LootTableSeed": 7}}))],
+            "capped": [{"processor_type": "minecraft:capped", "limit": {"type": "minecraft:uniform", "min_inclusive": 1, "max_inclusive": 3},
+                        "delegate": rules(rule("chest", "=", "chest", tag=adds))},
+                       {"processor_type": "minecraft:capped", "limit": 2, "delegate": rules(rule("sand", "=", "red_sand"))}]}.items():
+        pool_of(name, pool(single("carried", {"processors": processors})))
+        structures[name] = jigsaw_structure(name, size=1)
 
     # worn: every processor but those above, one over the other; rules that are made of rules, places that a chance goes by.
     template("worn", Template(11, 6, 5).put((5, 1, 2), "oak_log", axis="y").put((4, 1, 2), "stone_brick_stairs", facing="west", half="bottom", shape="straight",
@@ -222,7 +222,7 @@ def files() -> dict[str, bytes | dict]:
     for i, (name, said) in enumerate(structures.items()):
         out[f"worldgen/structure/{name}.json"] = said
         out[f"worldgen/structure_set/{name}.json"] = {"structures": [{"structure": f"{NS}:{name}", "weight": 1}], "placement": {
-            "type": "minecraft:random_spread", "spacing": 9, "separation": 4, "salt": 1000 + i}}
+            "type": "minecraft:random_spread", "spacing": 24, "separation": 12, "salt": 1000 + i}}
     return out
 
 

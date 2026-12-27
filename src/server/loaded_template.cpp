@@ -151,7 +151,7 @@ class Loader {
             return out;
         const nbt::Tag root = doc.root();
         const bool seeded = static_cast<bool>(root.get("LootTableSeed"));
-        if (!room(tag.size() * (seeded ? 2 : 1))) return out;
+        if (!room((tag.size() + 14) * (seeded ? 2 : 1))) return out;
         for (u32 draws = 0; draws < (seeded ? 2u : 1u); ++draws) {
             base::ByteBuf entries;
             nbt::Writer w(entries);
@@ -159,6 +159,8 @@ class Loader {
                 if (const std::string_view name = e.name();
                     name != "id" && name != "x" && name != "y" && name != "z" && !(draws && name == "LootTableSeed"))
                     w.put_raw(name, e.type, e.bytes());
+            // (BlockEntity.saveWithFullMetadata says them always, and so does every row of the jar's.)
+            if (!root.get("components")) w.begin_compound("components"), w.end_compound();
             out.at[draws] = keep({entries.data, entries.len}), out.len[draws] = static_cast<u32>(entries.len);
         }
         if (!seeded) out.at[1] = out.at[0], out.len[1] = out.len[0];

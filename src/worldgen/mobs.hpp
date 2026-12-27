@@ -40,6 +40,11 @@ struct SpawnedBy {
     bool in_hut = false;
 };
 
+// An entry of our own in the tag of a mob whose class generation does not know: the game has its finalizeSpawn go through it as
+// it makes the mob (Game::make_generated_entity), and it is in no tag from then on. (Those are mobs of data packs' templates: of
+// the game's own structures each is known here.)
+inline constexpr std::string_view kYetToSpawn = "finalize_spawn";
+
 // Whether the tag of a mob has it ("hasModifier(RANDOM_SPAWN_BONUS_ID)" of its follow range).
 bool has_spawn_bonus(nbt::Tag mob);
 

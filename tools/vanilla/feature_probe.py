@@ -467,7 +467,8 @@ def diff(a_path: str, b_path: str) -> int:
             if a[kind] != b[kind]:
                 same = sorted(t[:4] for t in a[kind]) == sorted(t[:4] for t in b[kind])
                 said.append(f"{kind} ({len(a[kind])} / {len(b[kind])}, {'the same in another order' if same else 'others'})")
-        ea, eb = sorted(a["block_entities"]), sorted(b["block_entities"])
+        # (Of a data pack's template the tag is as its file has it: a container that has nothing may leave that unsaid.)
+        ea, eb = (sorted(tag.replace("Items:[],", "") for tag in of["block_entities"]) for of in (a, b))
         if ea != eb:
             said.append(f"block entities ({len(ea)} / {len(eb)}): " + "; ".join(sorted(set(ea) ^ set(eb))[:2])[:300])
         if not whole:
