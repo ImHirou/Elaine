@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -780,6 +781,60 @@ TEST_F(PackTemplatesOfAWorld, StandWhereTheirJigsawsMeet) {
     EXPECT_EQ(pieces("x:gone").size(), 2u);  // ("orElse(startPool.value())")
 }
 
+// A structure of a size of nought is none: vanilla hands over not even its first piece (JigsawPlacement.addPieces).
+TEST_F(PackTemplatesOfAWorld, NothingStandsOfASizeOfNought) {
+    std::string none = jigsaw_file();
+    none.replace(none.find("\"size\":3"), 8, "\"size\":0");
+    read({"template_pool/p=" + pool_of(of_template("x:hut")), "structure/some=" + jigsaw_file(), "structure/none=" + none},
+         {"x/structure/hut.nbt=" + file_of(hall(3, 3, 3, {}))});
+    ASSERT_EQ(wrong, Strings{});
+    EXPECT_EQ(pieces("x:some").size(), 1u);
+    EXPECT_EQ(pieces("x:none").size(), 0u);
+}
+
+// The jigsaws of a list are those of its first element, which may be a list, whose first may be one.
+TEST_F(PackTemplatesOfAWorld, AListWithinAListHasTheJigsawsOfTheFirst) {
+    const auto list = [](const std::string& of) {
+        return R"({"element_type":"list_pool_element","projection":"rigid","elements":[)" + of + "]}";
+    };
+    const std::string one =
+        R"({"element_type":"single_pool_element","location":"x:hall","projection":"rigid","processors":"empty"})";
+    read({"template_pool/p=" + pool_of(R"({"weight":1,"element":)" + list(list(list(one))) + "}"),
+          "template_pool/rooms=" + pool_of(of_template("x:room")), "structure/a=" + jigsaw_file()},
+         {"x/structure/hall.nbt=" + file_of(hall(5, 4, 5, {{{4, 1, 2}, "east_up", "x:hall", "x:door", "x:rooms"}})),
+          "x/structure/room.nbt=" + file_of(hall(3, 3, 3, {{{0, 1, 1}, "west_up", "x:door", "x:none", "minecraft:empty"}}))});
+    ASSERT_EQ(wrong, Strings{});
+    EXPECT_EQ(pieces("x:a").size(), 2u);
+}
+
+// Three thousand jigsaws in one template, each of a priority of its own, that lead to a template with as many: sorted as vanilla
+// sorts them, the highest first - and at once. (By insertion this took minutes.)
+TEST_F(PackTemplatesOfAWorld, ManyJigsawsAreSortedAtOnce) {
+    worldgen::LooseTemplate many = hall(60, 1, 60, {});
+    many.tags.clear();
+    const u32 block = world::find_block("minecraft:jigsaw");
+    const world::BlockProperty faces = world::block_property(block, 0);
+    const auto up = std::ranges::find(faces.values, std::string_view("up_north"));
+    for (worldgen::LooseTemplate::Block& b : many.palettes[0]) {
+        if (b.at.z >= 50) continue;
+        base::ByteBuf tag;
+        nbt::Writer w(tag);
+        w.root(nbt::kCompound);
+        w.put_string("name", "x:a"), w.put_string("target", "x:nobody"), w.put_string("pool", "x:p");
+        w.put_int("selection_priority", static_cast<i32>((many.tags.size() * 7919) % 100'003));
+        w.end_compound();
+        b.state = static_cast<u16>(world::block_info(block).first_state + (up - faces.values.begin()));
+        b.tag = static_cast<i32>(many.tags.size());
+        many.tags.push_back({tag.data, tag.data + tag.len});
+    }
+    read({"template_pool/p=" + pool_of(of_template("x:many")), "structure/a=" + jigsaw_file()},
+         {"x/structure/many.nbt=" + file_of(many)});
+    ASSERT_EQ(wrong, Strings{});
+    const auto began = std::chrono::steady_clock::now();
+    EXPECT_EQ(pieces("x:a").size(), 1u);
+    EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(30));
+}
+
 // The jar's own code places a pack's template of that name, and the world's own `generated/` is ahead of every pack.
 TEST_F(PackTemplatesOfAWorld, TakeThePlaceOfTheJars) {
     const u32 igloo = worldgen::find_template("minecraft:igloo/top");
@@ -871,6 +926,17 @@ TEST_F(PackStructures, TheJarsPoolsAreReadBesideOneOfAPack) {
     }
     EXPECT_GT(features, 50u);
     for (u32 i = 0; i < std::size(st::jar::kStructures); ++i) EXPECT_TRUE(st::kStructures[i].ported) << st::kStructures[i].name;
+}
+
+// What a world keeps of its structures are the game's own that this server makes: not a pack's, which is there or is not at each
+// start, and all of the game's though a pack has taken one away.
+TEST_F(PackStructures, AWorldIsHeldToTheGamesOwnAlone) {
+    const base::Bits before = worldgen::own_structures();
+    read({"template_pool/p=" + pool_of(single()), "structure/a=" + jigsaw_file()});
+    ASSERT_NE(worldgen::find_structure("x:a"), ~0u);
+    EXPECT_TRUE(worldgen::own_structures() == before);
+    EXPECT_FALSE(worldgen::own_structures().has(worldgen::find_structure("x:a")));
+    EXPECT_GE(worldgen::find_structure("x:a"), worldgen::own_structure_count());
 }
 
 TEST_F(PackStructures, WhatVanillaRefusesIsRefused) {
