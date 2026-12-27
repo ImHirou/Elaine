@@ -253,8 +253,8 @@ constexpr double kMostOfPerlin = 1.04, kMostOfSmeared = 1.54;
 
 CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     : noises_(noises), min_y_(preset.min_y), height_(preset.height) {
-    for (u32 id = 0; id < wg::noise::kCount + 3; ++id) {
-        const Noise& n = noises.sampled(id);
+    for (u32 at = 0; at < 3 + noises.count(); ++at) {
+        const Noise& n = noises.sampled(at < 3 ? wg::kBlendedNoise + at : at - 3);
         double most = 0.0;
         for (u32 i = 0; i < n.count; ++i)
             most += std::fabs(static_cast<double>(n.layers[i].amplitude)) * (n.smeared ? kMostOfSmeared : kMostOfPerlin);
@@ -363,7 +363,7 @@ bool CellPlans::find_noises(u32 node) {
         case Op::kConstant: span = {all(n.f0), all(n.f0)}; break;
         case Op::kNoise:
             any = true;
-            span = {all(-noise_most_[n.noise]), all(noise_most_[n.noise])};
+            span = {all(-noise_most(n.noise)), all(noise_most(n.noise))};
             break;
         case Op::kGradient: {
             const float bottom = gradient(n, min_y_), top = gradient(n, min_y_ + height_);  // (it goes one way)

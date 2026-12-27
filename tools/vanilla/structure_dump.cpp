@@ -40,7 +40,7 @@ std::string_view path_of(std::string_view id) { return id.starts_with("minecraft
 
 int attempts(i64 seed, bool ported) {
     const NoiseWorld world(seed);
-    const StructurePlacements placements(world, ported ? ported_structures() : (u64{1} << structure_count()) - 1);
+    const StructurePlacements placements(world, ported ? ported_structures() : ~u64{0});
     RingSearch search(world.noises());
     struct Told {
         const char* next;
@@ -72,7 +72,7 @@ int attempts(i64 seed, bool ported) {
 int main(int argc, char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "ported") == 0) {
         for (u32 i = 0; i < structure_count(); ++i)
-            if (const std::string_view name = path_of(structure_name(i)); ported_structures() >> i & 1)
+            if (const std::string_view name = path_of(structure_name(i)); ported_structures().has(i))
                 std::printf("%.*s\n", static_cast<int>(name.size()), name.data());
         return 0;
     }

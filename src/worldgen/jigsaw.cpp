@@ -322,7 +322,7 @@ struct Placer {
 
 // JigsawPlacement.addPieces, from the place `start` on: the pieces, into `placer`. False: the structure has no place there - and
 // where ctx asks for no more than that (point_only), that is all that is found out.
-bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, const u64* biomes, Pos start, Placer& placer) {
+bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, base::BitView biomes, Pos start, Placer& placer) {
     const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
     const jg::Pool& pool = jg::kPools[j.start_pool];
     if (pool.count == 0) return false;
@@ -509,9 +509,8 @@ bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 m
     ask.waterlog = true;
     StartRandom random{LegacyRandom(0)};
     random.set_large_feature_seed(in.world.seed(), ctx.cx, ctx.cz);  // Structure.GenerationContext.makeRandom
-    constexpr u64 kAny[2] = {~u64{0}, ~u64{0}};
     Placer placer{ctx, random, ask, {}, {}, {}, {}, {}, {}, {}};
-    if (!add_pieces(ctx, random, ask, kAny, at, placer)) return false;
+    if (!add_pieces(ctx, random, ask, {}, at, placer)) return false;
     if (max_depth <= 0) return true;  // "pieces.add(centerPiece); if (maxDepth > 0) { ... }": not even the first is built
     for (const Made& made : placer.pieces) out.push_back({made.element, made.at, made.rotation, made.box});
     return true;

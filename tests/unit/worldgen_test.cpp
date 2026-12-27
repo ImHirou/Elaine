@@ -60,7 +60,7 @@ constexpr unsigned char kDimensions[] = {
 };
 
 // The overworld's heights, which most of the scripts are of.
-constexpr const settings::Preset& kOverworld = settings::kPresets[settings::preset::kOverworld];
+constexpr const settings::Preset& kOverworld = settings::jar::kPresets[settings::preset::kOverworld];
 constexpr i32 kMinY = kOverworld.min_y, kHeight = kOverworld.height;
 constexpr u32 kSections = static_cast<u32>(kHeight) / 16;
 
@@ -557,7 +557,7 @@ void expect_stage(In& in, const Terrain& t, bool whole, const std::string& what)
 // What a script of terrain was found to hold.
 struct TerrainScript {
     u32 chunks = 0, whole = 0, carved = 0;
-    u64 seen[2] = {0, 0};  // the biomes that stood in its chunks
+    base::Bits seen;  // the biomes that stood in its chunks
 };
 
 // Whole chunks, step by step as vanilla's `terrain` status makes them: after the density and the
@@ -589,8 +589,7 @@ void expect_terrain(In& in, const NoiseWorld& world, bool with_biomes, TerrainSc
         terrain->begin(world, cx, cz);
         climate.reset();
         fill_biome_grid(climate, world.preset(), cx, cz, world.level_min_y(), sections, *grid, own.data());
-        script.seen[0] |= grid->present[0];
-        script.seen[1] |= grid->present[1];
+        script.seen.add(grid->present);
         if (with_biomes) {
             ASSERT_EQ(in.i32_(), world.level_min_y()) << where;
             ASSERT_EQ(in.num<u32>(), sections) << where;
@@ -647,8 +646,7 @@ TEST(Worldgen, TerrainOfAChunkIsVanillas) {
     EXPECT_EQ(script.whole, 4u);
     EXPECT_GE(script.carved, script.chunks / 2) << "the carvers came to few of the chunks";
     // Every biome the overworld's climate can give stood in one of them.
-    EXPECT_EQ(script.seen[0] & kOverworld.biomes[0], kOverworld.biomes[0]);
-    EXPECT_EQ(script.seen[1] & kOverworld.biomes[1], kOverworld.biomes[1]);
+    kOverworld.biomes.each([&](u32 biome) { EXPECT_TRUE(script.seen.has(biome)) << world::biome_name(biome); });
 }
 
 // The nether and the end, the same way - each chunk with its biomes too: the nether's climate of
@@ -674,9 +672,7 @@ TEST(Worldgen, TerrainOfTheNetherAndTheEndIsVanillas) {
         if (world.preset().carvers != 0) {
             EXPECT_GE(script.carved, script.chunks / 2) << name << ": the carvers came to few of the chunks";
         }
-        const u64* possible = world.preset().biomes;
-        EXPECT_EQ(script.seen[0] & possible[0], possible[0]) << name;
-        EXPECT_EQ(script.seen[1] & possible[1], possible[1]) << name;
+        world.preset().biomes.each([&](u32 biome) { EXPECT_TRUE(script.seen.has(biome)) << world::biome_name(biome); });
     }
     EXPECT_EQ(in.p, in.end) << "the script was not read to its end";
 }

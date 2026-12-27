@@ -28,6 +28,7 @@ import struct
 
 from mcgen import die, vdir
 
+import bitsets
 import worldgen
 from gen_trees import TreeTables, emit_trees
 from gen_caves import CaveTables, emit_caves
@@ -1425,6 +1426,7 @@ def emit(hdr: str, version: str, vanilla, blocks, presets: list, pieces: dict) -
 
 #include <string_view>
 
+#include "base/bits.hpp"
 #include "base/types.hpp"
 
 namespace proto::gen::worldgen::feature {
@@ -1952,8 +1954,6 @@ struct MealList {
     out.append("};\n")
 
     # The order: per step the placed features by index; per biome and step the indices it has.
-    widest = max(len(names) for steps in t.preset_steps.values() for names in steps)
-    words = (widest + 63) // 64
     firsts, flat = [], []
     for steps in t.preset_steps.values():
         row = []
@@ -1974,10 +1974,12 @@ inline constexpr u16 kStepPlaced[{len(flat)}] = {{{', '.join(map(str, flat))}}};
 inline constexpr std::string_view kStepNames[kSteps] = {{{', '.join(f'"{s}"' for s in STEPS)}}};
 
 // Which of a step's features a biome has (BiomeGenerationSettings.features, and what hasFeature
-// answers): a bit an index - in the order of the biome's own preset - by the biome's network id.
-inline constexpr u32 kStepWords = {words};
-inline constexpr u64 kBiomeFeatures[{len(t.biome_ids)}][kSteps][kStepWords] = {{
+// answers): a set of indices - in the order of the biome's own preset - by the biome's network id.
 """)
+    sets = bitsets.Words("kStepFeatures")
+    sets_at = len(out)
+    out.append("")
+    out.append(f"inline constexpr base::BitView kBiomeFeatures[{len(t.biome_ids)}][kSteps] = {{\n")
     for name, biome in sorted(t.biome_ids.items(), key=lambda kv: kv[1]):
         of = order["biomes"].get(name)
         rows = []
@@ -1988,9 +1990,10 @@ inline constexpr u64 kBiomeFeatures[{len(t.biome_ids)}][kSteps][kStepWords] = {{
                     die(f"gen_features: {name}: hasFeature is not the biome's own list in step {s}: BiomeFilter needs a table of its own")
                 for i in of["features"][s]:
                     bits |= 1 << i
-            rows.append("{" + ", ".join(hex(bits >> (64 * w) & (1 << 64) - 1) + "ull" for w in range(words)) + "}")
+            rows.append(sets.view(bits))
         out.append(f"    {{{', '.join(rows)}}},  // {strip(name)}\n")
     out.append("};\n")
+    out[sets_at] = sets.table()
     if set(order["biomes"]) - set(t.biome_ids):
         die(f"gen_features: features.json names biomes the jar has no file for: {sorted(set(order['biomes']) - set(t.biome_ids))[:4]}")
     width = (t.sets.count + 7) // 8

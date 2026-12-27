@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "worldgen/climate.hpp"
 #include "worldgen/terrain.hpp"
 
@@ -43,7 +44,7 @@ std::string_view structure_tag_name(u32 tag);
 // The structures of the tag of that name, in the tag's order. False: there is no such tag.
 bool structure_tag(std::string_view name, std::vector<u16>& out);
 // The ones src/worldgen makes. A world has these, or fewer: the ones it was made with.
-u64 ported_structures();
+base::Bits ported_structures();
 
 // The climate a chunk's starts are asked of. ChunkGenerator.createStructures makes one sampler,
 // with caches, for everything that may start in the chunk, and every question goes through it in
@@ -63,7 +64,7 @@ struct StartClimate {
     // Structure.GenerationContext.couldStructureExistInColumn: whether a cell of the column at
     // (x, z), from min_y up to max_y (blocks), has one of `biomes` - the column's climate asked as
     // one volume (createResolverForChunk), its cells searched from the bottom up to the first that has.
-    bool could_exist_in_column(const u64 biomes[2], i32 x, i32 z, i32 min_y, i32 max_y);
+    bool could_exist_in_column(base::BitView biomes, i32 x, i32 z, i32 min_y, i32 max_y);
 };
 
 // What a thread knows of where the strongholds are: the context its searches ask the climate
@@ -80,17 +81,17 @@ struct RingSearch {
 // ChunkGeneratorStructureState: a world's structure sets and where their starts are.
 class StructurePlacements {
   public:
-    // `enabled`: a bit a structure (proto::gen::worldgen::structure::kStructures). A structure that
+    // `enabled`: a set of structures (proto::gen::worldgen::structure::kStructures). A structure that
     // is not enabled is in the world as one whose biomes a data pack emptied: it never starts, and
     // a set none of whose structures can start anywhere is none of the world's.
-    StructurePlacements(const NoiseWorld& world, u64 enabled);
+    StructurePlacements(const NoiseWorld& world, base::Bits enabled);
 
-    u64 enabled() const { return enabled_; }
-    bool any() const { return possible_ != 0; }
+    const base::Bits& enabled() const { return enabled_; }
+    bool any() const { return any_; }
     // ChunkGeneratorStructureState.possibleStructureSets has the set.
-    bool possible(u32 set) const { return possible_ >> set & 1; }
+    bool possible(u32 set) const { return possible_.has(set); }
     // Structure.biomes(): where a structure may start - nowhere, if it is not enabled.
-    const u64* biomes(u32 structure) const;
+    base::BitView biomes(u32 structure) const;
 
     // RandomSpreadStructurePlacement.getPotentialStructureChunk: the chunk of the set's square that (cx, cz) lies in.
     ChunkAt potential_chunk(u32 set, i32 cx, i32 cz) const;
@@ -114,8 +115,8 @@ class StructurePlacements {
     bool placement_chunk(u32 set, i32 cx, i32 cz, RingSearch& search) const;
 
     const NoiseWorld& world_;
-    u64 enabled_;
-    u32 possible_ = 0;
+    base::Bits enabled_, possible_;  // the structures; the sets
+    bool any_ = false;
     u32 ring_set_ = ~0u, ring_count_ = 0;
     std::unique_ptr<Ring[]> rings_;
 };

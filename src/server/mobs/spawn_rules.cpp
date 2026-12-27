@@ -194,10 +194,7 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
     const auto water_block_above = [&] {
         return world::block_of(world_.block(pos.x, pos.y + 1, pos.z)) == world::block_of(gen::block::kWater);
     };
-    const auto biome_in = [&](const unsigned long long* bits) {
-        const u32 biome = biome_at(pos.x, pos.y, pos.z);
-        return biome < sp::kBiomes && (bits[biome >> 6] >> (biome & 63) & 1);
-    };
+    const auto biome_in = [&](base::BitView biomes) { return biomes.has(biome_at(pos.x, pos.y, pos.z)); };
     const auto wart_below = [&] { return world::block_of(below) == world::block_of(gen::block::kNetherWartBlock); };
     // WaterAnimal.checkSurfaceWaterAnimalSpawnRules (and AgeableWaterCreature's, the same lines)
     const auto surface_water = [&] { return pos.y >= sea - 13 && pos.y <= sea && water_at(pos.y - 1) && water_block_above(); };

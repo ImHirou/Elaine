@@ -617,8 +617,8 @@ std::vector<TemplateJigsaw> find_jigsaws(u32 id, u32 rotation) {
 }  // namespace
 
 void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out) {
-    // (A thread's own, a template's when it first comes to it - and of the templates there are: a data pack's come before any thread
-    // has asked, but in a test.)
+    // (A thread's own, a template's when it first comes to it - and of the templates there are: a data pack's come before any
+    // thread has asked, but in a test.)
     struct Found {
         bool known = false;
         std::vector<TemplateJigsaw> jigsaws;

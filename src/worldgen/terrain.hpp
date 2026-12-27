@@ -68,7 +68,7 @@ class NoiseWorld {
     i64 seed_, zoom_seed_;
     const settings::Preset* preset_;
     Noises noises_;
-    WorldPositional randoms_[settings::random_name::kCount];
+    std::vector<WorldPositional> randoms_;  // by proto::gen::worldgen::kRandomNames
     u16 clay_bands_[192];
     CellPlans cells_;
     bool one_climate_ = false;

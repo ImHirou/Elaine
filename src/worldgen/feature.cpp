@@ -196,7 +196,7 @@ Decorator::Carried Decorator::carry(const ft::Modifier& m, FeatureRandom& random
             DCHECK(top != nullptr);  // (vanilla throws: gen_features.py stops at a feature within a feature that asks)
             if (!top) return Carried::kGone;
             const u32 biome = region.biome(at.x, at.y, at.z);
-            return on(ft::kBiomeFeatures[biome][top->step][top->index >> 6] >> (top->index & 63) & 1);
+            return on(ft::kBiomeFeatures[biome][top->step].has(top->index));
         }
         case ft::ModifierOp::kRarityFilter: return on(random.next_float() < 1.0f / static_cast<float>(m.a));
         case ft::ModifierOp::kRandomChance: return on(random.next_float() < m.f);
@@ -1751,39 +1751,34 @@ void Decorator::decorate() {
     // feature left undrawn is the next feature's first.)
     FeatureRandom random{XoroshiroRandom{u64{0}, u64{0}}};
     const i64 decoration_seed = random.set_decoration_seed(region.world().seed(), origin.x, origin.z);
-    u64 biomes[2];
+    base::Bits& biomes = work_.biomes;
     region.possible_biomes(biomes);
-    biomes[0] &= region.world().preset().biomes[0];
-    biomes[1] &= region.world().preset().biomes[1];
+    biomes.keep(region.world().preset().biomes);
     for (u32 step = 0; step < ft::kSteps; ++step) {
         // The structures of the step come before its features.
         if (starts_ && !record_) place_structures(region, work_, random, decoration_seed, step, *starts_);
         // The features of every biome that is somewhere in the nine chunks, each once, by index.
-        u64 has[ft::kStepWords] = {};
-        for (u32 half = 0; half < 2; ++half)
-            for (u64 bits = biomes[half]; bits; bits &= bits - 1) {
-                const u32 biome = half * 64 + static_cast<u32>(std::countr_zero(bits));
-                for (u32 word = 0; word < ft::kStepWords; ++word) has[word] |= ft::kBiomeFeatures[biome][step][word];
+        base::Bits& has = work_.step;
+        has.clear();
+        biomes.each([&](u32 biome) { has.add(ft::kBiomeFeatures[biome][step]); });
+        const u32 first = ft::kStepFirst[region.world().preset_id()][step];
+        has.each([&](u32 index) {
+            const u32 slot = first + index;
+            const u32 placed = ft::kStepPlaced[slot];
+            if (!only_.empty() && !only_[slot]) return;
+            if (record_ ? !ft::kPlaced[placed].where : !ft::kPlaced[placed].ported) return;
+            random.set_feature_seed(decoration_seed, static_cast<i32>(index), static_cast<i32>(step));
+            const Top top{step, index};
+            if (log_) log_->push_back(top);
+            u64 writes = 0xcbf29ce484222325ull;
+            if (trace_) region.set_log(&writes);
+            place(placed, random, origin, &top);
+            if (trace_) {
+                region.set_log(nullptr);
+                // (The source is the feature's own until the next is seeded: a long more of it moves nothing.)
+                trace_->push_back({step, index, writes, random.next_long()});
             }
-        for (u32 word = 0; word < ft::kStepWords; ++word)
-            for (u64 bits = has[word]; bits; bits &= bits - 1) {
-                const u32 index = word * 64 + static_cast<u32>(std::countr_zero(bits));
-                const u32 slot = ft::kStepFirst[region.world().preset_id()][step] + index;
-                const u32 placed = ft::kStepPlaced[slot];
-                if (!only_.empty() && !only_[slot]) continue;
-                if (record_ ? !ft::kPlaced[placed].where : !ft::kPlaced[placed].ported) continue;
-                random.set_feature_seed(decoration_seed, static_cast<i32>(index), static_cast<i32>(step));
-                const Top top{step, index};
-                if (log_) log_->push_back(top);
-                u64 writes = 0xcbf29ce484222325ull;
-                if (trace_) region.set_log(&writes);
-                place(placed, random, origin, &top);
-                if (trace_) {
-                    region.set_log(nullptr);
-                    // (The source is the feature's own until the next is seeded: a long more of it moves nothing.)
-                    trace_->push_back({step, index, writes, random.next_long()});
-                }
-            }
+        });
     }
     if (!record_) region.center().decorated = true;  // (ChunkStatus.FEATURES)
 }

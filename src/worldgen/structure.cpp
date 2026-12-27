@@ -2,7 +2,9 @@
 #include "worldgen/structure.hpp"
 
 #include <cmath>
+#include <utility>
 
+#include "base/few.hpp"
 #include "worldgen/jmath.hpp"
 #include "worldgen/mth.hpp"
 #include "worldgen/names.hpp"
@@ -15,10 +17,6 @@ namespace st = proto::gen::worldgen::structure;
 namespace wg = proto::gen::worldgen;
 
 namespace {
-
-constexpr u64 kNoBiomes[2] = {0, 0};
-
-bool has(const u64 biomes[2], u32 biome) { return (biomes[biome >> 6] >> (biome & 63)) & 1; }
 
 // RandomSpreadType.evaluate
 i32 spread(st::Spread type, StartRandom& random, i32 limit) {
@@ -50,10 +48,10 @@ bool structure_tag(std::string_view name, std::vector<u16>& out) {
     }
     return false;
 }
-u64 ported_structures() {
-    u64 ported = 0;
+base::Bits ported_structures() {
+    base::Bits ported;
     for (u32 i = 0; i < structure_count(); ++i)
-        if (st::kStructures[i].ported) ported |= u64{1} << i;
+        if (st::kStructures[i].ported) ported.set(i);
     return ported;
 }
 
@@ -63,12 +61,12 @@ u16 StartClimate::biome(i32 qx, i32 qy, i32 qz) {
     return only >= 0 ? static_cast<u16>(only) : biome_by_value(sampler, preset, qx, qy, qz, last);
 }
 
-bool StartClimate::could_exist_in_column(const u64 biomes[2], i32 x, i32 z, i32 min_y, i32 max_y) {
+bool StartClimate::could_exist_in_column(base::BitView biomes, i32 x, i32 z, i32 min_y, i32 max_y) {
     const i32 qx = x >> 2, qz = z >> 2, min_qy = min_y >> 2, max_qy = max_y >> 2;
     if (preset.biome_source != wg::BiomeSource::kMultiNoise) {
         // BiomeSource.createResolverForChunk: the resolver itself, a cell at a time.
         for (i32 qy = min_qy; qy <= max_qy; ++qy)
-            if (has(biomes, biome(qx, qy, qz))) return true;
+            if (biomes.has(biome(qx, qy, qz))) return true;
         return false;
     }
     // MultiNoiseBiomeSource.createResolverForChunk: the six functions over the column's cells, each as a volume.
@@ -85,7 +83,7 @@ bool StartClimate::could_exist_in_column(const u64 biomes[2], i32 x, i32 z, i32 
         last = climate_search(climate_target(climate[at], climate[size + at], climate[2 * size + at], climate[3 * size + at],
                                              climate[4 * size + at], climate[5 * size + at]),
                               last, preset.climate_root);
-        could = has(biomes, climate_biome(last));
+        could = biomes.has(climate_biome(last));
     }
     scratch.release(mark);
     return could;
@@ -93,14 +91,13 @@ bool StartClimate::could_exist_in_column(const u64 biomes[2], i32 x, i32 z, i32 
 
 // ---------------------------------------------------------------------------- placements
 
-StructurePlacements::StructurePlacements(const NoiseWorld& world, u64 enabled) : world_(world), enabled_(enabled) {
-    static_assert(st::kStructureCount <= 64 && st::kSetCount <= 32);
+StructurePlacements::StructurePlacements(const NoiseWorld& world, base::Bits enabled)
+    : world_(world), enabled_(std::move(enabled)) {
     for (u32 set = 0; set < std::size(st::kSets); ++set) {
         const st::Set& s = st::kSets[set];
         // ChunkGeneratorStructureState.hasBiomesForStructureSet: one of its structures has a biome of this world.
         for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e) {
-            const u64* of = biomes(st::kEntries[e].structure);
-            if ((of[0] & world.preset().biomes[0]) | (of[1] & world.preset().biomes[1])) possible_ |= 1u << set;
+            if (biomes(st::kEntries[e].structure).meets(world.preset().biomes)) possible_.set(set), any_ = true;
         }
         if (!s.rings || !possible(set)) continue;
         // ChunkGeneratorStructureState.generateRingPositions: the places the rings alone give, and
@@ -132,8 +129,8 @@ StructurePlacements::StructurePlacements(const NoiseWorld& world, u64 enabled) :
     }
 }
 
-const u64* StructurePlacements::biomes(u32 structure) const {
-    return enabled_ >> structure & 1 ? st::kStructures[structure].biomes : kNoBiomes;
+base::BitView StructurePlacements::biomes(u32 structure) const {
+    return enabled_.has(structure) ? st::kStructures[structure].biomes : base::BitView();
 }
 
 ChunkAt StructurePlacements::potential_chunk(u32 set, i32 cx, i32 cz) const {
@@ -185,7 +182,7 @@ ChunkAt StructurePlacements::ring(u32 index, RingSearch& search) const {
     // each way, cell by cell - z, then x: the first cell of a preferred biome, and each later one
     // instead with one chance in as many as were found (a draw each).
     const Ring& ring = rings_[index];
-    const u64* preferred = st::kSets[ring_set_].preferred;
+    const base::BitView preferred = st::kSets[ring_set_].preferred;
     const i32 centre_x = (ring.x * 16 + 8) >> 2, centre_z = (ring.z * 16 + 8) >> 2;
     constexpr i32 kRadius = 112 >> 2;
     search.sampler.reset();  // (createCachingResolver: a context of the search's own)
@@ -196,7 +193,7 @@ ChunkAt StructurePlacements::ring(u32 index, RingSearch& search) const {
     for (i32 z = -kRadius; z <= kRadius; ++z)
         for (i32 x = -kRadius; x <= kRadius; ++x) {
             const i32 qx = centre_x + x, qz = centre_z + z;
-            if (!has(preferred, climate.biome(qx, 0, qz))) continue;
+            if (!preferred.has(climate.biome(qx, 0, qz))) continue;
             if (found == 0 || random.next_int(found + 1) == 0) at = {qx >> 2, qz >> 2};
             ++found;
         }
@@ -243,9 +240,7 @@ void create_structures(const StructurePlacements& placements, i64 seed, i32 cx, 
             continue;
         }
         // Which of them, by their weights - and of the rest, when that one does not start.
-        constexpr u32 kMost = 32;
-        DCHECK(s.entries <= kMost);
-        u16 left[kMost];
+        base::Few<u16, 32> left(s.entries);
         u32 count = s.entries;
         i32 total = 0;
         for (u32 i = 0; i < count; ++i) {

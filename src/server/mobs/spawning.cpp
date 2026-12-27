@@ -399,8 +399,7 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             if (!entry) {
                 // getRandomSpawnMobAt: of the list by weight - and of what is small and swims, in a biome that has
                 // less of it, on one try in fifty.
-                if (category == sp::kWaterAmbient && biome < sp::kBiomes &&
-                    (sp::kReducedWaterAmbient[biome >> 6] >> (biome & 63) & 1) && random_float() < 0.98f)
+                if (category == sp::kWaterAmbient && base::BitView(sp::kReducedWaterAmbient).has(biome) && random_float() < 0.98f)
                     break;
                 if (!list || !list->count) break;
                 entry = &weighted(*list, static_cast<i32>(random_int(list->total)));

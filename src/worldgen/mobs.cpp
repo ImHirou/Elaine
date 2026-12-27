@@ -35,8 +35,6 @@ static_assert(st::kVillageCatVariants == reg::cat_variant::kCount);  // (so that
 constexpr i32 kBabyAge = -24000;                      // AgeableMob.BABY_START_AGE
 constexpr double kBonusSpread = 0.11485000000000001;  // Mob.finalizeSpawn: "random.triangle(0.0, 0.11485000000000001)"
 
-bool in_biomes(const u64 (&biomes)[2], u32 biome) { return biome < 128 && (biomes[biome >> 6] >> (biome & 63) & 1); }
-
 // Where a mob is finalized: whose dice it rolls ("level.getRandom()"), in which world, and the biome of the block it is in. And
 // which structures are there: those its chunk refers to while it is made, or the boxes a chunk that is there has of them.
 struct Place {
@@ -396,7 +394,8 @@ class Finalizing {
             over_.put_float("offhand", 2.0f);
             over_.end_compound();
         }
-        mounted_ = trident_ && source_.next_float() < 0.5f && !baby_ && !in_biomes(st::kMoreFrequentDrowned, place_.biome);
+        mounted_ =
+            trident_ && source_.next_float() < 0.5f && !baby_ && !base::BitView(st::kMoreFrequentDrowned).has(place_.biome);
     }
 
     // ZombieNautilus.finalizeSpawn: its variant, one of one; then AbstractNautilus's: how long until it attacks
@@ -404,7 +403,7 @@ class Finalizing {
     void nautilus() {
         variant(entity::kNautilusVariants, reg::zombie_nautilus_variant::kRegistry, [&] {
             source_.next_int(1);
-            const bool coral = in_biomes(st::kCoralNautilus, place_.biome);
+            const bool coral = base::BitView(st::kCoralNautilus).has(place_.biome);
             return u32{coral ? reg::zombie_nautilus_variant::kWarm : reg::zombie_nautilus_variant::kTemperate};
         });
         over_.begin_compound("Brain");

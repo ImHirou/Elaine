@@ -560,8 +560,9 @@ void BiomeColumns::grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, BiomeGrid& g
                         column(x, z)[y] = theirs[static_cast<u32>(y >> 2) * 64 + (static_cast<u32>(y & 3) << 4 | lz << 2 | lx)];
                 }
         }
-    grid.present[0] = grid.present[1] = 0;
-    for (i32 i = 0; i < kW * kW * height_; ++i) grid.present[grid.cells[i] >> 6] |= 1ull << (grid.cells[i] & 63);
+    grid.present.clear(std::size(wg::kBiomeTemperature));
+    u64* const present = grid.present.words();
+    for (i32 i = 0; i < kW * kW * height_; ++i) present[grid.cells[i] >> 6] |= u64{1} << (grid.cells[i] & 63);
     for (i32 x = 0; x < 4; ++x)
         for (i32 z = 0; z < 4; ++z)
             for (i32 y = 0; y < height_; ++y)

@@ -23,8 +23,8 @@ struct Rows {
     ALWAYS_INLINE const T& operator[](usize i) const { return rows[i]; }
     const T* begin() const { return rows; }
     const T* end() const { return rows + count; }
-    const T* data() const { return rows; }
-    u32 size() const { return count; }
+    constexpr const T* data() const { return rows; }
+    constexpr u32 size() const { return count; }
 };
 
 }  // namespace base

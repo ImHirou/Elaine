@@ -90,7 +90,7 @@ bool same_either_way(u32 node) {
         case Op::kConstant:
         case Op::kGradient:
         case Op::kShiftB: return true;
-        case Op::kNoise: return n.noise < wg::noise::kCount && power_of_two(n.d0) && power_of_two(n.d1);
+        case Op::kNoise: return n.noise < wg::kBlendedNoise && power_of_two(n.d0) && power_of_two(n.d1);
         case Op::kShiftedXzNoise: return same_either_way(n.a) && same_either_way(n.b);  // (sampled at points in both ways)
         case Op::kSpline:
             for (u32 i = 0; i < n.count; ++i)
@@ -153,12 +153,7 @@ void Sampler::reset() {
     }
 }
 
-const Noise& Sampler::noise(u32 id) const {
-    if (id < wg::noise::kCount) return noises_[id];
-    return id == wg::noise::kCount       ? noises_.blended_min_limit()
-           : id == wg::noise::kCount + 1 ? noises_.blended_max_limit()
-                                         : noises_.blended_main();
-}
+const Noise& Sampler::noise(u32 id) const { return noises_.sampled(id); }
 
 // SamplerContext.sampleValueCached: the value it gave for this very block last, else what the
 // volume it holds says of the block if the block is one of its points, else the function itself.

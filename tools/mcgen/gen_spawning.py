@@ -24,6 +24,7 @@ import json
 import re
 import zipfile
 
+import bitsets
 import gen_mobs
 import gen_structures
 import mcgen
@@ -608,10 +609,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         members = biome_tags.get(f"minecraft:{name}")
         if members is None:
             die(f"gen_spawning: there is no biome tag #{name}")
-        words = [0] * ((len(biomes) + 63) // 64)
-        for b in members:
-            words[b // 64] |= 1 << (b % 64)
-        return ", ".join(f"0x{w:016X}ull" for w in words)
+        return ", ".join(bitsets.words_of(sum(1 << b for b in set(members))) or ["0"])
 
     # A dimension type by its id - its place among the names, sorted, as reg::dimension_type has it. An IntProvider: a
     # number (ConstantInt, which draws nothing) or uniform.
@@ -651,7 +649,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         die("gen_spawning: what was ported is not what the jar has - read it again (mcgen.py pseudo), then enter the digest:\n       "
             + "\n       ".join(problems))
 
-    o = [hdr, "#pragma once\n\n#include \"entities.hpp\"\n\n"]
+    o = [hdr, "#pragma once\n\n#include \"base/bits.hpp\"\n#include \"entities.hpp\"\n\n"]
     o.append("// What natural spawning reads (tools/mcgen/gen_spawning.py; docs/conventions/spawning.md).\n")
     o.append("namespace proto::gen::spawning {\n\n")
     o.append("// ---- net.minecraft.world.entity.MobCategory, by ordinal\n")
@@ -761,14 +759,13 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         f"    {{{b}, {t}, {charge!r}, {budget!r}}},  // {of}\n" for b, t, charge, budget, of in costs) + "};\n")
     o.append("// EnvironmentAttributes.CREATURE_WORLD_GEN_SPAWN_PROBABILITY of the biome (a tenth where it says nothing).\n")
     o.append(f"inline constexpr float kCreatureChance[kBiomes] = {{{', '.join(chances)}}};\n")
-    o.append("// Biome tags, a bit a biome.\n")
-    words = (len(biomes) + 63) // 64
-    o.append(f"inline constexpr unsigned long long kPolarBearAlternate[{words}] = {{{biome_bits('polar_bears_spawn_on_alternate_blocks')}}};\n")
-    o.append(f"inline constexpr unsigned long long kWithoutSieges[{words}] = {{{biome_bits('without_zombie_sieges')}}};\n")
-    o.append(f"inline constexpr unsigned long long kReducedWaterAmbient[{words}] = {{{biome_bits('reduce_water_ambient_spawns')}}};\n")
-    o.append(f"inline constexpr unsigned long long kMoreDrowned[{words}] = {{{biome_bits('more_frequent_drowned_spawns')}}};\n")
-    o.append(f"inline constexpr unsigned long long kSurfaceSlimes[{words}] = {{{biome_bits('allows_surface_slime_spawns')}}};\n")
-    o.append(f"inline constexpr unsigned long long kTropicalFishAnywhere[{words}] = "
+    o.append("// Biome tags: sets (base::BitView), each as long as its last biome needs.\n")
+    o.append(f"inline constexpr u64 kPolarBearAlternate[] = {{{biome_bits('polar_bears_spawn_on_alternate_blocks')}}};\n")
+    o.append(f"inline constexpr u64 kWithoutSieges[] = {{{biome_bits('without_zombie_sieges')}}};\n")
+    o.append(f"inline constexpr u64 kReducedWaterAmbient[] = {{{biome_bits('reduce_water_ambient_spawns')}}};\n")
+    o.append(f"inline constexpr u64 kMoreDrowned[] = {{{biome_bits('more_frequent_drowned_spawns')}}};\n")
+    o.append(f"inline constexpr u64 kSurfaceSlimes[] = {{{biome_bits('allows_surface_slime_spawns')}}};\n")
+    o.append(f"inline constexpr u64 kTropicalFishAnywhere[] = "
              f"{{{biome_bits('allows_tropical_fish_spawns_at_any_height')}}};\n\n")
     o.append("// ---- how dark it has to be for a monster, by reg::dimension_type: DimensionType.monsterSpawnBlockLightLimit (15: a\n"
              "// block's light is not asked), and monsterSpawnLightTest - drawn between the two, or the number both are (no draw).\n")

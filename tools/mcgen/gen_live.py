@@ -72,11 +72,13 @@ WORLDGEN = {
         kProcessorRules kLootTables kTemplateEntries kTemplateFeatures kFossilTemplates kFossils kPlaced kMealFeatures kPlacedNames kNamedFeatures
         kStepFirst kStepPlaced""",
     "worldgen::jigsaw": "kElements kChildren kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
-    "worldgen::structure": "kStepFirst kStepStructures kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals",
+    "worldgen::structure": """kStepFirst kStepStructures kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals
+        kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding kWaterOnMapOutlines""",
     "worldgen::tpl": "kTemplates kPalettes kTags kJigsaws kEntities kNames kBlockBytes kBytes",
 }
 LONGER = {"loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
-          "spawning::kCosts", "spawning::kEntries", "spawning::kOverrides"} | {f"{space}::{name}" for space, names in WORLDGEN.items() for name in names.split()}
+          "spawning::kCosts", "spawning::kEntries", "spawning::kOverrides", "spawning::kPolarBearAlternate", "spawning::kWithoutSieges",
+          "spawning::kReducedWaterAmbient", "spawning::kMoreDrowned", "spawning::kSurfaceSlimes", "spawning::kTropicalFishAnywhere"} | {f"{space}::{name}" for space, names in WORLDGEN.items() for name in names.split()}
 
 # A name for what lies within a table of the program's own - `inline constexpr const T* kX = kXFile + 1;` -, and how many rows that are: it is
 # reached by a base as well, and packs append to it.

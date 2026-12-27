@@ -164,8 +164,7 @@ TEST(Villages, AMobCostsSomethingInTwoBiomesOfTheNether) {
 
 // #without_zombie_sieges and #cats_spawn_in: one of each.
 TEST(Villages, WhereNoSiegeComesAndWhereACatDoes) {
-    for (u32 b = 0; b < sp::kBiomes; ++b)
-        EXPECT_EQ(sp::kWithoutSieges[b >> 6] >> (b & 63) & 1, b == biome::kMushroomFields ? 1u : 0u) << b;
+    for (u32 b = 0; b < sp::kBiomes; ++b) EXPECT_EQ(base::BitView(sp::kWithoutSieges).has(b), b == biome::kMushroomFields) << b;
     const sp::Override& hut = sp::kOverrides[sp::kOverrideOf[sp::kSwampHut]][sp::kMonster];
     EXPECT_EQ(hut.box, sp::kPieceBox);
 }

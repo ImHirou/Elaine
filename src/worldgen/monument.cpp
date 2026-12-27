@@ -278,9 +278,9 @@ bool start_monument(StartContext& ctx, u32 structure, StartRandom& random) {
     for (i32 qz = (z - 29) >> 2; qz <= (z + 29) >> 2; ++qz)
         for (i32 qx = (x - 29) >> 2; qx <= (x + 29) >> 2; ++qx)
             for (i32 qy = (y - 29) >> 2; qy <= (y + 29) >> 2; ++qy)
-                if (!has(st::kMonumentSurrounding, ctx.climate.biome(qx, qy, qz))) return false;
+                if (!base::BitView(st::kMonumentSurrounding).has(ctx.climate.biome(qx, qy, qz))) return false;
     // Structure.onTopOfChunkCenter, on the sea's floor.
-    const u64* biomes = ctx.placements.biomes(structure);
+    const base::BitView biomes = ctx.placements.biomes(structure);
     if (!could_exist_on_chunk_centre(ctx, biomes)) return false;
     const i32 mid_x = ctx.cx * 16 + 8, mid_z = ctx.cz * 16 + 8;
     if (!valid_biome(ctx, biomes, mid_x, first_occupied(ctx, mid_x, mid_z, wg::kOceanFloorWg), mid_z)) return false;

@@ -59,7 +59,7 @@ void add_start(StartContext& ctx, u32 structure, const PieceList& list) {
 
 // Structure.onTopOfChunkCenter, and the biome of the place it names: false where the structure does not start.
 bool on_top_of_chunk_centre(StartContext& ctx, u32 structure, u8 heightmap) {
-    const u64* biomes = ctx.placements.biomes(structure);
+    const base::BitView biomes = ctx.placements.biomes(structure);
     if (!could_exist_on_chunk_centre(ctx, biomes)) return false;
     const i32 x = ctx.cx * 16 + 8, z = ctx.cz * 16 + 8;
     return valid_biome(ctx, biomes, x, first_occupied(ctx, x, z, heightmap), z);
@@ -775,7 +775,7 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
         if (on_ground >= 3) break;
     }
     const Pos origin{base.x, y, base.z};
-    const u64* biomes = ctx.placements.biomes(structure);
+    const base::BitView biomes = ctx.placements.biomes(structure);
     if (!valid_biome(ctx, biomes, origin.x, origin.y, origin.z)) return false;
     // (The pieces: is it cold there - Biome.coldEnoughToSnow of the biome the place is in?)
     const bool cold = setup.can_be_cold &&
@@ -802,7 +802,7 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
 // it planned at once (mansion.cpp).
 bool start_mansion(StartContext& ctx, u32 structure, StartRandom& random) {
     const i32 x = ctx.cx * 16 + 7, z = ctx.cz * 16 + 7;
-    const u64* biomes = ctx.placements.biomes(structure);
+    const base::BitView biomes = ctx.placements.biomes(structure);
     if (!could_exist_in_column(ctx, biomes, x, z, ctx.world.level_min_y() - 1,
                                ctx.world.level_min_y() + ctx.world.level_height() - 1))
         return false;

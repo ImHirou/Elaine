@@ -37,6 +37,11 @@ i32 between(std::mt19937& random, i32 low, i32 high) { return std::uniform_int_d
 // (A nought is a nought: which sign it has is where the two ways may differ, and nothing asks.)
 u32 bits(float v) { return std::bit_cast<u32>(v == 0.0f ? 0.0f : v); }
 
+// Every noise there is, by one number: the registry's, and behind them old_blended_noise's three.
+const Noise& sampled(const Noises& noises, u32 id) {
+    return noises.sampled(id < wg::noise::kCount ? id : wg::kBlendedNoise + id - wg::noise::kCount);
+}
+
 TEST(WorldgenWays, EightPointsOfANoiseAreEachWhatItIsAlone) {
     const Noises noises(kSeed);
     std::mt19937 random(1);
@@ -62,7 +67,7 @@ TEST(WorldgenWays, WhatIsWantedOfAColumnOfNoiseIsWhatAVolumeHasThere) {
     std::mt19937 random(2);
     for (u32 round = 0; round < 400; ++round) {
         const u32 id = static_cast<u32>(between(random, 0, static_cast<i32>(wg::noise::kCount) + 2));
-        const Noise& noise = noises.sampled(id);
+        const Noise& noise = sampled(noises, id);
         if (noise.count == 0) continue;
         static constexpr i32 kSteps[] = {1, 2, 4, 8};
         const i32 step_xz = kSteps[between(random, 0, 3)], step_y = kSteps[between(random, 0, 3)];
@@ -325,7 +330,7 @@ TEST(WorldgenWays, NoNoiseComesToMoreThanItCan) {
         const NoiseWorld world(kSeed, preset);
         u32 smeared = 0;
         for (u32 id = 0; id < wg::noise::kCount + 3; ++id) {
-            const Noise& noise = world.noises().sampled(id);
+            const Noise& noise = sampled(world.noises(), id);
             double most = 0.0, amplitudes = 0.0;
             for (u32 i = 0; i < noise.count; ++i) {
                 const Layer& layer = noise.layers[i];
@@ -602,7 +607,7 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
     for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
         const NoiseWorld world(kSeed, preset);
         Sampler climate(world.noises()), sampler(world.noises());
-        u64 seen[2] = {};
+        base::Bits seen;
         u32 tested = 0;
         for (u32 tried = 0; tried < (preset == settings::preset::kOverworld ? 1500 : 60); ++tried) {
             const i32 cx = between(random, -4000, 4000), cz = between(random, -4000, 4000);
@@ -611,8 +616,10 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
             columns.begin(climate, world.preset(), cx, cz, 1, world.level_min_y(), world.level_sections());
             BiomeGrid grid;
             columns.grid(climate, cx, cz, grid, own.data());
-            if (tried >= 6 && !(grid.present[0] & ~seen[0]) && !(grid.present[1] & ~seen[1])) continue;
-            seen[0] |= grid.present[0], seen[1] |= grid.present[1];
+            bool fresh = false;
+            grid.present.each([&](u32 biome) { fresh |= !seen.has(biome); });
+            if (tried >= 6 && !fresh) continue;
+            seen.add(grid.present);
             ++tested;
             {
                 quick->begin(world, cx, cz);
@@ -629,10 +636,9 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
             }
             ASSERT_NO_FATAL_FAILURE(expect_same(*quick, *plain)) << "preset " << preset << ", chunk " << cx << ", " << cz;
         }
-        const int biomes = std::popcount(seen[0]) + std::popcount(seen[1]);
-        EXPECT_GE(biomes, preset == settings::preset::kOverworld ? 45
-                          : preset == settings::preset::kNether  ? 5
-                                                                 : 4)
+        u32 biomes = 0;
+        seen.each([&](u32) { ++biomes; });
+        EXPECT_GE(biomes, preset == settings::preset::kOverworld ? 45u : preset == settings::preset::kNether ? 5u : 4u)
             << tested << " chunks";
     }
 }
@@ -679,7 +685,7 @@ void expect_same(const world::GenChunk& a, const world::GenChunk& b) {
         for (u32 at = 0; at < 4096; ++at)
             ASSERT_EQ(a.sections[si].get(at), b.sections[si].get(at)) << "section " << si << ", block " << at;
     ASSERT_EQ(std::memcmp(a.cells, b.cells, usize{a.sections_count} * 64 * sizeof(u16)), 0);
-    ASSERT_EQ(std::memcmp(a.biomes_present, b.biomes_present, sizeof a.biomes_present), 0);
+    ASSERT_TRUE(a.biomes_present == b.biomes_present);
     ASSERT_EQ(std::memcmp(a.height, b.height, sizeof a.height), 0);
     ASSERT_EQ(a.marks, b.marks);
 }

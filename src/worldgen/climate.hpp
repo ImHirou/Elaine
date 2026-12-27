@@ -16,6 +16,7 @@
 // here, nothing.
 #pragma once
 
+#include "base/bits.hpp"
 #include "worldgen/density.hpp"
 
 namespace worldgen {
@@ -83,7 +84,7 @@ struct BiomeGrid {
     i32 qx0 = 0, qy0 = 0, qz0 = 0;    // the quart coordinates of the first cell
     i32 height = 0;                   // cells in y: four a section
     u16 cells[kWidth * kWidth * 96];  // by (x * kWidth + z) * height + y
-    u64 present[2] = {0, 0};          // the biomes that are in it, a bit each
+    base::Bits present;               // the biomes that are in it
     bool sure[kWidth * kWidth];       // by column: nowhere in it is another biome exactly as near - whoever asks is told the same
 
     // ChunkAccess.getNoiseBiome: the biome of a quart cell, y clamped into the world.
@@ -91,7 +92,7 @@ struct BiomeGrid {
         const i32 y = qy < qy0 ? 0 : qy >= qy0 + height ? height - 1 : qy - qy0;
         return cells[((qx - qx0) * kWidth + (qz - qz0)) * height + y];
     }
-    bool has(u32 biome) const { return (present[biome >> 6] >> (biome & 63)) & 1; }
+    bool has(u32 biome) const { return present.has(biome); }
 };
 
 // The biomes of a square of chunks and of the ring of cells around it: a column of cells once, whichever chunks read it -

@@ -322,7 +322,7 @@ bool in_invalid_location(Placing& p) {
     const i32 x1 = std::min(p.box.x1 + 1, p.chunk.x1), y1 = std::min(p.box.y1 + 1, p.chunk.y1),
               z1 = std::min(p.box.z1 + 1, p.chunk.z1);
     const u32 biome = region.biome((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    if (has(st::kMineshaftBlocking, biome)) return true;
+    if (base::BitView(st::kMineshaftBlocking).has(biome)) return true;
     const auto liquid = [&](i32 x, i32 y, i32 z) { return in_state_set(ft::kSetLiquid, region.block(x, y, z)); };
     for (i32 x = x0; x <= x1; ++x)
         for (i32 z = z0; z <= z1; ++z)

@@ -37,8 +37,7 @@ constexpr u32 kNowhere = ~0u;
 struct Structures {
     std::vector<std::string> all;
     Structures() {
-        for (u32 i = 0; i < worldgen::structure_count(); ++i)
-            all.emplace_back(worldgen::structure_name(i));
+        for (u32 i = 0; i < worldgen::structure_count(); ++i) all.emplace_back(worldgen::structure_name(i));
     }
     auto begin() const { return all.begin(); }
     auto end() const { return all.end(); }

@@ -32,8 +32,8 @@ NoiseWorld::NoiseWorld(i64 seed, u32 preset)
     for (const u32 node :
          {preset_->temperature, preset_->vegetation, preset_->continents, preset_->erosion, preset_->depth, preset_->ridges})
         one_climate_ &= same_either_way(node);
-    for (u32 i = 0; i < wg::random_name::kCount; ++i)
-        randoms_[i] = noises_.random_factory(wg::kRandomNameText[i], {wg::kRandomNames[i].lo, wg::kRandomNames[i].hi});
+    for (u32 i = 0; i < std::size(wg::kRandomNames); ++i)
+        randoms_.push_back(noises_.random_factory(wg::kRandomNameText[i], {wg::kRandomNames[i].lo, wg::kRandomNames[i].hi}));
     // MaterialSystem.generateBands, drawn from the source of "minecraft:clay_bands" itself.
     namespace sf = wg::surface;
     const wg::Hash& name = wg::kRandomNames[wg::random_name::kClayBands];

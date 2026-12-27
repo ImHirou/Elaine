@@ -18,6 +18,7 @@
 #include <limits>
 #include <vector>
 
+#include "base/bits.hpp"
 #include "base/types.hpp"
 
 namespace worldgen {
@@ -62,7 +63,7 @@ struct Search {
     static constexpr i32 kMaxRadius = 100;  // LocateCommand.MAX_STRUCTURE_SEARCH_RADIUS, in squares of a set
     struct Scan {
         u16 set;
-        u64 structures;  // the wanted ones the set has
+        base::Bits structures;  // the wanted ones the set has
     };
     std::vector<Scan> spread;  // the sets that are spread, in the order the wanted structures named them
     i32 radius = -1;           // the ring that is next; -1: not begun (-2: only the map's points are left)
@@ -147,7 +148,7 @@ struct BiomeSearch {
                          kUp = 64;  // LocateCommand.MAX_BIOME_SEARCH_RADIUS, BIOME_SAMPLE_RESOLUTION_*
     static constexpr u32 kColumnsAStep = 256;
 
-    u64 wanted[2] = {0, 0};
+    base::Bits wanted;
     i32 x = 0, y = 0, z = 0;
     // The answer, once `done`: the block, and which of them.
     bool done = false, found = false;

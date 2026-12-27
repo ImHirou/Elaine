@@ -126,7 +126,8 @@ i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const
         // FixedBiomeSource.findClosestBiome3d: a flat world has one biome, and that is right here - "Mth.clamp(origin.getY(),
         // level.getMinY() + 1, level.getMaxY() + 1)".
         const u16 biome = own_biome();
-        if (!(wanted[biome >> 6] >> (biome & 63) & 1)) return in.fail(tr("commands.locate.biome.not_found").arg(printable));
+        if (!base::BitView(wanted.data(), static_cast<u32>(wanted.size())).has(biome))
+            return in.fail(tr("commands.locate.biome.not_found").arg(printable));
         const i32 at[3] = {from[0], std::clamp(from[1], world_.min_y() + 1, world_.max_y() + 1), from[2]};
         i32 distance = 0;
         in.success(
@@ -144,7 +145,7 @@ i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const
     asked->tag = tag;
     asked->biomes = std::make_unique<worldgen::BiomeSearch>();
     asked->biomes->x = from[0], asked->biomes->y = from[1], asked->biomes->z = from[2];
-    asked->biomes->wanted[0] = wanted[0], asked->biomes->wanted[1] = wanted[1];
+    asked->biomes->wanted = base::Bits(base::BitView(wanted.data(), static_cast<u32>(wanted.size())));
     asked->began_ns = base::now_ns();
     if (UNLIKELY(in.wanted)) {  // (as of a structure: at once)
         while (!asked->biomes->done) noise_generator_->locate_biome(*asked->biomes);
