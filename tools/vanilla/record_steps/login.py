@@ -152,7 +152,7 @@ def record(p) -> dict:
         p.console(f"setblock {p.w(1, 0, 0)} air")
         # The horn: who else hears it, what it takes of what it is played on, and until when it is not to be played again.
         p.console(f"gamemode survival {a.name}")
-        p.console(f'item replace entity {a.name} weapon.mainhand with goat_horn[instrument="{MINE}horn",max_damage=9,max_stack_size=1]')
+        p.console(f'item replace entity {a.name} weapon.mainhand with goat_horn[instrument="{MINE}horn",damage=0,max_damage=9,max_stack_size=1]')
         p.sync()
         for again in range(2):
             near, mark = len(b.entity_sounds), len(b.heard)
@@ -160,6 +160,19 @@ def record(p) -> dict:
             p.run(1)
             p.sync()
             steps.append((f"the horn, {again + 1}", {"heard": heard(mark, near), "worn": p.said(a, "data get entity @s SelectedItem.components")}))
+        # Two that break as they are played: what is not to be used again is what is left of the first, and the other one is heard at once.
+        p.console(f"clear {a.name}")
+        p.run(30)
+        for slot in ("mainhand", "offhand"):
+            p.console(f'item replace entity {a.name} weapon.{slot} with goat_horn[instrument="{MINE}horn",damage=0,max_damage=1,max_stack_size=1]')
+        p.sync()
+        for hand in range(2):
+            near, mark, waits = len(b.entity_sounds), len(b.heard), len(a.cooldowns)
+            a.send("use_item", mc.varint(hand) + mc.varint(110 + hand) + struct.pack(">ff", 0.0, 0.0))
+            p.run(1)
+            p.sync()
+            steps.append((f"a horn that breaks, hand {hand}", {"heard": heard(mark, near), "waits": a.cooldowns[waits:],
+                          "left": p.said(a, "execute if items entity @s weapon.* goat_horn")}))
         p.console(f"gamemode creative {a.name}")
         p.console(f"clear {a.name}")
 
