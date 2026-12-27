@@ -227,6 +227,11 @@ cb::SetDefaultSpawnPosition Game::spawn_position(BlockPos at) const {
     return {kDimensions[world_spawn_.dimension].name, at.x, at.y, at.z, world_spawn_.yaw, world_spawn_.pitch};
 }
 
+// (By these numbers a dimension finds its terrain, and what a tree that grows in it asks of one: blocks/trees.cpp.)
+static_assert(kDimensions[kOverworldDimension].preset == worldgen::settings::preset::kOverworld &&
+              kDimensions[kNetherDimension].preset == worldgen::settings::preset::kNether &&
+              kDimensions[kEndDimension].preset == worldgen::settings::preset::kEnd);
+
 Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
            const WorldInfo& world, base::Workers& workers, Shared& shared, std::vector<Op> ops)
     : s_(s),
