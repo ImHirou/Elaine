@@ -604,6 +604,24 @@ TEST_F(PackPlaced, OneOfTheJarsKeepsItsRow) {
     EXPECT_GT(ground.place(row).size(), 20u);
 }
 
+// ...and is another one where a pack says anew what it names, and nothing of the feature itself: the bone of a fossil.
+TEST_F(PackPlaced, OneOfTheJarsGoesByAPacksProcessors) {
+    const u32 row = placed("minecraft:fossil_upper");
+    const auto bones = [&] {
+        Ground ground;
+        const Ground::Set set = ground.place_feature(ft::kPlaced[row].feature, 1, {4, kFloor, 4});
+        return std::ranges::count_if(
+            set, [](const auto& at) { return world::block_of(at.second) == world::block_of(blk::kBoneBlock); });
+    };
+    EXPECT_GT(bones(), 5);
+    put("a",
+        {R"(minecraft/worldgen/processor_list/fossil_rot.json={"processors":[{"processor_type":"block_rot","integrity":0}]})"});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 0u) << wrong[0].what;
+    ASSERT_TRUE(made->features);
+    EXPECT_EQ(bones(), 0);
+}
+
 // What the code asks by the name of a tag, and no file says: what a tree grows through, what counts for a heightmap, what a
 // carver leaves be, and where a block can stay.
 TEST_F(PackPlaced, WhatTheCodeAsksGoesByTheTagsOfPacks) {

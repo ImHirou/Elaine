@@ -57,7 +57,8 @@ bool tags_differ(const Reading& r) {
 // Whether there is anything to read of all this: a pack has a file of one of the kinds, or has changed a tag that one of the
 // jar's names - or that the code of a feature does, which no file says: then all of it is read, by the tags as they are.
 bool wanted(const Reading& r) {
-    return r.wants(kFeatureFolder) || r.wants(kPlacedFolder) || r.wants("worldgen/block_state_provider") || tags_differ(r);
+    return r.wants(kFeatureFolder) || r.wants(kPlacedFolder) || r.wants("worldgen/block_state_provider") ||
+           r.wants("worldgen/processor_list") || tags_differ(r);  // (a fossil names two of those)
 }
 
 }  // namespace
