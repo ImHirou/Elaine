@@ -70,6 +70,8 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
 
     // ---- EntitySelector.findEntities, of whom it names and of whose data it shows
     const cmd::NamedList* named = nullptr;
+    const Gone* gone =
+        nullptr;  // ("@s" of one that this run has taken out of the world: what it is called is known, not its data)
     std::vector<u32> slots;
     if (!data || hole.source == Hole::kEntity) {
         const std::string& of = data ? hole.where : hole.of;
@@ -90,12 +92,14 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
         if (!named) {
             if (sel.uses_selector && nbt::spent(&budget.work, g.ents_.size())) return join(parts, kPlain, false, out);
             g.select(sel, source, false, slots);
+            if (UNLIKELY(slots.empty())) gone = g.gone_self(sel, source);
         }
     }
 
     if (!data) {  // "formatList(entities, resolvedSeparator, Entity::getDisplayName)"
         if (named)
             for (const cmd::Named& n : named->all) parts.push_back(n.shown);
+        if (UNLIKELY(gone != nullptr)) parts.push_back(encoded(g.called(*gone).shown));
         for (const u32 slot : slots)
             if (!nbt::spent(&budget.work, DataBudget::kOfOne)) parts.push_back(encoded(g.display_name(g.ents_.by_slot(slot))));
         return join(parts, hole.separator.empty() ? kGrey : hole.separator, true, out);

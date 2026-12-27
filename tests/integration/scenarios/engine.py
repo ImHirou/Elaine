@@ -594,14 +594,17 @@ def engine_who_is_gone_is_still_who_runs_the_rest(srv: Server):
     a = _engine_functions(srv, {
         "ends": ["tag @s add dying", "kill @s", "execute at @s run setblock ~ ~3 ~ gold_block", "execute as @s at @s if entity @s[tag=dying,type=marker,distance=..1] run " + ENGINE_ADDS + "1",
                  "execute if entity @s[tag=none] run " + ENGINE_ADDS + "100", "execute if entity @e[tag=dying] run " + ENGINE_ADDS + "100", "scoreboard players add @s n 5",
-                 "execute store result score #s n run scoreboard players get @s n", "execute as @s run say I was", "execute positioned as @s run tp @e[tag=stays] ~ ~ ~"],
+                 "execute store result score #s n run scoreboard players get @s n", "execute as @s run say I was @s", 'tellraw @a {"selector":"@s"}', "execute positioned as @s run tp @e[tag=stays] ~ ~ ~"],
         "reaps": ["kill @e[tag=three]", "execute at @s if entity @s[type=marker] run " + ENGINE_ADDS + "1"]})
     run_command(a, 'summon marker 9 -60 9 {Tags:["stays"]}')
     mark = len(a.chat)
     n, stored = _engine_calls(a, "execute as @e[tag=n1] at @s run function e:ends", "#n", "#s")[1:]
     assert (n, stored) == (1, 5), (n, stored)
     assert said_one(a, "execute if block 2 -57 2 gold_block") == tr(ENGINE_PASS)
-    assert "entity.minecraft.marker" in str(a.chat[mark:]) and "I was" in str(a.chat[mark:]), a.chat[mark:]
+    heard = a.chat[mark:]
+    (said,) = [m[1]["message"] for m in heard if m[0] == "disguised"]
+    assert "I was " in str(said) and "entity.minecraft.marker" in str(said), said       # (whom it names; who says it stands beside it)
+    assert [m[1].get("translate") for m in heard if m[0] == "system" and isinstance(m[1], dict) and "insertion" in m[1]] == ["entity.minecraft.marker"], heard
     assert said_one(a, "execute if entity @e[tag=stays,x=2.5,y=-60,z=2.5,distance=..0.1]") == tr(ENGINE_PASS + "_count", 1)
     assert said_one(a, "execute if entity @e[tag=three]") == tr(ENGINE_PASS + "_count", 2)
     run_command(a, 'summon marker 2 -60 2 {Tags:["three"]}')
