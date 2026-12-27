@@ -412,15 +412,14 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
             const Scratch::Mark mark = scratch_.mark();
             float few[kFew];
             u64 few_asked = 0;
-            const u32 words = (n.count + 63) / 64;
+            std::vector<u64> many_asked(n.count <= 64 ? 0 : (n.count + 63) / 64);
             PointInput in{*this,
                           &wg::kSplineCoordinates[n.i0],
                           x,
                           y,
                           z,
                           n.count <= kFew ? few : scratch_.take(n.count),
-                          n.count <= kFew ? &few_asked : reinterpret_cast<u64*>(scratch_.take(2 * words))};
-            if (n.count > kFew) std::fill_n(in.asked, words, u64{0});
+                          n.count <= 64 ? &few_asked : many_asked.data()};
             const float out = spline(n.list, in);
             scratch_.release(mark);
             return out;

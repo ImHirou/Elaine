@@ -26,6 +26,46 @@ Sampler& begun(Sampler& s, const Beard* beard) {
     return s;
 }
 
+// Whether vanilla's answer to who asks for an ore vein's density or richness at a block by itself - of a pillar over the highest
+// section of a chunk, which none of the volumes that the veins were asked for goes up to (build_surface) - is anybody's: so it
+// is where the caches it goes through hold no other volumes, either way of making the chunk. They are the veins' own then, and
+// nothing with one of them in it is sampled.
+bool veins_alone(const wg::Preset& p, const Bounds& bounds, const CellPlans& cells) {
+    const Program program = Program::in_place();
+    std::vector<bool> theirs(program.nodes.size()), others(program.nodes.size());
+    const auto walk = [&](std::vector<bool>& seen, std::vector<u32> open) {
+        while (!open.empty()) {
+            const u32 node = open.back();
+            open.pop_back();
+            if (seen[node]) continue;
+            seen[node] = true;
+            each_part(program, node, [&](u32 part) { open.push_back(part); });
+        }
+    };
+    std::vector<u32> of_veins,
+        of_others{p.final_density, p.chunk_surface_level, p.temperature, p.vegetation, p.continents, p.erosion, p.depth,
+                  p.ridges};
+    for (u32 i = 0; i < p.veins; ++i) {
+        const wg::OreVein& v = wg::kOreVeins[p.first_vein + i];
+        for (const u32 node : {v.density, v.richness}) {
+            if (!bounds.steady_alone(node)) return false;
+            if (!bounds.steady_by_value(node)) of_veins.push_back(node);
+        }
+        of_others.push_back(v.filler_gap);
+    }
+    if (of_veins.empty()) return true;
+    if (p.aquifers)
+        for (const u32 node : {p.aquifer.barrier, p.aquifer.floodedness, p.aquifer.spread, p.aquifer.lava, p.aquifer.exclusion,
+                               p.aquifer.surface_level})
+            of_others.push_back(node);
+    for (const CellPlans::Sampled& its : cells.sampled) of_others.push_back(its.node);
+    walk(theirs, of_veins), walk(others, of_others);
+    for (u32 node = 0; node < program.nodes.size(); ++node)
+        if (theirs[node] && others[node] && program.nodes[node].op == wg::Op::kCache && !bounds.steady_by_value(node))
+            return false;
+    return true;
+}
+
 // Whether a world's chunks may be made the quick ways (NoiseWorld::quick): "", or what stands against it.
 std::string_view why_not_quick(const wg::Preset& p, const Noises& noises, const CellPlans& cells, const Generation& of) {
     // What doFill leaves in a chunk is the settings' block, their sea, lava and air, and the quick ways tell them apart by what
@@ -53,11 +93,15 @@ std::string_view why_not_quick(const wg::Preset& p, const Noises& noises, const 
             !at(a.exclusion))
             return "its aquifers hang on what was asked before";
         if (!low(a.surface_level, 1.0f) || !low(a.spread, 10.0f)) return "its aquifers have no end";
+        // (Which the chunks of a square share, and each has other structures about it.)
+        for (const u32 node : {a.barrier, a.floodedness, a.spread, a.lava, a.exclusion, a.surface_level})
+            if (cells.bent(node)) return "a structure has a say in its aquifers";
     }
     for (u32 i = 0; i < p.veins; ++i) {
         const wg::OreVein& v = wg::kOreVeins[p.first_vein + i];
         if (!over(v.density) || !over(v.richness) || !at(v.filler_gap)) return "its veins hang on what was asked before";
     }
+    if (!veins_alone(p, bounds, cells)) return "its veins hang on what was asked before";
     // (MaterialSystem.getSurfaceDepth; and StoneDepthCondition's secondary depth, for which Rules has room as long as the noise
     // is within three.)
     if (!(bounds.noise_most(wg::noise::kSurface) <= 1e5f) || !(bounds.noise_most(wg::noise::kSurfaceSecondary) <= 3.0f))

@@ -115,7 +115,10 @@ class Aquifer {
     using Cell = AquiferCells::Cell;
     using Around = AquiferCells::Around;
 
-    FluidStatus global_fluid(i32 y) const { return y < lava_below_ ? FluidStatus{-54, lava_} : FluidStatus{sea_level_, sea_}; }
+    static constexpr i32 kLavaLevel = -54;  // (which may be over the sea)
+    FluidStatus global_fluid(i32 y) const {
+        return y < lava_below_ ? FluidStatus{kLavaLevel, lava_} : FluidStatus{sea_level_, sea_};
+    }
     i32 surface_level(i32 x, i32 z);
     void find_surface(i32 cx, i32 cz);
     i32 max_surface_level(const Volume& v);

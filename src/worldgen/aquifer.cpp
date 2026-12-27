@@ -78,7 +78,7 @@ Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume
       of_(world.preset().aquifer),
       random_(world.random(wg::random_name::kAquifer)),
       sea_level_(world.sea_level()),
-      lava_below_(std::min(-54, world.sea_level())),
+      lava_below_(std::min(kLavaLevel, world.sea_level())),
       sea_(world.default_fluid()),
       lava_(wg::kLava),
       sea_is_water_(world::block_of(sea_) == world::block_of(kWater)),
@@ -96,9 +96,10 @@ Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume
     skip_above_y_ = java_sub(java_add(java_mul(grid_y(java_add(max_surface, 8 + 12)) + 1, 12), 11), 1);
     if (UNLIKELY(plain_)) return;
     // That is some twenty blocks over it, by vanilla's reckoning. But no cell there holds water higher than the sea or the
-    // surface over it (compute_fluid: a level is the sea's, or no higher than the lowest surface around), and five blocks over
-    // the highest of the levels around there is nothing but air, whoever is asked (looked_at).
-    skip_above_y_ = std::min(skip_above_y_, std::max(sea_level_, max_surface) + kDryOver - 1);
+    // surface over it, nor lava higher than the lowest of it stands under any sea (compute_fluid: a level is global_fluid's, or
+    // no higher than the lowest surface around), and five blocks over the highest of the levels around there is nothing but air,
+    // whoever is asked (looked_at).
+    skip_above_y_ = std::min(skip_above_y_, std::max({sea_level_, kLavaLevel, max_surface}) + kDryOver - 1);
 }
 
 Volume Aquifer::around(const Volume& volume) {

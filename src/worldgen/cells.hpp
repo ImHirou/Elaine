@@ -107,11 +107,16 @@ class CellPlans {
     // Whether that can be worked out further, corner by corner: none of its parts may be no number or without an end.
     bool tame(u32 node) const { return tame_[node]; }
     bool noisy(u32 node) const { return noisy_[node]; }  // whether there is a noise in it, or it is sampled
+    bool bent(u32 node) const { return bent_[node]; }    // whether structures have a say in it (Beard)
     // The place of a function of x and z in `flat`; where in `heights` a function of the height has its value for every corner
     // of a column; and the floors of one that is sampled at corners (as Sampled's).
     u32 flat_of(u32 node) const { return flat_of_[node]; }
     const float* corner_heights(u32 node) const { return &heights[height_of_[node] - 1]; }
     i32 floors(u32 node) const { return floors_[node]; }
+    // How many functions it takes to work one out, those it reads more than once counted as often; and how many are looked into
+    // for an input, to find what it can be without asking a noise: some times as many as it is made of.
+    u32 walk(u32 node) const { return walk_[node]; }
+    u32 looks(u32 of_input) const { return looks_[of_input]; }
     // Whether CornerGrid has a way of its own for the operation of a node, or samples it.
     static bool at_corners(proto::gen::worldgen::Op op);
 
@@ -132,6 +137,8 @@ class CellPlans {
     std::vector<u16> step_of_, flat_of_;
     std::vector<u32> height_of_;  // one more than where its table is
     std::vector<i32> floors_;
+    std::vector<u32> walk_;
+    std::vector<u32> looks_;  // (by input)
 };
 
 // The corners of the cells of a square of chunks: of one piece of their columns.
@@ -165,6 +172,7 @@ class CornerGrid {
 
   private:
     struct Batch;
+    void forget(u32 input);
     Batch batch(i32 chunk_x, i32 chunk_z, u32* places) const;
     void eval(u32 node, const u64* need, float* out, Batch& b);
     void limit(u32 node, const u64* need, float* least, float* most, Batch& b);
@@ -186,6 +194,7 @@ class CornerGrid {
     // What a function's own caches hold while an input is worked out (eval).
     std::vector<std::vector<float>> memory_;  // (by its number: as many as the preset has)
     std::vector<std::vector<u64>> remembered_;
+    u32 looks_ = 0;  // how many more functions `limit` looks into for this input
     Scratch scratch_;
 };
 
