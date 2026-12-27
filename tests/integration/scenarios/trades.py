@@ -378,11 +378,11 @@ def trades_a_transformer_may_ask_too_much():
     questions whether anybody is in the way while a thousand TNT are lit. Nor is anything where vanilla ends in an exception - a noise of a scale
     so great that a place is no number any more, a number its property cannot be. Whoever clicked goes on playing, and the next tick has its own."""
     on = lambda predicate: {"type": "rule_based", "rules": [{"if_true": predicate, "then": {"id": "gold_block"}}]}              # noqa: E731
-    box = lambda what: {"type": "volume_match", "min": [-16] * 3, "max": [16] * 3, "match": what}                               # noqa: E731
+    box = lambda what, n=16: {"type": "volume_match", "min": [-n] * 3, "max": [n] * 3, "match": what}                          # noqa: E731
     noise = {"seed": 1, "scale": 1, "noise": {"base_octave": 0}}
     asked = {
         "boxes": on(box(box(box({"type": "true"})))),
-        "crowd": on(box({"type": "any_of", "predicates": [{"type": "unobstructed"}, {"type": "true"}]})),
+        "crowd": on(box({"type": "any_of", "predicates": [{"type": "unobstructed"}, {"type": "true"}]}, 6)),
         "beyond": {"type": "dual_noise", "variety": [1, 64], "slow_scale": 1e38, "slow_noise": {"base_octave": 0}, "states": ["gold_block"], **noise},
         "never": {"type": "randomized_int", "source": {"id": "wheat"}, "property": "age", "values": 8},
         "fine": {"type": "dual_noise", "variety": [1, 64], "slow_scale": 1, "slow_noise": {"base_octave": 0}, "states": ["gold_block"], **noise}}
