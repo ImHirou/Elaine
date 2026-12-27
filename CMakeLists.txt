@@ -761,6 +761,7 @@ if(MC_TESTS)
       tests/unit/chest_loot_test.cpp
       tests/unit/map_test.cpp
       tests/unit/bundle_test.cpp
+      tests/unit/gathered_test.cpp
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp
       tests/unit/command_test.cpp

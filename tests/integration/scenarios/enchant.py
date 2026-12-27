@@ -109,7 +109,8 @@ def enchant_a_hit_does_what_the_pack_says():
 def enchant_one_of_the_jars_is_what_a_pack_makes_of_it():
     """A pack's `sharpness` is another: a sword with it hits as one without, and is on fire with every hit. The jar's `smite`, which nobody has
     touched, adds what it always did - though the hook asks the files now. A filter takes `knockback` away, and the pack says the two tags
-    without it that name it - else they were none, and nobody would know what a trader sells -: no stack has it any more."""
+    without it that name it - else they were none, and the server would not start -: no stack has it any more. (Two loot tables of the jar's name
+    it as well. They are left out and named, where a vanilla server does not start.)"""
     left = [name for name in ENCHANTMENT if name != "minecraft:knockback"]
     treasure = {"minecraft:" + name for name in ("binding_curse", "vanishing_curse", "frost_walker", "mending", "soul_speed", "swift_sneak", "wind_burst")}
     files = {"minecraft/enchantment/sharpness.json": _enchant(_enchant_after({"type": "ignite", "duration": 5})),
@@ -130,6 +131,45 @@ def enchant_one_of_the_jars_is_what_a_pack_makes_of_it():
         assert took == {"plain": (1.0, False), "sharpness": (1.0, True), "smite": (6.0, False)}, took
         said = run_command(a, "give @s stick[enchantments={knockback:2}]")["said"]
         assert "commands.give" not in json.dumps(said), said
+        w.stop()
+
+
+@test()
+def enchant_a_filter_that_takes_what_the_jar_goes_by_stops_the_start():
+    """A filter takes `knockback` away and nothing else: a tag that names it is none, and what a mob's things are enchanted with is that tag. No
+    pack says what that file does, so the server does not start, and says which file it is. (Vanilla does not either.)"""
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {}, ["^enchantment/knockback"])
+        try:
+            w.start()
+        except RuntimeError as e:
+            said = str(e)
+            assert "server exited with 1" in said and "Failed to load the data packs: data/minecraft/enchantment_provider/mob_spawn_equipment.json of vanilla" in said, said[-2000:]
+        else:
+            raise AssertionError("it started")
+
+
+@test()
+def enchant_a_blast_loses_nothing_of_what_drops_by_twenties():
+    """What a blast's blocks drop is gathered in stacks of sixteen. Of one that dropped as twenty the four too many go over into what
+    comes behind it (ItemEntity.merge with a limit of 16: its delta is below nought then), and are not lost."""
+    twenty = _loot_one("minecraft:stick", modifier={"type": "minecraft:set_count", "count": 20})
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, {"minecraft/loot_table/blocks/dirt.json": twenty})
+        x, y, z = (math.floor(v) for v in SPAWN)
+        run_command(a, "scoreboard objectives add n dummy")
+        run_command(a, "gamerule tnt_explosion_drop_decay false")
+        run_command(a, f"fill {x + 1} {y + 20} {z} {x + 4} {y + 20} {z} dirt")
+        run_command(a, f"summon tnt {x + 3} {y + 22} {z + 0.5} {{fuse:1,NoGravity:1b}}")
+        collect(a, 5)
+        run_command(a, "scoreboard players set gone n 0")
+        for i in range(1, 5):
+            run_command(a, f"execute if block {x + i} {y + 20} {z} air run scoreboard players add gone n 1")
+        assert _packs_score(a, "gone") == 4, _packs_score(a, "gone")
+        run_command(a, "execute as @e[type=item] store result score @s n run data get entity @s Item.count")
+        run_command(a, "scoreboard players set all n 0")
+        run_command(a, "scoreboard players operation all n += @e[type=item] n")
+        assert _packs_score(a, "all") == 80, (_packs_score(a, "all"), "four times twenty")
         w.stop()
 
 

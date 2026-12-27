@@ -52,6 +52,7 @@
 #include "server/entities/boats.hpp"
 #include "server/entities/experience.hpp"
 #include "server/entities/fishing.hpp"
+#include "server/entities/gathered.hpp"
 #include "server/entities/hanging.hpp"
 #include "server/entities/leashes.hpp"
 #include "server/entities/minecarts.hpp"
@@ -6351,10 +6352,11 @@ class Game {
         // breaks none where mob_griefing is off. (NONE is `keeps_blocks`, TRIGGER is not `breaks`.)
         enum Interaction : u8 { kTnt, kBlock, kMob };
         Interaction interaction = kTnt;
-        // What one came to: the points that its rays looked at, the places they reached, the blocks it broke, the lines of sight
-        // to whom it reached, by their length in blocks, and what it told how many (in bytes, each).
+        // What one came to: the points that its rays looked at, the places they reached, the blocks it broke, the stacks that
+        // were asked to take what those dropped, the lines of sight to whom it reached, by their length in blocks, and what it
+        // told how many (in bytes, each).
         struct Walked {
-            u64 points = 0, sight = 0;
+            u64 points = 0, sight = 0, asked = 0;
             usize bytes = 0;
             u32 reached = 0, broken = 0, told = 0;
         };
@@ -6971,11 +6973,7 @@ class Game {
     std::vector<std::pair<entity::Handle, float>> blast_struck_;  // ...and whom it hurts, by how much
     std::vector<u8> blast_parts_;                                 // ...and of those at its end, which part of a dragon each is
     world::BlastScratch blast_scratch_;
-    struct Collected {  // ServerExplosion.StackCollector
-        proto::BlockPos pos;
-        ItemStack stack;
-    };
-    std::vector<Collected> collected_;
+    Gathered gathered_;             // what the blocks of a blast drop
     std::vector<ItemStack> drops_;  // block_drops: what one block gives, until it is popped or collected
     std::vector<ItemStack> mined_;  // ...and what the block a player is breaking gives, from before it goes until after
     struct Knock {                  // what an explosion gives a player's velocity:
