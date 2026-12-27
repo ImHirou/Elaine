@@ -251,6 +251,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       dimension_(dimension),
       has_weather_(can_have_weather(dimension)),
       there_(DimensionSet::of_owners(mail.there())),
+      weathers_(static_cast<u8>(weathers(there_))),
+      weather_steps_(weather_owner(there_) == dimension ? weathers_ : u8{0}),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
       floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished, &Packs::behind),
@@ -262,10 +264,12 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       made_by_world_(dim_.generator == DimensionRow::kWorld),
       flat_generator_(dim_type_.min_y, static_cast<u32>(dim_type_.height) / 16, world.layers, world.biome),
       empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
-      noise_generator_(
-          made_by_world_ ? world.noise ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures) : nullptr
-          : world.nether_and_end ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures, dim_.preset)
-                                 : nullptr),
+      noise_generator_(made_by_world_         ? world.noise ? std::make_unique<worldgen::NoiseGenerator>(
+                                                                  world.seed, worldgen::with_those_of_packs(world.structures))
+                                                            : nullptr
+                       : world.nether_and_end ? std::make_unique<worldgen::NoiseGenerator>(
+                                                    world.seed, worldgen::with_those_of_packs(world.structures), dim_.preset)
+                                              : nullptr),
       generator_(made_by_world_ && world.flat ? static_cast<world::ChunkGenerator&>(flat_generator_)
                  : noise_generator_           ? static_cast<world::ChunkGenerator&>(*noise_generator_)
                                               : empty_generator_),
@@ -2382,7 +2386,7 @@ void Game::hear_setting(std::span<const u8> record) {
             update_sky_brightness();
             break;
         }
-        case Setting::kWeather: {  // MinecraftServer.setWeatherParameters, typed where there is no weather
+        case Setting::kWeather: {  // MinecraftServer.setWeatherParameters, typed elsewhere; or what the weather has turned to
             WeatherWord word;
             if (value.size() != sizeof word || !has_weather_) break;
             std::memcpy(&word, value.data(), sizeof word);

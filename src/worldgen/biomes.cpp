@@ -180,18 +180,21 @@ bool FeatureOrder::make(std::span<const u16> biomes, std::string& why) {
     }
     std::vector<u16> placed(order.size());
     std::vector<u32> next(first.begin(), first.end());
-    // By feature and by step, where it stands: a place among the words of a biome.
+    // Where each stands, those that say the same side by side: a place among the words of a biome. (A row that has none in the
+    // table - whoever made it has not said - is the same as nothing else.)
+    const auto same = ft::kPlacedSame;
+    const auto as = [&](u16 row) { return row < same.size() ? same[row] : row; };
     struct Stands {
-        u16 placed;
+        u16 same, placed;
         u32 step, bit;
-        bool operator<(const Stands& other) const { return placed != other.placed ? placed < other.placed : step < other.step; }
+        auto operator<=>(const Stands&) const = default;
     };
     std::vector<Stands> stands;
     stands.reserve(order.size());
     for (const u32 node : order) {
         const u32 step = nodes.step[node], at = next[step]++;
         placed[at] = nodes.placed[node];
-        stands.push_back({placed[at], step, word[step] * 64 + (at - first[step])});
+        stands.push_back({as(placed[at]), placed[at], step, word[step] * 64 + (at - first[step])});
     }
     std::sort(stands.begin(), stands.end());
 
@@ -201,10 +204,10 @@ bool FeatureOrder::make(std::span<const u16> biomes, std::string& why) {
         u64* const of = bits.data() + usize{biome} * 2 * stride;
         for (u32 step = 0; step < steps_of(biome); ++step)
             for (const u16 row : features_of(biome, step))
-                for (auto it = std::lower_bound(stands.begin(), stands.end(), Stands{row, 0, 0});
-                     it != stands.end() && it->placed == row; ++it) {
+                for (auto it = std::lower_bound(stands.begin(), stands.end(), Stands{as(row), 0, 0, 0});
+                     it != stands.end() && it->same == as(row); ++it) {
                     of[stride + (it->bit >> 6)] |= u64{1} << (it->bit & 63);
-                    if (it->step == step) of[it->bit >> 6] |= u64{1} << (it->bit & 63);
+                    if (it->step == step && it->placed == row) of[it->bit >> 6] |= u64{1} << (it->bit & 63);
                 }
     }
     first_ = std::move(first), placed_ = std::move(placed), word_ = std::move(word), bits_ = std::move(bits), stride_ = stride;

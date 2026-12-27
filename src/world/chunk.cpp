@@ -198,7 +198,8 @@ void count_random_ticks(Chunk& c) {
 
 StateTables state_tables;
 constinit StartTables start_tables{
-    .biomes = {&proto::gen::tag::biome::kSets[0][0], proto::gen::tag::biome::kWords, proto::gen::reg::worldgen_biome::kCount}};
+    .biomes = {&proto::gen::tag::biome::kSets[0][0], proto::gen::tag::biome::kWords, proto::gen::reg::worldgen_biome::kCount},
+    .stay = {}};
 
 void keep_start_tables() {
     static std::vector<u8> connect, wall_above;
@@ -207,7 +208,21 @@ void keep_start_tables() {
     wall_above.assign(std::begin(state::kWallAbove), std::end(state::kWallAbove));
     const proto::gen::tag::Rows& sets = proto::gen::tag::biome::kRows;
     biomes.assign(sets.rows, sets.rows + usize{sets.words} * proto::gen::tag::biome::kCount);
-    start_tables = {connect.data(), wall_above.data(), {biomes.data(), sets.words, sets.entries}};
+    // Those of StayTables: one copy of each, and pointers into it.
+    static std::vector<u8> support, grow, holds, tree, fluids;
+    static std::vector<proto::gen::fire::Odds> fire;
+    static std::vector<unsigned long long> block_sets, fluid_sets;
+    const auto copied = [](auto& to, const auto& table) { return to.assign(std::begin(table), std::end(table)), to.data(); };
+    const auto sets_of = [](auto& to, const auto& rows) {
+        return to.assign(&rows[0][0], &rows[0][0] + sizeof rows / sizeof rows[0][0]), to.data();
+    };
+    namespace tag = proto::gen::tag;
+    start_tables = {connect.data(),
+                    wall_above.data(),
+                    {biomes.data(), sets.words, sets.entries},
+                    {copied(support, state::kSupportBytes), copied(grow, state::kGrow), copied(holds, state::kHolds),
+                     copied(tree, state::kTree), connect.data(), copied(fire, proto::gen::fire::kOdds),
+                     copied(fluids, fluid::kFlags), sets_of(block_sets, tag::block::kSets), sets_of(fluid_sets, tag::fluid::kSets)}};
 }
 
 StateTablesChange::StateTablesChange() : traits_(state::kCount), random_(std::begin(state::kRandom), std::end(state::kRandom)) {

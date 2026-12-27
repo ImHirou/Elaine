@@ -247,19 +247,21 @@ void NoiseGenerator::locate(Search& search) {
         }
         // The placements of the wanted structures (ChunkGeneratorStructureState.getPlacementsForStructure:
         // of a structure with no biome of this world, none), each with the structures asked of it.
-        u32 rings = ~0u;
-        base::Bits ring_structures;
+        // (A set whose one place is where a player begins is not looked at, as in vanilla: findNearestMapStructure knows two
+        // kinds.)
+        std::vector<std::pair<u32, base::Bits>> rings;
         for (const u16 structure : search.wanted) {
             if (!placements_.biomes(structure).meets(world_.preset().biomes)) continue;
-            for (u32 set = 0; set < std::size(st::kSets); ++set) {
+            for (const u32 set : st::kSetOrder) {
                 const st::Set& s = st::kSets[set];
                 bool has = false;
                 for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e)
                     has |= st::kEntries[e].structure == structure;
-                if (!has || !placements_.possible(set)) continue;
-                if (s.rings) {
-                    rings = set;
-                    ring_structures.set(structure);
+                if (!has || !placements_.possible(set) || s.placed == st::Placed::kOrigin) continue;
+                if (s.placed == st::Placed::kRings) {
+                    auto of = std::find_if(rings.begin(), rings.end(), [&](const auto& ring) { return ring.first == set; });
+                    if (of == rings.end()) of = rings.insert(of, {set, {}});
+                    of->second.set(structure);
                     continue;
                 }
                 auto scan = search.spread.begin();
@@ -268,17 +270,18 @@ void NoiseGenerator::locate(Search& search) {
                 scan->structures.set(structure);
             }
         }
-        if (rings != ~0u) {
+        for (const auto& [set, structures] : rings) {
             // getNearestGeneratedStructure over the rings: of the 128 places in their order, each that
             // is nearer - by the middle of its chunk, at y 32 - than the last that had a start is
             // asked for its start, and the last that had one is the answer.
+            const auto of = std::ranges::find(placements_.ring_sets(), set, &StructurePlacements::RingSet::set);
             Found nearest;
             double closest = 0;
-            for (u32 i = 0; i < placements_.ring_count(); ++i) {
+            for (u32 i = of->first; i < of->first + of->count; ++i) {
                 const ChunkAt chunk = placements_.ring(i, w.rings);
                 const double distance = distance_to(chunk.x * 16 + 8, 32, chunk.z * 16 + 8);
                 if (nearest.any && distance >= closest) continue;
-                const Found found = start_at(rings, ring_structures, chunk);
+                const Found found = start_at(set, structures, chunk);
                 if (!found.any) continue;
                 nearest = found;
                 closest = distance;
@@ -348,7 +351,8 @@ void NoiseGenerator::find_ring(RingStarts& rings) {
     const u32 index = static_cast<u32>(rings.places.size());
     if (index < placements_.ring_count()) {
         Work& w = work_for(world_);
-        const st::Set& set = st::kSets[placements_.ring_set()];
+        const auto of = std::ranges::find_if(placements_.ring_sets(), [&](const auto& s) { return index < s.first + s.count; });
+        const st::Set& set = st::kSets[of->set];
         const ChunkAt chunk = placements_.ring(index, w.rings);
         // (What the chunk will have, by the code that will make it: as locate() asks.)
         StartsBuilder made;
@@ -358,8 +362,7 @@ void NoiseGenerator::find_ring(RingStarts& rings) {
             for (u32 e = set.first; e < static_cast<u32>(set.first + set.entries); ++e)
                 starts |= st::kEntries[e].structure == s.structure &&
                           std::find(rings.wanted.begin(), rings.wanted.end(), s.structure) != rings.wanted.end();
-        rings.places.push_back({chunk.x, chunk.z, starts});
-        for (u32 a = 0; a < 3; ++a) rings.offset[a] = set.locate[a];
+        rings.places.push_back({chunk.x, chunk.z, starts, of->set, {set.locate[0], set.locate[1], set.locate[2]}});
     }
     rings.done = rings.places.size() >= placements_.ring_count();
 }
@@ -568,7 +571,7 @@ bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<wor
     references.collect(around, c.x, c.z);
     std::vector<world::GenNote> notes;
     for (const References::Of& of : references.list) {
-        if (of.start->structure != st::id::kSwampHut || c.boxes_known) continue;
+        if (st::kStructures[of.start->structure].type != st::Type::kSwampHut || c.boxes_known) continue;
         world::GenNote note = note_key(*of.start, 0);  // (it is of one piece)
         // (Where nothing of it is left it is where it was planned.)
         const Box& planned = pieces_of(*of.start, of.base)->box;

@@ -3,10 +3,10 @@
 `src/worldgen` is a port of 26.3's generator, and it is right when a chunk is vanilla's for the
 same seed, block for block. Never from memory, and not from what is known of 1.18 - 1.21: 26.x rewrote it. The density
 functions are run from what vanilla *compiled* (`mcgen.py worldgen` dumps the samplers; `gen_worldgen.py` makes the
-program of them), not from the data pack's JSON: a sampler class that is new in the dump is ported in `density.cpp` -
-both `value` and `volume`, which are two methods in vanilla and not the same bits - and entered in `SAMPLERS`. (One that comes to stand
-in the final density or an ore vein's gets its case in `cells.cpp` too - `at_corners`, `eval`, `limit`, `CellPlans::add` -; without it
-`CellPlans::whole` is false, `WorldgenWays` says so, and the preset's chunks are filled the plain way: right, and several times slower.) Keep
+program of them), not from the jar's JSON; what a data pack says is compiled here, and held to that ("Worlds out of data packs", below). A sampler class that is new in the dump is ported in `density.cpp` -
+both `value` and `volume`, which are two methods in vanilla and not the same bits -, entered in `SAMPLERS`, and has a case in `bounds.cpp` (what it can come to; whether the two
+ways say the same), `cost.cpp`, and `compile.cpp` with `interval.cpp` for packs. (In `cells.cpp` it needs none: what `CellPlans::at_corners` and the steps of a plan have no way for is sampled as vanilla does it, of the cells that are looked at
+closely. It gets one - `unary`, `span_of` - when `bench "gen stages"` over a preset that has it says so.) Keep
 vanilla's expressions, in float where it has float, and its *order of questions*: a context's caches answer by what
 they were asked before - but for the functions `same_either_way` names -, a biome search by the search before it. A random
 draw is of the source vanilla has at that place (`random.hpp`: separate types, no virtual call). The material rule
@@ -22,11 +22,14 @@ at once: what a call works with is its thread's (`generator.cpp`), and a chunk's
 **Quick, and the same** (`docs/architecture.md`, "A chunk by its cells"): the terrain of a chunk is not made by `Sampler` any more
 but by a quicker way for each of its steps - densities by cells (`cells.*`), climates by an index and once for a square of chunks
 (`BiomeColumns`), aquifers, tunnels and corners likewise (`TerrainArea`, `CarverArea`), the surface by a list a biome and the depths in
-bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it in the code or in the test.
+bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it. **Which way a world goes is said by `NoiseWorld::quick()`**, once and for all of its steps, and `not_quick()` says why not: the quick
+ways ask in an order of their own and leave out what cannot matter, which is right of functions that say the same whoever asks them (`Bounds::steady`), of terrain that is stone, sea and air, and of numbers that are not beyond
+all measure - as the jar's worlds and most of a pack's are. Any other is made as vanilla makes it, question by question: `fill_from_every_density`, `build_surface_by_blocks`, an aquifer a chunk. A `NoiseWorld(seed, preset, true)` is a world's plain
+twin, and `tests/unit/worldgen_twins.hpp` holds a chunk of the one to that of the other, step by step.
 What holds there: a value is computed by vanilla's operations in vanilla's order or not at all; what is left out is left out by a
 bound that is proved in the comment above it (a noise's most, an interval through operations that keep the order of numbers), never by
 "it is always so", nor by a figure of vanilla's own (the `f0` of a min or a max is six deviations of a noise, and a noise can go beyond it);
-and what several chunks share is a function of the place alone, which is for `same_either_way` to say, not for
+and what several chunks share is a function of the place alone, which is for `Bounds` to say (`steady`: over a volume; `same_either_way`: by value, too), not for
 the eye. A change to one of them, or to what it stands in for, runs `WorldgenWays.*` (`tests/unit/worldgen_ways_test.cpp`) - once also with the
 sanitizers, which the dev build leaves off these files (`MC_SANITIZE_WORLDGEN`, `docs/testing.md`) -, the goldens, and the
 hashes: `bench "gen hash"` before the change and after it, the same lines - finished chunks of ten places and two seeds a dimension, by
@@ -42,6 +45,18 @@ know that a store does not move it. **What is worked out of rows is worked out f
 are what they stay: `Generation` (`generation.hpp`: the climate's index, the surface's rule by biome, the flowers' noises), which a `NoiseWorld` has of its preset, and what the world itself holds (`CellPlans`, its noises). What a thread keeps of a world from one call to the next it keeps by
 `NoiseWorld::number()`, never by its address. **A set** - of biomes, of structures, of a step's features - says how many words it has: `base::BitView` in a row, `base::Bits` where it is held (`base/bits.hpp`); nothing is two words, or sixty-four, and a number beyond a set's words is not in it. `tests/unit/worldgen_rows_test.cpp`
 has rows of a pack's kind made by hand - biomes from 140 on, structure 200 among forty of its set - and holds the chunks to what they were. Names - of structures, their tags, pools, templates, features - are identifiers in full (`worldgen::is_named` takes one without a namespace for vanilla's).
+**Structures of data packs** (`server/packs/read/{structures,pools,world_rows}.cpp`: `worldgen/structure/`, `structure_set/`, `template_pool/`, `processor_list/`, one reader for the four, for they name one another).
+- **A row that says what one says that is there is that one** (`append_rows`, `says`): so of the jar's own files the reader makes nothing new, which is its oracle, and a file that is in two packs costs one. A new table of such rows has its `says`.
+- **The order is the registry's, and a pack's stand between the jar's**, by their names: a structure draws by its place among those of its step (`Structure::index`, `kStepStructures`), a chunk tries the sets one after the other (`kSetOrder`). So with a pack some of the jar's draw otherwise than without it, as in vanilla. Who goes through the sets goes by `kSetOrder`, never by their numbers.
+- **What a file names and nobody reads yet** - a feature of the pack's own, or one of the jar's that the pack has changed; a template of a pack's; a rule that changes what a block entity holds - is no mistake: the structure is there, `ported` is false, it never starts, and the log names both. That is asked of all that a start can come to
+  (`Pools::lacks_from`: its pool, those its templates' jigsaws name, what these stand for in it, what is fallen back to). A chunk that was made with half of it would be there for good.
+- **A structure is asked for by its type** (`st::Type::kSwampHut`), not by the number of the jar's one, wherever vanilla goes by the class: a pack has huts of its own. (By the number where vanilla has the key: the fortress whose bricks spawn.)
+- Sets may stand in rings, several of them (`StructurePlacements::ring_sets`; the places are counted through), or in the one chunk where a player of the seed begins (`Placed::kOrigin`, which `/locate` does not look at, as in vanilla). A set may keep away from one that keeps away from another, as far as
+  that is no more than 200 000 questions for a chunk (`kMostAsked`); where it leads back to itself vanilla goes round for ever. Either file is refused.
+- A height may be any `HeightProvider` (`worldgen/samples.hpp` draws one from any source), a cap's number any `IntProvider`, a rule one made of rules that draw. An alias may stand in a group within a group.
+- **What a piece's own code asks of a tag** (a mineshaft of `#mineshaft_blocking`, a ruin of `#ice`: `PIECE_BIOMES`, `PIECE_SETS` in gen_structures.py) it asks of the tag the server started with (`kAskedBiomes`, `kAskedBlocks` in `read/structures.cpp`): a new one is entered in both, and its table in `gen_live.py`.
+- `world.json` says which of **ours** a world was made with; a pack's are added as the generator is made (`with_those_of_packs`), for as long as the pack is there. A world without structures has none of either.
+
 **Features** (`feature.*`, `region.*`): what a biome puts into a chunk is tables (`tools/mcgen/gen_features.py`, from the jar's
 `placed_feature/`, `feature/` and `biome/`), and the one order of what all its biomes put there, which seeds each feature's random
 source, is a generator's own and made with its world (`FeatureOrder`, `biomes.hpp`: vanilla's `FeatureSorter`, held to what vanilla made of
@@ -62,7 +77,8 @@ what the extractors say, never worked out from memory of what a block is). Wheth
 it (`canSurvive`: `survive.hpp`) is a set the jar made wherever the block asks about one block only; a class that asks
 more is a rule written from it (`_survive_row` in gen_features.py, a case in `survives`), of sets with names that the
 golden script has too - and every rule is held to the method itself in worlds drawn at random
-(`WorldgenFeature.BlocksStayWhereVanillasWould`). A state provider is a row; what one can come to give (`outcomes`) is
+(`WorldgenFeature.BlocksStayWhereVanillasWould`). Of any other state - a data pack may place any - the block's own rule is asked, `world::can_stay`
+(`src/world/stay.hpp`), which is the game's (`Game::can_survive`): a class' `canSurvive` is written there and nowhere else. A state provider is a row; what one can come to give (`outcomes`) is
 known to the generator, which makes the tables a feature looks the state up in. New behaviour gets its records in
 `WorldgenFeatures.golden` (`mcgen.py worldgen golden --emit`, `tests/unit/feature_test.cpp`): a kind of feature is entered in
 `KINDS_TO_ATTEMPT` with biomes that have it - it is placed there again and again, on what the attempts before left, and
@@ -74,8 +90,9 @@ OpenJDK's HashMap behaves, buckets that become trees included, and held to a JVM
 a `std::unordered_set`, never sorted). A property of a state is read and set through `worldgen/props.hpp` (`ft::Prop`: a name and its
 values, entered in `PROPS` of gen_trees.py), never by a table of states written out. What `BlockState.updateShape` does at a tree's
 edge is a rule a class in `worldgen/shape.hpp`, entered in `SHAPES` (gen_trees.py) and held to the method itself in worlds drawn at
-random (`BlocksTakeTheShapeVanillasWould`); a class without a rule is counted when it is met (`Region::Counts::unported_shapes`), and
-tests and probes hold that at nothing - port the class then, do not guess. `Math.pow` and `Math.log` have no table of the JVM's
+random (`BlocksTakeTheShapeVanillasWould`); the classes that nothing of the jar's puts there have theirs in `worldgen/shape_rules.hpp`, by the block's kind,
+for what data packs place (`BlockRules.*`, every block). What else of a template the code has no word for is counted when it is met
+(`Region::Counts::unported_shapes`), and tests and probes hold that at nothing - port it then, do not guess. `Math.pow` and `Math.log` have no table of the JVM's
 answers (their arguments are doubles): `jmath::pow` and `jmath::log` are the nearest double to the true value, which HotSpot's mostly
 is - so nothing may hang on their last bit. What uses them rounds to a whole number (`speleothem_height`: the C library's functions
 where that number is plain, our own where it is within a millionth of the next), and is held to the JVM's whole numbers by the
@@ -95,6 +112,14 @@ the chunk in the making saves (`end_block_entity`), and the golden test holds ev
 pseudo` writes a value that is assigned twice (`x = y = f()`, a `dup`) as two calls: where two draws stand in a row with
 the same arguments, look at `javap -c`. Then it is held to a vanilla server by `tools/vanilla/compare.py feature_probe`
 before it is called done.
+**Features of data packs** (`src/server/packs/read/feature_rows.*`, `features.cpp`, `tree_features.cpp`): `worldgen/feature/`, `worldgen/placed_feature/` and `worldgen/block_state_provider/` make rows of the same tables, behind
+the jar's; one of the jar's that a pack says anew keeps its row, so that whoever points there - a biome, a sapling, the code - has the new one. Whoever reads a kind that names a feature or a predicate asks `features_of(r, out)` for its row; what structures are made of as well - sets of states, numbers and heights that are drawn, rule tests, lists of processors - is `world_rows_of(r, out)`'s (`read/world_rows.*`), one for both.
+**A new type, or a new field of one, is written in both**: `gen_features.py` makes the jar's row, the reader a pack's, and `PlacedOracle.*` holds the second to the first - in its words (`placed_said.hpp`: say the new field there) and in the world, where each of the jar's is placed as the jar's and as a pack's.
+A row of a pack's has none of the tables that the generator makes of the states which the jar's name (`kSimpleBlocks`, `kMushroomCaps`): the code then works it out (`simple_block_of`, `with_faces`), the same.
+**A number of a pack's is a stranger's.** What its codec bounds is bounded where it is read; what it does not bound - a radius, a height, a count of counts of counts, a draw out of a range that is none - is paid for before it is walked: `Region::pay(n)`, in units of a block looked at, and nothing more is made
+where it says no (`Region::kFeatureWork` a feature, `kChunkWork` a chunk, `kLiveWork` a tree that grows in a level). It is counted and never timed, so a chunk is the same whoever makes it. What vanilla ends in an exception for is `Region::stop()`: that feature is over. **A loop whose length a row says pays for it**, in new code too; none of the jar's comes to a quarter of
+what there is (`expect_cheap`). How deep features lie within one another is asked as they are read (`FeatureRows::kDeepest`), and one that is made of itself is a mistake.
+**Tags**: generation goes by those the server started with. What a file names by a tag is read again where a pack has changed that tag; what the *code* names is a row of `ft::kTagSets` (gen_features.py, `of_tags`: enter a new `kSet...` that a tag has a say in there), and with the heightmaps and `canSurvive` it is made anew by `FeatureRows::go_by_tags`.
 **Structures** (`structure.*`, `starts.*`, tables: `gen_structures.py`): what starts in a chunk is a function of the seed and the chunk
 (`ChunkGenerator::make_starts`, a square of 16 x 16 chunks a task), and what a start may ask is what vanilla's `structure_starts` asks:
 the climate through the chunk's one sampler (`StartClimate` - in vanilla's order of questions, like everything that goes through a

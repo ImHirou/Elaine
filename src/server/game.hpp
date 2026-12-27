@@ -110,6 +110,10 @@ namespace worldgen {
 class Decorator;    // (worldgen/feature.hpp, which is large)
 struct PlaceWorld;  // (worldgen/place.hpp, which is with it)
 }  // namespace worldgen
+namespace world {
+struct PortalShape;  // (world/portal_shape.hpp)
+}
+
 namespace server {
 struct LootWork;                                          // server/items/loot_context.hpp
 namespace of_place = proto::gen::environment::attribute;  // Game::says
@@ -217,7 +221,7 @@ struct LiveFeaturesFree {
 
 struct RailState;
 
-struct PortalShape;  // (server/blocks/portal_blocks.cpp)
+struct PortalLevel;  // (server/blocks/portal_blocks.cpp)
 
 class Game {
   public:
@@ -4112,6 +4116,7 @@ class Game {
     void send_weather(u32 pi);
     void set_weather(i32 clear_time, i32 rain_time, bool raining, bool thundering);
     void reset_weather_cycle();
+    void tell_weather();
     i32 draw_weather(WeatherSpan span) {
         return span.min + static_cast<i32>(random_int(static_cast<u32>(span.max - span.min + 1)));
     }
@@ -4654,6 +4659,7 @@ class Game {
     world::BlockState update_from_neighbour_shapes(world::BlockState state, proto::BlockPos pos);
     void on_place(world::BlockState state, proto::BlockPos pos, world::BlockState old);
     bool can_survive(world::BlockState state, proto::BlockPos pos) const;
+    struct StayHere;  // (server/blocks/block_updates.cpp)
     bool touches_water(proto::BlockPos pos) const;
     void schedule_tick(proto::BlockPos pos, world::BlockState state, i32 delay, i32 priority = world::kTickPriorityNormal) {
         world_.schedule_tick(pos.x, pos.y, pos.z, world::block_of(state), delay, priority);
@@ -4760,7 +4766,6 @@ class Game {
     void random_tick_dried_ghast(world::BlockState state, proto::BlockPos pos);
     // ---- the big dripleaf, its stem, the eyeblossom (server/blocks/dripleaf.cpp)
     world::BlockState big_dripleaf_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
-    bool dripleaf_survives(const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState dripleaf_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
                                       world::BlockState neighbour);
     void dripleaf_set_tilt(world::BlockState state, proto::BlockPos pos, u32 tilt, u32 sound);
@@ -4944,7 +4949,6 @@ class Game {
     bool speleothem_holds(const world::BlockInfo& block, proto::BlockPos pos, u32 dir) const;
     u32 speleothem_thickness(const world::BlockInfo& block, proto::BlockPos pos, u32 dir, bool merge) const;
     world::BlockState speleothem_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
-    bool speleothem_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState speleothem_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
     void tick_speleothem(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool speleothem_tip_grows(world::BlockState tip_state, proto::BlockPos tip_pos) const;
@@ -4980,7 +4984,6 @@ class Game {
     void copy_block_entity_components(ItemStack& stack, proto::BlockPos pos, std::span<const u16> types);
     world::BlockState decor_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                           proto::BlockPos at, bool replacing_clicked) const;
-    bool decor_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState decor_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir) const;
     void head_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool play_head_note(proto::BlockPos note_block);
@@ -4991,7 +4994,6 @@ class Game {
     void tick_turtle_egg(world::BlockState state, proto::BlockPos pos);
     void decrease_eggs(world::BlockState state, proto::BlockPos pos);
     void trample_egg(u32 row, proto::BlockPos pos, u32 randomness);
-    bool frogspawn_survives(proto::BlockPos pos) const;
     // ---- what something on it, in it or beside it sets off (server/redstone/detectors.cpp)
     u32 count_entities(const world::Aabb& box, bool living_only);
     void entity_inside(u32 row, proto::BlockPos pos);
@@ -5135,7 +5137,6 @@ class Game {
                                       world::BlockState neighbour);
     void detector_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, world::BlockState old);
     void detector_removed(world::BlockState old, const world::BlockInfo& info, proto::BlockPos pos, bool moved);
-    bool detector_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     void tick_detector(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     world::BlockState detector_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block,
                                              proto::BlockPos at, bool replacing_clicked) const;
@@ -5244,8 +5245,6 @@ class Game {
     bool face_sturdy_center_at(proto::BlockPos pos, u32 dir) const;
     bool shulker_holds(proto::BlockPos pos, world::BlockState state, u32 dir) const;
     void piston_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 source_block);
-    bool piston_head_survives(world::BlockState state, proto::BlockPos pos) const;
-    static bool piston_head_fits(world::BlockState head, world::BlockState base);
     bool supports_rigid(proto::BlockPos pos) const;
     void piston_head_removed(world::BlockState old, proto::BlockPos pos);
     // ---- what is switched by a hand (server/redstone/switches.cpp)
@@ -5258,7 +5257,6 @@ class Game {
                                       proto::BlockPos neighbour_pos, world::BlockState neighbour);
     void redstone_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, world::BlockState old);
     void redstone_removed(world::BlockState old, const world::BlockInfo& info, proto::BlockPos pos, bool moved);
-    bool redstone_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     void tick_redstone(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     world::BlockState redstone_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block,
                                              proto::BlockPos at, bool replacing_clicked) const;
@@ -5286,7 +5284,6 @@ class Game {
     static bool bubbles_occupy(world::BlockState state);
     static bool bubbles_can_occupy(world::BlockState state);
     void try_schedule_bubbles(proto::BlockPos pos, world::BlockState state, world::BlockState below);
-    bool bubbles_survive(proto::BlockPos pos) const;
     void update_bubble_column(proto::BlockPos at, world::BlockState occupy, world::BlockState below);
     void bubbles_shape_changed(world::BlockState state, proto::BlockPos pos, u32 dir, world::BlockState neighbour);
     // ---- frosted ice (server/blocks/ice.cpp)
@@ -5308,7 +5305,6 @@ class Game {
     u32 raw_brightness(proto::BlockPos pos) const { return raw_brightness(pos, sky_darken_); }
     u32 raw_brightness(proto::BlockPos pos, i32 darken) const;
     // ---- farmland and what grows on it (server/blocks/crops.cpp)
-    bool farmland_survives(proto::BlockPos pos) const;
     bool near_water(proto::BlockPos pos) const;
     void tick_farmland(world::BlockState state, proto::BlockPos pos);
     void turn_to_base_block(world::BlockState state, proto::BlockPos pos, u32 by = kNone);
@@ -5316,23 +5312,18 @@ class Game {
     void push_entities_up(const world::Aabb& gained);
     void trample(u32 row, proto::BlockPos pos, double distance);
     float growth_speed(u32 block, proto::BlockPos pos) const;
-    bool crop_survives(const world::BlockInfo& info, proto::BlockPos pos) const;
     void tick_crop(world::BlockState state, proto::BlockPos pos);
     void tick_stem(world::BlockState state, proto::BlockPos pos);
-    bool pitcher_crop_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState pitcher_crop_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
                                           world::BlockState neighbour) const;
     bool grow_pitcher_crop(world::BlockState lower, proto::BlockPos pos);
     void tick_pitcher_crop(world::BlockState state, proto::BlockPos pos);
     // ---- what grows by itself (server/blocks/growers.cpp)
-    bool grower_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState grower_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
                                     world::BlockState neighbour);
     void tick_grower(world::BlockState state, proto::BlockPos pos);
     Used use_shears(u32 pi, const proto::sb::UseItemOn& u);  // ShearsItem.useOn
     bool meal_grower(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
-    bool sugar_cane_survives(proto::BlockPos pos) const;
-    bool cactus_survives(proto::BlockPos pos) const;
     void tick_column(world::BlockState state, proto::BlockPos pos);
     world::BlockState growing_for_placement(const world::BlockInfo& block, proto::BlockPos at);
     bool meal_growing(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
@@ -5353,19 +5344,16 @@ class Game {
     // ---- of the sea: corals, seagrass, sea pickles (server/blocks/water_plants.cpp)
     bool coral_wet(world::BlockState state, proto::BlockPos pos) const;
     void coral_die_tick(world::BlockState state, proto::BlockPos pos);
-    bool coral_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState coral_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
     void tick_coral(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     world::BlockState coral_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                           proto::BlockPos at, bool replacing_clicked) const;
     world::BlockState sea_pickle_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
-    bool sea_pickle_survives(proto::BlockPos pos) const;
     static u32 sea_pickles(world::BlockState state, const world::BlockInfo& info);
     bool meal_seagrass(proto::BlockPos pos, world::BlockState tall);
     bool meal_sea_pickle(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool grow_water_plant(proto::BlockPos pos, u32 face);
     // ---- what lies on a block, hangs from one or clings to one (server/blocks/attached.cpp)
-    bool attached_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState attached_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
                                       world::BlockState neighbour);
     void tick_attached(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
@@ -5411,7 +5399,6 @@ class Game {
     world::BlockState fire_state(proto::BlockPos pos) const;              // BaseFireBlock.getState
     world::BlockState fire_with_age(proto::BlockPos pos, u32 age) const;  // FireBlock.getStateWithAge
     bool fire_valid_location(proto::BlockPos pos) const;                  // FireBlock.isValidFireLocation
-    bool fire_survives(world::BlockState state, proto::BlockPos pos) const;
     world::BlockState fire_update_shape(world::BlockState state, proto::BlockPos pos) const;
     void fire_placed(world::BlockState state, proto::BlockPos pos, world::BlockState old);
     void tick_fire(world::BlockState state, proto::BlockPos pos);
@@ -5564,7 +5551,6 @@ class Game {
     std::vector<u32> geysers_;      // every potent sulfur that is in the world, as its Gadget (kNone: one that is gone)
     std::vector<u32> geyser_rows_;  // entities_touching's answer
     // ---- the bell (server/blocks/bells.cpp): a Gadget that keeps nothing
-    bool bell_survives(world::BlockState state, proto::BlockPos pos) const;
     world::BlockState bell_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block,
                                          proto::BlockPos at) const;
     world::BlockState bell_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
@@ -5707,15 +5693,15 @@ class Game {
     // While the entities of a chunk are read: the first row that is one of theirs (kNone: none are). To vanilla none of them
     // is in the level before all are made (EntityStorage.loadEntities: a list, which is added afterwards).
     u32 read_from_ = entity::kNone;
-    // ---- the portals as blocks (server/blocks/portal_blocks.cpp): what a nether portal is in its frame (PortalShape), the end
-    // portal an eye makes, the end gateway's block entity. What crosses through one is server/portals.cpp's.
+    // ---- the portals as blocks (server/blocks/portal_blocks.cpp): what a nether portal is in its frame, the end portal an eye
+    // makes, the end gateway's block entity. What crosses through one is server/portals.cpp's.
     bool in_portal_dimension() const;                       // BaseFireBlock.inPortalDimension
     bool light_nether_portal(proto::BlockPos pos);          // BaseFireBlock.onPlace's portal
     bool fire_is_portal(proto::BlockPos pos, u32 forward);  // BaseFireBlock.isPortal
     void random_tick_portal(proto::BlockPos pos);           // NetherPortalBlock.randomTick
     bool player_near_to_spawn(i32 cx, i32 cz) const;        // ServerLevel.anyPlayerCloseEnoughForSpawning
-    friend struct PortalShape;
-    void create_portal_blocks(const PortalShape& shape);
+    friend struct PortalLevel;
+    void create_portal_blocks(const world::PortalShape& shape);
     world::BlockState nether_portal_update_shape(world::BlockState state, proto::BlockPos pos, u32 dir,
                                                  world::BlockState neighbour);
     void portal_entity_inside(u32 row, const world::BlockInfo& info, proto::BlockPos pos);
@@ -5880,7 +5866,7 @@ class Game {
         std::vector<proto::BlockPos> said;  // where they were too many once: each is in the log once
     } signal_loads_;
     // ---- trees in the live world (server/blocks/trees.cpp)
-    bool live_begin(proto::BlockPos around, bool whole = false);
+    bool live_begin(proto::BlockPos around, bool whole = false, bool brings = false);
     bool live_place(u32 feature, proto::BlockPos origin, bool is_placed);
     world::BlockState live_block(proto::BlockPos pos);
     void live_set(proto::BlockPos pos, world::BlockState state, u32 flags);
@@ -5889,6 +5875,7 @@ class Game {
     float live_float();
     void live_end();
     bool grow_feature(u32 feature, proto::BlockPos origin);
+    static bool features_of_packs();
     // ...and one no table has a row for, which who asks places itself (the dragon's fight: server/end/fight.cpp).
     using LivePlacer = std::function<void(worldgen::Decorator& decorator)>;
     bool live_run(proto::BlockPos around, const LivePlacer& place);
@@ -5898,7 +5885,7 @@ class Game {
     void live_rest();
     worldgen::PlaceWorld place_world();  // the world as a structure is asked to stand in it (worldgen/place.hpp)
     bool meal_azalea(world::BlockState state, proto::BlockPos pos);
-    i32 feature_of(const world::BlockInfo& info, i32* radius) const;
+    static i32 feature_of(const world::BlockInfo& info);
     void meal_grass(world::BlockState state, proto::BlockPos pos);
     void meal_nylium(proto::BlockPos above);
     // ---- bone meal on what has no kind of its own for it, and flower pots (server/blocks/bone_meal.cpp, server/blocks/pots.cpp)
@@ -5908,7 +5895,6 @@ class Game {
     bool sapling_square(world::BlockState state, proto::BlockPos pos, proto::BlockPos& corner) const;
     bool grow_tree(u32 grower, world::BlockState state, proto::BlockPos pos);
     void advance_tree(world::BlockState state, proto::BlockPos pos);
-    bool propagule_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState propagule_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
     world::BlockState leaves_updated(world::BlockState state, proto::BlockPos pos) const;
     world::BlockState leaves_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
@@ -5940,7 +5926,6 @@ class Game {
     world::BlockState openable_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
                                       world::BlockState neighbour) const;
     void door_placed(proto::BlockPos at, world::BlockState state);
-    bool door_can_survive(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     bool door_may_weather(world::BlockState state) const;
     void open_sound(const world::BlockInfo& info, proto::BlockPos pos, bool opening, u32 but);
     void set_door_open(u32 row, proto::BlockPos pos, bool open);
@@ -5954,7 +5939,6 @@ class Game {
     void clear_for_upper_half(proto::BlockPos at);
     world::BlockState double_plant_for_placement(u32 pi, const world::BlockInfo& block, u32 kind, proto::BlockPos at) const;
     void double_plant_placed(proto::BlockPos at, world::BlockState state);
-    bool double_plant_can_survive(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState double_plant_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
                                           world::BlockState neighbour) const;
     void prevent_drop_from_bottom_part(u32 pi, proto::BlockPos pos, world::BlockState state);
@@ -6584,9 +6568,12 @@ class Game {
     const DimensionRow& dim_;
     const proto::gen::dimension::Type& dim_type_;  // type_of(dim_): what a tick asks of its own dimension's
     u32 dimension_;
-    bool has_weather_;  // Level.canHaveWeather: of the server's dimensions, the overworld
+    bool has_weather_;  // Level.canHaveWeather: of the server's dimensions the overworld, or what a data pack makes of them
     // Which dimensions the server runs, this one among them: whoever means another asks first (elaine.json: dimensions.*).
     const DimensionSet there_;
+    // How many of them can have weather, and how often this game advances the one there is in a tick: once for each of them, of
+    // the game that does (weather_owner), and never in the others.
+    const u8 weathers_, weather_steps_;
     // ---- this game among the server's owners (docs/conventions/dimensions.md)
     Mail::Box& box_;
     u32 owner_;              // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)

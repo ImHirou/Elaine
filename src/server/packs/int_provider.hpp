@@ -87,6 +87,11 @@ struct IntProvider {
     std::vector<i32> weights;        // (summed)
 
     i32 sample(const Draws& draws) const;
+    // minInclusive, maxInclusive: what it may come to.
+    i32 least() const;
+    i32 most() const;
+    // No draw of it is between ends that no int counts apart, whatever is drawn - in vanilla an exception, as it is drawn.
+    bool drawable() const;
     bool operator==(const IntProvider&) const = default;  // (a record's: two that are written alike are one)
 };
 // IntProviders.CODEC: a number, or {type: ...}. `at`: what stands there. False, and `in` has what is wrong.

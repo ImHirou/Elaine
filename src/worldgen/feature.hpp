@@ -104,6 +104,8 @@ struct FeatureWork {
         bool tagged;  // it has a tag: its own, or one a rule gave it
         u16 loot;     // kLootTables: what a rule gave its block entity (0: nothing)
         i64 loot_seed;
+        i32 local_y;  // how high it is in its template
+        bool operator==(const TemplateBlock&) const = default;
     };
     std::vector<TemplateBlock> template_blocks;
     std::vector<i32> template_order;               // CappedProcessor: the blocks, shuffled
@@ -225,12 +227,15 @@ class Decorator {
     bool place_column_cluster(const ft::ColumnCluster& cluster, FeatureRandom& random, Pos origin);
     // The end's (end_feature.cpp).
     bool place_end_island(FeatureRandom& random, Pos origin);
-    bool place_end_spike(bool invulnerable, FeatureRandom& random, Pos origin);
+    bool place_end_spike(const ft::Feature& feature, FeatureRandom& random, Pos origin);
     bool place_chorus_plant(u32 supports, u16 flower, FeatureRandom& random, Pos origin);
     bool place_end_platform(Pos origin);
     // The game's own (feature.cpp).
     bool place_bonus_chest(FeatureRandom& random, Pos origin);
     bool place_void_start_platform(Pos origin);
+    // Data packs' alone (feature.cpp).
+    bool place_fill_layer(i32 height, u16 state, Pos origin);
+    bool place_replacement(u32 first, u32 count, FeatureRandom& random, Pos origin);
     friend struct TreeBuilder;  // (tree.cpp)
     u16 noise_state(const ft::NoiseProvider& provider, FeatureRandom& random, Pos at);
     i32 optional_state(const ft::Provider& provider, FeatureRandom& random, Pos at);
@@ -253,8 +258,8 @@ i32 speleothem_height(double xz_from_center, double radius, double scale, double
 // MossyCarpetBlock.placeAt (cave.cpp): a carpet of pale moss, with what it sends up the walls beside it.
 void place_mossy_carpet(Region& region, Pos at);
 
-// RuleTest.test: what a block state at a height is to whoever would replace it.
-bool test(const ft::Rule& rule, u32 state, i32 y);
+// SimpleBlockFeature, of a state that no table has: its row of ft::kSimpleBlocks, but for how it stays (stays_by_rule).
+ft::SimpleBlock simple_block_of(u16 state);
 
 // WeightedList.getRandomOrThrow: of entries[first .. first + count), whose weights sum to `total`, the
 // row of the one a draw falls into.

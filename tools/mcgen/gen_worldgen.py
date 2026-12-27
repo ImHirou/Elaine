@@ -811,80 +811,47 @@ def state_bits(version: str, vanilla, blocks: Blocks) -> bytes:
 
 
 class CarverTables:
-    """The carvers of a preset (worldgen/carver/*.json), in the order a chunk runs them.
+    """The carvers of the registry (worldgen/carver/*.json), a row each by its number there. Which run is a biome's to say. How
+    many caves begin and how high are drawn by rows of the features' tables (gen_features.emit: `drawn`)."""
 
-    Which carvers run is a biome's (`carvers`), asked of the biome at each chunk around; every
-    biome of a preset names the same ones, so the tables are a list a preset and no biome is asked.
-    The generator stops when that is no longer so."""
+    def __init__(self, vanilla):
+        self.names = vanilla.entries("worldgen/carver")
+        self.files = {name: json.loads(vanilla.zip.read(f"data/minecraft/worldgen/carver/{name.split(':', 1)[1]}.json")) for name in self.names}
 
-    def __init__(self):
-        self.rows: list[str] = []
-        self.named: list[tuple[str, int]] = []  # each carver, and the row that has it
-
-    def add(self, vanilla, preset: str, biomes: list[str], settings: dict) -> None:
-        """The carvers of the preset's biomes."""
-        self.min_y, self.height = settings["noise"]["min_y"], settings["noise"]["height"]
-        lists = {}
-        for name in biomes:
-            biome = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/biome/{name.split(':', 1)[1]}.json"))
-            carvers = biome.get("carvers", [])
-            lists.setdefault(json.dumps([carvers] if isinstance(carvers, str) else carvers), []).append(name)
-        if len(lists) != 1:
-            die(f"gen_worldgen: the biomes of {preset} do not all have the same carvers any more "
-                f"({ {k: len(v) for k, v in lists.items()} }): src/worldgen/carver.cpp runs one list for every chunk")
-        for name in json.loads(next(iter(lists))):
-            if not isinstance(name, str):
-                die(f"gen_worldgen: a carver written out in a biome: {name}")
-            if name in dict(self.named):
-                die(f"gen_worldgen: {name} is a carver of two presets: a row says what one of them makes of it")
-            self.named.append((name, len(self.rows)))
-            self.rows.append(self.carver(name, json.loads(vanilla.zip.read(f"data/minecraft/worldgen/carver/{name.split(':', 1)[1]}.json"))))
+    def drawn(self) -> dict:
+        """By name: its height and its count, as the file says them."""
+        return {name: {key: value[key] for key in ("y", "count") if key in value} for name, value in self.files.items()}
 
     def need(self, what: str, value: dict, fields: set, optional: set = frozenset()) -> None:
         if not fields <= set(value) or set(value) - fields - optional:
             die(f"gen_worldgen: {what} has fields {sorted(value)}, the generator knows {sorted(fields | optional)}")
 
     def floats(self, what: str, value) -> str:
-        """FloatProvider: a number, uniform or trapezoid."""
+        """A FloatProvider."""
         if isinstance(value, (int, float)):
-            return f"{{FloatKind::kConstant, {cfloat(f32(value))}, 0.0f, 0.0f}}"
-        kind = value.get("type")
-        if kind == "minecraft:constant":
-            self.need(what, value, {"type", "value"})
-            return f"{{FloatKind::kConstant, {cfloat(f32(value['value']))}, 0.0f, 0.0f}}"
-        if kind == "minecraft:uniform":
-            self.need(what, value, {"type", "min_inclusive", "max_exclusive"})
-            return f"{{FloatKind::kUniform, {cfloat(f32(value['min_inclusive']))}, {cfloat(f32(value['max_exclusive']))}, 0.0f}}"
-        if kind == "minecraft:trapezoid":
-            self.need(what, value, {"type", "min", "max", "plateau"})
-            return f"{{FloatKind::kTrapezoid, {cfloat(f32(value['min']))}, {cfloat(f32(value['max']))}, {cfloat(f32(value['plateau']))}}}"
-        die(f"gen_worldgen: {what} is a float provider of type {kind}: src/worldgen/carver.cpp has no word for it")
+            value = {"type": "minecraft:constant", "value": value}
+        kinds = {"minecraft:constant": ("kConstant", ("value",)), "minecraft:uniform": ("kUniform", ("min_inclusive", "max_exclusive")),
+                 "minecraft:clamped_normal": ("kClampedNormal", ("mean", "deviation", "min", "max")),
+                 "minecraft:trapezoid": ("kTrapezoid", ("min", "max", "plateau"))}
+        if value.get("type") not in kinds:
+            die(f"gen_worldgen: {what} is a float provider of type {value.get('type')}: src/worldgen/carver.cpp has no word for it")
+        kind, fields = kinds[value["type"]]
+        self.need(what, value, {"type", *fields})
+        return f"{{FloatKind::{kind}, {', '.join([cfloat(f32(value[f])) for f in fields] + ['0.0f'] * (4 - len(fields)))}}}"
 
-    def heights(self, what: str, value: dict) -> tuple[int, int]:
-        """HeightProvider: uniform between two anchors."""
-        if value.get("type") != "minecraft:uniform":
-            die(f"gen_worldgen: {what} is a height provider of type {value.get('type')}: src/worldgen/carver.cpp has no word for it")
-        self.need(what, value, {"type", "min_inclusive", "max_inclusive"})
-        return (resolve_anchor(value["min_inclusive"], self.min_y, self.height), resolve_anchor(value["max_inclusive"], self.min_y, self.height))
-
-    def carver(self, name: str, value: dict) -> str:
+    def row(self, name: str, y: int, count: int) -> str:
+        value = self.files[name]
         kind = value["type"]
-        none = "{FloatKind::kConstant, 0.0f, 0.0f, 0.0f}"
-        lo, hi = self.heights(f"{name}: y", value["y"])
+        none = "{FloatKind::kConstant, 0.0f, 0.0f, 0.0f, 0.0f}"
         probability = cfloat(f32(value["probability"]))
         if kind == "minecraft:cave":
             self.need(name, value, {"type", "probability", "y", "count", "thickness", "room_vertical_radius_multiplier",
                                     "horizontal_radius_multiplier", "vertical_radius_multiplier", "floor_level"},
                       {"weird_thickness_bias", "start_vertical_radius_multiplier"})
-            count = value["count"]
-            if not isinstance(count, dict) or count.get("type") != "minecraft:very_biased_to_bottom":
-                die(f"gen_worldgen: {name}: a count of {count}: src/worldgen/carver.cpp has only very_biased_to_bottom")
-            self.need(f"{name}: count", count, {"type", "min_inclusive", "max_inclusive"})
             f = lambda key, default=None: self.floats(f"{name}: {key}", value.get(key, default))
-            return (f"    {{false, {probability}, {lo}, {hi}, {count['min_inclusive']}, {count['max_inclusive']}, {f('thickness')}, "
-                    f"{str(bool(value.get('weird_thickness_bias', False))).lower()},\n     {f('room_vertical_radius_multiplier')}, "
-                    f"{f('horizontal_radius_multiplier')}, {f('vertical_radius_multiplier')},\n     "
-                    f"{f('start_vertical_radius_multiplier', 1.0)}, {f('floor_level')},\n     {none}, {none}, {none}, {none}, 0, 0.0f, 0.0f}},  // {name}\n")
+            return (f"    {{false, {str(bool(value.get('weird_thickness_bias', False))).lower()}, {probability}, {y}, {count}, {f('thickness')},\n"
+                    f"     {f('room_vertical_radius_multiplier')}, {f('horizontal_radius_multiplier')}, {f('vertical_radius_multiplier')},\n"
+                    f"     {f('start_vertical_radius_multiplier', 1.0)}, {f('floor_level')},\n     {none}, {none}, {none}, {none}, 1, 0.0f, 0.0f}},  // {name}\n")
         if kind == "minecraft:canyon":
             self.need(name, value, {"type", "probability", "y", "vertical_rotation", "shape"})
             shape = value["shape"]
@@ -893,16 +860,41 @@ class CarverTables:
             f = lambda key: self.floats(f"{name}: {key}", shape[key])
             if not isinstance(shape["width_smoothness"], int) or shape["width_smoothness"] < 1:
                 die(f"gen_worldgen: {name}: a width smoothness of {shape['width_smoothness']}")
-            return (f"    {{true, {probability}, {lo}, {hi}, 0, 0, {f('thickness')}, false,\n     {none}, {none}, {none},\n     {none}, {none},\n     "
+            return (f"    {{true, false, {probability}, {y}, 0, {f('thickness')},\n     {none}, {none}, {none},\n     {none}, {none},\n     "
                     f"{self.floats(f'{name}: vertical_rotation', value['vertical_rotation'])}, {f('distance_factor')}, "
                     f"{f('horizontal_radius_factor')}, {f('y_scale')}, {shape['width_smoothness']}, "
                     f"{cfloat(f32(shape['vertical_radius_default_factor']))}, {cfloat(f32(shape['vertical_radius_center_factor']))}}},  // {name}\n")
         die(f"gen_worldgen: {name} is a carver of type {kind}: src/worldgen/carver.cpp has no word for it")
 
 
-def emit_biome_carvers(t: CarverTables, vanilla) -> str:
-    """BiomeGenerationSettings.getCarvers of every biome, those too that are of no preset."""
-    names = [name for name, _ in t.named]
+def emit_carvers(t: CarverTables, vanilla, drawn: dict) -> str:
+    """`drawn`: by the name of a carver its rows of kHeights and kInts."""
+    out = ["""
+// ---------------------------------------------------------------------------------------------
+// The carvers (worldgen/carver: CaveWorldCarver and CanyonWorldCarver, with what each was made with), by their numbers in the registry;
+// behind them those that a biome of a data pack has written out. A number with a fraction that is drawn is a FloatProvider: a constant
+// a; uniform from a up to b; a normal number about a by b, held between c and d; a trapezoid from a to b with a plateau of c.
+enum class FloatKind : u8 { kConstant, kUniform, kClampedNormal, kTrapezoid };
+struct FloatProvider {
+    FloatKind kind;
+    float a, b, c, d;
+};
+struct Carver {
+    bool canyon;  // CanyonWorldCarver; else CaveWorldCarver
+    bool weird_thickness_bias;
+    float probability;
+    u16 y;      // feature::kHeights: from the bottom, the top or the sea of whichever world it digs in
+    u16 count;  // feature::kInts: how many caves begin, of a cave's
+    FloatProvider thickness;   // a cave's, or a canyon's shape's
+    FloatProvider room_vertical_radius_multiplier, horizontal_radius_multiplier, vertical_radius_multiplier;
+    FloatProvider start_vertical_radius_multiplier, floor_level;
+    // CanyonWorldCarver, and its Shape
+    FloatProvider vertical_rotation, distance_factor, horizontal_radius_factor, y_scale;
+    i32 width_smoothness;
+    float vertical_radius_default_factor, vertical_radius_center_factor;
+};
+""", f"inline constexpr Carver kCarvers[{len(t.names)}] = {{\n", *(t.row(name, *drawn[name]) for name in t.names), "};\n"]
+    # BiomeGenerationSettings.getCarvers of every biome, those too that are of no preset.
     rows: list[int] = []
     of: list[tuple[int, int]] = []
     seen: dict[str, tuple[int, int]] = {}
@@ -912,17 +904,12 @@ def emit_biome_carvers(t: CarverTables, vanilla) -> str:
         key = json.dumps(value)
         if key not in seen:
             for name in value:
-                if name not in names:
-                    die(f"gen_worldgen: {biome} has the carver {name}, which is in no preset")
+                if name not in t.names:
+                    die(f"gen_worldgen: {biome} has the carver {name}, which is none of the registry's")
             seen[key] = (len(rows), len(value))
-            rows += [t.named[names.index(name)][1] for name in value]
+            rows += [t.names.index(name) for name in value]
         of.append(seen[key])
-    carvers = vanilla.entries("worldgen/carver")
-    if sorted(carvers) != sorted(names):
-        die(f"gen_worldgen: the carvers of the jar are {carvers}, those of its biomes {names}")
-    return f"""// By the number of an entry of minecraft:worldgen/carver: its row of kCarvers.
-inline constexpr u16 kCarverOf[{len(carvers)}] = {{{', '.join(str(t.named[names.index(name)][1]) for name in carvers)}}};
-// The carvers of a biome (BiomeGenerationSettings.getCarvers), by its number: kBiomeCarverRows[first .. first + count), rows of
+    out.append(f"""// The carvers of a biome (BiomeGenerationSettings.getCarvers), by its number: kBiomeCarverRows[first .. first + count), rows of
 // kCarvers in the order a chunk runs them - and is seeded by.
 struct BiomeCarvers {{
     u32 first;
@@ -930,36 +917,8 @@ struct BiomeCarvers {{
 }};
 inline constexpr u16 kBiomeCarverRows[{max(1, len(rows))}] = {{{', '.join(map(str, rows)) or '0'}}};
 inline constexpr BiomeCarvers kBiomeCarvers[{len(of)}] = {{{', '.join(f'{{{a}, {b}}}' for a, b in of)}}};
-"""
-
-
-def emit_carvers(t: CarverTables) -> str:
-    return """
-// ---------------------------------------------------------------------------------------------
-// The carvers that the biomes of the presets have (worldgen/carver), preset after preset: CaveWorldCarver and CanyonWorldCarver with
-// what each was made with - a height in the noise of the preset that names it. A number that is drawn is
-// a FloatProvider: a constant (a), uniform from a up to b, or a trapezoid from a to b with a
-// plateau of c.
-enum class FloatKind : u8 { kConstant, kUniform, kTrapezoid };
-struct FloatProvider {
-    FloatKind kind;
-    float a, b, c;
-};
-struct Carver {
-    bool canyon;  // CanyonWorldCarver; else CaveWorldCarver
-    float probability;
-    i32 min_y, max_y;          // `y`: UniformHeight, its anchors resolved
-    i32 count_min, count_max;  // a cave's `count`: VeryBiasedToBottomInt
-    FloatProvider thickness;   // a cave's, or a canyon's shape's
-    bool weird_thickness_bias;
-    FloatProvider room_vertical_radius_multiplier, horizontal_radius_multiplier, vertical_radius_multiplier;
-    FloatProvider start_vertical_radius_multiplier, floor_level;
-    // CanyonWorldCarver, and its Shape
-    FloatProvider vertical_rotation, distance_factor, horizontal_radius_factor, y_scale;
-    i32 width_smoothness;
-    float vertical_radius_default_factor, vertical_radius_center_factor;
-};
-""" + f"inline constexpr Carver kCarvers[{len(t.rows)}] = {{\n" + "".join(t.rows) + "};\n"
+""")
+    return "".join(out)
 
 
 def emit_spawn(settings: dict, roots: dict) -> tuple[str, dict]:
@@ -1336,22 +1295,20 @@ inline constexpr BlendedLayer kBlendedLayers[{sum(len(v) for v in blended.values
     for name, (_, used) in trees.items():
         if sorted(used) != sorted(biomes[name]):
             die(f"gen_worldgen: the leaves of {name}'s climate tree are not the biomes its source can give")
-    carvers = CarverTables()
+    carvers = CarverTables(vanilla)
     rows = {}
     spawn_text, spawns = emit_spawn(settings, roots)
     for i, name in enumerate(PRESETS):
-        carvers.add(vanilla, name, biomes[name], settings[name])
         router = {key.removeprefix("router/"): node for key, node in roots[name] if key.startswith("router/")}
         rows[name] = {"router": router, "material_root": material_roots[name],
                       "climate_root": climate_roots.get(name), "blended_layers": blended_first[name], "caches": tables.caches[name],
                       "veins": material.veins_of[i], "spawn": spawns[name], "nether_noises": int(name == "nether"),
                       "aquifer": [dict(roots[name]).get(f"aquifer/{f}", 0) for f in AQUIFER]}
-    out.append(emit_carvers(carvers))
-    out.append(emit_biome_carvers(carvers, vanilla))
+    features = gen_features.emit(hdr, version, vanilla, blocks, list(PRESETS), gen_structures.needs(version), carvers.drawn())
+    out.append(emit_carvers(carvers, vanilla, features["_drawn"]))
     out.append(spawn_text)
     out.append(emit_presets(vanilla, blocks, settings, rows, biomes))
     out.append("\n}  // namespace proto::gen::worldgen\n")
-    features = gen_features.emit(hdr, version, vanilla, blocks, list(PRESETS), gen_structures.needs(version))
     structures = gen_structures.emit(hdr, version, vanilla, blocks, features["_template_ids"], features["_jigsaw_params"])
     climate_nodes = sum(len(tree[0]) for tree in trees.values())
     return {"worldgen.hpp": "".join(out), "worldgen_climate.hpp": climate_text,

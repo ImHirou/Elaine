@@ -176,7 +176,7 @@ void terrain_steps() {
                     columns->begin(climate, world.generation(), p.x, p.z, 4, world.level_min_y(), world.level_sections());
                 });
                 c.of([&] { area->begin(world, sampler, p.x, p.z, 4); });
-                m.of([&] { carvers.begin(world, p.x, p.z, 4); });
+                m.of([&] { carvers.begin(world, uncached, p.x, p.z, 4); });
             }
             terrain->begin(world, p.x, p.z);
             b.of([&] { columns->grid(climate, p.x, p.z, *grid, own.data()); });

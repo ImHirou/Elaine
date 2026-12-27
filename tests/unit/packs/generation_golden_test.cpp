@@ -7,7 +7,10 @@
 #include "generation_script.hpp"
 
 #include "numbers.hpp"
+#include "server/packs/read/carvers.hpp"
+#include "server/packs/read/feature_rows.hpp"
 #include "server/packs/read/readers.hpp"
+#include "server/packs/read/world_rows.hpp"
 #include "worldgen/generation.hpp"
 
 using namespace pack_numbers;
@@ -48,24 +51,12 @@ struct GenerationPack : PackNumbers {
         yyjson_obj_foreach(pack.root(), i, n, path, value) {
             const std::string_view at = yyjson_get_str(path);
             if (!at.starts_with("data/")) continue;  // (pack.mcmeta: PackNumbers::put writes its own)
-            char* const text = at.starts_with("data/mine/worldgen/biome/") ? bare(value) : yyjson_val_write(value, 0, nullptr);
+            char* const text = yyjson_val_write(value, 0, nullptr);
             files[std::string(at.substr(5))] = text;
             put_there.push_back(std::string(at.substr(5)) + "=" + text);
             std::free(text);
         }
         put("mine", put_there);
-    }
-    // A biome without what it places: that is another reader's, and no chunk is decorated here.
-    static char* bare(yyjson_val* biome) {
-        yyjson_mut_doc* const doc = yyjson_mut_doc_new(nullptr);
-        yyjson_mut_val* const its = yyjson_val_mut_copy(doc, biome);
-        for (const char* key : {"features", "carvers"}) {
-            yyjson_mut_obj_remove_key(its, key);
-            yyjson_mut_obj_add_arr(doc, its, key);
-        }
-        char* const text = yyjson_mut_val_write(its, 0, nullptr);
-        yyjson_mut_doc_free(doc);
-        return text;
     }
 };
 
@@ -87,7 +78,7 @@ struct Worlds {
           problems(all),
           reading{all, numbers, problems, lines},
           made(Generators::of(reading, once)) {
-        read_biomes(reading, once);
+        read_carvers(reading, once), read_biomes(reading, once);
         for (const auto& w : problems.all()) ADD_FAILURE() << w.folder << " " << w.id << ": " << w.what;
     }
     // A preset of the overworld's of the jar's, with what `generator` says instead: {"settings": ..., "biome_source": ...}.
@@ -105,14 +96,14 @@ struct Worlds {
     }
     void put() {
         made.put(once.rows);
+        if (once.features) once.features->put(once.rows);
+        if (once.carvers) once.carvers->put(once.rows);
+        if (once.world) once.world->done();
         tables.apply(once.rows.patches());
     }
 };
 
 constexpr char kOverworldsBiomes[] = R"("biome_source":{"type":"multi_noise","preset":"overworld"})";
-
-// (What the carvers make of a chunk: with their reader, for their heights are counted from a world's bottom and top.)
-constexpr bool kCarved = false;
 
 }  // namespace
 
@@ -189,7 +180,7 @@ TEST_F(GenerationPack, ItsWorldsAreVanillas) {
     for (const auto& [w, preset] : asked) {
         SCOPED_TRACE(w->name);
         const worldgen::NoiseWorld world(gs::kSeed, preset);
-        gs::expect_same_world(gs::In(w->script), world, w->name, kCarved, done);
+        gs::expect_same_world(gs::In(w->script), world, w->name, done);
     }
     EXPECT_GE(done.chunks, 12 * asked.size());
 }
@@ -219,7 +210,7 @@ TEST_F(PackNumbers, TheSettingsOfTheJarAreVanillas) {
     for (const auto& [w, preset] : asked) {
         SCOPED_TRACE(w->name);
         const worldgen::NoiseWorld world(gs::kSeed, preset);
-        gs::expect_same_world(gs::In(w->script), world, w->name, kCarved, done);
+        gs::expect_same_world(gs::In(w->script), world, w->name, done);
     }
     EXPECT_EQ(done.chunks, 7u * 12);
 }

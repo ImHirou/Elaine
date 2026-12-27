@@ -16,6 +16,7 @@
 #include "base/log.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
+#include "proto/tags.hpp"
 #include "server/dimensions.hpp"
 #include "server/packs/environment.hpp"
 #include "server/packs/json.hpp"
@@ -107,25 +108,34 @@ void read_track(const Reading& r, Record& in, i32 period, AttributeTrack& out,
     AttributeOp op = AttributeOp::kOverride;
     const std::string name = in.text_or("modifier", "override");
     if (in.good() && !attribute_op(out.attribute, name, op)) return void(in.no("Unknown element id: " + name));
-    i32 same = 0;
     in.each("keyframes", [&](Record& key) {
         AttributeTrack::Keyframe k{key.whole("ticks", 0), {}};
         k.argument.attribute = out.attribute, k.argument.op = op;
         read_attribute_argument(r, key, "value", k.argument, left_out);
         if (!key.good()) return;
-        if (!out.keyframes.empty()) {
-            const i32 last = out.keyframes.back().ticks;
-            if (k.ticks < last) return void(key.no("Keyframes must be ordered by ticks field"));
-            same = k.ticks == last ? same + 1 : 0;
-            if (same > 1) return void(key.no("More than 2 keyframes on same tick: " + std::to_string(k.ticks)));
-        }
-        if (period && k.ticks > period)
-            return void(
-                key.no("Keyframe at tick " + std::to_string(k.ticks) + " must be in range [0; " + std::to_string(period) + "]"));
         if (!r.files.may().keep(2 * sizeof k)) return void(key.no("There are more keyframes than are kept"));
+        out.heaviest = std::max(out.heaviest, weight_of(k.argument));
         out.keyframes.push_back(std::move(k));
     });
-    if (in.good() && out.keyframes.empty()) return void(in.no("Keyframes must not be empty"));
+    if (!in.good()) return;
+    // KeyframeTrack.validateKeyframes, as it goes through them: it begins with the tick of the last one. So three may be on one
+    // tick - but where all there are are, of which it takes two.
+    const std::vector<AttributeTrack::Keyframe>& keys = out.keyframes;
+    if (keys.empty()) return void(in.no("Keyframes must not be empty"));
+    if (!std::ranges::is_sorted(keys, {}, &AttributeTrack::Keyframe::ticks))
+        return void(in.no("Keyframes must be ordered by ticks field"));
+    i32 last = keys.back().ticks, same = 0;
+    for (const AttributeTrack::Keyframe& k : keys) {
+        if (keys.size() == 1) break;
+        same = k.ticks == last ? same + 1 : 0;
+        if (same > 2) return void(in.no("More than 2 keyframes on same tick: " + std::to_string(k.ticks)));
+        last = k.ticks;
+    }
+    if (!period) return read_ease(in, out.ease);
+    for (const AttributeTrack::Keyframe& k : keys)  // validatePeriod
+        if (k.ticks > period)
+            return void(
+                in.no("Keyframe at tick " + std::to_string(k.ticks) + " must be in range [0; " + std::to_string(period) + "]"));
     read_ease(in, out.ease);
 }
 
@@ -147,26 +157,25 @@ bool read_timeline(const Reading& r, const Element& e, std::string& why, Timelin
     if (in.has("tracks")) {
         const Record::Both all = in.look("tracks");
         if (!Record::is_record(all.json)) return in.no("Not a map: tracks");
-        usize i, n;
-        yyjson_val *key, *its;
+        const Record::Members said = Record::members_of(all, r.files.may());
+        if (r.files.may().over()) return in.no(r.files.may().why());
         bool any = false;
-        yyjson_obj_foreach(all.json, i, n, key, its) {
-            if (yyjson_is_null(its)) continue;
+        for (const auto& [key, of_it] : said) {  // (one that is null is a value that no codec takes)
+            yyjson_val* const its = of_it.json;
             AttributeTrack& track = out.tracks.emplace_back();
-            track.attribute = attribute_named(text_of(key));
+            track.attribute = attribute_named(key);
             if (track.attribute == ~0u)
                 return in.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: " +
-                             in_full(text_of(key)));
+                             in_full(key));
             const env::Attribute& of = env::kAttributes[track.attribute];
             if (std::ranges::count(out.tracks, track.attribute, &AttributeTrack::attribute) > 1)
                 return in.no("Duplicate entry for key: '" + std::string(of.name) + "'");
-            const nbt::Tag tag = all.tag.type == nbt::kCompound ? all.tag.get(text_of(key)) : nbt::Tag{};
             any |= of.told;  // (NETWORK_CODEC takes the others away before it looks whether there is any)
             if (e.said && of.told && Record::is_record(its)) nbt::Writer(tracks.said()).begin_compound(of.name);
             std::string wrong;
             bool good, unbound;
             {
-                Record its_own(r, its, tag, wrong, e.said && of.told && Record::is_record(its) ? &tracks.said() : nullptr);
+                Record its_own(r, its, of_it.tag, wrong, e.said && of.told && Record::is_record(its) ? &tracks.said() : nullptr);
                 read_track(r, its_own, out.period, track, left_out);
                 good = its_own.good(), unbound = its_own.unbound();
             }
@@ -181,20 +190,20 @@ bool read_timeline(const Reading& r, const Element& e, std::string& why, Timelin
         const Record::Both all = in.look("time_markers");
         if (!Record::is_record(all.json)) return in.no("Not a map: time_markers");
         nbt::Writer w(named.said());
-        usize i, n;
-        yyjson_val *key, *its;
+        const Record::Members said = Record::members_of(all, r.files.may());
+        if (r.files.may().over()) return in.no(r.files.may().why());
         bool any = false;
-        yyjson_obj_foreach(all.json, i, n, key, its) {
-            if (yyjson_is_null(its)) continue;
-            Marker one{in_full(text_of(key)), out.clock, 0, out.period, false};
+        for (const auto& [key, of_it] : said) {  // (one that is null is a value that no codec takes)
+            yyjson_val* const its = of_it.json;
+            Marker one{in_full(key), out.clock, 0, out.period, false};
             if (proto::Identifier id; !proto::parse_identifier(one.name, id))
-                return in.no("Not a valid resource location: " + std::string(text_of(key)));
+                return in.no("Not a valid resource location: " + std::string(key));
             std::string wrong;
             if (yyjson_is_num(its)) {
                 one.ticks = Record::int_of(its);
                 if (one.ticks < 0) wrong = "Value must be non-negative: " + std::to_string(one.ticks);
             } else {
-                Record full(r, its, all.tag.type == nbt::kCompound ? all.tag.get(text_of(key)) : nbt::Tag{}, wrong);
+                Record full(r, its, of_it.tag, wrong);
                 one.ticks = full.whole("ticks", 0), one.shown = full.flag_or("show_in_commands", false);
             }
             if (!wrong.empty()) return in.no("Time Marker " + one.name + ": " + wrong);
@@ -250,8 +259,8 @@ bool read_type(const Reading& r, const Element& e, std::string& why, u32 number,
     if (row.logical_height > row.height) return in.no("logical_height cannot be higher than height");
     if (row.height % 16 != 0) return in.no("height has to be multiple of 16");
     if (row.min_y % 16 != 0) return in.no("min_y has to be a multiple of 16");
-    // (docs/data-packs-design.md, W7.)
-    if (number < std::size(dim::jar::kTypes) && (row.min_y != was.min_y || row.height != was.height))
+    // (docs/data-packs-design.md, W7. A type that no dimension is of may be as high as it likes: overworld_caves.)
+    if (std::ranges::count(kDimensions, number, &DimensionRow::type) && (row.min_y != was.min_y || row.height != was.height))
         return in.no("A dimension that lies from " + std::to_string(row.min_y) + " to " + std::to_string(row.min_y + row.height) +
                      ": this server has it from " + std::to_string(was.min_y) + " to " + std::to_string(was.min_y + was.height) +
                      " alone, so far");
@@ -347,7 +356,11 @@ std::shared_ptr<Environment> read_all(const Reading& r, base::LiveRows* rows) {
         read_biome(r, stack.back(), buffers, out->biomes[at]);
         if (!r.files.own(stack.back())) rows_have_it = rows_have_it && std::ranges::all_of(out->biomes[at].all, has_a_row);
     });
-    out->beyond_the_rows = !rows_have_it || r.wants(kType) || r.wants(kTimeline);
+    // (Of the tags that a type names only those of timelines: what is in `#infiniburn_nether` its readers know by themselves.)
+    const bool other_timelines = std::ranges::any_of(r.changed_tags_of(kType), [](std::string_view tag) {
+        return proto::Tags::of_the_jar().find("minecraft:timeline", tag) != nullptr;
+    });
+    out->beyond_the_rows = !rows_have_it || r.files.touched(kType) || r.files.touched(kTimeline) || other_timelines;
     if (!rows) return out;
 
     // What the rows have of the attributes of a dimension: what it says itself, no biome and no hour.
@@ -425,7 +438,13 @@ void lay_spawns(const Reading& r, Once& out) {
             for (const AttributeTrack& track : all->timelines[t].tracks)
                 if (track.attribute == kOf && times <= kMostTimes) tracks.push_back(&track), times *= track.keyframes.size();
         if (tracks.empty() && !type.attributes.find(kOf) && !type.attributes.find(kChance)) continue;
-        if (times > kMostTimes || !may.keep((1 + times) * biomes * (sizeof spawns[0] + sizeof costs_of[0] + sizeof(float))))
+        // (Each list is one laid over the other, a track after the other.)
+        const auto weight = [](const AttributeWord* word) { return word ? weight_of(*word) : 0; };
+        u64 each = 1 + weight(type.attributes.find(kOf)), of_biomes = 0;
+        for (const AttributeTrack* const t : tracks) each += 1 + t->heaviest;
+        for (const AttributeMap& biome : all->biomes) of_biomes += weight(biome.find(kOf));
+        if (times > kMostTimes || !may.step((1 + times) * (biomes * each * 4 + of_biomes * 4)) ||
+            !may.keep((1 + times) * biomes * (sizeof spawns[0] + sizeof costs_of[0] + sizeof(float))))
             return r.problems.wrong(kType,
                                     "What spawns in " + std::string(d.name) + " by its timelines is more than there is room for");
         type.spawn_rows = static_cast<u32>(spawns.size());

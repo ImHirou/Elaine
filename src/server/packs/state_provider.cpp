@@ -10,7 +10,6 @@
 #include "proto/entity_codec.hpp"
 #include "proto/gen/current.hpp"
 #include "server/packs/json.hpp"
-#include "server/packs/own.hpp"
 #include "server/save/tag_values.hpp"
 #include "worldgen/mth.hpp"
 #include "worldgen/normal_noise.hpp"
@@ -74,21 +73,6 @@ BlockState state_of(const StateProvider& p, StateLevel& level, const Draws& draw
 
 }  // namespace
 
-BlockState with_properties_of(BlockState into, BlockState from) {
-    const u32 block = world::block_of(from);
-    for (u32 i = 0, n = world::block_property_count(block); i < n; ++i) {
-        const world::BlockProperty p = world::block_property(block, i);
-        const std::string_view value = p.values[(from - world::block_info(block).first_state) / p.stride % p.values.size()];
-        // "hasProperty": the same property - a name, and the values it may have.
-        const u32 of = world::block_of(into);
-        for (u32 k = 0, m = world::block_property_count(of); k < m; ++k)
-            if (const world::BlockProperty q = world::block_property(of, k);
-                q.name == p.name && std::ranges::equal(q.values, p.values))
-                into = with_value(into, p.name, p.values.size(), value);
-    }
-    return into;
-}
-
 // ---------------------------------------------------------------------------- asked
 
 i32 BlockPredicate::Anchor::y(const StateLevel& level) const {
@@ -146,7 +130,7 @@ i32 StateProvider::state_at(StateLevel& level, const Draws& draws, BlockPos pos)
         case kWeighted: return static_cast<i32>(states[draw_weighted(weights, draws)]);
         case kCopyProperties:
             if (!level.pay(kProperties)) return -1;
-            return with_properties_of(state_of(terms.front(), level, draws, pos), level.state(pos));
+            return world::with_properties_of(state_of(terms.front(), level, draws, pos), level.state(pos));
         case kRandomBlock:  // HolderSet.getRandomElement
             if (blocks.members.empty()) return -1;
             return world::block_info(
@@ -239,6 +223,8 @@ class ProviderReader {
     bool provider(Record& in, std::string_view key, StateProvider& out) {
         return in.has(key) ? provider(in, Record::Both{in.json(key), in.tag(key)}, out) : in.no("No key " + std::string(key));
     }
+    // STATE_OR_PROVIDER_CODEC, "Codec.xor(BlockState.FULL_CODEC, TYPED_CODEC)": what is either, and not both. False: `why_`.
+    bool written(Record::Both at, StateProvider& out);
     bool predicate(Record& in, std::string_view key, BlockPredicate& out) {
         return in.has(key) ? predicate(in, Record::Both{in.json(key), in.tag(key)}, out) : in.no("No key " + std::string(key));
     }
@@ -290,27 +276,15 @@ class ProviderReader {
         }
     }
     void anchor(Record& in, std::string_view key, BlockPredicate::Anchor& out) {
-        static constexpr std::string_view kFrom[] = {"absolute", "above_bottom", "below_top", "relative_to_sea_level"};
-        constexpr i32 kLeast = -2032, kMost = 2031;  // DimensionType.MIN_Y, MAX_Y
-        in.within(key, [&](Record& its) {
-            // "Codec.xor(absolute, Codec.xor(above_bottom, Codec.xor(below_top, relative_to_sea_level)))": of two that both are
-            // read there is none, of two of which one is no number of these there is the other.
-            i32 which = -1;
-            for (i32 i = static_cast<i32>(std::size(kFrom)) - 1; i >= 0; --i) {
-                std::string unsaid;
-                Record one(r_, in.json(key), in.tag(key), unsaid);
-                const i32 at = one.has(kFrom[i]) ? one.whole(kFrom[i], kLeast, kMost) : 0;
-                if (!one.has(kFrom[i]) || !one.good()) continue;
-                which = which < 0 ? i : -1;
-                if (which >= 0) out.from = static_cast<BlockPredicate::Anchor::From>(i), out.at = at;
-            }
-            if (which < 0) its.no("Not one of absolute, above_bottom, below_top, relative_to_sea_level, from -2032 to 2031");
-        });
+        if (!in.has(key)) return void(in.no("No key " + std::string(key)));
+        if (!read_anchor(r_, {in.json(key), in.tag(key)}, out))
+            in.no("Not one of absolute, above_bottom, below_top, relative_to_sea_level, from -2032 to 2031: " + std::string(key));
     }
 
     const Reading& r_;
     std::string& why_;
     u32 deep_ = 0;
+    std::vector<std::string> named_;  // of the registry, those that are being read: one of them again is a circle
 };
 
 // NormalNoise.DIRECT_CODEC, and the layers that are made of it.
@@ -346,49 +320,43 @@ void ProviderReader::noise(Record& in, std::string_view key, i64 seed, std::shar
 }
 
 bool ProviderReader::provider(Record& in, Record::Both at, StateProvider& out) {
-    using P = StateProvider;
     const Deeper deeper(*this, in, sizeof out);
     if (!in.good()) return false;
     if (std::string name; Record::is_id(at.json, name)) {  // one of the registry's
-        const OwnPack* const jar = r_.files.jar();
-        const u32 kind = jar ? jar->kind_of(kProviders) : OwnPack::kNone;
-        if (kind == OwnPack::kNone)
+        const usize colon = name.find(':');
+        const std::span<const Resources::Resource> stack =
+            r_.files.stack(name.substr(0, colon), std::string(kProviders) + "/" + name.substr(colon + 1) + ".json");
+        if (r_.numbers.find(kProviders, name) == Numbers::kNone || stack.empty())
             return in.no("Failed to get element " + name + " from registry minecraft:" + std::string(kProviders));
-        const auto& names = jar->kinds()[kind].names;
-        const auto its = std::ranges::lower_bound(names, name);
-        if (its == names.end() || *its != name) {
-            const usize colon = name.find(':');
-            const bool a_packs =
-                !r_.files.stack(name.substr(0, colon), std::string(kProviders) + "/" + name.substr(colon + 1) + ".json").empty();
-            return in.no(a_packs ? name +
-                                       " is a data pack's block state provider, which is not read by this server yet: written "
-                                       "out where it is named it is"
-                                 : "Failed to get element " + name + " from registry minecraft:" + std::string(kProviders));
-        }
+        if (std::ranges::find(named_, name) != named_.end()) return in.no(name + " is made of itself");
         Reading::Buffers buffers;
-        if (!buffers.json.parse(jar->text(kind, static_cast<u32>(its - names.begin())), why_) ||
-            !to_tag(buffers.json.root(), buffers.tag, why_) ||
-            buffers.doc.parse({buffers.tag.data, buffers.tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
-            return in.no(why_);
-        return provider(in, Record::Both{buffers.json.root(), buffers.doc.root()}, out);
+        if (!r_.read(stack.back(), buffers, why_)) return in.no(why_);
+        named_.push_back(name);
+        const bool good = written({buffers.json.root(), buffers.doc.root()}, out);
+        named_.pop_back();
+        return good || in.no(why_);
     }
+    return written(at, out) || in.no(why_);
+}
+
+bool ProviderReader::written(Record::Both at, StateProvider& out) {
+    using P = StateProvider;
     Record its(r_, at.json, at.tag, why_);
-    // STATE_OR_PROVIDER_CODEC, "Codec.xor(BlockState.FULL_CODEC, TYPED_CODEC)": what is either, and not both.
     if (its.good() && !its.has("type")) {
         out.kind = P::kSimple;
-        return state(its, at, out.state) || in.no(why_);
+        return state(its, at, out.state);
     }
     if (its.good() && its.has("id") && block_state_of(at.tag, out.state)) {
         std::string unsaid;
         ProviderReader another(r_, unsaid);
-        another.deep_ = deep_;
+        another.deep_ = deep_, another.named_ = named_;
         Record same(r_, at.json, at.tag, unsaid);
         StateProvider both;
-        if (another.typed(same, at, both)) return in.no("Both alternatives read successfully, can not pick the correct one");
+        if (another.typed(same, at, both)) return its.no("Both alternatives read successfully, can not pick the correct one");
         out.kind = P::kSimple;
         return true;
     }
-    return typed(its, at, out) || in.no(why_);
+    return typed(its, at, out);
 }
 
 bool ProviderReader::typed(Record& its, Record::Both at, StateProvider& out) {
@@ -543,8 +511,27 @@ bool ProviderReader::predicate(Record& in, Record::Both at, BlockPredicate& out)
 
 }  // namespace
 
+bool read_anchor(const Reading& r, const Record::Both& at, BlockPredicate::Anchor& out) {
+    static constexpr std::string_view kFrom[] = {"absolute", "above_bottom", "below_top", "relative_to_sea_level"};
+    constexpr i32 kLeast = -2032, kMost = 2031;  // DimensionType.MIN_Y, MAX_Y
+    // "Codec.xor(absolute, Codec.xor(above_bottom, Codec.xor(below_top, relative_to_sea_level)))": of two that both are
+    // read there is none, of two of which one is no number of these there is the other.
+    i32 which = -1;
+    for (i32 i = static_cast<i32>(std::size(kFrom)) - 1; i >= 0; --i) {
+        std::string unsaid;
+        Record one(r, at.json, at.tag, unsaid);
+        const i32 its = one.has(kFrom[i]) ? one.whole(kFrom[i], kLeast, kMost) : 0;
+        if (!one.has(kFrom[i]) || !one.good()) continue;
+        which = which < 0 ? i : -1;
+        if (which >= 0) out.from = static_cast<BlockPredicate::Anchor::From>(i), out.at = its;
+    }
+    return which >= 0;
+}
 bool read_state_provider(const Reading& r, Record& in, std::string_view key, std::string& why, StateProvider& out) {
     return ProviderReader(r, why).provider(in, key, out);
+}
+bool read_written_state_provider(const Reading& r, const Record::Both& at, std::string& why, StateProvider& out) {
+    return ProviderReader(r, why).written(at, out);
 }
 bool read_block_predicate(const Reading& r, Record& in, std::string_view key, std::string& why, BlockPredicate& out) {
     return ProviderReader(r, why).predicate(in, key, out);

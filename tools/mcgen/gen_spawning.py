@@ -571,7 +571,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         if set(overrides) - set(CATEGORIES):
             die(f"gen_spawning: {name} spawns in categories that are not MobCategory's: {sorted(set(overrides) - set(CATEGORIES))}")
         if not overrides:
-            override_of.append(255)
+            override_of.append(0xFFFF)
             continue
         override_of.append(len(override_rows))
         row = []
@@ -719,8 +719,8 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append("inline constexpr unsigned char kNoBox = 0, kPieceBox = 1, kWholeBox = 2;\n")
     o.append("struct Override {\n    unsigned char box;\n    List list;\n};\n")
     o.append(f"inline constexpr unsigned kStructures = {len(structures)};\n")
-    o.append("inline constexpr unsigned char kNoOverride = 255;\n")
-    o.append(f"inline constexpr unsigned char kOverrideOf[kStructures] = {{{', '.join(map(str, override_of))}}};\n")
+    o.append("inline constexpr unsigned short kNoOverride = 0xFFFF;\n")
+    o.append(f"inline constexpr unsigned short kOverrideOf[kStructures] = {{{', '.join(map(str, override_of))}}};\n")
     o.append(f"inline constexpr Override kOverrides[{len(override_rows)}][kCategories] = {{\n" + "\n".join(override_rows) + "\n};\n")
     o.append("// ...and the one whose monsters come on its bricks too, wherever these lie in the box around it all\n"
              "// (NaturalSpawner.isInNetherFortressBounds).\n")

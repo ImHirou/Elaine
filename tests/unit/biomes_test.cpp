@@ -197,6 +197,27 @@ TEST(Biomes, ABiomeHasAFeatureInWhicheverStep) {
     }
 }
 
+// Two entries that say the same are two in the order, each placed where its biome is around; and to a place of either's biome
+// they are one: "featureSet.contains(feature)", of records. (The jar has four such pairs, and no biome that has both.)
+TEST(Biomes, TwoThatSayTheSameAreOneToABiome) {
+    u16 one = 0, other = 0;
+    for (u16 row = 0; row < ft::kPlacedSame.size(); ++row)
+        if (ft::kPlacedSame[row] != row) one = ft::kPlacedSame[row], other = row;
+    ASSERT_NE(one, other);
+    const OfBiomes of({{{one, 1}}, {{other}}, {{1}}});
+    FeatureOrder order;
+    ASSERT_EQ(of.sort(order), "");
+    ASSERT_EQ(order.count(0), 3u);
+    for (u32 index = 0; index < 3; ++index) {
+        const u16 placed = order.placed(0, index);
+        EXPECT_EQ(order.of(0, 0).has(index), placed == one || placed == 1);
+        EXPECT_EQ(order.of(1, 0).has(index), placed == other);
+        EXPECT_EQ(order.has(0, 0, index), true);
+        EXPECT_EQ(order.has(1, 0, index), placed != 1);
+        EXPECT_EQ(order.has(2, 0, index), placed == 1);
+    }
+}
+
 // Two biomes that say it the other way round: vanilla does not start, and says which - those without which there would be no
 // circle, the last of the list where one of several would do.
 TEST(Biomes, ACircleIsNamedByItsBiomes) {

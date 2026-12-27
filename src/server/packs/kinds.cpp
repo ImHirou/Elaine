@@ -9,10 +9,13 @@
 #include "base/log.hpp"
 #include "server/packs/numbers.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/carvers.hpp"
+#include "server/packs/read/feature_rows.hpp"
 #include "server/packs/read/generation.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/read/spawns.hpp"
+#include "server/packs/read/world_rows.hpp"
 #include "server/packs/resources.hpp"
 
 namespace server::packs {
@@ -43,14 +46,14 @@ constexpr Kind kKinds[] = {
     // RegistryDataLoader.WORLD_REGISTRIES, in its order
     of_the_world("dimension_type", &read_environment),
     once("chat_type", &read_chat_types),
-    of_the_world("worldgen/carver"),
-    of_the_world("worldgen/feature"),
-    of_the_world("worldgen/placed_feature"),
+    of_the_world("worldgen/carver", &read_carvers),
+    of_the_world("worldgen/feature", &read_placed_features),
+    of_the_world("worldgen/placed_feature", &read_placed_features),
     of_the_world("worldgen/biome", &read_biomes),  // (vanilla's second; here behind what it names: read/world.hpp)
-    of_the_world("worldgen/structure"),
-    of_the_world("worldgen/structure_set"),
-    of_the_world("worldgen/processor_list"),
-    of_the_world("worldgen/template_pool"),
+    of_the_world("worldgen/structure", &read_structures),
+    of_the_world("worldgen/structure_set", &read_structures),
+    of_the_world("worldgen/processor_list", &read_structures),
+    of_the_world("worldgen/template_pool", &read_structures),
     of_the_world("worldgen/noise_settings", &read_generation),
     of_the_world("worldgen/noise", &read_generation),
     of_the_world("worldgen/density_function", &read_generation),
@@ -91,7 +94,7 @@ constexpr Kind kKinds[] = {
     once("trade_set", &read_trades),
     once("decorated_pot_pattern", &read_looks),
     once("block_transformer", &read_transformers),
-    of_the_world("worldgen/block_state_provider"),
+    of_the_world("worldgen/block_state_provider", &read_state_providers),
     // ...DIMENSION_REGISTRIES
     of_the_world("dimension"),
 };
@@ -181,6 +184,9 @@ void read_kinds(const Reading& r, Once& out) {
     call(&Kind::once, r, out);
     if (!r.files.may().over()) lay_spawns(r, out);
     if (out.sounds) out.sounds->put(out.rows);
+    if (out.features) out.features->put(out.rows), out.features.reset();
+    if (out.carvers) out.carvers->put(out.rows), out.carvers.reset();
+    if (out.world) out.world->done(), out.world.reset();
     if (out.generators) out.generators->put(out.rows), out.generators.reset();  // (it reads by `r`, which ends here)
     if (out.spawns) out.spawns->put(out.rows);
 }

@@ -92,6 +92,38 @@ i32 IntProvider::sample(const Draws& d) const {
     return 0;
 }
 
+i32 IntProvider::least() const {
+    if (kind == kClamped) return std::max(min, terms.front().least());
+    if (kind != kWeightedList) return min;
+    i32 its = INT32_MAX;
+    for (const IntProvider& t : terms) its = std::min(its, t.least());
+    return its;
+}
+i32 IntProvider::most() const {
+    if (kind == kClamped) return std::min(max, terms.front().most());
+    if (kind != kWeightedList) return max;
+    i32 its = INT32_MIN;
+    for (const IntProvider& t : terms) its = std::max(its, t.most());
+    return its;
+}
+bool IntProvider::drawable() const {
+    const i64 range = i64{max} - min;
+    switch (kind) {
+        case kConstant:
+        case kClampedNormal: return true;
+        case kUniform:
+        case kBiasedToBottom:
+        case kVeryBiasedToBottom: return range < INT32_MAX;
+        case kClamped:
+        case kWeightedList: return std::ranges::all_of(terms, &IntProvider::drawable);
+        case kTrapezoid: {
+            if (range >= INT32_MAX || range - plateau >= INT32_MAX) return false;
+            return plateau == range || range - (range - plateau) / 2 >= 0;
+        }
+    }
+    return false;
+}
+
 bool read_int_provider(const Reading& r, Record& in, Record::Both at, std::string& why, IntProvider& out, u32 deep) {
     constexpr u32 kDeepest = 64;
     using P = IntProvider;

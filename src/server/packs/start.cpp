@@ -371,7 +371,8 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     for (;;) {
         made.tables.undo();
         made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.environment.reset(),
-        made.sounds.reset(), made.spawns.reset(), made.told = {}, made.tags.reset(), made.generation.clear();
+        made.sounds.reset(), made.spawns.reset(), made.features.reset(), made.world.reset(), made.told = {}, made.tags.reset(),
+        made.generation.clear();
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
@@ -402,8 +403,8 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         return false;
     }
     // ChunkGenerator.validate: the features of each generator's biomes have an order. (No one file's fault, and a world is made
-    // of it.)
-    if (std::string why; !worldgen::biomes_are_whole(why)) {
+    // of it. Where a pack took more than there is, half of it is here, which is no pack's word: it is read again without that.)
+    if (std::string why; !files->may().over() && !worldgen::biomes_are_whole(why)) {
         err = "Failed to load the data packs: " + why +
               ". A world is made of that, and what is made is there for good, so the server does not start. " +
               std::string(kWaysOut);

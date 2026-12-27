@@ -400,8 +400,10 @@ void Villagers::restock(Game& g, u32 row) {
 bool Villagers::should_restock(Game& g, u32 row) {
     VillagerOwn& own = own_of(g, row);
     const i64 now = static_cast<i64>(g.time_);
-    // Timeline.getPeriodCount of the overworld's day, whichever dimension it is in: "(int)(totalTicks / periodTicks)".
-    const i64 day = static_cast<i32>(g.clocks_[reg::world_clock::kOverworld].total_ticks / 24000);
+    // "registryAccess().get(Timelines.OVERWORLD_DAY).map(t -> t.getPeriodCount(clockManager)).orElse(0)": of whichever dimension
+    // it is in, by the timeline's own clock and period, which a data pack may say.
+    constexpr u32 kDay = reg::timeline::kDay;
+    const i64 day = reg::timeline::has(kDay) ? timeline_repetitions(kDay, g.clocks_[timeline_clock(kDay)].total_ticks) : 0;
     const bool new_day = now > java_add(own.last_restock, i64{12000}) || (own.last_restock_day > 0 && day > own.last_restock_day);
     own.last_restock_day = day;
     if (new_day) {

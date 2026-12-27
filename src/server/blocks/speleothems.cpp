@@ -5,7 +5,7 @@
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   SpeleothemBlock (getStateForPlacement, calculateTipDirection, calculateSpeleothemThickness,
-//   isValidSpeleothemPlacement, isSpeleothemWithDirection, canSurvive, updateShape, tick, spawnFallingStalactite,
+//   isValidSpeleothemPlacement, isSpeleothemWithDirection, updateShape, tick, spawnFallingStalactite,
 //   randomTick, isStalactiteStartPos, growStalactiteOrStalagmiteIfPossible, canGrow, findTip, findBlockVertical,
 //   canTipGrow, isUnmergedTipWithDirection, grow, createSpeleothem, createMergedTips, growStalagmiteBelow,
 //   isFreeHangingStalactite), SulfurSpikeBlock (getMaxGrowthLength, getStalactiteLandingSound),
@@ -107,10 +107,6 @@ BlockState Game::speleothem_for_placement(u32 pi, const BlockInfo& block, BlockP
     }
     return made(block, speleothem_thickness(block, at, dir, !players_[pi].shift), dir,
                 world::holds_water_source(state_for_client(at)));
-}
-
-bool Game::speleothem_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    return speleothem_holds(info, pos, tip_direction(state));
 }
 
 // SpeleothemBlock.updateShape, of what changed over or under it: one that hangs and waits for its tick is left

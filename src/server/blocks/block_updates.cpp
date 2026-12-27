@@ -36,6 +36,8 @@
 //     containers), redstone wire's updateIndirectNeighbourShapes: there are none.
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/redstone/redstone.hpp"
+#include "world/stay.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -577,7 +579,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
                 return info.alt[1];
             return can_survive(state, pos) ? state : world::kAir;
         case block_kind::kFarmland:  // FarmlandBlock: under what is solid it is dirt again, a tick on
-            if (dir == world::kUp && !farmland_survives(pos)) schedule_tick(pos, state, 1);
+            if (dir == world::kUp && !can_survive(state, pos)) schedule_tick(pos, state, 1);
             return state;
         case block_kind::kSugarCane:
         case block_kind::kCactus:
@@ -628,7 +630,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kScaffolding: return attached_update(state, info, pos, dir, neighbour);  // server/blocks/attached.cpp
         case block_kind::kBanner:
         case block_kind::kWallBanner: return decor_update(state, info, pos, dir);           // server/blocks/heads.cpp
-        case block_kind::kFrogspawn: return frogspawn_survives(pos) ? state : world::kAir;  // FrogspawnBlock.updateShape
+        case block_kind::kFrogspawn: return can_survive(state, pos) ? state : world::kAir;  // FrogspawnBlock.updateShape
         case block_kind::kSpeleothem: return speleothem_update(state, info, pos, dir);      // server/blocks/speleothems.cpp
         case block_kind::kPotentSulfur: return potent_sulfur_update(state, pos);            // server/blocks/geysers.cpp
         case block_kind::kBell: return bell_update(state, info, pos, dir);                  // server/blocks/bells.cpp
@@ -692,97 +694,28 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
     }
 }
 
-// BlockBehaviour.canSurvive: may `state` be at `pos`, with what is around it?
-bool Game::can_survive(BlockState state, BlockPos pos) const {
-    const world::BlockInfo& info = world::block_info_of(state);
-    switch (info.kind) {
-        case block_kind::kTorch:  // Block.canSupportCenter(level, below, UP)
-            return face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
-        case block_kind::kWallTorch: {  // the block behind it has a whole face towards it
-            const u32 facing = wall_torch_facing(state, info);
-            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
-        }
-        // StandingSignBlock / WallSignBlock: on, or against, a block that is solid (isSolid).
-        case block_kind::kSign: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));
-        case block_kind::kCake: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));  // CakeBlock.canSurvive
-        case block_kind::kWallSign: return world::is_solid(state_for_client(step(pos, world::opposite(sign_facing(state)))));
-        // CeilingHangingSignBlock: under a block whose middle holds something (SupportType.CENTER).
-        case block_kind::kHangingSign: return face_sturdy_center_at({pos.x, pos.y + 1, pos.z}, world::kDown);
-        case block_kind::kAmethystCluster: {
-            const u32 facing = cluster_facing(state, info);
-            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
-        }
-        // VegetationBlock.mayPlaceOn of the block below, and LeafLitterBlock.canSurvive: what the
-        // plant's class asks is a bit of that state, and the plant says which (state::kSupport).
-        case block_kind::kBigDripleaf:
-        case block_kind::kBigDripleafStem: return dripleaf_survives(info, pos);  // server/blocks/dripleaf.cpp
-        case block_kind::kPlant:
-        case block_kind::kEyeblossom:
-        case block_kind::kBerryBush:
-        case block_kind::kSapling:
-        case block_kind::kSeagrass:  // (SeagrassBlock.mayPlaceOn)
-        case block_kind::kSegmented: return (st::kSupport[state_for_client({pos.x, pos.y - 1, pos.z})] & info.alt[0]) != 0;
-        case block_kind::kCoral:
-        case block_kind::kCoralWallFan: return coral_survives(state, info, pos);
-        case block_kind::kSeaPickle: return sea_pickle_survives(pos);
-        case block_kind::kCandle:  // CandleBlock.canSurvive: Block.canSupportCenter(level, below, UP)
-            return face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
-        case block_kind::kCandleCake: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));
-        case block_kind::kCarpet:
-        case block_kind::kMossyCarpet:
-        case block_kind::kLadder:
-        case block_kind::kLilyPad:
-        case block_kind::kSnowLayer:
-        case block_kind::kMultiface:
-        case block_kind::kHangingMoss:
-        case block_kind::kPath:
-        case block_kind::kSporeBlossom:
-        case block_kind::kShelfMushroom:
-        case block_kind::kScaffolding: return attached_survives(state, info, pos);  // server/blocks/attached.cpp
-        case block_kind::kBanner:
-        case block_kind::kWallBanner: return decor_survives(state, info, pos);  // server/blocks/heads.cpp
-        case block_kind::kFrogspawn: return frogspawn_survives(pos);
-        case block_kind::kSpeleothem: return speleothem_survives(state, info, pos);
-        case block_kind::kBell: return bell_survives(state, pos);  // server/blocks/bells.cpp
-        case block_kind::kFire:
-        case block_kind::kSoulFire: return fire_survives(state, pos);  // server/blocks/fire.cpp
-        case block_kind::kBubbleColumn: return bubbles_survive(pos);
-        case block_kind::kPropagule: return propagule_survives(state, info, pos);
-        case block_kind::kHangingRoots:  // HangingRootsBlock.canSurvive: under a whole face
-            return face_sturdy_at({pos.x, pos.y + 1, pos.z}, world::kDown);
-        case block_kind::kNetherWart:  // NetherWartBlock.mayPlaceOn
-            return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsNetherWart) != 0;
-        case block_kind::kCrop: return crop_survives(info, pos);
-        case block_kind::kStem:
-        case block_kind::kAttachedStem:  // StemBlock / AttachedStemBlock.mayPlaceOn
-            return world::is(state_for_client({pos.x, pos.y - 1, pos.z}), info.alt[0] == gen::block::kPumpkin
-                                                                              ? world::tag::block::kSupportsPumpkinStem
-                                                                              : world::tag::block::kSupportsMelonStem);
-        case block_kind::kFarmland: return farmland_survives(pos);
-        case block_kind::kDoublePlant:
-        case block_kind::kTallSeagrass:
-        case block_kind::kSmallDripleaf: return double_plant_can_survive(state, info, pos);
-        case block_kind::kPitcherCrop: return pitcher_crop_survives(state, info, pos);
-        case block_kind::kDoor: return door_can_survive(state, info, pos);
-        case block_kind::kWire: return wire_survives(pos);
-        case block_kind::kRedstoneTorch:
-        case block_kind::kRedstoneWallTorch:
-        case block_kind::kRepeater:
-        case block_kind::kComparator:
-        case block_kind::kLever:
-        case block_kind::kButton:
-        case block_kind::kPlate:
-        case block_kind::kWeightedPlate:
-        case block_kind::kPistonHead:
-        case block_kind::kTripwireHook: return redstone_survives(state, info, pos);  // server/redstone/switches.cpp
-        case block_kind::kLantern: {  // LanternBlock: Block.canSupportCenter of what it hangs from or stands on
-            if ((state - info.first_state) / props::lantern::kHangingStride != 0)  // (hanging: true, false)
-                return face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
-            const BlockState above = state_for_client({pos.x, pos.y + 1, pos.z});
-            return !(st::kConnect[above] & st::kUnstableBottomCenter) && world::face_sturdy_center(above, world::kDown);
-        }
-        default: return grower_survives(state, info, pos);  // server/blocks/growers.cpp
+// The game as world::can_stay asks it: a shulker box holds what its lid leaves of it, a block on its way what is there of it by
+// now, and the tags are those that are in force.
+struct Game::StayHere {
+    const Game& g;
+    BlockState block(i32 x, i32 y, i32 z) const { return g.state_for_client({x, y, z}); }
+    i32 raw_brightness(i32 x, i32 y, i32 z) const { return static_cast<i32>(g.raw_brightness({x, y, z}, 0)); }
+    bool sturdy(i32 x, i32 y, i32 z, u32 dir) const { return g.face_sturdy_at({x, y, z}, dir); }
+    bool center(i32 x, i32 y, i32 z, u32 dir) const { return g.face_sturdy_center_at({x, y, z}, dir); }
+    bool rigid(i32 x, i32 y, i32 z) const { return g.supports_rigid({x, y, z}); }
+    // PistonHeadBlock.canSurvive: "isFittingBase(state, base) || base.is(Blocks.MOVING_PISTON) && base.getValue(FACING) ==
+    // facing".
+    static bool holds_head(BlockState head, BlockState base) {
+        return world::shapes::fits_head(head, base) || (world::block_info_of(base).kind == block_kind::kMovingPiston &&
+                                                        redstone::moving_facing(base) == redstone::head_facing(head));
     }
+    static world::StayTables tables() { return {}; }
+};
+
+// BlockBehaviour.canSurvive: may `state` be at `pos`, with what is around it? Every class' own: world/stay.hpp.
+bool Game::can_survive(BlockState state, BlockPos pos) const {
+    const StayHere level{*this};
+    return world::can_stay(level, state, pos.x, pos.y, pos.z);
 }
 
 // ConcretePowderBlock.touchesLiquid: water on one of its sides, not held off by a whole face -
@@ -842,7 +775,7 @@ void Game::tick_block(BlockState state, BlockPos pos) {
             break;
         case block_kind::kBrushable: tick_brushable(state, pos); break;  // server/blocks/brushing.cpp
         case block_kind::kFarmland:                                      // FarmlandBlock.tick
-            if (!farmland_survives(pos)) turn_to_base_block(state, pos);
+            if (!can_survive(state, pos)) turn_to_base_block(state, pos);
             break;
         case block_kind::kSugarCane:
         case block_kind::kCactus:

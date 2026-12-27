@@ -208,7 +208,7 @@ struct Compared {
 };
 
 // A world, from where it begins to twelve of its chunks (WorldgenPacks.world).
-inline void expect_same_world(In in, const worldgen::NoiseWorld& world, const std::string& name, bool carved, Compared& done) {
+inline void expect_same_world(In in, const worldgen::NoiseWorld& world, const std::string& name, Compared& done) {
     const wg::Preset& preset = world.preset();
     worldgen::Sampler sampler(world.noises()), climate(world.noises()), uncached(world.noises(), false);
     i32 x = 0, z = 0;
@@ -276,7 +276,6 @@ inline void expect_same_world(In in, const worldgen::NoiseWorld& world, const st
         EXPECT_EQ(Stage::of(*terrain).against(filled), "") << where << ", when it is filled";
         if (world.height() > 0) worldgen::build_surface(world, chunk, *grid, *terrain);
         EXPECT_EQ(Stage::of(*terrain).against(surfaced), "") << where << ", when its surface is built";
-        if (!carved) continue;
         // (Of two biomes that are exactly as near a block has the one that vanilla's thread found last: and the script's had
         // asked for the biome of each of the 289 chunks around before it came to the blocks.)
         worldgen::CarverBiomes carver_biomes{uncached, world.generation()};

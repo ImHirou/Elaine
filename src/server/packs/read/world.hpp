@@ -2,6 +2,10 @@
 // What a reader of worldgen/ has of another's kind: the row of a table that an entry stands for where a biome names it - by its
 // name, or written out in its place (RegistryCodecs.holder with a codec, holderSet), which is a row more each time. Each is the
 // kind's own reader's to answer: a biome asks nothing else of it, and does not look into its tables.
+//
+// Of a list of them vanilla keeps what of an element could be read (Codec.promotePartial over ListCodec's partial result): one
+// that is written out with a mistake in one of its placements is placed without that. Here it is right as a whole or none, and
+// the log says which: `written_out_...` owes nothing of what it could read.
 #pragma once
 
 #include <span>
@@ -27,8 +31,8 @@ u32 row_of_placed_feature(const Reading& r, Once& made, u32 number, std::string&
 // time - with it its row of ft::kPlacedMeal, and in ft::kPlacedNames "". Numbers::kNone, and the record says what is wrong.
 // (Whose it is: the reader of worldgen/placed_feature. An entry of that registry has the row ft::kPlacedOf says.)
 u32 written_out_placed_feature(const Reading& r, Record& its, Once& made);
-// The row of wg::kCarvers of an entry of worldgen/carver; and WorldCarver.DIRECT_CODEC, likewise: a row of wg::kCarvers. (The
-// reader of worldgen/carver; an entry's row: wg::kCarverOf.)
+// The row of wg::kCarvers of an entry of worldgen/carver, which is its number; and WorldCarver.DIRECT_CODEC, likewise: a row behind
+// those. (read/carvers.cpp)
 u32 row_of_carver(const Reading& r, Once& made, u32 number, std::string& why);
 u32 written_out_carver(const Reading& r, Record& its, Once& made);
 

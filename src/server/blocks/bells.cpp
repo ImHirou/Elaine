@@ -2,7 +2,7 @@
 // The bell: on the floor, under a ceiling, on a wall or between two - and it rings for a click on its side, for what
 // flies into its side, for a signal that comes and for a burst of wind.
 //
-// From the 26.3 jar, each function names the method it follows: BellBlock (getStateForPlacement, canSurvive,
+// From the 26.3 jar, each function names the method it follows: BellBlock (getStateForPlacement,
 // getConnectedDirection, updateShape, neighborChanged, useWithoutItem, onProjectileHit, onHit, isProperHit,
 // attemptToRing, onExplosionHit), BellBlockEntity (onHit, triggerEvent, updateEntities, serverTick, makeRaidersGlow).
 //
@@ -51,14 +51,6 @@ u32 connected(BlockState s, const BlockInfo& info) {
 
 }  // namespace
 
-// BellBlock.canSurvive: under a ceiling, on a block whose middle holds it; else on a whole face of the block it is
-// put against (FaceAttachedHorizontalDirectionalBlock.canAttach).
-bool Game::bell_survives(BlockState state, BlockPos pos) const {
-    const u32 towards = world::opposite(connected(state, world::block_info_of(state)));
-    if (towards == world::kUp) return face_sturdy_center_at({pos.x, pos.y + 1, pos.z}, world::kDown);
-    return face_sturdy_at(step(pos, towards), world::opposite(towards));
-}
-
 // BellBlock.getStateForPlacement: a click on the top or the bottom of a block puts it on the floor or under the
 // ceiling, turned as its placer looks; a click on a side hangs it on that wall - between two walls where there is a
 // whole face on the other side too - and failing that on the floor, or under the ceiling where there is no floor.
@@ -66,7 +58,7 @@ BlockState Game::bell_for_placement(u32 pi, const sb::UseItemOn& u, const BlockI
     const u32 face = u.direction;
     if (face == world::kUp || face == world::kDown) {
         const BlockState s = made(block, face == world::kDown ? kCeiling : kFloor, horizontal_direction(ents_.yaw[pi]), false);
-        return bell_survives(s, at) ? s : world::Section::kNoState;
+        return can_survive(s, at) ? s : world::Section::kNoState;
     }
     const bool double_attached =
         axis(face) == 0
@@ -74,9 +66,9 @@ BlockState Game::bell_for_placement(u32 pi, const sb::UseItemOn& u, const BlockI
             : face_sturdy_at({at.x, at.y, at.z - 1}, world::kSouth) && face_sturdy_at({at.x, at.y, at.z + 1}, world::kNorth);
     const u32 turned = world::opposite(face);
     BlockState s = made(block, double_attached ? kDoubleWall : kSingleWall, turned, false);
-    if (bell_survives(s, at)) return s;
+    if (can_survive(s, at)) return s;
     s = made(block, face_sturdy_at({at.x, at.y - 1, at.z}, world::kUp) ? kFloor : kCeiling, turned, false);
-    return bell_survives(s, at) ? s : world::Section::kNoState;
+    return can_survive(s, at) ? s : world::Section::kNoState;
 }
 
 // BellBlock.updateShape: gone with what holds it - but one between two walls, which hangs on from the other; one
@@ -86,7 +78,7 @@ BlockState Game::bell_for_placement(u32 pi, const sb::UseItemOn& u, const BlockI
 BlockState Game::bell_update(BlockState state, const BlockInfo& info, BlockPos pos, u32 dir) {
     const u32 attach = attachment(state, info);
     const u32 towards = world::opposite(connected(state, info));
-    if (towards == dir && !bell_survives(state, pos) && attach != kDoubleWall) return world::kAir;
+    if (towards == dir && !can_survive(state, pos) && attach != kDoubleWall) return world::kAir;
     const u32 turned = facing(state, info);
     if (axis(dir) == axis(turned)) {
         const BlockPos at = step(pos, dir);

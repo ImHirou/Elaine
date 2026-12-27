@@ -12,6 +12,7 @@
 #include "world/block.hpp"
 #include "worldgen/biomes.hpp"
 #include "worldgen/material.hpp"
+#include "worldgen/samples.hpp"
 
 namespace worldgen {
 
@@ -25,12 +26,14 @@ namespace {
 // (Every draw is a statement of its own here: Java evaluates an expression left to right, C++
 // in whatever order it likes.)
 
-// FloatProvider.sample: ConstantFloat, UniformFloat (Mth.randomBetween), TrapezoidFloat.
+// FloatProvider.sample: ConstantFloat, UniformFloat (Mth.randomBetween), ClampedNormalFloat, TrapezoidFloat.
 template <class Random>
 float sample(const wg::FloatProvider& p, Random& r) {
     switch (p.kind) {
         case wg::FloatKind::kConstant: return p.a;
         case wg::FloatKind::kUniform: return r.next_float() * (p.b - p.a) + p.a;
+        case wg::FloatKind::kClampedNormal:  // Mth.normal, then Mth.clamp: all of it in float
+            return clamp(p.a + static_cast<float>(r.next_gaussian()) * p.b, p.c, p.d);
         case wg::FloatKind::kTrapezoid: {
             const float range = p.b - p.a;
             const float plateau_start = (range - p.c) / 2.0f;
@@ -41,12 +44,6 @@ float sample(const wg::FloatProvider& p, Random& r) {
         }
     }
     return 0.0f;
-}
-
-// UniformHeight.sample
-template <class Random>
-i32 sample_y(const wg::Carver& c, Random& r) {
-    return c.min_y > c.max_y ? c.min_y : r.next_int(c.max_y - c.min_y + 1) + c.min_y;
 }
 
 // `(a - b) * c` of three draws, as the tunnels turn by.
@@ -63,7 +60,7 @@ float turn(Random& r) {
 // Follows what begins in a chunk, and writes down where it digs.
 class CarverArea::Recorder {
   public:
-    Recorder(CarverArea& area) : a_(area) {}
+    Recorder(CarverArea& area, const wg::Preset& preset) : a_(area), preset_(preset) {}
 
     // WorldCarver.canReach, of the chunk of the square that is the nearest: whether a tunnel with so many steps left can still
     // come to any. (The nearest along x, and the nearest along z: what vanilla computes of a chunk grows with either.)
@@ -158,11 +155,10 @@ class CarverArea::Recorder {
     template <class Random>
     void carve_cave(const wg::Carver& c, Random& r, i32 source_x, i32 source_z) {
         constexpr i32 kMaxDistance = (4 * 2 - 1) << 4;  // (getRange() * 2 - 1 chunks)
-        const i32 count =
-            c.count_min + r.next_int(r.next_int(r.next_int(c.count_max - c.count_min + 1) + 1) + 1);  // VeryBiasedToBottomInt
+        const i32 count = drawn(ft::kInts[c.count], r);
         for (i32 cave = 0; cave < count; ++cave) {
             const double x = static_cast<double>(source_x * 16 + r.next_int(16));
-            const double y = static_cast<double>(sample_y(c, r));
+            const double y = static_cast<double>(drawn(ft::kHeights[c.y], r, preset_));
             const double z = static_cast<double>(source_z * 16 + r.next_int(16));
             const double horizontal_multiplier = static_cast<double>(sample(c.horizontal_radius_multiplier, r));
             const double vertical_multiplier = static_cast<double>(sample(c.vertical_radius_multiplier, r));
@@ -256,19 +252,20 @@ class CarverArea::Recorder {
     void carve_canyon(const wg::Carver& c, Random& r, i32 source_x, i32 source_z) {
         constexpr i32 kMaxDistance = (4 * 2 - 1) * 16;
         const double x = static_cast<double>(source_x * 16 + r.next_int(16));
-        const i32 y = sample_y(c, r);
+        const i32 y = drawn(ft::kHeights[c.y], r, preset_);
         const double z = static_cast<double>(source_z * 16 + r.next_int(16));
         const float horizontal_rotation = r.next_float() * 6.2831855f;
         const float vertical_rotation = sample(c.vertical_rotation, r);
         const double y_scale = static_cast<double>(sample(c.y_scale, r));
         const float thickness = sample(c.thickness, r);
-        const i32 distance = static_cast<i32>(static_cast<float>(kMaxDistance) * sample(c.distance_factor, r));
+        const i32 distance = java_int(static_cast<double>(static_cast<float>(kMaxDistance) * sample(c.distance_factor, r)));
         const i64 seed = r.next_long();
         canyon(c, seed, x, static_cast<double>(y), z, thickness, horizontal_rotation, vertical_rotation, 0, distance, y_scale);
     }
 
   private:
     CarverArea& a_;
+    const wg::Preset& preset_;
 };
 
 std::span<const u16> CarverArea::carvers_at(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z) {
@@ -296,7 +293,7 @@ void CarverArea::begin(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, 
     digs_.clear();
     tunnels_.clear();
     widths_.clear();
-    Recorder record(*this);
+    Recorder record(*this, world.preset());
     const i64 seed = world.seed();
     WorldgenRandom<LegacyRandom> random{LegacyRandom(0)};
     for (i32 source_x = chunk_x - kReach; source_x < chunk_x + chunks + kReach; ++source_x)
