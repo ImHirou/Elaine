@@ -16,6 +16,7 @@
 #include "server/packs/allowance.hpp"
 #include "server/records/advancements.hpp"
 #include "world/block.hpp"
+#include "worldgen/spawn_boxes.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -126,6 +127,7 @@ u32 Maker::together(u32 kind, std::vector<u32> conds) {
 }
 
 u32 Maker::set_of(std::vector<u32> members) {
+    may_.step(members.size());  // (a tag is a word in the file, and may be a thousand blocks)
     std::sort(members.begin(), members.end());
     members.erase(std::unique(members.begin(), members.end()), members.end());
     if (members.empty()) return kNever;
@@ -226,7 +228,11 @@ u32 Maker::fold(EntityFilter&& f) {
                 l.any_dimension = true;
                 if (!l.any_biome) all.push_back(of_set(cond::kBiome, {l.biomes.begin(), l.biomes.end()}));
                 l.any_biome = true;
-                if (!l.any_structure) all.push_back(of_set(cond::kStructure, {l.structures.begin(), l.structures.end()}));
+                if (!l.any_structure) {
+                    for (const u16 s : l.structures)
+                        if (!worldgen::keeps_spawn_boxes(s)) not_kept_.push_back(s);
+                    all.push_back(of_set(cond::kStructure, {l.structures.begin(), l.structures.end()}));
+                }
                 l.any_structure = true;
                 if (!nothing_left(l)) keep();
                 break;
@@ -344,6 +350,7 @@ u32 Maker::fold(LootCondition&& c, bool of_place) {
         }
         case C::kMatchTool:
             if (!of_place) break;
+            if (no_tool_) return cond(cond::kAny);
             return cond(cond::kTool, 0, c.any ? cond(cond::kAll) : fold(std::move(c.item[0])));
         default: break;
     }
@@ -355,13 +362,12 @@ u32 Maker::fold(ItemFilter&& f) {
     std::vector<u32> all;
     if (!f.any_item) all.push_back(of_set(cond::kItem, {f.items.begin(), f.items.end()}));
     f.any_item = true, f.items.clear();
-    std::vector<std::pair<u32, std::vector<u8>>>& values = made_.beside.values;
     for (auto& [component, value] : f.components.exact) {
-        const auto same = [&, c = u32{component}, &v = value](const auto& has) { return has.first == c && has.second == v; };
-        auto at = std::find_if(values.begin(), values.end(), same);
-        if (at == values.end()) at = values.insert(values.end(), {component, std::move(value)});
+        std::vector<std::pair<u32, std::vector<u8>>>& values = made_.beside.values;
+        const auto [at, is_new] = values_.try_emplace({u32{component}, std::move(value)}, static_cast<u32>(values.size()));
+        if (is_new) values.push_back(at->first);
         full_ |= values.size() > kMostRows;
-        all.push_back(cond(cond::kIs, 0, static_cast<u32>(at - values.begin())));
+        all.push_back(cond(cond::kIs, 0, at->second));
     }
     f.components.exact.clear();
     std::erase_if(f.components.partial, [&](const ComponentTest& t) {
@@ -592,6 +598,7 @@ bool Maker::recipes(nbt::Tag in, Asked& out) {
         if (id.empty()) return r_->no("Not a recipe");
         if (recipe_ && !recipe_(ctx_, id)) return r_->no("Unknown recipe '" + id + "'");
         if (out.recipes.size() >= kMostParts) return r_->no("recipes names more than " + std::to_string(kMostParts));
+        may_.step(1 + out.recipes.size() / 8);
         if (std::find(out.recipes.begin(), out.recipes.end(), id) != out.recipes.end()) return true;
         any.push_back(named(id));
         out.recipes.push_back(std::move(id));
@@ -612,7 +619,7 @@ bool Maker::tables(nbt::Tag in, std::vector<Term>& out) {
         if (known_ && !loot_name_there(known_, LootRegistry::kTable, id)) return r_->no("Unknown loot table '" + id + "'");
         if (any.size() >= kMostParts) return r_->no("loot_tables names more than " + std::to_string(kMostParts));
         any.push_back(named(id));
-        if (std::find(tables_.begin(), tables_.end(), id) == tables_.end()) tables_.push_back(id);
+        tables_.insert(id);
         return true;
     });
     if (good) add(out, field::kTable, together(cond::kAny, std::move(any)));
@@ -661,8 +668,10 @@ bool Maker::fields(nbt::Tag in, std::string_view trigger, Asked& out) {
                    number(in, "delta", f::kDelta, t);
         if (trigger == "levitation") return way(in, false, t) && number(in, "duration", f::kDuration, t);
         if (trigger == "changed_dimension") return dimension(in, "from", f::kFrom, t) && dimension(in, "to", f::kTo, t);
-        if (is({"placed_block", "item_used_on_block", "allay_drop_item_on_block", "default_block_use", "any_block_use"}))
+        if (is({"placed_block", "item_used_on_block", "allay_drop_item_on_block", "default_block_use", "any_block_use"})) {
+            no_tool_ = trigger == "default_block_use";  // (LootContextParamSets.BLOCK_USE has none)
             return place(in, t);
+        }
         if (trigger == "effects_changed") return effects(in, t) && entity(in, "source", f::kSource, t);
         if (is({"nether_travel", "fall_from_height", "ride_entity_in_lava"})) return way(in, true, t);
         if (trigger == "fall_after_explosion") return way(in, true, t) && entity(in, "cause", f::kCause, t);
@@ -839,7 +848,7 @@ bool Maker::finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::s
         made_.terms.insert(made_.terms.end(), terms.begin(), terms.end());
         made_.criteria.push_back(row);
         constexpr u64 kMostListed = 4'000'000;  // (u16 each, and as many looks at most)
-        if (listed > kMostListed || !may_.step(listed / (i + 1) + 1)) return no("The advancements ask for too many items");
+        if (listed > kMostListed || !may_.step(works)) return no("The advancements ask for too many items");
     }
     for (u32 t = 0; t < trigger::kCount; ++t)
         if (asked[t] > kMostAsked)

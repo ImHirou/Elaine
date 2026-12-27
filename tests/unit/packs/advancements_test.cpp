@@ -623,6 +623,8 @@ TEST_F(PackAdvancement, EveryTriggerHasAllItsFields) {
         {"item_used_on_block", "{\"location\":{\"type\":\"match_tool\",\"predicate\":" + stick + "}}",
          of_it(f::kPlace, "Tool(" + item_stick + ")")},
         {"default_block_use", "{\"location\":" + stone + "}", of_it(f::kPlace, "BlockAt 2184{1}")},
+        // (With what it was used is not told of that one: a tool is none.)
+        {"default_block_use", "{\"location\":{\"type\":\"match_tool\"}}", of_it(f::kPlace, "Any()")},
         {"any_block_use",
          "{\"location\":{\"type\":\"location_check\",\"offsetY\":-1,\"predicate\":{\"block\":{\"blocks\":\"stone\"},\"light\":{"
          "\"light\":3}}}}",

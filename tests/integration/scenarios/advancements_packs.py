@@ -1,0 +1,373 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Advancements of a world's data packs (docs/conventions/records.md, "Advancements"): their tree as a client is told of it, what one gives,
+# conditions that the jar's have none of, what a /reload and a start without the pack leave of what was earned. What a file may say and what
+# is wrong with one is tests/unit/packs/advancements_test.cpp's; what a vanilla server makes of the same packs
+# tools/vanilla/record_steps/advancements_packs.py's.
+
+APACKS_NEVER = {"a": {"trigger": "minecraft:impossible"}}
+
+
+def _apacks_shown(title, icon: str = "minecraft:stick", **more) -> dict:
+    return {"icon": {"id": icon}, "title": title, "description": "what it asks", **more}
+
+
+def _apacks_of(kind: str, files: dict) -> dict:
+    return {f"x/{kind}/{name}.{'mcfunction' if kind == 'function' else 'json'}": what for name, what in files.items()}
+
+
+def _apacks_put(c: Client, srv: Server, advancements: dict, functions: dict | None = None, name: str = "mine", **others) -> None:
+    """The pack `mine` with these advancements of the namespace x, and functions; read by a /reload."""
+    files = _apacks_of("advancement", advancements) | _apacks_of("function", functions or {})
+    for path, what in others.items():
+        files |= _apacks_of(path, what)
+    shutil.rmtree(os.path.join(srv.world, "datapacks", name), ignore_errors=True)
+    _ground_pack(srv.world, name, files)
+    _ground_read(c)
+
+
+def _apacks_said(c: Client, line: str) -> dict:
+    """The one answer to a line, but for who has made what."""
+    mark = len(c.chat)
+    c.send("chat_command", mc.mc_str(line))
+    _packs_until(lambda: c.said(mark), f"{line} was answered", c)
+    _packs_hear(c, ticks=2)
+    (answer,) = c.said(mark)
+    return answer
+
+
+def _apacks_made(c: Client, name: str, criterion: str | None = None) -> bool:
+    """Whether it has made one, asked of the server: of one that nobody is shown its client knows nothing."""
+    asks = f"{{{criterion}=true}}" if criterion else "true"
+    said = _apacks_said(c, f"execute if entity @s[advancements={{x:{name}={asks}}}]")
+    return said["translate"] == "commands.execute.conditional.pass"
+
+
+@test()
+def advancements_pack_a_tree_as_it_is_told(srv: Server):
+    """A pack's tree, read by a /reload: whoever is there is told all it has anew - with the first packet that begins so -, and when its root
+    is met that and the two below it, with the titles, the icon with its count and the background as the file has them, and where each lies. The
+    announcement shows the title in its own colour; one that says so is announced to nobody, and one that is hidden is there when it is done.
+    One below a parent that is not there can be granted and is shown to nobody."""
+    a = _packs_op(srv)
+    first = len(a.advancement_packets)
+    title = {"text": "The root", "color": "gold"}
+    _apacks_put(a, srv, {
+        "root": {"display": {"icon": {"id": "minecraft:diamond", "count": 3}, "title": title, "description": {"text": "It begins", "italic": True},
+                             "background": "x:gui/mine", "show_toast": False}, "criteria": APACKS_NEVER},
+        "one": {"parent": "x:root", "display": _apacks_shown("One", frame="challenge"), "criteria": APACKS_NEVER},
+        "two": {"parent": "x:one", "display": _apacks_shown("Two", announce_to_chat=False), "criteria": {
+            "p": {"trigger": "minecraft:impossible"}, "q": {"trigger": "minecraft:impossible"}}, "requirements": [["p", "q"]]},
+        "dark": {"parent": "x:root", "display": _apacks_shown("Dark", hidden=True), "criteria": APACKS_NEVER},
+        "lost": {"parent": "x:nobody", "display": _apacks_shown("Lost"), "criteria": APACKS_NEVER},
+    })
+    _packs_until(lambda: any(p["reset"] for p in a.advancement_packets[first:]), "her advancements were told anew", a)
+    assert not any(n.startswith("x:") for n in a.advancements) and "minecraft:recipes/root" in a.advancements, a.advancements.keys()
+
+    mark, tell = len(a.advancement_packets), len(a.chat)
+    assert _apacks_said(a, "advancement grant @s only x:root")["translate"] == "commands.advancement.grant.one.to.one.success"
+    mine = {n: v for n, v in a.advancements.items() if n.startswith("x:")}
+    assert set(mine) == {"x:root", "x:one", "x:two"}, mine
+    assert mine["x:root"]["display"] == {"title": title, "description": {"text": "It begins", "italic": mc.Byte(1)}, "icon": plain("kDiamond", 3),
+                                         "frame": "task", "background": "x:gui/mine", "toast": False, "hidden": False}, mine["x:root"]
+    assert mine["x:one"]["display"]["frame"] == "challenge" and mine["x:two"]["requirements"] == [["p", "q"]]
+    (packet,) = [p for p in a.advancement_packets[mark:] if "x:root" in p["added"]]
+    # (dark lies above one, though it is not shown: each a row; a parent stands midway between its children.)
+    assert {n: packet["at"][n] for n in packet["added"]} == {"x:root": (0.0, 0.5), "x:one": (1.0, 1.0), "x:two": (2.0, 1.0)}, packet["at"]
+    (said,) = _advancements_made(a, tell)
+    assert said["translate"] == "chat.type.advancement.task" and said["with"][1]["color"] == "green", said
+    shown = said["with"][1]["with"][0]
+    assert (shown["text"], shown["color"]) == ("The root", "gold"), shown
+    assert shown["hover_event"]["value"] == title | {"extra": ["\n", {"text": "It begins", "italic": mc.Byte(1)}]}, shown
+
+    tell, slid = len(a.chat), len(a.toasts)
+    _apacks_said(a, "advancement grant @s only x:one")
+    (said,) = _advancements_made(a, tell)
+    assert said["translate"] == "chat.type.advancement.challenge" and said["with"][1]["color"] == "dark_purple", said
+    assert ("advancement", "x:one") in a.toasts[slid:]
+    tell = len(a.chat)
+    _apacks_said(a, "advancement grant @s only x:two q")
+    assert not _advancements_made(a, tell) and a.advancement_done("x:two")
+    assert "x:dark" not in a.advancements
+    _apacks_said(a, "advancement grant @s only x:dark")
+    assert a.advancement_done("x:dark")
+    assert _apacks_said(a, "advancement grant @s only x:lost")["translate"] == "commands.advancement.grant.one.to.one.success"
+    assert _apacks_made(a, "lost") and "x:lost" not in a.advancements
+
+
+@test()
+def advancements_pack_what_one_gives(srv: Server):
+    """AdvancementRewards: points, the stacks of two loot tables - a pack's, and one written out -, a recipe that the jar has beside one nobody
+    has, and a function, which is run as its player where that stands, and answers nobody. What the function says comes ahead of the
+    announcement where something that happened gave it, behind it where a command did."""
+    a = _packs_op(srv)
+    run_command(a, "scoreboard objectives add n dummy")
+    x, _, z = SPAWN
+    _apacks_put(a, srv, {
+        "all": {"display": _apacks_shown("All", background="x:a"), "criteria": APACKS_NEVER, "rewards": {
+            "experience": 30, "loot": ["x:five", {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:emerald"}]}]}],
+            "recipes": ["minecraft:anvil", "x:nothing"], "function": "x:given"}},
+        "eaten": {"display": _apacks_shown("Eaten", background="x:a"), "criteria": {"a": {"trigger": "minecraft:inventory_changed", "conditions": {
+            "items": [{"items": "minecraft:beacon"}]}}}, "rewards": {"function": "x:given"}},
+        "nobodys": {"criteria": APACKS_NEVER, "rewards": {"function": "x:nothing", "experience": 2}},
+    }, {"given": ["scoreboard players add @s n 1", 'tellraw @s "given"', f"execute if entity @s[x={x - 1},y=-70,z={z - 1},dx=2,dy=90,dz=2] run scoreboard players add @s n 10"]},
+        loot_table={"five": {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:coal", "functions": [
+            {"function": "minecraft:set_count", "count": 5}]}]}]}})
+    said = _apacks_said_all(a, "advancement grant @s only x:all")
+    assert [s if isinstance(s, str) else s["translate"] for s in said] == [
+        "chat.type.advancement.task", "commands.advancement.grant.one.to.one.success", "given"], said
+    assert _packs_score(a, "Alice") == 11
+    assert a.xp[1] == 30, a.xp
+    assert [s for s in a.slots if s] == [plain("kCoal", 5), plain("kEmerald")], a.slots
+    assert "kAnvil" in _asks_makes(a), a.book
+    # A stack she comes to have, by no command: the function has run by then, and says so ahead of who has made what.
+    tell = len(a.chat)
+    a.send("set_creative_mode_slot", struct.pack(">h", 40) + mc.item_stack(I["kBeacon"], 1))
+    _packs_hear(a, ticks=3)
+    came = [m[1] for m in a.chat[tell:] if m[0] == "system"]
+    kinds = [m if isinstance(m, str) else m.get("translate", m.get("text")) for m in came]
+    assert [k for k in kinds if k in ("given", "chat.type.advancement.task")] == ["given", "chat.type.advancement.task"], kinds
+    assert _packs_score(a, "Alice") == 22
+    _apacks_said(a, "advancement grant @s only x:nobodys")
+    assert a.xp[1] == 32 and _packs_score(a, "Alice") == 22, a.xp
+
+
+def _apacks_said_all(c: Client, line: str) -> list:
+    """All a line brought into the chat, who has made what with it, in its order."""
+    mark = len(c.chat)
+    c.send("chat_command", mc.mc_str(line))
+    _packs_until(lambda: c.said(mark), f"{line} was answered", c)
+    _packs_hear(c, ticks=3)
+    return [m[1] for m in c.chat[mark:] if m[0] == "system"]
+
+
+@test()
+def advancements_pack_one_that_takes_itself_back(srv: Server):
+    """`tick` with a function that takes the advancement back: it is run once in every tick of every player, and nobody is told of an
+    advancement or shown a toast. `location` with one is run every twentieth."""
+    a = _packs_op(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    _packs_hear(a, b, ticks=3)
+    for name in ("n", "far"):
+        run_command(a, f"scoreboard objectives add {name} dummy")
+    _apacks_put(a, srv, {
+        "tick": {"criteria": {"a": {"trigger": "minecraft:tick"}}, "rewards": {"function": "x:tick"}},
+        "far": {"criteria": {"a": {"trigger": "minecraft:location", "conditions": {"player": {
+            "type": "minecraft:entity_properties", "entity": "this", "predicate": {"minecraft:location": {"dimension": "minecraft:overworld"}}}}}},
+            "rewards": {"function": "x:far"}},
+    }, {"tick": ["advancement revoke @s only x:tick", "scoreboard players add @s n 1"],
+        "far": ["advancement revoke @s only x:far", "scoreboard players add @s far 1"]})
+    _packs_hear(a, b, ticks=5)
+    marks = len(a.toasts), len(b.toasts)
+    before = [_packs_score(a, who) for who in ("Alice", "Bob")]
+    _packs_hear(a, b, ticks=60)
+    after = [_packs_score(a, who) for who in ("Alice", "Bob")]
+    ran = [y - x for x, y in zip(before, after)]
+    assert ran[0] == ran[1] or abs(ran[0] - ran[1]) <= 4, ran        # (each is asked for with a line of its own, three ticks apart)
+    assert ran[0] >= 60, ran
+    far = said_one(a, "scoreboard players get Bob far")["with"][1]
+    assert after[1] // 20 - 2 <= far <= after[1] // 20 + 2, (far, after)
+    assert (len(a.toasts), len(b.toasts)) == marks
+    assert not _apacks_made(a, "tick")
+
+
+@test()
+def advancements_pack_conditions_of_its_own(srv: Server):
+    """What no advancement of the jar's asks, each once with the answer no and once with yes: a stack's count and its own data, how many slots
+    are full, two stacks at once, a score, a predicate by its name, a flower that somebody stands in, how strong an effect is, a tag of whom
+    somebody kills."""
+    a = _packs_op(srv)
+    run_command(a, "gamerule minecraft:show_advancement_messages false")
+    run_command(a, "scoreboard objectives add n dummy")
+
+    def me(**predicate) -> dict:
+        return {"type": "minecraft:entity_properties", "entity": "this", "predicate": {f"minecraft:{k}": v for k, v in predicate.items()}}
+
+    def asks(trigger: str, **conditions) -> dict:
+        return {"criteria": {"a": {"trigger": f"minecraft:{trigger}", "conditions": conditions}}}
+    _apacks_put(a, srv, {
+        "count": asks("inventory_changed", items=[{"items": "minecraft:coal", "count": {"min": 7}}]),
+        "data": asks("inventory_changed", items=[{"predicates": {"minecraft:custom_data": {"k": 1}}}]),
+        "slots": asks("inventory_changed", slots={"full": {"min": 2}}),
+        "both": asks("inventory_changed", items=[{"items": "minecraft:coal"}, {"items": "minecraft:flint", "count": 3}]),
+        "score": asks("inventory_changed", player={"type": "minecraft:entity_scores", "entity": "this", "scores": {"n": {"min": 5}}}),
+        "named": asks("inventory_changed", player="x:is_tagged"),
+        "flower": asks("enter_block", blocks="minecraft:dandelion"),
+        "killed": asks("player_killed_entity", entity=me(nbt="{Tags:['boss']}")),
+        "effect": asks("effects_changed", effects={"minecraft:speed": {"amplifier": {"min": 2}}}),
+    }, predicate={"is_tagged": me(entity_tags={"any_of": ["blue"]})})
+
+    def is_no_then_yes(name: str, no: list, yes: list) -> None:
+        for line in no:
+            run_command(a, line)
+        _packs_hear(a, ticks=2)
+        assert not _apacks_made(a, name), f"{name} after {no}"
+        for line in yes:
+            run_command(a, line)
+        _packs_hear(a, ticks=2)
+        assert _apacks_made(a, name), f"{name} after {yes}"
+    is_no_then_yes("count", ["give @s coal 6", "give @s stick 20"], ["give @s coal"])
+    is_no_then_yes("data", ["give @s stick[custom_data={k:2}]"], ["give @s stick[custom_data={k:1,m:3}]"])
+    is_no_then_yes("both", ["give @s flint 2"], ["give @s flint"])
+    is_no_then_yes("slots", ["clear @s", "give @s ender_pearl 16", "give @s stick 63"], ["give @s stick"])
+    is_no_then_yes("score", ["scoreboard players set @s n 4", "give @s stone"], ["scoreboard players set @s n 5", "give @s stone"])
+    is_no_then_yes("named", ["give @s stone"], ["tag @s add blue", "give @s stone"])
+    x, y, z = (int(v) for v in SPAWN)
+    is_no_then_yes("flower", [f"setblock {x} {y} {z} poppy"], [f"setblock {x} {y} {z} dandelion"])
+    run_command(a, f"setblock {x} {y} {z} air")
+    is_no_then_yes("effect", ["effect give @s speed 9 1"], ["effect give @s speed 9 2"])
+    is_no_then_yes("killed", [f"summon pig {x} {y} {z + 1} {{NoAI:1b}}", "damage @e[type=pig,limit=1] 99 player_attack by @s"],
+                   [f"summon pig {x} {y} {z + 1} {{NoAI:1b,Tags:['boss']}}", "damage @e[tag=boss,limit=1] 99 player_attack by @s"])
+
+
+@test()
+def advancements_pack_a_reload_keeps_what_was_earned(srv: Server):
+    """What was earned is kept by name: a pack that is read anew with more in it, with one criterion less, leaves what there was; one that asks
+    for more is done no more. With a mistake the /reload fails, and all is as it was. Whoever is in another dimension meanwhile, and whoever
+    goes there, has it as well. Without the pack it is forgotten, and does not come back with it."""
+    a = _packs_op(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    _packs_hear(a, b, ticks=3)
+    two = {"p": {"trigger": "minecraft:impossible"}, "q": {"trigger": "minecraft:impossible"}}
+    _apacks_put(a, srv, {"kept": {"criteria": APACKS_NEVER}, "half": {"criteria": two}, "more": {"criteria": APACKS_NEVER}})
+    for name in ("kept", "half p", "more"):
+        _apacks_said(a, f"advancement grant @a only x:{name}")
+    _apacks_said(a, "advancement grant @a only minecraft:end/root")
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 0 60 0"))
+    _packs_hear(a, b, ticks=10)
+
+    def of(name: str) -> list:
+        out = []
+        for asks in ("x:kept=true", "x:half={p=true}", "x:half=true", "x:more=true", "minecraft:end/root=true"):
+            said = _apacks_said(a, f"execute if entity @a[name={name},advancements={{{asks}}}]")
+            out.append(said["translate"].endswith("pass"))
+        return out
+    assert of("Alice") == of("Bob") == [True, True, False, True, True], (of("Alice"), of("Bob"))
+    # Others in front of them, one criterion less, one more.
+    _apacks_put(a, srv, {"aaa": {"criteria": APACKS_NEVER}, "kept": {"criteria": APACKS_NEVER}, "half": {"criteria": {"p": two["p"]}},
+                         "more": {"criteria": APACKS_NEVER | {"b": {"trigger": "minecraft:impossible"}}}})
+    for who in ("Alice", "Bob"):
+        assert of(who) == [True, True, True, False, True], (who, of(who))
+    # A mistake.
+    _ground_pack(srv.world, "mine", {"x/advancement/wrong.json": {"criteria": {"a": {"trigger": "x:mine"}}}})
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("reload"))
+    _packs_until(lambda: any(isinstance(m, dict) and m.get("text") == "" and "commands.reload.failure" in str(m) for m in a.said(mark)), "the reload failed", a, b)
+    assert of("Alice") == [True, True, True, False, True]
+    assert "x:wrong" in srv.read_log()
+    # Without the pack: what was the jar's is there.
+    os.unlink(os.path.join(srv.world, "datapacks", "mine", "data", "x", "advancement", "wrong.json"))
+    _ground_read(a, 'datapack disable "file/mine"')
+    said = _apacks_said(a, "advancement grant @s only x:kept")
+    assert "advancement.advancementNotFound" in str(said), said
+    assert said_one(a, "execute if entity @a[name=Bob,advancements={minecraft:end/root=true}]")["translate"].endswith("pass")
+    _ground_read(a, 'datapack enable "file/mine"')
+    assert of("Bob") == [False, False, False, False, True], of("Bob")
+
+
+@test()
+def advancements_pack_a_start_with_and_without_it():
+    """A player's file has what is a pack's by its names: who comes back finds it done, and has done nothing of it once the server was
+    started without the pack - what the jar's advancements are is there in both."""
+    with _PacksWorld() as world:
+        one = world.start()
+        _ground_pack(world.path, "mine", {"x/advancement/kept.json": {"criteria": APACKS_NEVER | {"b": {"trigger": "minecraft:impossible"}}}})
+        a = _packs_op(one)
+        _ground_read(a)
+        _apacks_said(a, "advancement grant @s only x:kept b")
+        _apacks_said(a, "advancement grant @s only minecraft:end/root")
+        world.stop()
+
+        a = _packs_op(world.start())
+        assert _apacks_made(a, "kept", "b") and not _apacks_made(a, "kept") and a.advancement_done("minecraft:end/root")
+        world.stop()
+        shutil.rmtree(os.path.join(world.path, "datapacks", "mine"))
+        a = _packs_op(world.start())
+        assert a.advancement_done("minecraft:end/root")
+        log = world.stop()
+        assert "are no longer any" in log, log
+        _ground_pack(world.path, "mine", {"x/advancement/kept.json": {"criteria": APACKS_NEVER | {"b": {"trigger": "minecraft:impossible"}}}})
+        a = _packs_op(world.start())
+        assert not _apacks_made(a, "kept", "b") and a.advancement_done("minecraft:end/root")
+
+
+@test()
+def advancements_pack_a_reload_tells_a_few_a_tick(srv: Server):
+    """Eight players and a pack that awards something with every tick: after a /reload each is told all its advancements anew once, and no more
+    than two of them in one tick."""
+    a = _packs_op(srv)
+    others = []
+    for i in range(7):
+        c = srv.client()
+        join(c, f"P{i}")
+        c.send("player_loaded")
+        others.append(c)
+        _packs_hear(a, *others, ticks=2)
+    everybody = [a, *others]
+    marks = [len(c.advancement_packets) for c in everybody]
+    files = _apacks_of("advancement", {"tick": {"criteria": {"a": {"trigger": "minecraft:tick"}}, "rewards": {"function": "x:tick"}}}) | \
+        _apacks_of("function", {"tick": ["advancement revoke @s only x:tick"]})
+    _ground_pack(srv.world, "mine", files)
+    a.send("chat_command", mc.mc_str("reload"))
+    told = []
+
+    def anew() -> int:
+        return sum(any(p["reset"] for p in c.advancement_packets[m:]) for c, m in zip(everybody, marks))
+    for _ in range(400):
+        _packs_hear(*everybody)
+        told.append(anew())
+        if told[-1] == len(everybody):
+            break
+    assert told[-1] == len(everybody), told
+    # (A round of pings may see two ticks: so many a round at the most.)
+    assert max(y - x for x, y in zip([0] + told, told)) <= 4, told
+    _packs_hear(*everybody, ticks=5)
+    assert all(sum(p["reset"] for p in c.advancement_packets[m:]) == 1 for c, m in zip(everybody, marks))
+
+
+@test(alone=True, slow=True, max_players=500, view_distance=2, tick_rate=20)
+def advancements_pack_crowd(srv: Server):
+    """(Printed, not asserted.) What the commonest pack costs with five hundred: an advancement of `tick`, whose function takes it back and
+    counts, one of `location`, and one of `tick` with a condition that nobody meets."""
+    clients: list = [None] * 500
+
+    def one(i: int) -> None:
+        c = srv.client(timeout=60)
+        join(c, f"Bot{i:03d}")
+        c.send("player_loaded")
+        clients[i] = c
+    for at in range(0, 500, 25):
+        threads = [threading.Thread(target=one, args=(i,)) for i in range(at, min(at + 25, 500))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    a = clients[0]
+    assert all(clients)
+    make_op(srv, a, "Bot000")
+
+    def costs(what: str) -> None:
+        ends = time.monotonic() + 7
+        while time.monotonic() < ends:          # (whoever answers no keep-alive is put out)
+            for c in clients:
+                c.pump(0.0)
+            time.sleep(0.05)
+        cpu, began = srv.cpu_seconds(), time.monotonic()
+        said = _apacks_said(a, "tick query")
+        while time.monotonic() - began < 5:
+            for c in clients:
+                c.pump(0.0)
+            time.sleep(0.05)
+        print(f"    {what}: {100 * (srv.cpu_seconds() - cpu) / (time.monotonic() - began):.0f}% of a core; {json.dumps(said)[:300]}")
+    costs("500 who stand there")
+    run_command(a, "scoreboard objectives add n dummy")
+    _apacks_put(a, srv, {
+        "tick": {"criteria": {"a": {"trigger": "minecraft:tick"}}, "rewards": {"function": "x:tick"}},
+        "far": {"criteria": {"a": {"trigger": "minecraft:location"}}, "rewards": {"function": "x:far"}},
+        "never": {"criteria": {"a": {"trigger": "minecraft:tick", "conditions": {"player": {"type": "minecraft:entity_properties", "entity": "this",
+                                                                                            "predicate": {"minecraft:entity_tags": {"any_of": ["x"]}}}}}}},
+    }, {"tick": ["advancement revoke @s only x:tick", "scoreboard players add @s n 1"], "far": ["advancement revoke @s only x:far"]})
+    costs("...with a function for each in every tick")

@@ -11,6 +11,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -87,7 +88,10 @@ class Maker {
     bool finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::span<const u16> ranks, Made& out, std::string& why);
 
     // The loot tables that player_generates_container_loot asks of by name.
-    const std::vector<std::string>& tables_named() const { return tables_; }
+    const std::set<std::string>& tables_named() const { return tables_; }
+    // The structures that the last criterion asks whether somebody is in, and of which no chunk keeps where they are
+    // (worldgen/spawn_boxes.hpp): nobody ever is. Taken by who asks.
+    std::vector<u32> structures_not_kept() { return std::exchange(not_kept_, {}); }
     bool names_conditions() const { return names_conditions_; }  // some condition is, or has in it, one that is named
 
   private:
@@ -146,6 +150,7 @@ class Maker {
     const void* ctx_;
     LootReading* r_ = nullptr;  // while a criterion is read
     nbt::Doc nothing_;          // a compound without entries
+    bool no_tool_ = false;      // of the place that is read: with what something was done there is not known
     bool full_ = false;         // there are more rows than sixteen bits name
 
     Made made_;
@@ -153,7 +158,9 @@ class Maker {
     std::map<std::vector<u32>, u32> runs_, sets_;
     std::map<std::pair<u64, u64>, u32> ranges_;
     std::map<std::string, u32, std::less<>> names_;
-    std::vector<std::string> tables_;
+    std::map<std::pair<u32, std::vector<u8>>, u32> values_;
+    std::set<std::string> tables_;
+    std::vector<u32> not_kept_;
     bool names_conditions_ = false;
 };
 

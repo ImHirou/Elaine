@@ -712,7 +712,8 @@ void Game::give_reward(u32 pi, u32 advancement) {
         // ((nextFloat() - nextFloat()) * 0.7F + 1.0F) * 2.0F); changes = true; } else { drop = player.drop(itemStack, false); ...
         // drop.setNoPickUpDelay(); drop.setTarget(player.getUUID()); }"
         dirty_[pi] |= kMenuDirty | kEquipDirty;
-        if (!p.menu.inv.add(-1, stack, p.instabuild())) {
+        // (A stack of a size that nobody may be made to carry lies before it: may_carry.)
+        if (!may_carry(p, stack) || !p.menu.inv.add(-1, stack, p.instabuild())) {
             drop_at_feet(pi, std::move(stack));
             continue;
         }

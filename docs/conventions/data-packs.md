@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **functions and
-their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**, and **advancements**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
 
 ## Where things are
 
@@ -177,8 +177,8 @@ for. The registries themselves are a table in place.
 
 ## What is read
 
-`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `structure/*.nbt`, at any depth, in every
-namespace.
+`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `structure/*.nbt`, `advancement/*.json`,
+at any depth, in every namespace.
 
 - **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
   `Game::fill_commands`). The log has vanilla's words, and the line's number is that of the file. A macro's lines are held against `StringTemplate` alone: what they come to is known when they are run. A line that
@@ -191,6 +191,8 @@ namespace.
 - An item modifier or a slot source that is a list is wrong, though what somebody types may be one (`LootItemFunctions.TYPED_CODEC`, `SlotSources.TYPED_CODEC`).
 - **A structure is listed and not opened** (`Library::templates`): it is read when somebody first asks for it, out of its file as that is then, whatever version wrote it (`game-tests.md`, "By name"). So one
   that is broken fails no reload, and an archive with structures stays open for as long as the library that has them. World generation places the jar's still.
+- **An advancement** may name a predicate, a loot table, a recipe that it asks for: those have to be there. A parent, a function it runs and a recipe it gives need not
+  (`records.md`, "Of data packs"). An icon with a component that this server does not read yet is shown without any, and the log says so.
 - **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does. So does a filter that
   takes away what one of the jar's own still names.
 - **A line of a function may name what the same packs hold** (`loot spawn ~ ~ ~ loot my:table`): the registry the lines are read by has the library that is being made (`cmd::Registry::names_of`), never a game's - which is
@@ -232,7 +234,8 @@ at, and the reading ends within a line or a file.
 
 Vanilla tells every client everything with every reload (`PlayerList.reloadResources`): its advancements anew, all tags, what its screens ask about recipes, its recipe book. **Here a client is told what is another than it
 has**: `Library::parts` has of the tags, the recipes and the advancements the version of the library that last changed them, a player what it was last told (`Player::packs_told`, which goes along to another
-dimension), and `Packs::tell_some` tells two players a loop until all have it. Today none of the three comes from a pack, so nothing is told. A part that is the same object as before is told to nobody (`parts_of`,
+dimension), and `Packs::tell_some` tells two players a loop until all have it. Of advancements that is all a player has, anew; it is counted in the new ones' numbers when the library is
+taken over (`records.md`, "Of data packs"). A part that is the same object as before is told to nobody (`parts_of`,
 `library.cpp`): whoever reads one of them hands the last one on where what is *sent* of it is the same, whatever the files say, and has `tell` send the library's.
 
 What it costs then (500 players, measured with nothing else running): the tags are 16 KB a player and one frame for all, the recipes 2 KB; the book and the advancements are each player's own, 15 to 35 KB, put together
@@ -257,7 +260,8 @@ Whoever writes a reader says to it what each thing costs *before* doing it, in e
 a third that is refused none is read but the program's own.
 
 One by one: a file 16 MiB, JSON 8 MiB and as deep as a tag (512), a `pack.mcmeta` 1 MiB, an archive's list 32 MiB, 250 000 files a pack, a name 1024 bytes, folders 64 deep (a folder with more in it than that is no
-pack), a line 2 000 000 characters (vanilla's), a regular expression 20 000 steps and two million tries a name, what is put off 100 000 and 64 MiB of names, what one game has asked of the hub and has no answer to 32.
+pack), a line 2 000 000 characters (vanilla's), a regular expression 20 000 steps and two million tries a name, what is put off 100 000 and 64 MiB of names, what one game has asked of the hub and has no answer to 32. Advancements: 65 534 of them and of their criteria, 1024 stacks, victims or
+names that one criterion asks for, 32 loot tables that one gives of, a million conditions of all criteria of one trigger, and no more to be shown than a client takes in one packet (8 MiB).
 
 **Memory at its worst: 800 MiB** beside what the server has: 256 of the packs that are read, 256 of those they take the place of, and up to 250 while one file is unpacked, made JSON and a tag.
 
@@ -270,7 +274,7 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 
 - Between a reload and its end the game goes on. A line of the *same function* or command block tick behind a `/reload` still finds what was there before; in vanilla it finds the new.
 - The games take a new library over one after the other, each between two of its ticks: for a loop a command that reaches into another dimension may find the other's there.
-- A reload tells a client only what is another than it has, today nothing ("What a client is told"). What a player could see of vanilla's: an advancements screen that is open is emptied and filled again, and loses
+- A reload tells a client only what is another than it has, and a few of them a loop ("What a client is told"). What a player could see of vanilla's: an advancements screen that is open is emptied and filled again, and loses
   the tab that was chosen; here it stays as it is.
 - A line that is typed behind a `/reload` and has nothing to do with packs is done after two seconds at the most, whether they are read or not.
 - A pack that takes more than there is for a reading is refused ("Limits"); vanilla reads it for as long as that lasts, or dies. No more than 100 000 functions can be put off at a time.

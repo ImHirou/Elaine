@@ -28,6 +28,7 @@
 #include "server/records/advancement_set.hpp"
 #include "server/records/recipe_book.hpp"
 #include "text/component.hpp"
+#include "worldgen/structure.hpp"
 
 namespace server::packs {
 
@@ -42,6 +43,8 @@ constexpr u32 kBackground = 1, kShowToast = 2, kHiddenFlag = 4;        // Displa
 // What a client can be told at once: a packet of 8 MiB, unpacked (CompressionDecoder.MAXIMUM_UNCOMPRESSED_LENGTH). The first of
 // them may have all there is in it.
 constexpr u64 kMostToTell = (8u << 20) - (64u << 10);
+// How many loot tables one reward may draw from: each is a draw of the game's own, and may cost a millisecond or two (LootWork).
+constexpr usize kMostTables = 32;
 
 // One file, as it was read.
 struct Model {
@@ -187,8 +190,11 @@ void read_rewards(Record& w, const Library& known, Model& m) {
     if (const nbt::Tag loot = w.tag("loot")) {
         std::string why;
         LootReading r{&known, why};
-        const bool good =
-            each_of_set(r, loot, "loot tables", [&](nbt::Tag t) { return read_loot_table(r, t, m.gift.loot.emplace_back()); });
+        const bool good = each_of_set(r, loot, "loot tables", [&](nbt::Tag t) {
+            if (m.gift.loot.size() >= kMostTables)
+                return r.no("It gives of more than " + std::to_string(kMostTables) + " tables");
+            return read_loot_table(r, t, m.gift.loot.emplace_back());
+        });
         if (!good) w.no("loot: " + why);
     }
     if (w.has("recipes"))
@@ -555,6 +561,7 @@ bool put_together(std::vector<Model>&& all, criteria::Maker& maker, Advancements
         }
         LOG_ERROR("Couldn't load advancements: [%s%s]", lost.c_str(), count > 10 ? ", ..." : "");
     }
+    LOG_INFO("Loaded %zu advancements", out.tree.size());
 
     // ---- the rows
     std::vector<criteria::Asked> asked;
@@ -674,6 +681,10 @@ void read_advancements(const Reading& r, Library& out) {
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Model m;
         if (!read_one(r, e, out, maker, m, why)) return false;
+        if (const std::vector<u32> never = maker.structures_not_kept(); !never.empty() && !e.own)
+            LOG_WARN(
+                "The advancement %s asks whether somebody is in %s: this server keeps nothing of where that is yet, and says no",
+                m.id.c_str(), std::string(worldgen::structure_name(never[0])).c_str());
         all.push_back(std::move(m));
         return true;
     });
