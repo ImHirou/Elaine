@@ -58,8 +58,8 @@ struct Game::TestBlocks {
     // Whether this server walks through a box of that size in one tick: vanilla walks through any. (Three hundred and four blocks
     // a side are 48 and a padding of 128.)
     static bool walkable(const worldgen::Box& box);
-    // ...and how much it empties in one go, for a screen or a line: 0.7 to 1.1 s of one tick, by what is measured beside
-    // TestRunner's kBlocksATick. (What a run needs it empties by and by.)
+    // ...and how much it empties in one go, for a screen or a line: 0.8 to 1.6 s of one tick (128 blocks a side, `/test
+    // clearall`, on the laptop of kBlocksATick with a load of 22 beside it, 2026-12-27). What a run needs it empties by and by.
     static constexpr i64 kAtOnce = i64{1} << 21;
     static i64 blocks_in(const worldgen::Box& box);  // more than any may have, where it is not walkable
 
