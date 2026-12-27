@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The tags of data packs (docs/conventions/data-packs.md, "Tags"): what a pack's files say of them together, as a client is told it and as a line
-knows it (`tags_names`), and what the game asks of them as it runs, of a block, a mob, a hit, a stack (`tags_asked`) - before a /reload, after another, and
-with the pack off.
+knows it (`tags_names`), what the game asks of them as it runs, of a block, a mob, a hit, a stack (`tags_asked`), and what is drawn by those of loot tables and
+all they are made of (`tags_loot`) - before a /reload, after another, and with the pack off.
 
 The packs are written as packs.py writes them, one for each part: a pack that a part has switched off is off for the next one too."""
 import json
@@ -12,7 +12,7 @@ import mcproto as mc
 
 from . import packs
 
-PARTS = {"tags_names", "tags_asked"}
+PARTS = {"tags_names", "tags_asked", "tags_loot"}
 
 
 def write(name: str, tags: dict, files: dict | None = None, filtered: list | None = None) -> None:
@@ -248,8 +248,96 @@ def asked(p) -> list:
     return out
 
 
+def drawn(p) -> list:
+    """Tags of what a reload reads anew: whoever takes a set of tables, conditions, modifiers, slot sources or numbers takes the name of one."""
+    out = p.steps("tags_loot")
+    a = p.a
+
+    def table(*entries: dict, rolls: int = 1, **more) -> dict:
+        return {"pools": [{"rolls": rolls, "entries": list(entries)}], **more}
+
+    def item(name: str, **more) -> dict:
+        return {"type": "item", "name": name, **more}
+
+    def of(tag: str, **more) -> dict:
+        return {"type": "loot_table", "value": tag, **more}
+
+    def count(n) -> dict:
+        return {"type": "set_count", "count": n}
+
+    files = {
+        "loot_table/a": table(item("stone")), "loot_table/b": table(item("dirt")), "loot_table/c": table(item("sand")),
+        # (Sixty rolls: whichever of three comes with a like chance has come by then.)
+        "loot_table/one": table(of("#x:some", expand=True), rolls=60), "loot_table/all": table(of("#x:some")), "loot_table/weighed": table(of("#x:some", expand=True, weight=5), rolls=60),
+        "loot_table/empty": table(of("#x:nobody", expand=True), of("#x:nobody")), "loot_table/nested": table(of("#x:deep")),
+        "loot_table/shaped": table(item("apple"), modifier="#x:mods"), "loot_table/sequence": table(item("apple"), modifier={"type": "sequence", "functions": "#x:mods"}),
+        "loot_table/when": table(item("bone", condition={"type": "all_of", "terms": "#x:conds"}), item("stick", condition={"type": "inverted", "term": {"type": "any_of", "terms": "#x:conds"}})),
+        "loot_table/slots": table({"type": "slots", "slot_source": "#x:slots"}),
+        "loot_table/numbers": table(item("clay_ball", modifier=count({"type": "add", "inputs": "#x:ints"}))),
+        "item_modifier/two": count(2), "item_modifier/more": {"type": "set_count", "count": 3, "add": True},
+        "predicate/yes": {"type": "random_chance", "chance": 1}, "predicate/no": {"type": "random_chance", "chance": 0},
+        "slot_source/first": {"type": "slot_range", "source": "this", "slots": "hotbar.0"}, "slot_source/second": {"type": "slot_range", "source": "this", "slots": "hotbar.1"},
+        "context_int_provider/four": 4, "context_int_provider/seven": 7,
+    }
+    tags = {"x:loot_table/some": ["x:a", "x:b", {"id": "x:gone", "required": False}, "x:c", "x:a"], "x:loot_table/nobody": [{"id": "x:gone", "required": False}],
+            "x:loot_table/deep": ["#x:some", "blocks/diamond_block", {"id": "#x:lost", "required": False}], "x:loot_table/misses": ["x:a", "#x:lost"],
+            "x:item_modifier/mods": ["x:two", "x:more"], "x:predicate/conds": ["x:yes"], "x:slot_source/slots": ["x:first", "x:second"], "x:context_int_provider/ints": ["x:four", "x:seven"]}
+    # What a line writes out, by the tags that are in force.
+    inline = ("loot give @s loot {pools:[{rolls:1,entries:[{type:loot_table,value:'#x:some'}]}]}", "loot give @s loot {pools:[{rolls:1,entries:[{type:loot_table,value:'#x:misses'}]}]}",
+              "loot give @s loot {pools:[{rolls:1,entries:[{type:loot_table,value:['#x:some']}]}]}", "item modify entity @s hotbar.0 '#x:mods'", "item modify entity @s hotbar.0 ['#x:mods']",
+              "execute if predicate {type:any_of,terms:'#x:conds'}", "execute if predicate {type:any_of,terms:'#x:none'}")
+
+    def all_of(what: str) -> None:
+        for name in sorted(f[11:] for f in files if f.startswith("loot_table/")):
+            p.console(f"clear {a.name}")
+            p.console(f"item replace entity {a.name} hotbar.0 with diamond 2")
+            p.console(f"item replace entity {a.name} hotbar.1 with emerald 3")
+            p.console(f"setblock {p.w(3, 0, 3)} chest")
+            p.console(f"execute as {a.name} at @s run loot insert {p.w(3, 0, 3)} loot x:{name}")
+            p.run(1)
+            there = [i for i in ("stone", "dirt", "sand", "diamond_block", "apple", "bone", "stick", "diamond", "emerald", "clay_ball")
+                     if "conditional.pass" in json.dumps(p.said(a, f"execute if items block {p.w(3, 0, 3)} container.* {i}"))]
+            out.append((f"{what}: x:{name}", {"there": there, "how many": p.said(a, f"execute if items block {p.w(3, 0, 3)} container.* *") if name not in ("one", "weighed") else None}))
+            p.console(f"setblock {p.w(3, 0, 3)} air")
+        p.console(f"item replace entity {a.name} hotbar.0 with diamond 2")
+        for line in inline:
+            words = json.dumps(packs.told(p, line))
+            out.append((f"{what}, {line}", {"taken": "success" in words or "conditional.pass" in words}))
+        # A chest that somebody opens, in a world that has it already.
+        p.console(f"setblock {p.w(5, 0, 3)} chest{{LootTable:\"x:all\"}}")
+        out.append((f"{what}: a chest", {"is": p.said(a, f"execute if items block {p.w(5, 0, 3)} container.* *")}))
+
+    def refused(what: str, tags_: dict, files_: dict) -> None:
+        """Whether a reload fails of that: then all is as it was."""
+        write("drawn", tags_, {f"data/x/{path}.json": json.dumps(said) for path, said in files_.items()})
+        mark = len(a.chat)
+        packs.anew(p)
+        out.append((what, {"refused": "commands.reload.failure" in json.dumps(a.said(mark))}))
+        out.append((f"{what}, and then", {"is": p.said(a, "loot give @s loot x:all")}))
+
+    def take(tags_: dict) -> None:
+        write("drawn", tags_, {f"data/x/{path}.json": json.dumps(said) for path, said in files.items()})
+        anew(p, "drawn")
+
+    take(tags)
+    all_of("with them")
+    take({**tags, "x:loot_table/some": ["x:c"], "x:item_modifier/mods": ["x:more"], "x:predicate/conds": ["x:yes", "x:no"], "x:slot_source/slots": [], "x:context_int_provider/ints": []})
+    all_of("with others")
+    refused("a table names a tag that nobody has", {k: v for k, v in tags.items() if k != "x:loot_table/some"}, files)
+    refused("a tag has to have a table that nobody has", {**tags, "x:loot_table/lonely": ["x:gone"]}, files)
+    refused("a tag has to have a predicate that nobody has", {**tags, "x:predicate/lonely": ["x:gone"]}, files)
+    refused("a tag of recipes has to have one that nobody has", {**tags, "x:recipe/lonely": ["x:gone"]}, files)
+    refused("a tag of advancements has to have one that nobody has", {**tags, "x:advancement/lonely": ["x:gone"]}, files)
+    refused("a table comes back to itself by a tag", {**tags, "x:loot_table/some": ["x:a", "x:all"]}, files)
+    refused("a tag names a tag that nobody has", {**tags, "x:loot_table/lonely": ["#x:gone"]}, files)
+    packs.off(p, "drawn")
+    for _ in range(4):
+        p.sync()
+    return out
+
+
 def record(p) -> dict:
-    parts = {"tags_names": names, "tags_asked": asked}
+    parts = {"tags_names": names, "tags_asked": asked, "tags_loot": drawn}
     began = time.time()
     found = {}
     for name, play in parts.items():

@@ -6,6 +6,8 @@ world from its first start on:
 
     tools/vanilla/compare.py records_probe -k tall_ --pack tools/vanilla/packs/tall
 
+(or one part at a time, `-k tall_whole`: on a busy machine vanilla does not get through all of them in the time a module has)
+
 (In it: four dimensions of the same layers, of 4064 blocks from -2032 up, of 1008 without a sky, of 576 and of 128.)"""
 import hashlib
 import struct
@@ -30,7 +32,7 @@ def _chunk(p, name: str, at: tuple) -> dict:
     seen = None
     for i, s in enumerate(c["sections"]):
         states = [mc.paletted_get(s["blocks"], k) for k in range(4096)] if s["blocks"]["bits"] else [s["blocks"]["palette"][0]]
-        now = (s["non_air"], s["fluids"], _short(b"".join(v.to_bytes(3, "big") for v in states)) if len(states) > 1 else states[0])
+        now = (s["non_air"], s["fluids"], _short(b"".join(v.to_bytes(3, "big") for v in states)) if len(set(states)) > 1 else states[0])
         if now != seen:
             out[f"section {i}"] = list(now)
         seen = now
@@ -43,8 +45,15 @@ def _chunk(p, name: str, at: tuple) -> dict:
 
 def _stands(p, name: str, x: float, y: float, z: float) -> None:
     p.said(p.a, f"execute in probe_tall:{name} run tp @s {x} {y} {z}")
-    for _ in range(12):
-        p.run(2)
+    p.run(2)
+    for left in range(4, -1, -1):       # (vanilla takes its time to light a chunk of 4064 blocks: half a minute is not enough on a busy machine)
+        try:
+            p.lock.chunks(p.a)
+            break
+        except SystemExit:
+            if left == 0:
+                raise
+    p.run(10)
 
 
 def _anew(p, name: str, y: float, chunks: tuple = ((0, 0), (-1, 0), (0, -1))) -> dict:
@@ -65,7 +74,7 @@ def _built(low: int, high: int) -> list:
             ("a lamp under it", [f"setblock 3 {middle - 1} 3 sea_lantern"]),
             ("...and a hole in it", [f"setblock 9 {middle} 9 air"]),
             ("water, stairs and glass over it", [f"setblock 1 {middle + 1} 1 water", f"setblock 2 {middle + 17} 2 oak_stairs", f"fill 5 {middle + 40} 5 10 {middle + 40} 10 tinted_glass"]),
-            ("the roof is gone", [f"fill -8 {middle} -8 12 {middle} 12 air"]),
+            ("the roof is gone", [f"fill -8 {middle + 1} -8 12 {middle + 2} 12 air replace water", f"fill -8 {middle} -8 12 {middle} 12 air"]),
             ("the floor at the top is gone", [f"fill 0 {high} 0 6 {high} 15 air"])]
 
 
@@ -82,6 +91,9 @@ def record(p) -> dict:
             continue
         steps, high = out[f"tall_{name}"], low + height - 1
         _stands(p, name, 8.5, low + 22, 8.5)
+        # (They stay loaded, whoever is there. Vanilla forgets the light in a section of air that a block in the chunk beside it is the cause of, if that
+        # chunk happens to be unloaded first: LayerLightSectionStorage.removeSection, before the chunk is written.)
+        p.said(a, f"execute in probe_tall:{name} run forceload add -16 -16 31 31")
         steps.append(("as it is made", {f"chunk {at}": _chunk(p, name, at) for at in ((0, 0), (1, 1))}))
         if height > 200:
             for what, lines in _built(low, high):

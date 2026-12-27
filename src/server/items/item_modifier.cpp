@@ -1453,7 +1453,8 @@ bool typed_modifier(LootReading& r, nbt::Tag tag, ItemModifier& out) {
 }
 
 bool read_functions(LootReading& r, nbt::Tag tag, ItemModifier& out) {  // LootItemFunctions.LIST_CODEC
-    return each_of_set(r, tag, "item modifiers", [&](nbt::Tag t) { return typed_modifier(r, t, out.terms.emplace_back()); });
+    return each_of_set(r, tag, LootRegistry::kModifier,
+                       [&](nbt::Tag t) { return typed_modifier(r, t, out.terms.emplace_back()); });
 }
 
 }  // namespace
@@ -1463,8 +1464,8 @@ bool read_functions(LootReading& r, nbt::Tag tag, ItemModifier& out) {  // LootI
 bool read_item_modifier(LootReading& r, nbt::Tag tag, ItemModifier& out) {
     const LootReading::Deeper deeper(r);
     if (!deeper) return false;
-    if (!tag.collection()) return typed_modifier(r, tag, out);
-    out.kind = ItemModifier::kSequence;  // SequenceFunction.INLINE_CODEC
+    if (!tag.collection() && !names_a_tag(tag)) return typed_modifier(r, tag, out);
+    out.kind = ItemModifier::kSequence;  // SequenceFunction.INLINE_CODEC, which is the LIST_CODEC: a list, or a tag's name
     return read_functions(r, tag, out);
 }
 bool read_item_modifier(nbt::Tag tag, ItemModifier& out, std::string& why) {
