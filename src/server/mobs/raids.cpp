@@ -843,7 +843,8 @@ void Game::load_raids() {
         bytes.insert(bytes.end(), part, part + n);
     std::fclose(file);
     KeptRaids kept;
-    if (!read_raids(bytes, world_.min_y(), world_.max_y(), kept)) {
+    // (Where any world can lie, for this one may have been another height when the raid began: DimensionType.MIN_Y, MAX_Y.)
+    if (!read_raids(bytes, -2032, 2031, kept)) {
         LOG_ERROR("%s/raids.bin is not a file this server reads: the raids that went on are forgotten", dir.c_str());
         return;
     }

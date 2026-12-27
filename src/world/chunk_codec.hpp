@@ -60,7 +60,7 @@ u8* put_light(u8* p, const Chunk& c, u32 sky_mask, u32 block_mask);
 // the time to deflate four times as much first and find that it does not fit.
 TagCut write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure = false);
 void write_light_update(base::ByteBuf& out, i32 threshold, const Chunk& c, u32 sky_mask, u32 block_mask);
-// ...of a chunk that is no ordinary one, what has changed in it since the light engine last listed it; nothing, if nothing has.
+// ...of a chunk that is no ordinary one and is among Dimension::light_changes: what has changed in it; nothing, if nothing has.
 void write_light_update_tall(base::ByteBuf& out, i32 threshold, const Chunk& c);
 
 }  // namespace world

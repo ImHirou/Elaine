@@ -277,7 +277,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes, world.writes),
-      poi_(dim_type_.min_y / 16, static_cast<u32>(dim_type_.height) / 16),
+      poi_(dim_type_.min_y / 16, static_cast<u32>(dim_type_.height) / 16, lowest_section_unsaid(dimension)),
       ents_(s.seats(), dimension),
       tracker_(ents_, s.compression_threshold, s.entity_broadcast_range),
       files_(workers, s.sync_chunk_writes, world.writes),

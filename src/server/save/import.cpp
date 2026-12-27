@@ -1009,7 +1009,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     // The points of interest: a file a dimension, of those that have any.
     for (u32 d = 0; d < dimension_count(); ++d) {
         const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
-        world::poi::Index index(type.min_y / 16, static_cast<u32>(type.height) / 16);
+        world::poi::Index index(type.min_y / 16, static_cast<u32>(type.height) / 16, lowest_section_unsaid(d));
         const std::string from = dir + "/dimensions/" + std::string(kDimensions[d].path) + "/poi";
         for (std::filesystem::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string name = it->path().filename().string();

@@ -270,11 +270,18 @@ Told told_of(const typename S::Chunk& c, usize most) {
         usize left = most - kBareHead<S> - out.block_entities * kBareBlockEntity - 4 * kMostBits<S> - 2 * kVarIntMaxBytes -
                      c.sections_count * kAirSection;
         usize room = kMostSections - c.sections_count * kAirSection;
+        const auto light_of = [&](u32 li) {
+            usize n = 0;
+            for (const LightLayer* const l : {&c.sky_layer(li), &c.block_layer(li)})
+                n += l->present() && !l->vanilla_empty() ? 2 + LightLayer::kBytes : 0;
+            return n;
+        };
         out.from = c.sections_count;
+        left -= light_of(c.sections_count + 1u);  // (what is over the world)
         while (out.from != 0) {
             const u32 si = out.from - 1;
             const usize its = section_wire_size(c.sections[si], c.biome[si], c.biomes ? &c.biomes[si] : nullptr);
-            const usize with_light = its + 4 * (2 + LightLayer::kBytes);  // (its own, and that of the one over the highest)
+            const usize with_light = its + light_of(si + 1);
             if (its > room || with_light > left) break;
             room -= its, left -= with_light, --out.from;
         }

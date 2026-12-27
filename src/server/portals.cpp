@@ -1009,11 +1009,12 @@ void Game::index_portals(const world::Chunk& c) {
 }
 
 namespace {
-constexpr u8 kPortalsVersion = 1;
+constexpr u8 kPortalsVersion = 1, kPlacedPortalsVersion = 2;
 }
 
-// portals.bin: u8 version (1), VarInt chunks, then for each: i32 x, i32 z, VarInt n, n times (u8 x | z << 4,
-// u16 y above the world's lowest). Read as the world opens, on this thread (as the maps are).
+// portals.bin: u8 version, of version 2: i16 the y of the world's lowest block (lowest_unsaid, where it is 1), VarInt chunks,
+// then for each: i32 x, i32 z, VarInt n, n times (u8 x | z << 4, u16 y above the world's lowest). Read as the world opens, on
+// this thread (as the maps are).
 void Game::load_portals() {
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return;
@@ -1025,16 +1026,22 @@ void Game::load_portals() {
         bytes.insert(bytes.end(), part, part + n);
     std::fclose(f);
     Reader r(bytes.data(), bytes.size());
-    if (r.u8v() != kPortalsVersion) {
+    const u8 version = r.u8v();
+    if (version != kPortalsVersion && version != kPlacedPortalsVersion) {
         LOG_WARN("%s/portals.bin is not a file this server wrote: no portal is known until it is used", dir.c_str());
         return;
     }
     const u32 height = static_cast<u32>(world_.max_y() - world_.min_y() + 1);
+    // (The dimension may begin elsewhere by now, or end: a data pack that came, or went.)
+    const i32 lowest = version == kPlacedPortalsVersion         ? static_cast<i16>(r.be16())
+                       : lowest_unsaid(dimension_) == INT32_MIN ? world_.min_y()
+                                                                : lowest_unsaid(dimension_);
+    const u32 up = static_cast<u32>(lowest - world_.min_y());
     for (u32 chunks = r.varint(); r.ok && chunks; --chunks) {
         const i32 cx = static_cast<i32>(r.be32()), cz = static_cast<i32>(r.be32());
         std::vector<u32> list;
         for (u32 n = r.varint(); r.ok && n; --n) {
-            const u32 xz = r.u8v(), y = r.be16();
+            const u32 xz = r.u8v(), y = r.be16() + up;
             if (r.ok && y < height) list.push_back(xz | y << 8);
         }
         if (r.ok && !list.empty()) portal_blocks_[chunk_key(cx, cz)] = std::move(list);
@@ -1047,7 +1054,10 @@ void Game::save_portals() {
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return;
     base::ByteBuf out;
-    out.commit(put_varint(put_u8(out.reserve(1 + kVarIntMaxBytes), kPortalsVersion), static_cast<u32>(portal_blocks_.size())));
+    const bool said = world_.min_y() != lowest_unsaid(dimension_);
+    u8* head = put_u8(out.reserve(3 + kVarIntMaxBytes), said ? kPlacedPortalsVersion : kPortalsVersion);
+    if (said) head = put_be16(head, static_cast<u16>(world_.min_y()));
+    out.commit(put_varint(head, static_cast<u32>(portal_blocks_.size())));
     for (const auto& [key, list] : portal_blocks_) {
         u8* p = out.reserve(8 + kVarIntMaxBytes + list.size() * 3);
         p = put_be32(put_be32(p, static_cast<u32>(chunk_x(key))), static_cast<u32>(chunk_z(key)));
