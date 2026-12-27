@@ -2,9 +2,10 @@
 // mcgen worldgen_packs: what vanilla makes of worlds that data packs have a say in - the golden scripts that the reader of those
 // packs (server/packs/read/generation.cpp), its compiler (worldgen/compile.cpp) and the generator are held to.
 //
-//   WorldgenPacks <out dir> <name>=<pack> ...
+//   WorldgenPacks <out dir> <name>[:<part>,<part>...]=<pack> ...
 //
-// A pack is a folder, a zip, or one JSON file that maps the paths of a pack to what stands in them (tests/unit/data
+// A part is one of `worlds` (what follows), `order` and `structures` (what others ask of the same game, below); of a pack that names
+// none the first two are made. A pack is a folder, a zip, or one JSON file that maps the paths of a pack to what stands in them (tests/unit/data
 // /worldgen_pack.json); "<name>=" alone is no pack: the jar's own files. Of each, <out dir>/<name>.bin is written:
 //
 //   functions   every density function of the pack's own namespaces, compiled by two of its worlds: values at places, volumes of
@@ -13,8 +14,16 @@
 //               those goes by (with the overworld's biomes, in the overworld's heights): where it begins, how high the ground is in
 //               some columns, and chunks as the `terrain` status leaves them step by step
 //
+// What others ask: `order`, <name>.order.json: the order of the features of each world's biomes (WorldgenOrder.java); `structures`,
+// <name>.structures.bin: what the jigsaw structures of a pack come to (WorldgenPackStructures.java); and always of the jar alone
+// blocks.bin, where every block can stay and what becomes of it beside another (WorldgenBlocks.java).
+//
 // It loads the game as GameData does, with the pack behind the game's own: no world, no server, no network. A pack is read as
 // data and nothing of it is run. Vanilla refuses some: then the file says so, and why.
+//
+// It is run seldom, and by hand: so what goes wrong with one function, one world or one pack is written into the file in its place
+// and costs nothing else, and nothing that goes wrong is lost on another thread. What a pack asks for may take for ever: it has
+// PACK_TIME, and what is not made by then is written as that.
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -27,9 +36,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -40,6 +51,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.LayeredRegistryAccess;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.RegistryLayer;
 import net.minecraft.server.WorldLoader;
@@ -61,6 +73,8 @@ import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
+import net.minecraft.world.level.biome.TheEndBiomeSource;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -90,12 +104,57 @@ import net.minecraft.world.level.validation.DirectoryValidator;
 
 public final class WorldgenPacks {
     static final long SEED = 20261227L;
+    /** How long the functions and the worlds of one pack may take, from when it is loaded. */
+    static final long PACK_TIME = 180_000_000_000L;
+    /** ...how long the order of its features may, and all of the packs together: no other is begun after that. */
+    static final long ORDER_TIME = 60_000_000_000L, ALL_TIME = 3600_000_000_000L;
     static final int POINTS = 20, QUESTIONS = 24, ROOT_POINTS = 6, COLUMNS = 6, CHUNKS = 12;
 
     /** One world to be made: a generator in a level of these heights. */
     record Generator(String name, NoiseBasedChunkGenerator generator, LevelHeightAccessor level) {}
 
     record Loaded(RegistryAccess registries, RegistryAccess dimensions) {}
+
+    // ------------------------------------------------------------------------------- what may go wrong
+
+    interface Body {
+        void run() throws Throwable;
+    }
+
+    /** What is at the bottom of it. */
+    static Throwable root(Throwable t) {
+        while (t.getCause() != null && t.getCause() != t) t = t.getCause();
+        return t;
+    }
+
+    /**
+     * Runs `body` on a thread of its own, for as long as till `deadline`: what it throws, whatever it is, is thrown here. One that
+     * is not done by then is left behind (Java has no way to end it; it is a daemon, and `main` ends the JVM).
+     */
+    static void apart(String name, long deadline, Body body) throws Throwable {
+        Throwable[] failed = new Throwable[1];
+        Thread t = new Thread(null, () -> {
+            try {
+                body.run();
+            } catch (Throwable e) {
+                failed[0] = e;
+            }
+        }, name, 64L << 20);
+        t.setDaemon(true);
+        t.start();
+        t.join(Math.max((deadline - System.nanoTime()) / 1_000_000, 1));
+        if (t.isAlive()) throw new java.util.concurrent.TimeoutException("not made: time");
+        if (failed[0] != null) throw failed[0];
+    }
+
+    /** A thread that has searched for no biome before (Climate.RTree remembers a thread's last answer): WorldgenGolden.fresh, which keeps an Exception alone. */
+    static void fresh(Body body) throws Throwable {
+        apart("fresh", System.nanoTime() + PACK_TIME, body);
+    }
+
+    static void inTime(long deadline) throws java.util.concurrent.TimeoutException {
+        if (System.nanoTime() > deadline) throw new java.util.concurrent.TimeoutException("not made: time");
+    }
 
     // ------------------------------------------------------------------------------- the pack
 
@@ -122,12 +181,14 @@ public final class WorldgenPacks {
         }
     }
 
-    static Loaded load(Path packs) throws Exception {
+    static Loaded load(Path packs, boolean wanted) throws Exception {
         DirectoryValidator any = new DirectoryValidator(path -> true);
         PackRepository repository = new PackRepository(new ServerPacksSource(any), new FolderRepositorySource(packs, PackType.SERVER_DATA, PackSource.WORLD, any));
         repository.reload();
         List<String> on = new ArrayList<>(List.of("vanilla"));
         for (String id : repository.getAvailableIds()) if (id.startsWith("file/")) on.add(id);
+        // (One that the repository does not list - a pack.mcmeta it cannot read, or none - would be the jar alone under the pack's name.)
+        if (wanted && on.size() != 2) throw new IllegalStateException("the game's repository does not take it for a pack: it lists " + repository.getAvailableIds());
         WorldDataConfiguration data = new WorldDataConfiguration(new DataPackConfig(on, List.of()), FeatureFlags.DEFAULT_FLAGS);
         WorldLoader.InitConfig init = new WorldLoader.InitConfig(new WorldLoader.PackConfig(repository, data, false, true),
             Commands.CommandSelection.DEDICATED, LevelBasedPermissionSet.OWNER);
@@ -196,7 +257,7 @@ public final class WorldgenPacks {
         }
     }
 
-    static void functions(WorldgenGolden.Out o, RegistryAccess registries, List<Generator> worlds) {
+    static void functions(WorldgenGolden.Out o, RegistryAccess registries, List<Generator> worlds, long deadline) throws Exception {
         var registry = registries.lookupOrThrow(Registries.DENSITY_FUNCTION);
         List<Holder.Reference<DensityFunction>> own = registry.listElements().filter(h -> !h.key().identifier().getNamespace().equals("minecraft"))
             .sorted(Comparator.comparing(h -> h.key().identifier().toString())).toList();
@@ -215,10 +276,11 @@ public final class WorldgenPacks {
                 o.str(name);
                 WorldgenGolden.Out of = new WorldgenGolden.Out();
                 String wrong = "";
+                inTime(deadline);
                 try {
                     function(of, state.getSampler(f.value()), script);
-                } catch (RuntimeException | StackOverflowError e) {
-                    wrong = String.valueOf(e);
+                } catch (Throwable e) {
+                    wrong = String.valueOf(root(e));
                 }
                 o.str(wrong);
                 if (wrong.isEmpty()) {
@@ -254,6 +316,51 @@ public final class WorldgenPacks {
         return out;
     }
 
+    static <T> boolean own(RegistryAccess registries, ResourceKey<T> key) {
+        return registries.lookupOrThrow(key.registryKey()).registrationInfo(key).flatMap(info -> info.knownPackInfo()).isPresent();
+    }
+
+    /** Whether nothing that is reached from `v` is of a pack: every entry of a registry on the way, what it holds, and what is named by its key alone. */
+    static boolean own(RegistryAccess registries, Object v, IdentityHashMap<Object, Boolean> seen) throws Exception {
+        if (v == null || v instanceof String || v instanceof Number || v instanceof Boolean || v instanceof Enum<?> || v instanceof BlockState) return true;
+        if (seen.put(v, true) != null) return true;
+        if (v instanceof ResourceKey<?> key) return own(registries, key);
+        if (v instanceof Holder<?> h) {
+            var key = h.unwrapKey();
+            return (key.isEmpty() || own(registries, key.get())) && own(registries, h.value(), seen);
+        }
+        if (v instanceof Optional<?> o) return own(registries, o.orElse(null), seen);
+        if (v instanceof Map<?, ?> m) return own(registries, m.keySet(), seen) && own(registries, m.values(), seen);
+        if (v instanceof Iterable<?> all) {
+            for (Object e : all) if (!own(registries, e, seen)) return false;
+            return true;
+        }
+        if (!Dump.vanilla(v.getClass())) return true;
+        for (var f : WorldgenRef.Graph.fields(v.getClass())) if (!own(registries, f.get(v), seen)) return false;
+        return true;
+    }
+
+    /**
+     * Whether a world is the jar's own, a pack or none: then its chunks are those that `jar` has, and are not made again. (Of the noises
+     * and the carvers all are looked at: the game names some of either in its code. What cannot be told is made.)
+     */
+    static boolean ofTheJar(RegistryAccess registries, Generator g) {
+        try {
+            BiomeSource source = g.generator().getBiomeSource();
+            boolean known = source instanceof TheEndBiomeSource || source instanceof MultiNoiseBiomeSource m
+                && (m.stable(MultiNoiseBiomeSourceParameterLists.OVERWORLD) || m.stable(MultiNoiseBiomeSourceParameterLists.NETHER));
+            if (!known || g.generator().generatorSettings().unwrapKey().isEmpty()) return false;
+            for (var registry : List.of(Registries.NOISE, Registries.CARVER))
+                for (var key : registries.lookupOrThrow(registry).registryKeySet())
+                    if (key.identifier().getNamespace().equals("minecraft") && !own(registries, key)) return false;
+            for (Holder<Biome> biome : source.possibleBiomes()) if (biome.unwrapKey().isEmpty() || !own(registries, biome.unwrapKey().get())) return false;
+            return own(registries, g.generator().generatorSettings(), new IdentityHashMap<>());
+        } catch (Throwable e) {
+            System.err.println("worldgen_packs: " + g.name() + ": whether it is the jar's cannot be told: " + e);
+            return false;
+        }
+    }
+
     /** WorldgenGolden.ChunkMaker, by any generator in a level of any height. */
     static final class Maker {
         final Generator of;
@@ -284,12 +391,12 @@ public final class WorldgenPacks {
         }
 
         /** The chunk at (cx, cz) and the eight around it, each with its biomes as the `biomes` status fills them. [dx + 1][dz + 1]. */
-        ProtoChunk[][] neighbourhood(int cx, int cz) throws Exception {
+        ProtoChunk[][] neighbourhood(int cx, int cz) throws Throwable {
             ProtoChunk[][] chunks = new ProtoChunk[3][3];
             for (int dx = -1; dx <= 1; ++dx)
                 for (int dz = -1; dz <= 1; ++dz) {
                     ProtoChunk chunk = new ProtoChunk(new ChunkPos(cx + dx, cz + dz), UpgradeData.EMPTY, of.level(), containers, null);
-                    WorldgenGolden.fresh(unused -> doCreateBiomes.invoke(of.generator(), Blender.empty(), state, chunk));
+                    fresh(() -> doCreateBiomes.invoke(of.generator(), Blender.empty(), state, chunk));
                     chunk.setPersistedStatus(ChunkStatus.BIOMES);
                     chunks[dx + 1][dz + 1] = chunk;
                 }
@@ -311,7 +418,7 @@ public final class WorldgenPacks {
         }
     }
 
-    static void chunk(WorldgenGolden.Out o, Maker maker, int cx, int cz) throws Exception {
+    static void chunk(WorldgenGolden.Out o, Maker maker, int cx, int cz) throws Throwable {
         ProtoChunk[][] around = maker.neighbourhood(cx, cz);
         ProtoChunk chunk = around[1][1];
         long biomes = 0xcbf29ce484222325L;
@@ -333,12 +440,12 @@ public final class WorldgenPacks {
         BiomeManager manager = new BiomeManager((qx, qy, qz) -> around[(qx >> 2) - cx + 1][(qz >> 2) - cz + 1].getNoiseBiome(qx, qy, qz), BiomeManager.obfuscateSeed(SEED));
         maker.buildSurface.invoke(generator, chunk, noise, maker.state, manager, Maker.biomes(around), rule);
         WorldgenGolden.stage(o, chunk, false);
-        WorldgenGolden.fresh(unused -> maker.generateCarvers.invoke(generator, chunk, Blender.empty(), noise, maker.state, manager, null, rule));
+        fresh(() -> maker.generateCarvers.invoke(generator, chunk, Blender.empty(), noise, maker.state, manager, null, rule));
         WorldgenGolden.stage(o, chunk, false);
         noise.close();
     }
 
-    static void world(WorldgenGolden.Out o, RegistryAccess registries, Generator g) throws Exception {
+    static void world(WorldgenGolden.Out o, RegistryAccess registries, Generator g, long deadline) throws Throwable {
         NoiseGeneratorSettings settings = g.generator().generatorSettings().value();
         RandomState state = RandomState.create(registries.lookupOrThrow(Registries.NOISE), SEED, settings);
         Random script = new Random(g.name().hashCode() + SEED);
@@ -368,6 +475,7 @@ public final class WorldgenPacks {
         Maker maker = new Maker(registries, g, state);
         o.i32(CHUNKS);
         for (int n = 0; n < CHUNKS; ++n) {
+            inTime(deadline);
             int cx = n == 0 ? 0 : script.nextInt(4000) - 2000, cz = n == 0 ? 0 : script.nextInt(4000) - 2000;
             o.i32(cx);
             o.i32(cz);
@@ -377,72 +485,135 @@ public final class WorldgenPacks {
 
     // ------------------------------------------------------------------------------- main
 
-    static int pack(Path out, String name, Path pack) throws Exception {
+    static final Set<String> PARTS = Set.of("worlds", "order", "structures");
+
+    /** What is asked of a pack beside its worlds, a file of its own: it costs nothing else if it fails. */
+    static void part(PrintStream stdout, String what, long deadline, Body body) {
+        long t0 = System.nanoTime();
+        String wrong = "made";
+        try {
+            apart(what, deadline, body);
+        } catch (Throwable e) {
+            e.printStackTrace();
+            wrong = "FAILED: " + root(e);
+        }
+        stdout.println("worldgen_packs: " + what + ": " + wrong + ", " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+        stdout.flush();
+    }
+
+    static void pack(PrintStream stdout, Path out, String name, Set<String> parts, Path pack) throws Exception {
         WorldgenGolden.Out o = new WorldgenGolden.Out();
         o.magic("WGPACK01");
         o.str(name);
         Path packs = Files.createTempDirectory("worldgen-pack");
         try {
-            if (pack != null) lay(pack, packs);
             Loaded loaded;
+            List<Generator> worlds;
             try {
-                loaded = load(packs);
-            } catch (Exception e) {
-                Throwable root = e;
-                while (root.getCause() != null) root = root.getCause();
-                o.str("refused: " + root);
-                System.err.println("worldgen_packs: " + name + ": vanilla refuses it: " + root);
-                return o.save(out.resolve(name + ".bin"));
+                if (pack != null) lay(pack, packs);
+                loaded = load(packs, pack != null);
+                worlds = worlds(loaded);
+            } catch (Throwable e) {
+                e.printStackTrace();
+                o.str("refused: " + root(e));
+                stdout.println("worldgen_packs: " + name + ": REFUSED: " + root(e));
+                o.save(out.resolve(name + ".bin"));
+                return;
             }
             o.str("");
-            List<Generator> worlds = worlds(loaded);
-            functions(o, loaded.registries(), worlds);
+            // (Ahead of all else: the tags of the jar's blocks are bound as they are in a server without a pack.)
+            if (pack == null) part(stdout, "blocks.bin", System.nanoTime() + PACK_TIME, () -> WorldgenBlocks.golden(out.resolve("blocks.bin"), null));
+            if (parts.contains("order")) part(stdout, name + ".order.json", System.nanoTime() + ORDER_TIME, () -> WorldgenOrder.write(out, name, loaded.registries(), worlds));
+            if (parts.contains("structures"))
+                part(stdout, name + ".structures.bin", System.nanoTime() + WorldgenPackStructures.MOST_NANOS * 5 / 4, () -> WorldgenPackStructures.write(
+                    out.resolve(name + ".structures.bin"), name, packs, loaded.registries(),
+                    worlds.stream().map(g -> new WorldgenPackStructures.World(g.name(), g.generator(), g.level())).toList(), SEED));
+            if (!parts.contains("worlds")) return;
+            final long deadline = System.nanoTime() + PACK_TIME;
+            // (Each made apart and put into the file when it is whole: what is left behind has nothing of the file in its hands.)
+            WorldgenGolden.Out functions = new WorldgenGolden.Out();
+            String wrong = "";
+            try {
+                apart("functions", deadline, () -> functions(functions, loaded.registries(), worlds, deadline));
+            } catch (Throwable e) {
+                wrong = String.valueOf(root(e));
+            }
+            put(o, wrong, functions);
+            stdout.println("worldgen_packs: " + name + ": its functions: " + (wrong.isEmpty() ? "made" : wrong));
             o.i32(worlds.size());
             for (Generator g : worlds) {
                 o.str(g.name());
                 o.str(g.generator().generatorSettings().unwrapKey().map(k -> k.identifier().toString()).orElse(""));
                 o.i32(g.level().getMinY());
                 o.i32(g.level().getHeight());
+                long t0 = System.nanoTime();
                 WorldgenGolden.Out of = new WorldgenGolden.Out();
-                String wrong = "";
+                wrong = "";
                 try {
-                    world(of, loaded.registries(), g);
-                } catch (Exception | StackOverflowError e) {
-                    Throwable root = e;
-                    while (root.getCause() != null) root = root.getCause();
-                    wrong = String.valueOf(root);
-                    System.err.println("worldgen_packs: " + name + ": " + g.name() + ": " + root);
+                    inTime(deadline);
+                    if (pack != null && ofTheJar(loaded.registries(), g)) throw new java.util.concurrent.TimeoutException("not made: it is the jar's own");
+                    apart("world " + g.name(), deadline, () -> world(of, loaded.registries(), g, deadline));
+                } catch (Throwable e) {
+                    if (!(e instanceof java.util.concurrent.TimeoutException)) e.printStackTrace();
+                    wrong = String.valueOf(root(e));
                 }
-                o.str(wrong);
-                byte[] bytes = wrong.isEmpty() ? of.bytes() : new byte[0];
-                o.i32(bytes.length);
-                for (byte b : bytes) o.u8(b);
+                put(o, wrong, of);
+                stdout.println("worldgen_packs: " + name + ": " + g.name() + ": " + (wrong.isEmpty() ? "made" : wrong) + ", " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+                stdout.flush();
             }
+            o.save(out.resolve(name + ".bin"));
         } finally {
             try (Stream<Path> all = Files.walk(packs)) {
                 for (Path p : all.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
+            } catch (Exception e) {
+                System.err.println("worldgen_packs: " + name + ": its folder is left behind, " + packs + ": " + e);
             }
         }
-        return o.save(out.resolve(name + ".bin"));
     }
 
-    public static void main(String[] args) throws Exception {
+    /** What went wrong, "" for nothing, and what was made if nothing did. */
+    static void put(WorldgenGolden.Out o, String wrong, WorldgenGolden.Out made) {
+        o.str(wrong);
+        byte[] bytes = wrong.isEmpty() ? made.bytes() : new byte[0];
+        o.i32(bytes.length);
+        for (byte b : bytes) o.u8(b);
+    }
+
+    public static void main(String[] args) {
         final PrintStream stdout = System.out;  // Bootstrap redirects System.out into the game log
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
-        Path out = Path.of(args[0]);
-        Files.createDirectories(out);
-        for (int i = 1; i < args.length; ++i) {
-            String name = args[i].substring(0, args[i].indexOf('=')), path = args[i].substring(name.length() + 1);
-            long t0 = System.nanoTime();
-            try {
-                int bytes = pack(out, name, path.isEmpty() ? null : Path.of(path));
-                stdout.println("worldgen_packs: " + name + ": " + bytes + " bytes, " + (System.nanoTime() - t0) / 1_000_000 + " ms");
-            } catch (Exception | LinkageError | StackOverflowError e) {  // (one that cannot be done leaves the others to be done)
-                e.printStackTrace();
-                stdout.println("worldgen_packs: " + name + ": FAILED: " + e);
+        int failed = 1;
+        try {
+            SharedConstants.tryDetectVersion();
+            Bootstrap.bootStrap();
+            Path out = Path.of(args[0]);
+            Files.createDirectories(out);
+            failed = 0;
+            final long began = System.nanoTime();
+            for (int i = 1; i < args.length; ++i) {
+                String said = args[i].substring(0, args[i].indexOf('=')), path = args[i].substring(said.length() + 1), name = said.split(":")[0];
+                long t0 = System.nanoTime();
+                if (t0 - began > ALL_TIME) {
+                    ++failed;
+                    stdout.println("worldgen_packs: " + name + ": NOT MADE: the hour is up");
+                    continue;
+                }
+                try {
+                    Set<String> parts = said.contains(":") ? Set.of(said.substring(name.length() + 1).split(",")) : Set.of("worlds", "order");
+                    if (!PARTS.containsAll(parts)) throw new IllegalArgumentException("no such part: " + parts);
+                    pack(stdout, out, name, parts, path.isEmpty() ? null : Path.of(path));
+                    stdout.println("worldgen_packs: " + name + ": done, " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+                } catch (Throwable e) {  // (one that cannot be done leaves the others to be done)
+                    ++failed;
+                    e.printStackTrace();
+                    stdout.println("worldgen_packs: " + name + ": FAILED: " + e);
+                }
+                stdout.flush();
             }
+        } catch (Throwable e) {
+            e.printStackTrace();
+        } finally {
+            stdout.flush();
+            System.exit(failed == 0 ? 0 : 1);  // worker pools of the game are not daemon threads
         }
-        System.exit(0);  // worker pools of the game are not daemon threads
     }
 }

@@ -214,7 +214,8 @@ STEPS = {
     "blockdata": (("extract/Extract.java",), ("extract/blockdata.json",)),
     "gamedata": (("extract/*.java", "!extract/Worldgen*.java", "gamedata.py"),
                  ("gamedata/states.json", "gamedata/blocks.json", "gamedata/entities.json")),
-    "worldgen": (("extract/Worldgen*.java", "!extract/WorldgenPacks.java", "extract/GameData.java", "extract/Dump.java", "worldgen.py"),
+    "worldgen": (("extract/Worldgen*.java", "!extract/WorldgenPack*.java", "!extract/WorldgenBlocks.java", "!extract/WorldgenOrder.java",
+                  "extract/GameData.java", "extract/Dump.java", "worldgen.py"),
                  ("worldgen/program.json", "worldgen/climate.json", "worldgen/features.json", "worldgen/math.bin", "worldgen/survive.json",
                   "worldgen/structures.json", "worldgen/beard.bin")),
 }
