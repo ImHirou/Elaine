@@ -10,6 +10,11 @@ import mcproto as mc
 PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning", "components_brewed", "components_allowed", "components_transformed", "components_mobs"}
 
 
+def once(swings: list) -> list:
+    """Vanilla sends the same swing twice where an arm begins it twice in a tick - a block that is placed, a hit behind a use; here it is told once: Game::swing."""
+    return [how for i, how in enumerate(swings) if i == 0 or how != swings[i - 1]]
+
+
 class Bench:
     """B with something in the hand, and what came of what B did with it."""
 
@@ -96,9 +101,7 @@ class Fight(Bench):
         out = self.facts(do, ticks)
         out["its health"] = p.said(p.a, "data get entity @e[tag=prey,limit=1] Health")
         out["hurt by"] = [e[1] for e in p.a.damage_events[hits:]]
-        # (Vanilla sends the same swing twice where an arm begins it twice in a tick - a block that is placed, a hit behind a use; here it is told once: Game::swing.)
-        seen = [e[2] for e in p.a.entity_log[arms:] if e[0] == "swing_animation" and e[1] == p.b.entity_id]
-        out["A sees"] = [how for i, how in enumerate(seen) if i == 0 or how != seen[i - 1]]
+        out["A sees"] = once([e[2] for e in p.a.entity_log[arms:] if e[0] == "swing_animation" and e[1] == p.b.entity_id])
         return out
 
 
@@ -895,22 +898,21 @@ def of_mobs(p) -> list:
     for name, what in (("a bow that blocks", "blocks_attacks:{block_sound:\"entity.pig.ambient\"}"), ("a bow", ""),
                        ("one that takes half, from anywhere", "blocks_attacks:{damage_reductions:[{horizontal_blocking_angle:180f,base:0f,factor:0.5f}],item_damage:{threshold:0f,base:9f,factor:1f}}"),
                        ("one that is up in an hour", "blocks_attacks:{block_delay_seconds:3600f}")):
-        for whence, how in (("from before", f"by {p.b.name}"), ("from behind", f"at {x} {y} {z + 12}"), ("with an axe", None)):
+        # (It goes about him as it shoots, or its head would be left where it was: RangedBowAttackGoal turns the rest of it. So before and behind are as it sees him.)
+        for whence, how in (("from before", "mob_attack at ^ ^ ^5"), ("from behind", "mob_attack at ^ ^ ^-5"), ("with an axe", f"player_attack by {p.b.name}")):
             p.console("kill @e[tag=uses]")
-            h.hold("iron_axe" if how is None else "air")
-            p.console(f'summon skeleton {x} {y} {z + 3} {{Tags:[uses],Silent:1b,PersistenceRequired:1b,attributes:[{{id:"movement_speed",base:0d}}],equipment:{{mainhand:{{id:"minecraft:bow",count:1,components:{{{what}}}}}}}}}')
-            p.run(30)
+            h.hold("iron_axe" if "axe" in whence else "air")
+            p.console(f'summon skeleton {x} {y} {z + 8} {{Tags:[uses],Silent:1b,PersistenceRequired:1b,equipment:{{mainhand:{{id:"minecraft:bow",count:1,components:{{{what}}}}}}}}}')
+            p.run(60)
             eid = max(e for e, it in p.a.entities.items() if it.type == mc.ENTITY_TYPE["kSkeleton"])
             uses = lambda: bool(p.a.entities[eid].data.get(USES, (0, 0))[1] & 1)
-            for _ in range(400):
-                if uses():
-                    break
-                p.run(1)
+            for begun in (False, True):             # (as it begins to draw: it has twenty ticks to go)
+                for _ in range(400):
+                    if uses() == begun:
+                        break
+                    p.run(1)
             since = len(p.a.heard)
-            if how is None:
-                p.b.send_together(("attack", mc.varint(eid)), ("punch",))
-            else:
-                p.console(f"damage @e[tag=uses,limit=1] 5 minecraft:mob_attack {how}")
+            p.console(f"execute as @e[tag=uses,limit=1] at @s facing entity {p.b.name} feet run damage @s 5 minecraft:{how}")
             p.run(1)
             out.append((f"{name}, {whence}", {"health": p.said(p.a, "data get entity @e[tag=uses,limit=1] Health"), "A hears": h.heard(p.a, since), "uses": uses(),
                                               "worn": p.said(p.a, "data get entity @e[tag=uses,limit=1] equipment.mainhand")}))
@@ -920,11 +922,15 @@ def of_mobs(p) -> list:
     for where, slot in (("head", "head"), ("feet", "feet"), ("feet", "head"), ("chest", "chest")):
         p.console(f"clear {p.b.name}")
         p.run(2)
-        out.append((f"a turtle's shell for the {slot} on the {where}", h.facts(lambda w=where, s=slot: h.hold(f"turtle_helmet[equippable={{slot:{s}}}]", f"armor.{w}"), 3)))
         p.console(f"effect clear {p.b.name}")
+        p.run(1)
+        out.append((f"a turtle's shell for the {slot} on the {where}", h.facts(lambda w=where, s=slot: h.hold(f"turtle_helmet[equippable={{slot:{s}}}]", f"armor.{w}"), 3)))
+    p.console(f"clear {p.b.name}")
+    p.run(2)
+    p.console(f"effect clear {p.b.name}")
     # The hand whose last one was put down, and what is left of one that was.
     x, y, z = p.at(1, 0, 2)
-    arms = lambda since: [e[2] for e in p.a.entity_log[since:] if e[0] == "swing_animation" and e[1] == p.b.entity_id]
+    arms = lambda since: once([e[2] for e in p.a.entity_log[since:] if e[0] == "swing_animation" and e[1] == p.b.entity_id])
     p.console(f"clear {p.b.name}")
     p.console(f"setblock {x + 1} {y} {z} lever[face=floor]")
     h.hold("torch[interact_animation={type:stab,duration:20}]")
