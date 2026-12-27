@@ -38,7 +38,8 @@ short form, `docs/blocks-roadmap.md` the blocks that are still to come.
 ```
 
 The tick thread is one **game**: a dimension and everything in it. There are three - the overworld's, the
-nether's, the end's (`server::kDimensions`; fewer where `elaine.json` leaves them out: `server::DimensionSet`) - each on its thread, and that is what the **hub** is for: what
+nether's, the end's (`server::kDimensions`; fewer where `elaine.json` leaves them out: `server::DimensionSet`; one more for each dimension that a data pack
+brings, thirty-one in all) - each on its thread, and that is what the **hub** is for: what
 a server has one of belongs to no dimension. A game never reads another's memory; what one says to the
 whole server reaches the others as mail, through the hub, a loop later; and a command that reaches into another
 dimension has that one's game stand still for it, and do what it is asked (`server/floor.hpp`,
@@ -204,7 +205,8 @@ set of columns for plugins. What differs between kinds lives *beside* the table:
 
 A dense index is only valid until the next create/destroy. Everything that outlives that uses the
 **slot**: a stable index, reused once its entity is gone, with a generation. `Handle` packs both
-into 53 bits of a 64-bit integer; the **network entity id is slot + 1**, so ids stay
+into a 64-bit integer, with the store's dimension (24 bits of slot, 32 of generation, 8 of dimension:
+`docs/conventions/dimensions.md`, "Ids and handles"); the **network entity id is slot + 1**, so ids stay
 one or two VarInt bytes for the whole uptime - they are in every movement packet - and "which
 entity is id N" is an array lookup. A despawn tells its viewers at once, in order, before the slot can
 be handed out again; but a client goes on hitting what is gone for as long as its line takes to say so,
@@ -213,8 +215,7 @@ arrow). So a freed slot rests: half a minute, the first freed the first given ag
 grows - and no more than 65,536 at a time (`Store::kRestMs`). The slots below `Settings::seats()` (max-players, and those
 whom `ops.json` lets in past it) are seats: a player's
 slot is the seat it was given (`entity::Seats`, the lowest free), what is not a player takes a slot
-above them, and two bits of a handle's generation name the store's dimension
-(`docs/conventions/dimensions.md`, "Ids and handles").
+above them.
 
 Columns are 64-byte aligned, their capacity a multiple of 64 rows with zeros past the end, so SIMD
 loops read whole blocks. `entity::Columns` is the same data as a plain C struct: the view that whatever hands
@@ -348,8 +349,7 @@ level event to everyone but the player, and - a copper chest - the particles on 
 too, which becomes the same block by its own `updateShape`.
 
 A stack's transformer is its item's, or the one its patch names (`item::transformer_of`): any entry of the registry, one
-that a data pack brings too, whose rules are asked as they stand in its file (`transform_by_packs`). A rule whose result is a block the server cannot simulate - copper
-bulbs, lightning rods, golem statues - does nothing. A copper door's transforms are its own
+that a data pack brings too, whose rules are asked as they stand in its file (`transform_by_packs`). A rule whose result is a block the server cannot simulate does nothing (there is none today). A copper door's transforms are its own
 (`update_from_neighbors: false`): the half that was clicked is set, and the other half takes
 after it - asked of its neighbours first, the new half would be made the old block again. A honeycomb is used up
 and the axe wears by what its transform says (`item_damage_per_use`, `Game::hurt_and_break`) -
@@ -1964,8 +1964,9 @@ no longer its class's or its dimension's: it asks an environment attribute where
 (`always`, `when_dark`, `never`), when it becomes the place its sleeper comes back to, whether a
 click destroys it (the nether's and the end's: `BedBlock` explodes then) and whether it is gone
 when its sleeper rises (straw). The generator reads each dimension type's two rules
-(`dimension::Type::bed_rules`), looks that no biome and no timeline changes them, and stops at a
-rule the code has no word for; the block says which of the two it asks and what its class does
+(`dimension::Type::bed_rules`), looks that no biome and no timeline of the jar's changes them, and stops at a
+rule the code has no word for (where a data pack speaks of either rule it is asked as an attribute of the
+place: `docs/conventions/time.md`, "The attributes of a place"); the block says which of the two it asks and what its class does
 where the rule destroys it (`BlockInfo::alt[0]`: `bed_rule::kStraw`, `kBlasts`). Beside it: how high one lies in the
 bed, in sixteenths (`getSleepHeight`: the top of the shape, a bed of straw's of its foot), and
 the level event its breaking is seen by.
@@ -3521,6 +3522,10 @@ loaded: the game asks for the view widened by two.
 A chunk leaves through the same door. The chunks around it stop ticking - light can no longer
 cross into it - until it is back.
 
+How a chunk is laid out goes by how tall its dimension is: up to 384 blocks it is one piece of memory with masks of 32 bits, and a taller one, which
+only a data pack makes, has the rest behind that. `docs/conventions/dimensions.md`, "How high one is", has the three ways and what keeps the first from paying
+for the others.
+
 ### Views, and sending (`server/chunks.cpp`)
 
 What a client is sent, and when, is vanilla's:
@@ -3760,9 +3765,12 @@ speed. Everything here is a port, held to what the jar's own classes compute; no
 enough", because a float that is one unit in the last place off decides, somewhere, whether a
 block is stone.
 
-It is being built in the order vanilla makes a chunk: biomes, then the `terrain` status - the
+It was built in the order vanilla makes a chunk, and is told in that order: biomes, then the `terrain` status - the
 shape of the ground and what fills its hollows, then the surface, then the caves - then features,
 then structures. What is there is said at the end of this section.
+
+**What data packs say of any of it** becomes rows of the same tables as the server starts, and the same code walks them. This section is about the jar's worlds; how a
+pack's are read, compiled and bounded is `docs/conventions/data-packs.md` ("Worlds of noise", "Biomes", "Dimensions") and `docs/conventions/world-generation.md`.
 
 ### 26.3 is not the generator of 1.18
 
@@ -3779,7 +3787,7 @@ The terrain of 26.x was rewritten, and what is remembered of 1.18 - 1.21 is wron
   have a block of their own in the noise settings, and noise, surface and carvers are one chunk
   status, `terrain`.
 
-So the program that is run here is not derived from the JSON of the data pack. The extractor
+So the program that is run here is not derived from the JSON of the jar's data pack. The extractor
 (`mcgen.py worldgen`, `WorldgenRef.java`) has vanilla compile the overworld's functions and dumps
 the sampler objects field by field: 359 of them for the 30 functions something asks for (the
 noise router, the aquifers', the spawn target's, the ore veins'). It compiles for two seeds and
@@ -3787,6 +3795,9 @@ stops if anything differs but what a seed draws - a noise's permutation and offs
 dump `gen_worldgen.py` makes a flat table (`kNodes`: a node per sampler, a child before its
 parents) and stops at a sampler class it has no word for. The JSON is still read - a noise's
 octaves, the settings - and compared with the dump where both say the same thing.
+
+A data pack's functions are compiled here (`compile.*`: `DensityFunctionCompiler` with the ranges it goes by, `interval.*`) into rows behind the jar's. Given the
+jar's own files that compiler has to make the program of the dump, which is how it is held to vanilla's.
 
 ### Two ways to ask, and they do not agree
 
@@ -3832,8 +3843,8 @@ can be found once for all the chunks that need them. `WorldgenWays` holds the cl
   made from the seed the way `RandomState` makes them - a source by the noise's name, two
   factories forked from it, a `PerlinNoise` an octave from each. What does not depend on the seed
   (which layers, their frequencies and amplitudes, the hashes of the names) is generated.
-- `worldgen::Overworld`: the noises, and the random sources the parts of a chunk draw from
-  (`RandomState.getOrCreateRandomFactory`).
+- `worldgen::NoiseWorld`: a seed and a preset (a row of `wg::kPresets`: a dimension's noise settings and its source of biomes) - its noises, the random sources the parts of
+  a chunk draw from (`RandomState.getOrCreateRandomFactory`), and what is worked out of the preset's rows (`Generation`).
 - `worldgen::NoiseChunk`: one chunk's context and its aquifer.
 - `worldgen::Terrain`: the chunk while it is made - blocks, the two heightmaps generation goes
   by, the marks of what is to be let flow. A `ProtoChunk`.
@@ -3976,9 +3987,9 @@ which chunks its thread made before; here a chunk begins with none, and a search
 know goes through those that were left out before it. The unit test, which is held to vanilla's
 code run on a new thread, first asks what that thread had asked - the biome of each chunk around.
 
-Which carvers run is a biome's in vanilla, asked for each of the chunks around. Every biome of
-the overworld names the same three; `gen_worldgen.py` checks that and makes one list of them
-(`kCarvers`), and no biome is asked.
+Which carvers run is a biome's, asked for each of the chunks around (`CarverArea::carvers_at`: the biome at the
+chunk's corner). Every biome of the overworld names the same three, and where all biomes of a world agree so
+(`Generation::carvers_alike`) no biome is asked.
 
 ### A chunk by its cells (`cells.*`, `noise.*`, `fill_from_noise`)
 
@@ -3989,10 +4000,15 @@ whether its density is above nothing - and of an open one near a wall between tw
 below. So here a density is worked out where something hangs on it, by vanilla's operations in
 vanilla's order (`sampleVolume`'s), and what is left out is what vanilla computes and does not look at.
 
+How this is done is no formula of the overworld's: as a world is made, its functions become a list of steps over whatever is
+interpolated in them (`CellPlans`: one plan for the density, the ore veins and their richness), so a data pack's go the same way. What is said below in
+numbers is the overworld's.
+
 The final density is taken apart where it is *interpolated*:
 
 - **Under that**, functions sampled at the corners of cells of 4 x 8 x 4 blocks (`CornerGrid`), a
-  column of 49 corners at a time, eight corners a vector. A choice (`range_choice`, a `min` whose left
+  column of 49 corners at a time, eight corners a vector. (A world's cells are 4 or 8 across and 4 or 8 high, as most of its interpolated functions have them; one that
+  has others is sampled as `Sampler` does it. A column is worked in pieces of 48 cells, `CellPlans::kSlab`, so it may be of any height.) A choice (`range_choice`, a `min` whose left
   side cannot be beaten, a lerp whose weight is nothing or one) is made first, and each branch is
   computed for the corners that take it. (What a left side cannot be beaten by is worked out from what
   the noises on the right can come to, `CellPlans::least`. Vanilla has a figure of its own there, and it
@@ -4024,8 +4040,8 @@ those cells are is not told by limits.
 
 `fill_from_every_density` is the chunk filled as vanilla fills it, `build_surface_by_blocks` its
 surface as vanilla builds it. `WorldgenWays` holds the quick ways to these - in all three dimensions,
-with structures and without, in any square and alone, for every biome - and a preset whose final
-density should be of another make falls back on the first (`CellPlans::whole`). A column that a
+with structures and without, in any square and alone, for every biome - and a world for which they would not
+be right to the bit is made the plain way in every step (`NoiseWorld::quick`, `not_quick`: "Which way a chunk is made", `data-packs.md`). A column that a
 structure asks for (`base_height`) goes by the same cells, eight of them from the top down at a time, as
 far as it is looked at.
 
@@ -4043,6 +4059,8 @@ builds in turn, the least of four runs): as vanilla goes about it, which is how 
 | finished: packed, lit by itself | 380 | 450 |
 | light where it meets its neighbours, on the tick thread | 2 000 | 180 |
 | the packet, deflated | 1 320 | 1 330 |
+
+(Taken before data packs could say anything of it, and not taken again since: by instructions a chunk of the overworld then came to 0.6 % more with the plans for any functions, 2026-12-27.)
 
 All eight threads of the machine were wanted by something else meanwhile, and no counter leaves that out, for two of them share a
 core: with the machine nearly idle the same code takes some two thirds as many, before and now. Its instructions are the same to a
@@ -4133,8 +4151,8 @@ the tests have a setting for it, `respawn-radius`.)
 
 ### Features: what a decoration is, before any is ported
 
-The `features` status (`ChunkGenerator.applyBiomeDecoration`) is next, and what was found out
-about it before a line of the generator was written decides how it is built.
+What was found out about the `features` status (`ChunkGenerator.applyBiomeDecoration`) before a line of
+the generator was written decided how it is built.
 
 **A decoration writes into nine chunks, and vanilla's world depends on the order.** A chunk is
 decorated once the eight around it have their terrain; its features may write into all nine
@@ -4142,8 +4160,8 @@ decorated once the eight around it have their terrain; its features may write in
 that is the server's - which ticket came first, which worker was done when - and where the
 features of two chunks meet, the later one finds what the earlier one left. So a vanilla world
 is not a function of its seed along the borders of chunks, and any order is a vanilla world.
-This generator will take one order and keep it (four passes over areas of 4x4 chunks, the inner
-four of an area decorated in each: the plan of stage 2).
+This generator takes one order and keeps it (four passes over areas of 4x4 chunks, the inner
+four of an area decorated in each: "Features: one order, and the workers").
 
 **Nothing reads further than it writes.** `mcgen.py worldgen census` runs vanilla's own
 features - the real `WorldGenRegion`, on a stand without a server
@@ -4185,8 +4203,8 @@ below ("Java's sine").
 
 ### Features: the engine (`region.*`, `feature.*`, `tools/mcgen/gen_features.py`)
 
-What exists of the `features` status so far is everything around a feature, and the first
-kind of feature: ores. How the chunks of a world come by them is the section after this one.
+Everything around a feature, and then the features, a kind at a time. How the chunks of a world come by them is
+the section after this one.
 
 **A chunk between its terrain and the world** is a `world::GenChunk`: packed sections in an
 arena of its own, the biome of every cell, vanilla's six heightmaps (the two the terrain was made
@@ -4216,8 +4234,8 @@ features, 212 features, a thousand placements): numbers, heights with their anch
 predicates. A predicate that asks only which block state is at a place - a tag, a list of
 blocks, a fluid, "solid", "replaceable", a sturdy face - becomes a set of block states, a bit a
 state, and `not`, `any_of` and `all_of` over such sets at one place become one set: 22 sets do
-for all of them, and a test is one bit. The order of the features comes from the game itself
-(`features.json`: `FeatureSorter`'s). `Decorator::decorate` is `applyBiomeDecoration` - the steps
+for all of them, and a test is one bit. The order of the features is worked out with the world, as `FeatureSorter` does it
+(`worldgen::FeatureOrder`, `biomes.*`; vanilla's own order of the jar's is what it is tested by). `Decorator::decorate` is `applyBiomeDecoration` - the steps
 in order, in a step the features of every biome around by index, each from a source seeded with
 that index - and `Decorator::place` is `FeaturePlacer`: a stack, a placement making all of its
 positions before the first of them goes on.
@@ -4229,6 +4247,10 @@ have every feature of every biome, each placed feature is run with a feature in 
 only writes down where it was asked to be, and the positions and the source's next number are
 vanilla's for all 1838 of them. Fourteen placed features wait: their placements ask a block
 whether it could stand there, which is the block's own code.
+
+**What a data pack's feature may cost has an end** (`Region::pay`). A file may ask for a hundred million blocks, or for features in features without an end, and vanilla goes on for as long
+as that takes. So every type pays for what it goes through, in units of some six nanoseconds, a share for a feature and one for all of a chunk's; where that is spent the feature is over. It is counted and
+not timed: a chunk is a function of the seed and its place, and a clock would make it one of the machine as well. None of the jar's comes to a quarter of its share.
 
 **Java's sine (`jmath.*`, `tools/mcgen/extract/WorldgenMath.java`).** An ore lies along a line
 whose direction is a random float times pi, and the ends of the line are `Math.sin` and
@@ -4306,7 +4328,8 @@ What comes of it is a set of states (47 sets for 751 states of the blocks the da
 (`survive.hpp`): a cactus about its four sides and what is above it, sugar cane about the water
 beside its ground, a lily pad about the water under it and the air it lies in, a mushroom about
 the light, the dripleaves, the spore blossom, tall seagrass. Every rule - made or written - is
-then held to the method in 400 worlds drawn at random a state, light and dark.
+then held to the method in 400 worlds drawn at random a state, light and dark. (A data pack may place any block: for the states that no table
+knows the block's own rule is asked, `world/stay.hpp`, which has every class and is the game's as well.)
 
 *State providers* that draw came with it: a weighted list, a state turned to a direction that
 is drawn first, a property set to a number drawn after the state, a block of a tag (in the
@@ -4408,7 +4431,8 @@ beside it - shares the decorators. Three things about a tree are not what they l
   them. Each rule is held to the method itself: 231 states, told of a neighbour in 300 worlds
   drawn at random each, become what vanilla's become and ask for the same ticks. A class
   without a rule is not guessed at: the call is counted (`Region::Counts::unported_shapes`),
-  and the tests and the probe hold the count at nothing.
+  and the tests and the probe hold the count at nothing. (For what only a data pack places `shape_rules.hpp` has the rules
+  of all the other blocks.)
 
 `Math.sin` comes in once more (the limbs of a big oak leave the trunk at an angle that is twice
 a float, as a double, times pi): another domain of `WorldgenMath.java`, all 2^24 of its angles
@@ -4623,9 +4647,8 @@ decorations above ("ported": nineteen areas, 4154 features).
 
 ### Structures: where they start (`structure.*`, `starts.*`, `tools/mcgen/gen_structures.py`)
 
-No structure is made yet. What is there is everything that decides *where* one would be, which
-is settled before any structure is asked a thing - and so could be held to a vanilla server
-with nothing ported.
+What decides *where* a structure starts is settled before any structure is asked a thing - and so
+could be held to a vanilla server before one was ported.
 
 **The statuses.** A chunk of 26.3 goes `empty -> structure_starts -> structure_references ->
 biomes -> terrain -> features`. What starts in a chunk reads no chunk at all: the seed, the
@@ -4807,8 +4830,8 @@ from where a world begins, at the block vanilla buries it).
 `WorldOptions.generateStructures`) says whether a world that is made new has structures: the ones
 this server makes on that day, by name in `world.json`. The world has those ever after - a
 structure that came to the server later would end at the edge of what was there before it - and
-a world from before the key has none. A world that names a structure the server does not make
-is not taken.
+a world from before the key has none. A world that names one of the game's that the server does not make
+is not taken. A data pack's are not in that list: they are there for as long as the pack is.
 
 **Held to the jar** (`worldgen_structures.bin`, `tests/unit/structure_test.cpp`): every chunk of
 three regions - around the origin, far out, and near the world's edge - that is a set's, for
@@ -4927,16 +4950,16 @@ table a processor gave it and a seed drawn from where it lies. The tags are held
 (the golden test) and to a vanilla server's with the rest of a chunk (`feature_probe.py`). When the chunk arrives the game takes them over
 (`ChunkParts::made_block_entities` -> `Game::read_made_block_entities`) as it takes an imported
 world's: a chest, a furnace or a sign it can read becomes its own, anything else is kept as the
-tag and written with the chunk - so a dungeon's chest is there, with its loot table unrolled,
-until loot tables are (`a_world_of_terrain_comes_back` asks a spawner, a chest and a nest what
+tag and written with the chunk - so a dungeon's chest is there, with its loot table unrolled
+until somebody opens it (`a_world_of_terrain_comes_back` asks a spawner, a chest and a nest what
 they hold, before a restart and after). One that generation only knew to be there, of a block the
 game has no class for - the potent sulfur of a spring - is kept with no tag: its place and its
 type, listed for clients and written with the chunk (a kept record of no bytes), and `/data get`
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
 Not there yet: what of a structure is an entity, does not live and is not made here: tags the chunk
-keeps -, and the mobs of its spawn list (`docs/conventions/spawning.md`, "Left out"). Beyond those: only the preset `normal`; an
-imported vanilla world does not go on with this generator yet.
+keeps -, and the mobs of its spawn list (`docs/conventions/spawning.md`, "Left out"). Beyond those: terrain more than
+384 blocks high, which a data pack may ask for; an imported vanilla world does not go on with this generator yet.
 
 ## NBT and text components (src/nbt/, src/text/)
 
@@ -5367,8 +5390,8 @@ light: none from 23970 to 12030 of the day, eleven from 13670 to 22330, a level 
 in between (`sky_darken`: the attribute `gameplay/sky_light_level`, 15 times the day's track,
 then `(int)(15.0f - level)`; no weather takes more). It is what a spreading block reads
 (`Game::raw_brightness`): grass and mycelium under an open sky stop spreading at tick 13015 of
-the day and start again at 22986 - unless something else lights them. Nothing else that is
-ported reads the time (checked class by class in the jar).
+the day and start again at 22986 - unless something else lights them. What else reads
+the hour has its function in `server/clock.hpp` beside this one: the sun's angle for a daylight detector, how likely a turtle's egg cracks.
 
 **`/time`** is `TimeCommand`, node for node: `set <time>`, `set <timemarker>`, `add <time>`,
 `pause`, `resume`, `rate <rate>`, `query time`, `query <timeline> [repetition]`, `query
@@ -5468,10 +5491,7 @@ becomes of a hole in the grass. What differs is listed here:
 - an autosave comes every `autosave-seconds` in ticks of the rate, also while sprinting (vanilla
   estimates a sprint's ticks a second from how long its ticks take).
 
-### Not there
-
-What the timelines carry for a server and nothing here asks.
-(The one thing in vanilla that moves a clock without a command, a night that is slept through,
+(What the timelines say of anything but the sky's light is "The attributes of a place", `docs/conventions/time.md`; so is what data packs' clocks and timelines do. The one thing in vanilla that moves a clock without a command, a night that is slept through,
 is in "Beds, sleep and the night".)
 
 ## Wire format handling
@@ -5545,7 +5565,6 @@ Roughly in dependency order:
 5. (Encryption is off the tick thread: "Reactor". What a crowd of 500 in online mode costs with it is still to be measured.)
 6. (Items are done: a stack says of itself what it does.)
 7. (Blocks are done: `docs/blocks-roadmap.md`.)
-8. (Commands are done.) **Data packs**: tags of anything but functions, clocks and timelines, and what a world is made of -
-   biomes, features, structures, noise, dimensions (`docs/data-packs-design.md` has the packages, `docs/conventions/data-packs.md`
-   what is read).
+8. (Commands are done.) **Data packs**: every kind of file is read (`docs/conventions/data-packs.md`). Next: terrain more than 384 blocks high, and how fast the
+   worlds of large packs are made - most of such a chunk is structures and features, which nobody has looked at with a profile.
 9. Plugins (WebAssembly).

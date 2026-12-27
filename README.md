@@ -20,7 +20,7 @@ is compared with a real vanilla server before it is called done.
 
 ### In progress
 
-- Data packs (17/27, 3 in part)
+- Data packs (25/28, 3 in part)
 
 ### Plans
 

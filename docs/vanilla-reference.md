@@ -62,6 +62,11 @@ piece and the loot tables the game's code names, each by its constant. `features
 `data/minecraft/worldgen/` in the jar says what a world is made of; these
 files say what vanilla made of it, and the tables of `src/worldgen` are generated from both.
 
+`mcgen.py worldgen_packs` (`tools/mcgen/extract/WorldgenPacks.java`; it runs Mojang's code too: ask first) loads the game with a data pack in it and writes what vanilla makes of that: the program it compiles of the pack's
+functions, its trees of climates, what each function answers, chunks step by step, the order of features (`WorldgenOrder.java`), the pieces of jigsaw structures (`WorldgenPackStructures.java`) - of our own pack
+(`tests/unit/data/worldgen_pack.json`) and of the jar's settings that no dimension goes by, which `--emit` copies into `tests/unit/data`, and of strangers' packs in `.cache/packs` (`--corpus`), which stay in `.cache`. Without a pack it asks every
+block whether it can stay and what shape it takes (`WorldgenBlocks.java` -> `worldgen_blocks.bin`). No table is made of any of it: it is no step of `setup`.
+
 The same extractor decorates chunks (`tools/mcgen/extract/WorldgenFeatures.java`): vanilla's `features` status
 run without a server - the real `WorldGenRegion` over proto chunks made by the steps above, on a level, a
 chunk source and a server that are made without their constructors and answer only what a region and the
@@ -147,6 +152,8 @@ upgrade old worlds before importing them. Rules:
   in the probe: its height, the chest it has set) is told apart, not held equal; entities by what they are and where.
   It says `difficulty easy` on the console first: `server.properties` there is peaceful, and a peaceful world makes no
   monster (`-k village`: only the places of structures named so; all of them take ten minutes).
+  **With data packs**: `structure_probe.py ported --pack=<folder or .zip> [--per=N] <elaine>` (where N of each of its structures start; `structure_pack.py` writes a pack of what no file of the jar's does),
+  `feature_probe.py pack <elaine>` (the features of `placed_pack.py`), `terrain_probe --pack=...`, and `compare.py records_probe ... --pack <folder>`. A recording holds for the pack it was made with.
   `structure_probe.py locate <elaine>` is the same pair of worlds asked where things are: an operator on each server is taken
   to three places far apart and types `/locate structure` for every structure and every tag of structures (`-k village`: the
   ones named so; `--places=x:y:z,...`), and what the two are told - the component as it is sent - must be the same.

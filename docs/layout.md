@@ -108,7 +108,7 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               the few rules that ask about more than one block),
               structure.* (where structures start: the structure sets and their placements, the strongholds' rings, what a
               chunk tries and in which order, the biomes a start asks about), locate.hpp (the strongholds, found once for who asks often; a search for the nearest start:
-              the record OverworldGenerator::locate takes a step at a time), starts.* (what starts in a square of chunks, as
+              the record NoiseGenerator::locate takes a step at a time), starts.* (what starts in a square of chunks, as
               bytes that are made once and read by many; the starts a chunk refers to), spawn_boxes.* (where a structure says
               itself what spawns in it, and where an advancement asks for its pieces: the boxes a chunk keeps), beard.* (the ground giving way to a
               structure: Beardifier, at a block and over a volume), box.hpp (BoundingBox), pieces.* (the structures made by
@@ -127,8 +127,16 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               home that the dragon's fight builds), end_spikes.hpp (where the end's ten spikes stand, for both),
               monument.cpp (the ocean monument: its one piece, and the rooms kept behind it), jigsaw.cpp (jigsaw structures: JigsawPlacement - a start
               assembled of the elements of template pools - a piece's element placed, and what the terrain gives way to),
-              generator.* (the world::ChunkGenerator of it: the sixteen chunks of an area, and their decoration),
-              mth.hpp (Mth's and Java's arithmetic, as written)
+              generator.* (the world::ChunkGenerator of it: the sixteen chunks of an area, and their decoration; a world of layers or of every state too),
+              generation.* (what is worked out of a preset's rows, once a world), biomes.* (what a biome is to generation, and FeatureSorter: the one order of what
+              a generator's biomes put into a chunk), rules.hpp (RuleTest.test), samples.hpp (numbers and heights that are drawn: IntProvider, HeightProvider),
+              shape_rules.hpp (BlockState.updateShape by a block's kind, for the blocks that only a data pack places; shape.hpp has the jar's, by class),
+              template_view.hpp (a template as whoever places one looks at it: the jar's rows, or one read out of a file; the slots of the packs'),
+              mth.hpp (Mth's and Java's arithmetic, as written);
+              for the functions of data packs: functions.* (density functions as files say them, equal ones once), compile.* (vanilla's compiler of them, into the
+              rows that density.* and cells.* walk), interval.* (vanilla's ranges, which decide what is compiled), bounds.* (what a function can really come to,
+              and whether it says the same whoever asks: which worlds are made the quick way), climate_tree.* (Climate.RTree over a list of climates), cost.* (what
+              asking a function comes to, ahead of any world), budget.* (how long a chunk of a world may take, and finding where it begins)
 src/entity/   store.* (the entity table: SoA columns, slots, handles), identity.hpp (Ref: whom somebody keeps in mind, vanilla's
               EntityReference; UuidIndex: the way from a UUID to its entity, which is Store::find's), leads.hpp (who is on a lead, at whose
               end, and what a mob may not stray from), by_slot.hpp (BySlot: a record few entities have, by slot), purses.* (who waits when
@@ -147,21 +155,23 @@ src/server/   one namespace (`server`) in twelve directories and what is left be
               its directory: login/ (prelogin.*, session_*, forwarding.*, services_keys.*: a connection before it plays), commands/
               ("The commands", below), packs/ and tests/ (below too), save/ (what is kept on disk and how a tag is read: persist.*, files.*, player_data.*,
               world_info.hpp, world_setup.cpp, import.*, import_structures.*, saved_tags.cpp, entity_tags.cpp, tag_values.hpp, particle_tags.*), blocks/ (a block
-              class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp), redstone/ (signals.cpp
+              class and its block entity, a file each or a few; block_*.cpp, mining.*, sleep.hpp, lit.hpp (what is lit and put out, by a tag and its properties)), redstone/ (signals.cpp
               to rails.cpp, redstone.hpp), items/ (inventory*, loot.*, maps.*, map_frames.cpp, framed_line.hpp, eating.cpp, food.hpp, buckets.cpp, bottles.cpp,
               bundles.cpp, books.cpp, held_up.cpp, compasses.cpp, debug_stick.cpp,
               transformers.cpp, spawn_eggs.cpp, ranged_weapons.cpp, trades.*, merchant_menu.cpp), entities/ (what every entity has: physics.cpp, projectiles.cpp, fireworks.cpp,
               tridents.cpp, wind_charges.cpp, ender_eyes.cpp, fishing.*, boots.cpp (what frost walker and soul speed do where their wearer goes),
               vehicles.* (what boats and carts share: hit, broken, what one
               holds), boats.*, minecarts.*,
-              item_entities.cpp, explosion.cpp, attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp, item_spawners.cpp,
+              item_entities.cpp, explosion.cpp, gathered.hpp (what the blocks of a blast drop, in stacks of sixteen), enchantment_effects.* (what the enchantments of data packs do: a hook of
+              EnchantmentHelper each, and what they may cost), attributes.cpp, effects.cpp, damage.cpp, combat.*, experience.*, steps.cpp, clouds.cpp, potions.cpp, item_spawners.cpp,
               hanging.*, cushions.cpp, armor_stands.cpp),
               end/ (the end's own: end.hpp, dragon.* - the dragon, its parts and its death -, dragon_phases.* - what it is about -, crystals.cpp,
               fight.cpp, gateways.cpp - where a gateway of the end leads that knows no exit; docs/conventions/end.md),
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, own/ and class_hooks.* - "The families of mobs", below -, ageable.cpp,
-              equipment.*, pickup.*, item_use.cpp, tame.cpp, merchants.*, villages.cpp, raids.*, reinforcements.cpp, interact.cpp, spawning.*,
+              equipment.*, pickup.*, item_use.cpp, tame.cpp, merchants.*, villages.cpp, raids.*, reinforcements.cpp, interact.cpp, spawning.*, spawn_counts.hpp (how many come at a time),
               spawn_rules.cpp, custom_spawners.*, spawner_*.cpp, structure_mobs.cpp), records/ (what is kept of what players did - "The records", below); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
-              chat.*, chat_session.*, floor.*, waypoints.*, locator.*, structures.*, templates.*, options.*, remote_console.*, profiles.*, profile.* (what `/perf` records and writes), boss_bars.*, custom_bars.*, riding.cpp (on, off, sit, steer: docs/conventions/riding.md), portals.cpp, game_events.* (what is told to who listens, and who that is) and vibrations.cpp (what a sensor and a shrieker hear, and how it gets to them) - docs/conventions/game-events.md, the clocks and the weather, hub.*, mail.*, travel.*, access.* and names.* (who may come in, and whose a name is), settings and the small headers).
+              chat.*, chat_session.*, dimensions.* (the table of dimensions, as the packs make it; how each is called on disk and as a thread), floor.*, waypoints.*, locator.*, structures.*, templates.*,
+              loaded_template.* (a structure template out of a file, as rows for world generation), options.*, remote_console.*, profiles.*, profile.* (what `/perf` records and writes), boss_bars.*, custom_bars.*, riding.cpp (on, off, sit, steer: docs/conventions/riding.md), portals.cpp, game_events.* (what is told to who listens, and who that is) and vibrations.cpp (what a sensor and a shrieker hear, and how it gets to them) - docs/conventions/game-events.md, the clocks and the weather, hub.*, mail.*, travel.*, access.* and names.* (who may come in, and whose a name is), settings and the small headers).
               A new file goes into the directory of its kind, and into the list of CMakeLists.txt (one of mobs/, records/, commands/ and packs/ is found without). No directory here is named as
               one of src/ is (items/, not item/): an include in quotes is looked for beside the file first.
               prelogin.* (handshake/status/login/config), session_auth.* (Mojang auth; the request itself: session_http.hpp, session_auth_curl.cpp / _winhttp.cpp), forwarding.* (the server behind a proxy: what Velocity, BungeeCord, BungeeGuard and HAProxy say of a
@@ -353,18 +363,32 @@ src/server/packs/  **The data packs** (docs/conventions/data-packs.md, which has
               resources.* (all of them laid over one another), kinds.* (the folders vanilla reads, when, and whether this server does), pattern.*
               (Java's regular expressions, for filters), json.*, functions.*, templates.* (where the packs' structures lie), reader.* and library.*
               (what is read into a Library), allowance.hpp (what one reading may cost), start.* (the start), keeper.* (the hub's part), packs.*
-              (a game's part: `load`, `tick`, lines that wait), timers.* (what `/schedule` has put off);
+              (a game's part: `load`, `tick`, lines that wait), timers.* (what `/schedule` has put off), fingerprint.* (what packs say of world generation, in one word that a
+              world keeps);
               reading.* (what the reader of a kind is given, and how it says what is wrong), record.* (a record as vanilla's codec reads one out of JSON,
               field by field), numbers.* (which number everything has that packs bring, and what world.json has of them), once.hpp (what the server's tables are with what is
               read once), of_the_start.* (what is read once and goes by tags that are read again), told.* (what a client is told of the entries packs
               bring), config_burst.* (the bytes whoever logs in is sent of it), standstill.* (how every game and every worker stands while the
               program's tables are changed); int_provider.*, state_provider.*, enchantment_provider.*, block_transformer.hpp (what several kinds have in
               them: a number that is drawn, a set of entries, a list by weights; a block state that is provided and a question about blocks; by what a
-              mob's things are enchanted; what an item makes of a block)
+              mob's things are enchanted; what an item makes of a block), float_provider.* (a number with a fraction that is drawn), enchantment_effects.* (what enchantments
+              do, as their files say it: values, effects, what each asks);
+              tags.* (the files of a tag, resolved: TagLoader), tag_tables.* (the program's tables by a pack's tags, as patches), named_tags.* (tags of what a `/reload`
+              reads anew - loot tables, predicates, recipes -, by name), followed.* (what is read once and becomes rows, read again by the tags of now);
+              attributes.* (EnvironmentAttributeMap: what a biome or a dimension type says of the attributes of a place), environment.* (those attributes in the general
+              way: layers, timelines, eases, modifiers, the weather), places.cpp (which of a game's questions go there, and what a bed says);
+              world_templates.* (the files of the templates that world generation may come to, read at the start and opened when a chunk needs one)
 src/server/packs/read/  the readers, a file a kind or a few that are read alike, each named in the row of its kind in kinds.cpp: loot, recipes, advancements, functions,
               templates; once: trades, trial_spawners, enchantment_providers, transformers, variants, voices, archetypes, paintings, songs (instruments too),
-              looks (trims, the patterns of banners and pots), words (chat types, dialogs), enchantments, tests; sounds.hpp (the sounds they find written out)
-src/server/tests/  registry.* (the registry `test_instance`), instance.* (a test instance block: where its room lies, what is in it, its errors):
+              looks (trims, the patterns of banners and pots), words (chat types, dialogs), enchantments with enchantment_effects.*, damage_types, tests; sounds.hpp (the sounds
+              they find written out), held.hpp (what a file that is read once may name, and may not yet); tags.cpp (the tags of every registry, ahead of all others);
+              timelines (`world_clock/`, `timeline/`, `dimension_type/`), dimensions.* (`dimension/`, and the presets of worlds and of flat ones);
+              of `worldgen/`: biomes, with spawns.hpp (lists of what spawns, as rows); features.* and tree_features.cpp (each type of feature to its row), feature_rows.* (the tables of
+              features while packs are read, and who asks them for a row), feature_tables.hpp (which tables those are), state_providers; structures and pools.*, template_rows.* (rows for
+              all who name a template), world_rows.* (what features and structures both are made of: sets of states, rules, heights, processors); generation.* (noise settings, and a
+              world's preset), density.*, noises.*, rules.* (material rules and conditions), sources.* (which biome stands where), carvers.*; world.* (what a biome asks of the readers
+              of features and carvers)
+src/server/tests/  registry.* (the registry `test_instance`), instance.* (a test instance block: where its room lies, what is in it, its errors), runner.* (`/test` at work: batches, what became of each):
               docs/conventions/game-tests.md
 src/server/records/  **The records** (docs/conventions/records.md): what is kept of what players did, and what they are told of it. records.hpp
               (Records: the three things a player has of its own), stats.* (a statistic's number, a player's counts, what its client is told of
@@ -428,7 +452,7 @@ src/server/items/  slots.* (whose slot a number is, what lies in it and what set
               asks of a stack, a place, a block, an entity, a damage source), loot_context.hpp (LootLevel: what loot asks the world; numbers and
               conditions), loot_numbers.cpp, loot_conditions.cpp, loot_table.* (the tables that are read while the server runs), jar_loot.* (the
               jar's own by their names, and which a pack changes), loot_level.* (Game::Tables: the game as LootLevel, maps that are looked
-              for) - mining-and-loot.md, "Tables that are read while the server runs" -, trades.* (a trade set drawn from: VillagerTrade.getOffer), trade_stock.* (trades of data packs: a trade and a set as they are written, and what is drawn from them), merchant_menu.cpp (the screen of a merchant, a part of Menu)
+              for), state_level.hpp (the level, as a data pack's provider of blocks asks it) - mining-and-loot.md, "Tables that are read while the server runs" -, trades.* (a trade set drawn from: VillagerTrade.getOffer), trade_stock.* (trades of data packs: a trade and a set as they are written, and what is drawn from them), merchant_menu.cpp (the screen of a merchant, a part of Menu)
 src/world/    poi.* (points of interest: the index of a dimension, tickets, searches in vanilla's order, how far a village is, its file), section.* (palette container), chunk*, chunk_codec.* (wire), light.* (light engine), light_alone.* (the light a
               new chunk has by itself, made by the worker that makes it),
               dimension.* (chunks + light + frame cache + where block entities are; the life of a chunk; which
@@ -445,6 +469,9 @@ src/world/    poi.* (points of interest: the index of a dimension, tickets, sear
               tables), biomes.hpp (a section's palette of biomes made anew), border.hpp (the world border: its numbers, its sides, its tick), collide.* (a box against the blocks: Entity.collide with every shape and the step up, the block
               stood on, line of sight; a look - BlockGetter.clip, with outlines and fluids; an explosion's rays),
               rail.hpp (which way a rail lies, what of it carries a signal),
+              chunk_ways.hpp (the three ways a chunk is laid out, by how tall it is, and what code over its sections is written with), stay.hpp (BlockState.canSurvive of every
+              class: the game's and world generation's), stay_tables.hpp (the tables of it that a tag has a say in: as they lie now, or as they were at the start),
+              portal_shape.hpp (PortalShape: the frame of a nether portal),
               shapes.hpp (the shape rules of stairs and fences as functions of block states: the game's and world generation's),
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
@@ -472,7 +499,11 @@ tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; h
               commands/<area>_test.cpp: chat_session, data, engine (the floor), kept_lines, run_queue and run_vanilla (the order of a run held to vanilla's
               classes written out, on run_rig.hpp), land, loot (on loot_world.hpp, a made-up LootLevel), packs, rules, show, small, templates,
               waypoints, waypoint_command; packs/<part>_test.cpp: files, functions, json, library, metadata, own, pattern, reading, record, numbers, kept (what a stack in a file loses with its
-              pack), told, said, standstill, timers, upgrade, and a file for each reader - advancements, archetypes, providers, recipes, tests, trades, variants, voices; example_test.cpp (a
+              pack), told, said, standstill, timers, upgrade, tags, tag_tables, gone_tags (who asks a tag that is gone, and who goes through it), named_tags, and a file for each reader - advancements, archetypes,
+              biomes, enchantment_effects, environment (clocks, timelines, attributes; that the constants say the same), placed (features: placed_said.hpp says a row in words), providers, recipes, structures,
+              tests, trades, variants, voices, worlds (dimensions, presets); feature_order (vanilla's own order for packs' biomes), loaded_templates and world_templates; generation (the compiler held to
+              vanilla's program), generation_golden (what vanilla made of packs' worlds; generation_script.hpp reads it), generation_random (worlds of functions drawn at random, quick and plain),
+              generation_edges (worlds that once came out wrong), generation_refused, with generation_worlds.hpp (a world out of a pack, in a test); example_test.cpp (a
               whole reader with its oracle and its pack: where the next begins), oracle.hpp (what a reader makes of the jar's own files held to
               the program's tables), fields.hpp (a struct's members, for whoever compares rows), numbers.hpp (packs of nothing but names); live_test.cpp: tables that are changed and put
               back; patched_test.cpp: what a stack says of itself, with stack_bytes.hpp (a component's bytes, written by hand);
@@ -486,11 +517,14 @@ tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; h
               physics_test.cpp and boat_test.cpp read it; boat_test.cpp: how a boat goes, against that and by hand; spawn_boxes_test.cpp: a chunk's boxes
               against the starts themselves, a hut's where it was put; structure_mobs_test.cpp: what finalizeSpawn makes of each mob
               of a structure, and where a template's stands and looks; worldgen_ways_test.cpp: every quick way of making a chunk
-              against the plain one beside it);  tests/integration/  independent Python client (mcproto.py: what it is shown of entities and of its menu, and what it is told of statistics, advancements, the recipe book and the scoreboard - Client.stats, .advancements, .book, .scores, .teams) + scenarios (run.py; a family of mobs' in scenarios/<family>.py; of
+              against the plain one beside it, by worldgen_twins.hpp (a world and its plain twin); worldgen_rows_test.cpp: generation by tables that have grown; biomes_test.cpp: the order of features;
+              block_rules_test.cpp: whether a block stays and what shape it takes, every block, against vanilla's answers; tall_test.cpp: a chunk of each height against an ordinary one;
+              gathered_test.cpp: what a blast drops; void_region.hpp: nine empty chunks to place something in; data/: what vanilla answered, as the tests replay it);  tests/integration/  independent Python client (mcproto.py: what it is shown of entities and of its menu, and what it is told of statistics, advancements, the recipe book and the scoreboard - Client.stats, .advancements, .book, .scores, .teams) + scenarios (run.py; a family of mobs' in scenarios/<family>.py; of
               no family: walls.py - what stands on who is a wall -, extremes.py - every mob told the first and the last of every number of its
               tag -, item_command.py, rules.py - the game rules -, rules_more.py, tame.py, leftovers.py, chat.py, crypt.py - connections that are enciphered,
               over several reactors -, data.py, dims.py, engine.py, features.py, land.py, loot.py, moves.py - with body.py, a client with a body: how a
-              vanilla client goes by its keys -, packs.py, packs_ground.py, packs_recipes.py, advancements_packs.py, trades.py, login.py - what a client is told of the entries packs bring -, components.py - what a stack says of itself -, proxy.py, rcon.py, show.py, small.py, test.py, waypoints.py; of the
+              vanilla client goes by its keys -, packs.py, packs_ground.py, packs_recipes.py, advancements_packs.py, trades.py, login.py - what a client is told of the entries packs bring -, tags.py, enchant.py, timelines.py, biomes.py, placed.py - features -, structures.py, noise.py, worlds.py - dimensions and presets -,
+              tall.py, trace.py, components.py - what a stack says of itself -, proxy.py, rcon.py, show.py, small.py, test.py, waypoints.py; of the
               records access.py, stats.py, advancements.py, criteria.py - what the server says by itself -, recipes.py, scoreboard.py, teams.py, and what is counted and
               told of whoever does it: sites_blocks.py, sites_body.py, sites_items.py, sites_mobs.py)
 bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ..."` - a chunk stage by stage, a view and a flight by the
@@ -498,12 +532,14 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               net_bench.cpp: the end of a tick, `bench flush`, with cfb8_batch.hpp; chat_bench.cpp; waypoints_bench.cpp);  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
               fuel, the ported block classes; gen_mobs.py and gen_brains.py: a mob's goals and its Brain as rows held to the bytecode - and mobs/<family>.py: the same of a family of mobs, with whatever tables are its own (mobs/__init__.py: the names a file may have; shared.py and spears.py: the goals and behaviours of a crossbow and a spear, merchant.py: AbstractVillager); gen_poi.py: the points of interest; gen_trades.py: what is traded, and who sells which; gen_raids.py: the waves of a raid, held to its classes; advancement_data.py: the numbers of an advancement, a criterion and a recipe, which every table of them goes by; gen_stats.py: the statistics and the triggers there are; gen_advancements.py: every advancement of the pack as a row and as the bytes of its packet; gen_criteria.py: what each criterion asks, as terms, and by what it is found, with the digests of the classes it was read from; check_criteria.py: reads that table back and the pack once more by itself, and stops `generate` where the two do not agree; gen_recipe_book.py: every recipe's displays as packet bytes; gen_riding.py: who can sit on whom, and where - attachments, room, who steers, where one gets off, a row a type, every class of the jar that says anything of it; gen_boots.py: what an enchantment does where its wearer goes; gen_trials.py: the trial spawners' configs, and their classes held to the jar; gen_events.py: the game events, and who of the jar posts one (POSTS); gen_leashes.py: who can be put on a lead, by class, and how it is led; gen_riding.py: who can sit on whom, and where - attachments, room, who steers, where one gets off, a row a type, every class of the jar that says anything of it; gen_steps.py: what is heard of an entity as it goes - every class of the jar that has a step, a swim sound, a stride or an emission of its own, as a row a type; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
               attribute registry, every entity type's supplier, the modifiers the game's code adds;
-              gen_live.py: which tables a data pack may have say something else, and how (IN_PLACE, BASES, LONGER); gen_vanilla_pack.py: the jar's own data pack as files, in the program; gen_loot_data.py: which of its loot tables a block's and an entity type's
+              gen_live.py: which tables a data pack may have say something else, and how (IN_PLACE, BASES, LONGER); gen_tags.py: what the program asks of tags by number - sets, columns of a table, copies; gen_biomes.py: the attributes of a place, and what a biome
+              says of those the game asks; bitsets.py: sets of numbers in a generated header; worldgen_packs.py with extract/WorldgenPacks.java, WorldgenOrder.java, WorldgenPackStructures.java and WorldgenBlocks.java: what vanilla makes of packs, and what each block says, written down once (they run
+              Mojang's code: ask first); gen_vanilla_pack.py: the jar's own data pack as files, in the program; gen_loot_data.py: which of its loot tables a block's and an entity type's
               are; gen_upgrade.py: the long maps of the data fixes, and the lock over them;
               gen_commands.py: names, block properties, en_us; gen_worldgen.py: the overworld generator's tables, from the jar's JSON and
               from what `mcgen.py worldgen` extracted; gen_features.py: the tables of a chunk's features - placed features, features,
               the order of both; gen_trees.py: the tables of trees, and of block states' properties and updateShape rules; gen_caves.py: the tables of what
-              grows in caves; gen_templates.py: structure templates, their processors, how a state turns; gen_structures.py: the structures and
+              grows in caves; gen_templates.py: structure templates, their processors, how a state turns; gen_jigsaw.py: jigsaw structures and their pools; gen_structures.py: the structures and
               structure sets of a world, and which of them are ported; roadmap.py, and site_areas.py: what the site's pages of the areas in progress say, and whether what is said to be done is);  tools/vanilla/  probes that record what a server sends
               (ours or vanilla) and diff two recordings, compare.py, which runs such a probe on both servers at once, physics_probe.py, which records what vanilla computes, and world_probe.py, which
               has vanilla build a world and compares how the two servers send it, and block_probe.py, which runs both servers
@@ -525,7 +561,8 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               strider fall into lava; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
               that make maps: where a map leads and what it shows; records_probe.py, which plays what a server keeps of what players did and tells them of it, from the modules of record_steps/ (a file a
-              part, and one for each area of commands; `--selftest`: the test client's decoders, without a server; packs/ has the packs it is given by `--pack`); ride_probe.py, which sits everybody on everybody, a bot too, and sees where they are and get off; mob_probe.py, which has an operator bot ask a server
+              part, and one for each area of commands; `--selftest`: the test client's decoders, without a server; packs/ has the packs that it and structure_probe.py are given by `--pack`: `once` (one for all that is read once), biomes_partial, layers_*, tall, timelines, trades, worlds); placed_pack.py and structure_pack.py, which write the packs that feature_probe.py and structure_probe.py
+              compare, what no file of the jar's says in them; packs_of.hpp: `--pack` for the dumps, which ask world generation without a server; pace.py: how a probe keeps step with a server; ride_probe.py, which sits everybody on everybody, a bot too, and sees where they are and get off; mob_probe.py, which has an operator bot ask a server
               what its mobs think (debug subscriptions) and records the paths they find over a plot of fixtures, the
               walks they take, which of their goals run when, how often a herd does what, what comes of a hand, and what each
               kind of mob does of its own, a part at a time (docs/conventions/mob-ai.md, "Tests and probes"; the steps of a family are mob_steps/<family>.py) - and writes the paths and
@@ -536,7 +573,7 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               docs/architecture.md  the design in depth;
               docs/config.md  the manual of elaine.json, for who runs a server;
               docs/blocks-roadmap.md  every block, done or to do (generated);
-              docs/data-packs-design.md  why data packs are built as they are, what was counted for it, and the packages that are left;
+              docs/data-packs-design.md  why data packs are built as they are, and what was counted for it;
               docs/for-opus.md  for Claude Opus alone: where its work here broke (a review, 2026-12-19), what to check before a commit
 .claude/skills/  task playbooks (below)
 site/         the website, published as it is by .github/workflows/pages.yml: one page a tab, style.css, no build but

@@ -277,20 +277,19 @@ def unfinished_items(game: dict, placeable: dict[str, bool], components) -> list
 # (A Done area has no page: the roadmap says it is done.)
 AREAS: list = [
     ("datapacks", "Data packs",
-     "Put a folder or a .zip into the world's datapacks/: what it says takes the place of the game's own, as on a vanilla server. Most of what "
-     "packs hold is read; tags and everything a world is made of are still to come. What a pack holds that is not read yet "
-     "is named in the log as the server starts.",
+     "Put a folder or a .zip into the world's datapacks/: what it says takes the place of the game's own, as on a vanilla server. Every kind of "
+     "file that a pack may hold is read. What is left is worlds of terrain higher than 384 blocks, and making the worlds of large packs faster.",
      [("With every /reload", [
          ("Folders and .zips, their order, overlays and filters", "done", ""),
          ("/datapack, /reload and /schedule", "done", ""),
          ("Functions, on load and with every tick too", "done", ""),
          ("Loot tables, predicates, item modifiers", "done", ""),
          ("Recipes", "done", ""),
-         ("Advancements", "part", "One that asks for a tag, a biome or an enchantment of the pack's own is left out yet."),
+         ("Advancements", "part", "One that asks whether you are in a structure is told no, but for some ten of the game's own."),
          ("Structures for structure blocks and /place", "done", ""),
-         ("Tags", "part", "Those of functions are read. Of blocks, items, mobs and the rest the game's own hold yet."),
+         ("Tags", "done", ""),
      ]), ("As the server starts", [
-         ("What villagers and the wandering trader sell", "part", "A pack has to say a whole set of trades yet: one that it adds by a tag is not found."),
+         ("What villagers and the wandering trader sell", "done", ""),
          ("Trial spawners", "done", ""),
          ("What an axe, a hoe and a shovel make of a block", "done", ""),
          ("What mobs' equipment is enchanted with", "done", ""),
@@ -302,14 +301,15 @@ AREAS: list = [
          ("Tests for /test", "done", ""),
          ("Enchantments", "done", ""),
          ("Damage types", "done", ""),
-         ("Clocks and timelines", "todo", "Only the game's own are there."),
+         ("Clocks and timelines", "done", ""),
      ]), ("The world", [
-         ("Biomes", "todo", "Worlds are made of the game's own."),
-         ("Trees, ores and plants", "todo", "Worlds are made of the game's own."),
-         ("Structures in new land", "todo", "Worlds are made of the game's own."),
-         ("Terrain", "todo", "Worlds are made of the game's own."),
-         ("Dimensions", "todo", "There are the overworld, the nether and the end."),
-         ("The three experimental packs of the game", "todo", "They are listed and cannot be switched on."),
+         ("Biomes", "done", ""),
+         ("Trees, ores and plants", "done", ""),
+         ("Structures in new land", "done", ""),
+         ("Terrain", "part", "Up to 384 blocks from the bottom to the top. With a pack that asks for more the server does not start yet."),
+         ("Dimensions", "done", ""),
+         ("Presets for a new world", "done", ""),
+         ("The three experimental packs of the game", "part", "A world can be made with trade_rebalance; the other two change what the game itself does, and are not here."),
      ])]),
 ]
 
@@ -353,6 +353,15 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-28", "Data packs", "Data packs bring dimensions of their own, and say the overworld, the nether and the end anew - of terrain, of flat layers with villages on "
+     "them, or empty. Each runs on a thread of its own.", "area.html?a=datapacks"),
+    ("2026-12-28", "Terrain generation", "A new world may be of large biomes or amplified, as level-type says it - or of whatever a data pack calls a world.", ""),
+    ("2026-12-27", "Data packs", "Data packs that change the terrain work: their mountains, caves, biomes, trees and structures are where vanilla has them, block for "
+     "block. The worlds of the largest take their time to be made.", "area.html?a=datapacks"),
+    ("2026-12-27", "Data packs", "Data packs change what a block, an item or a mob is counted among (tags), and say how time runs and what a dimension is like: when "
+     "monsters burn, where one may sleep, how bright a night is.", "area.html?a=datapacks"),
+    ("2026-12-27", "Nether", "Respawn anchors work in the nether: charge one with glowstone, click it, and you come back there.", ""),
+    ("2026-12-27", "Items", "A recovery compass still points to where you died after you have been away.", ""),
     ("2026-12-27", "Data packs", "Enchantments of data packs do what they say: what a hit is worth and what comes of it, what happens where their wearer "
      "goes, explosions, functions - and damage types of a pack's own.", "area.html?a=datapacks"),
     ("2026-12-27", "Data packs", "Data packs bring advancements of their own: new tabs, toasts and rewards - and all the packs that use one to run a "
