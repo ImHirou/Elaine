@@ -103,6 +103,17 @@ u64 Costs::spline(u32 at) {
     return splines_[at] = std::min<u64>(20 + most, u64{1} << 40);
 }
 
+// How many curves there are in one, itself among them.
+u64 Costs::curves(u32 at) {
+    if (curves_.size() < program_.splines.size()) curves_.assign(program_.splines.size(), 0);
+    if (curves_[at] != 0) return curves_[at];
+    const wg::Spline& s = program_.splines[at];
+    u64 all = 1;
+    for (u32 i = 0; i < s.points; ++i)
+        if (const i32 inner = program_.points[s.first_point + i].spline; inner >= 0) all += curves(static_cast<u32>(inner));
+    return curves_[at] = std::min<u64>(all, u64{1} << 30);
+}
+
 void Costs::volume(u32 id, const Volume& v) {
     const u64 count = size(v);
     if (wrong_) return;
@@ -272,7 +283,15 @@ void Costs::value(u32 id, i32 x, i32 y, i32 z) {
             for (u32 k = 0; k < n.count && !wrong_; ++k) value(program_.select[n.list + k], x, y, z);
             break;
         case Op::kSpline:
-            for (u32 k = 0; k < n.count && !wrong_; ++k) value(program_.coordinates[static_cast<u32>(n.i0) + k], x, y, z);
+            for (u32 k = 0; k < n.count && !wrong_; ++k) {
+                const u32 coordinate = program_.coordinates[static_cast<u32>(n.i0) + k];
+                const u64 before = spent_;
+                value(coordinate, x, y, z);
+                // (PointInput: one that is no number is asked for again by every curve that has it, where that may come to
+                // another.)
+                if (bounds_[coordinate].nan && !bounds_.steady_by_value(coordinate))
+                    spend(std::min(spent_ - before, u64{1} << 30) * curves(n.list));
+            }
             spend(spline(n.list));
             break;
         case Op::kSliceX: value(n.a, n.i0, y, z); break;

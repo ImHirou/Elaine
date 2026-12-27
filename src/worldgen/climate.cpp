@@ -25,9 +25,9 @@ namespace {
 ALWAYS_INLINE i64 distance(const wg::ClimateNode& n, const ClimateTarget& t) {
     i64 sum = 0;
     for (u32 i = 0; i < 7; ++i) {
-        const i64 above = t.v[i] - n.max[i], below = n.min[i] - t.v[i];
+        const i64 above = java_sub(t.v[i], i64{n.max[i]}), below = java_sub(i64{n.min[i]}, t.v[i]);
         const i64 d = above > 0 ? above : std::max<i64>(below, 0);
-        sum += d * d;
+        sum = java_add(sum, java_mul(d, d));
     }
     return sum;
 }
@@ -151,6 +151,15 @@ class ClimateIndex {
 
     // Whether the boxes are of the kind the index is made for; else there is only the tree.
     bool whole() const { return whole_; }
+    // Whether how far a climate lies from any box can be said. Vanilla adds up the squares of its six parameters' ways as a whole
+    // number of 64 bits, which runs over where they are longer than this (a parameter of 120 000, where the boxes are within
+    // two). Then the nearest is whatever the tree comes by.
+    static constexpr i64 kFar = 1'200'000'000;
+    static bool measures(const ClimateTarget& t) {
+        bool all = true;
+        for (const i64 v : t.v) all &= v >= -kFar && v <= kFar;
+        return all;
+    }
     usize laid() const { return laid_; }
 
     // The boxes that can be the nearest to a climate, whatever its depth is.
@@ -336,6 +345,9 @@ usize climate_index_cells(const Generation& of) { return of.climate().laid(); }
 
 i32 climate_search(const Generation& of, const ClimateTarget& target, i32 last) {
     const ClimateIndex& index = of.climate();
+    // (Where no way can be told from another it matters which leaf a search begins with. In vanilla that is the last of the
+    // thread's; here it has to be the same whoever asks.)
+    if (UNLIKELY(!ClimateIndex::measures(target))) return climate_search_tree(target, kNoLeaf, of.preset.climate_root);
     if (UNLIKELY(!index.whole())) return climate_search_tree(target, last, of.preset.climate_root);
     ClimateIndex::Near near;
     index.near(target, near);
@@ -394,11 +406,16 @@ struct ColumnsClimate {
     float* place[5];  // by column: temperature, vegetation, continents, erosion, ridges
     float* depth;     // by cell: column * height + y
     bool flat = true;
+    bool measures = true;  // (ClimateIndex::measures, of all of them)
 
     // `v`: cells four blocks apart; column x + z * v.size_x.
     ColumnsClimate(Sampler& sampler, const wg::Preset& preset, const Volume& v) : height(v.size_y) {
         const u16 functions[5] = {preset.temperature, preset.vegetation, preset.continents, preset.erosion, preset.ridges};
         for (const u16 node : functions) flat = flat && uniform_in_y(node);
+        const Bounds& bounds = sampler.noises().bounds();
+        constexpr float kFar = static_cast<float>(ClimateIndex::kFar) / 10000.0f;
+        for (const u16 node : {functions[0], functions[1], functions[2], functions[3], functions[4], preset.depth})
+            measures = measures && bounds[node].least >= -kFar && bounds[node].most <= kFar;
         Scratch& scratch = sampler.scratch();
         const Volume layer{v.size_x, 1, v.size_z, v.min_x, 0, v.min_z, v.step_x, v.step_y, v.step_z};
         for (u32 i = 0; i < 5; ++i) {
@@ -562,7 +579,7 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
     const Scratch::Mark mark = scratch.mark();
     const ColumnsClimate climate(sampler, preset, v);
     const ClimateIndex& index = of.climate();
-    const bool by_column = climate.flat && index.whole();
+    const bool by_column = climate.flat && climate.measures && index.whole();
     ClimateIndex::Near near;
     i32 last = kNoLeaf;
     for (i32 z = 0; z < width_; ++z) {
@@ -680,14 +697,14 @@ void spawn_origin(Sampler& sampler, const wg::Preset& preset, i32& x, i32& z) {
             for (u32 i = count; i != 0; --i, ++p) {
                 // Climate.Parameter.distance
                 const i64 value = values[*its++];
-                const i64 above = value - p->max, below = p->min - value;
+                const i64 above = java_sub(value, p->max), below = java_sub(p->min, value);
                 const i64 d = above > 0 ? above : std::max<i64>(below, 0);
-                of_point += d * d;
+                of_point = java_add(of_point, java_mul(d, d));
             }
             least = std::min(least, of_point);
         }
         const i64 from_origin = static_cast<i64>(block_x) * block_x + static_cast<i64>(block_z) * block_z;
-        return least * (2048ll * 2048ll) + from_origin;
+        return java_add(java_mul(least, i64{2048} * 2048), from_origin);
     };
     i32 best_x = 0, best_z = 0;
     i64 best = fitness(0, 0);
@@ -739,7 +756,7 @@ void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_
     const Scratch::Mark mark = scratch.mark();
     const ColumnsClimate climate(sampler, preset, v);
     const ClimateIndex& index = of.climate();
-    const bool by_column = climate.flat && index.whole();
+    const bool by_column = climate.flat && climate.measures && index.whole();
     ClimateIndex::Near near[16];
     if (by_column)
         for (u32 column = 0; column < 16; ++column) index.near(climate.target(column, 0), near[column]);

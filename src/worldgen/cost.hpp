@@ -51,13 +51,14 @@ class Costs {
     bool spend(u64 n);
     u64 noise(u32 id, bool one) const;
     u64 spline(u32 at);
+    u64 curves(u32 at);
     bool no(const char* what);
 
     Program program_;
     const Bounds& bounds_;
     std::span<const u32> layers_;
     std::vector<Cell> cells_;
-    std::vector<u64> splines_;  // by row: what one costs, once it is known
+    std::vector<u64> splines_, curves_;  // by row: what one costs, and how many there are in it, once that is known
     u64 spent_ = 0, most_ = 0, held_ = 0, in_caches_ = 0;
     u64 calls_ = 0;  // of all that were asked about
     const char* wrong_ = nullptr;

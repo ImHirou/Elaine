@@ -1194,7 +1194,7 @@ float biome_info_noise(double x, double z) { return biome_noises().info.get(x, z
 bool warm_enough_to_rain(u16 biome, i32 x, i32 y, i32 z, i32 sea_level) {
     // Biome.getHeightAdjustedTemperature (what getTemperature remembers of it changes nothing).
     float temperature = modified_temperature(biome, x, z);
-    const i32 snow_level = sea_level + 17;
+    const i32 snow_level = java_add(sea_level, 17);
     if (y > snow_level) {
         const float v = biome_noises().temperature.get(static_cast<double>(static_cast<float>(x) / 8.0f),
                                                        static_cast<double>(static_cast<float>(z) / 8.0f)) *
@@ -1210,7 +1210,7 @@ bool may_freeze(u16 biome, i32 max_y, i32 sea_level) {
     const wg::BiomeTemperature& b = wg::kBiomeTemperature[biome];
     const float least = b.frozen ? std::min(b.temperature, 0.2f) : b.temperature;  // (0.2: the patches of a frozen one)
     // The noise its height is moved by is within one block and minus one, eight times over: twice that is on the safe side.
-    const i32 above = std::max(max_y - (sea_level + 17), 0) + 16;
+    const i64 above = std::max<i64>(i64{max_y} - java_add(sea_level, 17), 0) + 16;
     return least - static_cast<float>(above) * 0.05f / 40.0f < 0.15f;
 }
 

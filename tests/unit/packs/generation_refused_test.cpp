@@ -286,6 +286,19 @@ TEST_F(GenerationRefused, WhatHasNoEnd) {
             (i == 0 ? R"({"type":"noise","noise":"surface","xz_scale":1,"y_scale":1})" : "\"x:d" + std::to_string(i - 1) + "\"") +
             "}");
     world(R"("x:d1099")", "more than a thousand functions one within the other", deep);
+    // (And a curve within a curve is one within the other as well: eight files of a hundred and fifty.)
+    Strings curves;
+    for (i32 file = 0; file < 8; ++file) {
+        std::string curve = R"({"coordinate":)" + (file == 0 ? "0.5" : "\"x:s" + std::to_string(file - 1) + "\"") +
+                            R"(,"points":[{"location":0,"value":1,"derivative":1}]})";
+        for (i32 i = 0; i < 150; ++i)
+            curve = R"({"coordinate":0.5,"points":[{"location":0,"derivative":0,"value":)" + curve + "}]}";
+        curves.push_back("x/worldgen/density_function/s" + std::to_string(file) + R"(.json={"type":"spline","spline":)" + curve +
+                         "}");
+    }
+    world(R"("x:s7")", "more than a thousand functions one within the other", curves);
+    curves.push_back(settings(R"("x:s5")"));
+    for (const std::string& what : wrong(curves)) ADD_FAILURE() << what.substr(0, 200);
     // Each looks for the top of the one before, eight thousand blocks down: the third would look at it half a billion times.
     std::string search = R"({"type":"noise","noise":"surface","xz_scale":1,"y_scale":1})";
     for (i32 i = 0; i < 3; ++i)

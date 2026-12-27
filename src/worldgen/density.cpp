@@ -189,10 +189,16 @@ struct Sampler::PointInput {
     Sampler& s;
     const u16* samplers;
     i32 x, y, z;
-    float* cached;  // (one that is no number is sampled again, whenever it is asked for)
+    float* cached;
+    // (Vanilla knows by a NaN that one has not been asked for, and asks again for one that is none, as often as a curve has it.
+    // Which comes to the same again, but where it matters what was asked before.)
+    u64* asked;
 
     float coordinate(u32 index) {
-        if (!std::isnan(cached[index])) return cached[index];
+        if (LIKELY(asked[index >> 6] >> (index & 63) & 1) &&
+            (LIKELY(!std::isnan(cached[index])) || s.noises().bounds().steady_by_value(samplers[index])))
+            return cached[index];
+        asked[index >> 6] |= u64{1} << (index & 63);
         return cached[index] = s.value(samplers[index], x, y, z);
     }
 };
@@ -405,8 +411,16 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
         case Op::kSpline: {
             const Scratch::Mark mark = scratch_.mark();
             float few[kFew];
-            PointInput in{*this, &wg::kSplineCoordinates[n.i0], x, y, z, n.count <= kFew ? few : scratch_.take(n.count)};
-            std::fill_n(in.cached, n.count, std::numeric_limits<float>::quiet_NaN());
+            u64 few_asked = 0;
+            const u32 words = (n.count + 63) / 64;
+            PointInput in{*this,
+                          &wg::kSplineCoordinates[n.i0],
+                          x,
+                          y,
+                          z,
+                          n.count <= kFew ? few : scratch_.take(n.count),
+                          n.count <= kFew ? &few_asked : reinterpret_cast<u64*>(scratch_.take(2 * words))};
+            if (n.count > kFew) std::fill_n(in.asked, words, u64{0});
             const float out = spline(n.list, in);
             scratch_.release(mark);
             return out;

@@ -142,16 +142,16 @@ class Functions {
         if (f.list == kNone) return;
         if (f.kind == Function::kIntervalSelect)
             for (const u32 part : choices_[f.list].functions) fn(part);
-        if (f.kind == Function::kSpline) each_coordinate(f.list, fn);
+        if (f.kind == Function::kSpline) each_coordinate(f.list, [&](u32 part, u32) { fn(part); });
     }
     // ...and the coordinates of a curve and of those in it, in the order vanilla goes through them
-    // (CubicSpline.forEachCoordinate). As often as they stand there.
+    // (CubicSpline.forEachCoordinate). As often as they stand there; fn(coordinate, how many curves lie around its own).
     template <class F>
-    void each_coordinate(u32 curve, F&& fn) const {
+    void each_coordinate(u32 curve, F&& fn, u32 within = 0) const {
         const Curve& its = curves_[curve];
-        fn(its.coordinate);
+        fn(its.coordinate, within);
         for (const Curve::Point& p : its.points)
-            if (p.curve != kNone) each_coordinate(p.curve, fn);
+            if (p.curve != kNone) each_coordinate(p.curve, fn, within + 1);
     }
 
     // Whether every function that can be reached from one comes to an end: what it is made of, through whatever is named, is not
