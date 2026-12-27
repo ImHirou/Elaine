@@ -545,6 +545,15 @@ base::Bits WorldInfo::structures_of(const DimensionRow& row) const {
     return worldgen::with_those_of_packs(structures);
 }
 
+i32 WorldInfo::spawn_height() const {
+    if (!is_flat()) return sea_level + 1;  // (world::EmptyGenerator)
+    const DimensionRow& overworld = kDimensions[kOverworldDimension];
+    const proto::gen::dimension::Type& type = type_of(overworld);
+    i64 all = 0;
+    for (const world::FlatGenerator::Layer& layer : overworld.flat ? overworld.flat->layers : layers) all += layer.height;
+    return type.min_y + static_cast<i32>(std::min<i64>(all, type.height));
+}
+
 WorldInfo::~WorldInfo() {
     for (const base::File lock : {lock_fd, players_lock_fd})
         if (lock >= 0) base::close_file(lock);
