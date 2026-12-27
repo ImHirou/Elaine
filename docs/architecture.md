@@ -5271,7 +5271,7 @@ None of it is touched unless a command runs.
   its zone's short name - on Windows that name is the system's (unverified there).
 - What no tick here moves (a mannequin) and a client would let fall by itself is flagged `NO_GRAVITY`. `/summon item` makes an item without a stack, which its first tick discards,
   as in vanilla.
-- `/debug` (who follows a run line by line has a place in it: `run::Tracer`) and `/perf`; `/test` is being written
+- `/debug` (who follows a run line by line has a place in it: `run::Tracer`) and `/perf`
   (`docs/conventions/game-tests.md`).
   (`/op`, `/ban` and `/whitelist` of somebody who is not here: `docs/conventions/access.md`, "Names".)
 
@@ -5544,5 +5544,5 @@ Roughly in dependency order:
 5. (Encryption is off the tick thread: "Reactor". What a crowd of 500 in online mode costs with it is still to be measured.)
 6. **Items**: the rest of the components (the behaviour components of a stack's own).
 7. (Blocks are done: `docs/blocks-roadmap.md`.)
-8. **Commands**: `/test`, `/debug`, `/perf`. **Data packs**: the kinds that are not read yet (`docs/conventions/data-packs.md`).
+8. **Commands**: `/debug`, `/perf`. **Data packs**: the kinds that are not read yet (`docs/conventions/data-packs.md`).
 9. Plugins (WebAssembly).

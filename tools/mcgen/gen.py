@@ -2684,6 +2684,9 @@ namespace proto::gen {
         test = json.loads(vanilla.zip.read(path))
         if test.get("type") != "minecraft:function" or not isinstance(test.get("environment"), str):
             die(f"{path}: a test instance of type {test.get('type')} - teach gen.py how it describes itself (GameTestInstance)")
+        around = json.loads(vanilla.zip.read(f"data/minecraft/test_environment/{test['environment'].split(':')[-1]}.json"))
+        if around != {"type": "minecraft:all_of", "definitions": []}:
+            die(f"{path}: its environment is {around}: server/tests/registry.cpp knows of the jar's tests that they ask for nothing")
         known = {"type", "function", "environment", "dimension", "structure", "max_ticks", "setup_ticks", "required", "rotation", "manual_only",
                  "max_attempts", "required_successes", "sky_access", "padding"}
         if set(test) - known:

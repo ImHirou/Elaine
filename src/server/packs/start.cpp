@@ -17,6 +17,7 @@
 #include "server/packs/resources.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
+#include "server/tests/registry.hpp"
 #include "world/region.hpp"
 
 namespace server::packs {
@@ -262,7 +263,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     const KeptNumbers before = kept;
     for (;;) {
         made.tables.undo();
-        made.numbers = {}, made.rows = {};
+        made.numbers = {}, made.rows = {}, made.tests.reset();
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
         made.tables.apply(made.numbers.patches());
@@ -275,6 +276,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         if (!leave_out(*files, problems, err)) return false;
     }
     made.tables.apply(made.rows.patches());
+    if (made.tests) set_tests(std::move(*made.tests));
     return true;
 }
 

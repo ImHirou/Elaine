@@ -285,7 +285,7 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
 // EnvironmentAttributes.SURFACE_SLIME_SPAWN_CHANCE: the timeline `moon`'s, by the day of its period - and nought, its
 // default, where that does not run.
 float Game::slime_surface_chance() const {
-    if (!type_of(kDimensions[dimension_]).has_moon) return 0.0f;
+    if (!moon_runs()) return 0.0f;
     const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
     const i64 at = ((total % sp::kMoonPeriod) + sp::kMoonPeriod) % sp::kMoonPeriod;
     return sp::kSurfaceSlimeChance[at / sp::kMoonDay];

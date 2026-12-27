@@ -88,6 +88,7 @@ void Text::write(Loose& l) const {
     } else if (color_ != Color::kNone) {
         w.put_string("color", kColorNames[static_cast<u32>(color_)]);
     }
+    if (bold_) w.put_byte("bold", 1);
     if (italic_) w.put_byte("italic", 1);
     if (underlined_) w.put_byte("underlined", 1);
     if (has_click_) {
