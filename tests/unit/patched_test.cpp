@@ -13,6 +13,7 @@
 #include "item/patched.hpp"
 #include "item/tool.hpp"
 #include "item/using.hpp"
+#include "proto/tags.hpp"
 #include "server/items/food.hpp"
 #include "server/mobs/pickup.hpp"
 #include "stack_bytes.hpp"
@@ -531,6 +532,30 @@ TEST(PatchedTool, ManyToolsAreNotMistakenForEachOther) {
             EXPECT_EQ(item::mining_speed(tools[i], stone), static_cast<float>(i + 1));
             EXPECT_EQ(item::mining_speed(tools[i], dirt), static_cast<float>(i + 1000));
         }
+}
+
+// Tags are read anew (/reload), and the new ones may lie where the old ones did: a tool goes by those there are.
+TEST(PatchedTool, ItsTagsAreThoseOfNow) {
+    const u32 stone = block_named("minecraft:stone"), dirt = block_named("minecraft:dirt");
+    const ItemStack stick = stack("{id:stick,components:{tool:{rules:[{blocks:\"#mineable/pickaxe\",speed:7}]}}}");
+    EXPECT_EQ(item::mining_speed(stick, stone), 7.0f);
+    EXPECT_EQ(item::mining_speed(stick, dirt), 1.0f);
+    alignas(proto::Tags) unsigned char place[sizeof(proto::Tags)];
+    u64 number = proto::tags().number();
+    EXPECT_EQ(number, 0u) << "the jar's";
+    for (const u32 block : {dirt, stone, dirt}) {
+        std::vector<proto::Tags::Registry> all(1);
+        all[0] = {"minecraft:block", {{"minecraft:mineable/pickaxe", {block}}}};
+        auto* const tags = new (place) proto::Tags(std::move(all));
+        proto::t_tags = tags;
+        EXPECT_GT(tags->number(), number);
+        number = tags->number();
+        EXPECT_EQ(item::mining_speed(stick, block), 7.0f);
+        EXPECT_EQ(item::mining_speed(stick, block == dirt ? stone : dirt), 1.0f);
+        proto::t_tags = nullptr;
+        tags->~Tags();
+    }
+    EXPECT_EQ(item::mining_speed(stick, stone), 7.0f);
 }
 
 // ---------------------------------------------------------------------------- damage_resistant

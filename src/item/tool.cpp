@@ -35,10 +35,10 @@ const mining::Tool& own_tool(const ItemStack& stack) { return mining::kTools[sta
 // two to make, and six kilobytes: so many are kept as there are places, each found by what the patch says - which is the same of
 // a tool that has worn, though its patch is another with every block.
 struct Flat {
-    std::vector<u8> value;              // the component it was made of...
-    const proto::Tags* tags = nullptr;  // ...with these tags
-    float speed[mining::kBlocks];       // Tool.getMiningSpeed
-    u8 correct[mining::kBlocks];        // Tool.isCorrectForDrops
+    std::vector<u8> value;         // the component it was made of...
+    u64 tags = 0;                  // ...with these tags: their number
+    float speed[mining::kBlocks];  // Tool.getMiningSpeed
+    u8 correct[mining::kBlocks];   // Tool.isCorrectForDrops
     i32 damage_per_block = 0;
     bool destroys_in_creative = false;
 
@@ -46,7 +46,7 @@ struct Flat {
 };
 void Flat::make(std::span<const u8> of) {
     value.assign(of.begin(), of.end());
-    tags = &proto::tags();
+    tags = proto::tags().number();
     constexpr u8 kUnsaid = 2;
     std::fill(std::begin(speed), std::end(speed), 0.0f);  // (a rule's is over nought)
     std::fill(std::begin(correct), std::end(correct), kUnsaid);
@@ -56,7 +56,7 @@ void Flat::make(std::span<const u8> of) {
         named.clear();
         std::span<const u32> blocks;
         if (const u32 n = in.varint(); n == 0) {
-            if (const proto::Tags::Tag* const tag = tags->find("minecraft:block", in.str(~0u))) blocks = tag->members;
+            if (const proto::Tags::Tag* const tag = proto::tags().find("minecraft:block", in.str(~0u))) blocks = tag->members;
         } else {
             for (u32 i = 1; i < n && in.ok; ++i) named.push_back(in.varint());
             blocks = named;
@@ -87,7 +87,7 @@ const Flat& flat(std::span<const u8> value) {
     for (const u8 b : value.first(end)) h = _mm_crc32_u8(h, b);
     for (const u8 b : value.last(end)) h = _mm_crc32_u8(h, b);
     std::unique_ptr<Flat>& at = kept[h % kFlatTools];
-    if (LIKELY(at && at->tags == &proto::tags() && at->value.size() == value.size() &&
+    if (LIKELY(at && at->tags == proto::tags().number() && at->value.size() == value.size() &&
                std::memcmp(at->value.data(), value.data(), value.size()) == 0))
         return *at;
     if (!at) at = std::make_unique<Flat>();

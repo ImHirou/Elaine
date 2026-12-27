@@ -44,6 +44,10 @@ class Tags {
     // (RegistrySynchronization.networkSafeRegistries), those that have tags.
     std::span<const u8> body() const { return body_; }
 
+    // Which set of tags this is: another number for each that was ever made, 0 for the jar's. What somebody works out of tags and
+    // keeps goes by it - not by where they lie: the next set may lie where the last one did.
+    u64 number() const { return number_; }
+
     static const Tags& of_the_jar();
 
   private:
@@ -52,6 +56,7 @@ class Tags {
     std::vector<Registry> all_;
     std::vector<u8> made_;  // the body, but for the jar's, which is in the program
     std::span<const u8> body_;
+    u64 number_ = 0;
 };
 
 // This thread's: null is the jar's. Whoever sets it keeps the tags for as long as the thread may ask.
