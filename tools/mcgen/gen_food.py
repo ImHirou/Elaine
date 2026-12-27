@@ -146,7 +146,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             # UseCooldown of what is not consumed - a pearl, a charge of wind: what Item.use leaves when it did
             # something (ItemStack.applyAfterUseComponentSideEffects).
             if (wait := components.get("minecraft:use_cooldown")) is not None:
-                if set(wait) - {"seconds"}:                            # (cooldown_group: the item's own id)
+                if set(wait) - {"seconds"} or f32(wait["seconds"]) * 20.0 < 1:   # (cooldown_group: the item's own id)
                     die(f"{name}: a use_cooldown the table has no column for: {wait}")
                 cooldowns.append((item_ids[name], int(f32(f32(wait["seconds"]) * 20.0)), name))
             if (food := components.get("minecraft:food")) is not None:
@@ -194,7 +194,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             remainder = item_ids[left["id"]]
         cooldown = 0
         if (wait := components.get("minecraft:use_cooldown")) is not None:
-            if set(wait) - {"seconds"}:                                # (cooldown_group: the item's own id)
+            if set(wait) - {"seconds"} or f32(wait["seconds"]) * 20.0 < 1:       # (cooldown_group: the item's own id)
                 die(f"{name}: a use_cooldown the table has no column for: {wait}")
             cooldown = int(f32(f32(wait["seconds"]) * 20.0))           # "(int) (seconds * 20.0f)"
         if set(components.get("minecraft:use_effects", {})) - set():

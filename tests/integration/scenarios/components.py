@@ -223,3 +223,50 @@ def components_what_burns_and_what_does_not(srv: Server):
         run_command(a, "damage Bob 2 minecraft:cactus")
         settle(a, b, ticks=12)
         assert b.slots[6][2].get("kDamage", 0) == worn, (says, b.slots[6])
+
+
+@test(gamemode="survival")
+def components_what_is_used_is_waited_for(srv: Server):
+    """`use_cooldown` of a stack's own, behind every use that is over as it is done. A stone that is had at once has its group wait - its
+    client is told of the group by its name, for how long, and when it is over -, and another item of the same group is not used till
+    then; a group that goes by an item's name is that item's: a pearl waits for a stick. A snowball that is thrown waits as long as it says, one
+    that is worn too, and what was taken away of a pearl lets it be thrown at once."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "player_position"}
+    seq = [70]
+
+    def uses(what: str | None = None, slot: int = 0) -> int:
+        """He uses what he is given there, or has: how many fewer there are."""
+        if what:
+            _bob_gets(a, b, what, slot)
+        else:
+            b.send("set_carried_item", struct.pack(">h", slot))
+        had = b.slots[36 + slot][1]
+        seq[0] += 1
+        use(b, seq[0], 0.0, -90.0)
+        settle(a, b, ticks=2)
+        return had - (b.slots[36 + slot][1] if b.slots[36 + slot] else 0)
+    had_at_once = "consumable={consume_seconds:0}"
+    assert uses(f"stone[{had_at_once},use_cooldown={{seconds:2,cooldown_group:'my:group'}}] 5") == 1
+    assert b.cooldowns == [("my:group", 40)], b.cooldowns
+    assert uses() == 0 and uses(f"dirt[{had_at_once},use_cooldown={{seconds:1,cooldown_group:'my:group'}}] 5", 1) == 0, "of the same group"
+    assert uses(f"dirt[{had_at_once}] 5", 2) == 1, "of none"
+    for _ in range(60):
+        if len(b.cooldowns) == 2:
+            break
+        settle(a, b, ticks=1)
+    assert b.cooldowns[1:] == [("my:group", 0)], b.cooldowns
+    assert uses(slot=1) == 1 and b.cooldowns[2:] == [("my:group", 20)], b.cooldowns
+    # ---- the group of an item
+    mark = len(b.cooldowns)
+    assert uses(f"stick[{had_at_once},use_cooldown={{seconds:60,cooldown_group:ender_pearl}}] 5", 3) == 1
+    assert b.cooldowns[mark:][-1] == ("minecraft:ender_pearl", 1200) and uses("ender_pearl 4", 4) == 0, b.cooldowns
+    # ---- thrown, and worn
+    assert uses("snowball[use_cooldown={seconds:60}] 4", 5) == 1 and b.cooldowns[-1] == ("minecraft:snowball", 1200), b.cooldowns
+    assert uses() == 0 and uses("snowball 4", 6) == 0, "every snowball waits"
+    _bob_gets(a, b, "diamond[equippable={slot:head},use_cooldown={seconds:60}]", 7)
+    use(b, 200, 0.0, -90.0)
+    settle(a, b)
+    assert b.slots[5] and b.cooldowns[-1] == ("minecraft:diamond", 1200), (b.slots[5], b.cooldowns)
+    told = len(b.cooldowns)
+    assert uses("wind_charge[!use_cooldown] 4", 8) == 1 and uses(slot=8) == 1 and len(b.cooldowns) == told, b.cooldowns

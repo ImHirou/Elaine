@@ -163,14 +163,33 @@ ItemStack remainder_of(const ItemStack& stack) {
     return stack_of({0, item, count, {in.p, in.end}});
 }
 
-u32 use_cooldown(const ItemStack& stack) {
-    if (stack.empty() ||
-        (stack.has_patch() && patches().find(stack.patch(), component::kUseCooldown).state == Patches::State::kRemoved))
-        return 0;
-    if (const gf::Edible& row = gf::kEdibles[gf::kEdibleOf[stack.item()]]; row.ticks != 0) return row.cooldown;
+i32 use_cooldown(const ItemStack& stack) {
+    if (stack.empty()) return kNoCooldown;
+    if (UNLIKELY(stack.has_patch())) {
+        const Patches::Found f = patches().find(stack.patch(), component::kUseCooldown);
+        if (f.state == Patches::State::kSet) return proto::java_int(static_cast<double>(proto::Reader(f.value).f32() * 20.0f));
+        if (f.state == Patches::State::kRemoved) return kNoCooldown;
+    }
+    // (None of the jar's is less than a tick: gen_food's nought is none.)
+    if (const gf::Edible& row = gf::kEdibles[gf::kEdibleOf[stack.item()]]; row.ticks != 0)
+        return row.cooldown ? i32{row.cooldown} : kNoCooldown;
     for (u32 i = 0; i < gf::kUseCooldownCount; ++i)
         if (gf::kUseCooldowns[i].item == stack.item()) return gf::kUseCooldowns[i].ticks;
-    return 0;
+    return kNoCooldown;
+}
+
+CooldownGroup cooldown_group(const ItemStack& stack) {
+    CooldownGroup g{stack.item(), {}};
+    if (LIKELY(!stack.has_patch())) return g;
+    const Patches::Found f = patches().find(stack.patch(), component::kUseCooldown);
+    if (f.state != Patches::State::kSet) return g;
+    proto::Reader in(f.value);
+    in.f32();
+    if (!in.u8v()) return g;
+    const std::string_view name = in.str(~0u);
+    // (A group that goes by an item's name is that item's.)
+    if (const u32 item = world::find_item(name); item != world::kNoId) return {item, {}};
+    return {0, name};
 }
 
 namespace {

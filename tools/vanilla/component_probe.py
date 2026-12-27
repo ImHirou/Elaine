@@ -595,6 +595,13 @@ def acting_cases() -> list[tuple]:
     add("tool: a block there is not", "kTool", tool(varint(2) + varint(60000) + b"\x00\x00"))
     add("tool: a tag there is not", "kTool", tool(varint(0) + utf8("minecraft:no_such_tag") + b"\x00\x00"))
     add("tool: it mends", "kTool", tool(wears=0xFFFFFFFF))
+    # ---- use_cooldown: seconds, a group
+    add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
+    add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))
+    add("use cooldown: for ever", "kUseCooldown", f32(3.4028234663852886e38) + b"\x00")
+    add("use cooldown: what a pearl says anyway", "kUseCooldown", f32(1.0) + b"\x00", "kEnderPearl")
+    add("use cooldown: nought", "kUseCooldown", f32(0.0) + b"\x00")
+    add("use cooldown: a group of no name", "kUseCooldown", f32(1.0) + b"\x01" + utf8("No Name"))
     # ---- damage_resistant: a set of damage types
     add("damage resistant: a tag", "kDamageResistant", varint(0) + utf8("minecraft:is_fire"))
     add("damage resistant: two", "kDamageResistant", varint(3) + varint(mc.DAMAGE_TYPE["minecraft:fall"]) + varint(mc.DAMAGE_TYPE["minecraft:lava"]))

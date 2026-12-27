@@ -266,6 +266,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
               "kFood": {"nutrition": 4, "saturation": mc.Float(2.5), "can_always_eat": True},
               "kUseRemainder": {"id": "minecraft:diamond_sword", "components": {"minecraft:damage": 7}}}),
             ("a stone that does not burn", "kStone", {"kDamageResistant": varint(0) + utf8("minecraft:is_fire")}, {"kDamageResistant": {"types": "#minecraft:is_fire"}}),
+            ("a stone to be waited for", "kStone", {"kUseCooldown": f32(1.5) + b"\x01" + utf8("probe:group")},
+             {"kUseCooldown": {"seconds": mc.Float(1.5), "cooldown_group": "probe:group"}}),
             ("a stick that mines", "kStick", {
                 "kTool": varint(2) + varint(0) + utf8("minecraft:mineable/pickaxe") + b"\x01" + f32(8.0) + b"\x01\x01" + varint(2) + varint(1) + b"\x00\x01\x00" + f32(2.0) + varint(3) + b"\x00"},
              {"kTool": {"rules": [{"blocks": "#minecraft:mineable/pickaxe", "speed": mc.Float(8.0), "correct_for_drops": True},

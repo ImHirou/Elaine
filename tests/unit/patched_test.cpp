@@ -566,4 +566,41 @@ TEST(PatchedResistance, ByATagByAListAndByNothing) {
             {dmg::kExplosion, dmg::kPlayerExplosion});
 }
 
+// ---------------------------------------------------------------------------- use_cooldown
+
+TEST(PatchedCooldown, HowLongAndOfWhichGroup) {
+    const Bytes alone = f32(1.5f) + Bytes{0}, shared = f32(0.001f) + Bytes{1} + str("my:group");
+    expect_kept(comp::kUseCooldown, alone, alone);
+    expect_kept(comp::kUseCooldown, shared, shared);
+    for (const float seconds : {0.0f, -1.0f, kNaN, kInf})
+        EXPECT_EQ(kept(comp::kUseCooldown, f32(seconds) + Bytes{0}).verdict, Verdict::kMalformed) << seconds;
+    EXPECT_EQ(kept(comp::kUseCooldown, f32(1.0f) + Bytes{1} + str("No Name")).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kUseCooldown, f32(1.0f)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kUseCooldown, "{seconds:2}"), "{seconds:2.0f}");
+    EXPECT_EQ(through(comp::kUseCooldown, "{seconds:2,cooldown_group:pearls}"),
+              "{cooldown_group:\"minecraft:pearls\",seconds:2.0f}");
+    for (const char* wrong : {"{}", "{seconds:0}", "{seconds:x}", "{seconds:1,cooldown_group:\"A B\"}", "3"})
+        EXPECT_EQ(through(comp::kUseCooldown, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kUseCooldown, "{seconds:1.5f,cooldown_group:\"my:group\"}"), 0xbe50cf44u);
+
+    // "(int) (seconds * 20.0f)": of a stack that says it, whatever is made of the item.
+    EXPECT_EQ(item::use_cooldown(stack("{id:stone,components:{use_cooldown:{seconds:1.5f}}}")), 30);
+    EXPECT_EQ(item::use_cooldown(stack("{id:ender_pearl,components:{use_cooldown:{seconds:0.01f}}}")), 0);
+    EXPECT_EQ(item::use_cooldown(stack("{id:ender_pearl,components:{use_cooldown:{seconds:3e38f}}}")), INT32_MAX);
+    EXPECT_EQ(item::use_cooldown(stack("{id:ender_pearl,components:{\"!use_cooldown\":{}}}")), item::kNoCooldown);
+    EXPECT_EQ(item::use_cooldown(stack("{id:ender_pearl,components:{damage:1}}")), 20);
+    EXPECT_EQ(item::use_cooldown(ItemStack(it::kStone, 1)), item::kNoCooldown);
+    EXPECT_EQ(item::use_cooldown(ItemStack()), item::kNoCooldown);
+    // ItemCooldowns.getCooldownGroup: the item, or what the stack says - which may be another item's.
+    const ItemStack shares = stack("{id:stone,components:{use_cooldown:{seconds:1f,cooldown_group:\"my:group\"}}}"),
+                    pearly = stack("{id:stone,components:{use_cooldown:{seconds:1f,cooldown_group:\"ender_pearl\"}}}"),
+                    plain = stack("{id:stone,components:{use_cooldown:{seconds:1f}}}");
+    EXPECT_EQ(item::cooldown_group(shares).id(), "my:group");
+    EXPECT_EQ(item::cooldown_group(pearly).item, it::kEnderPearl);
+    EXPECT_EQ(item::cooldown_group(pearly).id(), "minecraft:ender_pearl");
+    EXPECT_TRUE(item::cooldown_group(pearly).name.empty());
+    EXPECT_EQ(item::cooldown_group(plain).id(), "minecraft:stone");
+    EXPECT_EQ(item::cooldown_group(ItemStack(it::kEnderPearl, 1)).id(), "minecraft:ender_pearl");
+}
+
 }  // namespace

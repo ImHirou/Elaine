@@ -516,13 +516,17 @@ class Game {
             float damage = 0;
             u8 at = 0;
         } spin;
-        // ItemCooldowns: the items it may not use yet, and for how many more of its own counts of them (a group is its
-        // item here). What is left and not a tick to end at: the count comes at the end of the player's tick, so what
-        // it finishes within one is counted a first time in the same.
+        // ItemCooldowns: the groups of items it may not use yet (item::cooldown_group: an item, or a name), and for how many more
+        // of its own counts of them. What is left and not a tick to end at: the count comes at the end of the player's tick, so
+        // what it finishes within one is counted a first time in the same.
         struct Cooldown {
             u16 item;
-            u32 left;
+            i32 left;           // none of one that is over with the next count, and keeps nothing from being used
+            std::string group;  // ...its name, where it is no item's
         };
+        // A stack says what its group is called and how long that waits, up to three years: whoever makes them up has so many,
+        // and one more ends the one that is over soonest.
+        static constexpr usize kMostCooldowns = 64;
         std::vector<Cooldown> cooldowns;
         // Player.fishing: the hook it has out (Game::hook_of), 0 for none. One of another dimension, and one that left with its
         // chunk, are nobody here, and it has them out all the same (Game::let_go_of_hook).
@@ -3669,7 +3673,8 @@ class Game {
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
-    void add_cooldown(u32 pi, u32 item, u32 ticks);
+    void add_cooldown(u32 pi, const ItemStack& stack, i32 ticks);
+    void end_cooldown(u32 pi, usize at);
     // Consumable.startConsuming, by who may eat it: begun on - or, of what takes no time, had: which is paid for as so many times
     // the bytes of its components, for there is no end to how often it is done in a tick.
     static constexpr u64 kHadAtOnce = 16;

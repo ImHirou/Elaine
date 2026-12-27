@@ -120,8 +120,18 @@ void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
 ItemStack suspicious_stew(std::span<const u8> value);
 // OminousBottleAmplifier.value.
 u32 ominous_amplifier(const ItemStack& stack);
-// UseCooldown.ticks(): how long it is before the next of these is used, after one was; 0: it has none.
-u32 use_cooldown(const ItemStack& stack);
+// UseCooldown.ticks() - "(int) (seconds * 20.0f)" -: how long it is before the next of these is used, after one was. kNoCooldown:
+// it has no USE_COOLDOWN (one of nought is one: it is told of, and over with the next tick).
+inline constexpr i32 kNoCooldown = -1;
+i32 use_cooldown(const ItemStack& stack);
+// ItemCooldowns.getCooldownGroup: what cannot be used for as long. As a rule the item (`name` is empty); the name of a group
+// where a patch says one that is no item's. (It lies in the patch.)
+struct CooldownGroup {
+    u32 item = 0;
+    std::string_view name;
+    std::string_view id() const { return name.empty() ? world::item_name(item) : name; }
+};
+CooldownGroup cooldown_group(const ItemStack& stack);
 // DeathProtection.deathEffects of a stack that has the component, in their order; false: it has none.
 bool death_protection(const ItemStack& stack, ConsumeEffects& effects);
 inline std::span<const EffectInstance> instances_of(const proto::gen::food::Consumed& c) {

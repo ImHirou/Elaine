@@ -620,6 +620,12 @@ Verdict t_equippable(Reader& in, Out& out) {
     return t_sound_event(in, out);
 }
 
+// UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
+Verdict t_use_cooldown(Reader& in, Out& out) {
+    if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
+    return t_optional(in, out, [&] { return t_identifier(in, out); });
+}
+
 // Tool.STREAM_CODEC: the rules - Tool.Rule: the blocks it is for, perhaps a speed (P POSITIVE_FLOAT), perhaps whether they
 // drop -, the speed of what no rule names (P FLOAT: any), what a block wears it by (P NON_NEGATIVE_INT), and whether who has
 // everything breaks blocks with it.
@@ -1072,6 +1078,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kUseRemainder: return t_template(in, out);  // UseRemainder.STREAM_CODEC: a template and nothing else
         case component::kEquippable: return t_equippable(in, out);
         case component::kTool: return t_tool(in, out);
+        case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);
         case component::kOminousBottleAmplifier: return t_int_range(in, out, 0, 4);  // P intRange(0, 4)
         case component::kMapId: return t_varint(in, out);                            // P INT, N VAR_INT

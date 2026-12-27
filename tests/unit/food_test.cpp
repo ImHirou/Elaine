@@ -179,7 +179,7 @@ TEST(Food, WhatIsEatenIsTheItemsOwnComponents) {
     const auto left = [](u32 item) { return item::remainder_of(item::ItemStack(item, 1)).item(); };
     const auto wait = [](u32 item) { return item::use_cooldown(item::ItemStack(item, 1)); };
     EXPECT_EQ(left(it::kApple), 0u);
-    EXPECT_EQ(wait(it::kApple), 0u);
+    EXPECT_EQ(wait(it::kApple), item::kNoCooldown);
     EXPECT_EQ(of(it::kDriedKelp).ticks, 16);  // consume_seconds 0.8
     const item::Edible honey = of(it::kHoneyBottle);
     EXPECT_EQ(honey.ticks, 40);
@@ -193,9 +193,9 @@ TEST(Food, WhatIsEatenIsTheItemsOwnComponents) {
     const item::Edible chorus = of(it::kChorusFruit);
     EXPECT_TRUE(chorus.always);
     EXPECT_FALSE(chorus.effects.empty());
-    EXPECT_EQ(wait(it::kChorusFruit), 20u);
-    EXPECT_EQ(wait(it::kEnderPearl), 20u);  // (of what is not eaten, too)
-    EXPECT_EQ(wait(it::kWindCharge), 10u);
+    EXPECT_EQ(wait(it::kChorusFruit), 20);
+    EXPECT_EQ(wait(it::kEnderPearl), 20);  // (of what is not eaten, too)
+    EXPECT_EQ(wait(it::kWindCharge), 10);
     const item::Edible milk = of(it::kMilkBucket);  // consumed, and no food
     EXPECT_TRUE(milk.consumed() && milk.drink);
     EXPECT_FALSE(milk.food);

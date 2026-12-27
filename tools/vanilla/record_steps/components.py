@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited"}
 
 
 class Bench:
@@ -283,6 +283,45 @@ def burnt(p) -> list:
     return out
 
 
+def waited(p) -> list:
+    out: list = []
+    h = Bench(p)
+    at_once = "consumable={consume_seconds:0}"
+    for name, what, ticks in (
+            ("a stone", f"stone[{at_once},use_cooldown={{seconds:0.5}}] 9", 1), ("...again, in five ticks", "", 5), ("...and in ten", "", 10), ("...and then", "", 1),
+            ("of a group", f"stick[{at_once},use_cooldown={{seconds:5,cooldown_group:'probe:group'}}] 9", 1), ("another of the group", f"dirt[{at_once},use_cooldown={{seconds:1,cooldown_group:'probe:group'}}] 9", 1),
+            ("one that says no group", f"dirt[{at_once}] 9", 1), ("for a pearl", f"dirt[{at_once},use_cooldown={{seconds:5,cooldown_group:ender_pearl}}] 9", 1), ("the pearl", "ender_pearl 4", 1),
+            ("less than a tick", f"coal[{at_once},use_cooldown={{seconds:0.01}}] 9", 3), ("for ever", f"clay[{at_once},use_cooldown={{seconds:3e38}}] 9", 3), ("...again", "", 3),
+            ("three years", f"flint[{at_once},use_cooldown={{seconds:107000000}}] 9", 3), ("...again", "", 3),
+            ("eaten in a while", "apple[consumable={consume_seconds:0.2},food={nutrition:1,saturation:1,can_always_eat:true},use_cooldown={seconds:0.5}] 9", 20),
+            ("a snowball", "snowball[use_cooldown={seconds:0.5}] 9", 1), ("a second", "", 12), ("a third", "", 1), ("a pearl with none", "ender_pearl[!use_cooldown] 9", 1),
+            ("a hat", "diamond[equippable={slot:head},use_cooldown={seconds:0.5}]", 12), ("a horn", "goat_horn[instrument=ponder_goat_horn,use_cooldown={seconds:0.5,cooldown_group:'probe:horn'}]", 3),
+            ("a book", "written_book[written_book_content={title:x,author:y,pages:[]},use_cooldown={seconds:0.5}]", 12),
+            ("a bucket", "milk_bucket[use_cooldown={seconds:0.5}]", 45), ("a bow with nothing to shoot", "bow[use_cooldown={seconds:0.5}]", 12)):
+        if what:
+            h.hold(what)
+        named = name
+        while named in {n for n, _ in out}:
+            named += " (again)"
+        facts = h.facts(h.use, ticks)
+        facts.pop("moved")                  # (a pearl comes down when it does)
+        facts.pop("health")
+        out.append((named, facts))
+        h.let_go()
+        p.run(1)
+    # Used on a block: placed; and what a shield's holder waits for that an axe put down is a cooldown of the shield's group.
+    x, y, z = p.at(1, 0, 0)
+    h.hold("stone[use_cooldown={seconds:0.5}] 9")
+    for name in ("placed", "placed again, at once"):
+        out.append((name, h.facts(lambda: h.use_on((x, y - 1, z)), 1)))
+        p.console(f"setblock {x} {y} {z} air")
+    p.run(12)
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

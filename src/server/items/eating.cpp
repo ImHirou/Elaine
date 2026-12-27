@@ -52,20 +52,37 @@ using entity::living_flag::kOffHand, entity::living_flag::kUsingItem;
 
 }  // namespace
 
-// ItemCooldowns.isOnCooldown, of the stack's group - its item's own id: no use_cooldown names another.
+// ItemCooldowns.isOnCooldown: "getCooldownPercent(item, 0.0f) > 0.0f", of the stack's group.
 bool Game::on_cooldown(const Player& p, const ItemStack& stack) const {
+    if (LIKELY(p.cooldowns.empty())) return false;
+    const item::CooldownGroup g = item::cooldown_group(stack);
     for (const Player::Cooldown& c : p.cooldowns)
-        if (c.item == stack.item()) return true;
+        if (c.item == g.item && c.group == g.name) return c.left > 0;
     return false;
 }
 
-// ItemCooldowns.addCooldown(stack, ticks) - "cooldowns.put(group, ...)", the group being the item - and its
+// ItemCooldowns.addCooldown(stack, ticks) - "cooldowns.put(group, new CooldownInstance(tickCount, tickCount + time))" - and its
 // client is told (ServerItemCooldowns.onCooldownStarted).
-void Game::add_cooldown(u32 pi, u32 item, u32 ticks) {
+void Game::add_cooldown(u32 pi, const ItemStack& stack, i32 ticks) {
     Player& p = players_[pi];
-    std::erase_if(p.cooldowns, [&](const Player::Cooldown& c) { return c.item == item; });
-    p.cooldowns.push_back({static_cast<u16>(item), ticks});
-    send(pi, cb::Cooldown{world::item_name(item), ticks});
+    const item::CooldownGroup g = item::cooldown_group(stack);
+    std::erase_if(p.cooldowns, [&](const Player::Cooldown& c) { return c.item == g.item && c.group == g.name; });
+    if (UNLIKELY(p.cooldowns.size() >= Player::kMostCooldowns))
+        end_cooldown(
+            pi, static_cast<usize>(std::ranges::min_element(p.cooldowns, {}, &Player::Cooldown::left) - p.cooldowns.begin()));
+    // (An end past the last int there is lies behind now, as Java adds: "(float) endTime - ((float) tickCount + a)" is less than
+    // nothing, and it is over with the next count.)
+    const bool past = java_add(static_cast<i32>(p.ticks), ticks) < 0;
+    p.cooldowns.push_back({static_cast<u16>(g.item), past ? 0 : ticks, std::string(g.name)});
+    send(pi, cb::Cooldown{g.id(), static_cast<u32>(ticks)});
+}
+
+// ServerItemCooldowns.onCooldownEnded: its client is told that this one is over.
+void Game::end_cooldown(u32 pi, usize at) {
+    Player& p = players_[pi];
+    const Player::Cooldown c = std::move(p.cooldowns[at]);
+    p.cooldowns.erase(p.cooldowns.begin() + static_cast<std::ptrdiff_t>(at));
+    send(pi, cb::Cooldown{c.group.empty() ? world::item_name(c.item) : std::string_view(c.group), 0});
 }
 
 // Consumable.startConsuming: who may eat it (Player.canEat: whom nothing hurts, what can always
@@ -105,7 +122,7 @@ void Game::after_use(u32 pi, const ItemStack& before, u32 hand) {
             touch_inventory(pi);
         }
     }
-    if (const u32 ticks = item::use_cooldown(before)) add_cooldown(pi, before.item(), ticks);
+    if (const i32 ticks = item::use_cooldown(before); ticks != item::kNoCooldown) add_cooldown(pi, before, ticks);
 }
 
 // LivingEntity.startUsingItem.
@@ -255,16 +272,12 @@ void Game::tick_use(u32 pi) {
 // that ended in this very tick - behind which this comes - in the nineteenth.
 void Game::tick_cooldowns(u32 pi) {
     Player& p = players_[pi];
-    usize kept = 0;
-    for (usize i = 0; i < p.cooldowns.size(); ++i) {
-        const Player::Cooldown c = p.cooldowns[i];
-        if (c.left > 1) {
-            p.cooldowns[kept++] = {c.item, c.left - 1};
-        } else {  // ServerItemCooldowns.onCooldownEnded
-            send(pi, cb::Cooldown{world::item_name(c.item), 0});
-        }
+    for (usize i = 0; i < p.cooldowns.size();) {
+        if (p.cooldowns[i].left > 1)
+            --p.cooldowns[i++].left;
+        else
+            end_cooldown(pi, i);
     }
-    p.cooldowns.resize(kept);
 }
 
 // ServerPlayer.completeUsingItem -> ItemStack.finishUsingItem: its time is up, and its client is told. A spyglass is heard, what

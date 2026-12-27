@@ -1373,8 +1373,8 @@ struct ChangeDifficulty {
     u8* encode(u8* p) const { return put_u8(put_varint(p, difficulty), locked); }
 };
 
-// cooldown (ClientboundCooldownPacket): the items of a cooldown group - an item's id, unless its
-// use_cooldown names another - are not to be used for so many ticks.
+// cooldown (ClientboundCooldownPacket): what is of this cooldown group - as a rule an item's id, else what a stack's use_cooldown
+// calls it - is not to be used for so many ticks; nought ends it.
 struct Cooldown {
     static constexpr u32 kId = ids::play::cb::kCooldown;
     std::string_view group;

@@ -734,11 +734,10 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         const float seconds = disables_blocking(direct);
         const float cooldown = seconds * b->disable_cooldown_scale;
         if (seconds > 0.0f && cooldown > 0.0f) {
-            const u32 ticks = static_cast<u32>(std::lround(cooldown * 20.0f));
-            const u16 what = static_cast<u16>(equipment(pi, slot).item());
+            const i32 ticks = static_cast<i32>(std::lround(cooldown * 20.0f));
             if (ticks > 0 && !equipment(pi, slot).empty()) {
                 // ItemCooldowns.addCooldown, LivingEntity.stopUsingItem, and the sound of it
-                add_cooldown(pi, what, ticks);
+                add_cooldown(pi, equipment(pi, slot), ticks);
                 stop_using(pi);
                 if (b->disabled_sound != item::combat::kNoSound)
                     play_sound(b->disabled_sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.8f,

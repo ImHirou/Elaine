@@ -1214,6 +1214,17 @@ Verdict from(u32 type, Tag t, Out& out) {
             }
             return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
         }
+        case component::kUseCooldown: {
+            float seconds;
+            std::string group;
+            if (t.type != nbt::kCompound || !as_float(t.get("seconds"), seconds)) return kBad;
+            const Tag shared = t.get("cooldown_group");
+            if (shared && !as_identifier(shared, group)) return kBad;
+            out.be32(std::bit_cast<u32>(seconds));
+            out.u8v(static_cast<bool>(shared));
+            if (shared) out.str(group);
+            return kOk;
+        }
         case component::kDamageResistant:  // {types: a HolderSet}
             return t.type == nbt::kCompound ? holders_from(t.get("types"), out, find_in(reg::damage_type::names())) : kBad;
         case component::kTool: {
@@ -1746,6 +1757,12 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
+        case component::kUseCooldown:
+            w.begin_compound(name);
+            w.put_float("seconds", in.f32());
+            if (in.u8v()) w.put_string("cooldown_group", take_str(in));
+            w.end_compound();
+            break;
         case component::kDamageResistant:
             w.begin_compound(name);
             holders_to(in, w, "types", named_in(reg::damage_type::names()));
