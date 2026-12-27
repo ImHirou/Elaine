@@ -645,6 +645,23 @@ TEST(TallWorld, AChunkIsReadToTheHeightOfItsWorld) {
         Chunk& r = back.made->chunk;
         EXPECT_FALSE(r.dirty) << "nothing of it has changed: its file has all of it until something does";
         const i32 highest = is.min_y + static_cast<i32>(is.sections) * 16 - 1;
+        // ...and is written with others in it as it was: back in a world as high as its own, all of it is there.
+        ASSERT_EQ(back.made->other_height != nullptr, bottom < is.min_y || top > highest);
+        if (back.made->other_height) {
+            const std::vector<u8> cow = {7, 1, 2, 3, 4};
+            for (const std::span<const u8> who : {std::span<const u8>(cow), std::span<const u8>()}) {
+                base::ByteBuf again;
+                encode_other_height(*back.made->other_height, who, again);
+                const Kept whole(again, w.dim.layout());
+                ASSERT_TRUE(whole.ok);
+                EXPECT_FALSE(whole.made->other_height);
+                EXPECT_TRUE(std::ranges::equal(whole.made->parts.entities, who));
+                EXPECT_EQ(whole.made->chunk.post_process.len, 12u);
+                EXPECT_EQ(whole.made->parts.ticks.size(), ticks.len);
+                for (i32 y = bottom; y <= top; y += 16)
+                    ASSERT_TRUE(whole.blocks(y) == blocks_of(c.sections[static_cast<u32>(y - bottom) / 16])) << y;
+            }
+        }
         const auto stays = [&](i32 y) { return y >= is.min_y && y <= highest; };
         for (i32 y = is.min_y; y <= highest; y += 16) {
             const u32 si = static_cast<u32>((y - bottom) >> 4);

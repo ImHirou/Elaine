@@ -368,6 +368,20 @@ void encode_kept(const Chunk& c, base::ByteBuf& out) {
     out.commit(p + 38 + c.keep.len);
 }
 
+void encode_other_height(const OtherHeight& was, std::span<const u8> entities, base::ByteBuf& out) {
+    const u8* const from = was.bytes.data();
+    const usize behind = was.entities_at + 4 + load_le<u32>(from + was.entities_at);
+    u8* p = out.reserve(was.bytes.size() + entities.size());
+    std::memcpy(p, from, was.entities_at);
+    p += was.entities_at;
+    store_le<u32>(p, static_cast<u32>(entities.size()));
+    p += 4;
+    if (!entities.empty()) std::memcpy(p, entities.data(), entities.size());
+    p += entities.size();
+    std::memcpy(p, from + behind, was.bytes.size() - behind);
+    out.commit(p + (was.bytes.size() - behind));
+}
+
 void* LoadedChunk::room(usize bytes) {
     void* p = std::malloc(bytes);
     if (UNLIKELY(!p)) std::abort();
@@ -528,6 +542,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
     }
     if (!blob.empty()) {
         out.parts.block_entities = copy_into(out.arena, in.bytes());
+        const usize entities_at = static_cast<usize>(in.p - blob.data());
         out.parts.entities = copy_into(out.arena, in.bytes());
         const std::span<const u8> keep = copy_into(out.arena, in.bytes());
         c.keep = {static_cast<u32>(keep.size()), const_cast<u8*>(keep.data())};
@@ -561,6 +576,8 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
             !ticks_valid(out.parts.fluid_ticks, kFluidTickTypes, its.sections * 16))
             return fail("scheduled ticks that are none");
         if (UNLIKELY(moved)) {
+            if (terrain && (its.up < 0 || its.up + static_cast<i32>(its.sections) > static_cast<i32>(l.sections)))
+                out.other_height = std::make_unique<OtherHeight>(std::vector<u8>(blob.begin(), blob.end()), entities_at);
             if (terrain) move_marks(c.post_process, its, l);
             move_ticks(out.parts.ticks, its, l, out.arena);
             move_ticks(out.parts.fluid_ticks, its, l, out.arena);
