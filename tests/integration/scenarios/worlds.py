@@ -67,7 +67,7 @@ def _worlds_goes(c: Client, where: str, x: float, y: float, z: float) -> dict:
     c.send("chat_command", mc.mc_str(f"execute in {where} run tp @s {x} {y} {z}"))
     puts = _worlds_there(c, where, since)
     assert puts[-1]["pos"] == (x, y, z), puts
-    settle(c, ticks=2)
+    collect(c, ticks=2)     # (blocks change where something lives, and that is no matter)
     c.mark_chat_read()
     return c.respawns[-1]
 
@@ -76,7 +76,7 @@ def _worlds_join(w: _PacksWorld, **args) -> tuple:
     a = w.start(**args).client()
     joined = join(a, "Alice")
     a.send("player_loaded")
-    settle(a)
+    collect(a)
     make_op(w.srv, a, "Alice")
     return a, joined
 
@@ -278,10 +278,12 @@ def worlds_a_mineshaft_of_a_flat_world_lies_over_nought():
         ends = time.monotonic() + 45                    # (a mineshaft stands in chunks that are there, or not at all)
         while any(run_command(a, f"execute if loaded {x} 0 {z}")["said"] != [tr("commands.execute.conditional.pass")] for x in (-112, 127) for z in (-112, 127)):
             assert time.monotonic() < ends, "the chunks that were forced never came"
+        # (Where there is nothing but air no air of another kind is put - LevelChunk.setBlockState -, and a mineshaft that has no ground over it is
+        # nothing but its hollow - StructurePiece.isInterior -: so there is a floor.)
+        assert said_one(a, "fill -24 0 -24 39 0 39 stone")["translate"] == "commands.fill.success"
         said = _structures_told(a, "place structure minecraft:mineshaft 8 -60 8")
         assert said.get("translate") == "commands.place.structure.success", said
         collect(a, ticks=3)
-        # (Where there is no ground over it a mineshaft is nothing but its hollow: StructurePiece.isInterior asks for some.)
         hollow = {y for x in range(-24, 40, 2) for z in range(-24, 40) for y in range(-64, 24) if a.block_at((x, y, z)) == B["kCaveAir"]}
         assert hollow and min(hollow) == 2 and max(hollow) > 8, sorted(hollow)
         a.close()
