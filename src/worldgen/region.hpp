@@ -55,10 +55,18 @@ struct References;  // worldgen/starts.hpp
 // second area a thread works on.
 struct RegionWork {
     static constexpr u32 kChunks = 16;  // an area of 4 x 4
-    static constexpr u32 kSections = kChunks * Terrain::kMaxSections;
+    static constexpr u32 kSections = kChunks * world::kMostSections;  // of chunks as tall as there are
 
-    RegionWork() : flat(new u16[usize{kSections} * 4096]) {}
+    // The blocks of so many sections, spread out: of an area of ordinary chunks to begin with (3 MB), of a taller world's once
+    // one is worked on. What a region does not spread is not touched.
     std::unique_ptr<u16[]> flat;
+    u32 room = 0;
+    RegionWork() { have_room(kChunks * world::kMaxSections); }
+    void have_room(u32 sections) {
+        if (LIKELY(sections <= room)) return;
+        flat.reset(new u16[usize{sections} * 4096]);
+        room = sections;
+    }
     std::vector<u64> ticks;  // the (chunk, list, type, block) that have a tick: an open-addressing set
     u32 tick_count = 0;
     base::ByteBuf tag;  // a block entity's tag while the region writes one
@@ -250,7 +258,7 @@ class Region {
                 non_air_[section] =
                     static_cast<u16>(non_air_[section] + blocks * (i32{!world::is_air(to)} - i32{!world::is_air(state)}));
                 count += static_cast<u32>(blocks);
-                dirty_[slot] |= 1u << (up >> 4);
+                dirty_[slot] |= dirty_bit(up);
             }
             _mm256_storeu_si256(row, made);
         }
@@ -411,9 +419,13 @@ class Region {
     u32 nine_ = 0;                   // the slot of the chunk at (center - 1, center - 1)
     i32 highest_floor_ = INT32_MIN;  // of the nine, once asked
     u32 used_ = 0;                   // sections spread out so far
+    // (By slot * sections_ + section: of an ordinary world the first 384 of each, and the rest is not touched.)
     u16* flat_[RegionWork::kSections];
     u16 non_air_[RegionWork::kSections];  // LevelChunkSection.nonEmptyBlockCount, as it is now
-    u32 dirty_[RegionWork::kChunks];      // a bit a section: written to
+    // A bit a section: written to. Of a world of more than 32 the first bit is section 32's as well, and so on: commit() takes
+    // of those the ones that were spread out. (A shift takes its count modulo 32 as it is.)
+    u32 dirty_[RegionWork::kChunks];
+    static u32 dirty_bit(u32 up) { return 1u << (up >> 4 & 31); }
     i32 brightness_ = 0;
     std::vector<Pos>* asked_ = nullptr;
     Light light_ = nullptr;

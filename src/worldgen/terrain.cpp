@@ -7,6 +7,7 @@
 #include <bit>
 #include <memory>
 
+#include "world/bits.hpp"
 #include "world/block.hpp"
 #include "worldgen/beard.hpp"
 #include "worldgen/bounds.hpp"
@@ -211,18 +212,19 @@ namespace {
 // them column by column - along x, then z -, each from the top down, and that is the order a section's marks are in.
 class Marks {
   public:
+    explicit Marks(u32 sections) : sections_(sections) { std::fill_n(any_, sections, false); }
     void add(i32 x, i32 up, i32 z) {
         const u32 section = static_cast<u32>(up) >> 4;
-        if (!(sections_ >> section & 1)) {
-            sections_ |= 1u << section;
+        if (!any_[section]) {
+            any_[section] = true;
             std::fill_n(bits_[section], 64, u64{0});
         }
         const u32 at = static_cast<u32>(z << 8 | x << 4 | (15 - (up & 15)));
         bits_[section][at >> 6] |= u64{1} << (at & 63);
     }
     void write(Terrain& terrain) const {
-        for (u32 left = sections_; left; left &= left - 1) {
-            const u32 section = static_cast<u32>(std::countr_zero(left));
+        for (u32 section = 0; section < sections_; ++section) {
+            if (!any_[section]) continue;
             for (u32 w = 0; w < 64; ++w)
                 for (u64 m = bits_[section][w]; m; m &= m - 1) {
                     const u32 at = w * 64 + static_cast<u32>(std::countr_zero(m));
@@ -233,9 +235,9 @@ class Marks {
     }
 
   private:
-    static_assert(Terrain::kMaxSections <= 32);
-    u32 sections_ = 0;
-    u64 bits_[Terrain::kMaxSections][64];
+    const u32 sections_;
+    bool any_[world::kMostSections];
+    u64 bits_[world::kMostSections][64];  // (of those that have any: the others are not touched)
 };
 
 // Heightmap's WORLD_SURFACE_WG and OCEAN_FLOOR_WG of a chunk that doFill has filled: the first free block over whatever
@@ -319,7 +321,7 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
     const i32 open_from = skips_above < v.min_y ? 0 : (skips_above - v.min_y) / ys + 1;
     cells.sides(plans.density, every, bent, open_from, bounds);
 
-    Marks marks;
+    Marks marks(terrain.sections);
     i32 top = 0;  // the first layer over everything that is no air
     for (i32 c = 0; c < cells.columns(); ++c) {
         const i32 x0 = c % across * xz, z0 = c / across * xz;
