@@ -267,7 +267,8 @@ a `Plain`, whose base is the same column everywhere and whose features, structur
 (`StartContext::ground`), heights are counted from nought and not from the bottom (`FlatLevelSource.getMinY`: the preset's `min_y`, `generator_min_y`), the features are the biome's less some and with the lakes
 (`make_flat_order`), a layer that stops nobody - grass, a carpet - is no ground and is laid behind the last feature (`Decorator::set_fills`), rings of strongholds go by no seed, and only the sets that are named have structures, in the order they are named
 (`StructurePlacements`: `createForFlat`). Where nothing grows or stands on the layers (`only_layers`) the game takes `world::FlatGenerator`, which makes a chunk in one go; the flat world of `level-type=flat` is that, without the villages and the strongholds vanilla's has.
-Held to a vanilla server by `structure_probe.py ported --pack=tools/vanilla/packs/layers_plains --stops=... <exe>` (`layers_sea`, `layers_void`): a pack that says the overworld anew.
+Held to a vanilla server by `structure_probe.py ported --pack=tools/vanilla/packs/layers_plains --stops=... <exe>` (`layers_sea`, `layers_void`): a pack that says the overworld anew. (2026-12-28, plains, a sea and the void: 952 chunks, 67 starts of ten
+structures, 1456 lists of references, 0 differ. The places are `structure_dump sites 20261123 1 village_plains ... --pack <pack>`, five chunks east and south of each.)
 **Held to a running vanilla server**: their terrain and biomes, by `terrain_probe.py ... --dimension=the_nether` (`the_end`) - the
 three steps by hand, each with the option: the world's spawn is put in that dimension and its region files are read (2026-12-20:
 0 cells and 0 chunks differ in either). **Not yet**: their features and structures - `feature_probe` and `structure_probe` write an
