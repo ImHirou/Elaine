@@ -307,14 +307,21 @@ std::vector<Record::Both> Record::elements(std::string_view key) {
     return out;
 }
 std::vector<Record::Both> Record::list(std::string_view key) {
-    std::vector<Both> out;
     yyjson_val* const v = needed(key);
-    if (!v) return out;
-    if (!yyjson_is_arr(v)) return no("Not a json array: " + shown(v)), out;
+    if (!v) return {};
+    if (!yyjson_is_arr(v)) return no("Not a json array: " + shown(v)), std::vector<Both>();
+    return parts({v, tag_of(key)});
+}
+bool Record::is_list(yyjson_val* value) { return yyjson_is_arr(value); }
+bool Record::is_number(yyjson_val* value) { return yyjson_is_num(value); }
+std::vector<Record::Both> Record::parts(const Both& of) {
+    std::vector<Both> out;
+    yyjson_val* const v = of.json;
+    if (!yyjson_is_arr(v)) return out;
     // (The tag of the same list: an element that is no compound where others are lies in one there, under "" - nbt::Tag undoes
     // that as it is walked.)
     std::vector<nbt::Tag> tags;
-    if (const nbt::Tag its = tag_of(key))
+    if (const nbt::Tag its = of.tag)
         for (const nbt::Tag one : its.elements()) tags.push_back(one);
     usize i, n, at = 0;
     yyjson_val* one;
