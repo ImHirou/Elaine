@@ -2051,6 +2051,11 @@ namespace block_flag {
                 "namespace item_kind {\n")
     for i, kind in enumerate(gen_game.ITEM_KINDS):
         info.append(f"inline constexpr unsigned char {kind} = {i};\n")
+    use = sum(1 << gen_game.ITEM_KINDS.index(kind) for kind in {kind for kind, hooks in gen_game.PORTED_ITEMS.values() if "use" in hooks})
+    if use & 1 or len(gen_game.ITEM_KINDS) > 64:
+        die("an item whose class has a `use` of its own and no kind of its own: item::uses_itself asks the kind")
+    info.append("// A bit for each kind whose class has a `use` of its own: Item.use, which goes by the stack's components, is not asked of one.\n"
+                f"inline constexpr unsigned long long kUseTheirOwn = 0x{use:X}ull;\n")
     info.append("}  // namespace item_kind\n\n// BlockInfo::kind: block classes the server has a port of.\nnamespace block_kind {\n")
     for i, kind in enumerate(gen_game.BLOCK_KINDS):
         info.append(f"inline constexpr unsigned char {kind} = {i};\n")

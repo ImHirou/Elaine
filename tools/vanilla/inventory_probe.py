@@ -200,6 +200,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     def hashed():
         C = mc.COMPONENT
         utf8 = lambda s: varint(len(s.encode())) + s.encode()   # noqa: E731
+        f32 = lambda v: struct.pack(">f", v)                    # noqa: E731
         enchantment = {name: i for i, name in enumerate(mc.load_registry("enchantment"))}
         effect_name = {i: "minecraft:" + "".join("_" + ch.lower() if ch.isupper() else ch for ch in k[1:]).lstrip("_")
                        for k, i in mc.EFFECT.items()}
@@ -250,6 +251,20 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
              {"kLodestoneTracker": b"\x01" + utf8("minecraft:overworld") + mc.pack_block_pos(1, 2, -3) + b"\x00"},
              {"kLodestoneTracker": {"target": {"dimension": "minecraft:overworld", "pos": mc.IntArray((1, 2, -3))}, "tracked": False}}),
             ("a map", "kFilledMap", {"kMapId": varint(7)}, {"kMapId": 7}),
+            # ---- what a stack goes by, of its own
+            ("a stone that is eaten", "kStone", {
+                "kConsumable": f32(0.5) + varint(2) + varint(0) + utf8("probe:gulp") + b"\x01" + f32(8.0) + b"\x00" + varint(4) + (
+                    varint(0) + varint(1) + varint(0) + varint(1) + varint(100) + b"\x00\x01\x01\x00" + f32(0.25)) + (
+                    varint(1) + varint(2) + varint(mc.EFFECT["kPoison"])) + varint(2) + (varint(3) + f32(4.0) + b"\x00"),
+                "kFood": varint(4) + f32(2.5) + b"\x01", "kUseRemainder": varint(ITEM["kDiamondSword"]) + varint(1) + worn},
+             {"kConsumable": {"consume_seconds": mc.Float(0.5), "animation": "drink", "sound": {"sound_id": "probe:gulp", "range": mc.Float(8.0)},
+                              "has_consume_particles": False, "on_consume_effects": [
+                                  {"type": "minecraft:apply_effects", "probability": mc.Float(0.25), "effects": [
+                                      {"id": effect_name[0], "amplifier": mc.Byte(1), "duration": 100, "show_icon": True}]},
+                                  {"type": "minecraft:remove_effects", "effects": "minecraft:poison"}, {"type": "minecraft:clear_all_effects"},
+                                  {"type": "minecraft:teleport_randomly", "diameter": mc.Float(4.0), "directional_particles": False}]},
+              "kFood": {"nutrition": 4, "saturation": mc.Float(2.5), "can_always_eat": True},
+              "kUseRemainder": {"id": "minecraft:diamond_sword", "components": {"minecraft:damage": 7}}}),
         ]
         said = lambda mark: [name for name, _ in b.log[mark:] if name in MENU]   # noqa: E731
         for label, item, wire, values in cases:

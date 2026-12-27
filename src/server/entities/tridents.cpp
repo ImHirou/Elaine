@@ -67,24 +67,24 @@ bool of_types(u32 set, u32 type) { return ((combat::kTypeSets[set][type >> 6] >>
 Game::Used Game::use_trident(u32 pi, const ItemStack& held, u32 hand) {
     if (item::next_damage_breaks(held)) return Used::kFail;
     if (item::trident_spin_strength(held) > 0.0f && !in_water_or_rain(pi)) return Used::kFail;
-    start_using(pi, hand, static_cast<u32>(kWeaponUse));
+    start_using(pi, hand, kWeaponUse);
     return Used::kConsume;
 }
 
 // TridentItem.releaseUsing: held up for `held_for` ticks. It is a use worn (never to its end: ItemStack.hurtWithoutBreaking), and
 // then flies as it is - one of the stack, or a copy of it that only who has everything picks up again - or takes its holder
-// along.
-void Game::release_trident(u32 pi, u32 hand, i32 held_for) {
-    if (held_for < kThrowThreshold) return;
+// along. False: neither.
+bool Game::release_trident(u32 pi, u32 hand, i32 held_for) {
+    if (held_for < kThrowThreshold) return false;
     Player& p = players_[pi];
     Inventory& inv = p.menu.inv;
     const u32 at = hand == 0 ? static_cast<u32>(inv.selected) : static_cast<u32>(inv::kOffhand);
     const float strength = item::trident_spin_strength(inv.items[at]);
-    if (strength > 0.0f && (!in_water_or_rain(pi) || is_passenger(pi))) return;
-    if (item::next_damage_breaks(inv.items[at])) return;
+    if (strength > 0.0f && (!in_water_or_rain(pi) || is_passenger(pi))) return false;
+    if (item::next_damage_breaks(inv.items[at])) return false;
     const bool thrown = !(strength > 0.0f);  // ("if (riptideStrength == 0.0f) ... else if (riptideStrength > 0.0f)")
-    if (UNLIKELY(thrown && ents_.full())) return;
-    if (UNLIKELY(!may_use(pi, inv.items[at]))) return;  // (it is made anew, as worn as it is now)
+    if (UNLIKELY(thrown && ents_.full())) return false;
+    if (UNLIKELY(!may_use(pi, inv.items[at]))) return false;  // (it is made anew, as worn as it is now)
     const u32 sound = item::trident_sound(inv.items[at]);
     award_stat(pi, stat::used(inv.items[at].item()));
     if (const ItemStack& stack = inv.items[at]; stack.damageable() && !p.instabuild()) {
@@ -106,7 +106,7 @@ void Game::release_trident(u32 pi, u32 hand, i32 held_for) {
         ents_.set_trident(row, ents_.trident_loyalty(row), item::shines(stack));
         spawned_of(slot, stack);
         entity_sound(slot, sound, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
-        return;
+        return true;
     }
     double thrust[3];
     phys::riptide(ents_.pitch[pi], ents_.yaw[pi], strength, thrust);
@@ -122,6 +122,7 @@ void Game::release_trident(u32 pi, u32 hand, i32 held_for) {
         if (p.leg_count < phys::kPlayerLegs) p.legs[p.leg_count++] = leg;  // (Entity.move: movementThisTick)
     }
     entity_sound(ents_.slot[pi], sound, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    return true;
 }
 
 // ---------------------------------------------------------------------------- it takes its holder along

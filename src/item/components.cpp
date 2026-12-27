@@ -399,25 +399,58 @@ Verdict t_custom_model_data(Reader& in, Out& out) {
 
 }  // namespace
 
-bool registry_has_tag(std::string_view registry, std::string_view tag) {
-    using Name = std::pair<std::string_view, std::string_view>;  // the registry's, the tag's: where the packet has them
-    // By name, once: the packet is 58 KB to go through, and a stack of a few kilobytes may ask for hundreds of tags.
-    static const std::vector<Name> names = [] {
-        std::vector<Name> all;
+namespace {
+
+// The tags every client is told, by their names, each as a bit an entry. Made once: the packet is 58 KB to go through, and a
+// stack of a few kilobytes may ask for hundreds of tags.
+struct NamedTags {
+    struct Tag {
+        std::string_view registry, name;  // where the packet has them
+        u32 first, words;                 // of `bits`
+    };
+    std::vector<Tag> tags;
+    std::vector<u64> bits;
+
+    NamedTags() {
         const std::span<const u8> body = proto::tags_body();
         Reader r(body.data(), body.size());
         r.varint();  // the packet id
         for (u32 registries = r.varint(); registries-- && r.ok;) {
             const std::string_view of = r.str(kMaxString);
-            for (u32 tags = r.varint(); tags-- && r.ok;) {
-                all.emplace_back(of, r.str(kMaxString));
-                for (u32 ids = r.varint(); ids-- && r.ok;) r.varint();
+            for (u32 n = r.varint(); n-- && r.ok;) {
+                Tag tag{of, r.str(kMaxString), static_cast<u32>(bits.size()), 0};
+                for (u32 ids = r.varint(); ids-- && r.ok;) {
+                    const u32 id = r.varint();
+                    if (id / 64 >= tag.words) bits.resize(tag.first + (tag.words = id / 64 + 1));
+                    bits[tag.first + id / 64] |= 1ull << (id % 64);
+                }
+                tags.push_back(tag);
             }
         }
-        std::sort(all.begin(), all.end());
-        return all;
-    }();
-    return std::binary_search(names.begin(), names.end(), Name(registry, tag));
+        std::sort(tags.begin(), tags.end(), [](const Tag& a, const Tag& b) { return before(a, b.registry, b.name); });
+    }
+    static bool before(const Tag& a, std::string_view registry, std::string_view name) {
+        const int c = a.registry.compare(registry);
+        return c != 0 ? c < 0 : a.name < name;
+    }
+    const Tag* find(std::string_view registry, std::string_view name) const {
+        const auto at = std::partition_point(tags.begin(), tags.end(), [&](const Tag& t) { return before(t, registry, name); });
+        return at != tags.end() && at->registry == registry && at->name == name ? &*at : nullptr;
+    }
+};
+const NamedTags& named_tags() {
+    static const NamedTags all;
+    return all;
+}
+
+}  // namespace
+
+bool registry_has_tag(std::string_view registry, std::string_view tag) { return named_tags().find(registry, tag) != nullptr; }
+
+bool tag_holds(std::string_view registry, std::string_view tag, u32 id) {
+    const NamedTags& all = named_tags();
+    const NamedTags::Tag* const t = all.find(registry, tag);
+    return t && id / 64 < t->words && (all.bits[t->first + id / 64] >> (id % 64) & 1);
 }
 
 namespace {
@@ -440,6 +473,9 @@ Verdict t_holder_set(Reader& in, Out& out, std::string_view registry, u32 size) 
         return Verdict::kOk;
     }
     if (count < 0 || static_cast<u32>(count) > in.remaining()) return Verdict::kMalformed;
+    // (More of them than there are is some of them twice, which vanilla keeps as they came, and nothing sane sends. Whoever asks
+    // such a set goes through it.)
+    if (static_cast<u32>(count) > size) return Verdict::kUnsupported;
     out.varint(static_cast<u32>(count) + 1);
     for (i32 i = 0; i < count; ++i) {
         if (const Verdict v = t_registry_id(in, out, size); v != Verdict::kOk) return v;
@@ -471,6 +507,65 @@ Verdict t_sound_event(Reader& in, Out& out) {
     out.u8v(range);
     if (range) out.be32(in.be32());
     return Verdict::kOk;
+}
+
+// ExtraCodecs.POSITIVE_FLOAT: over nought, and the largest there is at the most (by Float.compareTo: no NaN).
+Verdict t_positive_float(Reader& in, Out& out) {
+    const u32 bits = in.be32();
+    const float f = std::bit_cast<float>(bits);
+    if (!in.ok || !(f > 0.0f) || f > FLT_MAX) return Verdict::kMalformed;
+    out.be32(bits);
+    return Verdict::kOk;
+}
+
+// ConsumeEffect.STREAM_CODEC: which it is (ByteBufCodecs.registry: Registry.byIdOrThrow) and what that one has.
+Verdict t_consume_effect(Reader& in, Out& out) {
+    const u32 type = in.varint();
+    if (!in.ok) return Verdict::kMalformed;
+    out.varint(type);
+    switch (type) {
+        case consume_effect::kApplyEffects: {  // the effects, and the chance of them: P Codec.floatRange(0, 1)
+            u32 n;
+            if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
+            out.varint(n);
+            for (u32 i = 0; i < n; ++i)
+                if (const Verdict v = t_effect(in, out); v != Verdict::kOk) return v;
+            return t_float_range(in, out, 0.0f, 1.0f);
+        }
+        case consume_effect::kRemoveEffects: return t_holder_set(in, out, "minecraft:mob_effect", sreg::kMobEffectCount);
+        case consume_effect::kClearAllEffects: return Verdict::kOk;
+        case consume_effect::kTeleportRandomly: {  // how far (P POSITIVE_FLOAT), and whether its trail says which way
+            const Verdict v = t_positive_float(in, out);
+            return v == Verdict::kOk ? t_bool(in, out) : v;
+        }
+        case consume_effect::kPlaySound: return t_sound_event(in, out);
+        default: return Verdict::kMalformed;
+    }
+}
+Verdict t_consume_effects(Reader& in, Out& out) {
+    u32 n;
+    if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
+    out.varint(n);
+    for (u32 i = 0; i < n; ++i)
+        if (const Verdict v = t_consume_effect(in, out); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
+// Consumable.STREAM_CODEC: the seconds it takes (P NON_NEGATIVE_FLOAT), how it is held, what it sounds like, whether it
+// crumbles, and what it gives.
+Verdict t_consumable(Reader& in, Out& out) {
+    if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
+    t_enum(in, out, kUseAnimations);
+    if (const Verdict v = t_sound_event(in, out); v != Verdict::kOk) return v;
+    t_bool(in, out);
+    return t_consume_effects(in, out);
+}
+
+// FoodProperties.DIRECT_STREAM_CODEC: nutrition (P NON_NEGATIVE_INT), saturation (P FLOAT: any), whether it can always be eaten.
+Verdict t_food(Reader& in, Out& out) {
+    if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+    t_int(in, out);
+    return t_bool(in, out);
 }
 
 // ByteBufCodecs.GAME_PROFILE_PROPERTIES: at most 16 properties - a name (64), a value (32767),
@@ -871,10 +966,8 @@ Verdict t_sign_text(Reader& in, Out& out) {
 
 // The components this server can vouch for, each by the codecs DataComponents registers for it
 // (26.3): `P` the persistent Codec (value ranges), `N` the network StreamCodec (layout).
-// Everything else - stacks inside stacks (containers, bundles, charged projectiles), the
-// behaviour components (food, tool, equippable, ...), and what has only a
-// Codec and so travels as the tag it makes (map_decorations, lock, recipes, ...; custom_data
-// is the one of those that is read) - is kUnsupported until it is read too.
+// What has only a Codec travels as the tag that makes (custom_data, map_decorations, lock, recipes, ...). What has no case here
+// is kUnsupported until it has one.
 Verdict transcode(u32 type, Reader& in, Out& out) {
     switch (type) {
         case component::kAttributeModifiers: return t_attribute_modifiers(in, out);
@@ -895,6 +988,9 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kRepairCost: return t_int_range(in, out, 0, INT32_MAX);      // P NON_NEGATIVE_INT
         case component::kEnchantable: return t_int_range(in, out, 1, INT32_MAX);     // N VAR_INT; "value > 0" or it throws
         case component::kVillagerFood: return t_int_range(in, out, 1, INT32_MAX);    // P POSITIVE_INT, N VAR_INT
+        case component::kFood: return t_food(in, out);
+        case component::kConsumable: return t_consumable(in, out);
+        case component::kUseRemainder: return t_template(in, out);  // UseRemainder.STREAM_CODEC: a template and nothing else
         case component::kOminousBottleAmplifier: return t_int_range(in, out, 0, 4);  // P intRange(0, 4)
         case component::kMapId: return t_varint(in, out);                            // P INT, N VAR_INT
         case component::kUnbreakable:
@@ -1182,8 +1278,7 @@ bool PatchBuilder::empty() const {
 }
 Verdict PatchBuilder::build(PatchId& out) { return patches().assemble(slots_, {values_.data, values_.len}, out); }
 
-Patches::Found Patches::find(PatchId id, u32 type) const {
-    const Patch& p = *slots_[id];
+Patches::Found Patches::find_said(const Patch& p, u32 type) {
     for (const Entry& e : std::span<const Entry>(p.index(), p.entries)) {
         if (e.type != type) continue;
         return e.removed ? Found{State::kRemoved, {}} : Found{State::kSet, {p.wire() + e.off, e.len}};
@@ -1224,6 +1319,7 @@ PatchId Patches::intern(std::span<const Entry> index, std::span<const u8> wire) 
     if (UNLIKELY(!p)) std::abort();
     *p = {1, hash, static_cast<u32>(wire.size()), static_cast<u32>(index.size())};
     std::copy(index.begin(), index.end(), p->index());
+    for (const Entry& e : index) p->says[e.type >> 6] |= 1ull << (e.type & 63);
     p->tracks = std::any_of(index.begin(), index.end(), [](const Entry& e) { return e.type == component::kLodestoneTracker; });
     trackers_ += p->tracks;
     copy_bytes(p->wire(), wire.data(), wire.size());

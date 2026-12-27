@@ -533,6 +533,58 @@ def more_cases() -> list[tuple]:
     return out
 
 
+def acting_cases() -> list[tuple]:
+    """...and of those the server acts by (item/patched.hpp): what is eaten, worn, mined with. `-k acting` plays them alone."""
+    out: list[tuple] = []
+
+    def add(label: str, component: str, value: bytes, item: str = "kStone") -> None:
+        out.append(("acting: " + label, component, value, item))
+
+    def f32(v: float) -> bytes:
+        return struct.pack(">f", v)
+
+    no_patch = varint(0) + varint(0)
+    eat = varint(1 + mc.SOUND["kEntityGenericEat"])
+    speed, poison = varint(mc.EFFECT["kSpeed"]), varint(mc.EFFECT["kPoison"])
+
+    # ---- consumable: seconds, ItemUseAnimation, sound, crumbs, ConsumeEffects
+    def consumable(seconds: float = 1.6, animation: int = 1, sound: bytes = eat, crumbs: bytes = b"\x01", *effects: bytes) -> bytes:
+        return f32(seconds) + varint(animation) + sound + crumbs + varint(len(effects)) + b"".join(effects)
+    add("consumable: as it is by default", "kConsumable", consumable())
+    add("consumable: what an apple says anyway", "kConsumable", consumable(), "kApple")
+    add("consumable: all of it", "kConsumable", consumable(
+        0.5, 2, varint(0) + utf8("probe:gulp") + b"\x01" + f32(8.0), b"\x00",
+        varint(0) + varint(2) + speed + varint(1) + varint(100) + b"\x00\x01\x01\x00" + poison + varint(0) + varint(0xFFFFFFFF) + b"\x01\x00\x00\x00" + f32(0.25),
+        varint(1) + varint(2) + poison, varint(1) + varint(3) + poison + speed, varint(1) + varint(1), varint(2),
+        varint(3) + f32(16.0) + b"\x01", varint(3) + f32(4.0) + b"\x00", varint(4) + varint(1 + mc.SOUND["kEntityPigAmbient"]),
+        varint(4) + varint(0) + utf8("probe:crack") + b"\x00"))
+    add("consumable: an effect with one hidden under it", "kConsumable", consumable(
+        1.6, 1, eat, b"\x01", varint(0) + varint(1) + speed + varint(1) + varint(10) + b"\x00\x01\x01\x01" + varint(0) + varint(500) + b"\x00\x01\x01\x00" + f32(1.0)))
+    add("consumable: in no time", "kConsumable", consumable(0.0))
+    add("consumable: for ever", "kConsumable", consumable(3.4028234663852886e38))
+    add("consumable: -1 s", "kConsumable", consumable(-1.0))
+    add("consumable: -0.0 s", "kConsumable", consumable(-0.0))
+    add("consumable: NaN s", "kConsumable", consumable(float("nan")))
+    add("consumable: an animation that is none", "kConsumable", consumable(1.0, 12))
+    add("consumable: a sound that is none", "kConsumable", consumable(1.0, 1, varint(4000)))
+    add("consumable: an effect of no kind", "kConsumable", consumable(1.6, 1, eat, b"\x01", varint(5)))
+    add("consumable: a chance of two", "kConsumable", consumable(1.6, 1, eat, b"\x01", varint(0) + varint(0) + f32(2.0)))
+    add("consumable: a leap of nought", "kConsumable", consumable(1.6, 1, eat, b"\x01", varint(3) + f32(0.0) + b"\x01"))
+    add("consumable: takes a tag of effects there is not", "kConsumable", consumable(1.6, 1, eat, b"\x01", varint(1) + varint(0) + utf8("minecraft:no_such_tag")))
+    # ---- food: nutrition, saturation, can_always_eat
+    add("food", "kFood", varint(4) + f32(2.5) + b"\x01")
+    add("food: no less than nothing", "kFood", varint(0) + f32(-3.0) + b"\x00")
+    add("food: more than anybody", "kFood", varint(0x7FFFFFFF) + f32(float("inf")) + b"\x00")
+    add("food: what an apple says anyway", "kFood", varint(4) + f32(2.4) + b"\x00", "kApple")
+    add("food: -1", "kFood", varint(0xFFFFFFFF) + f32(1.0) + b"\x00")
+    # ---- use_remainder: a template
+    add("use remainder", "kUseRemainder", varint(mc.ITEM["kBowl"]) + varint(2) + no_patch)
+    add("use remainder: a worn sword", "kUseRemainder", varint(mc.ITEM["kDiamondSword"]) + varint(1) + varint(1) + varint(0) + varint(mc.COMPONENT["kDamage"]) + varint(7))
+    add("use remainder: air", "kUseRemainder", varint(mc.ITEM["kAir"]) + varint(1) + no_patch)
+    add("use remainder: a hundred", "kUseRemainder", varint(mc.ITEM["kBowl"]) + varint(100) + no_patch)
+    return out
+
+
 def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set | None = None) -> None:
     """`only`: the cases to play - those whose name or component holds one of the words.
 
@@ -584,7 +636,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     b = join_b()
     results = []
     items = ("kStone", "kDirt")   # in turn, so that every stack differs from the one before it
-    every = [(*c, None) for c in cases()] + more_cases()
+    every = [(*c, None) for c in cases()] + more_cases() + acting_cases()
     if only:
         every = [c for c in every if any(word.lower() in (c[0] + " " + c[1]).lower() for word in only)]
     for i, (label, component, value, item) in enumerate(every):

@@ -6,6 +6,7 @@
 
 #include "item/codec.hpp"
 #include "item/components.hpp"
+#include "proto/entity_codec.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/varint.hpp"
 #include "proto/wire.hpp"
@@ -17,44 +18,159 @@ namespace item {
 namespace gf = proto::gen::food;
 namespace component = proto::gen::component;
 
+static_assert(gf::kApplyEffects == consume_effect::kApplyEffects && gf::kRemoveEffects == consume_effect::kRemoveEffects &&
+              gf::kClearAllEffects == consume_effect::kClearAllEffects &&
+              gf::kTeleportRandomly == consume_effect::kTeleportRandomly && gf::kPlaySound == consume_effect::kPlaySound);
+
+namespace {
+
+// A MobEffectInstance as a patch keeps it: what lay under it is not kept.
+EffectInstance read_instance(proto::Reader& r) {
+    EffectInstance e{};
+    e.effect = static_cast<u8>(r.varint());
+    e.amplifier = static_cast<u8>(r.varint());
+    e.duration = static_cast<i32>(r.varint());
+    const bool ambient = r.u8v() != 0, particles = r.u8v() != 0, icon = r.u8v() != 0;
+    r.u8v();
+    e.flags = static_cast<u8>((ambient ? 1 : 0) | (particles ? 2 : 0) | (icon ? 4 : 0));
+    return e;
+}
+
+}  // namespace
+
+ConsumeEffects::ConsumeEffects(proto::Reader in) {
+    left_ = std::min(in.varint(), kMostConsumeEffects);
+    value_ = {in.p, in.end};
+}
+
+bool ConsumeEffects::next(ConsumeEffect& out, std::vector<EffectInstance>& room) {
+    out = {};
+    if (!rows_.empty()) {
+        const gf::Consumed& row = rows_.front();
+        rows_ = rows_.subspan(1);
+        out.kind = row.kind, out.amount = row.amount, out.removes = row.removes, out.sound = Sound::of(row.sound);
+        out.given = instances_of(row);
+        return true;
+    }
+    for (; left_ > 0; --left_) {
+        proto::Reader in(value_);
+        out.kind = in.varint();
+        switch (out.kind) {
+            case consume_effect::kApplyEffects:
+                room.clear();
+                for (u32 n = in.varint(); n > 0 && in.ok; --n) {
+                    const EffectInstance e = read_instance(in);
+                    if (in.ok && instances_ > 0) --instances_, room.push_back(e);
+                }
+                out.given = room, out.amount = in.f32();
+                break;
+            case consume_effect::kRemoveEffects: {
+                static_assert(proto::gen::effect::kCount <= 64);
+                const Holders which(in, "minecraft:mob_effect");
+                for (u32 e = 0; e < proto::gen::effect::kCount; ++e) out.removes |= u64{which.has(e)} << e;
+                break;
+            }
+            case consume_effect::kTeleportRandomly: out.amount = in.f32(), out.trail = in.u8v() != 0; break;
+            case consume_effect::kPlaySound: out.sound = read_sound(in); break;
+            default: break;
+        }
+        value_ = {in.p, in.end};
+        if (!in.ok) left_ = 1;  // (never so: what is kept has been read)
+        if (out.kind == consume_effect::kTeleportRandomly && leaps_-- == 0) {
+            leaps_ = 0, out = {};
+            continue;
+        }
+        --left_;
+        return in.ok;
+    }
+    return false;
+}
+
+namespace {
+
+// Of a stack whose patch says something: all of it as its components stand, the patch's or the item's own.
+Edible patched_edible(const ItemStack& stack) {
+    Edible out;
+    const Patches::Found consumable = effective(stack, component::kConsumable);
+    if (consumable.state != Patches::State::kSet) return out;
+    proto::Reader in(consumable.value);
+    out.consumable = true;
+    out.ticks = proto::java_int(static_cast<double>(in.f32() * 20.0f));
+    out.drink = in.varint() == kAnimationDrink;
+    out.sound = read_sound(in);
+    in.u8v();  // (hasConsumeParticles: the crumbs are the clients' own)
+    out.effects = ConsumeEffects(in);
+    if (const Patches::Found food = effective(stack, component::kFood); food.state == Patches::State::kSet) {
+        proto::Reader f(food.value);
+        out.food = true;
+        out.nutrition = static_cast<i32>(f.varint());
+        out.saturation = f.f32();
+        out.always = f.u8v() != 0;
+    }
+    const auto holds = [&](u32 type) { return effective(stack, type).state == Patches::State::kSet; };
+    out.potion = holds(component::kPotionContents);
+    out.stew = holds(component::kSuspiciousStewEffects);
+    out.ominous = holds(component::kOminousBottleAmplifier);
+    return out;
+}
+
+}  // namespace
+
 Edible edible_of(const ItemStack& stack) {
+    if (UNLIKELY(stack.has_patch())) return patched_edible(stack);
     Edible out;
     if (stack.empty()) return out;
     const gf::Edible& row = gf::kEdibles[gf::kEdibleOf[stack.item()]];
     if (LIKELY(row.ticks == 0)) return out;
-    bool food = (row.flags & gf::kFood) != 0, remainder = row.remainder != gf::kNoItem, cooldown = row.cooldown != 0;
-    if (UNLIKELY(stack.has_patch())) {
-        const auto removed = [&](u32 type) { return patches().find(stack.patch(), type).state == Patches::State::kRemoved; };
-        if (removed(component::kConsumable)) return out;
-        food = food && !removed(component::kFood);
-        remainder = remainder && !removed(component::kUseRemainder);
-        cooldown = cooldown && !removed(component::kUseCooldown);
-    }
+    out.consumable = true;
     out.ticks = row.ticks;
-    out.sound = row.sound;
+    out.sound = Sound::of(row.sound);
     out.drink = (row.flags & gf::kDrink) != 0;
-    out.food = food;
-    out.always = food && (row.flags & gf::kAlwaysEat) != 0;
-    out.nutrition = food ? row.nutrition : 0;
-    out.saturation = food ? row.saturation : 0.0f;
-    out.remainder = remainder ? row.remainder : kNoRemainder;
-    out.cooldown = cooldown ? row.cooldown : 0;
-    out.teleport = (row.flags & gf::kTeleports) ? row.teleport_diameter : 0.0f;
+    out.food = (row.flags & gf::kFood) != 0;
+    out.always = (row.flags & gf::kAlwaysEat) != 0;
+    out.nutrition = row.nutrition;
+    out.saturation = row.saturation;
     out.potion = (row.flags & gf::kPotion) != 0, out.stew = (row.flags & gf::kStew) != 0;
     out.ominous = (row.flags & gf::kOminous) != 0;
-    out.effects = {gf::kConsumed + row.first_effect, row.effects};
+    out.effects = ConsumeEffects({gf::kConsumed + row.first_effect, row.effects});
     return out;
 }
 
-bool food_of(const ItemStack& stack, u32& nutrition) {
+bool food_of(const ItemStack& stack, i32& nutrition) {
     if (stack.empty()) return false;
+    if (UNLIKELY(stack.has_patch())) {
+        const Patches::Found food = effective(stack, component::kFood);
+        if (food.state != Patches::State::kSet) return false;
+        nutrition = static_cast<i32>(proto::Reader(food.value).varint());
+        return true;
+    }
     const auto uneaten = std::ranges::find(gf::kUneaten, stack.item(), &gf::Uneaten::item);
     const gf::Edible& row = gf::kEdibles[gf::kEdibleOf[stack.item()]];
     if (uneaten == std::end(gf::kUneaten) && !(row.flags & gf::kFood)) return false;
-    // (A patch may take FOOD away, and sets no other: the head of food.hpp.)
-    if (stack.has_patch() && patches().find(stack.patch(), component::kFood).state == Patches::State::kRemoved) return false;
     nutrition = uneaten != std::end(gf::kUneaten) ? uneaten->nutrition : row.nutrition;
     return true;
+}
+
+ItemStack remainder_of(const ItemStack& stack) {
+    if (LIKELY(!stack.has_patch())) {
+        const gf::Edible& row = gf::kEdibles[gf::kEdibleOf[stack.item()]];
+        return row.remainder == gf::kNoItem || row.ticks == 0 ? ItemStack() : ItemStack(row.remainder, 1);
+    }
+    const Patches::Found left = effective(stack, component::kUseRemainder);
+    if (left.state != Patches::State::kSet) return {};
+    proto::Reader in(left.value);
+    const u32 item = in.varint(), count = in.varint();
+    return stack_of({0, item, count, {in.p, in.end}});
+}
+
+u32 use_cooldown(const ItemStack& stack) {
+    if (stack.empty() ||
+        (stack.has_patch() && patches().find(stack.patch(), component::kUseCooldown).state == Patches::State::kRemoved))
+        return 0;
+    if (const gf::Edible& row = gf::kEdibles[gf::kEdibleOf[stack.item()]]; row.ticks != 0) return row.cooldown;
+    for (u32 i = 0; i < gf::kUseCooldownCount; ++i)
+        if (gf::kUseCooldowns[i].item == stack.item()) return gf::kUseCooldowns[i].ticks;
+    return 0;
 }
 
 namespace {
@@ -87,13 +203,7 @@ void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out) {
     }
     if (r.u8v()) r.be32();
     for (u32 n = std::min(r.varint(), kMostGiven); n > 0 && r.ok; --n) {
-        EffectInstance e{};
-        e.effect = static_cast<u8>(r.varint());
-        e.amplifier = static_cast<u8>(r.varint());
-        e.duration = static_cast<i32>(r.varint());
-        const bool ambient = r.u8v() != 0, particles = r.u8v() != 0, icon = r.u8v() != 0;
-        r.u8v();  // (what lay under it: not kept)
-        e.flags = static_cast<u8>((ambient ? 1 : 0) | (particles ? 2 : 0) | (icon ? 4 : 0));
+        const EffectInstance e = read_instance(r);
         if (r.ok) out.push_back(e);
     }
 }
@@ -278,13 +388,13 @@ u32 ominous_amplifier(const ItemStack& stack) {
     return r.varint();
 }
 
-bool death_protection(const ItemStack& stack, std::span<const gf::Consumed>& effects) {
+bool death_protection(const ItemStack& stack, ConsumeEffects& effects) {
     if (stack.empty()) return false;
     for (const gf::DeathProtection& d : gf::kDeathProtection) {
         if (d.item != stack.item()) continue;
         if (stack.has_patch() && patches().find(stack.patch(), component::kDeathProtection).state == Patches::State::kRemoved)
             return false;
-        effects = {gf::kConsumed + d.first, d.count};
+        effects = ConsumeEffects({gf::kConsumed + d.first, d.count});
         return true;
     }
     return false;

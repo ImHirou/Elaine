@@ -101,9 +101,8 @@ void Game::use_up_food(u32 row, u32 pi, u32 hand) {
     if (const auto fn = hooks_of(ents_.type[row]).use_item; UNLIKELY(fn != nullptr) && fn(*this, row, pi, hand)) return;
     const Player& p = players_[pi];
     const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
-    const item::Edible of = item::edible_of(held);
-    if (of.consumed() && of.remainder != item::kNoRemainder && !p.instabuild())
-        return filled_result(pi, hand, ItemStack(of.remainder, 1));
+    if (!p.instabuild())
+        if (ItemStack left = item::remainder_of(held); !left.empty()) return filled_result(pi, hand, std::move(left));
     consume(pi, hand);
 }
 
@@ -119,7 +118,7 @@ void Game::tame_eats(u32 row) {
 // (float) foodProperties.nutrition() : defaultHeal); playEatingSound()"
 void Game::feed_tame(u32 row, u32 pi, u32 hand, float factor, float otherwise) {
     const Player& p = players_[pi];
-    u32 nutrition = 0;
+    i32 nutrition = 0;
     const bool food = item::food_of(hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand], nutrition);
     use_up_food(row, pi, hand);
     heal(row, food ? factor * static_cast<float>(nutrition) : otherwise);

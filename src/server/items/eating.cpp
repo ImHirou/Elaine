@@ -5,11 +5,12 @@
 //
 //   Item.use -> Consumable.startConsuming, canConsume, Player.canEat      ->  use_consumable()
 //     (of use_item; and of use_item_on, by BlockItem.useOn where no block is placed: Game::on_use_item_on)
+//   Consumable.onConsume, FoodProperties.onConsume                         ->  consume_it()
+//   ItemStack.applyAfterUseComponentSideEffects (UseRemainder, UseCooldown) ->  after_use(), of whatever was used
 //   LivingEntity.startUsingItem, stopUsingItem, releaseUsingItem           ->  start_using(), stop_using()
 //   LivingEntity.updatingUsingItem, updateUsingItem, ItemStack.onUseTick,
 //   Consumable.shouldEmitParticlesAndSounds, emitParticlesAndSounds        ->  tick_use()
-//   ServerPlayer.completeUsingItem, Consumable.onConsume, FoodProperties.onConsume,
-//   ItemStack.applyAfterUseComponentSideEffects (UseRemainder, UseCooldown) ->  finish_using()
+//   ServerPlayer.completeUsingItem, ItemStack.finishUsingItem              ->  complete_using()
 //   ItemCooldowns                                                           ->  on_cooldown(), tick_cooldowns()
 //   ItemStack.finishUsingItem, of a mob (a fox)                             ->  mob_consumes()
 //
@@ -19,9 +20,9 @@
 // the last bite and the burp. The crumbs are the clients' own (Level.addParticle does nothing
 // on a server).
 //
-// The effects it gives are given when it is eaten (finish_using): what its listeners say - a
+// The effects it gives are given when it is eaten (consume_it): what its listeners say - a
 // potion's contents, a stew's effects, an ominous bottle's strength, read off the stack - and then
-// its own consume effects in their order, as rows (server/entities/effects.cpp: consume_effects).
+// its own consume effects in their order (server/entities/effects.cpp: consume_effects).
 //
 // What is NOT here:
 //   * vanilla's own sequence of draws: how loud and how high a bite sounds is drawn from the
@@ -30,6 +31,7 @@
 #include <cmath>
 
 #include "item/food.hpp"
+#include "item/using.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/criteria.hpp"
@@ -67,23 +69,53 @@ void Game::add_cooldown(u32 pi, u32 item, u32 ticks) {
 }
 
 // Consumable.startConsuming: who may eat it (Player.canEat: whom nothing hurts, what can always
-// be eaten, who is hungry) begins to - CONSUME, true; FAIL, false.
-bool Game::use_consumable(u32 pi, const ItemStack& held, u32 hand) {
+// be eaten, who is hungry) begins to, and has it at once where it takes no time - CONSUME; else FAIL.
+Game::Used Game::use_consumable(u32 pi, const ItemStack& held, u32 hand) {
     Player& p = players_[pi];
     const item::Edible e = item::edible_of(held);
-    if (e.food && !((p.abilities().flags & Abilities::kInvulnerable) || e.always || p.food.needs_food())) return false;
-    start_using(pi, hand, e.ticks);
-    return true;
+    if (e.food && !((p.abilities().flags & Abilities::kInvulnerable) || e.always || p.food.needs_food())) return Used::kFail;
+    if (LIKELY(e.ticks > 0)) {
+        start_using(pi, hand, e.ticks);
+        return Used::kConsume;
+    }
+    if (!admit_copy(p, kHadAtOnce * item::patch_bytes(held))) {
+        owe_menu(pi);  // (its client has had it, and is shown that it has not)
+        return Used::kFail;
+    }
+    consume_it(pi, e, held, hand);
+    return Used::kConsume;
+}
+
+// ItemStack.applyAfterUseComponentSideEffects, of a stack that a player used - `before`, as it was then; what became of it is in
+// the hand. Where there are fewer of it now, what is left of one (UseRemainder.convertIntoRemainder) is in the hand if that was
+// the last, else with the rest of what they carry, or on the ground (ServerPlayer.handleExtraItemsCreatedOnUse) - not for one it
+// killed, nor for who has everything. And it is so long before the next (UseCooldown.apply).
+void Game::after_use(u32 pi, const ItemStack& before, u32 hand) {
+    Player& p = players_[pi];
+    Inventory& inv = p.menu.inv;
+    ItemStack& now = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    if (now.count() < before.count() && !p.instabuild() && !dead_or_dying(pi)) {
+        if (ItemStack left = item::remainder_of(before); !left.empty()) {
+            if (UNLIKELY(!may_carry(p, left)))
+                drop(pi, std::move(left), false, true);
+            else if (now.empty())
+                now = std::move(left);
+            else if (!inv.add(-1, left, false) || !left.empty())
+                drop(pi, std::move(left), false, true);  // Prediction.PREDICTED
+            touch_inventory(pi);
+        }
+    }
+    if (const u32 ticks = item::use_cooldown(before)) add_cooldown(pi, before.item(), ticks);
 }
 
 // LivingEntity.startUsingItem.
-void Game::start_using(u32 pi, u32 hand, u32 ticks) {
+void Game::start_using(u32 pi, u32 hand, i32 ticks) {
     Player& p = players_[pi];
     if (p.use.remaining > 0) return;  // isUsingItem
     const Inventory& inv = p.menu.inv;
     const ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     if (stack.empty()) return;
-    p.use = {static_cast<u16>(stack.item()), static_cast<u8>(hand), static_cast<i32>(ticks)};
+    p.use = {static_cast<u16>(stack.item()), static_cast<u8>(hand), ticks};
     p.stabbed.clear();  // "if (useItem.has(KINETIC_WEAPON)) recentKineticEnemies = new Object2LongOpenHashMap<>()"
     show_used(pi, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand);
     // (setLivingEntityFlag(1, true), setLivingEntityFlag(2, hand == OFF_HAND): what else there is of them, a spin, stays.)
@@ -160,9 +192,9 @@ void Game::use_sound(u32 row, const item::Edible& e, const ItemStack& stack) {
     const float drink_pitch = random_float() * (1.0f - 0.9f) + 0.9f;          // Mth.randomBetween(random, 0.9f, 1.0f)
     const bool player = row < players_.size();
     if (!player && silent(row)) return;
-    u32 sound = e.sound;
+    item::Sound sound = e.sound;
     if (!player)
-        if (const auto fn = hooks_of(ents_.type[row]).consumes) sound = fn(*this, row, stack);
+        if (const auto fn = hooks_of(ents_.type[row]).consumes) sound = item::Sound::of(fn(*this, row, stack));
     play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], e.drink ? 0.5f : eat_volume,
                e.drink ? drink_pitch : eat_pitch, player ? row : kNone);
 }
@@ -181,51 +213,40 @@ void Game::tick_use(u32 pi) {
         }
         // ServerPlayer.updateUsingItem, ahead of LivingEntity's.
         Criteria::using_item(*this, pi, stack);
-        if (stack.empty() || stack.info().kind == gen::item_kind::kEnderEye) {
+        const u32 kind = stack.empty() ? u32{gen::item_kind::kEnderEye} : u32{stack.info().kind};
+        if (kind == gen::item_kind::kEnderEye) {
             // EnderEyeItem.getUseDuration: "return 0" - "--useItemRemaining == 0" is never so, and the hand stays up until the
             // button is let go of.
-        } else {
-            const item::Edible e = item::edible_of(stack);
-            if (!e.consumed()) {
-                // ItemStack.onUseTick of what is not eaten: a weapon that is held out touches what is
-                // before it (KineticWeapon.damageEntities) - and then a tick of its hour is gone.
-                if (item::kinetic_of(stack)) {
-                    const i32 left = p.use.remaining;
-                    const u32 hand = p.use.hand;
-                    kinetic_tick(pi, stack, hand, kWeaponUse - left);
-                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) complete_using(pi);
-                } else if (stack.info().kind == gen::item_kind::kBrush) {
-                    // BrushItem.onUseTick: a stroke now and then, for ten seconds or until nothing is before it.
-                    brush_tick(pi, p.use.hand, p.use.remaining);
-                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) complete_using(pi);
-                } else if (is_bundle(stack)) {
-                    bundle_tick(pi, p.use.hand, p.use.remaining);  // BundleItem.onUseTick: what is in it falls out
-                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) complete_using(pi);
-                } else if (stack.info().kind == gen::item_kind::kSpyglass) {
-                    if (--p.use.remaining == 0) {  // SpyglassItem.finishUsingItem: "stopUsing(entity)"
-                        spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);
-                        complete_using(pi);
-                    }
-                } else if (stack.info().kind == gen::item_kind::kCrossbow) {
-                    // CrossbowItem.onUseTick: heard as it is drawn, and loaded (server/items/ranged_weapons.cpp).
-                    crossbow_tick(pi, p.use.hand, kWeaponUse - p.use.remaining);
-                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) stop_using(pi);
-                } else if (item::blocks_of(stack) || stack.info().kind == gen::item_kind::kBow ||
-                           stack.info().kind == gen::item_kind::kInstrument || stack.info().kind == gen::item_kind::kTrident) {
-                    // What is held up - and a bow that is drawn (BowItem.getUseDuration), a trident - is so for as long as
-                    // the button is down (an hour of ticks at most).
-                    if (--p.use.remaining == 0) complete_using(pi);
-                } else {
-                    stop_using(pi);  // (its components are others now: nothing to go on with)
-                }
-            } else {
-                // ItemStack.onUseTick: "consumeTicks - remaining > (int) (consumeTicks * 0.21875f) && remaining % 4 == 0"
-                const i32 total = static_cast<i32>(e.ticks), left = p.use.remaining;
-                if (total - left > static_cast<i32>(static_cast<float>(total) * 0.21875f) && left % 4 == 0)
-                    use_sound(pi, e, stack);
-                if (--p.use.remaining == 0) finish_using(pi, e);
-            }
+            return;
         }
+        // LivingEntity.updateUsingItem: ItemStack.onUseTick - and then a tick of it is gone. First what is eaten: "consumeTicks -
+        // remaining > (int) (consumeTicks * 0.21875f) && remaining % 4 == 0"
+        const item::Edible e = item::edible_of(stack);
+        const i32 left = p.use.remaining;
+        const u32 hand = p.use.hand;
+        if (e.consumed() && left % 4 == 0 && e.ticks - left > static_cast<i32>(static_cast<float>(e.ticks) * 0.21875f))
+            use_sound(pi, e, stack);
+        if (LIKELY(e.consumed() && !stack.has_patch())) {
+            // (nothing else of an item's own that is eaten)
+        } else if (item::kinetic_of(stack)) {
+            // A weapon that is held out touches what is before it (KineticWeapon.damageEntities) - "return;": its class's own
+            // tick of a use is not asked for.
+            kinetic_tick(pi, stack, hand, item::use_duration(stack) - left);
+        } else if (kind == gen::item_kind::kBrush) {
+            brush_tick(pi, hand, left);  // BrushItem.onUseTick: a stroke now and then, until nothing is before it.
+        } else if (kind == gen::item_kind::kBundle) {
+            bundle_tick(pi, hand, left);  // BundleItem.onUseTick: what is in it falls out
+        } else if (kind == gen::item_kind::kCrossbow) {
+            // CrossbowItem.onUseTick: heard as it is drawn, and loaded (server/items/ranged_weapons.cpp).
+            crossbow_tick(pi, hand, item::kHeldUp - left);
+        }
+        Player::Use& use = players_[pi].use;
+        if (use.remaining <= 0 || --use.remaining != 0) return;
+        // "if (... && !useItem.useOnRelease()) completeUsingItem()": a crossbow is not at an end by itself.
+        if (kind == gen::item_kind::kCrossbow)
+            stop_using(pi);
+        else
+            complete_using(pi);
     }
 }
 
@@ -246,36 +267,52 @@ void Game::tick_cooldowns(u32 pi) {
     p.cooldowns.resize(kept);
 }
 
-// ServerPlayer.completeUsingItem, of what is not eaten: its time is up - its client is told - and nothing comes of it
-// (Item.finishUsingItem: "return itemStack").
+// ServerPlayer.completeUsingItem -> ItemStack.finishUsingItem: its time is up, and its client is told. A spyglass is heard, what
+// is eaten is eaten (Item.finishUsingItem), and nothing comes of anything else; and then what a use leaves.
 void Game::complete_using(u32 pi) {
-    send(pi, cb::EntityEvent{ents_.net_id(pi), kEventUseFinished});
-    stop_using(pi);
-}
-
-// ServerPlayer.completeUsingItem -> ItemStack.finishUsingItem: it is eaten.
-void Game::finish_using(u32 pi, const item::Edible& e) {
-    Player& p = players_[pi];
+    const Player& p = players_[pi];
     const u32 hand = p.use.hand;
     send(pi, cb::EntityEvent{ents_.net_id(pi), kEventUseFinished});
-    // Consumable.onConsume: the last bite as the ones before it, then what hears of it.
+    const ItemStack used = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+    bool eaten = false;
+    if (!used.empty() && used.info().kind == gen::item_kind::kSpyglass) {
+        spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);  // SpyglassItem.finishUsingItem: "stopUsing(entity)"
+    } else if (const item::Edible e = item::edible_of(used); e.consumed()) {
+        eaten = true;
+        consume_it(pi, e, used, hand);
+    }
+    after_use(pi, used, hand);
+    stop_using(pi, eaten && !p.instabuild() && used.count() == 1);
+    if (eaten) touch_inventory(pi);
+}
+
+// Consumable.onConsume, of `used` - the stack as it is in the hand, a copy: what its components say is read of this.
+void Game::consume_it(u32 pi, const item::Edible& e, const ItemStack& used, u32 hand) {
+    Player& p = players_[pi];
+    // The last bite as the ones before it, then what hears of it.
     Inventory& inv = p.menu.inv;
     ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
-    use_sound(pi, e, stack);
-    const ItemStack used = stack;  // (the stack as it was: what its components say is read of this)
-    const u32 item = stack.item();
-    award_stat(pi, stat::used(item));
+    use_sound(pi, e, used);
+    award_stat(pi, stat::used(used.item()));
     Criteria::consume_item(*this, pi, used);
     // "stack.consume(1, user)" - taken here, before what follows: an effect may be the end of its
     // drinker, and what it carried falls then. (Vanilla takes it after, off the stack that fell:
     // the same is left on the ground, nothing.)
     if (!p.instabuild()) stack.shrink(1);
     // The listeners (ConsumableListener), in the order ItemStack.getAllOfType finds them: what the
-    // stack's own patch holds first - a potion's contents, a stew's effects, an ominous bottle's
-    // strength - then the item's own, which is the food (and those three again, where the stack says
+    // stack's own patch holds first - its food, a potion's contents, a stew's effects, an ominous bottle's
+    // strength - then the item's own (and those three again, where the stack says
     // nothing of them: empty, but for a bottle of no strength).
     namespace component = gen::component;
-    const auto others = [&](bool of_the_patch) {
+    const auto listeners = [&](bool of_the_patch) {
+        // FoodProperties.onConsume: the bite once more, for everyone, and the burp
+        if (e.food && item::patch_sets(used, component::kFood) == of_the_patch) {
+            const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
+            play_sound(e.sound, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f + 0.4f * (random_float() - random_float()));
+            if (LIKELY(has_.hunger)) food_add(p.food, e.nutrition, e.saturation);
+            play_sound(gen::sound::kEntityPlayerBurp, cb::Sound::kSourcePlayers, x, y, z, 0.5f,
+                       random_float() * (1.0f - 0.9f) + 0.9f);
+        }
         if (UNLIKELY(e.potion) && item::patch_sets(used, component::kPotionContents) == of_the_patch) drink_potion(pi, used);
         if (UNLIKELY(e.stew) && item::patch_sets(used, component::kSuspiciousStewEffects) == of_the_patch) {
             std::vector<item::EffectInstance> given;
@@ -288,39 +325,17 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
             add_effect(pi, {120000, static_cast<u8>(gen::effect::kBadOmen), static_cast<u8>(item::ominous_amplifier(used)),
                             entity::Effect::kShowIcon});
     };
-    others(true);
-    if (e.food) {  // FoodProperties.onConsume: the bite once more, for everyone, and the burp
-        const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
-        play_sound(e.sound, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f + 0.4f * (random_float() - random_float()));
-        if (LIKELY(has_.hunger)) food_add(p.food, static_cast<i32>(e.nutrition), e.saturation);
-        play_sound(gen::sound::kEntityPlayerBurp, cb::Sound::kSourcePlayers, x, y, z, 0.5f,
-                   random_float() * (1.0f - 0.9f) + 0.9f);
-    }
-    others(false);
+    if (UNLIKELY(used.has_patch())) listeners(true);
+    listeners(false);
     // ...then the consumable's own effects, in their order.
     if (!e.effects.empty()) consume_effects(pi, e.effects);
-    if (e.teleport > 0.0f) teleport_randomly(pi, e.teleport);
     game_event_of(e.drink ? events::kDrink : events::kEat, pi);
-    // What the stack as it was says of afterwards: what is left of it (UseRemainder.convertIntoRemainder:
-    // in the hand if that was the last, else with the rest of what it carries, or on the ground) -
-    // not for one it killed - and how long before the next (UseCooldown.apply).
-    if (!p.instabuild() && !dead_or_dying(pi)) {
-        if (e.remainder != item::kNoRemainder) {
-            ItemStack left(e.remainder, 1);
-            if (stack.empty())
-                stack = std::move(left);
-            else if (!inv.add(-1, left, false) || !left.empty())
-                drop(pi, std::move(left), false, true);  // Prediction.PREDICTED
-        }
-    }
-    if (e.cooldown) add_cooldown(pi, item, e.cooldown);
-    stop_using(pi, !p.instabuild() && used.count() == 1);
     touch_inventory(pi);
 }
 
 // TeleportRandomlyConsumeEffect.apply, of a player: sixteen tries at a place within `diameter` of
 // where it stands, each LivingEntity.randomTeleport (lands_at).
-void Game::teleport_randomly(u32 pi, float diameter) {
+void Game::teleport_randomly(u32 pi, float diameter, bool trail) {
     constexpr u8 kEventTeleport = 46;          // EntityEvent.TELEPORT: the particles along its way
     constexpr u32 kLevelEventTeleport = 2017;  // LevelEvent.PARTICLES_TELEPORT_TRAIL: from the block it left, by where it went
     float height = pose_size(ents_.pose[pi]).height;
@@ -347,8 +362,9 @@ void Game::teleport_randomly(u32 pi, float diameter) {
         game_event(events::kTeleport, x0, y0, z0, pi);
         entity_event(pi, kEventTeleport);
         play_sound(gen::sound::kItemChorusFruitTeleport, cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
-        teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)},
-                       {floor_int(xx), floor_int(y), floor_int(zz)});
+        if (trail)  // directionalParticles
+            teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)},
+                           {floor_int(xx), floor_int(y), floor_int(zz)});
         Tracks::reset_fall_distance(*this, pi);
         reset_impulse(pi);  // resetCurrentImpulseContext
         return;
@@ -367,12 +383,13 @@ void Game::mob_consumes(u32 slot, u32 equip_slot) {
     const item::Edible e = item::edible_of(used);
     if (!e.consumed()) return;
     use_sound(row, e, used);  // emitParticlesAndSounds
-    // "stack.consume(1, user)": taken here, before what follows, as a player's is (finish_using).
+    // "stack.consume(1, user)": taken here, before what follows, as a player's is (consume_it).
     ents_.make_cold(row).worn[equip_slot].shrink(1);
     worn_pending_.push_back(ents_.handle(row));
     mob_consumed(slot, used);
-    if (used.count() == 1 && e.remainder != item::kNoRemainder && (row = ents_.by_slot(slot)) != kNone)
-        equip_in_world(row, equip_slot, ItemStack(e.remainder, 1));
+    if (used.count() != 1) return;
+    if (ItemStack left = item::remainder_of(used); !left.empty() && (row = ents_.by_slot(slot)) != kNone)
+        equip_in_world(row, equip_slot, std::move(left));
 }
 
 // Consumable.onConsume, of a mob that ate or drank `used` - which is one fewer already: the listeners (ConsumableListener) in the
@@ -382,8 +399,12 @@ void Game::mob_consumed(u32 slot, const ItemStack& used) {
     if (row == kNone) return;
     const item::Edible e = item::edible_of(used);
     namespace component = gen::component;
-    const auto others = [&](bool of_the_patch) {
+    const auto listeners = [&](bool of_the_patch) {
+        if (e.food && item::patch_sets(used, component::kFood) == of_the_patch)  // the bite once more, for everyone
+            play_sound(e.sound, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                       1.0f + 0.4f * (random_float() - random_float()));
         if (UNLIKELY(e.potion) && item::patch_sets(used, component::kPotionContents) == of_the_patch) drink_potion(row, used);
+        if (UNLIKELY(e.potion) && (row = ents_.by_slot(slot)) == kNone) return;  // (which may have been its end)
         if (UNLIKELY(e.stew) && item::patch_sets(used, component::kSuspiciousStewEffects) == of_the_patch) {
             std::vector<item::EffectInstance> given;
             item::stew_effects(used, given);
@@ -392,22 +413,18 @@ void Game::mob_consumed(u32 slot, const ItemStack& used) {
         if (UNLIKELY(e.ominous) && item::patch_sets(used, component::kOminousBottleAmplifier) == of_the_patch)
             add_effect(row, {120000, static_cast<u8>(gen::effect::kBadOmen), static_cast<u8>(item::ominous_amplifier(used)),
                              entity::Effect::kShowIcon});
-        row = ents_.by_slot(slot);  // (a potion may have been its end)
+        row = ents_.by_slot(slot);
     };
-    others(true);
-    if (row != kNone && e.food)  // FoodProperties.onConsume: the bite once more, for everyone
-        play_sound(e.sound, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
-                   1.0f + 0.4f * (random_float() - random_float()));
-    if (row != kNone) others(false);
+    listeners(true);
+    if (row != kNone) listeners(false);
     if (row != kNone && !e.effects.empty()) consume_effects(row, e.effects);
-    if (e.teleport > 0.0f && ents_.by_slot(slot) != kNone) mob_teleports_randomly(slot, e.teleport);
     if ((row = ents_.by_slot(slot)) == kNone) return;
     game_event_of(e.drink ? events::kDrink : events::kEat, row);
 }
 
 // TeleportRandomlyConsumeEffect.apply, of a mob: as teleport_randomly's of a player, by how large it is - it is simply there
 // (LivingEntity.randomTeleport: "teleportTo(xx, y, zz)", and its navigation stops).
-bool Game::mob_teleports_randomly(u32 slot, float diameter) {
+bool Game::mob_teleports_randomly(u32 slot, float diameter, bool trail) {
     constexpr u8 kEventTeleport = 46;
     constexpr u32 kLevelEventTeleport = 2017;
     for (u32 attempt = 0; attempt < 16; ++attempt) {
@@ -433,8 +450,9 @@ bool Game::mob_teleports_randomly(u32 slot, float diameter) {
         const bool fox = ents_.type[row] == gen::entity_type::kFox;
         play_sound(fox ? gen::sound::kEntityFoxTeleport : gen::sound::kItemChorusFruitTeleport,
                    fox ? cb::Sound::kSourceNeutral : cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
-        teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)},
-                       {floor_int(xx), floor_int(y), floor_int(zz)});
+        if (trail)
+            teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)},
+                           {floor_int(xx), floor_int(y), floor_int(zz)});
         movers_[slot].body.fall_distance = 0;  // resetFallDistance (resetCurrentImpulseContext: a player's)
         return true;
     }

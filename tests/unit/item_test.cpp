@@ -342,18 +342,19 @@ TEST(Patches, EnvelopeErrorsAreMalformed) {
 }
 
 TEST(Patches, WhatTheServerCannotCheckIsUnsupportedNotWrong) {
-    // tool: what an item does. Well-formed here or not, it is not this server's to say.
-    Read r = read_patch(untrusted_patch({{comp::kTool, vi(0)}}));
+    // block_transformer: what an item does. Well-formed here or not, it is not this server's to say.
+    Read r = read_patch(untrusted_patch({{comp::kBlockTransformer, vi(0)}}));
     EXPECT_EQ(r.verdict, Verdict::kUnsupported);
     EXPECT_TRUE(r.consumed);  // the length says where it ends: what follows the stack can still be read
     EXPECT_TRUE(r.wire.empty());
     // One unsupported component spoils the stack, whatever else it carries...
-    EXPECT_EQ(read_patch(untrusted_patch({{comp::kDamage, vi(1)}, {comp::kFood, {0x01, 0x02, 0x03}}})).verdict,
+    EXPECT_EQ(read_patch(untrusted_patch({{comp::kDamage, vi(1)}, {comp::kBlockTransformer, {0x01, 0x02, 0x03}}})).verdict,
               Verdict::kUnsupported);
     // ...but removing a component needs no understanding of it.
     EXPECT_EQ(read_patch(untrusted_patch({}, {comp::kTool, comp::kAttributeModifiers})).verdict, Verdict::kOk);
     // Malformed beats unsupported when it is noticed.
-    EXPECT_EQ(read_patch(untrusted_patch({{comp::kTool, {0x08}}, {comp::kDamage, vi(0xFFFFFFFF)}})).verdict, Verdict::kMalformed);
+    EXPECT_EQ(read_patch(untrusted_patch({{comp::kBlockTransformer, {0x08}}, {comp::kDamage, vi(0xFFFFFFFF)}})).verdict,
+              Verdict::kMalformed);
 }
 
 TEST(Patches, TooLargeIsUnsupported) {
@@ -768,8 +769,9 @@ TEST(Components, StacksInStacks) {
     EXPECT_EQ(
         read_value(comp::kBundleContents, vi(1) + vi(it::kStone) + vi(1) + trusted_patch({{comp::kDamage, vi(0xFFFFFFFF)}})),
         Verdict::kMalformed);
-    EXPECT_EQ(read_value(comp::kBundleContents, vi(1) + vi(it::kStone) + vi(1) + trusted_patch({{comp::kTool, vi(0)}})),
-              Verdict::kUnsupported);
+    EXPECT_EQ(
+        read_value(comp::kBundleContents, vi(1) + vi(it::kStone) + vi(1) + trusted_patch({{comp::kBlockTransformer, vi(0)}})),
+        Verdict::kUnsupported);
     EXPECT_EQ(read_value(comp::kBundleContents, vi(1) + vi(it::kStone) + vi(1) + trusted_patch({{comp::kCount, {}}})),
               Verdict::kMalformed);
     expect_kept(comp::kBundleContents, vi(2) + sword + stones, vi(2) + sword_kept + stones);
@@ -1015,7 +1017,7 @@ TEST(ItemWire, UntrustedStack) {
     EXPECT_TRUE(s.empty() && done);
     EXPECT_EQ(read(vi(100) + vi(it::kStone) + untrusted_patch({{comp::kDamage, vi(1)}}), s), Verdict::kMalformed);
     EXPECT_EQ(item::patches().live(), live);  // neither kept its patch
-    EXPECT_EQ(read(vi(1) + vi(it::kStone) + untrusted_patch({{comp::kTool, vi(0)}}) + Bytes{0x77}, s, &done),
+    EXPECT_EQ(read(vi(1) + vi(it::kStone) + untrusted_patch({{comp::kBlockTransformer, vi(0)}}) + Bytes{0x77}, s, &done),
               Verdict::kUnsupported);
     EXPECT_TRUE(s.empty());
     EXPECT_FALSE(done);  // the reader stands behind the stack, at the 0x77
@@ -1093,7 +1095,7 @@ TEST(ComponentCodec, NumbersNamesAndUnits) {
     EXPECT_EQ(through(comp::kItemModel, "\"Not An Id\""), "malformed");
     EXPECT_EQ(through(comp::kDyedColor, "16711680"), "16711680");
     EXPECT_EQ(through(comp::kDyedColor, "[1.0f,0.5f,0.0f]"), "-33024");  // ARGB.colorFromFloat(1, r, g, b)
-    EXPECT_EQ(through(comp::kFood, "{}"), "unsupported");
+    EXPECT_EQ(through(comp::kBlockTransformer, "\"axe\""), "unsupported");
 }
 
 TEST(ComponentCodec, TextAndTags) {
@@ -1219,7 +1221,7 @@ TEST(ComponentCodec, StacksAndPatches) {
     EXPECT_EQ(stack("{count:1}"), "malformed");
     EXPECT_EQ(stack("{id:\"stone\",components:{nothing:1}}"), "malformed");
     EXPECT_EQ(stack("{id:\"stone\",components:{damage:-1}}"), "malformed");
-    EXPECT_EQ(stack("{id:\"stone\",components:{food:{}}}"), "unsupported");
+    EXPECT_EQ(stack("{id:\"stone\",components:{block_transformer:\"axe\"}}"), "unsupported");
     EXPECT_EQ(item::patches().live(), held);
 
     // The names of components: with the namespace or without.
@@ -1227,7 +1229,8 @@ TEST(ComponentCodec, StacksAndPatches) {
     EXPECT_EQ(item::find_component("minecraft:damage"), comp::kDamage);
     EXPECT_EQ(item::find_component("other:damage"), item::kNoComponent);
     EXPECT_EQ(item::component_name(comp::kDamage), "minecraft:damage");
-    EXPECT_TRUE(item::has_codec(comp::kDamage) && item::has_codec(comp::kUnbreakable) && !item::has_codec(comp::kFood));
+    EXPECT_TRUE(item::has_codec(comp::kDamage) && item::has_codec(comp::kUnbreakable) &&
+                !item::has_codec(comp::kBlockTransformer));
 
     // A patch the server makes: over another one, a value set, one removed, one put back.
     PatchId base = 0;
@@ -1268,7 +1271,7 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
     EXPECT_EQ(through(comp::kSulfurCubeContent, "{id:\"stone\",count:100}"), "malformed");
     EXPECT_EQ(through(comp::kSulfurCubeContent, "{id:\"stone\",count:0}"), "malformed");
     EXPECT_EQ(through(comp::kSulfurCubeContent, "{id:\"stone\",components:{damage:-1}}"), "malformed");
-    EXPECT_EQ(through(comp::kSulfurCubeContent, "{id:\"stone\",components:{food:{}}}"), "unsupported");
+    EXPECT_EQ(through(comp::kSulfurCubeContent, "{id:\"stone\",components:{block_transformer:\"axe\"}}"), "unsupported");
     EXPECT_EQ(through(comp::kSulfurCubeContent, "{id:\"stone\",components:{creative_slot_lock:{}}}"), "malformed");  // no Codec
     // container: {slot, item}, whatever order they come in; a slot twice is its last.
     EXPECT_EQ(through(comp::kContainer, "[{slot:2,item:{id:\"stone\",count:5}},{slot:0,item:\"dirt\"},{slot:2,item:\"sand\"}]"),
@@ -1364,7 +1367,7 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
         base::ByteBuf scratch;
         u32 read = 0;
         for (u32 type = 0; type < comp::kCount; ++type) read += item::check_value(type, {}, scratch) != Verdict::kUnsupported;
-        EXPECT_EQ(read, 97u);
+        EXPECT_EQ(read, 100u);
     }
     // The three that only travel are no part of a tag.
     EXPECT_FALSE(item::has_codec(comp::kCreativeSlotLock) || item::has_codec(comp::kAdditionalTradeCost) ||
@@ -1551,7 +1554,8 @@ TEST(ComponentCodec, WhatAFailedDecodeLeavesAndStacksOutOfTemplates) {
     ASSERT_EQ(item::patches().entries(s.patch()).size(), 1u);
     EXPECT_EQ(item::patches().entries(s.patch())[0].type, comp::kRarity);
     EXPECT_EQ(read("{id:\"nope\"}", true, s), Verdict::kMalformed);                          // a required field: nothing is left
-    EXPECT_EQ(read("{id:\"apple\",components:{food:{}}}", true, s), Verdict::kUnsupported);  // not read is not "wrong"
+    EXPECT_EQ(read("{id:\"apple\",components:{block_transformer:\"axe\"}}", true, s),
+              Verdict::kUnsupported);  // not read is not "wrong"
 
     // ItemStackTemplate.create: the stacks a container holds, as stacks.
     ASSERT_EQ(read("{id:\"shulker_box\",components:{container:[{slot:0,item:{id:\"stone\",count:5}},"
@@ -1605,8 +1609,8 @@ TEST(ComponentCodec, DefaultsAndWhatAPatchNeedNotSay) {
     const item::Default size = item::default_of(it::kStone, comp::kMaxStackSize);
     ASSERT_TRUE(size.has && size.read);
     EXPECT_EQ(Bytes(size.value.begin(), size.value.end()), vi(64));
-    EXPECT_TRUE(item::default_of(it::kDiamondSword, comp::kTool).has);  // a component that is not read: known to be there
-    EXPECT_FALSE(item::default_of(it::kDiamondSword, comp::kTool).read);
+    EXPECT_TRUE(item::default_of(it::kDiamondAxe, comp::kBlockTransformer).has);  // one that is not read: known to be there
+    EXPECT_FALSE(item::default_of(it::kDiamondAxe, comp::kBlockTransformer).read);
     EXPECT_FALSE(item::default_of(it::kStone, comp::kDamage).has);
 
     const auto stack = [](std::string_view snbt) {

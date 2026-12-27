@@ -50,3 +50,25 @@ second for each player, until the compass has seen it: a view that goes takes th
 
 **The debug stick** (`server/items/debug_stick.cpp`) sets a block to a state its neighbours were not asked about, through `Game::set_block` with
 vanilla's flags (18), and only a block that `/setblock` would set; what it has chosen of each block is its own component.
+
+## What a stack says of itself
+
+What the server acts by - what is eaten, worn, mined and hit with - is a row of the generated tables for an item's own components, and
+stands in the patch of a stack that says otherwise. **One accessor each** knows both (`item/food.hpp`, `tool.hpp`, `combat.hpp`, `stack.hpp`,
+`using.hpp`), and nobody asks `ItemInfo` or a table beside it: `edible_of`, `food_of`, `remainder_of`, ... A stack without a patch costs what the
+row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch is asked by a bit whether that says anything of the component
+(`Patches::find`), and read where it does.
+
+- **It is read where it is acted on, and to a bound.** A value is a stranger's (a client in creative mode writes a megabyte of it), and is gone
+  through again with every bite and every hit. So each list has a number of entries that count (`kMostConsumeEffects`, `kMostGiven`...), which
+  stands beside its reader with the reason; what is behind them is kept, sent and shown, and does nothing. A set of a registry's entries is no
+  longer than the registry (`t_holder_set`), and a tag of one is asked by its bits (`item::tag_holds`).
+- **What an accessor hands out lies in the patch** where the patch says it: a sound's name (`item::Sound`), a list of effects
+  (`item::ConsumeEffects`). Whoever acts by it holds a copy of the stack for as long, for what it does may be the end of the one in the hand.
+- **A sound may be nobody's**: `item::Sound` is an entry of the registry or a name that is written out, with a range of its own perhaps.
+  `Game::play_sound` takes either; a row's is `Sound::of`.
+- **A class goes before the components.** `item::uses_itself` (a bit for each kind whose class has a method `use`: `gen.py`) is asked before any
+  component is: a bow with `consumable` is drawn, a snowball thrown. `item::use_duration` is `ItemStack.getUseDuration`, the class's own first.
+- Another component: its decoder and its tag form (above), its accessor, the places in the game that vanilla reads it in - all of them: the
+  classes that name `DataComponents.X` - and its cases in `patched_test.cpp`, `component_probe.py` (`acting_cases`), `inventory_probe.py`
+  (`hashed`), `record_steps/components.py` and `scenarios/components.py`.

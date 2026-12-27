@@ -18,6 +18,7 @@
 #include "base/log.hpp"
 #include "item/codec.hpp"
 #include "item/combat.hpp"
+#include "item/using.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
@@ -389,23 +390,18 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             // BlockItem.useOn, where neither placed nor transformed anything: "if (!result.consumesAction() &&
             // context.getItemInHand().has(DataComponents.CONSUMABLE)) return super.use(...)" - Item.use, which
             // begins to eat what is consumed (sweet berries on stone). Its client began to eat as well, and sends
-            // no use_item after it. Then ItemStack.useOn: CONSUME was "an item interaction", and
-            // applyAfterUseComponentSideEffects puts the stack's use_cooldown on now, not only when it is
-            // eaten (its use_remainder asks for a stack that is smaller: nothing yet). (PlaceOnWaterBlockItem's
-            // useOn is PASS. Not done: SolidBucketItem, a BlockItem too, would empty the bucket of a consumable
-            // powder snow bucket that is begun on here.)
+            // no use_item after it. (PlaceOnWaterBlockItem's useOn is PASS. Not done: SolidBucketItem, a BlockItem too,
+            // would empty the bucket of a consumable powder snow bucket that is begun on here.)
             if (used == Used::kPass && held.info().block != gen::kNoBlock && held.info().kind != gen::item_kind::kPlaceOnWater &&
-                held.info().kind != gen::item_kind::kSolidBucket) {
-                if (const item::Edible e = item::edible_of(held); e.consumed()) {
-                    used = use_consumable(pi, held, u.hand) ? Used::kConsume : Used::kFail;
-                    if (used == Used::kConsume && e.cooldown) add_cooldown(pi, held.item(), e.cooldown);
-                }
-            }
+                held.info().kind != gen::item_kind::kSolidBucket && item::edible_of(held).consumed())
+                used = use_consumable(pi, held, u.hand);
             // ItemStack.useOn: "if (success.wasItemInteraction()) player.awardStat(Stats.ITEM_USED.get(usedItem))" - which every
             // useOn that succeeds is, a CONSUME too: of a painting that has no room, of a meal that is begun on (which is counted
-            // once more when it is eaten).
+            // once more when it is eaten). And applyAfterUseComponentSideEffects: its use_cooldown is on now, and not only when
+            // that is eaten (its use_remainder asks for a stack that is smaller).
             if (consumes(used)) {
                 award_stat(pi, stat::used(held.item()));
+                after_use(pi, held, u.hand);
                 Criteria::item_used_on_block(*this, pi, pos, held);
             }
         }
@@ -459,6 +455,14 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // may give the inventory another.) Nothing else implemented answers anything but PASS.
     const ItemStack held = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     const u32 kind = held.info().kind;
+    // ServerPlayerGameMode.useItem: PASS for a spectator and for what is on its cooldown, before anything.
+    if (p.spectator() || on_cooldown(p, held)) return;
+    // ItemStack.use: "isInstantlyUsed = getUseDuration(player) <= 0" - what is done as it is used, and not held up or eaten,
+    // leaves behind it what a use of it leaves (applyAfterUseComponentSideEffects), where something came of it.
+    const bool at_once = item::use_duration(held) <= 0;
+    const auto done = [&] {
+        if (at_once) after_use(pi, held, u.hand);
+    };
     // ServerPlayerGameMode.useItem: "if (resultStack == itemStack && resultStack.getCount() == oldCount && ... &&
     // resultStack.getDamageValue() == oldDamage) return result; ... if (!player.isUsingItem())
     // player.inventoryMenu.sendAllDataToRemote()": where the hand holds another stack than it did, less of it - which is not so
@@ -471,17 +475,19 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         resend_menu(pi);
         return true;
     };
-    // ServerPlayerGameMode.useItem: PASS for a spectator and for what is on its cooldown, before
-    // anything. Then Item.use, which asks the components first: what is consumed is begun on -
+    // Item.use, of what has no use of its own, asks the components: what is consumed is begun on -
     // CONSUME, which swings no arm; and while it is used its client is sent nothing of its menu.
-    if (item::edible_of(held).consumed()) {
-        if (!p.spectator() && !on_cooldown(p, held)) use_consumable(pi, held, u.hand);
+    const bool by_components = !item::uses_itself(held);
+    if (by_components && item::edible_of(held).consumed()) {
+        if (use_consumable(pi, held, u.hand) != Used::kConsume || !at_once) return;
+        done();
+        told_anew();
         return;
     }
     // ...then what is worn goes on (Equippable.swapWithEquipmentSlot), in the place of what was.
-    if (held.equip_slot() != item::kNoEquipSlot && item::swappable(held)) {
-        if (p.spectator() || on_cooldown(p, held)) return;
+    if (by_components && held.equip_slot() != item::kNoEquipSlot && item::swappable(held)) {
         if (use_equippable(pi, held, u.hand) != Used::kSuccess) return;
+        done();
         swing(pi, u.hand, {}, false);
         // ServerPlayerGameMode.useItem: where the hand holds another stack than it used, the whole
         // menu is told anew (sendAllDataToRemote); else what changed is, as with any tick.
@@ -493,15 +499,14 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         return;
     }
     // ...what blocks is held up (BLOCKS_ATTACKS: a shield) - "player.startUsingItem(hand); return CONSUME" -
-    if (item::blocks_of(held)) {
-        if (!p.spectator() && !on_cooldown(p, held)) start_using(pi, u.hand, 72000);  // Item.getUseDuration
+    if (by_components && item::blocks_of(held)) {
+        start_using(pi, u.hand, item::use_duration(held));
         return;
     }
     // ...a weapon that is held out (KINETIC_WEAPON: a spear) is held out - "player.startUsingItem(hand);
     // kineticWeapon.makeSound(player); return CONSUME" - for as long as the button is down.
-    if (const item::combat::Kinetic* k = item::kinetic_of(held)) {
-        if (p.spectator() || on_cooldown(p, held)) return;
-        start_using(pi, u.hand, 72000);  // Item.getUseDuration
+    if (const item::combat::Kinetic* k = by_components ? item::kinetic_of(held) : nullptr) {
+        start_using(pi, u.hand, item::use_duration(held));
         if (k->sound != item::combat::kNoSound)
             play_sound(k->sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
         return;
@@ -509,43 +514,40 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // BowItem.use: drawn - "player.startUsingItem(hand); return CONSUME" - by who has an arrow to shoot, or
     // everything (FAIL otherwise: nothing).
     if (kind == gen::item_kind::kBow) {
-        if (!p.spectator() && !on_cooldown(p, held) && find_arrows(pi, held) != kNoArrows)
-            start_using(pi, u.hand, static_cast<u32>(kWeaponUse));
+        if (find_arrows(pi, held) != kNoArrows) start_using(pi, u.hand, kWeaponUse);
         return;
     }
     // CrossbowItem.use: shot if it is loaded, drawn if it is not (server/items/ranged_weapons.cpp).
     if (kind == gen::item_kind::kCrossbow) {
-        if (!p.spectator() && !on_cooldown(p, held)) use_crossbow(pi, held, u.hand);
+        use_crossbow(pi, held, u.hand);
         return;
     }
     // BundleItem.use: "player.startUsingItem(hand); return SUCCESS" - held up, for its contents to fall out - and the arm swings.
     if (kind == gen::item_kind::kBundle) {
-        if (p.spectator() || on_cooldown(p, held)) return;
         start_using(pi, u.hand, kBundleTicks);
         swing(pi, u.hand, {}, false);
         return;
     }
     // WritableBookItem.use, WrittenBookItem.use: "player.openItemGui(itemStack, hand); return SUCCESS".
     if (kind == gen::item_kind::kBook) {
-        if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
+        if (!may_use(pi, held)) return;
         open_book(pi, u.hand);
         award_stat(pi, stat::used(held.item()));
+        done();
         swing(pi, u.hand, {}, false);
         return;
     }
     // InstrumentItem.use, SpyglassItem.use: held up, and heard (server/items/held_up.cpp). CONSUME: no arm swings.
     if (kind == gen::item_kind::kInstrument || kind == gen::item_kind::kSpyglass) {
-        if (p.spectator() || on_cooldown(p, held)) return;
         if (kind == gen::item_kind::kSpyglass) return raise_spyglass(pi, u.hand);
         return play_instrument(pi, held, u.hand);
     }
-    // What is thrown - a snowball, an egg, a pearl, a bottle - by anybody who is no spectator: a throw is no building.
+    // What is thrown - a snowball, an egg, a pearl, a bottle: a throw is no building.
     if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl ||
         kind == gen::item_kind::kSplashPotion || kind == gen::item_kind::kLingeringPotion ||
         kind == gen::item_kind::kExperienceBottle) {
-        if (p.spectator() || on_cooldown(p, held)) return;
         if (!may_use(pi, held)) return;  // (its components become the thing's that flies - and of a potion the cloud's)
-        throw_item(pi, held, u.hand);
+        if (throw_item(pi, held, u.hand) == Used::kSuccess) done();
         told_anew();
         swing(pi, u.hand, {}, false);  // (its own client predicted that)
         dirty_[pi] |= kEquipDirty;
@@ -553,8 +555,8 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     }
     // FireworkRocketItem.use: held on to by who glides, and nothing by anybody else (server/entities/fireworks.cpp).
     if (kind == gen::item_kind::kFireworkRocket) {
-        if (p.spectator() || on_cooldown(p, held)) return;
         if (!use_rocket(pi, held, u.hand)) return;
+        done();
         told_anew();
         swing(pi, u.hand, {}, false);
         dirty_[pi] |= kEquipDirty;
@@ -564,7 +566,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // server/entities/; FoodOnAStickItem.use: server/mobs/mounts.cpp.
     if (kind == gen::item_kind::kTrident || kind == gen::item_kind::kWindCharge || kind == gen::item_kind::kEnderEye ||
         kind == gen::item_kind::kFishingRod || kind == gen::item_kind::kBoat || kind == gen::item_kind::kFoodOnAStick) {
-        if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
+        if (!may_use(pi, held)) return;
         const Used used = kind == gen::item_kind::kTrident        ? use_trident(pi, held, u.hand)
                           : kind == gen::item_kind::kWindCharge   ? use_wind_charge(pi, held, u.hand)
                           : kind == gen::item_kind::kEnderEye     ? throw_ender_eye(pi, held, u.hand)
@@ -573,17 +575,18 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
                                                                   : use_fishing_rod(pi, held, u.hand);
         // (kPass and kFail: nothing was done; one that is held up - CONSUME, a trident - swings no arm.)
         if (used != Used::kSuccess && used != Used::kSuccessServer) return;
+        done();
         told_anew();  // (who threw an eye holds its hand up: not then)
         swing(pi, u.hand, {}, used == Used::kSuccessServer);
         dirty_[pi] |= kEquipDirty;
         return;
     }
-    // EmptyMapItem.use: a map of where its holder stands, by anybody who is no spectator. BottleItem.use: breath, or water.
+    // EmptyMapItem.use: a map of where its holder stands. BottleItem.use: breath, or water.
     if (kind == gen::item_kind::kEmptyMap || kind == gen::item_kind::kBottle) {
-        if (p.spectator() || on_cooldown(p, held)) return;
         if (const Used used = kind == gen::item_kind::kBottle ? use_bottle(pi, u.hand) : use_empty_map(pi, u.hand);
             used == Used::kFail || used == Used::kPass)
             return;
+        done();
         if (!told_anew()) tell_menu(pi);
         swing(pi, u.hand, {}, false);
         dirty_[pi] |= kEquipDirty;
@@ -591,8 +594,9 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     }
     // KnowledgeBookItem.use (server/records/recipe_book.cpp): used up, whatever it says, and its menu is told anew for that.
     if (kind == gen::item_kind::kKnowledgeBook) {
-        if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
+        if (!may_use(pi, held)) return;
         const Used used = use_knowledge_book(pi, held, u.hand);
+        if (used == Used::kSuccess) done();
         if (!told_anew()) tell_menu(pi);
         if (used == Used::kSuccess) swing(pi, u.hand, {}, false);
         dirty_[pi] |= kEquipDirty;
@@ -608,6 +612,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
                                                               : Used::kPass;
     if (used == Used::kPass) return;
     if (kind == gen::item_kind::kSpawnEgg) consume(pi, u.hand);
+    if (used == Used::kSuccess || used == Used::kSuccessServer) done();
     swing(pi, u.hand, {}, used == Used::kSuccessServer);
     // Player.inventoryMenu.broadcastChanges comes with the player's tick; what the hand holds is
     // what the use made of it (a creative player keeps its bucket: ItemUtils.createFilledResult).
