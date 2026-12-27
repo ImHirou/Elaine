@@ -1250,9 +1250,9 @@ Verdict from(u32 type, Tag t, Out& out) {
             return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
         }
         case component::kDamageType: {  // RegistryCodecs.holder: a name
-            u32 type;
-            if (!as_entry(t, reg::damage_type::names(), type)) return kBad;
-            out.varint(type);
+            u32 which;
+            if (!as_entry(t, reg::damage_type::names(), which)) return kBad;
+            out.varint(which);
             return kOk;
         }
         case component::kAttackRange: {
