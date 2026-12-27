@@ -1195,6 +1195,36 @@ TEST_F(PackAdvancement, OneIsSavedOnceForAllThatAsk) {
     EXPECT_TRUE(purse.spent);
 }
 
+// "one of nothing" is met by nothing: whoever has all its criteria has not done it - few of them or many -, and a client is told
+// of it as it is.
+TEST_F(PackAdvancement, OneThatAsksForOneOfNothingIsNeverDone) {
+    std::string many, all;
+    for (u32 i = 0; i < 70; ++i) {
+        many += (i ? "," : "") + ("\"c" + std::to_string(i) + "\":{\"trigger\":\"impossible\"}");
+        all += (i ? "," : "") + ("[\"c" + std::to_string(i) + "\"]");
+    }
+    const std::shared_ptr<const Set> set = of({
+        file("x:few", std::string(kNever) + ",\"requirements\":[[\"a\"],[]]"),
+        file("x:many", "\"criteria\":{" + many + "},\"requirements\":[" + all + ",[]]"),
+    });
+    ASSERT_TRUE(set);
+    EXPECT_EQ(wrong, Strings{});
+    const Now now(set.get());
+    server::Advancements mine;
+    for (const char* id : {"x:few", "x:many"}) {
+        const u32 a = advancement::find(id);
+        const advancement::Range criteria = advancement::criteria(a);
+        for (u32 c = criteria.first; c < criteria.first + criteria.count; ++c)
+            ASSERT_EQ(mine.award(c, 5), server::Advancements::Award::kMet) << id << " " << c;
+        EXPECT_FALSE(mine.done(a)) << id;
+        EXPECT_TRUE(mine.begun(a)) << id;
+    }
+    // (id, no parent, no display, the lists: two, of one name and of none, no telemetry; where it is drawn: nowhere)
+    const std::span<const u8> few = advancement::wire(advancement::find("x:few"));
+    EXPECT_EQ(std::vector<u8>(few.begin(), few.end()),
+              (std::vector<u8>{5, 'x', ':', 'f', 'e', 'w', 0, 0, 2, 1, 1, 'a', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+}
+
 // More criteria than a word has bits, and lists of them.
 TEST_F(PackAdvancement, AnAdvancementOfAHundredCriteria) {
     std::string criteria, first, rest;
@@ -1254,7 +1284,6 @@ TEST_F(PackAdvancement, WhatIsWrongWithOne) {
          "Not a text component: title"},
         {shown("\"\"", background + ",\"frame\":\"wide\"") + "," + kNever, "wide"},
         {shown("\"\"", background + ",\"hidden\":1") + "," + kNever, "Not a boolean"},
-        {std::string(kNever) + ",\"requirements\":[[\"a\"],[]]", "Requirement entry cannot be empty"},
         {std::string(kNever) + ",\"requirements\":[[\"b\"]]", "Missing: [a]. Unknown: [b]"},
         {std::string(kNever) + ",\"requirements\":[]", "Missing: [a]. Unknown: []"},
         {std::string(kNever) + ",\"rewards\":{\"loot\":\"x:none\"}", "Unknown loot table 'x:none'"},
