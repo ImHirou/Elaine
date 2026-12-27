@@ -888,7 +888,9 @@ bool Decorator::place_template(const ft::TemplateFeature& feature, FeatureRandom
     settings.rotation = rotation;
     settings.random = &random;
     settings.add(ft::ProcessorList{feature.processors, feature.processor_count});
-    return TemplatePlacer(region_, work_).place(id, {origin.x + offset.x, origin.y, origin.z + offset.z}, settings, random, 3);
+    const Pos at{origin.x + offset.x, origin.y, origin.z + offset.z};
+    settings.reference = at;
+    return TemplatePlacer(region_, work_).place(id, at, settings, random, 3);
 }
 
 // FossilFeature: a skull or a spine of bone under the ground, with ore laid over it - where no more
@@ -947,6 +949,7 @@ bool Decorator::place_fossil(const ft::Fossil& fossil, FeatureRandom& random, Po
         !pay_for(region, pair.overlay, fossil.overlay_processors, fossil.overlay_processor_count))
         return false;
     TemplatePlacer placer(region, work_);
+    settings.reference = target;  // (placeInWorld's second place: a rule that goes by the distance measures from there)
     settings.no_processors();
     settings.add(ft::ProcessorList{fossil.fossil_processors, fossil.fossil_processor_count});
     placer.place(pair.fossil, target, settings, random, 260);

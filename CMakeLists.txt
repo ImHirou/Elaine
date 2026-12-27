@@ -477,6 +477,7 @@ add_library(core STATIC
   src/worldgen/normal_noise.cpp
   src/worldgen/density.cpp
   src/worldgen/bounds.cpp
+  src/worldgen/budget.cpp
   src/worldgen/cost.cpp
   src/worldgen/interval.cpp
   src/worldgen/functions.cpp

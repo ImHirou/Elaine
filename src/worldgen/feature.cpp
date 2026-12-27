@@ -66,7 +66,7 @@ i32 resolve(ft::Anchor anchor, i32 by, const settings::Preset& preset) {
         case ft::Anchor::kAbsolute: return by;
         case ft::Anchor::kAboveBottom: return preset.min_y + by;
         case ft::Anchor::kBelowTop: return preset.gen_depth - 1 + preset.min_y - by;
-        case ft::Anchor::kSeaLevel: return preset.sea_level + by;
+        case ft::Anchor::kSeaLevel: return java_add(preset.sea_level, by);
     }
     return by;
 }

@@ -181,6 +181,10 @@ class ZoomedBiomes {
 // blocks of 0, 0, the climate is nearest to what the preset asks of a place to begin (the overworld's: land, and no river),
 // nearer the middle being better. 0, 0 where it asks for nothing (ChunkGenerator.getOrigin). `sampler`: the world's, begun anew.
 void spawn_origin(Sampler& sampler, const proto::gen::worldgen::Preset& preset, i32& x, i32& z);
+// ...which it is looked for at so many places, about, and what is asked at each of them: the functions of these parameters, each
+// once, or as often as they are named where it matters to one what was asked before.
+inline constexpr u32 kPlacesToBegin = 940;
+std::vector<u16> asked_to_begin(std::span<const proto::gen::worldgen::SpawnParameter> parameters, const Bounds& bounds);
 
 // The biomes the carvers go by (BiomeSource.createUncachedResolver): not the cells a chunk was
 // filled with, but the climate asked again at the cell, a function at a time and by value.

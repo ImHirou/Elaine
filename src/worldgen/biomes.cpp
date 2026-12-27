@@ -8,6 +8,7 @@
 
 #include "base/log.hpp"
 #include "proto/registries.hpp"
+#include "worldgen/budget.hpp"
 #include "worldgen/carver.hpp"
 #include "worldgen/generation.hpp"
 
@@ -283,12 +284,16 @@ bool biomes_are_whole(std::string& why, std::span<const u8> leaves_out) {
         const u8 less = i < leaves_out.size() ? leaves_out[i] : u8{0};
         if (!(less & kNoFeatures) && !order.make(possible_biomes(preset), why)) return false;
         if (less & kNoCarvers) continue;
-        for (const u16 b : possible_biomes(preset))
-            if (UNLIKELY(most_dug(b) > kMostDug)) {
-                why = "The carvers of " + named(b) + " may begin " + std::to_string(most_dug(b)) +
-                      " caves in a chunk, and this server digs no more than " + std::to_string(kMostDug);
-                return false;
-            }
+        // (What a chunk takes but for these was reckoned as the preset was made.)
+        constexpr u64 kMostKept = Costs::kMostHeld * sizeof(float);
+        for (const u16 b : possible_biomes(preset)) {
+            const CarverArea::Digging its = CarverArea::digging(b, preset);
+            if (LIKELY(preset.reckoned + its.nanoseconds <= Budget::kMostOfAChunk && its.bytes <= kMostKept)) continue;
+            why = "What the carvers of " + named(b) + " dig may take " + in_ms(its.nanoseconds) + " of a chunk and " +
+                  std::to_string(its.bytes >> 20) + " MiB, and a server has " + in_ms(Budget::kMostOfAChunk - preset.reckoned) +
+                  " and " + std::to_string(kMostKept >> 20) + " MiB for them";
+            return false;
+        }
     }
     return true;
 }

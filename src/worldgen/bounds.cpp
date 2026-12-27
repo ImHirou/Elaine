@@ -203,9 +203,11 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
             if (n.i0 == wg::kContextBeardifier) return {-1e6f, 1e6f, false};  // (a few pieces' shares of one or two each)
             return a;
         case Op::kFindTopSurface: {
-            // (From the last step below the upper bound down - or from anywhere, where that is no number: Sampler::top_of.)
+            // (From the last step below the upper bound down - or from anywhere, where that is no number or beyond an int:
+            // Sampler::top_of.)
             const float lower = static_cast<float>(n.i0);
-            if (!b.plain()) return {lower, 2147483648.0f, false};
+            constexpr float kInt = 2.1e9f;
+            if (!b.plain() || b.least < -kInt || b.most > kInt) return {lower, 2147483648.0f, false};
             return {lower, std::max(lower, b.most + 1.0f + std::fabs(b.most) * 1e-5f), false};
         }
         default: return kAnything;  // (kPow; and what Bounds knows)

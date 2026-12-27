@@ -111,11 +111,11 @@ class Region {
     void charge(i64 n) { left_ -= n; }
     i64 left() const { return left_; }  // (stands and tests)
     bool spent() const { return left_ < 0; }
-    void allow(i64 n) {
-        left_ = n, unspent_ = 0;
-    }  // (whoever lends a Region chunks of a level that ticks: begin has given it a chunk's)
-    // What a block that is set costs: here, and in a level that ticks, where it is set once more, lit and told (kLiveSet).
-    static constexpr i64 kSet = 8, kLiveSet = 256;
+    // (Whoever lends a Region chunks of a level that ticks: begin has given it a chunk's.)
+    void allow(i64 n) { left_ = n, unspent_ = 0; }
+    // What a block that is set costs: here, and in a level that ticks, where it is set once more, lit and told (kLiveSet: one by
+    // itself in the air is three microseconds, measured on a server with builds beside it).
+    static constexpr i64 kSet = 8, kLiveSet = 512;
     // What the game does once for each when the chunk is a chunk of the world: a block that looks at its neighbours, an entity.
     static constexpr i64 kMark = 64, kEntity = 1024;
     void set_costs(i64 n) { set_costs_ = n; }

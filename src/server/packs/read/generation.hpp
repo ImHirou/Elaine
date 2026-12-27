@@ -79,9 +79,9 @@ class Generators {
         std::vector<std::vector<Parameter>> spawn;
     };
     u32 written_out(Record& its);
-    // Whether a server can ask for all that a preset asks for, as often as it does: a function that costs too much is refused
-    // with its world (worldgen/cost.hpp).
-    bool affordable(const proto::gen::worldgen::Preset& preset, std::string& why) const;
+    // Whether a server can ask for all that a preset asks for, as often as it does: a world that costs too much is refused
+    // (worldgen/budget.hpp). What a chunk of it takes is said in the preset.
+    bool affordable(proto::gen::worldgen::Preset& preset, std::string& why) const;
 
     const Reading& r_;
     NoiseRows noises_;

@@ -80,9 +80,13 @@ void Functions::define(u32 entry, u32 function) {
 }
 
 bool Functions::ends(u32 function, std::string& why) {
+    struct Part {
+        u32 function;
+        u32 within;  // curves, one in the other: whoever goes through a function goes down those by calls as well
+    };
     struct Asked {
         u32 function;
-        std::vector<u32> parts;
+        std::vector<Part> parts;
         usize next = 0;
         u32 deepest = 0;
     };
@@ -93,9 +97,12 @@ bool Functions::ends(u32 function, std::string& why) {
         Asked& its = open.emplace_back();
         its.function = f;
         deep_[f] = kOpen;
-        each_part(rows_[f], [&](u32 part) { its.parts.push_back(part); });
+        if (rows_[f].kind == Function::kSpline && rows_[f].list != kNone)
+            each_coordinate(rows_[f].list, [&](u32 part, u32 within) { its.parts.push_back({part, within}); });
+        else
+            each_part(rows_[f], [&](u32 part) { its.parts.push_back({part, 0}); });
         if (rows_[f].kind == Function::kReference)
-            if (const u32 named = defined(static_cast<u32>(rows_[f].i0)); named != kNone) its.parts.push_back(named);
+            if (const u32 named = defined(static_cast<u32>(rows_[f].i0)); named != kNone) its.parts.push_back({named, 0});
     };
     const auto no = [&](const char* what) {
         for (const Asked& its : open) deep_[its.function] = 0;
@@ -110,16 +117,15 @@ bool Functions::ends(u32 function, std::string& why) {
             if (deep > kMostDeep) return no("It is made of more than a thousand functions one within the other");
             deep_[its.function] = deep;
             open.pop_back();
-            if (!open.empty()) open.back().deepest = std::max(open.back().deepest, deep);
-            continue;
+            continue;  // (whoever asked for it finds it known)
         }
-        const u32 part = its.parts[its.next];
+        const auto [part, within] = its.parts[its.next];
         if (deep_[part] == kOpen) return no("It is made of itself");
         if (deep_[part] == 0) {
             ask(part);
             continue;
         }
-        its.deepest = std::max(its.deepest, deep_[part]);
+        its.deepest = std::max(its.deepest, within + deep_[part]);
         ++its.next;
     }
     return true;

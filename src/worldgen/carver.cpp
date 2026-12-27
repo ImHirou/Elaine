@@ -453,13 +453,56 @@ i32 most_of(const ft::Int& p) {
 
 }  // namespace
 
-u32 most_dug(u32 biome) {
-    u32 all = 0;
+CarverArea::Digging CarverArea::digging(u32 biome, const wg::Preset& preset) {
+    // The greatest number that is drawn, and how far from nothing any may be.
+    const auto top = [](const wg::FloatProvider& p) {
+        return static_cast<double>(p.kind == wg::FloatKind::kClampedNormal ? p.d
+                                   : p.kind == wg::FloatKind::kConstant    ? p.a
+                                                                           : p.b);
+    };
+    const auto most = [&](const wg::FloatProvider& p) {
+        return std::max(std::fabs(static_cast<double>(p.kind == wg::FloatKind::kClampedNormal ? p.c : p.a)), std::fabs(top(p)));
+    };
+    // The chunks around whose carvers one asks, and those that a square of sixteen asks together.
+    constexpr double kLong = (4 * 2 - 1) * 16, kAround = (2 * kReach + 1) * (2 * kReach + 1);
+    constexpr double kOfASquare = (2 * kReach + 4) * (2 * kReach + 4);
+    const double height = std::max(preset.gen_depth, 16);
+    double ns = 0, kept = 0;
     for (const u16 row : carvers_of(biome)) {
         const wg::Carver& c = wg::kCarvers[row];
-        if (c.probability > 0.0f) all += c.canyon ? 1 : static_cast<u32>(std::max(most_of(ft::kInts[c.count]), 0));
+        // How many begin in a chunk: as if in one of those around all began that may, however seldom that is.
+        const double begin = !(c.probability > 0.0f) ? 0.0
+                                                     : (static_cast<double>(c.probability) + 1.0 / kAround) *
+                                                           (c.canyon ? 1.0 : std::max(most_of(ft::kInts[c.count]), 0));
+        // So many ellipsoids of a size for each: those that come upon a chunk - the more, the wider they are, and at the most
+        // those of all chunks around -, and of each the part of the chunk's columns that lies in it.
+        const auto dig = [&](double ellipsoids, double radius, double upright) {
+            const double wide = 1.0 + radius / 8.0, wider = 4.0 + radius / 8.0, across = 2.0 * radius + 2.0;
+            const double columns = std::min(across * across, 256.0), high = std::min(2.0 * upright + 2.0, height);
+            ns += begin * ellipsoids * std::min(wide * wide, kAround) * (30.0 + 0.3 * columns * high);
+            kept += begin * ellipsoids * std::min(wider * wider, kOfASquare) * sizeof(Dig);
+        };
+        double steps;
+        if (c.canyon) {
+            steps = kLong * std::max(top(c.distance_factor), 0.0);
+            const double radius = 1.5 + most(c.thickness),
+                         upright = std::fabs(static_cast<double>(c.vertical_radius_default_factor)) +
+                                   std::fabs(static_cast<double>(c.vertical_radius_center_factor));
+            dig(0.75 * steps, radius * most(c.horizontal_radius_factor), radius * most(c.y_scale) * upright);
+            kept += begin * kOfASquare * height * sizeof(double);  // (how wide it is, by height)
+        } else {
+            // (One in four begins with a room, and with up to three tunnels more; and a tunnel splits in two narrow ones.)
+            steps = 1.4 * 1.5 * kLong;
+            const double radius = 1.5 + most(c.thickness) * (c.weird_thickness_bias ? 4.0 : 1.0);
+            const double wide = most(c.horizontal_radius_multiplier), high = most(c.vertical_radius_multiplier);
+            dig(0.25, 8.5, 8.5 * most(c.room_vertical_radius_multiplier));
+            dig(1.4 * 0.75 * kLong / 2, radius * wide, radius * most(c.start_vertical_radius_multiplier) * high);
+            dig(1.4 * 0.75 * kLong, 2.5 * wide, 2.5 * high);
+        }
+        ns += kOfASquare / 16 * (40.0 + begin * steps * 25.0);
+        kept += begin * kOfASquare * 1.4 * 3 * sizeof(Tunnel);
     }
-    return all;
+    return {static_cast<u64>(std::min(ns, 1e18)), static_cast<u64>(std::min(kept, 1e18))};
 }
 
 void mark_carved(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, CarvingMask& mask) {

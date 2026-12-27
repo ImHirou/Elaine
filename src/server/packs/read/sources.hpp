@@ -33,6 +33,11 @@ class BiomeSources {
     // A source that is of the jar's own - a preset has it already -, by its list as the files have it now.
     bool of_the_list(std::string_view name, proto::gen::worldgen::Preset& preset, std::string& why);
 
+    // Those a preset has by now, in their order.
+    std::span<const u16> biomes_of(const proto::gen::worldgen::Preset& preset) const {
+        return std::span(biomes_).subspan(preset.first_biome, preset.biome_count);
+    }
+
     void put(base::LiveRows& rows);
 
   private:
