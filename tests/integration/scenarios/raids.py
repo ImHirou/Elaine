@@ -714,6 +714,9 @@ def test_raids_who_is_of_one():
         # (asked once a second: in the tick it came in, or twenty later)
         assert _until(a, lambda: bars_of(a)[0]["name"] == _raid_name(2), 20) and bars_of(a)[0]["progress"] == 1.0, bars_of(a)
         run_command(a, "tick rate 1000")
+        # (Between two walls: a way that leads to the edge of what is loaded about her may end there for good.)
+        for wall in (-15, 31):
+            run_command(a, f"fill 140 -60 {wall} 190 -57 {wall} barrier")
         assert _until(a, lambda: "PathfindToRaidGoal" in _running(a, comes), 10), _running(a, comes)
         # Until it is in the village, which ends at 160: 24 blocks, by ways of up to fifteen, each within a right angle of the way there.
         assert _until_by(a, lambda: comes.pos[0] < 160.0 and -16.0 <= comes.pos[2] < 32.0, 800, 10), comes.pos
