@@ -103,6 +103,20 @@ def record(p) -> dict:
     return {"pack_trades": steps}
 
 
+def goes(p, c, line: str) -> None:
+    """A line that sends this client into another dimension, and the client is there."""
+    before = len(c.respawns)
+    p.console(line)
+    for _ in range(100):
+        if len(c.respawns) > before:
+            break
+        p.sync()
+    p.sync()
+    p.lock.chunks(c)
+    c.send("player_loaded")
+    p.sync()
+
+
 def others(p, steps: list) -> None:
     """What else of a pack is read once: what an axe makes of a block, what a trial spawner makes, by what a mob's things are enchanted."""
     a, b = p.a, p.b
@@ -146,6 +160,60 @@ def others(p, steps: list) -> None:
         for block, face, may in clicks:
             steps.append((f"{hand} on {block}, face {face}", points(block, face, *may)))
     p.console("setblock %d %d %d air" % beside)
+
+    def makes(name: str, *where: tuple) -> list:
+        """What B, with a stick of that transformer in hand, makes of a block of dirt at each of these places: the states B's client is told of last."""
+        p.console(f"clear {b.name}")
+        p.console(f'give {b.name} stick[block_transformer="probe_trades:{name}"] 64')
+        mark, told = len(b.log), {}
+        for x, y, z in where:
+            seq[0] += 1
+            b.send("use_item_on", mc.varint(0) + mc.pack_block_pos(x, y, z) + mc.varint(1) + struct.pack(">fff", 0.5, 0.5, 0.5) + b"\x00\x00" + mc.varint(seq[0]))
+        p.run(2)
+        for what, data in b.log[mark:]:
+            if what == "block_update":
+                told.update([mc.parse_block_update(mc.Reader(bytes.fromhex(data)))])
+            elif what == "section_blocks_update":
+                told.update(mc.parse_section_blocks_update(mc.Reader(bytes.fromhex(data))))
+        return [told.get(pos) for pos in where]
+
+    # Which state a noise has where: by the place alone, and so the same on both. Dirt in a floor about B, out of everything's way.
+    floor = [p.at(dx, -1, dz) for dx in range(-4, 2) for dz in range(-3, 4)]
+    for name in ("noise_plain", "noise_octaves", "noise_legacy", "noise_as_it_is", "noise_threshold", "noise_dual"):
+        p.console("fill %d %d %d %d %d %d dirt" % (*floor[0], *floor[-1]))
+        p.run(1)
+        got = makes(name, *floor)
+        steps.append((name, {"kinds": len(set(got)), "is": got}))
+    p.console("fill %d %d %d %d %d %d grass_block" % (*floor[0], *floor[-1]))
+
+    # Who is in the way of a block that would stand there.
+    for who in (None, "armor_stand", "pig", "item", "oak_boat", "marker", "tnt", "experience_orb", "falling_block"):
+        p.console(f"setblock {place} dirt")
+        if who:
+            tag = {"item": ',Item:{id:"minecraft:stone"}', "falling_block": ",Time:1", "tnt": ",fuse:200s"}.get(who, "")
+            p.console(f'summon {who} {at[0] + 0.9} {at[1] + 1.2} {at[2] + 0.5} {{NoAI:1b,NoGravity:1b,Tags:["way"]{tag}}}')
+        p.run(1)
+        steps.append((f"in the way: {who}", {"is": makes("free", at)}))
+        p.console("kill @e[tag=way]")
+        p.run(25)       # (a pig lies there for twenty)
+    p.console(f"setblock {place} air")
+
+    # A height is counted from what the dimension's generator fills. (B flies there, creative, wherever it is.)
+    p.console(f"gamemode creative {b.name}")
+    x, _, z = at
+    for dimension, heights in (("overworld", (-64, -63, -1, 0, 1, 318, 319)), ("the_nether", (0, 1, 32, 126, 127, 128, 254, 255)), ("the_end", (0, 1, 127, 128, 255))):
+        if dimension != "overworld":
+            goes(p, b, f"execute in {dimension} run tp {b.name} {x + 0.5} 128 {z + 0.5}")
+        for y in heights:
+            p.console(f"execute in {dimension} run tp {b.name} {x + 0.5} {y + 1} {z + 0.5}")
+            p.run(1)
+            b.send("move_player_pos", struct.pack(">dddB", x + 0.5, y + 1, z + 0.5, False))
+            p.console(f"execute in {dimension} run setblock {x} {y} {z} dirt")
+            p.run(1)
+            steps.append((f"{dimension}, at {y}", {"is": makes("heights", (x, y, z))}))
+    home = p.at(-2, 0, 0)
+    goes(p, b, "execute in overworld run tp %s %d.5 %d %d.5" % (b.name, *home))
+    p.console(f"gamemode survival {b.name}")
     p.console(f"clear {b.name}")
     p.console("kill @e[type=item]")
 

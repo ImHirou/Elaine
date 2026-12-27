@@ -29,11 +29,22 @@ struct StateLevel {
     virtual bool sturdy(proto::BlockPos, u32 /*dir*/) = 0;          // isFaceSturdy, of what stands there
     virtual u32 biome(proto::BlockPos) = 0;
     virtual bool unobstructed(proto::BlockPos) = 0;  // isUnobstructed(null, Shapes.block().move(pos)): nobody is in the way
-    i32 min_y = 0, height = 0, sea_level = 0;
-    // What may be asked yet: each predicate and each provider that is come to is one. (A box of predicates holds 35 937 places,
-    // and a predicate that is another such box asks each of those of each.) Where it is over nothing is made of it.
+    i32 min_y = 0, height = 0;                       // the level's own (LevelHeightAccessor): what lies in the world
+    // WorldGenerationContext.of(level): what of that its generator fills, by which a VerticalAnchor goes. (The nether is 256
+    // high, and 128 of it are made.)
+    i32 gen_min_y = 0, gen_height = 0, sea_level = 0;
+    // What may be asked yet, in units of some fifty nanoseconds: each predicate and each provider that is come to is one, and
+    // pays for what it goes through besides - who answers a question above that costs more than a look at a block pays for it
+    // there. (A box of predicates holds 35 937 places, and a predicate that is another such box asks each of those of each.)
     i64 left = 0;
-    bool pay() { return left > 0 && --left >= 0; }
+    // Nothing is made of it: what may be asked is spent, or vanilla ends in an exception here. Once it is so it stays so.
+    bool over = false;
+    bool pay(i64 n = 1) {
+        if (over) return false;
+        if (left < n) return left = 0, over = true, false;
+        return left -= n, true;
+    }
+    i32 throws() { return over = true, -1; }
 };
 
 struct BlockPredicate {
@@ -88,7 +99,7 @@ struct StateProvider {
     Kind kind = kSimple;
     world::BlockState state = world::kAir;        // kSimple; kNoiseThreshold: default_state
     std::vector<world::BlockState> states, high;  // kNoise, kDualNoise, kWeighted; kNoiseThreshold: low_states, high_states
-    std::vector<i32> weights;                     // kWeighted
+    std::vector<i32> weights;                     // kWeighted (summed)
     std::vector<StateProvider>
         terms;  // what another is made of: one; kRuleBased: what each rule gives, and `fallback` behind them
     std::vector<BlockPredicate> rules;  // kRuleBased: if_true
@@ -100,11 +111,17 @@ struct StateProvider {
     float scale = 1.0f, slow_scale = 1.0f, threshold = 0.0f, high_chance = 0.0f;
     i32 variety[2] = {1, 1};
 
-    // getOptionalState: less than nought where it has none - or there was no more to ask with.
-    i32 optional_state(StateLevel& level, const Draws& draws, proto::BlockPos pos) const;
+    // getOptionalState: less than nought where it has none - or it is over (StateLevel::over).
+    i32 optional_state(StateLevel& level, const Draws& draws, proto::BlockPos pos) const {
+        const i32 its = state_at(level, draws, pos);
+        return level.over ? -1 : its;
+    }
 
     // Every set of a tag's in it as these tags have it. False: none is another.
-    bool with(const proto::Tags& tags);
+    bool with(const proto::Tags& tags, Allowance* may);
+
+  private:
+    i32 state_at(StateLevel& level, const Draws& draws, proto::BlockPos pos) const;
 };
 
 // BlockStateProvider.CODEC: a state, one that is written out, or the name of one of the registry worldgen/block_state_provider -
