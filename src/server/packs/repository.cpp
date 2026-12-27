@@ -195,7 +195,8 @@ Text Pack::link(bool enabled) const {
 }
 
 bool only_own(const std::vector<Pack>& packs) {
-    return std::all_of(packs.begin(), packs.end(), [](const Pack& p) { return p.path.empty() && !p.of_a_feature(); });
+    return std::all_of(packs.begin(), packs.end(),
+                       [](const Pack& p) { return p.path.empty() && p.texts.empty() && !p.of_a_feature(); });
 }
 
 const Pack* Repository::pack(std::string_view id) const {

@@ -67,10 +67,13 @@ struct Settings {
     // itself, any other text its String.hashCode(), nothing a random one). A world that is
     // there keeps the seed it was made with.
     std::string level_seed;
-    // level-type: what generates a world that is made new - a world preset, `minecraft:flat` or
-    // `minecraft:normal` (the overworld's terrain with everything its biomes put into it:
-    // src/worldgen), which is the default, as it is vanilla's.
+    // level-type: what generates a world that is made new - a world preset, the jar's or a data pack's:
+    // `minecraft:flat`, `minecraft:amplified`... or `minecraft:normal` (the overworld's terrain with everything its
+    // biomes put into it: src/worldgen), which is the default, as it is vanilla's.
     std::string level_type = "minecraft:normal";
+    // generator-settings: of a flat one what it is of (FlatLevelGeneratorSettings' JSON: `{"layers": [...], "biome": ...}`); of
+    // any other nothing.
+    std::string generator_settings;
     // generate-structures: whether a world of terrain that is made new has structures - the ones
     // this server makes (WorldOptions.generateStructures; vanilla's default). A world that is
     // there keeps the structures it was made with (world.json), whatever this says.

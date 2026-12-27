@@ -35,20 +35,13 @@ bool new_generator(const Settings& s, WorldInfo& out, std::string& err) {
     out.nether_and_end = s.generate_nether_and_end;
     out.generate_structures = s.generate_structures;
     const base::Bits structures = s.generate_structures ? worldgen::own_structures() : base::Bits();
-    if (type == "minecraft:flat") {  // (as WorldInfo begins; the structures are its nether's and its end's)
+    // (`level-type` was looked for among the presets as the packs were read, for it may be a pack's: server/packs/start.cpp.)
+    const bool of_a_preset =
+        std::ranges::any_of(out.kept.made_with, [](const auto& one) { return one.first == "minecraft:overworld"; });
+    if (type == "minecraft:flat" && !of_a_preset) {  // (as WorldInfo begins; the structures are its nether's and its end's)
         if (out.nether_and_end) out.structures = structures;
         return true;
     }
-    for (const char* missing : {"minecraft:large_biomes", "minecraft:amplified", "minecraft:single_biome_surface",
-                                "minecraft:debug_all_block_states"}) {
-        if (type != missing) continue;
-        err = "level-type " + s.level_type +
-              ": this server has no generator for it yet (it has minecraft:normal and minecraft:flat)";
-        return false;
-    }
-    // Vanilla takes a name it does not know for the default, and says so.
-    if (type != "minecraft:normal")
-        LOG_WARN("Failed to parse level-type %s, defaulting to minecraft:normal", s.level_type.c_str());
     out.flat = false;
     out.noise = true;
     out.sea_level = worldgen::settings::kPresets[worldgen::settings::preset::kOverworld].sea_level;
@@ -67,9 +60,9 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
     const i64 format = yyjson_get_sint(yyjson_obj_get(root, "format"));
     const i64 version = yyjson_get_sint(yyjson_obj_get(root, "data_version"));
     bool ok = true;
-    if (format != kWorldFormat && format != kWorldFormatWithNumbers) {
+    if (format != kWorldFormat && format != kWorldFormatWithNumbers && format != kWorldFormatWithDimensions) {
         err = path + ": a world of format " + std::to_string(format) + ", this server reads " + std::to_string(kWorldFormat) +
-              " and " + std::to_string(kWorldFormatWithNumbers);
+              " to " + std::to_string(kWorldFormatWithDimensions);
         ok = false;
     } else if (version != proto::gen::kWorldVersion) {
         // Chunks hold this version's ids of block states, biomes and items.
@@ -345,7 +338,10 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
     yyjson_mut_val* root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
-    yyjson_mut_obj_add_int(doc, root, "format", kept.numbers.of.empty() ? kWorldFormat : kWorldFormatWithNumbers);
+    yyjson_mut_obj_add_int(doc, root, "format",
+                           !kept.made_with.empty()    ? kWorldFormatWithDimensions
+                           : !kept.numbers.of.empty() ? kWorldFormatWithNumbers
+                                                      : kWorldFormat);
     yyjson_mut_obj_add_int(doc, root, "data_version", proto::gen::kWorldVersion);
     yyjson_mut_obj_add_strcpy(doc, root, "version", std::string(proto::gen::kVersionName).c_str());
     yyjson_mut_obj_add_sint(doc, root, "seed", info.seed);
@@ -500,6 +496,15 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         }
     }
     if (!kept.generation.empty()) yyjson_mut_obj_add_val(doc, root, "generation", text_value(kept.generation));
+    if (!kept.made_with.empty()) {
+        yyjson_mut_val* dimensions = yyjson_mut_obj_add_obj(doc, root, "dimensions");
+        for (const auto& [name, stem] : kept.made_with) {
+            yyjson_doc* its = yyjson_read(stem.data(), stem.size(), 0);  // (it was read, or this would not run)
+            yyjson_mut_obj_add(dimensions, text_value(name),
+                               its ? yyjson_val_mut_copy(doc, yyjson_doc_get_root(its)) : yyjson_mut_null(doc));
+            yyjson_doc_free(its);
+        }
+    }
     yyjson_mut_val* packs = yyjson_mut_obj_add_obj(doc, root, "data_packs");
     for (const auto& [key, ids] : {std::pair{"enabled", &kept.packs.enabled}, std::pair{"disabled", &kept.packs.disabled}}) {
         yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, key);
@@ -718,7 +723,7 @@ bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::
     if (!open_it(s, workers, out, err)) return false;
     // MinecraftServer.findRespawnDimension: "respawnLevel != null ? respawnLevel : this.overworld()". In vanilla that is the
     // overworld at the numbers of the other dimension's place; here it is where the overworld would have a world begin.
-    if (out.spawn.has && !dimensions_of(s.options).has(out.spawn.dimension)) {
+    if (out.spawn.has && !dimensions_of(s.options, out.without).has(out.spawn.dimension)) {
         const std::string_view in = kDimensions[out.spawn.dimension].name;
         LOG_WARN(
             "the world's spawn is in %.*s, which this server does not have: whoever is new, or has no place of its own to come "

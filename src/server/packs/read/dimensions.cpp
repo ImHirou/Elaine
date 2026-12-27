@@ -14,6 +14,7 @@
 
 #include "base/log.hpp"
 #include "proto/gen/current.hpp"
+#include "proto/identifier.hpp"
 #include "server/packs/read/generation.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/world.hpp"
@@ -100,6 +101,7 @@ const dim::Type& Stems::type_of(u32 type) const { return so_far(out_, dim::kType
 // What this server has chunks for (docs/data-packs-design.md, W7: whoever builds that takes this out). Of the three a world has
 // chunks of the heights they always had.
 bool Stems::fits(u32 at, u32 type, std::string& why) const {
+    if (!kept_) return true;
     const dim::Type& its = type_of(type);
     if (at < kOwn) {
         const dim::Type& was = dim::jar::kTypes[kOwnDimensions[at].type];
@@ -123,6 +125,7 @@ bool Stems::stays(u32 at, std::string& why) const {
 }
 
 void Stems::has_preset(u32 at, DimensionRow& row, const wg::Preset& preset) {
+    if (!kept_) return;
     std::vector<wg::Preset>& all = Generators::of(r_, out_).presets;
     if (at >= wg::preset::kCount) all.push_back(preset);
     row.preset = static_cast<u16>(at < wg::preset::kCount ? at : all.size() - 1);
@@ -186,7 +189,8 @@ bool Stems::read(Record& in, u32 at, std::string_view name) {
         } else if (type == "minecraft:debug") {
             // (Level.isDebug is the whole world's, and goes by the overworld's generator: nothing is put there, nothing ticks,
             // everybody watches. That is not here.)
-            if (at == kOverworldDimension) return void(its.no("This server has no world whose overworld is minecraft:debug"));
+            if (at == kOverworldDimension && kept_)
+                return void(its.no("This server has no world whose overworld is minecraft:debug"));
             if (!reg::worldgen_biome::has(reg::worldgen_biome::kPlains))
                 return void(its.no("Can't access registry element: minecraft:plains"));
             row.generator = DimensionRow::kDebug, row.sea_level = 63;
@@ -224,6 +228,47 @@ void read_dimensions(const Reading& r, Once& out) {
         if (std::string why; !said[at] && !stems.stays(at, why))
             r.problems.wrong(kType, std::string(kOwnDimensions[at].name) + ": " + why);
     out.dimensions = std::move(made);
+}
+
+// ---------------------------------------------------------------------------- what a world may be made of
+
+// `worldgen/world_preset` (WorldPreset.DIRECT_CODEC) and `worldgen/flat_level_generator_preset` (FlatLevelGeneratorPreset's,
+// which a client's screen for a new world shows). A world that is new is made of the one that `level-type` names, and reads its
+// dimensions as its own from then on (start.cpp); of the others nothing is kept. But they are read: with a mistake in one vanilla
+// does not start.
+void read_world_presets(const Reading& r, Once& out) {
+    constexpr std::string_view kPreset = "worldgen/world_preset", kFlatPreset = "worldgen/flat_level_generator_preset";
+    if (out.again) return;
+    ReadDimensions looked_at;
+    looked_at.rows.assign(kOwn + 1, kOwnDimensions[kOverworldDimension]), looked_at.flat.resize(kOwn + 1);
+    Stems stems(r, out, looked_at, false);
+    if (r.wants(kPreset))
+        r.each(kPreset, [&](const Element& e, std::string& why) {
+            Record in(r, e, why);
+            bool overworld = false;
+            for (const auto& [key, stem] : in.members("dimensions")) {
+                proto::Identifier id;
+                if (!proto::parse_identifier(key, id))
+                    return in.no("dimensions: Not a valid resource location: " + std::string(key));
+                const std::string name = std::string(id.ns) + ":" + std::string(id.path);
+                const auto own = std::ranges::find(kOwnDimensions, std::string_view(name), &DimensionRow::name);
+                const u32 at = static_cast<u32>(own - std::begin(kOwnDimensions));
+                overworld |= at == kOverworldDimension;
+                in.record_of(stem, [&](Record& its) { stems.read(its, at, name); });
+                if (!in.good()) return in.no("dimensions." + name);
+            }
+            return in.good() && (overworld || in.no("Missing overworld dimension"));
+        });
+    if (r.wants(kFlatPreset))
+        r.each(kFlatPreset, [&](const Element& e, std::string& why) {
+            Record in(r, e, why);
+            in.entry("display", "item");
+            in.within("settings", [&](Record& its) {
+                world::FlatSettings settings;
+                read_flat_settings(r, out, its, settings);
+            });
+            return in.good();
+        });
 }
 
 }  // namespace server::packs

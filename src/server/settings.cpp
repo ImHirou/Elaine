@@ -160,7 +160,9 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         s.level_type.clear();
         for (const char c : v)
             if (c != '\\') s.level_type.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c));
-    } else if (k == "generate-structures")
+    } else if (k == "generator-settings")
+        s.generator_settings = v == "{}" ? std::string() : std::string(v);
+    else if (k == "generate-structures")
         ok = parse_bool(v, s.generate_structures);
     else if (k == "generate-nether-and-end")
         ok = parse_bool(v, s.generate_nether_and_end);

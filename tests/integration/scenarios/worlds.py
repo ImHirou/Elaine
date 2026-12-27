@@ -258,3 +258,34 @@ def worlds_one_that_is_wrong_keeps_the_server_from_starting():
         a, joined = _worlds_join(w)
         assert joined["login"]["dimensions"] == [DIMS_OVERWORLD, DIMS_NETHER, DIMS_END], joined["login"]
         a.close()
+
+
+@test()
+def worlds_a_new_world_is_of_the_preset_that_is_named():
+    """level-type names a preset of worlds, a pack's as well as the jar's (WorldDimensionData.create): the world has the dimensions of that and no other -
+    here one more, and no end -, begins on its ground, and has them at the next start too, when the pack is gone and the settings say another. Of
+    a flat one generator-settings says what it is of."""
+    B = mc.BLOCK
+    preset = {"dimensions": {DIMS_OVERWORLD: WORLDS_PACK["x/dimension/arena.json"], DIMS_NETHER: _worlds_flat([(5, "netherrack")], "minecraft:nether_wastes", DIMS_NETHER),
+                             "x:moon": _worlds_flat([(2, "end_stone")], "minecraft:the_end")}}
+    has = [DIMS_OVERWORLD, DIMS_NETHER, "x:moon"]
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {"x/worldgen/world_preset/islands.json": preset})
+        for again in (False, True):
+            a, joined = _worlds_join(w, **({} if again else {"level_type": "x:islands"}))
+            assert joined["login"]["dimensions"] == has and joined["login"]["is_flat"], joined["login"]
+            assert joined["spawn"][1] == (0, -60, 0) and joined["teleport"]["pos"] == (0.5, -60.0, 0.5), (joined["spawn"], joined["teleport"])
+            assert [a.block_at((0, y, 0)) for y in range(-64, -59)] == [B["kBedrock"], *[B["kSandstone"]] * 3, AIR]
+            assert said_one(a, f"execute in {DIMS_END} run list") == failure(tr("argument.dimension.invalid", DIMS_END))
+            assert suggestions(a, "/execute in ") == (12, 0, has)
+            _worlds_goes(a, "x:moon", 0.5, -62.0, 0.5)
+            assert a.block_at((0, -63, 0)) == B["kEndStone"]
+            _worlds_goes(a, DIMS_OVERWORLD, 0.5, -60.0, 0.5)
+            a.close()
+            w.stop()
+            shutil.rmtree(os.path.join(w.path, "datapacks", "p"), ignore_errors=True)
+    with _PacksWorld() as w:
+        a, joined = _worlds_join(w, generator_settings=json.dumps({"layers": [{"height": 3, "block": "tuff"}], "biome": "minecraft:taiga", "structure_overrides": []}))
+        assert joined["login"]["dimensions"] == [DIMS_OVERWORLD, DIMS_NETHER, DIMS_END] and joined["login"]["is_flat"], joined["login"]
+        assert {a.block_at((3, y, 5)) for y in range(-64, -61)} == {B["kTuff"]} and _worlds_biomes(a, joined, (0, 0)) == {"minecraft:taiga"}
+        a.close()

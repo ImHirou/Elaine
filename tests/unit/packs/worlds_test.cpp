@@ -6,6 +6,7 @@
 #include "base/workers.hpp"
 #include "numbers.hpp"
 #include "server/dimensions.hpp"
+#include "server/options.hpp"
 #include "server/packs/start.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
@@ -481,6 +482,152 @@ TEST_F(PackWorlds, OnesHeightHolds) {
     EXPECT_TRUE(opened()) << err;
     of_type(-32, 256);
     EXPECT_TRUE(opened()) << err;
+}
+
+// A new world is made of the preset that `level-type` names (WorldDimensionData.create), the jar's or a pack's, and is made with
+// that from then on, whatever the settings and the packs say later.
+TEST_F(PackWorlds, ALevelTypeIsAnyPreset) {
+    const auto json_of = [&] {
+        std::ifstream in(dir.path + "/world.json", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const auto again = [&] {
+        for (const char* file : {"/world.json", "/session.lock"}) std::filesystem::remove(dir.path + file);
+    };
+    // Normal and flat are this server's own word, with a pack as without.
+    for (const char* type : {"minecraft:normal", "minecraft:flat", "minecraft:nowhere", "Not an identifier"}) {
+        s.level_type = type;
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << type << ": " << err;
+        EXPECT_TRUE(world.kept.made_with.empty()) << type;
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kWorld) << type;
+        EXPECT_EQ(world.flat, s.level_type == "minecraft:flat") << type;
+        EXPECT_NE(json_of().find("\"format\": 1,"), std::string::npos);
+        again();
+    }
+    // One of the jar's, and no pack is on. Its nether and its end are what they always are.
+    s.level_type = "minecraft:large_biomes";
+    {
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        ASSERT_EQ(world.kept.made_with.size(), 1u);
+        EXPECT_EQ(world.kept.made_with[0].first, "minecraft:overworld");
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kNoise);
+        EXPECT_EQ(kDimensions[1].generator, DimensionRow::kOwn);
+        EXPECT_FALSE(world.flat || world.is_flat());
+        EXPECT_NE(wg::kPresets[0].continents, wg::jar::kPresets[0].continents);  // (another noise)
+    }
+    EXPECT_NE(json_of().find("\"format\": 3,"), std::string::npos) << json_of();
+    s.level_type = "minecraft:flat";
+    {
+        WorldInfo world;  // (what it was made with counts)
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kNoise);
+        has("a", {"minecraft/dimension/overworld.json=" + flat("minecraft:overworld", kLayers)}, "^dimension/");
+    }
+    {
+        WorldInfo world;  // (...but where a pack has the dimension; a filter is about packs)
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kFlat);
+        EXPECT_EQ(world.kept.made_with.size(), 1u);
+        has("a", {"x/function/f.mcfunction=say hi"}, "^dimension/");
+    }
+    {
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kNoise);
+    }
+    takes_out("a"), again();
+
+    // A pack's: with a dimension of its own, without an end, and its nether is not the jar's.
+    const std::string preset = R"({"dimensions":{"overworld":)" + flat("overworld", kLayers) + R"(,"x:moon":)" +
+                               flat("the_end", "") + R"(,"the_nether":)" + flat("the_nether", kLayers) + "}}";
+    has("p", {"x/worldgen/world_preset/islands.json=" + preset});
+    s.level_type = "x:islands";
+    {
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(table(), std::string(kThree) + " x:moon");
+        for (const u32 d : {0u, 1u, 3u}) EXPECT_EQ(kDimensions[d].generator, DimensionRow::kFlat) << d;
+        EXPECT_EQ(world.without, 1u << server::kEndDimension);
+        EXPECT_EQ(server::dimensions_of(s.options, world.without).named("minecraft:the_end"), kNoDimension);
+        EXPECT_TRUE(world.is_flat());
+    }
+    takes_out("p");
+    {
+        WorldInfo world;  // (the preset is not asked again: the world has what it said)
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(table(), std::string(kThree) + " x:moon");
+        EXPECT_EQ(kDimensions[1].generator, DimensionRow::kFlat);
+        EXPECT_EQ(world.without, 1u << server::kEndDimension);
+        EXPECT_EQ(world.kept.made_with.size(), 4u);
+    }
+    again();
+    // A pack that says `normal` anew, which is what packs of terrain do; the nether and the end are not wanted.
+    has("p", {"minecraft/worldgen/world_preset/normal.json=" + preset});
+    s.level_type = "minecraft:normal", s.generate_nether_and_end = false;
+    {
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kFlat);
+        EXPECT_EQ(kDimensions[1].generator, DimensionRow::kOwn);
+        EXPECT_EQ(table(), std::string(kThree) + " x:moon");
+    }
+    again();
+    for (const auto& [file, part] : std::vector<std::pair<std::string, const char*>>{
+             {R"({"dimensions":{"the_nether":)" + flat("the_nether", kLayers) + "}}", "Missing overworld dimension"},
+             {"{}", "dimensions"},
+             {R"({"dimensions":{"overworld":{"type":"overworld"}}})", "generator"}}) {
+        has("p", {"minecraft/worldgen/world_preset/normal.json=" + file});
+        WorldInfo world;
+        EXPECT_FALSE(starts(world)) << file;
+        EXPECT_NE(err.find(part), std::string::npos) << file << "\n-> " << err;
+    }
+}
+
+// `generator-settings`, of a flat world: "FlatLevelGeneratorSettings.CODEC.parse(...).resultOrPartial(LOGGER::error)", and what
+// is none changes nothing.
+TEST_F(PackWorlds, AFlatWorldIsOfWhatTheSettingsSay) {
+    s.level_type = "flat";
+    s.generator_settings = std::string(R"({"layers":[)") + kLayers + R"(],"biome":"desert","structure_overrides":[]})";
+    {
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        ASSERT_EQ(kDimensions[0].generator, DimensionRow::kFlat);
+        EXPECT_EQ(kDimensions[0].flat->layers.size(), 2u);
+        EXPECT_EQ(kDimensions[0].biome, biome::kDesert);
+        EXPECT_EQ(kDimensions[1].generator, DimensionRow::kOwn);
+        EXPECT_TRUE(world.is_flat());
+    }
+    for (const char* wrong : {"[", "[]", R"({"biome":"desert"})", R"({"layers":[{"block":"stone","height":9999}]})"}) {
+        for (const char* file : {"/world.json", "/session.lock"}) std::filesystem::remove(dir.path + file);
+        s.generator_settings = wrong;
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << wrong << ": " << err;
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kWorld) << wrong;
+        EXPECT_TRUE(world.flat && world.kept.made_with.empty()) << wrong;
+    }
+}
+
+// Every preset of a pack's is read, whether a world is made of it or not: with a mistake in one vanilla does not start either.
+// What nobody is made of may be as high as it likes, and a world of all states.
+TEST_F(PackWorlds, PresetsThatNobodyUsesAreLookedAt) {
+    const std::string display =
+        R"({"display":"minecraft:stone","settings":{"layers":[)" + std::string(kLayers) + R"(],"biome":"plains"}})";
+    EXPECT_EQ(refuses({"x/worldgen/world_preset/a.json={\"dimensions\":{\"overworld\":" + flat("the_nether", kLayers) + "}}",
+                       std::string("x/worldgen/world_preset/b.json={\"dimensions\":{\"overworld\":") + kDebug + "}}",
+                       "x/worldgen/flat_level_generator_preset/c.json=" + display}),
+              "");
+    for (const auto& [file, part] : std::vector<std::pair<std::string, const char*>>{
+             {"x/worldgen/world_preset/a.json={\"dimensions\":{\"x:moon\":" + flat("the_nether", kLayers) + "}}",
+              "Missing overworld"},
+             {"x/worldgen/world_preset/a.json={\"dimensions\":{\"overworld\":" + flat("x:none", kLayers) + "}}", "x:none"},
+             {"x/worldgen/world_preset/a.json={}", "No key dimensions"},
+             {"x/worldgen/flat_level_generator_preset/c.json={\"display\":\"x:none\",\"settings\":{\"layers\":[]}}", "x:none"},
+             {"x/worldgen/flat_level_generator_preset/c.json={\"display\":\"stone\",\"settings\":{}}", "No key layers"}}) {
+        const std::string said = refuses({file});
+        EXPECT_NE(said.find(part), std::string::npos) << file << "\n-> " << said;
+    }
 }
 
 // DebugLevelSource.getBlockStateFor: 35723 states in rows of ceil(sqrt(35723)) = 190, 189 of them.

@@ -174,8 +174,8 @@ bool read_group(yyjson_val* group, const std::string& under, Options& out, std::
 
 std::span<const OptionRow> option_rows() { return kRows; }
 
-DimensionSet dimensions_of(const Options& options) {
-    u32 bits = DimensionSet().bits();  // (a data pack's among them: whoever wants none takes the pack away)
+DimensionSet dimensions_of(const Options& options, u32 without) {
+    u32 bits = DimensionSet().bits() & ~without;  // (a data pack's among them: whoever wants none takes the pack away)
     if (!options.dimensions.nether) bits &= ~(1u << kNetherDimension);
     if (!options.dimensions.end) bits &= ~(1u << kEndDimension);
     return DimensionSet(bits);
