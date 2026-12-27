@@ -757,7 +757,7 @@ def test_changes_the_world_while_it_runs_and_puts_it_back():
         rule = lambda name: said_one(a, f"gamerule minecraft:{name}")["with"][1]
         now = lambda: (said_one(a, "time query time")["with"][-1], rule("max_entity_cramming"), rule("mob_griefing"),
                        said_one(a, "difficulty")["with"][0]["translate"])
-        thunders = lambda: "conditional.pass" in str(said_one(a, 'execute if predicate {condition:"minecraft:weather_check",thundering:true}'))
+        thunders = lambda: "conditional.pass" in str(said_one(a, 'execute if predicate {type:"minecraft:weather_check",thundering:true}'))
         before = now()
         assert not thunders() and before[1:] == ("24", "true", "options.difficulty.easy"), before
         said = _test_plain(_test_says(a, "test run my:slow", "commands.test.batch.starting"))
@@ -817,7 +817,7 @@ def test_runs_in_two_dimensions_and_puts_all_back():
 
         def there(dimension: str) -> tuple:
             line = lambda command: str(said_one(a, f"execute in minecraft:{dimension} run {command}", ticks=6))
-            return ("'24'" in line("gamerule minecraft:max_entity_cramming"), "options.difficulty.easy" in line("difficulty"), "1234" in line("time query time"))
+            return ("'24'" in line("gamerule minecraft:max_entity_cramming"), "options.difficulty.easy" in line("difficulty"), "1234" in line("time of minecraft:overworld query time"))
         for line, n in (("test run my:two_?????", 2), ("test run my:two_????? 4", 8)):       # (two_above, two_below: not two_wait)
             said = _test_plain(_test_says(a, line, "commands.test.summary.all_required_passed"))
             assert ("commands.test.summary", n) in said, said
@@ -873,7 +873,7 @@ def test_sets_up_over_many_ticks_and_far_away():
         let(a, lambda: "my:passes passed!" in str(a.said(mark)))
         collect(a)
         a.mark_chat_read()
-        assert said_one(a, "execute positioned 4000 0 4000 run test locate my:passes")["translate"] == "commands.test.locate.started"
+        assert run_command(a, "execute positioned 4000 0 4000 run test locate my:passes")["said"][-1] == tr("commands.test.locate.done", 1)
         assert said_one(a, "forceload query") == failure(tr("commands.forceload.added.none", "minecraft:overworld"))
         # Outside of the world there is no test, and no end of it.
         srv.console("execute positioned 3000000000 64 0 run test run my:passes")
