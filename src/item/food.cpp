@@ -479,11 +479,26 @@ bool is_lectern_book(u32 item) {
 
 u32 brewing_fuel(const ItemStack& stack) {
     if (stack.empty()) return 0;
-    if (UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), component::kBrewingFuel).state == Patches::State::kRemoved)
+    if (UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), component::kBrewingFuel).state != Patches::State::kInherit)
         return 0;
     for (const gf::BrewingFuel& fuel : gf::kBrewingFuels)
         if (fuel.item == stack.item()) return fuel.uses;
     return 0;
+}
+
+bool said_brewing_fuel(const ItemStack& stack, Resolvable& uses, Resolvable& speed) {
+    if (LIKELY(!stack.has_patch())) return false;
+    const Patches::Found f = patches().find(stack.patch(), component::kBrewingFuel);
+    if (f.state != Patches::State::kSet) return false;
+    proto::Reader in(f.value);
+    uses = read_resolvable(in);
+    speed = read_resolvable(in);
+    return true;
+}
+
+bool is_brewing_fuel(const ItemStack& stack) {
+    Resolvable uses, speed;
+    return brewing_fuel(stack) != 0 || said_brewing_fuel(stack, uses, speed);
 }
 
 bool said_compostable(const ItemStack& stack, Resolvable& layers) {

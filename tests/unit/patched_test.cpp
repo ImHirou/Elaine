@@ -1166,4 +1166,26 @@ TEST(PatchedFuel, HowLongItBurnsAndHowFastItCooks) {
     EXPECT_EQ(item::fuel_ticks(stack("{id:coal,components:{rarity:epic}}")), 1600u);
 }
 
+TEST(PatchedFuel, HowManyBrewsAndHowFast) {
+    const Bytes numbers = Bytes{1} + be32(3) + Bytes{1} + f32(4.0f),
+                named = Bytes{0} + str("minecraft:brewing/uses_default") + Bytes{1} + f32(kInf);
+    for (const Bytes& b : {numbers, named}) expect_kept(comp::kBrewingFuel, b, b);
+    EXPECT_EQ(kept(comp::kBrewingFuel, Bytes{1} + be32(3) + Bytes{1, 0}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kBrewingFuel, "{uses:3,speed_multiplier:\"brewing/speed_default\"}"),
+              "{speed_multiplier:\"minecraft:brewing/speed_default\",uses:3}");
+    for (const char* wrong : {"{}", "{uses:3}", "{burn_time:3,speed_multiplier:1}"})
+        EXPECT_EQ(through(comp::kBrewingFuel, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kBrewingFuel, "{uses:3,speed_multiplier:4f}"), 0x9dec41f8u);
+
+    item::Resolvable uses, speed;
+    const ItemStack stone = stack("{id:stone,components:{brewing_fuel:{uses:0,speed_multiplier:4f}}}");
+    ASSERT_TRUE(item::is_brewing_fuel(stone) && item::said_brewing_fuel(stone, uses, speed))
+        << "that it is good for nothing does not make it none";
+    EXPECT_TRUE(uses.bits == 0 && uses.name.empty() && speed.bits == std::bit_cast<u32>(4.0f));
+    EXPECT_FALSE(item::is_brewing_fuel(stack("{id:blaze_powder,components:{\"!brewing_fuel\":{}}}")) ||
+                 item::is_brewing_fuel(ItemStack(it::kStone, 1)) || item::is_brewing_fuel(ItemStack()));
+    EXPECT_TRUE(item::is_brewing_fuel(ItemStack(it::kBlazePowder, 1)));
+    EXPECT_EQ(item::brewing_fuel(stack("{id:blaze_powder,components:{rarity:epic}}")), 20u);
+}
+
 }  // namespace

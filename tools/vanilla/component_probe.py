@@ -665,6 +665,9 @@ def acting_cases() -> list[tuple]:
     add("cooking fuel", "kCookingFuel", b"\x01" + struct.pack(">i", 40) + b"\x01" + f32(2.5))
     add("cooking fuel: by names", "kCookingFuel", b"\x00" + utf8("minecraft:cooking/time_coal") + b"\x00" + utf8("probe:nothing"))
     add("cooking fuel: backwards", "kCookingFuel", b"\x01" + struct.pack(">i", -40) + b"\x01" + f32(-1))
+    # ---- brewing_fuel: for how many brews, how fast
+    add("brewing fuel", "kBrewingFuel", b"\x01" + struct.pack(">i", 3) + b"\x01" + f32(4))
+    add("brewing fuel: by names", "kBrewingFuel", b"\x00" + utf8("minecraft:brewing/uses_default") + b"\x00" + utf8("probe:nothing"))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

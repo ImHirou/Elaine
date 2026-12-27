@@ -286,6 +286,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
              {"kAttackAnimation": {"type": "stab", "duration": 20}, "kInteractAnimation": {"type": "none"}}),
             ("a stone for the compost", "kStone", {"kCompostable": b"\x01" + struct.pack(">i", 3)}, {"kCompostable": {"layers": 3}}),
             ("a stone that burns", "kStone", {"kCookingFuel": b"\x01" + struct.pack(">i", 40) + b"\x01" + f32(2)}, {"kCookingFuel": {"burn_time": 40, "speed_multiplier": mc.Float(2.0)}}),
+            ("a stone to brew by", "kStone", {"kBrewingFuel": b"\x01" + struct.pack(">i", 3) + b"\x01" + f32(4)}, {"kBrewingFuel": {"uses": 3, "speed_multiplier": mc.Float(4.0)}}),
             ("a stick that mines", "kStick", {
                 "kTool": varint(2) + varint(0) + utf8("minecraft:mineable/pickaxe") + b"\x01" + f32(8.0) + b"\x01\x01" + varint(2) + varint(1) + b"\x00\x01\x00" + f32(2.0) + varint(3) + b"\x00"},
              {"kTool": {"rules": [{"blocks": "#minecraft:mineable/pickaxe", "speed": mc.Float(8.0), "correct_for_drops": True},

@@ -1197,6 +1197,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kAttackAnimation:
         case component::kInteractAnimation: return t_swing_animation(in, out);
         case component::kCompostable: return t_resolvable(in, out);  // Compostable.STREAM_CODEC
+        case component::kBrewingFuel:  // BrewingFuel.STREAM_CODEC: for how many brews it is good, and how fast they are
         case component::kCookingFuel:  // CookingFuel.STREAM_CODEC: how long it burns, and how fast it cooks by that
             if (const Verdict v = t_resolvable(in, out); v != Verdict::kOk) return v;
             return t_resolvable(in, out);

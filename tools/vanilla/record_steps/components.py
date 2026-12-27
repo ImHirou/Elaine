@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning", "components_brewed"}
 
 
 class Bench:
@@ -790,8 +790,25 @@ def burning(p) -> list:
     return out
 
 
+def brewed(p) -> list:
+    out: list = []
+    x, y, z = p.at(1, 0, 1)
+    for name, comps in (("three, forty times as fast", "brewing_fuel:{uses:3,speed_multiplier:40f}"), ("one, half as fast", "brewing_fuel:{uses:1,speed_multiplier:0.5f}"), ("for nothing", "brewing_fuel:{uses:0,speed_multiplier:4f}"),
+                        ("backwards", "brewing_fuel:{uses:-2,speed_multiplier:-4f}"), ("by names", 'brewing_fuel:{uses:"brewing/uses_default",speed_multiplier:"brewing/speed_default"}'),
+                        ("by names there are not", 'brewing_fuel:{uses:"probe:a",speed_multiplier:"probe:b"}'), ("none", '"!brewing_fuel":{}'), ("nothing said", "rarity:epic")):
+        p.console(f'setblock {x} {y} {z} brewing_stand{{Items:[{{Slot:0b,id:"minecraft:potion",count:1,components:{{potion_contents:{{potion:"water"}}}}}},{{Slot:3b,id:"minecraft:nether_wart",count:4}},'
+                  f'{{Slot:4b,id:"minecraft:blaze_powder",count:5,components:{{{comps}}}}}]}}')
+        for ticks in (1, 3, 12):
+            p.run(ticks)
+            out.append((f"{name}, {ticks} more", {k: p.said(p.a, f"data get block {x} {y} {z} {k}") for k in ("Fuel", "total_fuel", "speed_multiplier", "BrewTime", "Items")}))
+        p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=!player]")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")

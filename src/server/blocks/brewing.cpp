@@ -21,6 +21,7 @@
 #include "item/food.hpp"
 #include "item/recipes.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -56,9 +57,18 @@ void Game::tick_brewing_stand(u32 chest) {
     // A fuel that has run out is replaced by the next of the stack: its uses, and what it leaves behind where
     // it leaves anything (none of vanilla's does).
     if (c.num[Chest::kBrewFuel] <= 0) {
-        if (const u32 uses = item::brewing_fuel(c.items[kFuelSlot]); uses != 0) {
-            c.num[Chest::kBrewFuel] = c.num[Chest::kBrewFuelTotal] = static_cast<i32>(uses);
-            c.num[Chest::kBrewSpeed] = static_cast<i32>(std::bit_cast<u32>(1.0f));
+        i32 uses = static_cast<i32>(item::brewing_fuel(c.items[kFuelSlot]));
+        float speed = 1.0f;
+        item::Resolvable says_uses, says_speed;
+        const bool said = item::said_brewing_fuel(c.items[kFuelSlot], says_uses, says_speed);
+        if (UNLIKELY(said)) {  // getUses, getSpeedMultiplier
+            const BlockState state = world_.block(pos.x, pos.y, pos.z);
+            uses = Tables::resolved(*this, says_uses, pos, state, i32{0});
+            speed = Tables::resolved(*this, says_speed, pos, state, 1.0f);
+        }
+        if (uses != 0 || said) {  // (one that is good for nothing is used up all the same, one with every tick)
+            c.num[Chest::kBrewFuel] = c.num[Chest::kBrewFuelTotal] = uses;
+            c.num[Chest::kBrewSpeed] = static_cast<i32>(std::bit_cast<u32>(speed));
             ItemStack& fuel = c.items[kFuelSlot];
             const u32 left = item::crafting_remainder(fuel.item());
             fuel.shrink(1);

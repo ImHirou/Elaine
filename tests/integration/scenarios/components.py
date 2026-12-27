@@ -658,3 +658,29 @@ def components_a_stone_burns(srv: Server):
         menu_click(a, slot, 0, QUICK_MOVE)
     settle(a)
     assert a.window["slots"][1][:2] == (I["kStone"], 3), a.window["slots"][:3]
+
+
+@test()
+def components_a_stone_brews(srv: Server):
+    """`brewing_fuel` of a stack's own: a stone that is good for three brews, forty times as fast, has the first potion done in ten ticks and two left;
+    by the name of the jar's number it is good for twenty. Blaze powder that is none is not burnt."""
+    a, put, hit, hold = block_start(srv)
+    at = (10, -60, 8)
+
+    def stand(item: str, comps: str, ticks: int) -> str:
+        put(at, "air")
+        put(at, f'brewing_stand{{Items:[{{Slot:0b,id:"minecraft:potion",count:1,components:{{potion_contents:{{potion:"water"}}}}}},{{Slot:3b,id:"minecraft:nether_wart",count:4}},'
+                f'{{Slot:4b,id:"minecraft:{item}",count:5,components:{{{comps}}}}}]}}')
+        settle(a, ticks=ticks)
+        return plain_text(said_one(a, "data get block {} {} {}".format(*at))["with"][-1])
+    first = stand("stone", "brewing_fuel:{uses:3,speed_multiplier:40f}", 14)
+    assert "awkward" in first and stand_fuel(a, at) == 2, first
+    stand("stone", 'brewing_fuel:{uses:"brewing/uses_default",speed_multiplier:1f}', 4)
+    assert stand_fuel(a, at) == 19
+    stand("blaze_powder", '"!brewing_fuel":{}', 4)
+    assert stand_fuel(a, at) == 0
+
+
+def stand_fuel(a: Client, at: tuple) -> int:
+    """`/data get block ... Fuel`: the brews that are left of what burns in a brewing stand."""
+    return int(plain_text(said_one(a, "data get block {} {} {} Fuel".format(*at))["with"][-1]).rstrip("bsL"))
