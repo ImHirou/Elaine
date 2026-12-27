@@ -38,8 +38,6 @@ class TemplateRows {
     const tpl::Template& at(u16 row) const { return rows_[row]; }
     std::string_view text(u16 word) const { return names_[word]; }
     u32 words() const { return static_cast<u32>(names_.size()); }
-    // The pools that the jigsaws of a template name, whoever's it is.
-    const std::vector<std::string>& pools_in(u16 row);
 
     // Everything into its place - and which pool each word is the name of -, and into the word that a world keeps what the files
     // are. (Behind the reader of the pools.)
@@ -58,8 +56,6 @@ class TemplateRows {
     std::unordered_map<std::string_view, u16> row_of_, word_of_;
     base::LiveRows kept_;  // their letters
     std::vector<TemplateFile> slots_;
-    std::vector<std::vector<std::string>> named_;  // of each slot: pools_in
-    std::unordered_map<u16, std::vector<std::string>> named_by_the_jars_;
     bool changed_ = false;  // of the jar's rows and words there is more, or another
 };
 

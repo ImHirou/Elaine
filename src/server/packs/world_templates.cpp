@@ -39,12 +39,6 @@ u64 length_unpacked(std::string_view gzipped) {
     return gzipped.size() < 18 ? 0 : load_le<u32>(reinterpret_cast<const u8*>(gzipped.data()) + gzipped.size() - 4);
 }
 
-bool bytes_of(const TemplateFile& f, std::string& out, std::string& why) {
-    if (!f.files) return out = f.bytes, true;
-    Allowance may;  // (of this file alone: PackFiles::read bounds one)
-    return f.files->read(f.file, may, out, why);
-}
-
 // fn(i) for every i under `count`, on so many threads - this one among them.
 template <class F>
 void side_by_side(usize count, u32 threads, F&& fn) {
@@ -68,81 +62,58 @@ std::string plain_text(std::string text) {
 
 }  // namespace
 
-void look_through(std::span<TemplateFile> files, u32 threads) {
-    // (Which are too many goes by their order, whoever reads how fast.)
+void read_templates_of(std::span<TemplateFile> files, u32 threads, const TemplateLimits& most) {
+    // (What is too much goes by their order, whoever reads how fast.)
+    const auto too_much = [&](usize first, const char* of) {
+        LOG_ERROR(
+            "The structures of the data packs are more than this server keeps of them, %s: %s from %s, and %zu others, are not "
+            "placed",
+            of, plain_text(files[first].id).c_str(), files[first].from.c_str(), files.size() - first - 1);
+    };
     u64 all = 0;
     usize many = 0;
     for (; many < files.size(); ++many)
-        if ((all += files[many].files ? files[many].files->length(files[many].file) : files[many].bytes.size()) >
-            kMostLookedThrough)
+        if ((all += files[many].files ? files[many].files->length(files[many].file) : files[many].bytes.size()) > most.kept)
             break;
-    if (many < files.size())
-        LOG_ERROR(
-            "The structures of the data packs are more than the %llu MiB that are read of them: %s from %s, and %zu others, are "
-            "not placed",
-            static_cast<unsigned long long>(kMostLookedThrough >> 20), plain_text(files[many].id).c_str(),
-            files[many].from.c_str(), files.size() - many - 1);
+    if (many < files.size()) too_much(many, "as they lie there");
+    for (usize i = many; i < files.size(); ++i) files[i].bytes = {}, files[i].files.reset();
     side_by_side(many, threads, [&](usize i) {
         TemplateFile& f = files[i];
-        std::string bytes, why;
-        f.there = bytes_of(f, bytes, why);
-        if (!f.there) {
+        std::string why;
+        Allowance may;  // (of this file alone: PackFiles::read bounds one)
+        if (f.files && !f.files->read(f.file, may, f.bytes, why)) {
             LOG_ERROR("Couldn't load structure %s from %s: %s", plain_text(f.id).c_str(), f.from.c_str(), why.c_str());
-            return;
+            f.bytes = {};
         }
-        f.hash = hash_of(bytes);
+        f.files.reset();  // (nobody asks for it again)
+        f.bytes.shrink_to_fit();
+        f.hash = hash_of(f.bytes), f.unpacked = length_unpacked(f.bytes);
     });
-}
-
-std::vector<std::vector<std::string>> pools_named_in(std::span<const TemplateFile> files, u32 threads) {
-    std::vector<std::vector<std::string>> out(files.size());
-    side_by_side(files.size(), threads, [&](usize i) {
-        std::string bytes, why;
-        if (!files[i].there || !bytes_of(files[i], bytes, why)) return;
-        worldgen::LooseTemplate loose;
-        nbt::upgrade::Said said;
-        if (!read_template_file({reinterpret_cast<const u8*>(bytes.data()), bytes.size()}, loose, said, why)) return;
-        const auto made = load_template(loose, why);
-        if (!made) return;
-        std::set<std::string_view> names;
-        for (const auto& jigsaw : made->jigsaws) names.insert(made->names[jigsaw.pool]);
-        out[i].assign(names.begin(), names.end());
-    });
-    return out;
+    all = 0;
+    for (usize i = 0; i < many; ++i) {
+        all += files[i].unpacked;
+        if (all <= most.unpacked) continue;
+        too_much(i, "unpacked");
+        for (; i < many; ++i) files[i].bytes = {};
+    }
 }
 
 std::unique_ptr<const worldgen::LoadedTemplate> WorldTemplates::load(u32 slot) const {
     const TemplateFile& f = files_[slot];
-    auto none = [] { return std::make_unique<const worldgen::LoadedTemplate>(); };
-    if (!f.there) return none();  // (which is said)
-    std::string bytes, why;
-    if (!bytes_of(f, bytes, why)) {
-        why = "it was there when the server started, and now: " + why;
-    } else if (hash_of(bytes) != f.hash) {
-        why = "it is another file than when the server started. Start the server anew";
-    } else if (loaded_.load(std::memory_order_relaxed) > kMostLoaded ||
-               unpacked_.fetch_add(length_unpacked(bytes), std::memory_order_relaxed) > kMostUnpacked) {
-        if (!said_.exchange(true, std::memory_order_relaxed))
-            LOG_ERROR(
-                "The structures of the data packs come to more than there is room and time for: %s from %s, and what comes after "
-                "it, "
-                "is not placed",
-                plain_text(f.id).c_str(), f.from.c_str());
-        return none();
-    } else {
-        worldgen::LooseTemplate loose;
-        nbt::upgrade::Said said;
-        if (read_template_file({reinterpret_cast<const u8*>(bytes.data()), bytes.size()}, loose, said, why)) {
-            say_not_understood(said, f.id, f.from, telling_, told_);
-            if (auto made = load_template(loose, why)) {
-                loaded_.fetch_add(made->weighs(), std::memory_order_relaxed);
-                return made;
-            }
+    if (f.bytes.empty()) return std::make_unique<const worldgen::LoadedTemplate>();  // (why is said)
+    worldgen::LooseTemplate loose;
+    nbt::upgrade::Said said;
+    std::string why;
+    if (read_template_file({reinterpret_cast<const u8*>(f.bytes.data()), f.bytes.size()}, loose, said, why)) {
+        say_not_understood(said, f.id, f.from, telling_, told_);
+        if (auto made = load_template(loose, why, f.unpacked * kMostRows + kFewRows)) {
+            worldgen::turn_jigsaws(*made, words);
+            return made;
         }
     }
     LOG_ERROR("Couldn't load structure %s from %s: %s. Nothing of it is placed", plain_text(f.id).c_str(), f.from.c_str(),
               why.c_str());
-    return none();
+    return std::make_unique<const worldgen::LoadedTemplate>();
 }
 
 }  // namespace server::packs

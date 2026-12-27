@@ -31,6 +31,9 @@ struct OwnStart {
     Box box{};  // StructureStart.getBoundingBox
 };
 bool start_anywhere(const PlaceWorld& in, u32 structure, i32 cx, i32 cz, OwnStart& out);
+// Whether that may read templates of data packs, which are unpacked when they are first needed: up to a second of them. (Who
+// stands in a tick has a worker make a start first, any will do: it comes to most of what another comes to.)
+bool starts_of_templates(u32 structure);
 
 // JigsawPlacement.generateJigsaw: the pieces it comes to from the pool, set so that the jigsaw named `target` of the first lies
 // at `at`. False: it has none of that name, or the pool gives nothing.

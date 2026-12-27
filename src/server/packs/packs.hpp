@@ -15,6 +15,7 @@
 
 #include <deque>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -97,6 +98,7 @@ struct Game::Packs {
     std::shared_ptr<const packs::Library> next;  // is in force, and this game has not taken it over yet: it stands by
     std::vector<Asked> asked;
     std::deque<Line> lines;
+    std::set<u32> started;  // the structures that a worker has had start once (reads_first)
     u32 ids = 0;
     // Of the library this game has, where it is the one that runs them: what `minecraft:load` and `minecraft:tick` hold, by its
     // places there.
@@ -125,9 +127,10 @@ struct Game::Packs {
     static void take_over(Game& g);
     static void took(Game& g);
     static void finds(const Game& g);  // what of the library this game's thread finds by itself, wherever it runs
-    // `/place template` of one that takes long to read, as somebody typed it: a worker reads it, and the line - which is not done
-    // yet - waits for that as for what is asked of the packs, with whatever the same source types behind it. (A line of a
-    // function, of a block, behind `execute`, reads it where it stands: what comes next is to find it placed.)
+    // `/place template` of one that takes long to read, as somebody typed it, and the first `/place structure` of one that is
+    // made of data packs' templates: a worker reads it, and the line - which is not done yet - waits for that as for what is
+    // asked of the packs, with whatever the same source types behind it. (A line of a function, of a block, behind `execute`,
+    // reads it where it stands: what comes next is to find it placed.)
     struct Reading;
     static bool reads_first(Game& g, const cmd::Source& source, std::string_view line);
     static void read_work(base::Task& t);

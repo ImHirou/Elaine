@@ -59,8 +59,8 @@ struct Once {
     std::shared_ptr<TemplateRows> templates;  // ...and the structure templates that world generation names
     // The world's directory, which has templates of its own; "": it is not kept.
     std::string world_dir;
-    // What the world is made of besides, and no file of a kind says: a line each - a template and what its file is, a structure
-    // that does not start. (A part of `generation`.)
+    // What the world is made of besides, and no file of a kind says: a line each, a template and what its file is. (A part of
+    // `generation`.)
     std::string made_of;
     // What a client is told of all that beyond its own copy of the game (server/packs/told.hpp): once, as it is configured.
     proto::ToldEntries told;

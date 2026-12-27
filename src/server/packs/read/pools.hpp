@@ -4,7 +4,6 @@
 // another in it. One reading's, like the WorldRows it writes the rest with.
 #pragma once
 
-#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -27,23 +26,20 @@ class Pools {
     // The pools of the registry. (The lists of processors have been read.)
     void read();
     // JigsawStructure's own fields, those that every structure has beside: a row of jg::kStructures. `bends`: the terrain gives
-    // way to it (JigsawStructure.verifyRange). `lacks`: is given what it needs that this server does not read yet, if anything.
-    u16 structure(Record& in, bool bends, std::string& lacks);
+    // way to it (JigsawStructure.verifyRange).
+    u16 structure(Record& in, bool bends);
     void done();
 
   private:
-    static constexpr u16 kNoPool = 0xFFFF, kNoFeature = 0xFFFF;
+    static constexpr u16 kNoPool = 0xFFFF;
 
     void pool(Record& in, u16 row);
     u16 pool_of(Record& in, std::string_view key);  // StructureTemplatePool.CODEC: by its name, or written out
-    u16 element(Record& in, const bool* rigid, std::string& lacks, u32 deep);
+    u16 element(Record& in, const bool* rigid, u32 deep);
     bool same(const jg::Element& a, const jg::Element& b) const;  // whether they do the same, however each is written
     u16 feature_of(Record& in);
     u16 row_named(std::string_view id) const;
-    void alias(Record& in, std::vector<jg::Alias>& out, u32 deep, std::set<u16>& targets);
-    // What anything lacks that a start in this pool can come to: by the jigsaws of the templates of its elements, by what those
-    // names stand for in one structure (`targets`), by the pools that are fallen back to.
-    std::string lacks_from(u16 start, const std::set<u16>& targets);
+    void alias(Record& in, std::vector<jg::Alias>& out, u32 deep);
 
     const Reading& r_;
     WorldRows& rows_;
@@ -56,8 +52,7 @@ class Pools {
     std::vector<jg::Structure> structures_;
     std::vector<jg::Alias> aliases_, alias_groups_;
     std::vector<jg::AliasEntry> alias_entries_;
-    std::vector<std::string> lacks_;  // of an element
-    u32 written_out_ = 0;             // pools, one in the other
+    u32 written_out_ = 0;  // pools, one in the other
 };
 
 }  // namespace server::packs

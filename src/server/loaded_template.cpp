@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/loaded_template.hpp"
 
-#include <cstring>
+#include <algorithm>
 #include <unordered_map>
 
 #include "nbt/nbt.hpp"
@@ -26,25 +26,34 @@ constexpr u16 kNoState = 0xFFFF;  // tpl::Jigsaw::state
 
 class Loader {
   public:
-    explicit Loader(LoadedTemplate& out) : out_(out) {}
+    // `most`: so many bytes all of it may take.
+    Loader(const LooseTemplate& from, LoadedTemplate& out, u64 most)
+        : from_(from), out_(out), most_(most), content_of_(from.tags.size(), kNew) {}
 
-    void palettes(const LooseTemplate& from) {
-        bool wide = from.tags.size() > 0xFFFF;
-        usize count = 0;
-        for (const auto& palette : from.palettes) {
+    bool palettes() {
+        // (A tag of the file is a row for each kind of block that carries it, and a palette more may have another block there.)
+        bool wide = u64{from_.tags.size()} * from_.palettes.size() > 0xFFFF;
+        u64 count = 0;
+        for (const auto& palette : from_.palettes) {
             count += palette.size();
             for (const LooseTemplate::Block& b : palette)
                 wide |= (static_cast<u32>(b.at.x) | static_cast<u32>(b.at.y) | static_cast<u32>(b.at.z)) > 0xFF;
         }
+        if (!room(count * (wide ? sizeof(worldgen::WideBlock) : sizeof(tpl::Block)) +
+                  from_.palettes.size() * (sizeof(tpl::Palette) + sizeof(worldgen::TurnedJigsaws))))
+            return false;
         if (wide)
             out_.wide.reserve(count);
         else
             out_.blocks.reserve(count);
-        for (const auto& palette : from.palettes) {
+        for (const auto& palette : from_.palettes) {
             out_.palettes.push_back(
                 {static_cast<u32>(wide ? out_.wide.size() : out_.blocks.size()), static_cast<u32>(palette.size())});
             for (const LooseTemplate::Block& b : palette) {
-                const u32 tag = b.tag < 0 ? 0 : tag_of(b.state, static_cast<u32>(b.tag), from.tags[static_cast<usize>(b.tag)]);
+                const u32 tag = b.tag < 0 ? 0 : tag_of(b.state, static_cast<u32>(b.tag));
+                if (tag != 0 && !over_ && out_.tags[tag - 1].kind == tpl::TagKind::kJigsaw)  // (each is kept as it is turned)
+                    room(sizeof(worldgen::TemplateJigsaw::Words) + 4 * sizeof(worldgen::TemplateJigsaw));
+                if (over_) return false;
                 if (wide)
                     out_.wide.push_back(
                         {static_cast<i16>(b.at.x), static_cast<i16>(b.at.y), static_cast<i16>(b.at.z), b.state, tag});
@@ -53,31 +62,30 @@ class Loader {
                                            static_cast<u16>(tag)});
             }
         }
+        return true;
     }
 
-    void entities(const LooseTemplate& from) {
-        for (const LooseTemplate::Entity& e : from.entities) {
+    bool entities() {
+        for (const LooseTemplate::Entity& e : from_.entities) {
             worldgen::TemplateEntity its;
             if (!worldgen::read_template_entity(e, its)) continue;
+            if (!room(sizeof(tpl::Entity) + its.entries.len)) return false;
             tpl::Entity row{e.x,       e.y,       e.z,       e.block.x,    e.block.y, e.block.z, its.yaw,
                             its.pitch, its.hangs, its.bonus, word(its.id), 0,         0};
             row.bytes = keep({its.entries.data, its.entries.len}), row.len = static_cast<u32>(its.entries.len);
             out_.entities.push_back(row);
         }
+        return !over_;
     }
 
-    bool finish(Pos size, std::string& why) {
-        if (words_.size() > kMostWords) {
-            why = "it has more names than this server counts of one";
-            return false;
-        }
-        if (out_.bytes.size() > kMostBytes) {
-            why = "what its blocks and entities carry is more than this server keeps of one";
+    bool finish(std::string& why) {
+        if (over_) {
+            why = "it has more names, or more palettes and tags for its length, than this server keeps of one";
             return false;
         }
         // (The names lie one behind the other: their places are known once all are there.)
         for (const auto& [at, len] : places_) out_.names.push_back(std::string_view(out_.letters).substr(at, len));
-        out_.view = {.size = size,
+        out_.view = {.size = from_.size,
                      .palettes = out_.palettes,
                      .entities = out_.entities,
                      .blocks = out_.blocks.data(),
@@ -90,15 +98,35 @@ class Loader {
     }
 
   private:
-    static constexpr usize kMostWords = 0xFFFE, kMostBytes = usize{1} << 30;
+    static constexpr usize kMostWords = 0xFFFE;
+    static constexpr u32 kNew = ~0u, kJigsaw = 1u << 16;
+
+    // What a tag says, whichever block carries it: read once, for a file may have one that is as long as it likes at a block that
+    // is another in each of a thousand palettes.
+    struct Content {
+        // The entries, but for those that a block entity says itself (BlockEntity.saveWithFullMetadata); [1]: and without the
+        // seed of its loot, which is drawn as one is placed (`draws`).
+        u32 at[2] = {}, len[2] = {};
+        bool good = false, loot = false;
+        bool marks = false;  // a structure block that marks a place, by this word
+        u16 word = 0;
+        i64 jigsaw[2] = {-1, -1};  // as one, where it faces a side or up and down (a joint that is not said goes by that)
+    };
+
+    bool room(u64 bytes) {
+        weight_ += bytes;
+        over_ |= weight_ > most_;
+        return !over_;
+    }
 
     u16 word(std::string_view text) {
         const auto [at, fresh] = words_.try_emplace(std::string(text), static_cast<u32>(places_.size()));
         if (fresh) {
+            over_ |= places_.size() == kMostWords || !room(text.size() + sizeof(std::string_view));
             places_.push_back({out_.letters.size(), text.size()});
             out_.letters += text;
         }
-        return static_cast<u16>(at->second);  // (too many are said at the end)
+        return static_cast<u16>(at->second);
     }
 
     u32 keep(std::span<const u8> bytes) {
@@ -107,59 +135,80 @@ class Loader {
         return at;
     }
 
-    // The number of a tag as a block carries it, from 1: what it is goes by the block. (Many blocks carry the same - the lamps of
-    // a city, its jigsaws -: one row for all of those.)
-    u32 tag_of(u16 state, u32 number, const std::vector<u8>& tag) {
-        const u32 block = world::block_of(state);
-        const bool turns = block == world::block_of(blk::kJigsaw);  // (a joint that is not said goes by the state: see jigsaw)
-        const u32 who = turns ? u32{state} : block;
-        const auto [at, fresh] = by_number_.try_emplace(u64{number} << 32 | who, 0);
-        if (!fresh) return at->second;
-        std::string key(sizeof who + tag.size(), '\0');
-        std::memcpy(key.data(), &who, sizeof who);
-        std::memcpy(key.data() + sizeof who, tag.data(), tag.size());
-        const auto [same, unseen] = by_content_.try_emplace(std::move(key), static_cast<u32>(out_.tags.size() + 1));
-        if (unseen) out_.tags.push_back(made_of(state, tag));
-        return at->second = same->second;
+    u32 content_of(u32 number) {
+        u32& known = content_of_[number];
+        if (known != kNew) return known;
+        const std::vector<u8>& tag = from_.tags[number];
+        const std::string_view text(reinterpret_cast<const char*>(tag.data()), tag.size());
+        const auto [same, unseen] = by_text_.try_emplace(text, static_cast<u32>(contents_.size()));
+        if (unseen) contents_.push_back(read(tag));
+        return known = same->second;
     }
-
-    tpl::Tag made_of(u16 state, const std::vector<u8>& tag) {
-        tpl::Tag row{};
-        row.kind = tpl::TagKind::kNothing;
+    Content read(const std::vector<u8>& tag) {
+        Content out;
         nbt::Doc doc;
         if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound)
-            return row;
+            return out;
         const nbt::Tag root = doc.root();
-        const u32 block = world::block_of(state);
+        const bool seeded = static_cast<bool>(root.get("LootTableSeed"));
+        if (!room(tag.size() * (seeded ? 2 : 1))) return out;
+        for (u32 draws = 0; draws < (seeded ? 2u : 1u); ++draws) {
+            base::ByteBuf entries;
+            nbt::Writer w(entries);
+            for (const nbt::Tag e : root.entries())
+                if (const std::string_view name = e.name();
+                    name != "id" && name != "x" && name != "y" && name != "z" && !(draws && name == "LootTableSeed"))
+                    w.put_raw(name, e.type, e.bytes());
+            out.at[draws] = keep({entries.data, entries.len}), out.len[draws] = static_cast<u32>(entries.len);
+        }
+        if (!seeded) out.at[1] = out.at[0], out.len[1] = out.len[0];
+        out.loot = root.get("LootTable").type == nbt::kString;
+        // (StructureMode.LEGACY_CODEC: the constant's own name.)
+        out.marks = str_or(root, "mode", "") == "DATA";
+        if (out.marks) out.word = word(str_or(root, "metadata", ""));
+        out.good = true;
+        return out;
+    }
+
+    // The number of a tag as a block carries it, from 1: what it is goes by the block. (Many blocks carry the same - the lamps of
+    // a city, its jigsaws -: one row for all of those.)
+    u32 tag_of(u16 state, u32 number) {
+        const u32 content = content_of(number), block = world::block_of(state);
+        // (`orientation`: the first eight face down or up.)
+        const bool upright = state - world::block_info_of(state).first_state < 8;
+        const u32 who = block == world::block_of(blk::kJigsaw) ? kJigsaw | u32{upright} : block;
+        const auto [at, fresh] = rows_.try_emplace(u64{content} << 32 | who, static_cast<u32>(out_.tags.size() + 1));
+        if (fresh && room(sizeof(tpl::Tag))) out_.tags.push_back(made_of(contents_[content], state, who, from_.tags[number]));
+        return at->second;
+    }
+
+    tpl::Tag made_of(Content& its, u16 state, u32 who, const std::vector<u8>& tag) {
         const u8 type = world::block_info_of(state).block_entity;
         const bool draws = type != proto::gen::kNoBlockEntity && worldgen::draws_loot(type);
-        // (What BlockEntity.saveWithFullMetadata says itself; and of what draws the seed of its loot as it is placed, that.)
-        base::ByteBuf entries;
-        nbt::Writer w(entries);
-        for (const nbt::Tag e : root.entries())
-            if (const std::string_view name = e.name();
-                name != "id" && name != "x" && name != "y" && name != "z" && !(draws && name == "LootTableSeed"))
-                w.put_raw(name, e.type, e.bytes());
-        row.bytes = keep({entries.data, entries.len}), row.len = static_cast<u32>(entries.len);
-        if (block == world::block_of(blk::kStructureBlock)) {
-            // (StructureMode.LEGACY_CODEC: the constant's own name.)
-            row.kind = str_or(root, "mode", "") == "DATA" ? tpl::TagKind::kMarker : tpl::TagKind::kNothing;
-            if (row.kind == tpl::TagKind::kMarker) row.name = word(str_or(root, "metadata", ""));
-        } else if (block == world::block_of(blk::kJigsaw)) {
-            row.kind = tpl::TagKind::kJigsaw;
-            row.jigsaw = static_cast<u32>(out_.jigsaws.size());
-            out_.jigsaws.push_back(jigsaw(state, root));
+        tpl::Tag row{tpl::TagKind::kNothing, false, false, 0, its.at[draws], its.len[draws], 0};
+        if (!its.good) return row;
+        if (who & kJigsaw) {
+            i64& known = its.jigsaw[who & 1];
+            if (known < 0 && room(sizeof(tpl::Jigsaw))) {
+                known = static_cast<i64>(out_.jigsaws.size());
+                out_.jigsaws.push_back(jigsaw(who & 1, tag));
+            }
+            row.kind = tpl::TagKind::kJigsaw, row.jigsaw = static_cast<u32>(std::max<i64>(known, 0));
+        } else if (who == world::block_of(blk::kStructureBlock)) {
+            if (its.marks) row.kind = tpl::TagKind::kMarker, row.name = its.word;
         } else if (type != proto::gen::kNoBlockEntity) {
             row.kind = tpl::TagKind::kBlockEntity;
             row.name = word(world::block_entity_type_name(type));
-            row.draws = draws;
-            row.keeps = draws && root.get("LootTable").type == nbt::kString;
+            row.draws = draws, row.keeps = draws && its.loot;
         }
         return row;
     }
 
     // StructureTemplate.JigsawBlockInfo.parse, and the state that JigsawReplacementProcessor reads.
-    tpl::Jigsaw jigsaw(u16 state, nbt::Tag in) {
+    tpl::Jigsaw jigsaw(bool upright, const std::vector<u8>& tag) {
+        nbt::Doc doc;
+        doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted);
+        const nbt::Tag in = doc.root();
         // "nbt.read(name, Identifier.CODEC).orElse(JigsawBlockEntity.EMPTY_ID)"
         const auto name = [&](std::string_view key) {
             proto::Identifier id;
@@ -169,9 +218,8 @@ class Loader {
         };
         tpl::Jigsaw row{};
         row.name = name("name"), row.target = name("target"), row.pool = name("pool");
-        // getDefaultJointType: aligned where it faces a side. (`orientation`: the first eight face down or up.)
-        const std::string_view joint = str_or(in, "joint", "");
-        row.rollable = joint == "rollable" || (joint != "aligned" && state - world::block_info_of(state).first_state < 8);
+        const std::string_view joint = str_or(in, "joint", "");  // (getDefaultJointType: aligned where it faces a side)
+        row.rollable = joint == "rollable" || (joint != "aligned" && upright);
         row.placement_priority = int_or(in, "placement_priority", 0),
         row.selection_priority = int_or(in, "selection_priority", 0);
         const std::string becomes(str_or(in, "final_state", "minecraft:air"));
@@ -182,21 +230,26 @@ class Loader {
         return row;
     }
 
+    const LooseTemplate& from_;
     LoadedTemplate& out_;
+    const u64 most_;
+    u64 weight_ = 0;
+    bool over_ = false;
     std::unordered_map<std::string, u32> words_;
     std::vector<std::pair<usize, usize>> places_;  // of each word in the letters
-    std::unordered_map<u64, u32> by_number_;       // the file's number of a tag and the block that carries it
-    std::unordered_map<std::string, u32> by_content_;
+    std::vector<u32> content_of_;                  // by the file's number of a tag
+    std::unordered_map<std::string_view, u32> by_text_;
+    std::vector<Content> contents_;
+    std::unordered_map<u64, u32> rows_;  // by content and what block carries it
 };
 
 }  // namespace
 
-std::unique_ptr<const LoadedTemplate> load_template(const LooseTemplate& from, std::string& why) {
+std::unique_ptr<LoadedTemplate> load_template(const LooseTemplate& from, std::string& why, u64 most) {
     auto made = std::make_unique<LoadedTemplate>();
-    Loader loader(*made);
-    loader.palettes(from);
-    loader.entities(from);
-    if (!loader.finish(from.size, why)) return nullptr;
+    Loader loader(from, *made, most);
+    const bool all = loader.palettes() && loader.entities();
+    if (!loader.finish(why) || !all) return nullptr;
     return made;
 }
 

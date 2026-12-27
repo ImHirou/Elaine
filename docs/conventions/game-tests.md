@@ -15,7 +15,7 @@ thread's own, and none is changed once somebody else has it: `Templates::Ptr` is
   `generated/<namespace>/structure/<path>.nbt`, then the packs' (`Templates::Packs`, which is `packs::Library::templates`; the overworld's game, the last to take a library
   over, hands it to `set_packs` - that is `onResourceManagerReload` too, and forgets what was in memory), then the jar's. That there is none is remembered as well, so a
   file that is laid into the folder by hand is found after a reload or not before the name is asked for. World generation does not ask here:
-  its templates are the jar's rows until the data packs' wave gives it others.
+  it has them as they were when the server started (`world-generation.md`, "Structures of data packs").
 - **A file is a stranger's**: `template_limits` says how large one may be - bytes, blocks, how far from its corner - and `read_template`
   refuses the rest in words for the log. Vanilla has no end of any of it. What it says wrongly is taken as vanilla takes it: no number is
   nought, a state there is not is air.
