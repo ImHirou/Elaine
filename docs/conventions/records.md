@@ -604,7 +604,7 @@ out by hand, without a server: run it after a change of either. What to know whe
   is while it lies there, what blew somebody up or called the blast as long as it is there, and by its type alone behind that; the zombie that is a villager now by its type alone. In vanilla
   each is the object it was.
 - **A structure** that neither says what spawns in it nor is asked for by an advancement of the jar's (`worldgen::keeps_spawn_boxes`): a chunk does not keep where its
-  pieces are, so nobody is ever in it, and the log says so of each advancement that asks (`data-packs.md`: structures are a package of their own).
+  pieces are, so nobody is ever in it, and the log says so of each advancement that asks. So it is of a data pack's own structures too: what its advancements name is not added to what chunks keep, as what a variant's `spawn_conditions` name is (`worldgen::structures_asked`).
 - **Of a potion that somebody takes out of a brewing stand** `brewed_potion` is told which it is, not what effects a stack was given besides.
 - **Players of a vanilla world** are not imported, nor their `stats/<uuid>.json`, `advancements/<uuid>.json` and recipe book.
 - **The scoreboard**: a text in an item modifier that is resolved for an entity (`set_name` with
