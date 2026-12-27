@@ -37,6 +37,7 @@
 #include "server/mobs/equipment.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/packs/enchantment_provider.hpp"
 #include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 
@@ -857,17 +858,12 @@ u32 Game::trap_rider(double x, double y, double z, float special) {
     entity::Cold& c = ents_.make_cold(row);
     c.safe_until = 60, c.bits |= entity::cold::kPersistent;  // setInvulnerableTime
     if (equipment(row, equip::kHead).empty()) set_mob_item(row, equip::kHead, ItemStack(it::kIronHelmet, 1));
-    const loot::Draws draws{
-        this, [](void* g, i32 bound) { return static_cast<i32>(static_cast<Game*>(g)->random_int(static_cast<u32>(bound))); },
-        &Game::random_float_of};
     for (const u32 worn : {u32{equip::kMainhand}, u32{equip::kHead}}) {
         if ((row = ents_.by_slot(slot)) == kNone) return kNone;
         const ItemStack& had = equipment(row, worn);
         if (had.empty()) continue;
         ItemStack stack(had.item(), had.count());  // "set(ENCHANTMENTS, EMPTY)": what it was made with has nothing else
-        loot::Chosen chosen[loot::kMostChosen];
-        const u32 n = equipment::spawn_enchantments(draws, stack.item(), enchanting::enchantable_value(stack), special, chosen);
-        for (u32 k = 0; k < n; ++k) loot::enchant_stack(stack, chosen[k].enchantment, chosen[k].level);
+        enchant_by(packs::kMobSpawnEquipment, stack, special);
         set_mob_item(row, worn, std::move(stack));
     }
     return ents_.by_slot(slot) == kNone ? kNone : slot;

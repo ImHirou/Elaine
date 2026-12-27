@@ -20,12 +20,18 @@ void read_templates(const Reading& r, Library& out);  // templates.cpp: where ea
 // ---- once, before the world is opened: rows of Once, or what it has beside them
 void read_tests(const Reading& r, Once& out);   // tests.cpp: test_environment/ and test_instance/, docs/conventions/game-tests.md
 void read_trades(const Reading& r, Once& out);  // trades.cpp: villager_trade/ and trade_set/, docs/conventions/trading.md
-void read_paintings(const Reading& r, Once& out);     // paintings.cpp: painting_variant/
-void read_wolves(const Reading& r, Once& out);        // wolves.cpp: wolf_variant/
-void read_enchantments(const Reading& r, Once& out);  // enchantments.cpp: enchantment/, but for what one does
+void read_paintings(const Reading& r, Once& out);              // paintings.cpp: painting_variant/
+void read_wolves(const Reading& r, Once& out);                 // wolves.cpp: wolf_variant/
+void read_enchantments(const Reading& r, Once& out);           // enchantments.cpp: enchantment/, but for what one does
+void read_trial_spawners(const Reading& r, Once& out);         // trial_spawners.cpp: trial_spawner/
+void read_enchantment_providers(const Reading& r, Once& out);  // enchantment_providers.cpp: enchantment_provider/
+void read_transformers(const Reading& r, Once& out);           // transformers.cpp: block_transformer/
 
-// ---- ...and what a library has of what was read once, for it goes by the tags
-// Library::trades with these tags (null: the jar's), behind `last` (null: there is none before it).
-std::shared_ptr<const trades::Stock> trades_with(const proto::Tags* tags, const Library* last);
+// ---- ...and what of that is a part of the Library, for it goes by the tags (server/packs/of_the_start.hpp): all there is of a
+// kind. `jars`: the jar's files alone, whose numbers are their places - of registries that no client is told of the program has
+// no names where no pack adds to them.
+std::shared_ptr<const trades::Stock> read_stock(const Reading& r, bool jars);
+std::shared_ptr<const EnchantmentProviders> read_enchantment_providers(const Reading& r, bool jars);
+std::shared_ptr<const BlockTransformers> read_transformers(const Reading& r, bool jars);
 
 }  // namespace server::packs

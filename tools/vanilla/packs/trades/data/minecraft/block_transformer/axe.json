@@ -1,0 +1,199 @@
+[
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "all_of",
+            "predicates": [
+              {
+                "type": "matching_blocks",
+                "blocks": "dirt"
+              },
+              {
+                "type": "replaceable",
+                "offset": [
+                  0,
+                  1,
+                  0
+                ]
+              }
+            ]
+          },
+          "then": {
+            "id": "oak_log",
+            "properties": {
+              "axis": "x"
+            }
+          }
+        }
+      ]
+    },
+    "sound": "block.anvil.land",
+    "particle": "wax_on",
+    "item_damage_per_use": 3,
+    "loot": "probe_trades:chips",
+    "drop_strategy": "clicked_face",
+    "disallowed_faces": [
+      "north"
+    ]
+  },
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "matching_blocks",
+            "blocks": "dirt"
+          },
+          "then": {
+            "id": "clay"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "matching_blocks",
+            "blocks": "oak_stairs"
+          },
+          "then": {
+            "type": "copy_properties",
+            "source": {
+              "id": "stone_stairs"
+            }
+          }
+        }
+      ]
+    },
+    "update_from_neighbors": false
+  },
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "matching_blocks",
+            "blocks": "furnace"
+          },
+          "then": {
+            "type": "rotated",
+            "state": {
+              "id": "furnace"
+            },
+            "direction": "up"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "matching_blocks",
+            "blocks": "sand"
+          },
+          "then": {
+            "type": "randomized_int",
+            "source": {
+              "id": "cactus"
+            },
+            "property": "age",
+            "values": 7
+          }
+        }
+      ]
+    },
+    "update_from_neighbors": false
+  },
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "volume_match",
+            "min": [
+              0,
+              0,
+              0
+            ],
+            "max": [
+              1,
+              0,
+              0
+            ],
+            "match": {
+              "type": "matching_blocks",
+              "blocks": "gravel"
+            }
+          },
+          "then": {
+            "type": "weighted",
+            "entries": [
+              {
+                "data": "gold_block",
+                "weight": 1
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "height_range",
+            "min_inclusive": {
+              "above_bottom": 0
+            },
+            "max_inclusive": {
+              "below_top": 0
+            }
+          },
+          "then": {
+            "type": "rule_based",
+            "rules": [
+              {
+                "if_true": {
+                  "type": "any_of",
+                  "predicates": [
+                    {
+                      "type": "matching_blocks",
+                      "blocks": "stone"
+                    },
+                    {
+                      "type": "matching_fluids",
+                      "fluids": "water"
+                    }
+                  ]
+                },
+                "then": {
+                  "type": "random_block",
+                  "blocks": [
+                    "iron_block"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]

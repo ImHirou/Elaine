@@ -192,9 +192,11 @@ bool read_set(const Reading& r, const Element& e, trades::Stock::Set& out, std::
     return out.there = true;
 }
 
+}  // namespace
+
 // `jars`: the jar's files alone, whose numbers are their places - of registries that no client is told of the program has no
 // names where no pack adds to them.
-std::shared_ptr<const trades::Stock> read_stock(const Reading& r, bool jars = false) {
+std::shared_ptr<const trades::Stock> read_stock(const Reading& r, bool jars) {
     Allowance& may = r.files.may();
     auto made = std::make_shared<trades::Stock>();
     made->trades.resize(proto::reg::villager_trade::count()), made->sets.resize(proto::reg::trade_set::count());
@@ -223,35 +225,8 @@ std::shared_ptr<const trades::Stock> read_stock(const Reading& r, bool jars = fa
     return made;
 }
 
-}  // namespace
-
 void read_trades(const Reading& r, Once& out) {
-    if (r.wants(kTrades) || r.wants(kSets)) out.trades = read_stock(r);
-}
-
-std::shared_ptr<const trades::Stock> trades_with(const proto::Tags* tags, const Library* last) {
-    const auto& opened = trades::opened();
-    if (!opened && !tags) return nullptr;  // the program's rows, made of the jar's tags
-    if (std::shared_ptr<const trades::Stock> of = last && last->trades ? last->trades : opened)
-        return trades::with_tags(std::move(of), tags ? *tags : proto::Tags::of_the_jar());
-    // No pack says anything of trades, but something that holds other things than the jar's: is one of them a tag that the jar's
-    // trades name? The jar's files say it, and nothing is wrong with those.
-    std::vector<Pack> only(1);
-    only[0].id = kVanilla, only[0].source = Pack::kBuiltIn;
-    const Resources files(std::move(only), [](std::string_view folder) { return folder == kTrades || folder == kSets; });
-    const Numbers numbers;
-    const Compilation no_lines;
-    Problems problems(files);
-    std::shared_ptr<const trades::Stock> jars;
-    {
-        const proto::ThreadTags of_the_jar(nullptr);
-        Reading r{files, numbers, problems, no_lines};
-        r.whole = true;
-        jars = read_stock(r, true);
-    }
-    if (!problems.none()) return nullptr;  // (an enchantment that a filter has taken, by its name: the rows know what to do)
-    std::shared_ptr<const trades::Stock> now = trades::with_tags(jars, *tags);
-    return now == jars ? nullptr : now;
+    if (r.wants(kTrades) || r.wants(kSets)) out.start.trades = read_stock(r, false);
 }
 
 }  // namespace server::packs

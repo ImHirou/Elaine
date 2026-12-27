@@ -132,10 +132,25 @@ void write_trial_config(const TrialConfig& c, nbt::Writer& w) {
 
 // ---------------------------------------------------------------------------- the registry
 
-u32 trial_configs() { return static_cast<u32>(std::size(rows::kConfigs)); }
-std::string_view trial_config_name(u32 entry) { return rows::kConfigs[entry].name; }
+namespace {
+std::shared_ptr<const TrialConfigs>& of_the_packs() {
+    static std::shared_ptr<const TrialConfigs>& its = *new std::shared_ptr<const TrialConfigs>;
+    return its;
+}
+}  // namespace
+void set_trial_configs(std::shared_ptr<const TrialConfigs> all) { of_the_packs() = std::move(all); }
+
+u32 trial_configs() {
+    const TrialConfigs* const packs = of_the_packs().get();
+    return static_cast<u32>(packs ? packs->all.size() : std::size(rows::kConfigs));
+}
+std::string_view trial_config_name(u32 entry) {
+    const TrialConfigs* const packs = of_the_packs().get();
+    return packs ? std::string_view(packs->all[entry].name) : rows::kConfigs[entry].name;
+}
 
 const TrialConfig& trial_config(u32 entry) {
+    if (const TrialConfigs* const packs = of_the_packs().get()) return packs->all[entry].config;
     // (Read once, by the reader of a config that a tag has written out, and never changed: every game's thread asks.)
     static const std::vector<TrialConfig> kAll = [] {
         std::vector<TrialConfig> all(std::size(rows::kConfigs));
@@ -151,11 +166,14 @@ const TrialConfig& trial_config(u32 entry) {
     return kAll[entry];
 }
 
-// (Asked once a spawner, as its tag is read. In no order but the jar's own: what packs add stands behind.)
+// (Asked once a spawner, as its tag is read.)
 i32 find_trial_config(std::string_view name) {
-    for (u32 i = 0; i < rows::kConfigs.size(); ++i)
-        if (rows::kConfigs[i].name == name) return static_cast<i32>(i);
-    return -1;
+    if (const TrialConfigs* const packs = of_the_packs().get()) {
+        const auto at = packs->by_name.find(name);
+        return at != packs->by_name.end() ? static_cast<i32>(at->second) : -1;
+    }
+    const auto* const at = std::ranges::lower_bound(rows::kConfigs, name, {}, &rows::Config::name);
+    return at != std::end(rows::kConfigs) && at->name == name ? static_cast<i32>(at - rows::kConfigs) : -1;
 }
 
 // ---------------------------------------------------------------------------- its tag
