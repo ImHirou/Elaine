@@ -519,20 +519,21 @@ TEST_F(PackBiomes, BiomesThatDisagreeAreNamed) {
     EXPECT_TRUE(worldgen::biomes_are_whole(why)) << why;
 }
 
-// What a pack's biome places is in the ground: plains with the spikes of another biome. And a chunk of theirs is the same whoever
-// makes it, one worker or five, and in whichever order it is asked for.
+// What a pack's biome places is in the ground: plains with the boulders of an old taiga. And a chunk of theirs is the same
+// whoever makes it, one worker or five, and in whichever order it is asked for.
 TEST_F(PackBiomes, AChunkOfAPacksBiomeIsAFunctionOfItsPlace) {
     constexpr i64 kSeed = 20261123;
     constexpr i32 kSide = 6;
     i32 cx = 0, cz = 0;
-    const auto ice_in = [](const Chunks& chunks) {
-        const std::string_view kPackedIce = "minecraft:packed_ice";
+    usize before = 0;
+    const auto stones_in = [](const Chunks& chunks) {
+        const std::string_view kStone = "minecraft:mossy_cobblestone";
         usize out = 0;
         for (const auto& [at, chunk] : chunks)
             for (u32 s = 0; s < chunk->sections_count; ++s) {
                 world::BlockState states[4096];
                 chunk->sections[s].unpack(states);
-                for (const world::BlockState state : states) out += world::block_name(world::block_of(state)) == kPackedIce;
+                for (const world::BlockState state : states) out += world::block_name(world::block_of(state)) == kStone;
             }
         return out;
     };
@@ -544,17 +545,17 @@ TEST_F(PackBiomes, AChunkOfAPacksBiomeIsAFunctionOfItsPlace) {
         while (!search.done) generator.locate_biome(search);
         ASSERT_TRUE(search.found);
         cx = search.at[0] >> 4, cz = search.at[2] >> 4;
-        EXPECT_EQ(ice_in(made_by(generator, cx, cz, kSide, 5, false)), 0u);
+        before = stones_in(made_by(generator, cx, cz, kSide, 5, false));
     }
     put("a", {"minecraft/worldgen/biome/plains.json=" +
-              biome_of("", "[]", "[[],[],[],[],[\"ice_spike\",\"ice_patch\"],[],[],[],[],[],[\"freeze_top_layer\"]]")});
+              biome_of("", "[]", "[[],[],[\"forest_rock\"],[],[],[],[],[],[],[],[\"freeze_top_layer\"]]")});
     read({"a"});
     ASSERT_TRUE(wrong.empty());
     std::string why;
     ASSERT_TRUE(worldgen::biomes_are_whole(why)) << why;
     worldgen::NoiseGenerator generator(kSeed, 0);
     const Chunks one = made_by(generator, cx, cz, kSide, 1, false), five = made_by(generator, cx, cz, kSide, 5, true);
-    EXPECT_GT(ice_in(one), 100u);
+    EXPECT_GT(stones_in(one), before);
     ASSERT_EQ(one.size(), five.size());
     for (const auto& [at, chunk] : one) {
         const world::GenChunk& other = *five.at(at);

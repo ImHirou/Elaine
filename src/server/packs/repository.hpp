@@ -82,9 +82,9 @@ struct Opened {
     std::shared_ptr<Resources> resources;  // all they hold, while the server starts; null once it has - and without a pack
     std::shared_ptr<const Library> library;
     Place place;
-    bool was_there = false;                      // the world has a file of its own already: there may be chunks of it
     u8 level = 2;                                // function-permission-level
     void (*commands)(cmd::Registry&) = nullptr;  // Game::fill_commands
+    bool was_there = false;                      // the world has a file of its own already: there may be chunks of it
 };
 
 // PackRepository.discoverAvailable. What is no pack is named in the log. Reads the disk. `give_up`: Allowance's - which each pack
