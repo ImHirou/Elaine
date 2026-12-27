@@ -140,11 +140,12 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "WORLDGEN_PRESET=%s: no such preset\n", name);
         return 2;
     }
-    NoiseGenerator generator(seed,
-                             !structures   ? base::Bits()
-                             : packs.any() ? with_those_of_packs(ported_structures())
-                                           : base::Bits(~u64{0}),
-                             preset);
+    // (With --pack it may be a dimension of the pack's: of layers, or of another noise.)
+    const std::unique_ptr<NoiseGenerator> made_by = server::generator_of(server::kDimensions[preset], seed,
+                                                                         !structures   ? base::Bits()
+                                                                         : packs.any() ? with_those_of_packs(ported_structures())
+                                                                                       : base::Bits(~u64{0}));
+    NoiseGenerator& generator = *made_by;
     std::vector<u8> only;
     if (!names.empty())
         for (const u16 placed : generator.world().generation().features->slots())
@@ -216,6 +217,7 @@ int main(int argc, char** argv) {
                 references.collect(around_of(x, z), x, z, read_back.count({x, z}) != 0);
                 decorator.set_starts(&references);
             }
+            decorator.set_fills(generator.fills());
             decorator.decorate();
             region.commit();
             const Region::Counts& c = region.counts();

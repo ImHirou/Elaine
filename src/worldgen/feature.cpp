@@ -1767,7 +1767,15 @@ void Decorator::decorate() {
     for (u32 step = 0; step < steps; ++step) {
         // The structures of the step come before its features.
         if (starts_ && !record_ && step < ft::kSteps) place_structures(region, work_, random, decoration_seed, step, *starts_);
-        if (step >= order_.steps()) continue;
+        const auto fill = [&] {
+            constexpr u32 kTopLayerModification = 10;  // GenerationStep.Decoration
+            if (UNLIKELY(!fills_.empty()) && step == kTopLayerModification)
+                for (const Fill& f : fills_) place_fill_layer(f.height, f.state, origin);
+        };
+        if (step >= order_.steps()) {
+            fill();
+            continue;
+        }
         // The features of every biome that is somewhere in the nine chunks, each once, by index.
         base::Bits& has = work_.step;
         has.clear();
@@ -1790,6 +1798,7 @@ void Decorator::decorate() {
                 trace_->push_back({step, index, writes, random.next_long()});
             }
         });
+        fill();
     }
     if (!record_) region.center().decorated = true;  // (ChunkStatus.FEATURES)
 }

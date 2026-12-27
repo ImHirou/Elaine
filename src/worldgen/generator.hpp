@@ -4,11 +4,20 @@
 // from the world's seed and the chunk's position alone - its biomes (the `biomes` status) and its
 // terrain (the `terrain` status). Called by workers, several chunks at once; what a call works
 // with is its thread's own.
+//
+// And of one that is of layers, or of every state there is (a data pack's: FlatLevelSource, DebugLevelSource): what grows and
+// stands in it comes by the same stages, on a ground that is the same everywhere (NoiseGenerator::Plain).
 #pragma once
 
+#include <memory>
+#include <vector>
+
 #include "world/block.hpp"
+#include "world/chunk.hpp"
 #include "world/generator.hpp"
+#include "worldgen/feature.hpp"
 #include "worldgen/locate.hpp"
+#include "worldgen/pieces.hpp"
 #include "worldgen/structure.hpp"
 #include "worldgen/terrain.hpp"
 
@@ -20,6 +29,17 @@ class NoiseGenerator final : public world::ChunkGenerator {
     // it gets the ones src/worldgen makes. None: a world without structures.
     explicit NoiseGenerator(i64 seed, base::Bits structures = {}, u32 preset = settings::preset::kOverworld)
         : world_(seed, preset), placements_(world_, made_here(std::move(structures))) {}
+    // A world that no noise makes, of a preset that has what one says beside its noise - its heights, its sea, its one biome -:
+    // of layers (FlatLevelSource) with what grows and stands on them, or, where these are null, of every state of every block,
+    // one beside the other (DebugLevelSource).
+    NoiseGenerator(i64 seed, base::Bits structures, u32 preset, const world::FlatSettings* layers);
+    std::span<const Decorator::Fill> fills() const {
+        return plain_ ? std::span<const Decorator::Fill>(plain_->fills) : std::span<const Decorator::Fill>();
+    }
+    // What such a one stands on, for whoever asks it for a column; null: the noise's terrain.
+    const Ground* ground() const { return plain_ ? &plain_->ground : nullptr; }
+    // Whether there is nothing in it but its layers: world::FlatGenerator makes the same, and in one go.
+    bool only_layers() const;
 
     // The chunk as the `biomes` and `terrain` statuses leave it, with the heightmaps a chunk keeps
     // from then on (Heightmap.primeHeightmaps, at the end of buildTerrain).
@@ -51,11 +71,11 @@ class NoiseGenerator final : public world::ChunkGenerator {
     // chunks come by the stages above).
     bool generate_whole(world::LoadedChunk& out) override;
     i32 sea_level() const override { return world_.sea_level(); }
-    i32 spawn_height() const override { return 64; }  // ChunkGenerator.getSpawnHeight
+    i32 spawn_height() const override { return plain_ ? plain_->spawn_height : 64; }  // ChunkGenerator.getSpawnHeight
     // NoiseSpawnFinder: the block the climate picks for the world to begin around (the overworld's:
     // the settings of the others name no climate to begin in, and no world begins in them).
     bool spawn_origin(i32& x, i32& z) override;
-    bool is_flat() const override { return false; }
+    bool is_flat() const override { return plain_ && !plain_->every_state; }
     const NoiseWorld& world() const { return world_; }
     const StructurePlacements& placements() const { return placements_; }
 
@@ -65,9 +85,26 @@ class NoiseGenerator final : public world::ChunkGenerator {
         return structures;
     }
 
+    // What is there where no noise is: the ground of every chunk is the same.
+    struct Plain {
+        std::vector<u16> column;  // FlatLevelGeneratorSettings.getLayers, by height: air where a feature lays the layer...
+        std::vector<Decorator::Fill> fills;  // ...which is one of these
+        Ground ground{};                     // (the column)
+        i16 height[world::heightmap::kCount] = {};
+        i32 spawn_height = 0;
+        u16 biome = 0;
+        bool every_state = false;
+    };
+    static std::unique_ptr<const Plain> make_plain(const NoiseWorld& world, const world::FlatSettings* layers);
+    void plain_base(i32 cx, i32 cz, world::GenChunk& out) const;
+
     NoiseWorld world_;
     StructurePlacements placements_;
+    std::unique_ptr<const Plain> plain_;  // null: noise makes it
 };
+
+// DebugLevelSource.getBlockStateFor: from (1, 1) on, every other block, to the south and then to the east.
+u16 every_state_at(i32 x, i32 z);
 
 // PlayerSpawnFinder.getLevelRespawnPos: where one could stand in a column - on top of the first block, from the ground
 // down, whose upper face is whole, if that ground is no water's bed. `block(x, y, z)`: the blocks, by the same x and z;

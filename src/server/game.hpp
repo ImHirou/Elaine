@@ -6665,8 +6665,8 @@ class Game {
     bool made_by_world_;                   // its chunks are made by the world's own generator (DimensionRow::kWorld)
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
-    world::DebugGenerator debug_generator_;
-    std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;  // this dimension's terrain, of a world that has it
+    std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;  // this dimension's terrain, of a world that has it; or a data
+                                                                 // pack's layers, where anything grows or stands on them
     std::unique_ptr<LiveFeatures, LiveFeaturesFree>
         live_features_;  // what a tree grows with, once one has (server/blocks/trees.cpp)
     world::ChunkGenerator& generator_;

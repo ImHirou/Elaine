@@ -234,6 +234,18 @@ static_assert(kOwnDimensions[kOverworldDimension].preset == worldgen::settings::
               kOwnDimensions[kNetherDimension].preset == worldgen::settings::preset::kNether &&
               kOwnDimensions[kEndDimension].preset == worldgen::settings::preset::kEnd);
 
+namespace {
+
+// generator_of, where there is anything for it to make: null of the void, and of layers on which nothing grows or stands.
+std::unique_ptr<worldgen::NoiseGenerator> staged_generator(const WorldInfo& world, const DimensionRow& dim) {
+    if (!world.has_terrain(dim) && dim.generator != DimensionRow::kFlat && dim.generator != DimensionRow::kDebug) return nullptr;
+    auto made = generator_of(dim, world.seed, world.structures_of(dim));
+    if (made->only_layers()) made.reset();
+    return made;
+}
+
+}  // namespace
+
 Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
            const WorldInfo& world, base::Workers& workers, Shared& shared, std::vector<Op> ops)
     : s_(s),
@@ -263,17 +275,12 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       // it, and nothing in one that has not: what an import brought lies over the void. Or what a data pack says.
       made_by_world_(dim_.generator == DimensionRow::kWorld),
       flat_generator_(dim_type_.min_y, static_cast<u32>(dim_type_.height) / 16, dim_.flat ? dim_.flat->layers : world.layers,
-                      dim_.flat ? dim_.flat->biome : world.biome),
+                      dim_.flat ? dim_.flat->biome : world.biome, dim_.flat != nullptr),
       empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
-      debug_generator_(dim_type_.min_y, dim_.biome),
-      noise_generator_(world.has_terrain(dim_)
-                           ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures_of(dim_), dim_.preset)
-                           : nullptr),
-      generator_(noise_generator_ ? static_cast<world::ChunkGenerator&>(*noise_generator_)
-                 : dim_.generator == DimensionRow::kFlat || (made_by_world_ && world.flat)
-                     ? static_cast<world::ChunkGenerator&>(flat_generator_)
-                 : dim_.generator == DimensionRow::kDebug ? static_cast<world::ChunkGenerator&>(debug_generator_)
-                                                          : empty_generator_),
+      noise_generator_(staged_generator(world, dim_)),
+      generator_(noise_generator_                                         ? static_cast<world::ChunkGenerator&>(*noise_generator_)
+                 : dim_.flat != nullptr || (made_by_world_ && world.flat) ? static_cast<world::ChunkGenerator&>(flat_generator_)
+                                                                          : empty_generator_),
       sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes, world.writes),

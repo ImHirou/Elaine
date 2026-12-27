@@ -427,7 +427,10 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     }
     // ChunkGenerator.validate: the features of each generator's biomes have an order. (No one file's fault, and a world is made
     // of it. Where a pack took more than there is, half of it is here, which is no pack's word: it is read again without that.)
-    if (std::string why; !files->may().over() && !worldgen::biomes_are_whole(why)) {
+    std::vector<u8> bare(proto::gen::worldgen::kPresets.size());  // (FlatLevelSource: what is not to grow has no order)
+    for (const DimensionRow& d : dimensions_of(made))
+        if (d.generator == DimensionRow::kDebug || (d.flat && !d.flat->features)) bare[d.preset] = 1;
+    if (std::string why; !files->may().over() && !worldgen::biomes_are_whole(why, bare)) {
         err = "Failed to load the data packs: " + why +
               ". A world is made of that, and what is made is there for good, so the server does not start. " +
               std::string(kWaysOut);

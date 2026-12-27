@@ -544,6 +544,14 @@ base::Bits WorldInfo::structures_of(const DimensionRow& row) const {
     return worldgen::with_those_of_packs(structures);
 }
 
+std::unique_ptr<worldgen::NoiseGenerator> generator_of(const DimensionRow& row, i64 seed, base::Bits structures) {
+    if (row.generator == DimensionRow::kFlat)
+        return std::make_unique<worldgen::NoiseGenerator>(seed, std::move(structures), row.preset, row.flat);
+    if (row.generator == DimensionRow::kDebug)  // (what would start there nobody places: DebugLevelSource.applyBiomeDecoration)
+        return std::make_unique<worldgen::NoiseGenerator>(seed, base::Bits(), row.preset, nullptr);
+    return std::make_unique<worldgen::NoiseGenerator>(seed, std::move(structures), row.preset);
+}
+
 WorldInfo::~WorldInfo() {
     for (const base::File lock : {lock_fd, players_lock_fd})
         if (lock >= 0) base::close_file(lock);

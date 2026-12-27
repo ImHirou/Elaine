@@ -16,7 +16,21 @@ namespace worldgen {
 namespace wg = proto::gen::worldgen;
 namespace ft = wg::feature;
 
+// What a generator has of a biome's features: all of them, or - of the one biome of a world of layers - lists of its own.
+struct FeatureOrder::Brings {
+    u32 biome = ~0u;
+    std::vector<std::vector<u16>> own;
+
+    u32 steps(u32 of) const { return of == biome ? static_cast<u32>(own.size()) : steps_of(of); }
+    std::span<const u16> features(u32 of, u32 step) const {
+        if (of != biome) return features_of(of, step);
+        return step < own.size() ? std::span<const u16>(own[step]) : std::span<const u16>();
+    }
+};
+
 namespace {
+
+using Brings = FeatureOrder::Brings;
 
 // Room for the sets of all biomes together: a pack of a thousand biomes and four thousand features takes one of these megabytes.
 constexpr usize kMostWords = usize{64} << 17;  // 64 MB
@@ -36,16 +50,16 @@ struct Nodes {
     u32 count() const { return static_cast<u32>(step.size()); }
 };
 
-Nodes nodes_of(std::span<const u16> biomes) {
+Nodes nodes_of(std::span<const u16> biomes, const Brings& brings) {
     Nodes out;
     std::vector<u32> met(ft::kPlaced.size(), ~0u);  // "featureIndex.computeIfAbsent(feature, nextFeatureIndex)"
     std::vector<u16> by_index;
     std::vector<u64> keys;
     out.first.push_back(0);
     for (const u16 biome : biomes) {
-        out.steps = std::max(out.steps, steps_of(biome));
-        for (u32 step = 0; step < steps_of(biome); ++step)
-            for (const u16 placed : features_of(biome, step)) {
+        out.steps = std::max(out.steps, brings.steps(biome));
+        for (u32 step = 0; step < brings.steps(biome); ++step)
+            for (const u16 placed : brings.features(biome, step)) {
                 u32& index = met[placed];
                 if (index == ~0u) index = static_cast<u32>(by_index.size()), by_index.push_back(placed);
                 keys.push_back(u64{step} << 32 | index);
@@ -147,16 +161,18 @@ u16 bone_meal_feature(u32 biome, u32 n) {
     return out;
 }
 
-bool FeatureOrder::make(std::span<const u16> biomes, std::string& why) {
+bool FeatureOrder::make(std::span<const u16> biomes, std::string& why) { return make(biomes, Brings{}, why); }
+
+bool FeatureOrder::make(std::span<const u16> biomes, const Brings& brings, std::string& why) {
     *this = {};
     usize named = 0;
     for (const u16 biome : biomes)
-        for (u32 step = 0; step < steps_of(biome); ++step) named += features_of(biome, step).size();
+        for (u32 step = 0; step < brings.steps(biome); ++step) named += brings.features(biome, step).size();
     if (named > kMostNamed) {
         why = "Too many features in too many biomes: " + std::to_string(named);
         return false;
     }
-    const Nodes nodes = nodes_of(biomes);
+    const Nodes nodes = nodes_of(biomes, brings);
     std::vector<u32> order;
     order.reserve(nodes.count());
     if (!sorted(nodes, std::vector<u8>(biomes.size()), &order)) {
@@ -203,8 +219,8 @@ bool FeatureOrder::make(std::span<const u16> biomes, std::string& why) {
     std::vector<u64> bits(usize{all} * 2 * stride);
     for (u32 biome = 0; biome < all; ++biome) {
         u64* const of = bits.data() + usize{biome} * 2 * stride;
-        for (u32 step = 0; step < steps_of(biome); ++step)
-            for (const u16 row : features_of(biome, step))
+        for (u32 step = 0; step < brings.steps(biome); ++step)
+            for (const u16 row : brings.features(biome, step))
                 for (auto it = std::lower_bound(stands.begin(), stands.end(), Stands{as(row), 0, 0, 0});
                      it != stands.end() && it->same == as(row); ++it) {
                     of[stride + (it->bit >> 6)] |= u64{1} << (it->bit & 63);
@@ -222,10 +238,29 @@ std::shared_ptr<const FeatureOrder> make_feature_order(const wg::Preset& preset)
     return out;
 }
 
-bool biomes_are_whole(std::string& why) {
+std::shared_ptr<const FeatureOrder> make_flat_order(u16 biome, std::span<const u16> lakes, bool grows) {
+    constexpr u32 kLakes = 1, kUndergroundStructures = 3, kSurfaceStructures = 4;  // GenerationStep.Decoration
+    Brings its;
+    its.biome = biome;
+    const auto add = [&](u32 step, u16 placed) {
+        if (its.own.size() <= step) its.own.resize(step + 1);
+        its.own[step].push_back(placed);
+    };
+    for (const u16 lake : lakes) add(kLakes, lake);
+    for (u32 step = 0; grows && step < steps_of(biome); ++step) {
+        if (step == kUndergroundStructures || step == kSurfaceStructures || (step == kLakes && !lakes.empty())) continue;
+        for (const u16 placed : features_of(biome, step)) add(step, placed);
+    }
+    auto out = std::make_shared<FeatureOrder>();
+    if (std::string why; !out->make({&biome, 1}, its, why)) LOG_ERROR("No feature is placed: %s", why.c_str());
+    return out;
+}
+
+bool biomes_are_whole(std::string& why, std::span<const u8> bare) {
     namespace biome = proto::reg::worldgen_biome;
     FeatureOrder order;
-    for (const wg::Preset& preset : wg::kPresets) {
+    for (usize i = 0; i < wg::kPresets.size(); ++i) {
+        const wg::Preset& preset = wg::kPresets[i];
         // (No pack's fault: who made this row has said which biomes there are, or in which order, and not both. A world of it
         // would place nothing, and say nothing of it.)
         u32 biomes = 0;
@@ -241,6 +276,7 @@ bool biomes_are_whole(std::string& why) {
                       (b < biome::kCount ? std::string(biome::kNames[b]) : "biome " + std::to_string(b)) + "]";
                 return false;
             }
+        if (i < bare.size() && bare[i]) continue;
         if (!order.make(possible_biomes(preset), why)) return false;
         for (const u16 b : possible_biomes(preset))
             if (UNLIKELY(most_dug(b) > kMostDug)) {

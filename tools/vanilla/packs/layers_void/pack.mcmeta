@@ -1,0 +1,7 @@
+{
+  "pack": {
+    "description": "structure_probe.py ported --pack: the void, and what a player of it stands on",
+    "min_format": 121,
+    "max_format": 121
+  }
+}

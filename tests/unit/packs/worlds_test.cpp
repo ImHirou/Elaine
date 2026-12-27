@@ -13,6 +13,7 @@
 #include "world/generator.hpp"
 #include "worldgen/generation.hpp"
 #include "worldgen/generator.hpp"
+#include "worldgen/starts.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 #include PROTO_GEN_DIMENSION_TYPES_HPP
@@ -112,7 +113,8 @@ TEST_F(PackWorlds, AreThereWithARowEach) {
     ASSERT_EQ(arena.flat->layers.size(), 2u);
     EXPECT_EQ(arena.flat->layers[1].state, b::kSandstone);
     EXPECT_EQ(arena.flat->layers[1].height, 3u);
-    EXPECT_FALSE(arena.flat->own_sets || arena.flat->lakes || arena.flat->features);
+    EXPECT_FALSE(arena.flat->own_sets || arena.flat->features);
+    EXPECT_TRUE(arena.flat->lakes.empty());
 
     const DimensionRow& burnt = kDimensions[4];
     EXPECT_EQ(burnt.generator, DimensionRow::kNoise);
@@ -168,6 +170,147 @@ TEST_F(PackWorlds, NoiseMakesAChunkByTheRowsPreset) {
     EXPECT_EQ(made(kDimensions[3].preset, 24), overworlds);
     EXPECT_NE(made(kDimensions[4].preset, 24), overworlds);
     EXPECT_EQ(made(kDimensions[5].preset, 16), made(wg::preset::kNether, 16));
+}
+
+// FlatLevelSource with something in it: an area of four chunks a side of which the four in the middle are decorated, by the row's
+// generator.
+struct Area {
+    std::unique_ptr<worldgen::NoiseGenerator> gen;
+    std::unique_ptr<world::GenChunk> chunks[16];
+    i32 min_y;
+
+    Area(const DimensionRow& row, i64 seed, i32 x0, i32 z0)
+        : gen(server::generator_of(row, seed, worldgen::own_structures())), min_y(gen->world().level_min_y()) {
+        world::GenChunk* all[16];
+        for (u32 i = 0; i < 16; ++i) chunks[i] = std::make_unique<world::GenChunk>(), all[i] = chunks[i].get();
+        gen->make_bases(x0, z0, world::GenAround{}, all);
+        gen->decorate(all, x0, z0, 1, world::GenAround{});
+    }
+    // By a place in the area.
+    u16 at(i32 x, i32 y, i32 z) const {
+        const world::GenChunk& c = *chunks[(x >> 4) + (z >> 4) * 4];
+        return c.sections[(y - min_y) >> 4].get(static_cast<u32>(x) & 15, static_cast<u32>(y - min_y) & 15,
+                                                static_cast<u32>(z) & 15);
+    }
+};
+
+TEST_F(PackWorlds, WhatGrowsOnLayersGrows) {
+    constexpr char kGround[] = R"({"height":1,"block":"minecraft:bedrock"},{"height":60,"block":"minecraft:stone"},)"
+                               R"({"height":3,"block":"minecraft:dirt"},{"height":1,"block":"minecraft:grass_block"})";
+    constexpr char kGrass[] = R"(,{"height":1,"block":"minecraft:short_grass"})";
+    constexpr char kSea[] =
+        R"({"height":4,"block":"minecraft:sand"},{"height":12,"block":"minecraft:water"},{"height":1,"block":"air"},)"
+        R"({"height":1,"block":"minecraft:glass"})";
+    const std::string none = R"(,"structure_overrides":[])";
+    has("a",
+        {"x/dimension/a.json=" +
+             flat("minecraft:overworld", kGround + std::string(kGrass), R"(,"biome":"minecraft:plains","features":true)" + none),
+         "x/dimension/b.json=" + flat("minecraft:overworld", kSea, R"(,"biome":"minecraft:warm_ocean","features":true)" + none),
+         "x/dimension/c.json=" + flat("minecraft:overworld", "", R"(,"biome":"minecraft:the_void","features":true)" + none),
+         "x/dimension/d.json=" + flat("minecraft:overworld", "", R"(,"biome":"minecraft:plains","features":true)" + none),
+         "x/dimension/e.json=" + flat("minecraft:overworld", kGround, R"(,"biome":"minecraft:plains","lakes":true)" + none),
+         "x/dimension/f.json=" + flat("minecraft:overworld", kSea, R"(,"biome":"minecraft:warm_ocean")" + none),
+         std::string("x/dimension/g.json=") + kDebug});
+    WorldInfo world;
+    ASSERT_TRUE(starts(world)) << err;
+    ASSERT_EQ(server::dimension_count(), 10u);
+    {
+        // Grass is no ground (Heightmap.Types.MOTION_BLOCKING): it is laid behind all that the biome brings, where nothing is.
+        const Area a(kDimensions[3], 7, 40, 40);
+        EXPECT_TRUE(a.gen->is_flat() && !a.gen->only_layers() && !a.gen->has_starts());
+        EXPECT_EQ(a.gen->spawn_height(), -64 + 66);
+        EXPECT_EQ(a.gen->sea_level(), -63);
+        u32 other = 0;
+        for (i32 x = 16; x < 48; ++x)
+            for (i32 z = 16; z < 48; ++z) {
+                EXPECT_EQ(a.at(x, -64, z), b::kBedrock);
+                const u16 on_top = a.at(x, 1, z);
+                EXPECT_NE(on_top, world::kAir) << x << " " << z;
+                other += on_top != b::kShortGrass;
+            }
+        EXPECT_GT(other, 5u);  // (what a plain is covered with beside it)
+        EXPECT_EQ(a.at(3, 0, 3), b::kGrassBlock);
+        EXPECT_EQ(a.at(3, 1, 3), world::kAir);  // (a chunk that is ground and no more, so far)
+    }
+    {
+        // Water is ground, with what grows in it; the glass over a layer of air is where its height says.
+        const Area sea(kDimensions[4], 7, 40, 40);
+        EXPECT_EQ(sea.gen->spawn_height(), -64 + 18);
+        u32 grown = 0;
+        for (i32 x = 16; x < 48; ++x)
+            for (i32 z = 16; z < 48; ++z) {
+                for (i32 y = -60; y < -48; ++y) {
+                    const u16 state = sea.at(x, y, z);
+                    ASSERT_NE(state, world::kAir) << x << " " << y << " " << z;
+                    grown += state != b::kWater;
+                }
+                EXPECT_EQ(sea.at(x, -47, z), b::kGlass);
+            }
+        EXPECT_GT(grown, 20u);  // (seagrass)
+    }
+    {
+        // Nothing but air: only the void itself has something in it (voidGen) - what a player of `minecraft:the_void` stands on.
+        const Area the_void(kDimensions[5], 7, -1, -1), empty(kDimensions[6], 7, -1, -1);
+        EXPECT_EQ(the_void.at(16 + 8, -61, 16 + 8), b::kCobblestone);
+        EXPECT_EQ(the_void.at(16 + 9, -61, 16 + 8), b::kStone);
+        EXPECT_TRUE(empty.gen->only_layers());
+        EXPECT_EQ(empty.gen->spawn_height(), -64);
+    }
+    EXPECT_FALSE(server::generator_of(kDimensions[7], 7, {})->only_layers());  // (its lakes)
+    EXPECT_TRUE(server::generator_of(kDimensions[8], 7, {})->only_layers());
+    {
+        const Area all(kDimensions[9], 7, -1, -1);  // (the nether's heights: from nought)
+        EXPECT_FALSE(all.gen->is_flat() || all.gen->only_layers() || all.gen->has_starts());
+        EXPECT_EQ(all.gen->spawn_height(), 64);
+        EXPECT_EQ(all.at(16 + 1, 70, 16 + 3), b::kStone);
+        EXPECT_EQ(all.at(16 + 5, 60, 16 + 9), b::kBarrier);
+        EXPECT_EQ(all.at(16 + 5, 61, 16 + 9), world::kAir);
+        // A chest among them has something behind it, as in any chunk (a block entity that nothing is known of yet).
+        const world::GenChunk& first = *all.chunks[1 + 4];
+        u32 with = 0;
+        for (u32 i = 0; i < 256; ++i)
+            with += (world::flags_of(first.sections[4].get(6 << 8 | i)) & world::state::kBlockEntity) != 0;
+        EXPECT_EQ(first.block_entities.size(), with);
+    }
+}
+
+// ChunkGeneratorStructureState.createForFlat: the sets it names and no others - of those that its biome has any of -, rings that
+// no seed moves; a structure stands on the layers.
+TEST_F(PackWorlds, WhatStandsOnLayersStands) {
+    const std::string ground = R"({"height":30,"block":"minecraft:stone"},{"height":1,"block":"minecraft:grass_block"})";
+    has("a",
+        {"x/dimension/all.json=" + flat("minecraft:overworld", ground),
+         "x/dimension/named.json=" + flat("minecraft:overworld", ground,
+                                          R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:strongholds",)"
+                                          R"("minecraft:villages","minecraft:nether_complexes","minecraft:villages"])"),
+         "x/dimension/none.json=" + flat("minecraft:overworld", ground,
+                                         R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:nether_complexes"])")});
+    WorldInfo world;
+    ASSERT_TRUE(starts(world)) << err;
+    ASSERT_EQ(server::dimension_count(), 6u);
+    const auto all = server::generator_of(kDimensions[3], 7, worldgen::own_structures());
+    const auto named = server::generator_of(kDimensions[4], 7, worldgen::own_structures());
+    const auto other = server::generator_of(kDimensions[4], 8, worldgen::own_structures());
+    EXPECT_GT(all->placements().order().size(), 5u);
+    EXPECT_EQ(named->placements().order().size(), 2u);
+    EXPECT_TRUE(server::generator_of(kDimensions[5], 7, worldgen::own_structures())->only_layers());
+    EXPECT_TRUE(server::generator_of(kDimensions[3], 7, {})->only_layers());  // (a world that is to have none)
+    ASSERT_EQ(named->placements().ring_count(), 128u);
+    worldgen::RingSearch one(named->world().noises()), two(other->world().noises());
+    for (u32 i = 0; i < 128; ++i) EXPECT_EQ(named->placements().ring(i, one), other->placements().ring(i, two)) << i;
+
+    const u32 village = worldgen::find_structure("minecraft:village_plains");
+    u32 villages = 0;
+    for (i32 sx = 0; sx < 4; ++sx) {
+        const std::unique_ptr<world::GenStarts> square(named->make_starts(sx, 0));
+        for (const worldgen::Start& start : worldgen::Starts(*square)) {
+            EXPECT_EQ(start.structure, village);  // (a stronghold is further off)
+            EXPECT_LE(start.box.y0, -33);
+            EXPECT_GT(start.box.y1, -33);
+            ++villages;
+        }
+    }
+    EXPECT_GE(villages, 1u);
 }
 
 // WorldDimensions.bake: a file of a pack's is ahead of what the world was made with, of the three as well.
@@ -339,30 +482,16 @@ TEST_F(PackWorlds, OnesHeightHolds) {
 
 // DebugLevelSource.getBlockStateFor: 35723 states in rows of ceil(sqrt(35723)) = 190, 189 of them.
 TEST(DebugWorld, HasEveryStateOnce) {
-    using world::DebugGenerator;
+    using worldgen::every_state_at;
     ASSERT_EQ(world::state::kCount, 35723u);
-    EXPECT_EQ(DebugGenerator::state_at(1, 1), world::kAir);  // (which is the first of all)
-    EXPECT_EQ(DebugGenerator::state_at(1, 3), b::kStone);
-    EXPECT_EQ(DebugGenerator::state_at(1, 4), world::kAir);
-    EXPECT_EQ(DebugGenerator::state_at(2, 3), world::kAir);
-    EXPECT_EQ(DebugGenerator::state_at(-1, 3), world::kAir);
-    EXPECT_EQ(DebugGenerator::state_at(3, 1), 190);
+    EXPECT_EQ(every_state_at(1, 1), world::kAir);  // (which is the first of all)
+    EXPECT_EQ(every_state_at(1, 3), b::kStone);
+    EXPECT_EQ(every_state_at(1, 4), world::kAir);
+    EXPECT_EQ(every_state_at(2, 3), world::kAir);
+    EXPECT_EQ(every_state_at(-1, 3), world::kAir);
+    EXPECT_EQ(every_state_at(3, 1), 190);
     std::vector<u32> seen(world::state::kCount);
     for (i32 x = -20; x < 500; ++x)
-        for (i32 z = -20; z < 500; ++z) ++seen[DebugGenerator::state_at(x, z)];
-    // (A row is a hundred and ninety wide and what is asked of it may be 189, which is the next one's first: getBlockStateFor
-    // has "worldZ > GRID_HEIGHT", and there are 190 places from 0 to 189.)
+        for (i32 z = -20; z < 500; ++z) ++seen[every_state_at(x, z)];
     for (u32 s = 1; s < seen.size(); ++s) ASSERT_EQ(seen[s], 1u) << s;
-
-    world::ChunkArena arena;
-    world::SectionAllocator alloc(arena);
-    auto c = std::make_unique<world::Chunk>();
-    c->x = 0, c->z = 0, c->sections_count = 16;
-    DebugGenerator made(0, 7);
-    made.generate(*c, alloc);
-    EXPECT_EQ(c->sections[4].get(1, 6, 3), b::kStone);  // y 70
-    EXPECT_EQ(c->sections[4].get(0, 6, 3), world::kAir);
-    EXPECT_EQ(c->sections[3].get(5, 12, 9), b::kBarrier);  // y 60
-    EXPECT_EQ(c->sections[3].get(5, 11, 9), world::kAir);
-    EXPECT_EQ(c->biome[15], 7);
 }

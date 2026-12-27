@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "base/few.hpp"
+#include "world/generator.hpp"
 #include "worldgen/jmath.hpp"
 #include "worldgen/mth.hpp"
 #include "worldgen/names.hpp"
@@ -116,22 +117,26 @@ bool StartClimate::could_exist_in_column(base::BitView biomes, i32 x, i32 z, i32
 
 // ---------------------------------------------------------------------------- placements
 
-StructurePlacements::StructurePlacements(const NoiseWorld& world, base::Bits enabled)
-    : world_(world), enabled_(std::move(enabled)) {
+StructurePlacements::StructurePlacements(const NoiseWorld& world, base::Bits enabled, const world::FlatSettings* flat)
+    : world_(world), enabled_(std::move(enabled)), rings_seed_(flat ? 0 : world.seed()) {
     bool at_origin = false;
-    for (const u32 set : st::kSetOrder) {
+    const bool own = flat && flat->own_sets;
+    for (const u32 set :
+         own ? std::span<const u16>(flat->sets) : std::span<const u16>(st::kSetOrder.data(), st::kSetOrder.size())) {
         const st::Set& s = st::kSets[set];
+        if (UNLIKELY(possible(set))) continue;  // (named twice: what it would start has started)
         // ChunkGeneratorStructureState.hasBiomesForStructureSet: one of its structures has a biome of this world.
         for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e) {
             if (biomes(st::kEntries[e].structure).meets(world.preset().biomes)) possible_.set(set), any_ = true;
         }
         if (!possible(set)) continue;
+        order_.push_back(static_cast<u16>(set));
         if (s.placed == st::Placed::kRings) lay_rings(set);
         at_origin |= s.placed == st::Placed::kOrigin;
     }
     // NoiseBasedChunkGenerator.getOrigin: where the search for a player's first place ends - of settings that have no points to
-    // look for the middle.
-    if (UNLIKELY(at_origin)) {
+    // look for the middle, and so of layers (ChunkGenerator.getOrigin).
+    if (UNLIKELY(at_origin && !flat)) {
         Sampler climate(world.noises());
         i32 x = 0, z = 0;
         spawn_origin(climate, world.preset(), x, z);
@@ -146,7 +151,7 @@ void StructurePlacements::lay_rings(u32 set) {
     const i32 distance = s.spacing, count = s.count;
     ring_sets_.push_back({set, ring_count(), static_cast<u32>(count)});
     i32 spread_now = s.separation;
-    LegacyRandom random(world_.seed());  // (createForNormal: the rings' seed is the world's)
+    LegacyRandom random(rings_seed_);  // (createForNormal: the rings' seed is the world's; createForFlat: nought)
     double angle = random.next_double() * 3.141592653589793 * 2.0;
     i32 in_circle = 0, circle = 0;
     for (i32 i = 0; i < count; ++i) {
@@ -222,6 +227,17 @@ ChunkAt StructurePlacements::ring(u32 index, RingSearch& search) const {
     // instead with one chance in as many as were found (a draw each).
     const Ring& ring = rings_[index];
     const base::BitView preferred = st::kSets[ring.set].preferred;
+    if (const wg::Preset& preset = world_.preset(); preset.biome_source == wg::BiomeSource::kFixed) {
+        // FixedBiomeSource.findBiomeHorizontal: anywhere, if it is of that biome at all.
+        ChunkAt at = {ring.x, ring.z};
+        if (preferred.has(wg::kBiomeSquares[preset.first_square])) {
+            LegacyRandom random(ring.fork);
+            at.x = (ring.x * 16 + 8 - 112 + random.next_int(2 * 112 + 1)) >> 4;
+            at.z = (ring.z * 16 + 8 - 112 + random.next_int(2 * 112 + 1)) >> 4;
+        }
+        search.found[index] = at, search.known[index] = 1;
+        return at;
+    }
     const i32 centre_x = (ring.x * 16 + 8) >> 2, centre_z = (ring.z * 16 + 8) >> 2;
     constexpr i32 kRadius = 112 >> 2;
     search.sampler.reset();  // (createCachingResolver: a context of the search's own)
@@ -273,11 +289,15 @@ bool StructurePlacements::is_structure_chunk(u32 set, i32 cx, i32 cz, RingSearch
 // ---------------------------------------------------------------------------- what a chunk tries
 
 void create_structures(const StructurePlacements& placements, i64 seed, i32 cx, i32 cz, RingSearch& search, StartAttempt attempt,
-                       void* ctx) {
-    for (const u32 set : st::kSetOrder) {
-        if (!placements.possible(set) || !placements.is_structure_chunk(set, cx, cz, search)) continue;
+                       StartAttempt started, void* ctx) {
+    for (const u32 set : placements.order()) {
+        if (!placements.is_structure_chunk(set, cx, cz, search)) continue;
         const st::Set& s = st::kSets[set];
         const st::Entry* entries = &st::kEntries[s.first];
+        // (Vanilla asks this first, which costs a look at each structure of each set: neither question moves anything.)
+        bool has = false;
+        for (u32 e = 0; e < s.entries && !has; ++e) has = started(ctx, entries[e].structure);
+        if (UNLIKELY(has)) continue;
         if (s.entries == 1) {
             attempt(ctx, entries[0].structure);
             continue;

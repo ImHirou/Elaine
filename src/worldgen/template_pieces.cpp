@@ -567,8 +567,8 @@ bool start_nether_fossil(StartContext& ctx, u32 structure, StartRandom& random) 
     base_column(ctx, x, z, column);
     // NoiseColumn.getBlock: air outside of it.
     const auto at = [&](i32 block_y) -> u16 {
-        const i32 i = block_y - ctx.world.min_y();
-        return i >= 0 && i < ctx.world.height() ? column[i] : ps::kAir;
+        const i32 i = block_y - column_min_y(ctx);
+        return i >= 0 && i < column_height(ctx) ? column[i] : ps::kAir;
     };
     while (y > sea) {
         const u16 current = at(y);
@@ -775,8 +775,8 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
     for (; y > lowest; --y) {
         i32 on_ground = 0;
         for (const auto& column : columns) {
-            const u32 up = static_cast<u32>(y - ctx.world.min_y());
-            const u16 state = up < static_cast<u32>(ctx.world.height()) ? column[up] : world::kAir;
+            const u32 up = static_cast<u32>(y - column_min_y(ctx));
+            const u16 state = up < static_cast<u32>(column_height(ctx)) ? column[up] : world::kAir;
             on_ground += (wg::kHeightmaps[state] & heightmap) != 0;
         }
         if (on_ground >= 3) break;

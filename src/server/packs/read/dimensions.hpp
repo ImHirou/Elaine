@@ -54,6 +54,6 @@ class Stems {
 };
 
 // FlatLevelGeneratorSettings.CODEC, of the record that is one.
-void read_flat_settings(const Reading& r, Record& in, world::FlatSettings& out);
+void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSettings& out);
 
 }  // namespace server::packs

@@ -71,6 +71,9 @@ class ChunkGenerator {
     ~ChunkGenerator() = default;
 };
 
+// The same column of blocks everywhere, from the bottom of the lowest section up; over it air.
+void fill_layers(std::span<Section> sections, SectionAllocator& a, std::span<const BlockState> column);
+
 // Vanilla's flat world (FlatLevelSource): the same stack of layers in every column, starting at the
 // bottom of the world. The default is FlatLevelGeneratorSettings.getDefault() from the 26.3 jar -
 // bedrock, 2 dirt, grass block, biome plains - without its villages and strongholds, i.e. the
@@ -81,20 +84,27 @@ class FlatGenerator final : public ChunkGenerator {
         BlockState state;
         u32 height;
     };
-    // `min_y`/`sections` describe the dimension it generates for.
-    FlatGenerator(i32 min_y, u32 sections, std::vector<Layer> layers, u16 biome);
+    // `min_y`/`sections` describe the dimension it generates for. `begins`: a world of it begins where vanilla lets one begin
+    // that is of layers: on the first of the ground about the middle (ChunkGenerator.getOrigin). (The world that this server
+    // makes of `level-type=flat` begins in the middle of that chunk.)
+    FlatGenerator(i32 min_y, u32 sections, std::vector<Layer> layers, u16 biome, bool begins = false);
     static std::vector<Layer> default_layers();
 
     void generate(Chunk& c, SectionAllocator& a) override;
     i32 sea_level() const override { return -63; }  // FlatLevelSource.getSeaLevel()
     i32 spawn_height() const override { return min_y_ + static_cast<i32>(std::min<usize>(column_.size(), sections_ * 16)); }
     const std::vector<BlockState>& column() const { return column_; }
+    bool spawn_origin(i32& x, i32& z) override {
+        if (begins_) x = z = 0;
+        return begins_;
+    }
     bool is_flat() const override { return true; }
 
   private:
     i32 min_y_;
     u32 sections_;
     u16 biome_;
+    bool begins_;
     std::vector<BlockState> column_;  // one state per y, from the bottom up (FlatLevelGeneratorSettings.getLayers)
 };
 
@@ -102,28 +112,13 @@ class FlatGenerator final : public ChunkGenerator {
 struct FlatSettings {
     std::vector<FlatGenerator::Layer> layers;
     u16 biome = 0;
-    bool lakes = false, features = false;  // whether there are lakes of lava, and whether what grows in its biome grows
+    // `lakes`: where it is to have any, the two placed features they are, as rows of worldgen's; whether what its biome brings
+    // grows there.
+    std::vector<u16> lakes;
+    bool features = false;
     // structure_overrides: the sets of structures it has, in their order; and whether it names any - else it has all there are.
     std::vector<u16> sets;
     bool own_sets = false;
-};
-
-// DebugLevelSource: every state of every block, one beside the other, seventy blocks up over a floor of barriers at sixty - from
-// (1, 1) on, every other block, to the south and then to the east. (Vanilla puts them there as features are placed, and whatever
-// a neighbour makes of one is not asked: a chunk is this and nothing else.)
-class DebugGenerator final : public ChunkGenerator {
-  public:
-    static constexpr i32 kHeight = 70, kBarriers = 60;
-    DebugGenerator(i32 min_y, u16 biome) : min_y_(min_y), biome_(biome) {}
-    void generate(Chunk& c, SectionAllocator& a) override;
-    static BlockState state_at(i32 x, i32 z);         // getBlockStateFor
-    i32 sea_level() const override { return 63; }     // DebugLevelSource.getSeaLevel
-    i32 spawn_height() const override { return 64; }  // ChunkGenerator.getSpawnHeight
-    bool is_flat() const override { return false; }
-
-  private:
-    i32 min_y_;
-    u16 biome_;
 };
 
 // Nothing: air from the bottom to the top. What stands in for the terrain of a world that was

@@ -23,6 +23,7 @@
 #pragma once
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,10 @@
 #include "server/settings.hpp"
 #include "world/border.hpp"
 #include "world/generator.hpp"
+
+namespace worldgen {
+class NoiseGenerator;  // worldgen/generator.hpp
+}
 
 namespace server {
 
@@ -228,6 +233,11 @@ struct WorldInfo {
     WorldInfo& operator=(const WorldInfo&) = delete;
     ~WorldInfo();
 };
+
+// What makes the chunks of that dimension in stages, which is all that anything grows or stands in: noise by its preset, or a
+// data pack's layers, or every state there is - with `structures`, those of them that its biomes let it have. (Whether the world
+// has the terrain of one of its own three is WorldInfo::has_terrain's to say.)
+std::unique_ptr<worldgen::NoiseGenerator> generator_of(const DimensionRow& row, i64 seed, base::Bits structures);
 
 // world.json as text: what `info` says of the world, with the spawn it has now and what it keeps.
 std::string world_json(const WorldInfo& info, const WorldSpawn& spawn, const WorldKept& kept);

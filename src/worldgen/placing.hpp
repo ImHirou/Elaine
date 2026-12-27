@@ -54,12 +54,14 @@ inline i32 base_height(StartContext& ctx, i32 x, i32 z, u8 heightmap) {
 inline void base_column(StartContext& ctx, i32 x, i32 z, u16* out) {
     if (LIKELY(!ctx.ground)) return base_column(ctx.world, ctx.column, x, z, out);
     const std::span<const u16> layers = ctx.ground->layers;
-    const i32 under = ctx.world.min_y() - ctx.world.level_min_y();  // (nothing: every world's noise begins at its bottom)
-    for (i32 i = 0; i < ctx.world.height(); ++i) {
-        const usize at = static_cast<usize>(i + under);
-        out[i] = at < layers.size() ? layers[at] : u16{world::kAir};
-    }
+    for (usize i = 0; i < static_cast<usize>(ctx.world.level_height()); ++i)
+        out[i] = i < layers.size() ? layers[i] : u16{world::kAir};
 }
+// NoiseColumn: from where up a column is, and how high - as far as the noise is, or the whole of a world of layers.
+inline i32 column_min_y(const StartContext& ctx) { return ctx.ground ? ctx.world.level_min_y() : ctx.world.min_y(); }
+inline i32 column_height(const StartContext& ctx) { return ctx.ground ? ctx.world.level_height() : ctx.world.height(); }
+// ChunkGenerator.getMinY: FlatLevelSource's is nought, wherever its world begins.
+inline i32 generator_min_y(const StartContext& ctx) { return ctx.ground ? 0 : ctx.world.min_y(); }
 
 inline i32 sea_level(const StartContext& ctx) { return ctx.ground ? ctx.ground->sea : ctx.world.sea_level(); }
 

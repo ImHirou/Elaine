@@ -340,7 +340,7 @@ void Game::live_rest() {
 // The generator's world - or, where no noise makes this dimension, one of its seed for what a Region asks of one, and what is
 // there instead of terrain: the layers of a flat world, or nothing.
 worldgen::PlaceWorld Game::place_world() {
-    if (noise_generator_) return {noise_generator_->world()};
+    if (noise_generator_) return {noise_generator_->world(), noise_generator_->ground(), own_biome()};
     if (!live_features_) live_features_.reset(new LiveFeatures());
     LiveFeatures& lf = *live_features_;
     if (!lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dim_.preset);

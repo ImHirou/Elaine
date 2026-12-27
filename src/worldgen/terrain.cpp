@@ -69,11 +69,11 @@ u64 next_number() {
 
 }  // namespace
 
-NoiseWorld::NoiseWorld(i64 seed, u32 preset)
+NoiseWorld::NoiseWorld(i64 seed, u32 preset, std::shared_ptr<const FeatureOrder> features)
     : seed_(seed),
       zoom_seed_(obfuscate_seed(seed)),
       number_(next_number()),
-      generation_(std::make_shared<const Generation>(preset)),
+      generation_(std::make_shared<const Generation>(preset, std::move(features))),
       preset_(&generation_->preset),
       noises_(seed, preset),
       cells_(*preset_, noises_) {

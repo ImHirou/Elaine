@@ -172,6 +172,13 @@ class Decorator {
         i64 next;
     };
     void set_trace(std::vector<Trace>* trace) { trace_ = trace; }
+    // Of a world of layers: those of which its ground is not made, each laid where there is air behind all else of the last step
+    // (FlatLevelGeneratorSettings.adjustGenerationSettings: a FillLayerFeature each).
+    struct Fill {
+        i32 height;  // over the world's floor
+        u16 state;
+    };
+    void set_fills(std::span<const Fill> fills) { fills_ = fills; }
     // The starts the chunk refers to (worldgen/starts.hpp): their pieces are placed before the
     // features of each step. None: a decoration without structures.
     void set_starts(const References* starts) { starts_ = starts; }
@@ -250,6 +257,7 @@ class Decorator {
     FeatureWork& work_;
     const FeatureOrder& order_;
     const References* starts_ = nullptr;
+    std::span<const Fill> fills_;
     std::span<const u8> only_;
     std::vector<Pos>* record_ = nullptr;
     std::vector<Top>* log_ = nullptr;

@@ -1,0 +1,45 @@
+{
+  "type": "minecraft:overworld",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "layers": [
+        {
+          "height": 1,
+          "block": "minecraft:bedrock"
+        },
+        {
+          "height": 66,
+          "block": "minecraft:stone"
+        },
+        {
+          "height": 5,
+          "block": "minecraft:sand"
+        },
+        {
+          "height": 30,
+          "block": "minecraft:water"
+        },
+        {
+          "height": 1,
+          "block": "minecraft:air"
+        },
+        {
+          "height": 1,
+          "block": "minecraft:white_carpet"
+        }
+      ],
+      "biome": "minecraft:deep_cold_ocean",
+      "features": true,
+      "structure_overrides": [
+        "minecraft:mineshafts",
+        "minecraft:ocean_monuments",
+        "minecraft:ocean_ruins",
+        "minecraft:shipwrecks",
+        "minecraft:buried_treasures",
+        "minecraft:strongholds",
+        "minecraft:ruined_portals"
+      ]
+    }
+  }
+}
