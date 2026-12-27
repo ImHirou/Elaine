@@ -49,7 +49,7 @@ struct KeptLine {
     // What stands in front of its command: a stage and its arguments, in their order.
     struct Part : cmd::Onward {
         const cmd::Value* v[4] = {};
-        u64 set[2] = {};  // `if biome`: those it means, a bit each
+        std::vector<u64> set;  // `if biome`: those it means, a bit each
     };
     LineName name;
     std::string own;  // its words, where nobody else has them
@@ -132,6 +132,11 @@ class KeptLines {
     // tag at all. None: it is a macro, and cannot be filled in - FunctionInstantiationException, whose message is `why` -, or
     // `thrown` is what vanilla's own code throws there, which nobody catches.
     Body function(u32 index, nbt::Tag arguments, text::Text& why, std::string& thrown);
+    // The tree of commands, or the packs, may be others than they were: what was read of the old ones is let go of then. (Whoever
+    // is asked for a line looks by itself. The game does when it is given other packs: one that runs no line would keep the old
+    // ones.)
+    void look();
+    u32 edition() { return look(), edition_; }  // another whenever either is
     // What a macro asks for by name; nothing: it is none.
     const std::vector<std::string>& parameters(u32 index) {
         look();
@@ -161,7 +166,6 @@ class KeptLines {
         u64 used = 0;
     };
 
-    void look();  // (the tree of commands, or the packs, may be others than they were)
     Function& known(u32 index);
     Body lines_of(u32 index, std::string called);  // ...of one of its, none of them read yet
     Line keep(std::string_view words, u8 level, bool share, cmd::Error& why);
@@ -174,7 +178,7 @@ class KeptLines {
     run::Pool<KeptBody> bodies_;
     // ---- of the packs and the tree as they are
     u32 version_ = ~0u;
-    u32 edition_ = 0;  // another whenever either is
+    u32 edition_ = 0;
     std::shared_ptr<const packs::Library> library_;
     std::vector<std::unique_ptr<Function>> functions_;  // by their place in the library; null: not called yet
     Known known_[kSets * kWays];

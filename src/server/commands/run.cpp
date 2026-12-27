@@ -53,6 +53,9 @@ Outcome Game::do_command(const cmd::Source& source, std::string_view words, u8 l
     return came;
 }
 
+// The packs are others: what was read of the old ones goes now, and they with it.
+void Game::packs_changed() { run_->lines.look(); }
+
 // Commands.finishParsing: what is wrong with a line, and the line up to there.
 void Game::unreadable(const cmd::Source& source, std::string_view words, const cmd::Error& why) {
     command_failure(source, why.message);
@@ -109,6 +112,7 @@ void Game::Run::empty_all() {
     run::empty(next_, kKept), run::empty(found_, kKept), run::empty(slots_, kKept), run::empty(answers_, kKept);
     run::empty(counts_, kKept), run::empty(name_ends_, kKept);
     if (UNLIKELY(names_.capacity() > kKept)) names_ = {};
+    called_of_.reset();  // (a library that is another's by then would be kept by this alone)
 }
 
 void Game::Run::stopped() {

@@ -307,6 +307,10 @@ struct Game::Run {
     // them is a hundred million names. More than this and the line is not carried out. (Vanilla ends when its memory does.)
     static constexpr usize kMostNames = usize{64} << 20;
 
+    // The blocks of `blocks_motion_in_heightmap` as the packs have it (height): of KeptLines::edition().
+    std::vector<bool> stops_;
+    u32 stops_of_ = 0;
+
     std::vector<Runner> next_;
     std::vector<Whom> found_;
     std::vector<u32> slots_;
