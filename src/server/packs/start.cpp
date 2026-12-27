@@ -410,13 +410,6 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
               std::string(kWaysOut);
         return false;
     }
-    if (const std::vector<std::string> those = worldgen::biomes_of_other_carvers(); UNLIKELY(!those.empty())) {
-        std::string list;
-        for (usize i = 0; i < std::min<usize>(those.size(), 10); ++i) list += (i ? ", " : "") + those[i];
-        if (those.size() > 10) list += " and " + std::to_string(those.size() - 10) + " more";
-        LOG_WARN("What the data packs say of the carvers of %s has no effect yet: caves and canyons are where they always were",
-                 list.c_str());
-    }
     if (made.tests) set_tests(std::move(*made.tests));
     made.start.tags = made.tags, made.start.sounds = made.sounds;
     made.start.item_sets = proto::gen::loot::kItemSets, made.start.set_items = proto::gen::loot::kSetItems;

@@ -17,6 +17,7 @@
 // which layers, their frequencies and amplitudes - is generated (PROTO_GEN_WORLDGEN_HPP).
 #pragma once
 
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -154,6 +155,8 @@ struct Noise {
     void add_to_columns(float* buffer, const Columns& c, double xz_scale, double y_scale, float amplitude) const;
 };
 
+class Bounds;  // bounds.hpp
+
 // Every noise of a world - of one of its dimensions, a preset of proto::gen::worldgen::kPresets:
 // RandomState.getOrCreateNoise for each of the registry, the three stacks of old_blended_noise,
 // and what the preset's functions make for themselves (the nether's two climate noises, the end's
@@ -161,10 +164,12 @@ struct Noise {
 class Noises {
   public:
     explicit Noises(i64 seed, u32 preset = proto::gen::worldgen::preset::kOverworld);
+    ~Noises();
     Noises(const Noises&) = delete;
     Noises& operator=(const Noises&) = delete;
 
-    // By proto::gen::worldgen::noise::k*.
+    // By proto::gen::worldgen::noise::k*. (Behind the registry's, from count() on, are the nether's two once more, as a material
+    // rule has them: none in a world whose rule names neither. Of another name an entry of the registry is one noise.)
     const Noise& operator[](u32 id) const { return noises_[id]; }
     const Noise& blended_min_limit() const { return blended_[0]; }
     const Noise& blended_max_limit() const { return blended_[1]; }
@@ -173,7 +178,11 @@ class Noises {
     const Noise& sampled(u32 id) const {
         return id < proto::gen::worldgen::kBlendedNoise ? noises_[id] : blended_[id - proto::gen::worldgen::kBlendedNoise];
     }
-    u32 count() const { return static_cast<u32>(noises_.size()); }  // of the registry's
+    u32 count() const { return static_cast<u32>(noises_.size()) - kNetherTwo; }  // of the registry's
+    u32 sets() const { return static_cast<u32>(blended_.size()) / 3; }  // of old_blended_noise's three: from kBlendedNoise on
+    // How many caches the functions of the preset have (Preset::caches), and what each of them can come to.
+    u32 caches() const { return caches_; }
+    const Bounds& bounds() const { return *bounds_; }
     // EndIslandFunction's SimplexNoise: seeded in every world, asked in the end's.
     const Simplex& end_islands() const { return end_islands_; }
     // RandomState.random: what the seed of everything else in the world is forked from.
@@ -182,11 +191,15 @@ class Noises {
     WorldPositional random_factory(std::string_view name, Seed128 hash) const;
 
   private:
+    static constexpr u32 kNetherTwo = 2;
+
     WorldPositional random_;
     std::vector<Layer> layers_;
     std::vector<Noise> noises_;
-    Noise blended_[3];
+    std::vector<Noise> blended_;
     Simplex end_islands_;
+    u32 caches_;
+    std::unique_ptr<const Bounds> bounds_;
 };
 
 }  // namespace worldgen

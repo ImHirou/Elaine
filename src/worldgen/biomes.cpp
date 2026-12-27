@@ -8,6 +8,7 @@
 
 #include "base/log.hpp"
 #include "proto/registries.hpp"
+#include "worldgen/carver.hpp"
 #include "worldgen/generation.hpp"
 
 namespace worldgen {
@@ -221,23 +222,19 @@ std::shared_ptr<const FeatureOrder> make_feature_order(const wg::Preset& preset)
     return out;
 }
 
-std::vector<std::string> biomes_of_other_carvers() {
-    std::vector<std::string> out;
-    const std::span<const std::string_view> names = proto::reg::registries[proto::reg::worldgen_biome::kRegistry].all();
-    for (const wg::Preset& preset : wg::kPresets)
-        for (const u16 b : possible_biomes(preset)) {
-            const std::span<const u16> its = carvers_of(b);
-            bool same = its.size() == preset.carvers;
-            for (usize i = 0; same && i < its.size(); ++i) same = its[i] == preset.first_carver + i;
-            if (!same && b < names.size()) out.emplace_back(names[b]);
-        }
-    return out;
-}
-
 bool biomes_are_whole(std::string& why) {
     namespace biome = proto::reg::worldgen_biome;
     FeatureOrder order;
     for (const wg::Preset& preset : wg::kPresets) {
+        // (No pack's fault: who made this row has said which biomes there are, or in which order, and not both. A world of it
+        // would place nothing, and say nothing of it.)
+        u32 biomes = 0;
+        preset.biomes.each([&](u32) { ++biomes; });
+        if (UNLIKELY(biomes != preset.biome_count)) {
+            why = "A generator (" + std::string(preset.dimension) + ") has " + std::to_string(biomes) + " biomes, and " +
+                  std::to_string(preset.biome_count) + " in their order: that is a mistake in this server";
+            return false;
+        }
         for (const u16 b : possible_biomes(preset))
             if (UNLIKELY(!biome::has(b))) {
                 why = "Unbound values in registry ResourceKey[minecraft:root / minecraft:worldgen/biome]: [" +
@@ -245,6 +242,12 @@ bool biomes_are_whole(std::string& why) {
                 return false;
             }
         if (!order.make(possible_biomes(preset), why)) return false;
+        for (const u16 b : possible_biomes(preset))
+            if (UNLIKELY(most_dug(b) > kMostDug)) {
+                why = "The carvers of " + std::string(biome::kNames[b]) + " may begin " + std::to_string(most_dug(b)) +
+                      " caves in a chunk, and this server digs no more than " + std::to_string(kMostDug);
+                return false;
+            }
     }
     return true;
 }

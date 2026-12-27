@@ -37,8 +37,6 @@ bool is_water(u16 state) { return world::block_of(state) == world::block_of(kWat
 double map(double value, double from_min, double from_max, double to_min, double to_max) {
     return lerp((value - from_min) / (from_max - from_min), to_min, to_max);
 }
-// Math.round(float)
-i32 java_round(float v) { return static_cast<i32>(std::floor(static_cast<double>(v) + 0.5)); }
 
 // Biome's own noises (Biome.TEMPERATURE_NOISE, FROZEN_TEMPERATURE_NOISE, BIOME_INFO_NOISE): the
 // same in every world.
@@ -133,7 +131,9 @@ struct Rules {
     // The noises that are asked of a column or a block: a step (Step::i2) and what is remembered of one go by the place here.
     enum : u32 { kSecondary, kBandsOffset };
     std::vector<u16> noises{static_cast<u16>(wg::noise::kSurfaceSecondary), static_cast<u16>(wg::noise::kClayBandsOffset)};
-    // By biome, as all that follows but `whole` and `levelled`.
+    // By biome, as all that follows but `whole` and `levelled`. Empty: there are too many rules, or too many biomes, to have a
+    // list for each (the jar's come to some hundred thousand; a list is made by going through all of them).
+    static constexpr u64 kMostByBiome = 1 << 24;
     std::vector<u16> over, under;
     std::vector<u16> inner;  // what is left of `over` for a block that lies further into the stone than its floor
     u16 whole;               // with nothing answered: for a block whose biome is not to be asked before the rule comes to it
@@ -147,6 +147,8 @@ struct Rules {
         levelled = asks_level(root);
         whole = add(root, -1, Known::kOpen);
         const u32 biomes = std::size(wg::kBiomeTemperature);
+        // (Three lists a biome, and each is looked for among all there are.)
+        if (u64{rules[whole].steps.size()} * biomes * 3 > kMostByBiome) return;
         still_from.assign(biomes, 0), still_to.assign(biomes, -1);
         for (u32 b = 0; b < biomes; ++b) {
             over.push_back(add(root, static_cast<i32>(b), Known::kYes));
@@ -272,7 +274,8 @@ struct Rules {
             if (s.op == Step::Op::kIf && s.condition == ConditionOp::kStoneDepth) {
                 // (A secondary depth is drawn from a noise, and no more than about its most: some room for that.)
                 i32& reach = s.flag & 2 ? made.ceiling : made.floor;
-                reach = std::max(reach, 1 + s.i0 + (s.i1 ? 2 * s.i1 : 0));
+                const i64 of = i64{1} + s.i0 + std::max(i64{2} * s.i1, -i64{s.i1});
+                reach = std::max(reach, static_cast<i32>(std::min(of, i64{1} << 30)));
                 (s.flag & 2 ? made.ceiling_by_depth : made.floor_by_depth) |= (s.flag & 1) != 0;
             }
         }
@@ -289,6 +292,7 @@ struct SurfaceRules : Rules {
 std::shared_ptr<const SurfaceRules> make_surface_rules(const wg::Preset& preset) {
     return std::make_shared<const SurfaceRules>(preset);
 }
+bool lists_by_biome(const SurfaceRules& rules) { return !rules.over.empty(); }
 
 namespace {
 
@@ -393,10 +397,47 @@ class ChunkVeins {
     u32 richness_of_ = 0;
 };
 
-// The same as vanilla has them (MaterialRuleContext.getDensitiesInChunk): sampled at every block of the chunk.
-struct SampledVeins {
-    const Volume& volume;
-    std::vector<std::vector<float>> density = std::vector<std::vector<float>>(std::size(wg::kOreVeins)), richness = density;
+// "Mth.floor(preliminarySurfaceLevel) + this.surfaceDepth - 8"
+i32 min_surface_level_of(float level, i32 depth) { return java_sub(java_add(java_floor(level), depth), 8); }
+
+// What vanilla's MaterialRuleContext has sampled ahead: of every vein its density and its richness, at each block it expects to
+// be asked about (getDensitiesInChunk) - as the rule is compiled, whether anybody comes to ask or not -, and how high the ground
+// is before its noise, as the first asks (getMinSurfaceLevel).
+class Sampled {
+  public:
+    Sampled(const NoiseWorld& world, Sampler& sampler, const Volume& expected)
+        : volume_(expected), first_(world.preset().first_vein), veins_(world.preset().veins) {
+        values_.resize(usize{veins_} * 2 * volume_.size());
+        for (u32 i = 0; i < veins_; ++i) {
+            sampler.volume(wg::kOreVeins[first_ + i].density, of(i, 0), volume_);
+            sampler.volume(wg::kOreVeins[first_ + i].richness, of(i, 1), volume_);
+        }
+    }
+    float density(Sampler& sampler, u32 vein, i32 x, i32 y, i32 z) const { return at(sampler, vein, 0, x, y, z); }
+    float richness(Sampler& sampler, u32 vein, i32 x, i32 y, i32 z) const { return at(sampler, vein, 1, x, y, z); }
+    float level(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z) const {
+        if (!known_)
+            known_ = true, sampler.volume(world.preset().chunk_surface_level, level_,
+                                          Volume{volume_.size_x, 1, volume_.size_z, volume_.min_x, 0, volume_.min_z});
+        return level_[(x - volume_.min_x) + (z - volume_.min_z) * volume_.size_x];
+    }
+
+  private:
+    float* of(u32 vein, u32 which) { return &values_[usize{vein * 2 + which} * volume_.size()]; }
+    // (A block beside those that were expected - of a pillar over the highest section, or under the noise - is sampled by
+    // itself.)
+    float at(Sampler& sampler, u32 vein, u32 which, i32 x, i32 y, i32 z) const {
+        const i32 index = volume_.index_of_block(x, y, z);
+        if (LIKELY(index >= 0)) return values_[usize{(vein - first_) * 2 + which} * volume_.size() + static_cast<usize>(index)];
+        const wg::OreVein& v = wg::kOreVeins[vein];
+        return sampler.value(which ? v.richness : v.density, x, y, z);
+    }
+
+    const Volume volume_;
+    const u32 first_, veins_;
+    std::vector<float> values_;
+    mutable bool known_ = false;
+    mutable float level_[256];
 };
 
 // The noises a chunk's columns are asked for, a number a column: found for eight columns in a row when the first of them asks -
@@ -449,7 +490,7 @@ struct Context {
     ColumnNoises* columns;
     CarverBiomes* carver_biomes;
     const SurfaceLevels* levels = nullptr;  // of the chunk the block is in, where they are known
-    const SampledVeins* sampled = nullptr;  // (build_surface_by_blocks')
+    const Sampled* sampled = nullptr;       // (the plain way's)
     i32 x = 0, y = 0, z = 0;
     i32 gradient_x = 0, gradient_z = 0, surface_depth = 0;
     i32 water_height = kNoWater, stone_below = 0, stone_above = 0;
@@ -494,13 +535,14 @@ struct Context {
         if (biome < 0) biome = carver_biomes->at(zoom_cell(world.zoom_seed(), x, y, z));
         return static_cast<u16>(biome);
     }
-    // getMinSurfaceLevel of a block that stands alone.
+    // getMinSurfaceLevel: a chunk's are found together; of a block that stands alone (top_material) by itself.
     i32 min_surface_level() {
         if (levels && levels->known) return levels->lowest[(x & 15) + (z & 15) * 16];
+        if (sampled) return min_surface_level_of(sampled->level(world, sampler, x, z), surface_depth);
         const Volume here{1, 1, 1, x, 0, z};
         float level;
         sampler.volume(world.preset().chunk_surface_level, &level, here);
-        return floor_int(level) + surface_depth - 8;
+        return min_surface_level_of(level, surface_depth);
     }
     // MaterialRuleContext.getNoiseSampler: a noise at the column, or at the block. (By its place in Rules::noises.)
     double noise_2d(u32 which) {
@@ -531,7 +573,7 @@ struct Context {
     // MaterialSystem.getBand
     u16 band() {
         const i32 offset = java_round(static_cast<float>(noise_2d(Rules::kBandsOffset)) * 4.0f);
-        return world.clay_bands()[(y + offset + 192) % 192];
+        return world.clay_bands()[floor_mod(java_add(y, offset), 192)];  // (vanilla has bands no lower than two hundred down)
     }
 
     bool test(const Step& c) {
@@ -552,9 +594,11 @@ struct Context {
                 WorldRandom r = world.random(static_cast<u32>(c.i2)).at(x, y, z);
                 return static_cast<double>(r.next_float()) < gradient_probability(c, y);
             }
-            case ConditionOp::kYAbove: return y + (c.flag ? stone_above : 0) >= c.i0 + surface_depth * c.i1;
+            // (Ints of Java's: how deep a surface goes is a noise's to say, and an offset is any int.)
+            case ConditionOp::kYAbove: return y + (c.flag ? stone_above : 0) >= java_add(c.i0, java_mul(surface_depth, c.i1));
             case ConditionOp::kWater:
-                return water_height == kNoWater || y + (c.flag ? stone_above : 0) >= water_height + c.i0 + surface_depth * c.i1;
+                return water_height == kNoWater ||
+                       y + (c.flag ? stone_above : 0) >= java_add(java_add(water_height, c.i0), java_mul(surface_depth, c.i1));
             case ConditionOp::kSteep: return gradient_x <= -4 || gradient_z >= 4;
             case ConditionOp::kHole: return surface_depth <= 0;
             case ConditionOp::kAbovePreliminarySurface: return y >= min_surface_level();
@@ -562,9 +606,11 @@ struct Context {
                 const i32 stone = (c.flag & 2) ? stone_below : stone_above;
                 const i32 depth = (c.flag & 1) ? surface_depth : 0;
                 const i32 secondary_depth =
-                    c.i1 == 0 ? 0 : static_cast<i32>(map(surface_secondary(), -1.0, 1.0, 0.0, static_cast<double>(c.i1)));
-                return stone <= 1 + c.i0 + depth + secondary_depth;
+                    c.i1 == 0 ? 0 : java_int(map(surface_secondary(), -1.0, 1.0, 0.0, static_cast<double>(c.i1)));
+                return stone <= java_add(java_add(java_add(1, c.i0), depth), secondary_depth);
             }
+            // TemperatureCondition: "biome.coldEnoughToSnow(blockPos, seaLevel)"
+            case ConditionOp::kTemperature: return !warm_enough_to_rain(block_biome(), x, y, z, world.sea_level());
             case ConditionOp::kNot: break;
         }
         return false;
@@ -577,12 +623,13 @@ struct Context {
     u32 vein(u32 which) {
         if (veins) return veins->at(world, sampler, which, x, y, z);
         if (sampled) {
-            const usize at = static_cast<usize>(sampled->volume.index_of_block(x, y, z));
-            const float d = sampled->density[which][at];
+            const float d = sampled->density(sampler, which, x, y, z);
             if (!(d > 0.0f)) return kNothing;
-            return ore_vein(world, sampler, wg::kOreVeins[which], x, y, z, d, [&] { return sampled->richness[which][at]; });
+            return ore_vein(world, sampler, wg::kOreVeins[which], x, y, z, d,
+                            [&] { return sampled->richness(sampler, which, x, y, z); });
         }
         // MaterialRuleContext.getDensitiesInChunk of a context that is asked about one block (top_material): a volume of it.
+        // (Asked for if it comes to that: of these functions nobody minds.)
         const wg::OreVein& v = wg::kOreVeins[which];
         const Volume here{1, 1, 1, x, y, z};
         float density;
@@ -647,8 +694,8 @@ void eroded_badlands_extension(const NoiseWorld& world, const Column& column, i3
     const double floor_ =
         std::fabs(static_cast<double>(noises[wg::noise::kBadlandsPillarRoof].get(bx * 0.75, 0.0, bz * 0.75)) * 1.5);
     const double top = 64.0 + java_min(buffer * buffer * 2.5, std::ceil(floor_ * 50.0) + 24.0);
-    const i32 start = floor_int(top);
-    if (height > start) return;
+    if (height > java_floor(top)) return;
+    const i32 start = std::min(java_floor(top), column.terrain.max_y());  // (over the world there is air, and it stays that)
     for (i32 y = start; y >= min_y; --y) {
         const u16 old = column.get(y);
         if (world::block_of(old) == world::block_of(world.default_block())) break;
@@ -676,12 +723,15 @@ void frozen_ocean_extension(const NoiseWorld& world, i32 min_surface_level, u16 
     top = top + static_cast<double>(sea);
     WorldRandom r = noises.random().at(block_x, 0, block_z);
     const i32 max_snow_depth = 2 + r.next_int(4);
-    const i32 min_snow_height = sea + 18 + r.next_int(10);
+    const i32 min_snow_height = java_add(java_add(sea, 18), r.next_int(10));
     i32 snow_depth = 0;
-    for (i32 y = std::max(height, static_cast<i32>(top) + 1); y >= min_surface_level; --y) {
+    // (From over the world it is gone down as well, for each block draws a number - but from no further than a noise of the jar's
+    // comes to ten times over. Under the world nobody hears of it.)
+    const i32 tip = java_int(top), deep = java_int(bottom), from = std::max(height, java_add(tip, 1));
+    for (i32 y = std::min(from, column.terrain.max_y() + 4096); y >= std::max(min_surface_level, column.terrain.min_y); --y) {
         const u16 old = column.get(y);
-        const bool ice = (is_air(old) && y < static_cast<i32>(top) && r.next_double() > 0.01) ||
-                         (is_water(old) && y > static_cast<i32>(bottom) && y < sea && r.next_double() > 0.15);
+        const bool ice = (is_air(old) && y < tip && r.next_double() > 0.01) ||
+                         (is_water(old) && y > deep && y < sea && r.next_double() > 0.15);
         if (!ice) continue;
         if (snow_depth <= max_snow_depth && y > min_snow_height) {
             column.set(y, sf::kSnowBlock);
@@ -880,9 +930,7 @@ class Depths {
 }  // namespace
 
 void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& grid, Terrain& terrain) {
-    // (Veins go by cells. Of a preset whose functions there are no cells for they are sampled as vanilla does it, over the
-    // whole chunk - which is not what a block sampled by itself has: a step up its column is added again for every block.)
-    if (UNLIKELY(!world.cells().whole)) return build_surface_by_blocks(world, chunk, grid, terrain);
+    if (UNLIKELY(!world.quick())) return build_surface_by_blocks(world, chunk, grid, terrain);
     const Rules& rules = *world.generation().surface;
     const i32 min_y = terrain.min_y, min_x = terrain.chunk_x * 16, min_z = terrain.chunk_z * 16;
     const bool pillars = grid.has(sf::kErodedBadlands), icebergs = grid.has(sf::kFrozenOcean) || grid.has(sf::kDeepFrozenOcean);
@@ -920,7 +968,7 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     for (i32 c = 0; c < 256; ++c) {
         WorldRandom r = world.noises().random().at(min_x + (c & 15), 0, min_z + (c >> 4));
         depths[c] = static_cast<i32>(static_cast<double>(noise[c]) * 2.75 + 3.0 + r.next_double() * 0.25);
-        lowest[c] = rules.levelled || icebergs ? floor_int(level[c]) + depths[c] - 8 : min_y;
+        lowest[c] = rules.levelled || icebergs ? min_surface_level_of(level[c], depths[c]) : min_y;
     }
 
     // What of the surface's stone lies too far in to be anything but what the depths are, left to them.
@@ -1033,7 +1081,7 @@ i32 surface_depth(const NoiseWorld& world, i32 x, i32 z) {
     const double noise =
         static_cast<double>(world.noises()[wg::noise::kSurface].get(static_cast<double>(x), 0.0, static_cast<double>(z)));
     WorldRandom r = world.noises().random().at(x, 0, z);
-    return static_cast<i32>(noise * 2.75 + 3.0 + r.next_double() * 0.25);
+    return java_int(noise * 2.75 + 3.0 + r.next_double() * 0.25);
 }
 
 }  // namespace
@@ -1042,19 +1090,12 @@ void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const B
     const Rules& rules = *world.generation().surface;
     const Rule& rule = rules.rules[rules.whole];
     Sampler& sampler = chunk.sampler();
-    SampledVeins veins{chunk.volume()};
-    for (const Step& s : rule.steps) {
-        if (s.op != Step::Op::kOreVein) continue;
-        veins.density[s.what].resize(veins.volume.size());
-        veins.richness[s.what].resize(veins.volume.size());
-        sampler.volume(wg::kOreVeins[s.what].density, veins.density[s.what].data(), veins.volume);
-        sampler.volume(wg::kOreVeins[s.what].richness, veins.richness[s.what].data(), veins.volume);
-    }
-    SurfaceLevels levels;
-    levels.known = true;
+    // "narrowedVolume": from the bottom of the noise to the top of the highest section that has anything in it.
+    Volume expected = chunk.volume();
+    expected.size_y = std::max(terrain.min_y + (terrain.highest_filled_section() + 1) * 16 - expected.min_y, 1);
+    const Sampled sampled(world, sampler, expected);
     Context context(world, rules, sampler, nullptr, nullptr);
-    context.levels = &levels;
-    context.sampled = &veins;
+    context.sampled = &sampled;
     const auto biome_at = [&](i32 x, i32 y, i32 z) { return zoomed_biome(grid, world.zoom_seed(), x, y, z); };
     for (i32 x = 0; x < 16; ++x) {
         for (i32 z = 0; z < 16; ++z) {
@@ -1062,16 +1103,10 @@ void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const B
             const Column column{terrain, x, z};
             const i32 starting_height = terrain.world_surface_wg[c];
             const u16 surface_biome = biome_at(block_x, starting_height, block_z);
-            const bool icebergs = surface_biome == sf::kFrozenOcean || surface_biome == sf::kDeepFrozenOcean;
             if (surface_biome == sf::kErodedBadlands) eroded_badlands_extension(world, column, block_x, block_z, starting_height);
             const i32 height = terrain.world_surface_wg[c];
-            levels.depth[c] = surface_depth(world, block_x, block_z);
-            if (rules.levelled || icebergs) {
-                float level;
-                sampler.volume(world.preset().chunk_surface_level, &level, Volume{1, 1, 1, block_x, 0, block_z});
-                levels.lowest[c] = floor_int(level) + levels.depth[c] - 8;
-            }
-            context.update_xz(block_x, block_z, gradient_x(terrain, x, z), gradient_z(terrain, x, z), levels.depth[c]);
+            context.update_xz(block_x, block_z, gradient_x(terrain, x, z), gradient_z(terrain, x, z),
+                              surface_depth(world, block_x, block_z));
             i32 stone_above = 0, water_height = kNoWater, ends = std::numeric_limits<i32>::max();
             for (i32 y = std::min(height, terrain.max_y()); y >= terrain.min_y; --y) {
                 const u16 old = column.get(y);
@@ -1085,15 +1120,16 @@ void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const B
                     continue;
                 }
                 // How far down the stone goes from here: to the next block below that is none.
-                if (ends > y)
+                if (ends >= y)
                     for (ends = y; is_stone(column.get(ends - 1));) --ends;
                 ++stone_above;
                 context.update_y(stone_above, y - ends + 1, water_height, y, biome_at(block_x, y, block_z));
                 const u32 state = context.apply(rule);
                 if (state != kNothing) column.set(y, static_cast<u16>(state));
             }
-            if (icebergs)
-                frozen_ocean_extension(world, levels.lowest[c], surface_biome, column, block_x, block_z, starting_height);
+            if (surface_biome == sf::kFrozenOcean || surface_biome == sf::kDeepFrozenOcean)
+                frozen_ocean_extension(world, context.min_surface_level(), surface_biome, column, block_x, block_z,
+                                       starting_height);
         }
     }
 }
@@ -1102,6 +1138,9 @@ bool top_material(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biom
                   bool under_fluid, u16& out) {
     const Rules& rules = *world.generation().surface;
     Context context(world, rules, chunk.sampler(), nullptr, nullptr, &biomes);
+    // (The plain way: what the rule's veins say is asked for as it is compiled, which is once a block.)
+    std::optional<Sampled> sampled;
+    if (UNLIKELY(!world.quick())) context.sampled = &sampled.emplace(world, chunk.sampler(), Volume{1, 1, 1, x, y, z});
     // (Of a chunk whose surface was built they are what its columns were found to have.)
     const SurfaceLevels& levels = chunk.levels();
     const i32 depth = levels.known ? levels.depth[(x & 15) + (z & 15) * 16] : surface_depth(world, x, z);

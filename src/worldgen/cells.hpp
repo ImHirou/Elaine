@@ -57,6 +57,7 @@ struct CellPlans {
     CellPlans(const proto::gen::worldgen::Preset& preset, const Noises& noises);
 
     bool whole = false;           // all of the below can be used
+    std::string_view why;         // ...or what cannot
     i32 cell_xz = 0, cell_y = 0;  // a cell's size: the same for every interpolated function of a preset
     float cell_xz_inv = 0, cell_y_inv = 0;
     u32 inputs = 0, flats = 0;
@@ -68,9 +69,7 @@ struct CellPlans {
 
     // The most a noise comes to, to either side of nothing. And of a node of the inputs: whether there is a noise in it, and
     // what it can be anywhere in the world.
-    float noise_most(u32 noise) const {
-        return noise_most_[noise < proto::gen::worldgen::kBlendedNoise ? noise + 3 : noise - proto::gen::worldgen::kBlendedNoise];
-    }
+    float noise_most(u32 noise) const;
     bool noisy(u32 node) const { return noisy_[node]; }
     float least(u32 node) const { return least_[node]; }
     float most(u32 node) const { return most_[node]; }
@@ -82,7 +81,6 @@ struct CellPlans {
     bool find_noises(u32 node);
     const Noises& noises_;
     i32 min_y_, height_;
-    std::vector<float> noise_most_;  // the three of old_blended_noise, and behind them the registry's
     std::vector<float> least_, most_;
     std::vector<bool> noisy_;
 };
@@ -133,8 +131,8 @@ class CornerGrid {
     std::vector<u64> have_[CellPlans::kMostInputs];
     std::vector<float> flat_[CellPlans::kMostFlats];
     // What a function's own caches hold while an input is worked out (eval).
-    std::vector<float> memory_[proto::gen::worldgen::kCacheCells];
-    std::vector<u64> remembered_[proto::gen::worldgen::kCacheCells];
+    std::vector<std::vector<float>> memory_;  // (by its number: as many as the preset has)
+    std::vector<std::vector<u64>> remembered_;
     Scratch scratch_;
 };
 

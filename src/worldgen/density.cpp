@@ -5,6 +5,9 @@
 #include <limits>
 
 #include "worldgen/beard.hpp"
+#include "worldgen/bounds.hpp"
+#include "worldgen/functions.hpp"
+#include "worldgen/jmath.hpp"
 
 namespace worldgen {
 
@@ -14,8 +17,8 @@ using wg::Op;
 
 namespace {
 
-constexpr u32 kMaxCoordinates = 8;                       // of one spline function (the overworld's have four at most)
-constexpr u32 kMaxSelect = 16;                           // ...and the samplers of one interval select (five)
+constexpr u32 kFew = 8;  // coordinates of one spline function (the overworld's have four at most),
+                         // or samplers of one interval select (five): of more there is a list
 constexpr i32 kFound = std::numeric_limits<i32>::min();  // (of a column whose surface is found)
 
 // BlockPos.asLong: 26 bits of x, 26 of z, 12 of y - a cache's key for one value.
@@ -24,10 +27,19 @@ ALWAYS_INLINE i64 block_key(i32 x, i32 y, i32 z) {
                             (static_cast<u64>(static_cast<u32>(z) & 0x3FFFFFFu) << 12) | (static_cast<u32>(y) & 0xFFFu));
 }
 
-// GradientFunction.ClampedSampler.compute
+// GradientFunction.ClampedSampler.compute, and what the other two do beyond the ends.
 ALWAYS_INLINE float gradient(const Node& n, i32 coordinate) {
-    const i32 relative = std::min(std::max(coordinate, n.i1), n.i2) - n.i0;
-    return n.f0 + static_cast<float>(relative) * n.f1;
+    if (LIKELY(n.op == Op::kGradient)) {
+        const i32 relative = java_sub(std::min(std::max(coordinate, n.i1), n.i2), n.i0);
+        return n.f0 + static_cast<float>(relative) * n.f1;
+    }
+    // (Whole numbers of 64 bits, for the least int by -1; what comes of it is an int's again.)
+    const i64 relative = java_sub(coordinate, n.i0), range = n.i1;
+    i64 tile = relative / range;
+    if (relative % range != 0 && (relative ^ range) < 0) --tile;
+    const i64 local = relative - tile * range;
+    const bool turned = n.op == Op::kGradientMirror && (tile & 1);
+    return n.f0 + static_cast<float>(static_cast<i32>(turned ? range - local : local)) * n.f1;
 }
 
 ALWAYS_INLINE float cube(float x) { return (x * x) * x; }  // Mth.cube
@@ -71,6 +83,28 @@ float end_island_height(const Simplex& noise, i32 section_x, i32 section_z) {
     return height;
 }
 
+// RoundFunction.Sampler.apply
+ALWAYS_INLINE float round_to(const Node& n, float input, float multiple) {
+    return multiple == 0.0f ? input : round_to_integer(input / multiple, n.axis) * multiple;
+}
+
+// PowFunction's samplers, of a float where the other side is a constant.
+ALWAYS_INLINE float power(float base, float exponent) {
+    return jmath::powf(static_cast<double>(base), static_cast<double>(exponent));
+}
+
+// DistanceMetric.compute, of the way from a block to the point.
+ALWAYS_INLINE float distance(const Node& n, i32 x, i32 y, i32 z) {
+    const float dx = static_cast<float>(java_sub(n.i0, x)), dy = static_cast<float>(java_sub(n.i1, y)),
+                dz = static_cast<float>(java_sub(n.i2, z));
+    switch (n.axis) {
+        case Function::kEuclidean: return static_cast<float>(std::sqrt(static_cast<double>((dx * dx + dy * dy) + dz * dz)));
+        case Function::kEuclideanSquared: return (dx * dx + dy * dy) + dz * dz;
+        case Function::kManhattan: return (std::fabs(dx) + std::fabs(dy)) + std::fabs(dz);
+        default: return std::max(std::max(std::fabs(dx), std::fabs(dy)), std::fabs(dz));
+    }
+}
+
 // CubicSpline.Multipoint.linearExtend
 ALWAYS_INLINE float linear_extend(float input, const wg::SplinePoint& p, float value) {
     return p.derivative == 0.0f ? value : value + p.derivative * (input - p.location);
@@ -80,73 +114,33 @@ ALWAYS_INLINE float linear_extend(float input, const wg::SplinePoint& p, float v
 
 bool uniform_in_y(u32 node) { return wg::kNodes[node].op == Op::kSliceY || wg::kNodes[node].op == Op::kConstant; }
 
-bool same_either_way(u32 node) {
-    const Node& n = wg::kNodes[node];
-    const auto power_of_two = [](double v) {
-        int exponent;
-        return v == 0.0 || std::frexp(v, &exponent) == 0.5;
-    };
-    switch (n.op) {
-        case Op::kConstant:
-        case Op::kGradient:
-        case Op::kShiftB: return true;
-        case Op::kNoise: return n.noise < wg::kBlendedNoise && power_of_two(n.d0) && power_of_two(n.d1);
-        case Op::kShiftedXzNoise: return same_either_way(n.a) && same_either_way(n.b);  // (sampled at points in both ways)
-        case Op::kSpline:
-            for (u32 i = 0; i < n.count; ++i)
-                if (!same_either_way(wg::kSplineCoordinates[static_cast<u32>(n.i0) + i])) return false;
-            return true;
-        case Op::kAdd:
-        case Op::kSub:
-        case Op::kMul:
-        case Op::kDiv:
-        case Op::kLerpConstFirst:
-        case Op::kFindTopSurface: return same_either_way(n.a) && same_either_way(n.b);
-        case Op::kRangeChoice:
-        case Op::kLerp: return same_either_way(n.a) && same_either_way(n.b) && same_either_way(n.c);
-        case Op::kContextBound: return n.i0 != wg::kContextBeardifier && same_either_way(n.a);
-        case Op::kConstAdd:
-        case Op::kConstMul:
-        case Op::kConstMin:
-        case Op::kConstMax:
-        case Op::kConstSub:
-        case Op::kConstDiv:
-        case Op::kAbs:
-        case Op::kCube:
-        case Op::kNegate:
-        case Op::kSquare:
-        case Op::kSqueeze:
-        case Op::kLeakyRelu:
-        case Op::kClamp:
-        case Op::kRangeChoiceConst:
-        case Op::kSliceY:
-        case Op::kBlendDensity:
-        case Op::kCache: return same_either_way(n.a);
-        default: return false;
-    }
-}
-
 float* Scratch::take(u32 floats) {
-    DCHECK(floats <= kBlock);
-    if (blocks_.empty() || used_ + floats > kBlock) {
+    if (blocks_.empty() || floats > blocks_[block_].size - used_) {
         if (!blocks_.empty()) ++block_;
-        if (block_ == blocks_.size()) blocks_.emplace_back(new float[kBlock]);
+        // (Nobody holds anything of a block behind the last that something is taken of.)
+        if (block_ == blocks_.size()) blocks_.push_back({nullptr, 0});
+        Block& next = blocks_[block_];
+        if (next.size < floats || !next.floats) next.size = std::max(floats, kBlock), next.floats.reset(new float[next.size]);
         used_ = 0;
     }
-    float* p = blocks_[block_].get() + used_;
+    float* p = blocks_[block_].floats.get() + used_;
     used_ += floats;
     return p;
 }
 
-Sampler::Sampler(const Noises& noises, bool caches) : noises_(noises), caches_(caches) { reset(); }
+Sampler::Sampler(const Noises& noises, bool caches)
+    : noises_(noises), caches_(caches), cell_count_(noises.caches()), cells_(std::make_unique<Cell[]>(cell_count_)) {
+    reset();
+}
 
 Sampler::~Sampler() {
-    for (Cell& c : cells_) std::free(c.buffer);
+    for (u32 i = 0; i < cell_count_; ++i) std::free(cells_[i].buffer);
 }
 
 void Sampler::reset() {
     beard_ = nullptr;
-    for (Cell& c : cells_) {
+    for (u32 i = 0; i < cell_count_; ++i) {
+        Cell& c = cells_[i];
         c.filled = false;
         c.key = 0;
         c.value = std::numeric_limits<float>::quiet_NaN();
@@ -195,7 +189,7 @@ struct Sampler::PointInput {
     Sampler& s;
     const u16* samplers;
     i32 x, y, z;
-    float cached[kMaxCoordinates];
+    float* cached;  // (one that is no number is sampled again, whenever it is asked for)
 
     float coordinate(u32 index) {
         if (!std::isnan(cached[index])) return cached[index];
@@ -208,7 +202,7 @@ struct Sampler::BufferInput {
     Sampler& s;
     const u16* samplers;
     const Volume& v;
-    float* buffers[kMaxCoordinates];
+    float** buffers;
     u32 index;
 
     float coordinate(u32 at) {
@@ -253,15 +247,25 @@ float Sampler::spline(u32 at, Input& in) {
     return lerp(t, y1, y2) + (t * (1.0f - t)) * lerp(t, a, b);
 }
 
+namespace {
+// Where one begins to look for a surface: the last step that is not above the bound - as an int has it, if it is one.
+ALWAYS_INLINE i64 top_of(const Node& n, float upper_bound) {
+    return i64{java_int(std::floor(static_cast<double>(upper_bound / static_cast<float>(n.i1))))} * n.i1;
+}
+// ...and how many steps are gone down at the most. A pack's bound may be anything: from the end of an int down it is two thousand
+// million, for which vanilla's server stands still.
+constexpr i64 kMostProbes = 1 << 16;
+}  // namespace
+
 // FindTopSurfaceFunction.Sampler.findSurfaceFrom: down from the upper bound in steps of a cell,
 // the first place the density is above nothing.
 i32 Sampler::find_surface_from(const Node& n, i32 x, i32 z, float upper_bound) {
-    const i32 lower = n.i0, cell = n.i1;
-    const i32 top = floor_int(upper_bound / static_cast<float>(cell)) * cell;
-    if (top <= lower) return lower;
-    for (i32 y = top; y >= lower; y -= cell)
-        if (value(n.a, x, y, z) > 0.0f) return y;
-    return lower;
+    const i64 lower = n.i0, cell = n.i1, top = static_cast<i32>(top_of(n, upper_bound));
+    const i64 last = std::max(lower, top - (kMostProbes - 1) * cell);
+    if (top > lower)
+        for (i64 y = top; y >= last; y -= cell)
+            if (value(n.a, x, static_cast<i32>(y), z) > 0.0f) return static_cast<i32>(y);
+    return n.i0;
 }
 
 float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
@@ -311,6 +315,21 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
         }
         case Op::kSqueeze: return squeeze(value(n.a, x, y, z));
         case Op::kLeakyRelu: return leaky(value(n.a, x, y, z), n.f0);
+        case Op::kSqrt: return std::sqrt(value(n.a, x, y, z));
+        case Op::kReciprocal: return 1.0f / value(n.a, x, y, z);
+        case Op::kLog: return jmath::logf(static_cast<double>(value(n.a, x, y, z)));
+        case Op::kSign: return java_signum(value(n.a, x, y, z));
+        case Op::kRound: return round_to_integer(value(n.a, x, y, z), n.axis);
+        case Op::kRoundTo: {
+            const float input = value(n.a, x, y, z);
+            return round_to(n, input, value(n.b, x, y, z));
+        }
+        case Op::kPow: {
+            const float base = value(n.a, x, y, z);
+            return power(base, value(n.b, x, y, z));
+        }
+        case Op::kPowConstBase: return jmath::powf(n.d0, static_cast<double>(value(n.a, x, y, z)));
+        case Op::kPowConstExponent: return jmath::powf(static_cast<double>(value(n.a, x, y, z)), n.d0);
         case Op::kClamp: return clamp(value(n.a, x, y, z), n.f0, n.f1);
         case Op::kRangeChoice: {
             const float in = value(n.a, x, y, z);
@@ -337,14 +356,20 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
             if (alpha == 1.0f) return value(n.b, x, y, z);
             return lerp(alpha, n.f0, value(n.b, x, y, z));
         }
-        case Op::kSliceY: return value(n.a, x, n.i0, z);
-        case Op::kSliceXz: return value(n.a, n.i0, y, n.i1);
-        case Op::kGradient: return gradient(n, n.axis == 0 ? x : n.axis == 1 ? y : z);
-        case Op::kDistanceToPoint: {
-            // DistanceMetric.EUCLIDEAN: Mth.length of the way from the block to the point, in floats.
-            const float dx = static_cast<float>(n.i0 - x), dy = static_cast<float>(n.i1 - y), dz = static_cast<float>(n.i2 - z);
-            return static_cast<float>(std::sqrt(static_cast<double>((dx * dx + dy * dy) + dz * dz)));
+        case Op::kLerpConstSecond: {
+            const float alpha = value(n.a, x, y, z);
+            if (alpha == 0.0f) return value(n.b, x, y, z);
+            if (alpha == 1.0f) return n.f0;
+            return lerp(alpha, value(n.b, x, y, z), n.f0);
         }
+        case Op::kSliceX: return value(n.a, n.i0, y, z);
+        case Op::kSliceY: return value(n.a, x, n.i0, z);
+        case Op::kSliceZ: return value(n.a, x, y, n.i0);
+        case Op::kSliceXz: return value(n.a, n.i0, y, n.i1);
+        case Op::kGradient:
+        case Op::kGradientRepeat:
+        case Op::kGradientMirror: return gradient(n, n.axis == 0 ? x : n.axis == 1 ? y : z);
+        case Op::kDistanceToPoint: return distance(n, x, y, z);
         // EndIslandFunction.Sampler.sampleValue (y is not asked)
         case Op::kEndIslands: return (end_island_height(noises_.end_islands(), x / 8, z / 8) - 8.0f) / 128.0f;
         case Op::kNoise:
@@ -353,6 +378,12 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
         case Op::kShiftedXzNoise: {
             const double nx = static_cast<double>(x) * n.d0 + static_cast<double>(value(n.a, x, y, z));
             const double ny = static_cast<double>(y) * n.d1;
+            const double nz = static_cast<double>(z) * n.d0 + static_cast<double>(value(n.b, x, y, z));
+            return noise(n.noise).get(nx, ny, nz);
+        }
+        case Op::kShiftedXyzNoise: {
+            const double nx = static_cast<double>(x) * n.d0 + static_cast<double>(value(n.a, x, y, z));
+            const double ny = static_cast<double>(y) * n.d1 + static_cast<double>(value(n.c, x, y, z));
             const double nz = static_cast<double>(z) * n.d0 + static_cast<double>(value(n.b, x, y, z));
             return noise(n.noise).get(nx, ny, nz);
         }
@@ -375,10 +406,13 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
             return out;
         }
         case Op::kSpline: {
-            DCHECK(n.count <= kMaxCoordinates);
-            PointInput in{*this, &wg::kSplineCoordinates[n.i0], x, y, z, {}};
-            for (float& c : in.cached) c = std::numeric_limits<float>::quiet_NaN();
-            return spline(n.list, in);
+            const Scratch::Mark mark = scratch_.mark();
+            float few[kFew];
+            PointInput in{*this, &wg::kSplineCoordinates[n.i0], x, y, z, n.count <= kFew ? few : scratch_.take(n.count)};
+            std::fill_n(in.cached, n.count, std::numeric_limits<float>::quiet_NaN());
+            const float out = spline(n.list, in);
+            scratch_.release(mark);
+            return out;
         }
         case Op::kFindTopSurface: return static_cast<float>(find_surface_from(n, x, z, value(n.b, x, y, z)));
         case Op::kBlendDensity: return value(n.a, x, y, z);  // (no chunk of an older world to blend with)
@@ -454,6 +488,34 @@ void Sampler::interpolate_blocks(const Node& n, float* out, const Volume& v) {
     }
     scratch_.release(mark);
 }
+
+namespace {
+
+// A noise sampled where two others say: one value at a time, at the points they shift to. `out`: by how much along x, and then
+// the noise. (By itself: what it keeps would else lie in the frame of every function that is made of others, one within the
+// other.)
+[[gnu::noinline]] void sample_shifted(const Noise& noise, const Node& n, float* out, const float* shift_z, const Volume& v) {
+    const u32 size = v.size();
+    constexpr u32 kAtOnce = 64;
+    double nx[kAtOnce], ny[kAtOnce], nz[kAtOnce];
+    u32 index = 0, held = 0;
+    for (i32 z = 0; z < v.size_z; ++z) {
+        const double base_z = static_cast<double>(v.block_z(z)) * n.d0;
+        for (i32 x = 0; x < v.size_x; ++x) {
+            const double base_x = static_cast<double>(v.block_x(x)) * n.d0;
+            for (i32 y = 0; y < v.size_y; ++y, ++index) {
+                nx[held] = base_x + static_cast<double>(out[index]);
+                ny[held] = static_cast<double>(v.block_y(y)) * n.d1;
+                nz[held] = base_z + static_cast<double>(shift_z[index]);
+                if (++held < kAtOnce && index + 1 < size) continue;
+                noise.get_points(out + index + 1 - held, nx, ny, nz, held);
+                held = 0;
+            }
+        }
+    }
+}
+
+}  // namespace
 
 void Sampler::volume(u32 id, float* out, const Volume& v) {
     const Node& n = wg::kNodes[id];
@@ -555,6 +617,48 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             volume(n.a, out, v);
             for (u32 i = 0; i < size; ++i) out[i] = leaky(out[i], n.f0);
             break;
+        case Op::kSqrt:
+            volume(n.a, out, v);
+            for (u32 i = 0; i < size; ++i) out[i] = std::sqrt(out[i]);
+            break;
+        case Op::kReciprocal:
+            volume(n.a, out, v);
+            for (u32 i = 0; i < size; ++i) out[i] = 1.0f / out[i];
+            break;
+        case Op::kLog:
+            volume(n.a, out, v);
+            for (u32 i = 0; i < size; ++i) out[i] = jmath::logf(static_cast<double>(out[i]));
+            break;
+        case Op::kSign:
+            volume(n.a, out, v);
+            for (u32 i = 0; i < size; ++i) out[i] = java_signum(out[i]);
+            break;
+        case Op::kRound:
+            volume(n.a, out, v);
+            for (u32 i = 0; i < size; ++i) out[i] = round_to_integer(out[i], n.axis);
+            break;
+        case Op::kRoundTo: {
+            volume(n.a, out, v);
+            float* multiple = scratch_.take(size);
+            volume(n.b, multiple, v);
+            for (u32 i = 0; i < size; ++i) out[i] = round_to(n, out[i], multiple[i]);
+            break;
+        }
+        case Op::kPow: {
+            volume(n.a, out, v);
+            float* exponent = scratch_.take(size);
+            volume(n.b, exponent, v);
+            for (u32 i = 0; i < size; ++i) out[i] = power(out[i], exponent[i]);
+            break;
+        }
+        case Op::kPowConstBase:
+            volume(n.a, out, v);
+            for (u32 i = 0; i < size; ++i) out[i] = jmath::powf(n.d0, static_cast<double>(out[i]));
+            break;
+        case Op::kPowConstExponent:
+            volume(n.a, out, v);
+            for (u32 i = 0; i < size; ++i) out[i] = jmath::powf(static_cast<double>(out[i]), n.d0);
+            break;
         case Op::kClamp:
             volume(n.a, out, v);
             for (u32 i = 0; i < size; ++i) out[i] = clamp(out[i], n.f0, n.f1);
@@ -575,8 +679,9 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             break;
         case Op::kIntervalSelect: {
             volume(n.a, out, v);
-            float* buffers[kMaxSelect];
-            DCHECK(n.count <= kMaxSelect);
+            float* few[kFew];
+            std::vector<float*> many(n.count <= kFew ? 0 : n.count);
+            float** const buffers = n.count <= kFew ? few : many.data();
             for (u32 k = 0; k < n.count; ++k) {
                 buffers[k] = scratch_.take(size);
                 volume(wg::kSelect[n.list + k], buffers[k], v);
@@ -606,10 +711,41 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             }
             break;
         }
+        case Op::kLerpConstSecond: {
+            volume(n.a, out, v);
+            float* first = scratch_.take(size);
+            volume(n.b, first, v);
+            for (u32 i = 0; i < size; ++i) {
+                const float alpha = out[i];
+                out[i] = alpha == 0.0f ? first[i] : alpha == 1.0f ? n.f0 : lerp(alpha, first[i], n.f0);
+            }
+            break;
+        }
+        case Op::kSliceX:
+        case Op::kSliceZ: {
+            // A function that does not depend on x, or on z: one sheet of it, for every one there is.
+            const bool of_x = n.op == Op::kSliceX;
+            if (of_x ? v.size_x == 1 && v.min_x == n.i0 : v.size_z == 1 && v.min_z == n.i0) {
+                volume(n.a, out, v);
+                break;
+            }
+            Volume sheet = v;
+            (of_x ? sheet.size_x : sheet.size_z) = 1;
+            (of_x ? sheet.min_x : sheet.min_z) = n.i0;
+            float* in = scratch_.take(sheet.size());
+            volume(n.a, in, sheet);
+            for (i32 z = 0; z < v.size_z; ++z)
+                for (i32 x = 0; x < v.size_x; ++x)
+                    std::copy_n(in + (of_x ? sheet.index(0, 0, z) : sheet.index(x, 0, 0)), v.size_y, out + v.index(x, 0, z));
+            break;
+        }
         case Op::kSliceY: {
             // A function that does not depend on y: one layer of it, at `i0`, for every y. (One layer is one layer, however far
-            // apart the volume's are: with the distance said the same way always, a cache knows the layer it has.)
-            const Volume layer{v.size_x, 1, v.size_z, v.min_x, n.i0, v.min_z, v.step_x, 1, v.step_z};
+            // apart the volume's are: with the distance said the same way always, a cache knows the layer it has. But where a
+            // function is not the same number however it is asked - what a pack's may be -, a layer that is worked out anew
+            // may be another than the one that is known, and vanilla's say by their distance which they are.)
+            const i32 step_y = noises_.bounds().same_either_way(n.a) ? 1 : v.step_y;
+            const Volume layer{v.size_x, 1, v.size_z, v.min_x, n.i0, v.min_z, v.step_x, step_y, v.step_z};
             if (v.size_y == 1 && v.min_y == n.i0) {
                 volume(n.a, out, layer);
                 break;
@@ -649,6 +785,8 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
                     std::fill_n(out + v.index(x, 0, z), v.size_y, value(id, v.block_x(x), 0, v.block_z(z)));
             break;
         case Op::kGradient:
+        case Op::kGradientRepeat:
+        case Op::kGradientMirror:
             if (n.axis == 0) {
                 for (i32 x = 0; x < v.size_x; ++x) {
                     const float value = gradient(n, v.block_x(x));
@@ -670,28 +808,26 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             noise(n.noise).add_to_volume(out, v, n.d0, n.d1, 1.0f);
             break;
         case Op::kShiftedXzNoise: {
-            // A noise sampled where two others say: one value at a time, at the points they shift to.
             volume(n.a, out, v);
             float* shift_z = scratch_.take(size);
             volume(n.b, shift_z, v);
+            sample_shifted(noise(n.noise), n, out, shift_z, v);
+            break;
+        }
+        case Op::kShiftedXyzNoise: {
+            volume(n.a, out, v);
+            float* shift_y = scratch_.take(size);
+            volume(n.c, shift_y, v);
+            float* shift_z = scratch_.take(size);
+            volume(n.b, shift_z, v);
             const Noise& noise_ = noise(n.noise);
-            constexpr u32 kAtOnce = 64;
-            double nx[kAtOnce], ny[kAtOnce], nz[kAtOnce];
-            u32 index = 0, held = 0;
-            for (i32 z = 0; z < v.size_z; ++z) {
-                const double base_z = static_cast<double>(v.block_z(z)) * n.d0;
-                for (i32 x = 0; x < v.size_x; ++x) {
-                    const double base_x = static_cast<double>(v.block_x(x)) * n.d0;
-                    for (i32 y = 0; y < v.size_y; ++y, ++index) {
-                        nx[held] = base_x + static_cast<double>(out[index]);
-                        ny[held] = static_cast<double>(v.block_y(y)) * n.d1;
-                        nz[held] = base_z + static_cast<double>(shift_z[index]);
-                        if (++held < kAtOnce && index + 1 < size) continue;
-                        noise_.get_points(out + index + 1 - held, nx, ny, nz, held);
-                        held = 0;
-                    }
-                }
-            }
+            u32 index = 0;
+            for (i32 z = 0; z < v.size_z; ++z)
+                for (i32 x = 0; x < v.size_x; ++x)
+                    for (i32 y = 0; y < v.size_y; ++y, ++index)
+                        out[index] = noise_.get(static_cast<double>(v.block_x(x)) * n.d0 + static_cast<double>(out[index]),
+                                                static_cast<double>(v.block_y(y)) * n.d1 + static_cast<double>(shift_y[index]),
+                                                static_cast<double>(v.block_z(z)) * n.d0 + static_cast<double>(shift_z[index]));
             break;
         }
         case Op::kShiftB: {
@@ -728,8 +864,9 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             break;
         }
         case Op::kSpline: {
-            DCHECK(n.count <= kMaxCoordinates);
-            BufferInput in{*this, &wg::kSplineCoordinates[n.i0], v, {}, 0};
+            float* few[kFew] = {};
+            std::vector<float*> many(n.count <= kFew ? 0 : n.count);
+            BufferInput in{*this, &wg::kSplineCoordinates[n.i0], v, n.count <= kFew ? few : many.data(), 0};
             for (u32 i = 0; i < size; ++i) {
                 in.index = i;
                 out[i] = spline(n.list, in);
@@ -739,7 +876,10 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
         case Op::kFindTopSurface: {
             DCHECK(v.size_y == 1);
             volume(n.b, out, v);
-            if (!same_either_way(n.a)) {
+            const i64 lower = n.i0, cell = n.i1;
+            i64 top = lower;
+            for (u32 i = 0; i < size; ++i) top = std::max(top, top_of(n, out[i]));
+            if (!noises_.bounds().same_either_way(n.a) || top - lower >= kMostProbes * cell || top > INT32_MAX) {
                 u32 index = 0;
                 for (i32 z = 0; z < v.size_z; ++z)
                     for (i32 x = 0; x < v.size_x; ++x, ++index)
@@ -748,29 +888,24 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             }
             // Vanilla goes down each column a value at a time (find_surface_from). Of a density whose values are a volume's, the
             // columns are sampled as one - down from the highest place any of them begins at, some way at a time.
-            const i32 lower = n.i0, cell = n.i1;
             constexpr i32 kAtOnce = 8;
             i32* const from = reinterpret_cast<i32*>(scratch_.take(size));
-            i32 top = lower;
             u32 left = 0;
             for (u32 i = 0; i < size; ++i) {
-                from[i] = floor_int(out[i] / static_cast<float>(cell)) * cell;
+                const i64 begin = top_of(n, out[i]);
+                from[i] = begin <= lower ? kFound : static_cast<i32>(begin);
+                left += from[i] != kFound;
                 out[i] = static_cast<float>(lower);
-                if (from[i] <= lower) {
-                    from[i] = kFound;
-                } else {
-                    top = std::max(top, from[i]);
-                    ++left;
-                }
             }
             float* const density = scratch_.take(size * kAtOnce);
-            for (i32 high = top; left != 0 && high >= lower;) {
-                const i32 levels = std::min((high - lower) / cell + 1, kAtOnce), low = high - (levels - 1) * cell;
-                const Volume part{v.size_x, levels, v.size_z, v.min_x, low, v.min_z, v.step_x, cell, v.step_z};
+            for (i64 high = top; left != 0 && high >= lower;) {
+                const i32 levels = static_cast<i32>(std::min((high - lower) / cell + 1, i64{kAtOnce}));
+                const i64 low = high - (levels - 1) * cell;
+                const Volume part{v.size_x, levels, v.size_z, v.min_x, static_cast<i32>(low), v.min_z, v.step_x, n.i1, v.step_z};
                 volume(n.a, density, part);
                 for (u32 i = 0; i < size; ++i) {
                     if (from[i] < low) continue;  // (found, or it begins further down)
-                    for (i32 y = std::min(from[i], high); y >= low; y -= cell)
+                    for (i64 y = std::min(i64{from[i]}, high); y >= low; y -= cell)
                         if (density[i * static_cast<u32>(levels) + static_cast<u32>((y - low) / cell)] > 0.0f) {
                             out[i] = static_cast<float>(y);
                             from[i] = kFound;

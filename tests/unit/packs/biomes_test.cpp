@@ -266,7 +266,7 @@ TEST_F(PackBiomes, OneOfTheJarsMayBeSaidAnew) {
     read({"a"});
     ASSERT_TRUE(wrong.empty()) << wrong.begin()->first << ": " << wrong.begin()->second;
     EXPECT_EQ(biome::count(), +biome::kCount);
-    EXPECT_EQ(worldgen::biomes_of_other_carvers(), std::vector<std::string>{"minecraft:plains"});  // (the start says so)
+    EXPECT_TRUE(worldgen::carvers_of(biome::kPlains).empty());
     EXPECT_EQ(worldgen::steps_of(biome::kPlains), 1u);
     EXPECT_EQ(worldgen::steps_of(biome::kDesert), 11u);
     EXPECT_EQ(sp::kSpawns[biome::kPlains][sp::kCreature].count, 0u);
