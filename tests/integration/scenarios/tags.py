@@ -324,14 +324,14 @@ def tags_wake_who_rests(srv: Server):
     _tags_read(a)
     for block in ("setblock 6 -60 6 stone", "setblock 6 -59 6 stone"):
         run_command(a, block)
-    _mob(a, "kChicken", "summon chicken 6.5 -60 6.5 {" + NO_SPEED + ',Tags:["still"]}')
+    _mob(a, "kChicken", "summon chicken 6.5 -60 6.5 {attributes:[" + NO_SPEED_ATTRIBUTE + ',{id:"max_health",base:1000.0}],Health:1000.0f,Tags:["still"]}')
     health = lambda: float(_entity_tag(a, "@e[tag=still,limit=1]", "Health").rstrip("f"))      # noqa: E731
     collect(a, 80)
-    assert health() == 4.0
+    assert health() == 1000.0       # (as much as it takes to choke for as long as a reload may last)
     shutil.rmtree(os.path.join(srv.world, "datapacks", "p"))
     _tags_read(a)
     collect(a, 12)
-    assert health() < 4.0
+    assert health() < 1000.0
     _tags_pack(srv.world, "p", none)
     _tags_read(a)
     left = health()
@@ -402,5 +402,4 @@ def tags_that_changed_while_one_was_let_in_are_known_to_it(srv: Server):
     b.configure = late
     join(b, "Bob")
     b.send("player_loaded")
-    collect(b, 6)
-    assert b.tags["minecraft:item"].get("x:mine") == [I["kStick"]]
+    let(b, lambda: b.tags["minecraft:item"].get("x:mine") == [I["kStick"]])       # (as soon as the reload is in force)
