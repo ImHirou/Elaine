@@ -475,8 +475,14 @@ add_library(core STATIC
   src/worldgen/noise.cpp
   src/worldgen/normal_noise.cpp
   src/worldgen/density.cpp
+  src/worldgen/bounds.cpp
+  src/worldgen/cost.cpp
+  src/worldgen/interval.cpp
+  src/worldgen/functions.cpp
+  src/worldgen/compile.cpp
   src/worldgen/cells.cpp
   src/worldgen/climate.cpp
+  src/worldgen/climate_tree.cpp
   src/worldgen/aquifer.cpp
   src/worldgen/terrain.cpp
   src/worldgen/material.cpp

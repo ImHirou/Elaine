@@ -695,7 +695,7 @@ TEST(Worldgen, AWorldBeginsWhereVanillasDoes) {
         const Noises noises(seed);
         Sampler sampler(noises);
         i32 x = 0, z = 0;
-        spawn_origin(sampler, x, z);
+        spawn_origin(sampler, wg::kPresets[wg::preset::kOverworld], x, z);
         EXPECT_EQ(x, want_x) << "seed " << seed;
         EXPECT_EQ(z, want_z) << "seed " << seed;
         away += want_x != 0 || want_z != 0;

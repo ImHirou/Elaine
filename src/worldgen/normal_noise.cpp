@@ -32,19 +32,27 @@ std::vector<Octave> octaves_of(const NoiseParameters& p) {
     return out;
 }
 
-// computeNormalizationFactor(targetAmplitude, octaves)
-double factor_of(const std::vector<Octave>& octaves) {
-    double sum = 0.0, lost = 0.0, variance = 0.0;
+// What all of them come to at the most: "octaves.stream().mapToDouble(OctaveInfo::absAmplitude).sum()". (DoubleStream.sum keeps
+// what each step loses: Collectors.sumWithCompensation.)
+double target_of(const std::vector<Octave>& octaves) {
+    double sum = 0.0, lost = 0.0;
     for (const Octave& o : octaves) {
-        // (DoubleStream.sum keeps what each step loses: Collectors.sumWithCompensation.)
         const double more = std::fabs(o.amplitude) - lost, now = sum + more;
         lost = (now - sum) - more;
         sum = now;
+    }
+    return sum - lost;
+}
+
+// computeNormalizationFactor(targetAmplitude, octaves)
+double factor_of(const std::vector<Octave>& octaves) {
+    double variance = 0.0;
+    for (const Octave& o : octaves) {
         const double deviation = 0.2702247831245211 * std::fabs(o.amplitude);
         variance += deviation * deviation;
     }
-    const double target = sum - lost, input = std::sqrt(variance);
-    return input == 0.0 ? 0.0 : target * kTargetDeviation / (input * std::sqrt(2.0));
+    const double input = std::sqrt(variance);
+    return input == 0.0 ? 0.0 : target_of(octaves) * kTargetDeviation / (input * std::sqrt(2.0));
 }
 
 // computeParityNormalizationFactor
@@ -56,27 +64,75 @@ double parity_factor(const NoiseParameters& p) {
     return p.base_amplitude * 0.5 * kTargetDeviation / expected;
 }
 
+// NormalNoise.normalizationFactor
+double normalization(const NoiseParameters& p, const std::vector<Octave>& octaves) {
+    const double factor = factor_of(octaves);
+    return p.normalize == NoiseParameters::kLegacy && factor != 0.0 ? parity_factor(p) : factor;
+}
+
 }  // namespace
 
-std::vector<Layer> noise_layers(const NoiseParameters& of, i64 seed) {
+std::vector<proto::gen::worldgen::NoiseLayer> layer_rows(const NoiseParameters& of) {
     const std::vector<Octave> octaves = octaves_of(of);
-    double factor = factor_of(octaves);
-    if (of.normalize == NoiseParameters::kLegacy && factor != 0.0) factor = parity_factor(of);
+    const double factor = normalization(of, octaves);
+    std::vector<proto::gen::worldgen::NoiseLayer> out;
+    for (const Octave& o : octaves) {
+        const float value = static_cast<float>(factor * o.amplitude);
+        out.push_back({o.frequency, value, static_cast<i8>(o.index), 0});
+        out.push_back({o.frequency * kInputFactor, value, static_cast<i8>(o.index), 1});
+    }
+    return out;
+}
+
+std::vector<Layer> noise_layers(const NoiseParameters& of, i64 seed) {
     LegacyRandom random(seed);
     const LegacyPositional first = random.fork_positional(), second = random.fork_positional();
     std::vector<Layer> out;
-    for (const Octave& o : octaves) {
-        const std::string name = "octave_" + std::to_string(o.index);
-        const float value = static_cast<float>(factor * o.amplitude);
-        for (const auto& [from, frequency] : {std::pair{first, o.frequency}, {second, o.frequency * kInputFactor}}) {
-            Layer& layer = out.emplace_back();
-            LegacyRandom its = from.from_hash_of(name);
-            layer.noise.fudge_y_scale = 0.0;
-            layer.noise.seed(its);
-            layer.frequency = frequency, layer.amplitude = value;
+    for (const proto::gen::worldgen::NoiseLayer& row : layer_rows(of)) {
+        Layer& layer = out.emplace_back();
+        LegacyRandom its = (row.second ? second : first).from_hash_of("octave_" + std::to_string(row.octave));
+        layer.noise.fudge_y_scale = 0.0;
+        layer.noise.seed(its);
+        layer.frequency = row.frequency, layer.amplitude = row.amplitude;
+    }
+    return out;
+}
+
+std::vector<proto::gen::worldgen::NoiseLayer> legacy_nether_rows(const NoiseParameters& of, std::string& why) {
+    // LegacyFbmInitializer.createForLegacyNetherBiome: the octaves up to nought, the highest drawn first - what it stacks them in
+    // is the other order.
+    const i32 zero = -of.base_octave;
+    i32 wanted = 0, had = 0;
+    for (i32 i = 0; i < of.octave_count; ++i) wanted += modifier(of, i) != 0.0, had += i <= zero && modifier(of, i) != 0.0;
+    if (had != wanted)
+        return why = "Failed to create correct number of noise levels for given non-zero amplitudes",
+               std::vector<proto::gen::worldgen::NoiseLayer>();
+    if (zero < of.octave_count - 1)
+        return why = "Positive octaves are temporarily disabled", std::vector<proto::gen::worldgen::NoiseLayer>();
+    // "(float) (this.normalizationFactor * this.parameters.baseAmplitude())", and of a layer NoiseStack.Builder.addStack's
+    // product.
+    const float value = static_cast<float>(normalization(of, octaves_of(of)) * of.base_amplitude);
+    std::vector<proto::gen::worldgen::NoiseLayer> out;
+    for (const u8 second : {u8{0}, u8{1}}) {
+        double frequency = std::ldexp(1.0, -zero),
+               amplitude = std::ldexp(1.0, of.octave_count - 1) / (std::ldexp(1.0, of.octave_count) - 1.0);
+        for (i32 i = 0; i < of.octave_count; ++i) {
+            if (modifier(of, i) != 0.0)
+                out.push_back({frequency * (second ? kInputFactor : 1.0), static_cast<float>(amplitude * modifier(of, i)) * value,
+                               static_cast<i8>(of.base_octave + i), second});
+            frequency *= 2.0, amplitude /= 2.0;
         }
     }
     return out;
+}
+
+Interval range_of(const NoiseParameters& of) {
+    const std::vector<Octave> octaves = octaves_of(of);
+    double target = target_of(octaves);
+    if (const double factor = factor_of(octaves); of.normalize == NoiseParameters::kLegacy && factor != 0.0)
+        target *= parity_factor(of) / factor;
+    Intervals i;
+    return i.of_symmetric(static_cast<float>(target * kTargetDeviation * 6.0));
 }
 
 }  // namespace worldgen

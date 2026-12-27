@@ -41,9 +41,6 @@ void within_box_by_manhattan_distance(Pos origin, i32 reach_x, i32 reach_y, i32 
 
 i32 manhattan(Pos a, Pos b) { return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z); }
 
-// Math.round(float): the nearest int, a half up.
-i32 java_round(float v) { return static_cast<i32>(std::floor(static_cast<double>(v) + 0.5)); }
-
 // Direction.values(): down, up, north, south, west, east.
 constexpr i32 kSix[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
 

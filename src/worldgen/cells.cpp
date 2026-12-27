@@ -7,6 +7,8 @@
 #include <bit>
 #include <cstring>
 
+#include "worldgen/bounds.hpp"
+
 namespace worldgen {
 
 namespace wg = proto::gen::worldgen;
@@ -194,7 +196,7 @@ bool at_corners(u32 node) {
         case Op::kGradient: return n.axis == 1;
         case Op::kSliceY: return true;  // (a function of x and z, sampled as such)
         case Op::kBlendDensity: return at_corners(n.a);
-        case Op::kCache: return n.i0 >= 0 && static_cast<u32>(n.i0) < wg::kCacheCells && at_corners(n.a);
+        case Op::kCache: return at_corners(n.a);
         case Op::kAdd:
         case Op::kSub:
         case Op::kMul:
@@ -242,24 +244,8 @@ u32 ore_veins_of(u32 rule) {
 
 // ---------------------------------------------------------------------------- plans
 
-namespace {
-
-// A layer of Perlin's noise is a mean of what its cell's eight corners say, and a corner no more than the two longer of its three
-// ways to the point: 1.036354 at the most, in the middle of a cell's edge or near it. A smeared noise's point is moved along y
-// after the mean was weighed: 1.535276. (Found by going through a cell; a little more, for the rounding of the sums.)
-constexpr double kMostOfPerlin = 1.04, kMostOfSmeared = 1.54;
-
-}  // namespace
-
 CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     : noises_(noises), min_y_(preset.min_y), height_(preset.height) {
-    for (u32 at = 0; at < 3 + noises.count(); ++at) {
-        const Noise& n = noises.sampled(at < 3 ? wg::kBlendedNoise + at : at - 3);
-        double most = 0.0;
-        for (u32 i = 0; i < n.count; ++i)
-            most += std::fabs(static_cast<double>(n.layers[i].amplitude)) * (n.smeared ? kMostOfSmeared : kMostOfPerlin);
-        noise_most_.push_back(static_cast<float>(most));
-    }
     noisy_.assign(std::size(wg::kNodes), false);
     least_.assign(std::size(wg::kNodes), -kFar);
     most_.assign(std::size(wg::kNodes), kFar);
@@ -279,6 +265,8 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     if (cell_xz * cell_xz * cell_y > ChunkCells::kMostBlocks) return;
     whole = true;
 }
+
+float CellPlans::noise_most(u32 noise) const { return noises_.bounds().noise_most(noise); }
 
 bool CellPlans::plan(CellPlan& out, u32 node) {
     u8 root = 0;
@@ -424,6 +412,7 @@ void CornerGrid::begin(const CellPlans& plans, const Noises& noises, Sampler& fl
         values_[i].resize(std::max(values_[i].size(), usize{kMostSide} * kMostSide * stride_));
         have_[i].assign(columns, 0);
     }
+    if (memory_.size() < noises.caches()) memory_.resize(noises.caches()), remembered_.resize(noises.caches());
     const Volume layer{side_, 1, side_, chunk_x * 16, 0, chunk_z * 16, plans.cell_xz, 1, plans.cell_xz};
     for (u32 i = 0; i < plans.flats; ++i) {
         flat_[i].resize(usize{kMostSide} * kMostSide);

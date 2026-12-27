@@ -19,6 +19,16 @@ ALWAYS_INLINE i32 floor_int(double v) { return static_cast<i32>(std::floor(v)); 
 ALWAYS_INLINE i32 floor_int(float v) { return static_cast<i32>(std::floor(static_cast<double>(v))); }
 // Mth.lfloor
 ALWAYS_INLINE i64 floor_long(double v) { return static_cast<i64>(std::floor(v)); }
+// (int) of a float or a double: what no int holds is the nearest that one does, and what is no number is 0.
+ALWAYS_INLINE i32 java_int(double v) {
+    if (v >= 2147483647.0) return INT32_MAX;
+    if (v <= -2147483648.0) return INT32_MIN;
+    return v != v ? 0 : static_cast<i32>(v);
+}
+// Math.round(float): to the nearest, of two as near the greater.
+ALWAYS_INLINE i32 java_round(float v) { return java_int(std::floor(static_cast<double>(v) + 0.5)); }
+// Math.signum(float)
+ALWAYS_INLINE float java_signum(float v) { return v > 0.0f ? 1.0f : v < 0.0f ? -1.0f : v; }
 // Math.floorDiv, Math.floorMod of ints
 ALWAYS_INLINE constexpr i32 floor_div(i32 a, i32 b) {
     const i32 q = a / b;

@@ -74,7 +74,8 @@ void AquiferCells::begin(const NoiseWorld& world, const Volume& volume) {
 Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume, AquiferCells& cells)
     : sampler_(sampler),
       cells_(cells),
-      random_(world.aquifer_random()),
+      of_(world.preset().aquifer),
+      random_(world.random(wg::random_name::kAquifer)),
       sea_level_(world.sea_level()),
       lava_below_(std::min(-54, world.sea_level())),
       water_(world.default_fluid()),
@@ -103,7 +104,7 @@ void Aquifer::find_surface(i32 cx, i32 cz) {
     const usize at = static_cast<usize>((cz - c.surface_cz_) * c.surface_w_ + (cx - c.surface_cx_));
     const Volume v{4, 1, 4, cx * 16, 0, cz * 16, 4, 1, 4};
     float buffer[16];
-    sampler_.volume(wg::root::kAquiferSurfaceLevel, buffer, v);
+    sampler_.volume(of_.surface_level, buffer, v);
     for (u32 i = 0; i < 16; ++i) c.surface_[at * 16 + i] = floor_int(buffer[i]);
     c.surface_known_[at] = 1;
 }
@@ -129,7 +130,7 @@ i32 Aquifer::max_surface_level(i32 min_x, i32 min_z, i32 max_x, i32 max_z) {
 Aquifer::Cell& Aquifer::placed(u32 at, i32 gx, i32 gy, i32 gz) {
     Cell& c = cells_.cells_[at];
     if (!c.placed) {
-        XoroshiroRandom r = random_.at(gx, gy, gz);
+        WorldRandom r = random_.at(gx, gy, gz);
         c.x = from_grid_xz(gx, r.next_int(10));
         c.y = from_grid_y(gy, r.next_int(9));
         c.z = from_grid_xz(gz, r.next_int(10));
@@ -359,14 +360,13 @@ FluidStatus Aquifer::compute_fluid(i32 x, i32 y, i32 z) {
 
 i32 Aquifer::compute_surface_level(i32 x, i32 y, i32 z, const FluidStatus& global, i32 lowest_surface, bool center_under_global) {
     double partially, fully;
-    if (static_cast<double>(sampler_.value(wg::root::kAquiferExclusion, x, y, z)) > 0.0) {
+    if (static_cast<double>(sampler_.value(of_.exclusion, x, y, z)) > 0.0) {
         partially = -1.0;
         fully = -1.0;
     } else {
         const i32 below_surface = lowest_surface + 8 - y;
         const double factor = center_under_global ? clamped_map(static_cast<double>(below_surface), 0.0, 64.0, 1.0, 0.0) : 0.0;
-        const double noise =
-            clamp(static_cast<double>(sampler_.value(wg::root::kAquiferFluidLevelFloodednessNoise, x, y, z)), -1.0, 1.0);
+        const double noise = clamp(static_cast<double>(sampler_.value(of_.floodedness, x, y, z)), -1.0, 1.0);
         const double fully_threshold = map(factor, 1.0, 0.0, -0.3, 0.8);
         const double partially_threshold = map(factor, 1.0, 0.0, -0.8, 0.4);
         partially = noise - partially_threshold;
@@ -381,7 +381,7 @@ i32 Aquifer::compute_surface_level(i32 x, i32 y, i32 z, const FluidStatus& globa
 i32 Aquifer::randomized_surface_level(i32 x, i32 y, i32 z, i32 lowest_surface) {
     const i32 cx = floor_div(x, 16), cy = floor_div(y, 40), cz = floor_div(z, 16);
     const i32 middle = cy * 40 + 20;
-    const double spread = static_cast<double>(sampler_.value(wg::root::kAquiferFluidLevelSpreadNoise, cx, cy, cz) * 10.0f);
+    const double spread = static_cast<double>(sampler_.value(of_.spread, cx, cy, cz) * 10.0f);
     const i32 quantized = floor_int(spread / 3.0) * 3;  // Mth.quantize(spread, 3)
     return std::min(lowest_surface, middle + quantized);
 }
@@ -390,7 +390,7 @@ i32 Aquifer::randomized_surface_level(i32 x, i32 y, i32 z, i32 lowest_surface) {
 u16 Aquifer::compute_fluid_type(i32 x, i32 y, i32 z, const FluidStatus& global, i32 level) {
     if (level <= -10 && level != kWayBelowMinY && global.fluid != lava_) {
         const i32 cx = floor_div(x, 64), cy = floor_div(y, 40), cz = floor_div(z, 64);
-        const double noise = static_cast<double>(sampler_.value(wg::root::kAquiferLavaNoise, cx, cy, cz));
+        const double noise = static_cast<double>(sampler_.value(of_.lava, cx, cy, cz));
         if (std::fabs(noise) > 0.3) return lava_;
     }
     return global.fluid;
@@ -420,8 +420,7 @@ double Aquifer::calculate_pressure(i32 x, i32 y, i32 z, double& barrier_noise, c
         noise = 0.0;
     } else {
         // (one sample a block, whichever pair of cells asks first)
-        if (std::isnan(barrier_noise))
-            barrier_noise = static_cast<double>(sampler_.value(wg::root::kAquiferBarrierNoise, x, y, z));
+        if (std::isnan(barrier_noise)) barrier_noise = static_cast<double>(sampler_.value(of_.barrier, x, y, z));
         noise = barrier_noise;
     }
     return 2.0 * (noise + gradient);

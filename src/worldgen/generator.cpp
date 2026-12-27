@@ -90,7 +90,7 @@ Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Be
 bool NoiseGenerator::spawn_origin(i32& x, i32& z) {
     if (world_.preset_id() != settings::preset::kOverworld) return false;
     Work& w = work_for(world_);
-    worldgen::spawn_origin(w.biomes, x, z);
+    worldgen::spawn_origin(w.biomes, world_.preset(), x, z);
     return true;
 }
 

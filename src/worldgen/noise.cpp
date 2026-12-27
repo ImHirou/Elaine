@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/noise.hpp"
+#include "worldgen/bounds.hpp"
 
 #include <immintrin.h>
 
@@ -505,10 +506,10 @@ std::string octave_name(i32 octave) { return "octave_" + std::to_string(octave);
 // NormalNoise.create's sources for one noise, of either kind: the two factories forked from the
 // noise's own source, and a layer's source from one of them by the octave's name.
 template <class Source, class LayerSource>
-void seed_layers(Source source, const wg::Noise& n, Layer* layers, LayerSource&& of_layer) {
+void seed_layers(Source source, std::span<const wg::NoiseLayer> rows, Layer* layers, LayerSource&& of_layer) {
     const auto first = source.fork_positional(), second = source.fork_positional();
-    for (u32 i = 0; i < n.layers; ++i) {
-        const wg::NoiseLayer& made = wg::kNoiseLayers[n.first_layer + i];
+    for (usize i = 0; i < rows.size(); ++i) {
+        const wg::NoiseLayer& made = rows[i];
         auto r = of_layer(made.second ? second : first, made.octave);
         layers[i].noise.seed(r);
     }
@@ -561,69 +562,86 @@ Noises::Noises(i64 seed, u32 preset_id) {
         random_ = LegacyRandom(seed).fork_positional();
     else
         random_ = XoroshiroRandom(seed).fork_positional();
+    caches_ = preset.caches;
     constexpr u32 kBlended = wg::kBlendedMinLimit + wg::kBlendedMaxLimit + wg::kBlendedMain;
-    layers_.resize(std::size(wg::kNoiseLayers) + kBlended);
+    const u32 registry = static_cast<u32>(std::size(wg::kNoises)), base = static_cast<u32>(std::size(wg::kNoiseLayers));
+    layers_.resize(base + usize{preset.blended_sets} * kBlended);
     // Noises.instantiate -> NormalNoise.create: a source by the noise's name, two factories forked
     // from it, and each octave's two generators from the octave's name - one of either factory.
-    noises_.resize(std::size(wg::kNoises));
-    for (u32 id = 0; id < noises_.size(); ++id) {
-        const wg::Noise& n = wg::kNoises[id];
-        Layer* layers = &layers_[n.first_layer];
-        for (u32 i = 0; i < n.layers; ++i) {
-            const wg::NoiseLayer& made = wg::kNoiseLayers[n.first_layer + i];
-            layers[i].noise.fudge_y_scale = 0.0;
-            layers[i].frequency = made.frequency;
-            layers[i].amplitude = made.amplitude;
+    noises_.resize(registry + kNetherTwo);
+    const auto rows_of = [&](u32 first, u32 count) {
+        const std::span<const wg::NoiseLayer> rows(&wg::kNoiseLayers[first], count);
+        for (u32 i = 0; i < count; ++i) {
+            Layer& l = layers_[first + i];
+            l.noise.fudge_y_scale = 0.0;
+            l.frequency = rows[i].frequency;
+            l.amplitude = rows[i].amplitude;
         }
-        if (n.legacy_nether) {
-            // RandomState's CompileContext.createNoiseSampler: the nether's two, where the source is the
-            // legacy one - NormalNoise.createForLegacyNetherBiome, from the seed and the seed + 1, its
-            // amplitudes a bit away from NormalNoise.create's. In a world of the other kind nothing asks
-            // for these two, and they are no noise at all here.
-            if (!preset.legacy_random) {
-                noises_[id] = {};
-                continue;
-            }
-            LegacyRandom source(static_cast<i64>(static_cast<u64>(seed) + (n.legacy_nether - 1u)));
-            seed_legacy_nether(source, n, layers);
-        } else if (preset.legacy_random) {
-            seed_layers(random_.old.from_hash_of(n.name), n, layers,
+        return rows;
+    };
+    const auto create = [&](const wg::Noise& n, u32 first, u32 count) -> Noise {
+        const std::span<const wg::NoiseLayer> rows = rows_of(first, count);
+        Layer* const layers = layers_.data() + first;
+        if (preset.legacy_random)
+            seed_layers(random_.old.from_hash_of(n.name), rows, layers,
                         [](const LegacyPositional& factory, i32 octave) { return factory.from_hash_of(octave_name(octave)); });
-        } else {
-            seed_layers(random_.xoroshiro.from_hash({n.hash.lo, n.hash.hi}), n, layers,
+        else
+            seed_layers(random_.xoroshiro.from_hash({n.hash.lo, n.hash.hi}), rows, layers,
                         [](const XoroshiroPositional& factory, i32 octave) {
-                            const wg::Hash& hash = wg::kOctaveHash[octave - wg::kFirstOctave];
-                            return factory.from_hash({hash.lo, hash.hi});
+                            const u32 at = static_cast<u32>(octave - wg::kFirstOctave);
+                            if (at >= std::size(wg::kOctaveHash)) return factory.from_hash_of(octave_name(octave));  // (a pack's)
+                            return factory.from_hash({wg::kOctaveHash[at].lo, wg::kOctaveHash[at].hi});
                         });
+        return {layers, count, false};
+    };
+    for (u32 id = 0; id < registry; ++id) {
+        const wg::Noise& n = wg::kNoises[id];
+        if (LIKELY(!n.legacy_nether)) {
+            noises_[id] = create(n, n.first_layer, n.layers);
+            continue;
         }
-        noises_[id] = {layers, n.layers, false};
+        // RandomState's CompileContext.createNoiseSampler: the nether's two, for a density function -
+        // NormalNoise.createForLegacyNetherBiome, from the seed and the seed + 1, its amplitudes a bit away
+        // from NormalNoise.create's. In a world whose functions do not ask for these two they are no noise at all.
+        if (preset.nether_noises & 1) {
+            rows_of(n.first_layer, n.layers);
+            LegacyRandom source(static_cast<i64>(static_cast<u64>(seed) + (n.legacy_nether - 1u)));
+            seed_legacy_nether(source, n, &layers_[n.first_layer]);
+            noises_[id] = {&layers_[n.first_layer], n.layers, false};
+        }
+        if (preset.nether_noises & 2) noises_[registry + n.legacy_nether - 1u] = create(n, n.plain_layer, n.plain_layers);
     }
     // BlendedNoise.createFbmSet: one source, and every layer of the three stacks takes its turn at it -
     // the source of "minecraft:terrain", or in a legacy world one of the seed itself
-    // (CompileContext.createRandom: "newLegacyInstance(0)").
-    const u32 base = static_cast<u32>(std::size(wg::kNoiseLayers));
-    const wg::BlendedLayer* blended = &wg::kBlendedLayers[preset.blended_layers];
-    const auto seed_blended = [&](auto terrain) {
+    // (CompileContext.createRandom: "newLegacyInstance(0)"). Each set is made of the source from its beginning.
+    const auto seed_blended = [&](auto terrain, u32 set) {
+        const wg::BlendedLayer* const blended = &wg::kBlendedLayers[preset.blended_layers + set * kBlended];
         for (u32 i = 0; i < kBlended; ++i) {
-            Layer& l = layers_[base + i];
+            Layer& l = layers_[base + set * kBlended + i];
             l.noise.seed(terrain);
             l.noise.fudge_y_scale = blended[i].fudge_y_scale;
             l.frequency = blended[i].frequency;
             l.amplitude = blended[i].amplitude;
         }
     };
-    if (preset.legacy_random)
-        seed_blended(LegacyRandom(seed));
-    else
-        seed_blended(random_.xoroshiro.from_hash({wg::kBlendedHash.lo, wg::kBlendedHash.hi}));
-    blended_[0] = {&layers_[base], wg::kBlendedMinLimit, true};
-    blended_[1] = {&layers_[base + wg::kBlendedMinLimit], wg::kBlendedMaxLimit, true};
-    blended_[2] = {&layers_[base + wg::kBlendedMinLimit + wg::kBlendedMaxLimit], wg::kBlendedMain, true};
+    for (u32 set = 0; set < preset.blended_sets; ++set) {
+        if (preset.legacy_random)
+            seed_blended(LegacyRandom(seed), set);
+        else
+            seed_blended(random_.xoroshiro.from_hash({wg::kBlendedHash.lo, wg::kBlendedHash.hi}), set);
+        const Layer* const layers = &layers_[base + set * kBlended];
+        blended_.push_back({layers, wg::kBlendedMinLimit, true});
+        blended_.push_back({layers + wg::kBlendedMinLimit, wg::kBlendedMaxLimit, true});
+        blended_.push_back({layers + wg::kBlendedMinLimit + wg::kBlendedMaxLimit, wg::kBlendedMain, true});
+    }
     // EndIslandFunction.compileSampler: "context.createEndIslandRandom()" - a legacy source of the seed,
     // whatever the world's is - "consumeCount(17292)", "new SimplexNoise(islandRandom, true)".
     LegacyRandom islands(seed);
     islands.consume_count(17292);
     end_islands_.seed(islands);
+    bounds_ = std::make_unique<const Bounds>(*this);
 }
+
+Noises::~Noises() = default;
 
 }  // namespace worldgen

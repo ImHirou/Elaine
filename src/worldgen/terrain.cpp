@@ -9,6 +9,7 @@
 
 #include "world/block.hpp"
 #include "worldgen/beard.hpp"
+#include "worldgen/bounds.hpp"
 
 namespace worldgen {
 
@@ -39,7 +40,7 @@ NoiseWorld::NoiseWorld(i64 seed, u32 preset)
     one_climate_ = preset_->biome_source == wg::BiomeSource::kMultiNoise;
     for (const u32 node :
          {preset_->temperature, preset_->vegetation, preset_->continents, preset_->erosion, preset_->depth, preset_->ridges})
-        one_climate_ &= same_either_way(node);
+        one_climate_ &= noises_.bounds().same_either_way(node);
     for (u32 i = 0; i < std::size(wg::kRandomNames); ++i)
         randoms_.push_back(noises_.random_factory(wg::kRandomNameText[i], {wg::kRandomNames[i].lo, wg::kRandomNames[i].hi}));
     // MaterialSystem.generateBands, drawn from the source of "minecraft:clay_bands" itself.

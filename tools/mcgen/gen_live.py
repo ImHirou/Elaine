@@ -64,7 +64,7 @@ BASES: dict[str, tuple[str, int, int]] = {
 # those that only the code names - the templates of a mansion, what a stone brick becomes with age, the growers of saplings.
 WORLDGEN = {
     "worldgen": """kNoiseLayers kBlendedLayers kNodes kSelect kSelectThresholds kSplineCoordinates kSplines kSplinePoints kMaterialRules kRuleChildren
-        kMaterialConditions kConditionBiomes kOreVeins kRandomNames kRandomNameText kCarvers kSpawnPoints kSpawnParameters kPresets kClimate""",
+        kMaterialConditions kConditionBiomes kOreVeins kRandomNames kRandomNameText kCarvers kSpawnPoints kSpawnParameters kPresets kBiomeSquares kClimate""",
     "worldgen::feature": """kInts kIntEntries kHeights kHeightEntries kPredicates kPredicateLists kDoubles kFixedPositions kModifiers kFeatures kChances
         kPlacedLists kWeighted kRules kRuleLists kOreTargets kOres kProviders kProviderEntries kProviderStates kRotations kIntStates kProviderLayers
         kNoiseProviders kSurvive kSurvivePairs kColumnLayers kColumns kBamboos kMushrooms kFungi kSimpleBlocks kProviderRules kDisks kMagmas kSprings

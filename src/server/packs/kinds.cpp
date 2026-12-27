@@ -9,6 +9,7 @@
 #include "base/log.hpp"
 #include "server/packs/numbers.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/generation.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/resources.hpp"
@@ -49,11 +50,11 @@ constexpr Kind kKinds[] = {
     of_the_world("worldgen/structure_set"),
     of_the_world("worldgen/processor_list"),
     of_the_world("worldgen/template_pool"),
-    of_the_world("worldgen/noise_settings"),
-    of_the_world("worldgen/noise"),
-    of_the_world("worldgen/density_function"),
-    of_the_world("worldgen/material_rule"),
-    of_the_world("worldgen/material_condition"),
+    of_the_world("worldgen/noise_settings", &read_generation),
+    of_the_world("worldgen/noise", &read_generation),
+    of_the_world("worldgen/density_function", &read_generation),
+    of_the_world("worldgen/material_rule", &read_generation),
+    of_the_world("worldgen/material_condition", &read_generation),
     of_the_world("worldgen/world_preset"),
     of_the_world("worldgen/flat_level_generator_preset"),
     once("trim_pattern", &read_looks),
@@ -74,7 +75,7 @@ constexpr Kind kKinds[] = {
     once("zombie_nautilus_variant", &read_variants),
     once("painting_variant", &read_paintings),
     once("damage_type", &read_damage_types),
-    of_the_world("worldgen/multi_noise_biome_source_parameter_list"),
+    of_the_world("worldgen/multi_noise_biome_source_parameter_list", &read_generation),
     once("banner_pattern", &read_looks),
     once("enchantment", &read_enchantments),
     once("enchantment_provider", &read_enchantment_providers),
@@ -178,6 +179,7 @@ void read_kinds(const Reading& r, Library& out) { call(&Kind::reload, r, out); }
 void read_kinds(const Reading& r, Once& out) {
     call(&Kind::once, r, out);
     if (out.sounds) out.sounds->put(out.rows);
+    if (out.generators) out.generators->put(out.rows), out.generators.reset();  // (it reads by `r`, which ends here)
 }
 
 }  // namespace server::packs

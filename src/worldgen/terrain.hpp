@@ -60,8 +60,6 @@ class NoiseWorld {
     // RandomState.getOrCreateRandomFactory(name): proto::gen::worldgen::random_name::k* - an
     // aquifer's points, an ore vein's blocks, the gradients of bedrock and deepslate, a region's source.
     const WorldPositional& random(u32 name) const { return randoms_[name]; }
-    // (An aquifer that is made of noise is the overworld's: a Xoroshiro world's.)
-    const XoroshiroPositional& aquifer_random() const { return randoms_[settings::random_name::kAquifer].xoroshiro; }
     // MaterialSystem.clayBands: the bands of the badlands, 192 blocks of them one over the other.
     const u16* clay_bands() const { return clay_bands_; }
     // How its final density and its ore veins are sampled by cells.

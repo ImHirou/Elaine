@@ -337,6 +337,15 @@ u16 end_biome(Sampler& sampler, const wg::Preset& preset, i32 qx, i32 qy, i32 qz
     return static_cast<u16>(height < -0.21875 ? biome::kSmallEndIslands : biome::kEndBarrens);
 }
 
+// BiomeSource.getNoiseBiome of a source that no climate is asked for: a cell's biome is a function of the cell alone.
+u16 place_biome(Sampler& sampler, const wg::Preset& preset, i32 qx, i32 qy, i32 qz) {
+    const u16* const squares = &wg::kBiomeSquares[preset.first_square];
+    if (preset.biome_source == wg::BiomeSource::kFixed) return squares[0];
+    if (preset.biome_source == wg::BiomeSource::kCheckerboard)
+        return squares[floor_mod((qx >> preset.square_shift) + (qz >> preset.square_shift), preset.squares)];
+    return end_biome(sampler, preset, qx, qy, qz);
+}
+
 // The climate of columns of cells, a column by itself: the six functions of a multi-noise preset
 // (MultiNoiseBiomeSource.createResolverForChunk). Five of them do not depend on the height - which is what the compiled function
 // says, by being one layer for every y - and are asked for once a column.
@@ -369,7 +378,7 @@ struct ColumnsClimate {
 
 u16 biome_by_value(Sampler& sampler, const Generation& of, i32 qx, i32 qy, i32 qz, i32& last) {
     const wg::Preset& preset = of.preset;
-    if (preset.biome_source == wg::BiomeSource::kTheEnd) return end_biome(sampler, preset, qx, qy, qz);
+    if (preset.biome_source != wg::BiomeSource::kMultiNoise) return place_biome(sampler, preset, qx, qy, qz);
     // Climate.Sampler.sample: the six functions at the cell's block, each by itself.
     const i32 x = qx << 2, y = qy << 2, z = qz << 2;
     const float temperature = sampler.value(preset.temperature, x, y, z);
@@ -475,12 +484,12 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
     min_y_ = min_y;
     height_ = static_cast<i32>(sections) * 4;
     std::fill_n(unsure_, width_ * width_, false);
-    if (preset.biome_source == wg::BiomeSource::kTheEnd) {
+    if (preset.biome_source != wg::BiomeSource::kMultiNoise) {
         // A cell's biome is a function of the cell alone here (no search remembers the one before).
         for (i32 x = 0; x < width_; ++x)
             for (i32 z = 0; z < width_; ++z)
                 for (i32 y = 0; y < height_; ++y)
-                    cells_[(x * width_ + z) * height_ + y] = end_biome(sampler, preset, qx0_ + x, (min_y >> 2) + y, qz0_ + z);
+                    cells_[(x * width_ + z) * height_ + y] = place_biome(sampler, preset, qx0_ + x, (min_y >> 2) + y, qz0_ + z);
         return;
     }
     // The functions of the climate come out the same whichever volume they are sampled over, so these are the climates every
@@ -570,17 +579,19 @@ void fill_biome_grid(Sampler& sampler, const Generation& of, i32 chunk_x, i32 ch
 
 u16 climate_biome(i32 leaf) { return wg::kClimate[leaf].first; }
 
-void spawn_origin(Sampler& sampler, i32& x, i32& z) {
+void spawn_origin(Sampler& sampler, const wg::Preset& preset, i32& x, i32& z) {
     sampler.reset();
+    x = z = 0;
+    if (preset.spawn.points == 0) return;
     // getSpawnPositionAndFitness: how far the climate at a block is from the nearest of the
     // points asked for, and - counting two thousand times less - how far the block is from 0, 0.
     const auto fitness = [&](i32 block_x, i32 block_z) {
         const i32 qx = (block_x >> 2) << 2, qz = (block_z >> 2) << 2;
         i64 least = std::numeric_limits<i64>::max();
-        const wg::SpawnParameter* p = wg::kSpawnParameters.data();
-        for (const u8 count : wg::kSpawnPoints) {
+        const wg::SpawnParameter* p = &wg::kSpawnParameters[preset.spawn.parameter];
+        for (u32 point = 0; point < preset.spawn.points; ++point) {
             i64 of_point = 0;
-            for (u32 i = 0; i < count; ++i, ++p) {
+            for (u32 i = wg::kSpawnPoints[preset.spawn.first + point]; i != 0; --i, ++p) {
                 // Climate.Parameter.distance
                 const i64 value = quantize_coord(sampler.value(p->node, qx, 0, qz));
                 const i64 above = value - p->max, below = p->min - value;
@@ -624,15 +635,15 @@ void spawn_origin(Sampler& sampler, i32& x, i32& z) {
 void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, u16* out,
                  u8* tied_cells) {
     const wg::Preset& preset = of.preset;
-    if (preset.biome_source == wg::BiomeSource::kTheEnd) {
+    if (preset.biome_source != wg::BiomeSource::kMultiNoise) {
         // (BiomeSource.createResolverForChunk: the resolver every cell asks by itself.)
         for (u32 s = 0; s < sections; ++s)
             for (i32 x = 0; x < 4; ++x)
                 for (i32 y = 0; y < 4; ++y)
                     for (i32 z = 0; z < 4; ++z) {
                         const u32 cell = s * 64 + static_cast<u32>(y << 4 | z << 2 | x);
-                        out[cell] = end_biome(sampler, preset, chunk_x * 4 + x, (min_y >> 2) + static_cast<i32>(s) * 4 + y,
-                                              chunk_z * 4 + z);
+                        out[cell] = place_biome(sampler, preset, chunk_x * 4 + x, (min_y >> 2) + static_cast<i32>(s) * 4 + y,
+                                                chunk_z * 4 + z);
                         if (tied_cells) tied_cells[cell] = 0;
                     }
         return;

@@ -35,6 +35,9 @@ void read_enchantments(const Reading& r, Once& out);    // enchantments.cpp: enc
 void read_trial_spawners(const Reading& r, Once& out);  // trial_spawners.cpp: trial_spawner/
 void read_enchantment_providers(const Reading& r, Once& out);  // enchantment_providers.cpp: enchantment_provider/
 void read_transformers(const Reading& r, Once& out);           // transformers.cpp: block_transformer/
+void read_generation(const Reading& r,
+                     Once& out);  // generation.cpp: what worlds of noise are made by, worldgen/{noise_settings,noise,
+                                  // density_function,material_rule,material_condition,multi_noise_biome_source_parameter_list}/
 
 // ---- ...and what of that is a part of the Library, for it goes by the tags (server/packs/of_the_start.hpp): all there is of a
 // kind. `jars`: the jar's files alone, whose numbers are their places - of registries that no client is told of the program has

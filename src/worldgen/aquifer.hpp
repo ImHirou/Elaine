@@ -124,7 +124,8 @@ class Aquifer {
 
     Sampler& sampler_;
     AquiferCells& cells_;
-    XoroshiroPositional random_;
+    const proto::gen::worldgen::Aquifers& of_;  // the functions it asks: the preset's
+    const WorldPositional& random_;
     i32 sea_level_, lava_below_;
     u16 water_, lava_;
     bool should_schedule_ = false;

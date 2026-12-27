@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import struct
 
@@ -39,9 +40,9 @@ import worldgen
 INPUT_FACTOR = 1.0181268882175227  # NormalNoise.INPUT_FACTOR: the second generator of an octave runs this much faster
 
 
-# What a sampler of old_blended_noise's three has for a noise's number (Node::noise): they are none of the registry's, to which a data
-# pack may add.
-BLENDED_NOISE = 0xFFF0
+# What a sampler of old_blended_noise's three has for a noise's number (Node::noise), and those of the next set of them three on: they are
+# none of the registry's, to which a data pack may add.
+BLENDED_NOISE = 0xF000
 
 
 def f32(x: float) -> float:
@@ -103,18 +104,37 @@ class Program:
         return node
 
 
+# Aquifer.Config's functions, as WorldgenRef names them, in the order of the generated struct Aquifers.
+AQUIFER = ("barrierNoise", "fluidLevelFloodednessNoise", "fluidLevelSpreadNoise", "lavaNoise", "exclusion", "surfaceLevel")
 PRESETS = ("overworld", "nether", "end")  # WorldgenRef.PRESETS: noise_settings/<name>.json, each a dimension of the preset "normal"
 # The noises RandomState's CompileContext makes another way where the random source is the legacy one
 # (createNoiseSampler: NormalNoise.createForLegacyNetherBiome, from the seed plus this number).
 LEGACY_NETHER_NOISES = {"minecraft:nether/temperature": 0, "minecraft:nether/vegetation": 1}
 
 
+def plain_layers(params: dict) -> list[tuple]:
+    """NormalNoise.create of a noise's parameters: its layers, each octave's two (src/worldgen/normal_noise.cpp has the same)."""
+    base, count = params["base_octave"], params.get("octave_count", 1)
+    modifiers = params.get("amplitude_modifiers") or [1.0] * count
+    amplitude = params.get("base_amplitude", 1.0) * (2.0 ** (count - 1) / (2.0 ** count - 1.0))
+    octaves = [(base + i, 2.0 ** (base + i), amplitude * 0.5 ** i * modifiers[i]) for i in range(count) if modifiers[i] != 0]
+    total = lost = variance = 0.0
+    for _, _, a in octaves:  # (DoubleStream.sum: Collectors.sumWithCompensation)
+        more = abs(a) - lost
+        now = total + more
+        lost, total = (now - total) - more, now
+        variance += (0.2702247831245211 * abs(a)) * (0.2702247831245211 * abs(a))
+    factor = (total - lost) * 0.3333333333333333 / (math.sqrt(variance) * math.sqrt(2.0)) if octaves else 0.0
+    return [(frequency * by, f32(factor * a), octave, second) for octave, frequency, a in octaves for second, by in ((0, 1.0), (1, INPUT_FACTOR))]
+
+
 def noise_tables(vanilla, programs: dict) -> tuple[list, list, dict, dict]:
     """(noises, their layers, the blended noise's layers by preset, name -> index).
 
     A noise of the registry is the same stack of layers in every preset - what differs is the random
-    source its layers are seeded from - but for the nether's two, which a legacy preset makes its own way."""
-    noises, layers, index = [], [], {}
+    source its layers are seeded from - but for the nether's two, which are made their own way for a density function, and as all
+    others for a surface rule."""
+    noises, layers, index, plain = [], [], {}, {}
     over = programs["overworld"]
     # (Every noise of the registry is named in every preset - but the nether's two, in the legacy ones alone.)
     names = sorted({n for program in programs.values() for n in program.noises if not n.startswith("blended:")})
@@ -147,6 +167,7 @@ def noise_tables(vanilla, programs: dict) -> tuple[list, list, dict, dict]:
                     layers.append((layer["frequency"], layer["amplitude"], octave, second))
             index[name] = len(noises)
             noises.append((name, first, 2 * len(octaves), base, count, 1 + LEGACY_NETHER_NOISES[name]))
+            plain[name] = plain_layers(params)
             continue
         rows = None
         for preset, program in programs.items():
@@ -169,9 +190,15 @@ def noise_tables(vanilla, programs: dict) -> tuple[list, list, dict, dict]:
             if rows is not None and rows != here:
                 die(f"gen_worldgen: noise {name} is other layers in the preset {preset}")
             rows = here
+        if rows != plain_layers(params):
+            die(f"gen_worldgen: noise {name}: plain_layers makes others of its parameters than NormalNoise.create does")
         layers += rows
         index[name] = len(noises)
         noises.append((name, first, 2 * len(octaves), base, count, 0))
+    # (Behind all others, whom nobody but a data pack's surface rule asks for: the nether's two as NormalNoise.create makes them.)
+    for i, (name, *row) in enumerate(noises):
+        noises[i] = (name, *row, len(layers) if name in plain else 0, len(plain.get(name, ())))
+        layers += plain.get(name, ())
     # old_blended_noise (BlendedNoise.createFbmSet): three stacks, their layers made one after the
     # other from one random source - min limit, max limit, main. A preset has one, with its own smear.
     blended = {}
@@ -211,6 +238,15 @@ SAMPLERS = {
     "UnaryFunction$SquareSampler": ("kSquare", {"input": "a"}),
     "UnaryFunction$SqueezeSampler": ("kSqueeze", {"input": "a"}),
     "UnaryFunction$LeakyReLUSampler": ("kLeakyRelu", {"input": "a", "negativeFactor": "f0"}),
+    "UnaryFunction$SqrtSampler": ("kSqrt", {"input": "a"}),
+    "UnaryFunction$ReciprocalSampler": ("kReciprocal", {"input": "a"}),
+    "UnaryFunction$LogSampler": ("kLog", {"input": "a"}),
+    "UnaryFunction$SignSampler": ("kSign", {"input": "a"}),
+    "RoundFunction$IntegerMultipleSampler": ("kRound", {"type": "round", "input": "a"}),
+    "RoundFunction$Sampler": ("kRoundTo", {"type": "round", "input": "a", "multiple": "b"}),
+    "PowFunction$Sampler": ("kPow", {"base": "a", "exponent": "b"}),
+    "PowFunction$ConstBaseSampler": ("kPowConstBase", {"base": "d0", "exponent": "a"}),
+    "PowFunction$ConstExponentSampler": ("kPowConstExponent", {"base": "a", "exponent": "d0"}),
     "ClampFunction$Sampler": ("kClamp", {"input": "a", "min": "f0", "max": "f1"}),
     "RangeChoiceFunction$Sampler": ("kRangeChoice", {"input": "a", "whenInRange": "b", "whenOutOfRange": "c",
                                                      "minInclusive": "f0", "maxExclusive": "f1"}),
@@ -218,12 +254,21 @@ SAMPLERS = {
                                                                "whenInRange": "f2", "whenOutOfRange": "f3"}),
     "LerpFunction$Sampler": ("kLerp", {"alpha": "a", "first": "b", "second": "c"}),
     "LerpFunction$ConstFirstSampler": ("kLerpConstFirst", {"alpha": "a", "first": "f0", "second": "b"}),
+    "LerpFunction$ConstSecondSampler": ("kLerpConstSecond", {"alpha": "a", "first": "b", "second": "f0"}),
+    "SliceFunction$XSampler": ("kSliceX", {"input": "a", "x": "i0"}),
+    "SliceFunction$ZSampler": ("kSliceZ", {"input": "a", "z": "i0"}),
     "SliceFunction$YSampler": ("kSliceY", {"input": "a", "y": "i0"}),
     "SliceFunction$XzSampler": ("kSliceXz", {"input": "a", "x": "i0", "z": "i1"}),
     "GradientFunction$ClampedSampler": ("kGradient", {"axis": "axis", "fromCoordinate": "i0", "minCoordinate": "i1", "maxCoordinate": "i2",
                                                       "fromValue": "f0", "coordinateFactor": "f1"}),
+    "GradientFunction$RepeatSampler": ("kGradientRepeat", {"axis": "axis", "fromCoordinate": "i0", "coordinateRange": "i1",
+                                                           "fromValue": "f0", "coordinateFactor": "f1"}),
+    "GradientFunction$MirroredRepeatSampler": ("kGradientMirror", {"axis": "axis", "fromCoordinate": "i0", "coordinateRange": "i1",
+                                                                   "fromValue": "f0", "coordinateFactor": "f1"}),
     "NoiseFunction$Sampler": ("kNoise", {"noise": "noise", "xzScale": "d0", "yScale": "d1"}),
     "NoiseFunction$ShiftedXzSampler": ("kShiftedXzNoise", {"shiftX": "a", "shiftZ": "b", "noise": "noise", "xzScale": "d0", "yScale": "d1"}),
+    "NoiseFunction$ShiftedXyzSampler": ("kShiftedXyzNoise", {"shiftX": "a", "shiftZ": "b", "shiftY": "c", "noise": "noise",
+                                                             "xzScale": "d0", "yScale": "d1"}),
     "ShiftNoiseFunction$ShiftB$1": ("kShiftB", {"val$noise": "noise"}),
     "InterpolatedFunction$Sampler": ("kInterpolated", {"input": "a", "cellSizeXz": "i0", "cellSizeY": "i1",
                                                        "cellSizeXzInv": "f0", "cellSizeYInv": "f1"}),
@@ -232,6 +277,8 @@ SAMPLERS = {
     "CachingDensitySampler": ("kCache", {"input": "a", "id": "i0"}),
     "ContextBoundSampler": ("kContextBound", {"fallbackSampler": "a", "key": "key"}),
     "IntervalSelectFunction$Sampler": ("kIntervalSelect", {"input": "a", "thresholds": "thresholds", "samplers": "samplers"}),
+    "IntervalSelectFunction$SingleThresholdSampler": ("kIntervalSelect", {"input": "a", "threshold": "threshold", "ifBelow": "either",
+                                                                          "ifAbove": "either"}),
     "SplineFunction$Sampler": ("kSpline", {"sampler": "spline", "coordinateCount": "count"}),
     "DistanceToPointFunction$Sampler": ("kDistanceToPoint", {"x": "i0", "y": "i1", "z": "i2", "metric": "metric"}),
     "EndIslandFunction$Sampler": ("kEndIslands", {"islandNoise": "simplex"}),
@@ -239,6 +286,9 @@ SAMPLERS = {
 OPS = sorted({op for op, _ in SAMPLERS.values()})
 CONTEXT_KEYS = {"minecraft:blender/alpha": 0, "minecraft:blender/offset": 1, "minecraft:beardifier": 2}
 AXES = {"X": 0, "Y": 1, "Z": 2}
+# (Function::Round and Function::Metric of worldgen/functions.hpp, which are the ordinals of vanilla's enums.)
+ROUNDINGS = {"FLOOR": 0, "ROUND": 1, "CEIL": 2, "TRUNCATE": 3}
+METRICS = {"EUCLIDEAN": 0, "EUCLIDEAN_SQUARED": 1, "MANHATTAN": 2, "CHEBYSHEV": 3}
 
 
 class ProgramTables:
@@ -253,11 +303,12 @@ class ProgramTables:
         self.coordinates: list[int] = []     # splines: the samplers of their coordinates
         self.splines: list[tuple] = []       # (coordinate, first point, points)
         self.points: list[tuple] = []        # (location, derivative, value, child spline or -1)
-        self.cells = 0
+        self.caches: dict[str, int] = {}     # preset -> CachingDensitySampler ids of its samplers are 0 .. that - 1
 
     def add(self, program: Program) -> list[tuple[str, int]]:
         """The samplers of one preset's program, after those there are: its roots, by name."""
         self.p, self.index = program, {}
+        self.caches[program.preset] = 0
         return [(name, self.sampler(ref)) for name, ref in program.roots.items()]
 
     def noise(self, ref) -> int:
@@ -303,8 +354,16 @@ class ProgramTables:
                 out["list"] = len(self.select)   # (its samplers may hold selects of their own)
                 self.select += chosen
                 self.thresholds += v + [0.0]     # one a sampler: the last has none
-            elif slot == "samplers":
+            elif slot == "threshold":
+                # (IntervalSelectFunction.compileSampler: a sampler of its own for one threshold, which asks and answers as the other.)
+                chosen = [self.sampler(node["ifBelow"]), self.sampler(node["ifAbove"])]
+                out["list"], out["count"] = len(self.select), 2
+                self.select += chosen
+                self.thresholds += [v, 0.0]
+            elif slot in ("samplers", "either"):
                 pass
+            elif slot == "round":
+                out["axis"] = ROUNDINGS[v]
             elif slot == "spline":
                 # CubicSpline.asSampler: an anonymous class around the spline's top.
                 top = self.p.need(self.p.node(v), "CubicSpline$1", "val$multipoint")
@@ -317,14 +376,13 @@ class ProgramTables:
             elif slot == "count":
                 out["count"] = v
             elif slot == "metric":
-                if v != "EUCLIDEAN":
-                    die(f"gen_worldgen: a distance to a point by the metric {v}: src/worldgen has the euclidean one")
+                out["axis"] = METRICS[v]
             elif slot == "simplex":
                 self.p.need(self.p.node(v), "SimplexNoise", "perms", "offsetX", "offsetY", "offsetZ")
             else:
                 out[slot] = v
         if op == "kCache":
-            self.cells = max(self.cells, out["i0"] + 1)
+            self.caches[self.p.preset] = max(self.caches[self.p.preset], out["i0"] + 1)
         self.index[at] = len(self.nodes)
         self.nodes.append(out)
         return self.index[at]
@@ -365,7 +423,7 @@ enum class Op : u8 {
     out.append("""};
 struct Node {
     Op op;
-    u8 axis;          // a gradient's: 0 x, 1 y, 2 z
+    u8 axis;          // a gradient's: 0 x, 1 y, 2 z; a rounding's kind, a distance's metric (Function::Round, Function::Metric)
     u16 a, b, c;      // the samplers it reads
     u16 noise;        // kNoises[noise], or - from kBlendedNoise on - old_blended_noise's min limit, max limit, main
     u16 list, count;  // an interval select's samplers (kSelect) and thresholds; a spline's top (kSplines), its coordinates
@@ -383,7 +441,6 @@ struct SplinePoint {
     i32 spline;  // -1: `value`
 };
 """)
-    out.append(f"\ninline constexpr u32 kCacheCells = {t.cells};  // CachingDensitySampler ids are 0..kCacheCells-1, in each preset\n")
     out.append("// What a kContextBound node is bound to (its i0): a ContextKey. Nothing blends in a world that is\n"
                "// all new; the beardifier is what a chunk's structures add to its density (worldgen/beard.hpp).\n"
                "inline constexpr i32 " + ", ".join(f"kContext{''.join(w.capitalize() for w in re.split('[/_]', key.removeprefix('minecraft:')))} = {i}"
@@ -577,6 +634,14 @@ def emit_presets(vanilla, blocks: Blocks, settings: dict, rows: dict, biomes: di
 enum class BiomeSource : u8 {
     kMultiNoise,  // MultiNoiseBiomeSource: the nearest of a list by climate (kClimate from `climate_root`)
     kTheEnd,      // TheEndBiomeSource: five biomes by how far out and how high the islands are
+    kFixed,       // FixedBiomeSource: kBiomeSquares[first_square] everywhere
+    kCheckerboard,  // CheckerboardColumnBiomeSource: kBiomeSquares[first_square ..], `squares` of them by turns, tile by tile
+};
+struct Aquifers {  // Aquifer.Config
+    u16 barrier, floodedness, spread, lava, exclusion, surface_level;
+};
+struct Spawn {  // kSpawnPoints[first ..], `points` of them; the parameters of the first of them begin at kSpawnParameters[parameter]
+    u32 first, points, parameter;
 };
 struct Preset {
     std::string_view name;       // "nether": noise_settings/nether.json
@@ -596,6 +661,16 @@ struct Preset {
     u16 first_carver, carvers;  // kCarvers[first_carver ..]: what every biome of it names, in the order a chunk runs them
     u16 blended_layers;   // kBlendedLayers[blended_layers ..]: its old_blended_noise
     base::BitView biomes;  // BiomeSource.possibleBiomes
+    // What else its functions need of a world: so many caches (a kCache's i0 is below that), so many kinds of old_blended_noise, a set
+    // of three stacks each; and who asks for the nether's two noises (Noise::legacy_nether): 1: its functions, 2: its material rule.
+    u16 caches, blended_sets;
+    u8 nether_noises;
+    Aquifers aquifer;     // nodes of the program; without aquifers: nothing
+    u16 first_vein, veins;  // kOreVeins[first_vein ..]: what its material rule names, in the order it does
+    Spawn spawn;
+    u32 first_square;  // of a source that is one of the last two; a tile is 2^square_shift cells of four blocks wide
+    u16 squares;
+    u8 square_shift;
 };
 namespace preset {
 """]
@@ -640,9 +715,12 @@ namespace preset {
                    f'     {str(bool(st["legacy_random_source"])).lower()}, {str("aquifers" in st).lower()}, {str(not st["disable_mob_generation"]).lower()}, '
                    f'BiomeSource::{biome_source}, {row["climate_root"] or 0},\n'
                    f'     {r["temperature"]}, {r["vegetation"]}, {r["continents"]}, {r["erosion"]}, {r["depth"]}, {r["ridges"]}, {r["chunkSurfaceLevel"]}, {r["finalDensity"]},\n'
-                   f'     {row["material_root"]}, {row["first_carver"]}, {row["carvers"]}, {row["blended_layers"]}, {sets.view(bits)}}},\n')
+                   f'     {row["material_root"]}, {row["first_carver"]}, {row["carvers"]}, {row["blended_layers"]}, {sets.view(bits)}'
+                   f',\n     {row["caches"]}, 1, {row["nether_noises"]}, {{{", ".join(map(str, row["aquifer"]))}}}, '
+                   f'{row["veins"][0]}, {row["veins"][1]}, {{{", ".join(map(str, row["spawn"]))}}}, 0, 0, 0}},\n')
     out.append("};\n")
     out[sets_at] = sets.table()
+    out.append("// (None of the jar's own worlds has its biomes so.)\ninline constexpr u16 kBiomeSquares[1] = {0};\n")
     out.append(f"// The tallest dimension a preset makes: what a thread's arrays of a chunk are sized for.\n"
                f"inline constexpr i32 kMaxLevelHeight = {max(heights)};\n")
     return "".join(out)
@@ -827,38 +905,43 @@ struct Carver {
 """ + f"inline constexpr Carver kCarvers[{len(t.rows)}] = {{\n" + "".join(t.rows) + "};\n"
 
 
-def emit_spawn(settings: dict, roots: dict) -> str:
-    """noise_settings' spawn_target: the climates a world's origin is looked for in (SpawnTargetPoint)."""
-    points, rows = [], []
-    for i, point in enumerate(settings.get("spawn_target", [])):
-        points.append(len(point))
-        for function, span in point.items():
-            node = roots.get(f"spawn/{i}/{function}")
-            if node is None:
-                die(f"gen_worldgen: the spawn target's {function} is no root of the compiled program")
-            lo, hi = (span, span) if isinstance(span, (int, float)) else span
-            # Climate.Parameter.span: quantizeCoord of each end - (long) (v * 10000.0f)
-            rows.append(f"    {{{node}, {int(f32(f32(lo) * 10000.0))}, {int(f32(f32(hi) * 10000.0))}}},  // {i}: {function} {lo} .. {hi}\n")
-    if not points:
+def emit_spawn(settings: dict, roots: dict) -> tuple[str, dict]:
+    """noise_settings' spawn_target of every preset: the climates a world's origin is looked for in (SpawnTargetPoint). (The tables, and
+    of each preset where its points begin, how many they are, and where their parameters begin.)"""
+    points, rows, first = [], [], {}
+    for preset in PRESETS:
+        target = settings[preset].get("spawn_target", [])
+        first[preset] = (len(points), len(target), len(rows))
+        for i, point in enumerate(target):
+            points.append(len(point))
+            for function, span in point.items():
+                node = dict(roots[preset]).get(f"spawn/{i}/{function}")
+                if node is None:
+                    die(f"gen_worldgen: the spawn target's {function} is no root of the compiled program")
+                lo, hi = (span, span) if isinstance(span, (int, float)) else span
+                # Climate.Parameter.span: quantizeCoord of each end - (long) (v * 10000.0f)
+                rows.append(f"    {{{node}, {int(f32(f32(lo) * 10000.0))}, {int(f32(f32(hi) * 10000.0))}}},  // {i}: {function} {lo} .. {hi}\n")
+    if not first["overworld"][1]:
         die("gen_worldgen: the overworld has no spawn target: its origin would be the chunk at 0, 0, and src/worldgen looks for one")
     return f"""
 // ---------------------------------------------------------------------------------------------
 // noise_settings' spawn_target: where a world's origin is looked for (NoiseSpawnFinder) - points,
 // each a few functions of the climate with the span their value should lie in, as the climate
-// counts (Climate.quantizeCoord).
+// counts (Climate.quantizeCoord). A preset's: Preset::spawn.
 struct SpawnParameter {{
     u16 node;
     i64 min, max;
 }};
-inline constexpr u8 kSpawnPoints[{len(points)}] = {{{', '.join(map(str, points))}}};  // how many parameters a point has
+inline constexpr u16 kSpawnPoints[{len(points)}] = {{{', '.join(map(str, points))}}};  // how many parameters a point has
 inline constexpr SpawnParameter kSpawnParameters[{len(rows)}] = {{
 {''.join(rows)}}};
-"""
+""", first
 
 
 RULE_OPS = ["kSequence", "kCondition", "kBlock", "kBandlands", "kOreVein"]
 CONDITION_OPS = ["kBiome", "kNoiseThreshold", "kVerticalGradient", "kYAbove", "kWater", "kSteep", "kNot", "kHole",
-                 "kAbovePreliminarySurface", "kStoneDepth"]
+                 "kAbovePreliminarySurface", "kStoneDepth",
+                 "kTemperature"]  # (which none of the jar's rules asks: TemperatureCondition)
 
 
 class MaterialTables:
@@ -875,13 +958,17 @@ class MaterialTables:
         self.conditions: list[dict] = []
         self.biomes: list[int] = []         # the biomes of the biome conditions
         self.veins: list[tuple] = []
+        self.veins_of: list[tuple[int, int]] = []  # of each preset, where its veins begin and how many they are
         self.randoms: list[str] = []        # the names vertical gradients draw by
 
     def add(self, settings: dict, roots: dict) -> int:
         """The rule of one preset - `roots`: the named functions of its program - and where it begins."""
         self.roots = roots
         self.min_y, self.height = settings["noise"]["min_y"], settings["noise"]["height"]
-        return self.rule(settings["material_rule"])
+        first = len(self.veins)
+        root = self.rule(settings["material_rule"])
+        self.veins_of.append((first, len(self.veins) - first))
+        return root
 
     def load(self, kind: str, name: str):
         path = f"data/minecraft/worldgen/{kind}/{name.split(':', 1)[1]}.json"
@@ -1127,10 +1214,13 @@ struct Noise {
     i8 base_octave;   // NormalNoise.Parameters
     u8 octave_count;
     // 0: made by NormalNoise.create from the world's source, in every preset. Else one of the nether's
-    // two, which only a preset of the legacy source makes (RandomState's CompileContext.createNoiseSampler):
-    // NormalNoise.createForLegacyNetherBiome from LegacyRandomSource(seed + legacy_nether - 1) - its layers
-    // are that method's, a stack and then the same a little faster.
+    // two, which a density function samples as they were made once, whatever the world's source is (RandomState's
+    // CompileContext.createNoiseSampler): NormalNoise.createForLegacyNetherBiome from
+    // LegacyRandomSource(seed + legacy_nether - 1) - its layers are that method's, a stack and then the same a little faster.
+    // They are made where a preset says that its functions ask for them (Preset::nether_noises).
     u8 legacy_nether;
+    // ...of which a surface rule asks for what NormalNoise.create makes (RandomState.getOrCreateNoise): those layers.
+    u16 plain_layer, plain_layers;
 };
 // A layer of old_blended_noise: a SmearedPerlinNoise.
 struct BlendedLayer {
@@ -1152,9 +1242,9 @@ struct BlendedLayer {
         out.append(f"    {{{cdouble(frequency)}, {cfloat(amplitude)}, {octave}, {second}}},\n")
     out.append("};\n")
     out.append(f"\ninline constexpr Noise kNoises[{len(noises)}] = {{\n")
-    for name, first, count, base, octave_count, legacy in noises:
+    for name, first, count, base, octave_count, legacy, plain_first, plain_count in noises:
         a, b = md5_seed(name)
-        out.append(f'    {{"{name}", {{{chex(a)}, {chex(b)}}}, {first}, {count}, {base}, {octave_count}, {legacy}}},\n')
+        out.append(f'    {{"{name}", {{{chex(a)}, {chex(b)}}}, {first}, {count}, {base}, {octave_count}, {legacy}, {plain_first}, {plain_count}}},\n')
     out.append("};\n\nnamespace noise {\n")
     for i, row in enumerate(noises):
         out.append(f"inline constexpr u32 {ident(row[0])} = {i};\n")
@@ -1191,13 +1281,16 @@ inline constexpr BlendedLayer kBlendedLayers[{sum(len(v) for v in blended.values
             die(f"gen_worldgen: the leaves of {name}'s climate tree are not the biomes its source can give")
     carvers = CarverTables()
     rows = {}
-    for name in PRESETS:
+    spawn_text, spawns = emit_spawn(settings, roots)
+    for i, name in enumerate(PRESETS):
         first_carver, carver_count = carvers.add(vanilla, name, biomes[name], settings[name])
         router = {key.removeprefix("router/"): node for key, node in roots[name] if key.startswith("router/")}
         rows[name] = {"router": router, "material_root": material_roots[name], "first_carver": first_carver, "carvers": carver_count,
-                      "climate_root": climate_roots.get(name), "blended_layers": blended_first[name]}
+                      "climate_root": climate_roots.get(name), "blended_layers": blended_first[name], "caches": tables.caches[name],
+                      "veins": material.veins_of[i], "spawn": spawns[name], "nether_noises": int(name == "nether"),
+                      "aquifer": [dict(roots[name]).get(f"aquifer/{f}", 0) for f in AQUIFER]}
     out.append(emit_carvers(carvers))
-    out.append(emit_spawn(settings["overworld"], dict(roots["overworld"])))
+    out.append(spawn_text)
     out.append(emit_presets(vanilla, blocks, settings, rows, biomes))
     out.append("\n}  // namespace proto::gen::worldgen\n")
     features = gen_features.emit(hdr, version, vanilla, blocks, list(PRESETS), gen_structures.needs(version))

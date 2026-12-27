@@ -168,9 +168,9 @@ class ZoomedBiomes {
 };
 
 // NoiseSpawnFinder.findSpawnPosition: the block a world begins at - where, within two thousand
-// blocks of 0, 0, the climate is nearest to what the overworld's settings ask of a place to begin
-// (land, and no river), nearer the middle being better. `sampler` is the overworld's, begun anew.
-void spawn_origin(Sampler& sampler, i32& x, i32& z);
+// blocks of 0, 0, the climate is nearest to what the preset asks of a place to begin (the overworld's: land, and no river),
+// nearer the middle being better. 0, 0 where it asks for nothing (ChunkGenerator.getOrigin). `sampler`: the world's, begun anew.
+void spawn_origin(Sampler& sampler, const proto::gen::worldgen::Preset& preset, i32& x, i32& z);
 
 // The biomes the carvers go by (BiomeSource.createUncachedResolver): not the cells a chunk was
 // filled with, but the climate asked again at the cell, a function at a time and by value.

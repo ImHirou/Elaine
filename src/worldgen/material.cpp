@@ -37,8 +37,6 @@ bool is_water(u16 state) { return world::block_of(state) == world::block_of(kWat
 double map(double value, double from_min, double from_max, double to_min, double to_max) {
     return lerp((value - from_min) / (from_max - from_min), to_min, to_max);
 }
-// Math.round(float)
-i32 java_round(float v) { return static_cast<i32>(std::floor(static_cast<double>(v) + 0.5)); }
 
 // Biome's own noises (Biome.TEMPERATURE_NOISE, FROZEN_TEMPERATURE_NOISE, BIOME_INFO_NOISE): the
 // same in every world.
@@ -565,6 +563,8 @@ struct Context {
                     c.i1 == 0 ? 0 : static_cast<i32>(map(surface_secondary(), -1.0, 1.0, 0.0, static_cast<double>(c.i1)));
                 return stone <= 1 + c.i0 + depth + secondary_depth;
             }
+            // TemperatureCondition: "biome.coldEnoughToSnow(blockPos, seaLevel)"
+            case ConditionOp::kTemperature: return !warm_enough_to_rain(block_biome(), x, y, z, world.sea_level());
             case ConditionOp::kNot: break;
         }
         return false;
