@@ -1,0 +1,61 @@
+{
+  "description": "does_explode",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "mainhand"
+  ],
+  "effects": {
+    "minecraft:post_attack": [
+      {
+        "enchanted": "attacker",
+        "affected": "victim",
+        "effect": {
+          "type": "minecraft:explode",
+          "attribute_to_user": false,
+          "damage_type": "probe_enchant:never",
+          "knockback_multiplier": 0.5,
+          "offset": [
+            0,
+            0.5,
+            0
+          ],
+          "radius": 2,
+          "block_interaction": "block",
+          "small_particle": {
+            "type": "minecraft:flame"
+          },
+          "large_particle": {
+            "type": "minecraft:dust",
+            "color": [
+              1,
+              0,
+              0
+            ],
+            "scale": 1.5
+          },
+          "block_particles": [
+            {
+              "weight": 1,
+              "particle": {
+                "type": "minecraft:flame"
+              },
+              "speed": 0.5
+            }
+          ],
+          "sound": "minecraft:block.bell.use"
+        }
+      }
+    ]
+  }
+}

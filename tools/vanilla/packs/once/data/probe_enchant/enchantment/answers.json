@@ -1,0 +1,48 @@
+{
+  "description": "answers",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "any"
+  ],
+  "effects": {
+    "minecraft:post_attack": [
+      {
+        "enchanted": "victim",
+        "affected": "attacker",
+        "effect": {
+          "type": "minecraft:damage_entity",
+          "min_damage": 3,
+          "max_damage": 3,
+          "damage_type": "probe_enchant:answer"
+        }
+      },
+      {
+        "enchanted": "victim",
+        "affected": "victim",
+        "effect": {
+          "type": "minecraft:change_item_damage",
+          "amount": 10
+        }
+      },
+      {
+        "enchanted": "attacker",
+        "affected": "damaging_entity",
+        "effect": {
+          "type": "minecraft:run_function",
+          "function": "probe_enchant:dealt"
+        }
+      }
+    ]
+  }
+}

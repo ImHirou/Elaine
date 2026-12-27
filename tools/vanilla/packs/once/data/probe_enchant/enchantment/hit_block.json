@@ -1,0 +1,54 @@
+{
+  "description": "hit_block",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "any"
+  ],
+  "effects": {
+    "minecraft:hit_block": [
+      {
+        "effect": {
+          "type": "minecraft:set_block_properties",
+          "properties": {
+            "lit": "true"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:match_block",
+          "blocks": "minecraft:redstone_lamp"
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            0,
+            1,
+            0
+          ],
+          "block_state": {
+            "type": "minecraft:simple",
+            "state": {
+              "id": "minecraft:gold_block"
+            }
+          }
+        },
+        "requirements": {
+          "type": "minecraft:match_block",
+          "blocks": "minecraft:stone"
+        }
+      }
+    ]
+  }
+}

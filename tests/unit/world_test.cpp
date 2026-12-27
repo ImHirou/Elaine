@@ -1554,6 +1554,30 @@ TEST(Collide, WhatCameThroughAPortalLeavesItStanding) {
     EXPECT_TRUE(reached(BlastRule::kSparesPortals, 8, -61, 9));
 }
 
+// SimpleExplosionDamageCalculator with the immune blocks of an enchantment of a data pack's: those hold up any ray, and no other
+// block does - what a wind charge has of the jar's list, here of another.
+TEST(Collide, ABlastWithAListIsStoppedByWhatIsOnIt) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    ASSERT_TRUE(dim.set_block(9, -60, 8, static_cast<BlockState>(blk::kObsidian)));
+    ASSERT_TRUE(dim.set_block(7, -60, 8, static_cast<BlockState>(blk::kGlass)));
+    float strengths[kBlastRays];
+    for (float& s : strengths) s = 0.5f;
+    BlastScratch scratch;
+    std::vector<BlockAt> out;
+    std::vector<u64> immune(block_of(static_cast<BlockState>(blk::kGlass)) / 64 + 1);  // (no longer than its last block needs)
+    immune.back() = 1ull << (block_of(static_cast<BlockState>(blk::kGlass)) % 64);
+    blast_positions(dim, 8.5, -59.5, 8.5, 4.0f, strengths, scratch, out, BlastRule::kListed, immune);
+    const auto reached = [&](i32 x, i32 y, i32 z) {
+        return std::any_of(out.begin(), out.end(), [&](const BlockAt& b) { return b.x == x && b.y == y && b.z == z; });
+    };
+    EXPECT_TRUE(reached(9, -60, 8));
+    EXPECT_FALSE(reached(7, -60, 8));
+    EXPECT_FALSE(reached(6, -60, 8));
+    EXPECT_TRUE(reached(8, -64, 8));  // (bedrock is on no list)
+}
+
 TEST(Collide, APrimedCartOfTntLeavesRailsAndWhatIsUnderThem) {
     FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
     Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);

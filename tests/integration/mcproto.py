@@ -2947,11 +2947,17 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "explode":
         e = {"center": (r.f64(), r.f64(), r.f64()), "radius": r.f32(), "blocks": r.i32()}
         e["knockback"] = (r.f64(), r.f64(), r.f64()) if r.bool() else None
-        e["particle"] = r.varint()
+        # (ParticleTypes.STREAM_CODEC, with the options of its type behind the id: `options`, where it has any. The sound: a holder, the id
+        # and one, or nought and the event written out.)
+        def particle() -> int:
+            which = r.varint()
+            if PARTICLE_NAMES[which] in PARTICLE_OPTIONS:
+                e.setdefault("options", []).append((PARTICLE_NAMES[which], PARTICLE_OPTIONS[PARTICLE_NAMES[which]](r)))
+            return which
+        e["particle"] = particle()
         holder = r.varint()
-        assert holder != 0, "an inline sound event"
-        e["sound"] = holder - 1
-        e["block_particles"] = [(r.varint(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
+        e["sound"] = holder - 1 if holder else (r.str(), r.f32() if r.bool() else None)
+        e["block_particles"] = [(particle(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
         e["play_sound"] = r.bool()
         self.explosions.append(e)
     elif name == "debug/event":
