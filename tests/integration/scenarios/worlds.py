@@ -270,23 +270,23 @@ def worlds_what_grows_and_stands_on_layers():
 @test()
 def worlds_a_mineshaft_of_a_flat_world_lies_over_nought():
     """StructurePiecesBuilder.moveBelowSeaLevel counts from ChunkGenerator.getMinY, and FlatLevelSource's is nought wherever its world begins: a mineshaft
-    that is placed in a flat world hangs in the air, its lowest block two over nought, and not in the ground at -62. A height that is drawn is counted from there too
-    (WorldGenerationContext)."""
+    that is placed in a flat world hangs in the air, its lowest block two over nought, and does not lie in the ground at -62."""
+    B = mc.BLOCK
     with _PacksWorld() as w:
-        a, _ = _worlds_join(w)
-        got: dict = {}
-        mark = len(a.chat)
-        a.send("chat_command", mc.mc_str("place structure minecraft:mineshaft 8 -60 8"))
-        for _ in range(400):
-            got.update(collect(a, ticks=1))
-            if len(a.chat) > mark:
-                break
-        got.update(collect(a, ticks=2))
-        (said,) = a.said(mark)
-        assert said["translate"] == "commands.place.structure.success", said
-        wood = [y for (_, y, _), state in got.items() if state in (mc.BLOCK["kOakPlanks"], mc.BLOCK["kOakFence"])]
-        assert len(wood) > 20 and min(wood) >= 2 and max(wood) < 80, (len(wood), min(wood, default=None), max(wood, default=None))
+        a, _ = _worlds_join(w, level_seed=20261123)
+        assert said_one(a, "forceload add -112 -112 127 127")["translate"] == "commands.forceload.added.multiple"
+        ends = time.monotonic() + 45                    # (a mineshaft stands in chunks that are there, or not at all)
+        while any(run_command(a, f"execute if loaded {x} 0 {z}")["said"] != [tr("commands.execute.conditional.pass")] for x in (-112, 127) for z in (-112, 127)):
+            assert time.monotonic() < ends, "the chunks that were forced never came"
+        said = _structures_told(a, "place structure minecraft:mineshaft 8 -60 8")
+        assert said.get("translate") == "commands.place.structure.success", said
+        collect(a, ticks=3)
+        # (Where there is no ground over it a mineshaft is nothing but its hollow: StructurePiece.isInterior asks for some.)
+        hollow = {y for x in range(-24, 40, 2) for z in range(-24, 40) for y in range(-64, 24) if a.block_at((x, y, z)) == B["kCaveAir"]}
+        assert hollow and min(hollow) == 2 and max(hollow) > 8, sorted(hollow)
         a.close()
+
+
 @test()
 def worlds_who_is_elsewhere_is_told_where_the_world_begins(srv: Server):
     """A flat world says nowhere where it begins: whoever comes into the nether or the end is told the place over the overworld's layers, as those who are there, and
