@@ -1436,6 +1436,18 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.be32(std::bit_cast<u32>(speed));
             return kOk;
         }
+        case component::kAttackAnimation:
+        case component::kInteractAnimation: {  // (SwingAnimation.DEFAULT)
+            u32 how = proto::gen::swing_animation::kDefaultType;
+            i32 ticks;
+            const Tag said = t.type == nbt::kCompound ? t.get("type") : Tag{};
+            if (t.type != nbt::kCompound || (said && !as_enum(said, kSwings, how)) ||
+                !optional(t, "duration", ticks, i32{proto::gen::swing_animation::kDefaultTicks}, as_int))
+                return kBad;
+            out.varint(how);
+            out.varint(static_cast<u32>(ticks));
+            return kOk;
+        }
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -2068,6 +2080,14 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             if (in.u8v()) w.put_byte("can_sprint", 1);
             if (!in.u8v()) w.put_byte("interact_vibrations", 0);
             put_unless(w, "speed_multiplier", in.f32(), 0.2f);
+            w.end_compound();
+            break;
+        case component::kAttackAnimation:
+        case component::kInteractAnimation:
+            w.begin_compound(name);
+            if (const u32 how = in.varint(); how != proto::gen::swing_animation::kDefaultType) w.put_string("type", kSwings[how]);
+            if (const u32 ticks = in.varint(); ticks != proto::gen::swing_animation::kDefaultTicks)
+                w.put_int("duration", static_cast<i32>(ticks));
             w.end_compound();
             break;
         case component::kWeapon:

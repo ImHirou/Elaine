@@ -649,6 +649,12 @@ def acting_cases() -> list[tuple]:
     add("use effects", "kUseEffects", b"\x01\x00" + f32(1.0))
     add("use effects: what a stick says anyway", "kUseEffects", b"\x00\x01" + f32(0.2))
     add("use effects: too fast", "kUseEffects", b"\x00\x01" + f32(1.5))
+    # ---- attack_animation, interact_animation: how the arm goes, for how many ticks
+    for name in ("Attack", "Interact"):
+        add(f"{name.lower()} animation", f"k{name}Animation", varint(2) + varint(20))
+        add(f"{name.lower()} animation: what it is anyway", f"k{name}Animation", varint(1) + varint(6))
+        add(f"{name.lower()} animation: none there is", f"k{name}Animation", varint(7) + varint(3))
+        add(f"{name.lower()} animation: backwards", f"k{name}Animation", varint(1) + varint(0xFFFFFFFF))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

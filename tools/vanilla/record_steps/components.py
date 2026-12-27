@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung"}
 
 
 class Bench:
@@ -710,8 +710,45 @@ def hidden(p) -> list:
     return out
 
 
+def swung(p) -> list:
+    out: list = []
+    h = Fight(p)
+    x, y, z = p.at(1, 0, 2)
+    own = "interact_animation={type:stab,duration:9}"
+
+    def arm(do, ticks: int = 3) -> dict:
+        facts = h.fought(do, ticks)
+        return {"A sees": facts["A sees"], "B is told": facts["B is told of B"], "hurt by": facts["hurt by"], "its health": facts["its health"]}
+    for name, what, do in (
+            ("a punch", "stick[attack_animation={type:stab,duration:20}]", lambda: p.b.send("punch")), ("a hit", "stick[attack_animation={type:none,duration:3}]", h.attack),
+            ("a stab", "iron_spear[attack_animation={duration:2}]", h.stab), ("a spear that says none", "iron_spear[!attack_animation]", h.stab),
+            ("a snowball", f"snowball[{own}]", h.use), ("a hat", f"leather_helmet[{own}]", h.use), ("a stone", f"stone[{own}]", lambda: h.use_on((x, y - 1, z))),
+            ("a stone that is eaten", f"stone[{own},consumable={{consume_seconds:0}}]", h.use), ("a bucket", f"water_bucket[{own}]", lambda: h.use(0, 0.0, 60.0)),
+            ("a book", f"written_book[written_book_content={{title:x,author:y,pages:[]}},{own}]", h.use), ("a stick on nothing", f"stick[{own}]", h.use),
+            ("a name", f"name_tag[custom_name=Pig,{own}]", lambda: p.b.send("interact", mc.interact(h.prey())))):
+        h.hold(what)
+        p.run(30)
+        out.append((name, arm(do)))
+    # A hit right behind a use, and one that has rested.
+    for name, first in (("rested", lambda: None), ("behind a stone that is placed", lambda: h.use_on((x + 1, y - 1, z))), ("behind a hat", h.use)):
+        what = "leather_helmet" if "hat" in name else "stone"
+        h.stand()
+        h.hold(what + "[attribute_modifiers=[{type:attack_damage,amount:9,operation:add_value,id:x,slot:mainhand}]] 1")
+        p.run(30)
+
+        def both(f=first) -> None:
+            f()
+            h.attack()
+        out.append((f"a hit, {name}", arm(both)))
+    p.console(f"fill {x - 1} {y} {z - 2} {x + 2} {y + 2} {z + 2} air")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")

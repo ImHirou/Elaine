@@ -711,6 +711,12 @@ Verdict t_use_effects(Reader& in, Out& out) {
     return t_float_range(in, out, 0.0f, 1.0f);
 }
 
+// SwingAnimation.STREAM_CODEC: how the arm goes (SwingAnimationType.BY_ID: ZERO) and for how many ticks (P NON_NEGATIVE_INT).
+Verdict t_swing_animation(Reader& in, Out& out) {
+    t_enum(in, out, static_cast<u32>(std::size(kSwings)));
+    return t_int_range(in, out, 0, INT32_MAX);
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1179,6 +1185,8 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kRepairable: return t_holder_set(in, out, "minecraft:item", proto::gen::item::kCount);
         case component::kMobVisibility: return t_mob_visibility(in, out);
         case component::kUseEffects: return t_use_effects(in, out);
+        case component::kAttackAnimation:
+        case component::kInteractAnimation: return t_swing_animation(in, out);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

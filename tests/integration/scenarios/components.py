@@ -561,3 +561,41 @@ def components_a_quiet_apple(srv: Server):
     apple = "apple[food={nutrition:1,saturation:1,can_always_eat:true}%s]"
     assert heard(apple % "") and not heard(apple % ",use_effects={interact_vibrations:false}") and not heard(apple % ",!use_effects")
     assert not heard("iron_spear") and heard("iron_spear[use_effects={}]")
+
+
+@test(gamemode="survival")
+def components_the_arm_goes_as_the_stack_says(srv: Server):
+    """`attack_animation` and `interact_animation` of a stack's own: Alice sees Bob's arm stab for twenty ticks when he punches with a stick that says
+    so, and go as another says when he throws it, puts it on, places it or shears with it. A hit right behind a use is a weak one, as
+    one behind a hit is."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[attack_animation={type:stab,duration:20}]")
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2])
+    seq = iter(range(1, 100))
+
+    def sees(do) -> list:
+        settle(a, b, ticks=30)
+        mark = len(a.entity_log)
+        do()
+        settle(a, b, ticks=3)
+        return [e[2] for e in a.entity_log[mark:] if e[:2] == ("swing_animation", idb)]
+    own = "interact_animation={type:stab,duration:9}"
+    hold(b, 0)
+    assert sees(lambda: b.send("punch")) == [(0, 2, 20)]
+    for what, do in ((f"snowball[{own}]", lambda: use(b, next(seq), 90.0, 0.0)), (f"leather_helmet[{own}]", lambda: use(b, next(seq), 90.0, 0.0)),
+                     (f"stone[{own}]", lambda: click(b, (x - 2, y - 1, z + 3), 1, seq=next(seq)))):
+        _bob_gets(a, b, what, 1)
+        assert sees(do) == [(0, 2, 9)], what
+    _bob_gets(a, b, "stone", 1)
+    assert sees(lambda: click(b, (x - 2, y - 1, z + 4), 1, seq=next(seq))) == [(0, 1, 6)]
+    # ---- the arm has to rest behind a use
+    lost = []
+    for first in (None, lambda: click(b, (x - 2, y - 1, z + 5), 1, seq=next(seq))):
+        _bob_gets(a, b, "stone[attribute_modifiers=[{type:attack_damage,amount:9,operation:add_value,id:x,slot:mainhand}]]", 2)
+        again(srv, a, b)
+        was = a.entities[pig].data[D_HEALTH][1]
+        if first:
+            first()
+        b.send_together(("attack", varint(pig)), ("punch",))
+        settle(a, b, ticks=4)
+        lost.append(was - a.entities[pig].data[D_HEALTH][1])
+    assert lost[0] == 10.0 and 0 < lost[1] < 5.0, lost

@@ -262,6 +262,8 @@ inline constexpr u32 kPlaySound = 4;
 // BLOCKS_ATTACKS: so many bytes of damage reductions are read, more are no component here. Every hit on whoever holds it up goes
 // through all of them.
 inline constexpr u32 kMostReductionBytes = 8u << 10;
+// SwingAnimationType by its id.
+inline constexpr std::string_view kSwings[] = {"none", "whack", "stab"};
 // The most bytes that the rules of a tool may take in a stack that is kept: whoever digs with one has them compared with every
 // tick (item/tool.cpp). Twenty rules that name every block one by one are within it.
 inline constexpr u32 kMostToolBytes = 64u << 10;

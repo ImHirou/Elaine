@@ -1188,6 +1188,7 @@ class Game {
     void drop_at_feet(u32 pi, ItemStack stack);
     void on_punch(u32 pi);
     bool swing(u32 row, u32 hand, proto::Swing how, bool to_self);
+    void swing_for_use(u32 pi, u32 hand, proto::Swing how, bool to_self);  // ServerPlayer.swingAndResetAttackStrength
     void show_owed_swing(u32 pi);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);

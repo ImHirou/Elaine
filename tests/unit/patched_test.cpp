@@ -1087,4 +1087,32 @@ TEST(PatchedUse, IsHeardOrNot) {
     EXPECT_EQ(of(stack("{id:apple,components:{\"!use_effects\":{}}}")), std::pair(false, false));
 }
 
+// ---------------------------------------------------------------------------- attack_animation, interact_animation
+
+TEST(PatchedSwing, HowTheArmGoes) {
+    for (const u32 type : {comp::kAttackAnimation, comp::kInteractAnimation}) {
+        for (const Bytes& b : {vi(0) + vi(0), vi(1) + vi(6), vi(2) + vi(0x7FFFFFFF)}) expect_kept(type, b, b);
+        expect_kept(type, vi(9) + vi(4), vi(0) + vi(4));  // (ByIdMap ... ZERO)
+        EXPECT_EQ(kept(type, vi(1) + vi(0xFFFFFFFF)).verdict, Verdict::kMalformed);
+        EXPECT_EQ(kept(type, vi(1)).verdict, Verdict::kMalformed);
+        EXPECT_EQ(through(type, "{}"), "{}");
+        EXPECT_EQ(through(type, "{type:whack,duration:6}"), "{}");
+        EXPECT_EQ(through(type, "{type:stab,duration:20}"), "{duration:20,type:\"stab\"}");
+        for (const char* wrong : {"{type:punch}", "{duration:-1}", "{type:\"minecraft:stab\"}", "stab"})
+            EXPECT_EQ(through(type, wrong), "malformed") << wrong;
+        EXPECT_EQ(hash_of(type, "{type:none}"), 0xf55e7c13u);
+    }
+    const proto::Swing usual{}, own{2, 9};
+    EXPECT_EQ(stack("{id:stick,components:{attack_animation:{type:stab,duration:9}}}").attack_swing(), own);
+    EXPECT_EQ(stack("{id:stick,components:{attack_animation:{type:stab,duration:9}}}").interact_swing(), usual);
+    EXPECT_EQ(stack("{id:stick,components:{interact_animation:{type:stab,duration:9}}}").interact_swing(), own);
+    EXPECT_EQ(stack("{id:stick,components:{interact_animation:{type:stab,duration:9}}}").attack_swing(), usual);
+    const proto::Swing spears = ItemStack(it::kIronSpear, 1).attack_swing();
+    EXPECT_NE(spears, usual);
+    EXPECT_EQ(stack("{id:iron_spear,components:{damage:1}}").attack_swing(), spears);
+    EXPECT_EQ(stack("{id:iron_spear,components:{\"!attack_animation\":{}}}").attack_swing(), usual);
+    EXPECT_EQ(ItemStack().attack_swing(), usual);
+    EXPECT_EQ(ItemStack().interact_swing(), usual);
+}
+
 }  // namespace
