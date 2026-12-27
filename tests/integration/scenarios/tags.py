@@ -430,8 +430,8 @@ def tags_of_loot_tables_are_drawn_from(srv: Server):
     run_command(a, "gamemode creative")
     _tags_pack(srv.world, "p", TAGS_CHARTS, **_tags_chest())
     _tags_read(a)
-    assert _loot(a, "loot give @s loot x:chest") == "success.single_with_table 1 map x:chest"
-    assert _loot(a, "loot give @s loot x:all") == "success.single_with_table 1 map x:all"
+    assert _loot(a, "loot give @s loot x:chest") == "success.single 1 map"
+    assert _loot(a, "loot give @s loot x:all") == "success.single 1 map"
     assert _loot(a, "loot give @s loot {pools:[{rolls:1,entries:[{type:loot_table,value:'#x:charts/common'}]}]}") == "success.single 1 map"
     assert _loot(a, "loot give @s loot {pools:[{rolls:1,entries:[{type:loot_table,value:'#x:charts/none'}]}]}").startswith("! ")
     for x in (2, 4):
@@ -446,9 +446,9 @@ def tags_of_loot_tables_are_drawn_from(srv: Server):
     _tags_pack(srv.world, "p", more, **_tags_chest())
     _tags_read(a)
     assert lies_in(2) == ["map"] and lies_in(4) == ["compass"]
-    assert _loot(a, "loot give @s loot x:chest") == "success.multiple_with_table 2 x:chest"
+    assert _loot(a, "loot give @s loot x:chest") == "success.multiple 2"
     # The table names what is not there: nothing of the packs is taken, and all is as it was.
     _tags_pack(srv.world, "p", {"x:loot_table/charts/rare": []}, **_tags_chest())
     said = _packs_ask(a, "reload", "datapack list available", answers=3)
     assert "commands.reload.failure" in json.dumps(said), said
-    assert _loot(a, "loot give @s loot x:all") == "success.single_with_table 1 compass x:all"
+    assert _loot(a, "loot give @s loot x:all") == "success.single 1 compass"
