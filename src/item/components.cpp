@@ -186,7 +186,7 @@ Verdict t_holder_reference(Reader& in, Out& out, u32 registry) {
 
 // What stands from `behind` on is less than the count at `at` says, for some of it was gone: it is `n`.
 void count_again(Out& out, u32 at, u32 behind, u32 n) {
-    u8 count[proto::kVarIntMaxBytes];
+    u8 count[16];  // (put_varint stores eight bytes, whatever the number's length)
     const u32 len = static_cast<u32>(proto::put_varint(count, n) - count);
     std::memmove(out.b.data + at + len, out.b.data + behind, out.b.len - behind);
     std::memcpy(out.b.data + at, count, len);
