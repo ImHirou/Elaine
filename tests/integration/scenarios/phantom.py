@@ -269,8 +269,9 @@ def phantom_time_since_rest_is_kept():
 @test(heavy=True)
 def phantom_comes_for_who_does_not_sleep():
     """PhantomSpawner: once in one to two minutes of a night the phantoms come over a player who has not slept for three days, one to
-    four of them on hard, twenty blocks up and more - and not over one who has slept, nor where the rule spawn_phantoms says no."""
-    world = tempfile.mkdtemp(prefix="world-phantoms-")
+    four of them on hard, twenty blocks up and more - and not over one who has slept, nor where the rule spawn_phantoms says no.
+    (In mushroom fields, which they do not ask about: no other monster comes there, and a night of the plains was full of them.)"""
+    world = flat_world_of("mushroom_fields")
     srv = None
     try:
         srv = Server(EXE, world=world)
