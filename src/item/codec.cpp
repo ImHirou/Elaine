@@ -276,6 +276,7 @@ u32 registry_of(u32 type) {
         case component::kCatVariant: return reg::cat_variant::kRegistry;
         case component::kCatSoundVariant: return reg::cat_sound_variant::kRegistry;
         case component::kProvidesPotteryPattern: return reg::decorated_pot_pattern::kRegistry;
+        case component::kDamageType: return reg::damage_type::kRegistry;
         default: return kNoRegistry;
     }
 }
@@ -1063,9 +1064,7 @@ void consume_effects_to(Reader& in, nbt::Writer& w, std::string_view name) {
 
 // An optional sound of a record (SoundEvent.CODEC.optionalFieldOf(key)), and back.
 Verdict optional_sound_from(Tag record, std::string_view key, Out& out) {
-    const Tag t = record.get(key);
-    out.u8v(static_cast<bool>(t));
-    return t ? sound_from(t, out) : kOk;
+    return maybe(record.get(key), out, [](Tag t, Out& to) { return sound_from(t, to); });
 }
 void optional_sound_to(Reader& in, nbt::Writer& w, std::string_view key) {
     if (in.u8v()) sound_to(in, w, key);
@@ -1320,12 +1319,6 @@ Verdict from(u32 type, Tag t, Out& out) {
             }
             return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
         }
-        case component::kDamageType: {  // RegistryCodecs.holder: a name
-            u32 which;
-            if (!as_entry(t, reg::damage_type::names(), which)) return kBad;
-            out.varint(which);
-            return kOk;
-        }
         case component::kAttackRange: {
             if (t.type != nbt::kCompound) return kBad;
             for (const auto& reach : kReaches) {
@@ -1353,18 +1346,19 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.varint(static_cast<u32>(again));
             out.varint(static_cast<u32>(delay));
             for (const std::string_view name : kConditions) {
-                const Tag c = t.get(name);
-                out.u8v(static_cast<bool>(c));
-                if (!c) continue;
-                i32 ticks;
-                float speed, relative;
-                if (c.type != nbt::kCompound || !as_int(c.get("max_duration_ticks"), ticks) ||
-                    !optional(c, "min_speed", speed, 0.0f, as_float) ||
-                    !optional(c, "min_relative_speed", relative, 0.0f, as_float))
-                    return kBad;
-                out.varint(static_cast<u32>(ticks));
-                out.be32(std::bit_cast<u32>(speed));
-                out.be32(std::bit_cast<u32>(relative));
+                const Verdict v = maybe(t.get(name), out, [](Tag c, Out& to) {
+                    i32 ticks;
+                    float speed, relative;
+                    if (c.type != nbt::kCompound || !as_int(c.get("max_duration_ticks"), ticks) ||
+                        !optional(c, "min_speed", speed, 0.0f, as_float) ||
+                        !optional(c, "min_relative_speed", relative, 0.0f, as_float))
+                        return kBad;
+                    to.varint(static_cast<u32>(ticks));
+                    to.be32(std::bit_cast<u32>(speed));
+                    to.be32(std::bit_cast<u32>(relative));
+                    return kOk;
+                });
+                if (v != kOk) return v;
             }
             float forward, worth;
             if (!optional(t, "forward_movement", forward, 0.0f, as_float) ||
@@ -1376,9 +1370,8 @@ Verdict from(u32 type, Tag t, Out& out) {
             return optional_sound_from(t, "hit_sound", out);
         }
         case component::kBlocksAttacks: {
-            const auto damages = [&](Tag set) {
-                out.u8v(static_cast<bool>(set));
-                return set ? holders_from(set, out, reg::damage_type::kRegistry) : kOk;
+            const auto damages = [](Tag set, Out& into) {
+                return maybe(set, into, [](Tag of, Out& to) { return holders_from(of, to, reg::damage_type::kRegistry); });
             };
             float delay, scale;
             if (t.type != nbt::kCompound || !optional(t, "block_delay_seconds", delay, 0.0f, as_float) ||
@@ -1390,17 +1383,18 @@ Verdict from(u32 type, Tag t, Out& out) {
                 out.bytes(kTakesAll);
             } else {
                 if (!all.collection()) return kBad;
-                out.varint(all.size());
-                for (const Tag one : all.elements()) {
+                const Verdict v = all_of(all.elements(), out, [&](Tag one, Out& to) {
                     float angle, base, factor;
                     if (one.type != nbt::kCompound || !optional(one, "horizontal_blocking_angle", angle, 90.0f, as_float) ||
                         !as_float(one.get("base"), base) || !as_float(one.get("factor"), factor))
                         return kBad;
-                    out.be32(std::bit_cast<u32>(angle));
-                    if (const Verdict v = damages(one.get("type")); v != kOk) return v;
-                    out.be32(std::bit_cast<u32>(base));
-                    out.be32(std::bit_cast<u32>(factor));
-                }
+                    to.be32(std::bit_cast<u32>(angle));
+                    if (const Verdict of = damages(one.get("type"), to); of != kOk) return of;
+                    to.be32(std::bit_cast<u32>(base));
+                    to.be32(std::bit_cast<u32>(factor));
+                    return kOk;
+                });
+                if (v != kOk) return v;
             }
             if (const Tag wear = t.get("item_damage"); !wear) {
                 out.bytes(kWearsByAll);
@@ -1412,7 +1406,7 @@ Verdict from(u32 type, Tag t, Out& out) {
                     out.be32(std::bit_cast<u32>(v));
                 }
             }
-            if (const Verdict v = damages(t.get("bypassed_by")); v != kOk) return v;
+            if (const Verdict v = damages(t.get("bypassed_by"), out); v != kOk) return v;
             if (const Verdict v = optional_sound_from(t, "block_sound", out); v != kOk) return v;
             return optional_sound_from(t, "disabled_sound", out);
         }
@@ -1970,7 +1964,6 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
-        case component::kDamageType: w.put_string(name, reg::damage_type::names()[in.varint()]); break;
         case component::kAttackRange:
             w.begin_compound(name);
             for (const auto& reach : kReaches)

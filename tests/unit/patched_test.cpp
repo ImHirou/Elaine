@@ -981,4 +981,34 @@ TEST(PatchedMending, WhatMendsIt) {
     EXPECT_FALSE(loot::mends(stack("{id:iron_sword,components:{\"!repairable\":{}}}"), iron));
 }
 
+// ---------------------------------------------------------------------------- what cannot be read of what is kept
+
+// A stack out of a file of the world's (Out::partial): an element that is wrong is not in its list, a field that need not be
+// there is not there - and the rest of it stands. Of a command's it is all wrong.
+TEST(PatchedPartly, WhatIsWrongTakesNothingElseWithIt) {
+    const auto read = [](std::string_view snbt, u32 type) {
+        return with_tag(snbt, [&](nbt::Tag t) -> std::string {
+            base::ByteBuf strict, partly, back;
+            EXPECT_EQ(item::value_from_nbt(type, t, strict), Verdict::kMalformed) << snbt;
+            if (item::value_from_nbt(type, t, partly, true) != Verdict::kOk) return "nothing";
+            nbt::Writer w(back);
+            w.root(nbt::kCompound);
+            item::value_to_nbt(type, {partly.data, partly.len}, w, "v");
+            w.end_compound();
+            nbt::Doc out;
+            EXPECT_EQ(out.parse({back.data, back.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+            std::string text;
+            nbt::print_snbt(out.root().get("v"), text);
+            return text;
+        });
+    };
+    EXPECT_EQ(read("{damage_reductions:[{base:1,factor:0},{base:1}],bypassed_by:\"#nothing_there\",block_sound:\"no.such\"}",
+                   comp::kBlocksAttacks),
+              "{damage_reductions:[{base:1.0f,factor:0.0f}]}");
+    EXPECT_EQ(read("{delay_ticks:4,damage_conditions:{min_speed:2},sound:5}", comp::kKineticWeapon), "{delay_ticks:4}");
+    EXPECT_EQ(read("{dismounts:1b,hit_sound:\"no.such\"}", comp::kPiercingWeapon), "{dismounts:1b}");
+    EXPECT_EQ(read("{items:[stick,nothing_there]}", comp::kRepairable), "{items:\"minecraft:stick\"}");
+    EXPECT_EQ(read("nothing_there", comp::kDamageType), "nothing");
+}
+
 }  // namespace
