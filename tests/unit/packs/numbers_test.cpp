@@ -241,8 +241,8 @@ TEST_F(PackNumbers, HowManyThereMayBeIsAskedOfThisRunAndOfTheFiles) {
     EXPECT_NE(err.find("worldgen/structure"), std::string::npos) << err;
 }
 
-// Whoever reads a file may name an entry of any registry, one too whose kind nobody reads yet: the jar's are there, by the
-// numbers that its tags have them by, with a pack and without one; and of what a pack has those are whose kind is read.
+// Whoever reads a file may name an entry of any registry: the jar's are there, by the numbers that its tags have them by, with a
+// pack and without one; and so are a pack's, for every kind is read.
 TEST_F(PackNumbers, TheJarsAreThereOfEveryRegistry) {
     const std::span<const reg::Registry> registries(reg::registries, reg::kRegistries);
     const auto folder = [](const reg::Registry& r) { return std::string(r.key.substr(std::string_view("minecraft:").size())); };
@@ -252,7 +252,7 @@ TEST_F(PackNumbers, TheJarsAreThereOfEveryRegistry) {
     for (const Strings& on : {Strings{}, Strings{"a"}}) {
         const auto with = run(on);
         const Numbers names;
-        u32 without_names = 0, tags = 0;
+        u32 tags = 0;
         for (const reg::Registry& r : registries) {
             const std::string its = folder(r);
             const Numbers::Of& of = names.of(its);
@@ -261,14 +261,13 @@ TEST_F(PackNumbers, TheJarsAreThereOfEveryRegistry) {
                 EXPECT_TRUE(of.name(n).starts_with("minecraft:")) << its << " " << n;
                 EXPECT_EQ(of.find(of.name(n)), n) << its;
             }
-            EXPECT_EQ(of.find("x:mine"), !on.empty() && takes_entries(its) ? r.jar : Numbers::kNone) << its;
+            EXPECT_TRUE(takes_entries(its)) << its;
+            EXPECT_EQ(of.find("x:mine"), on.empty() ? Numbers::kNone : r.jar) << its;
             for (const proto::Tags::Tag& tag : proto::Tags::of_the_jar().of(r.key)) {
                 EXPECT_TRUE(std::ranges::all_of(tag.members, [&](u32 n) { return n < of.count(); })) << its << " " << tag.name;
                 ++tags;
             }
-            without_names += !r.names;
         }
-        EXPECT_GT(without_names, 0u) << "every kind is read now: this asks nothing any more";
         EXPECT_GT(tags, 0u);
     }
 }
