@@ -56,7 +56,7 @@ struct DimensionRow {
         kDebug,  // every state of every block (DebugLevelSource)
     };
     std::string_view name;  // "minecraft:the_nether": ResourceKey<Level>, what a client is told
-    std::string_view path;  // "minecraft/the_nether": its directory under chunks/, and vanilla's under dimensions/
+    std::string_view path;  // "minecraft/the_nether": its directory under chunks/ ("": of one that is gone and has none)
     const char* thread;     // its game's thread (15 characters at most)
     u32 type;               // reg::dimension_type
     Generator generator;

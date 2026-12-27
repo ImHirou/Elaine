@@ -467,10 +467,13 @@ TEST_F(PackWorlds, OnesHeightHolds) {
     };
     of_type(-32, 320);
     ASSERT_TRUE(opened()) << err;
+    // Nobody has been there: what else may lie in its folder is that of another dimension, and its points of interest.
+    std::filesystem::create_directories(dir.path + "/chunks/x/a/b");
+    std::ofstream(dir.path + "/chunks/x/a/b/r.0.0.rgn") << "a region of another's";
+    std::ofstream(dir.path + "/chunks/x/a/poi.bin") << "points";
     of_type(-32, 256);
-    ASSERT_TRUE(opened()) << err;  // (nobody has been there)
-    std::filesystem::create_directories(dir.path + "/chunks/x/a");
-    std::ofstream(dir.path + "/chunks/x/a/r.0.0.bin") << "a region";
+    ASSERT_TRUE(opened()) << err;
+    std::ofstream(dir.path + "/chunks/x/a/r.-1.0.rgn") << "a region";
     ASSERT_TRUE(opened()) << err;
     of_type(-32, 320);
     EXPECT_FALSE(opened());

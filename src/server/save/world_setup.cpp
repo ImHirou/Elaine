@@ -13,6 +13,7 @@
 #include "server/save/import.hpp"
 #include "server/save/world_info.hpp"
 #include "world/block.hpp"
+#include "world/store.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/random.hpp"
 #include "worldgen/terrain.hpp"
@@ -643,8 +644,9 @@ bool heights_hold(WorldInfo& out, std::string& err) {
         const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
         KeptDimension& was = out.kept.of(d);
         if (LIKELY(was.min_y == type.min_y && was.height == type.height)) continue;
-        std::error_code ec;
-        if (was.height == 0 || std::filesystem::is_empty(out.chunk_dir(d), ec) || ec) {  // (no chunk of it was ever kept)
+        // (No chunk of it was ever kept. What else may lie there: its points of interest, a dragon's fight - and the folder of
+        // another dimension, x:a/b in that of x:a.)
+        if (was.height == 0 || !world::has_regions(out.chunk_dir(d))) {
             was.min_y = type.min_y, was.height = type.height;
             continue;
         }

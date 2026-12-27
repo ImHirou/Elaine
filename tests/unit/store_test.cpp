@@ -237,6 +237,18 @@ TEST(Region, ChunksComeBackAsTheyWereWritten) {
     }
 }
 
+TEST(Region, ADirectoryHasRegionsOrHasNone) {
+    TempDir dir;
+    EXPECT_FALSE(has_regions(dir.path));
+    EXPECT_FALSE(has_regions(dir.path + "/none"));
+    for (const char* name : {"poi.bin", "r.0.0.rgn.12.tmp", "r.0.0.bin", "a.r.0.0.rgn"})
+        std::ofstream(dir.path + "/" + name) << "x";
+    std::filesystem::create_directories(dir.path + "/r.0.0.rgn~");
+    EXPECT_FALSE(has_regions(dir.path));
+    std::ofstream(dir.path + "/r.-3.12.rgn") << "x";
+    EXPECT_TRUE(has_regions(dir.path));
+}
+
 TEST(Region, ARewrittenChunkLeavesItsSectorsToTheNext) {
     TempDir dir;
     const std::string path = dir.path + "/r.-1.2.rgn";

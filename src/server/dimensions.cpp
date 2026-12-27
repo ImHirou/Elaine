@@ -28,10 +28,10 @@ bool of_the_dimensions(const void* at) { return at == &kDimensions || at == &dim
 
 namespace {
 
-// Identifier.resolveAgainst: "FileUtil.resolvePath(root.resolve(namespace), FileUtil.decomposePath(path).getOrThrow())", which
-// knows no part that leads elsewhere. "": a name with one in it, or one that is none - or one that no system has a folder of. (A
-// dimension's folder lies in that of another where its name begins with the other's, x:a/b in x:a's: no part of a name is called
-// as the files are that lie there.)
+// The folder a dimension is kept in: x/a/b of x:a/b, as vanilla's is ("root.resolve(namespace, path)", which may not lead out of
+// the root). It lies in that of x:a where there is one, beside its regions and whatever else a game keeps there. Every file there
+// has a dot in its name, and none ends with a `~`: a part with a dot in it has one behind it, and so no dimension is in the way
+// of another's files, whatever it is called. "": what is no name or leads elsewhere, or is longer than a system has folders for.
 std::string folder_of(std::string_view name) {
     constexpr usize kMostOfAPart = 200, kMostOfAll = 1000;
     proto::Identifier id;
@@ -39,16 +39,22 @@ std::string folder_of(std::string_view name) {
     const auto leads_elsewhere = [](std::string_view part) {
         return part.empty() || part == "." || part == ".." || part.size() > kMostOfAPart;
     };
+    std::string folder;
+    const auto put = [&](std::string_view part) {
+        if (!folder.empty()) folder += '/';
+        folder += part;
+        if (part.find('.') != part.npos) folder += '~';
+    };
     if (leads_elsewhere(id.ns)) return {};
+    put(id.ns);
     for (std::string_view left = id.path;;) {
         const usize slash = left.find('/');
         const std::string_view part = left.substr(0, slash);
         if (leads_elsewhere(part)) return {};
-        if (part.size() != id.path.size() && (part.find(".bin") != part.npos || part.ends_with(".tmp"))) return {};
-        if (slash == std::string_view::npos) break;
+        put(part);
+        if (slash == std::string_view::npos) return folder;
         left.remove_prefix(slash + 1);
     }
-    return std::string(id.ns) + "/" + std::string(id.path);
 }
 
 // What its thread is called: fifteen letters are all the system keeps. Of two that begin alike each has its number.
@@ -86,8 +92,9 @@ bool lay_dimensions(std::vector<DimensionRow> rows, std::span<const std::string>
     std::vector<std::string> folders, threads;
     folders.reserve(names.size()), threads.reserve(names.size());
     for (u32 i = 0; i < names.size(); ++i) {
+        // (One that is gone is not looked for: it may be called what it likes.)
         folders.push_back(folder_of(names[i]));
-        if (folders.back().empty()) {
+        if (folders.back().empty() && i < there) {
             err = "a dimension cannot be called " + names[i] + ": there is no folder of that name to keep it in";
             return false;
         }

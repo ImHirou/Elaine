@@ -70,6 +70,24 @@ struct ChunkStore::SyncJob {
     std::vector<Open> files;
 };
 
+namespace {
+
+// A region's file, by what it is called (path_of).
+bool is_region(const std::filesystem::directory_entry& entry, i32& rx, i32& rz) {
+    const std::string name = entry.path().filename().string();
+    int used = 0;
+    return std::sscanf(name.c_str(), "r.%d.%d.rgn%n", &rx, &rz, &used) == 2 && static_cast<usize>(used) == name.size();
+}
+
+}  // namespace
+
+bool has_regions(const std::string& dir) {
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (i32 rx, rz; is_region(*it, rx, rz)) return true;
+    return false;
+}
+
 ChunkStore::ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenerator& gen, std::string dir, bool sync, bool writes)
     : workers_(workers), layout_(layout), gen_(gen), dir_(std::move(dir)), sync_(sync), writes_(writes) {
     if (gen_.staged()) pipeline_ = std::make_unique<GenPipeline>(workers_, gen_, &made, this);
@@ -82,12 +100,8 @@ ChunkStore::ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenera
     }
     // The regions that exist: asked of the directory once, so that a chunk of a region that has no
     // file is known to be the generator's without touching the disk.
-    for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
-        int rx = 0, rz = 0, used = 0;
-        if (std::sscanf(name.c_str(), "r.%d.%d.rgn%n", &rx, &rz, &used) == 2 && static_cast<usize>(used) == name.size())
-            region(rx, rz).state = Region::kClosed;
-    }
+    for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec))
+        if (i32 rx = 0, rz = 0; is_region(*it, rx, rz)) region(rx, rz).state = Region::kClosed;
 }
 
 void ChunkStore::finish() {
