@@ -214,13 +214,16 @@ def components_what_burns_and_what_does_not(srv: Server):
     assert lies() == sorted([I["kDiamond"], I["kNetheriteScrap"], I["kEmerald"]]), lies()
     run_command(a, f"setblock {x} {y} {z} air")
     run_command(a, "kill @e[type=item]")
-    # Each kind of damage by itself: what resists lava and burning lies in lava, what resists lava alone does not for long.
+    # Each kind of damage by itself. Lava leaves what resists it alone, and nothing burns away while it lies in it (Entity.baseTick:
+    # "remainingFireTicks % 20 == 0 && !isInLava()") - but it has caught fire, and out of the lava only what resists that as well is left.
     drop_into(("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("dirt", 'damage_resistant:{types:"lava"}'))
     settle(a)
     run_command(a, f"setblock {x} {y} {z} lava")
+    settle(a, ticks=60)
+    assert lies() == sorted([I["kCoal"], I["kDirt"]]), lies()
+    run_command(a, f"fill {x - 8} {y} {z - 8} {x + 8} {y + 2} {z + 8} air replace lava")
     settle(a, ticks=140)
     assert lies() == [I["kCoal"]], lies()
-    run_command(a, f"setblock {x} {y} {z} air")
     run_command(a, "kill @e[type=item]")
     drop_into(("stick", 'damage_resistant:{types:"#minecraft:is_explosion"}'), ("stone", ""))
     settle(a)
