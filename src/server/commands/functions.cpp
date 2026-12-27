@@ -52,7 +52,9 @@ bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Sou
     if (part.v[1]) {
         Text why;
         if (!arguments_of(part, source, why)) {
-            wrong(source, why, forked);
+            const bool spent = overspent();
+            if (UNLIKELY(spent)) why = Text::literal(Tables::kTooMuch);
+            wrong(source, why, forked && !spent);
             return false;
         }
     }

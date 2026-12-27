@@ -270,7 +270,7 @@ void Game::Run::of_them_there(Game& g, OfThem& ask) {
         part = ask.stage < own->parts.size() ? &own->parts[ask.stage] : &own->last;
     }
     for (usize i = 0; i < ask.them.size(); ++i) {
-        if (g.shared_.stopping() && !ask.goes_on) return;
+        if (enough(g, ask.goes_on)) return;
         const u32 row = g.ents_.resolve(ask.them[i].entity);
         if (row == kNone) continue;
         const u32 slot = g.ents_.slot[row];
@@ -296,7 +296,7 @@ void Game::Run::of_them_there(Game& g, OfThem& ask) {
 // (In lots, for `who` may each name all there are: of the next so many as keep what they name to some thousands.)
 void Game::Run::ask_them(const KeptLines::Line& line, u32 stage, std::span<Runner> who, Text* why, i32* count) {
     constexpr usize kAtOnce = 16384;
-    for (usize first = 0, lot = kAtOnce / (g.ents_.size() + 1) + 1; first < who.size() && !stopping();) {
+    for (usize first = 0, lot = kAtOnce / (g.ents_.size() + 1) + 1; first < who.size() && !enough(g, last);) {
         const std::span<Runner> part = who.subspan(first, std::min(lot, who.size() - first));
         ask_some(line, stage, part, answers_.data() + first, why, count);
         first += part.size();
@@ -449,6 +449,10 @@ void Game::Run::consider(const KeptLines::Line& line, u32 stage, std::span<Runne
                 ask_levels(line, stage, who, why, count);
             break;
         default: ask_levels(line, stage, who, why, count); break;
+    }
+    if (UNLIKELY(Tables::come_to_an_end(g))) {  // (what was not asked to the end is so neither for `if` nor for `unless`)
+        all(Answer::kWrong);
+        if (why) *why = Text::literal(Tables::kTooMuch), g.loot_work_->told = true;
     }
 }
 

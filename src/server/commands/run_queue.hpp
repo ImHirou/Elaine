@@ -162,6 +162,8 @@ class Tracer {
 //            `if`, and not `unless`), ->end(), ->value() (of `return <value>`), ->text()
 //   Body     a handle of a function's lines (InstantiatedFunction): body->size(), ->line(i), ->name()
 //   Write    what a callback of its own does (Told::kHost); has clear(), which keeps the memory it has
+//   Purse    what a line may spend, all of its stages and sources together: one is made as a line is come to, and lies with what
+//            waits of that line while others run. The host finds it in purse() whenever it is asked for something of a line.
 
 template <class T>
 struct Told;
@@ -231,6 +233,7 @@ class Queue {
     using Source = typename T::Source;
     using Line = typename T::Line;
     using Body = typename T::Body;
+    using Purse = typename T::Purse;
     using Runner = run::Runner<T>;
     using List = run::List<T>;
     using Told = run::Told<T>;
@@ -309,6 +312,9 @@ class Queue {
         return c;
     }
 
+    // That of the line which is being carried out. (It stays where it is: who is given it has each line's in turn.)
+    Purse& purse() { return purse_; }
+
     Tracer* tracer() const { return tracer_.get(); }
     void trace(std::unique_ptr<Tracer> tracer) { tracer_ = std::move(tracer); }
     // Whatever is kept between two runs is memory and nothing else.
@@ -363,6 +369,7 @@ class Queue {
         Body body{};
         Ref<List> who, original, into;
         Ref<Calls> calls;
+        Purse purse{};  // kCommands, kGoOn: what is left to the line
     };
 
     // ExecutionContext.createTopFrame
@@ -428,8 +435,14 @@ class Queue {
                 line(e.line, e.who->of[0], e.frame);
                 break;
             case Entry::kBody: lines(e); break;
-            case Entry::kCommands: commands(e.line, e.who, e.at, e.frame, e.forked); break;
-            case Entry::kGoOn: go(e.line, e.at, e.who, e.original->of[0], e.frame, e.forked, e.returns); break;
+            case Entry::kCommands:
+                purse_ = e.purse;
+                commands(e.line, e.who, e.at, e.frame, e.forked);
+                break;
+            case Entry::kGoOn:
+                purse_ = e.purse;
+                go(e.line, e.at, e.who, e.original->of[0], e.frame, e.forked, e.returns);
+                break;
             case Entry::kCalls: calls(e); break;
             case Entry::kTests: test(e); break;
         }
@@ -457,6 +470,7 @@ class Queue {
     // BuildContexts.TopLevel, BuildContexts.Unbound
     void line(const Line& l, const Runner& r, const Frame& f) {
         if (UNLIKELY(tracer_ != nullptr)) tracer_->on_command(f.depth, l->text());
+        purse_ = Purse();
         if (LIKELY(l->stages() == 0 && l->end() == End::kCommand)) return command(l, r, f, false);
         go(l, 0, alone(r), r, f, false, false);
     }
@@ -528,7 +542,7 @@ class Queue {
             if (quota_ > 0 && fresh_.empty()) continue;
             settle();
             Entry e(Entry::kCommands, f);
-            e.line = l, e.who = who, e.at = at, e.forked = forked;
+            e.line = l, e.who = who, e.at = at, e.forked = forked, e.purse = purse_;
             return stack_.push_back(std::move(e));
         }
     }
@@ -628,6 +642,7 @@ class Queue {
         Ref<List> kept = lists_.make();
         Entry on(Entry::kGoOn, f);
         on.line = l, on.at = stage + 1, on.who = kept, on.original = alone(original), on.forked = forked, on.returns = returns;
+        on.purse = purse_;
         if (!who->of.empty()) {
             Entry tests(Entry::kTests, f);
             tests.wanted = l->wanted(stage);
@@ -660,6 +675,7 @@ class Queue {
     Entry* under_ = nullptr;            // the rest of the function whose line is being carried out
     Body in_{};                         // at()
     Line typed_{};
+    Purse purse_{};
     i32 quota_ = 0;      // commandQuota
     usize most_ = 0;     // forkLimit
     usize queued_ = 0;   // the calls that wait, in all entries
