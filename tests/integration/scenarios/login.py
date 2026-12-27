@@ -123,12 +123,12 @@ def login_a_condition_asks_where_a_structure_stands():
             a = w.start(level_type="minecraft:normal", level_seed=20261123, start_timeout=60).client()
             join(a, "Alice", view=3)
             a.send("player_loaded")
-            w.srv.console("gamemode spectator Alice")
+            make_op(w.srv, a, "Alice")
+            run_command(a, "gamemode spectator")
             taken_to(w.srv, a, "Alice", x, 120, z, 3)
             chests = [at for at in blocks_in(a.chunks, mc.BLOCK["kChest"] - 1, 24) if (at[0], at[2]) == (x, z)]
             assert len(chests) == 1, (run, chests)
             y = chests[0][1]
-            make_op(w.srv, a, "Alice")
             run_command(a, "tick freeze")
             for up, comes in ((0, '"x:deep"'), (1, None), (90 - y, None)):
                 run_command(a, f"summon cow {x + 0.5} {y + up} {z + 0.5}")

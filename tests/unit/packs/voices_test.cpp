@@ -306,8 +306,8 @@ TEST_F(PackVoices, WhatIsOnlyDrawnIsReadWhole) {
     put("a",
         {"x/trim_pattern/a.json={\"asset_id\":\"x:a\",\"description\":\"A\",\"decal\":1}",
          "x/trim_pattern/b.json={\"asset_id\":\"x:a\"}", "x/trim_material/a.json={\"asset_name\":\"a\",\"description\":\"A\"}",
-         "x/banner_pattern/a.json={\"asset_id\":\"x:a\"}",
+         "x/trim_material/b.json={\"palette_id\":\"x:a\"}", "x/banner_pattern/a.json={\"asset_id\":\"x:a\"}",
          "x/banner_pattern/b.json={\"asset_id\":\"X\",\"translation_key\":\"a\"}", "x/decorated_pot_pattern/a.json=[]"});
     read({"a"});
-    EXPECT_EQ(wrong.size(), 6u) << testing::PrintToString(wrong);
+    EXPECT_EQ(wrong.size(), 7u) << testing::PrintToString(wrong);
 }
