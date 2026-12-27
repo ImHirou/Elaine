@@ -5128,6 +5128,7 @@ class Game {
     bool entity_container_at(double x, double y, double z, ContainerView& out);
     bool any_container_at(proto::BlockPos pos, double x, double y, double z, ContainerView& out);
     bool any_container_at(proto::BlockPos pos, ContainerView& out);
+    static bool view_composter(proto::BlockPos pos, world::BlockState state, ContainerView& out);
     void container_view_changed(const ContainerView& c);
     bool try_move_in_item(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 slot);
     void add_item_to_container(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 face);
@@ -5140,6 +5141,8 @@ class Game {
     };
     bool sucker_view(const Sucker& by, ContainerView& out);
     bool hopper_suck(const Sucker& by);
+    bool hopper_fill_composter(u32 id, ContainerView& to, u32 face);
+    bool hopper_empty_composter(const Sucker& by, const ContainerView& from);
     bool hopper_suck_items(const Sucker& by, const world::Aabb& box);
     bool hopper_take_item_entity(const Sucker& by, u32 item_slot);
     bool hopper_try_move(u32 id, proto::BlockPos pos, bool suck, u32 item_slot);
