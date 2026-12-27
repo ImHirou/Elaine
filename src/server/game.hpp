@@ -1815,8 +1815,9 @@ class Game {
         // run since they were put on; which rows of gen::combat::kQuickens are at work (a bit each: LivingEntity.
         // activeLocationDependentEnchantments); and the block it was in as they last were (LivingEntity.lastPos). (Where a data
         // pack has such an enchantment these are of all that it holds and wears, `quick` is the slots that are fresh, a bit
-        // each, and kWalksAlways says that something of it acts with every tick: Enchants.)
-        static constexpr u8 kBootsWorn = 1, kBootsFresh = 2, kWalksAlways = 4;
+        // each, and kWalksAlways says that something of it acts with every tick: Enchants.) kBootsAsLeft: a mob's that wore as
+        // they were put on, and are seen to be another pair for that: boots_left_.
+        static constexpr u8 kBootsWorn = 1, kBootsFresh = 2, kWalksAlways = 4, kBootsAsLeft = 8;
         u8 boots = 0, quick = 0;
         i32 boots_at[3] = {0, 0, 0};
         // Of a mob at rest that nobody is near: its place in dozing_ (kNone: it is asked what it wants), and the pass over the
@@ -6524,6 +6525,8 @@ class Game {
     Waypoints waypoints_;
     std::vector<u32> waypoint_of_;
     sleep::Status sleep_;
+    // The boots of mobs that wore as they were put on, as they are since (Mover::kBootsAsLeft): those are no other pair.
+    std::vector<std::pair<entity::Handle, ItemStack>> boots_left_;
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
     std::vector<Touched> stab_hits_;

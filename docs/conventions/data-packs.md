@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **tests and their environments (`game-tests.md`), functions and
-their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**; then **recipes**, **advancements**, **what merchants sell** (`trading.md`, "Trades of packs") and what a client is told of but biomes, dimension types, damage types and clocks. The others - tags, what an enchantment does, world generation - come next; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**; then **recipes**, **advancements**, **what merchants sell** (`trading.md`, "Trades of packs") what a client is told of but biomes, dimension types and clocks, and **enchantments with what they do** ("What an enchantment does"). The others - tags, world generation - come next; until then the log names them, pack by pack ("A kind of its own").
 Why it is built as it is, what was counted for it, and what the others will take: `docs/data-packs-design.md`.
 
 ## Where things are

@@ -666,6 +666,28 @@ def enchant_a_piece_wears_once_more_and_no_further():
 
 
 @test()
+def enchant_soul_speed_wears_who_stands_still_once(srv: Server):
+    """Without any pack: boots with soul speed wear one time in twenty-five that their wearer goes to another block, and once more as they are
+    put on (LivingEntity.collectEquipmentChanges) - and a pair that wore by that is no other pair for it. Sixty-four husks who stand on
+    soul sand are given boots sixty-four times, anew each time: hundreds wear by a point, and none by two (some six would, if that ran them again)."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    run_command(a, f"fill {x} {y - 1} {z} {x + 7} {y - 1} {z + 7} soul_sand")
+    for i in range(64):
+        run_command(a, f"summon husk {x + i % 8}.5 {y - 0.125} {z + i // 8}.5 {{NoAI:1b,Silent:1b}}", ticks=1)
+    step_game(a, 3)
+    once = 0
+    for i in range(64):
+        boots = ("iron_boots", "golden_boots")[i % 2]
+        run_command(a, f"item replace entity @e[type=husk] armor.feet with {boots}[enchantments={{soul_speed:1}}]", ticks=1)
+        step_game(a, 5)
+        worn = [run_command(a, f"execute if items entity @e[type=husk] armor.feet {boots}[damage~{{damage:{{min:{n}}}}}]", ticks=1)["said"][0].get("with", [0])[0] for n in (1, 2)]
+        once += worn[0]
+        assert worn[1] == 0, (i, worn)
+    assert 60 < once < 280, once            # (164 of 4096 on the average)
+
+
+@test()
 def enchant_thorns_answer_an_arrow(srv: Server):
     """Without any pack: whom an arrow hits asks its armor what it does to who has shot it (AbstractArrow.onHitEntity), as of a blade."""
     a = wet_start(srv)

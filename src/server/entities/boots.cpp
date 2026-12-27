@@ -15,6 +15,9 @@
 // All of it for whoever lives, has a tick here (Mover) and wears something of the sort at its feet: nobody else is asked more
 // than whether Mover::boots is nought. Who rides something is laid no ice and is not quickened. Left out: what nothing here ticks
 // (a mannequin) has no such tick either.
+#include <algorithm>
+#include <utility>
+
 #include "item/combat.hpp"
 #include "item/tool.hpp"
 #include "server/entities/enchantment_effects.hpp"
@@ -47,6 +50,13 @@ bool quick_ground(BlockState s) {
 void Game::boots_changed(u32 row, const ItemStack& now, bool changed) {
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size()) return;
+    if (UNLIKELY(movers_[slot].boots & Mover::kBootsAsLeft) && changed) {
+        movers_[slot].boots &= static_cast<u8>(~Mover::kBootsAsLeft);
+        const auto left = std::ranges::find(boots_left_, ents_.handle(row), &std::pair<entity::Handle, ItemStack>::first);
+        const bool that = left != boots_left_.end() && item::matches(left->second, now);
+        if (left != boots_left_.end()) boots_left_.erase(left);
+        if (that) return;
+    }
     // "stopLocationBasedEffects(previous, slot, attributes)"
     if (changed && UNLIKELY(movers_[slot].quick)) stop_boots(row);
     Mover& mv = movers_[slot];
@@ -125,6 +135,8 @@ void Game::tick_boots(u32 row) {
 void Game::run_boots(u32 row) {
     if (Enchants::walks(*this)) return Enchants::run(*this, row);
     const u32 slot = ents_.slot[row];
+    const bool fresh = (movers_[slot].boots & Mover::kBootsFresh) && row >= players_.size();
+    const ItemStack put_on = UNLIKELY(fresh) ? equipment(row, item::equip::kFeet) : ItemStack();
     if (Mover& mv = movers_[slot]; mv.boots & Mover::kBootsFresh) {  // (just put on, where its base tick has just looked)
         mv.boots &= static_cast<u8>(~Mover::kBootsFresh);
         mv.boots_at[0] = floor_int(ents_.x[row]), mv.boots_at[1] = floor_int(ents_.y[row]),
@@ -162,6 +174,14 @@ void Game::run_boots(u32 row) {
         if (level == 0 || !(random_float() < item::level_value(w.chance, static_cast<i32>(level)))) continue;
         if (stands_on_ground(row) && on_quick_ground(row))
             wear(row, item::equip::kFeet, java_int(static_cast<double>(item::level_value(w.amount, static_cast<i32>(level)))));
+    }
+    // LivingEntity.detectEquipmentUpdates runs what new boots do, and then has "newItem.copy()" for the last it has seen: as worn
+    // as they are by that. So a pair that wore as it was put on - or as it was seen to have worn, by a step - runs nothing a
+    // second time. (A player's: Game::show_equipment. One that broke is gone, which is another thing to see.)
+    if (LIKELY(!fresh)) return;
+    if (const ItemStack& now = equipment(row, item::equip::kFeet); !now.empty() && !item::matches(put_on, now)) {
+        movers_[slot].boots |= Mover::kBootsAsLeft;
+        boots_left_.emplace_back(ents_.handle(row), now);
     }
 }
 
