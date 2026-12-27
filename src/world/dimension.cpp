@@ -208,6 +208,7 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
     c->block_ticks = c->fluid_ticks = nullptr;
     ticks_.read(*c, lc.parts.ticks);
     fluid_ticks_.read(*c, lc.parts.fluid_ticks);
+    if (UNLIKELY(lc.other_height != nullptr)) other_height_[key_of(*c)] = std::move(lc.other_height);
     map_.set_loading(c->x, c->z, false);
     map_.insert(c);
     light_.init_chunk(*c);
@@ -450,6 +451,19 @@ Chunk& Dimension::ticking(i32 cx, i32 cz) {
 // ---------------------------------------------------------------------------- going
 
 void Dimension::save(Chunk& c, const ChunkParts& parts) {
+    if (UNLIKELY(!other_height_.empty())) {
+        // (A chunk that nothing has changed is written for who is in it. What of it lies outside of the world stays with it.)
+        if (const auto it = other_height_.find(key_of(c)); it != other_height_.end()) {
+            if (!c.dirty) {
+                scratch_.clear();
+                encode_other_height(*it->second, parts.entities, scratch_);
+                store_.save(c.x, c.z, {scratch_.data, scratch_.len});
+                c.saved_tick = tick_;
+                return;
+            }
+            other_height_.erase(it);
+        }
+    }
     light_.fold_layers(c);
     scratch_.clear();
     tick_scratch_.clear();
@@ -500,6 +514,7 @@ void Dimension::unload(Chunk& c) {
     std::free(c.post_process.bytes);
     std::free(c.made_entities.bytes);
     std::free(c.structure_boxes.bytes);
+    if (UNLIKELY(!other_height_.empty())) other_height_.erase(key_of(c));
     map_.remove(c.x, c.z);
     c.~Chunk();
     chunk_pool_.free(&c);

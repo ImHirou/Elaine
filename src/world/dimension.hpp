@@ -29,8 +29,10 @@
 // never the world.
 #pragma once
 
+#include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "base/buf.hpp"
@@ -441,6 +443,10 @@ class Dimension {
     u64 tick_ = 0;
     std::vector<Adopted> adopted_;
     std::vector<Chunk*> ready_, stopped_, post_process_, spawn_;
+    // Of the chunks that were read from a file of another height, and have changed in nothing since: that file's bytes, by where
+    // the chunk is. Nothing, in a world that is as high as it was.
+    std::unordered_map<u64, std::unique_ptr<OtherHeight>> other_height_;
+    static u64 key_of(const Chunk& c) { return static_cast<u64>(static_cast<u32>(c.x)) << 32 | static_cast<u32>(c.z); }
 };
 
 }  // namespace world

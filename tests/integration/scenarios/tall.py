@@ -147,7 +147,7 @@ def tall_a_low_world():
 def tall_a_world_grows_and_shrinks():
     """The pack says the dimension's type anew between two starts: what was built is where it was, over and under it there is air where nothing was made
     yet, and what is made now is made to the new bottom. Back at the old height what lay beyond it is not there - and is there again with the pack, in
-    every chunk that has not changed since."""
+    every chunk in which no block has changed since: who came and went meanwhile is no change."""
     B = mc.BLOCK
     with _PacksWorld() as w:
         _tall_pack(w.path, -64, 384)
@@ -173,7 +173,9 @@ def tall_a_world_grows_and_shrinks():
         first = [a.block_at(p) for p in want]
         assert first[:7] == [B["kDiamondBlock"], B["kGoldBlock"], B["kBedrock"], AIR, B["kGrassBlock"], AIR, AIR] and first[7] not in (AIR, None), first
         assert said_one(a, "data get block 4 100 4 id") is not None
-        run_command(a, "setblock 3 800 3 emerald_block")
+        for x in (3, 19, 35):
+            run_command(a, f"setblock {x} 800 3 emerald_block")
+        run_command(a, 'summon cow 24.5 -42 8.5 {NoAI:1b,PersistenceRequired:1b,Tags:["old"]}')
         run_command(a, "tp @s 1000.5 -100 1000.5", ticks=8)
         _packs_until(lambda: (62, 62) in a.chunks, "a chunk that is made now", a)
         assert [a.block_at((1000, y, 1000)) for y in (-128, -127, -107, -106, -64)] == [B["kBedrock"], B["kStone"], B["kGrassBlock"], AIR, AIR]
@@ -183,11 +185,19 @@ def tall_a_world_grows_and_shrinks():
 
         a = comes(-64, 384)
         assert [a.block_at(p) for p in want[:3]] == [B["kDiamondBlock"], B["kGoldBlock"], B["kBedrock"]]
+        assert said_one(a, "kill @e[tag=old]")["translate"] == "commands.kill.success.single"
+        run_command(a, 'summon pig 25.5 -42 8.5 {NoAI:1b,PersistenceRequired:1b,Tags:["new"]}')
+        run_command(a, "setblock 35 -42 3 stone")
         a.close()
         w.stop()
 
         a = comes(-128, 1024)
-        assert a.block_at((3, 800, 3)) == B["kEmeraldBlock"], "its chunk was read and not written meanwhile"
+        _packs_until(lambda: (1, 0) in a.chunks, "she has the chunk between them", a)
+        assert [a.block_at((x, 800, 3)) for x in (3, 19, 35)] == [B["kEmeraldBlock"], B["kEmeraldBlock"], AIR], \
+            "of the first nothing was written, of the second who is in it, and in the third a block has changed"
+        for tag, passes in (("old", "fail"), ("new", "pass")):
+            _packs_until(lambda: run_command(a, f"execute if entity @e[tag={tag},x=24,y=-42,z=8,distance=..3]")["said"][0].get(
+                "translate", "commands.execute.conditional.fail").startswith(f"commands.execute.conditional.{passes}"), f"{tag}: {passes}", a)
         a.close()
 
 
