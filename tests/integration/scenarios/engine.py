@@ -619,7 +619,8 @@ def engine_a_typed_line_waits_for_who_is_on_the_way(srv: Server):
             collect(b, teleports=[])
         b.sync_chunks(2, (at >> 4, 0))
         b.send("move_player_status_only", b"\x01")
-        pass_ticks((a, b), lambda _: True)
+        for _ in range(12):         # (a portal takes nobody who has crossed in the last ten: Player.getDimensionChangingDelay)
+            pass_ticks((a, b), lambda _: True)
         b.order, mark = [], len(a.chat)
         lines = [f"execute in minecraft:overworld run setblock {at} -60 4 nether_portal"]
         for n in range(6):
