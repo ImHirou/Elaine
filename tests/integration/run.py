@@ -13694,7 +13694,7 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
-PLAYER_VERSION = 21    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+PLAYER_VERSION = 22    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
 
 
 def player_file(name: str) -> str:
@@ -13711,6 +13711,45 @@ def players_kept(world: str) -> list[str]:
 def as_shown(degrees: float) -> float:
     """An angle as a watcher has it: Mth.packDegrees - 256ths of a turn, rounded down."""
     return (math.floor(degrees * 256 / 360) + 128) % 256 * 360 / 256 - 180
+
+
+@test()
+def where_a_player_died_last_is_kept(srv: Server):
+    """Player.lastDeathLocation, which a recovery compass points to: the client has it out of the last `respawn` or `login` (CommonPlayerSpawnInfo). So it
+    is kept with the player - LastDeathLocation, a dimension and a block -, and told to one that comes back."""
+    a = srv.client()
+    joined = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    asks = "data get entity @s LastDeathLocation"
+    assert "death" not in joined["login"] and said_one(a, asks) == failure(tr("arguments.nbtpath.nothing_found", "LastDeathLocation"))
+    for where, (x, y, z) in (("minecraft:the_nether", (4.5, 90.0, -6.5)), ("minecraft:overworld", (-3.5, -60.0, 12.5))):
+        if where != a.dimension:
+            cross_over(a, f"execute in {where} run tp @s {x} {y} {z}")
+        else:
+            run_command(a, f"tp @s {x} {y} {z}")
+        a.send("chat_command", mc.mc_str("kill @s"))
+        pass_ticks((a,), lambda got: a.death_message is not None)
+        a.mark_chat_read()
+        come_back(a)
+        died = (where, tuple(math.floor(v) for v in (x, y, z)))
+        assert a.respawns[-1]["died_at"] == died, a.respawns[-1]
+        a.send("player_loaded")
+        settle(a)
+        a.close()
+        srv.wait_log("Alice left the game")
+
+        a = srv.client()
+        told = join(a, "Alice")["login"]["death"]
+        assert (told[0], mc.unpack_block_pos(told[1] & 0xFFFFFFFFFFFFFFFF)) == died, told
+        a.send("player_loaded")
+        settle(a)
+        said = said_one(a, asks)
+        assert said["translate"] == "commands.data.entity.query", said
+        text = shown(said["with"][1])
+        assert text in (f'{{pos: [I; {died[1][0]}, {died[1][1]}, {died[1][2]}], dimension: "{where}"}}',
+                        f'{{dimension: "{where}", pos: [I; {died[1][0]}, {died[1][1]}, {died[1][2]}]}}'), text
 
 
 @test()
