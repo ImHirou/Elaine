@@ -446,7 +446,7 @@ struct ClassCode<Feline> {
         ai::nav_stop(t.way().nav, t.env.pool);
     }
     static float gift_chance(const Game& g) {
-        if (!type_of(kDimensions[g.dimension_]).has_day) return 0.0f;
+        if (!g.day_runs()) return 0.0f;
         const i64 day = ((g.clocks_[reg::world_clock::kOverworld].total_ticks % 24000) + 24000) % 24000;
         return day >= cats::kGiftFrom || day < cats::kGiftUntil ? cats::kGiftChance : 0.0f;
     }

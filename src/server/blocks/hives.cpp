@@ -264,7 +264,7 @@ void Game::hive_from_stack(BlockPos pos, const ItemStack& stack) {
 // from the first of its rain level on), and by the day's timeline at night, where there is a day (gen::mobs::bee).
 bool Game::bees_stay_in() const {
     if (rain_level_ > 0.0f) return true;
-    if (!type_of(kDimensions[dimension_]).has_day) return false;
+    if (!day_runs()) return false;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= mobs::bee::kStayFrom && day < mobs::bee::kStayUntil;
 }

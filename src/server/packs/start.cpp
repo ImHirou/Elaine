@@ -13,6 +13,7 @@
 #include "server/packs/kinds.hpp"
 #include "server/packs/reader.hpp"
 #include "server/packs/resources.hpp"
+#include "server/packs/tests.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "world/region.hpp"
@@ -191,6 +192,7 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
 bool read_once(WorldInfo& world, std::string&) {
     if (LIKELY(!world.packs.resources)) return true;
     warn_of_unread(*world.packs.resources, When::kOnce);
+    if (std::vector<TestInstance> tests; read_tests(*world.packs.resources, tests)) set_tests(std::move(tests));
     return true;
 }
 

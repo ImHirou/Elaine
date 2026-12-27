@@ -21,6 +21,7 @@
 #include "server/game.hpp"
 #include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
+#include "server/tests/registry.hpp"
 
 namespace server {
 
@@ -82,7 +83,8 @@ void Game::hear_clocks(std::span<const u8> record) {
 }
 
 void Game::update_sky_brightness() {
-    sky_darken_ = sky_darken(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks, rain_level_, thunder_level_);
+    sky_darken_ =
+        sky_darken(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks, rain_level_, thunder_level_, day_runs());
 }
 
 // createFullSyncPacket, for someone who joins.
@@ -348,6 +350,12 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
     if (asked.type == cmd::Type::kStorage) {  // StorageDataAccessor.SUGGEST_STORAGE: suggestResource(getGlobalTags(c).keys(), p)
         for (std::string& id : static_cast<const AskContext*>(ctx)->game->shared_.storages().keys())
             if (cmd::suggests_resource(asked.typed, id)) out.push_back(std::move(id));
+        return;
+    }
+    if (asked.type == cmd::Type::kTests) {
+        // TestCommand.suggestTestInstanceIds: held against what is typed as they are called, and minecraft's shown without that.
+        for (const TestInstance& t : all_tests())
+            if (cmd::suggests_resource(asked.typed, t.id)) out.push_back(t.id.starts_with("minecraft:") ? t.id.substr(10) : t.id);
         return;
     }
     if (asked.type == cmd::Type::kFeature || asked.type == cmd::Type::kTemplatePool || asked.type == cmd::Type::kStructureKey ||

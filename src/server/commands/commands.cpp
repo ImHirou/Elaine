@@ -43,6 +43,7 @@
 #include "server/commands/land.hpp"
 #include "server/commands/run.hpp"
 #include "server/commands/shown.hpp"
+#include "server/commands/test.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
 #include "server/items/slots.hpp"
@@ -228,7 +229,7 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
     if (block) {
         if (send_command_feedback_) command_block_said(source, message);
     } else if (source.told == Source::kRemote) {
-        source.listener->hear(message);
+        if (source.listener) source.listener->hear(message);  // (none: it has had its answer - TestRunner::begin)
     } else if (source.told == Source::kConsole) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (heard = told_row(source); heard != kNone && send_command_feedback_) {
@@ -279,7 +280,9 @@ void Game::to_its_ear(const cmd::Source& source, const Text& message) {
     switch (source.told) {
         case cmd::Source::kNobody: break;
         case cmd::Source::kConsole: LOG_INFO("%s", message.plain().c_str()); break;
-        case cmd::Source::kRemote: source.listener->hear(message); break;
+        case cmd::Source::kRemote:
+            if (source.listener) source.listener->hear(message);
+            break;
         case cmd::Source::kPlayer:
             if (const u32 row = told_row(source); row != kNone) system_message(row, message);
             break;
@@ -3894,6 +3897,7 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("teleport <targets:entities> <destination:entity>", cmd::kGamemasters, &C::teleport_cmd);
     r.alias("tp", "teleport", cmd::kGamemasters);
     r.add("tellraw <targets:players> <message:component>", cmd::kGamemasters, &C::tellraw);
+    Testing::enter(r);  // TestCommand
     // TickCommand: what it suggests for a rate and a time is its own (`.suggests`), not the types'.
     r.add("tick query", cmd::kAdmins, &C::tick_query);
     r.add("tick rate <rate:float(1,10000)=20>", cmd::kAdmins, &C::tick_rate);

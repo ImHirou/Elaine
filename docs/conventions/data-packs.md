@@ -1,7 +1,7 @@
 # Data packs: what a world's packs hold, who has it, and what a reload does
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
-there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **functions and
+there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **tests and their environments (`game-tests.md`), functions and
 their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
 
 ## Where things are
@@ -69,6 +69,7 @@ Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs 
   dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. The place is `packs::read_once` (`start.cpp`), which `main` calls ahead of `open_world`: it
   has the `Resources` in its hand (`WorldInfo::packs.resources`), and what it makes is `WorldInfo`'s to keep. For that, which packs are on is known before the world is opened: `find_packs` looks for it in
   `world.json`, in the `level.dat` of a world that is to be imported, or in the settings.
+  Read of them today: the tests and their environments (`packs::read_tests`).
 - **With the start and with every `/reload`**: `ReloadableServerRegistries.RELOADABLE_REGISTRIES` (loot tables, predicates, item modifiers, number providers, slot sources, advancements, recipes), the functions, the
   tags of every registry, the templates. The place is `read_library`, which the start (`read_first`) and the keeper's worker call with a `Resources` each; what it makes is the `Library`.
 

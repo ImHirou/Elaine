@@ -19,6 +19,7 @@
 #include "server/packs/resources.hpp"
 #include "server/packs/start.hpp"
 #include "server/packs/templates.hpp"
+#include "server/packs/tests.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "world/region.hpp"
@@ -315,6 +316,34 @@ TEST_F(Packs, StructuresAreFoundWhereTheyLie) {
     // No pack touches any: nobody asks.
     EXPECT_FALSE(read({"vanilla"})->templates);
     EXPECT_FALSE(source_of(nullptr));
+}
+
+// test_environment and test_instance: the packs' beside the jar's, in the registry's order; one that names what is not there, or
+// comes back to itself, is none.
+TEST_F(Packs, TestsAreReadBesideTheJars) {
+    std::vector<TestInstance> tests;
+    EXPECT_FALSE(read_tests(Resources(look().those({"vanilla"})), tests));  // (no pack touches either: nobody asks)
+    put("a/pack.mcmeta", kMeta);
+    const std::string e = "a/data/my/test_environment/", t = "a/data/my/test_instance/";
+    put(e + "a.json", "{\"type\":\"all_of\",\"definitions\":[\"my:z\",\"minecraft:default\"]}");  // (read ahead of what it names)
+    put(e + "z.json", "{\"type\":\"weather\",\"weather\":\"rain\"}");
+    put(e + "itself.json", "{\"type\":\"all_of\",\"definitions\":[\"my:other\"]}");
+    put(e + "other.json", "{\"type\":\"all_of\",\"definitions\":[\"my:itself\"]}");
+    const auto one = [](const std::string& environment) {
+        return "{\"type\":\"block_based\",\"environment\":\"" + environment + "\",\"structure\":\"my:room\",\"max_ticks\":20}";
+    };
+    put(t + "sub/good.json", one("my:a"));
+    put(t + "a.json", one("minecraft:default"));
+    put(t + "lost.json", one("my:none"));
+    put(t + "round.json", one("my:itself"));
+    put(t + "torn.json", "{");
+    ASSERT_TRUE(read_tests(Resources(look().those({"vanilla", "file/a"})), tests));
+    Strings ids;
+    for (const TestInstance& test : tests) ids.push_back(test.id);
+    EXPECT_EQ(ids, (Strings{"my:a", "minecraft:always_pass", "my:sub/good"}));  // (by the path)
+    ASSERT_EQ(tests[2].with->all.size(), 2u);
+    EXPECT_EQ(tests[2].with->all[0]->weather, TestEnvironment::kRain);
+    EXPECT_EQ(tests[1].function, "minecraft:always_pass");
 }
 
 TEST(PackKinds, WhichFolderAPathIsOf) {

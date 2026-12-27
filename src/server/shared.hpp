@@ -44,6 +44,7 @@
 #include "server/records/scoreboard.hpp"
 #include "server/save/world_info.hpp"
 #include "server/templates.hpp"
+#include "server/tests/word.hpp"
 #include "worldgen/random.hpp"
 
 namespace server {
@@ -164,6 +165,8 @@ class Shared {
 
     // The structure templates, by name, behind a mutex of their own (docs/conventions/game-tests.md, "Templates").
     Templates& templates() { return templates_; }
+    // Where tests run, and which failed: a mutex of its own.
+    TestsWord& tests() { return tests_; }
 
     // The server stops: the hub says so, and a game hears it by mail, where its loop begins. What it is in the middle of is done
     // before that; but a run of commands may be as long as a pack has made it. So whoever may be long asks this as it goes on
@@ -209,6 +212,7 @@ class Shared {
     Stopwatches stopwatches_;
     Storages storages_;
     Templates templates_;
+    TestsWord tests_;
     TimerQueue timers_;
     Profiles profiles_{names_};  // (behind the names, which its threads write)
 };
