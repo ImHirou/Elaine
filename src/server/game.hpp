@@ -3206,7 +3206,7 @@ class Game {
     struct PodiumMatch;
     bool find_exit_portal(PodiumMatch& match);
     bool podium_at(proto::BlockPos from, PodiumMatch& match) const;
-    std::unique_ptr<DragonFight> fight_;  // null: this end has none, and no other dimension has
+    std::unique_ptr<DragonFight> fight_;  // null: this dimension has none (begin_fight)
     // The dragon (server/end/dragon.cpp: EnderDragon, its parts and its phases).
     u32 spawn_dragon(double x, double y, double z, float yaw, u8 phase);  // its row; kNone: there is no room for one
     // EnderDragon.hurt(level, part, source, damage)
@@ -6671,6 +6671,8 @@ class Game {
     std::unique_ptr<LiveFeatures, LiveFeaturesFree>
         live_features_;  // what a tree grows with, once one has (server/blocks/trees.cpp)
     world::ChunkGenerator& generator_;
+    // FlatLevelSource's and DebugLevelSource's getMinY and getGenDepth: 0 and 384, whatever the dimension is.
+    bool of_no_noise() const { return generator_.is_flat() || dim_.generator == DimensionRow::kDebug; }
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
     world::poi::Index poi_;  // the dimension's points of interest, and its villages (docs/conventions/villages.md)

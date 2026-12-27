@@ -258,7 +258,7 @@ always did: nothing, as its goldens were written. Two aids for a site that diffe
 for the emit and for the test, makes both append that chunk's blocks ("x y z state") to the file, to be diffed (`*:<file>` in a
 test: every chunk it compares - what a golden covers); `WORLDGEN_UNPORTED=<file>` names the shapes and spawns that were counted.
 **The server** gives the nether and the end a generator each where the world has them (`WorldInfo::nether_and_end`,
-`server/dimensions.hpp`: `generate-nether-and-end`, on as in vanilla under any `level-type`; the tests' worlds are made without). Each game has a pipeline of its own, and `generation-cache-mb` is what each may keep - as many times the number as there are dimensions that are walked at once.
+`server/dimensions.hpp`: `generate-nether-and-end`, on as in vanilla under any `level-type`; the tests' worlds are made without). Each game has a pipeline of its own, and `generation-cache-mb` is what each may keep - as many times the number as there are dimensions that are walked at once, and three times it at the most: where data packs bring more that are generated, they share that.
 **A world that no noise makes** - of layers (`FlatLevelSource`), of every state there is (`DebugLevelSource`), both a data pack's - goes the same way: `NoiseGenerator` with
 a `Plain`, whose base is the same column everywhere and whose features, structures, searches and boxes are what they are in any world. What differs is vanilla's own, and stands where it is asked: a column is the layers'
 (`StartContext::ground`), heights are counted from nought and not from the bottom (`FlatLevelSource.getMinY`: the preset's `min_y`, `generator_min_y`), the features are the biome's less some and with the lakes

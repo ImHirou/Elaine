@@ -173,7 +173,7 @@ bool Game::live_begin(BlockPos around, bool whole, bool brings) {
     lf.at->set_trace(&lf.trace);
     lf.at->set_trace_flags(&lf.flags);
     lf.at->set_sea_level(sea_level_);
-    if (generator_.is_flat()) lf.at->set_anchors(0, 384, sea_level_);  // FlatLevelSource.getMinY, getGenDepth
+    if (of_no_noise()) lf.at->set_anchors(0, 384, sea_level_);
     if (UNLIKELY(whole)) {
         lf.at->set_live_mobs(&lf.mobs);
         // LevelReader.getRawBrightness(pos, 0); getBrightness(LightLayer.BLOCK, pos)

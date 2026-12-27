@@ -92,7 +92,8 @@ struct Settings {
     // generation-cache-mb: how much of what the generator made beyond what was asked for - chunks
     // nobody is near yet, the halves of areas further out - is kept for the next chunk beside it.
     // What the workers are at is not in it: up to twice as many areas of sixteen chunks as there are
-    // workers that generate. (The default was chosen without a measurement.)
+    // workers that generate. (The default was chosen without a measurement.) Each dimension keeps as much; where a data pack has
+    // brought more than three that are generated, three times that is what all of them have.
     u32 generation_cache_mb = 256;
     u32 autosave_seconds = 300;  // autosave-seconds: how long a chunk that changed may wait to be written
     // max-chained-neighbor-updates: how many neighbour updates one block change may set off
