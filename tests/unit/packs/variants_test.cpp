@@ -119,7 +119,7 @@ struct PackVariants : PackNumbers {
 
     void read(const Strings& on) {
         tables.undo(), registries.reset(), made.rows = {}, wrong.clear();
-        registries = run(on);
+        registries.reset(), registries = run(on);  // (the last are taken back first, or they stay for the next test)
         const Resources files = laid(on);
         const Numbers numbers;
         Problems problems(files);

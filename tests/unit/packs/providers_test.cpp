@@ -73,7 +73,7 @@ struct Provided : PackNumbers {
 
     // Everything of these three kinds that the packs say.
     void read(const Strings& on) {
-        registries = run(on);
+        registries.reset(), registries = run(on);  // (the last are taken back first, or they stay for the next test)
         const Resources files = laid(on);
         const Numbers numbers;
         Problems problems(files);
