@@ -32,6 +32,46 @@ struct Program {
     static Program in_place();  // proto::gen::worldgen::kNodes ...
 };
 
+// `f` of every node that a node reads.
+template <class F>
+void each_part(const Program& program, u32 node, F&& f) {
+    using proto::gen::worldgen::Op;
+    const proto::gen::worldgen::Node& n = program.nodes[node];
+    switch (n.op) {
+        case Op::kConstant:
+        case Op::kGradient:
+        case Op::kGradientRepeat:
+        case Op::kGradientMirror:
+        case Op::kDistanceToPoint:
+        case Op::kEndIslands:
+        case Op::kNoise:
+        case Op::kShiftB: return;
+        case Op::kSpline:
+            for (u32 k = 0; k < n.count; ++k) f(u32{program.coordinates[static_cast<u32>(n.i0) + k]});
+            return;
+        case Op::kIntervalSelect:
+            f(u32{n.a});
+            for (u32 k = 0; k < n.count; ++k) f(u32{program.select[n.list + k]});
+            return;
+        case Op::kRangeChoice:
+        case Op::kLerp:
+        case Op::kShiftedXyzNoise: f(u32{n.a}), f(u32{n.b}), f(u32{n.c}); return;
+        case Op::kAdd:
+        case Op::kSub:
+        case Op::kMul:
+        case Op::kDiv:
+        case Op::kMin:
+        case Op::kMax:
+        case Op::kPow:
+        case Op::kRoundTo:
+        case Op::kLerpConstFirst:
+        case Op::kLerpConstSecond:
+        case Op::kShiftedXzNoise:
+        case Op::kFindTopSurface: f(u32{n.a}), f(u32{n.b}); return;
+        default: f(u32{n.a});
+    }
+}
+
 struct Bound {
     float least, most;  // of the numbers it can be: either may be endless
     bool nan;           // it may be none
@@ -72,16 +112,23 @@ class Bounds {
     // which one part in three is nothing; and in a product, which is nought for one place where its left side is, and for a
     // volume may be none.
     bool same_either_way(u32 node) const { return same_[node]; }
+    // Whether what a context was asked for before has no say in what a function comes to there. A cache gives a volume again if
+    // it is the very one it holds, which is what would be found anew: only where a function goes on to ask by value does it
+    // matter. A value it takes out of whatever volume it holds: that is right where the two ways are the same.
+    bool steady(u32 node) const { return steady_[node] & 1; }           // over a volume
+    bool steady_by_value(u32 node) const { return steady_[node] & 2; }  // at a block
 
   private:
     void work_out();
     Bound of_curve(u32 curve, const proto::gen::worldgen::Node& n) const;
     bool find_same(u32 node) const;
+    u8 find_steady(u32 node) const;
 
     Program program_;
     std::vector<float> noise_most_, blended_most_;
     std::vector<Bound> all_;
     std::vector<bool> same_;
+    std::vector<u8> steady_;
 };
 
 }  // namespace worldgen

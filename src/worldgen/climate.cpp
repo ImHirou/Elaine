@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "worldgen/bounds.hpp"
 #include "worldgen/jmath.hpp"
 
 #include PROTO_GEN_WORLDGEN_CLIMATE_HPP
@@ -320,6 +321,14 @@ i32 climate_search(const Generation& of, const ClimateTarget& target, i32 last) 
     return index.pick(near, target.v[4], last);
 }
 
+bool one_climate(const Noises& noises, const wg::Preset& p) {
+    if (p.biome_source != wg::BiomeSource::kMultiNoise) return false;
+    bool one = true;
+    for (const u32 node : {p.temperature, p.vegetation, p.continents, p.erosion, p.depth, p.ridges})
+        one &= noises.bounds().same_either_way(node);
+    return one;
+}
+
 namespace {
 
 // TheEndBiomeSource.getNoiseBiome: the middle island within 64 chunks of the middle of the world;
@@ -474,6 +483,13 @@ u16 CarverBiomes::at(const QuartCell& cell) {
     return biome_by_value(climate, of, cell.x, cell.y, cell.z, last);
 }
 
+namespace {
+
+// Where a cell of a chunk stands among those that fill_biomes makes: section by section, by y << 4 | z << 2 | x.
+u32 cell_of(i32 x, i32 y, i32 z) { return static_cast<u32>(y >> 2) * 64 + static_cast<u32>((y & 3) << 4 | z << 2 | x); }
+
+}  // namespace
+
 void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 chunks, i32 min_y, u32 sections) {
     DCHECK(chunks >= 1 && chunks <= kMostChunks);
     const wg::Preset& preset = of.preset;
@@ -490,6 +506,21 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
             for (i32 z = 0; z < width_; ++z)
                 for (i32 y = 0; y < height_; ++y)
                     cells_[(x * width_ + z) * height_ + y] = place_biome(sampler, preset, qx0_ + x, (min_y >> 2) + y, qz0_ + z);
+        return;
+    }
+    if (UNLIKELY(!one_climate(sampler.noises(), preset))) {
+        // Each chunk that has a cell here by itself, as vanilla fills it.
+        u16 theirs[96 * 16];
+        DCHECK(static_cast<usize>(height_) * 16 <= std::size(theirs));
+        for (i32 cz = -1; cz <= chunks; ++cz)
+            for (i32 cx = -1; cx <= chunks; ++cx) {
+                sampler.reset();
+                fill_biomes(sampler, of, chunk_x + cx, chunk_z + cz, min_y, sections, theirs);
+                for (i32 x = std::max(cx * 4 + 1, 0); x < std::min(cx * 4 + 5, width_); ++x)
+                    for (i32 z = std::max(cz * 4 + 1, 0); z < std::min(cz * 4 + 5, width_); ++z)
+                        for (i32 y = 0; y < height_; ++y)
+                            cells_[(x * width_ + z) * height_ + y] = theirs[cell_of(x - cx * 4 - 1, y, z - cz * 4 - 1)];
+            }
         return;
     }
     // The functions of the climate come out the same whichever volume they are sampled over, so these are the climates every
@@ -555,9 +586,8 @@ void BiomeColumns::grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, BiomeGrid& g
             for (i32 x = 0; x < kW; ++x)
                 for (i32 z = 0; z < kW; ++z) {
                     if (side(x) != nx || side(z) != nz) continue;
-                    const u32 lx = static_cast<u32>(x - 1) & 3, lz = static_cast<u32>(z - 1) & 3;
-                    for (i32 y = 0; y < height_; ++y)
-                        column(x, z)[y] = theirs[static_cast<u32>(y >> 2) * 64 + (static_cast<u32>(y & 3) << 4 | lz << 2 | lx)];
+                    const i32 lx = (x - 1) & 3, lz = (z - 1) & 3;
+                    for (i32 y = 0; y < height_; ++y) column(x, z)[y] = theirs[cell_of(lx, y, lz)];
                 }
         }
     grid.present.clear(std::size(wg::kBiomeTemperature));
@@ -565,8 +595,7 @@ void BiomeColumns::grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, BiomeGrid& g
     for (i32 i = 0; i < kW * kW * height_; ++i) present[grid.cells[i] >> 6] |= u64{1} << (grid.cells[i] & 63);
     for (i32 x = 0; x < 4; ++x)
         for (i32 z = 0; z < 4; ++z)
-            for (i32 y = 0; y < height_; ++y)
-                own[static_cast<u32>(y >> 2) * 64 + static_cast<u32>((y & 3) << 4 | z << 2 | x)] = column(x + 1, z + 1)[y];
+            for (i32 y = 0; y < height_; ++y) own[cell_of(x, y, z)] = column(x + 1, z + 1)[y];
 }
 
 void fill_biome_grid(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, BiomeGrid& grid,

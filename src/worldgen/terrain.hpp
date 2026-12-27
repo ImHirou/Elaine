@@ -44,10 +44,13 @@ class NoiseWorld {
     const Generation& generation() const { return *generation_; }
     // No other world has it, nor will: what a thread keeps of a world it keeps by this. (Its address the next one may have.)
     u64 number() const { return number_; }
-    // NoiseSettings: where the noise is - what the terrain is made in (WorldGenerationContext's
-    // getMinGenY and getGenDepth: the noise never reaches beyond the dimension).
+    // NoiseSettings, as far as they lie in the dimension (clampToHeightAccessor): where the noise is - what the terrain is made
+    // in. A data pack's may have none there: then a chunk is air and nothing else.
     i32 min_y() const { return preset_->min_y; }
     i32 height() const { return preset_->height; }
+    // WorldGenerationContext.getGenDepth, from min_y() up: what the carvers go by. (More than height() where the noise of a
+    // pack's settings begins under its dimension.)
+    i32 gen_depth() const { return preset_->gen_depth; }
     // The dimension's own (LevelHeightAccessor): what a chunk has sections for, and features and
     // structures go by. The nether and the end are twice as tall as their noise.
     i32 level_min_y() const { return preset_->level_min_y; }
@@ -66,6 +69,14 @@ class NoiseWorld {
     const CellPlans& cells() const { return cells_; }
     // Whether the climate of a place is the same numbers, sampled there or over a volume.
     bool one_climate() const { return one_climate_; }
+    // Whether its chunks are made the quick ways: by cells, by lists of the surface's rules, with the aquifers of a square found
+    // out together. They ask what they need in an order of their own and leave out what cannot matter, which is right of
+    // functions that say the same whoever asks them, of terrain that is stone, sea and air, and of numbers that are not beyond
+    // all measure. The jar's three worlds are of that kind, and most that a data pack makes. All others are made the plain way,
+    // as vanilla makes them: fill_from_every_density, build_surface_by_blocks, and an aquifer a chunk.
+    bool quick() const { return quick_; }
+    // ...and of one that is not: what it is that they are not right for.
+    std::string_view not_quick() const { return not_quick_; }
 
   private:
     i64 seed_, zoom_seed_;
@@ -76,7 +87,8 @@ class NoiseWorld {
     std::vector<WorldPositional> randoms_;  // by proto::gen::worldgen::kRandomNames
     u16 clay_bands_[192];
     CellPlans cells_;
-    bool one_climate_ = false;
+    bool one_climate_ = false, quick_ = false;
+    std::string_view not_quick_;
 };
 
 struct Terrain {
@@ -124,7 +136,8 @@ struct TerrainArea {
     void begin(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, i32 side);
 };
 
-// How deep a chunk's surface goes, by column (x + z * 16): found as it is built, and asked for again where a carver opens it.
+// How deep a chunk's surface goes, by column (x + z * 16): found as it is built, and asked for again where a carver opens it. (By
+// a chunk that is made the plain way it is asked for anew.)
 struct SurfaceLevels {
     bool known = false;
     i32 depth[256];   // MaterialSystem.getSurfaceDepth
@@ -164,7 +177,7 @@ class NoiseChunk {
 // the aquifer says of it - the default block where it says nothing. By cells (cells.hpp): most are stone throughout, or open.
 void fill_from_noise(NoiseChunk& chunk, Terrain& terrain);
 // The same block by block, every density sampled, as vanilla has it: what the other is held to, and what fills a chunk of
-// a preset whose final density is of another make.
+// a world that is not made the quick ways.
 void fill_from_every_density(NoiseChunk& chunk, Terrain& terrain);
 
 // A column of terrain asked without a chunk (NoiseBasedChunkGenerator.iterateNoiseColumn): what a

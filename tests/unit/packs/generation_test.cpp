@@ -340,8 +340,7 @@ TEST_F(PackNumbers, AWorldHasTheFeaturesOfItsBiomesWhicheverSourceTheyComeFrom) 
          {biome::kSavanna, biome::kPlains, biome::kDesert}},
         {R"({"type":"multi_noise","preset":"nether"})", nether},
     };
-    Strings files = {"minecraft/worldgen/noise/calcite.json={\"first_octave\":-7,\"amplitudes\":[1.0]}"};
-    put("one", files);
+    put("one", {"x/worldgen/density_function/one.json=1.0"});
     const auto registries = run({"one"});
     const Resources all = laid({"one"});
     const Numbers numbers;

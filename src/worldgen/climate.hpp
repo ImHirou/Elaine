@@ -58,6 +58,11 @@ bool climate_is_indexed(const Generation& of);
 // The biome a leaf gives: its network id in worldgen/biome.
 u16 climate_biome(i32 leaf);
 
+// Whether the climate of a place - of a preset that has one - is the same numbers whoever asks: the cell by itself, a chunk, or a
+// square of them. So it is of every preset of the jar's; a data pack's functions may say otherwise (Bounds::same_either_way), and
+// then a chunk's biomes are what that chunk asks for, and a carver's what it does.
+bool one_climate(const Noises& noises, const proto::gen::worldgen::Preset& preset);
+
 // ChunkGenerator.doCreateBiomes and ChunkAccess.fillBiomesFromNoise: the biomes of a chunk's
 // 4x4x4 cells. `sampler` is a context of its own (vanilla makes one for a chunk's biomes, with
 // caches). `out` takes `sections` x 64 biomes, each section's by y << 4 | z << 2 | x. (Vanilla

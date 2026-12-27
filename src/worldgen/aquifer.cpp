@@ -14,6 +14,7 @@ namespace wg = proto::gen::worldgen;
 
 namespace {
 
+constexpr u16 kWater = wg::jar::kPresets[wg::preset::kOverworld].default_fluid;
 constexpr i32 kWayBelowMinY = -32512;  // DimensionType.WAY_BELOW_MIN_Y: a level no block is under
 
 // The grid of aquifer cells: 16 x 12 x 16 blocks, sampled from (-5, +1, -5) of a block.
@@ -78,8 +79,12 @@ Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume
       random_(world.random(wg::random_name::kAquifer)),
       sea_level_(world.sea_level()),
       lava_below_(std::min(-54, world.sea_level())),
-      water_(world.default_fluid()),
-      lava_(wg::kLava) {
+      sea_(world.default_fluid()),
+      lava_(wg::kLava),
+      sea_is_water_(world::block_of(sea_) == world::block_of(kWater)),
+      sea_is_lava_(world::block_of(sea_) == world::block_of(lava_)),
+      plain_(!world.quick()) {
+    lava_top_ = sea_is_lava_ ? std::max(lava_below_, sea_level_) : lava_below_;
     if (!world.preset().aquifers) {
         // Aquifer.createDisabled: every open place is above what a cell would be asked for.
         skip_above_y_ = std::numeric_limits<i32>::min();
@@ -91,7 +96,8 @@ Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume
     const i32 max_surface =
         max_surface_level(from_grid_xz(grid_xz(volume.min_x - 5), 0), from_grid_xz(grid_xz(volume.min_z - 5), 0),
                           from_grid_xz(grid_xz(max_x - 5) + 1, 9), from_grid_xz(grid_xz(max_z - 5) + 1, 9));
-    skip_above_y_ = from_grid_y(grid_y(max_surface + 8 + 12) + 1, 11) - 1;
+    skip_above_y_ = java_sub(java_add(java_mul(grid_y(java_add(max_surface, 8 + 12)) + 1, 12), 11), 1);
+    if (UNLIKELY(plain_)) return;
     // That is some twenty blocks over it, by vanilla's reckoning. But no cell there holds water higher than the sea or the
     // surface over it (compute_fluid: a level is the sea's, or no higher than the lowest surface around), and five blocks over
     // the highest of the levels around there is nothing but air, whoever is asked (looked_at).
@@ -105,8 +111,8 @@ void Aquifer::find_surface(i32 cx, i32 cz) {
     const Volume v{4, 1, 4, cx * 16, 0, cz * 16, 4, 1, 4};
     float buffer[16];
     sampler_.volume(of_.surface_level, buffer, v);
-    for (u32 i = 0; i < 16; ++i) c.surface_[at * 16 + i] = floor_int(buffer[i]);
-    c.surface_known_[at] = 1;
+    for (u32 i = 0; i < 16; ++i) c.surface_[at * 16 + i] = java_floor(buffer[i]);
+    c.surface_known_[at] = 0xFFFF;
 }
 
 // surfaceLevel: of a quart column.
@@ -115,12 +121,38 @@ i32 Aquifer::surface_level(i32 x, i32 z) {
     const i32 dx = cx - cells_.surface_cx_, dz = cz - cells_.surface_cz_;
     DCHECK(dx >= 0 && dz >= 0 && dx < cells_.surface_w_ && dz < cells_.surface_h_);
     const usize at = static_cast<usize>(dz * cells_.surface_w_ + dx);
-    if (UNLIKELY(!cells_.surface_known_[at])) find_surface(cx, cz);
-    return cells_.surface_[at * 16 + static_cast<usize>((z >> 2 & 3) * 4 + (x >> 2 & 3))];
+    const u32 column = static_cast<u32>((z >> 2 & 3) * 4 + (x >> 2 & 3));
+    if (UNLIKELY(!(cells_.surface_known_[at] >> column & 1))) {
+        if (plain_) {
+            cells_.surface_[at * 16 + column] = java_floor(sampler_.value(of_.surface_level, x & ~3, 0, z & ~3));
+            cells_.surface_known_[at] |= static_cast<u16>(1u << column);
+        } else {
+            find_surface(cx, cz);
+        }
+    }
+    return cells_.surface_[at * 16 + column];
 }
 
 // maxSurfaceLevel
 i32 Aquifer::max_surface_level(i32 min_x, i32 min_z, i32 max_x, i32 max_z) {
+    if (UNLIKELY(plain_)) {
+        // (All of them as one volume: the first that the chunk's context is asked for.)
+        const Volume v{(max_x >> 2) - (min_x >> 2) + 1, 1, (max_z >> 2) - (min_z >> 2) + 1, min_x & ~3, 0, min_z & ~3, 4, 1, 4};
+        Scratch& scratch = sampler_.scratch();
+        const Scratch::Mark mark = scratch.mark();
+        float* const levels = scratch.take(v.size());
+        sampler_.volume(of_.surface_level, levels, v);
+        for (i32 z = 0; z < v.size_z; ++z)
+            for (i32 x = 0; x < v.size_x; ++x) {
+                const i32 bx = v.block_x(x), bz = v.block_z(z);
+                const usize at =
+                    static_cast<usize>(((bz >> 4) - cells_.surface_cz_) * cells_.surface_w_ + (bx >> 4) - cells_.surface_cx_);
+                const u32 column = static_cast<u32>((bz >> 2 & 3) * 4 + (bx >> 2 & 3));
+                cells_.surface_[at * 16 + column] = java_floor(levels[v.index(x, 0, z)]);
+                cells_.surface_known_[at] |= static_cast<u16>(1u << column);
+            }
+        scratch.release(mark);
+    }
     i32 max_y = std::numeric_limits<i32>::min();
     for (i32 qz = min_z >> 2; qz <= max_z >> 2; ++qz)
         for (i32 qx = min_x >> 2; qx <= max_x >> 2; ++qx) max_y = std::max(max_y, surface_level(qx << 2, qz << 2));
@@ -195,6 +227,7 @@ class ByDistance {
 // to it and no wall comes of it.
 ALWAYS_INLINE bool Aquifer::looked_at(Around& a, u32 asks) {
     if (LIKELY(a.asked >= Around::kAsks)) return true;
+    if (UNLIKELY(plain_)) return false;
     a.asked += asks;
     if (a.asked < Around::kAsks) return false;
     const FluidStatus& first = status(a.cell[0]);
@@ -211,7 +244,7 @@ ALWAYS_INLINE bool Aquifer::looked_at(Around& a, u32 asks) {
 
 u32 Aquifer::open_row(i32 x, i32 y, i32 z, i32 count) {
     if (y > skip_above_y_) return global_fluid(y).at(y);
-    if (y < lava_below_) return lava_;  // (compute_substance: the global fluid is lava there)
+    if (y < lava_top_) return lava_;  // (compute_substance: the global fluid is lava there)
     const i32 ay = grid_y(y + 1), az = grid_xz(z - 5), first = grid_xz(x - 5), last = grid_xz(x + count - 1 - 5);
     Around& a = around(first, ay, az);
     if (!looked_at(a, static_cast<u32>(count))) return kMixed;
@@ -225,7 +258,7 @@ u32 Aquifer::open_row(i32 x, i32 y, i32 z, i32 count) {
     }
     if (!a.one) return kMixed;
     const u16 fluid = status(a.cell[0]).at(y);
-    return fluid == water_ && y - 1 < lava_below_ ? kMixed : fluid;  // (over the lava it flows)
+    return is_water(fluid) && y - 1 < lava_below_ ? kMixed : fluid;  // (over the lava it flows)
 }
 
 i32 Aquifer::cell_floor(i32 y) { return from_grid_y(grid_y(y + 1), -1); }
@@ -234,7 +267,7 @@ i32 Aquifer::air_from(i32 x, i32 y, i32 z) {
     // (Above the aquifers it is what the sea is.)
     if (y > skip_above_y_) return y >= sea_level_ ? std::max(skip_above_y_ + 1, sea_level_) : INT32_MAX;
     Around& a = around(grid_xz(x - 5), grid_y(y + 1), grid_xz(z - 5));
-    return looked_at(a, 1) ? std::max(a.dry_above, lava_below_) : INT32_MAX;
+    return looked_at(a, 1) ? std::max(a.dry_above, lava_top_) : INT32_MAX;
 }
 
 u32 Aquifer::compute_substance(i32 x, i32 y, i32 z, double density) {
@@ -247,11 +280,11 @@ u32 Aquifer::compute_substance(i32 x, i32 y, i32 z, double density) {
         should_schedule_ = false;
         return global.at(y);
     }
-    if (global.at(y) == lava_) {
+    if (is_lava(global.at(y))) {
         should_schedule_ = false;
         return lava_;
     }
-    const auto over_lava = [&](u16 fluid) { return fluid == water_ && global_fluid(y - 1).at(y - 1) == lava_; };
+    const auto over_lava = [&](u16 fluid) { return is_water(fluid) && is_lava(global_fluid(y - 1).at(y - 1)); };
     // The four nearest of the twelve points around: two cells along x and z, three along y.
     const i32 ax = grid_xz(x - 5), ay = grid_y(y + 1), az = grid_xz(z - 5);
     Around& a = around(ax, ay, az);
@@ -341,13 +374,13 @@ FluidStatus Aquifer::compute_fluid(i32 x, i32 y, i32 z) {
     for (const i32* offset : kSurfaceOffsets) {
         const i32 sx = x + (offset[0] << 4), sz = z + (offset[1] << 4);
         const i32 surface = surface_level(sx, sz);
-        const i32 adjusted = surface + 8;
+        const i32 adjusted = java_add(surface, 8);
         const bool start = offset[0] == 0 && offset[1] == 0;
         if (start && bottom > adjusted) return global;  // a cell in the open air: the sea, if anything
         const bool pokes_above = top > adjusted;
         if (pokes_above || start) {
             const FluidStatus at_surface = global_fluid(adjusted);
-            if (at_surface.at(adjusted) != 0) {
+            if (!world::is_air(at_surface.at(adjusted))) {
                 if (start) center_under_global = true;
                 if (pokes_above) return at_surface;
             }
@@ -364,7 +397,7 @@ i32 Aquifer::compute_surface_level(i32 x, i32 y, i32 z, const FluidStatus& globa
         partially = -1.0;
         fully = -1.0;
     } else {
-        const i32 below_surface = lowest_surface + 8 - y;
+        const i32 below_surface = java_sub(java_add(lowest_surface, 8), y);
         const double factor = center_under_global ? clamped_map(static_cast<double>(below_surface), 0.0, 64.0, 1.0, 0.0) : 0.0;
         const double noise = clamp(static_cast<double>(sampler_.value(of_.floodedness, x, y, z)), -1.0, 1.0);
         const double fully_threshold = map(factor, 1.0, 0.0, -0.3, 0.8);
@@ -382,8 +415,8 @@ i32 Aquifer::randomized_surface_level(i32 x, i32 y, i32 z, i32 lowest_surface) {
     const i32 cx = floor_div(x, 16), cy = floor_div(y, 40), cz = floor_div(z, 16);
     const i32 middle = cy * 40 + 20;
     const double spread = static_cast<double>(sampler_.value(of_.spread, cx, cy, cz) * 10.0f);
-    const i32 quantized = floor_int(spread / 3.0) * 3;  // Mth.quantize(spread, 3)
-    return std::min(lowest_surface, middle + quantized);
+    const i32 quantized = java_mul(java_floor(spread / 3.0), 3);  // Mth.quantize(spread, 3)
+    return std::min(lowest_surface, java_add(middle, quantized));
 }
 
 // computeFluidType: deep down, and where the noise says, a local level is of lava.
@@ -400,10 +433,10 @@ u16 Aquifer::compute_fluid_type(i32 x, i32 y, i32 z, const FluidStatus& global, 
 // where their levels differ, thickest between the levels.
 double Aquifer::calculate_pressure(i32 x, i32 y, i32 z, double& barrier_noise, const FluidStatus& a, const FluidStatus& b) {
     const u16 type1 = a.at(y), type2 = b.at(y);
-    if ((type1 == lava_ && type2 == water_) || (type1 == water_ && type2 == lava_)) return 2.0;
-    const i32 difference = std::abs(a.level - b.level);
+    if ((is_lava(type1) && is_water(type2)) || (is_water(type1) && is_lava(type2))) return 2.0;
+    const i32 apart = java_sub(a.level, b.level), difference = apart < 0 ? java_sub(0, apart) : apart;
     if (difference == 0) return 0.0;
-    const double average = 0.5 * static_cast<double>(a.level + b.level);
+    const double average = 0.5 * static_cast<double>(java_add(a.level, b.level));
     const double above_average = static_cast<double>(y) + 0.5 - average;
     const double base = static_cast<double>(difference) / 2.0;
     const double towards_middle = base - std::fabs(above_average);

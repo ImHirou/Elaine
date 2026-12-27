@@ -3,6 +3,7 @@
 // of the jar's biomes, and to what FeatureSorter makes of lists that no jar has.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <vector>
@@ -114,11 +115,11 @@ TEST(Biomes, AnEntryOfARegistryHasItsRow) {
     }
     for (u32 row = 0; row < std::size(ft::kPlaced); ++row) EXPECT_EQ(taken[row], !ft::kPlacedNames[row].empty()) << row;
     ASSERT_EQ(std::size(wg::kBiomeCarvers), +biome::kCount);
-    // (What a preset's row says of all its biomes is what each of them says.)
+    // (Which it is of all the biomes of a preset that have the same: nobody asks then in which of them a chunk lies.)
     for (const wg::Preset& preset : wg::kPresets)
         for (const u16 b : possible_biomes(preset)) {
-            ASSERT_EQ(carvers_of(b).size(), preset.carvers) << biome::kNames[b];
-            for (u32 i = 0; i < preset.carvers; ++i) EXPECT_EQ(carvers_of(b)[i], preset.first_carver + i) << biome::kNames[b];
+            const std::span<const u16> its = carvers_of(b), first = carvers_of(possible_biomes(preset)[0]);
+            EXPECT_TRUE(std::ranges::equal(its, first)) << biome::kNames[b];
         }
 }
 

@@ -9,8 +9,11 @@
 // wall instead, of the terrain's own block. Where water borders something it would flow into,
 // the block is marked, and the game lets it flow once (Aquifer.shouldScheduleFluidUpdate).
 //
-// (Everything an aquifer asks the density functions goes through the chunk's own context in vanilla, whose caches answer by
-// what they were asked before. Of what it asks, nothing depends on that: see AquiferCells.)
+// Everything an aquifer asks the density functions goes through the chunk's own context in vanilla, whose caches answer by what
+// they were asked before. Of what the jar's functions say nothing depends on that, and what depends on nothing is found out once
+// for many chunks (AquiferCells), or not at all where its outcome is known (Aquifer::looked_at). A data pack's functions may be
+// of another kind: a world of those is made the plain way (NoiseWorld::quick), a chunk by itself and every question where vanilla
+// has it.
 #pragma once
 
 #include <vector>
@@ -39,7 +42,8 @@ struct FluidStatus {
 // either order -, so what a chunk's caches hold when it asks says nothing about the answer.)
 class AquiferCells {
   public:
-    // Those of the blocks of `volume`, nothing known of them.
+    // Those of the blocks of `volume`, nothing known of them. (Of a world that is made the plain way: a chunk's, for that chunk
+    // alone - or a column's.)
     void begin(const NoiseWorld& world, const Volume& volume);
 
   private:
@@ -70,12 +74,12 @@ class AquiferCells {
 
     i32 min_gx_ = 0, min_gy_ = 0, min_gz_ = 0, size_gx_ = 0, size_gy_ = 0, size_gz_ = 0;
     // Surface levels by quart column: all an aquifer can ask for lie within three chunks of its cells. Found sixteen columns
-    // at a time, a chunk's.
+    // at a time, a chunk's - or one by one, the plain way.
     i32 surface_cx_ = 0, surface_cz_ = 0, surface_w_ = 0, surface_h_ = 0;  // in chunks
     std::vector<Cell> cells_;
-    std::vector<i32> surface_;  // sixteen a chunk, by x + z * 4
-    std::vector<u8> surface_known_;
-    Around around_[16];  // the last looked at, by where they are
+    std::vector<i32> surface_;        // sixteen a chunk, by x + z * 4
+    std::vector<u16> surface_known_;  // of a chunk, a bit a column
+    Around around_[16];               // the last looked at, by where they are
 };
 
 class Aquifer {
@@ -108,7 +112,7 @@ class Aquifer {
     using Cell = AquiferCells::Cell;
     using Around = AquiferCells::Around;
 
-    FluidStatus global_fluid(i32 y) const { return y < lava_below_ ? FluidStatus{-54, lava_} : FluidStatus{sea_level_, water_}; }
+    FluidStatus global_fluid(i32 y) const { return y < lava_below_ ? FluidStatus{-54, lava_} : FluidStatus{sea_level_, sea_}; }
     i32 surface_level(i32 x, i32 z);
     void find_surface(i32 cx, i32 cz);
     i32 max_surface_level(i32 min_x, i32 min_z, i32 max_x, i32 max_z);
@@ -121,13 +125,19 @@ class Aquifer {
     i32 randomized_surface_level(i32 x, i32 y, i32 z, i32 lowest_surface);
     u16 compute_fluid_type(i32 x, i32 y, i32 z, const FluidStatus& global, i32 level);
     double calculate_pressure(i32 x, i32 y, i32 z, double& barrier_noise, const FluidStatus& a, const FluidStatus& b);
+    // Which block a fluid is of: a data pack's sea may be of lava, of ice, or of nothing. (An aquifer knows of two states: the
+    // sea's, and lava's own.)
+    bool is_water(u16 fluid) const { return sea_is_water_ && fluid == sea_; }
+    bool is_lava(u16 fluid) const { return fluid == lava_ || (sea_is_lava_ && fluid == sea_); }
 
     Sampler& sampler_;
     AquiferCells& cells_;
     const proto::gen::worldgen::Aquifers& of_;  // the functions it asks: the preset's
     const WorldPositional& random_;
-    i32 sea_level_, lava_below_;
-    u16 water_, lava_;
+    i32 sea_level_, lava_below_, lava_top_;
+    u16 sea_, lava_;
+    bool sea_is_water_, sea_is_lava_;
+    bool plain_;  // the world's functions are to be asked as vanilla asks them
     bool should_schedule_ = false;
     i32 skip_above_y_ = 0;
 };

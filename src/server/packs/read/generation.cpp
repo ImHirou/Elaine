@@ -178,6 +178,9 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     // NoiseSettings.clampToHeightAccessor: what of the noise lies in the level.
     out.min_y = std::max(its.min_y, level_min_y);
     out.height = std::max(std::min(its.min_y + its.height, level_min_y + level_height) - out.min_y, 0);
+    // WorldGenerationContext: "Math.max(heightAccessor.getMinY(), generator.getMinY())", "Math.min(heightAccessor.getHeight(),
+    // generator.getGenDepth())" - which is not what clampToHeightAccessor says where the noise begins above the level's bottom.
+    out.gen_depth = std::min(its.height, level_height);
     out.sea_level = its.sea_level, out.default_block = its.default_block, out.default_fluid = its.default_fluid;
     out.legacy_random = its.legacy_random, out.aquifers = its.aquifers, out.mob_generation = its.mob_generation;
     worldgen::Compiler compiler(functions_, noises_.ranges, program_);
@@ -209,10 +212,7 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
             spawn_parameters_.push_back({node, p.min, p.max});
         }
     }
-    // WorldGenerationContext: "Math.max(heightAccessor.getMinY(), generator.getMinY())", "Math.min(heightAccessor.getHeight(),
-    // generator.getGenDepth())" - which is not what clampToHeightAccessor says where the noise begins above the level's bottom.
-    RuleReader::World world{
-        {std::max(its.min_y, level_min_y), std::min(its.height, level_height), its.sea_level}, compiler, material_};
+    RuleReader::World world{{out.min_y, out.gen_depth, its.sea_level}, compiler, material_};
     out.first_vein = static_cast<u16>(material_.veins.size());
     if (!rules_.compile(its.rule, world, out.material_root, why)) return why += " (material_rule)", false;
     out.veins = static_cast<u16>(material_.veins.size() - out.first_vein);

@@ -57,6 +57,7 @@ struct CellPlans {
     CellPlans(const proto::gen::worldgen::Preset& preset, const Noises& noises);
 
     bool whole = false;           // all of the below can be used
+    std::string_view why;         // ...or what cannot
     i32 cell_xz = 0, cell_y = 0;  // a cell's size: the same for every interpolated function of a preset
     float cell_xz_inv = 0, cell_y_inv = 0;
     u32 inputs = 0, flats = 0;

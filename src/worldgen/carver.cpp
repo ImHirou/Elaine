@@ -10,6 +10,7 @@
 
 #include "phys/mth.hpp"
 #include "world/block.hpp"
+#include "worldgen/biomes.hpp"
 #include "worldgen/material.hpp"
 
 namespace worldgen {
@@ -88,11 +89,12 @@ class CarverArea::Recorder {
         a_.digs_.push_back({x, y, z, horizontal_radius, vertical_radius, step});
         Tunnel& t = a_.tunnels_[tunnel];
         ++t.count;
-        // (As carveEllipsoid has it: the columns it goes through.)
-        t.reach.min_x = std::min(t.reach.min_x, floor_int(x - horizontal_radius) - 1);
-        t.reach.max_x = std::max(t.reach.max_x, floor_int(x + horizontal_radius));
-        t.reach.min_z = std::min(t.reach.min_z, floor_int(z - horizontal_radius) - 1);
-        t.reach.max_z = std::max(t.reach.max_z, floor_int(z + horizontal_radius));
+        // (As carveEllipsoid has it: the columns it goes through - or more, of one that is wider than the world.)
+        const auto block = [](double v) { return static_cast<i32>(std::clamp(std::floor(v), -1e9, 1e9)); };
+        t.reach.min_x = std::min(t.reach.min_x, block(x - horizontal_radius) - 1);
+        t.reach.max_x = std::max(t.reach.max_x, block(x + horizontal_radius));
+        t.reach.min_z = std::min(t.reach.min_z, block(z - horizontal_radius) - 1);
+        t.reach.max_z = std::max(t.reach.max_z, block(z + horizontal_radius));
     }
     // ...till here. What comes nowhere near the square is forgotten.
     void end(u32 tunnel) {
@@ -269,26 +271,40 @@ class CarverArea::Recorder {
     CarverArea& a_;
 };
 
-void CarverArea::begin(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, i32 chunks) {
+std::span<const u16> CarverArea::carvers_at(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z) {
+    const Generation& of = world.generation();
+    if (LIKELY(of.carvers_alike)) return of.carvers;
+    if (sources_of_ != world.number()) {
+        sources_.assign(usize{kSources} * kSources, Source{});
+        sources_of_ = world.number();
+    }
+    Source& s = sources_[static_cast<usize>((chunk_x & (kSources - 1)) + (chunk_z & (kSources - 1)) * kSources)];
+    if (s.biome < 0 || s.x != chunk_x || s.z != chunk_z) {
+        i32 last = kNoLeaf;
+        s = {chunk_x, chunk_z, biome_by_value(uncached, of, (chunk_x * 16) >> 2, 0, (chunk_z * 16) >> 2, last)};
+    }
+    return carvers_of(static_cast<u32>(s.biome));
+}
+
+void CarverArea::begin(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, i32 chunks) {
     chunk_x_ = chunk_x;
     chunk_z_ = chunk_z;
     chunks_ = chunks;
     // (As CarvingMask::begin has them.)
     min_y_ = world.min_y() + 1;
-    max_y_ = world.min_y() + world.height() - 1 - 7;
+    max_y_ = world.min_y() + world.gen_depth() - 1 - 7;
     digs_.clear();
     tunnels_.clear();
     widths_.clear();
     Recorder record(*this);
-    const wg::Preset& preset = world.preset();
     const i64 seed = world.seed();
     WorldgenRandom<LegacyRandom> random{LegacyRandom(0)};
     for (i32 source_x = chunk_x - kReach; source_x < chunk_x + chunks + kReach; ++source_x)
         for (i32 source_z = chunk_z - kReach; source_z < chunk_z + chunks + kReach; ++source_z) {
             const u32 from = static_cast<u32>(tunnels_.size());
-            // (The carvers of the biome at the source chunk: every biome of a preset has the same.)
-            for (u32 index = 0; index < preset.carvers; ++index) {
-                const wg::Carver& c = wg::kCarvers[preset.first_carver + index];
+            const std::span<const u16> carvers = carvers_at(world, uncached, source_x, source_z);
+            for (u32 index = 0; index < carvers.size(); ++index) {
+                const wg::Carver& c = wg::kCarvers[carvers[index]];
                 random.set_large_feature_seed(static_cast<i64>(static_cast<u64>(seed) + index), source_x, source_z);
                 if (!(random.next_float() <= c.probability)) continue;  // isStartChunk
                 if (c.canyon)
@@ -308,10 +324,11 @@ namespace {
 template <class Inside>
 ALWAYS_INLINE void carve_columns(CarvingMask& mask, i32 chunk_min_x, i32 chunk_min_z, double x, double z,
                                  double horizontal_radius, i32 min_y, i32 max_y, Inside&& inside) {
-    const i32 min_x = std::max(floor_int(x - horizontal_radius) - chunk_min_x - 1, 0);
-    const i32 max_x = std::min(floor_int(x + horizontal_radius) - chunk_min_x, 15);
-    const i32 min_z = std::max(floor_int(z - horizontal_radius) - chunk_min_z - 1, 0);
-    const i32 max_z = std::min(floor_int(z + horizontal_radius) - chunk_min_z, 15);
+    // (Java's ints: of a radius beyond them there is nothing left inside.)
+    const i32 min_x = std::max(java_sub(java_sub(java_floor(x - horizontal_radius), chunk_min_x), 1), 0);
+    const i32 max_x = std::min(java_sub(java_floor(x + horizontal_radius), chunk_min_x), 15);
+    const i32 min_z = std::max(java_sub(java_sub(java_floor(z - horizontal_radius), chunk_min_z), 1), 0);
+    const i32 max_z = std::min(java_sub(java_floor(z + horizontal_radius), chunk_min_z), 15);
     const i32 count = max_y - min_y;  // the heights min_y + 1 .. max_y
     if (count <= 0) return;
     for (i32 xi = min_x; xi <= max_x; ++xi) {
@@ -354,11 +371,11 @@ void CarverArea::mark(i32 chunk_x, i32 chunk_z, CarvingMask& mask) const {
             }
             const double max_delta = 16.0 + g.horizontal_radius * 2.0;
             if (std::fabs(xd) > max_delta || !(std::fabs(zd) <= max_delta)) continue;
-            if (floor_int(g.x + g.horizontal_radius) < min_x || floor_int(g.x - g.horizontal_radius) - 1 > min_x + 15 ||
-                floor_int(g.z + g.horizontal_radius) < min_z || floor_int(g.z - g.horizontal_radius) - 1 > min_z + 15)
+            if (java_floor(g.x + g.horizontal_radius) < min_x || java_floor(g.x - g.horizontal_radius) > min_x + 16 ||
+                java_floor(g.z + g.horizontal_radius) < min_z || java_floor(g.z - g.horizontal_radius) > min_z + 16)
                 continue;
-            const i32 min_y = std::max(floor_int(g.y - g.vertical_radius) - 1, mask.min_y);
-            const i32 max_y = std::min(floor_int(g.y + g.vertical_radius) + 1, mask.max_y);
+            const i32 min_y = std::max(java_sub(java_floor(g.y - g.vertical_radius), 1), mask.min_y);
+            const i32 max_y = std::min(java_add(java_floor(g.y + g.vertical_radius), 1), mask.max_y);
             const __m256d one = _mm256_set1_pd(1.0);
             if (t.shape.widths == kNoWidths) {
                 // CaveWorldCarver.shouldSkip: under the cave's floor, or outside the ellipsoid.
@@ -410,7 +427,7 @@ bool has_fluid(u16 state) { return world::flags_of(state) & world::state::kHasFl
 
 void CarvingMask::begin(const NoiseWorld& world) {
     min_y = world.min_y() + 1;
-    max_y = world.min_y() + world.height() - 1 - 7;
+    max_y = world.min_y() + world.gen_depth() - 1 - 7;
     column = max_y - min_y + 1;
     bits = 256 * column;
     std::memset(words, 0, (static_cast<usize>(bits) + 63) / 64 * sizeof(u64));
@@ -422,9 +439,9 @@ bool CarvingMask::empty() const {
     return true;
 }
 
-void mark_carved(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, CarvingMask& mask) {
+void mark_carved(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, CarvingMask& mask) {
     thread_local CarverArea area;
-    area.begin(world, chunk_x, chunk_z, 1);
+    area.begin(world, uncached, chunk_x, chunk_z, 1);
     mask.begin(world);
     area.mark(chunk_x, chunk_z, mask);
 }
@@ -433,6 +450,10 @@ void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes
                         Terrain& terrain) {
     Aquifer& aquifer = chunk.aquifer();
     const i32 min_x = terrain.chunk_x * 16, min_z = terrain.chunk_z * 16;
+    // Over the noise there is air, where a pack's settings begin under their dimension and are dug as high as they are long.
+    // Vanilla's aquifer has no cells there: up to where it is asked for none it ends in an ArrayIndexOutOfBoundsException, and
+    // the server with it. Here such a block stays what it is.
+    const i32 noise_top = world.min_y() + world.height() - 1;
     // CarvingMask.visit: every run of marked blocks, a column's part of it at a time, each from its
     // top down.
     for (i32 start = next_bit(mask, 0, true); start < mask.bits;) {
@@ -443,7 +464,8 @@ void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes
             const i32 top = std::min(end - base, mask.column - 1) + mask.min_y;
             bool has_grass = false;
             i32 air_from = 0, cell_floor = INT32_MAX;
-            for (i32 y = top; y >= bottom; --y) {
+            for (i32 y = std::min(top, terrain.max_y()); y >= bottom; --y) {
+                if (UNLIKELY(y > noise_top) && y <= aquifer.skips_above()) continue;
                 if (y < cell_floor) {
                     air_from = aquifer.air_from(min_x + x, y, min_z + z);
                     cell_floor = Aquifer::cell_floor(y);

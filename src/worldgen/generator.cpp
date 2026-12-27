@@ -68,7 +68,7 @@ void begin_area(Work& w, const NoiseWorld& world, i32 cx, i32 cz, i32 chunks) {
     w.biomes.reset();
     w.columns.begin(w.biomes, world.generation(), cx, cz, chunks, world.level_min_y(), world.level_sections());
     w.area.begin(world, w.terrain_sampler, cx, cz, chunks);
-    w.carvers.begin(world, cx, cz, chunks);
+    if (world.height() > 0) w.carvers.begin(world, w.uncached, cx, cz, chunks);
 }
 
 // A chunk as the `biomes` and `terrain` statuses leave it: its cells' biomes in w.biome, and the
@@ -77,6 +77,7 @@ Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Be
     w.columns.grid(w.biomes, cx, cz, w.grid, w.biome);
     Terrain& t = w.terrain;
     t.begin(world, cx, cz);
+    if (UNLIKELY(world.height() <= 0)) return t;  // ("if (noiseSettings.height() <= 0) return completedFuture(chunk)")
     NoiseChunk chunk(world, w.terrain_sampler, cx, cz, beard, &w.area);
     fill_from_noise(chunk, t);
     build_surface(world, chunk, w.grid, t);

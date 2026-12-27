@@ -782,13 +782,14 @@ TEST(WorldgenWays, WhatIsCarvedOfAChunkIsTheSameInAnySquare) {
     const auto alone = std::make_unique<CarvingMask>(), beside = std::make_unique<CarvingMask>();
     std::mt19937 random(8);
     CarverArea area;
+    Sampler uncached(world.noises(), false);
     u32 carved = 0;
     for (u32 round = 0; round < 8; ++round) {
         const i32 x0 = between(random, -9000, 9000), z0 = between(random, -9000, 9000);
-        area.begin(world, x0, z0, 4);
+        area.begin(world, uncached, x0, z0, 4);
         for (i32 i = 0; i < 16; ++i) {
             const i32 cx = x0 + (i & 3), cz = z0 + (i >> 2);
-            mark_carved(world, cx, cz, *alone);
+            mark_carved(world, uncached, cx, cz, *alone);
             beside->begin(world);
             area.mark(cx, cz, *beside);
             ASSERT_EQ(alone->bits, beside->bits);

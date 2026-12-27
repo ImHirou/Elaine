@@ -289,7 +289,7 @@ void Bounds::work_out() {
     // (A node comes behind those it reads.)
     const u32 count = static_cast<u32>(program_.nodes.size());
     all_.reserve(count);
-    same_.resize(count);
+    same_.resize(count), steady_.resize(count);
     for (u32 i = 0; i < count; ++i) {
         const Node& n = program_.nodes[i];
         const auto of = [&](u16 part) { return part < i ? all_[part] : kAnything; };
@@ -315,6 +315,22 @@ void Bounds::work_out() {
             default: all_.push_back(bound_of(n, of(n.a), of(n.b), of(n.c)));
         }
         same_[i] = find_same(i);
+        steady_[i] = find_steady(i);
+    }
+}
+
+u8 Bounds::find_steady(u32 node) const {
+    constexpr u8 kVolume = 1, kValue = 2;
+    const Node& n = program_.nodes[node];
+    u8 steady = kVolume | kValue;
+    each_part(program_, node, [&](u32 part) { steady &= steady_[part]; });
+    switch (n.op) {
+        case Op::kCache: return static_cast<u8>((steady & kVolume) | (same_[n.a] ? kValue : 0));
+        case Op::kInterpolated:
+            return steady_[n.a] == (kVolume | kValue) ? steady : steady & kVolume;  // (a value: of the corners)
+        case Op::kFindTopSurface:  // (which goes down a column by value, over a volume too)
+            return static_cast<u8>((steady_[n.a] & kValue ? steady_[n.b] & kVolume : 0) | (steady & kValue));
+        default: return steady;
     }
 }
 

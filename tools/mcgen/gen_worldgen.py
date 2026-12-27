@@ -665,7 +665,8 @@ struct Spawn {  // kSpawnPoints[first ..], `points` of them; the parameters of t
 struct Preset {
     std::string_view name;       // "nether": noise_settings/nether.json
     std::string_view dimension;  // "minecraft:the_nether": the dimension the world preset gives it
-    i32 min_y, height;           // NoiseSettings: where its noise is; never more than the dimension's
+    i32 min_y, height;           // NoiseSettings.clampToHeightAccessor: where its noise is, as far as it lies in the dimension
+    i32 gen_depth;               // WorldGenerationContext.getGenDepth, from min_y up: what is carved, and heights are counted from
     i32 level_min_y, level_height;  // DimensionType: the chunk's own, which features and structures go by
     i32 sea_level;
     u16 default_block, default_fluid;
@@ -677,7 +678,6 @@ struct Preset {
     // NoiseRouter, as nodes of the program
     u16 temperature, vegetation, continents, erosion, depth, ridges, chunk_surface_level, final_density;
     u16 material_root;    // kMaterialRules[material_root]
-    u16 first_carver, carvers;  // kCarvers[first_carver ..]: what every biome of it names, in the order a chunk runs them
     u16 blended_layers;   // kBlendedLayers[blended_layers ..]: its old_blended_noise
     base::BitView biomes;  // BiomeSource.possibleBiomes
     u32 first_biome;  // ...and in its order, which is what FeatureSorter goes by: kPresetBiomes[first_biome ..], each once
@@ -732,12 +732,12 @@ namespace preset {
         heights.append(kind["height"])
         bits = sum(1 << biome_ids[biome] for biome in set(biomes[name]))
         r = row["router"]
-        out.append(f'    {{"{name}", "{dimension[0]}", {noise["min_y"]}, {noise["height"]}, {kind["min_y"]}, {kind["height"]}, {st["sea_level"]},\n'
+        out.append(f'    {{"{name}", "{dimension[0]}", {noise["min_y"]}, {noise["height"]}, {noise["height"]}, {kind["min_y"]}, {kind["height"]}, {st["sea_level"]},\n'
                    f'     {blocks.state(st["default_block"])}, {blocks.state(st["default_fluid"])},  // {st["default_block"]}, {st["default_fluid"]}\n'
                    f'     {str(bool(st["legacy_random_source"])).lower()}, {str("aquifers" in st).lower()}, {str(not st["disable_mob_generation"]).lower()}, '
                    f'BiomeSource::{biome_source}, {row["climate_root"] or 0},\n'
                    f'     {r["temperature"]}, {r["vegetation"]}, {r["continents"]}, {r["erosion"]}, {r["depth"]}, {r["ridges"]}, {r["chunkSurfaceLevel"]}, {r["finalDensity"]},\n'
-                   f'     {row["material_root"]}, {row["first_carver"]}, {row["carvers"]}, {row["blended_layers"]}, {sets.view(bits)}, {len(ordered)}, {len(biomes[name])}'
+                   f'     {row["material_root"]}, {row["blended_layers"]}, {sets.view(bits)}, {len(ordered)}, {len(biomes[name])}'
                    f',\n     {row["caches"]}, 1, {row["nether_noises"]}, {{{", ".join(map(str, row["aquifer"]))}}}, '
                    f'{row["veins"][0]}, {row["veins"][1]}, {{{", ".join(map(str, row["spawn"]))}}}, 0, 0, 0}},\n')
         ordered += [str(biome_ids[biome]) for biome in biomes[name]]
@@ -821,10 +821,9 @@ class CarverTables:
         self.rows: list[str] = []
         self.named: list[tuple[str, int]] = []  # each carver, and the row that has it
 
-    def add(self, vanilla, preset: str, biomes: list[str], settings: dict) -> tuple[int, int]:
-        """The carvers of the preset's biomes: (the first of them in the table, how many)."""
+    def add(self, vanilla, preset: str, biomes: list[str], settings: dict) -> None:
+        """The carvers of the preset's biomes."""
         self.min_y, self.height = settings["noise"]["min_y"], settings["noise"]["height"]
-        first = len(self.rows)
         lists = {}
         for name in biomes:
             biome = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/biome/{name.split(':', 1)[1]}.json"))
@@ -840,7 +839,6 @@ class CarverTables:
                 die(f"gen_worldgen: {name} is a carver of two presets: a row says what one of them makes of it")
             self.named.append((name, len(self.rows)))
             self.rows.append(self.carver(name, json.loads(vanilla.zip.read(f"data/minecraft/worldgen/carver/{name.split(':', 1)[1]}.json"))))
-        return first, len(self.rows) - first
 
     def need(self, what: str, value: dict, fields: set, optional: set = frozenset()) -> None:
         if not fields <= set(value) or set(value) - fields - optional:
@@ -938,8 +936,7 @@ inline constexpr BiomeCarvers kBiomeCarvers[{len(of)}] = {{{', '.join(f'{{{a}, {
 def emit_carvers(t: CarverTables) -> str:
     return """
 // ---------------------------------------------------------------------------------------------
-// The carvers every biome of a preset has (worldgen/carver), preset after preset (kPresets:
-// first_carver, carvers), in the order a chunk runs them: CaveWorldCarver and CanyonWorldCarver with
+// The carvers that the biomes of the presets have (worldgen/carver), preset after preset: CaveWorldCarver and CanyonWorldCarver with
 // what each was made with - a height in the noise of the preset that names it. A number that is drawn is
 // a FloatProvider: a constant (a), uniform from a up to b, or a trapezoid from a to b with a
 // plateau of c.
@@ -1343,9 +1340,9 @@ inline constexpr BlendedLayer kBlendedLayers[{sum(len(v) for v in blended.values
     rows = {}
     spawn_text, spawns = emit_spawn(settings, roots)
     for i, name in enumerate(PRESETS):
-        first_carver, carver_count = carvers.add(vanilla, name, biomes[name], settings[name])
+        carvers.add(vanilla, name, biomes[name], settings[name])
         router = {key.removeprefix("router/"): node for key, node in roots[name] if key.startswith("router/")}
-        rows[name] = {"router": router, "material_root": material_roots[name], "first_carver": first_carver, "carvers": carver_count,
+        rows[name] = {"router": router, "material_root": material_roots[name],
                       "climate_root": climate_roots.get(name), "blended_layers": blended_first[name], "caches": tables.caches[name],
                       "veins": material.veins_of[i], "spawn": spawns[name], "nether_noises": int(name == "nether"),
                       "aquifer": [dict(roots[name]).get(f"aquifer/{f}", 0) for f in AQUIFER]}

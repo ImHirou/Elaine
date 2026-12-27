@@ -25,6 +25,9 @@ ALWAYS_INLINE i32 java_int(double v) {
     if (v <= -2147483648.0) return INT32_MIN;
     return v != v ? 0 : static_cast<i32>(v);
 }
+// Mth.floor of what may be anything: a function's of a data pack.
+ALWAYS_INLINE i32 java_floor(double v) { return java_int(std::floor(v)); }
+ALWAYS_INLINE i32 java_floor(float v) { return java_int(std::floor(static_cast<double>(v))); }
 // Math.round(float): to the nearest, of two as near the greater.
 ALWAYS_INLINE i32 java_round(float v) { return java_int(std::floor(static_cast<double>(v) + 0.5)); }
 // Math.signum(float)

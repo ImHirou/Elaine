@@ -78,6 +78,7 @@ class Sampler {
     // structures of the chunk this context is for. It must outlive the context's use.
     void bind_beard(const Beard* beard) { beard_ = beard; }
     Scratch& scratch() { return scratch_; }
+    const Noises& noises() const { return noises_; }
 
   private:
     // SamplerContext.CacheCell: the last volume a cached function was sampled over, and the last

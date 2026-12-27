@@ -10,6 +10,7 @@
 #include "world/block.hpp"
 #include "worldgen/beard.hpp"
 #include "worldgen/bounds.hpp"
+#include "worldgen/climate.hpp"
 
 namespace worldgen {
 
@@ -20,6 +21,45 @@ namespace {
 Sampler& reset(Sampler& s) {
     s.reset();
     return s;
+}
+
+// Whether a world's chunks may be made the quick ways (NoiseWorld::quick): "", or what stands against it.
+std::string_view why_not_quick(const wg::Preset& p, const Noises& noises, const CellPlans& cells, const Generation& of) {
+    // What doFill leaves in a chunk is the settings' block, their sea, lava and air, and the quick ways tell them apart by what
+    // the first two are: stone for both of the heightmaps, and a fluid - or nothing - that counts for the surface alone.
+    constexpr u8 kBoth = wg::kWorldSurfaceWg | wg::kOceanFloorWg;
+    const auto fluid = [](u16 state) { return (world::flags_of(state) & world::state::kHasFluid) != 0; };
+    const u16 block = p.default_block, sea = p.default_fluid;
+    if (world::is_air(block) || fluid(block) || (wg::kHeightmaps[block] & kBoth) != kBoth) return "its block is no stone";
+    if (sea != world::kAir && (!fluid(sea) || (wg::kHeightmaps[sea] & kBoth) != wg::kWorldSurfaceWg))
+        return "its sea is no fluid";
+    if (!cells.whole) return cells.why;
+    if (!lists_by_biome(*of.surface)) return "its surface has too many rules";
+    // What is asked in another order than vanilla's has to say the same in any.
+    const Bounds& bounds = noises.bounds();
+    const auto over = [&](u32 node) { return bounds.steady(node); };
+    const auto at = [&](u32 node) { return bounds.steady_by_value(node); };
+    // Heights that are worked with as whole numbers of 32 bits, with room to spare.
+    constexpr float kHigh = 1 << 20;
+    const auto low = [&](u32 node, float by) { return bounds[node].least * by >= -kHigh && bounds[node].most * by <= kHigh; };
+    if (!over(p.final_density) || !over(p.chunk_surface_level)) return "its density hangs on what was asked before";
+    if (!low(p.chunk_surface_level, 1.0f) || std::abs(i64{p.sea_level}) > i64{1} << 20) return "its surface has no end";
+    if (p.aquifers) {
+        const wg::Aquifers& a = p.aquifer;
+        if (!bounds.same_either_way(a.surface_level) || !at(a.barrier) || !at(a.floodedness) || !at(a.spread) || !at(a.lava) ||
+            !at(a.exclusion))
+            return "its aquifers hang on what was asked before";
+        if (!low(a.surface_level, 1.0f) || !low(a.spread, 10.0f)) return "its aquifers have no end";
+    }
+    for (u32 i = 0; i < p.veins; ++i) {
+        const wg::OreVein& v = wg::kOreVeins[p.first_vein + i];
+        if (!over(v.density) || !over(v.richness) || !at(v.filler_gap)) return "its veins hang on what was asked before";
+    }
+    // (MaterialSystem.getSurfaceDepth; and StoneDepthCondition's secondary depth, for which Rules has room as long as the noise
+    // is within three.)
+    if (!(bounds.noise_most(wg::noise::kSurface) <= 1e5f) || !(bounds.noise_most(wg::noise::kSurfaceSecondary) <= 3.0f))
+        return "its surface is too deep";
+    return {};
 }
 
 u64 next_number() {
@@ -37,10 +77,9 @@ NoiseWorld::NoiseWorld(i64 seed, u32 preset)
       preset_(&generation_->preset),
       noises_(seed, preset),
       cells_(*preset_, noises_) {
-    one_climate_ = preset_->biome_source == wg::BiomeSource::kMultiNoise;
-    for (const u32 node :
-         {preset_->temperature, preset_->vegetation, preset_->continents, preset_->erosion, preset_->depth, preset_->ridges})
-        one_climate_ &= noises_.bounds().same_either_way(node);
+    one_climate_ = worldgen::one_climate(noises_, *preset_);
+    not_quick_ = why_not_quick(*preset_, noises_, cells_, *generation_);
+    quick_ = not_quick_.empty();
     for (u32 i = 0; i < std::size(wg::kRandomNames); ++i)
         randoms_.push_back(noises_.random_factory(wg::kRandomNameText[i], {wg::kRandomNames[i].lo, wg::kRandomNames[i].hi}));
     // MaterialSystem.generateBands, drawn from the source of "minecraft:clay_bands" itself.
@@ -131,11 +170,18 @@ void TerrainArea::begin(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z,
     chunk_z = z;
     chunks = side;
     sampler.reset();
-    if (world.cells().whole) corners.begin(world.cells(), world.noises(), sampler, world.min_y(), world.height(), x, z, side);
+    if (!world.quick()) return;  // (a chunk has an aquifer of its own, and samples every block)
+    corners.begin(world.cells(), world.noises(), sampler, world.min_y(), world.height(), x, z, side);
     aquifers.begin(world, Volume{side * 16, world.height(), side * 16, x * 16, world.min_y(), z * 16});
 }
 
 namespace {
+
+// The cells an aquifer goes by: the square's, or its own.
+AquiferCells& cells_for(const NoiseWorld& world, const Volume& volume, AquiferCells& cells) {
+    if (UNLIKELY(!world.quick())) cells.begin(world, volume);
+    return cells;
+}
 
 // The square of one chunk, for a chunk that is made by itself.
 TerrainArea& area_of_one(const NoiseWorld& world, Sampler& sampler, i32 chunk_x, i32 chunk_z) {
@@ -153,7 +199,7 @@ NoiseChunk::NoiseChunk(const NoiseWorld& world, Sampler& sampler, i32 chunk_x, i
       volume_{16, world.height(), 16, chunk_x * 16, world.min_y(), chunk_z * 16},
       beard_(beard && !beard->empty() ? beard : nullptr),
       area_(area ? *area : area_of_one(world, sampler, chunk_x, chunk_z)),
-      aquifer_(reset(sampler), world, volume_, area_.aquifers) {
+      aquifer_(reset(sampler), world, volume_, cells_for(world, volume_, area_.aquifers)) {
     DCHECK(chunk_x >= area_.chunk_x && chunk_x < area_.chunk_x + area_.chunks && chunk_z >= area_.chunk_z &&
            chunk_z < area_.chunk_z + area_.chunks);
     if (beard_) sampler_.bind_beard(beard_);
@@ -225,8 +271,8 @@ void find_surfaces(Terrain& t, u16 stone, i32 top) {
 
 void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
     const NoiseWorld& world = chunk.world();
+    if (UNLIKELY(!world.quick())) return fill_from_every_density(chunk, terrain);
     const CellPlans& plans = world.cells();
-    if (UNLIKELY(!plans.whole)) return fill_from_every_density(chunk, terrain);
     const Volume& v = chunk.volume();
     Aquifer& aquifer = chunk.aquifer();
     const i32 xz = plans.cell_xz, ys = plans.cell_y, layer = xz * xz, skips_above = aquifer.skips_above();
@@ -401,6 +447,7 @@ namespace {
 // iterateNoiseColumn: `block(y, state)` for every block from the top down, until it says to stop.
 template <class F>
 void iterate_every_density(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, F&& block) {
+    if (world.height() <= 0) return;
     sampler.reset();
     const Volume v{1, world.height(), 1, x, world.min_y(), z};
     thread_local AquiferCells cells;
@@ -423,8 +470,8 @@ void iterate_every_density(const NoiseWorld& world, Sampler& sampler, i32 x, i32
 // kept - a village asks for a column under each of its houses.
 template <class F>
 void iterate_column(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, F&& block) {
+    if (UNLIKELY(!world.quick())) return iterate_every_density(world, sampler, x, z, block);
     const CellPlans& plans = world.cells();
-    if (UNLIKELY(!plans.whole)) return iterate_every_density(world, sampler, x, z, block);
     struct Standing {
         u64 world = 0;  // NoiseWorld::number
         TerrainArea area;

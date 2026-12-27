@@ -12,6 +12,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <span>
 
 #include "base/types.hpp"
 #include "proto/gen/current.hpp"
@@ -34,6 +35,9 @@ struct Generation {
     std::shared_ptr<const SurfaceRules> surface;  // (each handed over by whoever knows what is in it: make_* below)
     std::shared_ptr<const FlowerNoises> flowers;
     std::shared_ptr<const FeatureOrder> features;
+    // Whether every biome it can have has the same carvers in the same order: these.
+    bool carvers_alike = true;
+    std::span<const u16> carvers;
     // Of a preset whose biomes a climate picks. Made as it is first asked for, by whichever thread that is: it is some
     // milliseconds, which a server need not start with - nor a tick stand still for, where a flat world has a tree grow by this.
     const ClimateIndex& climate() const {
@@ -51,6 +55,8 @@ struct Generation {
 
 std::shared_ptr<const ClimateIndex> make_climate_index(u32 root);
 std::shared_ptr<const SurfaceRules> make_surface_rules(const proto::gen::worldgen::Preset& preset);
+// Whether they have a list of their own for each biome: else there is only the one of all (a data pack's may be too many).
+bool lists_by_biome(const SurfaceRules& rules);
 std::shared_ptr<const FlowerNoises> make_flower_noises();
 std::shared_ptr<const FeatureOrder> make_feature_order(const proto::gen::worldgen::Preset& preset);
 

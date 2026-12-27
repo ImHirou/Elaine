@@ -251,19 +251,23 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     most_.assign(std::size(wg::kNodes), kFar);
     const Node& final = wg::kNodes[preset.final_density];
     const Node& bound = wg::kNodes[final.b];
+    why = "its density is of another make";
     if (final.op != Op::kAdd || bound.op != Op::kContextBound || bound.i0 != wg::kContextBeardifier) return;
     if (!plan(density, final.a)) return;
+    why = "its veins are of another make";
     if (const u32 of = ore_veins_of(preset.material_root); of != 0) {
         if (of > kVeins) return;  // (the overworld's two, or the plain way)
         for (u32 i = 0; i < kVeins; ++i)
             if (!plan(vein[i], wg::kOreVeins[i].density) || !plan(richness[i], wg::kOreVeins[i].richness)) return;
         veins = true;
     }
+    why = "its cells are of another size";
     if (cell_xz != 4 && cell_xz != 8) return;
     if (cell_y != 4 && cell_y != 8) return;
     if (height_ % (8 * cell_y) != 0 || height_ / cell_y >= Columns::kHeights) return;  // (a column of cells is whole vectors)
     if (cell_xz * cell_xz * cell_y > ChunkCells::kMostBlocks) return;
     whole = true;
+    why = {};
 }
 
 float CellPlans::noise_most(u32 noise) const { return noises_.bounds().noise_most(noise); }
