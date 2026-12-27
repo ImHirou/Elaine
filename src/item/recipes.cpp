@@ -950,6 +950,8 @@ bool star_fade(const Work& w, ItemStack& out) {
         else if (w.takes(0, s))
             star = &s;
     }
+    // (assemble asks of a dye less than what matched did: of a pack, one item may be the star there and a dye here)
+    if (!star) return out = {}, true;
     const ItemStack made = w.from(*star);
     if (made.empty()) return out = {}, true;
     // update(FIREWORK_EXPLOSION, FireworkExplosion.DEFAULT, colours, withFadeColors): its shape, colours, trail and

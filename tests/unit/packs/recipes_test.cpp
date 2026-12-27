@@ -340,6 +340,29 @@ TEST_F(PackRecipes, TheOnesThatWorkTheirResultOut) {
     }
 }
 
+// Where two ingredients of one recipe take the same item, what matches and what assembles may each take it for another thing.
+TEST_F(PackRecipes, OneItemThatIsTwoThings) {
+    go_by({recipe("fade", "crafting_special_firework_star_fade",
+                  R"("target":"brick","dye":["red_dye","brick"],"result":"nether_brick")"),
+           recipe("fire", "crafting_special_firework_star_fade",
+                  R"("target":["flint","red_dye"],"dye":["red_dye"],"result":"flint")"),
+           recipe("leather", "crafting_dye", R"("target":["red_dye","stick"],"dye":"#dyes","result":"stick")")});
+    // FireworkStarFadeRecipe.matches: a brick has no DYE and is the star; .assemble: it is a dye (a white one), and there is no
+    // star: ItemStack.EMPTY
+    std::string by;
+    EXPECT_TRUE(crafted({one(it::kBrick), one(it::kRedDye)}, &by).empty());
+    EXPECT_EQ(by, "x:fade");
+    // ...what has a DYE is a dye both times
+    EXPECT_TRUE(crafted({one(it::kRedDye), one(it::kRedDye)}, &by).empty());
+    EXPECT_EQ(by, "");
+    EXPECT_EQ(crafted({one(it::kFlint), one(it::kRedDye)}, &by).item(), it::kFlint);
+    // DyeRecipe asks for what is dyed first, both times: what is both is never a dye
+    EXPECT_TRUE(crafted({one(it::kRedDye), one(it::kRedDye), one(it::kStick)}, &by).empty());
+    EXPECT_EQ(by, "");
+    EXPECT_EQ(crafted({one(it::kRedDye), one(it::kBlueDye)}, &by).item(), it::kStick);
+    EXPECT_EQ(by, "x:leather");
+}
+
 TEST_F(PackRecipes, WhatACookerMakes) {
     go_by({recipe("melt", "smelting",
                   R"("ingredient":"dirt","cookingtime":-5,"experience":-2.5,"category":"food",)"
