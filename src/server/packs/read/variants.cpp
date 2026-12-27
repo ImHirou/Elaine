@@ -64,9 +64,11 @@ struct Sets {
 
     Sets(const Reading& reading, std::vector<u64>& into, std::string_view registry)
         : r(reading), words(into), each((r.numbers.of(registry).count() + 63) / 64) {}
-    // False: the packs have had all the memory there is for them.
+    // False: the packs have had all the memory there is for them - or one of the numbers is none of the registry's (a tag has
+    // them from elsewhere).
     bool of(const std::vector<u32>& numbers, u32& set) {
         std::vector<u64> bits(each);
+        if (std::ranges::any_of(numbers, [&](u32 n) { return n >> 6 >= each; })) return false;
         for (const u32 n : numbers) bits[n >> 6] |= u64{1} << (n & 63);
         const auto [at, is_new] = known.try_emplace(std::move(bits), static_cast<u32>(known.size()));
         if (is_new && !r.files.may().keep(usize{each} * 3 * sizeof(u64))) return false;
@@ -105,8 +107,9 @@ void read_variants(const Reading& r, Once& out) {
                     } else if (type == "minecraft:structure") {
                         its.when = Selector::kStructure;
                         const std::vector<u32> of = when.entries("structures", "worldgen/structure");
-                        for (const u32 n : of) asked[n >> 6] |= u64{1} << (n & 63);
                         room = room && structures.of(of, its.set);
+                        for (const u32 n : of)
+                            if (room) asked[n >> 6] |= u64{1} << (n & 63);
                     } else if (type == "minecraft:moon_brightness") {
                         its.when = Selector::kMoon;
                         const Record::Range range = when.range("range");
