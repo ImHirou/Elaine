@@ -2,8 +2,8 @@
 
 What it takes that everything a data pack of 26.3 may hold works on this server - and that a server without one stays as fast, as small and as quick to start as it is.
 
-**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), what an enchantment does (P5), what a login tells (P6), trades and what is like them (P7), the tables of world generation (W0), and clocks, timelines and the attributes of a place (W6).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
-to come: world generation (part 4) and the other packages (part 6).
+**What is built of it: all sixteen packages of part 6, but for terrain more than 384 blocks high (the last of W4 and W7).** How it works is said in `docs/conventions/data-packs.md`, `world-generation.md`, `dimensions.md` and `time.md`, which have the last word. Here is why it is so, and what was counted and measured
+for it. Where parts 2 to 6 speak of what is to come they say what was planned on 2026-12-26.
 
 How to read it. `item/recipes.cpp:299` is a place in our code as it was on 2026-12-26, below `src/` (`mobs/`, `blocks/`, `entities/`, `items/`, `commands/`, `records/`, `save/`, `login/` and `game.*` are in `src/server/`): the lines have moved, the names hold longer. `packs:`, `engine:`, `loot:`, `land:`,
 `dims:`, `show:` before one say which branch had it then; all of them are merged. `Class.method` is a place in the jar, read with `mcgen.py pseudo`. "12 packs" is 12 of 105: those of the 300 most downloaded data packs of Modrinth that had a version for 26.3, parsed on 2026-12-26 and never run.
@@ -533,7 +533,7 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
 
 - **P0 is built**, by one author alone, for it touches everything a little: each package finds a row for its reader, its part of the library, its registries and the oracle's frame. P2 to P7 are built on it.
 - **W0 is built. P1 is beside it,** then all in the third row, in any order. W5 to W7 when W0 and W4 stand; what those three change has to be read together.
-- What is left by its worth, in packs that are whole behind it: W1 with W2, W3, W4.
+- W1 to W5 and W7 were built side by side on 2026-12-27.
 
 **Seams** (`src/server/packs/read/` has a file a kind, owned by one package):
 
@@ -639,10 +639,10 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 **W0 Widened** · built (`docs/conventions/world-generation.md`, "What can grow")
 - What the four behind it find: every row of `wg::`, `ft::`, `st::`, `tpl::`, `jg::` is by a base but those by a block or a state and those that only the code names; a reader makes longer rows of the program's and hands them to `Once::rows`. Sets have any length (`base/bits.hpp`), and a set of a pack's is
   held by `LiveRows::hold` with its row pointing there. What is worked out of rows is `worldgen::Generation`, a world's. Structures have fifteen bits in a chunk's box. Names are identifiers in full. `tests/unit/worldgen_rows_test.cpp` has rows of a pack's kind by hand: copy from there.
-- *Limits that are left.* W4: the caches of a preset's program (`kCacheCells` 18), `CellPlans`' inputs, flats, steps and veins (beyond them the plain way, not a mistake), a spline's coordinates and a select's samplers (`density.cpp`: 8, 16: a check is wanted), the octaves whose names are hashed (`kOctaveHash`: -16 to 1),
+- *Limits that were left then.* W4: the caches of a preset's program (`kCacheCells` 18), `CellPlans`' inputs, flats, steps and veins (beyond them the plain way, not a mistake), a spline's coordinates and a select's samplers (`density.cpp`: 8, 16: a check is wanted), the octaves whose names are hashed (`kOctaveHash`: -16 to 1),
   carvers by the preset. W3: the layers of a column (16), an ore's size (64), the kinds of a dual noise (64) - vanilla's codecs bound the last two so. W1: one set in rings a world (`StructurePlacements::ring_set`), the processors of one placing (`TemplateSettings`: 8), a template's side (a byte). W7: `kMaxLevelHeight`.
 
-**W1 Structures** · 2800 · risk high · in steps: the readers with their oracles, the templates of packs and the word a world keeps of them stand (`docs/conventions/world-generation.md`, "Structures of data packs"); the probe with packs does not
+**W1 Structures** · built (`docs/conventions/world-generation.md`, "Structures of data packs")
 - *Scope.* `structure`, `structure_set`, `template_pool`, `processor_list` read into rows; templates out of NBT (`StructureTemplate.load`): `template.cpp` reads a view
   that lies over the rows of the jar's, or over one that was loaded; all pool elements, processors, alias bindings; block entities and entities of a template, whose names
   and loot tables are packs'; tags of biomes for a structure; `/place` and `/locate` by full names; the world's `generated/` folder ahead of the packs.
@@ -656,20 +656,20 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Watch.* What a stranger's pools can grow to: vanilla's limits on size and reach, and a budget of pieces a start with a line in the log. *Compared by.*
   `structure_probe.py` with two of the corpus's packs and one of our own, block by block.
 
-**W2 Old templates** · 1200 · risk middle
+**W2 Old templates** · built (`docs/conventions/old-versions.md`)
 - 4.5. *Owns.* `src/nbt/upgrade/*`: the walk, and a file of steps for blocks, one for block entities, items, entities. *Reads.* `DataFixers.addFixers`
   and the fixes from 1948 on that touch block states, block entities, items and entities. *Compared by.* The corpus's templates placed by
   `/place template` on both servers, each block and tag. It is also what an import of an older world would need, and what a stack in a pack's old NBT needs; those are not
   part of it.
 
-**W3 Features and biomes** · **biomes built** (`docs/conventions/data-packs.md`, "Biomes") · 3500 · risk high (size); two pieces of work, features and biomes, if the seam `biomes.hpp` is written first
+**W3 Features and biomes** · built (`docs/conventions/data-packs.md`, "Biomes"; `docs/conventions/world-generation.md`, "Features of data packs")
 - *Scope.* 58 features, 18 placement modifiers, 10 state providers, 16 block predicates, 10 rule tests to rows; `FeatureSorter`, its cycles named as vanilla names them;
   what stands where (4.4); biomes: climate, carvers, features, spawns and costs, effects, attributes, the client's tag; growers, bone meal and `/place feature` by the new
   rows; spawns of any type that has a mind.
 - *Owns.* `worldgen/{feature,tree,shape,survive,props}.*`, `mobs/spawning.cpp`, `spawn_rules.cpp`, `packs/read/{features,placed,providers,biomes}.cpp`. *Reads.*
   `FeatureSorter`, `levelgen.feature.*`, `levelgen.placement.*`, `BiomeGenerationSettings`, `MobSpawnSettings`. *Compared by.* `feature_probe.py` with a pack.
 
-**W4 Noise** · 3000 · risk high (bit for bit)
+**W4 Noise** · built (`docs/conventions/data-packs.md`, "Worlds of noise"), but for terrain more than 384 blocks high
 - *Scope.* The compiler (4.3) with the samplers the jar does not use; noises, settings, routers, material rules and conditions, carvers by biome, the biome sources, the
   climate's tree (`Climate.RTree`), spawn targets; wider plans until most packs are on the quick way.
 - *Owns.* `worldgen/{density,cells,noise,material,climate,carver,terrain}.*`, a new `worldgen/compile.*`, `packs/read/{density,noise,settings,rules,carvers,sources}.cpp`.
@@ -677,7 +677,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Compared by.* The oracle against `kNodes`, `kClimate`, `kMaterialRules`; `terrain_probe.py` with a pack of our own that uses each new type, and with one of the corpus;
   `WorldgenWays` over a pack's preset: both ways the same.
 
-**W5 Dimensions** · 1800 · risk high (threads) · behind W4, `dims`, `engine`
+**W5 Dimensions** · built (`docs/conventions/dimensions.md`, "How many dimensions"; `docs/conventions/data-packs.md`, "Dimensions")
 - *Scope.* 4.6. Files `dimension`, `dimension_type`, `world_preset`, `flat_level_generator_preset`; the table at run time; handles of 24, 32 and 8 bits; rings and ports
   by the set; threads by name (15 characters); saves, borders, clocks, forced chunks by dimension; portals; `/execute in`, suggestions; `elaine.json`'s switches for the
   nether and the end over all of it.
@@ -688,10 +688,10 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 
 **W6 Attributes, timelines, clocks: built** (`docs/conventions/time.md`, "The attributes of a place"; `data-packs.md`, "Clocks, timelines, dimension types").
 - The general way (`server/packs/environment.*`) stands beside the rows and constants that the jar's files come to, behind one test of a pointer where each is asked: without a pack a question costs a load and a branch more than it did. The two are held to one another by a test.
-- It has read `dimension_type/` as well, which was W5's: the attributes begin there. A type's height is still fixed (W7), and no dimension is of a type that a pack adds (W5).
+- It has read `dimension_type/` as well, which was W5's: the attributes begin there. (A type's height came with W7, dimensions of a pack's types with W5.)
 - With it came what nobody had: numbers with a name that items name (`packs::Loot::own_numbers`), the feature `trade_rebalance`, and respawn anchors that work.
 
-**W7 Height** · 700 · risk middle (speed) · behind W5
+**W7 Height** · built (`docs/conventions/dimensions.md`, "How high one is"), but for terrain
 - 4.7. *Owns.* `world/chunk.hpp`, `chunk*.cpp`, `light*.cpp`, `section.cpp`, `gen_chunk.*`. 30 uses of `kMaxSections` in 16 files, the masks, heightmaps of 9 bits
   (`world/dimension.cpp:26-35`: 10 from 512 blocks on), the light's queue. *Done when.* `bench` of light, chunk and tick within noise; a client in a world of 576 blocks
   digs at the top and at the bottom; `terrain_probe.py` and a light probe there, against vanilla.
