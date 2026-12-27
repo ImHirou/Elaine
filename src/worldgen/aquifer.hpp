@@ -86,6 +86,9 @@ class Aquifer {
   public:
     static constexpr u32 kSolid = 0xFFFFFFFFu;  // computeSubstance's null: not a fluid's place - the terrain's block
 
+    // The quart columns over which an aquifer of these blocks asks for the level of the surface as it is made, all at once.
+    static Volume around(const Volume& volume);
+
     // `volume`: the blocks this aquifer will be asked about (a chunk's), of those `cells` was begun for. In a world whose
     // settings have aquifers (the overworld) the constructor asks for the surface level around the volume. In one that has
     // none (Aquifer.createDisabled: the nether, the end) an open place holds what the sea is at its height, and nothing is
@@ -115,7 +118,7 @@ class Aquifer {
     FluidStatus global_fluid(i32 y) const { return y < lava_below_ ? FluidStatus{-54, lava_} : FluidStatus{sea_level_, sea_}; }
     i32 surface_level(i32 x, i32 z);
     void find_surface(i32 cx, i32 cz);
-    i32 max_surface_level(i32 min_x, i32 min_z, i32 max_x, i32 max_z);
+    i32 max_surface_level(const Volume& v);
     Around& around(i32 gx, i32 gy, i32 gz);
     bool looked_at(Around& a, u32 asks);
     Cell& placed(u32 index, i32 gx, i32 gy, i32 gz);

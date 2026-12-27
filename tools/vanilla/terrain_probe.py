@@ -39,7 +39,7 @@ this probe: it reads what the game's are.)
 
 `ours` asks the generator itself, not a server: build/<preset>/terrain_dump, a few lines over
 src/worldgen that write a chunk as the steps of `terrain` leave it (tools/vanilla/terrain_dump.cpp;
-this builds it if it is not there - or TERRAIN_DUMP says where one is). It makes every chunk near the places the bot went to; `diff`
+this builds it if it is not there; an <exe> of that name is it). It makes every chunk near the places the bot went to; `diff`
 takes those vanilla saved.
 
 One thing can differ and be no fault: where two biomes are *exactly* as near a climate, vanilla
@@ -329,8 +329,9 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
 # ----------------------------------------------------------------------------- ours
 
 def record_ours(exe: str, out: str, seed: int) -> None:
-    tool = Path(os.environ.get("TERRAIN_DUMP") or Path(exe).resolve().parent / plat.exe("terrain_dump"))
-    if "TERRAIN_DUMP" not in os.environ:
+    tool = Path(exe).resolve()
+    if not tool.name.startswith("terrain_dump"):
+        tool = tool.parent / plat.exe("terrain_dump")
         built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "terrain_dump"], cwd=ROOT, capture_output=True, text=True)
         if built.returncode != 0 or not tool.exists():
             raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
@@ -339,9 +340,8 @@ def record_ours(exe: str, out: str, seed: int) -> None:
     env = dict(os.environ)
     if DIMENSIONS[DIMENSION][0]:
         env["WORLDGEN_PRESET"] = DIMENSIONS[DIMENSION][0]
-    if PACKS:
-        env["WORLDGEN_PACK"] = "\n".join(str(one) for one in PACKS)
-    made = subprocess.run([str(tool), str(seed), out], input=asked, text=True, capture_output=True, env=env)
+    packs = [word for pack in PACKS for word in ("--pack", str(pack))]
+    made = subprocess.run([str(tool), *packs, str(seed), out], input=asked, text=True, capture_output=True, env=env)
     if made.returncode != 0:
         raise SystemExit(f"terrain_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")
     print(f"{len(wanted)} chunks of seed {seed} -> {out}")

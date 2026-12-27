@@ -96,10 +96,13 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
         case Op::kGradient:
         case Op::kGradientRepeat:
         case Op::kGradientMirror: {
-            // (It goes one way between two places: clamped to them, or beginning anew behind them.)
-            const auto at = [&](i32 relative) { return n.f0 + static_cast<float>(relative) * n.f1; };
-            const float x = n.op == Op::kGradient ? at(java_sub(n.i1, n.i0)) : at(0);
-            const float y = n.op == Op::kGradient ? at(java_sub(n.i2, n.i0)) : at(n.i1);
+            // (It goes one way between two places: clamped to them, or beginning anew behind them. How far a place lies from the
+            // one it begins at is an int, as Java has it: of two that are further apart than that it may be any.)
+            const auto at = [&](i64 relative) { return n.f0 + static_cast<float>(relative) * n.f1; };
+            i64 from = 0, to = n.i1;
+            if (n.op == Op::kGradient) from = i64{n.i1} - n.i0, to = i64{n.i2} - n.i0;
+            if (from < INT32_MIN || to > INT32_MAX) from = INT32_MIN, to = INT32_MAX;
+            const float x = at(from), y = at(to);
             return {std::min(x, y), std::max(x, y), false};
         }
         case Op::kDistanceToPoint: return {0.0f, 1e20f, false};  // (of three ints, the square of each)
@@ -108,8 +111,9 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
         case Op::kSub: return sum(a, turned(b));
         case Op::kMul: return product(a, b);
         case Op::kDiv: return quotient(a, b);
-        case Op::kMin: return {std::min(a.least, b.least), std::min(a.most, b.most), a.nan || b.nan};
-        case Op::kMax: return {std::max(a.least, b.least), std::max(a.most, b.most), a.nan || b.nan};
+        // (Over a volume the left one stays where the right one is no number: "if (rightValue < left)".)
+        case Op::kMin: return {std::min(a.least, b.least), b.nan ? a.most : std::min(a.most, b.most), a.nan || b.nan};
+        case Op::kMax: return {b.nan ? a.least : std::max(a.least, b.least), std::max(a.most, b.most), a.nan || b.nan};
         case Op::kConstAdd: return sum(a, f0);
         case Op::kConstMul: return product(a, f0);
         case Op::kConstMin: return {std::min(a.least, n.f0), std::min(a.most, n.f0), a.nan || f0.nan};
@@ -143,8 +147,8 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
             return its;
         }
         case Op::kLog: {
-            Bound its = monotonic({std::max(a.least, 0.0f), std::max(a.most, 0.0f), a.nan},
-                                  [](float v) { return jmath::logf(static_cast<double>(v)); });
+            Bound its = with_room(monotonic({std::max(a.least, 0.0f), std::max(a.most, 0.0f), a.nan},
+                                            [](float v) { return jmath::logf(static_cast<double>(v)); }));
             its.nan |= a.least < 0.0f;
             return its;
         }
@@ -162,17 +166,22 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
             const float wide = std::max(std::fabs(b.least), std::fabs(b.most));
             const bool tiny = b.least < 1e-20f && b.most > -1e-20f, far = a.least < -1e15f || a.most > 1e15f;
             if (a.nan || !b.plain() || tiny || far) return kAnything;
-            return with_room({a.least - wide, a.most + wide, false});
+            // (Math.round and Mth.floor stop at the last int: of a number that is more multiples than that comes less.)
+            const float narrow = std::min(std::fabs(b.least), std::fabs(b.most));
+            const bool stops = std::max(std::fabs(a.least), std::fabs(a.most)) / narrow > 2e9f;
+            const Bound its{a.least - wide, a.most + wide, false};
+            return with_room(stops ? joined(its, {0.0f, 0.0f, false}) : its);
         }
         case Op::kPowConstExponent:
         case Op::kPowConstBase: {
             // (Of a number that is no less than nought it goes one way as the other grows.)
             const bool by = n.op == Op::kPowConstBase;
             if (by ? !(n.d0 > 0.0) : a.least < 0.0f || (n.d0 < 0.0 && a.may_be(0.0f))) return kAnything;
-            return monotonic(a, [&](float v) {
+            // (Whose last bit is nobody's promise: hence some room.)
+            return with_room(monotonic(a, [&](float v) {
                 const double x = static_cast<double>(v);
                 return by ? jmath::powf(n.d0, x) : jmath::powf(x, n.d0);
-            });
+            }));
         }
         case Op::kRangeChoice: return joined(b, c);
         case Op::kRangeChoiceConst: return {std::min(n.f2, n.f3), std::max(n.f2, n.f3), false};
@@ -228,7 +237,14 @@ Bound Bounds::of_curve(u32 row, const Node& n) const {
         if (i != 0) {
             const wg::SplinePoint& last = points[i - 1];
             const float across = location - last.location;
-            if (!(across > 0.0f && across < kEndless)) return kAnything;  // (nobody has looked whether they are in order)
+            if (!(across < kEndless)) return kAnything;
+            // (Nobody has looked whether they are in order, and a pack's may have two at one place. The search for where a number
+            // lies ends between a point that it is not below and one that it is: never between two of which the second is no
+            // further than the first.)
+            if (across <= 0.0f) {
+                before = here;
+                continue;
+            }
             // CubicSpline.Multipoint.sample between two of them. What it comes to grows with either's value, whatever the place
             // between: so the most of it is that of the most of both, and the least that of the least.
             const double d1 = static_cast<double>(last.derivative) * static_cast<double>(across),
@@ -327,6 +343,9 @@ u8 Bounds::find_steady(u32 node) const {
     switch (n.op) {
         case Op::kCache: return static_cast<u8>((steady & kVolume) | (same_[n.a] ? kValue : 0));
         case Op::kInterpolated:
+            // (Where a volume ends on a corner the cell behind it is not looked at, whose corners would else have come in with a
+            // weight of nought: the same, but where one of them is no number or has no end.)
+            if (!all_[n.a].plain()) return 0;
             return steady_[n.a] == (kVolume | kValue) ? steady : steady & kVolume;  // (a value: of the corners)
         case Op::kFindTopSurface:  // (which goes down a column by value, over a volume too)
             return static_cast<u8>((steady_[n.a] & kValue ? steady_[n.b] & kVolume : 0) | (steady & kValue));

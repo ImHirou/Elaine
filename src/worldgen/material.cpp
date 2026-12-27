@@ -314,87 +314,94 @@ u32 ore_vein(const NoiseWorld& world, Sampler& sampler, const wg::OreVein& vein,
 // in few places - a cell's bounds say where that can be.
 class ChunkVeins {
   public:
-    static constexpr u32 kVeins = CellPlans::kVeins;
-
-    explicit ChunkVeins(NoiseChunk& chunk)
+    // `from`, `to`: the heights of the blocks that vanilla samples together (build_surface). `beside`: some that are asked about
+    // may lie outside of that.
+    ChunkVeins(NoiseChunk& chunk, i32 from, i32 to, bool beside)
         : plans_(chunk.world().cells()),
+          slabs_(chunk.area().slabs),
+          first_(chunk.world().preset().first_vein),
           shift_xz_(std::countr_zero(static_cast<u32>(plans_.cell_xz))),
           shift_y_(std::countr_zero(static_cast<u32>(plans_.cell_y))),
           min_x_(chunk.volume().min_x),
           min_y_(chunk.volume().min_y),
           min_z_(chunk.volume().min_z),
-          density_{{plans_, chunk.area().corners, chunk.chunk_x(), chunk.chunk_z()},
-                   {plans_, chunk.area().corners, chunk.chunk_x(), chunk.chunk_z()}},
-          richness_(plans_, chunk.area().corners, chunk.chunk_x(), chunk.chunk_z()) {
-        const ChunkCells& cells = density_[0];
-        u64 every[ChunkCells::kMostColumns];
-        std::fill_n(every, cells.columns(), (u64{1} << cells.cells()) - 1);
+          from_(from),
+          to_(to),
+          beside_(beside),
+          of_(plans_.veins.size()) {
         ChunkCells::Bounds bounds[ChunkCells::kMostColumns];
-        for (u32 which = 0; which < kVeins; ++which) {
-            density_[which].bounds(plans_.vein[which], every, bounds);
-            for (i32 c = 0; c < cells.columns(); ++c) {
-                u64 some = 0;
-                for (i32 i = 0; i < cells.cells(); ++i) some |= u64{bounds[c].most[i] > 0.0f} << i;
-                some_[which][c] = some;
-                if (some) {
-                    low_[which] = std::min(low_[which], std::countr_zero(some) << shift_y_);
-                    high_[which] = std::max(high_[which], (64 - std::countl_zero(some)) << shift_y_);
+        for (usize vein = 0; vein < of_.size(); ++vein) {
+            Vein& of = of_[vein];
+            of.some.resize(slabs_.size() * ChunkCells::kMostColumns);
+            for (usize slab = 0; slab < slabs_.size(); ++slab) {
+                ChunkCells& cells = slabs_[slab].cells;
+                u64 every[ChunkCells::kMostColumns];
+                std::fill_n(every, cells.columns(), (u64{1} << cells.cells()) - 1);
+                cells.bounds(plans_.veins[vein].density, every, bounds);
+                const i32 floor = static_cast<i32>(slab) * CellPlans::kSlab;
+                for (i32 c = 0; c < cells.columns(); ++c) {
+                    u64 some = 0;
+                    for (i32 i = 0; i < cells.cells(); ++i) some |= u64{bounds[c].most[i] > 0.0f} << i;
+                    of.some[slab * ChunkCells::kMostColumns + static_cast<usize>(c)] = some;
+                    if (some) {
+                        of.low = std::min(of.low, (floor + std::countr_zero(some)) << shift_y_);
+                        of.high = std::max(of.high, (floor + 64 - std::countl_zero(some)) << shift_y_);
+                    }
                 }
             }
         }
     }
 
-    const ChunkCells& cells() const { return density_[0]; }
-    // The cells of a column in which a vein's density can be above nothing.
-    u64 some(u32 which, i32 column) const { return some_[which][column]; }
-    // The densities of one of those cells, and the richness: a cell's, by (y * size_xz + z) * size_xz + x.
-    const float* density(u32 which, i32 column, i32 cell) {
-        Held& h = held_[which];
-        if (h.column != column || h.cell != cell) {
-            density_[which].values(plans_.vein[which], column, cell, h.values);
-            h.column = column, h.cell = cell;
-        }
-        return h.values;
+    // The pieces of the chunk's columns; and a vein's cells in a column of one of them, in which its density can be above
+    // nothing. (`which`: its row of kOreVeins.)
+    usize slabs() const { return slabs_.size(); }
+    ChunkCells& cells(usize slab) const { return slabs_[slab].cells; }
+    u64 some(u32 which, usize slab, i32 column) const {
+        return of_[which - first_].some[slab * ChunkCells::kMostColumns + static_cast<usize>(column)];
     }
-    const float* richness(u32 which, i32 column, i32 cell) {
-        Held& h = held_[kVeins];
-        if (h.column != column || h.cell != cell || richness_of_ != which) {
-            u64 need[ChunkCells::kMostColumns] = {};
-            need[column] = u64{1} << cell;
-            ChunkCells::Bounds bounds[ChunkCells::kMostColumns];
-            richness_.bounds(plans_.richness[which], need, bounds);  // (which has the corners there)
-            richness_.values(plans_.richness[which], column, cell, h.values);
-            h.column = column, h.cell = cell;
-            richness_of_ = which;
-        }
-        return h.values;
+    // The densities of one of those cells, and the richness: a cell's, by (y * size_xz + z) * size_xz + x.
+    const float* density(u32 which, usize slab, i32 column, i32 cell) const {
+        return cells(slab).values(plans_.veins[which - first_].density, column, cell);
+    }
+    const float* richness(u32 which, usize slab, i32 column, i32 cell) const {
+        return cells(slab).values(plans_.veins[which - first_].richness, column, cell);
     }
     // The rule for a block of the chunk.
-    u32 at(const NoiseWorld& world, Sampler& sampler, u32 which, i32 x, i32 y, i32 z) {
+    u32 at(const NoiseWorld& world, Sampler& sampler, u32 which, i32 x, i32 y, i32 z) const {
+        if (UNLIKELY(beside_) && (y < from_ || y >= to_)) {
+            const wg::OreVein& v = wg::kOreVeins[which];
+            const float d = sampler.value(v.density, x, y, z);
+            if (!(d > 0.0f)) return kNothing;
+            return ore_vein(world, sampler, v, x, y, z, d, [&] { return sampler.value(v.richness, x, y, z); });
+        }
+        const Vein& of = of_[which - first_];
         const i32 dy = y - min_y_;
-        if (dy < low_[which] || dy >= high_[which]) return kNothing;
+        if (dy < of.low || dy >= of.high) return kNothing;
         const i32 dx = x - min_x_, dz = z - min_z_, in_xz = plans_.cell_xz - 1, in_y = plans_.cell_y - 1;
-        const i32 cell = dy >> shift_y_, column = (dx >> shift_xz_) + (dz >> shift_xz_) * cells().across();
-        if (!(some_[which][column] >> cell & 1)) return kNothing;
-        const i32 at = ((dy & in_y) << shift_xz_ | (dz & in_xz)) << shift_xz_ | (dx & in_xz);
-        const float d = density(which, column, cell)[at];
+        const i32 column = (dx >> shift_xz_) + (dz >> shift_xz_) * (16 >> shift_xz_);
+        i32 cell = dy >> shift_y_;
+        usize slab = 0;
+        if (UNLIKELY(cell >= CellPlans::kSlab)) slab = static_cast<usize>(cell / CellPlans::kSlab), cell %= CellPlans::kSlab;
+        if (!(some(which, slab, column) >> cell & 1)) return kNothing;
+        const i32 in_cell = ((dy & in_y) << shift_xz_ | (dz & in_xz)) << shift_xz_ | (dx & in_xz);
+        const float d = density(which, slab, column, cell)[in_cell];
         if (!(d > 0.0f)) return kNothing;
-        return ore_vein(world, sampler, wg::kOreVeins[which], x, y, z, d, [&] { return richness(which, column, cell)[at]; });
+        return ore_vein(world, sampler, wg::kOreVeins[which], x, y, z, d,
+                        [&] { return richness(which, slab, column, cell)[in_cell]; });
     }
 
   private:
-    struct Held {
-        alignas(32) float values[ChunkCells::kMostBlocks];
-        i32 column = -1, cell = -1;
+    struct Vein {
+        std::vector<u64> some;          // by piece, then by column of cells
+        i32 low = INT32_MAX, high = 0;  // the heights they lie between, from the lowest block up
     };
     const CellPlans& plans_;
+    std::vector<TerrainArea::Slab>& slabs_;
+    u32 first_;
     i32 shift_xz_, shift_y_;  // (a cell is four blocks a side, or eight)
-    i32 min_x_, min_y_, min_z_;
-    ChunkCells density_[kVeins], richness_;
-    u64 some_[kVeins][ChunkCells::kMostColumns];
-    i32 low_[kVeins] = {INT32_MAX, INT32_MAX}, high_[kVeins] = {};  // the heights they lie between, from the lowest block up
-    Held held_[kVeins + 1];                                         // the cell last looked at of each, and of the richness
-    u32 richness_of_ = 0;
+    i32 min_x_, min_y_, min_z_, from_, to_;
+    bool beside_;
+    std::vector<Vein> of_;
 };
 
 // "Mth.floor(preliminarySurfaceLevel) + this.surfaceDepth - 8"
@@ -832,12 +839,16 @@ class Depths {
     // A vein, by the cells it can be in.
     void dig(u32 which) {
         const CellPlans& plans = world_.cells();
-        const i32 xz = plans.cell_xz, across = veins_.cells().across();
-        for (i32 c = 0; c < veins_.cells().columns(); ++c)
-            for (u64 left = veins_.some(which, c); left; left &= left - 1) {
-                const i32 cell = std::countr_zero(left), y0 = terrain_.min_y + cell * plans.cell_y;
+        const i32 xz = plans.cell_xz, across = 16 / xz;
+        for (usize slab = 0; slab < veins_.slabs(); ++slab) dig(which, plans, xz, across, slab);
+    }
+    void dig(u32 which, const CellPlans& plans, i32 xz, i32 across, usize slab) {
+        const i32 min_y = veins_.cells(slab).min_y();
+        for (i32 c = 0; c < across * across; ++c)
+            for (u64 left = veins_.some(which, slab, c); left; left &= left - 1) {
+                const i32 cell = std::countr_zero(left), y0 = min_y + cell * plans.cell_y;
                 if (y0 >= top_) break;
-                const float* const density = veins_.density(which, c, cell);
+                const float* const density = veins_.density(which, slab, c, cell);
                 for (i32 y = 0; y < plans.cell_y; ++y)
                     for (i32 z = 0; z < xz; ++z) {
                         const i32 bz = c / across * xz + z, bx = c % across * xz, at = (y * xz + z) * xz;
@@ -850,7 +861,7 @@ class Depths {
                             if (!(mine >> (2 * x) & 1)) continue;
                             const u32 state = ore_vein(world_, chunk_.sampler(), wg::kOreVeins[which], chunk_.volume().min_x + x,
                                                        y0 + y, chunk_.volume().min_z + bz, density[at + x - bx],
-                                                       [&] { return veins_.richness(which, c, cell)[at + x - bx]; });
+                                                       [&] { return veins_.richness(which, slab, c, cell)[at + x - bx]; });
                             if (state != kNothing) row(y0 + y, bz)[x] = static_cast<u16>(state);
                         }
                     }
@@ -942,9 +953,10 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     const ZoomedBiomes biomes(grid, world.zoom_seed());
     // Of the rules of the depths - those of the biomes that are around - the one that is nothing out of the ordinary, and
     // whether there are others. (A preset has veins or a level the surface is built down to: the overworld, which has both.)
-    const bool has_veins = world.cells().veins;
+    const bool has_veins = !world.cells().veins.empty();
     i32 plain = -1;
-    bool others = false, in_bulk = rules.levelled && has_veins;
+    // (Nor where a pillar may reach under the noise, to a bottom of the world that lies deeper.)
+    bool others = false, in_bulk = rules.levelled && has_veins && !(pillars && min_y < chunk.volume().min_y);
     if (in_bulk) {
         grid.present.each([&](u32 biome) {
             const u16 rule = rules.under[biome];
@@ -993,8 +1005,18 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
         further.still_to = std::min(further.still_to, rules.still_to[b]);
     });
 
+    // Vanilla samples the veins of all blocks from the bottom of the noise to the top of the highest section that has anything in
+    // it, before it goes through them, and those of any other block by themselves - which may be another number. What stands
+    // there is a pillar, that comes to be in the middle of it.
+    const i32 expected_from = chunk.volume().min_y;
+    i32 expected_to = std::numeric_limits<i32>::max();
+    if (pillars && has_veins)
+        expected_to = std::max(terrain.min_y + (terrain.highest_filled_section() + 1) * 16, expected_from + 1);
     std::optional<ChunkVeins> veins;
-    if (has_veins) veins.emplace(chunk);
+    const bool beside = has_veins && (min_y < expected_from || expected_to <= terrain.max_y());
+    if (has_veins) veins.emplace(chunk, expected_from, expected_to, beside);
+    const auto expected = [&](i32 y) { return y >= expected_from && y < expected_to; };
+    const bool surely_of_the_depths = further.of_the_depths && !beside;
     ColumnNoises columns(world.noises(), min_x, min_z);
     Context context(world, rules, sampler, veins ? &*veins : nullptr, &columns);
     for (i32 x = 0; x < 16; ++x) {
@@ -1032,7 +1054,7 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
                     continue;
                 }
                 ++stone_above;
-                if (stone_above > floors && further.of_the_depths) {
+                if (stone_above > floors && (surely_of_the_depths || (further.of_the_depths && expected(y)))) {
                     leave(y);
                     continue;
                 }
@@ -1050,7 +1072,8 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
                 }
                 const u16 biome = biomes.at(block_x, y, block_z);
                 const Rule& rule = rules.rules[rules.levelled && y < lowest[c] ? rules.under[biome] : rules.over[biome]];
-                if (stone_above > rule.floor + (rule.floor_by_depth ? depth : 0) && of_the_depths(biome)) {
+                if (stone_above > rule.floor + (rule.floor_by_depth ? depth : 0) && of_the_depths(biome) &&
+                    (!beside || expected(y))) {
                     leave(y);
                     continue;
                 }

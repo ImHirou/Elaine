@@ -50,9 +50,15 @@ def _noise_joined(srv: Server) -> tuple[Client, tuple]:
     return a, tuple(math.floor(v) for v in at)
 
 
-def _noise_world(w: _PacksWorld, files: dict, **args) -> tuple[Client, tuple]:
+def _noise_world(w: _PacksWorld, files: dict, still: bool = False, **args) -> tuple[Client, tuple]:
+    """`still`: the game stands before anybody comes, so the ground is what was generated, and not what has flowed over it since: a spring's
+    water goes a block in five ticks, and how many pass before a chunk is there is the workers' to say."""
     _ground_pack(w.path, "p", files)
-    return _noise_joined(w.start(**{**NOISE_TERRAIN, **args}))
+    srv = w.start(**{**NOISE_TERRAIN, **args})
+    if still:
+        srv.console("tick freeze")
+        srv.typed()
+    return _noise_joined(srv)
 
 
 def _noise_near(a: Client, at: tuple, reach: int = 1) -> list:
@@ -115,7 +121,7 @@ def noise_a_chunk_is_the_same_whoever_makes_it():
     seen, kinds = [], set()
     for workers in (1, 4):
         with _PacksWorld() as w:
-            a, stands = _noise_world(w, files, worker_threads=workers, view_distance=2)
+            a, stands = _noise_world(w, files, still=True, worker_threads=workers, view_distance=2)
             near = _noise_near(a, stands)
             seen.append([a.block_at((cx * 16 + dx, y, cz * 16 + dz)) for cx, cz in near for dx in range(0, 16, 3) for dz in range(0, 16, 5)
                          for y in range(-64, 140)])
