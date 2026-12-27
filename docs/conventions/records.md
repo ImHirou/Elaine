@@ -80,7 +80,8 @@ switched off goes the same way: a run of bytes of its own, a field of `Records::
 
 An advancement's number is its place among all: those with a `display` first, by id, then the rest (the 1740 of the recipes: a client is told of
 one that is made, and draws nothing of it). A criterion's: the criteria of all advancements in that order, each advancement's in the order of its
-file - so an advancement's criteria are a range. A recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
+file - so an advancement's criteria are a range. A recipe's: its place among all ids of `data/minecraft/recipe`, sorted - to the generated tables; in a world whose data packs have recipes its place among all there are
+(`recipe_of_the_jar`, `place_in_the_jar` lead from one to the other).
 
 ## Statistics
 
@@ -222,12 +223,12 @@ one of its scenarios, made by what the game does (a ball that is struck, a vault
 
 ## The recipe book
 
-**Two numbers.** A recipe is `RecipeNumber`, its place among all ids (above): what is known, kept on disk, given and awarded goes by it. What a
+**Two numbers.** A recipe is `RecipeNumber`, its place among all there are (above): what is known, given and awarded goes by it, and it is another when a `/reload` brings others (`RecipeBook::follow`; `data-packs.md`, "Recipes"). What a
 client calls it by is a **display**'s number, and only the packets have those: a recipe may be shown in several ways (`map_cloning` in eight), a
 special one (`CustomRecipe`, and what is brewed) in none. They are numbered as `RecipeManager.unpackRecipeInfo` does, recipe by recipe in the order
 of the ids, and so are the groups. `tools/mcgen/gen_recipe_book.py` writes each display out as the bytes of its `RecipeDisplayEntry`, from the
-classes it holds to a digest (`PORTED`: a version that changes one of them stops the generator); nothing is encoded at run time. Only
-`recipe_book.cpp` reads that table.
+classes it holds to a digest (`PORTED`: a version that changes one of them stops the generator); of a world whose packs have recipes
+`packs/read/recipes.cpp` writes them, once a reading. Both lie in the same tables (`item/recipe_tables.hpp`), and nothing is encoded as it is sent.
 
 - **Which recipe it was.** Whatever makes something finds a row of a table of `item/recipes.hpp` - `item::craft`'s `recipe`, `item::Smelting::recipe`,
   `item::stonecut_recipe`, `item::smith`'s - and `recipe_number(RecipeTable, row)` is its number. A menu says it by itself (`Menu::award_used`): behind the statistic of what is taken, an effect with what lay in the grid
@@ -246,8 +247,10 @@ classes it holds to a digest (`PORTED`: a version that changes one of them stops
   nothing, and the menu is shown.
 - **`limited_crafting`**: a grid asks `may_make` when it changes, not when the rule does or a recipe is learnt - what lies there stays as it is until it
   is touched, as in vanilla. Every client is told by game event 12, one that joins in its login.
-- On disk (`RecipeBook::save`, version 1): the settings, how many recipes there are - another number is another data version, whose bits mean
-  other recipes: begun anew - and two bits a recipe. Nobody who knows nothing has any bytes there.
+- On disk (`RecipeBook::save`, version 2): the settings, how many recipes are known and how many of those are highlighted, then the name of each as 64
+  bits (`item::recipe_key`), those that are highlighted first. One that there is not is left out as it is read, as in vanilla. Version 1 - a bit for each of
+  the jar's recipes, until 2026-12-27 - is read and not written. Nobody who knows nothing has any bytes there.
+- A recipe that goes away with a `/reload` is known all the same (`gone_`): vanilla's book is a set of names. It is in the book again when it is back.
 
 Compared by `compare.py records_probe -k recipe` (and `-k knowledge_book`, `-k limited_crafting`): `recipe_table` holds every display to the real server's,
 field by field.

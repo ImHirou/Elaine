@@ -7,8 +7,8 @@
 //   LoomMenu (isDyeItem, isPatternItem, getSelectablePatterns, setupResultSlot)
 //   GrindstoneMenu (computeResult, mergeItems, mergeEnchantsFrom, removeNonCursesFrom, getExperienceFromItem)
 //   SmithingMenu.createResult, SmithingRecipe.matches, SmithingTransformRecipe / SmithingTrimRecipe.assemble
-// The recipes and the tags they ask are the generated tables' (gen_game.py, Recipes); the code is in
-// item/recipes.cpp, the one file that includes them.
+// The recipes are this thread's (item/recipe_tables.hpp), the tags they ask the generated tables' (gen_game.py, Recipes); the
+// code is in item/recipes.cpp.
 //
 // A thread with a patch store only (what they make holds patches of its item::patches()).
 #pragma once
@@ -26,7 +26,7 @@ bool stonecut_accepts(const ItemStack& stack);
 u32 stonecut_count(const ItemStack& stack);
 // The result of the `index`-th of them (StonecutterRecipe.assemble); nothing for an index there is none of.
 ItemStack stonecut(const ItemStack& stack, u32 index);
-// ...and which recipe that is, as a row of the jar's (RecipeTable::kStonecutting); kNoRecipe for none.
+// ...and which recipe that is, as a row of its table (RecipeTable::kStonecutting); kNoRecipe for none.
 u32 stonecut_recipe(const ItemStack& stack, u32 index);
 
 // ---- the loom

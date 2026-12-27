@@ -44,6 +44,20 @@ struct Game::Packs {
     // told")
     static void tell_some(Game& g);
 
+    // Of who has not been told yet that the recipes are others: it is told now, ahead of whatever goes by the numbers they have
+    // since (Game::award_recipes) - of its tags as well, by which a client reads what a recipe takes. True: it had not been.
+    static bool told_first(Game& g, u32 pi) {
+        packs::Parts& told = g.players_[pi].packs_told;
+        const packs::Parts& now = g.library_->parts;
+        if (LIKELY(told.recipes == now.recipes)) return false;
+        // (Not of its advancements: whoever is given a recipe may stand in the middle of them. tell_some comes to those.)
+        packs::Parts had = told;
+        had.advancements = now.advancements;
+        told.tags = now.tags, told.recipes = now.recipes;
+        tell(g, pi, had);
+        return true;
+    }
+
     // getGameLoopSender: the server, at the world's spawn, with a gamemaster's rights - and nobody hears what is answered.
     static cmd::Source sender(const Game& g);
 

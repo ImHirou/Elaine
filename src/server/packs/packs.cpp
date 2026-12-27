@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "base/log.hpp"
+#include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/identifier.hpp"
 #include "proto/tags.hpp"
@@ -40,7 +41,7 @@ bool about_packs(std::string_view line) {
         }
     }
     constexpr std::string_view kTheirs[] = {"reload", "datapack", "function", "schedule", "loot",
-                                            "place",  "compute",  "test",     "debug"};
+                                            "recipe", "place",    "compute",  "test",     "debug"};
     return std::find(std::begin(kTheirs), std::end(kTheirs), word) != std::end(kTheirs) || has("predicate=") ||
            (word == "item" && (has(" modify ") || has(" from "))) || (word == "data" && has(" compute "));
 }
@@ -61,11 +62,16 @@ void Game::Packs::begin(Game& g) {
     p.repository = g.info_.packs.repository ? g.info_.packs.repository : std::make_shared<const packs::Repository>();
     if (g.info_.packs.library) g.library_ = g.info_.packs.library;
     finds(g);
+    g.frame_recipes();
     took(g);
 }
 
-// Whoever asks for a tag by its name - a predicate, a component, an argument - knows no game: it finds them as this thread's.
-void Game::Packs::finds(const Game& g) { proto::t_tags = g.library_->tags.get(); }
+// Whoever asks for a tag by its name - a predicate, a component, an argument - knows no game, nor does what crafts and cooks:
+// they find them as this thread's.
+void Game::Packs::finds(const Game& g) {
+    proto::t_tags = g.library_->tags.get();
+    item::use_recipes(g.library_->recipes.get());
+}
 
 // ServerFunctionManager.replaceLibrary: "postReload(library)".
 void Game::Packs::took(Game& g) {
@@ -84,8 +90,9 @@ void Game::Packs::hear(Game& g, const PackWord& word) {
     if (word.repository) p.repository = word.repository;
     if (word.library) {
         p.telling |= word.library->parts != g.library_->parts;
-        g.library_ = word.library;
+        const std::shared_ptr<const packs::Library> was = std::exchange(g.library_, word.library);
         finds(g);
+        g.follow_recipes(was->recipes);
         g.packs_changed();
         const PackTaken taken{word.library->version};
         g.box_.send_as(kHub, MailKind::kPacks, taken);

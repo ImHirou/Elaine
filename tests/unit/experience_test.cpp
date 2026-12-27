@@ -232,9 +232,10 @@ TEST(Experience, ACookingRecipeHasANameAndItsExperience) {
     const item::Smelting iron = item::smelting(gi::kIronOre);
     ASSERT_NE(iron.result, 0);
     EXPECT_EQ(item::cooking_name(iron.recipe), "minecraft:iron_ingot_from_smelting_iron_ore");
-    EXPECT_EQ(item::cooking_experience("minecraft:iron_ingot_from_smelting_iron_ore"), 0.7f);
-    EXPECT_EQ(item::cooking_experience("minecraft:baked_potato"), 0.35f);
-    EXPECT_LT(item::cooking_experience("minecraft:no_such_recipe"), 0.0f);
+    float experience = 0.0f;
+    EXPECT_TRUE(item::cooking_experience("minecraft:iron_ingot_from_smelting_iron_ore", experience) && experience == 0.7f);
+    EXPECT_TRUE(item::cooking_experience("minecraft:baked_potato", experience) && experience == 0.35f);
+    EXPECT_FALSE(item::cooking_experience("minecraft:no_such_recipe", experience));
     // The same ore in a blast furnace is another recipe.
     const item::Smelting blasted = item::cooking(item::Cooker::kBlasting, gi::kIronOre);
     EXPECT_EQ(item::cooking_name(blasted.recipe), "minecraft:iron_ingot_from_blasting_iron_ore");

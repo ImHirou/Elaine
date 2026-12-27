@@ -703,11 +703,12 @@ TEST(RecipeBook, KeepsWhatItKnowsAndHowItWasLeft) {
     book.set(RecipeBook::kSmoker, false, true);
     EXPECT_EQ(book.settings(), 0b10'00'00'01);
     book.save(out);
-    // The version, the settings, 2042 recipes, then two sets of 32 words, the highest byte of a word first.
-    ASSERT_EQ(out.len, 4u + 2 * 32 * 8);
-    EXPECT_EQ((Bytes(out.data, out.data + 4)), (Bytes{1, 0b10'00'00'01, 0x07, 0xFA}));
-    EXPECT_EQ((Bytes(out.data + 4, out.data + 4 + 16)), (Bytes{0x80, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1}));
-    EXPECT_EQ((Bytes(out.data + 260, out.data + 260 + 16)), (Bytes{0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1}));
+    // The version, the settings, four recipes, three of them highlighted: those first, each by the 64 bits of FNV-1a over its
+    // name.
+    ASSERT_EQ(out.len, 2u + 4 + 4 + 4 * 8);
+    EXPECT_EQ((Bytes(out.data, out.data + 10)), (Bytes{2, 0b10'00'00'01, 0, 0, 0, 4, 0, 0, 0, 3}));
+    ASSERT_EQ(server::recipe_id(0), "minecraft:acacia_boat");
+    EXPECT_EQ((Bytes(out.data + 10, out.data + 18)), (Bytes{0xE3, 0x1C, 0x4B, 0xAB, 0x04, 0x0F, 0x5C, 0x7F}));
 
     RecipeBook back;
     ASSERT_TRUE(back.load({out.data, out.len}));
@@ -725,19 +726,56 @@ TEST(RecipeBook, KeepsWhatItKnowsAndHowItWasLeft) {
         return !b.load(bytes) && !b.knows(5) && !b.knows(0) && b.settings() == 0;
     };
     Bytes bad = good;
-    bad[0] = 2;  // a version that is not there yet
+    bad[0] = 3;  // a version that is not there yet
     EXPECT_TRUE(refused(bad));
-    bad = good, bad[3] ^= 1;  // the recipes of another data version
+    bad = good, bad[9] = 5;  // more that are highlighted than there are
     EXPECT_TRUE(refused(bad));
-    bad = good, bad[4 + 31 * 8] |= 0x80;  // a recipe behind the last
+    bad = good, bad[2] = 0x80;  // more than there are bytes for
     EXPECT_TRUE(refused(bad));
     EXPECT_TRUE(refused(Bytes(good.begin(), good.end() - 1)));
     EXPECT_TRUE(refused(good + Bytes{0}));
+    // One of a name that there is no recipe of is left out, and the rest is there.
+    bad = good, bad[10] ^= 1;
+    RecipeBook less;
+    ASSERT_TRUE(less.load(bad));
+    EXPECT_TRUE(!less.knows(0) && less.knows(63) && less.highlighted(64) && less.knows(last));
     EXPECT_TRUE(back.load({}));
     EXPECT_FALSE(back.knows(0));
 
     back.add(64), back.remove(64);
     EXPECT_FALSE(back.knows(64) || back.highlighted(64));
+}
+
+// Until 2026-12-27: the version (1), the settings, how many recipes the jar has (2042), then a bit for each that is known, and
+// for each that is highlighted - 32 words each, the highest byte of a word first.
+TEST(RecipeBook, ReadsTheOldFormOnce) {
+    Bytes old{1, 0b01, 0x07, 0xFA};
+    old.resize(4 + 2 * 32 * 8);
+    const auto put = [&](u32 set, u32 n) { old[4 + set * 256 + n / 64 * 8 + 7 - n % 64 / 8] |= static_cast<u8>(1 << n % 8); };
+    for (const u32 n : {0u, 64u, 2041u}) put(0, n);
+    put(1, 64);
+    RecipeBook book;
+    ASSERT_TRUE(book.load(old));
+    std::vector<u32> known;
+    book.each_known([&](RecipeNumber n) { known.push_back(n); });
+    EXPECT_EQ(known, (std::vector<u32>{0, 64, 2041}));
+    EXPECT_TRUE(!book.highlighted(0) && book.highlighted(64) && book.settings() == 0b01);
+    base::ByteBuf out;
+    book.save(out);
+    EXPECT_EQ(out.data[0], 2);
+
+    const auto refused = [&](const Bytes& bytes) {
+        RecipeBook b;
+        return !b.load(bytes) && !b.knows(0) && b.settings() == 0;
+    };
+    Bytes bad = old;
+    bad[3] ^= 1;  // the recipes of another data version
+    EXPECT_TRUE(refused(bad));
+    EXPECT_TRUE(refused(Bytes(old.begin(), old.end() - 1)));
+    bad = old, bad[4 + 31 * 8] |= 0x80;  // a recipe behind the last
+    EXPECT_TRUE(refused(bad));
+    bad = old, bad[4 + 256 + 7] |= 2;  // one that is highlighted and not known
+    EXPECT_TRUE(refused(bad));
 }
 
 // ---------------------------------------------------------------------------- the packets
