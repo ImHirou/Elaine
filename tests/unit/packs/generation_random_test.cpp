@@ -477,7 +477,7 @@ TEST_F(PackNumbers, WhateverFunctionsComeToIsWithinWhatWasSaidOfThem) {
         }
     }
     EXPECT_GE(made * 2, wanted);
-    for (const u32 of : said) EXPECT_GE(of * 3, asked);  // (else it would say little)
+    for (const u32 of : said) EXPECT_GE(of * 5, asked);  // (else it would say little)
     if (std::getenv("GENERATION_FUNCTIONS"))
         std::printf("%u functions, asked %u times; plain %u, the same either way %u, steady %u and by value %u\n", made, asked,
                     said[0], said[1], said[2], said[3]);

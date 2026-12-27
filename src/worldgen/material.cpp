@@ -314,8 +314,9 @@ u32 ore_vein(const NoiseWorld& world, Sampler& sampler, const wg::OreVein& vein,
 // in few places - a cell's bounds say where that can be.
 class ChunkVeins {
   public:
-    // `from`, `to`: the heights of the blocks that vanilla samples together (build_surface).
-    ChunkVeins(NoiseChunk& chunk, i32 from, i32 to)
+    // `from`, `to`: the heights of the blocks that vanilla samples together (build_surface). `beside`: some that are asked about
+    // may lie outside of that.
+    ChunkVeins(NoiseChunk& chunk, i32 from, i32 to, bool beside)
         : plans_(chunk.world().cells()),
           slabs_(chunk.area().slabs),
           first_(chunk.world().preset().first_vein),
@@ -326,6 +327,7 @@ class ChunkVeins {
           min_z_(chunk.volume().min_z),
           from_(from),
           to_(to),
+          beside_(beside),
           of_(plans_.veins.size()) {
         ChunkCells::Bounds bounds[ChunkCells::kMostColumns];
         for (usize vein = 0; vein < of_.size(); ++vein) {
@@ -366,7 +368,7 @@ class ChunkVeins {
     }
     // The rule for a block of the chunk.
     u32 at(const NoiseWorld& world, Sampler& sampler, u32 which, i32 x, i32 y, i32 z) const {
-        if (UNLIKELY(y < from_ || y >= to_)) {
+        if (UNLIKELY(beside_) && (y < from_ || y >= to_)) {
             const wg::OreVein& v = wg::kOreVeins[which];
             const float d = sampler.value(v.density, x, y, z);
             if (!(d > 0.0f)) return kNothing;
@@ -376,9 +378,10 @@ class ChunkVeins {
         const i32 dy = y - min_y_;
         if (dy < of.low || dy >= of.high) return kNothing;
         const i32 dx = x - min_x_, dz = z - min_z_, in_xz = plans_.cell_xz - 1, in_y = plans_.cell_y - 1;
-        const i32 all = dy >> shift_y_, column = (dx >> shift_xz_) + (dz >> shift_xz_) * (16 >> shift_xz_);
-        const usize slab = static_cast<usize>(all / CellPlans::kSlab);
-        const i32 cell = all % CellPlans::kSlab;
+        const i32 column = (dx >> shift_xz_) + (dz >> shift_xz_) * (16 >> shift_xz_);
+        i32 cell = dy >> shift_y_;
+        usize slab = 0;
+        if (UNLIKELY(cell >= CellPlans::kSlab)) slab = static_cast<usize>(cell / CellPlans::kSlab), cell %= CellPlans::kSlab;
         if (!(some(which, slab, column) >> cell & 1)) return kNothing;
         const i32 in_cell = ((dy & in_y) << shift_xz_ | (dz & in_xz)) << shift_xz_ | (dx & in_xz);
         const float d = density(which, slab, column, cell)[in_cell];
@@ -397,6 +400,7 @@ class ChunkVeins {
     u32 first_;
     i32 shift_xz_, shift_y_;  // (a cell is four blocks a side, or eight)
     i32 min_x_, min_y_, min_z_, from_, to_;
+    bool beside_;
     std::vector<Vein> of_;
 };
 
@@ -1009,8 +1013,10 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     if (pillars && has_veins)
         expected_to = std::max(terrain.min_y + (terrain.highest_filled_section() + 1) * 16, expected_from + 1);
     std::optional<ChunkVeins> veins;
-    if (has_veins) veins.emplace(chunk, expected_from, expected_to);
-    const auto expected = [&](i32 y) { return !has_veins || (y >= expected_from && y < expected_to); };
+    const bool beside = has_veins && (min_y < expected_from || expected_to <= terrain.max_y());
+    if (has_veins) veins.emplace(chunk, expected_from, expected_to, beside);
+    const auto expected = [&](i32 y) { return y >= expected_from && y < expected_to; };
+    const bool surely_of_the_depths = further.of_the_depths && !beside;
     ColumnNoises columns(world.noises(), min_x, min_z);
     Context context(world, rules, sampler, veins ? &*veins : nullptr, &columns);
     for (i32 x = 0; x < 16; ++x) {
@@ -1048,7 +1054,7 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
                     continue;
                 }
                 ++stone_above;
-                if (stone_above > floors && further.of_the_depths && expected(y)) {
+                if (stone_above > floors && (surely_of_the_depths || (further.of_the_depths && expected(y)))) {
                     leave(y);
                     continue;
                 }
@@ -1066,7 +1072,8 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
                 }
                 const u16 biome = biomes.at(block_x, y, block_z);
                 const Rule& rule = rules.rules[rules.levelled && y < lowest[c] ? rules.under[biome] : rules.over[biome]];
-                if (stone_above > rule.floor + (rule.floor_by_depth ? depth : 0) && of_the_depths(biome) && expected(y)) {
+                if (stone_above > rule.floor + (rule.floor_by_depth ? depth : 0) && of_the_depths(biome) &&
+                    (!beside || expected(y))) {
                     leave(y);
                     continue;
                 }
