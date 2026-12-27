@@ -140,17 +140,20 @@ bool Game::entity_container_at(double x, double y, double z, ContainerView& out)
     return true;
 }
 
+// ComposterBlock.getContainer: no stacks, and its state as it is now.
+[[gnu::noinline, gnu::cold]] bool Game::view_composter(BlockPos pos, BlockState state, ContainerView& out) {
+    out = {};
+    out.kind = block_kind::kComposter, out.pos[0] = pos, out.composter = state;
+    return true;
+}
+
 // HopperBlockEntity.getContainerAt: what the block at `pos` is, or else an entity about (x, y, z).
 bool Game::any_container_at(BlockPos pos, double x, double y, double z, ContainerView& out) {
     if (container_at(pos, out)) return true;
     // (A block that is a Container whose loot cannot be rolled here gives nothing, and hides who stands in it.)
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     const u32 kind = world::block_info_of(state).kind;
-    if (UNLIKELY(kind == block_kind::kComposter)) {
-        out = {};
-        out.kind = kind, out.pos[0] = pos, out.composter = state;
-        return true;
-    }
+    if (UNLIKELY(kind == block_kind::kComposter)) return view_composter(pos, state, out);
     const bool block = kind == block_kind::kFurnace || (chest_kind(kind) && kind != block_kind::kEnderChest &&
                                                         kind != block_kind::kCampfire && kind != block_kind::kLectern);
     return !block && entity_container_at(x, y, z, out);
@@ -171,7 +174,8 @@ void Game::container_view_changed(const ContainerView& c) {
 
 namespace {
 
-ItemStack& slot_of(ContainerView& c, u32 slot) { return c.part[slot / c.size][slot % c.size]; }
+// (Inlined, whatever else is written about it: a hopper with nothing to take asks this of each place over it, every tick.)
+ALWAYS_INLINE ItemStack& slot_of(ContainerView& c, u32 slot) { return c.part[slot / c.size][slot % c.size]; }
 u32 slot_count(const ContainerView& c) { return c.count * c.size; }
 bool view_empty(ContainerView& c) {
     for (u32 i = 0; i < slot_count(c); ++i)
@@ -342,9 +346,8 @@ bool Game::hopper_eject(u32 id, BlockPos pos, u32 facing) {
     } else {
         for (u32 i = 0; i < slot_count(to) && full; ++i)
             full = !slot_of(to, i).empty() && slot_of(to, i).count() >= slot_of(to, i).max_stack();
-        if (UNLIKELY(to.kind == block_kind::kComposter)) full = !composter_open(to, face);
     }
-    if (full) return false;
+    if (full) return UNLIKELY(to.count == 0) && hopper_fill_composter(id, to, face);  // (a composter: no stacks)
     for (u32 slot = 0; slot < kHopperSlots; ++slot) {
         ItemStack& stack = chests_[id].items[slot];
         if (stack.empty()) continue;
@@ -358,6 +361,32 @@ bool Game::hopper_eject(u32 id, BlockPos pos, u32 facing) {
         return true;
     }
     return false;
+}
+
+// The two of a composter, which has no stacks to go through: asked behind the loops that found nothing, and each by itself. (In
+// the middle of the others they cost a hopper that waits, with no composter near, thirty instructions of 870: the compiler
+// inlined less of what goes through the places over it.)
+[[gnu::noinline, gnu::cold]] bool Game::hopper_fill_composter(u32 id, ContainerView& to, u32 face) {
+    if (!composter_open(to, face)) return false;  // isFullContainer: it has no place there
+    for (u32 slot = 0; slot < kHopperSlots; ++slot) {
+        if (chests_[id].items[slot].empty()) continue;
+        ItemStack one = chests_[id].items[slot].with_count(1);
+        composter_takes(to, one, face);
+        if (!one.empty()) continue;
+        ItemStack& again = chests_[id].items[slot];
+        again.shrink(1);
+        if (again.empty()) again = {};
+        return true;
+    }
+    return false;
+}
+[[gnu::noinline, gnu::cold]] bool Game::hopper_empty_composter(const Sucker& by, const ContainerView& from) {
+    ItemStack meal;
+    ContainerView self;
+    if (!composter_gives(from, meal) || !sucker_view(by, self)) return false;
+    if (by.cart != kNone) unpack_hold(by.cart);
+    add_item_to_container(kNone, self, meal, kNoSide);
+    return meal.empty();
 }
 
 // Who sucks, as a container.
@@ -382,13 +411,6 @@ bool Game::hopper_suck(const Sucker& by) {
         // and what a hopper that waits costs every tick.)
         ContainerView self;
         bool have_self = false;
-        if (UNLIKELY(from.kind == block_kind::kComposter)) {
-            ItemStack meal;
-            if (!composter_gives(from, meal) || !sucker_view(by, self)) return false;
-            if (by.cart != kNone) unpack_hold(by.cart);
-            add_item_to_container(kNone, self, meal, kNoSide);
-            return meal.empty();
-        }
         const auto take = [&](u32 slot) {
             ItemStack& stack = slot_of(from, slot);
             if (stack.empty()) return false;
@@ -417,7 +439,7 @@ bool Game::hopper_suck(const Sucker& by) {
         }
         for (u32 i = 0; i < slot_count(from); ++i)
             if (take(i)) return true;
-        return false;
+        return UNLIKELY(from.count == 0) && hopper_empty_composter(by, from);  // (a composter: no stacks)
     }
     if (by.cart == kNone && (st::kRedstone[world_.block(above.x, above.y, above.z)] & st::kBlocksHopper)) return false;
     // getItemsAtAndAbove: Hopper.SUCK_AABB, moved to where it is - from eleven sixteenths up its own block to the top of the
