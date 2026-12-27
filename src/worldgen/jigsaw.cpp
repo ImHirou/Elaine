@@ -484,8 +484,8 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog,
     switch (e.type) {
         case ElementType::kEmpty: return true;
         case ElementType::kFeature: {
-            // FeaturePoolElement: the placed feature, at the element's place. (0xFFFF: one that a pack has and nobody reads yet. Its
-            // structure starts nowhere by itself; `/place` leaves it out.)
+            // FeaturePoolElement: the placed feature, at the element's place. (0xFFFF: one that a pack has and nobody reads yet.
+            // Its structure starts nowhere by itself; `/place` leaves it out.)
             if (e.a == 0xFFFF) return true;
             if (p.once && (at.x >> 4 != p.region.center_x() || at.z >> 4 != p.region.center_z())) return true;
             Decorator decorator(p.region, p.work);
@@ -579,7 +579,15 @@ void write_jigsaw(nbt::Writer& w, const Start& start, const Piece& piece, const 
     w.put_int("PosZ", piece.own[kPosZ]);
     w.put_int("ground_level_delta", piece.own[kGroundDelta]);
     w.begin_compound("pool_element");
-    w.put_raw({&jg::kTagBytes[e.tag], e.tag_len});
+    if (e.tag_len != 0) {
+        w.put_raw({&jg::kTagBytes[e.tag], e.tag_len});
+    } else {  // (of a pack's no more than which it is: nobody reads this but who compares it - structure_probe.py)
+        static constexpr std::string_view kTypes[] = {"minecraft:empty_pool_element", "minecraft:single_pool_element",
+                                                      "minecraft:legacy_single_pool_element", "minecraft:feature_pool_element",
+                                                      "minecraft:list_pool_element"};
+        if (e.type == ElementType::kSingle || e.type == ElementType::kLegacySingle) w.put_string("location", template_name(e.a));
+        w.put_string("element_type", kTypes[static_cast<u32>(e.type)]);
+    }
     w.end_compound();
     w.put_string("rotation", kRotations[piece.own[kTurned]]);
     const u32 count = static_cast<u32>(piece.own[kJunctionCount]);

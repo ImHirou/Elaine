@@ -19,6 +19,7 @@
 // named in a step i32 x, z; u32 n and n of {str name; u32 bytes; the start as NbtIo writes a tag}; u32 n
 // and n of {str name; u32 k; i64 chunk[k]}: what it refers to, by structure, in the order a decoration
 // walks them; u32 n and n of {u32 bytes; the tag}: its entities. (str: u32 length, the bytes.)
+// --pack <folder or archive>, any number of them: the world of a server that has those data packs on.
 // feature_dump --ported: every feature of a biome by name, and whether src/worldgen places it.
 //
 // The file, little-endian: "FEATDMP2", i64 seed, u32 chunks, u64 far reads, refused writes, marks
@@ -45,12 +46,14 @@
 
 #include "base/buf.hpp"
 #include "nbt/nbt.hpp"
+#include "packs_of.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/region.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/pieces.hpp"
 #include "worldgen/starts.hpp"
+#include "worldgen/structure.hpp"
 
 using namespace worldgen;
 
@@ -83,6 +86,7 @@ std::string_view path_of(std::string_view id) { return id.starts_with("minecraft
 }  // namespace
 
 int main(int argc, char** argv) {
+    const PacksOf packs(argc, argv);
     if (argc == 2 && std::strcmp(argv[1], "--ported") == 0) {
         for (u32 i = 0; i < ft::kNamedPlaced; ++i) {
             const std::string_view name = path_of(ft::kPlacedNames[i]);
@@ -133,7 +137,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "WORLDGEN_PRESET=%s: no such preset\n", name);
         return 2;
     }
-    NoiseGenerator generator(seed, structures ? ~u64{0} : 0, preset);
+    NoiseGenerator generator(seed,
+                             !structures   ? base::Bits()
+                             : packs.any() ? with_those_of_packs(ported_structures())
+                                           : base::Bits(~u64{0}),
+                             preset);
     std::vector<u8> only;
     if (!names.empty())
         for (const u16 placed : generator.world().generation().features->slots())

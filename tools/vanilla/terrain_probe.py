@@ -109,17 +109,21 @@ def write_pack(path: Path) -> int:
     return len(biomes)
 
 
-def write_world(path: Path, seed: int, pack=write_pack, pack_name: str = PACK, structures: bool = False) -> None:
+def write_world(path: Path, seed: int, pack=write_pack, pack_name: str = PACK, structures: bool = False, packs: list[Path] = ()) -> None:
     """A world vanilla has not run yet, as LevelStorageSource reads one (26.3: the dimensions and the
     seed are in data/minecraft/world_gen_settings.dat, the rest in level.dat). `pack` writes the data
-    pack the world has beside vanilla's (None: it has none); `structures`: WorldOptions.generateStructures."""
+    pack the world has beside vanilla's (None: it has none); `structures`: WorldOptions.generateStructures. `packs`: data packs
+    that lie somewhere, each a folder or an archive: they are on beneath that one, in this order."""
     version = mc.META["world_version"]
     (path / "data" / "minecraft").mkdir(parents=True)
     if pack:
         pack(path / "datapacks" / pack_name)
+    for laid in packs:
+        (path / "datapacks").mkdir(exist_ok=True)
+        (shutil.copytree if laid.is_dir() else shutil.copy2)(laid, path / "datapacks" / laid.name)
     x, z = STOPS[0][0] * 16 + 8, STOPS[0][1] * 16 + 8
     level = {"Data": {
-        "DataPacks": {"Disabled": [], "Enabled": ["vanilla"] + ([f"file/{pack_name}"] if pack else [])},
+        "DataPacks": {"Disabled": [], "Enabled": ["vanilla"] + [f"file/{p.name}" for p in packs] + ([f"file/{pack_name}"] if pack else [])},
         "DataVersion": version, "GameType": 1, "LastPlayed": mc.Long(int(time.time() * 1000)), "LevelName": path.name,
         "ServerBrands": ["vanilla"], "Time": mc.Long(0),
         "Version": {"Id": version, "Name": mc.META["version"], "Series": "main", "Snapshot": mc.Byte(0)},
