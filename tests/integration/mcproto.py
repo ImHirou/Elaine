@@ -2508,6 +2508,7 @@ COMPONENT_READERS = {
     "kWeapon": lambda r: (r.varint(), r.f32()),         # what a hit wears it by, the seconds a shield is down for
     "kDamageType": lambda r: r.varint(),
     "kAttackRange": lambda r: tuple(r.f32() for _ in range(6)),         # least, most, a creative player's two, the margin, a mob's share
+    "kPiercingWeapon": lambda r: (r.bool(), r.bool(), _optional(r, _sound_event), _optional(r, _sound_event)),  # throws back, off a mount, its sounds
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

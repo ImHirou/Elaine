@@ -152,7 +152,8 @@ TEST(Combat, WhatAStackIsAsAWeapon) {
     EXPECT_EQ(reach->max_creative_reach, 6.5f);
     EXPECT_EQ(reach->hitbox_margin, 0.125f);
     EXPECT_EQ(item::attack_range_of(ItemStack(it::kIronSword, 1), own), nullptr);
-    ASSERT_NE(item::piercing_of(ItemStack(it::kIronSpear, 1)), nullptr);
+    EXPECT_TRUE(item::is_piercing(ItemStack(it::kIronSpear, 1)));
+    EXPECT_FALSE(item::is_piercing(ItemStack(it::kIronSword, 1)));
     ASSERT_NE(item::kinetic_of(ItemStack(it::kIronSpear, 1)), nullptr);
     EXPECT_EQ(item::kinetic_of(ItemStack(it::kIronSpear, 1))->delay_ticks, 12);
     ASSERT_NE(item::blocks_of(ItemStack(it::kShield, 1)), nullptr);

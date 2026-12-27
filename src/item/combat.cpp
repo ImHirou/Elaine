@@ -7,7 +7,6 @@
 #include <iterator>
 
 #include "item/codec.hpp"
-#include "item/patched.hpp"
 #include "item/tool.hpp"
 #include "nbt/nbt.hpp"
 #include "proto/wire.hpp"
@@ -171,10 +170,26 @@ const combat::Kinetic* kinetic_of(const ItemStack& stack) {
     return row.kinetic == combat::kNone || removed(stack, component::kKineticWeapon) ? nullptr : &combat::kKinetics[row.kinetic];
 }
 
-const combat::Piercing* piercing_of(const ItemStack& stack) {
+bool is_piercing(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kPiercingWeapon, f)) return f.state == Patches::State::kSet;
+    return combat_row(stack).piercing != combat::kNone;
+}
+
+bool piercing_of(const ItemStack& stack, Piercing& out) {
+    if (Patches::Found f; said(stack, component::kPiercingWeapon, f)) {
+        if (f.state == Patches::State::kRemoved) return false;
+        proto::Reader in(f.value);
+        out.deals_knockback = in.u8v() != 0;
+        out.dismounts = in.u8v() != 0;
+        out.sound = read_optional_sound(in);
+        out.hit_sound = read_optional_sound(in);
+        return true;
+    }
     const combat::Item& row = combat_row(stack);
-    return row.piercing == combat::kNone || removed(stack, component::kPiercingWeapon) ? nullptr
-                                                                                       : &combat::kPiercings[row.piercing];
+    if (row.piercing == combat::kNone) return false;
+    const combat::Piercing& p = combat::kPiercings[row.piercing];
+    out = {p.deals_knockback, p.dismounts, Sound::of_row(p.sound), Sound::of_row(p.hit_sound)};
+    return true;
 }
 
 const combat::Blocks* blocks_of(const ItemStack& stack) {

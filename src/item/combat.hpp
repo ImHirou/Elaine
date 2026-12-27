@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/types.hpp"
+#include "item/patched.hpp"
 #include "item/stack.hpp"
 #include "item/tool.hpp"
 #include "proto/gen/current.hpp"
@@ -52,9 +53,16 @@ u32 damage_type_of(const ItemStack& stack);
 float minimum_attack_charge(const ItemStack& stack);
 // ItemStack.get(ATTACK_RANGE): null without one. `own` is where that of a patch is put.
 const combat::Range* attack_range_of(const ItemStack& stack, combat::Range& own);
-// KINETIC_WEAPON, PIERCING_WEAPON, BLOCKS_ATTACKS: null without the component.
+// ItemStack.get(PIERCING_WEAPON), and whether there is one: a hit with it is a stab. (A sound that a patch names lies in it:
+// whoever goes by one holds the stack for as long.)
+struct Piercing {
+    bool deals_knockback = true, dismounts = false;
+    Sound sound, hit_sound;
+};
+bool piercing_of(const ItemStack& stack, Piercing& out);
+bool is_piercing(const ItemStack& stack);
+// KINETIC_WEAPON, BLOCKS_ATTACKS: null without the component.
 const combat::Kinetic* kinetic_of(const ItemStack& stack);
-const combat::Piercing* piercing_of(const ItemStack& stack);
 const combat::Blocks* blocks_of(const ItemStack& stack);
 // ItemStack.canBeHurtBy(source), the other way round: DAMAGE_RESISTANT names the type of this damage (an id of
 // minecraft:damage_type) - what is of netherite does not burn, and a nether star is not blown up. Asked of what an item on the

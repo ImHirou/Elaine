@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab"}
 
 
 class Bench:
@@ -449,6 +449,36 @@ def reached(p) -> list:
     return out
 
 
+def stabbed(p) -> list:
+    out: list = []
+    h = Fight(p)
+    for name, what in (("its own sounds", "stick[piercing_weapon={sound:{sound_id:'probe:swish',range:20},hit_sound:'entity.pig.ambient'}]"),
+                       ("it throws nobody back", "stick[piercing_weapon={deals_knockback:false}]"), ("none at all", "stick"),
+                       ("a worn one", "stick[piercing_weapon={},weapon={item_damage_per_attack:3},max_stack_size=1,max_damage=20,damage=0]"),
+                       ("a sword that stabs and hits no more", "iron_sword[piercing_weapon={}]"), ("a spear that is none", "iron_spear[!piercing_weapon]")):
+        h.hold(what)
+        for way, do in (("a stab", h.stab), ("a hit", h.attack)):
+            h.stand()
+            out.append((f"{way} with a stick, {name}", h.fought(do)))
+            out.append((f"...{name}, {way}: where the pig is", {"moved": p.b.entities[h.prey()].pos[2] - h.z > 1.51}))
+    # Off what it rides, only by one that says so.
+    for off in ("false", "true"):
+        h.stand()
+        p.console(f"summon minecart {h.x} {h.y} {h.z + 1.5} {{Tags:[prey_cart]}}")
+        p.console("ride @e[tag=prey,limit=1] mount @e[tag=prey_cart,limit=1]")
+        h.hold(f"stick[piercing_weapon={{dismounts:{off}}}]")
+        h.look(0.0, 5.0)
+        p.run(30)
+        h.stab()
+        p.run(3)
+        out.append((f"off its cart: {off}", {"sits": p.said(p.a, "execute as @e[tag=prey] on vehicle run data get entity @s Tags")}))
+        p.console("kill @e[tag=prey_cart]")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

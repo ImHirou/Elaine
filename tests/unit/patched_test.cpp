@@ -723,4 +723,40 @@ TEST(PatchedReach, SixNumbersEachToItsMost) {
     EXPECT_EQ(of("{id:iron_spear,components:{damage:1}}")->min_reach, 2.0f);
 }
 
+// ---------------------------------------------------------------------------- piercing_weapon
+
+TEST(PatchedStab, WhatItDoesAndHowItSounds) {
+    const Bytes own = vi(0) + str("my:swish") + Bytes{1} + f32(4.0f), known = vi(sound::kEntityPigAmbient + 1);
+    const Bytes full = Bytes{0, 1, 1} + own + Bytes{1} + known, bare = {1, 0, 0, 0};
+    for (const Bytes& b : {full, bare}) expect_kept(comp::kPiercingWeapon, b, b);
+    EXPECT_EQ(kept(comp::kPiercingWeapon, {1, 0, 0}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kPiercingWeapon, Bytes{1, 0, 1} + vi(sound::kCount + 1) + Bytes{0}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kPiercingWeapon, "{}"), "{}");
+    EXPECT_EQ(through(comp::kPiercingWeapon, "{deals_knockback:1b,dismounts:0b}"), "{}");
+    EXPECT_EQ(through(comp::kPiercingWeapon,
+                      "{deals_knockback:0b,dismounts:1b,sound:\"entity.pig.ambient\",hit_sound:{sound_id:\"my:swish\"}}"),
+              "{deals_knockback:0b,dismounts:1b,hit_sound:{sound_id:\"my:swish\"},sound:\"minecraft:entity.pig.ambient\"}");
+    for (const char* wrong : {"{sound:\"no.such\"}", "{dismounts:x}", "{hit_sound:5}", "1"})
+        EXPECT_EQ(through(comp::kPiercingWeapon, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kPiercingWeapon, "{dismounts:1b,sound:\"entity.pig.ambient\"}"), 0xdc3d7a11u);
+
+    item::Piercing p;
+    const ItemStack stick =
+        stack("{id:stick,components:{piercing_weapon:{deals_knockback:0b,dismounts:1b,sound:{sound_id:\"my:swish\",range:4f}}}}");
+    ASSERT_TRUE(item::is_piercing(stick) && item::piercing_of(stick, p));
+    EXPECT_FALSE(p.deals_knockback);
+    EXPECT_TRUE(p.dismounts);
+    EXPECT_EQ(p.sound.name, "my:swish");
+    EXPECT_TRUE(p.sound.fixed && p.sound.range == 4.0f && !p.hit_sound);
+    // Of an item's own; one that a patch took it away from; one whose patch says other things.
+    ASSERT_TRUE(item::piercing_of(ItemStack(it::kIronSpear, 1), p));
+    EXPECT_TRUE(p.deals_knockback && !p.dismounts && p.sound.id == sound::kItemSpearAttack &&
+                p.hit_sound.id == sound::kItemSpearHit);
+    const ItemStack none = stack("{id:iron_spear,components:{\"!piercing_weapon\":{}}}"),
+                    worn = stack("{id:iron_spear,components:{damage:1}}");
+    EXPECT_FALSE(item::is_piercing(none) || item::piercing_of(none, p) || item::is_piercing(ItemStack()) ||
+                 item::piercing_of(ItemStack(), p));
+    EXPECT_TRUE(item::is_piercing(worn) && item::piercing_of(worn, p));
+}
+
 }  // namespace

@@ -340,3 +340,35 @@ def components_a_stick_reaches_far(srv: Server):
     assert hit(3, 8.0, True) and not hit(4, 8.0, True)
     run_command(a, "gamemode creative Bob")
     assert not hit(0, 10.0) and hit(0, 7.0)
+
+
+@test(gamemode="survival")
+def components_a_stick_stabs(srv: Server):
+    """`piercing_weapon` of a stack's own. A stick that says so stabs, two pigs at once, and is heard as it says by the others, with the sound of a
+    hit for everybody; one that throws nobody back leaves the pig where it was. It does not hit as a hand does, and a spear that is no
+    such weapon does."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[piercing_weapon={sound:{sound_id:'my:swish'},hit_sound:'entity.pig.ambient'}]",
+                                      "stick[piercing_weapon={deals_knockback:false}]", "iron_spear[!piercing_weapon,!minimum_attack_charge,!attack_range]")
+    behind = _mob(a, "kPig", "summon pig {} {} {} {{NoAI:1b,Tags:[side]}}".format(SPAWN[0] + 2, SPAWN[1], SPAWN[2] + 2.3)).id
+
+    def stab(slot: int) -> list:
+        again(srv, a, b, slot)
+        mark = len(a.damage_events)
+        b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        settle(a, b, ticks=4)
+        return sorted(e[0] for e in a.damage_events[mark:])
+    b.send("move_player_rot", struct.pack(">ffB", 0.0, 25.0, 1))
+    heard = (len(a.sounds), len(b.sounds))
+    assert stab(0) == sorted((pig, behind)), a.damage_events
+    PIG = mc.SOUND["kEntityPigAmbient"]
+    assert [s[0] for s in a.sounds[heard[0]:] if s[1] == 7] == [PIG, "my:swish"], a.sounds[heard[0]:]
+    assert [s[0] for s in b.sounds[heard[1]:] if s[1] == 7] == [PIG], b.sounds[heard[1]:]
+    again(srv, a, b, 0)
+    mark = len(a.damage_events)
+    strike(srv, a, b, pig)
+    assert len(a.damage_events) == mark, "a stab has a packet of its own"
+    stab(1)
+    assert abs(a.entities[pig].pos[2] - PIG_AT[2]) < 0.01, "not thrown"
+    again(srv, a, b, 2)
+    strike(srv, a, b, pig)
+    assert a.damage_events[-1][0] == pig and stab(2) == [], a.damage_events

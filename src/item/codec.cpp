@@ -992,6 +992,16 @@ void consume_effects_to(Reader& in, nbt::Writer& w, std::string_view name) {
     }
 }
 
+// An optional sound of a record (SoundEvent.CODEC.optionalFieldOf(key)), and back.
+Verdict optional_sound_from(Tag record, std::string_view key, Out& out) {
+    const Tag t = record.get(key);
+    out.u8v(static_cast<bool>(t));
+    return t ? sound_from(t, out) : kOk;
+}
+void optional_sound_to(Reader& in, nbt::Writer& w, std::string_view key) {
+    if (in.u8v()) sound_to(in, w, key);
+}
+
 // AttackRange.CODEC, in the order of its StreamCodec: what each of the six is called, and what it is where nothing is said.
 constexpr struct {
     std::string_view name;
@@ -1235,6 +1245,16 @@ Verdict from(u32 type, Tag t, Out& out) {
                 out.be32(std::bit_cast<u32>(v));
             }
             return kOk;
+        }
+        case component::kPiercingWeapon: {
+            bool knocks, dismounts;
+            if (t.type != nbt::kCompound || !optional(t, "deals_knockback", knocks, true, as_bool) ||
+                !optional(t, "dismounts", dismounts, false, as_bool))
+                return kBad;
+            out.u8v(knocks);
+            out.u8v(dismounts);
+            if (const Verdict v = optional_sound_from(t, "sound", out); v != kOk) return v;
+            return optional_sound_from(t, "hit_sound", out);
         }
         case component::kWeapon: {
             i32 wear;
@@ -1794,6 +1814,14 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.begin_compound(name);
             for (const auto& reach : kReaches)
                 if (const float v = in.f32(); v != reach.otherwise) w.put_float(reach.name, v);
+            w.end_compound();
+            break;
+        case component::kPiercingWeapon:
+            w.begin_compound(name);
+            if (!in.u8v()) w.put_byte("deals_knockback", 0);
+            if (in.u8v()) w.put_byte("dismounts", 1);
+            optional_sound_to(in, w, "sound");
+            optional_sound_to(in, w, "hit_sound");
             w.end_compound();
             break;
         case component::kWeapon:

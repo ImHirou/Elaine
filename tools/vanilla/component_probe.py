@@ -613,6 +613,10 @@ def acting_cases() -> list[tuple]:
     add("attack range: the least over the most", "kAttackRange", reach(5, 1, 5, 1, 0, 1))
     add("attack range: too far", "kAttackRange", reach(0, 65, 0, 5, 0.3, 1))
     add("attack range: too wide", "kAttackRange", reach(0, 3, 0, 5, 1.5, 1))
+    # ---- piercing_weapon: whether it throws back and off a mount, its two sounds
+    add("piercing weapon", "kPiercingWeapon", b"\x00\x01\x01" + varint(0) + utf8("probe:swish") + b"\x01" + f32(4.0) + b"\x01" + varint(3))
+    add("piercing weapon: nothing said", "kPiercingWeapon", b"\x01\x00\x00\x00")
+    add("piercing weapon: a sound there is not", "kPiercingWeapon", b"\x01\x00\x01" + varint(60000) + b"\x00")
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

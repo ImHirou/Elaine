@@ -635,6 +635,16 @@ Verdict t_attack_range(Reader& in, Out& out) {
     return Verdict::kOk;
 }
 
+// PiercingWeapon.STREAM_CODEC: whether what it goes through is thrown back, and off what it rides; how a stab sounds, and one
+// that hit.
+Verdict t_piercing_weapon(Reader& in, Out& out) {
+    t_bool(in, out);
+    t_bool(in, out);
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1096,6 +1106,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         // DamageType.STREAM_CODEC: ByteBufCodecs.holderRegistry
         case component::kDamageType: return t_registry_entry(in, out, reg::damage_type::kRegistry);
         case component::kAttackRange: return t_attack_range(in, out);
+        case component::kPiercingWeapon: return t_piercing_weapon(in, out);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

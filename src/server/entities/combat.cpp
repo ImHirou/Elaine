@@ -198,7 +198,7 @@ void Game::on_attack(u32 pi, const sb::Attack& a) {
     const ItemStack held = p.menu.inv.selected_item();
     if (!within_attack_range(pi, held, part == kNone ? box_of(row) : dragon_part_box(row, part), 3.0)) return;
     // A weapon that stabs has its own packet (player_action STAB): a hit with it is none.
-    if (item::piercing_of(held)) return;
+    if (item::is_piercing(held)) return;
     // (No client comes to this by itself: it cannot aim at itself, an item, an orb or an arrow - Entity.isPickable -, and
     // the number of what it could aim at is no other thing's before it has seen it go: entity::Store::kRestMs.)
     if (row == pi || (combat::kAttackable[ents_.type[row]] & combat::kKicks)) {
@@ -836,20 +836,20 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
 void Game::piercing_attack(u32 pi) {
     Player& p = players_[pi];
     const ItemStack weapon = p.menu.inv.selected_item();
-    const combat::Piercing* stab = item::piercing_of(weapon);
-    if (!stab || cannot_attack_with(pi, weapon, 5)) return;
+    item::Piercing stab;
+    if (!item::piercing_of(weapon, stab) || cannot_attack_with(pi, weapon, 5)) return;
     const float damage = static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackDamage));
     const proto::Swing how = weapon.attack_swing();
     std::vector<Touched>& hits = stab_hits_;  // (kept: a spear held out asks every tick)
     entities_along(pi, weapon, hits);
     bool hit_something = false;
     for (usize i = 0; i < hits.size(); ++i)
-        hit_something |= stab_attack(pi, equip::kMainhand, hits[i], damage, true, stab->deals_knockback, stab->dismounts);
+        hit_something |= stab_attack(pi, equip::kMainhand, hits[i], damage, true, stab.deals_knockback, stab.dismounts);
     players_[pi].attack_reset = players_[pi].ticks;  // onAttack
     post_piercing_attack(pi);
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
-    if (hit_something && stab->hit_sound != combat::kNoSound) play_sound(stab->hit_sound, x, y, z);
-    if (stab->sound != combat::kNoSound) play_sound(stab->sound, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f, pi);
+    if (hit_something && stab.hit_sound) play_sound(stab.hit_sound, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f);
+    if (stab.sound) play_sound(stab.sound, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f, pi);
     // ServerPlayer.swingAndResetAttackStrength: "if (swing(hand, animation, false)) resetAttackStrengthTicker()"
     if (swing(pi, cb::SwingAnimation::kMainHand, how, false)) players_[pi].attack_reset = players_[pi].ticks;
 }
