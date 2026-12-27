@@ -594,6 +594,8 @@ struct Invocation {
     // The entity the command is about is its source's, which is in another dimension: nothing was done here, and the command is
     // run there (Game::carry_out).
     bool away = false;
+    // Nothing was done yet, and what it wanted to know is known by now (Tables::wait_for_maps): it is to be run once more.
+    bool again = false;
     Fault fault = std::nullopt;  // what fail() was given, for who runs the line to say
     // Somebody follows the run (`/debug function`), and reads what is wrong of a source that is silent, too.
     bool traced = false;

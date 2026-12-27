@@ -3516,22 +3516,26 @@ struct Game::Commands {
 
     // ---- /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch (server/commands/assorted.hpp)
     static i32 tallied(Invocation& in, Assorted::Tally& t) {
+        if (!t.words) {  // (as feedback has it: that nothing was changed is a failure all the same)
+            in.failed = t.count == 0;
+            return static_cast<i32>(t.count);
+        }
         const auto multiple = [&](u32 n) {
-            Text all = t.multiple;
+            Text all = t.words->multiple;
             all.fill(static_cast<i32>(n));
             return all;
         };
-        return feedback(in, t.count, std::move(t.single), multiple, &t.failed);
+        return feedback(in, t.count, std::move(t.words->single), multiple, &t.words->failed);
     }
     static i32 tag(Invocation& in) {
         std::vector<u32> slots;
-        Assorted::Tally t;
+        Assorted::Tally t(in);
         if (!entities(in, "targets", slots)) return 0;
         return Assorted::change_tags(in, slots, t) ? tallied(in, t) : 0;
     }
     static i32 enchant(Invocation& in) {
         std::vector<u32> slots;
-        Assorted::Tally t;
+        Assorted::Tally t(in);
         if (!entities(in, "targets", slots)) return 0;
         return Assorted::enchant(in, slots, given(in, "targets", slots, nullptr), t) ? tallied(in, t) : 0;
     }

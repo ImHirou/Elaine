@@ -48,12 +48,13 @@ bool Game::call_there(u32 dimension, FloorEnd::Work work, void* what) {
 }
 
 // (Behind it the others are told how many entities this game has now: a line that is asked for `@e` goes by it - Game::asks.)
-Game::ForAnother::ForAnother(Game& g, LootWork* pays)
+Game::ForAnother::ForAnother(Game& g, LootWork* pays, std::vector<Begun>& begun)
     : g_(g),
       acting_(g.acting_),
       pays_(g.pays_),
       waited_(Tables::carrying_out(g, nullptr)),
-      work_(std::exchange(g.loot_work_, pays)) {
+      work_(std::exchange(g.loot_work_, pays)),
+      begun_(std::exchange(g.run_->begun, &begun)) {
     g.acting_ = kNone;
     g.set_payer(0);
 }
@@ -61,9 +62,14 @@ Game::ForAnother::~ForAnother() {
     g_.box_.holds(g_.ents_.size());
     Tables::carrying_out(g_, waited_);
     g_.loot_work_ = work_;
+    g_.run_->begun = begun_;
     const u32 row = pays_ ? g_.ents_.resolve(pays_) : kNone;
     g_.acting_ = acting_ == kNone ? kNone : row;  // (another row perhaps, or none)
     g_.set_payer(row == kNone ? 0 : pays_);
+}
+
+void Game::begin_here(std::vector<Begun>&& begun) {
+    for (Begun& b : begun) run_->begin(std::move(b));
 }
 
 // Whether all the selector asks of a player is what the list of who is online says of one: then this game knows by itself whom
@@ -499,13 +505,18 @@ cmd::Invocation Game::invocation(const KeptLine& line, const std::vector<LineSel
 
 // The handler, here: on those of whom the command is about that are.
 void Game::act(const KeptLine& line, const std::vector<LineSelector>& selectors, DeedThere& deed) {
-    cmd::Invocation in = invocation(line, selectors, deed);
     const entity::Handle was = std::exchange(running_as_, deed.at.source->entity);
-    const i32 result = line.run(in);
+    for (bool twice = false;; twice = true) {
+        cmd::Invocation in = invocation(line, selectors, deed);
+        const i32 result = line.run(in);
+        if (UNLIKELY(in.again)) continue;
+        deed.away = in.away && !in.failed;
+        if (!in.failed && !in.away) deed.came = {true, result};
+        if (UNLIKELY(in.fault.has_value())) deed.fault = std::move(in.fault);
+        if (UNLIKELY(twice)) Tables::forget_at_once(*this);
+        break;
+    }
     running_as_ = was;
-    deed.away = in.away && !in.failed;
-    if (!in.failed && !in.away) deed.came = {true, result};
-    if (UNLIKELY(in.fault.has_value())) deed.fault = std::move(in.fault);
 }
 void Game::do_there(Game& g, DeedThere& deed) {
     const KeptLines::Line line = g.run_->lines.find(deed.at.name);
@@ -524,9 +535,14 @@ void Game::stacks_there(Game& g, StacksThere& ask) {
     DeedThere deed;
     deed.at = ask.at;
     deed.named = ask.named;
-    cmd::Invocation in = g.invocation(*line, line->selectors, deed);
-    ask.found = g.line_stacks(in, ask.stacks);
-    ask.fault = std::move(in.fault);
+    for (bool twice = false;; twice = true) {  // (as Game::act does)
+        cmd::Invocation in = g.invocation(*line, line->selectors, deed);
+        ask.found = g.line_stacks(in, ask.stacks);
+        if (UNLIKELY(in.again)) continue;
+        ask.fault = std::move(in.fault);
+        if (UNLIKELY(twice)) Tables::forget_at_once(g);
+        break;
+    }
 }
 
 // What several games did of one line, said as one: of one by its name - as the game that has it wrote it -, of more by their
