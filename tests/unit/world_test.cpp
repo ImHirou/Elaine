@@ -872,6 +872,67 @@ TEST(Dimension, HeightmapsFollowBlockChanges) {
     EXPECT_TRUE(is_air(blk::kCaveAir));
 }
 
+// What derive() makes of the blocks of a chunk that is read or generated is what every change of a block has kept, one after
+// another, by other code: the heights, the lowest block of a column that the sky shines on, the blocks with random ticks.
+TEST(Dimension, WhatIsDerivedIsWhatWasKept) {
+    VoidGenerator gen;
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.frame(0, 0);
+    Chunk& c = *dim.find(0, 0);
+    std::mt19937 rng(8);
+    // (Air of two kinds, what shuts out the sky by its light or by its shape, what grows, what dies and what it spreads to.)
+    const BlockState pool[] = {kAir,
+                               kAir,
+                               kAir,
+                               static_cast<BlockState>(blk::kCaveAir),
+                               static_cast<BlockState>(blk::kStone),
+                               static_cast<BlockState>(blk::kGlass),
+                               static_cast<BlockState>(blk::kWater),
+                               static_cast<BlockState>(blk::kOakLeaves),
+                               static_cast<BlockState>(blk::kGrassBlock),
+                               static_cast<BlockState>(blk::kDirt),
+                               static_cast<BlockState>(blk::kMycelium),
+                               static_cast<BlockState>(blk::kCrimsonNylium),
+                               static_cast<BlockState>(blk::kNetherrack),
+                               static_cast<BlockState>(blk::kWheat)};
+    u32 counted = 0, lit = 0;
+    for (int round = 0; round < 60; ++round) {
+        // A layer from side to side, some blocks here and there, some of a shape.
+        const i32 floor = static_cast<i32>(rng() % 384) - 64;
+        const BlockState of = pool[rng() % std::size(pool)];
+        for (i32 i = 0; i < 256 && round % 3 == 0; ++i) dim.set_block(i & 15, floor, i >> 4, of);
+        for (int n = 0; n < 150; ++n) {
+            const i32 y = rng() % 2 ? floor + static_cast<i32>(rng() % 5) - 2 : static_cast<i32>(rng() % 384) - 64;
+            const BlockState slab = static_cast<BlockState>(blk::kStoneSlab + rng() % 6);
+            if (y < -64 || y >= 320) continue;
+            dim.set_block(static_cast<i32>(rng() % 16), y, static_cast<i32>(rng() % 16),
+                          rng() % 6 ? pool[rng() % std::size(pool)] : slab);
+        }
+        dim.update_light();
+        dim.end_tick();
+        const auto columns = [&] {
+            std::vector<u32> v;
+            for (const auto* map : {&c.world_surface, &c.motion_blocking, &c.motion_blocking_no_leaves, &c.sky_sources})
+                for (u32 i = 0; i < 256; ++i) v.push_back(map->get(i));
+            return v;
+        };
+        const auto ticks = [&] {
+            std::vector<u32> v = {c.ticking_sections, c.always_sections, c.dying_sections, c.target_sections, c.filled_sections};
+            for (u32 si = 0; si < c.sections_count; ++si)
+                v.insert(v.end(), {c.random[si].always, c.random[si].dying, c.random[si].targets});
+            return v;
+        };
+        const auto kept = columns(), kept_ticks = ticks();
+        derive(c, dim.layout());
+        ASSERT_EQ(columns(), kept) << "round " << round;
+        ASSERT_EQ(ticks(), kept_ticks) << "round " << round;
+        for (u32 si = 0; si < c.sections_count; ++si) counted += c.random[si].dying != 0;
+        for (u32 i = 0; i < 256; ++i) lit += c.sky_sources.get(i) < c.world_surface.get(i);
+    }
+    EXPECT_GT(counted, 100u);  // (there was something to count, and columns whose highest block lets the sky through)
+    EXPECT_GT(lit, 1000u);
+}
+
 // A chunk has room for a block entity in each of its blocks, and finds each however many came and went before
 // (Dimension::block_entity: past a few of them by a table that is kept in step).
 TEST(Dimension, BlockEntitiesAreFoundHoweverManyComeAndGo) {

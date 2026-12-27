@@ -635,6 +635,7 @@ class Registry {
     bool add(std::string_view syntax, Level level, Handler run, void* user, std::string& err);
     // The same for the server's own commands: a line that cannot be is a bug.
     void add(std::string_view syntax, Level level, Handler run, void* user = nullptr);
+    void expect(u32 nodes) { nodes_.reserve(nodes); }  // (about how many there will be: a word or an argument each)
     // `name` becomes another word for the command `target` (a node that redirects: "tp").
     bool alias(std::string_view name, std::string_view target, Level level);
     // The line `path` - written as add() takes it, without alternatives - goes on at `target`: a command's name,

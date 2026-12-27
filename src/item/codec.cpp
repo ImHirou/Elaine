@@ -4,7 +4,9 @@
 #include <nmmintrin.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -2381,36 +2383,68 @@ Verdict stack_from_nbt(Tag tag, ItemStack& out, bool partial) {
 
 namespace {
 
+// Which components every item has, and of each where the generated table has its value: a tag. Four in five are the same as with
+// the item before (its rarity, its stack size, no lore), and are kept once.
 struct Defaults {
     struct Entry {
-        u16 type;
-        bool read;
-        u32 off, len;
+        u32 type : 8, value : 24;  // (in `tags`, and in `values`)
+    };
+    struct Tag {
+        u32 type;
+        std::span<const u8> bytes;
+    };
+    struct Value {
+        bool read = false;
+        base::ByteBuf bytes;
     };
     std::vector<u32> first;  // of item i: entries[first[i] .. first[i + 1])
     std::vector<Entry> entries;
-    base::ByteBuf values;
-    u32 unread = 0;
+    std::vector<Tag> tags;
+    // A value is read from its tag when somebody first asks for it: of most nobody ever does. That may be any thread, and two at
+    // once: both read it then, and one of the two is kept.
+    std::unique_ptr<std::atomic<const Value*>[]> values;
+
+    const Value& value(u32 i) const {
+        std::atomic<const Value*>& place = values[i];
+        if (const Value* v = place.load(std::memory_order_acquire); LIKELY(v)) return *v;
+        auto fresh = std::make_unique<Value>();
+        nbt::Doc doc;
+        fresh->read = has_codec(tags[i].type) &&
+                      doc.parse(tags[i].bytes, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
+                      value_from_nbt(tags[i].type, doc.root(), fresh->bytes) == kOk;
+        if (!fresh->read) fresh->bytes.clear();
+        const Value* there = nullptr;
+        if (place.compare_exchange_strong(there, fresh.get(), std::memory_order_acq_rel, std::memory_order_acquire))
+            there = fresh.release();
+        return *there;
+    }
 
     Defaults() {
+        static_assert(component::kCount <= 256);
         Reader r(proto::item_defaults());
-        nbt::Doc doc;
+        std::vector<u32> last(component::kCount, ~0u);  // the tag of that type that came last
         while (r.remaining() > 0) {
             first.push_back(static_cast<u32>(entries.size()));
             for (u32 n = r.varint(); n > 0; --n) {
                 const u32 type = r.varint(), len = r.varint();
                 const std::span<const u8> tag = r.bytes(len);
                 if (!r.ok || type >= component::kCount) std::abort();  // generated data is corrupt: refuse to start
-                const u32 at = values.len;
-                const bool read = has_codec(type) && doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-                                  value_from_nbt(type, doc.root(), values) == kOk;
-                if (!read) values.len = at;
-                unread += has_codec(type) && !read;
-                entries.push_back({static_cast<u16>(type), read, at, values.len - at});
+                u32& at = last[type];
+                if (at == ~0u || !std::ranges::equal(tag, tags[at].bytes)) {
+                    at = static_cast<u32>(tags.size());
+                    tags.push_back({type, tag});
+                }
+                entries.push_back({type, at});
             }
         }
         first.push_back(static_cast<u32>(entries.size()));
+        values = std::make_unique<std::atomic<const Value*>[]>(tags.size());
     }
+    ~Defaults() {
+        for (usize i = 0; i < tags.size(); ++i) delete values[i].load(std::memory_order_relaxed);
+    }
+    Defaults(const Defaults&) = delete;
+    Defaults& operator=(const Defaults&) = delete;
 };
 
 const Defaults& defaults() {
@@ -2426,8 +2460,9 @@ Default default_of(u32 item, u32 type) {
     const Defaults& d = defaults();
     if (item + 1 >= d.first.size()) return {};
     for (u32 i = d.first[item]; i < d.first[item + 1]; ++i) {
-        const Defaults::Entry& e = d.entries[i];
-        if (e.type == type) return {true, e.read, {d.values.data + e.off, e.len}};
+        if (d.entries[i].type != type) continue;
+        const Defaults::Value& v = d.value(d.entries[i].value);
+        return {true, v.read, {v.bytes.data, v.bytes.len}};
     }
     return {};
 }
@@ -2470,7 +2505,12 @@ ItemStack stack_of(const Contained& c) {
     return stack;
 }
 
-u32 unread_defaults() { return defaults().unread; }
+u32 unread_defaults() {
+    const Defaults& d = defaults();
+    u32 n = 0;
+    for (u32 i = 0; i < d.tags.size(); ++i) n += has_codec(d.tags[i].type) && !d.value(i).read;
+    return n;
+}
 
 Patches::Found effective(const ItemStack& stack, u32 type) {
     if (stack.patch()) {

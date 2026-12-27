@@ -341,7 +341,7 @@ void prime_heightmaps(Chunk& c);
 // Chunk::filled_sections and the three masks beside it. Returns bit 0 if any section holds a shape
 // that reaches out of its cell, bit 1 if any holds a block that acts on entities.
 u32 fill_section_masks(Chunk& c);
-// ChunkSkyLightSources.fillFrom.
+// ChunkSkyLightSources.fillFrom. Behind prime_heightmaps, whose world_surface it begins at.
 void fill_sky_sources(Chunk& c, const Layout& l);
 // Chunk::random and the four masks that say which of its counts are not zero (not
 // active_sections: that takes the chunks around it, and is the dimension's to work out).

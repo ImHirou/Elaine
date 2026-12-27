@@ -342,9 +342,10 @@ i32 Invocation::which(std::string_view alternatives) const {
 Registry::Registry() { nodes_.emplace_back(); }
 
 // The child of `parent` that is `like` (CommandNode.addChild: a node of that name is merged
-// into), made if it is not there.
+// into), made if it is not there. (Looked for from the back: a line goes on where the line before it did, nearly always.)
 u32 Registry::child(u32 parent, const Node& like, std::string& err) {
-    for (const u32 c : nodes_[parent].children) {
+    for (usize i = nodes_[parent].children.size(); i-- > 0;) {
+        const u32 c = nodes_[parent].children[i];
         const Node& n = nodes_[c];
         if (n.name != like.name) continue;
         if (n.kind != like.kind ||
@@ -380,6 +381,8 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
     };
     bool first = true;
     usize i = 0;
+    std::vector<Node> wanted;
+    std::vector<u32> next;
     while (true) {
         while (i < syntax.size() && syntax[i] == ' ') ++i;
         if (i == syntax.size()) break;
@@ -398,8 +401,18 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
             token.remove_prefix(2);
         }
         if (token.empty()) continue;
+        // A word that another line has brought already, as nearly every line begins with: gone along, and nothing made for it.
+        if (current.size() == 1 && asks == kAll && token.find_first_of("<(|") == std::string_view::npos) {
+            const std::vector<u32>& there = nodes_[current[0]].children;
+            const auto found = std::find_if(there.rbegin(), there.rend(), [&](u32 c) { return nodes_[c].name == token; });
+            if (found != there.rend() && nodes_[*found].kind == Node::kLiteral && (!first || nodes_[*found].level == level)) {
+                current[0] = *found;
+                first = false;
+                continue;
+            }
+        }
 
-        std::vector<Node> wanted;
+        wanted.clear();
         if (token.starts_with('<') && token.ends_with('>')) {
             token = token.substr(1, token.size() - 2);
             const usize colon = token.find(':');
@@ -461,15 +474,13 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
             err = "a command starts with its name";
             return false;
         }
-        std::vector<u32> next;
+        next.clear();
         for (const u32 parent : current) {
             for (Node& n : wanted) {
-                const bool is_new = first && std::none_of(nodes_[0].children.begin(), nodes_[0].children.end(),
-                                                          [&](u32 c) { return nodes_[c].name == n.name; });
                 n.level = first ? static_cast<u8>(level) : asks;
                 const u32 c = child(parent, n, err);
                 if (c == kNone) return false;
-                if (first && !is_new && nodes_[c].level != level) {
+                if (first && nodes_[c].level != level) {  // (one that is new has this one)
                     err = "'" + n.name + "' is registered with another permission level";
                     return false;
                 }
@@ -480,7 +491,7 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
                 next.push_back(c);
             }
         }
-        current = std::move(next);
+        current.swap(next);
         first = false;
     }
     if (!executable()) return false;
