@@ -250,7 +250,7 @@ by its number, its displays as a client is sent them, `update_recipes` whole, an
   passed over and the jar's holds.)
 
 Its limits, beside the reading's: 65 534 recipes, different ingredients and different components of results; a display 64 KB (an ingredient that lists forty thousand items is refused), all of them 8 MB, what is cut 1 MB of `update_recipes`. A grid is held
-against the recipes that name the item which the fewest name, one after the other - so **no item may be named by more than 2048 recipes of a grid, and no reagent have more** (of a hundred packs that are to be had none has more than 506 for one). What a grid
+against the recipes that name the item which the fewest name, one after the other - so **no item may be named by more than 2048 recipes of a grid, and no reagent have more** (of a hundred packs that are to be had none has more than 506 for one). The game's own are counted with them, and are never the ones that are refused. What a grid
 takes is counted (`item::recipe_steps`): where it is more than any of the jar's ever is, whoever laid it pays for it as for heavy stacks (`Menu::looked`), a shift-click ends at what one click may take, and the crafters pay out of the dispensers' purse.
 
 ## A reload, in its order
