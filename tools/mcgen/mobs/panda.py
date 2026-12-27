@@ -90,4 +90,4 @@ HELD = {PANDA: "f999bbe66ec9", PANDA + "$Gene": "c85f34558445", PANDA + "$PandaM
 
 
 def emit(j) -> str:
-    return j.ids("kEatsFromGround", j.tag("item", "panda_eats_from_ground"), "Panda.canPickUpAndEat, handleEating: #panda_eats_from_ground")
+    return j.set("kEatsFromGround", "item", "panda_eats_from_ground", "Panda.canPickUpAndEat, handleEating: #panda_eats_from_ground")

@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import zipfile
 
+import gen_tags
 import mcgen
 import pseudo
 from mcgen import die, jar_for
@@ -276,8 +277,7 @@ def _bits(ids: list[int], count: int) -> str:
     return f"[{len(words)}] = {{{', '.join(f'0x{w:x}ull' if w else '0' for w in words)}}};"
 
 
-def emit(hdr: str, version: str, static_regs: dict, event_tags: dict[str, list[int]], block_tags: dict[str, list[int]],
-         item_tags: dict[str, list[int]], components) -> str:
+def emit(hdr: str, version: str, static_regs: dict, components) -> str:
     ids = {n.split(":", 1)[1]: e["protocol_id"] for n, e in static_regs["minecraft:game_event"]["entries"].items()}
     names = sorted(ids, key=ids.get)
     if [ids[n] for n in names] != list(range(len(names))):
@@ -313,9 +313,9 @@ def emit(hdr: str, version: str, static_regs: dict, event_tags: dict[str, list[i
         die("gen_events: VibrationSystem's frequencies are not made the way they are read here")
     for i, name in resonance.items():
         frequency[name] = i
-    tag = lambda tags, name: tags.get(f"minecraft:{name}") or die(f"gen_events: the tag #{name} is empty or gone")
-    if silent := [n for n in names if ids[n] in tag(event_tags, "vibrations") and not frequency[n]]:
-        die(f"gen_events: {silent} are #vibrations of no frequency: read VibrationSystem again")
+    tags = gen_tags.tags
+    tags.table("game_event::kRows", len(names), of="game_event", first="game_event::kRows[0].flags")
+    of_tags = [tags.column("game_event::kRows", bit, [("game_event", t, bit), (None, None, 0)]) for _, bit, t, _ in FLAGS]
 
     # ---- SculkSensorBlock.RESONANCE_PITCH_BEND: the note each frequency rings at (NoteBlock.getPitchFromNote)
     text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, ["net.minecraft.world.level.block.SculkSensorBlock"]), None,
@@ -333,10 +333,10 @@ def emit(hdr: str, version: str, static_regs: dict, event_tags: dict[str, list[i
         die("gen_events: what posts a game event is not what was read (mcgen.py pseudo; then gen_events.POSTS, and "
             "docs/conventions/game-events.md):\n       " + "\n       ".join(problems))
 
-    n_blocks = len(static_regs["minecraft:block"]["entries"])
     n_items = len(static_regs["minecraft:item"]["entries"])
     o = [hdr, """
 #include "static_ids.hpp"
+#include "tag_sets.hpp"
 
 // minecraft:game_event: what is told to whoever listens about (server/game_events.cpp), and what a listener asks of it
 // (server/vibrations.cpp).
@@ -351,18 +351,15 @@ namespace proto::gen::game_event {
 inline constexpr Row kRows[kCount] = {
 """)
     for n in names:
-        bits = sum(bit for _, bit, t, _ in FLAGS if ids[n] in tag(event_tags, t))
+        bits = sum(part[ids[n]] for part in of_tags)
         o.append(f"    {{{radius[n]}, {frequency[n]}, {bits}}},  // {n}\n")
     o.append("};\n")
     o.append("// VibrationSystem.getResonanceEventByFrequency, by the frequency (of nought there is none).\n")
     o.append(f"inline constexpr unsigned char kResonance[16] = {{0, {', '.join(str(ids[resonance[i]]) for i in range(1, 16))}}};\n")
     o.append("// SculkSensorBlock.RESONANCE_PITCH_BEND, by the frequency, as notes (NoteBlock.getPitchFromNote).\n")
     o.append(f"inline constexpr unsigned char kResonanceNote[16] = {{{', '.join(map(str, notes))}}};\n")
-    o.append("// By block id, a bit each: #dampens_vibrations, #occludes_vibration_signals, #vibration_resonators - and by item id.\n")
-    for cname, name in (("kDampens", "dampens_vibrations"), ("kOccludes", "occludes_vibration_signals"),
-                        ("kResonates", "vibration_resonators")):
-        o.append(f"inline constexpr unsigned long long {cname}{_bits(tag(block_tags, name), n_blocks)}\n")
-    o.append(f"inline constexpr unsigned long long kDampensItem{_bits(tag(item_tags, 'dampens_vibrations'), n_items)}\n")
+    o += [tags.named("kDampens", "block", "dampens_vibrations"), tags.named("kOccludes", "block", "occludes_vibration_signals"),
+          tags.named("kResonates", "block", "vibration_resonators"), tags.named("kDampensItem", "item", "dampens_vibrations")]
     # UseEffects of the report of an item's own components: an entry is written only where it is not UseEffects.DEFAULT's (which
     # is heard); an item without the component is not heard either (ItemStack.causeUseVibration).
     unheard = []

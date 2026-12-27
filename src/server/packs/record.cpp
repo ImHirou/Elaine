@@ -254,7 +254,7 @@ void Record::written_sound(Record& its, Sound& out) {
     if (yyjson_is_num(range.json)) out.range = its.number("range");
 }
 
-std::vector<u32> Record::entries(std::string_view key, std::string_view registry) {
+std::vector<u32> Record::entries(std::string_view key, std::string_view registry, std::string* named) {
     std::vector<u32> out;
     yyjson_val* const v = needed(key);
     if (!v) return out;
@@ -283,16 +283,17 @@ std::vector<u32> Record::entries(std::string_view key, std::string_view registry
         const proto::Tags::Tag* const tag = r_.tags().find(of, full);
         if (!tag) return no("Missing tag: '" + full + "' in '" + of + "'"), out;
         if (writes(key)) nbt::Writer(*out_).put_string(key, "#" + full);
+        if (named) *named = full;
         return tag->members;
     }
     out.push_back(entry_of(v, registry));
     if (std::string full; is_id(v, full) && writes(key)) nbt::Writer(*out_).put_string(key, full);
     return good_ ? out : std::vector<u32>();
 }
-std::vector<u32> Record::entries_or_none(std::string_view key, std::string_view registry) {
+std::vector<u32> Record::entries_or_none(std::string_view key, std::string_view registry, std::string* named) {
     // (HolderSet.direct() is what it is where it is not there: a list of none is not written.)
     if (yyjson_val* const v = field(key); !v || (yyjson_is_arr(v) && yyjson_arr_size(v) == 0)) return {};
-    return entries(key, registry);
+    return entries(key, registry, named);
 }
 
 std::vector<Record::Both> Record::elements(std::string_view key) {

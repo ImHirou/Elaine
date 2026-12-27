@@ -79,4 +79,4 @@ HELD = {
 
 def emit(j) -> str:
     invisibility = j.static_regs["minecraft:potion"]["entries"]["minecraft:invisibility"]["protocol_id"]
-    return f"inline constexpr unsigned kInvisibilityPotion = {invisibility};  // Potions.INVISIBILITY\n" + j.ids("kNoneIn", j.tag("biome", "without_wandering_trader_spawns"), "#without_wandering_trader_spawns: the biomes no trader comes to")
+    return f"inline constexpr unsigned kInvisibilityPotion = {invisibility};  // Potions.INVISIBILITY\n" + j.set("kNoneIn", "biome", "without_wandering_trader_spawns", "#without_wandering_trader_spawns: the biomes no trader comes to")

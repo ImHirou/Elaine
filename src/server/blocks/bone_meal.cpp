@@ -86,15 +86,18 @@ bool Game::meal_other(BlockState state, const BlockInfo& info, BlockPos pos) {
         case meal::kNetherrack: {
             // NetherrackBlock: under what lets the sky through, it is the nylium that is beside it - of two, either.
             if (!(st::kTree[state_for_client(above)] & st::kLetsSkyDown)) return false;
-            bool warped = false, crimson = false;
+            bool warped = false, crimson = false, any = false;  // (#nylium, of which two are known by name)
             for (i32 dy = -1; dy <= 1; ++dy)
                 for (i32 dz = -1; dz <= 1; ++dz)
                     for (i32 dx = -1; dx <= 1; ++dx) {
-                        const u32 block = world::block_of(state_for_client({pos.x + dx, pos.y + dy, pos.z + dz}));
+                        const BlockState beside = state_for_client({pos.x + dx, pos.y + dy, pos.z + dz});
+                        if (!world::is(beside, world::tag::block::kNylium)) continue;
+                        const u32 block = world::block_of(beside);
+                        any = true;
                         warped |= block == world::block_of(static_cast<BlockState>(gen::block::kWarpedNylium));
                         crimson |= block == world::block_of(static_cast<BlockState>(gen::block::kCrimsonNylium));
                     }
-            if (!warped && !crimson) return false;
+            if (!warped && !crimson) return any;
             if (warped && crimson) warped = (random() >> 63) != 0;  // nextBoolean
             set_block(pos, static_cast<BlockState>(warped ? gen::block::kWarpedNylium : gen::block::kCrimsonNylium));
             return true;

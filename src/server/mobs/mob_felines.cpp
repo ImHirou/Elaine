@@ -66,10 +66,6 @@ struct OcelotAttackState {
     ai::NavAsked asked;
 };
 
-bool one_of(std::span<const unsigned short> sorted, u32 id) {
-    return std::binary_search(sorted.begin(), sorted.end(), static_cast<unsigned short>(id));
-}
-
 // Whether a goal of a kind runs now, of the goal selector.
 bool runs(const ai::Mind& m, u8 kind) {
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
@@ -79,16 +75,15 @@ bool runs(const ai::Mind& m, u8 kind) {
 }
 
 // ---- what a cat lies and sits on: CatLieOnBlockGoal.isValidTarget, CatSitOnBlockGoal's, of the block alone.
-bool lies_on(world::BlockState s) { return one_of(cats::kLieOn, world::block_of(s)); }
+bool lies_on(world::BlockState s) { return world::is(s, cats::kLieOn); }
 bool sits_on(world::BlockState s) {
-    const u32 block = world::block_of(s);
-    if (!one_of(cats::kSitOn, block)) return false;
+    if (!world::is(s, cats::kSitOn)) return false;
     const u32 off = s - world::block_info_of(s).first_state;
     // BLOCK_TYPE_VALIDATION: a furnace while it burns ("FurnaceBlock.LIT": true, false), a bed but for its head ("PART": head,
     // foot)
     // - and a chest that nobody has open, which is asked where it is (over_open_air).
-    if (block == world::block_of(gen::block::kFurnace)) return off / props::furnace::kLitStride % 2 == 0;
-    if (one_of(cats::kBeds, block)) return off / props::bed::kPartStride % 2 != 0;
+    if (world::block_of(s) == world::block_of(gen::block::kFurnace)) return off / props::furnace::kLitStride % 2 == 0;
+    if (world::is(s, cats::kBeds)) return world::property_value(s, "part") != 0;  // ("...hasProperty(BedBlock.PART)")
     return true;
 }
 
@@ -259,7 +254,7 @@ struct ClassCode<Feline> {
         const world::Chunk* c = g.world_.find(at.x >> 4, at.z >> 4);
         if (!c) return false;
         for (const world::StructureBox& box : world::boxes_of(*c))
-            if (!box.whole && one_of(cats::kBlackIn, box.structure) &&
+            if (!box.whole && base::among(cats::kBlackIn, box.structure) &&
                 box.contains(static_cast<u32>(at.x & 15), at.y, static_cast<u32>(at.z & 15)))
                 return true;
         return false;
@@ -303,7 +298,7 @@ struct ClassCode<Feline> {
         };
         if (g.is_tame(row)) {
             if (g.owned_by(row, pi)) {
-                if (!held.empty() && one_of(cats::kCollarDyes, held.item())) {
+                if (!held.empty() && base::among(cats::kCollarDyes, held.item())) {
                     const item::Patches::Found dye = item::effective(held, item::component::kDye);
                     if (dye.state == item::Patches::State::kSet && !dye.value.empty() && dye.value[0] < 16 &&
                         dye.value[0] != collar(g, row)) {

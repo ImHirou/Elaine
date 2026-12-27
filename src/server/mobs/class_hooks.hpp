@@ -310,7 +310,7 @@ struct ClassHooks {
     double (*pickup_reach)(const Game& g, u32 row) = nullptr;
     Answer (*can_hold)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // getPreferredWeaponType: the items of its tag, by id; empty: "return null".
-    std::span<const unsigned short> (*preferred_weapon)(const Game& g, u32 row) = nullptr;
+    std::optional<proto::gen::tag::Item> (*preferred_weapon)(const Game& g, u32 row) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
     // InventoryCarrier.getInventory: the stacks it carries, as its brain's dump tells them (what falls of them as it dies is
     // `drops`')

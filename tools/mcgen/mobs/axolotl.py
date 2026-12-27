@@ -152,7 +152,7 @@ BRAINS = {
 
 
 def emit(j) -> str:
-    return (j.ids("kAlwaysHostiles", j.tag("entity_type", "axolotl_always_hostiles"),
+    return (j.set("kAlwaysHostiles", "entity_type", "axolotl_always_hostiles",
                   "EntityTypeTags.AXOLOTL_ALWAYS_HOSTILES: whom it is after in the water whatever it has eaten")
-            + j.ids("kHuntTargets", j.tag("entity_type", "axolotl_hunt_targets"),
+            + j.set("kHuntTargets", "entity_type", "axolotl_hunt_targets",
                     "EntityTypeTags.AXOLOTL_HUNT_TARGETS: whom it hunts, and then not for two minutes"))

@@ -178,7 +178,7 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
         if (row == kNone) return;
     }
     const u16 biome = biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
-    const u32 climate = biome < std::size(mobs::kClimate) ? mobs::kClimate[biome] : mobs::kTemperate;
+    const u32 climate = mobs::climate_of(biome);
     // Hoglin.finalizeSpawn, before AgeableMob's: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)"
     // (PROBABILITY_OF_SPAWNING_AS_BABY).
     if ((mob->classes & mobs::kClassHoglin) && random_float() < 0.2f) set_age(row, baby_start_age(ents_.type[row]));
@@ -194,8 +194,7 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
         set_variant(row, otherwise);
     };
     if (mob->classes & mobs::kClassFrog) {  // Frog's: of biomes of its own - and what its brain begins with (initMemories)
-        drawn(entity::kFrogVariants,
-              biome < std::size(mobs::kFrogVariantOf) ? mobs::kFrogVariantOf[biome] : reg::frog_variant::kTemperate);
+        drawn(entity::kFrogVariants, mobs::frog_of(biome));
         frog_memories(row);  // (server/mobs/mob_frog.cpp)
     } else if (mob->variants != mobs::kVariantsNone) {
         const u32 type = ents_.type[row];
@@ -898,9 +897,7 @@ Game::Used Game::mob_interact_shared(u32 pi, u32 row, u32 hand) {
     // ---- Creeper.mobInteract: what lights one (#creeper_igniters) lights its fuse for good - heard by the others,
     // and worn by it, or used up.
     if ((mob.classes & mobs::kClassCreeper) && !held.empty()) {
-        bool lights = false;
-        for (const unsigned short igniter : mobs::kCreeperIgniters) lights |= igniter == item;
-        if (lights) {
+        if (base::among(mobs::kCreeperIgniters, item)) {
             play_sound(item == it::kFireCharge ? gen::sound::kItemFirechargeUse : gen::sound::kItemFlintandsteelUse,
                        gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
                        random_float() * 0.4f + 0.8f, pi);
@@ -1074,10 +1071,7 @@ Game::Used Game::mob_interact_shared(u32 pi, u32 row, u32 hand) {
 
 // AgeableMob.canUseGoldenDandelion, but for how old the mob is and its cooldown.
 bool Game::can_lock_age(u32 type, u32 item) {
-    if (item != it::kGoldenDandelion) return false;
-    for (const unsigned short never : mobs::kCannotBeAgeLocked)
-        if (never == type) return false;
-    return true;
+    return item == it::kGoldenDandelion && !base::among(mobs::kCannotBeAgeLocked, type);
 }
 
 // AgeableMob.setAgeLocked(mob, ...) around its class's setAgeLockedData: "setAgeLocked(!isAgeLocked());

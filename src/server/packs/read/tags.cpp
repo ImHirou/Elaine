@@ -9,6 +9,7 @@
 #include "server/packs/kinds.hpp"
 #include "server/packs/library.hpp"
 #include "server/packs/numbers.hpp"
+#include "server/packs/of_the_start.hpp"
 #include "server/packs/tags.hpp"
 
 namespace server::packs {
@@ -54,6 +55,37 @@ std::vector<Tag> read_registry(const Resources& files, const std::string& regist
     return out;
 }
 
+// Whether these, in the order they were read, are what a set of tags has.
+bool same(std::span<const proto::Tags::Registry> all, const std::vector<proto::Tags::Registry>& of) {
+    return all.size() == of.size() && std::ranges::all_of(all, [&](const proto::Tags::Registry& r) {
+               const auto its = std::ranges::lower_bound(of, r.key, {}, &proto::Tags::Registry::key);
+               return its != of.end() && *its == r;
+           });
+}
+
+// The tags that there were before `now` and are none of it, with what they held: proto::Tags::find_held. Of those that something
+// which is read once can name - the jar's, and what there was as the server started -, so that there is an end of them.
+std::vector<proto::Tags::Registry> what_is_gone(std::span<const proto::Tags::Registry> now, const proto::Tags& was) {
+    const std::shared_ptr<const proto::Tags> started = of_the_start().tags;
+    const auto named = [&](std::string_view registry, std::string_view name) {
+        return proto::Tags::of_the_jar().find(registry, name) || (started && started->find(registry, name));
+    };
+    std::vector<proto::Tags::Registry> out;
+    for (const std::string_view name : Numbers::registries()) {
+        const std::string key = "minecraft:" + std::string(name);
+        const auto its = std::ranges::find(now, key, &proto::Tags::Registry::key);
+        const auto is_there = [&](const Tag& t) {
+            return its != now.end() && std::ranges::binary_search(its->tags, t.name, {}, &Tag::name);
+        };
+        std::vector<Tag> gone;
+        for (const std::span<const Tag> before : {was.of(key), was.gone_of(key)})
+            for (const Tag& t : before)
+                if (!is_there(t) && named(key, t.name)) gone.push_back(t);
+        if (!gone.empty()) out.push_back({key, std::move(gone)});
+    }
+    return out;
+}
+
 }  // namespace
 
 std::shared_ptr<const proto::Tags> read_tags(const Resources* files, const Numbers& numbers, const Library* last, bool whole) {
@@ -79,9 +111,11 @@ std::shared_ptr<const proto::Tags> read_tags(const Resources* files, const Numbe
         another |= !std::ranges::equal(its, own);
         if (!its.empty()) all.push_back({key, std::move(its)});
     }
-    if (!another) return nullptr;
-    auto made = std::make_shared<const proto::Tags>(std::move(all));
-    return last && last->tags && made->all() == last->tags->all() ? last->tags : made;
+    if (last && last->tags && same(all, last->tags->all())) return last->tags;
+    std::vector<proto::Tags::Registry> gone = last ? what_is_gone(all, was) : std::vector<proto::Tags::Registry>();
+    // (As the jar has them again - but for what a tag held that a pack brought as the server started, and which nobody has now.)
+    if (!another && gone.empty()) return nullptr;
+    return std::make_shared<const proto::Tags>(std::move(all), std::move(gone));
 }
 
 }  // namespace server::packs

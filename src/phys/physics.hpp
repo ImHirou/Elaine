@@ -843,7 +843,7 @@ void stroke(World& w, const Kind& k, Motion& m, Body& b, const Steer& s, float s
 struct StraightWay {
     bool careful = false;
     bool in_water = false, in_lava = false;  // Entity.isInWater(), isInLava()
-    std::span<const unsigned short> avoided;
+    proto::gen::tag::Block avoided{};        // (asked of one that is careful alone)
 };
 bool way_is_free(const World& w, const Kind& k, const double from[3], const double travel[3], const StraightWay& how);
 // Entity.isUnderWater(): "wasEyeInWater && isInWater()".

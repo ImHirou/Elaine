@@ -225,7 +225,7 @@ bool Game::brush_hit(u32 pi, world::ClipHit& hit) {
     const auto can_be_picked = [&](u32 row) {
         if (row < players_.size()) return !players_[row].spectator();
         const entity::Cold* cold = ents_.cold(row);
-        return entity_type::kInfo[ents_.type[row]].pickable &&
+        return entity_type::pickable(ents_.type[row]) &&
                !(ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker));
     };
     for (const u32 row : rows) {

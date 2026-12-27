@@ -10,7 +10,10 @@
 
 #define PROTO_GEN_DIR "proto/gen/v777"
 #define PROTO_GEN_REGISTRIES_INC \
-    "proto/gen/v777/registries.inc"  // the registries as the jar has them (proto/registries.cpp only)
+    "proto/gen/v777/registries.inc"                           // the registries as the jar has them (proto/registries.cpp only)
+#define PROTO_GEN_TAG_SETS_HPP "proto/gen/v777/tag_sets.hpp"  // what a tag holds, for whoever asks it of a number
+#define PROTO_GEN_TAG_TABLES_HPP \
+    "proto/gen/v777/tag_tables.hpp"  // what of the tables is a tag's to say (server/packs/tag_tables.cpp only)
 #define PROTO_GEN_LIVE_TABLES_INC "proto/gen/v777/live_tables.inc"      // the tables that packs may change (proto/live.cpp only)
 #define PROTO_GEN_LIVE_BY_ENTRY_INC "proto/gen/v777/live_by_entry.inc"  // ...those by an entry's number (proto/live.cpp only)
 // Larger generated headers are included where they are used, through these macros:

@@ -8,6 +8,7 @@
 #include <tuple>
 #include <vector>
 
+#include "../members.hpp"
 #include "base/types.hpp"
 #include "proto/gen/current.hpp"
 
@@ -57,8 +58,7 @@ TEST(Tadpole, IsMadeAsItsConstructorSays) {
     EXPECT_EQ(type.nav, mobs::kNavWaterBound);
     EXPECT_EQ(type.ambient_sound, mobs::kNoSound);
     EXPECT_EQ(type.offspring, mobs::kNoOffspring);
-    ASSERT_EQ(type.food_count, 1);
-    EXPECT_EQ(mobs::kItems[type.food], proto::gen::item::kSlimeBall);
+    EXPECT_EQ(members_of(type.food), std::vector<u32>{proto::gen::item::kSlimeBall});
 }
 
 // initIdleActivity's last: "new GateBehavior<>(ImmutableMap.of(WALK_TARGET, VALUE_ABSENT), ImmutableSet.of(), ORDERED, TRY_ALL,

@@ -192,6 +192,7 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
     c->status = ChunkStatus::Generated;
     c->frame_version = ++versions_;
     c->saved_tick = tick_;
+    renew_facts(*c);  // (a worker read it, and a /reload came before it did)
     large_shapes_ |= (lc.traits & 1) != 0;
     entity_blocks_ |= (lc.traits & 2) != 0;
     c->sim_refs = c->block_refs = c->random_refs = 0;  // whoever simulates says so again (Dimension::simulate)
@@ -223,6 +224,18 @@ u32 Dimension::active_mask(const Chunk& c) const {
     }
     const u32 near = targets | targets << 1 | targets >> 1;
     return c.ticking_sections & (c.always_sections | c.dying_sections | near);
+}
+
+void Dimension::follow_state_tables() {
+    std::vector<Chunk*> anew;
+    map_.for_each([&](Chunk& c) {
+        if (renew_facts(c)) anew.push_back(&c);
+    });
+    // (A chunk's grass spreads to what is in the ones around it: active_mask.)
+    for (Chunk* const c : anew)
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx)
+                if (Chunk* const n = map_.find(c->x + dx, c->z + dz)) refresh_active(*n);
 }
 
 void Dimension::refresh_active(Chunk& c) {

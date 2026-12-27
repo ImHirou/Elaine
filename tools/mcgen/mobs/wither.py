@@ -63,4 +63,4 @@ HELD = {
 
 
 def emit(j) -> str:
-    return j.ids("kFriends", j.tag("entity_type", "wither_friends"), "#wither_friends: whom it is not after, and who does not hurt it (entity types, sorted)")
+    return j.set("kFriends", "entity_type", "wither_friends", "#wither_friends: whom it is not after, and who does not hurt it (entity types, sorted)")

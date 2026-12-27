@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/poi.hpp"
 
+#include "proto/tags.hpp"
+
 #include <bit>
 #include <bitset>
 
@@ -8,15 +10,17 @@ namespace world::poi {
 
 static_assert(kCount <= 32 && kMaxSections <= 256);
 
-Types types_named(std::string_view id, bool tag) {
+std::optional<Types> types_named(std::string_view id, bool tag) {
     if (tag) {
-        for (const Tag& t : kTags)
-            if (id == t.name) return t.types;
-        return 0;
+        const proto::Tags::Tag* const its = proto::tags().find("minecraft:point_of_interest_type", id);
+        if (!its) return {};
+        Types types = 0;
+        for (const u32 type : its->members) types |= only(type);
+        return types;
     }
     for (u32 type = 0; type < kCount; ++type)
         if (id == kNames[type]) return only(type);
-    return 0;
+    return {};
 }
 
 // ---------------------------------------------------------------------------- the table
@@ -181,7 +185,7 @@ void Index::remove(BlockPos pos) {
     unsaved_ = true;
     if (cell.village && occupied(gone))
         set_village(c, cell, std::any_of(cell.records.begin(), cell.records.end(), [](u32 r) {
-                        return in(tag::kVillage, type_in(r)) && occupied(r);
+                        return in(village_types(), type_in(r)) && occupied(r);
                     }));
     if (!cell.records.empty()) return;
     c.cells.erase(c.cells.begin() + at.cell);
@@ -284,7 +288,7 @@ void Index::adopt(const Chunk& c) {
     columns_[at] = std::move(made);
     for (Cell& cell : columns_[at].cells)
         set_village(columns_[at], cell, std::any_of(cell.records.begin(), cell.records.end(), [](u32 r) {
-                        return in(tag::kVillage, type_in(r)) && occupied(r);
+                        return in(village_types(), type_in(r)) && occupied(r);
                     }));
 }
 
@@ -296,9 +300,9 @@ void Index::set_free(const Place& at, u32 free) {
     u32& r = cell.records[at.record];
     r = (r & 0x1FFFF) | free << kFreeShift;
     unsaved_ = true;
-    if (!in(tag::kVillage, type_in(r))) return;
+    if (!in(village_types(), type_in(r))) return;
     set_village(c, cell, occupied(r) || std::any_of(cell.records.begin(), cell.records.end(), [](u32 o) {
-                             return in(tag::kVillage, type_in(o)) && occupied(o);
+                             return in(village_types(), type_in(o)) && occupied(o);
                          }));
 }
 
@@ -480,7 +484,7 @@ bool Index::read(std::span<const u8> bytes) {
         columns_.push_back(std::move(c));
         for (Cell& cell : columns_.back().cells)
             set_village(columns_.back(), cell, std::any_of(cell.records.begin(), cell.records.end(), [](u32 r) {
-                            return in(tag::kVillage, type_in(r)) && occupied(r);
+                            return in(village_types(), type_in(r)) && occupied(r);
                         }));
     }
     return in_file.ok;

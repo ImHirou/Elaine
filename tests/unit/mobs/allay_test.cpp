@@ -11,6 +11,7 @@
 #include <iterator>
 #include <vector>
 
+#include "../members.hpp"
 #include "item/codec.hpp"
 #include "item/container.hpp"
 #include "item/stack.hpp"
@@ -79,8 +80,7 @@ TEST(Allay, ThrowsInTheseNotes) {
 
 // #duplicates_allays
 TEST(Allay, IsDoubledByAnAmethystShard) {
-    ASSERT_EQ(std::size(mobs::allay::kDuplicatesAllays), 1u);
-    EXPECT_EQ(mobs::allay::kDuplicatesAllays[0], u32{it::kAmethystShard});
+    EXPECT_EQ(members_of(mobs::allay::kDuplicatesAllays), std::vector<u32>{it::kAmethystShard});
 }
 
 TEST(MobThrow, FliesTheWayOfThePlace) {

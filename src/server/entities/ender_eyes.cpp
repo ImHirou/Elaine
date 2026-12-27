@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The eye of ender that is thrown, and shows the way to a stronghold. Ports of (26.3):
 //   EnderEyeItem (use, getUseDuration), EyeOfEnder (its constructors, setItem, signalTo, tick), and of
-//   ServerLevel.findNearestMapStructure what it asks: the nearest of #eye_of_ender_located, which is the stronghold alone
+//   ServerLevel.findNearestMapStructure what it asks: the nearest of #eye_of_ender_located, which is the stronghold alone as the
+//   jar has it. (Where a data pack has it hold something else, each throw is a search of its own, as a dolphin's is:
+//   Game::queue_search_for. The eye is thrown when it is back.)
 // (An eye that goes into a frame is server/blocks/portal_blocks.cpp's.)
 //
 // An eye is a Shot (server/entities/projectiles.cpp) for how it is made, kept and taken away, though its class is no
@@ -25,6 +27,7 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "phys/ender_eye.hpp"
+#include "proto/tags.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
 
@@ -41,6 +44,7 @@ namespace {
 constexpr i32 kEyeLife = 80;                      // EyeOfEnder.tick: "if (life > 80 && !level().isClientSide())"
 constexpr u32 kLevelEventEyeOfEnderDeath = 2003;  // LevelEvent.PARTICLES_EYE_OF_ENDER_DEATH
 constexpr i32 kHeldUp = 1;                        // (start_using's ticks, which nothing counts down: Game::tick_use)
+constexpr std::string_view kStructures = "minecraft:worldgen/structure", kLocated = "minecraft:eye_of_ender_located";
 
 }  // namespace
 
@@ -52,7 +56,8 @@ constexpr i32 kHeldUp = 1;                        // (start_using's ticks, which
 // eye flies there; ours starts no structure in one (world/generator.hpp), so there is nothing to fly to.)
 void Game::find_strongholds() {
     if (!noise_generator_ || noise_generator_->placements().ring_count() == 0) return;
-    if (!worldgen::structure_tag("eye_of_ender_located", strongholds_.rings.wanted)) return;
+    const Tags::Tag* const jars = Tags::of_the_jar().find(kStructures, kLocated);
+    strongholds_.rings.wanted.assign(jars->members.begin(), jars->members.end());
     strongholds_.sought = true;
     strongholds_.began_ns = base::now_ns();
     send_strongholds();
@@ -87,7 +92,7 @@ void Game::strongholds_done(base::Task& t) {
 void Game::stop_strongholds() {
     strongholds_.stopped = true;
     while (strongholds_.out) workers_.drain();
-    strongholds_.waiting.clear();
+    strongholds_.waiting.clear(), strongholds_.looking.clear();
 }
 
 // ---------------------------------------------------------------------------- thrown
@@ -101,6 +106,19 @@ Game::Used Game::throw_ender_eye(u32 pi, const ItemStack& held, u32 hand) {
         hit.hit && world::block_info_of(world_.block(hit.x, hit.y, hit.z)).kind == gen::block_kind::kEndPortalFrame)
         return Used::kPass;
     start_using(pi, hand, kHeldUp);
+    const Tags::Tag* const located = tags().find(kStructures, kLocated);
+    if (!located || located->members.empty()) return Used::kConsume;
+    if (UNLIKELY(located->members != Tags::of_the_jar().find(kStructures, kLocated)->members)) {
+        if (strongholds_.looking.size() >= Strongholds::kMostWaiting) return Used::kConsume;
+        worldgen::Search search;
+        search.wanted.assign(located->members.begin(), located->members.end());
+        search.x = floor_int(ents_.x[pi]), search.y = floor_int(ents_.y[pi]), search.z = floor_int(ents_.z[pi]);
+        search.max_radius = 100;
+        const entity::Handle who = ents_.handle(pi);
+        strongholds_.looking.push_back({who, static_cast<u8>(hand), 1});
+        if (!queue_search_for(who, std::move(search), &eye_looked)) strongholds_.looking.pop_back();
+        return Used::kConsume;
+    }
     if (!strongholds_.sought) return Used::kConsume;
     if (UNLIKELY(!strongholds_known())) {
         const entity::Handle who = ents_.handle(pi);
@@ -115,33 +133,46 @@ Game::Used Game::throw_ender_eye(u32 pi, const ItemStack& held, u32 hand) {
             ++mine->times;
         return Used::kConsume;
     }
-    return launch_ender_eye(pi, held, hand);
+    return launch_ender_eye(pi, held, hand, nullptr);
+}
+
+// ...and a search of a throw's own is back.
+void Game::eye_looked(Game& g, entity::Handle who, const worldgen::Search& search) {
+    std::vector<Strongholds::Waits>& looking = g.strongholds_.looking;
+    const auto its = std::ranges::find(looking, who, &Strongholds::Waits::who);
+    if (its == looking.end()) return;
+    const u32 hand = its->hand;
+    looking.erase(its);
+    if (search.found) g.throw_waiting_eye(who, hand, search.at);
 }
 
 // ...and those who clicked before the strongholds were known: thrown as if they had clicked now.
 void Game::throw_waiting_eyes() {
     for (Strongholds::Waits& w : std::exchange(strongholds_.waiting, {}))
-        for (; w.times != 0; --w.times) throw_waiting_eye(w.who, w.hand);
+        for (; w.times != 0; --w.times) throw_waiting_eye(w.who, w.hand, nullptr);
 }
 
-void Game::throw_waiting_eye(entity::Handle who, u32 hand) {
+void Game::throw_waiting_eye(entity::Handle who, u32 hand, const i32* to) {
     const u32 pi = ents_.resolve(who);
     if (pi == kNone || pi >= players_.size() || dead_or_dying(pi) || players_[pi].spectator()) return;
     const Inventory& inv = players_[pi].menu.inv;
     const ItemStack held = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
-    if (held.info().kind != gen::item_kind::kEnderEye || launch_ender_eye(pi, held, hand) != Used::kSuccessServer) return;
+    if (held.info().kind != gen::item_kind::kEnderEye || launch_ender_eye(pi, held, hand, to) != Used::kSuccessServer) return;
     swing_for_use(pi, hand, held.interact_swing(), true);
     dirty_[pi] |= kEquipDirty;
 }
 
 // The rest of `use`: "new EyeOfEnder(level, player.getX(), player.getY(0.5), player.getZ())", of one of the stack (setItem), on
 // its way to the nearest (signalTo); heard, and one less in the hand.
-Game::Used Game::launch_ender_eye(u32 pi, const ItemStack& held, u32 hand) {
+// `to`: there; null: to the nearest of the strongholds.
+Game::Used Game::launch_ender_eye(u32 pi, const ItemStack& held, u32 hand, const i32* to) {
     // "findNearestMapStructure(StructureTags.EYE_OF_ENDER_LOCATED, player.blockPosition(), 100, false)" - the hundred is of the
     // sets that are spread: a ring's place is found however far off it is.
     const double pos[3] = {ents_.x[pi], ents_.y[pi] + static_cast<double>(size_of(pi).height) * 0.5, ents_.z[pi]};
     i32 nearest[3];
-    if (!strongholds_.rings.nearest(floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi]), nearest))
+    if (to)
+        std::copy_n(to, 3, nearest);
+    else if (!strongholds_.rings.nearest(floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi]), nearest))
         return Used::kConsume;
     if (UNLIKELY(ents_.full())) return Used::kConsume;
     // Mth.createInsecureUUID
@@ -150,8 +181,8 @@ Game::Used Game::launch_ender_eye(u32 pi, const ItemStack& held, u32 hand) {
     const u32 slot = add_shot(entity_type::kEyeOfEnder, uuid, pos[0], pos[1], pos[2], still, 0, 0, held.with_count(1), kNone);
     Shot& s = shots_[slot];
     // "eyeOfEnder.signalTo(Vec3.atLowerCornerOf(nearestMapFeature))"
-    const double to[3] = {static_cast<double>(nearest[0]), static_cast<double>(nearest[1]), static_cast<double>(nearest[2])};
-    phys::ender_eye_target(pos, to, s.steer);
+    const double there[3] = {static_cast<double>(nearest[0]), static_cast<double>(nearest[1]), static_cast<double>(nearest[2])};
+    phys::ender_eye_target(pos, there, s.steer);
     s.has_target = true;
     s.life = 0;
     s.survives = random_int(5) > 0;  // "surviveAfterDeath = random.nextInt(5) > 0"

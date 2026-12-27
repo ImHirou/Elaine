@@ -3,6 +3,7 @@
 // tests/integration/scenarios/camel_husk.py's.
 #include <gtest/gtest.h>
 
+#include "../members.hpp"
 #include "server/mobs/class_hooks.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -32,8 +33,7 @@ TEST(CamelHusk, IsACamelButForWhatItSays) {
     EXPECT_EQ(husk.ambient_sound, proto::gen::sound::kEntityCamelHuskAmbient);
     EXPECT_EQ(husk.max_head_y, camel.max_head_y);
     // #camel_husk_food; getBreedOffspring: "return null"; canBeABaby: "return false" - and so no size of a young one's.
-    ASSERT_EQ(husk.food_count, 1);
-    EXPECT_EQ(mobs::kItems[husk.food], proto::gen::item::kRabbitFoot);
+    EXPECT_EQ(members_of(husk.food), std::vector<u32>{proto::gen::item::kRabbitFoot});
     EXPECT_EQ(husk.offspring, mobs::kNoOffspring);
     EXPECT_EQ(husk.baby[0], 0.0f);
     EXPECT_NE(camel.baby[0], 0.0f);

@@ -15,12 +15,12 @@ using namespace proto;
 
 // ---------------------------------------------------------------------------- TryFindLiquidGoal
 
-// "mob.onGround() && !level.getFluidState(mob.blockPosition()).is(fluidTag)": the tag it is given, #dolphin_tries_to_find, is
+// "mob.onGround() && !level.getFluidState(mob.blockPosition()).is(fluidTag)": the tag it is given is #dolphin_tries_to_find -
 // water that stands. (It is asked the same for as long as it goes on, and does nothing more.)
 bool Goals::find_liquid_can_use(T& t, const Row&, void*) {
     if (!t.self.on_ground) return false;
     const BlockPos at = block_position(t.self);
-    return !world::holds_water_source(t.env.blocks.block(at.x, at.y, at.z));
+    return !world::fluid_is(t.env.blocks.block(at.x, at.y, at.z), world::tag::fluid::kDolphinTriesToFind);
 }
 
 // Of the blocks within two of it, and none above it, the first that holds such water - x first, then y from below, then z: there
@@ -31,7 +31,7 @@ void Goals::find_liquid_start(T& t, const Row&, void*) {
     for (i32 z = z0; z <= z1; ++z)
         for (i32 y = y0; y <= y1; ++y)
             for (i32 x = x0; x <= x1; ++x)
-                if (world::holds_water_source(t.env.blocks.block(x, y, z)))
+                if (world::fluid_is(t.env.blocks.block(x, y, z), world::tag::fluid::kDolphinTriesToFind))
                     return ai::set_wanted_position(t.way(), static_cast<double>(x), static_cast<double>(y),
                                                    static_cast<double>(z), 1.0);
 }

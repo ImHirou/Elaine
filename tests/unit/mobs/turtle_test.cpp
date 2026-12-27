@@ -6,6 +6,7 @@
 
 #include <iterator>
 
+#include "../members.hpp"
 #include "entity/store.hpp"
 #include "item/stack.hpp"
 #include "server/items/loot.hpp"
@@ -62,10 +63,8 @@ TEST(Turtle, ItsGoalsAreTheOnesItsClassAdds) {
     EXPECT_EQ(mobs::kRows[turtle().goals + 8].n, 100);  // "new TurtleRandomStrollGoal(this, 1.0, 100)"
     // What it is tempted by, and is fed, is seagrass alone (#turtle_food).
     const mobs::GoalRow& tempt = mobs::kRows[turtle().goals + 3];
-    ASSERT_EQ(tempt.item_count, 1);
-    EXPECT_EQ(mobs::kItems[tempt.items], proto::gen::item::kSeagrass);
-    ASSERT_EQ(turtle().food_count, 1);
-    EXPECT_EQ(mobs::kItems[turtle().food], proto::gen::item::kSeagrass);
+    EXPECT_EQ(members_of(tempt.items), std::vector<u32>{proto::gen::item::kSeagrass});
+    EXPECT_EQ(members_of(turtle().food), std::vector<u32>{proto::gen::item::kSeagrass});
 }
 
 TEST(Turtle, AYoungOneIsThreeTenthsOfIt) {
@@ -136,7 +135,7 @@ TEST(Turtle, ItSpawnsOnBeaches) {
     EXPECT_EQ(type.placement, sp::kOnGround);
     EXPECT_EQ(type.rule, sp::kRuleTurtle);
     EXPECT_EQ(type.walk, sp::kWalkTurtle);
-    ASSERT_EQ(type.on_count, std::size(proto::gen::attached::kSand));  // #sand
+    EXPECT_EQ(members_of(type.on), members_of(proto::gen::attached::kSand));  // #sand
     u32 lists = 0;
     for (u32 b = 0; b < biome::kCount; ++b) {
         const sp::List& creatures = sp::kSpawns[b][sp::kCreature];

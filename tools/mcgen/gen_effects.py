@@ -24,6 +24,7 @@ import re
 import struct
 from pathlib import Path
 
+import gen_tags
 import mcgen
 from mcgen import die
 
@@ -254,40 +255,32 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
     own_add = {c for (c, m), bodies in said.items() if m == "addEffect" and c != "LivingEntity"}
     if own_add != NEVER_AFFECTED or any(said[(c, "addEffect")] != [["iconst_0", "ireturn"]] for c in own_add):
         die(f"gen_effects: the classes with an addEffect of their own are {sorted(own_add)}: read them")
-    etags = flatten_tags(data.tags("entity_type"), type_ids, "minecraft:entity_type")
+    tags = gen_tags.tags
 
     def bit(field: str) -> int:
         return 1 << ids[by_field[field]]
 
-    immune = [0] * len(type_ids)
-    refused: dict[int, int] = {}    # what canBeAffected says of the NEVER_AFFECTED, whose addEffect says no to the rest
-    inverted = [0] * ((len(type_ids) + 63) // 64)
-    for name, tid in type_ids.items():
-        chain = types[name]["class"]
-        if "LivingEntity" not in chain:
-            continue
-        for tag, effects in TAG_IMMUNITY:
-            if tid in etags.get(f"minecraft:{tag.lower()}", ()):
-                immune[tid] = sum(bit(x) for x in effects)
-                break
-        for c in chain:
-            for x in CLASS_IMMUNITY.get(c, ()):
-                immune[tid] |= bit(x)
-            if c in NEVER_AFFECTED:
-                refused[tid] = immune[tid]
-                immune[tid] = (1 << len(ids)) - 1
-        if tid in etags.get("minecraft:inverted_healing_and_harm", ()):
-            inverted[tid >> 6] |= 1 << (tid & 63)
+    if len(ids) > 63:
+        die("gen_effects: kImmune has a bit an effect, and one more")
+    chain_of = [c for _, c in sorted((tid, types[name]["class"]) for name, tid in type_ids.items())]
+    lives = ["LivingEntity" in chain for chain in chain_of]
+    by_class = [sum(bit(x) for x in {x for c in chain for x in CLASS_IMMUNITY.get(c, ())}) | (1 << 63 if set(chain) & NEVER_AFFECTED else 0) if living else 0
+                for chain, living in zip(chain_of, lives)]
+    tags.table("effect::kImmune", len(type_ids), of="entity_type", width=8)
+    immune = tags.column("effect::kImmune", (1 << 64) - 1, [
+        (None, None, [None if living else 0 for living in lives]),
+        *(("entity_type", tag.lower(), [sum(bit(x) for x in effects) | own for own in by_class]) for tag, effects in TAG_IMMUNITY),
+        (None, None, by_class)])
 
     # ---- potions: the effects of each, as MobEffectInstances
     potions = sorted(regs.get("minecraft:potion") or die("gamedata/registries.json has no minecraft:potion"),
                      key=lambda e: e["id"])
     if {e["name"]: e["id"] for e in potions} != {n: e["protocol_id"] for n, e in static_regs["minecraft:potion"]["entries"].items()}:
         die("minecraft:potion: gamedata and Mojang's registries.json do not name the same ids")
-    potion_tags = flatten_tags(data.tags("potion"), {e["name"]: e["id"] for e in potions}, "minecraft:potion")
-    for tag in POTION_TAGS:
-        if not potion_tags.get("minecraft:" + tag):
-            die(f"gen_effects: the potion tag #{tag} is gone, or empty")
+    if [e["id"] for e in potions] != list(range(len(potions))):
+        die("minecraft:potion: its ids are not 0..n-1")
+    tags.table("effect::kPotions", len(potions), of="potion", first="effect::kPotions[0].tags")
+    potion_tags = [tags.column("effect::kPotions", 1 << i, [("potion", tag, 1 << i), (None, None, 0)]) for i, tag in enumerate(POTION_TAGS)]
     instances, potion_rows = [], []
     for p in potions:
         first = len(instances)
@@ -297,8 +290,7 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
             visible = x.get("show_particles", True)
             flags = (1 if x.get("ambient", False) else 0) | (2 if visible else 0) | (4 if x.get("show_icon", visible) else 0)
             instances.append((ids[x["id"]], x.get("amplifier", 0), x.get("duration", 0), flags, p["name"]))
-        potion_rows.append((first, len(instances) - first, sum(1 << i for i, tag in enumerate(POTION_TAGS)
-                                                               if p["id"] in potion_tags["minecraft:" + tag]), p["name"]))
+        potion_rows.append((first, len(instances) - first, sum(bits[p["id"]] for bits in potion_tags), p["name"]))
 
     statics = game["statics"]
     intervals = {}
@@ -310,6 +302,8 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
 
     o = [hdr, """
 #include <string_view>
+
+#include "tag_sets.hpp"
 
 // Mob effects (tools/mcgen/gen_effects.py): minecraft:mob_effect as the game built it.
 namespace proto::gen::effect {
@@ -364,18 +358,15 @@ struct Info {
     o.append(f"""}};
 
 // LivingEntity.canBeAffected, by entity type: a bit an effect it cannot have (its tags - the first of
-// #immune_to_infested, #immune_to_oozing, #ignores_poison_and_regen it is in - and its classes' own word;
-// all of them for what answers every addEffect with no: the wither, the dragon).
+// #immune_to_infested, #immune_to_oozing, #ignores_poison_and_regen it is in - and its classes' own word).
+// kNeverAffected: it answers every addEffect with no - the wither, the dragon -, whatever canBeAffected says: that they are asked
+// by what gives an instant effect without addEffect (AreaEffectCloud.serverTick).
+inline constexpr unsigned long long kNeverAffected = 1ull << 63;
 inline constexpr unsigned long long kImmune[{len(immune)}] = {{
 """)
     for i in range(0, len(immune), 6):
         o.append("    " + ", ".join(f"0x{w:X}ull" for w in immune[i:i + 6]) + ",\n")
-    o.append("};\n// ...and of those two what canBeAffected itself says no to: they are asked it by what gives an instant effect\n"
-             "// without addEffect (AreaEffectCloud.serverTick).\n"
-             "struct Refused {\n    unsigned short type;\n    unsigned long long effects;\n};\n"
-             f"inline constexpr Refused kRefused[{len(refused)}] = {{{', '.join(f'{{{t}, 0x{m:X}ull}}' for t, m in sorted(refused.items()))}}};\n")
-    o.append(f"// #inverted_healing_and_harm, a bit an entity type: healing harms it and harming heals.\n"
-             f"inline constexpr unsigned long long kInverted[{len(inverted)}] = {{{', '.join(f'0x{w:X}ull' for w in inverted)}}};\n")
+    o.append("};\n" + tags.named("kInverted", "entity_type", "inverted_healing_and_harm", "Healing harms it and harming heals."))
     o.append("""
 // A MobEffectInstance as data has it. flags: 1 ambient, 2 visible (show_particles), 4 show_icon.
 struct Instance {

@@ -222,8 +222,8 @@ that cannot move a step gets the node it stands in.
 - **The floor** (`getFloorLevel`) is the top of the collision shape below, as the tables have it for nobody in
   particular (`CollisionContext.empty()`: `path::kFloor`, a byte a state); a shape that is its block entity's
   (`Dimension::moving_shape`) is asked for. `hasCollisions` is `world::no_collision` with the walker's `Who`. Where
-  vanilla asks `FluidTags.ENTITY_FLOATABLE` the port asks for water (`world::holds_water`): the tag is `#water`, and
-  the generator stops when it is not.
+  vanilla asks `FluidTags.ENTITY_FLOATABLE` so does the port (`world::floats_things`). Half of what makes a state its type are tags:
+  `gen_mobs._path_states` is the method line for line, for a data pack may change them (`data-packs.md`, "Tags").
 - **`PathType`** is vanilla's enum with its ids and default maluses; `gen_mobs.py` stops at a constant it does not
   know or a malus that has changed.
 

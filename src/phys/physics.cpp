@@ -90,7 +90,7 @@ BlockXyz on_pos(const World& w, const Motion& m, const Body& b, float offset) {
     if (b.has_support) {
         const BlockXyz support{b.support[0], b.support[1], b.support[2]};
         if (offset > 1.0e-5f) {
-            const u8 flags = material(block_at(w, support)).flags;
+            const u8 flags = gp::kTagged[block_at(w, support)];
             if ((static_cast<double>(offset) <= 0.5 && (flags & gp::kFence)) || (flags & gp::kWallOrGate)) return support;
             return {support.x, floor_i(m.pos[1] - static_cast<double>(offset)), support.z};
         }
@@ -373,11 +373,11 @@ void restitute(World& w, const Kind& k, Motion& m, Body& b, bool x_hit, bool z_h
             // that moves - getOnPosLegacy - and nothing but this uses it.)
             if (-cur[1] <= gravity || UNLIKELY(k.carefully)) {
                 restitution = 0.0;
-            } else if (const gp::Material& mat = material(block_at(w, on_pos(w, m, b, 0.2f)));
-                       mat.flags & gp::kSuppressesBounce) {
+            } else if (const BlockState under = block_at(w, on_pos(w, m, b, 0.2f)); gp::kTagged[under] & gp::kSuppressesBounce) {
                 restitution = 0.0;
             } else {
                 // getBlockBounciness: four fifths of the block's for what is not alive
+                const gp::Material& mat = material(under);
                 const float block = k.living ? mat.bounce : mat.bounce * 0.8f;
                 restitution = std::max(restitution, static_cast<double>(block));
             }
@@ -1101,8 +1101,7 @@ void move_towards_closest_space(World& w, Motion& m, double x, double y, double 
 
 // Entity.isStateClimbable: #climbable, or powder snow.
 ALWAYS_INLINE bool climbable(BlockState s) {
-    const gp::Material& mat = material(s);
-    return (mat.flags & gp::kClimbable) || mat.inside == gp::kInsidePowderSnow;
+    return (gp::kTagged[s] & gp::kClimbable) || material(s).inside == gp::kInsidePowderSnow;
 }
 
 // Entity.applyMovementEmissionAndPlaySound from "if (moveDist > nextStep && !supportingState.isAir())" on: it has come
@@ -1270,9 +1269,7 @@ bool way_is_free(const World& w, const Kind& k, const double from[3], const doub
             }
         }
         if (!how.careful) return free;
-        const u32 block = world::block_of(s);
-        for (const unsigned short avoided : how.avoided)
-            if (block == avoided) return false;
+        if (world::is(s, how.avoided)) return false;
         if (const world::FluidState f = world::fluid_of(s);
             f && (!on_way || collided_with_fluid(k, from, to, x, y, z, world::fluid_height(w.blocks, f, x, y, z))))
             return on_way && (world::fluid_family(f) == world::fluid::kLavaFamily ? how.in_lava : how.in_water);
@@ -2603,10 +2600,7 @@ void living_drift(World& w, const Kind& k, Motion& m, Body& b) {
 
 // ---------------------------------------------------------------------------- a player's body
 
-bool glides_through(BlockState state) {
-    const u32 block = world::block_of(state);
-    return std::find(std::begin(gp::kGlideThrough), std::end(gp::kGlideThrough), block) != std::end(gp::kGlideThrough);
-}
+bool glides_through(BlockState state) { return gp::kTagged[state] & gp::kGlideThrough; }
 
 bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
                   Movement& leg, Checked& check) {
@@ -2972,7 +2966,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.jump_strength = static_cast<float>(v.jump_strength);
     k.eye_height = info.eye_height;
     k.pricked_by_bushes = type != proto::gen::entity_type::kFox && type != proto::gen::entity_type::kBee;
-    for (const u16 walker : gp::kSnowWalkers) k.snow_walker |= walker == type;
+    k.snow_walker |= proto::gen::tag::has(gp::kSnowWalkers, type);
     k.steps = proto::gen::steps::kRows[type].told;
     k.lands = proto::gen::steps::kRows[type].lands;
     const gp::Flight& air = gp::kFlight[type];

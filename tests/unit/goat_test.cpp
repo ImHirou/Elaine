@@ -23,6 +23,8 @@
 #include "world/collide.hpp"
 #include "world/dimension.hpp"
 
+#include "members.hpp"
+#include "proto/tags.hpp"
 #include "states.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -223,25 +225,26 @@ TEST(LongJump, NothingSlowsItInTheAir) {
     EXPECT_EQ(falls.vel[2], -0.125 * static_cast<double>(0.91f));
 }
 
-// data/minecraft/tags/block/snaps_goat_horn.json, as it stands in the jar - the logs by #overworld_natural_logs -, sorted by
-// id: it is searched (Behaviors::ram_at_horn_breaker).
+// data/minecraft/tags/block/snaps_goat_horn.json, as it stands in the jar - the logs by #overworld_natural_logs -, by
+// id.
 TEST(Goat, ItsHornsBreakOnTheBlocksOfTheTag) {
-    std::vector<unsigned short> tag;
+    std::vector<u32> tag;
     for (const char* name :
          {"acacia_log", "birch_log", "oak_log", "jungle_log", "spruce_log", "dark_oak_log", "pale_oak_log", "mangrove_log",
           "cherry_log", "poplar_log", "stone", "packed_ice", "iron_ore", "coal_ore", "copper_ore", "emerald_ore"})
-        tag.push_back(static_cast<unsigned short>(world::block_of(state_of(std::string("minecraft:") + name))));
+        tag.push_back(world::block_of(state_of(std::string("minecraft:") + name)));
     std::sort(tag.begin(), tag.end());
-    EXPECT_EQ(std::vector<unsigned short>(std::begin(mobs::kSnapsGoatHorn), std::end(mobs::kSnapsGoatHorn)), tag);
+    EXPECT_EQ(members_of(mobs::kSnapsGoatHorn), tag);
 }
 
 // data/minecraft/tags/instrument/regular_goat_horns.json and screaming_goat_horns.json, in their order ("getRandomElement"
 // draws a place in it); and the stack: one goat horn with INSTRUMENT, a Holder - on the wire its id and one.
 TEST(Goat, AHornIsOneOfFourByItsVoice) {
     namespace horn = reg::instrument;
-    EXPECT_EQ(std::vector<u32>(std::begin(mobs::kRegularGoatHorns), std::end(mobs::kRegularGoatHorns)),
+    const auto of = [](std::string_view tag) { return proto::tags().find("minecraft:instrument", tag)->members; };
+    EXPECT_EQ(of("minecraft:regular_goat_horns"),
               (std::vector<u32>{horn::kPonderGoatHorn, horn::kSingGoatHorn, horn::kSeekGoatHorn, horn::kFeelGoatHorn}));
-    EXPECT_EQ(std::vector<u32>(std::begin(mobs::kScreamingGoatHorns), std::end(mobs::kScreamingGoatHorns)),
+    EXPECT_EQ(of("minecraft:screaming_goat_horns"),
               (std::vector<u32>{horn::kAdmireGoatHorn, horn::kCallGoatHorn, horn::kYearnGoatHorn, horn::kDreamGoatHorn}));
     for (u32 instrument = 0; instrument < horn::kCount; ++instrument) {
         const item::ItemStack stack = server::loot::goat_horn(instrument);
@@ -272,13 +275,11 @@ TEST(Goat, ItSpawnsOnThePeaks) {
     EXPECT_EQ(goat.placement, sp::kOnGround);
     EXPECT_EQ(goat.rule, sp::kRuleBrightOn);
     EXPECT_EQ(goat.walk, sp::kWalkAnimal);
-    std::vector<u32> on, tag;
-    for (u32 i = 0; i < goat.on_count; ++i) on.push_back(sp::kBlocks[goat.on + i]);
+    std::vector<u32> tag;
     for (const char* name : {"grass_block", "stone", "snow", "snow_block", "packed_ice", "gravel"})
         tag.push_back(world::block_of(state_of(std::string("minecraft:") + name)));
-    std::sort(on.begin(), on.end());
     std::sort(tag.begin(), tag.end());
-    EXPECT_EQ(on, tag);
+    EXPECT_EQ(members_of(goat.on), tag);
     u32 lists = 0;
     for (u32 b = 0; b < biome::kCount; ++b) {
         const sp::List& creatures = sp::kSpawns[b][sp::kCreature];

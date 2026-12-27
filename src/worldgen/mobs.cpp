@@ -260,8 +260,14 @@ class Finalizing {
         return false;
     }
 
-    // The climate a farm animal is of where the mob stands (mobs::kClimate, by the biome of the block it is in).
-    u32 climate() const { return place_.biome < std::size(mobs::kClimate) ? mobs::kClimate[place_.biome] : mobs::kTemperate; }
+    // The climate a farm animal is of where the mob stands (by the biome of the block it is in).
+    // By the tags the server started with, as all that is generated.
+    u32 climate() const {
+        const world::StartTables& start = world::start_tables;
+        return start.has(mobs::kWarmBiomes, place_.biome)   ? mobs::kWarm
+               : start.has(mobs::kColdBiomes, place_.biome) ? mobs::kCold
+                                                            : mobs::kTemperate;
+    }
 
     // Cow.finalizeSpawn, Pig.finalizeSpawn, Chicken.finalizeSpawn: the one variant of the biome, drawn among one; a sound
     // variant.

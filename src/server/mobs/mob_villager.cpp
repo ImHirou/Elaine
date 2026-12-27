@@ -429,7 +429,7 @@ void Villagers::release_poi(Game& g, u32 row, u32 memory) {
     if (!m) return;
     const poi::Types held = memory == mobs::kMemoryHome               ? poi::only(poi::kHome)
                             : memory == mobs::kMemoryJobSite          ? poi::Types{poi::kHeldJobSite[data(g, row).profession]}
-                            : memory == mobs::kMemoryPotentialJobSite ? poi::Types{poi::tag::kAcquirableJobSite}
+                            : memory == mobs::kMemoryPotentialJobSite ? poi::Types{poi::job_site_types()}
                                                                       : poi::only(poi::kMeeting);
     g.release_place(m->v.global, held);
 }

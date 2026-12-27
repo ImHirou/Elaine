@@ -102,10 +102,9 @@ Game::Used Game::use_decorated_pot(u32 pi, BlockPos pos, const ItemStack& held, 
 // is destroyed as.
 BlockState Game::pot_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
     const ItemStack& with = players_[pi].menu.inv.selected_item();
-    bool breaks = false;
-    for (const u16 breaker : gen::mining::kPotBreakers) breaks |= !with.empty() && with.item() == breaker;
-    for (const u16 keeper : gen::mining::kPotKeepers) breaks &= with.enchantment_level(keeper) == 0;
-    if (!breaks || cracked(state)) return state;
+    if (with.empty() || !base::among(gen::mining::kPotBreakers, with.item()) ||
+        item::has_enchantment_of(with, gen::mining::kPotKeepers) || cracked(state))
+        return state;
     const BlockState next = static_cast<BlockState>(state - pot::kCrackedStride);
     set_block(pos, next, kUpdateAged);
     return next;

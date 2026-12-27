@@ -26,6 +26,17 @@ Resources::Resources(std::vector<Pack> packs, Jars jars, const std::atomic<bool>
             push(p);
     }
 }
+Resources::Resources(PackFiles::Texts files) : packs_(1), open_(1), in_part_(1) {
+    for (u64 i = 0; i < files.size(); ++i) {
+        const std::string& path = files[i].first;
+        const std::string_view in_data = std::string_view(path).substr(std::string_view("data/").size());
+        const usize slash = in_data.find('/');
+        files_[{std::string(in_data.substr(slash + 1)), std::string(in_data.substr(0, slash))}].push_back({0, {path, i}});
+    }
+    auto open = std::make_shared<PackFiles>();
+    open->open_texts(std::move(files));
+    open_[0] = std::move(open);
+}
 
 Resources::~Resources() = default;
 

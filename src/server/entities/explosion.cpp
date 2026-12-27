@@ -339,7 +339,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         // (EyeOfEnder.hurtServer: "return false", no markHurt)
         if (kind.damages && !hurting_kind(flies) && flies != kShotEye && !spared(row))
             ents_.flags[row] |= entity::flag::kSyncVelocity;
-        if (UNLIKELY(redirectable_kind(flies))) {
+        if (UNLIKELY(redirectable(ents_.type[row]))) {
             const u32 behind = blast.cause == entity::kNoEntity ? kNone : ents_.by_slot(blast.cause);
             own_shot(slot, behind == kNone ? entity::Ref{} : refer_to(behind));
         }

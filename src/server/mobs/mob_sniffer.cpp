@@ -139,8 +139,7 @@ bool Behaviors::sniffer_can_dig(T& t) {
 // Sniffer.canDig(position): a block of #sniffer_diggable_block, none of those it remembers, and a path leads to
 // within a block of it. (The path is asked for as vanilla asks: the navigation goes on from it - ai::nav_create_path.)
 bool Behaviors::sniffer_can_dig(T& t, BlockPos pos) {
-    const u32 block = world::block_of(t.env.blocks.block(pos.x, pos.y, pos.z));
-    if (!std::binary_search(std::begin(mobs::kSnifferDiggable), std::end(mobs::kSnifferDiggable), block)) return false;
+    if (!world::is(t.env.blocks.block(pos.x, pos.y, pos.z), mobs::kSnifferDiggable)) return false;
     const ai::Place here{{pos.x, pos.y, pos.z}, t.g.dimension_};
     for (const ai::Place& explored : ai::places_of(*t.brain, *t.def, mobs::kMemorySnifferExploredPositions))
         if (explored == here) return false;

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "item/equippable.hpp"
 
+#include <algorithm>
+#include <iterator>
+#include <optional>
+
 #include "item/combat.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -8,6 +12,7 @@
 namespace item {
 
 namespace component = proto::gen::component;
+namespace combat = proto::gen::combat;
 
 namespace {
 
@@ -77,16 +82,26 @@ Sound shearing_sound(const ItemStack& stack) {
     return Sound::of_row(combat_row(stack).shearing_sound);
 }
 
+namespace {
 std::optional<bool> patched_wearer(const ItemStack& stack, u32 type) {
     if (LIKELY(!stack.has_patch())) return {};
     const Said e = said(stack);
     if (!e.sets) return {};
     return !e.restricted || e.allowed.has(type);
 }
+}  // namespace
 
-bool ItemStack::players_may_wear() const {
-    if (const std::optional<bool> says = patched_wearer(*this, proto::gen::entity_type::kPlayer)) return *says;
-    return !(info().flags & world::item_flag::kEquipRestricted);
+bool fits(const ItemStack& stack, u32 type) {
+    if (const std::optional<bool> says = patched_wearer(stack, type); UNLIKELY(says.has_value())) return *says;
+    if (LIKELY(!(stack.info().flags & world::item_flag::kEquipRestricted))) return true;
+    const auto* const row = std::lower_bound(std::begin(combat::kWearers), std::end(combat::kWearers), stack.item(),
+                                             [](const combat::Wearers& w, u32 item) { return w.item < item; });
+    if (row == std::end(combat::kWearers) || row->item != stack.item()) return false;
+    if (row->count == 0) return proto::gen::tag::has(row->tag, type);
+    const unsigned short* const first = combat::kWearerTypes + row->first;
+    return std::find(first, first + row->count, type) != first + row->count;
 }
+
+bool ItemStack::players_may_wear() const { return fits(*this, proto::gen::entity_type::kPlayer); }
 
 }  // namespace item

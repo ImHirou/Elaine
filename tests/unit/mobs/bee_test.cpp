@@ -26,7 +26,6 @@ namespace entity_type = proto::gen::entity_type;
 namespace {
 
 const mobs::Mob& bee_row() { return mobs::kMobs[mobs::kMobOf[entity_type::kBee]]; }
-bool has(std::span<const unsigned short> ids, u32 id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }
 
 }  // namespace
 

@@ -20,6 +20,7 @@
 #include "world/block.hpp"
 #include "world/dimension.hpp"
 
+#include "../members.hpp"
 #include "../states.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -372,9 +373,8 @@ TEST(Ghasts, TheirGoalsAreTheJars) {
     EXPECT_EQ(happy.target_count, 0);
     EXPECT_EQ(mobs::kRows[happy.goals + 2].n, 16);
     EXPECT_EQ(mobs::kRows[happy.goals + 1].f[0], 7.0f);
-    EXPECT_EQ(mobs::kRows[happy.goals + 1].item_count, 17u);  // a snowball, and a harness of each colour
-    ASSERT_EQ(happy.food_count, 1);
-    EXPECT_EQ(mobs::kItems[happy.food], proto::gen::item::kSnowball);
+    EXPECT_EQ(members_of(mobs::kRows[happy.goals + 1].items).size(), 17u);  // a snowball, and a harness of each colour
+    EXPECT_EQ(members_of(happy.food), std::vector<u32>{proto::gen::item::kSnowball});
     EXPECT_TRUE(happy.stays);
     EXPECT_EQ(happy.offspring, entity_type::kHappyGhast);
     // "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)", of a mob four blocks wide and high.

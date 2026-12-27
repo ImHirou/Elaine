@@ -155,7 +155,7 @@ void Game::resonate(BlockPos pos, i32 frequency, u32 who, const EventSource& by)
     for (u32 dir = 0; dir < 6; ++dir) {
         const BlockPos at = step(pos, dir);
         const BlockState state = world_.block(at.x, at.y, at.z);
-        if (LIKELY(!events::in(events::kResonates, world::block_of(state)))) continue;
+        if (LIKELY(!base::among(events::kResonates, world::block_of(state)))) continue;
         post_game_event(events::kResonance[frequency], at.x + 0.5, at.y + 0.5, at.z + 0.5, who, state, &by);
         // NoteBlock.getPitchFromNote: "(float) Math.pow(2.0, (double) (note - 12) / 12.0)"
         const float pitch = static_cast<float>(

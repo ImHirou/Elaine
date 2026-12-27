@@ -420,5 +420,5 @@ def emit(j) -> str:
             f"#define VILLAGER_GIFTS(X) {' '.join(f'X({who})' for who in of_trade)}\n"
             "// DyeColor.getFireworkColor, by its id: what a rocket is of that it sends up.\n"
             f"inline constexpr unsigned kRocketColours[16] = {{{', '.join(hex(c['fireworkColor']) for c in colours)}}};\n"
-            + j.ids("kSleepsOn", j.tag("block", "villagers_can_sleep_on_bed"), "#villagers_can_sleep_on_bed")
-            + j.ids("kJumpsOn", j.tag("block", "villager_babies_can_jump_on_bed"), "#villager_babies_can_jump_on_bed: what a young one jumps on"))
+            + j.set("kSleepsOn", "block", "villagers_can_sleep_on_bed", "#villagers_can_sleep_on_bed")
+            + j.set("kJumpsOn", "block", "villager_babies_can_jump_on_bed", "#villager_babies_can_jump_on_bed: what a young one jumps on"))

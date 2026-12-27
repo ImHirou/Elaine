@@ -9,6 +9,7 @@
 //
 // What is NOT here:
 //   * the smoke of a candle that is put out: Level.addParticle, which a server does not send.
+#include "server/blocks/lit.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
 #include "world/shapes.hpp"
@@ -53,7 +54,7 @@ BlockState Game::candle_for_placement(const BlockInfo& block, BlockPos at) const
 
 // AbstractCandleBlock.extinguish: dark, and heard by everybody. ("setBlock(pos, state.setValue(LIT, false), 11)")
 void Game::extinguish_candle(BlockState state, BlockPos pos, u32 by) {
-    set_block(pos, with_lit(state, world::block_info_of(state), false));
+    set_block(pos, lit::with(state, false));
     play_sound(gen::sound::kBlockCandleExtinguish, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
     game_event(events::kBlockChange, pos, by);
 }
@@ -111,7 +112,7 @@ Game::Used Game::use_candle(u32 pi, BlockPos pos, BlockState state, const ItemSt
 bool Game::candle_on_cake(u32 pi, BlockPos pos, const ItemStack& held, u32 hand) {
     if (held.empty() || held.info().block == gen::kNoBlock) return false;
     const BlockInfo& candle = world::block_info(held.info().block);
-    if (candle.kind != block_kind::kCandle) return false;  // (#candles, the items, and CandleBlock: gen.py holds them equal)
+    if (candle.kind != block_kind::kCandle || !gen::tag::has(gen::tag::item::kCandles, held.item())) return false;
     consume(pi, hand);
     play_sound(gen::sound::kBlockCakeAddCandle, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
     set_block(pos, static_cast<BlockState>(candle.alt[0]));
@@ -125,25 +126,20 @@ bool Game::candle_on_cake(u32 pi, BlockPos pos, const ItemStack& held, u32 hand)
 // (BaseFireBlock.canBePlacedAt, getState: server/blocks/fire.cpp); else nothing - FAIL, which swings no arm.
 Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     const BlockState state = state_for_client(u.pos);
-    const BlockInfo& info = world::block_info_of(state);
-    const bool candle = info.kind == block_kind::kCandle && !world::fluid_of(state);
-    const bool campfire = campfire_can_light(state);  // (CampfireBlock.canLight: server/blocks/campfires.cpp)
-    const bool lights = campfire || ((candle || info.kind == block_kind::kCandleCake) && !candle_lit(state, info));
+    const bool lights = lit::campfire_can_be(state) || lit::candle_can_be(state);
     // What is lit, where, and as what: the candle - or the fire, in the block the face looks into.
     const BlockPos at = lights ? u.pos
                                : BlockPos{u.pos.x + world::kStepX[u.direction], u.pos.y + world::kStepY[u.direction],
                                           u.pos.z + world::kStepZ[u.direction]};
     // ("BaseFireBlock.canBePlacedAt(level, relativePos, context.getHorizontalDirection())": the way its player looks.)
     if (!lights && !fire_can_be_placed_at(at, horizontal_direction(ents_.yaw[pi]))) return Used::kPass;
-    const BlockState lit = campfire ? static_cast<BlockState>(state - props::campfire::kLitStride)
-                           : lights ? with_lit(state, info, true)
-                                    : fire_state(at);
+    const BlockState burning = lights ? lit::with(state, true) : fire_state(at);
     const double x = at.x + 0.5, y = at.y + 0.5, z = at.z + 0.5;
     if (held.info().kind == gen::item_kind::kFlintAndSteel) {
         // "level.playSound(player, pos, FLINTANDSTEEL_USE, BLOCKS, 1.0F, random.nextFloat() * 0.4F + 0.8F)": its own
         // client made the sound.
         play_sound(gen::sound::kItemFlintandsteelUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f, random_float() * 0.4f + 0.8f, pi);
-        set_block(at, lit);
+        set_block(at, burning);
         // (Of a fire: "gameEvent(player, BLOCK_PLACE, pos)" - at the block that was clicked, not where the fire is.)
         game_event(lights ? events::kBlockChange : events::kBlockPlace, u.pos, pi);
         // (Of a fire that is made, and by flint and steel alone: FireChargeItem says nothing.)
@@ -154,7 +150,7 @@ Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& he
         // has no end of them.
         play_sound(gen::sound::kItemFirechargeUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f,
                    (random_float() - random_float()) * 0.2f + 1.0f);
-        set_block(at, lit);
+        set_block(at, burning);
         game_event(lights ? events::kBlockChange : events::kBlockPlace, at, pi);
         consume(pi, u.hand);
     }

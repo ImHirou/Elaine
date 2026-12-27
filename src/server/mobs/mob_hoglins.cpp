@@ -58,23 +58,7 @@ constexpr i64 kAttackDuration = 200;  // HoglinAi.ATTACK_DURATION, and the zogli
 constexpr double kBabyDamage = 0.5;   // BABY_ATTACK_DAMAGE, of both
 constexpr double kGrownDamage = 6.0;  // Hoglin.ATTACK_DAMAGE
 
-// BlockTags.HOGLIN_REPELLENTS, of a state: the states of four blocks, each a run of them.
-struct Run {
-    u32 first, count;
-};
-bool repels_hoglins(world::BlockState s) {
-    static const auto runs = [] {
-        std::array<Run, std::size(mobs::kHoglinRepellents)> made{};
-        for (usize i = 0; i < made.size(); ++i) {
-            const world::BlockInfo& info = world::block_info(mobs::kHoglinRepellents[i]);
-            made[i] = {info.first_state, info.state_count};
-        }
-        return made;
-    }();
-    for (const Run& r : runs)
-        if (static_cast<u32>(s) - r.first < r.count) return true;
-    return false;
-}
+bool repels_hoglins(world::BlockState s) { return world::is(s, mobs::kHoglinRepellents); }
 // LevelChunkSection.maybeHas: whether a section's palette has one. (A state whose blocks are all gone may be in it
 // still: then its cells are looked at, and none is found.)
 bool may_repel(const world::Section& s, bool (*repels)(world::BlockState)) {

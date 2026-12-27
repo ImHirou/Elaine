@@ -698,7 +698,7 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   is entered in `wears_saddle` and in `equip_sound`; a horse's and its kin's go by whether it is tame (`can_use_slot`,
   `dispense_equipment`). Which of two
   stacks it would rather have is pure (`mobs/pickup.hpp`), and what a class says of it a table:
-  `kSkeletonPreferredWeapons`, `kSpears` (what a skeleton leaves), `kWitherSkeletonDislikedWeapons`, `kWearers`. What it
+  `kSkeletonPreferredWeapons`, `kSpears` (what a skeleton leaves), `kWitherSkeletonDislikedWeapons`; whom a stack fits is `item::fits`. What it
   takes it drops whole when it dies, and it stays (`keep_equipped`). It makes and removes entities: a row is read again
   by slot behind it.
 - **What a mob is made holding and wearing** is one path, `server/mobs/equipment.cpp`: `Game::populate_equipment`

@@ -235,7 +235,8 @@ bool Game::grower_survives(BlockState state, const BlockInfo& info, BlockPos pos
             // plant that stands on one of the two.
             const bool between = !world::is_air(state_for_client({pos.x, pos.y + 1, pos.z})) && !world::is_air(under);
             const auto holds = [](BlockState s) {
-                return world::block_info_of(s).kind == block_kind::kChorusPlant || (st::kGrow[s] & st::kSupportsChorus);
+                return world::block_info_of(s).kind == block_kind::kChorusPlant ||
+                       world::is(s, world::tag::block::kSupportsChorusPlant);
             };
             for (const u32 dir : kHorizontal) {
                 const BlockPos at = step(pos, dir);
@@ -306,7 +307,7 @@ BlockState Game::grower_update(BlockState state, const BlockInfo& info, BlockPos
             }
             const u32 kind = world::block_info_of(neighbour).kind;
             const bool joins = kind == block_kind::kChorusPlant || kind == block_kind::kChorusFlower ||
-                               (dir == world::kDown && (st::kGrow[neighbour] & st::kSupportsChorus));
+                               (dir == world::kDown && world::is(neighbour, world::tag::block::kSupportsChorusPlant));
             const u32 arms = (kChorusAll - (state - info.first_state)) & ~static_cast<u32>(kChorusArm[dir]);
             return static_cast<BlockState>(info.first_state + (kChorusAll - (arms | (joins ? kChorusArm[dir] : 0u))));
         }
@@ -644,7 +645,7 @@ BlockState Game::chorus_plant_at(BlockPos pos) const {
         const BlockState beside = state_for_client(step(pos, dir));
         const u32 kind = world::block_info_of(beside).kind;
         if (kind == block_kind::kChorusPlant || kind == block_kind::kChorusFlower ||
-            (dir == world::kDown && (st::kGrow[beside] & st::kSupportsChorus)))
+            (dir == world::kDown && world::is(beside, world::tag::block::kSupportsChorusPlant)))
             arms |= kChorusArm[dir];
     }
     return static_cast<BlockState>(info.first_state + (kChorusAll - arms));

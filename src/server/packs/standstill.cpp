@@ -2,8 +2,10 @@
 #include "server/packs/standstill.hpp"
 
 #include <bit>
+#include <utility>
 
 #include "proto/live.hpp"
+#include "world/chunk.hpp"
 
 namespace server {
 
@@ -40,9 +42,16 @@ void packs::InForce::put(std::shared_ptr<const base::LiveRows> rows) {
     if (!changes(rows)) return;
     if (rows)
         for ([[maybe_unused]] const base::LivePatch& p : rows->patches()) DCHECK(!proto::gen::read_by_the_hub(p.at));
+    if (started_ && !std::exchange(kept_, true)) world::keep_start_tables();
+    world::StateTablesChange chunks;
     tables_.undo();
     rows_ = std::move(rows);  // (whoever has the library before still holds what these were)
     if (rows_) tables_.apply(rows_->patches());
+    chunks.done();
+}
+void packs::InForce::started() {
+    started_ = true;
+    world::start_tables.biomes = proto::gen::tag::biome::kRows;
 }
 
 }  // namespace server

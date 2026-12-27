@@ -95,4 +95,4 @@ BRAINS = {
 
 
 def emit(j) -> str:
-    return j.ids("kDuplicatesAllays", j.tag("item", "duplicates_allays"), "ItemTags.DUPLICATES_ALLAYS: what makes two of one that dances")
+    return j.set("kDuplicatesAllays", "item", "duplicates_allays", "ItemTags.DUPLICATES_ALLAYS: what makes two of one that dances")

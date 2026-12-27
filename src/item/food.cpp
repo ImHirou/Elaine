@@ -425,57 +425,28 @@ bool death_protection(const ItemStack& stack, ConsumeEffects& effects) {
     return false;
 }
 
-bool teleports_onto(u32 block) {
-    DCHECK(block < gf::kBlockWords * 64);
-    return (gf::kTeleportsOnto[block >> 6] >> (block & 63)) & 1;
-}
+bool teleports_onto(u32 block) { return base::among(gf::kTeleportsOnto, block); }
+bool keeps_consumers_off(u32 block) { return base::among(gf::kNoTeleportOf, block); }
 
-bool is_candle(u32 item) {
-    for (const u16 candle : gf::kCandles)
-        if (candle == item) return true;
-    return false;
-}
+bool is_candle(u32 item) { return base::among(gf::kCandles, item); }
 
 bool is_shulker_box(u32 item) {
     const u32 block = world::item_info(item).block;
     return block != proto::gen::kNoBlock && world::block_info(block).kind == proto::gen::block_kind::kShulkerBox;
 }
 
-bool is_axe(u32 item) {
-    for (const u16 axe : gf::kAxes)
-        if (axe == item) return true;
-    return false;
-}
+bool is_axe(u32 item) { return base::among(gf::kAxes, item); }
 
-bool is_washed_of_dye(u32 item) {
-    for (const u16 washed : gf::kWashed)
-        if (washed == item) return true;
-    return false;
-}
+bool is_washed_of_dye(u32 item) { return base::among(gf::kWashed, item); }
 
-bool is_beacon_payment(u32 item) {
-    for (const u16 paid : gf::kBeaconPayments)
-        if (paid == item) return true;
-    return false;
-}
+bool is_beacon_payment(u32 item) { return base::among(gf::kBeaconPayments, item); }
 
-bool is_bookshelf_book(u32 item) {
-    for (const u16 book : gf::kBookshelfBooks)
-        if (book == item) return true;
-    return false;
-}
+bool is_bookshelf_book(u32 item) { return base::among(gf::kBookshelfBooks, item); }
 
-bool is_cart_fuel(u32 item) {
-    for (const u16 fuel : gf::kFurnaceMinecartFuel)
-        if (fuel == item) return true;
-    return false;
-}
+bool leaves_a_furnace(u32 item) { return base::among(gf::kLeftInFurnaces, item); }
+bool is_cart_fuel(u32 item) { return base::among(gf::kFurnaceMinecartFuel, item); }
 
-bool is_lectern_book(u32 item) {
-    for (const u16 book : gf::kLecternBooks)
-        if (book == item) return true;
-    return false;
-}
+bool is_lectern_book(u32 item) { return base::among(gf::kLecternBooks, item); }
 
 u32 brewing_fuel(const ItemStack& stack) {
     if (stack.empty()) return 0;
@@ -518,11 +489,7 @@ bool compostable(const ItemStack& stack) {
     return gf::kCompostChance[stack.item()] != 0;
 }
 
-bool douses_campfires(u32 item) {
-    for (const u16 douser : gf::kDousers)
-        if (douser == item) return true;
-    return false;
-}
+bool douses_campfires(u32 item) { return base::among(gf::kDousers, item); }
 
 Song song_by_id(u32 id) { return {id, gf::kJukeboxSongs[id].ticks, gf::kJukeboxSongs[id].comparator}; }
 
@@ -548,10 +515,6 @@ bool instrument_of(const ItemStack& stack, Instrument& out) {
     return true;
 }
 
-bool is_note_block_top(u32 item) {
-    for (const u16 head : gf::kNoteTops)
-        if (head == item) return true;
-    return false;
-}
+bool is_note_block_top(u32 item) { return proto::gen::tag::has(gf::kNoteTops, item); }
 
 }  // namespace item

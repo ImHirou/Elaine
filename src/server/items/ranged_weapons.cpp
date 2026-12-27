@@ -32,9 +32,8 @@ namespace gp = proto::gen::physics;
 
 namespace {
 
-// ProjectileWeaponItem.ARROW_ONLY: "itemStack.is(ItemTags.ARROWS)" - an arrow, one with a potion, a spectral one: the items of
-// the kind.
-bool is_arrow(const ItemStack& stack) { return !stack.empty() && stack.info().kind == item_kind::kArrow; }
+// ProjectileWeaponItem.ARROW_ONLY
+bool is_arrow(const ItemStack& stack) { return !stack.empty() && gen::tag::has(gen::tag::item::kArrows, stack.item()); }
 
 bool is_rocket(const ItemStack& stack) { return !stack.empty() && stack.item() == gen::item::kFireworkRocket; }
 

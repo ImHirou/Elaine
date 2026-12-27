@@ -201,12 +201,11 @@ bool Game::same_owner(u32 row, u32 other) {
 }
 
 // Entity.considersEntityAsAlly: "isAlliedTo(other.getTeam())" - and AbstractIllager's, behind it: "if (other.is(EntityTypeTags.
-// ILLAGER_FRIENDS)) return getTeam() == null && other.getTeam() == null". (The friends are the types of its class: gen_mobs holds
-// them to that.)
+// ILLAGER_FRIENDS)) return getTeam() == null && other.getTeam() == null".
 bool Game::sides_with(u32 row, u32 other) const {
     if (same_team(row, other)) return true;
-    return listed(mobs::kIllagers, ents_.type[row]) && listed(mobs::kIllagers, ents_.type[other]) && team_of(row) == 0 &&
-           team_of(other) == 0;
+    return listed(mobs::kIllagers, ents_.type[row]) && base::among(mobs::kIllagerFriends, ents_.type[other]) &&
+           team_of(row) == 0 && team_of(other) == 0;
 }
 
 // ...and the classes that have one of their own: what is tame takes its owner's side and sides with whom that one sides

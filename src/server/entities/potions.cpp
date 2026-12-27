@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "server/blocks/lit.hpp"
 #include "server/game.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -74,21 +75,14 @@ void Game::extinguish(u32 row) {
 // AbstractThrownPotion.douseFire: a fire is out - broken, and drops nothing -, a candle and a campfire that burn are put out.
 void Game::douse_fire(u32 slot, BlockPos pos) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
-    const world::BlockInfo& info = world::block_info_of(state);
-    switch (info.kind) {
-        case block_kind::kFire:  // BlockTags.FIRE
-        case block_kind::kSoulFire: break_block(pos, false, kUpdateLimit, ents_.by_slot(slot)); break;
-        case block_kind::kCandle:
-        case block_kind::kCandleCake:
-            candle_blown(state, pos);
-            break;  // AbstractCandleBlock.isLit: extinguish(null, state, level, pos)
-        case block_kind::kCampfire:
-            if ((state - info.first_state) / props::campfire::kLitStride % 2 != 0) break;  // CampfireBlock.isLitCampfire
-            level_event(kLevelEventExtinguishFire, pos, 0);
-            game_event(events::kBlockChange, pos, shot_owner(slot));  // "CampfireBlock.douse(getOwner(), ..)"
-            set_block(pos, static_cast<BlockState>(state + props::campfire::kLitStride));
-            break;
-        default: break;
+    if (world::is(state, world::tag::block::kFire)) {
+        break_block(pos, false, kUpdateLimit, ents_.by_slot(slot));
+    } else if (lit::candle_is(state)) {  // "AbstractCandleBlock.extinguish(null, state, level, pos)"
+        extinguish_candle(state, pos);
+    } else if (lit::campfire_is(state)) {
+        level_event(kLevelEventExtinguishFire, pos, 0);
+        game_event(events::kBlockChange, pos, shot_owner(slot));  // "CampfireBlock.douse(getOwner(), ..)"
+        set_block(pos, lit::with(state, false));
     }
 }
 

@@ -168,6 +168,8 @@ class Dimension {
     void keep_adopted(bool on) { keep_adopted_ = on; }
     std::vector<Adopted>& adopted() { return adopted_; }
     void release_adopted();
+    // Behind a change of the tables of block states (StateTables): what the chunks that are here keep of them.
+    void follow_state_tables();
     // Chunks that began to tick, and chunks that stopped (a neighbour left), since the caller
     // last emptied the lists.
     std::vector<Chunk*>& ready() { return ready_; }

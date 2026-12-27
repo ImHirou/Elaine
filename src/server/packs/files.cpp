@@ -236,6 +236,11 @@ void PackFiles::list(std::string_view under, Allowance& may, std::vector<PackFil
         }
         return;
     }
+    if (texts_) {
+        for (u64 i = 0; i < texts_->size(); ++i)
+            if ((*texts_)[i].first.starts_with(under)) out.push_back({(*texts_)[i].first, i});
+        return;
+    }
     if (archive_ < 0) {
         // Each folder on the way there is one, and no link to one: what lies behind a link is not the pack's.
         for (usize end = under.find('/'); end != std::string_view::npos; end = under.find('/', end + 1)) {
@@ -261,7 +266,7 @@ void PackFiles::list(std::string_view under, Allowance& may, std::vector<PackFil
 }
 
 bool PackFiles::find(std::string_view path, PackFile& out) const {
-    if (own_) return false;  // (what is at its root is asked for so, and there is nothing)
+    if (own_ || texts_) return false;  // (what is at its root is asked for so, and there is nothing)
     if (archive_ < 0) {
         std::error_code ec;
         if (!fs::is_regular_file(fs::symlink_status(root_ + "/" + std::string(path), ec))) return false;
@@ -277,6 +282,7 @@ bool PackFiles::find(std::string_view path, PackFile& out) const {
 
 u64 PackFiles::length(const PackFile& file) const {
     if (archive_ >= 0) return file.packed;
+    if (texts_) return (*texts_)[file.at].second.size();
     std::error_code ec;
     const auto size = fs::file_size(root_ + "/" + file.path, ec);
     return ec ? 0 : static_cast<u64>(size);
@@ -301,6 +307,10 @@ bool PackFiles::read(const PackFile& file, Allowance& may, std::string& out, std
         if (!takes(text.size())) return false;
         std::copy(text.begin(), text.end(), out.begin());
         return true;
+    }
+    if (texts_) {
+        const std::string& text = (*texts_)[file.at].second;
+        return takes(text.size()) && (out = text, true);
     }
     if (archive_ < 0) {
         const base::File f = base::open_file((root_ + "/" + file.path).c_str(), base::kOpenRead);

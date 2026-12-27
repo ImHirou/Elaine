@@ -93,7 +93,7 @@ struct ClassCode<TraderVisitor> {
                 .value_or(at);
         BlockPos place{};
         if (!place_near(g, ref, kFar, place) || !has_room(g, place)) return false;
-        if (std::ranges::binary_search(mobs::trader::kNoneIn, g.biome_at(place.x, place.y, place.z))) return false;
+        if (base::among(mobs::trader::kNoneIn, g.biome_at(place.x, place.y, place.z))) return false;
         const u32 trader = g.spawn_type(gen::entity_type::kWanderingTrader, place, SpawnReason::kEvent);
         if (trader == kNone) return false;
         for (u32 i = 0; i < 2; ++i) bring_llama(g, trader);

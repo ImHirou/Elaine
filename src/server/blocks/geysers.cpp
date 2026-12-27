@@ -44,12 +44,6 @@ u32 geyser_state(BlockState s) { return (s - world::block_info_of(s).first_state
 BlockState with_geyser_state(BlockState s, u32 v) {
     return static_cast<BlockState>(s - geyser_state(s) * ps::kPotent_sulfur_stateStride + v * ps::kPotent_sulfur_stateStride);
 }
-bool tagged(std::span<const unsigned short> tag, BlockState s) {
-    const u32 block = world::block_of(s);
-    for (const unsigned short b : tag)
-        if (b == block) return true;
-    return false;
-}
 u32 water_block() { return world::block_of(static_cast<BlockState>(gen::block::kWater)); }
 
 // PotentSulfurBlockEntity.isGeyserPassableBlock: air, water, or what nothing collides with.
@@ -75,8 +69,8 @@ BlockState Game::potent_sulfur_state(BlockState state, BlockPos pos, bool& start
     const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
     const world::FluidState fluid = world::fluid_of(below);
     const bool source_if_fluid = fluid == 0 || world::fluid_source(fluid);  // isSourceIfFluid
-    if (tagged(gen::geyser::kContinuous, below) && source_if_fluid) return with_geyser_state(state, kContinuous);
-    if (tagged(gen::geyser::kPeriodic, below) && source_if_fluid) {
+    if (world::is(below, gen::geyser::kContinuous) && source_if_fluid) return with_geyser_state(state, kContinuous);
+    if (world::is(below, gen::geyser::kPeriodic) && source_if_fluid) {
         const u32 now = geyser_state(state);
         starts = now != kErupting && now != kDormant;
         return now == kErupting ? state : with_geyser_state(state, kDormant);
@@ -233,7 +227,7 @@ void Game::geyser_launch(BlockPos pos, BlockPos source) {
         // (A player goes up by its own client, which has the same geyser; what is thrown here is its velocity on the server,
         // which says how far it has fallen and what it is told by when something hits it there.)
         if (row < np && players_[row].flying) continue;
-        if (is_passenger(row) || entity_type::kInfo[ents_.type[row]].geyser_immune) continue;
+        if (is_passenger(row) || gen::tag::has(gen::tag::entity_type::kNotAffectedByGeysers, ents_.type[row])) continue;
         if (ents_.vy[row] < slower_than) {  // addDeltaMovement(new Vec3(0, 0.2f, 0))
             wake(slot);
             ents_.vy[row] = ents_.vy[row] + static_cast<double>(0.2f);

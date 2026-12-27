@@ -24,8 +24,7 @@ bool shorn_off(const ItemStack& stack);
 // ...equipSound, shearingSound. (A patch's is good for as long as somebody has the stack.)
 Sound equip_sound(const ItemStack& stack);
 Sound shearing_sound(const ItemStack& stack);
-// Equippable.canBeEquippedBy, of a stack whose patch sets the component: whether it is made for an entity of this type. Nothing:
-// the patch says nothing of it, and the item's own is asked (pickup::fits, which knows both).
-std::optional<bool> patched_wearer(const ItemStack& stack, u32 type);
+// Equippable.canBeEquippedBy, of a stack that is worn somewhere: whether it is made for an entity of this type.
+bool fits(const ItemStack& stack, u32 type);
 
 }  // namespace item

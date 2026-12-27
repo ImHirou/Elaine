@@ -26,6 +26,7 @@
 #include "item/combat.hpp"
 #include "item/components.hpp"
 #include "item/container.hpp"
+#include "item/equippable.hpp"
 #include "item/tool.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
@@ -70,16 +71,6 @@ bool can_replace_equal(const ItemStack& found, const ItemStack& current) {
 
 }  // namespace
 
-bool fits(const ItemStack& stack, u32 type) {
-    if (const std::optional<bool> says = item::patched_wearer(stack, type); UNLIKELY(says.has_value())) return *says;
-    if (LIKELY(!(stack.info().flags & world::item_flag::kEquipRestricted))) return true;
-    const auto* const row = std::lower_bound(std::begin(mobs::kWearers), std::end(mobs::kWearers), stack.item(),
-                                             [](const mobs::Wearers& w, u32 item) { return w.item < item; });
-    if (row == std::end(mobs::kWearers) || row->item != stack.item()) return false;
-    const unsigned short* const first = mobs::kTypes + row->first;
-    return std::find(first, first + row->count, static_cast<unsigned short>(type)) != first + row->count;
-}
-
 bool can_hold(mobs::ClassMask classes, const ItemStack& stack, bool young_rider) {
     // Zombie.canHoldItem: "itemStack.is(ItemTags.EGGS) && isBaby() && isPassenger() ? false : super.canHoldItem(itemStack)": what
     // the chicken it sits on lays it leaves lying.
@@ -98,14 +89,14 @@ bool wants(mobs::ClassMask classes, const ItemStack& stack, bool young_rider) {
     return can_hold(classes, stack, young_rider);
 }
 
-std::span<const unsigned short> preferred_weapons(mobs::ClassMask classes) {
+std::optional<gen::tag::Item> preferred_weapons(mobs::ClassMask classes) {
     // AbstractSkeleton: "return ItemTags.SKELETON_PREFERRED_WEAPONS"; WitherSkeleton: "return null".
     if (!(classes & mobs::kClassAbstractSkeleton) || (classes & mobs::kClassWitherSkeleton)) return {};
     return mobs::kSkeletonPreferredWeapons;
 }
 
 bool can_replace(const ItemStack& found, const ItemStack& current, u32 slot, const Bases& bases,
-                 std::span<const unsigned short> preferred) {
+                 std::optional<gen::tag::Item> preferred) {
     if (current.empty()) return true;
     // getApproximateAttributeWith: what the item's own modifiers make of the mob's base - not its enchantments', and not
     // what the mob has on beside it.
@@ -124,11 +115,8 @@ bool can_replace(const ItemStack& found, const ItemStack& current, u32 slot, con
         return can_replace_equal(found, current);
     }
     if (slot != eq::kMainhand) return false;
-    if (!preferred.empty()) {  // compareWeapons
-        const auto of = [&](const ItemStack& s) {
-            return std::find(preferred.begin(), preferred.end(), static_cast<unsigned short>(s.item())) != preferred.end();
-        };
-        const bool had = of(current), has = of(found);
+    if (preferred) {  // compareWeapons
+        const bool had = base::among(*preferred, current.item()), has = base::among(*preferred, found.item());
         if (had != has) return has;
     }
     if (differs(gen::attribute::kAttackDamage, bases.attack, better)) return better;
@@ -403,7 +391,7 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
     u32 where = found.equip_slot();
     if (where == item::kNoEquipSlot)
         where = eq::kMainhand;
-    else if (!can_use_slot(row, where) || !pickup::fits(found, ents_.type[row]))
+    else if (!can_use_slot(row, where) || !item::fits(found, ents_.type[row]))
         return 0;
     const auto its_own = hooks_of(ents_.type[row]).preferred_weapon;
     bool replaces = pickup::can_replace(found, equipment(row, where), where, bases,
@@ -478,7 +466,7 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         const bool mob = entity_type::kInfo[type].mob;
         if (mob && mobs::kMobOf[type] == mobs::kNoMob) return false;
         if (row < players_.size() && (players_[row].spectator() || players_[row].dead)) return false;
-        if (!can_use_slot(row, where) || !pickup::fits(stack, type) || !equipment(row, where).empty()) return false;
+        if (!can_use_slot(row, where) || !item::fits(stack, type) || !equipment(row, where).empty()) return false;
         if (!mob || (where == eq::kSaddle && wears_saddle(type))) return true;  // canDispenserEquipIntoSlot
         // AbstractHorse's: "(slot == BODY || slot == SADDLE) && isTamed() || super..."
         if (UNLIKELY(entity::is_horse(type)) && (where == eq::kSaddle || where == eq::kBody) &&

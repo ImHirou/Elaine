@@ -7,6 +7,7 @@
 #include "base/log.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/of_the_start.hpp"
+#include "server/packs/tag_tables.hpp"
 #include "server/packs/tags.hpp"
 
 namespace server::packs {
@@ -45,10 +46,15 @@ std::shared_ptr<const Library> read_library(const Resources* all, const Compilat
         read_kinds(Reading{*all, numbers, problems, lines, last, out->tags.get()}, *out);
         if (all->may().over()) return nullptr;
         broken = static_cast<u32>(problems.all().size());
+        for (const std::string& tag : out->tags ? missing_for_items(*out->tags) : std::vector<std::string>()) {
+            LOG_ERROR("Missing tag %s, which items have in their own components", tag.c_str());
+            ++broken;
+        }
         say(*out, base::now_ns() - began);
     }
     follow_tags(out->tags.get(), last, *out, all ? &all->may() : nullptr);
     if (all && all->may().over()) return nullptr;
+    out->tables = tables_of(out->tags.get(), last);
     if (last) out->parts = parts_of(*last, *out);
     return out;
 }

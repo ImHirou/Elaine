@@ -151,10 +151,6 @@ def _spawns_as(j) -> tuple[dict[tuple[bool, bool], list[int]], float, list[int]]
             asks.append((one["priority"], at, kind))
     if len(bright) != 1 or len(places) != 1:
         die(f"the cat variants ask for moons of {bright} and for structures of {places}: mobs/cats.py knows one of each")
-    in_tag = j.data.tags("worldgen/structure").get(places.pop())
-    structures = [s["name"] for s in worldgen.load(j.version, "structures")["structures"]]
-    if not in_tag or any(not isinstance(v, str) or v.startswith("#") for v in in_tag):
-        die(f"the structures in which cats are black are {in_tag}")
     out = {}
     for inside in (False, True):
         for moon in (False, True):
@@ -162,7 +158,7 @@ def _spawns_as(j) -> tuple[dict[tuple[bool, bool], list[int]], float, list[int]]
                      if kind is None or (kind == "minecraft:structure" and inside) or (kind == "minecraft:moon_brightness" and moon)]
             most = max(p for p, _ in holds)
             out[inside, moon] = [at for p, at in holds if p == most]
-    return out, bright.pop(), [structures.index(v.split(":", 1)[1]) for v in in_tag]
+    return out, bright.pop(), places.pop().split(":", 1)[1]
 
 
 def _gift(j) -> tuple[int, int, float]:
@@ -197,7 +193,7 @@ def emit(j) -> str:
         o.append(f"    {{{row}}},  // {name.split(':', 1)[1]}\n")
     o.append("};\n")
 
-    kinds, bright, places = _spawns_as(j)
+    kinds, bright, place = _spawns_as(j)
     most = max(map(len, kinds.values()))
     o.append("// Which cat one is made as (VariantUtils.selectVariantToSpawn): one of so many variants, by their ids - of one that stands in a\n"
              "// structure where cats are black, and of any other; each under a moon that is not as bright as kBrightMoon, and under one that is.\n"
@@ -206,14 +202,14 @@ def emit(j) -> str:
     for inside in (False, True):
         o.append("    {" + ", ".join(f"{{{len(kinds[inside, moon])}, {{{', '.join(map(str, kinds[inside, moon]))}}}}}" for moon in (False, True)) + "},\n")
     o.append(f"}};\ninline constexpr double kBrightMoon = {bright!r};\n")
-    o.append(j.ids("kBlackIn", places, "#cats_spawn_as_black: the structures, by their places in the registry (world::StructureBox::structure)"))
+    o.append(j.set("kBlackIn", "worldgen/structure", place))
 
     begins, ends, chance = _gift(j)
     o.append("// EnvironmentAttributes.CAT_WAKING_UP_GIFT_CHANCE: from the one tick of the day on, round its end, to the other - and nought else.\n"
              f"inline constexpr int kGiftFrom = {begins}, kGiftUntil = {ends};\ninline constexpr float kGiftChance = {j.cfloat32(chance)};\n")
-    o.append(j.ids("kNoTeleport", j.tag("block", "cat_does_not_teleport_to"), "#cat_does_not_teleport_to"))
-    o.append(j.ids("kLieOn", j.tag("block", "cats_can_lie_on"), "#cats_can_lie_on"))
-    o.append(j.ids("kSitOn", j.tag("block", "cats_can_sit_on"), "#cats_can_sit_on"))
-    o.append(j.ids("kBeds", j.tag("block", "beds"), "#beds"))
-    o.append(j.ids("kCollarDyes", j.tag("item", "cat_collar_dyes"), "#cat_collar_dyes"))
+    o.append(j.set("kNoTeleport", "block", "cat_does_not_teleport_to", "#cat_does_not_teleport_to"))
+    o.append(j.set("kLieOn", "block", "cats_can_lie_on", "#cats_can_lie_on"))
+    o.append(j.set("kSitOn", "block", "cats_can_sit_on", "#cats_can_sit_on"))
+    o.append(j.set("kBeds", "block", "beds", "#beds"))
+    o.append(j.set("kCollarDyes", "item", "cat_collar_dyes", "#cat_collar_dyes"))
     return "".join(o)

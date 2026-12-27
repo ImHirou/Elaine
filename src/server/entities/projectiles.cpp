@@ -380,7 +380,7 @@ void Game::spawned_of(u32 slot, const ItemStack& stack, u32 at) {
 bool Game::can_be_hit(u32 row) const {
     if (row < players_.size()) return !players_[row].spectator() && !dead_or_dying(row);
     const u32 type = ents_.type[row];
-    if (!entity_type::kInfo[type].pickable) return false;
+    if (!entity_type::pickable(type)) return false;
     if (!living(row)) return true;
     if (dead_or_dying(row)) return false;
     if (type != entity_type::kArmorStand) return true;
@@ -507,7 +507,7 @@ bool Game::shot_outside_owner(u32, u32 row, u32 owner, const double velocity[3])
     if (owner == kNone) return true;
     const world::Aabb way = reach_of(box_of(row), velocity);
     const auto touches = [&](u32 who) {
-        const bool pickable = who < players_.size() ? !players_[who].spectator() : entity_type::kInfo[ents_.type[who]].pickable;
+        const bool pickable = who < players_.size() ? !players_[who].spectator() : entity_type::pickable(ents_.type[who]);
         return pickable && world::intersects(way, box_of(who));
     };
     if (LIKELY(!ents_.mounted(owner))) return !touches(owner);
@@ -916,13 +916,15 @@ void Game::deflect_shot(u32 slot, const double (&power)[3]) {
 // breeze, heard as it does: Breeze.PROJECTILE_DEFLECTION - but no wind charge: Breeze.deflection, NONE of a WIND_CHARGE and a
 // BREEZE_WIND_CHARGE) sends it back once, and is not hit. True: it was that.
 bool Game::shot_deflected(u32 slot, u32 target) {
-    if (LIKELY(ents_.type[target] != entity_type::kBreeze)) return false;
+    if (LIKELY(!gen::tag::has(gen::tag::entity_type::kDeflectsProjectiles, ents_.type[target]))) return false;
     Shot& s = shots_[slot];
-    if (wind_charge_kind(s.kind)) return false;
+    const bool breeze = ents_.type[target] == entity_type::kBreeze;
+    if (breeze && wind_charge_kind(s.kind)) return false;
     const entity::Handle by = ents_.handle(target);
     if (s.deflected_by == by) return true;
-    entity_sound(ents_.slot[target], gen::sound::kEntityBreezeDeflect, gp::kEntity[entity_type::kBreeze].sound_source, 1.0f,
-                 1.0f);
+    if (breeze)  // (anybody else's is ProjectileDeflection.REVERSE, which nobody hears)
+        entity_sound(ents_.slot[target], gen::sound::kEntityBreezeDeflect, gp::kEntity[entity_type::kBreeze].sound_source, 1.0f,
+                     1.0f);
     deflect_shot(slot, 1.0);
     shots_[slot].deflected_by = by;
     return true;
@@ -1147,8 +1149,7 @@ bool Game::shot_may_interact(u32 slot, BlockPos pos) {
 bool Game::shot_may_break(u32 slot, BlockPos pos) {
     if (!projectiles_can_break_blocks_) return false;
     const u8 kind = shots_[slot].kind;
-    if (!arrow_kind(kind) && kind != kShotSnowball && kind != kShotEgg && !hurting_kind(kind) && kind != kShotRocket)
-        return false;
+    if (!gen::tag::has(gen::tag::entity_type::kImpactProjectiles, ents_.type[ents_.by_slot(slot)])) return false;
     const u32 owner = shot_owner(slot);
     if (owner == kNone ? default_mode_ != GameType::kAdventure
                        : owner < players_.size() && players_[owner].mode != GameType::kAdventure)

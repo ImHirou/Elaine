@@ -121,28 +121,27 @@ def emit(j) -> str:
     blocks = j.game["blocks"]
     out = ["// Bee.attractsBees: #bee_attractive - dry (`waterlogged`, where a block has that), and of a sunflower the upper half. And what\n"
            "// a bee that has nectar grows as it flies over: #bee_growables. By the blocks' numbers.\n",
-           j.ids("kAttractive", j.tag("block", "bee_attractive")), j.ids("kGrowables", j.tag("block", "bee_growables"))]
+           j.set("kAttractive", "block", "bee_attractive"), j.set("kGrowables", "block", "bee_growables")]
     sunflower = blocks["minecraft:sunflower"]
     half = sunflower["properties"]
     if [p["name"] for p in half] != ["half"] or half[0]["values"] != ["upper", "lower"]:
         die(f"mobs/bee.py: a sunflower has the properties {half}")
     out.append(f"inline constexpr unsigned short kSunflowerLower = {sunflower['first_state'] + half[0]['values'].index('lower') * half[0]['stride']};\n")
 
-    # The flowers that do something to a bee that is fed them: BEE_FOOD whose block says so.
+    # The flowers that do something to a bee that is fed them (#bee_food: the C++ has asked that by then).
     for cls, (_, _, line) in FLOWER_EFFECTS.items():
         if j.methods_of(BLOCK + cls).get("getBeeInteractionEffect") != [line]:
             die(f"mobs/bee.py: {cls}.getBeeInteractionEffect reads {j.methods_of(BLOCK + cls).get('getBeeInteractionEffect')}")
-    food = set(j.tag("item", "bee_food"))
     rows = []
     effects = j.static_regs["minecraft:mob_effect"]["entries"]
     for b in blocks.values():
         cls = next((c for c in b["class"] if c in FLOWER_EFFECTS), None)
-        if cls and b.get("item") and j.item_ids[b["item"]] in food:
+        if cls and b.get("item"):
             effect, ticks, _ = FLOWER_EFFECTS[cls]
             rows.append(f"{{{j.item_ids[b['item']]}, {effects['minecraft:' + effect]['protocol_id']}, {ticks}}}")
-    if len(rows) != 2:      # (a wither rose and an open eyeblossom; one that is shut is no food)
-        die(f"mobs/bee.py: {len(rows)} flowers of #bee_food do something to a bee")
-    out.append("// FlowerBlock.getBeeInteractionEffect of those a bee is fed: a wither rose, an open eyeblossom.\n"
+    if len(rows) != 3:
+        die(f"mobs/bee.py: {len(rows)} flowers do something to a bee")
+    out.append("// FlowerBlock.getBeeInteractionEffect: a wither rose, an eyeblossom (one that is shut is no food as the jar has it).\n"
                "struct FlowerEffect {\n    unsigned short item;\n    unsigned char effect;  // minecraft:mob_effect\n    unsigned char ticks;\n};\n"
                f"inline constexpr FlowerEffect kFlowerEffects[] = {{{', '.join(rows)}}};\n")
 

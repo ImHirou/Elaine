@@ -51,10 +51,7 @@ bool water(world::BlockState s) {
 }
 
 // TurtleEggBlock.isSand: "level.getBlockState(pos).is(BlockTags.SAND)"
-bool sand(world::BlockState s) {
-    return std::find(std::begin(gen::attached::kSand), std::end(gen::attached::kSand), world::block_of(s)) !=
-           std::end(gen::attached::kSand);
-}
+bool sand(world::BlockState s) { return world::is(s, gen::attached::kSand); }
 
 // Vec3i.closerToCenterThan(position(), distance)
 bool closer(BlockPos to, double x, double y, double z, double distance) {

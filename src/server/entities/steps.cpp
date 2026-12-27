@@ -42,15 +42,6 @@ namespace gp = proto::gen::physics;
 namespace mobs = proto::gen::mobs;
 namespace steps = proto::gen::steps;
 
-namespace {
-
-template <usize N>
-bool one_of(const unsigned short (&ids)[N], u32 id) {
-    return std::find(std::begin(ids), std::end(ids), id) != std::end(ids);
-}
-
-}  // namespace
-
 // What a move did that is a game event (Body::happened), posted where it is now, and taken: Entity.checkFallDamage ("gameEvent(
 // HIT_GROUND, position, Context.of(this, <the state it stands on>))"), restituteMovementAfterCollisions, processFlappingMovement.
 void Game::tell_move(u32 row, phys::Body& b) {
@@ -122,7 +113,7 @@ void Game::play_step(u32 row, phys::Body& b) {
     const bool unheard = (cold && (cold->bits & entity::cold::kSilent)) ||
                          (loud <= kNearVolume && LIKELY(!may_be_far) && players_near(chunk_of(x), chunk_of(z)).players.empty());
     const u32 id = world::block_of(b.step_on);
-    const bool rings = !stroke && one_of(steps::kCrystal, id);
+    const bool rings = !stroke && base::among(steps::kCrystal, id);
     if (unheard && LIKELY(!rings)) return;
     const auto play = [&](u32 sound, float volume, float pitch) {
         if (!unheard) play_sound_near(sound, sound_source(row), x, y, z, volume, pitch);
@@ -148,7 +139,7 @@ void Game::play_step(u32 row, phys::Body& b) {
             u32 sound = how.sound;
             if (const mobs::SoundSet* set = how.set ? sound_set(row) : nullptr; set && set->step != mobs::kNoSound)
                 sound = set->step;
-            else if ((how.when == steps::kYoung && young) || (how.when == steps::kOnSand && one_of(steps::kCamelSand, id)) ||
+            else if ((how.when == steps::kYoung && young) || (how.when == steps::kOnSand && base::among(steps::kCamelSand, id)) ||
                      (how.when == steps::kInLava && !b.first_tick && b.lava_height > 0))
                 sound = how.other;
             else if (UNLIKELY(how.when == steps::kGreen))
@@ -175,7 +166,9 @@ void Game::play_step(u32 row, phys::Body& b) {
                 }
                 break;
             }
-            const u32 sound = one_of(steps::kHorseWood, type.place_sound) ? steps::kHorseStepWood : young ? how.other : how.sound;
+            const u32 sound = std::ranges::contains(steps::kHorseWood, type.place_sound) ? steps::kHorseStepWood
+                              : young                                                    ? how.other
+                                                                                         : how.sound;
             play(sound, type.sound_volume * how.volume, type.sound_pitch);
             break;
         }
@@ -210,7 +203,7 @@ void Game::play_player_step(u32 pi, phys::Body& b) {
     // Who walks alone is on the list by itself, and that is all there is to it. (Amethyst counts all the same.)
     const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;
     const bool unheard = near.empty() || (near.size() == 1 && near[0] == pi);
-    const bool rings = heard != phys::kHeardSwim && one_of(steps::kCrystal, world::block_of(b.step_on));
+    const bool rings = heard != phys::kHeardSwim && base::among(steps::kCrystal, world::block_of(b.step_on));
     if (unheard ? LIKELY(!rings) : !may_be_heard(pi)) return;
     const auto play = [&](u32 sound, float volume, float pitch) {
         if (!unheard) play_sound_near(sound, gp::kEntity[entity_type::kPlayer].sound_source, x, y, z, volume, pitch, pi);
@@ -226,8 +219,8 @@ void Game::play_player_step(u32 pi, phys::Body& b) {
         // the block under it.
         const BlockState above = world_.block(b.step_at[0], b.step_at[1] + 1, b.step_at[2]);
         const u32 on = world::block_of(above);
-        const bool both = one_of(steps::kCombinationStep, on);
-        const world::BlockInfo& first = both || one_of(steps::kInsideStep, on) ? world::block_info_of(above) : block;
+        const bool both = base::among(steps::kCombinationStep, on);
+        const world::BlockInfo& first = both || base::among(steps::kInsideStep, on) ? world::block_info_of(above) : block;
         play(first.step_sound, first.sound_volume * how.volume, first.sound_pitch);
         if (both) muffled();
     }

@@ -33,10 +33,10 @@
 #include <cmath>
 
 #include "item/codec.hpp"
+#include "item/equippable.hpp"
 #include "server/blocks/enchanting.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/mobs/goals.hpp"
-#include "server/mobs/pickup.hpp"
 #include "server/packs/enchantment_provider.hpp"
 #include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
@@ -110,12 +110,7 @@ const Meal* meal_of(u32 type, u32 item) {
 }
 
 // Animal.isFood, of its class's tag.
-bool is_food(u32 type, const ItemStack& stack) {
-    const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[type]];
-    for (u32 i = 0; i < mob.food_count; ++i)
-        if (mobs::kItems[mob.food + i] == stack.item()) return true;
-    return false;
-}
+bool is_food(u32 type, const ItemStack& stack) { return mobs::wants(mobs::kMobs[mobs::kMobOf[type]].food, stack.item()); }
 
 // getMaxTemper
 constexpr i32 max_temper(u32 type) { return entity::is_llama(type) ? 30 : 100; }
@@ -607,7 +602,7 @@ Game::Used Game::horse_interact(u32 pi, u32 row, u32 hand) {
         // "itemStack.interactLivingEntity(player, this, hand)": a saddle goes on (server/mobs/pickup.cpp)
         if (const Used used = equip_on_target(pi, row, hand); used != Used::kPass) return used;
         // "if (isEquippableInSlot(itemStack, BODY) && !isWearingBodyArmor())"
-        if (held.equip_slot() == equip::kBody && can_use_slot(row, equip::kBody) && pickup::fits(held, type) &&
+        if (held.equip_slot() == equip::kBody && can_use_slot(row, equip::kBody) && item::fits(held, type) &&
             !wears_rightly(row, equip::kBody)) {
             equip_in_world(row, equip::kBody, held.with_count(1));  // equipBodyArmor: "consumeAndReturn(1, player)"
             ents_.make_cold(ents_.by_slot(slot)).drop_chance[equip::kBody] = kGuaranteedDrop;

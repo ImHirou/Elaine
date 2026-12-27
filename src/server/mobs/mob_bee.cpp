@@ -88,16 +88,9 @@ bool closer(const ai::Self& self, BlockPos to, double than) {
 }
 constexpr bool same(BlockPos a, BlockPos b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 
-constexpr auto kAttractiveBits = [] {
-    constexpr usize kMost = *std::max_element(std::begin(bee::kAttractive), std::end(bee::kAttractive));
-    std::array<u64, kMost / 64 + 1> bits{};
-    for (const unsigned short block : bee::kAttractive) bits[block / 64] |= u64{1} << (block % 64);
-    return bits;
-}();
 // Bee.attractsBees: #bee_attractive, dry, and of a sunflower the upper half.
 bool attracts(BlockState s) {
-    const u32 block = world::block_of(s);
-    if (LIKELY(block / 64 >= kAttractiveBits.size() || !(kAttractiveBits[block / 64] >> (block % 64) & 1))) return false;
+    if (LIKELY(!world::is(s, bee::kAttractive))) return false;
     return s != bee::kSunflowerLower && !world::holds_water(s);  // ("getValueOrElse(WATERLOGGED, false)")
 }
 // LevelChunkSection.maybeHas: whether a section's palette has one.
@@ -302,7 +295,7 @@ struct ClassCode<Bee> {
         BeeOwn& o = own_of(t);
         o.next_hive_search = kLocatesAgain;
         std::vector<world::poi::Record> hives;
-        t.g.poi_.find_all_closest_first(world::poi::tag::kBeeHome, block_position(t.self), kHiveSearch,
+        t.g.poi_.find_all_closest_first(world::poi::hive_types(), block_position(t.self), kHiveSearch,
                                         world::poi::Occupancy::kAny, hives, [&](BlockPos pos) {  // doesHiveHaveSpace
                                             const Hive* h = t.g.hive_at(pos);
                                             return h && h->bees.size() != 3;
@@ -325,7 +318,7 @@ struct ClassCode<Bee> {
         if (const ai::Path* p = t.mind.nav.path; p && same(p->target, o.hive) && p->reached && p->done()) return false;
         // "level().getBlockState(hivePos).is(BlockTags.BEEHIVES)"
         return UNLIKELY(!t.g.world_.find(o.hive.x >> 4, o.hive.z >> 4)) ||
-               world::block_info_of(t.g.world_.block(o.hive.x, o.hive.y, o.hive.z)).kind == block_kind::kBeehive;
+               world::is(t.g.world_.block(o.hive.x, o.hive.y, o.hive.z), world::tag::block::kBeehives);
     }
     static void go_to_hive_start(T& t, const Row&, void* state) {
         own_of(t).to_hive_ticks = 0, static_cast<ToHiveState*>(state)->stuck = 0;
@@ -402,8 +395,7 @@ struct ClassCode<Bee> {
             BlockPos below = block_position(t.self);
             below.y -= i;
             const BlockState state = g.world_.block(below.x, below.y, below.z);
-            const u32 block = world::block_of(state);
-            if (std::find(std::begin(bee::kGrowables), std::end(bee::kGrowables), block) == std::end(bee::kGrowables)) continue;
+            if (!world::is(state, bee::kGrowables)) continue;
             const world::BlockInfo& info = world::block_info_of(state);
             const u32 age = state - info.first_state;
             BlockState grown = state;
@@ -723,7 +715,7 @@ struct ClassCode<Bee> {
     static bool interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used) {
         const Inventory& inv = g.players_[pi].menu.inv;
         const item::ItemStack& held = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
-        if (held.empty()) return false;
+        if (held.empty() || !is_food(mobs::kMobs[mobs::kMobOf[g.ents_.type[row]]], held.item())) return false;
         for (const bee::FlowerEffect& f : bee::kFlowerEffects) {
             if (f.item != held.item()) continue;
             const u32 slot = g.ents_.slot[row];

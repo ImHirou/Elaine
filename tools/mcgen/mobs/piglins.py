@@ -306,12 +306,12 @@ BRAINS = {
 
 
 def emit(j) -> str:
-    out = [j.ids("kLoved", j.tag("item", "piglin_loved"), "#piglin_loved: what it admires (PiglinAi.isLovedItem)"),
-           j.ids("kFood", j.tag("item", "piglin_food"), "#piglin_food (PiglinAi.isFood)"),
-           j.ids("kPreferredWeapons", j.tag("item", "piglin_preferred_weapons"), "#piglin_preferred_weapons (Piglin.getPreferredWeaponType)"),
-           j.ids("kSafeArmor", j.tag("item", "piglin_safe_armor"), "#piglin_safe_armor: who wears a piece of it is let be (PiglinAi.isWearingSafeArmor)"),
-           j.ids("kIgnoredByBabies", j.tag("item", "ignored_by_piglin_babies"), "#ignored_by_piglin_babies"),
-           j.ids("kRepellentItems", j.tag("item", "piglin_repellents"), "#piglin_repellents, of items: it takes none of them up"),
-           j.ids("kRepellents", j.tag("block", "piglin_repellents"), "#piglin_repellents, of blocks: it keeps away from them (PiglinSpecificSensor)"),
-           j.ids("kGuarded", j.tag("block", "guarded_by_piglins"), "#guarded_by_piglins: whoever breaks one angers those about (Block.playerWillDestroy)")]
+    out = [j.set("kLoved", "item", "piglin_loved", "#piglin_loved: what it admires (PiglinAi.isLovedItem)"),
+           j.set("kFood", "item", "piglin_food", "#piglin_food (PiglinAi.isFood)"),
+           j.set("kPreferredWeapons", "item", "piglin_preferred_weapons", "#piglin_preferred_weapons (Piglin.getPreferredWeaponType)"),
+           j.set("kSafeArmor", "item", "piglin_safe_armor", "#piglin_safe_armor: who wears a piece of it is let be (PiglinAi.isWearingSafeArmor)"),
+           j.set("kIgnoredByBabies", "item", "ignored_by_piglin_babies", "#ignored_by_piglin_babies"),
+           j.set("kRepellentItems", "item", "piglin_repellents", "#piglin_repellents, of items: it takes none of them up"),
+           j.set("kRepellents", "block", "piglin_repellents", "#piglin_repellents, of blocks: it keeps away from them (PiglinSpecificSensor)"),
+           j.set("kGuarded", "block", "guarded_by_piglins", "#guarded_by_piglins: whoever breaks one angers those about (Block.playerWillDestroy)")]
     return "\n".join(out)

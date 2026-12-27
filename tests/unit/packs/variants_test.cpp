@@ -66,13 +66,12 @@ std::vector<u32> of_the_tables(entity::VariantsOf kind, u32 at, double moon, boo
     switch (kind) {
         case entity::kCowVariants:
         case entity::kPigVariants:
-        case entity::kChickenVariants: return {mobs::kVariantOf[mobs::kClimate[at]]};
-        case entity::kFrogVariants: return {mobs::kFrogVariantOf[at]};
+        case entity::kChickenVariants: return {mobs::kVariantOf[mobs::climate_of(at)]};
+        case entity::kFrogVariants: return {mobs::frog_of(at)};
         case entity::kWolfVariants: return {mobs::wolf::kVariantOf[at]};
         case entity::kNautilusVariants:
-            return {std::ranges::find(mobs::nautiluses::kCoralBiomes, at) != std::end(mobs::nautiluses::kCoralBiomes)
-                        ? reg::zombie_nautilus_variant::kWarm
-                        : reg::zombie_nautilus_variant::kTemperate};
+            return {base::among(mobs::nautiluses::kCoralBiomes, at) ? reg::zombie_nautilus_variant::kWarm
+                                                                    : reg::zombie_nautilus_variant::kTemperate};
         case entity::kCatVariants: {
             const mobs::cats::Kinds& of = mobs::cats::kKinds[hut][moon >= mobs::cats::kBrightMoon];
             return {of.ids, of.ids + of.count};

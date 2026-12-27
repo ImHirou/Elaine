@@ -1131,8 +1131,7 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
     // before; here it is what the cell is.)
     Box water{{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}};
     return clip_impl(w, from, to, [&](BlockState s, i32 x, i32 y, i32 z) {
-        if (physics::kMaterials[physics::kState[s] >> physics::kMaterialShift].flags & physics::kFallResetting)
-            return std::span<const Box>(kFullBlock, 1u);
+        if (physics::kTagged[s] & physics::kFallResetting) return std::span<const Box>(kFullBlock, 1u);
         if (UNLIKELY(portals != FallsThrough::kPortals) && portal(s)) return std::span<const Box>(kFullBlock, 1u);
         if (!holds_water(s)) return std::span<const Box>();
         water.max[1] = static_cast<double>(fluid_height(w, fluid_of(s), x, y, z));
@@ -1143,11 +1142,7 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
 // ---------------------------------------------------------------------------- explosions
 
 // WitherBoss.canDestroy: "!state.isAir() && !state.is(BlockTags.WITHER_IMMUNE)".
-bool wither_breaks(BlockState state) {
-    if (is_air(state)) return false;
-    const auto& immune = proto::gen::attached::kWitherImmune;
-    return std::find(std::begin(immune), std::end(immune), block_of(state)) == std::end(immune);
-}
+bool wither_breaks(BlockState state) { return !is_air(state) && !is(state, proto::gen::attached::kWitherImmune); }
 
 u64 blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
                     BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule, std::span<const u64> immune) {
@@ -1213,7 +1208,7 @@ u64 blast_positions(const Dimension& w, double x, double y, double z, float radi
                                 state == kAir || is_air(state) ? kNoResistance : block_info_of(state).explosion_resistance;
                             // "block.is(immuneBlocks) ? Optional.of(3600000.0f) : Optional.empty()"
                             if (rule == BlastRule::kWind)
-                                resistance = (block_info_of(state).flags & block_flag::kWindProof) ? 3600000.0f : kNoResistance;
+                                resistance = is(state, tag::block::kBlocksWindChargeExplosions) ? 3600000.0f : kNoResistance;
                             else if (UNLIKELY(rule == BlastRule::kListed))
                                 resistance = block_of(state) >> 6 < immune.size() &&
                                                      (immune[block_of(state) >> 6] >> (block_of(state) & 63) & 1)

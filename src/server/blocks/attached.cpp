@@ -39,14 +39,6 @@ namespace {
 BlockPos step(BlockPos p, u32 dir) { return {p.x + world::kStepX[dir], p.y + world::kStepY[dir], p.z + world::kStepZ[dir]}; }
 constexpr u8 kHorizontal[4] = {world::kNorth, world::kEast, world::kSouth, world::kWest};  // Direction.Plane.HORIZONTAL
 
-template <usize N>
-bool one_of(const unsigned short (&blocks)[N], BlockState state) {
-    const u32 block = world::block_of(state);
-    for (const unsigned short b : blocks)
-        if (b == block) return true;
-    return false;
-}
-
 // ---- MultifaceBlock: down, east, north, south, up, waterlogged, west - a face that is there is `true`.
 constexpr u32 kFaceStride[6] = {props::multiface::kDownStride,  props::multiface::kUpStride,   props::multiface::kNorthStride,
                                 props::multiface::kSouthStride, props::multiface::kWestStride, props::multiface::kEastStride};
@@ -104,13 +96,15 @@ bool Game::attached_survives(BlockState state, const BlockInfo& info, BlockPos p
             return face_sturdy_at(step(pos, world::opposite(facing)), facing);
         }
         case block_kind::kLilyPad:
-            // LilyPadBlock.mayPlaceOn: on a source of water, or on ice - with nothing wet in its own place
+            // LilyPadBlock.mayPlaceOn: on a source of water, or on ice (#supports_lily_pad, of both) - with nothing wet in its
+            // own place
             // ("fluidAbove.is(Fluids.EMPTY)": the block over the one it lies on).
-            return (world::holds_water_source(below) || one_of(gen::attached::kLilyPadBlocks, below)) &&
+            return (world::fluid_is(below, world::tag::fluid::kSupportsLilyPad) ||
+                    world::is(below, gen::attached::kLilyPadBlocks)) &&
                    !world::fluid_of(state_for_client(pos));
         case block_kind::kSnowLayer:
-            if (one_of(gen::attached::kNoSnowLayer, below)) return false;
-            if (one_of(gen::attached::kSnowLayerOverride, below)) return true;
+            if (world::is(below, gen::attached::kNoSnowLayer)) return false;
+            if (world::is(below, gen::attached::kSnowLayerOverride)) return true;
             // "Block.isFaceFull(belowState.getCollisionShape(level, pos.below()), UP) || eight layers of itself"
             return world::collision_face_full(below, world::kUp) ||
                    (world::block_of(below) == world::block_of(state) && below - info.first_state == 7);

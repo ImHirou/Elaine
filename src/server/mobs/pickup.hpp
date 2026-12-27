@@ -16,17 +16,13 @@
 
 namespace server::pickup {
 
-// Equippable.canBeEquippedBy: whether what a stack with an equip slot is fits an entity of this type - its
-// allowed_entities where it names any (gen::mobs::kWearers), everybody where it does not.
-bool fits(const item::ItemStack& stack, u32 type);
-
 // Mob.wantsToPickUp of a type of these classes ("return canHoldItem(itemStack)", and what its classes say instead):
 // asked before anything else of a stack that lies by it. `young_rider`: isBaby() && isPassenger().
 bool wants(proto::gen::mobs::ClassMask classes, const item::ItemStack& stack, bool young_rider = false);
 // Mob.canHoldItem ("return true", and what its classes say): asked again of what it would take.
 bool can_hold(proto::gen::mobs::ClassMask classes, const item::ItemStack& stack, bool young_rider = false);
 // Mob.getPreferredWeaponType: the items of the tag, by id; none where it is null.
-std::span<const unsigned short> preferred_weapons(proto::gen::mobs::ClassMask classes);
+std::optional<proto::gen::tag::Item> preferred_weapons(proto::gen::mobs::ClassMask classes);
 
 // What a stack is weighed over: LivingEntity.getAttributeBaseValue of the three attributes a mob compares by, 0 of
 // one it has not ("getAttributes().hasAttribute(attribute) ? getAttributeBaseValue(attribute) : 0.0").
@@ -35,7 +31,7 @@ struct Bases {
 };
 // Mob.canReplaceCurrentItem(found, current, slot): whether it would rather have what it found there than what is.
 bool can_replace(const item::ItemStack& found, const item::ItemStack& current, u32 slot, const Bases& bases,
-                 std::span<const unsigned short> preferred);
+                 std::optional<proto::gen::tag::Item> preferred);
 
 // DropChances.PRESERVE_ITEM_DROP_CHANCE: what a slot's becomes with Mob.setGuaranteedDrop - it falls, and as whole as it is.
 inline constexpr float kGuaranteedDrop = 2.0f;

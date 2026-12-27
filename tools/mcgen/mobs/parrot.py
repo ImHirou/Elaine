@@ -106,6 +106,6 @@ inline constexpr unsigned short kImitates[{len(table)}] = {{
 {rows}}};
 """
             + j.ids("kImitated", sorted(said), "...the types it can do: one of them, now and then, it does with nobody about (getAmbient)")
-            + j.ids("kFood", j.tag("item", "parrot_food"), "ItemTags.PARROT_FOOD: what tames it")
-            + j.ids("kPoisonousFood", j.tag("item", "parrot_poisonous_food"), "ItemTags.PARROT_POISONOUS_FOOD: what kills it")
-            + j.ids("kLogs", j.tag("block", "logs"), "BlockTags.LOGS, by block id, sorted"))
+            + j.set("kFood", "item", "parrot_food", "ItemTags.PARROT_FOOD: what tames it")
+            + j.set("kPoisonousFood", "item", "parrot_poisonous_food", "ItemTags.PARROT_POISONOUS_FOOD: what kills it")
+            + j.set("kLogs", "block", "logs", "BlockTags.LOGS, by block id, sorted"))

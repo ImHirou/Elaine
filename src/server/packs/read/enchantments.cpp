@@ -34,14 +34,17 @@ namespace loot = proto::gen::loot;
 constexpr u16 kNoSet = 0xffff;
 
 // The lists that rows name by their place (loot::kItemSets, kSetItems): the jar's, and behind them those it has not. One that is
-// there already is that one: the jar's enchantments have the sets that the generator gave them.
+// there already is that one. What a tag holds is no such list where the program has a set for the tag (loot::kTagSet); where it
+// has none - a pack's own - it has a list to itself, which is another when the tag holds something else (tag_tables.cpp).
 struct Sets {
     Allowance& may;
+    std::vector<SetOfTag>& named;
+    std::map<std::string, u16> of_tags;
     std::vector<loot::ItemSet> sets{std::begin(loot::jar::kItemSets), std::end(loot::jar::kItemSets)};
     std::vector<u16> members{std::begin(loot::jar::kSetItems), std::end(loot::jar::kSetItems)};
     std::map<std::vector<u16>, u16> known;
 
-    explicit Sets(Allowance& of) : may(of) {
+    Sets(Allowance& of, std::vector<SetOfTag>& by_name) : may(of), named(by_name) {
         for (u32 i = 0; i < sets.size(); ++i) {
             const auto first = members.begin() + sets[i].first;
             known.emplace(std::vector<u16>(first, first + sets[i].n), static_cast<u16>(i));
@@ -53,11 +56,31 @@ struct Sets {
         std::ranges::sort(its);
         its.erase(std::ranges::unique(its).begin(), its.end());
         if (const auto at = known.find(its); at != known.end()) return at->second;
-        if (sets.size() == kNoSet || !may.keep(its.size() * 2 * sizeof(u16))) return kNoSet;
+        if (sets.size() == loot::kTagSet || !may.keep(its.size() * 2 * sizeof(u16))) return kNoSet;
+        const u16 place = add(its);
+        known.emplace(std::move(its), place);
+        return place;
+    }
+    // ...of what a holder set says: `tag` is its name, or "".
+    template <usize N>
+    u16 of(const std::vector<u32>& numbers, std::string_view registry, const std::string& tag, const std::string_view (&own)[N]) {
+        if (tag.empty()) return of(numbers);
+        if (const auto at = std::ranges::find(own, tag); at != std::end(own))
+            return static_cast<u16>(loot::kTagSet | static_cast<u16>(at - own));
+        const auto [at, fresh] = of_tags.try_emplace(std::string(registry) + "/" + tag, kNoSet);
+        if (!fresh) return at->second;
+        std::vector<u16> its(numbers.begin(), numbers.end());
+        std::ranges::sort(its);
+        if (sets.size() == loot::kTagSet || !may.keep(its.size() * sizeof(u16) + sizeof(SetOfTag))) return kNoSet;
+        named.push_back({static_cast<u32>(sets.size()), "minecraft:" + std::string(registry), tag});
+        return at->second = add(its);
+    }
+
+  private:
+    u16 add(const std::vector<u16>& its) {
         const u16 place = static_cast<u16>(sets.size());
         sets.push_back({static_cast<u32>(members.size()), static_cast<u16>(its.size())});
         members.insert(members.end(), its.begin(), its.end());
-        known.emplace(std::move(its), place);
         return place;
     }
 };
@@ -90,7 +113,8 @@ void read_enchantments(const Reading& r, Once& out) {
     constexpr std::string_view kFolder = "enchantment";
     if (!r.wants(kFolder)) return;
     const Numbers::Of& all = r.numbers.of(kFolder);
-    Sets sets(r.files.may());
+    out.start.sets.clear();
+    Sets sets(r.files.may(), out.start.sets);
     // (One whose file is wrong goes on nothing, and is in the way of nothing.)
     std::vector<loot::Enchantment> rows =
         r.rows<loot::Enchantment>(kFolder, loot::jar::kEnchantments, {1, 1, 0, 0, 0, 0, sets.of({}), kNoSet, kNoSet, 0});
@@ -106,9 +130,18 @@ void read_enchantments(const Reading& r, Once& out) {
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Record its(r, e, why);
         its.shown_text("description");
-        const u16 supported = sets.of(its.entries("supported_items", "item")),
-                  primary = its.has("primary_items") ? sets.of(its.entries("primary_items", "item")) : kNoSet;
-        const std::vector<u32> others = its.entries_or_none("exclusive_set", "enchantment");
+        std::string named;
+        const auto items = [&](std::string_view key) {
+            named.clear();
+            const std::vector<u32> of = its.entries(key, "item", &named);
+            return sets.of(of, "item", named, proto::gen::tag::item::kNames);
+        };
+        const u16 supported = items("supported_items"), primary = its.has("primary_items") ? items("primary_items") : kNoSet;
+        named.clear();
+        const std::vector<u32> others = its.entries_or_none("exclusive_set", "enchantment", &named);
+        const u16 bars = others.empty() && named.empty()
+                             ? kNoSet
+                             : sets.of(others, "enchantment", named, proto::gen::tag::enchantment::kNames);
         const i32 weight = its.whole("weight", 1, 1024), max_level = its.whole("max_level", 1, 255);
         const Cost min = cost(its, "min_cost"), max = cost(its, "max_cost");
         const i32 anvil = its.whole("anvil_cost", 0);
@@ -126,7 +159,7 @@ void read_enchantments(const Reading& r, Once& out) {
                         max.per,
                         supported,
                         primary,
-                        others.empty() ? kNoSet : sets.of(others),
+                        bars,
                         anvil};
         worn[number] = bits;
         least[number] = {min.base, min.per};

@@ -26,8 +26,8 @@
 
 namespace world::poi {
 
-// The types by name (kHome, kMeeting, ...), kMaxTickets, kValidRange, kNames; tag::kVillage, tag::kAcquirableJobSite,
-// tag::kBeeHome; kHeldJobSite and kAcquirableJobSite by a villager's profession.
+// The types by name (kHome, kMeeting, ...), kMaxTickets, kValidRange, kNames; village_types(), job_site_types(), hive_types():
+// what those tags have; kHeldJobSite and kAcquirableJobSite by a villager's profession.
 using namespace proto::gen::poi;
 using proto::BlockPos;
 
@@ -36,8 +36,8 @@ using Types = u32;
 constexpr Types only(u32 type) { return 1u << type; }
 inline constexpr Types kAllTypes = (1u << kCount) - 1;
 inline constexpr u32 kNoType = 0xFF;
-// The type of that name - "minecraft:home" -, or what a tag of that name has; 0: there is none.
-Types types_named(std::string_view id, bool tag);
+// The type of that name - "minecraft:home" -, or what a tag of that name has; nothing: there is none.
+std::optional<Types> types_named(std::string_view id, bool tag);
 // PoiTypes.forState: the type a block is, kNoType for nearly all.
 ALWAYS_INLINE u32 type_of(BlockState s) { return kOfState[s] ? kOfState[s] - 1u : kNoType; }
 

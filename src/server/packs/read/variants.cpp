@@ -130,7 +130,7 @@ void read_variants(const Reading& r, Once& out) {
         std::ranges::stable_sort(choice->selectors, std::ranges::greater{}, &Selector::priority);
         out.rows.point(entity::variant_choice[kind.kind], std::shared_ptr<const VariantChoice>(std::move(choice)));
     }
-    if (std::ranges::any_of(asked, [](u64 word) { return word != 0; }))
+    if (!out.again && std::ranges::any_of(asked, [](u64 word) { return word != 0; }))
         out.rows.point(worldgen::structures_asked, std::make_shared<const std::vector<u64>>(std::move(asked)));
 }
 
