@@ -107,7 +107,7 @@ class JigsawTables:
             else:
                 die(f"gen_jigsaw: {name} starts at the height {height}: src/worldgen/jigsaw.cpp knows a number and a range of numbers")
             far = own["max_distance_from_center"]
-            horizontal, vertical = (far, far) if isinstance(far, int) else (far["horizontal"], far.get("vertical", far["horizontal"]))
+            horizontal, vertical = (far, far) if isinstance(far, int) else (far["horizontal"], far.get("vertical", 4064))   # (DimensionType.Y_SIZE)
             pad = own.get("dimension_padding", 0)
             bottom, top = (pad, pad) if isinstance(pad, int) else (pad.get("bottom", 0), pad.get("top", 0))
             heightmap = own.get("project_start_to_heightmap")
@@ -293,6 +293,7 @@ struct Pool {{
 }};
 // A JigsawStructure. start_jigsaw: tpl::kNames, or 0xFFFF for none (0xFFFE: a name no jigsaw has).
 // heightmap: the bit of the one its start is projected to, 0 for none.
+// `height`, where it is not 0: feature::kHeights[height - 1] says how high it starts, and not start_low, start_high.
 struct Structure {{
     u16 start_pool;
     u16 start_jigsaw;
@@ -304,11 +305,12 @@ struct Structure {{
     i32 pad_bottom, pad_top;           // DimensionPadding
     bool waterlog;                     // LiquidSettings.APPLY_WATERLOGGING
     u16 aliases, alias_count;          // kAliases: its PoolAliasBindings, in their order
+    u16 height = 0;
 }};
 // A PoolAliasBinding: a name a jigsaw may say for a pool - a word of tpl::kNames, 0xFFFE if no jigsaw
 // says it - and the pool it stands for in one structure. kDirect: kPools[first]. kRandom: one of
 // kAliasEntries[first .. first + count), drawn by weight, whose `a` is the pool. kRandomGroup: one
-// such entry drawn, which is a group of bindings - kAliasGroups[a .. a + n) - all of which hold.
+// such entry drawn, which is a group of bindings - kAliasGroups[a .. a + n), groups among them - all of which hold.
 enum class AliasKind : u8 {{ kDirect, kRandom, kRandomGroup }};
 struct Alias {{
     AliasKind kind;

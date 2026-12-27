@@ -43,13 +43,21 @@ struct TemplateSettings {
     // The place the template's structure refers to (StructureStart.placeInChunk: the middle of its first
     // piece, at that piece's foot) - what a rule that goes by a block's distance measures from.
     Pos reference{0, 0, 0};
-    ft::Processor processors[8];
+    // In their order; those behind the eighth, which only a data pack's list has, in `more`.
+    static constexpr u32 kNear = 8;
+    ft::Processor near[kNear];
+    std::vector<ft::Processor> more;
     u32 processor_count = 0;
 
+    const ft::Processor& processor(u32 i) const { return LIKELY(i < kNear) ? near[i] : more[i - kNear]; }
     void add(const ft::Processor& processor) {
-        DCHECK(processor_count < 8);
-        processors[processor_count++] = processor;
+        if (LIKELY(processor_count < kNear))
+            near[processor_count] = processor;
+        else
+            more.push_back(processor);
+        ++processor_count;
     }
+    void no_processors() { processor_count = 0, more.clear(); }
     void add(ft::ProcessorList list) {
         for (u32 i = list.first; i < u32{list.first} + list.count; ++i) add(ft::kProcessors[i]);
     }
