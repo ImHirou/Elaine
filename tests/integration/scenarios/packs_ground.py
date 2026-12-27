@@ -349,6 +349,8 @@ def packs_ground_a_dimension_in_a_long_tick_is_let_end_it(srv: Server):
         assert re.search(r"Failed to execute reload: in 1\d\.\d seconds minecraft:the_nether did not come to the end of a tick\. What there was is kept", log), log
         assert failure(tr("commands.reload.failure")) in a.said(mark), a.said(mark)
         item = "emerald"
+        # (The tick that was not waited for goes on: what it counts to is asked behind it.)
+        _packs_until(lambda: _packs_score(a, "#n") > 3_000_000, "the nether's tick has come to its end", a)
     settle(a, ticks=4)
     a.mark_chat_read()
     shown = _data_storage(a, "x:s")
