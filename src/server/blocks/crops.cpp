@@ -268,10 +268,18 @@ bool Game::grow_crop(BlockPos pos) {
 // BoneMealItem.useOn: the block that was clicked grows - seen and heard to (level event 1505) - or, where it takes none,
 // growWaterPlant on the whole face of it that was clicked: into the water there (server/blocks/water_plants.cpp) - SUCCESS: its
 // own client swung the arm already.
-Game::Used Game::use_bone_meal(u32, const sb::UseItemOn& u) {
+Game::Used Game::use_bone_meal(u32 pi, const sb::UseItemOn& u) {
     const BlockPos pos = u.pos;
     const BlockState state = state_for_client(pos);
+    // "boneMealStack.causeUseVibration(player, ITEM_INTERACT_FINISH)", behind "itemStack.shrink(1)": the last of it is not heard,
+    // nor is a creative player's one.
+    const auto heard = [&] {
+        const Inventory& inv = players_[pi].menu.inv;
+        const ItemStack& meal = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+        if (meal.count() > 1) use_vibration(pi, meal, events::kItemInteractFinish);
+    };
     if (grow_crop(pos)) {
+        heard();
         level_event(1505, pos, 15);  // LevelEvent.PARTICLES_AND_SOUND_PLANT_GROWTH
         return Used::kSuccessServer;
     }
@@ -279,6 +287,7 @@ Game::Used Game::use_bone_meal(u32, const sb::UseItemOn& u) {
     const BlockPos beside{pos.x + world::kStepX[u.direction], pos.y + world::kStepY[u.direction],
                           pos.z + world::kStepZ[u.direction]};
     if (!grow_water_plant(beside, u.direction)) return Used::kPass;
+    heard();
     level_event(1505, beside, 15);
     return Used::kSuccess;
 }

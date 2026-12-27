@@ -637,10 +637,14 @@ void Game::tick_players() {
         // Player.tick, after its LivingEntity's: "if (!isEyeInFluid(FluidTags.WATER) && isEquipped(Items.TURTLE_HELMET))
         // turtleHelmetTick()" - ten seconds of water breathing, given anew every tick it is out of the
         // water (and told anew: the one it has is a tick shorter).
-        if (const ItemStack& helmet = equipment(pi, item::equip::kHead); UNLIKELY(helmet.item() == gen::item::kTurtleHelmet) &&
-                                                                         !helmet.empty() && !players_[pi].eyes_in_water &&
-                                                                         helmet.equip_slot() == item::equip::kHead)
-            add_effect(pi, {200, static_cast<u8>(gen::effect::kWaterBreathing), 0, entity::Effect::kShowIcon});
+        // (isEquipped: in any slot, if that is the one its EQUIPPABLE names.)
+        if (LIKELY(!players_[pi].eyes_in_water))
+            for (u32 slot = 0; slot < item::equip::kCount; ++slot)
+                if (const ItemStack& helmet = equipment(pi, slot);
+                    UNLIKELY(helmet.item() == gen::item::kTurtleHelmet) && !helmet.empty() && helmet.equip_slot() == slot) {
+                    add_effect(pi, {200, static_cast<u8>(gen::effect::kWaterBreathing), 0, entity::Effect::kShowIcon});
+                    break;
+                }
         // LivingEntity.aiStep, of a player's first tick: removeFrost asks for its speed, and from
         // then on that attribute is one it has (and is told of).
         if (UNLIKELY(dirty_[pi] & kAttrFresh)) {

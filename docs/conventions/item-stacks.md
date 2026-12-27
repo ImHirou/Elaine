@@ -84,7 +84,8 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
   asked every tick it is mined; the rules never are. Making it is up to a quarter of a millisecond, so whoever digs pays (`tool_to_make`, asked in
   `Game::destroy_progress` alone: everything else that asks a tool comes behind it). What keeps something worked out of a set of blocks says which
   tags it was worked out by (`proto::tags().number()`), for tags are read anew.
-- **A cooldown belongs to a group** (`item::cooldown_group`): the item, or the name a stack gives. A player waits for sixty-four of them at the
+- **A cooldown belongs to a group** (`item::cooldown_group`): the item, or the name a stack gives - of 256 letters at the most, for it is sent with
+  every use. A player waits for sixty-four of them at the
   most, since whoever writes stacks makes up as many names as there are. Nobody adds one but `Game::add_cooldown`.
 - **What a stack resists is asked by the type of the damage** (`item::resists`), not by a tag of it: a patch may name a single type. An item that lies
   about is asked once whether it burns, so another stack is put in its place by `Game::set_lying`.
@@ -92,13 +93,19 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
   hit no block is heard. Where an accessor is asked of a copy, whoever holds the copy looks whether the one in the hand is still there.
 - **A number may be a name** (`item::Resolvable`: fuels, compost): a number, or what a `context_int_provider` or a `context_float_provider` is
   called - of the jar's or of a pack's. It is worked out where it is used up, by the block it is used in: `Game::Tables::resolved`, which has the
-  value for a name that nobody has. An item's own is a row that `mcgen` has worked out. Asked once for each that is lit, put in or burnt, never by
-  the tick.
+  value for a name that nobody has. An item's own is a row that `mcgen` has worked out. Asked once for each that is lit, put in or burnt - but a
+  fuel that comes to no tick at all is asked with every tick there is something to cook, as vanilla's is.
 - **Whoever may not build asks the stack** (`Game::action_restricted`, `may_use_at`; `Tables::names_block` for `can_break` and `can_place_on`).
-  Its predicates are read anew each time, sixteen kilobytes of them at the most, and only of an adventurer whose stack has a patch. A test of a
-  component in one (`predicates`) is not read: the stack is refused.
+  Its predicates are gone through as they stand in the patch (`item::BlockPredicates`), sixteen kilobytes of them at the most, and only of an
+  adventurer whose stack has a patch, who pays for it: nothing is made of one that is of other blocks, and the block entity is written as a tag only
+  for one that asks for `nbt`. A test of a component in one (`predicates`) is not read: the stack is refused.
 - **A tag that is kept is read in part** (`Out::partial` in `codec.cpp`): lists through `all_of`, what need not be there through `maybe`, so
-  that what is wrong or gone takes nothing else with it.
+  that what is wrong or gone takes nothing else with it. **The bytes that a file of ours has are read so too** (`Out::gone` in `components.cpp`):
+  lists through `t_list_of_entries`, what need not be there through `t_optional`. A list written by hand loses the whole component for one entry.
+- **What would throw in vanilla's own encoder is malformed where it is read**: a map collected from a list (`Collectors.toMap`) with a name twice. A
+  client that is sent such a stack hashes it by the same Codec with its next click.
+- **A mob's stack says as much as a player's.** What it uses keeps hits off (`Game::apply_item_blocking`), is eaten, leaves what it leaves; only what the
+  jar asks of a `Player` - the shield's wear, its cooldown, a use that is counted - is not done of a mob.
 - Another component: its decoder and its tag form (above), its accessor, the places in the game that vanilla reads it in - all of them: the
   classes that name `DataComponents.X` - and its cases in `patched_test.cpp`, `component_probe.py` (`acting_cases`), `inventory_probe.py`
   (`hashed`), `record_steps/components.py` and `scenarios/components.py`.

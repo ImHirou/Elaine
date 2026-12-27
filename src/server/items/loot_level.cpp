@@ -18,6 +18,7 @@
 #include "entity/variants.hpp"
 #include "item/bundle.hpp"
 #include "item/codec.hpp"
+#include "item/using.hpp"
 #include "server/commands/data_access.hpp"
 #include "server/dimensions.hpp"
 #include "server/entities/fishing.hpp"
@@ -656,30 +657,40 @@ void Game::Tables::Asked::given(const loot::Params& all) {
     ctx.tool = all.tool, ctx.luck = all.luck;
 }
 void Game::Tables::Asked::gone(BlockPos pos, world::BlockState left) { level_->gone = pos, level_->left = left; }
-bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockPos pos) {
+bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockPos pos, u32 pi) {
     if (LIKELY(!stack.has_patch())) return false;
     const item::Patches::Found f = item::patches().find(stack.patch(), type);
     if (f.state != item::Patches::State::kSet) return false;
-    base::ByteBuf tag;
-    nbt::Writer w(tag);
-    w.root(nbt::kCompound);
-    item::value_to_nbt(type, f.value, w, "is");
-    w.end_compound();
-    nbt::Doc doc;
-    if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
-    const nbt::Tag is = doc.root().get("is");
-    Level level(g, false);
-    const auto matches = [&](nbt::Tag one) {
-        std::string why;
-        LootReading r{nullptr, why};
+    // (Sixteen kilobytes of them take some fifty microseconds, and a click is seventeen bytes.)
+    if (pi != kNone && !g.admit_copy(g.players_[pi], 4 * f.value.size())) return false;
+    const world::BlockState state = g.world_.block(pos.x, pos.y, pos.z);
+    std::optional<Level> level;
+    item::BlockPredicates all(f.value);
+    bool paid = pi == kNone;
+    for (item::BlockPredicates::One one; all.next(one);) {
+        if (!one.any_block && !one.blocks.has(world::block_of(state))) continue;
         BlockFilter filter;
-        if (!read_block_filter(r, one, filter)) return false;
-        filter.components = {};  // (BlockPredicate.matches(BlockInWorld), which this is asked by, looks at none)
-        return filter.matches(level, pos);
-    };
-    if (is.type == nbt::kCompound) return matches(is);
-    for (const nbt::Tag one : is.elements())
-        if (matches(one)) return true;
+        proto::Reader in(one.state);
+        for (u32 i = 0; i < one.properties; ++i) {
+            StateFilter::Each& e = filter.state.each.emplace_back();
+            e.name = in.str(~0u);
+            if ((e.exact = in.u8v() != 0)) {
+                e.value = in.str(~0u);
+                continue;
+            }
+            if ((e.has_min = in.u8v() != 0)) e.min = in.str(~0u);
+            if ((e.has_max = in.u8v() != 0)) e.max = in.str(~0u);
+        }
+        if (!filter.state.matches(state)) continue;
+        if (!one.nbt.empty()) {  // (the block entity is written as a tag for it, once for all of them)
+            const world::BlockEntityRef* const be = g.world_.block_entity(pos.x, pos.y, pos.z);
+            if (!paid && be && !g.admit_copy(g.players_[pi], g.kept_bytes(*be, world::block_info_of(state).kind))) return false;
+            paid = true;
+            filter.has_nbt = true, filter.nbt.assign(one.nbt.begin(), one.nbt.end());
+        }
+        if (!level) level.emplace(g, false);
+        if (filter.matches(*level, pos)) return true;
+    }
     return false;
 }
 

@@ -265,6 +265,9 @@ inline constexpr u32 kClearAllEffects = 2;
 inline constexpr u32 kTeleportRandomly = 3;
 inline constexpr u32 kPlaySound = 4;
 }  // namespace consume_effect
+// USE_COOLDOWN: a group's name has no more letters than this, or it is no component here. It is sent with every use of such a
+// stack, however often there is one in a tick. (Vanilla's may have 32767; an item's is some twenty.)
+inline constexpr u32 kMostGroupLetters = 256;
 // CONSUMABLE, DEATH_PROTECTION: so many effects are read of a list, and so many bytes of them - more are no component here. The
 // first kMostConsumeEffects of them do something (item/food.hpp); all are gone through with every bite, and written as a tag for
 // its hash with the first click - one that is a single byte here is forty there.

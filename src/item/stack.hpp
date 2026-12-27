@@ -177,7 +177,7 @@ class ItemStack {
     // getInteractAnimation: INTERACT_ANIMATION - how it swings where a use of this came to something. (No item says another than
     // the default of itself: gen.py looks.)
     proto::Swing interact_swing() const {
-        if (LIKELY(!patch_)) return {};
+        if (LIKELY(!has_patch())) return {};  // (nor has a hand whose last one was used up what that one said)
         return said_swing(patches().find(patch_, component::kInteractAnimation));
     }
 

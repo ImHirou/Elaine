@@ -581,12 +581,10 @@ Verdict t_consume_effects(Reader& in, Out& out) {
     if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
     if (n > kMostListedEffects) return Verdict::kUnsupported;
     const u32 at = out.b.len;
-    out.varint(n);
-    for (u32 i = 0; i < n; ++i) {
-        if (const Verdict v = t_consume_effect(in, out); v != Verdict::kOk) return v;
-        if (out.b.len - at > kMostEffectBytes) return Verdict::kUnsupported;
-    }
-    return Verdict::kOk;
+    return t_list_of_entries(out, n, 0, [&] {
+        const Verdict v = t_consume_effect(in, out);
+        return v == Verdict::kOk && out.b.len - at > kMostEffectBytes ? Verdict::kUnsupported : v;
+    });
 }
 
 // Consumable.STREAM_CODEC: the seconds it takes (P NON_NEGATIVE_FLOAT), how it is held, what it sounds like, whether it
@@ -606,13 +604,22 @@ Verdict t_food(Reader& in, Out& out) {
     return t_bool(in, out);
 }
 
-// An optional value (ByteBufCodecs.optional): a flag, and the value where it is set.
+// An optional value (ByteBufCodecs.optional): a flag, and the value where it is set. One that names what is there no more
+// (Out::gone) is none, and takes nothing else with it - as of a tag (codec.cpp: maybe).
 template <class Value>
 Verdict t_optional(Reader& in, Out& out, Value&& value) {
     const bool there = in.u8v() != 0;
     if (!in.ok) return Verdict::kMalformed;
+    const u32 at = out.b.len;
     out.u8v(there);
-    return there ? value() : Verdict::kOk;
+    if (!there) return Verdict::kOk;
+    const bool gone_already = std::exchange(out.gone, false);
+    const Verdict v = value();
+    if (UNLIKELY(std::exchange(out.gone, gone_already))) {
+        out.b.len = at;
+        out.u8v(false);
+    }
+    return v;
 }
 
 // Equippable.STREAM_CODEC: the slot by its id (EquipmentSlot.BY_ID: ZERO), the sound of putting it on, how it looks (a
@@ -685,14 +692,14 @@ Verdict t_blocks_attacks(Reader& in, Out& out) {
     u32 reductions;
     if (!read_count(in, INT32_MAX, reductions)) return Verdict::kMalformed;
     const u32 at = out.b.len;
-    out.varint(reductions);
-    for (u32 i = 0; i < reductions; ++i) {
+    const Verdict each = t_list_of_entries(out, reductions, 0, [&] {
         if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
         if (const Verdict v = t_optional(in, out, damages); v != Verdict::kOk) return v;
         t_int(in, out);
-        if (const Verdict v = t_int(in, out); v != Verdict::kOk) return v;
-        if (out.b.len - at > kMostReductionBytes) return Verdict::kUnsupported;
-    }
+        const Verdict v = t_int(in, out);
+        return v == Verdict::kOk && out.b.len - at > kMostReductionBytes ? Verdict::kUnsupported : v;
+    });
+    if (each != Verdict::kOk) return each;
     if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
     t_int(in, out);
     t_int(in, out);
@@ -733,7 +740,9 @@ Verdict t_resolvable(Reader& in, Out& out) {
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
-    return t_optional(in, out, [&] { return t_identifier(in, out); });
+    const u32 at = out.b.len;
+    const Verdict v = t_optional(in, out, [&] { return t_identifier(in, out); });
+    return v == Verdict::kOk && out.b.len - at > kMostGroupLetters ? Verdict::kUnsupported : v;
 }
 
 // Tool.STREAM_CODEC: the rules - Tool.Rule: the blocks it is for, perhaps a speed (P POSITIVE_FLOAT), perhaps whether they
@@ -743,13 +752,13 @@ Verdict t_tool(Reader& in, Out& out) {
     u32 rules;
     if (!read_count(in, INT32_MAX, rules)) return Verdict::kMalformed;
     const u32 at = out.b.len;
-    out.varint(rules);
-    for (u32 i = 0; i < rules; ++i) {
+    const Verdict each = t_list_of_entries(out, rules, 0, [&] {
         if (const Verdict v = t_holder_set(in, out, "minecraft:block", world::state::kBlockCount); v != Verdict::kOk) return v;
         if (const Verdict v = t_optional(in, out, [&] { return t_positive_float(in, out); }); v != Verdict::kOk) return v;
-        if (const Verdict v = t_optional(in, out, [&] { return t_bool(in, out); }); v != Verdict::kOk) return v;
-        if (out.b.len - at > kMostToolBytes) return Verdict::kUnsupported;
-    }
+        const Verdict v = t_optional(in, out, [&] { return t_bool(in, out); });
+        return v == Verdict::kOk && out.b.len - at > kMostToolBytes ? Verdict::kUnsupported : v;
+    });
+    if (each != Verdict::kOk) return each;
     t_int(in, out);
     if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
     return t_bool(in, out);
@@ -1006,20 +1015,19 @@ Verdict t_compound(Reader& in, Out& out, bool or_snbt = false, std::string_view 
     return Verdict::kOk;
 }
 
-// TypedEntityData.streamCodec: the type's registry id, then the compound. The id goes through
-// ByteBufCodecs.registry, which is Registry.byIdOrThrow - and the registry of entity types is a
-// DefaultedRegistry: an id it does not have is not an error there but its default, the pig.
-// (Block entity types have no default. Nor does holderRegistry ever give one: see t_registry_id.)
 // AdventureModePredicate.STREAM_CODEC: block predicates (P a list that is not empty) - BlockPredicate: perhaps the blocks,
 // perhaps what of their properties (StatePropertiesPredicate: each by its name, a value or the least and the most of it), perhaps
 // a tag that is a part of the block entity's, and components (DataComponentMatchers): some as they are, and tests of some, which
-// are not read.
+// are not read. (A property or a component named twice: vanilla writes what it has read, by "Collectors.toMap(...)", which throws
+// at the second - at whoever sent it, and in the client of whoever is sent it and clicks on it. What has no Codec is left out
+// ahead of that.)
 Verdict t_block_predicates(Reader& in, Out& out) {
     u32 n;
     if (!read_count(in, INT32_MAX, n) || n == 0) return Verdict::kMalformed;
     const u32 at = out.b.len;
     out.varint(n);
     const auto text = [&] { return t_string(in, out); };
+    std::vector<std::string_view> names;
     for (u32 i = 0; i < n; ++i) {
         if (const Verdict v =
                 t_optional(in, out, [&] { return t_holder_set(in, out, "minecraft:block", world::state::kBlockCount); });
@@ -1029,30 +1037,37 @@ Verdict t_block_predicates(Reader& in, Out& out) {
             u32 count;
             if (!read_count(in, INT32_MAX, count)) return Verdict::kMalformed;
             out.varint(count);
+            names.clear();
             for (u32 k = 0; k < count; ++k) {
+                proto::Reader ahead = in;
                 if (const Verdict v = text(); v != Verdict::kOk) return v;
+                names.push_back(ahead.str(kMaxString * 3));
                 const bool exact = in.u8v() != 0;  // ByteBufCodecs.either
                 if (!in.ok) return Verdict::kMalformed;
                 out.u8v(exact);
                 for (u32 end = 0; end < (exact ? 1u : 2u); ++end)
                     if (const Verdict v = exact ? text() : t_optional(in, out, text); v != Verdict::kOk) return v;
+                if (out.b.len - at > kMostPredicateBytes) return Verdict::kUnsupported;
             }
-            return Verdict::kOk;
+            std::sort(names.begin(), names.end());
+            return std::adjacent_find(names.begin(), names.end()) == names.end() ? Verdict::kOk : Verdict::kMalformed;
         };
         if (const Verdict v = t_optional(in, out, properties); v != Verdict::kOk) return v;
         if (const Verdict v = t_optional(in, out, [&] { return t_compound(in, out); }); v != Verdict::kOk) return v;
         u32 components, tests;
         if (!read_count(in, INT32_MAX, components)) return Verdict::kMalformed;
         if (components != 0 && patch_depth == kMaxPatchDepth) return Verdict::kUnsupported;
-        out.varint(components);
         {
             const InPatch deeper;
-            for (u32 k = 0; k < components; ++k) {  // TypedDataComponent.STREAM_CODEC
+            bool named[component::kCount] = {};
+            const Verdict each = t_list_of_entries(out, components, 0, [&] {  // TypedDataComponent.STREAM_CODEC
                 const u32 type = in.varint();
                 if (!in.ok || type >= component::kCount) return Verdict::kMalformed;
+                if (!transient(type) && std::exchange(named[type], true)) return Verdict::kMalformed;
                 out.varint(type);
-                if (const Verdict v = transcode(type, in, out); v != Verdict::kOk) return v;
-            }
+                return transcode(type, in, out);
+            });
+            if (each != Verdict::kOk) return each;
         }
         if (!read_count(in, 64, tests)) return Verdict::kMalformed;
         if (tests != 0) return Verdict::kUnsupported;  // (DataComponentPredicate: a codec for each kind)
@@ -1062,6 +1077,10 @@ Verdict t_block_predicates(Reader& in, Out& out) {
     return Verdict::kOk;
 }
 
+// TypedEntityData.streamCodec: the type's registry id, then the compound. The id goes through
+// ByteBufCodecs.registry, which is Registry.byIdOrThrow - and the registry of entity types is a
+// DefaultedRegistry: an id it does not have is not an error there but its default, the pig.
+// (Block entity types have no default. Nor does holderRegistry ever give one: see t_registry_id.)
 constexpr u32 kNoDefault = ~0u;
 Verdict t_typed_data(Reader& in, Out& out, u32 types, u32 fallback) {
     const u32 id = in.varint();
