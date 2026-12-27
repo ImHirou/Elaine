@@ -197,53 +197,67 @@ bool make_numbers(const Resources* all, KeptNumbers& kept, bool (*takes)(std::st
 
 // ---------------------------------------------------------------------------- names
 
+namespace {
+
+using Names = std::vector<std::string_view>;
+template <const auto& kAll>
+void listed(Names& out) {
+    out.assign(std::begin(kAll), std::end(kAll));
+}
+template <u32 kCount, auto kName>
+void named(Names& out) {
+    out.reserve(kCount);
+    for (u32 i = 0; i < kCount; ++i) out.push_back(kName(i));
+}
+
+// The registries of the program's own (RegistryLayer.STATIC) of whose entries this server has the names, by number. (Of the
+// others - `menu`, `stat_type`, what codecs dispatch by - nothing here is asked for by name.)
+struct OfTheProgram {
+    std::string_view registry;
+    void (*names)(Names& out);
+};
+constexpr OfTheProgram kOfTheProgram[] = {
+    {"block", &named<gen::state::kBlockCount, [](u32 i) { return std::string_view(world::block_name(i)); }>},
+    {"item", &named<gen::item::kCount, [](u32 i) { return std::string_view(world::item_name(i)); }>},
+    {"entity_type", &listed<gen::entity_type::kNames>},
+    {"fluid", &listed<gen::fluid::kNames>},
+    {"game_event", &listed<gen::game_event::kNames>},
+    {"point_of_interest_type", &listed<gen::poi::kNames>},
+    {"potion", &listed<sreg::kPotionNames>},
+    {"mob_effect", &listed<sreg::kMobEffectNames>},
+    {"sound_event", &listed<sreg::kSoundEventNames>},
+    {"particle_type", &listed<sreg::kParticleTypeNames>},
+    {"map_decoration_type", &listed<sreg::kMapDecorationTypeNames>},
+    {"villager_type", &listed<gen::villager_type::kNames>},
+    {"villager_profession", &listed<gen::villager_profession::kNames>},
+    {"block_entity_type", &listed<gen::block_entity_type::kNames>},
+    {"attribute", &named<gen::attribute::kCount, [](u32 i) { return std::string_view(gen::attribute::kInfo[i].name); }>},
+    {"data_component_type", &listed<gen::component::kNames>},
+};
+const OfTheProgram* of_the_program(std::string_view registry) {
+    const auto at = std::ranges::find(kOfTheProgram, registry, &OfTheProgram::registry);
+    return at != std::end(kOfTheProgram) ? at : nullptr;
+}
+
+}  // namespace
+
+bool Numbers::has(std::string_view registry) { return of_the_program(registry) || reg::registry_named(registry); }
+std::vector<std::string_view> Numbers::registries() {
+    std::vector<std::string_view> all;
+    for (const OfTheProgram& r : kOfTheProgram) all.push_back(r.registry);
+    for (u32 r = 0; r < reg::kRegistries; ++r) all.push_back(folder_of(reg::registries[r]));
+    return all;
+}
+
 const Numbers::Of& Numbers::of(std::string_view registry) const {
     std::unique_ptr<const Of>& its = made_[std::string(registry)];
     if (its) return *its;
     auto made = std::make_unique<Of>();
-    const auto each = [&](u32 count, auto&& name) {
-        made->names_.reserve(count);
-        for (u32 i = 0; i < count; ++i) made->names_.push_back(name(i));
-    };
-    const auto listed = [&](const auto& names) {
-        each(static_cast<u32>(std::size(names)), [&](u32 i) { return std::string_view(names[i]); });
-    };
     const reg::Registry* const r = reg::registry_named(registry);
-    if (r) {
-        each(static_cast<u32>(r->all().size()), [&](u32 i) { return r->names[i]; });
-    } else if (registry == "block") {
-        each(gen::state::kBlockCount, [](u32 i) { return world::block_name(i); });
-    } else if (registry == "item") {
-        each(gen::item::kCount, [](u32 i) { return world::item_name(i); });
-    } else if (registry == "entity_type") {
-        listed(gen::entity_type::kNames);
-    } else if (registry == "fluid") {
-        listed(gen::fluid::kNames);
-    } else if (registry == "game_event") {
-        listed(gen::game_event::kNames);
-    } else if (registry == "point_of_interest_type") {
-        listed(gen::poi::kNames);
-    } else if (registry == "potion") {
-        listed(sreg::kPotionNames);
-    } else if (registry == "mob_effect") {
-        listed(sreg::kMobEffectNames);
-    } else if (registry == "sound_event") {
-        listed(sreg::kSoundEventNames);
-    } else if (registry == "particle_type") {
-        listed(sreg::kParticleTypeNames);
-    } else if (registry == "map_decoration_type") {
-        listed(sreg::kMapDecorationTypeNames);
-    } else if (registry == "villager_type") {
-        listed(gen::villager_type::kNames);
-    } else if (registry == "villager_profession") {
-        listed(gen::villager_profession::kNames);
-    } else if (registry == "block_entity_type") {
-        listed(gen::block_entity_type::kNames);
-    } else if (registry == "attribute") {
-        each(gen::attribute::kCount, [](u32 i) { return std::string_view(gen::attribute::kInfo[i].name); });
-    } else if (registry == "data_component_type") {
-        listed(gen::component::kNames);
-    }
+    if (r)
+        made->names_.assign(r->all().begin(), r->all().end());
+    else if (const OfTheProgram* const own = of_the_program(registry))
+        own->names(made->names_);
     for (u32 i = 0; i < made->names_.size(); ++i) {
         if (made->names_[i].empty()) continue;
         if (!r || reg::has(*r, i))

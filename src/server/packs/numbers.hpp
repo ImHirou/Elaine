@@ -81,6 +81,9 @@ class Numbers {
     const Of& of(std::string_view registry) const;
     u32 find(std::string_view registry, std::string_view id) const { return of(registry).find(id); }
 
+    static bool has(std::string_view registry);         // it has names of it, or packs add to it
+    static std::vector<std::string_view> registries();  // all of those, as their folders are called
+
   private:
     mutable std::unordered_map<std::string, std::unique_ptr<const Of>> made_;
 };

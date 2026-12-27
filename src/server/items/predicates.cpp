@@ -113,11 +113,6 @@ constexpr Registry kRegistries[] = {
 #undef NAMES
 #undef ADDED_TO
 
-bool tag_of(std::string_view registry, const std::string& name, std::vector<u16>& out) {
-    if (registry != kStructureKey) return cmd::tag_members(registry, name, out);
-    return worldgen::structure_tag(plain_loot_name(name), out);  // (no client is told those)
-}
-
 }  // namespace
 
 i32 registry_entry(std::string_view registry, std::string_view name) {
@@ -151,7 +146,7 @@ bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, std::
     if (tag.type == nbt::kString && tag.str().starts_with('#')) {
         std::string name = nbt::to_utf8(tag.str()).substr(1);
         if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
-        if (!tag_of(registry, name, out))
+        if (!cmd::tag_members(registry, name, out))
             return r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
         if (r.tags && std::ranges::none_of(*r.tags, [&](const TagRead& t) { return t.name == name && t.registry == registry; }))
             if (const proto::Tags::Tag* const its = proto::tags().find(registry, name))

@@ -312,20 +312,15 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         // SharedSuggestionProvider.suggestRegistryElements, of everything (ElementSuggestionType.ALL):
         // the tags behind a '#' - all of them for nothing typed, else what is typed behind its own
         // '#' - then the structures.
-        std::string id;
-        const auto named = [&](std::string_view prefix, std::string_view name) -> const std::string& {
-            id.assign(prefix);
-            id += "minecraft:";
-            id += name;
-            return id;
-        };
         if (asked.typed.empty() || asked.typed[0] == '#')
-            for (u32 tag = 0; tag < worldgen::structure_tag_count(); ++tag)
-                if (cmd::suggests_resource(asked.typed.substr(asked.typed.empty() ? 0 : 1),
-                                           named("", worldgen::structure_tag_name(tag))))
-                    out.push_back(named("#", worldgen::structure_tag_name(tag)));
+            cmd::each_tag("minecraft:worldgen/structure", [&](std::string_view tag) {
+                if (cmd::suggests_resource(asked.typed.substr(asked.typed.empty() ? 0 : 1), tag))
+                    out.push_back("#" + std::string(tag));
+            });
         for (u32 structure = 0; structure < worldgen::structure_count(); ++structure)
-            if (cmd::suggests_resource(asked.typed, named("", worldgen::structure_name(structure)))) out.push_back(id);
+            if (std::string id = "minecraft:" + std::string(worldgen::structure_name(structure));
+                cmd::suggests_resource(asked.typed, id))
+                out.push_back(std::move(id));
         return;
     }
     if (asked.type == cmd::Type::kObjective || asked.type == cmd::Type::kTriggerObjective ||

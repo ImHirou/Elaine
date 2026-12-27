@@ -60,40 +60,6 @@ void read_lines(const Reading& r, const Library& out, Functions& made) {
     std::sort(made.all.begin(), made.all.end(), [](const Function& a, const Function& b) { return a.id < b.id; });
 }
 
-// TagLoader.load, then build
-void read_tags(const Resources& all, Functions& made) {
-    TagFiles tags;
-    Allowance& may = all.may();
-    std::vector<std::string> packs;
-    for (const Pack& p : all.packs()) packs.push_back(p.id);
-    all.each("tags/function", ".json", [&](const std::string& id, Stack stack) {
-        for (const Resource& of : stack) {
-            std::string bytes, why;
-            std::vector<TagEntry> entries;
-            bool replaces = false, began = false;
-            const bool ok =
-                all.read(of, bytes, why) && may.step(2 * bytes.size()) && read_tag(bytes, may, replaces, entries, began, why);
-            if (may.over()) return;
-            if (!ok)
-                LOG_ERROR("Couldn't read tag list %s from %s in data pack %s: %s", id.c_str(), of.file.path.c_str(),
-                          packs[of.pack].c_str(), why.c_str());
-            if (!ok && !began) continue;
-            std::vector<TagEntry>& all_of_it = tags[id];
-            if (!ok) continue;
-            if (replaces) all_of_it.clear();
-            for (TagEntry& e : entries) e.pack = of.pack;
-            if (all_of_it.empty())
-                all_of_it = std::move(entries);
-            else
-                all_of_it.insert(all_of_it.end(), std::make_move_iterator(entries.begin()),
-                                 std::make_move_iterator(entries.end()));
-        }
-    });
-    std::vector<std::string> log;
-    if (!may.over()) build_tags(tags, made, packs, may, log);
-    for (const std::string& line : log) LOG_ERROR("%s", line.c_str());
-}
-
 }  // namespace
 
 // (Behind the registries: a line of a function may name what stands in one.)
@@ -101,7 +67,10 @@ void read_functions(const Reading& r, Library& out) {
     auto made = std::make_shared<Functions>();
     made->level = r.lines.level;
     read_lines(r, out, *made);
-    read_tags(r.files, *made);
+    const TagFiles tags = load_tags(r.files, "tags/function");
+    std::vector<std::string> log;
+    if (!r.files.may().over()) build_tags(tags, *made, names_of_packs(r.files), r.files.may(), log);
+    for (const std::string& line : log) LOG_ERROR("%s", line.c_str());
     if (!r.files.may().over()) out.functions = std::move(made);
 }
 

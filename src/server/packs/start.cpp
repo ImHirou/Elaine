@@ -17,6 +17,7 @@
 #include "server/packs/kinds.hpp"
 #include "server/packs/reader.hpp"
 #include "server/packs/resources.hpp"
+#include "server/packs/tags.hpp"
 #include "server/packs/told.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
@@ -359,7 +360,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     for (;;) {
         made.tables.undo();
         made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.sounds.reset(),
-        made.told = {};
+        made.told = {}, made.tags.reset();
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
@@ -367,10 +368,10 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         if (!files) return true;
         const Numbers numbers;
         const Compilation no_lines;
-        const std::shared_ptr<const proto::Tags> tags = tags_as_they_are();
+        made.tags = read_tags(files, numbers, nullptr);
         Problems problems(*files);
         Told told;
-        read_kinds(Reading{*files, numbers, problems, no_lines, nullptr, tags.get(), false, &told}, made);
+        read_kinds(Reading{*files, numbers, problems, no_lines, nullptr, made.tags.get(), false, &told}, made);
         if (problems.none() || files->may().over()) {
             if (!told.all(made.told, err)) return false;
             break;
@@ -402,7 +403,7 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
         KeptNumbers kept = world.kept.numbers;
         if (!read_once(o.resources.get(), kept, world.once, err)) return false;
         u32 broken = 0;
-        o.library = read_library(o.resources.get(), {o.level, commands}, 1, broken);
+        o.library = read_library(o.resources.get(), {o.level, commands}, 1, broken, nullptr, world.once.tags);
         if (UNLIKELY(!o.library)) {  // (all that was made of that pack goes with it: its numbers, its rows)
             std::vector<Pack> left;
             if (!without_refused(*o.resources, ++refused, world.kept.numbers, left, err) ||

@@ -230,7 +230,7 @@ struct ClassCode<Dolphin> {
         const BlockPos here{floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)};
         if (o.search == DolphinOwn::kNoSearch || !(o.asked == here)) {
             worldgen::Search search;
-            if (!worldgen::structure_tag("dolphin_located", search.wanted)) search.wanted.clear();
+            cmd::tag_members("minecraft:worldgen/structure", "minecraft:dolphin_located", search.wanted);
             search.x = here.x, search.y = here.y, search.z = here.z;
             search.max_radius = kTreasureRadius;
             if (search.wanted.empty() || !t.g.queue_search_for(t.g.ents_.handle(t.row), std::move(search), treasure_found)) {

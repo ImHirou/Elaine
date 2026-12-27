@@ -39,14 +39,19 @@ bool about_packs(std::string_view line) {
     std::string_view word = line.substr(0, line.find(' '));
     if (word == "execute") {  // ("execute ... run <command>": the last, for what is said may have the word in it as well)
         if (has(" function ") || has(" predicate ")) return true;
-        if (const usize run = line.rfind(" run "); run != std::string_view::npos) {
+        const usize run = line.rfind(" run ");
+        if (line.substr(0, run).find('#') != std::string_view::npos) return true;  // (a tag: as below)
+        if (run != std::string_view::npos) {
             line.remove_prefix(run + 5);
             word = line.substr(0, line.find(' '));
         }
     }
     constexpr std::string_view kTheirs[] = {"reload", "datapack",    "function", "schedule", "loot", "recipe",
                                             "place",  "advancement", "compute",  "test",     "debug"};
-    return std::find(std::begin(kTheirs), std::end(kTheirs), word) != std::end(kTheirs) || has("predicate=") ||
+    // (A tag: `#x:mine`. What somebody says may have such a word in it as well, and it is no tag there.)
+    constexpr std::string_view kWords[] = {"say", "me", "msg", "tell", "w", "teammsg", "tm", "ban", "ban-ip", "kick"};
+    const bool names_tags = has("#") && std::find(std::begin(kWords), std::end(kWords), word) == std::end(kWords);
+    return names_tags || std::find(std::begin(kTheirs), std::end(kTheirs), word) != std::end(kTheirs) || has("predicate=") ||
            has("advancements=") || (word == "item" && (has(" modify ") || has(" from "))) || (word == "data" && has(" compute "));
 }
 

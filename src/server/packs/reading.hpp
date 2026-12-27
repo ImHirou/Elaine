@@ -92,12 +92,17 @@ struct Reading {
     Problems& problems;
     const Compilation& lines;
     const Library* last = nullptr;              // what a reload comes after: a part that says what it said is handed on as it is
-    const proto::Tags* changed_tags = nullptr;  // null: they are the jar's (tags_as_they_are). While this is read they are the
+    const proto::Tags* changed_tags = nullptr;  // null: they are the jar's (read_tags). While this is read they are the
                                                 // thread's as well: whoever is asked by a name here goes by them (read_kinds)
     bool whole = false;    // read what the jar has though no pack touches it: the oracle (tests/unit/packs/oracle.hpp)
     Told* told = nullptr;  // where what a client is to be told of what is read goes: of that no reader has to know
 
-    bool wants(std::string_view folder) const { return whole || files.touched(folder); }
+    // **Whether a kind is to be read**: a pack has a file of it, or has taken one of the jar's away, or one of the tags that the
+    // jar's files of it name - or that such a one is made of - holds something else than the jar's. Else the generated tables are
+    // what there is.
+    bool wants(std::string_view folder) const { return whole || files.touched(folder) || !changed_tags_of(folder).empty(); }
+    // Those tags, by their names ("minecraft:planks"), whichever registry they are of.
+    std::vector<std::string_view> changed_tags_of(std::string_view folder) const;
     const proto::Tags& tags() const { return changed_tags ? *changed_tags : proto::Tags::of_the_jar(); }  // of every registry
 
     // **The rows a reader begins with**, by the numbers of the registry that has this folder: of the jar's entries the program's
@@ -145,11 +150,6 @@ struct Reading {
   private:
     void tell(std::string_view folder, std::string_view id, const Buffers& buffers) const;
 };
-
-// The tags of every registry as they are with the entries this run has of each: without those of the jar's that name one which a
-// filter has taken ("Couldn't load tag {} as it is missing following references": TagLoader.build), and in the others without
-// one whose file is wrong. Null: they are the jar's, all of them.
-std::shared_ptr<const proto::Tags> tags_as_they_are();
 
 }  // namespace packs
 }  // namespace server
