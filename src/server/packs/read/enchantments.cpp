@@ -107,6 +107,7 @@ void read_enchantments(const Reading& r, Once& out) {
         const Cost min = cost(its, "min_cost"), max = cost(its, "max_cost");
         const i32 anvil = its.whole("anvil_cost", 0);
         const u16 bits = slots(its);
+        const nbt::Tag effects = its.tag("effects");  // (a client is told of them, whoever reads them here: it asks a riptide)
         if (its.good() && supported == kNoSet) its.no("there are more sets of items than there is room for");
         if (!its.good()) return false;
         const u32 number = all.find(e.id);
@@ -122,7 +123,7 @@ void read_enchantments(const Reading& r, Once& out) {
                         anvil};
         worn[number] = bits;
         least[number] = {min.base, min.per};
-        without += !e.own && its.has("effects");
+        without += !e.own && effects;
         return true;
     });
     if (without)
