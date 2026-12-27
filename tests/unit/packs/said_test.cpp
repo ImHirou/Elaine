@@ -50,13 +50,37 @@ void differ(nbt::Tag file, nbt::Tag told, const std::string& path, std::set<std:
     }
 }
 
-constexpr std::string_view kKinds[] = {
-    "chat_type",        "trim_pattern",          "trim_material",   "wolf_variant",          "wolf_sound_variant",
-    "pig_variant",      "pig_sound_variant",     "frog_variant",    "cat_variant",           "cat_sound_variant",
-    "cow_variant",      "cow_sound_variant",     "chicken_variant", "chicken_sound_variant", "zombie_nautilus_variant",
-    "painting_variant", "sulfur_cube_archetype", "banner_pattern",  "enchantment",           "jukebox_song",
-    "instrument",       "decorated_pot_pattern", "dialog",          "block_transformer",     "test_environment",
-    "test_instance",    "damage_type",           "worldgen/biome",  "world_clock",           "dimension_type"};
+constexpr std::string_view kKinds[] = {"chat_type",
+                                       "trim_pattern",
+                                       "trim_material",
+                                       "wolf_variant",
+                                       "wolf_sound_variant",
+                                       "pig_variant",
+                                       "pig_sound_variant",
+                                       "frog_variant",
+                                       "cat_variant",
+                                       "cat_sound_variant",
+                                       "cow_variant",
+                                       "cow_sound_variant",
+                                       "chicken_variant",
+                                       "chicken_sound_variant",
+                                       "zombie_nautilus_variant",
+                                       "painting_variant",
+                                       "sulfur_cube_archetype",
+                                       "banner_pattern",
+                                       "enchantment",
+                                       "jukebox_song",
+                                       "instrument",
+                                       "decorated_pot_pattern",
+                                       "dialog",
+                                       "block_transformer",
+                                       "test_environment",
+                                       "test_instance",
+                                       "damage_type",
+                                       "worldgen/block_state_provider",
+                                       "worldgen/biome",
+                                       "world_clock",
+                                       "dimension_type"};
 // (Of timelines there is a test of their own below: a clock has a time marker once, so none can be there twice.)
 // What of a biome's file is the server's own: what is no field of Biome.NETWORK_CODEC, and of its attributes those that are not
 // syncable. (All that the jar's biomes have of them.)
@@ -191,6 +215,44 @@ TEST_F(PackSaid, ATimelineWithoutTheServersTracks) {
     for (const std::string& name : kServers) out.erase(".tracks.minecraft:gameplay/" + name + ": not told");
     out.erase(".tracks: not told");  // (one that has no others)
     EXPECT_TRUE(out.empty()) << testing::PrintToString(out);
+}
+
+// How dark a monster wants it is told by what the provider comes to: ClampedInt's codec has minInclusive() and maxInclusive() for
+// its getters, which are not the numbers it was given. And a constant is its number.
+TEST_F(PackSaid, ALightByWhatItComesTo) {
+    const auto type = [](const std::string& light) {
+        return "x/dimension_type/a.json={\"has_skylight\":true,\"has_ceiling\":false,\"has_ender_dragon_fight\":false,"
+               "\"coordinate_scale\":1,\"min_y\":0,\"height\":256,\"logical_height\":256,\"infiniburn\":\"#infiniburn_"
+               "overworld\","
+               "\"ambient_light\":0,\"monster_spawn_block_light_limit\":0,\"monster_spawn_light_level\":" +
+               light + "}";
+    };
+    const auto told_as = [&](const std::string& light) {
+        put("a", {type(light)});
+        read({"a"});
+        if (!wrong.empty()) return wrong[0];
+        const auto& all = told.at(reg::dimension_type::kRegistry);
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse(all.back().what, nbt::Form::kNameless, nbt::kUntrusted), nbt::Error::kNone);
+        std::string out;
+        nbt::print_snbt(doc.root().get("monster_spawn_light_level"), out);
+        return out;
+    };
+    const auto has = [](const std::string& in, std::initializer_list<std::string_view> all) {
+        for (const std::string_view one : all) EXPECT_NE(in.find(one), std::string::npos) << in << ": " << one;
+    };
+    EXPECT_EQ(told_as("7"), "7");
+    EXPECT_EQ(told_as("{\"type\":\"constant\",\"value\":7}"), "7");
+    has(told_as("{\"type\":\"clamped\",\"source\":4,\"min_inclusive\":1,\"max_inclusive\":9}"),
+        {"min_inclusive:4", "max_inclusive:4", "source:4", "\"minecraft:clamped\""});
+    has(told_as("{\"type\":\"clamped\",\"source\":{\"type\":\"uniform\",\"min_inclusive\":-5,\"max_inclusive\":40},"
+                "\"min_inclusive\":1,\"max_inclusive\":9}"),
+        {"min_inclusive:1", "max_inclusive:9", "min_inclusive:-5", "max_inclusive:40", "\"minecraft:uniform\""});
+    has(told_as("{\"type\":\"weighted_list\",\"distribution\":[{\"data\":3,\"weight\":2},{\"data\":5,\"weight\":7}]}"),
+        {"data:3", "weight:2", "data:5", "weight:7", "\"minecraft:weighted_list\""});
+    EXPECT_EQ(told_as("{\"type\":\"weighted_list\",\"distribution\":[{\"data\":3,\"weight\":1},{\"data\":20,\"weight\":1}]}"),
+              "x:a: Value provider too high: 15 [3-20]");
+    EXPECT_EQ(told_as("-1"), "x:a: Value provider too low: 0 [-1--1]");
 }
 
 // As somebody types it, and as it is written: names in full, texts as vanilla writes them, a list of one as that one, a constant

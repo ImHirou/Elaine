@@ -29,6 +29,7 @@
 #include "server/mobs/piglins.hpp"
 #include "server/records/criteria.hpp"
 #include "server/redstone/redstone.hpp"
+#include "world/shapes.hpp"
 
 namespace server {
 
@@ -340,7 +341,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     if (world::block_info_of(state).kind == block_kind::kPistonHead && players_[pi].instabuild()) {
         const u32 facing = redstone::head_facing(state);
         const BlockPos behind{pos.x - world::kStepX[facing], pos.y - world::kStepY[facing], pos.z - world::kStepZ[facing]};
-        if (piston_head_fits(state, world_.block(behind.x, behind.y, behind.z))) break_block(behind, false);
+        if (world::shapes::fits_head(state, world_.block(behind.x, behind.y, behind.z))) break_block(behind, false);
     }
     // TripWireBlock.playerWillDestroy: shears in the hand disarm it before it goes (a change of 260: nobody is told) -
     // so that its hooks are let go, not set off.

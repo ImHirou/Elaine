@@ -45,7 +45,7 @@ has rows of a pack's kind made by hand - biomes from 140 on, structure 200 among
 **Structures of data packs** (`server/packs/read/{structures,pools,world_rows}.cpp`: `worldgen/structure/`, `structure_set/`, `template_pool/`, `processor_list/`, one reader for the four, for they name one another).
 - **A row that says what one says that is there is that one** (`append_rows`, `says`): so of the jar's own files the reader makes nothing new, which is its oracle, and a file that is in two packs costs one. A new table of such rows has its `says`.
 - **The order is the registry's, and a pack's stand between the jar's**, by their names: a structure draws by its place among those of its step (`Structure::index`, `kStepStructures`), a chunk tries the sets one after the other (`kSetOrder`). So with a pack some of the jar's draw otherwise than without it, as in vanilla. Who goes through the sets goes by `kSetOrder`, never by their numbers.
-- **What a file names and nobody reads yet** - a feature of the pack's own, or one of the jar's that the pack has changed - is no mistake: the structure is there, `ported` is false, it never starts, and the log names both. That is asked of all that a start can come to
+- **What a file names and nobody reads yet** is no mistake (there is nothing of that kind left: a pack's features, templates and processors are all read): the structure is there, `ported` is false, it never starts, and the log names both. That is asked of all that a start can come to
   (`Pools::lacks_from`: its pool, those its templates' jigsaws name, what these stand for in it, what is fallen back to; for that a pack's templates are read whole at the start, and only where some pool lacks something). A chunk that was made with half of it would be there for good. The world keeps it too (`Once::made_of`): a later version of this server that does start it says so.
 - **A template is a view** (`worldgen::TemplateView`, `template_view.hpp`): what places, turns and searches one reads that alone, whether it lies in the jar's tables or came out of a file (`server/loaded_template.cpp`, which makes the same rows: of the jar's own files the jar's, `STRUCTURE_FILES=<folder> unit_tests --gtest_filter='LoadedTemplates*'`). Its tags and names count within it.
   Two templates of packs know nothing of each other's words, so jigsaws are compared by their letters, with a hash ahead (`TemplateJigsaw::name`, `target`); a pool, or what stands for one, has a word of the tables (`tpl::kNames`).
@@ -82,7 +82,8 @@ what the extractors say, never worked out from memory of what a block is). Wheth
 it (`canSurvive`: `survive.hpp`) is a set the jar made wherever the block asks about one block only; a class that asks
 more is a rule written from it (`_survive_row` in gen_features.py, a case in `survives`), of sets with names that the
 golden script has too - and every rule is held to the method itself in worlds drawn at random
-(`WorldgenFeature.BlocksStayWhereVanillasWould`). A state provider is a row; what one can come to give (`outcomes`) is
+(`WorldgenFeature.BlocksStayWhereVanillasWould`). Of any other state - a data pack may place any - the block's own rule is asked, `world::can_stay`
+(`src/world/stay.hpp`), which is the game's (`Game::can_survive`): a class' `canSurvive` is written there and nowhere else. A state provider is a row; what one can come to give (`outcomes`) is
 known to the generator, which makes the tables a feature looks the state up in. New behaviour gets its records in
 `WorldgenFeatures.golden` (`mcgen.py worldgen golden --emit`, `tests/unit/feature_test.cpp`): a kind of feature is entered in
 `KINDS_TO_ATTEMPT` with biomes that have it - it is placed there again and again, on what the attempts before left, and
@@ -94,8 +95,9 @@ OpenJDK's HashMap behaves, buckets that become trees included, and held to a JVM
 a `std::unordered_set`, never sorted). A property of a state is read and set through `worldgen/props.hpp` (`ft::Prop`: a name and its
 values, entered in `PROPS` of gen_trees.py), never by a table of states written out. What `BlockState.updateShape` does at a tree's
 edge is a rule a class in `worldgen/shape.hpp`, entered in `SHAPES` (gen_trees.py) and held to the method itself in worlds drawn at
-random (`BlocksTakeTheShapeVanillasWould`); a class without a rule is counted when it is met (`Region::Counts::unported_shapes`), and
-tests and probes hold that at nothing - port the class then, do not guess. `Math.pow` and `Math.log` have no table of the JVM's
+random (`BlocksTakeTheShapeVanillasWould`); the classes that nothing of the jar's puts there have theirs in `worldgen/shape_rules.hpp`, by the block's kind,
+for what data packs place (`BlockRules.*`, every block). What else of a template the code has no word for is counted when it is met
+(`Region::Counts::unported_shapes`), and tests and probes hold that at nothing - port it then, do not guess. `Math.pow` and `Math.log` have no table of the JVM's
 answers (their arguments are doubles): `jmath::pow` and `jmath::log` are the nearest double to the true value, which HotSpot's mostly
 is - so nothing may hang on their last bit. What uses them rounds to a whole number (`speleothem_height`: the C library's functions
 where that number is plain, our own where it is within a millionth of the next), and is held to the JVM's whole numbers by the
@@ -115,6 +117,14 @@ the chunk in the making saves (`end_block_entity`), and the golden test holds ev
 pseudo` writes a value that is assigned twice (`x = y = f()`, a `dup`) as two calls: where two draws stand in a row with
 the same arguments, look at `javap -c`. Then it is held to a vanilla server by `tools/vanilla/compare.py feature_probe`
 before it is called done.
+**Features of data packs** (`src/server/packs/read/feature_rows.*`, `features.cpp`, `tree_features.cpp`): `worldgen/feature/`, `worldgen/placed_feature/` and `worldgen/block_state_provider/` make rows of the same tables, behind
+the jar's; one of the jar's that a pack says anew keeps its row, so that whoever points there - a biome, a sapling, the code - has the new one. Whoever reads a kind that names a feature or a predicate asks `features_of(r, out)` for its row; what structures are made of as well - sets of states, numbers and heights that are drawn, rule tests, lists of processors - is `world_rows_of(r, out)`'s (`read/world_rows.*`), one for both.
+**A new type, or a new field of one, is written in both**: `gen_features.py` makes the jar's row, the reader a pack's, and `PlacedOracle.*` holds the second to the first - in its words (`placed_said.hpp`: say the new field there) and in the world, where each of the jar's is placed as the jar's and as a pack's.
+A row of a pack's has none of the tables that the generator makes of the states which the jar's name (`kSimpleBlocks`, `kMushroomCaps`): the code then works it out (`simple_block_of`, `with_faces`), the same.
+**A number of a pack's is a stranger's.** What its codec bounds is bounded where it is read; what it does not bound - a radius, a height, a count of counts of counts, a draw out of a range that is none - is paid for before it is walked: `Region::pay(n)`, in units of a block looked at, and nothing more is made
+where it says no (`Region::kFeatureWork` a feature, `kChunkWork` a chunk, `kLiveWork` a tree that grows in a level). It is counted and never timed, so a chunk is the same whoever makes it. What vanilla ends in an exception for is `Region::stop()`: that feature is over. **A loop whose length a row says pays for it**, in new code too; none of the jar's comes to a quarter of
+what there is (`expect_cheap`). A template pays for its blocks, once for each processor and each of its rules (`pay_for`, template.cpp); which one a name is, `TemplateRows::row` says - the jar's, a pack's, or nobody's, which places nothing. How deep features lie within one another is asked as they are read (`FeatureRows::kDeepest`), and one that is made of itself is a mistake.
+**Tags**: generation goes by those the server started with. What a file names by a tag is read again where a pack has changed that tag; what the *code* names is a row of `ft::kTagSets` (gen_features.py, `of_tags`: enter a new `kSet...` that a tag has a say in there), and with the heightmaps and `canSurvive` it is made anew by `FeatureRows::go_by_tags`.
 **Structures** (`structure.*`, `starts.*`, tables: `gen_structures.py`): what starts in a chunk is a function of the seed and the chunk
 (`ChunkGenerator::make_starts`, a square of 16 x 16 chunks a task), and what a start may ask is what vanilla's `structure_starts` asks:
 the climate through the chunk's one sampler (`StartClimate` - in vanilla's order of questions, like everything that goes through a

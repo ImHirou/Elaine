@@ -612,7 +612,7 @@ TEST_F(Packs, AWorldHasTheFeaturesItWasMadeWith) {
 TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
     for (const char* name : {"a", "b"}) {
         put(std::string(name) + "/pack.mcmeta", kMeta);
-        put(std::string(name) + "/data/x/worldgen/biome/" + name + ".json", "{}");
+        put(std::string(name) + "/data/x/worldgen/noise/" + name + ".json", R"({"firstOctave":-7,"amplitudes":[1.0]})");
     }
     Settings s;
     s.level_name = dir.path;
@@ -625,7 +625,7 @@ TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
         EXPECT_EQ(world.kept.packs, (Config{{"file/b", "vanilla"},
                                             {"file/a", "minecart_improvements", "redstone_experiments", "trade_rebalance"}}));
         ASSERT_TRUE(world.packs.resources);
-        EXPECT_EQ(view(*world.packs.resources, "worldgen/biome"), (Strings{"x:b = {}"}));
+        EXPECT_EQ(view(*world.packs.resources, "worldgen/noise"), (Strings{R"(x:b = {"firstOctave":-7,"amplitudes":[1.0]})"}));
         EXPECT_TRUE(world.dir.empty());  // nothing of the world has been opened
         EXPECT_TRUE(read_packs(world, nullptr, err)) << err;
         EXPECT_TRUE(world.packs.library && !world.packs.resources);
@@ -890,7 +890,7 @@ TEST_F(Packs, ALibraryIsWhatItIsWhenItIsInForce) {
     configure(*all, {}, false);
     std::shared_ptr<const Library> first = read({"file/a"});
     const std::weak_ptr<const Library> old = first;
-    Desk desk({all, nullptr, std::move(first), place, false, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, std::move(first), place, 2, nullptr, false}, all->config());
     put("b/pack.mcmeta", kMeta);
     put("b/data/x/function/f.mcfunction", "say b");
     desk.ask(2, PackRequest::kReload, 7);
@@ -944,7 +944,7 @@ TEST_F(Packs, WhatIsInForceIsKeptThoughTheServerStops) {
     put("a/pack.mcmeta", kMeta);
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr, false}, all->config());
     desk.ask(2, PackRequest::kDisable, 1, "file/a");
     desk.pass();
     ASSERT_EQ(desk.read(kOver).size(), 1u);
@@ -963,7 +963,7 @@ TEST_F(Packs, ALibraryThatCannotBePutInForceIsNone) {
     put("a/data/x/function/f.mcfunction", "say a");
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr, false}, all->config());
     desk.ask(2, PackRequest::kDisable, 1, "file/a");
     desk.ask(kOver, PackRequest::kReload, 5);
     desk.pass();
@@ -1003,7 +1003,7 @@ TEST_F(Packs, WhereOneCannotBeReadWhatThereWasStays) {
     put("a/data/x/function/f.mcfunction", "say a");
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr, false}, all->config());
     put("a/data/x/predicate/p.json", "{");
     desk.ask(kOver, PackRequest::kReload, 1);
     desk.pass();
@@ -1020,7 +1020,7 @@ TEST_F(Packs, WithoutAPackThereIsNothing) {
     put("a/data/x/function/f.mcfunction", "say a");
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr, false}, all->config());
     desk.ask(kOver, PackRequest::kDisable, 1, "file/a");
     desk.pass();
     const auto got = desk.read(kOver);
@@ -1065,7 +1065,7 @@ TEST_F(Packs, NothingIsMadeInAWorldThatIsOnlyRead) {
     EXPECT_FALSE(fs::exists(place.folder));
     put("a/pack.mcmeta", kMeta);
     EXPECT_NE(look().pack("file/a"), nullptr);
-    Desk desk({nullptr, nullptr, nullptr, place, false, 2, nullptr});
+    Desk desk({nullptr, nullptr, nullptr, place, 2, nullptr, false});
     desk.ask(2, PackRequest::kCreate, 1, "mine");
     desk.pass();
     const auto got = desk.read(2);
@@ -1076,7 +1076,7 @@ TEST_F(Packs, NothingIsMadeInAWorldThatIsOnlyRead) {
 
 TEST_F(Packs, LookingAndMakingOne) {
     look();  // (which makes the folder they lie in, as the start of a server does)
-    Desk desk({nullptr, nullptr, nullptr, place, false, 2, nullptr});
+    Desk desk({nullptr, nullptr, nullptr, place, 2, nullptr, false});
     desk.ask(2, PackRequest::kCreate, 1, "mine");
     desk.pass();
     auto got = desk.read(2);
@@ -1104,7 +1104,7 @@ TEST_F(Packs, WhoeverWaitsIsToldBehindWhatWasAskedBefore) {
     put("a/pack.mcmeta", kMeta);
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr, false}, all->config());
     desk.ask(2, PackRequest::kReload, 1);
     desk.ask(3, PackRequest::kWait, 1);
     desk.ask(3, PackRequest::kLook, 2);
@@ -1136,7 +1136,7 @@ TEST_F(Packs, AStopWaitsForNoReading) {
         lines_read = 0;
         auto all = std::make_shared<Repository>(look());
         configure(*all, {}, false);
-        Desk desk({all, nullptr, std::make_shared<const Library>(), place, false, 2,
+        Desk desk({all, nullptr, std::make_shared<const Library>(), place, 2,
                    [](cmd::Registry& r) {
                        r.add("say <message:message>", cmd::kGamemasters, [](cmd::Invocation&) { return 1; });
                        lines_read = 1;

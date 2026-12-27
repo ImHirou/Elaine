@@ -9,10 +9,12 @@
 #include "base/log.hpp"
 #include "server/packs/numbers.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/feature_rows.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/read/spawns.hpp"
 #include "server/packs/read/template_rows.hpp"
+#include "server/packs/read/world_rows.hpp"
 #include "server/packs/resources.hpp"
 
 namespace server::packs {
@@ -44,8 +46,8 @@ constexpr Kind kKinds[] = {
     of_the_world("dimension_type", &read_environment),
     once("chat_type", &read_chat_types),
     of_the_world("worldgen/carver"),
-    of_the_world("worldgen/feature"),
-    of_the_world("worldgen/placed_feature"),
+    of_the_world("worldgen/feature", &read_placed_features),
+    of_the_world("worldgen/placed_feature", &read_placed_features),
     of_the_world("worldgen/biome", &read_biomes),  // (vanilla's second; here behind what it names: read/world.hpp)
     of_the_world("worldgen/structure", &read_structures),
     of_the_world("worldgen/structure_set", &read_structures),
@@ -91,7 +93,7 @@ constexpr Kind kKinds[] = {
     once("trade_set", &read_trades),
     once("decorated_pot_pattern", &read_looks),
     once("block_transformer", &read_transformers),
-    of_the_world("worldgen/block_state_provider"),
+    of_the_world("worldgen/block_state_provider", &read_state_providers),
     // ...DIMENSION_REGISTRIES
     of_the_world("dimension"),
 };
@@ -181,6 +183,8 @@ void read_kinds(const Reading& r, Once& out) {
     call(&Kind::once, r, out);
     if (!r.files.may().over()) lay_spawns(r, out);
     if (out.sounds) out.sounds->put(out.rows);
+    if (out.features) out.features->put(out.rows), out.features.reset();
+    if (out.world) out.world->done(), out.world.reset();
     if (out.spawns) out.spawns->put(out.rows);
     if (!r.files.may().over()) template_rows_of(r, out).put(out);
 }

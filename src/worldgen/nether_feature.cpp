@@ -10,6 +10,7 @@
 
 #include "world/block.hpp"
 #include "worldgen/feature.hpp"
+#include "worldgen/rules.hpp"
 
 namespace worldgen {
 
@@ -127,6 +128,7 @@ bool Decorator::place_scattered_ore(const ft::Ore& ore, FeatureRandom& random, P
     Region& region = region_;
     const i32 tries = random.next_int(ore.size + 1);
     const float discard = ore.discard_chance_on_air_exposure;
+    if (!region.pay(tries * i64{ore.targets})) return false;
     for (i32 i = 0; i < tries; ++i) {
         const float reach = static_cast<float>(std::min(i, 7));
         const auto away = [&] {  // getRandomPlacementInOneAxisRelativeToOrigin
@@ -140,7 +142,7 @@ bool Decorator::place_scattered_ore(const ft::Ore& ore, FeatureRandom& random, P
         const Pos at{origin.x + xd, origin.y + yd, origin.z + zd};
         const u16 state = region.block(at.x, at.y, at.z);
         for (u32 t = ore.first; t < static_cast<u32>(ore.first) + ore.targets; ++t) {
-            if (!test(ft::kRules[ft::kOreTargets[t].rule], state, at.y)) continue;
+            if (!rule_holds(region_, ft::kRules[ft::kOreTargets[t].rule], state, at.y, random)) continue;
             bool can = true;
             if (discard > 0.0f && (discard >= 1.0f || random.next_float() < discard)) {
                 for (u32 d = 0; d < 6 && can; ++d)
@@ -162,6 +164,7 @@ bool Decorator::place_neighbor_spread(const ft::NeighborSpread& spread, FeatureR
     const ft::Provider& block = ft::kProviders[spread.provider];
     region.set_block(origin.x, origin.y, origin.z, state_of(block, random, origin), 2);
     const i32 attempts = sample(ft::kInts[spread.attempts], random);
+    if (!region.pay(attempts * 8)) return false;
     for (i32 i = 0; i < attempts; ++i) {
         const i32 x = sample(ft::kInts[spread.xz_offset], random);
         const i32 y = sample(ft::kInts[spread.y_offset], random);
@@ -185,7 +188,7 @@ bool Decorator::place_pillar(const ft::Pillar& pillar, FeatureRandom& random, Po
     const i32 step = pillar.up ? 1 : -1;
     Pos at = origin;
     while (test(region, ft::kPredicates[pillar.can_replace], at) && random.next_float() < pillar.chance_to_continue &&
-           !region.outside_height(at.y)) {
+           !region.outside_height(at.y) && region.pay(1)) {
         region.set_block(at.x, at.y, at.z, state_of(ft::kProviders[pillar.provider], random, at), 2);
         at.y += step;
     }
@@ -208,7 +211,7 @@ bool Decorator::place_patchy_square(const ft::PatchySquare& square, FeatureRando
             Pos base{origin.x + dx, origin.y, origin.z + dz};
             // (At least one look below, also where it may not be let down at all.)
             for (i32 drop = square.max_projection_height;
-                 test(region, ft::kPredicates[square.project_through], {base.x, base.y - 1, base.z});) {
+                 region.pay(1) && test(region, ft::kPredicates[square.project_through], {base.x, base.y - 1, base.z});) {
                 --base.y;
                 if (--drop <= 0) break;
             }
@@ -246,6 +249,7 @@ bool Decorator::place_column_cluster(const ft::ColumnCluster& cluster, FeatureRa
         const i32 blocks = column_height - manhattan(column, origin);
         if (blocks < 0) continue;
         const i32 column_reach = sample(ft::kInts[cluster.column_reach], random);
+        if (!region.pay((2 * column_reach + 1) * (2 * column_reach + 1) * (blocks + 1))) return placed;
         // placeColumn (BlockPos.betweenClosed: x fastest, then z - the one layer of y between).
         for (i32 dz = -column_reach; dz <= column_reach; ++dz)
             for (i32 dx = -column_reach; dx <= column_reach; ++dx) {

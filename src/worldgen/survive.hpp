@@ -9,6 +9,9 @@
 // cane about the water beside its ground, a mushroom about the light - are rules written from their
 // classes, over sets made of the tags they name (tools/mcgen/gen_features.py, `_survive_row`).
 //
+// What a data pack places may be any block at all, and its tags may say other things than the jar's: that is asked of the
+// block's own rule, which is the game's (world/stay.hpp), by the tags as the server started with them.
+//
 // A template over whoever can say what block is where: the generator's Region, and a test's few
 // blocks (tests/unit/feature_test.cpp holds every rule to the jar's answers in worlds drawn at
 // random).
@@ -16,6 +19,8 @@
 
 #include "base/types.hpp"
 #include "proto/gen/current.hpp"
+#include "world/chunk.hpp"
+#include "world/stay.hpp"
 
 #include PROTO_GEN_WORLDGEN_FEATURES_HPP
 
@@ -27,9 +32,25 @@ ALWAYS_INLINE bool state_in(u32 set, u32 state) {
     return ft::kStateSets[usize{set} * ft::kStateSetBytes + (state >> 3)] >> (state & 7) & 1;
 }
 
-// `level`: block(x, y, z) and raw_brightness(x, y, z).
+// A level here as world::can_stay asks one.
 template <class Level>
-bool survives(Level& level, const proto::gen::worldgen::feature::Survive& rule, i32 x, i32 y, i32 z) {
+struct StayLevel : world::StayByState<StayLevel<Level>> {
+    Level& level;
+    explicit StayLevel(Level& of) : level(of) {}
+    world::BlockState block(i32 x, i32 y, i32 z) { return static_cast<world::BlockState>(level.block(x, y, z)); }
+    i32 raw_brightness(i32 x, i32 y, i32 z) { return level.raw_brightness(x, y, z); }
+    const world::StayTables& tables() const { return world::start_tables.stay; }
+};
+// BlockState.canSurvive, of any state there is.
+template <class Level>
+NOINLINE bool stays_by_rule(Level& level, u32 state, i32 x, i32 y, i32 z) {
+    StayLevel<Level> of(level);
+    return world::can_stay(of, static_cast<world::BlockState>(state), x, y, z);
+}
+
+// `level`: block(x, y, z) and raw_brightness(x, y, z). `state`: the one that is asked about, whose rule this is.
+template <class Level>
+bool survives(Level& level, const proto::gen::worldgen::feature::Survive& rule, u32 state, i32 x, i32 y, i32 z) {
     namespace ft = proto::gen::worldgen::feature;
     switch (rule.op) {
         case ft::SurviveOp::kAlways: return true;
@@ -68,10 +89,10 @@ bool survives(Level& level, const proto::gen::worldgen::feature::Survive& rule, 
                    state_in(rule.b, level.block(x, y + 1, z)) || state_in(rule.b, level.block(x, y, z - 1)) ||
                    state_in(rule.b, level.block(x, y, z + 1)) || state_in(rule.b, level.block(x - 1, y, z)) ||
                    state_in(rule.b, level.block(x + 1, y, z));
-        case ft::SurviveOp::kUnported: break;
+        case ft::SurviveOp::kUnported:
+        case ft::SurviveOp::kByRule: break;
     }
-    DCHECK(false);  // (what asks a rule that is not ported is not placed)
-    return false;
+    return stays_by_rule(level, state, x, y, z);
 }
 
 }  // namespace worldgen

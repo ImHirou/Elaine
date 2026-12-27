@@ -15,7 +15,7 @@ one is written, in whichever game the command is typed: it tells that game's pla
 happen "when the overworld's day begins" happens in the game that asks, by its copy. The game time a client is told
 is its own game's count of ticks (the three begin together and part only when one falls behind).
 
-**A day and a moon are the overworld's alone.** What the timelines make of the overworld's clock is read where they
+**Without a data pack a day and a moon are the overworld's alone.** What the timelines make of the overworld's clock is read where they
 run (`dimension::Type::has_day`, `has_moon`): `sky_darken`, `sun_angle` and `turtle_egg_hatch_chance` are handed the
 dimension's type, and in the nether and the end give what the attribute is without a timeline (`dimensions.md`, "What
 of a dimension is its type's").
@@ -40,8 +40,11 @@ asks one takes the first ahead of the second:**
   biome. Who changes either sees it there, and **a new question of an attribute has both ways and a line in that test**.
 - What a track holds is worked out once a tick, when it is first asked (`next_tick`: a tick begins, or a clock was changed: `Game::attributes_changed`). Eases, keyframes and modifiers are vanilla's expressions in floats, for a client works
   out the same; a track of what is no quantity steps from one keyframe to the next.
+- **What goes by a timeline and is no attribute** is asked of the timeline: how many days a villager has seen is `timeline_repetitions` of
+  `minecraft:day`, by the clock and the period it has now - never a clock divided by 24000. (It is the one there is.)
+- A test's environment lets timelines run behind the weather; what spawns by itself does not go by those (`spawn_rows` stops ahead of them: rows are laid as the server starts).
 - Whoever *names* an attribute - the condition `environment_attribute_check`, the number `environment_attribute` - asks `Game::surroundings()`, which is made when it is first asked for: without a pack of the jar's files (`environment_of_the_jar`, some milliseconds once), and no tick goes by it then. All fifty-one are there, a client's too: colours as floats, and what is no quantity
-  (a particle, a music) as the tag its codec writes, by which two are one.
+  (a particle, a music) as the tag its codec writes, by which two are one. A line that asks pays by what is there to be worked out (`Surroundings::cost`): a pack may have a thousand tracks run.
 - `gameplay/natural_mob_spawns` is rows, by the biome (`spawning::kSpawns`). A dimension that has a say in it - its type, a timeline - has rows of its own behind them, as many again for each thing its timelines come to say, laid as the server starts (`lay_spawns`): `Game::spawn_row` is where a biome's are now. A chunk is populated as it is made by what
   no hour has a say in (`spawn_rows_as_made`: `WorldGenRegion` has the static layers alone).
 - It is asked of a block, or of whoever stands there: the biome is that of the cell of four blocks (`noise_biome_at`), and only where a biome says anything of the attribute.
@@ -75,8 +78,10 @@ its column counts. The order of a tick is vanilla's: thunder, the mobs that spaw
 The probes: `block_probe.py`, section `lightning` (rods, copper, fire), `mob_probe.py`, part `lightning` (whom it
 hits); a storm and a snowfall are compared with the jar alone, for what they do is drawn.
 
-**Only the overworld has weather** (`can_have_weather`: `Level.canHaveWeather`; `Game::has_weather_`): the other
-games tick none, and `raining()` there is never true. `/weather` typed anywhere is `set_weather`, which tells the
-hub (`Setting::kWeather`); the overworld's game is the one that takes it. That it began or stopped, with the two
-levels as they are then, is told to every player of the server (`broadcast_all`: `advanceWeatherCycle`'s
-`broadcastAll` without a dimension); a level that moves is told to the overworld's players alone.
+**The weather is one for the server, and without a data pack only the overworld has any** (`can_have_weather`: `Level.canHaveWeather`;
+`Game::has_weather_`): the other games tick none, and `raining()` there is never true. One game advances it (`weather_owner`: the
+first dimension that can have any). A pack may give the nether a sky and take its roof: then that game has weather too - the same,
+which it is told when it turns (`tell_weather`, `Setting::kWeather`), with two levels of its own that follow a loop later -, and the
+timers run twice as fast, for each such level of vanilla's counts them on (`Game::weather_steps_`). `/weather` typed anywhere is
+`set_weather`, which tells the hub, and whoever can have weather takes it. That it began or stopped, with the two levels as they are
+then, is told to every player of the server (`broadcast_all`: `advanceWeatherCycle`'s `broadcastAll` without a dimension); a level that moves is told to the players of its dimension alone.

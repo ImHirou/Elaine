@@ -78,56 +78,6 @@ BlockState scaffold_state(const BlockInfo& info, u32 distance, bool bottom, bool
 
 }  // namespace
 
-// BlockBehaviour.canSurvive of the blocks of this file.
-bool Game::attached_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
-    const BlockState above = state_for_client({pos.x, pos.y + 1, pos.z});
-    switch (info.kind) {
-        case block_kind::kCarpet: return !world::is_air(below);  // CarpetBlock: "!level.isEmptyBlock(pos.below())"
-        case block_kind::kMossyCarpet:                           // a base on anything, a carpet without one on a base
-            if (moss_base(state, info)) return !world::is_air(below);
-            return world::block_of(below) == world::block_of(state) && moss_base(below, info);
-        case block_kind::kLadder: {  // LadderBlock.canAttachTo: the block behind it has a whole face towards it
-            const u32 facing = world::kNorth + (state - info.first_state) / props::ladder::kFacingStride;
-            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
-        }
-        case block_kind::kShelfMushroom: {  // ShelfMushroomBlock.canSurvive: the same, of its own facing
-            const u32 facing = world::kNorth + (state - info.first_state) % props::shelf_mushroom::kAgeStride;
-            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
-        }
-        case block_kind::kLilyPad:
-            // LilyPadBlock.mayPlaceOn: on a source of water, or on ice (#supports_lily_pad, of both) - with nothing wet in its
-            // own place
-            // ("fluidAbove.is(Fluids.EMPTY)": the block over the one it lies on).
-            return (world::fluid_is(below, world::tag::fluid::kSupportsLilyPad) ||
-                    world::is(below, gen::attached::kLilyPadBlocks)) &&
-                   !world::fluid_of(state_for_client(pos));
-        case block_kind::kSnowLayer:
-            if (world::is(below, gen::attached::kNoSnowLayer)) return false;
-            if (world::is(below, gen::attached::kSnowLayerOverride)) return true;
-            // "Block.isFaceFull(belowState.getCollisionShape(level, pos.below()), UP) || eight layers of itself"
-            return world::collision_face_full(below, world::kUp) ||
-                   (world::block_of(below) == world::block_of(state) && below - info.first_state == 7);
-        case block_kind::kMultiface: {  // every face it has holds, and it has one
-            bool any = false;
-            for (u32 dir = 0; dir < 6; ++dir) {
-                if (!has_face(state, info, dir)) continue;
-                if (!vine_attaches(step(pos, dir), dir)) return false;
-                any = true;
-            }
-            return any;
-        }
-        case block_kind::kHangingMoss:  // canStayAtPosition: under what holds a face, or under more of itself
-            return ((st::kFaceFull[above] >> world::kDown) & 1) || world::block_of(above) == world::block_of(state);
-        case block_kind::kPath:  // PathBlock: not under what is solid - but a fence gate
-            return !world::is_solid(above) || world::block_info_of(above).kind == block_kind::kGate;
-        case block_kind::kSporeBlossom:  // "Block.canSupportCenter(level, pos.above(), DOWN) && !level.isWaterAt(pos)"
-            return world::face_sturdy_center(above, world::kDown) && !world::holds_water(state_for_client(pos));
-        case block_kind::kScaffolding: return scaffolding_distance(pos) < 7;
-        default: return true;
-    }
-}
-
 // BlockBehaviour.updateShape of the same blocks: what `state` at `pos` becomes when the block in direction
 // `dir` of it is `neighbour`.
 BlockState Game::attached_update(BlockState state, const BlockInfo& info, BlockPos pos, u32 dir, BlockState neighbour) {

@@ -251,6 +251,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       dimension_(dimension),
       has_weather_(can_have_weather(dimension)),
       there_(DimensionSet::of_owners(mail.there())),
+      weathers_(static_cast<u8>(weathers(there_))),
+      weather_steps_(weather_owner(there_) == dimension ? weathers_ : u8{0}),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
       floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished, &Packs::behind),
@@ -2384,7 +2386,7 @@ void Game::hear_setting(std::span<const u8> record) {
             update_sky_brightness();
             break;
         }
-        case Setting::kWeather: {  // MinecraftServer.setWeatherParameters, typed where there is no weather
+        case Setting::kWeather: {  // MinecraftServer.setWeatherParameters, typed elsewhere; or what the weather has turned to
             WeatherWord word;
             if (value.size() != sizeof word || !has_weather_) break;
             std::memcpy(&word, value.data(), sizeof word);

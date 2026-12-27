@@ -3,11 +3,13 @@
 // of `worldgen/` is made of - sets of block states, rule tests, numbers and heights that are drawn, lists of processors. Each
 // begins as the program's own and is appended to; what is there already is found again, so the same file makes the same rows.
 //
-// One reading's. Whoever has asked for all he needs calls `done`, which puts the longer tables in the place of the program's.
+// One reading's (world_rows_of), whoever asks first: structures and features. Behind the last reader read_kinds calls `done`,
+// which puts the longer tables in the place of the program's.
 #pragma once
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -70,6 +72,8 @@ class WorldRows {
     States blocks(Record& in, std::string_view key);
     static void add_block(States& to, u32 block);
     u16 set(Record& in, const States& states);  // its number
+    // ...and the bytes of the one of that number, for who makes one of the program's anew.
+    std::span<u8> set_at(u32 number) { return {&sets_[usize{number} * ft::kStateSetBytes], ft::kStateSetBytes}; }
 
     // BlockState.CODEC: a block's name, which is its default state, or {id, properties}.
     bool state(Record& in, std::string_view key, u16& out) { return state(in, in.look(key), key, out); }
@@ -77,6 +81,7 @@ class WorldRows {
 
     // IntProviders.CODEC: a row of ft::kInts. `least`: what it may come to at the lowest (IntProviders.validateCodec).
     u16 number(Record& in, std::string_view key, std::string& why, i32 least = INT32_MIN, i32 most = INT32_MAX);
+    u16 number(Record& in, const IntProvider& of);  // ...of one that has been read
     // HeightProvider.CODEC: what a row of ft::kHeights says of it. `keep`: such a row, for whom that is more than he can say
     // himself.
     ft::Height height(Record& in, Record::Both at, u32 deep = 0);
@@ -89,7 +94,7 @@ class WorldRows {
     ft::ProcessorList processors(Record& in, std::string_view key);
     // Whether two lists do the same, wherever each lies.
     bool same(ft::ProcessorList a, ft::ProcessorList b) const;
-    // The lists of the registry, by their numbers. Read before anybody names one.
+    // The lists of the registry, by their numbers. (Read when somebody first names one, or by their own reader; once.)
     void read_processor_lists();
 
   private:
@@ -107,8 +112,7 @@ class WorldRows {
         return append(in, to, std::span<const T>(&row, 1));
     }
     bool same(const ft::Processor& a, const ft::Processor& b) const;
-    u16 int_row(Record& in, const IntProvider& of);
-    bool anchor(Record& in, Record::Both at, i32& by, ft::Anchor& from);
+    bool anchor(Record& in, Record::Both at, std::string_view what, i32& by, ft::Anchor& from);
     ft::ProcessorList list(Record& in, std::span<const Record::Both> all, u32 deep);
     bool processor(Record& in, ft::Processor& out, bool& any, u32 deep);
     void rules(Record& in, std::vector<ft::ProcessorRule>& out);
@@ -134,6 +138,10 @@ class WorldRows {
         bool good = false;
     };
     std::vector<Named> lists_;  // by the registry's numbers
+    bool lists_read_ = false;
 };
+
+// Those of this reading, made when they are first asked for.
+WorldRows& world_rows_of(const Reading& r, Once& out);
 
 }  // namespace server::packs

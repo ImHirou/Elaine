@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The big dripleaf, its stem, and the eyeblossom. Ports of (26.3):
-//   BigDripleafBlock (getStateForPlacement, canSurvive, updateShape, entityInside, tick, neighborChanged,
+//   BigDripleafBlock (getStateForPlacement, updateShape, entityInside, tick, neighborChanged,
 //   onProjectileHit, setTiltAndScheduleTick, resetTilt, setTilt, canEntityTilt, placeWithRandomHeight,
-//   isValidBonemealTarget, performBonemeal), BigDripleafStemBlock (canSurvive, updateShape, tick,
+//   isValidBonemealTarget, performBonemeal), BigDripleafStemBlock (updateShape, tick,
 //   isValidBonemealTarget, performBonemeal), SmallDripleafBlock.performBonemeal
 //   EyeblossomBlock (randomTick, tick, tryChangingState, entityInside)
 //
@@ -62,27 +62,14 @@ BlockState Game::big_dripleaf_for_placement(u32 pi, const BlockInfo&, BlockPos a
     return leaf_state(facing, world::holds_water_source(state_for_client(at)));
 }
 
-// BigDripleafBlock / BigDripleafStemBlock.canSurvive: a leaf on a leaf, a stem or what #supports_big_dripleaf has;
-// a stem on a stem or the tag's, under a stem or a leaf.
-bool Game::dripleaf_survives(const BlockInfo& info, BlockPos pos) const {
-    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
-    const u32 under = world::block_info_of(below).kind;
-    const bool held = (st::kSupport[below] & info.alt[0]) != 0;
-    if (info.kind == block_kind::kBigDripleaf)
-        return under == block_kind::kBigDripleaf || under == block_kind::kBigDripleafStem || held;
-    const u32 over = world::block_info_of(state_for_client({pos.x, pos.y + 1, pos.z})).kind;
-    return (under == block_kind::kBigDripleafStem || held) &&
-           (over == block_kind::kBigDripleafStem || over == block_kind::kBigDripleaf);
-}
-
 // updateShape. A leaf: gone with what it stands on, and a stem (as it is turned, as wet) under another leaf.
 // A stem: one that cannot stay breaks at its tick, a tick on. (The tick of the water: Game::update_shape.)
 BlockState Game::dripleaf_update(BlockState state, const BlockInfo& info, BlockPos pos, u32 dir, BlockState neighbour) {
     if (info.kind == block_kind::kBigDripleafStem) {
-        if (dir < world::kNorth && !dripleaf_survives(info, pos)) schedule_tick(pos, state, 1);
+        if (dir < world::kNorth && !can_survive(state, pos)) schedule_tick(pos, state, 1);
         return state;
     }
-    if (dir == world::kDown && !dripleaf_survives(info, pos)) return world::kAir;
+    if (dir == world::kDown && !can_survive(state, pos)) return world::kAir;
     if (dir == world::kUp && world::block_info_of(neighbour).kind == block_kind::kBigDripleaf)
         return stem_state(facing_of(state, info.kind), world::fluid_of(state) != 0);  // withPropertiesOf
     return state;
@@ -114,7 +101,7 @@ void Game::dripleaf_reset_tilt(BlockState state, BlockPos pos) {
 // stay breaks, and drops.
 void Game::tick_dripleaf(BlockState state, const BlockInfo& info, BlockPos pos) {
     if (info.kind == block_kind::kBigDripleafStem) {
-        if (!dripleaf_survives(info, pos)) break_block(pos, true);
+        if (!can_survive(state, pos)) break_block(pos, true);
         return;
     }
     if (has_neighbour_signal(pos)) return dripleaf_reset_tilt(state, pos);

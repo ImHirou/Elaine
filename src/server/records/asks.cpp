@@ -941,7 +941,7 @@ bool Maker::finish(std::vector<Asked>&& all, std::span<const u32> hashes, std::s
     r.ranges = out.ranges.data(), r.names = out.names.data(), r.terms = out.terms.data(), r.criteria = out.criteria.data();
     r.trigger_first = out.trigger_first.data(), r.of_trigger = out.of_trigger.data();
     r.item_first = out.item_first.data(), r.of_item = out.of_item.data();
-    r.biome_first = out.biome_first.data(), r.of_biome = out.of_biome.data();
+    r.biome_first = out.biome_first, r.of_biome = out.of_biome.data();
     r.of_any_item = out.of_any_item;
     if (!out.of_advanced.empty()) out.asked_about.resize(0x10000 / 64), r.asked_about = out.asked_about.data();
     if (!out.of_advanced.empty()) r.advanced_first = out.advanced_first.data(), r.of_advanced = out.of_advanced.data();

@@ -3,16 +3,16 @@
 // the caves; the berry bush, cocoa, the vine; bamboo; mushrooms; the chorus.
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
-//   SugarCaneBlock, CactusBlock (canSurvive, randomTick)
-//   GrowingPlantBlock, GrowingPlantHeadBlock, GrowingPlantBodyBlock (canSurvive, updateShape, randomTick,
+//   SugarCaneBlock, CactusBlock (randomTick)
+//   GrowingPlantBlock, GrowingPlantHeadBlock, GrowingPlantBodyBlock (updateShape, randomTick,
 //   getStateForPlacement, the three of BonemealableBlock), KelpBlock, NetherVines, CaveVines (use),
 //   CaveVinesBlock, BlockUtil.getTopConnectedBlock
 //   SweetBerryBushBlock (randomTick, useItemOn, useWithoutItem, performBonemeal)
-//   CocoaBlock (canSurvive, updateShape, randomTick, getStateForPlacement)
+//   CocoaBlock (updateShape, randomTick, getStateForPlacement)
 //   VineBlock (all of it), MultifaceBlock.canAttachTo
 //   BambooSaplingBlock, BambooStalkBlock (all of both but their shapes: world/collide.cpp, world::outline_offset)
-//   MushroomBlock (canSurvive, randomTick, canSpread)
-//   ChorusFlowerBlock (canSurvive, updateShape, randomTick), ChorusPlantBlock (canSurvive, updateShape,
+//   MushroomBlock (randomTick, canSpread)
+//   ChorusFlowerBlock (updateShape, randomTick), ChorusPlantBlock (updateShape,
 //   getStateWithConnections)
 // Their place in the hooks - who is asked what when a block changes, a tick comes due, a random tick falls -
 // is server/blocks/block_updates.cpp; "gone, a tick on, where it cannot stand" is written there once for all of them.
@@ -126,28 +126,6 @@ u32 bamboo_stage(BlockState s) { return bamboo_part(s, bb::kStageStride, 2); }
 
 // ---------------------------------------------------------------------------- sugar cane, the cactus
 
-// SugarCaneBlock.canSurvive: on sugar cane - or on what holds it, with water (or frosted ice) beside that block.
-bool Game::sugar_cane_survives(BlockPos pos) const {
-    const BlockPos below{pos.x, pos.y - 1, pos.z};
-    const BlockState under = state_for_client(below);
-    if (world::block_info_of(under).kind == block_kind::kSugarCane) return true;
-    if (!(st::kHolds[under] & st::kSupportsSugarCane)) return false;
-    for (const u32 dir : kHorizontal)
-        if (st::kHolds[state_for_client(step(below, dir))] & st::kWetsSugarCane) return true;
-    return false;
-}
-
-// CactusBlock.canSurvive: nothing solid beside it, and no lava; on a cactus or on what holds one; no liquid on it.
-bool Game::cactus_survives(BlockPos pos) const {
-    for (const u32 dir : kHorizontal) {
-        const BlockState beside = state_for_client(step(pos, dir));
-        if (world::is_solid(beside) || (world::fluid::kFlags[st::kFluid[beside]] & world::fluid::kInLava)) return false;
-    }
-    const BlockState under = state_for_client({pos.x, pos.y - 1, pos.z});
-    if (world::block_info_of(under).kind != block_kind::kCactus && !(st::kHolds[under] & st::kSupportsCactus)) return false;
-    return !(st::kHolds[state_for_client({pos.x, pos.y + 1, pos.z})] & st::kLiquid);
-}
-
 // SugarCaneBlock.randomTick and CactusBlock.randomTick: under air, the top of a column that is not three high yet
 // is a stage older - and at its last stage puts one more of itself on top, and is young again. A cactus
 // of any height may put its flower there instead, half way.
@@ -174,7 +152,7 @@ void Game::tick_column(BlockState state, BlockPos pos) {
     }
     while (same_below(height))
         if (++height == kColumnHeight && age == kColumnAge) return;
-    if (age == kFlowerAge && cactus_survives(above)) {  // "this.canSurvive(this.defaultBlockState(), level, pos.above())"
+    if (age == kFlowerAge && can_survive(info.default_state, above)) {  // "this.canSurvive(this.defaultBlockState(), ...)"
         const double chance = height >= kColumnHeight ? 0.25 : 0.1;
         if (!(random_double() > chance)) set_block(above, static_cast<BlockState>(gen::block::kCactusFlower));
     } else if (age == kColumnAge && height < kColumnHeight) {
@@ -187,81 +165,18 @@ void Game::tick_column(BlockState state, BlockPos pos) {
 
 // ---------------------------------------------------------------------------- the hooks
 
-// BlockBehaviour.canSurvive of the classes of this file.
-bool Game::grower_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    const BlockState under = state_for_client({pos.x, pos.y - 1, pos.z});
-    switch (info.kind) {
-        case block_kind::kSugarCane: return sugar_cane_survives(pos);
-        case block_kind::kCactus: return cactus_survives(pos);
-        case block_kind::kGrowHead:
-        case block_kind::kGrowBody: {
-            // GrowingPlantBlock.canSurvive: on more of itself, or on a whole face of what it grows from - which
-            // is not what its class refuses (canAttachTo: kelp on magma).
-            const Growing g(info);
-            const BlockState from = state_for_client(step(pos, world::opposite(g.dir)));
-            if (g.kelp && (st::kHolds[from] & st::kCannotSupportKelp)) return false;
-            return g.part(from) || world::face_sturdy(from, g.dir);
-        }
-        case block_kind::kCocoa:  // CocoaBlock.canSurvive: the block it faces holds it (a jungle log)
-            return (st::kHolds[state_for_client(
-                        step(pos, world::kNorth + (state - info.first_state) % props::cocoa::kAgeStride))] &
-                    st::kSupportsCocoa) != 0;
-        case block_kind::kVine: return vine_updated(vine_faces(state, info), pos) != 0;  // "hasFaces(getUpdatedState(...))"
-        case block_kind::kBambooSapling:
-        case block_kind::kBamboo: return (st::kHolds[under] & st::kSupportsBamboo) != 0;
-        case block_kind::kSmallMushroom:
-            // MushroomBlock.canSurvive: on mycelium and its like in any light, else in the dark on what is solid all through.
-            if (st::kGrow[under] & st::kMushroomGround) return true;
-            return raw_brightness(pos, 0) < 13 && (st::kFaceFull[under] & st::kSolidRender);
-        case block_kind::kChorusFlower: {
-            // ChorusFlowerBlock.canSurvive: on its plant or on end stone - or over air, beside one plant and nothing else.
-            if (world::block_info_of(under).kind == block_kind::kChorusPlant || (st::kGrow[under] & st::kSupportsChorus))
-                return true;
-            if (!world::is_air(under)) return false;
-            bool one = false;
-            for (const u32 dir : kHorizontal) {
-                const BlockState beside = state_for_client(step(pos, dir));
-                if (world::block_info_of(beside).kind == block_kind::kChorusPlant) {
-                    if (one) return false;
-                    one = true;
-                } else if (!world::is_air(beside)) {
-                    return false;
-                }
-            }
-            return one;
-        }
-        case block_kind::kChorusPlant: {
-            // ChorusPlantBlock.canSurvive: on its own kind or end stone - or, with air above or below, beside a
-            // plant that stands on one of the two.
-            const bool between = !world::is_air(state_for_client({pos.x, pos.y + 1, pos.z})) && !world::is_air(under);
-            const auto holds = [](BlockState s) {
-                return world::block_info_of(s).kind == block_kind::kChorusPlant ||
-                       world::is(s, world::tag::block::kSupportsChorusPlant);
-            };
-            for (const u32 dir : kHorizontal) {
-                const BlockPos at = step(pos, dir);
-                if (world::block_info_of(state_for_client(at)).kind != block_kind::kChorusPlant) continue;
-                if (between) return false;
-                if (holds(state_for_client({at.x, at.y - 1, at.z}))) return true;
-            }
-            return holds(under);
-        }
-        default: return true;
-    }
-}
-
 // BlockBehaviour.updateShape of the same (the berry bush and the mushroom are plants: VegetationBlock's).
 BlockState Game::grower_update(BlockState state, const BlockInfo& info, BlockPos pos, u32 dir, BlockState neighbour) {
     switch (info.kind) {
         case block_kind::kSugarCane:
         case block_kind::kCactus:  // where it cannot stand it breaks, a tick on
-            if (!grower_survives(state, info, pos)) schedule_tick(pos, state, 1);
+            if (!can_survive(state, pos)) schedule_tick(pos, state, 1);
             return state;
         case block_kind::kGrowHead: {
             // GrowingPlantHeadBlock.updateShape: with more of the plant ahead of it, it is the body.
             const Growing g(info);
             if (dir == world::opposite(g.dir)) {
-                if (!grower_survives(state, info, pos))
+                if (!can_survive(state, pos))
                     schedule_tick(pos, state, 1);
                 else if (g.part(state_for_client(step(pos, g.dir))))
                     return g.body_state(g.has_berries(state));
@@ -273,14 +188,13 @@ BlockState Game::grower_update(BlockState state, const BlockInfo& info, BlockPos
         case block_kind::kGrowBody: {
             // GrowingPlantBodyBlock.updateShape: with nothing of the plant ahead of it, it is a head - of an age that is drawn.
             const Growing g(info);
-            if (dir == world::opposite(g.dir) && !grower_survives(state, info, pos)) schedule_tick(pos, state, 1);
+            if (dir == world::opposite(g.dir) && !can_survive(state, pos)) schedule_tick(pos, state, 1);
             if (dir == g.dir && !g.part(neighbour)) return g.head_state(random_int(kHeadAge), g.has_berries(state));
             if (g.kelp) schedule_fluid_tick(pos, world::fluid::kWater, fluid_rules(world::fluid::kWaterFamily).tick_delay);
             return state;
         }
         case block_kind::kCocoa:
-            return dir == world::kNorth + (state - info.first_state) % props::cocoa::kAgeStride &&
-                           !grower_survives(state, info, pos)
+            return dir == world::kNorth + (state - info.first_state) % props::cocoa::kAgeStride && !can_survive(state, pos)
                        ? world::kAir
                        : state;
         case block_kind::kVine: {  // VineBlock.updateShape: the faces that still hold; none - gone. (Not for what is under it.)
@@ -289,19 +203,19 @@ BlockState Game::grower_update(BlockState state, const BlockInfo& info, BlockPos
             return faces ? vine_state(info, faces) : world::kAir;
         }
         case block_kind::kBambooSapling:  // BambooSaplingBlock: a stalk on it makes it one
-            if (!grower_survives(state, info, pos)) return world::kAir;
+            if (!can_survive(state, pos)) return world::kAir;
             return dir == world::kUp && is_bamboo(neighbour) ? static_cast<BlockState>(gen::block::kBamboo) : state;
         case block_kind::kBamboo:  // BambooStalkBlock: thick under what is thick
-            if (!grower_survives(state, info, pos)) schedule_tick(pos, state, 1);
+            if (!can_survive(state, pos)) schedule_tick(pos, state, 1);
             if (dir == world::kUp && is_bamboo(neighbour) && bamboo_age(neighbour) > bamboo_age(state))
                 return static_cast<BlockState>(state + bb::kAgeStride);
             return state;
         case block_kind::kChorusFlower:
-            if (dir != world::kUp && !grower_survives(state, info, pos)) schedule_tick(pos, state, 1);
+            if (dir != world::kUp && !can_survive(state, pos)) schedule_tick(pos, state, 1);
             return state;
         case block_kind::kChorusPlant: {
             // ChorusPlantBlock.updateShape: an arm towards its own kind, a flower, and end stone under it.
-            if (!grower_survives(state, info, pos)) {
+            if (!can_survive(state, pos)) {
                 schedule_tick(pos, state, 1);
                 return state;
             }
@@ -619,14 +533,13 @@ bool Game::meal_bamboo(BlockState state, const BlockInfo& info, BlockPos pos) {
 // places where one could stand, and stands one where the fifth leads - if one can stand there.
 void Game::tick_mushroom(BlockState state, BlockPos pos) {
     if (random_int(25) != 0 || !few_near(world::block_of(state), pos)) return;
-    const BlockInfo& info = world::block_info_of(state);
     const auto next = [&](BlockPos from) {
         const i32 dx = static_cast<i32>(random_int(3)) - 1;
         const i32 up = static_cast<i32>(random_int(2)), down = static_cast<i32>(random_int(2));
         const i32 dz = static_cast<i32>(random_int(3)) - 1;
         return BlockPos{from.x + dx, from.y + up - down, from.z + dz};
     };
-    const auto free = [&](BlockPos p) { return world::is_air(state_for_client(p)) && grower_survives(state, info, p); };
+    const auto free = [&](BlockPos p) { return world::is_air(state_for_client(p)) && can_survive(state, p); };
     BlockPos to = next(pos);
     for (u32 i = 0; i < 4; ++i) {
         if (free(to)) pos = to;

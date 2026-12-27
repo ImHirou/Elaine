@@ -372,8 +372,8 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     for (;;) {
         made.tables.undo();
         made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.environment.reset(),
-        made.sounds.reset(), made.spawns.reset(), made.templates.reset(), made.made_of.clear(), made.told = {}, made.tags.reset(),
-        made.generation.clear();
+        made.sounds.reset(), made.spawns.reset(), made.features.reset(), made.world.reset(), made.templates.reset(),
+        made.made_of.clear(), made.told = {}, made.tags.reset(), made.generation.clear();
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
@@ -411,12 +411,19 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         return false;
     }
     // ChunkGenerator.validate: the features of each generator's biomes have an order. (No one file's fault, and a world is made
-    // of it.)
-    if (std::string why; !worldgen::biomes_are_whole(why)) {
+    // of it. Where a pack took more than there is, half of it is here, which is no pack's word: it is read again without that.)
+    if (std::string why; !files->may().over() && !worldgen::biomes_are_whole(why)) {
         err = "Failed to load the data packs: " + why +
               ". A world is made of that, and what is made is there for good, so the server does not start. " +
               std::string(kWaysOut);
         return false;
+    }
+    if (const std::vector<std::string> those = worldgen::biomes_of_other_carvers(); UNLIKELY(!those.empty())) {
+        std::string list;
+        for (usize i = 0; i < std::min<usize>(those.size(), 10); ++i) list += (i ? ", " : "") + those[i];
+        if (those.size() > 10) list += " and " + std::to_string(those.size() - 10) + " more";
+        LOG_WARN("What the data packs say of the carvers of %s has no effect yet: caves and canyons are where they always were",
+                 list.c_str());
     }
     if (made.tests) set_tests(std::move(*made.tests));
     made.start.tags = made.tags, made.start.sounds = made.sounds;

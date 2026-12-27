@@ -1,10 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Structures of data packs: found by their names, by a tag of the pack's and among the suggestions, where their set puts them; what one needs
-# that this server does not read yet; a mistake in a file. (What each file says as rows: tests/unit/packs/structures_test.cpp.)
+# Structures of data packs: found by their names, by a tag of the pack's and among the suggestions, where their set puts them, and there made
+# of what the pack has - a template of its own, a feature of its own; a mistake in a file. (What each file says as rows:
+# tests/unit/packs/structures_test.cpp.)
+import gzip
+
+
+def _structures_template(x: int, y: int, z: int, block: str) -> bytes:
+    """A structure template as a file has it (StructureTemplate.save): so many of one block."""
+    said = {"DataVersion": mc.META["world_version"], "size": [x, y, z], "palette": [{"id": block}], "entities": [],
+            "blocks": [{"pos": [a, h, b], "state": 0} for h in range(y) for a in range(x) for b in range(z)]}
+    return gzip.compress(b"\x0a\x00\x00" + mc.nbt(said)[1:])
 
 
 def _structures_files() -> dict:
-    """x:tops is an igloo's top on the ground of the plains and all about them, every few chunks; x:hay needs a feature of the pack's own."""
+    """Each on the ground, every few chunks: x:tops is an igloo's top, x:hay a feature of the pack's own, one block of gold, and x:own a
+    template of the pack's, three blocks of diamonds each way."""
     def piece(what: dict) -> str:
         return json.dumps({"fallback": "minecraft:empty", "elements": [{"weight": 1, "element": {"projection": "rigid", **what}}]})
 
@@ -19,7 +29,10 @@ def _structures_files() -> dict:
 
     top = {"element_type": "minecraft:single_pool_element", "location": "minecraft:igloo/top", "processors": "minecraft:empty"}
     hay = {"element_type": "minecraft:feature_pool_element", "feature": "x:hay"}
-    return {"x/worldgen/template_pool/tops.json": piece(top), "x/worldgen/template_pool/hay.json": piece(hay), "x/worldgen/placed_feature/hay.json": "{}",
+    gold = {"feature": {"type": "minecraft:simple_block", "to_place": {"type": "minecraft:simple", "state": "minecraft:gold_block"}}, "placement": []}
+    return {"x/worldgen/template_pool/tops.json": piece(top), "x/worldgen/template_pool/hay.json": piece(hay), "x/worldgen/placed_feature/hay.json": json.dumps(gold),
+            "x/worldgen/template_pool/own.json": piece({**top, "location": "x:cube"}), "x/structure/cube.nbt": _structures_template(3, 3, 3, "minecraft:diamond_block"),
+            "x/worldgen/structure/own.json": jigsaw("x:own"), "x/worldgen/structure_set/own.json": spread("x:own", 7),
             "x/worldgen/structure/tops.json": jigsaw("x:tops"), "x/worldgen/structure/hay.json": jigsaw("x:hay"),
             "x/worldgen/structure_set/tops.json": spread("x:tops", 5), "x/worldgen/structure_set/hay.json": spread("x:hay", 6),
             "x/tags/worldgen/structure/mine.json": ["x:tops"]}
@@ -38,10 +51,21 @@ def _structures_located(a: Client, what: str) -> dict:
     return said[0]
 
 
+def _structures_place(said: dict) -> tuple[int, int]:
+    """The block that an answer of `/locate` names: "[x, ~, z]"."""
+    assert said.get("translate") == "commands.locate.structure.success", said
+    at = said["with"][1]
+    while at.get("translate") != "chat.coordinates":
+        at = at["with"][0]
+    x, y, z = at["with"]
+    assert y == "~", said
+    return int(x), int(z)
+
+
 @test()
 def structures_of_a_pack_stand_where_their_set_puts_them():
-    """`/locate structure` finds one by its name and by the pack's tag, at the same place; it is suggested beside the game's own. One that needs
-    a feature nobody reads yet is named in the log, once, is known by its name - and is found nowhere."""
+    """`/locate structure` finds one by its name and by the pack's tag, at the same place; it is suggested beside the game's own. And where it
+    says that they are, there they are: one of a template of the pack's, one of a feature of the pack's."""
     with _PacksWorld() as w:
         _packs_write(w.path, "p", _structures_files())
         srv = w.start(**{"level-type": "minecraft:normal", "level-seed": 20261227, "view-distance": 3, "simulation-distance": 3})
@@ -56,13 +80,16 @@ def structures_of_a_pack_stand_where_their_set_puts_them():
         assert found["translate"] == "commands.locate.structure.success" and found["with"][0] == "x:tops", found
         again = _structures_located(a, "#x:mine")
         assert again["translate"] == "commands.locate.structure.success" and again["with"][1:] == found["with"][1:], (found, again)
-        assert _structures_located(a, "x:hay") == failure(tr("commands.locate.structure.not_found", "x:hay"))
+        for name, block in (("x:hay", "gold_block"), ("x:own", "diamond_block")):
+            x, z = _structures_place(_structures_located(a, name))
+            assert said_one(a, f"forceload add {x} {z}")["translate"] == "commands.forceload.added.single"
+            there = said_one(a, f"execute positioned {x} 0 {z} positioned over motion_blocking_no_leaves if block ~ ~-1 ~ {block}")
+            assert there["translate"] == "commands.execute.conditional.pass", (name, x, z, there)
         assert _structures_located(a, "x:none") == failure(tr("commands.locate.structure.invalid", "x:none"))
         offered = str(suggestions(a, "/locate structure x:"))
-        assert "x:tops" in offered and "x:hay" in offered and "minecraft:x:" not in offered, offered
-        says = "The structure x:hay does not start: it needs the placed feature x:hay, which this server does not read yet"
+        assert "x:tops" in offered and "x:hay" in offered and "x:own" in offered and "minecraft:x:" not in offered, offered
         log = w.srv.read_log()
-        assert log.count("does not start") == log.count(says) == 1, log
+        assert "does not start" not in log and "Couldn't load structure" not in log, log
 
 
 @test()

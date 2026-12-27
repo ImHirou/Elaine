@@ -2,9 +2,9 @@
 // The redstone torch, the repeater and the observer: what turns a signal round, holds it back
 // and makes one. Ports of (26.3):
 //   RedstoneTorchBlock (onPlace, affectNeighborsAfterRemoval, notifyNeighbors, hasNeighborSignal, tick,
-//   neighborChanged, isToggledTooFrequently), RedstoneWallTorchBlock (canSurvive, updateShape,
+//   neighborChanged, isToggledTooFrequently), RedstoneWallTorchBlock (updateShape,
 //   hasNeighborSignal)
-//   DiodeBlock (canSurvive, tick, neighborChanged, checkTickOnNeighbor, getInputSignal,
+//   DiodeBlock (tick, neighborChanged, checkTickOnNeighbor, getInputSignal,
 //   getAlternateSignal, shouldPrioritize, setPlacedBy, onPlace, affectNeighborsAfterRemoval,
 //   updateNeighborsInFront), RepeaterBlock (useWithoutItem, getDelay, getStateForPlacement, updateShape,
 //   isLocked)

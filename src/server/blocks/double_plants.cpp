@@ -6,9 +6,9 @@
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   DoubleHighBlockItem.placeBlock
-//   DoublePlantBlock (getStateForPlacement, setPlacedBy, canSurvive, updateShape, copyWaterloggedFrom,
+//   DoublePlantBlock (getStateForPlacement, setPlacedBy, updateShape, copyWaterloggedFrom,
 //   playerWillDestroy, preventDropFromBottomPart)
-//   TallSeagrassBlock (canSurvive), SmallDripleafBlock (getStateForPlacement, setPlacedBy, canSurvive, mayPlaceOn)
+//   TallSeagrassBlock (canSurvive), SmallDripleafBlock (getStateForPlacement, setPlacedBy, mayPlaceOn)
 //
 // What the lower half stands on is a bit of the state under it (state::kSupport), as for every
 // plant; the upper half stands on the lower.
@@ -85,26 +85,6 @@ void Game::double_plant_placed(BlockPos at, BlockState state) {
     set_block(above, static_cast<BlockState>(
                          info.first_state + facing * props::small_dripleaf::kFacingStride +
                          (world::holds_water(state_for_client(above)) ? 0 : props::small_dripleaf::kWaterloggedStride)));
-}
-
-// DoublePlantBlock.canSurvive, with what its subclasses add.
-bool Game::double_plant_can_survive(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
-    if (upper_half(state, info)) {  // on the lower half of its own block
-        const BlockInfo& under = world::block_info_of(below);
-        return world::block_of(below) == world::block_of(state) && !upper_half(below, under);
-    }
-    switch (info.kind) {
-        case block_kind::kTallSeagrass: {  // TallSeagrassBlock: on what holds it, in water that fills its place
-            const world::FluidState fluid = world::fluid_of(state_for_client(pos));
-            return (st::kSupport[below] & info.alt[0]) && world::holds_water(state_for_client(pos)) &&
-                   world::fluid_amount(fluid) == 8;
-        }
-        case block_kind::kSmallDripleaf:  // SmallDripleafBlock.mayPlaceOn: on clay or moss - or, in a source of water, on soil
-            return (st::kSupport[below] & info.alt[0]) ||
-                   (world::holds_water_source(state_for_client(pos)) && (st::kSupport[below] & info.alt[1]));
-        default: return (st::kSupport[below] & info.alt[0]) != 0;  // VegetationBlock.mayPlaceOn
-    }
 }
 
 // DoublePlantBlock.updateShape: gone with its other half, and - VegetationBlock's - with what it stands on.

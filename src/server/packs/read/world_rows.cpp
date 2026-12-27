@@ -77,10 +77,19 @@ WorldRows::WorldRows(const Reading& r, Once& out)
       processors_(of_the_program(ft::kProcessors)),
       processor_rules_(of_the_program(ft::kProcessorRules)),
       loot_tables_(of_the_program(ft::kLootTables)) {
+    std::vector<bool> by_tags(
+        ft::kStateSetCount);  // (those the code asks by a tag's name, and no file's: FeatureRows::go_by_tags)
+    for (const ft::TagSet& its : ft::kTagSets) by_tags[its.set] = true;
     for (usize at = 0; at < sets_.size(); at += ft::kStateSetBytes)
-        set_of_.try_emplace(States(sets_.begin() + static_cast<std::ptrdiff_t>(at),
-                                   sets_.begin() + static_cast<std::ptrdiff_t>(at + ft::kStateSetBytes)),
-                            static_cast<u16>(at / ft::kStateSetBytes));
+        if (!by_tags[at / ft::kStateSetBytes])
+            set_of_.try_emplace(States(sets_.begin() + static_cast<std::ptrdiff_t>(at),
+                                       sets_.begin() + static_cast<std::ptrdiff_t>(at + ft::kStateSetBytes)),
+                                static_cast<u16>(at / ft::kStateSetBytes));
+}
+
+WorldRows& world_rows_of(const Reading& r, Once& out) {
+    if (!out.world) out.world = std::make_shared<WorldRows>(r, out);
+    return *out.world;
 }
 
 void WorldRows::done() {
@@ -134,7 +143,13 @@ bool WorldRows::state(Record& in, Record::Both at, std::string_view what, u16& o
 
 // ---------------------------------------------------------------------------- numbers and heights
 
-u16 WorldRows::int_row(Record& in, const IntProvider& of) {
+u16 WorldRows::number(Record& in, const IntProvider& of) {
+    // Where a number would be drawn below what an int counts vanilla ends in an exception as it draws. Here that is said now.
+    if (!of.drawable())
+        return in.no(
+                   "No number can be drawn of it: its ends are further apart than an int counts, or its plateau lies outside of "
+                   "them"),
+               0;
     ft::Int row{};
     switch (of.kind) {
         case IntProvider::kConstant: row = {ft::IntOp::kConstant, of.min, 0, 0, 0, 0}; break;
@@ -143,11 +158,11 @@ u16 WorldRows::int_row(Record& in, const IntProvider& of) {
         case IntProvider::kVeryBiasedToBottom: row = {ft::IntOp::kVeryBiasedToBottom, of.min, of.max, 0, 0, 0}; break;
         case IntProvider::kTrapezoid: row = {ft::IntOp::kTrapezoid, of.min, of.max, of.plateau, 0, 0}; break;
         case IntProvider::kClampedNormal: row = {ft::IntOp::kClampedNormal, of.min, of.max, 0, of.mean, of.deviation}; break;
-        case IntProvider::kClamped: row = {ft::IntOp::kClamped, of.min, of.max, int_row(in, of.terms[0]), 0, 0}; break;
+        case IntProvider::kClamped: row = {ft::IntOp::kClamped, of.min, of.max, number(in, of.terms[0]), 0, 0}; break;
         case IntProvider::kWeightedList: {
             std::vector<ft::Entry> entries;
             for (usize i = 0; i < of.terms.size(); ++i)
-                entries.push_back({int_row(in, of.terms[i]), of.weights[i] - (i ? of.weights[i - 1] : 0)});
+                entries.push_back({number(in, of.terms[i]), of.weights[i] - (i ? of.weights[i - 1] : 0)});
             row = {ft::IntOp::kWeightedList,
                    append(in, int_entries_, std::span<const ft::Entry>(entries)),
                    static_cast<i32>(entries.size()),
@@ -160,37 +175,25 @@ u16 WorldRows::int_row(Record& in, const IntProvider& of) {
     return append(in, ints_, row);
 }
 
-namespace {
-// What it comes to at the least and at the most (IntProvider.minInclusive, maxInclusive).
-std::pair<i32, i32> ends(const IntProvider& of) {
-    if (of.kind != IntProvider::kWeightedList) return {of.min, of.max};
-    std::pair<i32, i32> all{INT32_MAX, INT32_MIN};
-    for (const IntProvider& term : of.terms) {
-        const auto [least, most] = ends(term);
-        all = {std::min(all.first, least), std::max(all.second, most)};
-    }
-    return all;
-}
-}  // namespace
-
 u16 WorldRows::number(Record& in, std::string_view key, std::string& why, i32 least, i32 most) {
     IntProvider made;
     if (!read_int_provider(r_, in, key, why, made)) return in.no(why), 0;
     // IntProviders.validateCodec
-    if (const auto [low, high] = ends(made); low < least || high > most) {
+    if (const i32 low = made.least(), high = made.most(); low < least || high > most) {
         in.no("Value provider " + (low < least ? "too low: " + std::to_string(least) : "too high: " + std::to_string(most)) +
-              " [" + std::to_string(low) + "-" + std::to_string(high) + "]");
+              " [" + std::to_string(low) + "-" + std::to_string(high) + "] (" + std::string(key) + ")");
         return 0;
     }
-    return int_row(in, made);
+    return number(in, made);
 }
 
-// VerticalAnchor.CODEC: one of four, and no more than one.
-bool WorldRows::anchor(Record& in, Record::Both at, i32& by, ft::Anchor& from) {
+// VerticalAnchor.CODEC: one of four, and no more than one. `what`: the field it is.
+bool WorldRows::anchor(Record& in, Record::Both at, std::string_view what, i32& by, ft::Anchor& from) {
     static constexpr std::string_view kWays[] = {"absolute", "above_bottom", "below_top", "relative_to_sea_level"};
     static_assert(static_cast<u32>(ft::Anchor::kSeaLevel) == 3);
     constexpr i32 kLowest = -2032, kHighest = 2031;  // DimensionType.MIN_Y, MAX_Y
-    if (!Record::is_record(at.json)) return in.no("No height: it is none of an anchor's four forms");
+    const std::string of_it = what.empty() ? std::string() : " (" + std::string(what) + ")";
+    if (!Record::is_record(at.json)) return in.no("No height: it is none of an anchor's four forms" + of_it);
     u32 ways = 0;
     in.record_of(at, [&](Record& its) {
         for (u32 way = 0; way < std::size(kWays); ++way) {
@@ -199,7 +202,8 @@ bool WorldRows::anchor(Record& in, Record::Both at, i32& by, ft::Anchor& from) {
             by = its.whole(kWays[way], kLowest, kHighest), from = static_cast<ft::Anchor>(way);
         }
         if (ways != 1)
-            its.no(ways == 0 ? "No height: it is none of an anchor's four forms" : "Both alternatives read successfully");
+            its.no((ways == 0 ? "No height: it is none of an anchor's four forms" : "Both alternatives read successfully") +
+                   of_it);
     });
     return in.good();
 }
@@ -212,7 +216,7 @@ ft::Height WorldRows::height(Record& in, Record::Both at, u32 deep) {
     bool typed = false;
     in.record_of(at, [&](Record& its) { typed = its.has("type"); });
     if (!typed) {
-        anchor(in, at, row.min, row.min_anchor);
+        anchor(in, at, "", row.min, row.min_anchor);
         return row;
     }
     in.record_of(at, [&](Record& its) {
@@ -220,11 +224,11 @@ ft::Height WorldRows::height(Record& in, Record::Both at, u32 deep) {
         const std::string_view kind = plain(type);
         const auto range = [&](ft::HeightOp op) {
             row.op = op;
-            anchor(its, its.look("min_inclusive"), row.min, row.min_anchor);
-            if (its.good()) anchor(its, its.look("max_inclusive"), row.max, row.max_anchor);
+            anchor(its, its.look("min_inclusive"), "min_inclusive", row.min, row.min_anchor);
+            if (its.good()) anchor(its, its.look("max_inclusive"), "max_inclusive", row.max, row.max_anchor);
         };
         if (kind == "constant") {
-            anchor(its, its.look("value"), row.min, row.min_anchor);
+            anchor(its, its.look("value"), "value", row.min, row.min_anchor);
         } else if (kind == "uniform") {
             range(ft::HeightOp::kUniform);
         } else if (kind == "biased_to_bottom" || kind == "very_biased_to_bottom") {
@@ -491,6 +495,7 @@ ft::ProcessorList WorldRows::processors(Record& in, std::string_view key) {
     if (!at.json) return in.no("No key " + std::string(key)), ft::ProcessorList{};
     if (Record::is_list(at.json)) return list(in, in.elements(key), 0);  // (Codec.withAlternative: the processors alone)
     ft::ProcessorList made{};
+    read_processor_lists();
     const u32 number =
         in.holder(key, "worldgen/processor_list", [&](Record& its) { made = list(its, its.elements("processors"), 0); });
     if (number == Numbers::kNone || !in.good()) return made;
@@ -500,6 +505,7 @@ ft::ProcessorList WorldRows::processors(Record& in, std::string_view key) {
 }
 
 void WorldRows::read_processor_lists() {
+    if (std::exchange(lists_read_, true)) return;
     const Numbers::Of& numbers = r_.numbers.of("worldgen/processor_list");
     lists_.resize(numbers.count());
     r_.each("worldgen/processor_list", [&](const Element& e, std::string& why) {

@@ -47,6 +47,13 @@ ALWAYS_INLINE u32 axis_of(u32 direction) { return direction < 2 ? 1 : direction 
 // A horizontal direction as HORIZONTAL_FACING counts it, and back.
 ALWAYS_INLINE u32 facing_of(u32 direction) { return direction - 2; }
 ALWAYS_INLINE u32 direction_of(u32 facing) { return facing + 2; }
+// RotatedBlockProvider: the state turned to a direction, its axis and its facing where it has them ("trySetValue(AXIS, ...)",
+// FACING, and, of a direction that is level, HORIZONTAL_FACING).
+inline u16 turned_to(u16 state, u32 direction) {
+    constexpr u8 kOfSix[6] = {5, 4, 0, 2, 3, 1};  // a direction as FACING counts it
+    state = with(with(state, Prop::kAxis, axis_of(direction)), Prop::kFacing, kOfSix[direction]);
+    return direction >= 2 ? with(state, Prop::kHorizontalFacing, facing_of(direction)) : state;
+}
 // The property that says whether a block has a side in a direction (PipeBlock.PROPERTY_BY_DIRECTION).
 ALWAYS_INLINE Prop side_of(u32 direction) {
     constexpr Prop kSides[6] = {Prop::kDown, Prop::kUp, Prop::kNorth, Prop::kSouth, Prop::kWest, Prop::kEast};

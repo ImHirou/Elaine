@@ -35,6 +35,7 @@
 
 #include <immintrin.h>
 
+#include <algorithm>
 #include <bit>
 #include <memory>
 #include <optional>
@@ -75,7 +76,43 @@ class Region {
     // What happened that vanilla's features do not do (and what a stand reports).
     struct Counts {
         u64 far_reads = 0, refused_writes = 0, far_marks = 0, far_ticks = 0, outside_height = 0, far_entities = 0;
-        u64 unported_shapes = 0;  // BlockState.updateShape of a class worldgen/shape.hpp has no rule for
+        u64 unported_shapes = 0;  // what a template of the jar's has that nothing here is written for (trace_unported)
+        u64 stopped = 0;          // features that came to no end of their own: Share
+        i64 dearest = 0;          // ...and the most work that one has taken
+    };
+
+    // **What a feature may cost.** Somebody else has written a data pack's: a feature of features of features, a radius of two
+    // thousand million, a count of as many again. Vanilla goes on for as long as that says - or ends in an exception, and the
+    // server with it. Here each placed feature of a chunk has so much work to give, and all that is placed in the chunk so much
+    // together, in units of a block that is looked at (some five nanoseconds). Whoever goes through what a file says the size of
+    // pays for it ahead, and makes nothing more where it is refused: what stands by then stays. It is counted and not timed, so
+    // a chunk comes out the same whoever makes it. (None of the jar's takes a quarter of it: expect_cheap,
+    // tests/unit/feature_test.cpp.) `kLiveWork`: a tree of a data pack's that grows in a level (server/blocks/trees.cpp), while
+    // everybody waits.
+    static constexpr i64 kFeatureWork = i64{1} << 22, kChunkWork = i64{1} << 24, kLiveWork = i64{1} << 20;
+    bool pay(i64 n) {
+        left_ -= n;
+        return LIKELY(left_ >= 0);
+    }
+    bool spent() const { return left_ < 0; }
+    void allow(i64 n) { left_ = n; }  // (whoever lends a Region chunks of a level that ticks: begin has given it a chunk's)
+    // Vanilla ends in an exception here (a number is drawn below nought, of a list of none): nothing more comes of this feature.
+    void stop() { left_ = -1; }
+    // A part of what is left, for as long as this is there.
+    class Share {
+      public:
+        Share(Region& of, i64 most) : of_(of), whole_(of.left_), part_(std::min(whole_, most)) { of.left_ = part_; }
+        ~Share() {
+            of_.counts_.stopped += of_.left_ < 0;
+            of_.counts_.dearest = std::max(of_.counts_.dearest, part_ - of_.left_);
+            of_.left_ = whole_ - (part_ - std::max<i64>(of_.left_, 0));
+        }
+        Share(const Share&) = delete;
+        Share& operator=(const Share&) = delete;
+
+      private:
+        Region& of_;
+        i64 whole_, part_;
     };
 
     // `chunks`: width * depth of them, by x + z * width, the first at (x0, z0); at most
@@ -235,6 +272,11 @@ class Region {
     // BlockAndTintGetter.getBrightness(LightLayer.BLOCK, pos): none while a chunk is decorated, into which no light has been let
     // yet (docs/architecture.md, "Features").
     i32 block_light(i32 x, i32 y, i32 z) const { return UNLIKELY(light_ != nullptr) ? light_(lit_, x, y, z, true) : 0; }
+    // EntityGetter.isUnobstructed(null, a whole block): nobody is in the way of one. In a chunk in the making there is nobody
+    // (WorldGenRegion.getEntities: "Collections.emptyList()").
+    bool unobstructed(i32 x, i32 y, i32 z) const { return free_ == nullptr || free_(lit_, x, y, z); }
+    using Free = bool (*)(const void* of, i32 x, i32 y, i32 z);  // (`of`: set_light's)
+    void set_free(Free free) { free_ = free; }
     // For chunks that are copies of the live world's, which is lit: whoever has that is asked (server/blocks/trees.cpp).
     // `block`: the light of blocks alone; else the brighter of that and the sky's.
     using Light = i32 (*)(const void* of, i32 x, i32 y, i32 z, bool block);
@@ -350,12 +392,14 @@ class Region {
     std::vector<Pos>* asked_ = nullptr;
     Light light_ = nullptr;
     const void* lit_ = nullptr;
+    Free free_ = nullptr;
     u64* log_ = nullptr;
     std::vector<i32>* trace_ = nullptr;
     std::vector<u32>* trace_flags_ = nullptr;
     std::vector<std::vector<u8>>* live_mobs_ = nullptr;
     const References* references_ = nullptr;
-    u32 writing_ = 3;  // the flags of the set_block that is being logged
+    u32 writing_ = 3;        // the flags of the set_block that is being logged
+    i64 left_ = kChunkWork;  // pay
     WorldRandom random_{XoroshiroRandom{u64{0}, u64{0}}};
     Counts counts_;
 };

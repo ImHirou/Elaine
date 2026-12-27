@@ -4,13 +4,11 @@
 // whoever is in one of them is server/portals.cpp's: each block's entityInside ends in Game::set_inside_portal.
 //
 // From the 26.3 jar, each function names the method it follows:
-//   PortalShape (findEmptyPortalShape, findPortalShape, findAnyShape, calculateBottomLeft, calculateWidth,
-//   getDistanceUntilEdgeAboveFrame, calculateHeight, hasTopFrame, getDistanceUntilTop, isEmpty, isValid, isComplete,
-//   createPortalBlocks), BaseFireBlock (onPlace's portal, inPortalDimension, isPortal), NetherPortalBlock
-//   (updateShape, entityInside, randomTick), EnderEyeItem.useOn, EndPortalFrameBlock.getOrCreatePortalShape, BlockPattern (find,
-//   matches, translateAndRotate), Block.pushEntitiesUp, ServerLevel.globalLevelEvent, EndPortalBlock.entityInside,
-//   EndGatewayBlock.entityInside, TheEndGatewayBlockEntity (loadAdditional, saveAdditional, getUpdateTag, portalTick,
-//   isSpawning, isCoolingDown, triggerCooldown, triggerEvent).
+//   PortalShape.createPortalBlocks (the rest of it: world/portal_shape.hpp), BaseFireBlock (onPlace's portal, inPortalDimension,
+//   isPortal), NetherPortalBlock (updateShape, entityInside, randomTick), EnderEyeItem.useOn,
+//   EndPortalFrameBlock.getOrCreatePortalShape, BlockPattern (find, matches, translateAndRotate), Block.pushEntitiesUp,
+//   ServerLevel.globalLevelEvent, EndPortalBlock.entityInside, EndGatewayBlock.entityInside, TheEndGatewayBlockEntity
+//   (loadAdditional, saveAdditional, getUpdateTag, portalTick, isSpawning, isCoolingDown, triggerCooldown, triggerEvent).
 //
 // What is NOT here:
 //   * Entity.canUsePortal, setAsInsidePortal and everything after it - and the end portal's credits for a player
@@ -29,6 +27,7 @@
 #include "server/mobs/spawning.hpp"
 #include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
+#include "world/portal_shape.hpp"
 #include "world/shapes.hpp"
 
 namespace server {
@@ -36,6 +35,7 @@ namespace server {
 using namespace proto;
 using world::BlockInfo;
 using world::BlockState;
+using world::PortalShape;
 namespace block_kind = proto::gen::block_kind;
 namespace props = proto::gen::props;
 
@@ -52,107 +52,14 @@ BlockPos step(BlockPos p, u32 dir, i32 n = 1) {
     return {p.x + world::kStepX[dir] * n, p.y + world::kStepY[dir] * n, p.z + world::kStepZ[dir] * n};
 }
 
-// PortalShape.FRAME: "state.is(BlockTags.NETHER_PORTAL_FRAME)" - obsidian.
-bool frame(BlockState s) { return world::is(s, world::tag::block::kNetherPortalFrame); }
-// PortalShape.isEmpty: "state.isAir() || state.is(BlockTags.FIRE) || state.is(Blocks.NETHER_PORTAL)".
-bool empty(BlockState s) {
-    return world::is_air(s) || world::is(s, world::tag::block::kFire) ||
-           world::block_info_of(s).kind == block_kind::kNetherPortal;
-}
-bool nether_portal(BlockState s) { return world::block_info_of(s).kind == block_kind::kNetherPortal; }
-
-// Direction.Axis of the two a portal stands in: X (its blocks go from east to west) or Z.
-enum : u32 { kAxisX, kAxisZ };
-u32 axis_of_portal(BlockState s) { return (s - world::block_info_of(s).first_state) / props::nether_portal::kAxisStride; }
-
 }  // namespace
 
-// PortalShape: a frame of obsidian about air, fire or portal - 2 to 21 wide, 3 to 21 high - in one of the two axes,
-// from its lowest corner on the side `right` comes from (WEST of a frame along X, SOUTH of one along Z), with how many
-// of its blocks are portal already. Its blocks are read through the game, as `level.getBlockState` reads them.
-struct PortalShape {
-    static constexpr i32 kMinWidth = 2, kMaxWidth = 21, kMinHeight = 3, kMaxHeight = 21;
-    u32 axis = kAxisX;
-    u32 right = world::kWest;  // rightDir
-    i32 portal_blocks = 0;     // numPortalBlocks
-    BlockPos bottom_left;
-    i32 height = 0, width = 0;
-
-    bool valid() const { return width >= kMinWidth && width <= kMaxWidth && height >= kMinHeight && height <= kMaxHeight; }
-    bool complete() const { return valid() && portal_blocks == width * height; }
-
-    // getDistanceUntilEdgeAboveFrame: how far, from `pos` in `dir`, the row runs over obsidian until obsidian stands in
-    // it - 0 where it runs into anything else, or over anything else, or 22 blocks.
-    static i32 edge_above_frame(const Game& g, BlockPos pos, u32 dir) {
-        for (i32 width = 0; width <= 21; ++width) {
-            const BlockPos at = step(pos, dir, width);
-            const BlockState s = g.state_for_client(at);
-            if (!empty(s)) return frame(s) ? width : 0;
-            if (!frame(g.state_for_client({at.x, at.y - 1, at.z}))) return 0;
-        }
-        return 0;
-    }
-    // calculateBottomLeft: down through what is empty - 21 blocks at the most, not below the world - then to the edge
-    // on the left. False: there is none.
-    static bool bottom_left_of(const Game& g, u32 right, BlockPos pos, BlockPos& out) {
-        const i32 min_y = std::max(g.world_.min_y(), pos.y - 21);
-        while (pos.y > min_y && empty(g.state_for_client({pos.x, pos.y - 1, pos.z}))) --pos.y;
-        const u32 left = world::opposite(right);
-        const i32 edge = edge_above_frame(g, pos, left) - 1;
-        if (edge < 0) return false;
-        out = step(pos, left, edge);
-        return true;
-    }
-    // getDistanceUntilTop: up the rows, each with obsidian at both ends and nothing but what is empty between - the
-    // portal blocks of them counted.
-    static i32 distance_until_top(const Game& g, BlockPos bottom_left, u32 right, i32 width, i32& portal_blocks) {
-        for (i32 height = 0; height < 21; ++height) {
-            const BlockPos row{bottom_left.x, bottom_left.y + height, bottom_left.z};
-            if (!frame(g.state_for_client(step(row, right, -1)))) return height;
-            if (!frame(g.state_for_client(step(row, right, width)))) return height;
-            for (i32 i = 0; i < width; ++i) {
-                const BlockState s = g.state_for_client(step(row, right, i));
-                if (!empty(s)) return height;
-                if (nether_portal(s)) ++portal_blocks;
-            }
-        }
-        return 21;
-    }
-    // hasTopFrame
-    static bool top_frame(const Game& g, BlockPos bottom_left, u32 right, i32 width, i32 height) {
-        for (i32 i = 0; i < width; ++i)
-            if (!frame(g.state_for_client(step({bottom_left.x, bottom_left.y + height, bottom_left.z}, right, i)))) return false;
-        return true;
-    }
-    // findAnyShape
-    static PortalShape any(const Game& g, BlockPos pos, u32 axis) {
-        PortalShape shape;
-        shape.axis = axis;
-        shape.right = axis == kAxisX ? world::kWest : world::kSouth;
-        if (!bottom_left_of(g, shape.right, pos, shape.bottom_left)) {
-            shape.bottom_left = pos;
-            return shape;
-        }
-        // calculateWidth
-        const i32 width = edge_above_frame(g, shape.bottom_left, shape.right);
-        if (width < kMinWidth || width > kMaxWidth) return shape;
-        shape.width = width;
-        // calculateHeight
-        const i32 height = distance_until_top(g, shape.bottom_left, shape.right, width, shape.portal_blocks);
-        shape.height = height < kMinHeight || height > kMaxHeight || !top_frame(g, shape.bottom_left, shape.right, width, height)
-                           ? 0
-                           : height;
-        return shape;
-    }
-    // findEmptyPortalShape: findPortalShape with "shape.isValid() && shape.numPortalBlocks == 0" - in the axis asked
-    // for, else in the other.
-    static bool find_empty(const Game& g, BlockPos pos, u32 preferred, PortalShape& out) {
-        const auto empty_frame = [](const PortalShape& s) { return s.valid() && s.portal_blocks == 0; };
-        out = any(g, pos, preferred);
-        if (empty_frame(out)) return true;
-        out = any(g, pos, preferred == kAxisX ? kAxisZ : kAxisX);
-        return empty_frame(out);
-    }
+// The game, as a portal's frame is looked for in it (world/portal_shape.hpp).
+struct PortalLevel {
+    const Game& g;
+    BlockState block(i32 x, i32 y, i32 z) const { return g.state_for_client({x, y, z}); }
+    i32 min_y() const { return g.world_.min_y(); }
+    bool is(BlockState s, world::tag::Block set) const { return world::is(s, set); }
 };
 
 // createPortalBlocks: every block of the frame's inside a portal of its axis - "level.setBlock(pos, portalState, 18)",
@@ -161,7 +68,8 @@ void Game::create_portal_blocks(const PortalShape& shape) {
     const BlockState portal =
         static_cast<BlockState>(world::block_info_of(static_cast<BlockState>(gen::block::kNetherPortal)).first_state +
                                 shape.axis * props::nether_portal::kAxisStride);
-    const BlockPos a = shape.bottom_left, b = step({a.x, a.y + shape.height - 1, a.z}, shape.right, shape.width - 1);
+    const BlockPos a{shape.bottom_left.x, shape.bottom_left.y, shape.bottom_left.z},
+        b = step({a.x, a.y + shape.height - 1, a.z}, shape.right, shape.width - 1);
     const i32 x0 = std::min(a.x, b.x), x1 = std::max(a.x, b.x), z0 = std::min(a.z, b.z), z1 = std::max(a.z, b.z);
     for (i32 z = z0; z <= z1; ++z)
         for (i32 y = a.y; y <= b.y; ++y)
@@ -182,7 +90,8 @@ bool Game::in_portal_dimension() const {
 bool Game::light_nether_portal(BlockPos pos) {
     if (!in_portal_dimension()) return false;
     PortalShape shape;
-    if (!PortalShape::find_empty(*this, pos, kAxisX, shape)) return false;
+    const PortalLevel level{*this};
+    if (!PortalShape::find_empty(level, {pos.x, pos.y, pos.z}, PortalShape::kAxisX, shape)) return false;
     create_portal_blocks(shape);
     return true;
 }
@@ -192,32 +101,26 @@ bool Game::light_nether_portal(BlockPos pos) {
 // drawn ("Direction.Plane.HORIZONTAL.getRandomAxis(level.getRandom())": a dispenser that faces up or down).
 bool Game::fire_is_portal(BlockPos pos, u32 forward) {
     if (!in_portal_dimension()) return false;
+    const PortalLevel level{*this};
     for (u32 face = 0; face < 6; ++face) {  // (Direction.values(): down, up, north, south, west, east)
-        if (!frame(state_for_client(step(pos, face)))) continue;
+        if (!PortalShape::frame(level, PortalShape::At{pos.x, pos.y, pos.z}.step(face))) continue;
         u32 preferred;
         if (forward >= world::kNorth) {
             const u32 left = world::shapes::kCounterClockwise[forward];
-            preferred = left == world::kWest || left == world::kEast ? kAxisX : kAxisZ;
+            preferred = left == world::kWest || left == world::kEast ? PortalShape::kAxisX : PortalShape::kAxisZ;
         } else {
-            preferred = random_int(2) == 0 ? kAxisX : kAxisZ;  // (Util.getRandom of {X, Z})
+            preferred = random_int(2) == 0 ? PortalShape::kAxisX : PortalShape::kAxisZ;  // (Util.getRandom of {X, Z})
         }
         PortalShape shape;
-        return PortalShape::find_empty(*this, pos, preferred, shape);
+        return PortalShape::find_empty(level, {pos.x, pos.y, pos.z}, preferred, shape);
     }
     return false;
 }
 
-// NetherPortalBlock.updateShape: "boolean wrongAxis = axis != updateAxis && updateAxis.isHorizontal(); return !wrongAxis
-// && !neighbourState.is(this) && !PortalShape.findAnyShape(level, pos, axis).isComplete() ? Blocks.AIR.defaultBlockState()
-// : super.updateShape(...)" - a block of a portal whose frame is no longer whole is air, as soon as a neighbour above,
-// below or in its own plane changes.
+// NetherPortalBlock.updateShape: gone when its frame is no longer whole.
 BlockState Game::nether_portal_update_shape(BlockState state, BlockPos pos, u32 dir, BlockState neighbour) {
-    const u32 axis = axis_of_portal(state);
-    const bool horizontal = dir >= world::kNorth;
-    const u32 update_axis = dir == world::kWest || dir == world::kEast ? kAxisX : kAxisZ;
-    const bool wrong_axis = horizontal && axis != update_axis;
-    if (wrong_axis || nether_portal(neighbour) || PortalShape::any(*this, pos, axis).complete()) return state;
-    return world::kAir;
+    const PortalLevel level{*this};
+    return PortalShape::block_beside(level, state, {pos.x, pos.y, pos.z}, dir, neighbour);
 }
 
 // The entityInside of the three, from physics (Body::told -> Game::entity_inside), a player as anything else: what

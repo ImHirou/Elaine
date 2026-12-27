@@ -8,7 +8,7 @@
 //   LiquidBlock.onPlace, neighborChanged, updateShape, shouldSpreadLiquid (the hooks that ask
 //   for a fluid's tick: called from server/blocks/block_updates.cpp), tick, shouldBubbleColumnOccupy,
 //   tryScheduleBubbleBlockColumn; BubbleColumnBlock (updateColumn, canOccupy, getColumnState,
-//   canSurvive, updateShape, tick, pickupBlock)
+//   updateShape, tick, pickupBlock)
 // What a fluid asks of the world before it moves - getNewLiquid, getSpread and the rest - is
 // world/fluid.hpp: functions of the blocks alone. What it then does is here, and all of it is
 // Game::set_block: a cell of fluid is a block (FluidState.createLegacyBlock), so its neighbours
@@ -367,12 +367,6 @@ void Game::try_schedule_bubbles(BlockPos pos, BlockState state, BlockState below
     if (makes_bubbles(below)) schedule_tick(pos, state, 20);
 }
 
-// BubbleColumnBlock.canSurvive: on more of itself, or on what makes bubbles.
-bool Game::bubbles_survive(BlockPos pos) const {
-    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
-    return world::block_info_of(below).kind == block_kind::kBubbleColumn || makes_bubbles(below) != 0;
-}
-
 // BubbleColumnBlock.updateColumn(column, level, at, occupy, below): the cell at `at`, if it is one a
 // column takes, is what the block under it makes it (getColumnState: as the column under it;
 // rising over soul sand, dragging over magma; else water again - or, if it was water, as it was),
@@ -398,7 +392,7 @@ void Game::update_bubble_column(BlockPos at, BlockState occupy, BlockState below
 // under it changed, or a source that is no column came to lie on it, it looks again five ticks on.
 void Game::bubbles_shape_changed(BlockState state, BlockPos pos, u32 dir, BlockState neighbour) {
     schedule_fluid_tick(pos, fluid::kWater, fluid_rules(fluid::kWaterFamily).tick_delay);
-    if (!bubbles_survive(pos) || dir == world::kDown ||
+    if (!can_survive(state, pos) || dir == world::kDown ||
         (dir == world::kUp && world::block_info_of(neighbour).kind != block_kind::kBubbleColumn && bubbles_can_occupy(neighbour)))
         schedule_tick(pos, state, 5);
 }

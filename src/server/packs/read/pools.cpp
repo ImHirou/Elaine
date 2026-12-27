@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <utility>
 
-#include "server/packs/kinds.hpp"
+#include "server/packs/read/feature_rows.hpp"
 #include "worldgen/template_view.hpp"
 
 #include PROTO_GEN_WORLDGEN_HPP
@@ -171,28 +171,8 @@ u16 Pools::pool_of(Record& in, std::string_view key) {
 
 // ---------------------------------------------------------------------------- elements
 
-// PlacedFeature.CODEC: the program has those that its own features and biomes come to, by their names.
-u16 Pools::feature_of(Record& in, std::string& lacks) {
-    const Record::Both at = in.look("feature");
-    std::string id;
-    if (!at.json) return in.no("No key feature"), 0;
-    if (!Record::is_id(at.json, id)) {
-        if (!Record::is_record(at.json)) return in.no("No placed feature"), 0;
-        lacks = "a placed feature that is written out in a pool";
-        return kNoFeature;
-    }
-    const usize colon = id.find(':');
-    const std::span<const Resources::Resource> stack =
-        r_.files.stack(id.substr(0, colon), "worldgen/placed_feature/" + id.substr(colon + 1) + ".json");
-    const auto row = std::ranges::find(ft::kPlacedNames, std::string_view(id));
-    // (As the server starts, the jar's files are laid only of the kinds that somebody reads, and this is none yet: the jar has
-    // the one it has a row for.)
-    if (stack.empty() && row != ft::kPlacedNames.end() && !kind_named("worldgen/placed_feature")->read())
-        return static_cast<u16>(row - ft::kPlacedNames.begin());
-    if (stack.empty()) return in.no("Failed to get element ResourceKey[minecraft:worldgen/placed_feature / " + id + "]"), 0;
-    if (!r_.files.own(stack.back()) || row == ft::kPlacedNames.end()) return lacks = "the placed feature " + id, kNoFeature;
-    return static_cast<u16>(row - ft::kPlacedNames.begin());
-}
+// PlacedFeature.CODEC: a name, or one that is written out.
+u16 Pools::feature_of(Record& in) { return features_of(r_, out_).placed(in, "feature"); }
 
 bool Pools::same(const jg::Element& a, const jg::Element& b) const {
     if (a.type != b.type || a.rigid != b.rigid || a.liquid != b.liquid || a.children != b.children) return false;
@@ -232,7 +212,7 @@ u16 Pools::element(Record& in, const bool* rigid, std::string& lacks, u32 deep) 
         row.a = templates_.row(in, location);
     } else if (kind == "feature_pool_element") {
         row.type = jg::ElementType::kFeature;
-        row.a = feature_of(in, lacks);
+        row.a = feature_of(in);
         projected();
     } else if (kind == "list_pool_element") {
         row.type = jg::ElementType::kList;

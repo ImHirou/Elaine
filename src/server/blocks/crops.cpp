@@ -3,11 +3,11 @@
 // the stems of pumpkins and melons, which put their fruit beside them (StemBlock.randomTick).
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
-//   FarmlandBlock (canSurvive, randomTick, isNearWater, shouldMaintainFarmland, turnToBaseBlock, fallOn)
+//   FarmlandBlock (randomTick, isNearWater, shouldMaintainFarmland, turnToBaseBlock, fallOn)
 //   Block.pushEntitiesUp
-//   CropBlock (randomTick, getGrowthSpeed, canSurvive, hasSufficientLight, getStateForAge),
+//   CropBlock (randomTick, getGrowthSpeed, hasSufficientLight, getStateForAge),
 //   BeetrootBlock and TorchflowerCropBlock (randomTick)
-//   PitcherCropBlock (canSurvive, updateShape, randomTick, grow, canGrow, canGrowInto, getLowerHalf and the
+//   PitcherCropBlock (updateShape, randomTick, grow, canGrow, canGrowInto, getLowerHalf and the
 //   three of BonemealableBlock) - the rest of it is DoublePlantBlock's (server/blocks/double_plants.cpp)
 //
 // What a state is to them is a bit of it (state::kGrow: the tags #grows_crops and
@@ -39,12 +39,6 @@ bool pitcher_lower(BlockState state, const BlockInfo& info) {
 }
 
 }  // namespace
-
-// FarmlandBlock.canSurvive: nothing solid on it - or what keeps farmland (a crop, a stem, a fence gate).
-bool Game::farmland_survives(BlockPos pos) const {
-    const BlockState above = state_for_client({pos.x, pos.y + 1, pos.z});
-    return !world::is_solid(above) || (st::kGrow[above] & st::kMaintainsFarmland);
-}
 
 // FarmlandBlock.isNearWater: water - a block of it, or in a block - within four blocks, level with
 // the farmland or one above.
@@ -147,11 +141,6 @@ float Game::growth_speed(u32 block, BlockPos pos) const {
     return speed;
 }
 
-// CropBlock.canSurvive: "hasSufficientLight(level, pos) && super.canSurvive(...)".
-bool Game::crop_survives(const BlockInfo&, BlockPos pos) const {
-    return raw_brightness(pos, 0) >= 8 && (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsCrops) != 0;
-}
-
 // CropBlock.randomTick - and BeetrootBlock's and TorchflowerCropBlock's, which leave one tick in
 // three out before anything is asked: in the light, a stage older by a chance its ground decides.
 void Game::tick_crop(BlockState state, BlockPos pos) {
@@ -164,14 +153,6 @@ void Game::tick_crop(BlockState state, BlockPos pos) {
     if (random_int(static_cast<u32>(static_cast<i32>(25.0f / speed) + 1)) != 0) return;
     // getStateForAge: the torchflower's crop has two states, and is the flower at its third age.
     set_block(pos, age + 1 < info.state_count ? static_cast<BlockState>(state + 1) : info.alt[2], kUpdateClients);
-}
-
-// PitcherCropBlock.canSurvive: the lower half in the light a crop asks for - and then DoublePlantBlock's: the
-// lower half on what a crop stands on (mayPlaceOn), the upper one on the lower.
-bool Game::pitcher_crop_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
-    if (!pitcher_lower(state, info)) return pitcher_lower(below, world::block_info_of(below));
-    return raw_brightness(pos, 0) >= 8 && (st::kGrow[below] & st::kSupportsCrops) != 0;
 }
 
 // PitcherCropBlock.updateShape: a plant of two blocks once it is one (DoublePlantBlock's) - before that a

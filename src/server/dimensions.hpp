@@ -135,4 +135,20 @@ inline u32 clock_owner(u32 clock, DimensionSet there = {}) {
     return kOverworldDimension;
 }
 
+// Who advances the weather, which is one for the server (MinecraftServer.getWeatherData): the game of the first dimension that
+// can have any - the overworld's, but where a data pack gives that no sky, or a roof. Others that can (the nether, with a pack
+// that gives it a sky and takes its roof) are told what it turns to (Setting::kWeather), and each has how hard it rains there for
+// itself. kDimensionCount: none can.
+inline u32 weather_owner(DimensionSet there = {}) {
+    for (const u32 i : there)
+        if (can_have_weather(i)) return i;
+    return kDimensionCount;
+}
+// How many can: each level of vanilla's advances the one weather with every tick of its own.
+inline u32 weathers(DimensionSet there = {}) {
+    u32 n = 0;
+    for (const u32 i : there) n += can_have_weather(i);
+    return n;
+}
+
 }  // namespace server

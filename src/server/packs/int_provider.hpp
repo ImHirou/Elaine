@@ -87,10 +87,17 @@ struct IntProvider {
     std::vector<i32> weights;        // (summed)
 
     i32 sample(const Draws& draws) const;
+    i32 least() const;  // IntProvider.minInclusive, maxInclusive: of one that is clamped what its source leaves of its ends
+    i32 most() const;
+    // No draw of it is between ends that no int counts apart, whatever is drawn - in vanilla an exception, as it is drawn.
+    bool drawable() const;
     bool operator==(const IntProvider&) const = default;  // (a record's: two that are written alike are one)
 };
 // IntProviders.CODEC: a number, or {type: ...}. `at`: what stands there. False, and `in` has what is wrong.
 bool read_int_provider(const Reading& r, Record& in, Record::Both at, std::string& why, IntProvider& out, u32 deep = 0);
 bool read_int_provider(const Reading& r, Record& in, std::string_view key, std::string& why, IntProvider& out);
+// ...and says it to clients as IntProviders.CODEC writes it, where a kind that they are told of has one. (`in.look`, ahead of
+// it.)
+void say_int_provider(Record& in, std::string_view key, const IntProvider& of);
 
 }  // namespace server::packs

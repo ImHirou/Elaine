@@ -176,8 +176,13 @@ class Record {
     // The elements of a list as they are, for whatever else they may be; nothing where it is no list. (One that is null has no
     // tag, for there is none for that.)
     std::vector<Both> elements(std::string_view key);
-    // The members of a map whose names are data, in the file's order; nothing where it is no map.
-    std::vector<std::pair<std::string_view, Both>> members(std::string_view key);
+    // The members of a map whose names are data, as a map has them: each name once, where it first stands in the file, with what
+    // was last said of it (JsonObject.add). Nothing where it is no map. **One that is null is there** (JsonOps.getMap(..).entries
+    // hands it on, and only `get` hides it): as a null, without a tag, which no codec takes.
+    using Members = std::vector<std::pair<std::string_view, Both>>;
+    Members members(std::string_view key);
+    // ...of what stands somewhere (look): of more of them than are gone through for a pack there is none, and Allowance::over.
+    static Members members_of(const Both& map, Allowance& may);
     // A field as it stands, for what is read by somebody else's reader - a predicate, a text, a stack: they read tags. Null, or
     // no tag: it is not there. (A client is told of it as it stands.)
     yyjson_val* json(std::string_view key) { return as_it_stands(key), field(key); }
