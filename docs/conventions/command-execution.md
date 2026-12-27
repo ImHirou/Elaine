@@ -222,13 +222,13 @@ Nanoseconds a line, 2026-12-27, a laptop that built two other things beside it (
 | `execute at @s if entity @e[tag=many,distance=..2] run ...` | 3,786 | 1,753 |
 | `execute as @e[tag=one] run ...`, among a hundred | 6,319 | 4,626 |
 | `tp @s ~ ~ ~` | 3,706 | 709 |
-| `tag @s add x`, `tag @s remove x` | 481 | 560 |
+| `tag @s add x`, `tag @s remove x` (an hour later) | 437 | 362 |
 | `function` of one line | 816 | 837 |
 | ...a macro with the words it had before | 1,154 | 1,183 |
 | ...a macro with others each time | 4,816 | 5,891 |
 
 **Where vanilla is ahead is work that is left.** By `perf`: a macro that is filled in with new words is read as a line that somebody types, whose values are seven hundred bytes each and are moved about; and what any macro is
-given is read anew with each call (`Run::arguments_of`). `tag` goes a handler's whole way; it made three texts that stayed empty, a seventh of its time, and makes none since (`Assorted::Tally`; not in this table).
+given is read anew with each call (`Run::arguments_of`). (`tag` was behind as well, 560 to 481: it made three texts that stayed empty, three hundred bytes each. **A handler makes no `Text` before it has asked `heard()`**, `Assorted::Tally`.)
 
 ## Where this differs from vanilla
 

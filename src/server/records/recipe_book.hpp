@@ -128,6 +128,9 @@ struct Renumbering {
     Renumbering(std::shared_ptr<const item::Recipes> of, std::shared_ptr<const item::Recipes> by);
     // The row that the recipe of a row has now; item::kNoRecipe: it has none in that table.
     u32 row(item::RecipeTable table, u32 old) const;
+    // ...of what somebody keeps as `last` (item::cooking, item::Brewer): a row and one, 0 for none.
+    u16 last_cooked(u16 last) const;
+    u16 last_brewed(u16 last) const;
 };
 
 class RecipeBook {

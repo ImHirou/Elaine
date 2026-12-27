@@ -88,7 +88,9 @@ bool Game::may_use(u32 pi, const ItemStack& held) {
 // it is empty the item stays in, and the dispenser clicks.
 bool Game::dispenser_may_use(const ItemStack& held) {
     const u64 bytes = item::patch_bytes(held);
-    if (LIKELY(bytes == 0)) return true;
+    return LIKELY(bytes == 0) || dispensers_may(bytes);
+}
+bool Game::dispensers_may(u64 bytes) {
     dispensed_bytes_ -= std::min(dispensed_bytes_, (tick_ - dispensed_tick_) * kCopiedPerTick);
     dispensed_tick_ = tick_;
     if (dispensed_bytes_ > kCopiedAtOnce) return false;
@@ -158,7 +160,8 @@ void Game::on_creative_slot(u32 pi, i32 slot, ItemStack stack, bool unsupported)
     // More heavy stacks than a player may bring into being: refused like one that is not read. (And one for a crafting grid that
     // makes something heavy too often.)
     if (!unsupported && valid_slot && !may_carry(p, stack)) unsupported = true;
-    if (!unsupported && valid_slot && slot < menu_slot::kCraftEnd && p.menu.own_at_work(slot) && !count_copy(p, 0))
+    if (!unsupported && valid_slot && slot < menu_slot::kCraftEnd &&
+        (p.menu.own_at_work(slot) || UNLIKELY(p.menu.looks_long())) && !count_copy(p, 0))
         unsupported = true;
     if (unsupported) {
         // A stack with a component the server cannot vouch for (item/components.hpp): it is not

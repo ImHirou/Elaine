@@ -14,13 +14,15 @@
 //
 // Lookup cost is what matters: a grid is matched on every change of it (a click), a furnace asks
 // for its recipe every tick it burns. So: cooking is one table load per item; crafting walks
-// only the recipes that name the item of the grid that the fewest name, a few dozen at worst (bench "craft").
+// only the recipes that name the item of the grid that the fewest name, a few dozen of the jar's at worst (bench "craft").
 //
 // A thread with a patch store only (results with components hold patches of its item::patches()).
 #pragma once
 
 #include <span>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "item/patched.hpp"
 #include "item/stack.hpp"
@@ -59,6 +61,10 @@ ItemStack cooked(const Smelting& by);
 // RecipeManager.getRecipeFor(type, new SingleRecipeInput(stack)): by item alone - no cooking
 // ingredient looks at components.
 Smelting cooking(Cooker type, u32 item);
+// RecipeManager.createCheck: a furnace, a brewing stand and a campfire each keep the recipe they found last - `last`, its row and
+// one, 0 before there was any -, and that is asked before all others: of two that take the same item it stays with the one it
+// has. (No two of the jar's do. A `/reload` takes it along: Game::follow_recipes.)
+Smelting cooking(Cooker type, u32 item, u16& last);
 inline Smelting smelting(u32 item) { return cooking(Cooker::kSmelting, item); }
 // The recipe's key ("minecraft:iron_ingot_from_smelting_iron_ore"): what a furnace keeps the recipes it has
 // used by (RecipesUsed) - and, of a key, what one use of that recipe gives of experience
@@ -73,8 +79,40 @@ inline bool smeltable(const ItemStack& s) { return cookable(Cooker::kSmelting, s
 // RecipeManager.getRecipeFor(RecipeType.BREWING, new BrewingInput(bottle, reagent)): what the reagent makes of the
 // bottle (ItemStackTemplate.create: a new stack), where the bottle is one of a recipe's input and the reagent one of its
 // reagent's, and each holds the potion it is asked for (PotionsPredicate: one that has no potion matches none).
-bool brewing(const ItemStack& bottle, const ItemStack& reagent, ItemStack& out);
-bool brews(const ItemStack& bottle, const ItemStack& reagent);  // ...whether there is such a recipe
+//
+// Of the bottles that stand under one reagent, asked one after the other. What its recipes ask of effects is a pack's to say
+// (Recipes::tests), of a potion that may have thousands: all of them together have what comes to some hundred microseconds, and
+// what is beyond that is held by nothing.
+class Brewer {
+  public:
+    // `last`: as with cooking. The reagent stays where it is for as long as somebody asks.
+    Brewer(const ItemStack& reagent, u16& last) : reagent_(reagent), last_(last) {}
+    bool makes(const ItemStack& bottle, ItemStack* out = nullptr);  // is there such a recipe - and what it makes
+
+  private:
+    struct Contents {
+        bool there = false;
+        u64 potion = 0;  // a bit of the 64 for the one it is, 0 for none
+    };
+    static Contents contents_of(const ItemStack& s);
+    bool takes(const Recipes& t, u32 row, const ItemStack& bottle, const Contents& of_bottle);
+    bool reagent_holds(const Recipes& t, u16 test);
+
+    const ItemStack& reagent_;
+    u16& last_;
+    i64 left_ = 1 << 11;
+    bool looked_ = false;
+    Contents of_reagent_;                      // once somebody has looked
+    std::vector<std::pair<u16, bool>> holds_;  // which tests of the reagent have been asked, and what they said
+};
+inline bool brewing(const ItemStack& bottle, const ItemStack& reagent, ItemStack& out) {
+    u16 last = 0;
+    return Brewer(reagent, last).makes(bottle, &out);
+}
+inline bool brews(const ItemStack& bottle, const ItemStack& reagent) {  // ...whether there is such a recipe
+    u16 last = 0;
+    return Brewer(reagent, last).makes(bottle);
+}
 // RecipePropertySet.BREWING_REAGENTS: the reagent of some recipe.
 bool brewing_reagent(const ItemStack& stack);
 // PotionIngredient.isPotionInput: RecipePropertySet.BREWING_INPUTS, or #brewing_potion_inputs - what a brewing
@@ -102,6 +140,11 @@ struct CraftWorld {
 };
 
 inline constexpr u32 kNoRecipe = ~0u;
+
+// What it has taken this thread so far to hold grids against recipes: one for each recipe, and one for each time that something
+// was held against one of its ingredients - some ten nanoseconds each. Of the jar's recipes a grid takes a few thousand at the
+// worst (planks); of a pack's, thousands of which may name one item, whoever lays the grid is made to pay (Menu::looked).
+inline constinit thread_local u64 recipe_steps = 0;
 
 // RecipeManager.getRecipeFor(RecipeType.CRAFTING, CraftingInput.of(width, height, grid)) and
 // Recipe.assemble: what the grid - `width` x `height` cells, row by row - makes. Empty when no

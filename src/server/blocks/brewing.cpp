@@ -38,16 +38,23 @@ namespace {
 constexpr u32 kReagentSlot = 3, kFuelSlot = 4;  // BrewingStandBlockEntity.INGREDIENT_SLOT, FUEL_SLOT
 constexpr u32 kEventBrewed = 1035;              // LevelEvent.SOUND_BREWING_STAND_BREW
 
-// BrewingStandBlockEntity.isBrewable: the reagent is one, and makes something of a bottle that is there.
-bool brewable(const Chest& c) {
-    const ItemStack& reagent = c.items[kReagentSlot];
-    if (!item::brewing_reagent(reagent)) return false;
-    for (u32 slot = 0; slot < 3; ++slot)
-        if (item::brews(c.items[slot], reagent)) return true;
-    return false;
-}
-
 }  // namespace
+
+bool brewable_now(Chest& c) {
+    const ItemStack* const lies[4] = {&c.items[0], &c.items[1], &c.items[2], &c.items[kReagentSlot]};
+    if (lies[3]->empty()) return false;
+    if (!c.brewable) c.brewable = std::make_unique<Chest::Brewable>();
+    Chest::Brewable& b = *c.brewable;
+    bool same = b.known;
+    for (u32 k = 0; k < 4; ++k) same &= b.of[k].item() == lies[k]->item() && b.of[k].patch() == lies[k]->patch();
+    if (LIKELY(same)) return b.yes;
+    for (u32 k = 0; k < 4; ++k) b.of[k] = *lies[k];
+    b.known = true, b.yes = false;
+    if (!item::brewing_reagent(*lies[3])) return false;
+    item::Brewer brewer(*lies[3], c.last_recipe);
+    for (u32 slot = 0; slot < 3 && !b.yes; ++slot) b.yes = brewer.makes(*lies[slot]);
+    return b.yes;
+}
 
 // BrewingStandBlockEntity.serverTick.
 void Game::tick_brewing_stand(u32 chest) {
@@ -81,7 +88,7 @@ void Game::tick_brewing_stand(u32 chest) {
             changed = true;
         }
     }
-    const bool can = brewable(c);
+    const bool can = brewable_now(c);
     const ItemStack& reagent = c.items[kReagentSlot];
     if (c.num[Chest::kBrewTime] > 0) {
         if (--c.num[Chest::kBrewTime] == 0 && can)
@@ -124,10 +131,12 @@ void Game::brew(u32 chest) {
     Chest& c = chests_[chest];
     const BlockPos pos{c.x, c.y, c.z};
     ItemStack& reagent = c.items[kReagentSlot];
+    item::Brewer brewer(reagent, c.last_recipe);
     for (u32 slot = 0; slot < 3; ++slot) {
         ItemStack made;
-        if (item::brewing(c.items[slot], reagent, made)) c.items[slot] = std::move(made);
+        if (brewer.makes(c.items[slot], &made)) c.items[slot] = std::move(made);
     }
+    if (c.brewable) c.brewable->known = false;  // (whether it can go on is asked anew, by the recipe that was the last)
     const u32 left = item::crafting_remainder(reagent.item());
     reagent.shrink(1);
     if (reagent.empty()) {
