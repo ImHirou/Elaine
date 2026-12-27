@@ -68,7 +68,7 @@ is asked once, at the head of each packet's handler (`Game::game_master`: an ope
 | Where | What |
 |---|---|
 | `server/tests/registry.*` | the tests there are and what an environment is (`TestInstance`, `TestEnvironment`); which names a pattern takes |
-| `server/packs/tests.*` | those of the packs, read once, as the server starts: a `/reload` changes none |
+| `server/packs/read/tests.cpp` | those of the packs, read once, as the server starts: a `/reload` changes none |
 | `server/tests/plan.*` | which tests run, how often each, which together: what a line hands over. It knows of no game |
 | `server/tests/runner.*` | `TestRun` and `Game::TestRunner`: `GameTestRunner`, its ticker, its grid, its trackers, its reporter, the environments |
 | `server/tests/word.hpp` | `TestsWord`, `Shared`'s: where the run is, which tests failed |
@@ -105,5 +105,5 @@ new one that does asks them, never `dimension::Type::has_day`.
 
 `Templates.*` (`tests/unit/commands/templates_test.cpp`): the files, there and back, strangers' files, where one is found, what is saved. `test_*`
 (`tests/integration/scenarios/test.py`): the blocks as a client has them, and `/test`, with a pack of the scenario's own. `GameTests.*`
-(`tests/unit/commands/game_tests_test.cpp`): what a pack says of a test, which run together. `compare.py records_probe -k test_`
+(`tests/unit/commands/game_tests_test.cpp`): names, which run together; `PackTests.*` (`tests/unit/packs/tests_test.cpp`): what a pack says of a test. `compare.py records_probe -k test_`
 (`tools/vanilla/record_steps/test.py`): what vanilla says and does of the same; its part `test_pack` needs a pack on both servers as they start, which its head says how to give them.

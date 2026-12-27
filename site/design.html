@@ -42,7 +42,7 @@
             <div class="card c2">
                 <h3>net-1 … net-N</h3>
                 <p>One io_uring each. They own the sockets: what comes in is decrypted, split and inflated here, and
-                    what goes out is sent from here.</p>
+                    what goes out is encrypted here, eight streams side by side, and sent.</p>
             </div>
             <div class="link"><span>SPSC rings</span></div>
             <div class="card c3">
@@ -70,8 +70,7 @@
                     <li><b>Simulate</b> blocks, entities and players, in vanilla's order.</li>
                     <li><b>Write</b> each player's packets into that player's one buffer. What many see is encoded once
                         and copied.</li>
-                    <li><b>Encrypt</b> every buffer in one batch, eight streams interleaved.</li>
-                    <li><b>Send</b> each buffer to its reactor: one send per player per tick.</li>
+                    <li><b>Send</b>: hand each buffer to its reactor, one send per player per tick.</li>
                 </ol>
             </div>
             <div class="link down joins"><span>who joins</span></div>
@@ -80,7 +79,7 @@
         <div class="grid">
             <div class="card c1">
                 <h3>Every thread owns its own</h3>
-                <p>Reactors own the sockets, a tick thread its dimension, the hub what there is one of; workers read files, compress and generate. Who changes dimension is sent on whole, from one tick thread to the other. None reads another's memory.</p>
+                <p>Reactors own the sockets, a tick thread its dimension, the hub what there is one of; workers read files, compress and generate. Who changes dimension is sent on whole, from one tick thread to the other. A command that reaches into another dimension has that one stand still for it. None reads another's memory.</p>
             </div>
             <div class="card c2">
                 <h3>No locks</h3>
@@ -88,7 +87,7 @@
             </div>
             <div class="card c3">
                 <h3>One send per player per tick</h3>
-                <p>A tick's packets go into one buffer per player. All buffers are encrypted in one batch, eight streams interleaved, then sent once.</p>
+                <p>A tick's packets go into one buffer per player. Its reactor encrypts it, eight players side by side, and sends it once.</p>
             </div>
             <div class="card c1">
                 <h3>Serialize once</h3>

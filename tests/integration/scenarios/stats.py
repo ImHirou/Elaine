@@ -416,7 +416,7 @@ def _stats_kept(path: str) -> tuple[bytes, int, int, dict]:
                     said[f"{kind}/{names[which]}"] = r.svarint()
                     which += 1
             assert r.i == end and said["custom/minecraft:time_since_rest"] == awake
-        except (AssertionError, LookupError):
+        except (AssertionError, LookupError, struct.error):     # (a number of five bytes that is none of an int's)
             continue
         found.append((kept, at, begins, said))
     assert len(found) == 1, (path, [(at, begins) for _, at, begins, _ in found])

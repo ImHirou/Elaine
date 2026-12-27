@@ -79,7 +79,7 @@ Game::Run::Answer Game::Run::here(Game& g, const KeptLine::Part& part, cmd::Sour
         case Stage::kIfBiome: {
             if (!loaded(0, at)) return Answer::kWrong;
             const u32 biome = g.biome_at(at.x, at.y, at.z);
-            return is(biome < 128 && (part.set[biome >> 6] >> (biome & 63) & 1));
+            return is(biome >> 6 < part.set.size() && (part.set[biome >> 6] >> (biome & 63) & 1));
         }
         case Stage::kIfLoaded: return is(g.ticks_entities_at(place(0)));  // isChunkLoaded
         case Stage::kIfBlocks: {
@@ -150,15 +150,16 @@ i32 Game::Run::height(const Game& g, const world::Chunk& c, u32 kind, i32 x, i32
     }
     // OCEAN_FLOOR, which no client is sent and nothing else here asks: "state.is(BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP)", which is
     // what stops MOTION_BLOCKING as well, or a fluid does - so it is no higher than that.
-    static const std::vector<bool> stops = [] {
-        std::vector<bool> blocks(usize{1} << 16);
+    Run& own = *g.run_;
+    if (const u32 edition = own.lines.edition(); UNLIKELY(own.stops_of_ != edition)) {
         std::vector<u16> members;
         cmd::tag_members("minecraft:block", "minecraft:blocks_motion_in_heightmap", members);
-        for (const u16 block : members) blocks[block] = true;
-        return blocks;
-    }();
+        own.stops_.assign(usize{1} << 16, false);
+        for (const u16 block : members) own.stops_[block] = true;
+        own.stops_of_ = edition;
+    }
     i32 y = bottom + static_cast<i32>(c.motion_blocking.get(column));
-    while (y > bottom && !stops[static_cast<u16>(world::block_of(g.world_.block(x, y - 1, z)))]) --y;
+    while (y > bottom && !own.stops_[static_cast<u16>(world::block_of(g.world_.block(x, y - 1, z)))]) --y;
     return y;
 }
 
@@ -270,7 +271,7 @@ void Game::Run::of_them_there(Game& g, OfThem& ask) {
         part = ask.stage < own->parts.size() ? &own->parts[ask.stage] : &own->last;
     }
     for (usize i = 0; i < ask.them.size(); ++i) {
-        if (g.shared_.stopping() && !ask.goes_on) return;
+        if (enough(g, ask.goes_on)) return;
         const u32 row = g.ents_.resolve(ask.them[i].entity);
         if (row == kNone) continue;
         const u32 slot = g.ents_.slot[row];
@@ -296,7 +297,7 @@ void Game::Run::of_them_there(Game& g, OfThem& ask) {
 // (In lots, for `who` may each name all there are: of the next so many as keep what they name to some thousands.)
 void Game::Run::ask_them(const KeptLines::Line& line, u32 stage, std::span<Runner> who, Text* why, i32* count) {
     constexpr usize kAtOnce = 16384;
-    for (usize first = 0, lot = kAtOnce / (g.ents_.size() + 1) + 1; first < who.size() && !stopping();) {
+    for (usize first = 0, lot = kAtOnce / (g.ents_.size() + 1) + 1; first < who.size() && !enough(g, last);) {
         const std::span<Runner> part = who.subspan(first, std::min(lot, who.size() - first));
         ask_some(line, stage, part, answers_.data() + first, why, count);
         first += part.size();
@@ -449,6 +450,10 @@ void Game::Run::consider(const KeptLines::Line& line, u32 stage, std::span<Runne
                 ask_levels(line, stage, who, why, count);
             break;
         default: ask_levels(line, stage, who, why, count); break;
+    }
+    if (UNLIKELY(Tables::come_to_an_end(g))) {  // (what was not asked to the end is so neither for `if` nor for `unless`)
+        all(Answer::kWrong);
+        if (why) *why = Text::literal(Tables::kTooMuch), g.loot_work_->told = true;
     }
 }
 

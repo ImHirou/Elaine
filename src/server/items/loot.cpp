@@ -511,13 +511,11 @@ struct Run {
                 case rows::func::kSetInstrument: {  // SetInstrumentFunction: HolderSet.getRandomElement
                     if (f.a == 0) break;
                     const std::string_view name = rows::kInstruments[f.c + next_int(f.a)];
-                    const auto* const at =
-                        std::find(std::begin(reg::instrument::kNames), std::end(reg::instrument::kNames), name);
-                    if (at == std::end(reg::instrument::kNames)) break;
+                    const u32 instrument = reg::find(reg::registries[reg::instrument::kRegistry], name);
+                    if (instrument == reg::kGone) break;
                     ItemStack stack = take(d);
                     // InstrumentComponent, a Holder: the entry's id and one
-                    set_varint(stack, item::component::kInstrument,
-                               static_cast<u32>(at - std::begin(reg::instrument::kNames)) + 1);
+                    set_varint(stack, item::component::kInstrument, instrument + 1);
                     put(d, std::move(stack));
                     break;
                 }

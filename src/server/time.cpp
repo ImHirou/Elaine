@@ -19,6 +19,7 @@
 #include "server/commands/assorted.hpp"
 #include "server/commands/land.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 #include "server/tests/registry.hpp"
@@ -266,6 +267,9 @@ void Game::answer_suggestions() {
         const u32 slash = line.starts_with('/') ? 1 : 0;
         line.remove_prefix(slash);
         AskContext who{this, pi};
+        // (A selector in it may ask the packs' conditions, of everybody there is, with every letter that is typed: as much as a
+        // draw of the game's own.)
+        const Tables::Line pays(*this, nullptr);
         commands_.suggest(line, players_[pi].level, &ask_server, &who, found);
         // A StringRange counts chars as Java does, and from the slash.
         const u32 start = found.texts.empty() ? 0 : slash + utf16_length(line.substr(0, found.start));

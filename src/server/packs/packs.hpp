@@ -100,6 +100,7 @@ struct Game::Packs {
     static void ask(cmd::Invocation& in, std::unique_ptr<PackRequest> request, Asked asked);
     static void answer(Game& g, const Asked& asked, const PackWord& word);
     static void took(Game& g);
+    static void finds(const Game& g);  // what of the library this game's thread finds by itself, wherever it runs
     // `/place template` of one that takes long to read, as somebody typed it: a worker reads it, and the line - which is not done
     // yet - waits for that as for what is asked of the packs, with whatever the same source types behind it. (A line of a
     // function, of a block, behind `execute`, reads it where it stands: what comes next is to find it placed.)

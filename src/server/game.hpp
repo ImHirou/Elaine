@@ -4077,6 +4077,7 @@ class Game {
     // The command at the end of a line, for who it is run by behind what stands in front: here and now, and a part of no run.
     Outcome do_command(const cmd::Source& source, std::string_view words, u8 level, bool forked = false);
     void unreadable(const cmd::Source& source, std::string_view words, const cmd::Error& why);
+    void packs_changed();  // library_ is another
     // ServerFunctionManager.execute, of each: by their places in this game's library, as its tags have them - or by their
     // identifiers (server/commands/functions.cpp).
     void run_functions(std::span<const u32> functions, const cmd::Source& source);
@@ -4111,12 +4112,13 @@ class Game {
         struct Asked {
             void (*work)(Game&, T&);
             T* what;
-        } asked{work, &what};
+            LootWork* pays;  // (what is asked over there is asked by the line that is run here, out of its purse: Tables::Line)
+        } asked{work, &what, loot_work_};
         return call_there(
             dimension,
             [](void* there, void* at) {
                 const Asked& a = *static_cast<const Asked*>(at);
-                const ForAnother doing(*static_cast<Game*>(there));
+                const ForAnother doing(*static_cast<Game*>(there), a.pays);
                 a.work(*static_cast<Game*>(there), *a.what);
             },
             &asked);
@@ -4124,12 +4126,13 @@ class Game {
     bool call_there(u32 dimension, FloorEnd::Work work, void* what);
     // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of.
     struct ForAnother {
-        explicit ForAnother(Game& g);
+        ForAnother(Game& g, LootWork* pays);
         ~ForAnother();
         Game& g_;
         const u32 acting_;
         const entity::Handle pays_;
         const void* const waited_;  // Tables::carrying_out
+        LootWork* const work_;
     };
 
     // ---- a line, and what of it is another dimension's (server/commands/errands.cpp; server/commands/errand.hpp says how)
@@ -4312,10 +4315,10 @@ class Game {
     struct HungTag {
         i32 pos[3] = {0, 0, 0};  // `block_pos`
         bool has_pos = false, fixed = false;
-        u8 dir = 3;      // `Facing`, `facing`
-        u8 color = 0;    // a cushion's
-        u8 variant = 0;  // a painting's, and one; 0: the tag has none
-        i32 turn = 0;    // `ItemRotation`
+        u8 dir = 3;       // `Facing`, `facing`
+        u8 color = 0;     // a cushion's
+        u16 variant = 0;  // a painting's, and one; 0: the tag has none
+        i32 turn = 0;     // `ItemRotation`
         float drop_chance = 1.0f;
     };
     struct EntityTag {
@@ -6364,8 +6367,8 @@ class Game {
     std::shared_ptr<const packs::Library> library_ = std::make_shared<const packs::Library>();
     std::unique_ptr<Packs> packs_;
     bool functions_tick_ = false;  // there is something for Packs::tick to run in the next tick
-    // Who pays for what a line, a text or a draw asks of the packs' and the jar's conditions, numbers and tables (Tables::Line,
-    // Tables::Asked): null while nothing asks.
+    // Who pays for what a line, a text or a draw asks of the packs' and the jar's conditions, numbers and tables: the line that a
+    // run is at (Run::Purse), a line outside of one (Tables::Line), a draw (Tables::Asked). Null while nothing asks.
     LootWork* loot_work_ = nullptr;
     // Which dimension this game is: its row of the table, and its index there.
     const DimensionRow& dim_;

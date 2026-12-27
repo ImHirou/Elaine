@@ -41,11 +41,11 @@ struct TagEntry {
 // False, with `why`. `began`: it is JSON - vanilla knows of the tag from there on, whatever is wrong with what it says.
 bool read_tag(std::string_view bytes, Allowance& may, bool& replaces, std::vector<TagEntry>& out, bool& began, std::string& why);
 
-// TagLoader.build: of every tag what it holds, tags in it opened, each function once and in the order it is first named. A tag
-// that names something that is not there and has to be is no tag, and `log` says what it misses. `packs`: what the packs are
-// called, by TagEntry::pack. Where `may` runs out these are not all.
+// TagLoader.build, of the functions in `made`: of every tag what it holds, tags in it opened, each function once and in the order
+// it is first named. A tag that names something that is not there and has to be is no tag, and `log` says what it misses.
+// `packs`: what the packs are called, by TagEntry::pack. Where `may` runs out these are not all.
 using TagFiles = std::map<std::string, std::vector<TagEntry>>;
-void build_tags(const TagFiles& files, const Library& library, std::span<const std::string> packs, Allowance& may,
-                std::vector<FunctionTag>& out, std::vector<std::string>& log);
+void build_tags(const TagFiles& files, Functions& made, std::span<const std::string> packs, Allowance& may,
+                std::vector<std::string>& log);
 
 }  // namespace server::packs

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The tags of every registry by their names - "minecraft:logs" of "minecraft:block" -, for whoever has a name in his hand: a
+// command, a predicate, a component, a packet (Registry.get(TagKey)). What the game asks with every tick - is this block a fence
+// - is no question of a name: those are bits of the generated tables, made of the same tags (docs/conventions/data-packs.md,
+// "Tags").
+//
+// One version of them is made whole and never changed. The jar's is the program's (Tags::of_the_jar); a world with packs has
+// another, a part of its packs::Library, and whichever thread works for the world has it as its own (t_tags, set by a game as it
+// takes a library over).
+#pragma once
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/types.hpp"
+
+namespace proto {
+
+class Tags {
+  public:
+    struct Tag {
+        std::string name;  // in full
+        std::vector<u32>
+            members;  // numbers of the registry's entries, each once, in the tag's own order - which a client is told
+    };
+    struct Registry {
+        std::string key;        // "minecraft:worldgen/biome"
+        std::vector<Tag> tags;  // sorted by name
+    };
+
+    // Of these, in any order: whoever has read a world's packs.
+    explicit Tags(std::vector<Registry> all);
+    Tags(const Tags&) = delete;
+    Tags& operator=(const Tags&) = delete;
+
+    // Null: the registry has no tag of that name. (One that holds nothing is one.)
+    const Tag* find(std::string_view registry, std::string_view name) const;
+    std::span<const Tag> of(std::string_view registry) const;
+    const std::vector<Registry>& all() const { return all_; }  // sorted by key
+
+    // ClientboundUpdateTagsPacket without the packet's number: of the registries a client knows
+    // (RegistrySynchronization.networkSafeRegistries), those that have tags.
+    std::span<const u8> body() const { return body_; }
+
+    static const Tags& of_the_jar();
+
+  private:
+    Tags() = default;
+
+    std::vector<Registry> all_;
+    std::vector<u8> made_;  // the body, but for the jar's, which is in the program
+    std::span<const u8> body_;
+};
+
+// This thread's: null is the jar's. Whoever sets it keeps the tags for as long as the thread may ask.
+extern constinit thread_local const Tags* t_tags;
+inline const Tags& tags() { return LIKELY(!t_tags) ? Tags::of_the_jar() : *t_tags; }
+
+}  // namespace proto

@@ -19,7 +19,6 @@
 #include "server/packs/resources.hpp"
 #include "server/packs/start.hpp"
 #include "server/packs/templates.hpp"
-#include "server/packs/tests.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "world/region.hpp"
@@ -318,34 +317,6 @@ TEST_F(Packs, StructuresAreFoundWhereTheyLie) {
     EXPECT_FALSE(source_of(nullptr));
 }
 
-// test_environment and test_instance: the packs' beside the jar's, in the registry's order; one that names what is not there, or
-// comes back to itself, is none.
-TEST_F(Packs, TestsAreReadBesideTheJars) {
-    std::vector<TestInstance> tests;
-    EXPECT_FALSE(read_tests(Resources(look().those({"vanilla"})), tests));  // (no pack touches either: nobody asks)
-    put("a/pack.mcmeta", kMeta);
-    const std::string e = "a/data/my/test_environment/", t = "a/data/my/test_instance/";
-    put(e + "a.json", "{\"type\":\"all_of\",\"definitions\":[\"my:z\",\"minecraft:default\"]}");  // (read ahead of what it names)
-    put(e + "z.json", "{\"type\":\"weather\",\"weather\":\"rain\"}");
-    put(e + "itself.json", "{\"type\":\"all_of\",\"definitions\":[\"my:other\"]}");
-    put(e + "other.json", "{\"type\":\"all_of\",\"definitions\":[\"my:itself\"]}");
-    const auto one = [](const std::string& environment) {
-        return "{\"type\":\"block_based\",\"environment\":\"" + environment + "\",\"structure\":\"my:room\",\"max_ticks\":20}";
-    };
-    put(t + "sub/good.json", one("my:a"));
-    put(t + "a.json", one("minecraft:default"));
-    put(t + "lost.json", one("my:none"));
-    put(t + "round.json", one("my:itself"));
-    put(t + "torn.json", "{");
-    ASSERT_TRUE(read_tests(Resources(look().those({"vanilla", "file/a"})), tests));
-    Strings ids;
-    for (const TestInstance& test : tests) ids.push_back(test.id);
-    EXPECT_EQ(ids, (Strings{"my:a", "minecraft:always_pass", "my:sub/good"}));  // (by the path)
-    ASSERT_EQ(tests[2].with->all.size(), 2u);
-    EXPECT_EQ(tests[2].with->all[0]->weather, TestEnvironment::kRain);
-    EXPECT_EQ(tests[1].function, "minecraft:always_pass");
-}
-
 TEST(PackKinds, WhichFolderAPathIsOf) {
     std::string folder;
     When when{};
@@ -379,7 +350,7 @@ TEST_F(Packs, TheOneAboveIsTheOneThatIsRead) {
     put("b/data/x/function/both.mcfunction", "say b");
     put("b/data/x/tags/function/t.json", "{\"values\":[\"x:deep/er\"]}");
     std::shared_ptr<const Library> l = read({"vanilla", "file/a", "file/b"});
-    ASSERT_EQ(l->functions.size(), 2u);
+    ASSERT_EQ(l->functions->all.size(), 2u);
     EXPECT_EQ(lines(l, "x:both"), (Strings{"say b"}));
     EXPECT_EQ(lines(l, "x:deep/er"), (Strings{"say deep"}));
     ASSERT_NE(l->function_tag("x:t"), nullptr);  // a tag is what all of them say of it
@@ -430,7 +401,7 @@ TEST_F(Packs, AnOverlayOfItselfAndAnEmptyTag) {
     put("a/data/x/tags/function/t.json", "{\"values\":[\"x:f\",\"#x:empty\"]}");
     put("a/data/x/tags/function/empty.json", "");
     const std::shared_ptr<const Library> l = read({"file/a"});
-    EXPECT_EQ(l->functions.size(), 1u);
+    EXPECT_EQ(l->functions->all.size(), 1u);
     EXPECT_EQ(lines(l, "x:f"), (Strings{"say pack"}));
     ASSERT_TRUE(l->function_tag("x:t") && l->function_tag("x:empty"));
     EXPECT_EQ(l->function_tag("x:t")->functions, (std::vector<u32>{0}));
@@ -603,8 +574,7 @@ TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
         ASSERT_TRUE(world.packs.resources);
         EXPECT_EQ(view(*world.packs.resources, "worldgen/biome"), (Strings{"x:b = {}"}));
         EXPECT_TRUE(world.dir.empty());  // nothing of the world has been opened
-        EXPECT_TRUE(read_once(world, err));
-        read_first(world, nullptr);
+        EXPECT_TRUE(read_packs(world, nullptr, err)) << err;
         EXPECT_TRUE(world.packs.library && !world.packs.resources);
     }
     std::ofstream(dir.path + "/level.dat", std::ios::binary) << [] {
@@ -635,11 +605,10 @@ TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
     EXPECT_EQ(safe.kept.packs, Config{});
     // With no pack on but the program's own nothing is laid over anything, and there is a library of nothing.
     EXPECT_FALSE(safe.packs.resources);
-    EXPECT_TRUE(read_once(safe, err));
-    read_first(safe, nullptr);
+    EXPECT_TRUE(read_packs(safe, nullptr, err)) << err;
     ASSERT_TRUE(safe.packs.library);
     EXPECT_EQ(safe.packs.library->version, 1u);
-    EXPECT_TRUE(safe.packs.library->functions.empty() && !safe.packs.library->loot->tables.touched);
+    EXPECT_TRUE(safe.packs.library->functions->all.empty() && !safe.packs.library->loot->tables.touched);
 }
 
 // A file that says which packs are off, and cannot be read, is no world without one: the server does not start - or every pack
@@ -695,14 +664,14 @@ TEST_F(Packs, APackThatIsTooMuchIsRefusedAndTheOthersAreRead) {
     // (A thousandth of what there is for a reading: the test is not to last as long as a server lets one.)
     std::vector<Pack> packs = look().those({"vanilla", "file/a", "file/z"});
     constexpr std::array<u64, 3> kLittle = {1 << 20, 1 << 20, 20'000'000};
-    const Resources all(packs, nullptr, kLittle);
+    const Resources all(packs, nullptr, nullptr, kLittle);
     u32 broken = 0;
     EXPECT_EQ(read_library(&all, {}, 1, broken), nullptr);
     EXPECT_TRUE(all.may().over());
     EXPECT_EQ(all.refused().id, "file/z");
     EXPECT_LE(all.may().taken(Allowance::kSteps), kLittle[Allowance::kSteps]);
     packs.pop_back();
-    const Resources rest(packs, nullptr, kLittle);
+    const Resources rest(packs, nullptr, nullptr, kLittle);
     const std::shared_ptr<const Library> l = read_library(&rest, {}, 1, broken);
     ASSERT_NE(l, nullptr);
     EXPECT_EQ(lines(l, "x:f"), (Strings{"say a"}));
@@ -724,7 +693,7 @@ TEST_F(Packs, APackOfAPersonsSizeIsFarBelowTheLimits) {
     u32 broken = 0;
     const std::shared_ptr<const Library> l = read_library(&all, {}, 1, broken);
     ASSERT_NE(l, nullptr);
-    EXPECT_EQ(l->functions.size(), 1000u);
+    EXPECT_EQ(l->functions->all.size(), 1000u);
     for (const Allowance::Of what : {Allowance::kRead, Allowance::kKept, Allowance::kSteps})
         EXPECT_LT(all.may().taken(what), Allowance::kMost[what] / 50) << what;
 }
@@ -871,8 +840,8 @@ TEST_F(Packs, ALibraryKnowsWhatItsLinesMayDo) {
     };
     for (const auto& [level, functions] : {std::pair<u8, usize>{1, 1}, {2, 2}, {4, 3}}) {
         const std::shared_ptr<const Library> l = with(level);
-        EXPECT_EQ(l->level, level);
-        EXPECT_EQ(l->functions.size(), functions) << u32{level};
+        EXPECT_EQ(l->functions->level, level);
+        EXPECT_EQ(l->functions->all.size(), functions) << u32{level};
     }
 }
 

@@ -15,7 +15,7 @@
 #include "phys/mth.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
-#include "proto/static_data.hpp"
+#include "proto/tags.hpp"
 #include "proto/wire.hpp"
 #include "server/commands/command.hpp"
 #include "server/items/jar_loot.hpp"
@@ -279,56 +279,15 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
 
 // ---------------------------------------------------------------------------- tags
 
-namespace {
-
-struct TagTable {
-    struct Tag {
-        std::string registry, name;
-        std::vector<u16> ids;
-    };
-    std::vector<Tag> tags;
-    TagTable() {
-        const std::span<const u8> body = proto::tags_body();
-        proto::Reader r(body.data(), body.size());
-        r.varint();  // the packet id
-        const u32 registries = r.varint();
-        for (u32 i = 0; i < registries && r.ok; ++i) {
-            const std::string_view registry = r.str(32767);
-            const u32 count = r.varint();
-            for (u32 t = 0; t < count && r.ok; ++t) {
-                Tag tag{std::string(registry), std::string(r.str(32767)), {}};
-                const u32 n = r.varint();
-                for (u32 k = 0; k < n && r.ok; ++k) tag.ids.push_back(static_cast<u16>(r.varint()));
-                tags.push_back(std::move(tag));
-            }
-        }
-        if (!r.done()) std::abort();  // generated data is corrupt
-    }
-};
-
-}  // namespace
-
-namespace {
-
-const TagTable& tag_table() {
-    static const TagTable table;
-    return table;
-}
-
-}  // namespace
-
 bool tag_members(std::string_view registry, std::string_view tag, std::vector<u16>& out) {
-    for (const TagTable::Tag& t : tag_table().tags) {
-        if (t.registry != registry || t.name != tag) continue;
-        out = t.ids;
-        return true;
-    }
-    return false;
+    const proto::Tags::Tag* const found = proto::tags().find(registry, tag);
+    if (!found) return false;
+    out.assign(found->members.begin(), found->members.end());
+    return true;
 }
 
 void each_tag(std::string_view registry, const std::function<void(std::string_view)>& fn) {
-    for (const TagTable::Tag& t : tag_table().tags)
-        if (t.registry == registry) fn(t.name);
+    for (const proto::Tags::Tag& t : proto::tags().of(registry)) fn(t.name);
 }
 
 // ---------------------------------------------------------------------------- entity selectors

@@ -33,6 +33,11 @@ servers have): a recording is the same script at the same ticks on either, and t
     when the run that took it is gone, and removes its world. `--stop` stops what is left now;
     `--no-spare` leaves nothing behind.
   * Ours runs on a free port, in a world of its own that is removed afterwards.
+  * `--pack DIR` (repeatable): both servers have that data pack - a folder with a pack.mcmeta, or a
+    .zip - from their first start on: it lies in `datapacks/` of the world before there is one, and
+    a new world switches on what it finds there. For what packs hold that is read once, ahead of the
+    world (a `/reload` does not touch it: docs/conventions/data-packs.md). Such a run takes no server
+    that stands ready and leaves none.
   * The bots get names made of the time, because vanilla keeps what a player it has seen held.
   * `-k word` is handed to the probes that know it (command_probe's and block_probe's sections,
     component_probe's cases, records_probe's parts): they record only the parts whose names hold one of the words.
@@ -165,13 +170,32 @@ def alive(pid: int, born: int | None = None) -> bool:
     return plat.alive(pid, born)
 
 
-def hold(stamp: str, port: int) -> int:
+def pack_path(name: str) -> Path:
+    """What `--pack` names: a data pack, by its folder or its archive."""
+    path = Path(name).resolve()
+    if not (path / "pack.mcmeta").is_file() and not (path.is_file() and path.suffix == ".zip"):
+        raise argparse.ArgumentTypeError(f"{name} is no data pack: neither a folder with a pack.mcmeta nor a .zip")
+    return path
+
+
+def lay_packs(world: Path, packs: list[Path]) -> None:
+    """The packs into the folder of a world that is not there yet."""
+    for pack in packs:
+        to = world / "datapacks" / pack.name
+        if to.exists():
+            raise SystemExit(f"two packs are called {pack.name}")
+        to.parent.mkdir(parents=True, exist_ok=True)
+        (shutil.copytree if pack.is_dir() else shutil.copy2)(pack, to)
+
+
+def hold(stamp: str, port: int, packs: list[Path]) -> int:
     """A vanilla server from its start to its end, and what it leaves removed: the process behind `--hold`."""
     SPARE_DIR.mkdir(exist_ok=True)
     console, log, state, claim = (SPARE_DIR / f"{stamp}.{kind}" for kind in ("console", "log", "json", "claim"))
     world = SERVER_DIR / f"{PROBE_WORLD}-{stamp}"
     if world.exists() or state.exists():
         raise SystemExit(f"{world} or {state} is there already")
+    lay_packs(world, packs)
     if not host.RELAY:
         os.mkfifo(console)
         fd = os.open(console, os.O_RDWR)        # held open: a writer that leaves is no end of file
@@ -182,7 +206,8 @@ def hold(stamp: str, port: int) -> int:
     proc = subprocess.Popen([JAVA, *host.java_flags(), "-Xmx1G", "-XX:+UseSerialGC", "-jar", str(jar), "--nogui", "--world", world.name,
                              "--port", str(port)],
                             cwd=SERVER_DIR, stdin=subprocess.PIPE if host.RELAY else fd, stdout=open(log, "w"), stderr=subprocess.STDOUT)
-    about = {"stamp": stamp, "holder": os.getpid(), "pid": proc.pid, "port": port, "started": started}
+    about = {"stamp": stamp, "holder": os.getpid(), "pid": proc.pid, "port": port, "started": started,
+             "packs": [str(pack) for pack in packs]}
     if host.RELAY:
         relay = host.ConsoleRelay(proc.stdin)
         about.update(console=relay.address, born=plat.born(proc.pid), holder_born=plat.born(os.getpid()))
@@ -255,32 +280,35 @@ def held() -> list[dict]:
     return sorted(out, key=lambda it: it["started"])
 
 
-def start_held() -> str:
+def start_held(packs: list[Path]) -> str:
     """Start a server and its holder, apart from this process. Returns its stamp."""
     stamp = format(time.time_ns() // 1000 % 36 ** 8, "x")
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     SPARE_DIR.mkdir(exist_ok=True)
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--hold", stamp, str(port)], **plat.detached(),
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--hold", stamp, str(port),
+                      *(f"--pack={pack}" for pack in packs)], **plat.detached(),
                      stdin=subprocess.DEVNULL, stdout=open(SPARE_DIR / f"{stamp}.holder", "w"), stderr=subprocess.STDOUT)
     return stamp
 
 
 class Vanilla:
-    """The vanilla server this run has taken: one that stood ready, or a new one."""
+    """The vanilla server this run has taken: one that stood ready, or a new one - which one with packs always is."""
 
-    def __init__(self):
+    def __init__(self, packs: list[Path]):
         taken = None
         for it in held():
             if ("console" in it) != host.RELAY:  # (started by a run that reaches consoles the other way)
+                continue
+            if packs or it.get("packs"):
                 continue
             taken = self.take(it["stamp"])
             if taken:
                 break
         self.waited = taken is not None         # (it was there before this run: said in the report of the start)
         while taken is None:
-            stamp = start_held()
+            stamp = start_held(packs)
             end = time.time() + 20
             while not (SPARE_DIR / f"{stamp}.json").exists():
                 if time.time() > end:
@@ -424,12 +452,14 @@ def main() -> int:
     ap.add_argument("--noise", action="store_true",
                     help="record every probe twice on each server, and diff the two of a server as well: what differs there is no difference")
     ap.add_argument("--no-spare", action="store_true", help="do not leave a vanilla server starting for the next run")
+    ap.add_argument("--pack", action="append", default=[], type=pack_path, metavar="DIR",
+                    help="a data pack that lies in the world of both servers before they start (repeatable)")
     ap.add_argument("--stop", action="store_true", help="stop the vanilla server an earlier run left for the next, and do nothing else")
     ap.add_argument("--hold", nargs=2, metavar=("STAMP", "PORT"), help=argparse.SUPPRESS)   # (the process that holds a server)
     args = ap.parse_args()
     if args.hold:
         vanilla_port()
-        return hold(args.hold[0], int(args.hold[1]))
+        return hold(args.hold[0], int(args.hold[1]), args.pack)
     if args.stop:
         return stop_held()
     if not args.probes:
@@ -439,6 +469,8 @@ def main() -> int:
     for probe in args.probes:
         if not (HERE / f"{probe}.py").exists():
             raise SystemExit(f"no probe {probe}")
+        if args.pack and probe in SELF_STARTING | IN_TURN:
+            raise SystemExit(f"{probe} makes its worlds itself: --pack is for the probes that record a session")
     port = vanilla_port()
     work = Path(args.keep) if args.keep else Path(tempfile.mkdtemp(prefix="compare-"))
     t0 = time.time()
@@ -515,8 +547,9 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
         our_port = free.getsockname()[1]
     world = work / "world"
     shutil.rmtree(world, ignore_errors=True)
+    lay_packs(world, args.pack)
     t0 = time.time()
-    vanilla = Vanilla()
+    vanilla = Vanilla(args.pack)
     ours = Server("ours", [args.exe, "--server-ip=127.0.0.1", f"--server-port={our_port}", "--online-mode=false", "--white-list=false", "--spawn-mobs=false", "--respawn-radius=0", "--view-distance=2",
                            "--max-players=20", f"--ops-file={work / 'ops.json'}", f"--level-name={world}", "--random-tick-speed=0",
                            "--level-type=minecraft:flat", "--generate-structures=false", "--difficulty=peaceful",
@@ -555,8 +588,8 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
     finally:
         code = ours.stop(None)
         vanilla.release(work)
-        if not args.no_spare:
-            start_held()
+        if not args.no_spare and not args.pack:
+            start_held([])
         if code not in (0, None):
             print(f"our server exited with {code}:\n" + ours.log_path.read_text()[-1500:])
             out = {probe: (None, 0.0) for probe in probes}

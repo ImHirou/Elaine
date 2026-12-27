@@ -187,7 +187,7 @@ struct Game::Run::WhomThere {
 void Game::Run::whom_there(Game& g, WhomThere& ask) {
     std::vector<u32> slots;
     for (const u32 k : ask.of) {
-        if (ask.found.size() > ask.most || (g.shared_.stopping() && !ask.goes_on)) return;
+        if (ask.found.size() > ask.most || enough(g, ask.goes_on)) return;
         const usize before = ask.found.size();
         const u32 all = names_here(g, *ask.sel, ask.who[k].source, k, ask.whole, slots, ask.found);
         ask.each.push_back({static_cast<u32>(ask.found.size() - before), all});
@@ -271,7 +271,7 @@ usize Game::Run::lot_of(const cmd::Selector& sel, std::span<const Runner> who, u
     }
     usize largest = 0, asked[kDimensionCount] = {}, answers[kDimensionCount] = {};
     std::vector<Whom> mine;
-    for (u32 k = 0; k < who.size() && out.size() <= most && !stopping(); ++k) {
+    for (u32 k = 0; k < who.size() && out.size() <= most && !enough(g, last); ++k) {
         mine.clear();
         const u32 all = names_here(g, sel, who[k].source, k, whole, slots_, mine);
         largest = std::max(largest, mine.size());
@@ -313,14 +313,14 @@ void Game::Run::whom(const cmd::Selector& sel, std::span<const Runner> who, usiz
     bool alone = true;
     for (u32 k = 0; k < who.size() && alone; ++k) alone = g.asks(sel, who[k].source, false, false) == 0;
     if (LIKELY(alone)) {
-        for (u32 k = 0; k < who.size() && out.size() <= most && !stopping(); ++k)
+        for (u32 k = 0; k < who.size() && out.size() <= most && !enough(g, last); ++k)
             names_here(g, sel, who[k].source, k, false, slots_, out);
         return;
     }
     usize largest = g.ents_.size();
     for (u32 d = 0; d < kDimensionCount; ++d)
         if (d != g.dimension_) largest = std::max<usize>(largest, g.box_.held_by(owner_of_dimension(d)));
-    for (usize first = 0; first < who.size() && out.size() <= most && !stopping();) {
+    for (usize first = 0; first < who.size() && out.size() <= most && !enough(g, last);) {
         const usize lot = std::clamp<usize>(kAnswersAtOnce / (largest + 1), 1, kSourcesAtOnce);
         const std::span<const Runner> part = who.subspan(first, std::min(lot, who.size() - first));
         largest = lot_of(sel, part, static_cast<u32>(first), false, most, out);
@@ -340,7 +340,7 @@ struct Game::Run::AnybodyThere {
 void Game::Run::anybody_there(Game& g, AnybodyThere& ask) {
     std::vector<u32> slots;
     for (const u32 k : ask.of) {
-        if (g.shared_.stopping() && !ask.goes_on) return;
+        if (enough(g, ask.goes_on)) return;
         const cmd::Source& s = ask.who[k].source;
         g.select(*ask.sel, s, false, slots, false, true);
         if (!slots.empty() || g.gone_self(*ask.sel, s)) ask.answers[k] = Answer::kYes;
@@ -351,7 +351,7 @@ void Game::Run::anybody(const cmd::Selector& sel, std::span<const Runner> who) {
     const bool one_for_all = who.size() > 1 && same_for_all(sel);
     AnybodyThere ask{&sel, one_for_all ? who.first(1) : who, last, {}, answers_.data()};
     std::vector<std::pair<u32, u32>> left;  // who has found nobody here, and in which others there may be somebody
-    for (u32 k = 0; k < ask.who.size() && !stopping(); ++k) {
+    for (u32 k = 0; k < ask.who.size() && !enough(g, last); ++k) {
         const cmd::Source& s = ask.who[k].source;
         bool is = false;
         if (LIKELY(!sel.current_entity || !g.elsewhere(s))) {
@@ -439,6 +439,7 @@ const Text* Game::Run::score_names(const cmd::Value& v, const cmd::Source& who, 
     }
     const Runner runs{who, {}};
     whom(sel, {&runs, 1}, queue.kMostQueued, found_);
+    if (UNLIKELY(Tables::come_to_an_end(g))) return &kNobody;  // (they may be those of one dimension alone: command() says why)
     for (const Whom& w : found_) {
         char uuid[36];
         const u32 row = w.player ? g.ents_.resolve(w.entity) : kNone;

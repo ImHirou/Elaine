@@ -1610,8 +1610,8 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             for (const proto::gen::effect::Info& info : proto::gen::effect::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
         } else if (n.type == Type::kEnchantment) {
-            for (const std::string_view name : proto::reg::enchantment::kNames)
-                if (suggests_resource(typed, name)) offer(start, name);
+            for (const std::string_view name : proto::reg::enchantment::names())
+                if (!name.empty() && suggests_resource(typed, name)) offer(start, name);
         } else if (n.type == Type::kObjective || n.type == Type::kTriggerObjective || n.type == Type::kTeam) {
             // ...suggest(Collection<String>): getObjectiveNames, getAllTeams (of the teams a client knows by itself, and does not
             // ask)
@@ -1625,8 +1625,8 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 each_tag("minecraft:worldgen/biome", [&](std::string_view tag) {
                     if (suggests_resource(typed.substr(typed.empty() ? 0 : 1), tag)) offer(start, "#" + std::string(tag));
                 });
-            for (u32 biome = 0; biome < world::biome_count(); ++biome)
-                if (suggests_resource(typed, world::biome_name(biome))) offer(start, world::biome_name(biome));
+            for (const std::string_view name : proto::reg::worldgen_biome::names())
+                if (!name.empty() && suggests_resource(typed, name)) offer(start, name);
         } else if (n.type == Type::kTemplateRotation || n.type == Type::kTemplateMirror) {
             for (const std::string_view name : n.type == Type::kTemplateRotation
                                                    ? std::span<const std::string_view>(kTemplateRotations)

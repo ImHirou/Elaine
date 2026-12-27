@@ -445,9 +445,11 @@ def engine_execute_goes_where_its_sources_are(srv: Server):
 # ----------------------------------------------------------------------------- functions: a pack on the disk (scenarios/packs.py has how)
 
 def _engine_functions(srv: Server, files: dict) -> Client:
-    """Alice, an operator, on a server with these functions, by their names in `e:` (one that begins with '#' is a tag), an objective `n`, and three markers."""
+    """Alice, an operator, on a server with these functions, by their names in `e:` (one that begins with '#' is a tag, one that ends in `.json` a file of `data/e/` as it
+    stands), an objective `n`, and three markers."""
     a = _packs_op(srv)
-    _packs_write(srv.world, "engine", {(f"e/tags/function/{name[1:]}.json" if name[0] == "#" else f"e/function/{name}.mcfunction"): lines for name, lines in files.items()})
+    _packs_write(srv.world, "engine", {(f"e/tags/function/{name[1:]}.json" if name[0] == "#" else f"e/{name}" if name.endswith(".json") else f"e/function/{name}.mcfunction"): lines
+                                       for name, lines in files.items()})
     _packs_ask(a, "reload", "datapack list available", answers=2)
     run_command(a, "scoreboard objectives add n dummy")
     for n in range(3):
@@ -592,19 +594,64 @@ def engine_who_is_gone_is_still_who_runs_the_rest(srv: Server):
     a = _engine_functions(srv, {
         "ends": ["tag @s add dying", "kill @s", "execute at @s run setblock ~ ~3 ~ gold_block", "execute as @s at @s if entity @s[tag=dying,type=marker,distance=..1] run " + ENGINE_ADDS + "1",
                  "execute if entity @s[tag=none] run " + ENGINE_ADDS + "100", "execute if entity @e[tag=dying] run " + ENGINE_ADDS + "100", "scoreboard players add @s n 5",
-                 "execute store result score #s n run scoreboard players get @s n", "execute as @s run say I was", "execute positioned as @s run tp @e[tag=stays] ~ ~ ~"],
+                 "execute store result score #s n run scoreboard players get @s n", "execute as @s run say I was @s", 'tellraw @a {"selector":"@s"}', "execute positioned as @s run tp @e[tag=stays] ~ ~ ~"],
         "reaps": ["kill @e[tag=three]", "execute at @s if entity @s[type=marker] run " + ENGINE_ADDS + "1"]})
     run_command(a, 'summon marker 9 -60 9 {Tags:["stays"]}')
     mark = len(a.chat)
     n, stored = _engine_calls(a, "execute as @e[tag=n1] at @s run function e:ends", "#n", "#s")[1:]
     assert (n, stored) == (1, 5), (n, stored)
     assert said_one(a, "execute if block 2 -57 2 gold_block") == tr(ENGINE_PASS)
-    assert "entity.minecraft.marker" in str(a.chat[mark:]) and "I was" in str(a.chat[mark:]), a.chat[mark:]
+    heard = a.chat[mark:]
+    (said,) = [m[1]["message"] for m in heard if m[0] == "disguised"]
+    assert "I was " in str(said) and "entity.minecraft.marker" in str(said), said       # (whom it names; who says it stands beside it)
+    assert [m[1].get("translate") for m in heard if m[0] == "system" and isinstance(m[1], dict) and "insertion" in m[1]] == ["entity.minecraft.marker"], heard
     assert said_one(a, "execute if entity @e[tag=stays,x=2.5,y=-60,z=2.5,distance=..0.1]") == tr(ENGINE_PASS + "_count", 1)
     assert said_one(a, "execute if entity @e[tag=three]") == tr(ENGINE_PASS + "_count", 2)
     run_command(a, 'summon marker 2 -60 2 {Tags:["three"]}')
     assert _engine_calls(a, "execute as @e[tag=three] run function e:reaps", "#n")[1] == 3
     assert said_one(a, "execute if entity @e[tag=three]") == failure(tr(ENGINE_FAIL))
+
+
+@test()
+def engine_a_line_has_one_purse_for_all_it_asks(srv: Server):
+    """What a line may ask of the packs' conditions is one thing for all of its stages, its command and its sources (server/items/loot_context.hpp: LootWork). A predicate that costs more
+    than half of it is asked once: of a second source it is not, nor by the command behind the stage that has asked it. Nothing is done for whom it was not asked, and that is said once.
+    The next line has as much again, in a function as well, and one that a function comes into the middle of goes on with what it had left. What is only being typed has less."""
+    draws = {"type": "minecraft:int_value_check", "value": {"type": "minecraft:binomial", "n": 60000, "p": 0.5}, "test": {"min": 0}}
+    dear, mine = "if predicate e:dear ", "scoreboard players add @s[predicate=e:dear] n 1"
+    a = _engine_functions(srv, {"predicate/dear.json": json.dumps({"type": "minecraft:all_of", "terms": [draws] * 5}), "predicate/cheap.json": json.dumps({"type": "minecraft:random_chance", "chance": 2.0}),
+                                "twice": [f"execute {dear}run {ENGINE_ADDS}1"] * 2 + ["return 1"], "each": ["execute as @e[tag=three] run " + mine]})
+
+    def asked(line: str) -> tuple:
+        """How often it was refused, what else was said, the score of `#n`, and how many of the three have one."""
+        said, n = _engine_calls(a, line, "#n")
+        refused = [m for m in said if "That is more to draw than one command may here" in str(m)]
+        have = said_one(a, "execute if entity @e[tag=three,scores={n=1}]")
+        run_command(a, "scoreboard players reset @e[tag=three] n")
+        return len(refused), len(said) - len(refused), n, have["with"][0] if "with" in have else 0
+
+    one, three = "execute as @e[tag=n0] ", "execute as @e[tag=three] "
+    for line, expected in (
+            (one + dear + "run " + ENGINE_ADDS + "1", (0, 1, 1, 0)),
+            (one + "run " + mine, (0, 1, None, 1)),
+            # ---- of all its sources: in a stage, by a command, where a condition is all there is
+            (three + dear + "run " + ENGINE_ADDS + "1", (1, 0, None, 0)),
+            (three + "unless predicate e:dear run " + ENGINE_ADDS + "1", (1, 0, None, 0)),
+            (three + "run " + mine, (1, 1, None, 1)),
+            (three + "unless predicate e:dear", (1, 0, None, 0)),
+            # ---- of a stage and what stands behind it
+            (one + dear + "run " + mine, (1, 0, None, 0)),
+            (one + dear + dear + "run " + ENGINE_ADDS + "1", (1, 0, None, 0)),
+            # ---- each line of a function has its own, and takes nothing of the one it stands in
+            (one + "run function e:twice", (0, 2, 2, 0)),       # ("Running function", and what it returned)
+            (one + "if function e:twice " + dear + "run " + ENGINE_ADDS + "10", (0, 1, 12, 0)),
+            (one + dear + "if function e:twice " + dear + "run " + ENGINE_ADDS + "10", (1, 0, 2, 0)),
+            ("function e:each", (0, 1, None, 1))):
+        got = asked(line)
+        assert got == expected, (line, got)
+    # The tags of whom a selector names are offered while the line is typed, and it is asked of each with every letter.
+    assert {"three", "n0", "n1", "n2"} <= set(suggestions(a, "/tag @e[predicate=e:cheap] remove ")[2])
+    assert suggestions(a, "/tag @e[predicate=e:dear] remove ")[2] == []
 
 
 @test()
@@ -614,12 +661,11 @@ def engine_what_is_wrong_is_said_behind_its_callback(srv: Server):
     a = _packs_op(srv)
     for line in ("scoreboard objectives add n dummy", "scoreboard objectives add h health", 'bossbar add e:bar "bar"', "bossbar set e:bar value 50", "bossbar set e:bar players @s"):
         run_command(a, line)
-    order = []
-    a.send_together(("chat_command", mc.mc_str("execute store success bossbar e:bar value run scoreboard players get #none n")), ("ping_request", struct.pack(">q", 0xE2617F)))
-    while (got := a.recv())[0] != "pong_response" or not order:
-        if got[0] in ("boss_event", "system_chat"):
-            order.append(got[0])
-    assert order == ["boss_event", "system_chat"], order
+    a.order = []
+    (said,) = run_command(a, "execute store success bossbar e:bar value run scoreboard players get #none n")["said"]
+    told, a.order = [name for name in a.order if name in ("boss_event", "system_chat")], None
+    assert said == failure(tr("commands.scoreboard.players.get.null", "n", "#none")), said
+    assert told == ["boss_event", "system_chat"], told
     (said,) = run_command(a, "execute store result score @s h run scoreboard players get #none n")["said"]
     assert "command.failed" in str(said) and "commands.scoreboard.players.get.null" not in str(said), said
 
@@ -702,11 +748,17 @@ def engine_who_runs_a_line_may_go_while_it_waits(srv: Server):
 @test()
 def engine_a_run_is_not_waited_for_when_the_server_stops(srv: Server):
     """`max_command_sequence_length` as high as it goes, and a function that calls itself: no game comes to the end of its loop, where it would read that the server
-    stops. The run looks for itself, and the log says what was not carried out."""
+    stops. The run looks for itself, and the log says what was not carried out - and so does who typed it read, ahead of being put out."""
     a = _engine_functions(srv, {"begins": ["say it begins", "function e:ever"], "ever": [ENGINE_ADDS + "1", "function e:ever"]})
     run_command(a, "gamerule minecraft:max_command_sequence_length 2147483647")
-    since = len(srv.read_log())
-    srv.console("function e:begins")
+    since, mark = len(srv.read_log()), len(a.chat)
+    a.send("chat_command", mc.mc_str("function e:begins"))
     srv.wait_log("it begins", since=since)
     assert srv.stop() == 0
     assert "the server stops, and this is not carried out to its end: e:ever" in srv.read_log()[since:]
+    try:
+        while a.recv():
+            pass
+    except ConnectionError:
+        pass
+    assert "The server stops, and this is not carried out to its end" in str(a.chat[mark:]), a.chat[mark:]

@@ -15,11 +15,16 @@ their tags, loot tables and what they are made of (predicates, item modifiers, s
 | `src/server/packs/own.*`, `tools/mcgen/gen_vanilla_pack.py` | The pack `vanilla`: the jar's own files, which lie in the program ("The jar's own") |
 | `src/server/packs/functions.*`, `json.*`, `pattern.*` | A function's lines and the tags of functions; JSON, and the tag it stands for; Java's regular expressions |
 | `src/server/packs/resources.*` | **`packs::Resources`: everything under `data/` of the packs that are on, laid over one another.** The one place that knows of order, overlays and filters |
-| `src/server/packs/kinds.*` | The folders vanilla reads, at which moment each, and whether this server does |
+| `src/server/packs/kinds.*` | **The table of kinds**: the folders vanilla reads, at which moment each, and its reader here, if it has one |
+| `src/server/packs/reading.*`, `record.*`, `read/*.cpp` | What a reader is given and how it says what is wrong; a record read field by field; the readers, a file each ("A kind of its own") |
 | `src/server/packs/templates.*` | Where the templates of `structure/` lie; read by whoever keeps them (`server/templates.hpp`, `game-tests.md`) |
+| `src/server/packs/numbers.*`, `src/proto/registries.*` | Which number everything has that packs bring; the registries of this run ("Numbers") |
+| `src/server/packs/once.hpp` | `packs::Once`, WorldInfo's: what the server's tables are with what is read once |
+| `src/base/live.*`, `rows.hpp` | Tables of the program that may come to say something else ("Four ways to keep a table") |
+| `src/proto/tags.*` | `proto::Tags`: the tags of every registry by their names, and the packet of them |
 | `src/server/packs/allowance.hpp` | `Allowance`: what one reading may cost, in bytes read, bytes kept and steps of work; asked in every loop whose length a pack decides |
 | `src/server/packs/reader.*` | `read_library`: what the start and every `/reload` make of a `Resources` |
-| `src/server/packs/start.*` | The start: `find_packs`, `read_once`, `read_first` |
+| `src/server/packs/start.*` | The start: `find_packs`, then `read_packs`, both ahead of the world |
 | `src/server/packs/keeper.*` | `packs::Keeper`, the hub's: one request after the other, a worker for each, and what came of it to every game |
 | `src/server/packs/packs.*` | `Game::Packs`: a game's part - taking a library over, `load` and `tick`, lines that wait |
 | `src/server/packs/timers.*` | `TimerQueue`: what `/schedule` has put off (`Shared::timers`) |
@@ -65,19 +70,111 @@ What the jar's data pack holds this server has as tables, made of it by `tools/m
 
 Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs to one of them (`kinds.cpp`: `When`):
 
-- **Once, before the world is opened**: `RegistryDataLoader.WORLD_REGISTRIES` and `DIMENSION_REGISTRIES` - what a world is made of and what a client is told of as it logs in: biomes and what makes them,
-  dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. The place is `packs::read_once` (`start.cpp`), which `main` calls ahead of `open_world`: it
-  has the `Resources` in its hand (`WorldInfo::packs.resources`), and what it makes is `WorldInfo`'s to keep. For that, which packs are on is known before the world is opened: `find_packs` looks for it in
-  `world.json`, in the `level.dat` of a world that is to be imported, or in the settings.
-  Read of them today: the tests and their environments (`packs::read_tests`).
+- **Once**: `RegistryDataLoader.WORLD_REGISTRIES` and `DIMENSION_REGISTRIES` - what a world is made of and what a client is told of as it logs in: biomes and what makes them,
+  dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. What the readers make of it is `WorldInfo`'s to keep, for as long as the server runs (`WorldInfo::once`).
+  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`).
 - **With the start and with every `/reload`**: `ReloadableServerRegistries.RELOADABLE_REGISTRIES` (loot tables, predicates, item modifiers, number providers, slot sources, advancements, recipes), the functions, the
-  tags of every registry, the templates. The place is `read_library`, which the start (`read_first`) and the keeper's worker call with a `Resources` each; what it makes is the `Library`.
+  tags of every registry, the templates. The place is `read_library`; what it makes is the `Library`.
+
+**As the server starts both come ahead of the world, one behind the other** (`WorldLoader.load`; `packs::read_packs`, which `main` calls before `open_world`), of one `Resources`: a pack that is refused in either is in neither. For that, which
+packs are on is known before the world is opened: `find_packs` looks for it in `world.json`, in the `level.dat` of a world that is to be imported, or in the settings. A `/reload` is the second alone, on the keeper's worker.
 
 ## A kind of its own
 
-A reader is a function that asks a `Resources` whether its kind is `touched`, and if so goes through the folder and makes something of each file. To add one: write it (`reader.cpp` for what a reload reads, called from `read_library` in vanilla's order; a file
-of its own, called from `read_once`, for what is read once), put what it makes where its games find it - the `Library`, or `WorldInfo` -, and set the `read` of its row in `kinds.cpp`: that takes it out of the
-warning. A row that is there and not read is counted in one line a pack ("The data pack file/x holds what this server does not read yet: 12 of recipe, 3 of tags/block").
+**To read a kind is to have a reader in its row of `kinds.cpp`** (`Kind::reload`, or `Kind::once`: whichever its moment is). There is no other list: from then on it is called at that moment, the jar's files of the kind lie among
+the packs', the entries that packs add to its registry have numbers - and it drops out of the warning. A row without one is counted in a line a pack ("The data pack file/x holds what this server does not read yet: 12 of recipe,
+3 of tags/block"), and nothing of what the packs have of it is anywhere to be seen.
+
+A reader is one function, in a file of its own under `src/server/packs/read/`, declared in `read/readers.hpp`. It is given a `Reading` (`reading.hpp`) - the files, the numbers of every registry, the tags, and where to say what is
+wrong - and what it makes goes into the one thing it is handed: a part of the `Library`, or rows of `Once` in the place of the program's.
+
+```cpp
+void read_songs(const Reading& r, Once& out) {
+    if (!r.wants("jukebox_song")) return;                      // no pack touches it: the program's rows hold
+    const Numbers::Of& songs = r.numbers.of("jukebox_song");
+    std::vector<food::JukeboxSong> rows(songs.count());        // by number: the jar's first, then what packs add
+    r.each("jukebox_song", [&](const Element& e, std::string& why) {
+        Record song(r, e, why);
+        const float seconds = song.number("length_in_seconds", kAboveNought);
+        const i32 signal = song.whole("comparator_output", 0, 15);
+        if (!song.good()) return false;
+        rows[songs.find(e.id)] = {ticks(seconds), static_cast<u8>(signal)};
+        return true;
+    });
+    out.rows.take(food::kJukeboxSongs, std::move(rows));
+}
+```
+
+**`tests/unit/packs/example_test.cpp` is that one whole**, with its oracle and its pack: a copy of it is where the next begins.
+
+- `each` goes through the entries in vanilla's order, the jar's among them (`e.own`), reads each, and enters what `fn` says is none (`Problems::wrong`) with its pack and its file; so it does with a file that is no JSON. What is wrong of no one
+  file - two that name one another - the reader says itself: `r.problems.wrong("recipe", why)`.
+- **A field is read by `Record`** (`record.hpp`): by its name, with what may stand there, as vanilla's codec takes it out of JSON - `true` is no number, a field that is null is not there - and says it in vanilla's words. A reader asks for all it needs and looks once whether it is
+  good. For what somebody else's reader takes - a predicate, a text, a stack - it has the same field as a tag.
+- **It writes what it makes and nothing else.** What another registry has it finds by `r.numbers` and `r.tags()`, which are there before the first reader runs, never by asking another reader: so files name one another in whatever order they are read.
+- What follows from its rows it works out where it makes them, not when somebody first asks: a `static` that is filled once is made of what held then.
+- A part that says what the last one said (`r.last`) is handed on as it is: whoever keeps something worked out of a part compares pointers, and a client is told of what is another.
+- A loop that a file decides the length of asks `r.files.may()` ("Limits").
+
+**What becomes of what is wrong**: a `/reload` fails, and all stays as it was. As the server starts it is left out and named, and the rest is there - but of what a world is made of (`Kind::refuses`: world generation, dimensions
+and their types) nothing may be wrong, or the server does not start and says which file of which pack it was: what is generated is there for good. (`read_once` reads again without what is left out, for another file may have named it.)
+
+**The oracle.** `Reading::whole` has a reader read the jar's files though no pack touches them, and what it makes then has to be the generated table, row for row: two programs in two languages that agree on every value.
+`tests/unit/packs/oracle.hpp` has the frame - `oracle::Jar`, `oracle::same_rows`, which names the first row that differs and what in it does -, and **a reader has its oracle before it is shown a pack**. What the generator folded - inlined,
+merged, sorted - the reader folds too, or the test does and says so.
+
+## Numbers
+
+Everything that has a name in a registry has a number, by which our tables, packets and files know it.
+
+- **An entry of the jar's has the number it has in `proto/gen`**, a constant: `reg::enchantment::kSharpness`. What packs add comes behind the jar's, without a gap. A client numbers what it is told in the order it is told
+  (`NetworkRegistryLoadTask`), so our order is as good as vanilla's; a player may notice that a pack's painting stands last in a list and not between the others.
+- **Whoever checks a number from outside asks `reg::enchantment::has(n)`**; who walks over all goes to `count()`, who wants a name looks into `names()`, who has one asks `reg::find`. `kCount` and `kNames` are the jar's: the length of the program's own
+  tables. A count is a load; where a hook runs with every entity, take it once.
+- They are taken from the names of the files, ahead of all reading (`make_numbers`), for the registries whose kind has a reader, and put in place before the world is opened; a `/reload` changes none.
+- One of the jar's that a pack's filter takes away keeps its number and its row - constants name them -, but has no name and is not there: `has` says no. (A client is told of it all the same, for numbers must not move: one entry more in its lists than vanilla's.)
+- A registry has 65 535 entries at the most, and of what a mob is one of 254 (`entity::Cold::variant` is a byte).
+
+**In a file of ours an entry keeps the number that the world has given it, for good.** `world.json` has the names of all that packs ever added (`registries`: of each registry how many the jar had, and the names in the order they came), written before
+anything else can hold a number; one is never given twice, whatever goes and comes. So a file's number and this run's part as soon as a pack is gone that another came behind:
+
+- who reads a file asks `reg::from_file(registry, n)`: the number here, or `kGone`; and `reg::in_a_file` whether it was ever given to anything - if not, the file is none of this world's and is refused;
+- who writes one asks `reg::to_file(registry, n)`. `reg::apart` says whether any registry differs at all: who writes a lot asks that once. Where no pack has gone all three are the identity, a comparison.
+
+**The places that do**, and there are no others: a chunk's biomes and the boxes of its structures (`world/chunk_io.cpp`), and stacks in chunks and players' files (`item::read_kept`, `item::write_kept`, by the one decoder of components). All else is
+kept by its name: variants, paintings, what a tag says. Who writes the number of a registry's entry into a file goes this way - and looks whether `in_files` (`numbers.cpp`) has the registry among those that keep none.
+
+## What a pack leaves behind
+
+As in vanilla, **what is gone is forgotten**, and is written back so: the pack's return brings nothing back. What a reader makes of `kGone` is what vanilla's codec makes of a name it does not know:
+
+| Gone | becomes | in vanilla |
+|---|---|---|
+| an enchantment of a stack, a layer of a banner, one of several patterns in `provides_banner_patterns` | that one is gone, the rest stays | `UnboundedMapCodec`, `ListCodec`: the entries that could be read |
+| what a component names as the one thing it is: a trim's material or pattern, an instrument, a song, a variant, a tag | the component is gone, the stack keeps the rest | `DispatchedMapCodec` of `DataComponentPatch`, `TagValueInput.read` ("`error.partialValue()`") |
+| a biome of a chunk | plains, each entry of a section's palette by itself | `PalettedContainerFactory.defaultBiome`, `ExtraCodecs.orElsePartial` |
+| a structure of a chunk's boxes | the box is gone | - |
+| the variant of an entity, a painting | the default of its kind | `VariantUtils.readVariant` |
+
+`--safeMode` is a start without packs, and forgets like any other. (A stack in a text - what a hover shows - that names something gone takes the whole text's component with it; vanilla may keep more.)
+
+## Tags
+
+By their names the tags of every registry are `proto::Tags`: sorted, each with its members in the tag's own order, which a client is told and some data counts by. The jar's are the program's (`Tags::of_the_jar`, unpacked when a name is first asked
+for); a world whose packs change one has its own, a part of the `Library`. Whoever has a name in his hand - a command, a predicate, a component - asks `proto::tags()`, which is this thread's (`t_tags`: a game sets it as it takes a library over, `Packs::finds`). What the
+game asks with every tick is no question of a name: those are bits of the generated tables, made of the same tags.
+
+## Four ways to keep a table
+
+| Way | For | A read costs |
+|---|---|---|
+| **In place**: the table itself is changed | tables by what no pack adds to: a block state, a block, an item, an entity type | nothing: the same instructions as ever |
+| **By a base**: a word of the program says where the rows are | tables by an entry of a registry that packs add to; the rows of world generation | one load, ahead of the loop; how many rows there are, likewise |
+| **A part of the `Library`** | recipes, advancements, loot, functions, tags by name, templates | the library's pointer and the part's, where an action asks |
+| **Beside the rows** | what no row can say: an effect with a condition of its own | one bit test where the rows are asked, false without packs |
+
+`base/live.hpp` has the first two: `LiveRows` is what a reader makes - rows, and the patches that lead to them -, `LiveTables` puts them in place and takes them back. A base is a `base::Rows<T>` (`rows.hpp`): where the rows are and how many, read like the array it stands
+for. The registries themselves are a table in place.
 
 ## What is read
 
@@ -88,7 +185,7 @@ namespace.
   `Game::fill_commands`). The log has vanilla's words, and the line's number is that of the file. A macro's lines are held against `StringTemplate` alone: what they come to is known when they are run. A line that
   names a command, or a form of one, that this server lacks is wrong as well, and takes its whole function with it: the log says which.
 - **What a line may do is `function-permission-level`, and is asked while it is read, never when it is run** (`CommandFunction.fromLines` parses with the reading's rights; `ExecuteCommand` asks nobody). It is
-  `Library::level`: every line of every function is parsed with it, a macro's too when it is called. Who *runs* a function is another matter: `load`, `tick` and what `/schedule` put off are run by a gamemaster (2),
+  `Functions::level`: every line of every function is parsed with it, a macro's too when it is called. Who *runs* a function is another matter: `load`, `tick` and what `/schedule` put off are run by a gamemaster (2),
   whatever the level, and a function that somebody calls by that one.
 - **A table, a predicate or a modifier that is wrong** is a registry that cannot be loaded: a reload fails ("Reload failed; keeping old data"), and all stays as it was. At the start it is left out
   and named; vanilla does not start then.
@@ -136,8 +233,8 @@ at, and the reading ends within a line or a file.
 
 Vanilla tells every client everything with every reload (`PlayerList.reloadResources`): its advancements anew, all tags, what its screens ask about recipes, its recipe book. **Here a client is told what is another than it
 has**: `Library::parts` has of the tags, the recipes and the advancements the version of the library that last changed them, a player what it was last told (`Player::packs_told`, which goes along to another
-dimension), and `Packs::tell_some` tells two players a loop until all have it. Today none of the three comes from a pack, so nothing is told. Whoever reads one of them out of packs sets its version in
-`parts_of` (`library.cpp`) where what is *sent* of it differs, and has `tell` send the library's.
+dimension), and `Packs::tell_some` tells two players a loop until all have it. Today none of the three comes from a pack, so nothing is told. A part that is the same object as before is told to nobody (`parts_of`,
+`library.cpp`): whoever reads one of them hands the last one on where what is *sent* of it is the same, whatever the files say, and has `tell` send the library's.
 
 What it costs then (500 players, measured with nothing else running): the tags are 16 KB a player and one frame for all, the recipes 2 KB; the book and the advancements are each player's own, 15 to 35 KB, put together
 and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.4 ms for one with 1000. All in one tick that is 0.7 to 1.7 s, which is why it is two a loop: 3 to 7 ms, and twelve seconds for all.
@@ -180,6 +277,9 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - A pack that takes more than there is for a reading is refused ("Limits"); vanilla reads it for as long as that lasts, or dies. No more than 100 000 functions can be put off at a time.
 - `/datapack list`, `create`: above. `vanilla` cannot be disabled.
 - A pack with a mistake in a table, a predicate or a modifier does not keep the server from starting.
+- A registry's entries stand in another order: the jar's, then what packs add, by when the world first saw it; in vanilla all by their names. A player sees it in lists (an enchantment book, a painting, a trim of a pack stands last), a
+  client in the packet; and where vanilla takes the first there is (`Registry.getAny`: a painting without a variant) it may be another.
+- One of the jar's own entries that a filter takes away is told to a client all the same ("Numbers").
 - An overlay called `..` is a mistake (vanilla's pattern lets it through, and it is the folder of all packs).
 - A filter's regular expression that refers back (`\1`, `\k<name>`), has a flag of `(?m)` or `(?x)`, or a class such as `\p{L}` is refused (`pattern.hpp` has the list): then that pack's *whole* filter is not applied, and
   the log says which expression it was. One that takes more than two million tries matches nothing.

@@ -45,7 +45,7 @@ with everything that is the server's - a join, the roster - which is the thing t
    joins, players' files, world.json, ops.json         one entity::Store, one Tracker
    game rules, difficulty, the world's spawn           its block entities, its scheduled ticks
    the tick rate; conducts a game that is frozen       the players that are in it, their output
-   the console                                         its rng, its patch store, (later) its LuaJIT state
+   the console                                         its rng, its patch store, (later) its plugins
         │   ▲                                                  │   ▲
         └───┴──── mail: one ring each way between any two of the four ────┘
  workers "work-N": one pool, a port for each owner
@@ -800,10 +800,9 @@ own (`update`: "level.dimension() == data.dimension"). Here a map is the game's 
 
 ## Plugins
 
-`docs/plugins.md` says "on the tick thread only". With this it reads: **one LuaJIT state for each game, on that
-game's thread.** A script is loaded into each; its globals are a dimension's; a handle it holds is a dimension's
-and says so. What a plugin wants to keep for the server it keeps through the hub's mail like everything else
-(a call that takes a name and bytes and is answered in a later loop) - there is no shared Lua value, and no hook
+**An instance of each plugin's module for each game, on that game's thread** (`docs/plugins.md`: they will be WebAssembly).
+A module's memory is a dimension's; a handle it holds is a dimension's and says so. What a plugin wants to keep for the server it keeps through the hub's mail like everything else
+(a call that takes a name and bytes and is answered in a later loop) - there is no memory two instances share, and no hook
 ever leaves its game. Today's code must not assume one state, one command registry or one `Game`: `Game::commands()`
 is a game's, and a command a plugin adds is added in each.
 
@@ -1088,4 +1087,4 @@ Changed with step 3 (the threads, rules 2, 3 and 6) and step 4 (the rest): done.
   `Route`. Rule 3: into the ring of its owner. Rule 6: a slot is reused only after its owner sends `Release`.
 - Rules 8 to 12 are a game's, word for word.
 - Rule 7 gains its one exception: this file's list.
-- "Lua plugins ... on the tick thread only": on its game's thread, one state a game.
+- Plugins: on a game's thread only, an instance a game.

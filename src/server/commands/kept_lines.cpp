@@ -99,7 +99,7 @@ void KeptLines::look() {
     library_ = packs_;
     ++edition_;
     functions_.clear();
-    functions_.resize(library_->functions.size());
+    functions_.resize(library_->functions->all.size());
     for (Known& k : known_) k = {};
     values_.clear();
 }
@@ -153,7 +153,10 @@ KeptLines::Line KeptLines::keep(std::string_view words, u8 level, bool share, cm
             else
                 biomes.push_back(static_cast<u16>(std::min(world::find_biome(of.text), 0xFFFFu)));
             for (const u16 b : biomes)
-                if (b < 128) p.set[b >> 6] |= u64{1} << (b & 63);
+                if (b != 0xFFFF) {
+                    if (p.set.size() <= b >> 6) p.set.resize((b >> 6) + 1);
+                    p.set[b >> 6] |= u64{1} << (b & 63);
+                }
         }
         return p;
     };
@@ -256,9 +259,9 @@ KeptLines::Line KeptLines::find(const LineName& name) {
 // ---------------------------------------------------------------------------- functions
 
 const KeptLines::Line& KeptLines::line_of(const KeptBody& body, u32 i) {
-    const packs::Function& f = body.library->functions[body.function];
+    const packs::Function& f = body.library->functions->all[body.function];
     cmd::Error why;
-    Line made = keep(f.lines[i], body.library->level, true, why);
+    Line made = keep(f.lines[i], body.library->functions->level, true, why);
     if (UNLIKELY(!made)) {  // (whoever read the packs has read it, by the same tree: this does not happen)
         LOG_ERROR("%s, line %u: %s", f.id.c_str(), f.numbers.size() > i ? f.numbers[i] : i + 1,
                   cmd::error_text(why, f.lines[i]).c_str());
@@ -279,13 +282,13 @@ KeptLines::Body KeptLines::lines_of(u32 index, std::string called) {
     Body b = bodies_.make();
     b->home = this, b->library = library_, b->function = index;
     b->called = std::move(called);
-    b->lines.resize(library_->functions[index].lines.size());
+    b->lines.resize(library_->functions->all[index].lines.size());
     return b;
 }
 KeptLines::Function& KeptLines::known(u32 index) {
     std::unique_ptr<Function>& at = functions_[index];
     if (LIKELY(at != nullptr)) return *at;
-    const packs::Function& f = library_->functions[index];
+    const packs::Function& f = library_->functions->all[index];
     at = std::make_unique<Function>();
     at->plain = lines_of(index, f.id);
     for (const std::string& line : f.lines)
@@ -297,7 +300,7 @@ KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why, st
     look();
     Function* const at = &known(index);
     if (LIKELY(at->templates.empty())) return at->plain;
-    const packs::Function& f = library_->functions[index];
+    const packs::Function& f = library_->functions->all[index];
 
     // MacroFunction.instantiate
     if (!arguments) {
@@ -334,7 +337,7 @@ KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why, st
             thrown = macros::too_long(units, words);  // IllegalStateException
             return {};
         }
-        made->lines[i] = keep(words, library_->level, false, wrong);
+        made->lines[i] = keep(words, library_->functions->level, false, wrong);
         if (made->lines[i]) continue;
         why = Text::translatable("commands.function.error.parse").arg(f.id).arg(words).arg(cmd::error_text(wrong, words));
         return {};

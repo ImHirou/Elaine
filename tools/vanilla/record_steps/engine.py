@@ -5,8 +5,10 @@ their macros, what they return, and the two limits of a run.
 
 Where a source stands is read off a marker that is put there by it: `run tp @e[tag=probe] ~ ~ ~ ~ ~`."""
 import struct
+import time
 
 import mcproto as mc
+from entity_probe import PATIENCE
 
 PARTS = {"engine_moves", "engine_on", "engine_if", "engine_if_data", "engine_store", "engine_store_data", "engine_forks", "engine_far", "engine_wrong",
          "engine_functions", "engine_returns", "engine_macros", "engine_limits"}
@@ -206,6 +208,21 @@ def store(p) -> list:
                    "execute store success bossbar probe:bar value run scoreboard players get #none a", "bossbar get probe:bar value",
                    "execute store result bossbar probe:none value run say no", "bossbar set probe:bar players @a",
                    "execute store result bossbar probe:bar value run scoreboard players get #seven a", "bossbar remove probe:bar"))
+    # What is wrong with a command is said behind its callback (ContextChain.runExecutable): who looks at a bar sees that first, and a
+    # score that is only read throws before anybody hears why the command failed.
+    p.console("bossbar add probe:bar \"bar\"")
+    p.console("bossbar set probe:bar players @a")
+    p.console("bossbar set probe:bar value 50")
+    for what in ("run scoreboard players get #none a", "run scoreboard players get #seven a", "if entity @e[tag=nobody]", "run kill @e[tag=nobody]"):
+        p.a.order = []
+        said = p.said(p.a, f"execute store success bossbar probe:bar value {what}")
+        told = [n for n in p.a.order if n in ("boss_event", "system_chat")]
+        p.a.order = None
+        out.append((f"a bar that is shown: {what}", {"said": said, "told": told}))
+        p.console("bossbar set probe:bar value 50")
+    p.console("bossbar remove probe:bar")
+    for what in ("run scoreboard players get #none a", "if entity @e[tag=nobody]", "run kill @e[tag=nobody]", "run scoreboard players get #seven a"):
+        out.append((f"a score that is only read: {what}", {"said": p.said(p.a, f"execute store result score @s h {what}")}))
     fresh(p)
     return out
 
@@ -279,17 +296,23 @@ def far(p) -> list:
     nether = "execute in minecraft:the_nether "
     p.console("scoreboard objectives add a dummy")
     p.console("execute in minecraft:the_nether run forceload add 0 0")
-    p.run(5)
+    # Vanilla makes the chunks around it on threads of its own, in a time of their own: it says itself when they are there. (From then on
+    # who is in one is found: PersistentEntitySectionManager.updateChunkStatus, Visibility.)
+    end = time.time() + PATIENCE
+    while "conditional.pass" not in str(p.said(p.a, nether + "if loaded 2 70 2")):
+        assert time.time() < end, f"the nether's chunk is not there after {PATIENCE:.0f} s"
+        p.run(5)
     p.console("execute in minecraft:the_nether run fill 0 69 0 15 69 15 stone")
     p.console("execute in minecraft:the_nether run fill 0 70 0 15 75 15 air")
+    p.console("execute in minecraft:the_nether run fillbiome 0 64 0 15 79 15 crimson_forest")     # (what it is by itself hangs on the world)
     for n in range(2):
         p.console(f"execute in minecraft:the_nether run summon marker {2 + n} 70 2 {{Tags:[there,all],Rotation:[{20 * n}f,5f]}}")
     p.console(f"summon marker {p.w(2, 0, 2)} {{Tags:[here,all]}}")
-    p.run(2)
+    p.run(5)
     asked(p, out, (nether + "positioned 5 70 5 if block ~ ~-1 ~ stone run setblock ~ ~ ~ gold_block", nether + "if block 5 70 5 gold_block", nether + "if block 5 70 5 stone",
                    "execute if entity @e[tag=there]", "execute if entity @e[tag=all]", "execute as @e[tag=all] at @s run say here", "execute as @e[tag=there] at @s if block ~ ~-1 ~ stone run setblock ~ ~3 ~ glass",
                    nether + "if block 2 73 2 glass", nether + "if block 3 73 2 glass", nether + "if entity @e[distance=..10]", "execute at @e[tag=there] if dimension the_nether",
-                   "execute at @e[tag=there] if dimension overworld", "execute as @e[tag=there] if dimension overworld", nether + "if loaded 2 70 2", nether + "if biome 2 70 2 nether_wastes",
+                   "execute at @e[tag=there] if dimension overworld", "execute as @e[tag=there] if dimension overworld", nether + "if loaded 2 70 2", nether + "if biome 2 70 2 crimson_forest", nether + "unless biome 2 70 2 #minecraft:is_nether",
                    "execute store result score #n a if entity @e[tag=all]", "scoreboard players get #n a", "execute as @e[tag=all] run scoreboard players add #n a 10", "scoreboard players get #n a",
                    "execute as @e[tag=all] store result score @s a run scoreboard players get #n a", "execute as @e[tag=there] if score @s a matches 34", "execute as @e[tag=all] run scoreboard players get @s a",
                    nether + "positioned 6 70 6 summon marker run tag @s add made", "execute if entity @e[tag=made]", "execute at @e[tag=made] run say in it", nether + "positioned over world_surface run say it",
@@ -346,7 +369,12 @@ def functions(p) -> list:
                        "wrong": ["scoreboard players add #n a 1", "give @s diamond_sword 101", "kill @e[tag=nobody]", "scoreboard players add #n a 1"], "empty": [], "who": ["tellraw @a {selector:\"@s\"}", "say it"],
                        "kills": ["tag @s add dying", "kill @s", "say still", "scoreboard players add #n a 1"], "many": ["execute as @e[tag=three] run function e:three", "scoreboard players add #n a 1000"],
                        "op": ["op Nobody"], "#pair": ["e:one", "e:three"], "#none": [], "#all": ["#e:pair", "e:empty", "e:one"], "at": ["setblock ~ ~2 ~ glass"], "deep": ["scoreboard players add #n a 1", "function e:deep"],
-                       "stage": ["execute as @e[tag=three] run scoreboard players add #n a 1", "execute positioned ~ ~5 ~ run function e:at"]})
+                       "stage": ["execute as @e[tag=three] run scoreboard players add #n a 1", "execute positioned ~ ~5 ~ run function e:at"],
+                       # Who is gone is still who runs the rest: EntitySelector does not ask whether `sender.getEntity()` is in a level yet.
+                       "goes_on": ["tag @s add dying", "kill @s", "execute at @s run setblock ~ ~3 ~ glass", "execute if entity @s run say here still", "execute if entity @s[tag=dying,type=marker] run say as it was",
+                                   "execute if entity @s[tag=other] run say never", "execute if entity @e[tag=dying] run say never", "execute as @s positioned as @s run setblock ~ ~4 ~ glass", "scoreboard players add @s a 5",
+                                   "execute if score @s a matches 5 run say it has a score", "execute store result score #n a if entity @s", "execute rotated as @s run say turned", "tellraw @a {selector:\"@s\"}"],
+                       "both_die": ["scoreboard players add #n a 1", "execute at @s run setblock ~ ~3 ~ glass", "kill @e[tag=pair]", "say done"]})
     for n in range(3):
         p.console(f"summon marker {p.w(2 + n, 0, 2)} {{Tags:[three]}}")
     p.run(1)
@@ -354,6 +382,11 @@ def functions(p) -> list:
                     "function #e:none", "function #e:all", "function e:nothing", "function #e:nothing", "execute as @e[tag=three] run function e:three", "execute as @e[tag=three,limit=1] run function e:kills",
                     "execute positioned %s run function e:at" % p.w(6, 0, 6), "execute positioned %s run function e:stage" % p.w(6, 0, 6), "execute if block %s glass" % p.w(6, 2, 6),
                     "execute if block %s glass" % p.w(6, 7, 6), "execute if function e:one run say no", "execute unless function e:one run say yes"), ("#n",))
+    for n, tag in enumerate(("alone", "pair", "pair")):
+        p.console(f"summon marker {p.w(8 + n, 0, 2)} {{Tags:[{tag}],Rotation:[{30 * n}f,0f]}}")
+    p.run(1)
+    called(p, out, ("execute as @e[tag=alone] run function e:goes_on", f"execute if block {p.w(8, 3, 2)} glass", f"execute if block {p.w(8, 4, 2)} glass", "execute as @e[tag=pair] run function e:both_die",
+                    f"execute if block {p.w(9, 3, 2)} glass", f"execute if block {p.w(10, 3, 2)} glass"), ("#n",))
     called(p, out, ("function e:one",), ())
     out.append(("one who is no operator", {"said": p.said(p.b, "function e:one")}))
     out.append(("suggested", {"it": [packs.suggested(p, line) for line in ("/function ", "/function e:t", "/function #", "/function #e:p", "/execute if function e:o")]}))

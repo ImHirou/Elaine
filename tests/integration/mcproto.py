@@ -2579,6 +2579,25 @@ def _merchant_offer(r: Reader) -> dict:
     return offer | {"multiplier": r.f32(), "demand": r.i32()}
 
 
+def _read_recipes(r: Reader) -> tuple[dict, list]:
+    """update_recipes: what may be laid into which slot, by the slot's name, and what a stonecutter makes."""
+    sets = {}
+    for _ in range(r.varint()):
+        key = r.str()
+        sets[key] = {r.varint() for _ in range(r.varint())}
+    # SelectableRecipe.SingleInputSet.noRecipeCodec: a list of (Ingredient.CONTENTS_STREAM_CODEC - a HolderSet
+    # of items -, SlotDisplay.STREAM_CODEC - the type's id in minecraft:slot_display, then the type's own).
+    # StonecutterRecipe.resultDisplay is an ItemStackSlotDisplay: ItemStackTemplate.STREAM_CODEC - the item,
+    # the count, a DataComponentPatch.
+    cuts = []
+    for _ in range(r.varint()):
+        ingredient = _holder_set(r)
+        display = r.varint()
+        assert display == SLOT_DISPLAY_ITEM_STACK, f"slot display {display} is not known to the test client"
+        cuts.append((ingredient, (r.varint(), r.varint(), _read_patch(r))))
+    return sets, cuts
+
+
 def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     """ClientPacketListener.handleContainerContent / handleContainerSetSlot / handleSetCursorItem /
     handleSetPlayerInventory / handleSetHeldSlot / handleOpenScreen / handleContainerSetData /
@@ -2680,20 +2699,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "update_tags":     # ClientCommonPacketListenerImpl.handleUpdateTags
         self.tags = read_tags(r)
     elif name == "update_recipes":
-        for _ in range(r.varint()):
-            key = r.str()
-            self.recipe_sets[key] = {r.varint() for _ in range(r.varint())}
-        # SelectableRecipe.SingleInputSet.noRecipeCodec: a list of (Ingredient.CONTENTS_STREAM_CODEC - a HolderSet
-        # of items -, SlotDisplay.STREAM_CODEC - the type's id in minecraft:slot_display, then the type's own).
-        # StonecutterRecipe.resultDisplay is an ItemStackSlotDisplay: ItemStackTemplate.STREAM_CODEC - the item,
-        # the count, a DataComponentPatch.
-        self.stonecutter_recipes = r.varint()
-        self.stonecutter_list = []
-        for _ in range(self.stonecutter_recipes):
-            ingredient = _holder_set(r)
-            display = r.varint()
-            assert display == SLOT_DISPLAY_ITEM_STACK, f"slot display {display} is not known to the test client"
-            self.stonecutter_list.append((ingredient, (r.varint(), r.varint(), _read_patch(r))))
+        self.recipe_sets, self.stonecutter_list = read_once(_read_recipes, r)
+        self.stonecutter_recipes = len(self.stonecutter_list)
     elif name == "block_event":
         pos = unpack_block_pos(r.u64())
         self.block_events.append((pos, r.u8(), r.u8(), r.varint()))

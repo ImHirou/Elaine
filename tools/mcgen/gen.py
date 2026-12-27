@@ -4,10 +4,11 @@
 Emitted files (all deterministic; none is in git - their lock is, see "the lock" below):
   meta.hpp            version constants
   packet_ids.hpp      packet ids per state/direction, name tables
-  registries.hpp      network ids of every synchronized-registry entry (our order = sorted)
+  registries.hpp      the registries a pack may add to: the numbers of the jar's entries (our order = sorted), which are network ids
+                      where the registry is synchronized; registries.inc: each as proto/registries.cpp begins with it
   registry_data.bin   pre-serialized configuration `registry_data` packet bodies (known-pack form)
   blobs.hpp           #embed wrappers for the packet .bin files
-  tags.bin            pre-serialized `update_tags` packet body
+  tags.bin            pre-serialized `update_tags` packet body; tags_not_told.bin: the tags of the other registries, alike
   blocks.hpp          default block state id per block, by name
   items.hpp           item id per item, by name; data component type ids
   dimension_types.hpp height / skylight per dimension type, in network id order
@@ -197,8 +198,9 @@ def load_packets(version: str) -> tuple[dict, str]:
     return json.loads(static.read_text()), "static"
 
 
-def synced_registries(version: str) -> list[str]:
-    """Registry paths ('worldgen/biome', ...) in RegistryDataLoader.SYNCHRONIZED_REGISTRIES order."""
+def registry_lists(version: str) -> dict[str, list[str]]:
+    """RegistryDataLoader's lists of registries by their paths ('worldgen/biome', ...), each in its order: WORLD_REGISTRIES and
+    DIMENSION_REGISTRIES (what a pack adds to before a world is opened), SYNCHRONIZED_REGISTRIES (what a client is told of)."""
     text = javap(version, ["net.minecraft.resources.RegistryDataLoader"])
     groups: dict[str, list[str]] = {}
     cur: list[str] = []
@@ -217,9 +219,10 @@ def synced_registries(version: str) -> list[str]:
         if m:
             groups[m.group(1)] = cur
             cur = []
-    fields = groups.get("SYNCHRONIZED_REGISTRIES")
-    if not fields:
-        die("could not locate RegistryDataLoader.SYNCHRONIZED_REGISTRIES")
+    lists = {name: groups.get(name) for name in ("WORLD_REGISTRIES", "DIMENSION_REGISTRIES", "SYNCHRONIZED_REGISTRIES")}
+    for name, fields in lists.items():
+        if not fields:
+            die(f"could not locate RegistryDataLoader.{name}")
 
     paths: dict[str, str] = {}
     pending = None
@@ -232,10 +235,10 @@ def synced_registries(version: str) -> list[str]:
         if m and pending:
             paths[m.group(1)] = pending
             pending = None
-    missing = [f for f in fields if f not in paths]
+    missing = [f for fields in lists.values() for f in fields if f not in paths]
     if missing:
         die(f"unresolved registry keys: {missing}")
-    return [paths[f] for f in fields]
+    return {name: [paths[f] for f in fields] for name, fields in lists.items()}
 
 
 class VanillaData:
@@ -366,30 +369,61 @@ def emit_packet_ids(v: dict, packets: dict) -> str:
     return "".join(out)
 
 
-def emit_registries(v: dict, regs: list[tuple[str, list[str]]]) -> str:
-    out = [HEADER.format(id=v["id"], proto=v["protocol_version"]), "\n#include <string_view>\n\n"
-           "// Network ids of synchronized (data-driven) registries. The server chooses the order by the\n"
-           "// order of entries in registry_data; ours is sorted by name and baked into registry_data.bin.\n"
-           "namespace proto::gen::reg {\n"]
-    for path, entries in regs:
+DIMENSIONS = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]  # server/dimensions.hpp
+
+
+def emit_registries(v: dict, regs: list[tuple[str, list[str]]], added_to: list[tuple[str, int]]) -> dict[str, str]:
+    """registries.hpp and registries.inc. `regs`: those that are synchronized, with their entries; `added_to`: every registry that a
+    pack may add to and how many entries the jar has of it, in vanilla's order - a registry's place there is its kRegistry."""
+    told = {path for path, _ in regs}
+    # (No file of the jar's says a dimension: the three are the world's own - WorldPresets -, in the order this server has them in.)
+    entries_of = dict(regs) | {"dimension": DIMENSIONS}
+    if missing := [p for p in entries_of if p not in dict(added_to)]:
+        die(f"synchronized registries that no pack adds to: {missing}")
+    out = [HEADER.format(id=v["id"], proto=v["protocol_version"]), """
+#include <span>
+#include <string_view>
+
+#include "proto/registries.hpp"
+
+// The registries that a data pack may add to (RegistryDataLoader.WORLD_REGISTRIES, DIMENSION_REGISTRIES). The constants are the
+// jar's entries, whose numbers never change; what packs added comes behind them, and how many there are in this run is count()
+// (proto/registries.hpp). The numbers of a synchronized one are a client's: the server chooses the order by the order of entries in
+// registry_data; ours is sorted by name and baked into registry_data.bin. Of the others the names are the jar's files'
+// (server/packs/own.hpp), in the same order, and there is no constant here.
+namespace proto::gen::reg {
+"""]
+    rows = []
+    for index, (path, count) in enumerate(added_to):
+        entries = entries_of.get(path)
+        count = len(entries) if entries is not None else count
         ns = ns_ident(path)
         out.append(f'\nnamespace {ns} {{  // minecraft:{path}\n')
         out.append(f'inline constexpr std::string_view kKey = "minecraft:{path}";\n')
+        out.append(f"inline constexpr unsigned kRegistry = {index};\n")
         seen: dict[str, str] = {}
-        for i, e in enumerate(entries):
+        for i, e in enumerate(entries or []):
             name = ident(e)
-            if name in seen or name in ("kKey", "kCount", "kNames"):
+            if name in seen or name in ("kKey", "kCount", "kNames", "kRegistry"):
                 die(f"registry {path}: identifier clash {e} vs {seen.get(name)}")
             seen[name] = e
             out.append(f"inline constexpr unsigned {name} = {i};\n")
-        out.append(f"inline constexpr unsigned kCount = {len(entries)};\n")
+        out.append(f"inline constexpr unsigned kCount = {count};\n")
         if entries:
             out.append("inline constexpr std::string_view kNames[kCount] = {\n")
             out.extend(f'    "{e}",\n' for e in entries)
             out.append("};\n")
+        out.append("inline unsigned count() { return registries[kRegistry].count; }\n"
+                   "inline bool has(unsigned number) { return reg::has(registries[kRegistry], number); }\n"
+                   "inline std::span<const std::string_view> names() { return registries[kRegistry].all(); }\n")
         out.append(f"}}  // namespace {ns}\n")
+        rows.append(f"    {{{ns}::kKey, {'true' if path in told else 'false'}, {f'{ns}::kNames' if entries else 'nullptr'}, {count}, {count}, {count}, {count}}},\n")
+    out.append(f"\ninline constexpr unsigned kRegistries = {len(added_to)};\n")
     out.append("\n}  // namespace proto::gen::reg\n")
-    return "".join(out)
+    inc = HEADER.format(id=v["id"], proto=v["protocol_version"]).replace("#pragma once\n", "") + (
+        "// The registries as the jar has them, by their kRegistry: key, names, count, and three times how many are the jar's (jar, sure,\n"
+        "// kept: proto/registries.hpp). For proto/registries.cpp.\n") + "".join(rows)
+    return {"registries.hpp": "".join(out), "registries.inc": inc}
 
 
 def registry_data_blob(packets: dict, regs: list[tuple[str, list[str]]]) -> bytes:
@@ -412,8 +446,12 @@ def tags_blob(packets: dict, tag_tables: list[tuple[str, dict[str, list[int]]]])
     if not tag_tables:
         return b""
     pid = packets["configuration"]["clientbound"]["minecraft:update_tags"]["protocol_id"]
-    body = bytearray(varint(pid))
-    body += varint(len(tag_tables))
+    return varint(pid) + tag_table(tag_tables)
+
+
+def tag_table(tag_tables: list[tuple[str, dict[str, list[int]]]]) -> bytes:
+    """Registries with their tags, as update_tags has them behind its id."""
+    body = bytearray(varint(len(tag_tables)))
     for key, tags in tag_tables:
         body += mc_str(key)
         body += varint(len(tags))
@@ -445,6 +483,11 @@ inline constexpr unsigned char kTagsBlob[] = {
 // One play update_recipes packet body (packet id + payload): the recipe property sets.
 inline constexpr unsigned char kUpdateRecipesBlob[] = {
 #embed "update_recipes.bin"
+};
+
+// The tags of the registries that no client is told of (structures, trades...): as kTagsBlob, without the packet id.
+inline constexpr unsigned char kTagsNotToldBlob[] = {
+#embed "tags_not_told.bin"
 };
 
 // The default components of every item, as tags: per item [varint n], n x ([varint component]
@@ -3965,7 +4008,9 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
             "       Run `mcgen.py blockdata` - it executes the jar like `reports` does, ask the user first.")
 
     data = VanillaData(version)
-    regs = [(p, data.entries(p)) for p in synced_registries(version)]
+    lists = registry_lists(version)
+    added_to = {p: len(data.entries(p)) for p in lists["WORLD_REGISTRIES"] + lists["DIMENSION_REGISTRIES"]}
+    regs = [(p, data.entries(p)) for p in lists["SYNCHRONIZED_REGISTRIES"]]
     empty = [p for p, entries in regs if not entries]
     if empty:  # legal, but far more often a data directory that is not named after its registry key
         print(f"mcgen: WARNING: synchronized registries with no vanilla entries: {', '.join(empty)}", file=sys.stderr)
@@ -3978,7 +4023,8 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
 
     save("meta.hpp", emit_meta(v))
     save("packet_ids.hpp", emit_packet_ids(v, packets))
-    save("registries.hpp", emit_registries(v, regs))
+    for name, text in emit_registries(v, regs, list(added_to.items())).items():
+        save(name, text)
     save("registry_data.bin", registry_data_blob(packets, regs))
     save("blobs.hpp", emit_blobs(v))
     save("dimension_types.hpp", emit_dimension_types(v, regs, data))
@@ -3986,6 +4032,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     save("timelines.hpp", emit_timelines(v, regs, data))
 
     tag_tables: list[tuple[str, dict[str, list[int]]]] = []
+    not_told: list[tuple[str, dict[str, list[int]]]] = []
     stats = {"registries": len(regs), "entries": sum(len(e) for _, e in regs), "tags": 0, "packets": packets_src}
     static_regs = json.loads(reg_report.read_text())
     entities, stats["entity_types"] = emit_entities(v, version, static_regs, d)
@@ -3997,14 +4044,18 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
             ids = {n: e["protocol_id"] for n, e in static_regs[key]["entries"].items()}
         elif path in synced:
             ids = synced[path]
-        else:
-            continue  # not a network-visible registry (worldgen/structure, villager_trade, ...)
+        elif path not in added_to:
+            continue  # a folder of tags inside a registry's (villager_trade/armorer): those are among the registry's
+        else:  # not a network-visible registry (worldgen/structure, villager_trade, ...)
+            not_told.append((key, flatten_tags(data.tags(path), {n: i for i, n in enumerate(data.entries(path))}, key)))
+            continue
         flat = flatten_tags(data.tags(path), ids, key)
         if flat:
             tag_tables.append((key, flat))
             stats["tags"] += len(flat)
     tag_tables.sort()
     save("tags.bin", tags_blob(packets, tag_tables))
+    save("tags_not_told.bin", tag_table(sorted(not_told)))
 
     blocks = json.loads(blk_report.read_text())
     save("blocks.hpp", emit_blocks(v, blocks))

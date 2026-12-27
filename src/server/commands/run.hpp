@@ -28,6 +28,7 @@
 #include "server/commands/kept_lines.hpp"
 #include "server/commands/run_queue.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 
 namespace server {
 
@@ -78,11 +79,17 @@ struct Game::Run {
             if (UNLIKELY(words.capacity() > 256)) words = {}, ends = {};
         }
     };
+    // What a line may ask of the packs' and the jar's tables, conditions and numbers. Game::loot_work_ points at the queue's for
+    // as long as a run lasts: in this game, and in one that does something for a line of it (Game::have).
+    struct Purse : LootWork {
+        Purse() : LootWork{kWorkOfALine} {}
+    };
     struct Types {
         using Source = cmd::Source;
         using Line = KeptLines::Line;
         using Body = KeptLines::Body;
         using Write = Run::Write;
+        using Purse = Run::Purse;
     };
     using Queue = run::Queue<Types, Run>;
     using Runner = run::Runner<Types>;
@@ -123,6 +130,9 @@ struct Game::Run {
     // The server stops, and what a run is at is not waited for: a pack may have made it as long as it likes. And one that holds
     // the tick for ten seconds is told of, once: whose clients time out wants to know why.
     bool stopping() const { return g.shared_.stopping() && !last; }
+    // Nobody asks on then, for the next of a stage's sources - nor once the line has asked more than it may. Of the game that
+    // asks, and of one that is asked (`goes_on`: the `last` of whose run it is).
+    static bool enough(const Game& g, bool goes_on) { return (g.shared_.stopping() && !goes_on) || Tables::come_to_an_end(g); }
     bool stops(usize work) {
         if (stopping()) return stopped(), true;
         if (UNLIKELY((worked_ += work) >= kWorkALook)) look_at_the_clock();
@@ -130,6 +140,12 @@ struct Game::Run {
     }
     void out_of_commands();
     void out_of_room();
+    // The line has asked for more than it may, and nobody has said so yet: whoever asks this does, once for all of its sources,
+    // and of a line that has forked as well.
+    bool overspent() {
+        LootWork& purse = queue.purse();
+        return UNLIKELY(purse.spent && !purse.told) && (purse.told = true);
+    }
 
     // CommandSourceStack.handleError: of one of several that a line has forked into nobody is told.
     void wrong(const cmd::Source& source, const text::Text& why, bool forked) {
@@ -174,6 +190,7 @@ struct Game::Run {
     usize worked_ = 0;
     u64 began_ns_ = 0;
     bool told_of_ = false;
+    bool broken_off_ = false;  // the server stops, and it did not come to its end
 
     // ---- the stages (server/commands/execute.cpp)
     // Somebody a stage has found - whom its selector names, whose owner is asked for -, for the source at `of`: what of them
@@ -197,6 +214,8 @@ struct Game::Run {
     struct AnybodyThere;
     struct RelatedThere;
     struct Away;  // somebody a UUID means, who is not where it is known
+    bool stage_of(const KeptLines::Line& line, u32 stage, std::vector<Runner>& who, const Runner& original, bool forked,
+                  usize most);
     static Whom whom_at(const Game& g, u32 row, u32 of);
     static Whom whom_at(const Game& g, const Gone& gone, u32 of);
     static u32 names_here(Game& g, const cmd::Selector& sel, const cmd::Source& s, u32 of, bool whole, std::vector<u32>& slots,
@@ -288,6 +307,10 @@ struct Game::Run {
     // How long all the names together are that wait to be written to: `execute as @e store result score @e` for ten thousand of
     // them is a hundred million names. More than this and the line is not carried out. (Vanilla ends when its memory does.)
     static constexpr usize kMostNames = usize{64} << 20;
+
+    // The blocks of `blocks_motion_in_heightmap` as the packs have it (height): of KeptLines::edition().
+    std::vector<bool> stops_;
+    u32 stops_of_ = 0;
 
     std::vector<Runner> next_;
     std::vector<Whom> found_;

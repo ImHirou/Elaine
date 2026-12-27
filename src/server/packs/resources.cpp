@@ -15,13 +15,13 @@ namespace {
 constexpr u64 kLaySteps = 100, kLaid = 320;  // a file: some microsecond, and what a map has beside its name
 }  // namespace
 
-Resources::Resources(std::vector<Pack> packs, const std::atomic<bool>* give_up, std::array<u64, 3> most)
+Resources::Resources(std::vector<Pack> packs, Jars jars, const std::atomic<bool>* give_up, std::array<u64, 3> most)
     : packs_(std::move(packs)), open_(packs_.size()), may_(give_up, most) {
     const auto own = std::find_if(packs_.begin(), packs_.end(), [](const Pack& p) { return p.id == kVanilla; });
     if (own != packs_.end()) own_ = static_cast<i32>(own - packs_.begin());
     for (u32 p = 0; p < packs_.size() && !may_.over(); ++p) {
         if (static_cast<i32>(p) == own_)
-            push_own(p);
+            push_own(p, jars);
         else if (!packs_[p].path.empty())
             push(p);
     }
@@ -30,9 +30,9 @@ Resources::Resources(std::vector<Pack> packs, const std::atomic<bool>* give_up, 
 Resources::~Resources() = default;
 
 // The jar's own, on top of whatever somebody has laid beneath it.
-void Resources::push_own(u32 number) {
+void Resources::push_own(u32 number, Jars jars) {
     auto files = std::make_unique<PackFiles>();
-    files->open_own();
+    files->open_own(jars);
     may_.of_own();
     std::vector<PackFile> listed;
     std::string why;
@@ -116,6 +116,24 @@ std::span<const Resources::Resource> Resources::stack(std::string_view space, st
     return at == files_.end() ? std::span<const Resource>() : std::span<const Resource>(at->second);
 }
 
+bool Resources::leave_out(std::string_view space, std::string_view path) {
+    const auto at = files_.find({std::string(path), std::string(space)});
+    if (at == files_.end() || own(at->second.back())) return false;
+    at->second.pop_back();
+    if (at->second.empty()) files_.erase(at);
+    return true;
+}
+
+bool Resources::leave_out(std::string_view folder) {
+    const std::string under = std::string(folder) + "/";
+    usize left_out = 0;
+    for (auto at = files_.lower_bound(Key{under, {}}); at != files_.end() && at->first.path.starts_with(under);) {
+        left_out += std::erase_if(at->second, [&](const Resource& r) { return !own(r); });
+        at = at->second.empty() ? files_.erase(at) : std::next(at);
+    }
+    return left_out != 0;
+}
+
 // Of a file of the jar's: it is there, and no pack says anything of it.
 bool Resources::as_the_jar_has_it(std::string_view path) const {
     const std::span<const Resource> its = stack("minecraft", path);
@@ -123,18 +141,18 @@ bool Resources::as_the_jar_has_it(std::string_view path) const {
 }
 
 bool Resources::touched(std::string_view folder) const {
-    const OwnPack* const jar = own_ >= 0 ? open_[static_cast<usize>(own_)]->own() : nullptr;
-    const u32 kind = jar ? jar->kind_of(folder) : OwnPack::kNone;
+    const u32 kind = jar() ? jar()->kind_of(folder) : OwnPack::kNone;
     usize as_it_was = 0;
     const std::string under = std::string(folder) + "/";
     for (auto at = files_.lower_bound(Key{under, {}}); at != files_.end() && at->first.path.starts_with(under); ++at) {
         if (at->second.size() != 1 || !own(at->second[0])) return true;
         ++as_it_was;
     }
-    if (kind == OwnPack::kNone) return false;
-    const OwnKind& its = jar->kinds()[kind];
-    return as_it_was != its.names.size() || !std::all_of(its.tags.begin(), its.tags.end(), [&](std::string_view tag) {
-               return as_the_jar_has_it(std::string(tag) + ".json");
+    const PackFiles* const jars = kind != OwnPack::kNone ? open_[static_cast<usize>(own_)].get() : nullptr;
+    if (!jars || !jars->has_of_own(kind)) return false;  // (what is not there cannot be missed)
+    const OwnKind& its = jars->own()->kinds()[kind];
+    return as_it_was != its.names.size() || !std::all_of(its.tags.begin(), its.tags.end(), [&](const OwnKind::Tag& tag) {
+               return !jars->has_of_own(tag.kind) || as_the_jar_has_it(std::string(tag.path) + ".json");
            });
 }
 
