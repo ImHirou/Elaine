@@ -44,7 +44,8 @@ struct Outcome {
 
 // What somebody is told who is not here: which of CommandSourceStack's sends it was, of which source.
 struct Said {
-    enum How : u8 { kSuccess, kFailure, kMessage, kChat };
+    // kLater: not said, but written into the trace that follows the run: this line is answered later (Game::for_later).
+    enum How : u8 { kSuccess, kFailure, kMessage, kChat, kLater };
     cmd::Source source;
     u8 how = kSuccess;
     bool broadcast = false;  // kSuccess

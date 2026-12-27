@@ -108,6 +108,37 @@ TEST(TraceFile, IsWrittenInPieces) {
     EXPECT_TRUE(std::string(std::istreambuf_iterator<char>(in), {}) == all);
 }
 
+// This server's own: a line that is answered later says so, and it all has an end.
+TEST(TraceFile, WhatIsAnsweredLaterSaysSo) {
+    TraceFile f(base::kNoFile);
+    f.command(1, "save-all");
+    f.said("Saving the game (this may take a moment!)");
+    f.later();
+    f.returned(1, "save-all", 1);
+    EXPECT_EQ(f.text(),
+              "        [C] save-all\n"
+              "            [M] Saving the game (this may take a moment!)\n"
+              "            [L] not waited for: who asked for this trace is told what it comes to\n"
+              "        [R = 1] save-all\n");
+}
+
+TEST(TraceFile, EndsAtSixtyFourMebibytes) {
+    const Folder folder;
+    const std::string path = (folder.at / "trace.txt").string();
+    {
+        TraceFile f(base::open_file(path.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate));
+        for (u32 i = 0; i < 65535; ++i) f.error("x");  // (one line that has forked: 8.6 GB)
+        f.command(1, "say never");
+    }
+    const auto size = std::filesystem::file_size(path);
+    EXPECT_GE(size, TraceFile::kMost);
+    EXPECT_LT(size, TraceFile::kMost + (u64{1} << 20));
+    std::ifstream in(path, std::ios::binary);
+    in.seekg(-80, std::ios::end);
+    const std::string end(std::istreambuf_iterator<char>(in), {});
+    EXPECT_TRUE(end.ends_with("\n[this trace has come to 64 MiB and ends here: what it followed goes on]\n")) << end;
+}
+
 // ---------------------------------------------------------------------------- a run that is followed
 
 TEST(RunTrace, FollowsItsFunctionsAndWhateverComesBehind) {
@@ -116,10 +147,12 @@ TEST(RunTrace, FollowsItsFunctionsAndWhateverComesBehind) {
     rig.follows = [&] { return std::make_unique<Writes>(text); };
     rig.function("f", {"n 7", "call g", "as 2 | fail", "return 3"});
     rig.function("g", {"fail", "say deep"});
+    // (Who called it is told of each line of what is followed - it is `function` that clears its source's callback, for g here -,
+    // and of none that it is what the command came to.)
     EXPECT_EQ(rig.of("trace f g"),
-              (Log{"a*: n 7 (nobody asks)", "a*: fail (nobody asks)", "a* is told: it cannot be done",
-                   "a*: say deep (nobody asks)", "a*1: fail (nobody asks)", "a*2: fail (nobody asks)", "a*: fail (nobody asks)",
-                   "a* is told: it cannot be done", "a*: say deep (nobody asks)", "a is told of what was followed = 6"}));
+              (Log{"a*: n 7", "told = 7", "a*: fail (nobody asks)", "a* is told: it cannot be done", "a*: say deep (nobody asks)",
+                   "a*1: fail", "told = failed", "a*2: fail", "told = failed", "told = 3", "a*: fail", "told = failed",
+                   "a* is told: it cannot be done", "a*: say deep", "told = 1", "a is told of what was followed = 6"}));
     EXPECT_EQ(text,
               "f\n"
               "    [F] f size=4\n"
@@ -148,8 +181,8 @@ TEST(RunTrace, IsRefusedInsideOfOneAndBehindReturnRun) {
     rig.follows = [&] { return ++made, std::make_unique<Writes>(text); };
     rig.function("f", {"trace g", "say on"});
     rig.function("g", {"say no"});
-    EXPECT_EQ(rig.of("trace f"),
-              (Log{"a* is told: followed already", "a*: say on (nobody asks)", "a is told of what was followed = 2"}));
+    EXPECT_EQ(rig.of("trace f"), (Log{"a* is told: followed already", "told = failed", "a*: say on", "told = 1",
+                                      "a is told of what was followed = 2"}));
     EXPECT_EQ(made, 1u);
     EXPECT_EQ(rig.of("return run | trace f"), (Log{"a is told: not behind return run", "told = failed"}));
     EXPECT_EQ(rig.of("trace ?"), (Log{"a is told: unknown function", "told = failed"}));
@@ -157,10 +190,9 @@ TEST(RunTrace, IsRefusedInsideOfOneAndBehindReturnRun) {
     // Of a tag that holds none, and of a macro, which has nothing to be filled in with: there is an answer all the same.
     EXPECT_EQ(rig.of("trace -"), (Log{"a is told of what was followed = 0"}));
     EXPECT_EQ(rig.of("trace broken g"),
-              (Log{"a is told: broken", "a*: say no (nobody asks)", "a is told of what was followed = 1"}));
+              (Log{"a is told: broken", "a*: say no", "told = 1", "a is told of what was followed = 1"}));
     // The first of several is followed, and who comes behind it is refused.
-    EXPECT_EQ(rig.of("as 2 | trace g"),
-              (Log{"told = failed", "a1*: say no (nobody asks)", "a1 is told of what was followed = 1"}));
+    EXPECT_EQ(rig.of("as 2 | trace g"), (Log{"told = failed", "a1*: say no", "told = 1", "a1 is told of what was followed = 1"}));
 }
 
 // ---------------------------------------------------------------------------- what is recorded
@@ -207,13 +239,16 @@ TEST(Profile, TheReportNamesTheSlowestLoop) {
     d.loops.back().at = 9'950'000'000;
     d.holds = {{"players", 3}};
     d.entity_types = {{"minecraft:cow", 7}};
-    r.silent = {"minecraft:the_end"};
+    d.under_way = 5'012'000'000;
+    r.stood = {{"minecraft:the_nether", 7'500'000'000, false}, {"minecraft:the_end", 20'000'000'000, true}};
     r.threads = {{"tick-overworld", 5'000'000'000, 2'000'000}};
     const std::string text = profile::text_of(r);
     const auto has = [&](std::string_view what) { EXPECT_NE(text.find(what), std::string::npos) << what << "\n" << text; };
     has("Time span: 10000 ms\nTick span: 200 ticks\n// This is approximately 20.00 ticks per second. It should be 20 ticks per "
         "second\n");
-    has("minecraft:the_end: it stood, and handed over nothing\n");
+    has("minecraft:the_nether: at one loop for 7.500 s when this was written, and so in no table below\n");
+    has("minecraft:the_end: at one loop for at least 20.000 s when this was written, and so in no table below\n");
+    has("It was at a loop as this began, which took 5012.000 ms in all and is in none of what follows\n");
     has("200 loops, 20.00 a second; one has 50.00 ms at the pace that is set\n");
     has("a loop                            2.190      2.000     40.000    100.0\n");
     has("  entities                        1.971      1.800     36.000     90.0\n");
@@ -272,16 +307,50 @@ TEST(Profile, TheArchiveOpens) {
     }
 }
 
-TEST(Profile, AFilesNameIsMadeFitAndNeverTaken) {
+TEST(Profile, AFilesNameIsMadeFit) {
+    EXPECT_EQ(profile::fit_name("2026-12-27_04.05.06-saves/world:1-26.3", ".zip"), "2026-12-27_04_05_06-saves_world_1-26_3");
+    // As long as a name may be with a number and the ending, and never half a letter.
+    const std::string long_one = profile::fit_name(std::string(400, 'y'), ".zip");
+    EXPECT_EQ(long_one.size(), 255 - std::string_view(" (9999).zip").size());
+    std::string letters;
+    for (u32 i = 0; i < 200; ++i) letters += "\u0436";
+    const std::string whole = profile::fit_name("a" + letters, ".zip");
+    EXPECT_EQ(whole.size() % 2, 1u);
+    EXPECT_GT(whole.size(), 230u);
+    EXPECT_EQ(profile::file_time(1'800'000'000).size(), std::string_view("yyyy-MM-dd_HH.mm.ss").size());
+}
+
+TEST(Profile, AFileIsNobodyElses) {
     const Folder folder;
     const std::string dir = folder.at.string();
-    EXPECT_EQ(profile::available_name(dir, "2026-12-27_04.05.06-my/world:1-26.3", ".zip"),
-              "2026-12-27_04_05_06-my_world_1-26_3.zip");
-    std::ofstream(folder.at / "a.zip") << "x";
-    std::ofstream(folder.at / "a (1).zip") << "x";
-    EXPECT_EQ(profile::available_name(dir, "a", ".zip"), "a (2).zip");
-    EXPECT_LE(profile::available_name(dir, std::string(400, 'y'), ".zip").size(), 255u);
-    EXPECT_EQ(profile::file_time(1'800'000'000).size(), std::string_view("yyyy-MM-dd_HH.mm.ss").size());
+    std::vector<std::string> names(3);
+    for (std::string& name : names) {
+        const base::File f = profile::new_file(dir, "a", ".txt", name);
+        ASSERT_GE(f, 0);
+        base::close_file(f);
+    }
+    EXPECT_EQ(names, (std::vector<std::string>{"a.txt", "a (1).txt", "a (2).txt"}));
+    std::string none;
+    EXPECT_LT(profile::new_file(dir + "/nowhere", "a", ".txt", none), 0);
+    // (The longest there is.)
+    const base::File f = profile::new_file(dir, profile::fit_name(std::string(400, 'y'), ".zip"), ".zip", none);
+    ASSERT_GE(f, 0);
+    base::close_file(f);
+}
+
+// A sprint: what is over the most that is kept is counted, and said.
+TEST(Profile, LoopsOverTheMostAreCounted) {
+    profile::Laps laps;
+    for (u64 i = 1; i <= profile::kMostLoops + 5; ++i) laps.begin(i * 10), laps.close(i * 10 + 10);
+    EXPECT_EQ(laps.of.loops.size(), profile::kMostLoops);
+    EXPECT_EQ(laps.of.loops_over, 5u);
+    profile::Report r;
+    r.ns = 10'000'000'000;
+    laps.of.name = "minecraft:overworld";
+    r.dimensions.push_back(std::move(laps.of));
+    const std::string text = profile::text_of(r);
+    EXPECT_NE(text.find("65541 loops"), std::string::npos);
+    EXPECT_NE(text.find("(the last 5 of them are counted here and nowhere below)"), std::string::npos);
 }
 
 TEST(Recorder, TheClockBeginsWithTheNextTick) {
@@ -338,17 +407,28 @@ TEST(Recorder, ARecordingLastsTenSecondsAndIsPutTogether) {
     r.hand(1, 0, std::move(overworld));
     r.hand(9, 1, {});  // (of no recording there is)
     EXPECT_FALSE(r.take(12 * kSecond).has_value());
-    const auto whole = r.take(14 * kSecond);  // (one stands, and is waited for no longer)
+    // (The third is late: it may be the slow one, and is waited for as long as the floor would be.)
+    EXPECT_FALSE(r.take(20 * kSecond).has_value());
+    const auto whole = r.take(21 * kSecond + 1);
     ASSERT_TRUE(whole.has_value());
     ASSERT_EQ(whole->dimensions.size(), 2u);
     EXPECT_EQ(whole->dimensions[0].name, "overworld");
-    EXPECT_EQ(whole->missing, 2u);
+    ASSERT_EQ(whole->missing.size(), 1u);
+    EXPECT_EQ(whole->missing[0].dimension, 1u);
+    EXPECT_EQ(whole->missing[0].ns, 20 * kSecond + 1);  // (since the recording began: it has begun no loop since)
+    EXPECT_TRUE(whole->missing[0].since_before);
     EXPECT_FALSE(r.waits());
 
-    // The next, ended by a word.
+    // The next, ended by a word; one that stands says since when it is at its loop.
     r.start(who);
-    EXPECT_EQ(r.look(true, 20 * kSecond).round, 2u);
-    EXPECT_FALSE(r.over(21 * kSecond, 1).has_value());
+    EXPECT_EQ(r.look(true, 30 * kSecond).round, 2u);
+    EXPECT_FALSE(r.over(31 * kSecond, 1).has_value());
+    r.loop_began(0, 31 * kSecond);
     r.finish();
-    EXPECT_TRUE(r.over(21 * kSecond, 1).has_value());
+    EXPECT_TRUE(r.over(32 * kSecond, 1).has_value());
+    const auto late = r.take(42 * kSecond);
+    ASSERT_TRUE(late.has_value());
+    ASSERT_EQ(late->missing.size(), 1u);
+    EXPECT_EQ(late->missing[0].ns, 11 * kSecond);
+    EXPECT_FALSE(late->missing[0].since_before);
 }

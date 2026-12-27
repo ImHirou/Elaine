@@ -8,6 +8,7 @@
 // place of one of the jar's: `Tables::changed` is asked before the rows are, which is one comparison while no pack does that.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -148,6 +149,9 @@ struct Game::Tables {
     // The line of `in` is held until the places its maps lead to are known, and is then run again. False: nothing is looked for -
     // no map is wanted, they are too many, or this world has no structures -, and it is to be carried out as it is.
     static bool wait_for_maps(cmd::Invocation& in, Asked& asked);
+    // A line that somebody follows (`/debug function`) is not held: its places are looked for here and now, and it is run again
+    // where it stands: `again`, for as long as it asks for any.
+    static void with_its_maps(cmd::Invocation& in, const std::function<void()>& again);
     // ...the same of the container at `pos`: Game::unpack_loot is asked again.
     static bool wait_for_chest(Game& g, proto::BlockPos pos, Asked& asked, u32 by);
     static bool chest_waits(Game& g, proto::BlockPos pos);
@@ -198,6 +202,8 @@ struct Game::Tables {
     struct Waiting;
     static bool wait(Game& g, std::unique_ptr<Waiting> what, Asked& asked);
     static void look_for_next(Game& g, Waiting& what);
+    static worldgen::Search search_of(Game& g, const MapPlace& p);
+    static void led_to(Game& g, MapPlace& p, const worldgen::Search& search);
     static void found(Game& g, entity::Handle which, const worldgen::Search& search);
 };
 

@@ -350,14 +350,16 @@ bool Game::waits_its_turn(const KeptLine& line, const cmd::Source& source) {
     const std::string_view stranger = Gate::stranger(*this, line);
     if (held_.empty() && stranger.empty()) return false;
     Held held;
-    if (source.told == cmd::Source::kPlayer)
-        if (const u32 pi = ents_.resolve(source.ear); pi < players_.size())
+    // (Who typed it, though a trace hears it: what that one may do is asked again when the line is done - Gate::still_may.)
+    const cmd::Source& typed = source.asker ? *source.asker : source;
+    if (typed.told == cmd::Source::kPlayer)
+        if (const u32 pi = ents_.resolve(typed.ear); pi < players_.size())
             held.who = players_[pi].uuid, held.address = players_[pi].address, held.name = players_[pi].name;
     if (Gate::too_many(*this, held.who)) {
         command_failure(source, Text::literal("Too many lines wait for Mojang to say who somebody is: this one is not done"));
         return true;
     }
-    held.source = source;
+    held.source = for_later(source, true);
     held.line = line.name.words.substr(line.begins);
     held.level = line.name.level;
     if (!stranger.empty()) {
@@ -501,7 +503,8 @@ cmd::Invocation Game::invocation(const KeptLine& line, const std::vector<LineSel
 void Game::act(const KeptLine& line, const std::vector<LineSelector>& selectors, DeedThere& deed) {
     cmd::Invocation in = invocation(line, selectors, deed);
     const entity::Handle was = std::exchange(running_as_, deed.at.source->entity);
-    const i32 result = line.run(in);
+    i32 result = line.run(in);
+    if (UNLIKELY(in.traced)) Tables::with_its_maps(in, [&] { result = line.run(in); });
     running_as_ = was;
     deed.away = in.away && !in.failed;
     if (!in.failed && !in.away) deed.came = {true, result};
@@ -526,6 +529,7 @@ void Game::stacks_there(Game& g, StacksThere& ask) {
     deed.named = ask.named;
     cmd::Invocation in = g.invocation(*line, line->selectors, deed);
     ask.found = g.line_stacks(in, ask.stacks);
+    if (UNLIKELY(in.traced)) Tables::with_its_maps(in, [&] { ask.stacks.clear(), ask.found = g.line_stacks(in, ask.stacks); });
     ask.fault = std::move(in.fault);
 }
 
@@ -593,6 +597,7 @@ void Game::say_there(Game& g, Said& said) {
                            {said.sender, std::move(said.content), said.decorated, std::move(said.text), std::move(said.proof)},
                            said.chat_type, said.name, said.has_target ? &said.target : nullptr);
             break;
+        case Said::kLater: g.run_->answered_later(said.source); break;
         default: break;
     }
 }
