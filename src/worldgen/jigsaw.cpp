@@ -512,6 +512,7 @@ bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 m
     constexpr u64 kAny[2] = {~u64{0}, ~u64{0}};
     Placer placer{ctx, random, ask, {}, {}, {}, {}, {}, {}, {}};
     if (!add_pieces(ctx, random, ask, kAny, at, placer)) return false;
+    if (max_depth <= 0) return true;  // "pieces.add(centerPiece); if (maxDepth > 0) { ... }": not even the first is built
     for (const Made& made : placer.pieces) out.push_back({made.element, made.at, made.rotation, made.box});
     return true;
 }

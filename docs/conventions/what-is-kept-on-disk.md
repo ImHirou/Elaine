@@ -4,12 +4,13 @@ A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/p
 both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 5, its block
 entities 8, its entities 8, a player's file 20, a map's 4, `portals.bin` 1, `poi.bin` 1, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
 declared: `world/chunk_io.cpp`, `server/save/persist.hpp`, `player_data.hpp`). Ids in them
-are this data version's (`world.json` says which). Whom something names is kept as a UUID, and is looked for when
+are this data version's (`world.json` says which); **what a data pack brought has the number the world has given it** (`world.json`: `registries`), which is not
+always the one of this run: who reads or writes one goes by `reg::from_file` and `reg::to_file` (`data-packs.md`, "Numbers"). Whom something names is kept as a UUID, and is looked for when
 it is asked for, not only as it is read: that one's chunk may be the next to come (`entity::Ref`;
 `docs/architecture.md`, "Who an entity is"). An entity whose UUID is in the level already is passed over, and the
 log says so. Who sits on something is kept behind it, in the chunk of what they all sit on in the end - or in the file of the
 one player among them (`riding.md`, "Death, chunks, dimensions"). Anything that is read back goes through a reader that
-refuses what it does not know - a stack through `item::read_untrusted`, a section through `Section::load` - and
+refuses what it does not know - a stack through `item::read_kept` (written by `write_kept`), a section through `Section::load` - and
 a chunk that cannot be read is generated anew and said so in the log, never half taken. New state that should
 survive a restart is written there, marked (`Dimension::mark_dirty`) when it changes, and gets a line in
 `the_world_is_kept` (run.py) - or, when it needs time to pass, a scenario of its own that stops the server and

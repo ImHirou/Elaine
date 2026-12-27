@@ -194,6 +194,7 @@ inline bool in_search(double x, double y, double z, const world::Aabb& box) {
 
 // What a feature of world generation is placed with in the live world (server/blocks/trees.cpp).
 struct LiveFeatures;
+struct TestRun;    // (server/tests/runner.hpp)
 struct LiveWork;   // (server/live_features.hpp)
 struct LiveNotes;  // ...
 struct LiveFeaturesFree {
@@ -249,6 +250,8 @@ class Game {
     struct Shown;       // what a command puts on a client's screen (server/commands/shown.hpp)
     struct Land;        // the commands that change or hold the land (server/commands/land.hpp)
     struct Structures;  // a structure template in the live world (server/structures.hpp)
+    struct Testing;     // /test (server/commands/test.hpp)
+    struct TestRunner;  // what runs tests (server/tests/runner.hpp)
     struct TestBlocks;  // a test instance block, and the room its test has (server/tests/instance.hpp)
     struct Locator;     // the locator bar, and /waypoint (server/locator.hpp)
     struct Run;         // the lines it has read, and the run of commands that is under way (server/commands/run.hpp)
@@ -2226,6 +2229,9 @@ class Game {
     bool bright_outside() const;
     bool dark_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && !bright_outside(); }  // isDarkOutside
     bool monsters_burn() const;
+    // Whether the timelines `day` and `moon` run here: by the dimension's type, or because a test's environment says so.
+    bool day_runs() const;
+    bool moon_runs() const;
     float moon_brightness() const;
     float effective_difficulty(proto::BlockPos pos) const;
     float special_multiplier(proto::BlockPos pos) const;
@@ -4309,10 +4315,10 @@ class Game {
     struct HungTag {
         i32 pos[3] = {0, 0, 0};  // `block_pos`
         bool has_pos = false, fixed = false;
-        u8 dir = 3;      // `Facing`, `facing`
-        u8 color = 0;    // a cushion's
-        u8 variant = 0;  // a painting's, and one; 0: the tag has none
-        i32 turn = 0;    // `ItemRotation`
+        u8 dir = 3;       // `Facing`, `facing`
+        u8 color = 0;     // a cushion's
+        u16 variant = 0;  // a painting's, and one; 0: the tag has none
+        i32 turn = 0;     // `ItemRotation`
         float drop_chance = 1.0f;
     };
     struct EntityTag {
@@ -5707,8 +5713,10 @@ class Game {
     void on_set_structure_block(u32 pi, const proto::sb::SetStructureBlock& p);
     bool structure_corners(proto::BlockPos self, std::string_view name, i32 offset[3], i32 size[3]);
     void on_test_instance_action(u32 pi, const proto::sb::TestInstanceBlockAction& p);
-    u32 structures_out_ = 0;  // templates that a worker is writing (Structures::to_disk), or reading (Packs::reads_first)
-    struct SignalLoads {      // structures that signals have had loaded in this tick (Structures::may_load_by_signal)
+    std::shared_ptr<TestRun> tests_;  // the run of tests that is in this dimension just now (TestRunner); null: none is
+    u32 test_timelines_ = 0;          // by reg::timeline: those that a test's environment has let run here (day_runs)
+    u32 structures_out_ = 0;          // templates that a worker is writing (Structures::to_disk), or reading (Packs::reads_first)
+    struct SignalLoads {              // structures that signals have had loaded in this tick (Structures::may_load_by_signal)
         u64 tick = 0;
         u32 count = 0;
         std::vector<proto::BlockPos> said;  // where they were too many once: each is in the log once

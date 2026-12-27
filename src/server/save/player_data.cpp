@@ -43,7 +43,7 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_f32(p, d.pitch);
     p = proto::put_u8(p, d.selected);
     out.commit(proto::put_varint(p, inv::kSize));
-    for (const ItemStack& s : d.items) item::write_untrusted(out, s);
+    for (const ItemStack& s : d.items) item::write_kept(out, s);
     p = out.reserve(proto::kVarIntMaxBytes + d.attributes.size() + 4 + 2 + 2 + 8 + 4 + 16);
     p = proto::put_varint(p, static_cast<u32>(d.attributes.size()));
     if (!d.attributes.empty()) p = proto::put_bytes(p, d.attributes.data(), d.attributes.size());
@@ -93,9 +93,9 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         for (const double v : pearl.velocity) p = proto::put_f64(p, v);
         p = proto::put_f32(proto::put_f32(p, pearl.yaw), pearl.pitch);
         out.commit(proto::put_u8(p, pearl.flags));
-        item::write_untrusted(out, pearl.item);
+        item::write_kept(out, pearl.item);
     }
-    for (const ItemStack& s : d.ender) item::write_untrusted(out, s);
+    for (const ItemStack& s : d.ender) item::write_kept(out, s);
     p = proto::put_be32(out.reserve(4 + 1 + 4 + 1 + 2 * (16 + 4) + 3 * 4), static_cast<u32>(d.enchant_seed));
     p = proto::put_be32(proto::put_u8(p, d.seen_credits ? 1 : 0), static_cast<u32>(d.portal_cooldown));
     p = proto::put_u8(p, static_cast<u8>((d.hurt_by_player.some ? record::kPlayerHurtByPlayer : 0) |
@@ -182,7 +182,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         return false;
     if (!std::isfinite(out.yaw) || !(out.pitch >= -90.0f && out.pitch <= 90.0f)) return false;
     for (u32 i = 0; i < n; ++i) {
-        const item::Verdict v = item::read_untrusted(r, out.items[i]);
+        const item::Verdict v = item::read_kept(r, out.items[i]);
         if (v == item::Verdict::kMalformed) return false;
         if (v == item::Verdict::kUnsupported) out.items[i] = {};
     }
@@ -293,7 +293,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             for (double& v : pearl.velocity) v = r.f64();
             pearl.yaw = r.f32(), pearl.pitch = r.f32();
             pearl.flags = r.u8v();
-            const item::Verdict v = item::read_untrusted(r, pearl.item);
+            const item::Verdict v = item::read_kept(r, pearl.item);
             if (!r.ok || v == item::Verdict::kMalformed) return false;
             if ((pearl.flags & ~(record::kPearlLeftOwner | record::kPearlHasBeenShot | record::kPearlNoGravity)) ||
                 !can_fly(pearl))
@@ -308,7 +308,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     for (ItemStack& s : out.ender) s = {};
     if (version >= 10) {
         for (ItemStack& s : out.ender) {
-            const item::Verdict v = item::read_untrusted(r, s);
+            const item::Verdict v = item::read_kept(r, s);
             if (!r.ok || v == item::Verdict::kMalformed) return false;
             if (v == item::Verdict::kUnsupported) s = {};
         }

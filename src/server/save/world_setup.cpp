@@ -452,6 +452,16 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         }
     }
     const auto text_value = [&](const std::string& s) { return yyjson_mut_strncpy(doc, s.data(), s.size()); };
+    if (!kept.numbers.of.empty()) {  // (packs::KeptNumbers: what the numbers in the world's files mean)
+        yyjson_mut_val* registries = yyjson_mut_obj_add_obj(doc, root, "registries");
+        for (const packs::KeptNumbers::Of& of : kept.numbers.of) {
+            yyjson_mut_val* registry = yyjson_mut_obj(doc);
+            yyjson_mut_obj_add_uint(doc, registry, "jar", of.jar);
+            yyjson_mut_val* names = yyjson_mut_obj_add_arr(doc, registry, "names");
+            for (const std::string& name : of.names) yyjson_mut_arr_append(names, text_value(name));
+            yyjson_mut_obj_add(registries, text_value(of.registry), registry);
+        }
+    }
     yyjson_mut_val* packs = yyjson_mut_obj_add_obj(doc, root, "data_packs");
     for (const auto& [key, ids] : {std::pair{"enabled", &kept.packs.enabled}, std::pair{"disabled", &kept.packs.disabled}}) {
         yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, key);
@@ -553,6 +563,14 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
             return false;
         }
     }
+    // (A world that is only read cannot give numbers, and what a player has would be kept by ones that mean something else the
+    // next time.)
+    if (out.once.numbered && !out.writes && !out.player_dir.empty()) {
+        err = "the data packs of the world in " + out.dir +
+              " bring what it has given no numbers yet, and it is only read (saving.world) while what is kept of players is "
+              "written: start it once with a server that may write it, or keep nothing of players (saving.players=false)";
+        return false;
+    }
     if (!out.writes || !s.options.saving.players)
         LOG_INFO("world %s: %s", out.dir.c_str(),
                  out.writes ? "nothing is kept of a player: whoever comes is new (saving.players)"
@@ -570,7 +588,7 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
                  out.imported ? ", imported from vanilla" : "");
         if (!seeded) out.seed = random_seed();  // a world from before worlds had seeds: it has this one from now on
         // (A world of terrain from before such worlds had a spawn gets one when the game begins: Game::find_spawn.)
-        if (seeded || !out.writes) return true;
+        if ((seeded && !out.once.numbered) || !out.writes) return true;
         return write_meta(meta, out, err);
     }
     // A world that is made here has the seed the settings name; one that vanilla made has its own.

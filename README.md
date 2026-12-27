@@ -20,16 +20,13 @@ is compared with a real vanilla server before it is called done.
 
 ### In progress
 
-- Commands (57/89)
+- Commands (83/86)
 
 ### Plans
 
-- Movement checks
-- RCON
-- Proxy support
-- Secure chat
+- Data packs
 - 500 players in online mode
-- Lua plugins
+- Plugins (WASM)
 
 <!-- End of what roadmap.py writes. -->
 

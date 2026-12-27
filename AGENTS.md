@@ -77,27 +77,30 @@ its dimension - "the tick thread" below is the thread of the game in question; t
 thread: it has no tick, and sleeps until it is rung) owns what a server has one of - who is online and each one's
 seat, joins, the players' files, `world.json`, `ops.json`, the console, stopping; **workers** (`work-N`: one pool,
 `base::WorkerPool`, with a port for each owner, `base::Workers`) do what would block or hold up a tick - reading and
-writing region files, inflating, deflating, generating. They share nothing mutable but `server::Shared` (rule 1).
-A game never reads another game's memory: what crosses is mail. What is whose, how far it is built (players,
+writing region files, inflating, deflating, generating; `rcon` is there where the remote console is on. They share
+nothing mutable but `server::Shared` (rule 1). A game never reads another game's memory: what crosses is mail, or a
+call while it stands still. What is whose, how far it is built (players,
 entities and a command's reach cross, by portals too), and where it differs from vanilla: `docs/conventions/dimensions.md`.
 
 1. **Threads exchange data only through SPSC rings** (`base/spsc.hpp`; the hub and a game: `server::Mail`, whole
    things only, as a worker is handed one). No mutex, no atomics-as-locks, no shared containers on any per-packet
-   or per-tick path. Mutexes exist only on cold paths (`Reactor::run_on_loop`, the auth worker queue, and
-   `server::Shared` - what the server has one of and a game needs in the tick it asks: the world's random
-   sequences, the maps' numbers; nothing is added there that a tick could want twice). Beside it, each behind a mutex of its
-   own, the scoreboard (`shared_.scoreboard()`), which a tick takes only when there is something to write or to tell, and the
-   door and the names (`access.md`), which a login, a join and a command ask.
+   or per-tick path. Two games talk directly in one way: one calls something in the other, which stands still for it
+   (`server/floor.hpp`: a command that reaches into another dimension); all else goes through the hub.
+   Mutexes exist only on cold paths (`Reactor::run_on_loop`, the auth worker queue, and `server::Shared` - what the
+   server has one of and a game needs in the tick it asks: the world's random sequences, the maps' numbers; nothing is
+   added there that a tick could want twice). Beside it, each behind a mutex of its own: the scoreboard, which a tick takes
+   only when there is something to write or to tell; the door and the names (`access.md`) and Mojang's keys (`chat.md`), which
+   a login, a join, a command and a chat session ask; the storages, the stopwatches, the templates and what `/schedule` put off, which commands do.
 2. **One writer per outbound stream.** Before `promote_to_play` the reactor thread writes a connection's
    output; after it only the connection's owner does - the hub, then the game the hub hands it to, then the game
    that one sends its player on to. The owner changes in one way, `OutKind::Route`, posted behind the last bytes the
-   old owner sends, and the cipher state travels with the player (`server/travel.hpp`, `server/travel.cpp`).
+   old owner sends (`server/travel.hpp`). What is posted is plain: both directions of the cipher stay with the connection's reactor.
 3. **Inbound play packets** are decrypted, split and inflated on the reactor thread, then copied once into
    the ring of the connection's owner (`Reactor::Port`); the tick thread drains every ring at the start of each
    tick.
-4. **Outbound**: packets are appended to one `ByteBuf` per player per tick; `Game::flush` encrypts all of
-   them in one batch (8 streams interleaved) and hands each buffer to the reactor — one send per player
-   per tick.
+4. **Outbound**: packets are appended to one `ByteBuf` per player per tick; `Game::flush` hands each buffer to its
+   connection's reactor, which enciphers it just before it is sent (`Reactor::encipher`: eight streams side by side) — one
+   send per player per tick, and one for each 64 KiB of a long buffer.
 5. **Serialize once.** Anything sent to more than one player is encoded/framed/compressed once and
    `memcpy`'d (see `Game::broadcast`, `Dimension::frame`, the config burst in `static_data`, and the
    entity tracker, where one entity's update is one byte range that every viewer copies). What is for the whole
@@ -169,7 +172,7 @@ entities and a command's reach cross, by portals too), and where it differs from
   intrinsics up to AVX2 need no guard. Wider code goes under `#if defined(__AVX512F__)` /
   `__VAES__` so a `native` build picks it up; always keep the AVX2 path. No runtime dispatch.
   Give SIMD loops a compile-time trip count — a variable count spills the vectors to the stack
-  (this cost 35% in `cfb8_encrypt_batch`; see the `perf` skill).
+  (this cost 35% in `Cfb8Lanes::run`; see the `perf` skill).
 - **No `-ffast-math`**: physics must reproduce vanilla's IEEE results.
 - **Built with `-fno-exceptions -fno-rtti`.** Errors are return values or a sticky flag (`proto::Reader::ok`).
   A malformed packet closes the connection; it never throws and never aborts the server.
@@ -213,12 +216,13 @@ All of them: `docs/testing.md`. The gate:
   `dev` preset (ASan/UBSan/LSan) - `tools/check.py full` runs both, on Linux: the gate is Linux's. The server must exit
   with code 0 on SIGTERM (on Windows: on `stop`).
 
-## Lua plugins (planned)
+## Plugins (planned: WebAssembly)
 
-Plugins will run on LuaJIT, on a game's thread only - one state a game - and that binds today's code: game state a plugin will read
-is plain C data behind an `extern "C"` API, entities and players are generation-checked integer handles, a hook
-costs one bit test when unused, and a command is registered as a plugin's would be. `docs/plugins.md` before
-adding state or an interface a script could reach. Java plugin compatibility is out of scope.
+Plugins will be WASM modules, an instance of each a game, on that game's thread only; the runtime and the interface are
+not decided yet. That binds
+today's code: game state a plugin will read is plain data that can be copied into a module's memory, entities and players
+are generation-checked 64-bit handles, a hook costs one bit test when unused, and a command is registered as a plugin's would be.
+`docs/plugins.md` before adding state or an interface a plugin could reach. Java plugin compatibility is out of scope.
 
 ## Conventions
 
@@ -238,7 +242,7 @@ adding state or an interface a script could reach. Java plugin compatibility is 
   this one, and they are not the specification. Nothing of Mojang's is committed: no jar, nothing from
   `.cache/`, nothing under `src/proto/gen/v*/`, no `eula.txt`.
 - Dependencies are system packages found by CMake: liburing, libdeflate, OpenSSL (libcrypto), libcurl,
-  yyjson, GoogleTest (tests only), LuaJIT (later). Ask before adding one. (Windows: without liburing and libcurl.)
+  yyjson, GoogleTest (tests only); a WASM runtime later. Ask before adding one. (Windows: without liburing and libcurl.)
 - **Linux x86-64 is what the server is built for and measured on**: kernel ≥ 6.0 (io_uring provided-buffer rings);
   developed on 7.0 with GCC 16 / Clang 22. **Windows 10+ runs it** - a developer's machine, a small server: MinGW-w64's
   GCC (MSYS2 UCRT64), one net thread, no sanitizers, no claims of speed. `_WIN32` and the system's headers stand only
@@ -253,7 +257,7 @@ changing that area:
 
 | File | Covers |
 |---|---|
-| `commands.md`, `chat.md`, `time.md` | a command and its arguments, a game rule; whatever reaches a client's chat; clocks and the weather |
+| `commands.md`, `chat.md`, `time.md` | a command and its arguments, a game rule; whatever reaches a client's chat, and secure chat: sessions, signatures, what one mistake costs; clocks and the weather |
 | `physics.md` | `src/phys`, what is at rest, recordings |
 | `attributes.md`, `effects.md`, `damage.md`, `combat.md`, `hunger.md`, `experience.md` | the one writer of each, the order of a tick, their tables and probes |
 | `projectiles.md` | what flies: the one way one is made, the order of its tick, blocks that answer a hit, the dispenser's table, the probe |
@@ -273,6 +277,10 @@ changing that area:
 | `what-is-kept-on-disk.md` | chunk and player files, versions, readers that refuse |
 | `command-execution.md` | what happens around a handler: runs, `/execute`, functions, what a command came to, and how a line reaches into dimensions that tick on threads of their own |
 | `options.md` | `elaine.json`: what the server can leave out - what is an option, entering one, what off means (the manual is `docs/config.md`) |
+| `data-packs.md`, `old-versions.md` | what a world's packs hold: what lies over what, the two moments, a kind of its own, what a reload does; tags that older versions of the game wrote, a step a data fix |
+| `game-tests.md` | structure templates by name, the structure, jigsaw, test and test instance blocks, `/test` and its runner |
+| `waypoints.md` | the locator bar: who is transmitted and who receives, the pass once a tick, `/waypoint` |
+| `proxies.md`, `remote-console.md` | the server behind a proxy: what each says and why it is believed, whose a connection's address is; RCON and the query: how a line's answer comes back, the door |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |
 | `riding.md` | who sits on whom, who steers, boats, mounts: one way on and off, what a vehicle is asked, how riders tick, are kept and cross |
 | `leashes.md` | a mob on a lead: the ways on and off one, the pull's place in a tick, a mob's home, the knot |

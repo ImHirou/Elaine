@@ -37,6 +37,8 @@ struct TestBlockData {
     void write(nbt::Writer& w) const;  // Data.CODEC: the entry `data`
 };
 
+inline constexpr u32 kTestPowered = 1, kTestTriggered = 2;  // of a test block's Gadget (Gadget::value)
+
 struct Game::TestBlocks {
     using Say = std::function<void(const text::Text& what)>;  // "Consumer<Component> feedbackOutput"
 
@@ -60,10 +62,23 @@ struct Game::TestBlocks {
     // placeStructure: its chunks forced, its room emptied, everybody in it gone, and the structure of its test placed as it is.
     // False: it has no test, or that has no structure - or it is not walkable.
     static bool place_structure(Game& g, proto::BlockPos block);
-    // StructureUtils.clearSpaceForStructure: stone under its floor and air over it.
+    // ...its parts, for who does it by and by. forceLoadChunks: they stay so. put_down: the template into the room.
+    static void force_chunks(Game& g, const worldgen::Box& structure);
+    static void put_down(Game& g, proto::BlockPos block, const TestBlockData& data, const worldgen::LooseTemplate& structure);
+    // StructureUtils.clearSpaceForStructure: stone under its floor and air over it. By and by: `at` is how many blocks of it have
+    // been set, `left` what may still be; true: all of it is done, with what comes behind the blocks. Its chunks are open.
     static void clear_space(Game& g, const worldgen::Box& box);
+    static bool clear_some(Game& g, const worldgen::Box& box, u64& at, i64& left);
+    static void discard(Game& g, const std::vector<u32>& rows);   // Entity.discard, of those of them that are no players
     static void encase(Game& g, proto::BlockPos block);           // encaseStructure
     static void remove_barriers(Game& g, proto::BlockPos block);  // removeBarriers
+
+    // The test blocks of a mode (TestBlockMode) in a structure, by where they lie; whether one is triggered, and what it is set
+    // to say.
+    enum Mode : u32 { kStarts, kLogs, kFails, kAccepts };
+    static std::vector<proto::BlockPos> blocks_of(Game& g, const worldgen::Box& structure, Mode mode);
+    static bool triggered(Game& g, proto::BlockPos at);
+    static std::string message_of(Game& g, proto::BlockPos at);
 
     // What its screen asks for: resetTest, saveTest, exportTest, runTest.
     static void reset(Game& g, proto::BlockPos block, const Say& say);

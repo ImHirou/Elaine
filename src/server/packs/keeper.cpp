@@ -10,6 +10,7 @@
 #include "base/log.hpp"
 #include "base/platform.hpp"
 #include "item/components.hpp"
+#include "server/packs/kinds.hpp"
 #include "server/packs/metadata.hpp"
 #include "server/packs/reader.hpp"
 
@@ -169,7 +170,7 @@ void Keeper::work(base::Task& t) {
     u32 broken = 0;
     std::vector<Pack> packs = job.all.those(on);
     std::optional<const Resources> resources;
-    if (!only_own(packs)) resources.emplace(std::move(packs), job.give_up);
+    if (!only_own(packs)) resources.emplace(std::move(packs), &lies_there_at_a_reload, job.give_up);
     std::shared_ptr<const Library> made = read_library(resources ? &*resources : nullptr, {job.opened.level, job.opened.commands},
                                                        job.version, broken, job.opened.library.get());
     if (!made) {

@@ -24,6 +24,7 @@
 #include "server/items/jar_loot.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/particle_tags.hpp"
+#include "server/tests/registry.hpp"
 #include "text/component.hpp"
 #include "world/poi.hpp"
 
@@ -157,13 +158,14 @@ bool read_string(Reader& r, std::string& out, Error& err) {
     return true;
 }
 
+// Identifier.isAllowedInIdentifier
+bool allowed_identifier(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '_' || c == ':' || c == '/' || c == '.' || c == '-';
+}
 // Identifier.read: as far as the characters of an identifier go.
 bool read_identifier(Reader& r, std::string& out, Error& err) {
     const u32 start = r.at;
-    const auto allowed = [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '_' || c == ':' || c == '/' || c == '.' || c == '-';
-    };
-    while (r.can_read() && allowed(r.peek())) ++r.at;
+    while (r.can_read() && allowed_identifier(r.peek())) ++r.at;
     proto::Identifier id;
     if (!proto::parse_identifier(r.s.substr(start, r.at - start), id)) {
         r.at = start;
@@ -269,6 +271,7 @@ constexpr TypeName kTypes[] = {
     {"float_range", Type::kFloatRange},
     {"swizzle", Type::kSwizzle},
     {"heightmap", Type::kHeightmap},
+    {"tests", Type::kTests},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -1010,6 +1013,19 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             }
             break;
         }
+        case Type::kTests: {  // ResourceSelectorArgument.parse: the error stands behind the pattern
+            const u32 from = r.at;
+            while (r.can_read() && (allowed_identifier(r.peek()) || r.peek() == '*' || r.peek() == '?')) ++r.at;
+            out.text = std::string(r.s.substr(from, r.at - from));
+            if (out.text.find(':') == std::string::npos) out.text.insert(0, "minecraft:");
+            const std::span<const TestInstance> all = all_tests();
+            if (std::ranges::none_of(all, [&](const TestInstance& t) { return test_matches(t.id, out.text); })) {
+                err = error_at(
+                    r, Text::translatable("argument.resource_selector.not_found").arg(out.text).arg("minecraft:test_instance"));
+                return false;
+            }
+            break;
+        }
         case Type::kHeightmap: {  // StringRepresentableArgument.parse: the error stands behind the word
             const std::string_view name = read_unquoted(r);
             const auto at = std::find(std::begin(kHeightmaps), std::end(kHeightmaps), name);
@@ -1333,22 +1349,22 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
         u8 flags = static_cast<u8>(n.kind);  // TYPE_ROOT, TYPE_LITERAL, TYPE_ARGUMENT
         if (n.run) flags |= 4;               // FLAG_EXECUTABLE
         if (n.redirect != kNone) flags |= 8;
-        const std::string_view suggestions = n.kind != Node::kArgument     ? std::string_view()
-                                             : !n.offers.empty()           ? "minecraft:ask_server"
-                                             : n.type == Type::kStopwatch  ? "minecraft:ask_server"
-                                             : n.type == Type::kFunction   ? "minecraft:ask_server"
-                                             : n.type == Type::kSound      ? "minecraft:available_sounds"
-                                             : n.type == Type::kSummonable ? "minecraft:summonable_entities"
-                                             : n.type == Type::kPostEffect ? "minecraft:post_effects"
-                                             // (A structure, a recipe and an advancement are asked for without the tree
-                                             // saying so: the argument's own suggestions are a registry's the client lacks.)
-                                             : n.type == Type::kTimeline || n.type == Type::kTimeMarker ||
-                                                     n.type == Type::kStorage || n.type == Type::kAttributeModifier ||
-                                                     n.type == Type::kBossBar || n.type == Type::kCriterion ||
-                                                     n.type == Type::kTemplate || n.type == Type::kTriggerObjective ||
-                                                     n.type == Type::kScoreHolder || n.type == Type::kScoreHolders
-                                                 ? "minecraft:ask_server"  // (Registry::suggest answers)
-                                                 : std::string_view();
+        const std::string_view suggestions =
+            n.kind != Node::kArgument     ? std::string_view()
+            : !n.offers.empty()           ? "minecraft:ask_server"
+            : n.type == Type::kStopwatch  ? "minecraft:ask_server"
+            : n.type == Type::kFunction   ? "minecraft:ask_server"
+            : n.type == Type::kSound      ? "minecraft:available_sounds"
+            : n.type == Type::kSummonable ? "minecraft:summonable_entities"
+            : n.type == Type::kPostEffect ? "minecraft:post_effects"
+            // (A structure, a recipe and an advancement are asked for without the tree
+            // saying so: the argument's own suggestions are a registry's the client lacks.)
+            : n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kStorage ||
+                    n.type == Type::kAttributeModifier || n.type == Type::kBossBar || n.type == Type::kCriterion ||
+                    n.type == Type::kTemplate || n.type == Type::kTests || n.type == Type::kTriggerObjective ||
+                    n.type == Type::kScoreHolder || n.type == Type::kScoreHolders
+                ? "minecraft:ask_server"  // (Registry::suggest answers)
+                : std::string_view();
         if (!suggestions.empty()) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS
         if (n.level > kAll) flags |= 32;        // FLAG_RESTRICTED: not for a source without permissions
         u32 children = 0;
@@ -1478,6 +1494,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kTemplateRotation: p = put_varint(p, argument::kTemplateRotation); break;
                 case Type::kTemplateMirror: p = put_varint(p, argument::kTemplateMirror); break;
                 case Type::kFunction: p = put_varint(p, argument::kFunction); break;
+                case Type::kTests: p = put_str(put_varint(p, argument::kResourceSelector), "minecraft:test_instance"); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -1571,7 +1588,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                    n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
                    n.type == Type::kAdvancement || n.type == Type::kFunction || n.type == Type::kStorage ||
                    n.type == Type::kStopwatch || n.type == Type::kFeature || n.type == Type::kStructureKey ||
-                   n.type == Type::kTemplatePool || n.type == Type::kTemplate ||
+                   n.type == Type::kTemplatePool || n.type == Type::kTemplate || n.type == Type::kTests ||
                    n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
@@ -1604,8 +1621,8 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             for (const proto::gen::effect::Info& info : proto::gen::effect::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
         } else if (n.type == Type::kEnchantment) {
-            for (const std::string_view name : proto::reg::enchantment::kNames)
-                if (suggests_resource(typed, name)) offer(start, name);
+            for (const std::string_view name : proto::reg::enchantment::names())
+                if (!name.empty() && suggests_resource(typed, name)) offer(start, name);
         } else if (n.type == Type::kObjective || n.type == Type::kTriggerObjective || n.type == Type::kTeam) {
             // ...suggest(Collection<String>): getObjectiveNames, getAllTeams (of the teams a client knows by itself, and does not
             // ask)
@@ -1619,8 +1636,8 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 each_tag("minecraft:worldgen/biome", [&](std::string_view tag) {
                     if (suggests_resource(typed.substr(typed.empty() ? 0 : 1), tag)) offer(start, "#" + std::string(tag));
                 });
-            for (u32 biome = 0; biome < world::biome_count(); ++biome)
-                if (suggests_resource(typed, world::biome_name(biome))) offer(start, world::biome_name(biome));
+            for (const std::string_view name : proto::reg::worldgen_biome::names())
+                if (!name.empty() && suggests_resource(typed, name)) offer(start, name);
         } else if (n.type == Type::kTemplateRotation || n.type == Type::kTemplateMirror) {
             for (const std::string_view name : n.type == Type::kTemplateRotation
                                                    ? std::span<const std::string_view>(kTemplateRotations)

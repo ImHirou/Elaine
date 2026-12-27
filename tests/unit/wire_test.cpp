@@ -511,6 +511,19 @@ TEST(Packets, TestInstanceBlockStatusLayout) {
     EXPECT_TRUE(r.done());
 }
 
+// ClientboundGameTestHighlightPosPacket: two block positions, a long each - x and z of 26 bits, y of 12.
+TEST(Packets, GameTestHighlightPosLayout) {
+    const cb::GameTestHighlightPos pkt{{-1, 2, 3}, {4, -5, 6}};
+    u8 buf[32];
+    const u8* end = pkt.encode(buf);
+    ASSERT_EQ(static_cast<usize>(end - buf), pkt.bound());
+    Reader r(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(r.be64(), 0x3FFFFFFull << 38 | 3ull << 12 | 2);
+    EXPECT_EQ(r.be64(), 4ull << 38 | 6ull << 12 | 0xFFB);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(cb::GameTestHighlightPos::kId, 0x29u);
+}
+
 // ServerboundChangeGameModePacket: GameType.STREAM_CODEC, a VarInt.
 TEST(Packets, ChangeGameModeLayout) {
     const u8 bytes[] = {0x02};

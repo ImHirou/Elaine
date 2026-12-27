@@ -24,12 +24,12 @@ TEST(OwnPack, HasEveryFileUnderAFolderThatVanillaReads) {
         EXPECT_FALSE(kind.names.empty());
         EXPECT_TRUE(std::is_sorted(kind.names.begin(), kind.names.end())) << kind.folder;
         EXPECT_EQ(kind.rows, kind.folder == "structure");
-        for (const std::string_view tag : kind.tags) {
-            const usize slash = tag.find('/', tag.starts_with("tags/worldgen/") ? 14 : 5);
-            const u32 of = jar.kind_of(tag.substr(0, slash));
-            ASSERT_NE(of, OwnPack::kNone) << tag;
-            const auto& names = jar.kinds()[of].names;
-            EXPECT_TRUE(std::binary_search(names.begin(), names.end(), "minecraft:" + std::string(tag.substr(slash + 1)))) << tag;
+        for (const OwnKind::Tag& tag : kind.tags) {
+            ASSERT_LT(tag.kind, jar.kinds().size());
+            const OwnKind& of = jar.kinds()[tag.kind];
+            ASSERT_TRUE(tag.path.starts_with(std::string(of.folder) + "/")) << tag.path;
+            const std::string name = "minecraft:" + std::string(tag.path.substr(of.folder.size() + 1));
+            EXPECT_TRUE(std::binary_search(of.names.begin(), of.names.end(), name)) << tag.path;
         }
         for (u32 f = 0; f < kind.names.size(); ++f, ++files) {
             EXPECT_TRUE(kind.names[f].starts_with("minecraft:")) << kind.names[f];

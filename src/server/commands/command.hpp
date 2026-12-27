@@ -37,8 +37,8 @@
 // It reads what was typed by name (in.integer("count"), in.has("hollow")), asks the game for
 // what a name stands for once the line runs (Game::select: "@e[type=item]" is whoever matches
 // *now*), and answers through in.success / in.fail. This is the whole surface a plugin needs:
-// a Lua plugin's command will be the same registration with one C trampoline as the handler
-// and the script's function as `user`.
+// a plugin's command will be the same registration with one C trampoline as the handler and what
+// names the module's function as `user` (docs/plugins.md).
 //
 // To read a line is a cold path, and allocates as it pleases: one that a person types is rate-limited (Game::on_chat_command),
 // and one that a pack or a command block says over and over is read once (server/commands/kept_lines.hpp). To run one is not - a
@@ -210,6 +210,9 @@ enum class Type : u8 {
     kFloatRange,  // float_range: "0..5.2", "-5.4" (RangeArgument.Floats): `range`
     kSwizzle,     // swizzle: some of x, y and z, each once (SwizzleArgument): a bit each in `integer`
     kHeightmap,   // heightmap: one of kHeightmaps, its place among them in `integer` (HeightmapTypeArgument)
+    // ---- /test. tests: those of minecraft:test_instance that a pattern takes, `*` and `?` in it (ResourceSelectorArgument): the
+    // pattern in `text`, for which there is one test at the least. The server suggests their names.
+    kTests,
 };
 inline constexpr std::string_view kTemplateRotations[] = {"none", "clockwise_90", "180", "counterclockwise_90"};
 inline constexpr std::string_view kTemplateMirrors[] = {"none", "left_right", "front_back"};

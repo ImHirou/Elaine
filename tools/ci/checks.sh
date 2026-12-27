@@ -36,7 +36,9 @@ else
 fi
 
 # One for each thread (docs/conventions/dimensions.md): a variable outside every object - function-local `static`, or at
-# namespace scope - that is written after start-up is `thread_local`, or a member. What is left is listed here, with why.
+# namespace scope - that is written after start-up is `thread_local`, or a member. What is left is listed here, with why. (A
+# LIVE_TABLE is written by base::LiveTables alone, before there is another thread or while all of them stand:
+# docs/conventions/data-packs.md, "Four ways to keep a table".)
 python3 - <<'EOF' || fail=1
 import re, subprocess, sys
 allowed = {  # file: variables
@@ -46,9 +48,12 @@ allowed = {  # file: variables
     "src/base/platform_win.cpp": {"g_stop", "g_rung", "g_rung_ctx", "_dowildcard"},  # the same; and the C runtime's, read before main
     "src/main.cpp": {"g_stop"},                        # an atomic, shared on purpose: the stop request
     "src/proto/frame.cpp": {"deflate_level"},          # set once before any thread: the option network.compression_level
+    "src/server/tests/registry.cpp": {"all"},          # set once before any thread: the tests of the data packs
     "src/text/component.cpp": {"item_components"},     # set once, by the first item::Patches (a thread-safe static)
+    # set once, by the first item::Patches (a thread-safe static)
+    "src/text/component.cpp": {"item_components", "dialogs", "compilers"},
 }
-skip = r"(?:constexpr|const|consteval|constinit|thread_local|extern|using|namespace|template|typedef|struct|class|enum|union|friend|return|goto|case|default|public|private|protected|static_assert|alignas|\[\[)"
+skip = r"(?:constexpr|const|consteval|constinit|thread_local|extern|using|namespace|template|typedef|struct|class|enum|union|friend|return|goto|case|default|public|private|protected|static_assert|alignas|LIVE_TABLE|\[\[)"
 # A declaration: nothing in parentheses before its first ; = { (which would make it a function).
 local = re.compile(r"^\s+static\s+(?!(?:inline\s+)?" + skip + r"\b)(?:inline\s+)?[^()=;{}]*?\b(\w+)\s*(?:\[[^\]]*\])*\s*(?:;|=|\{)")
 outer = re.compile(r"^(?!(?:static\s+)?(?:inline\s+)?" + skip + r"\b)(?:static\s+)?(?:inline\s+)?[A-Za-z_][\w:<>, *&]*?[\s*&]\**(\w+)\s*(?:\[[^\]]*\])*\s*(?:;|=[^=]|\{)")

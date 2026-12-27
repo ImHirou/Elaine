@@ -615,7 +615,7 @@ bool Game::read_hung_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& wh
     }
     const nbt::Tag facing = tag.get("facing");
     h.dir = static_cast<u8>(facing.numeric() ? hanging::of_quarter(static_cast<i8>(facing.as_int())) : hanging::of_quarter(0));
-    h.variant = named_entry(tag, "variant", reg::painting_variant::kNames, true);
+    h.variant = named_entry(tag, "variant", reg::painting_variant::names(), true);
     return true;
 }
 
@@ -679,7 +679,7 @@ void Game::write_hung_tag(u32 row, nbt::Writer& w) const {
     if (!entity::is_frame(type)) {
         w.put_byte("facing", static_cast<i8>(hanging::quarter(dir)));
         w.put_int_array("block_pos", pos);
-        w.put_string("variant", reg::painting_variant::kNames[static_cast<u32>(ents_.fuse[row])]);
+        w.put_string("variant", reg::painting_variant::names()[static_cast<u32>(ents_.fuse[row])]);
         return;
     }
     w.put_int_array("block_pos", pos);

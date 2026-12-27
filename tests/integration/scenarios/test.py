@@ -51,6 +51,25 @@ def _write_template(srv: Server, space: str, name: str, tag: dict) -> None:
         f.write(gzip.compress(b"\x0a\x00\x00" + mc.nbt(tag)[1:]))
 
 
+def _test_entries(said: str) -> list:
+    """The entries of a compound without another in it, as `/data get` says it: sorted, for their order is a HashMap's."""
+    assert said[0] == "{" and said[-1] == "}", said
+    return sorted(re.split(r", (?=\w+: )", said[1:-1]))
+
+
+def _test_behind_a_reload(c: Client, line: str) -> dict:
+    """`/reload`, which answers at once, and a line behind it, which waits until the packs are read: what that one says."""
+    mark = len(c.chat)
+    for typed in ("reload", line):
+        c.send("chat_command", mc.mc_str(typed))
+    let(c, lambda: len(c.said(mark)) >= 2)
+    collect(c)
+    said = c.said(mark)
+    c.mark_chat_read()
+    assert len(said) == 2 and said[0] == tr("commands.reload.success"), said
+    return said[1]
+
+
 def _of(srv: Server, who: str, path: str) -> str:
     """`data get entity`, on the console: what it answers, behind the colon."""
     since = len(srv.read_log())
@@ -108,7 +127,7 @@ def test_a_structure_is_saved_and_loaded_turned_round(srv: Server):
     stone = {(10 - z, -49, 10 + x): B["kStone"] for x in range(3) for z in range(2)}
     assert {p: s for p, s in blocks.items() if p[1] >= -49} == {
         **stone, (9, -48, 12): B["kStone"], (10, -48, 10): STAIRS + 20, (10, -48, 11): CHEST + 18, (10, -48, 12): B["kTorch"]}, blocks
-    assert block_data(srv, (10, -48, 11), "Items") == '[{Slot: 3b, count: 5, id: "minecraft:diamond"}]'
+    assert _test_entries(block_data(srv, (10, -48, 11), "Items[0]")) == ["Slot: 3b", "count: 5", 'id: "minecraft:diamond"']
     assert _of(srv, "@e[type=item_frame,x=9,y=-48,z=11,dx=0,dy=0,dz=0,limit=1]", "Facing") == "2b"
     assert _of(srv, "@e[type=item_frame,x=9,y=-48,z=11,dx=0,dy=0,dz=0,limit=1]", "Item.id") == '"minecraft:apple"'
     guard = "@e[tag=guard,x=9,y=-49,z=10,dx=1,dy=2,dz=1,limit=1]"
@@ -127,7 +146,7 @@ def test_a_structure_is_saved_and_loaded_turned_round(srv: Server):
     assert sorted(e["nbt"].get("id", "nobody") for e in pair) == ["minecraft:pig", "nobody"], pair
     assert _screen(a, (10, -50, 10), LOAD_AREA, LOAD, "a/pair", offset=(0, 5, 0), size=(3, 3, 3))[0] == [
         tr("structure_block.load_success", "minecraft:a/pair")]
-    assert _of(srv, "@e[tag=mount,x=10,y=-46,z=10,dx=3,dy=4,dz=3]", "Tags") == '["mount"]'
+    assert _of(srv, "@e[tag=mount,x=10,y=-46,z=10,dx=3,dy=4,dz=3,limit=1]", "Tags") == '["mount"]'
     assert said_one(a, "kill @e[tag=rider,x=10,y=-46,z=10,dx=3,dy=4,dz=3]") == failure(tr("argument.entity.notfound.entity"))
     assert said_one(a, "kill @e[tag=mount]") == tr("commands.kill.success.multiple", 2)
 
@@ -201,8 +220,7 @@ def test_a_structure_of_a_pack_is_brought_up_to_this_version(srv: Server):
                            "blocks": [{"pos": [0, 0, 0], "state": 0}]}
     assert said_one(a, "place template built:hut 8 -60 8") == failure(tr("commands.place.template.invalid", "built:hut"))
     _write_pack(srv, {"built:hut": hut, "minecraft:igloo/top": of_one("minecraft:gold_block")})
-    _packs_ask(a, "reload")
-    assert said_one(a, "place template built:hut 8 -60 8") == tr("commands.place.template.success", "built:hut", 8, -60, 8)
+    assert _test_behind_a_reload(a, "place template built:hut 8 -60 8") == tr("commands.place.template.success", "built:hut", 8, -60, 8)
     assert said_one(a, "execute if block 8 -60 8 chest[facing=east]") == tr("commands.execute.conditional.pass")
     assert said_one(a, "execute if block 9 -60 8 oak_sign[rotation=3]") == tr("commands.execute.conditional.pass")
     assert said_one(a, "execute if block 10 -60 8 short_grass") == tr("commands.execute.conditional.pass")
@@ -221,8 +239,8 @@ def test_a_structure_of_a_pack_is_brought_up_to_this_version(srv: Server):
     assert said_one(a, "place template built:odd 12 -60 8") == failure(tr("commands.place.template.invalid", "built:odd"))
     run_command(a, "place template built:hut 8 -60 6")
     assert said_one(a, "execute if block 8 -60 6 chest") == tr("commands.execute.conditional.pass")
-    _packs_ask(a, "reload")
-    assert run_command(a, "place template built:hut 8 -60 6")["blocks"][8, -60, 6] == B["kIronBlock"]
+    _test_behind_a_reload(a, "place template built:hut 12 -60 6")
+    assert run_command(a, "place template built:hut 8 -60 6")["blocks"] == {(8, -60, 6): B["kIronBlock"]}
     assert run_command(a, "place template built:odd 12 -60 8")["blocks"] == {(12, -60, 8): B["kStone"]}
     said = [entry for entry in srv.read_log().splitlines() if "is not understood" in entry]
     assert len(said) == 1 and "the data pack file/built" in said[0] and '"other:one"' in said[0], said
@@ -246,8 +264,13 @@ def test_a_large_structure_is_read_ahead_of_its_line(srv: Server):
     middle = 3 * side * side + 5 * side + 5
     _packs_write(srv.world, "p", {"p/function/lay.mcfunction": [
         "place template bigger 0 -50 0", f"execute if block 5 -47 5 {names[blocks[middle]['state']]} run setblock 5 -47 5 gold_block"]})
-    _packs_ask(a, "reload")
-    placed, set_, there = _packs_ask(a, "place template big 0 -60 0", "setblock 5 -57 5 gold_block", "execute if block 5 -57 5 gold_block", answers=3)
+    _test_behind_a_reload(a, "place template p:none 0 -60 0")
+    mark = len(a.chat)
+    for line in ("place template big 0 -60 0", "setblock 5 -57 5 gold_block", "execute if block 5 -57 5 gold_block"):
+        a.send("chat_command", mc.mc_str(line))
+    let(a, lambda: len(a.said(mark)) >= 3)
+    placed, set_, there = a.said(mark)
+    a.mark_chat_read()
     assert placed == tr("commands.place.template.success", "minecraft:big", 0, -60, 0), placed
     assert set_ == tr("commands.setblock.success", 5, -57, 5) and there == tr("commands.execute.conditional.pass"), (set_, there)
     assert said_one(a, f"execute if block 6 -57 5 {names[blocks[middle + side]['state']]}") == tr("commands.execute.conditional.pass")
@@ -288,6 +311,8 @@ def test_a_signal_saves_what_nobody_sees(srv: Server):
     # The grass of the flat world, forty-eight blocks of it from forty-eight blocks on: as far as eight chunks from here.
     srv.console('setblock 47 -60 8 structure_block[mode=save]{mode:"SAVE",name:"lawn",posX:48,posY:-1,posZ:0,sizeX:48,sizeY:1,sizeZ:1}')
     srv.typed()
+    collect(a)
+    a.mark_chat_read()
     assert said_one(a, "setblock 130 -60 8 stone") == failure(tr("argument.pos.unloaded")), "somebody has loaded it"
     run_command(a, "setblock 47 -60 9 redstone_block", ticks=5)
     assert block_data(srv, (47, -60, 8), "powered") == "1b"
@@ -380,6 +405,7 @@ def test_a_structure_block_says_what_it_cannot(srv: Server):
     assert _screen(b, at, SAVE_AREA, SAVE, "bobs", (0, 0, 2), (1, 1, 1))[0] == [tr("structure_block.save_success", "minecraft:bobs")]
     assert _template(os.path.join(folder, "minecraft", "structure", "bobs.nbt"))["palette"] == [{"id": "minecraft:stone"}]
 
+    collect(a)    # (what an operator is told of what another has done)
     assert ask(SAVE_AREA, SAVE, "other:empty") == [tr("structure_block.save_success", "other:empty")]
     tag = _template(os.path.join(folder, "other", "structure", "empty.nbt"))
     assert tag == {"size": [0, 0, 0], "entities": [], "blocks": [], "palette": [], "DataVersion": mc.META["world_version"]}, tag
@@ -431,12 +457,16 @@ def test_a_jigsaw_block_generates_from_its_pool(srv: Server):
     change_mode(b, "gamemode survival")
     assert press(b, -60, fountain, False) == {} == press(a, -60, "minecraft:no/such", False) == press(a, -60, "other:village/plains/town_centers", False)
     got = press(a, -60, fountain, False)
-    assert len(got) > 50 and min(y for _, y, _ in got) == -59 and not [p for p, s in got.items() if s in JIGSAWS], got
-    got = press(a, -30, fountain, True, levels=0)
+    # (The middle of a village over it, and its streets on the ground.)
+    assert len(got) > 50, got
+    heights, left = sorted({y for _, y, _ in got}), [p for p, s in got.items() if s in JIGSAWS]
+    assert -61 in heights and heights[-1] >= -59 and not left, (heights, left)
+    got = press(a, -30, fountain, True)
     kept = [p for p, s in got.items() if s in JIGSAWS]
-    assert len(kept) >= 5 and min(y for _, y, _ in got) == -29, (kept, len(got))
+    assert len(kept) >= 5 and any(y == -29 for _, y, _ in got), (kept, len(got))
     pools = {block_data(srv, p, "pool") for p in kept}
     assert '"minecraft:village/plains/streets"' in pools, pools
+    assert press(a, -30, fountain, True, levels=0) == {}      # (no level: not even the first piece)
     # Its own is as it was.
     assert block_data(srv, (8, -30, 8), "name") == '"minecraft:mine"'
 
@@ -471,8 +501,8 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     assert blocks == {(9, -58, 10): 0, (7, -59, 9): 0, (9, -57, 9): 0}, blocks
     assert said_one(a, "kill @e[tag=lost]") == failure(tr("argument.entity.notfound.entity"))
     assert said_one(a, "forceload query 8 8") == tr("commands.forceload.query.success", "[0, 0]", "minecraft:overworld")
-    assert block_data(srv, at, "data") == \
-        '{ignore_entities: 0b, rotation: "none", size: [I; 3, 2, 3], status: "cleared", test: "minecraft:always_pass"}', block_data(srv, at, "data")
+    assert _test_entries(block_data(srv, at, "data")) == [
+        "ignore_entities: 0b", 'rotation: "none"', "size: [I; 3, 2, 3]", 'status: "cleared"', 'test: "minecraft:always_pass"']
 
     # What stands there is its test's structure from now on - the world's own, over the jar's empty one.
     srv.console("setblock 8 -59 9 emerald_block")
@@ -488,7 +518,10 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     # A quarter turned its corner is the other end of the room.
     said, blocks = press(RESET, rotation=1)
     assert blocks == {(8, -59, 9): 0, (10, -59, 9): B["kEmeraldBlock"]}, blocks
+    # (It is saved all the same, turned as it stands.)
     assert press(EXPORT)[0] == [{"text": "Test structure exporting is disabled", "color": "red"}]
+    let(a, lambda: _template(path)["blocks"] == [{"pos": [2, 0, 0], "state": 0}])
+    tag = _template(path)
 
     assert press(SAVE_TEST, None)[0] == press(EXPORT, None)[0] == [red(tr("test_instance_block.error.unable_to_save", *at))]
     assert press(RUN, "minecraft:nothing")[0] == [red(tr("test_instance_block.error.no_test", *at))]
@@ -501,6 +534,8 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     run_command(a, "setblock 8 -60 4 test_block[mode=log]")
 
     def ignored() -> None:
+        collect(b)
+        b.mark_chat_read()
         statuses = len(b.test_statuses)
         for action in (QUERY, SET, RESET, SAVE_TEST, RUN):
             b.send("test_instance_block_action", mc.pack_block_pos(*at) + varint(action) + b"\x01" + mc.mc_str("minecraft:bobs") +
@@ -513,7 +548,323 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     make_op(srv, b, "Bob")
     change_mode(b, "gamemode survival")
     ignored()
+    collect(a)    # (what an operator is told of what another has done)
+    a.mark_chat_read()
     for size in ((2147483647, 2147483647, 2147483647), (-2147483648, 1, 1), (1, 1, 100000)):
         assert press(RESET, size=size) == ([], {}), size
         assert press(SAVE_TEST, size=size) == ([], {}), size
-    assert _template(path) == tag
+    assert _template(path) == tag, (_template(path), tag)
+
+
+# ---------------------------------------------------------------- /test: the runner, by blocks and by a pack's tests
+
+def _test_room(*rest: tuple, wired: bool = True) -> dict:
+    """A structure for a test of blocks: a floor of five by three, a start block with a wire to the block at the other end - which
+    accepts -, and more blocks: ((x, y, z), block, properties, tag)."""
+    palette, blocks = [], []
+
+    def put(pos: tuple, block: str, properties: dict | None = None, tag: dict | None = None) -> None:
+        state = {"id": f"minecraft:{block}", **({"properties": properties} if properties else {})}
+        if state not in palette:
+            palette.append(state)
+        blocks.append({"pos": list(pos), "state": palette.index(state), **({"nbt": tag} if tag else {})})
+    mode = lambda which, says="": ("test_block", {"mode": which}, {"id": "minecraft:test_block", "mode": which, "message": says, "powered": mc.Byte(0)})
+    for x in range(5):
+        for z in range(3):
+            put((x, 0, z), "smooth_stone")
+    put((0, 1, 1), *mode("start"))
+    put((4, 1, 1), *mode("accept"))
+    for x in (1, 2, 3) if wired else ():
+        put((x, 1, 1), "redstone_wire", {"east": "side", "west": "side", "north": "none", "south": "none", "power": "0"})
+    for pos, block, *more in rest:
+        if block in ("log", "fail"):
+            put(pos, *mode(block, *more))
+        else:
+            put(pos, block, *more)
+    return {"DataVersion": mc.META["world_version"], "size": [5, 3, 3], "entities": [], "palette": palette, "blocks": blocks}
+
+
+def _test_pack(world: str) -> None:
+    """The pack `tests`, which is there as the server starts: tests are read once."""
+    wire = ("redstone_wire", {"east": "none", "west": "none", "north": "side", "south": "side", "power": "0"})
+    test = lambda structure, **more: json.dumps({"type": "block_based", "environment": "my:plain", "structure": f"my:{structure}", "max_ticks": 40, **more})
+    _packs_write(world, "tests", {
+        "my/test_environment/plain.json": json.dumps({"type": "all_of", "definitions": []}),
+        "my/test_environment/night.json": json.dumps({"type": "all_of", "definitions": [
+            {"type": "clock_time", "clock": "overworld", "time": 18000}, {"type": "weather", "weather": "thunder"},
+            {"type": "difficulty", "difficulty": "hard"}, {"type": "game_rules", "rules": {"minecraft:max_entity_cramming": 7, "minecraft:mob_griefing": False}},
+            {"type": "function", "setup": "my:up", "teardown": "my:down"}]}),
+        "my/function/up.mcfunction": ["scoreboard objectives add n dummy", "scoreboard players add up n 1"],
+        "my/function/down.mcfunction": ["scoreboard players add down n 1"],
+        "my/test_instance/passes.json": test("good"),
+        "my/test_instance/fails.json": test("bad", required=True),
+        "my/test_instance/optional.json": test("bad", required=False, environment={"type": "weather", "weather": "clear"}),
+        "my/test_instance/slow.json": test("deaf", environment="my:night", max_ticks=400),
+        "my/test_instance/times_out.json": test("deaf", max_ticks=10),
+        "my/test_instance/below.json": test("good", dimension="the_nether", rotation="180"),
+        "my/test_instance/flaky.json": test("bad", max_attempts=3, required_successes=2),
+        "my/test_instance/unknown.json": json.dumps({"type": "function", "function": "my:nothing", "environment": "my:plain", "structure": "my:good", "max_ticks": 5}),
+        "my/test_instance/homeless.json": test("nowhere")})
+    # (What fails is beside the start block, and hears it sooner than what accepts; what logs says so when it hears it, and once more.)
+    fails = [((0, 1, 0), "log", "It begins"), ((0, 1, 2), "fail", "Not today")]
+    for name, tag in {"good": _test_room(), "bad": _test_room(*fails), "deaf": _test_room(wired=False)}.items():
+        at = os.path.join(world, "datapacks", "tests", "data", "my", "structure", name + ".nbt")
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        with open(at, "wb") as f:
+            f.write(gzip.compress(b"\x0a\x00\x00" + mc.nbt(tag)[1:]))
+
+
+def _test_says(c: Client, line: str, last: str, answers: int = 1) -> list:
+    """A line of `/test`, and all that is said to who typed it until something is that has `last` for its key or in its text - and what comes with that."""
+    mark = len(c.chat)
+    c.send("chat_command", mc.mc_str(line))
+    let(c, lambda: len([s for s in c.said(mark) if last in str(s)]) >= answers)
+    collect(c)
+    said = c.said(mark)
+    c.mark_chat_read()
+    return said
+
+
+def _test_plain(said: list) -> list:
+    """...as words: what is translated by its key and what stands in it, what is plain with its colour - times as "N ms"."""
+    out = []
+    for s in said:
+        if "translate" in s:
+            out.append((s["translate"], *s.get("with", [])))
+        elif s.get("text"):
+            out.append((s.get("color"), re.sub(r"\d+ms", "N ms", s["text"])))
+        else:      # (CommandSourceStack.sendFailure: red, about what it says)
+            (inner,) = s["extra"]
+            out.append((s.get("color"), inner["translate"], *inner.get("with", [])) if "translate" in inner else (s.get("color"), inner["text"]))
+    return out
+
+
+SUMMARY_WELL = lambda n: [("commands.test.summary", n), ("commands.test.summary.all_required_passed",)]
+
+
+@test()
+def test_runs_what_a_pack_brings():
+    """A test of a pack's: its structure is set down before who runs it, its start block gives a signal, and it passes when the block that
+    accepts hears it; one whose block that fails hears it first has failed, by what that says; one that hears nothing runs out of ticks. All
+    are told, who ran it is told what came of all of them, and its block remembers."""
+    with _PacksWorld() as w:
+        _test_pack(w.path)
+        srv = w.start()
+        a = _packs_op(srv)
+        run_command(a, "tp @s 8.5 -60 8.5 0 0")
+        at = (8, -60, 11)      # (three to the south of her)
+        said = _test_plain(_test_says(a, "test run my:passes", "commands.test.summary.all_required_passed"))
+        assert said[:2] == [("commands.test.run.running", 1), ("commands.test.batch.starting", "my:plain", 0)] and said[3:] == SUMMARY_WELL(1), said
+        assert said[2][0] == "green" and re.fullmatch(r"my:passes passed! \(N ms / \d+gameticks\)", said[2][1]), said[2]
+        data = _test_entries(block_data(srv, at, "data"))
+        assert 'status: "finished"' in data and 'test: "my:passes"' in data and "size: [I; 5, 3, 3]" in data, data
+        # (Its corner a block up and one to the south; the wire has been lit; and the barriers about it are gone.)
+        for line, hits in (("8 -59 12 smooth_stone", True), ("9 -58 13 redstone_wire[power=15]", True), ("7 -58 13 barrier", False)):
+            key = "commands.execute.conditional." + ("pass" if hits else "fail")
+            assert key in str(said_one(a, "execute if block " + line)), line
+        assert said_one(a, "forceload query") == tr("commands.forceload.added.none", "minecraft:overworld")
+
+        said = _test_plain(_test_says(a, "test run my:fails", "commands.test.summary.failed"))
+        fails = [s for s in said if s[0] == "red"]
+        assert re.fullmatch(r"my:fails failed! Not today on tick \d+", fails[0][1]) and fails[1] == ("red", "commands.test.summary.failed", 1), fails
+        assert '"Not today"' in block_data(srv, at, "data.error_message"), "its block does not know"
+        log = srv.read_log()
+        assert re.search(r"Test log \(at BlockPos\{x=8, y=-58, z=12\}\): It begins", log) and re.search(r"my:fails failed at 8, -60, 11! Not today on tick \d+", log), log
+        # Those that failed once more; those of them that are required, which is the same one.
+        for line in ("test runfailed", "test runfailed true"):
+            said = _test_plain(_test_says(a, line, "my:fails failed!"))
+            assert said[0] == ("commands.test.run.running", 1), said
+
+        said = _test_plain(_test_says(a, "test run my:times_out", "commands.test.summary.failed"))
+        assert ("red", "my:times_out failed! Didn't succeed or fail within 10 ticks") in said, said
+        said = _test_plain(_test_says(a, "test run my:optional", "commands.test.summary.optional_failed"))
+        assert ("commands.test.batch.starting", "[unregistered]", 0) in said and said[-3:] == SUMMARY_WELL(1) + [("commands.test.summary.optional_failed", 1)], said
+        assert any(s[0] == "yellow" and s[1].startswith("(optional) my:optional failed! Not today on tick") for s in said), said
+        said = _test_plain(_test_says(a, "test run my:unknown", "my:unknown failed!"))
+        assert ("red", "my:unknown failed! Trying to access missing test function: my:nothing") in said, said
+        assert _test_plain(_test_says(a, "test run my:homeless", "commands.test.no_tests")) == [
+            ("red", "commands.test.error.structure_not_found", "my:nowhere"), ("commands.test.no_tests",)]
+        # Flaky: twice in three it has to pass, and never does; the second time it is known that it cannot.
+        said = _test_plain(_test_says(a, "test run my:flaky", "my:flaky failed!"))
+        assert ("yellow", "Flaky test my:flaky failed, attempt: 1/3, successes: 0 (2 required)") in said, said
+        assert any(s[0] == "red" and re.fullmatch(r"my:flaky failed! Not enough successes: 0 out of 2 attempts\. Required successes: 2\. max attempts: 3\. "
+                                                  r"cause: Not today on tick \d+", s[1]) for s in said), said
+
+
+@test()
+def test_runs_again_and_beside_one_another():
+    """So many times, until it fails, for ever until somebody stops it; copies in rows of so many; a quarter turned."""
+    with _PacksWorld() as w:
+        _test_pack(w.path)
+        srv = w.start()
+        a = _packs_op(srv)
+        run_command(a, "tp @s 8.5 -60 8.5 0 0")
+        said = _test_plain(_test_says(a, "test run my:passes 2", "commands.test.summary.all_required_passed"))
+        mine = [s[1] for s in said if s[0] == "green"]
+        assert mine == ["[Run:    1, Ok:    1, Fail:    0, Left:    1]".ljust(53) + "my:passes passed! N ms",
+                        "[Run:    2, Ok:    2, Fail:    0, Left:    0]".ljust(53) + "my:passes passed! N ms"], mine
+        assert said[-2:] == SUMMARY_WELL(2), said
+        said = _test_plain(_test_says(a, "test run my:fails 5 true", "[Run:    1"))
+        assert ("red", "[Run:    1, Ok:    0, Fail:    1, Left:    4]".ljust(53) + "my:fails failed! N ms") in said, said
+        # Until it fails, and it does not: it goes on until it is stopped, and then nothing more is said.
+        _test_says(a, "test run my:passes 0", "[Run:    3")
+        a.send("chat_command", mc.mc_str("test stop"))
+        settle_any = lambda: collect(a, ticks=30)
+        settle_any()
+        a.mark_chat_read()
+        settle_any()
+        assert a.recv_pending_chat() == [], "it goes on"
+        # Five beside one another, two to a row, turned round: the room of each is five wide and three deep, turned three wide and five deep.
+        run_command(a, "test clearall")
+        said = _test_plain(_test_says(a, "test runmultiple my:passes 5", "commands.test.summary.all_required_passed"))
+        assert said[-2:] == SUMMARY_WELL(5) and len([s for s in said if s[0] == "green"]) == 5, said
+        found = _test_plain(_test_says(a, "test locate my:passes", "commands.test.locate.done"))
+        assert found[0] == ("commands.test.locate.started",) and found[-1] == ("commands.test.locate.done", 5), found
+        assert said_one(a, "test clearthese") == tr("commands.test.clear.success", 5)
+        assert said_one(a, "test clearthese") == failure(tr("commands.test.clear.error.no_tests"))
+        _test_says(a, "test run my:passes 1 false 1 2", "commands.test.summary.all_required_passed")
+        assert said_one(a, "execute if block 10 -58 12 test_block[mode=start]") == tr("commands.execute.conditional.pass")
+        assert "0-3. Got value 4" in str(said_one(a, "test run my:passes 1 false 4"))
+
+
+@test()
+def test_changes_the_world_while_it_runs_and_puts_it_back():
+    """What a test's environment says holds while its batch runs - the time, the weather, the difficulty, rules, a function's work - and
+    what was there before is there again when it ends, or is stopped."""
+    with _PacksWorld() as w:
+        _test_pack(w.path)
+        srv = w.start()
+        a = _packs_op(srv)
+        for line in ("time set 1000", "gamerule minecraft:advance_time false", "difficulty easy", "weather clear"):
+            run_command(a, line)
+        rule = lambda name: said_one(a, f"gamerule minecraft:{name}")["with"][1]
+        now = lambda: (said_one(a, "time query time")["with"][-1], rule("max_entity_cramming"), rule("mob_griefing"),
+                       said_one(a, "difficulty")["with"][0]["translate"])
+        before = now()
+        assert before[1:] == ("24", "true", "options.difficulty.easy"), before
+        said = _test_plain(_test_says(a, "test run my:slow", "commands.test.batch.starting"))
+        assert said[-1] == ("commands.test.batch.starting", "my:night", 0), said
+        assert now() == (18000, "7", "false", "options.difficulty.hard"), now()
+        assert _packs_score(a, "up") == 1
+        a.send("chat_command", mc.mc_str("test stop"))
+        collect(a, ticks=5)
+        a.mark_chat_read()
+        assert now() == before and _packs_score(a, "down") == 1, now()
+        # Another run ends the one there is.
+        _test_says(a, "test run my:slow", "commands.test.batch.starting")
+        _test_says(a, "test run my:passes", "commands.test.summary.all_required_passed")
+        assert now() == before and (_packs_score(a, "up"), _packs_score(a, "down")) == (2, 2)
+
+
+@test()
+def test_runs_where_its_dimension_is():
+    """A test of the nether is run there, whoever runs it from wherever, with others that are run here; and it says where that was."""
+    with _PacksWorld() as w:
+        _test_pack(w.path)
+        srv = w.start()
+        a = _packs_op(srv)
+        run_command(a, "tp @s 8.5 -60 8.5 0 0")
+        said = _test_says(a, "test run my:below", "test.run.coordinates")
+        green = [s for s in said if s.get("color") == "green" and "text" in s]
+        assert len(green) == 1 and green[0]["text"].startswith("my:below passed!"), said
+        assert "/execute in minecraft:the_nether run tp @s 8 " in str(said[-1]) and "/execute in minecraft:overworld run tp @s 8 -60 8 0 0" in str(said[-2]), said[-2:]
+        # From the nether's own floor of nothing, it lies turned round about; and `locate` finds it from here.
+        found = _test_says(a, "test locate my:*", "commands.test.locate.done")
+        assert "N/A" in str(found[1]) and " ->[the_nether]" in str(found[1]), found
+        # Stopped from another dimension.
+        cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+        _test_says(a, "execute in minecraft:overworld run test run my:slow", "commands.test.batch.starting")
+        assert said_one(a, "gamerule minecraft:max_entity_cramming")["with"][1] in ("7", "24")
+        a.send("chat_command", mc.mc_str("test stop"))
+        let(a, lambda: said_one(a, "gamerule minecraft:max_entity_cramming")["with"][1] == "24")
+        w.stop()
+
+
+@test()
+def test_blocks_are_found_reset_and_made(srv: Server):
+    """The test instance blocks about a place: the nearest, the one that is looked at, all of them - run, reset, cleared; a new one made, with
+    a floor of bedrock; and where in a structure the block is that is looked at."""
+    a = _test_start(srv)
+    B = mc.BLOCK
+    run_command(a, "tp @s 8.5 -60 8.5 0 0")
+    none = failure(tr("commands.test.clear.error.no_tests"))
+    assert said_one(a, "test resetclosest") == said_one(a, "test clearthat") == none
+    assert said_one(a, "test runthat") == tr("commands.test.no_tests")
+    wrong = run_command(a, "test run no_such")["said"]
+    assert "argument.resource_selector.not_found" in str(wrong[0]) and "minecraft:no_such" in str(wrong[0]) and len(wrong) == 2, wrong
+    got = run_command(a, "test create my:new 4 3 2")
+    assert got["said"] == [tr("commands.test.create.success", "my:new")] and got["blocks"][8, -60, 11] == B["kTestInstanceBlock"], got
+    floor = {p for p, s in got["blocks"].items() if s == B["kBedrock"]}
+    assert floor == {(x, -59, z) for x in range(8, 12) for z in (12, 13)}, floor
+    data = _test_entries(block_data(srv, (8, -60, 11), "data"))
+    assert 'test: "my:new"' in data and "size: [I; 4, 3, 2]" in data and 'status: "cleared"' in data, data
+    assert said_one(a, "test create my:new 49") == failure(tr("commands.test.error.too_large", 48))
+    # A test there is not.
+    assert run_command(a, "test resetthese")["said"] == [failure(tr("commands.test.error.non_existant_test", "my:new")), none]
+
+    # She looks at the bedrock before her, over the block: where it is in the structure.
+    run_command(a, "tp @s 9.5 -58 9.5 0 35")
+    before = len(a.highlights)
+    said = said_one(a, "test pos here")
+    assert said["translate"] == "commands.test.relative_position" and said["with"][0] == "my:new", said
+    where = said["with"][1]
+    x, y, z = where["with"]
+    assert where["bold"] and where["click_event"] == {"action": "copy_to_clipboard", "value": f"final BlockPos here = new BlockPos({x}, {y}, {z});"}, where
+    assert a.highlights[before:] == [((8 + x, -59 + y, 12 + z), (x, y, z))] and y == 0, a.highlights
+    run_command(a, "tp @s 9.5 -58 9.5 0 -90")
+    assert said_one(a, "test pos") == failure(tr("commands.test.error.no_test_containing_pos", 9, -47, 9))
+
+    # The one she looks at, whatever stands between.
+    run_command(a, "tp @s 9.5 -58 9.5 0 0")
+    assert said_one(a, "test clearthat") == tr("commands.test.clear.success", 1)
+    assert "commands.execute.conditional.pass" in str(said_one(a, "execute if block 8 -60 11 air"))
+    # A test there is: run where it stands, reset where it stands.
+    srv.console('setblock 8 -60 11 test_instance_block{data:{test:"minecraft:always_pass",size:[I;2,2,2],rotation:"none",ignore_entities:0b,status:"cleared"}}')
+    srv.typed()
+    collect(a)
+    a.mark_chat_read()
+    for line in ("test runclosest", "test runthese"):
+        said = _test_plain(_test_says(a, line, "commands.test.summary.all_required_passed"))
+        assert [s for s in said if s[0] == "green"][0][1].startswith("minecraft:always_pass passed! (N ms / 0gameticks)"), said
+    said = run_command(a, "test resetclosest")["said"]
+    assert said == [{**tr("test_instance_block.reset_success", "minecraft:always_pass"), "color": "green"}, tr("commands.test.reset.success", 1)], said
+    # Its screen's button.
+    mark = len(a.chat)
+    a.send("test_instance_block_action", mc.pack_block_pos(8, -60, 11) + varint(6) + b"\x01" + mc.mc_str("minecraft:always_pass") + varint(1) * 3 + varint(0) +
+           b"\x00" + varint(0) + b"\x00")
+    let(a, lambda: "always_pass passed!" in str(a.said(mark)))
+    assert tr("test_instance_block.starting", "minecraft:always_pass") in a.said(mark), a.said(mark)
+    a.mark_chat_read()
+    # The console is nobody who looks.
+    since = len(srv.read_log())
+    srv.console("test runthat")
+    srv.console("test pos")
+    srv.typed()
+    log = srv.read_log()[since:]
+    assert "An unexpected error occurred trying to execute that command" in log and "A player is required to run this command here" in log, log
+    assert suggestions(a, "/test run al")[2] == ["always_pass"] and suggestions(a, "/test verify minecraft:al")[2] == ["always_pass"]
+
+
+@test()
+def test_is_verified_four_ways_round(srv: Server):
+    """`verify` runs a test a hundred times each way round, a hundred at once in rows of ten, and clears them away after each hundred."""
+    a = _test_start(srv)
+    run_command(a, "tp @s 8.5 -60 8.5 0 0")
+    said = _test_plain(_test_says(a, "test verify always_pass", "commands.test.summary.all_required_passed"))
+    assert [s for s in said if s[0] == "commands.test.batch.starting"] == [("commands.test.batch.starting", "minecraft:default", i) for i in range(4)], said[:8]
+    assert len([s for s in said if s[0] == "green"]) == 400 and said[-2:] == SUMMARY_WELL(400), said[-3:]
+    # (The last hundred stand.)
+    assert said_one(a, "test clearall 500") == tr("commands.test.clear.success", 100)
+
+
+@test()
+def test_lines_have_an_end(srv: Server):
+    """More tests than one line may run, more room than one may clear: it says so, and the server goes on."""
+    a = _test_start(srv)
+    assert "more tests than one command may run" in str(said_one(a, "test runmultiple always_pass 2147483647"))
+    assert said_one(a, "test runmultiple always_pass -1") == tr("commands.test.no_tests")
+    srv.console('setblock 8 -60 11 test_instance_block{data:{test:"minecraft:always_pass",size:[I;700,200,700],rotation:"none",ignore_entities:0b,status:"cleared"}}')
+    srv.typed()
+    collect(a)
+    a.mark_chat_read()
+    assert run_command(a, "setblock 8 -50 8 stone")["blocks"] == {(8, -50, 8): mc.BLOCK["kStone"]}

@@ -238,30 +238,30 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
     switch (ents_.type[row]) {
         case entity_type::kCow:
             variant = co::kCowVariant, sound = co::kCowSoundVariant;
-            variants = reg::cow_variant::kCount, sounds = reg::cow_sound_variant::kCount;
+            variants = reg::cow_variant::count(), sounds = reg::cow_sound_variant::count();
             break;
         case entity_type::kPig:
             variant = co::kPigVariant, sound = co::kPigSoundVariant;
-            variants = reg::pig_variant::kCount, sounds = reg::pig_sound_variant::kCount;
+            variants = reg::pig_variant::count(), sounds = reg::pig_sound_variant::count();
             break;
         case entity_type::kChicken:
             variant = co::kChickenVariant, sound = co::kChickenSoundVariant;
-            variants = reg::chicken_variant::kCount, sounds = reg::chicken_sound_variant::kCount;
+            variants = reg::chicken_variant::count(), sounds = reg::chicken_sound_variant::count();
             break;
         case entity_type::kWolf:
             variant = co::kWolfVariant, sound = co::kWolfSoundVariant;
-            variants = reg::wolf_variant::kCount, sounds = reg::wolf_sound_variant::kCount;
+            variants = reg::wolf_variant::count(), sounds = reg::wolf_sound_variant::count();
             if (const i32 collar = value(co::kWolfCollar, 16); collar >= 0) ents_.set_shown(row, ed::wolf::kCollarColor, collar);
             break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
-        case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
+        case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::count(); break;
         case entity_type::kCat:
             if (const i32 colour = value(co::kCatCollar, 16); colour >= 0) ents_.set_shown(row, ed::cat::kCollarColor, colour);
             variant = co::kCatVariant, sound = co::kCatSoundVariant;
-            variants = reg::cat_variant::kCount, sounds = reg::cat_sound_variant::kCount;
+            variants = reg::cat_variant::count(), sounds = reg::cat_sound_variant::count();
             break;
         case entity_type::kZombieNautilus:
-            variant = co::kZombieNautilusVariant, variants = reg::zombie_nautilus_variant::kCount;
+            variant = co::kZombieNautilusVariant, variants = reg::zombie_nautilus_variant::count();
             break;
         // Horse.setVariant, Llama.setVariant: its coat - of a horse the low byte alone, its markings stay.
         case entity_type::kHorse:

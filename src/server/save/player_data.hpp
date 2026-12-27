@@ -13,7 +13,7 @@
 //     f32 x2  yaw, pitch
 //     u8      the selected hotbar slot
 //     varint  n, at most inv::kSize
-//     n x     a stack of the inventory, by inventory index, in the form item::read_untrusted takes
+//     n x     a stack of the inventory, by inventory index, in the form item::read_kept takes
 //     varint  m, then m bytes: its attributes, as entity::Attributes keeps them      - not before version 3
 //     f32     health                                                                 - this and what follows
 //     i16     air (Entity.airSupply)                                                   not before version 4

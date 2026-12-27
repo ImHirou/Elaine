@@ -42,7 +42,7 @@ bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Sou
             if (!forked) wrong(source, tr("arguments.function.unknown").arg(name.text), false);
             return false;
         }
-        called_.push_back(static_cast<u32>(function - library.functions.data()));
+        called_.push_back(static_cast<u32>(function - library.functions->all.data()));
     }
     if (!called_by_line_) return true;
     if (called_.empty()) {
@@ -60,12 +60,12 @@ bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Sou
     }
     if (source.silent) return true;
     if (called_.size() == 1) {
-        g.command_success(source, tr("commands.function.scheduled.single").arg(library.functions[called_[0]].id), true);
+        g.command_success(source, tr("commands.function.scheduled.single").arg(library.functions->all[called_[0]].id), true);
         return true;
     }
     std::vector<Text> ids;
     ids.reserve(called_.size());
-    for (const u32 i : called_) ids.push_back(Text::literal(library.functions[i].id));
+    for (const u32 i : called_) ids.push_back(Text::literal(library.functions->all[i].id));
     g.command_success(source, tr("commands.function.scheduled.multiple").arg(format_list(std::move(ids))), true);
     return true;
 }
@@ -121,11 +121,11 @@ void Game::Run::arguments_there(Game& g, ArgumentsThere& ask) {
 KeptLines::Body Game::Run::function(u32 i, const cmd::Source& source, bool forked) {
     Text why;
     std::string thrown;
-    const std::string& id = called_of_->functions[called_[i]].id;
+    const std::string& id = called_of_->functions->all[called_[i]].id;
     u32 at = called_[i];
     if (UNLIKELY(called_of_ != g.library_)) {  // (read anew while it was waited for: the one of that name there is now)
         const packs::Function* const now = g.library_->function(id);
-        at = now ? static_cast<u32>(now - g.library_->functions.data()) : ~0u;
+        at = now ? static_cast<u32>(now - g.library_->functions->all.data()) : ~0u;
         if (!now) why = tr("arguments.function.unknown").arg(id);
     }
     KeptLines::Body body = at != ~0u ? lines.function(at, arguments_, why, thrown) : KeptLines::Body();
@@ -161,11 +161,11 @@ void Game::run_functions(std::span<const std::string> ids, const cmd::Source& so
     std::vector<u32> functions;
     for (const std::string& id : ids)
         if (const packs::Function* const f = library_->function(id))
-            functions.push_back(static_cast<u32>(f - library_->functions.data()));
+            functions.push_back(static_cast<u32>(f - library_->functions->all.data()));
     run_functions(std::span<const u32>(functions), source);
 }
 void Game::Run::call(u32 function, const cmd::Source& source) {
-    if (UNLIKELY(begun != nullptr)) return begun->push_back({source, g.library_->functions[function].id, true});
+    if (UNLIKELY(begun != nullptr)) return begun->push_back({source, g.library_->functions->all[function].id, true});
     if (UNLIKELY(stopping())) return;
     Text why;
     std::string thrown;
@@ -175,7 +175,7 @@ void Game::Run::call(u32 function, const cmd::Source& source) {
     if (running) return;
     go();
     if (LIKELY(broken.empty())) return;
-    LOG_WARN("Failed to execute function %s: %s", g.library_->functions[function].id.c_str(), broken.c_str());
+    LOG_WARN("Failed to execute function %s: %s", g.library_->functions->all[function].id.c_str(), broken.c_str());
     broken.clear();
 }
 

@@ -51,9 +51,9 @@ void Game::Packs::suggest_functions(Game& g, std::string_view typed, std::vector
     // SharedSuggestionProvider.suggestResource(tags, p, "#"): all of them for nothing typed, else what is typed behind its own
     // '#'
     if (typed.empty() || typed[0] == '#')
-        for (const packs::FunctionTag& tag : g.library_->function_tags)
+        for (const packs::FunctionTag& tag : g.library_->functions->tags)
             if (cmd::suggests_resource(typed.substr(typed.empty() ? 0 : 1), tag.id)) out.push_back("#" + tag.id);
-    for (const packs::Function& f : g.library_->functions)
+    for (const packs::Function& f : g.library_->functions->all)
         if (cmd::suggests_resource(typed, f.id)) out.push_back(f.id);
 }
 

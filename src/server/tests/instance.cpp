@@ -2,11 +2,14 @@
 #include "server/tests/instance.hpp"
 
 #include <algorithm>
+#include <limits>
+#include <tuple>
 
 #include "nbt/snbt.hpp"
 #include "server/commands/land.hpp"
 #include "server/save/tag_values.hpp"
 #include "server/structures.hpp"
+#include "server/tests/runner.hpp"
 
 namespace server {
 
@@ -216,17 +219,30 @@ void Game::TestBlocks::clear_space(Game& g, const Box& box) {
     if (!walkable(box)) return;
     Land::open_chunks(g, box.x0 - 1, box.z0 - 1, box.x1 + 1, box.z1 + 1);
     g.pump_chunks(0);  // (what they hold of the game's is made before anything takes its place)
+    u64 at = 0;
+    i64 left = std::numeric_limits<i64>::max();
+    clear_some(g, box, at, left);
+}
+
+bool Game::TestBlocks::clear_some(Game& g, const Box& box, u64& at, i64& left) {
+    if (!walkable(box)) return true;
     // clearBlock: "int airIfAboveThisY = structureBoundingBox.minY() - 1" - so that no block of the box is ever stone.
     constexpr u32 kFlags = kUpdateClients | kUpdateKnownShape | kUpdateSuppressDrops | kUpdateSkipContainer | kUpdateSkipOnPlace;
     static_assert(kFlags == 818);
     const i32 ground = box.y0 - 1, y0 = std::max(box.y0, g.world_.min_y()), y1 = std::min(box.y1, g.world_.max_y());
-    for (i32 z = box.z0; z <= box.z1; ++z)
-        for (i32 y = y0; y <= y1; ++y)
-            for (i32 x = box.x0; x <= box.x1; ++x) {
-                const BlockState state = y < ground ? static_cast<BlockState>(gen::block::kStone) : BlockState{world::kAir};
-                g.set_block({x, y, z}, state, kFlags);
-                g.update_neighbors_at({x, y, z}, world::block_of(state));
-            }
+    // By rows of x, y for y and z for z, as BlockPos.betweenClosed goes.
+    const u64 wide = static_cast<u64>(box.x1 - box.x0 + 1), high = y1 >= y0 ? static_cast<u64>(y1 - y0 + 1) : 0;
+    const u64 rows_of_it = high * static_cast<u64>(box.z1 - box.z0 + 1);
+    for (; at < rows_of_it; ++at) {
+        if (left <= 0) return false;
+        left -= static_cast<i64>(wide);
+        const i32 y = y0 + static_cast<i32>(at % high), z = box.z0 + static_cast<i32>(at / high);
+        const BlockState state = y < ground ? static_cast<BlockState>(gen::block::kStone) : BlockState{world::kAir};
+        for (i32 x = box.x0; x <= box.x1; ++x) {
+            g.set_block({x, y, z}, state, kFlags);
+            g.update_neighbors_at({x, y, z}, world::block_of(state));
+        }
+    }
     const i32 lo[3] = {box.x0, box.y0, box.z0}, hi[3] = {box.x1, box.y1, box.z1};
     g.world_.clear_ticks(lo, hi);
     g.clear_block_events(lo, hi);
@@ -235,6 +251,11 @@ void Game::TestBlocks::clear_space(Game& g, const Box& box) {
     g.entities_in({{static_cast<double>(box.x0), static_cast<double>(box.y0), static_cast<double>(box.z0)},
                    {static_cast<double>(box.x1) + 1.0, static_cast<double>(box.y1) + 1.0, static_cast<double>(box.z1) + 1.0}},
                   rows);
+    discard(g, rows);
+    return true;
+}
+
+void Game::TestBlocks::discard(Game& g, const std::vector<u32>& rows) {
     std::vector<entity::Handle> all;
     for (const u32 row : rows)
         if (row >= g.players_.size()) all.push_back(g.ents_.handle(row));
@@ -242,26 +263,67 @@ void Game::TestBlocks::clear_space(Game& g, const Box& box) {
         if (const u32 row = g.ents_.resolve(who); row != kNone && row >= g.players_.size()) g.remove_entity(g.ents_.slot[row]);
 }
 
-bool Game::TestBlocks::place_structure(Game& g, BlockPos block) {
-    TestBlockData d;
-    if (!at(g, block, d)) return false;
-    const TestInstance* const test = test_of(d);
-    const Templates::Ptr structure = test ? g.shared_.templates().get(test->structure) : nullptr;
-    const Box room = test_box(block, d), own = structure_box(block, d);
-    if (!structure || !walkable(room)) return false;
-    // forceLoadChunks: "serverLevel.setChunkForced(pos.x(), pos.z(), true)" - and they stay forced.
+// "serverLevel.setChunkForced(pos.x(), pos.z(), true)" - and they stay forced.
+void Game::TestBlocks::force_chunks(Game& g, const Box& own) {
     for (i32 cz = own.z0 >> 4; cz <= own.z1 >> 4; ++cz)
         for (i32 cx = own.x0 >> 4; cx <= own.x1 >> 4; ++cx) g.force_chunk(cx, cz, true);
-    // (removeEntities, which comes behind this, finds nobody: whoever was in the same box went with its blocks.)
-    clear_space(g, room);
+}
+
+void Game::TestBlocks::put_down(Game& g, BlockPos block, const TestBlockData& d, const worldgen::LooseTemplate& structure) {
     Structures::Settings settings;
     settings.rotation = rotation_of(d);
     settings.ignore_entities = d.ignore_entities;
     settings.known_shape = true;
     worldgen::LegacyRandom random(static_cast<i64>(g.random()));  // level.getRandom()
-    Structures::place(g, *structure, start_corner(block, d), settings, random,
+    Structures::place(g, structure, start_corner(block, d), settings, random,
                       kUpdateClients | kUpdateKnownShape | kUpdateSuppressDrops | kUpdateSkipContainer | kUpdateSkipOnPlace);
+}
+
+bool Game::TestBlocks::place_structure(Game& g, BlockPos block) {
+    TestBlockData d;
+    if (!at(g, block, d)) return false;
+    const TestInstance* const test = test_of(d);
+    const Templates::Ptr structure = test ? g.shared_.templates().get(test->structure) : nullptr;
+    const Box room = test_box(block, d);
+    if (!structure || !walkable(room)) return false;
+    force_chunks(g, structure_box(block, d));
+    clear_space(
+        g, room);  // (removeEntities, which comes behind this, finds nobody: whoever was in the same box went with its blocks)
+    put_down(g, block, d, *structure);
     return true;
+}
+
+// ---------------------------------------------------------------------------- the test blocks in it
+
+// BlockBasedTestInstance.findTestBlocks goes through every block of the structure; each of these has a block entity, and there
+// are few of those.
+std::vector<BlockPos> Game::TestBlocks::blocks_of(Game& g, const Box& b, Mode mode) {
+    std::vector<BlockPos> out;
+    for (i32 cz = b.z0 >> 4; cz <= b.z1 >> 4; ++cz)
+        for (i32 cx = b.x0 >> 4; cx <= b.x1 >> 4; ++cx) {
+            const world::Chunk* const c = g.world_.find(cx, cz);
+            if (!c) continue;
+            for (u32 i = 0; i < c->block_entity_count; ++i) {
+                const world::BlockEntityRef& r = c->block_entities[i];
+                const BlockPos p{cx * 16 + (r.xz >> 4), r.y, cz * 16 + (r.xz & 15)};
+                if (r.type != gen::block_entity_type::kTestBlock || !b.contains(p.x, p.y, p.z)) continue;
+                const world::BlockInfo& info = world::block_info_of(g.world_.block(p.x, p.y, p.z));
+                if (info.kind == block_kind::kTestBlock &&
+                    g.world_.block(p.x, p.y, p.z) - info.first_state == static_cast<i32>(mode))
+                    out.push_back(p);
+            }
+        }
+    std::ranges::sort(out, [](BlockPos a, BlockPos z) { return std::tie(a.z, a.y, a.x) < std::tie(z.z, z.y, z.x); });
+    return out;
+}
+bool Game::TestBlocks::triggered(Game& g, BlockPos p) {
+    const world::BlockEntityRef* const ref = g.world_.block_entity(p.x, p.y, p.z);
+    return ref && !(ref->data & kOpaqueBlockEntity) && (g.gadgets_[ref->data].value & kTestTriggered) != 0;
+}
+std::string Game::TestBlocks::message_of(Game& g, BlockPos p) {
+    base::ByteBuf bytes;
+    nbt::Doc doc;
+    return nbt::to_utf8(str_or(g.game_master_entries(p, bytes, doc), "message", ""));
 }
 
 // ---------------------------------------------------------------------------- what its screen asks for
@@ -299,12 +361,21 @@ void Game::TestBlocks::export_test(Game& g, BlockPos block, const Say& say) {
     if (save(g, block, say)) say(red(Text::literal("Test structure exporting is disabled")));
 }
 
+// runTest: its structure is set down - which its run does once more -, whatever runs is stopped, and it runs, for the server.
 void Game::TestBlocks::run(Game& g, BlockPos block, const Say& say) {
     TestBlockData d;
     if (!at(g, block, d)) return;
-    if (!test_of(d)) return say(at_block("test_instance_block.error.no_test", block));
-    // (Nothing runs one yet: docs/conventions/game-tests.md, "The runner".)
-    say(red(Text::literal("Tests are not run by this server yet")));
+    const TestInstance* const test = test_of(d);
+    if (!test) return say(at_block("test_instance_block.error.no_test", block));
+    if (!place_structure(g, block)) return say(at_block("test_instance_block.error.no_test_structure", block));
+    clear_errors(g, block);
+    TestRunner::stop(g);
+    g.shared_.tests().forget_failed();
+    say(Text::translatable("test_instance_block.starting").arg(test->id));
+    PlannedTest plan;
+    plan.test = test, plan.rotation = d.rotation & 3, plan.dimension = static_cast<u8>(g.dimension_);
+    plan.stands = true, plan.at = block;
+    if (!TestRunner::start(g, g.console_source(), {plan}, 8)) say(red(Text::literal("Another run of tests has just begun")));
 }
 
 }  // namespace server

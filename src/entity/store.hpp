@@ -67,7 +67,7 @@ namespace entity {
 
 inline constexpr u32 kNone = ~0u;
 
-// (slot, generation) in one integer that survives a trip through a Lua number (53 bits):
+// (slot, generation) in one integer, which a plugin will hold as it is (docs/plugins.md; 53 of its bits are used):
 // slot in the low 24 bits, generation in the 29 above. Of those 29 the top two are the index of
 // the store's dimension and the low 27 the generation proper, which is never 0: a handle of one
 // dimension's store resolves to nothing in another's (never to whatever has that slot there),
@@ -184,8 +184,8 @@ namespace crystal {
 inline constexpr u8 kBeam = 1, kNoBottom = 2;
 }  // namespace crystal
 
-// The columns as plain C data: what the plugin API will hand to LuaJIT FFI, so that a script
-// loops over `x[i]` without a call per entity. Valid until the next create/destroy.
+// The columns as plain C data: what the plugin API will copy out of for a module (docs/plugins.md), many rows in one
+// call and not a call per entity. Valid until the next create/destroy.
 struct Columns {
     u32 count;    // rows in use
     u32 players;  // rows [0, players) are players

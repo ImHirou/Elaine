@@ -108,7 +108,9 @@ upgrade old worlds before importing them. Rules:
   The session's vanilla runs in a world of compare.py's own (`--world compare-probe-<stamp>`), new every time, and on a port of
   its own (`--port`). A vanilla server is ten seconds in starting and four in stopping, so a run does not wait for its server
   to stop and leaves the next run's starting behind it, held by a process of compare.py that stops it when nobody took it for
-  twenty minutes and removes its world (`compare.py --stop`: now; `--no-spare`: leave none). `world_probe.py` starts the servers itself: `build <name>` has vanilla make a world of that name
+  twenty minutes and removes its world (`compare.py --stop`: now; `--no-spare`: leave none). With `--pack DIR` both servers have that data pack
+  from their first start on, for what is read of one once, ahead of the world (`data-packs.md`, "Two moments"); `tools/vanilla/packs/once` is the one all such
+  steps share - a start is ten seconds, so there is one pack and not ten -, each area in a namespace of its own (`probe_<area>`). `world_probe.py` starts the servers itself: `build <name>` has vanilla make a world of that name
   (`--world <name>`: beside the other probes' world, `server.properties` untouched) and build a fixture in it, `vanilla` and
   `ours` record how each server sends that world once it is read from disk - ours from a copy, which it imports.
   `terrain_probe.py` (`compare.py terrain_probe`) has vanilla make a world of terrain it writes by hand - a seed, no

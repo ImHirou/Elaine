@@ -31,7 +31,7 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:nbt_tag", "minecraft:nbt_path", "minecraft:component", "minecraft:gamemode",
                   "minecraft:resource_or_tag", "minecraft:resource_or_tag_key", "minecraft:swing_animation",
                   "minecraft:dimension", "minecraft:slot_source", "minecraft:loot_modifier", "minecraft:resource_key",
-                  "minecraft:team", "minecraft:team_color",
+                  "minecraft:team", "minecraft:team_color", "minecraft:resource_selector",
                   # (the scoreboard's: server/commands/scoreboard.cpp)
                   "minecraft:objective", "minecraft:objective_criteria", "minecraft:operation", "minecraft:score_holder",
                   "minecraft:scoreboard_slot", "minecraft:style",
@@ -60,7 +60,9 @@ LANG_PREFIXES = ("commands", "command", "argument", "arguments", "parsing", "cha
                  "enchantment", "container", "event", "biome", "stat", "stat_type", "color", "dataPack", "pack", "gamerule",
                  "jukebox_song", "instrument", "painting", "trim_pattern", "trim_material", "filled_map", "potion", "particle", "slot")
 # ...and of a first part that is nearly all the client's screens: "The difficulty is Normal".
-LANG_PARTS = ("options.difficulty.",)
+# (...and what is told of tests that run: server/tests/runner.cpp.)
+LANG_PARTS = ("options.difficulty.", "test.error.tick", "test.error.timeout.no_result", "test.error.structure.failure", "test.player.coordinates",
+              "test.run.coordinates", "test_block.error.", "test_block.mode.", "test_instance_block.")
 
 RARITIES = ["common", "uncommon", "rare", "epic"]  # Rarity, in ordinal order
 

@@ -59,11 +59,21 @@ OwnPack::OwnPack() {
 
     names_ = unpacked(names, size);
     proto::Reader of = reader(names_, size);
+    const auto kind_of_file = [&](std::string_view path) {
+        const auto at = std::find_if(kinds_.begin(), kinds_.end(), [&](const OwnKind& k) {
+            return path.size() > k.folder.size() && path[k.folder.size()] == '/' && path.starts_with(k.folder);
+        });
+        good(at != kinds_.end());
+        return static_cast<u32>(at - kinds_.begin());
+    };
     for (usize i = 0; i < kinds_.size(); ++i) {
         OwnKind& k = kinds_[i];
         k.names.reserve(files[i]);
         for (u32 f = 0; f < files[i]; ++f) k.names.push_back(of.str(~0u));
-        for (u32 t = of.varint(); t > 0 && of.ok; --t) k.tags.push_back(of.str(~0u));
+        for (u32 t = of.varint(); t > 0 && of.ok; --t) {
+            const std::string_view path = of.str(~0u);
+            k.tags.push_back({path, kind_of_file(path)});
+        }
     }
     good(of.ok && of.remaining() == 0);
 }

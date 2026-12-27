@@ -249,8 +249,14 @@ inline proto::ItemView plain_view(const ItemStack& s) { return {s.count(), s.ite
 // for air). kUnsupported: a well-formed stack with a component this server does not read yet;
 // the reader stands behind it and `out` is empty.
 Verdict read_untrusted(proto::Reader& r, ItemStack& out);
-// The same form written: what read_untrusted takes back. It is how a stack is kept on disk -
-// whatever a file says goes through the door a client's stacks go through.
+// The same form written: what read_untrusted takes back.
 void write_untrusted(base::ByteBuf& out, const ItemStack& s);
+
+// **How a stack is kept in a file of the world's**: the same form - whatever a file says goes through the door a client's stacks
+// go through -, but what a data pack may add to has the numbers that the world has given (proto/registries.hpp, "In a file of
+// ours"). What a stack names that is there no more it has lost: that enchantment, that layer of a banner, that component; the
+// rest it keeps, and is written so from then on.
+Verdict read_kept(proto::Reader& r, ItemStack& out);
+void write_kept(base::ByteBuf& out, const ItemStack& s);
 
 }  // namespace item

@@ -27,23 +27,23 @@ struct Variants {
 inline constexpr std::string_view kMooshroomNames[2] = {"red", "brown"};
 inline constexpr u8 kMooshroomRed = 0, kMooshroomBrown = 1;
 
-constexpr Variants variants_of(u32 type) {
+inline Variants variants_of(u32 type) {
     namespace ed = proto::gen::entity_data;
     namespace et = proto::gen::entity_type;
     namespace reg = proto::reg;
     switch (type) {
         case et::kCow:
-            return {ed::cow::kVariant,        ed::serializer::kCowVariant,      reg::cow_variant::kTemperate,
-                    ed::cow::kSoundVariant,   ed::serializer::kCowSoundVariant, reg::cow_sound_variant::kClassic,
-                    reg::cow_variant::kNames, reg::cow_sound_variant::kNames};
+            return {ed::cow::kVariant,         ed::serializer::kCowVariant,      reg::cow_variant::kTemperate,
+                    ed::cow::kSoundVariant,    ed::serializer::kCowSoundVariant, reg::cow_sound_variant::kClassic,
+                    reg::cow_variant::names(), reg::cow_sound_variant::names()};
         case et::kPig:
-            return {ed::pig::kVariant,        ed::serializer::kPigVariant,      reg::pig_variant::kTemperate,
-                    ed::pig::kSoundVariant,   ed::serializer::kPigSoundVariant, reg::pig_sound_variant::kClassic,
-                    reg::pig_variant::kNames, reg::pig_sound_variant::kNames};
+            return {ed::pig::kVariant,         ed::serializer::kPigVariant,      reg::pig_variant::kTemperate,
+                    ed::pig::kSoundVariant,    ed::serializer::kPigSoundVariant, reg::pig_sound_variant::kClassic,
+                    reg::pig_variant::names(), reg::pig_sound_variant::names()};
         case et::kChicken:
-            return {ed::chicken::kVariant,        ed::serializer::kChickenVariant,      reg::chicken_variant::kTemperate,
-                    ed::chicken::kSoundVariant,   ed::serializer::kChickenSoundVariant, reg::chicken_sound_variant::kClassic,
-                    reg::chicken_variant::kNames, reg::chicken_sound_variant::kNames};
+            return {ed::chicken::kVariant,         ed::serializer::kChickenVariant,      reg::chicken_variant::kTemperate,
+                    ed::chicken::kSoundVariant,    ed::serializer::kChickenSoundVariant, reg::chicken_sound_variant::kClassic,
+                    reg::chicken_variant::names(), reg::chicken_sound_variant::names()};
         case et::kMooshroom:  // (an int, by MushroomCow.Variant's id: RED is what one is made as)
             return {ed::mushroom_cow::kType, ed::serializer::kInt, kMooshroomRed, kNoData, 0, 0, kMooshroomNames, {}};
         case et::kFrog:
@@ -53,16 +53,16 @@ constexpr Variants variants_of(u32 type) {
                     kNoData,
                     0,
                     0,
-                    reg::frog_variant::kNames,
+                    reg::frog_variant::names(),
                     {}};
         case et::kCat:
-            return {ed::cat::kVariant,        ed::serializer::kCatVariant,      reg::cat_variant::kBlack,
-                    ed::cat::kSoundVariant,   ed::serializer::kCatSoundVariant, reg::cat_sound_variant::kClassic,
-                    reg::cat_variant::kNames, reg::cat_sound_variant::kNames};
+            return {ed::cat::kVariant,         ed::serializer::kCatVariant,      reg::cat_variant::kBlack,
+                    ed::cat::kSoundVariant,    ed::serializer::kCatSoundVariant, reg::cat_sound_variant::kClassic,
+                    reg::cat_variant::names(), reg::cat_sound_variant::names()};
         case et::kWolf:
-            return {ed::wolf::kVariant,        ed::serializer::kWolfVariant,      reg::wolf_variant::kPale,
-                    ed::wolf::kSoundVariant,   ed::serializer::kWolfSoundVariant, reg::wolf_sound_variant::kClassic,
-                    reg::wolf_variant::kNames, reg::wolf_sound_variant::kNames};
+            return {ed::wolf::kVariant,         ed::serializer::kWolfVariant,      reg::wolf_variant::kPale,
+                    ed::wolf::kSoundVariant,    ed::serializer::kWolfSoundVariant, reg::wolf_sound_variant::kClassic,
+                    reg::wolf_variant::names(), reg::wolf_sound_variant::names()};
         case et::kZombieNautilus:
             return {ed::zombie_nautilus::kVariant,
                     ed::serializer::kZombieNautilusVariant,
@@ -70,7 +70,7 @@ constexpr Variants variants_of(u32 type) {
                     kNoData,
                     0,
                     0,
-                    reg::zombie_nautilus_variant::kNames,
+                    reg::zombie_nautilus_variant::names(),
                     {}};
         default: return {};
     }
