@@ -10,7 +10,6 @@
 #include "server/packs/own.hpp"
 #include "server/packs/resources.hpp"
 #include "world/block.hpp"
-#include "worldgen/structure.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_BLOCK_DATA_HPP
@@ -209,12 +208,15 @@ const Numbers::Of& Numbers::of(std::string_view registry) const {
     const auto listed = [&](const auto& names) {
         each(static_cast<u32>(std::size(names)), [&](u32 i) { return std::string_view(names[i]); });
     };
-    const reg::Registry* r = reg::registry_named(registry);
-    // (Of one that no client is told of, and whose files this server does not take yet, the registry has no names: what the
-    // program has of it is asked.)
-    if (r && !r->names) r = nullptr;
-    if (r) {
-        each(static_cast<u32>(r->all().size()), [&](u32 i) { return r->names[i]; });
+    const reg::Registry* const r = reg::registry_named(registry);
+    if (r && r->names) {
+        each(r->count, [&](u32 i) { return r->names[i]; });
+    } else if (r) {
+        // (No client is told of it, and no pack is on or nobody takes what they add: the names are those of the jar's files,
+        // which lie in the order of their numbers.)
+        if (!jar_) jar_ = std::make_shared<const OwnPack>();
+        if (const u32 kind = jar_->kind_of(folder_of(*r)); kind != OwnPack::kNone) listed(jar_->kinds()[kind].names);
+        DCHECK(made->names_.size() == r->count);
     } else if (registry == "block") {
         each(gen::state::kBlockCount, [](u32 i) { return world::block_name(i); });
     } else if (registry == "item") {
@@ -247,14 +249,6 @@ const Numbers::Of& Numbers::of(std::string_view registry) const {
         each(gen::attribute::kCount, [](u32 i) { return std::string_view(gen::attribute::kInfo[i].name); });
     } else if (registry == "data_component_type") {
         listed(gen::component::kNames);
-    } else if (registry == "worldgen/structure") {
-        static const std::vector<std::string> kInFull = [] {
-            std::vector<std::string> out;
-            for (u32 i = 0; i < worldgen::structure_count(); ++i)
-                out.push_back("minecraft:" + std::string(worldgen::structure_name(i)));
-            return out;
-        }();
-        listed(kInFull);
     }
     for (u32 i = 0; i < made->names_.size(); ++i) {
         if (made->names_[i].empty()) continue;

@@ -72,11 +72,11 @@ struct Jar {
         only[0].id = server::packs::kVanilla, only[0].source = server::packs::Pack::kBuiltIn;
         return only;
     }
-    // (Of the registries that no client is told of the names are the files' alone: while this is there they have them.)
+    // (The registries as the server has them: numbers for what a pack brings where somebody reads its kind.)
     explicit Jar(std::vector<server::packs::Pack> packs) : files(std::move(packs)) {
         server::packs::KeptNumbers none;
         std::string err;
-        EXPECT_TRUE(server::packs::make_numbers(&files, none, nullptr, names_, err)) << err;
+        EXPECT_TRUE(server::packs::make_numbers(&files, none, &server::packs::takes_entries, names_, err)) << err;
         named_.apply(names_.patches());
     }
 
