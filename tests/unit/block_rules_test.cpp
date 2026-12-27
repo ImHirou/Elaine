@@ -2,6 +2,9 @@
 // Where a block can stay (src/world/stay.hpp) and what becomes of it beside another (src/worldgen/shape.hpp, shape_rules.hpp),
 // each held to the method itself - BlockState.canSurvive, BlockState.updateShape of the 26.3 jar - for some states of every block
 // there is, in worlds drawn at random (tools/mcgen/extract/WorldgenBlocks.java, which says how the file lies).
+//
+// What such a world cannot tell is left out there: what lava becomes, which asks how fast it flows; an attached stem, which looks
+// its fruit up in the registries; and a nether portal, which looks for its frame (world/portal_shape.hpp: the game's as well).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -117,6 +120,11 @@ TEST(BlockRules, EveryBlockStaysAndTakesShapeAsVanillas) {
             level.at(0, 0, 0) = static_cast<u16>(id);
             const u16 beside = level.block(world::kStepX[direction], world::kStepY[direction], world::kStepZ[direction]);
             const u16 made = worldgen::update_shape(level, static_cast<u16>(id), 0, 0, 0, direction, beside);
+            // (BeehiveBlock: beside a fire it reaches for its block entity, to let the bees out. Of the block nothing changes,
+            // and here there is nobody in it: a chunk in the making keeps its hives as they were placed.)
+            if (info.kind == proto::gen::block_kind::kBeehive &&
+                world::block_info_of(beside).kind == proto::gen::block_kind::kFire)
+                level.reset_countdown(0, 0, 0);
             std::ranges::sort(level.ticks);
             level.ticks.erase(std::unique(level.ticks.begin(), level.ticks.end()), level.ticks.end());
             EXPECT_FALSE(level.elsewhere) << name;
@@ -132,8 +140,8 @@ TEST(BlockRules, EveryBlockStaysAndTakesShapeAsVanillas) {
     EXPECT_GT(stayed, 10000u);
     EXPECT_GT(went, 10000u);
     EXPECT_GT(shaped, 3000u);
-    RecordProperty("not_said_whether_it_stays", static_cast<int>(not_said[0]));
-    RecordProperty("not_said_what_it_becomes", static_cast<int>(not_said[1]));
+    EXPECT_EQ(not_said[0], 0u);
+    EXPECT_EQ(not_said[1], 18u);
 }
 
 #endif

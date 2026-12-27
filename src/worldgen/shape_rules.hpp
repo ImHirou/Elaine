@@ -217,12 +217,14 @@ NOINLINE u16 shape_by_rule(Level& level, u16 of, i32 x, i32 y, i32 z, u32 direct
         case block_kind::kScaffolding:  // ScaffoldingBlock
             water(), tick();
             return of;
-        case block_kind::kBubbleColumn:  // BubbleColumnBlock
+        case block_kind::kBubbleColumn: {  // BubbleColumnBlock, with canOccupy of what is over it: a source of what bubbles rise
+                                           // in
             level.schedule_tick(x, y, z, world::fluid::kWater, true);
-            if (!stays() || direction == world::kDown ||
-                (direction == world::kUp && world::block_of(neighbour) != block && state_in(ft::kSetBubbleColumnIn, neighbour)))
-                tick();
+            const bool rises =
+                world::block_info_of(neighbour).kind == block_kind::kLiquid && state_in(ft::kSetBubbleColumnIn, neighbour);
+            if (!stays() || direction == world::kDown || (direction == world::kUp && rises)) tick();
             return of;
+        }
         case block_kind::kObserver:  // ObserverBlock.startSignal: "if (!ticks.getBlockTicks().hasScheduledTick(pos, this))"
             if (world::stay::kFacingOfSix[(state - info.first_state) / props::observer::kFacingStride] == direction &&
                 !shapes::flag(state, info, props::observer::kPoweredStride) && !level.has_block_tick(x, y, z, block))
