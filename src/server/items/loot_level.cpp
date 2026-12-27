@@ -579,7 +579,7 @@ bool Game::Tables::Level::component_of(u32 who, u32 type, base::ByteBuf& value) 
 struct Game::Tables::Asked::Source : OneKept<Game::Tables::Asked::Source> {
     Game& g;
     enum By : u8 { kLevel, kSequence, kSeed } by = kLevel;
-    Shared::Taken taken;  // kSequence: as it was when it was taken out
+    Shared::Taken taken;            // kSequence: as it was when it was taken out
     Shared::Taken* lent = nullptr;  // ...by somebody who draws more than once and puts it back
     worldgen::XoroshiroRandom sequence{1, 1};
     worldgen::LegacyRandom seeded{0};
