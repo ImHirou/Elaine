@@ -37,10 +37,10 @@ i32 between(std::mt19937& random, i32 low, i32 high) { return std::uniform_int_d
 // (A nought is a nought: which sign it has is where the two ways may differ, and nothing asks.)
 u32 bits(float v) { return std::bit_cast<u32>(v == 0.0f ? 0.0f : v); }
 
-// Every noise there is, by one number: the registry's, and behind them old_blended_noise's three.
-const Noise& sampled(const Noises& noises, u32 id) {
-    return noises.sampled(id < wg::noise::kCount ? id : wg::kBlendedNoise + id - wg::noise::kCount);
-}
+// Every noise there is, one after the other - the registry's, and behind them old_blended_noise's three -, by the number that a
+// node of the density program has for it.
+constexpr u32 kEveryNoise = wg::noise::kCount + 3;
+u32 number_of(u32 i) { return i < wg::noise::kCount ? i : wg::kBlendedNoise + i - wg::noise::kCount; }
 
 TEST(WorldgenWays, EightPointsOfANoiseAreEachWhatItIsAlone) {
     const Noises noises(kSeed);
@@ -66,8 +66,8 @@ TEST(WorldgenWays, WhatIsWantedOfAColumnOfNoiseIsWhatAVolumeHasThere) {
     const Noises noises(kSeed);
     std::mt19937 random(2);
     for (u32 round = 0; round < 400; ++round) {
-        const u32 id = static_cast<u32>(between(random, 0, static_cast<i32>(wg::noise::kCount) + 2));
-        const Noise& noise = sampled(noises, id);
+        const u32 id = number_of(static_cast<u32>(between(random, 0, static_cast<i32>(kEveryNoise) - 1)));
+        const Noise& noise = noises.sampled(id);
         if (noise.count == 0) continue;
         static constexpr i32 kSteps[] = {1, 2, 4, 8};
         const i32 step_xz = kSteps[between(random, 0, 3)], step_y = kSteps[between(random, 0, 3)];
@@ -330,8 +330,9 @@ TEST(WorldgenWays, NoNoiseComesToMoreThanItCan) {
     for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
         const NoiseWorld world(kSeed, preset);
         u32 smeared = 0;
-        for (u32 id = 0; id < wg::noise::kCount + 3; ++id) {
-            const Noise& noise = sampled(world.noises(), id);
+        for (u32 n = 0; n < kEveryNoise; ++n) {
+            const u32 id = number_of(n);
+            const Noise& noise = world.noises().sampled(id);
             double most = 0.0, amplitudes = 0.0;
             for (u32 i = 0; i < noise.count; ++i) {
                 const Layer& layer = noise.layers[i];

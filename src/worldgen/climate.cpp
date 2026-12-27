@@ -310,10 +310,10 @@ std::shared_ptr<const ClimateIndex> make_climate_index(u32 root) {
     return std::make_shared<const ClimateIndex>(static_cast<i32>(root));
 }
 
-bool climate_is_indexed(const Generation& of) { return of.climate->whole(); }
+bool climate_is_indexed(const Generation& of) { return of.climate().whole(); }
 
 i32 climate_search(const Generation& of, const ClimateTarget& target, i32 last) {
-    const ClimateIndex& index = *of.climate;
+    const ClimateIndex& index = of.climate();
     if (UNLIKELY(!index.whole())) return climate_search_tree(target, last, of.preset.climate_root);
     ClimateIndex::Near near;
     index.near(target, near);
@@ -489,7 +489,7 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
     Scratch& scratch = sampler.scratch();
     const Scratch::Mark mark = scratch.mark();
     const ColumnsClimate climate(sampler, preset, v);
-    const ClimateIndex& index = *of.climate;
+    const ClimateIndex& index = of.climate();
     const bool by_column = climate.flat && index.whole();
     ClimateIndex::Near near;
     i32 last = kNoLeaf;
@@ -641,7 +641,7 @@ void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_
     Scratch& scratch = sampler.scratch();
     const Scratch::Mark mark = scratch.mark();
     const ColumnsClimate climate(sampler, preset, v);
-    const ClimateIndex& index = *of.climate;
+    const ClimateIndex& index = of.climate();
     const bool by_column = climate.flat && index.whole();
     ClimateIndex::Near near[16];
     if (by_column)

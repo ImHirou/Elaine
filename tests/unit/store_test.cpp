@@ -1179,7 +1179,7 @@ TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
     ASSERT_TRUE(load_chunk(bytes_of_chunk(none.chunk), 4, 4, kOverworld, gen, none_kept, err)) << err;
     EXPECT_EQ(gen.asked, 4u);
     EXPECT_TRUE(none_kept.chunk.boxes_known);
-    // Half a box, a box that ends before it begins, a kind that is none.
+    // Half a box, a box that ends before it begins.
     const auto refused = [&](usize from_the_end, u8 value) {
         std::vector<u8> bad = with;
         bad[bad.size() - from_the_end] = value;
@@ -1187,14 +1187,14 @@ TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
         return !load_chunk(bad, 4, 4, kOverworld, gen, lc, err);
     };
     EXPECT_TRUE(refused(20, 15));   // the part's length: 15 of 16 bytes
-    EXPECT_TRUE(refused(7, 2));     // whole
     EXPECT_TRUE(refused(6, 0x23));  // x: 3 to 2
     EXPECT_TRUE(refused(1, 0x80));  // y1, its high byte
     EXPECT_FALSE(refused(8, 51));
-    // A structure that no pack brings any more, or of a number that was never given: its box is left out, and nothing else is.
-    {
+    // A structure that no pack brings any more, or of a number that was never given - whichever of its two bytes says so -: its
+    // box is left out, and nothing else is.
+    for (const auto& [from_the_end, value] : {std::pair<usize, u8>{8, 52}, {7, 1 << 1}}) {
         std::vector<u8> gone = with;
-        gone[gone.size() - 8] = 52;
+        gone[gone.size() - from_the_end] = value;
         LoadedChunk lc;
         ASSERT_TRUE(load_chunk(gone, 4, 4, kOverworld, gen, lc, err)) << err;
         EXPECT_TRUE(lc.chunk.boxes_known && lc.chunk.dirty);

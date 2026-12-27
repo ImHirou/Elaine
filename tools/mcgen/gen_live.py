@@ -78,7 +78,8 @@ WORLDGEN = {
 }
 LONGER = {"loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
           "spawning::kCosts", "spawning::kEntries", "spawning::kOverrides", "spawning::kPolarBearAlternate", "spawning::kWithoutSieges",
-          "spawning::kReducedWaterAmbient", "spawning::kMoreDrowned", "spawning::kSurfaceSlimes", "spawning::kTropicalFishAnywhere"} | {f"{space}::{name}" for space, names in WORLDGEN.items() for name in names.split()}
+          "spawning::kReducedWaterAmbient", "spawning::kMoreDrowned", "spawning::kSurfaceSlimes", "spawning::kTropicalFishAnywhere"}
+LONGER |= {f"{space}::{name}" for space, names in WORLDGEN.items() for name in names.split()}
 
 # A name for what lies within a table of the program's own - `inline constexpr const T* kX = kXFile + 1;` -, and how many rows that are: it is
 # reached by a base as well, and packs append to it.

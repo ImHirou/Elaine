@@ -44,7 +44,7 @@ using Pos = Region::Pos;
 
 // What a thread places features with, kept from one chunk to the next.
 struct FeatureWork {
-    base::Bits biomes, step;      // those around the chunk, and what they have together of the step at hand (Decorator::decorate)
+    base::Bits biomes, step;      // Decorator::decorate: those around the chunk; what they have together of the step at hand
     std::vector<Pos> waiting;     // FeaturePlacer.positions: what is still to go through a placement...
     std::vector<u16> waiting_at;  // ...and which (modifierIndices)
     std::vector<Pos> made;        // modifiedPositions: what the placement at hand made

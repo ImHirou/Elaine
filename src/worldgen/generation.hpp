@@ -9,7 +9,9 @@
 // whichever run of a test's.
 #pragma once
 
+#include <atomic>
 #include <memory>
+#include <mutex>
 
 #include "base/types.hpp"
 #include "proto/gen/current.hpp"
@@ -28,9 +30,21 @@ struct Generation {
     Generation& operator=(const Generation&) = delete;
 
     const proto::gen::worldgen::Preset& preset;   // proto::gen::worldgen::kPresets[...]
-    std::shared_ptr<const ClimateIndex> climate;  // null: its biomes are no climate's
     std::shared_ptr<const SurfaceRules> surface;  // (each handed over by whoever knows what is in it: make_* below)
     std::shared_ptr<const FlowerNoises> flowers;
+    // Of a preset whose biomes a climate picks. Made as it is first asked for, by whichever thread that is: it is some
+    // milliseconds, which a server need not start with - nor a tick stand still for, where a flat world has a tree grow by this.
+    const ClimateIndex& climate() const {
+        const ClimateIndex* const made = climate_.load(std::memory_order_acquire);
+        return LIKELY(made != nullptr) ? *made : first_climate();
+    }
+
+  private:
+    const ClimateIndex& first_climate() const;
+
+    mutable std::once_flag once_;
+    mutable std::shared_ptr<const ClimateIndex> held_;
+    mutable std::atomic<const ClimateIndex*> climate_{nullptr};  // held_, once it is whole
 };
 
 std::shared_ptr<const ClimateIndex> make_climate_index(u32 root);

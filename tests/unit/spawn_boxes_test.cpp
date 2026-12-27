@@ -377,7 +377,7 @@ TEST(SpawnBoxesOf, AChunkAreCutToItAndKeptOnce) {
     const Box around{-40, 40, 40, 0, 80, 80};
     add_spawn_boxes(fortress, std::vector<Box>{corridor}, around, -2, 3, out);
     ASSERT_EQ(out.size(), 2u);
-    EXPECT_EQ(out[0].whole, 0);
+    EXPECT_FALSE(out[0].whole());
     EXPECT_EQ(out[1], (world::StructureBox{fortress, 1, 0 | 15 << 4, 0 | 15 << 4, 40, 80}));
     // StructureStart.getBoundingBox: twelve blocks more each way where the ground gives way (an outpost, an ancient city).
     const std::vector<Box> two{{0, 60, 0, 5, 70, 5}, {4, 62, 4, 9, 75, 20}};
