@@ -323,6 +323,17 @@ class Maker {
     i32 named_ = 0;
 };
 
+// A world of one function: how dense it is, and where its ground lies.
+std::string of_density(const std::string& density, const std::string& level) {
+    return R"({"settings":{"noise":{"min_y":0,"height":48},"default_block":"stone","default_fluid":"water","noise_router":)"
+           R"({"temperature":)" +
+           level + R"(,"vegetation":0,"continents":0,"erosion":0,"depth":0,"ridges":0,"chunk_surface_level":)" + level +
+           R"(,"final_density":)" + density +
+           R"(},"material_rule":{"type":"block","result_state":"stone"},"spawn_target":[],"sea_level":0,)"
+           R"("disable_mob_generation":false,"legacy_random_source":false},"biome_source":)" +
+           kOverworldsBiomes + "}";
+}
+
 u32 asked_for(const char* name, u32 otherwise) {
     const char* const text = std::getenv(name);
     return text ? static_cast<u32>(std::strtoul(text, nullptr, 10)) : otherwise;
@@ -389,6 +400,89 @@ TEST_F(PackNumbers, AWorldOfWhateverFunctionsIsTheSameMadeQuickly) {
                     listed(plain).c_str());
 }
 
+// What comes of whatever functions lies within what was said of them (worldgen/bounds.hpp), and is one number whoever asks for it
+// where that was said: the quick ways leave out what by a bound cannot matter, and ask where they please.
+TEST_F(PackNumbers, WhateverFunctionsComeToIsWithinWhatWasSaidOfThem) {
+    constexpr u32 kAtOnce = 40;
+    // (Of which it was said wrong once: two places further apart than an int is wide; a right side that is no number, where over
+    // a volume the left one stays; more multiples than an int has.)
+    static constexpr const char* kOdd[] = {
+        R"({"type":"gradient","axis":"y","from_coordinate":-2147483648,"to_coordinate":2147483647,"from_value":1,"to_value":-1})",
+        R"({"type":"max","left":{"type":"noise","noise":"surface","xz_scale":1,"y_scale":1},"right":{"type":"sqrt","input":)"
+        R"({"type":"noise","noise":"cave_entrance","xz_scale":1,"y_scale":1}}})",
+        R"({"type":"min","left":{"type":"noise","noise":"surface","xz_scale":1,"y_scale":1},"right":{"type":"negate","input":)"
+        R"({"type":"sqrt","input":{"type":"noise","noise":"cave_entrance","xz_scale":1,"y_scale":1}}}})",
+        R"({"type":"round","multiple":0.0000000004,"input":)"
+        R"({"type":"gradient","axis":"y","from_coordinate":-64,"to_coordinate":320,"from_value":0.9,"to_value":1}})"};
+    const u32 wanted = asked_for("GENERATION_FUNCTIONS", kAtOnce), seed = asked_for("GENERATION_SEED", 1);
+    u32 made = 0, asked = 0, said[4] = {};
+    for (u32 round = 0; round * kAtOnce < wanted; ++round) {
+        Maker maker(seed * 7000 + round);
+        put("one", maker.files());
+        Worlds worlds(*this, {"one"});
+        std::vector<std::pair<std::string, u32>> all;
+        for (u32 i = 0; i < kAtOnce; ++i) {
+            const std::string density = i < std::size(kOdd) ? kOdd[i] : maker.function(4);
+            std::string why;
+            if (const u32 preset = worlds.add(of_density(density, density), 0, 64, why); preset != ~0u)
+                all.emplace_back(density, preset);
+        }
+        worlds.put();
+        const worldgen::Program program = worldgen::Program::in_place();
+        std::mt19937 random(seed + round);
+        const auto in = [&](i32 from, i32 to) { return worldgen_twins::between(random, from, to); };
+        for (const auto& [density, preset] : all) {
+            SCOPED_TRACE("round " + std::to_string(round) + ": " + density);
+            ++made;
+            const worldgen::NoiseWorld world(static_cast<i64>(random()), preset);
+            const worldgen::Bounds& bounds = world.noises().bounds();
+            std::vector<bool> known(wg::kNodes.size());
+            std::vector<u32> nodes;
+            const auto reach = [&](auto&& self, u32 node) -> void {
+                if (known[node]) return;
+                known[node] = true;
+                worldgen::each_part(program, node, [&](u32 part) { self(self, part); });
+                // (A surface that is looked for is a layer: it is asked for through the slice over it.)
+                if (wg::kNodes[node].op != wg::Op::kFindTopSurface) nodes.push_back(node);
+            };
+            reach(reach, world.preset().final_density);
+            worldgen::Sampler fresh(world.noises()), used(world.noises()), alone(world.noises(), false);
+            const auto bits = [](float v) { return std::isnan(v) ? 0x7FC00000u : std::bit_cast<u32>(v == 0.0f ? 0.0f : v); };
+            for (const u32 node : nodes)
+                for (u32 k = 0; k < 8; ++k) {
+                    const i32 far = k % 2 ? 29'999'000 : 100;
+                    const worldgen::Volume v{in(1, 3),      in(1, 9),      in(1, 3),      in(-far, far), in(-64, 319),
+                                             in(-far, far), 1 << in(0, 2), 1 << in(0, 3), 1 << in(0, 2)};
+                    std::vector<float> first(v.size()), then(v.size());
+                    fresh.reset(), fresh.volume(node, first.data(), v), used.volume(node, then.data(), v);
+                    const i32 ix = in(0, v.size_x - 1), iy = in(0, v.size_y - 1), iz = in(0, v.size_z - 1);
+                    const i32 x = v.block_x(ix), y = v.block_y(iy), z = v.block_z(iz);
+                    const float of_volume = first[v.index(ix, iy, iz)], again = then[v.index(ix, iy, iz)];
+                    const float value = alone.value(node, x, y, z), later = used.value(node, x, y, z);
+                    const worldgen::Bound& bound = bounds[node];
+                    const std::string which = "node " + std::to_string(node) + " of op " +
+                                              std::to_string(static_cast<int>(wg::kNodes[node].op)) + " at " + std::to_string(x) +
+                                              ", " + std::to_string(y) + ", " + std::to_string(z);
+                    for (const float of : {of_volume, value})
+                        ASSERT_TRUE(std::isnan(of) ? bound.nan : bound.may_be(of))
+                            << which << " comes to " << of << ", which was said to lie in " << bound.least << " .. " << bound.most
+                            << (bound.nan ? " or to be none" : "");
+                    if (bounds.same_either_way(node)) ASSERT_EQ(bits(of_volume), bits(value)) << which << ": a volume, a value";
+                    if (bounds.steady(node)) ASSERT_EQ(bits(of_volume), bits(again)) << which << ": of a volume asked for later";
+                    if (bounds.steady_by_value(node))
+                        ASSERT_EQ(bits(value), bits(later)) << which << ": of a place asked for later";
+                    ++asked, said[0] += bound.plain(), said[1] += bounds.same_either_way(node), said[2] += bounds.steady(node),
+                        said[3] += bounds.steady_by_value(node);
+                }
+        }
+    }
+    EXPECT_GE(made * 2, wanted);
+    for (const u32 of : said) EXPECT_GE(of * 3, asked);  // (else it would say little)
+    if (std::getenv("GENERATION_FUNCTIONS"))
+        std::printf("%u functions, asked %u times; plain %u, the same either way %u, steady %u and by value %u\n", made, asked,
+                    said[0], said[1], said[2], said[3]);
+}
+
 // As deep as may be (worldgen::Functions::kMostDeep): the stack of a thread has to hold it, whichever way it is asked and whoever
 // goes through it as the server starts.
 TEST_F(PackNumbers, AFunctionAsDeepAsMayBeIsMade) {
@@ -423,14 +517,7 @@ TEST_F(PackNumbers, AFunctionAsDeepAsMayBeIsMade) {
         const std::string density =
             by_cells ? R"({"type":"interpolated","cell_size_xz":4,"cell_size_y":8,"input":)" + last + "}" : last;
         std::string why;
-        presets.push_back(worlds.add(
-            R"({"settings":{"noise":{"min_y":0,"height":48},"default_block":"stone","default_fluid":"water","noise_router":)"
-            R"({"temperature":)" +
-                last + R"(,"vegetation":0,"continents":0,"erosion":0,"depth":0,"ridges":0,"chunk_surface_level":)" + last +
-                R"(,"final_density":)" + density +
-                R"(},"material_rule":{"type":"block","result_state":"stone"},"spawn_target":[],"sea_level":0,)" +
-                R"("disable_mob_generation":false,"legacy_random_source":false},"biome_source":)" + kOverworldsBiomes + "}",
-            0, 48, why));
+        presets.push_back(worlds.add(of_density(density, last), 0, 48, why));
         ASSERT_NE(presets.back(), ~0u) << why;
     }
     worlds.put();
