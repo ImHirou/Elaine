@@ -16,7 +16,7 @@ and any work based on it.
 declarations that Elaine exposes to programs it loads at run time, for the
 purpose of being extended by them, and documents as its plugin interface.
 
-  An "Independent Plugin" is a program, such as a Lua script, that
+  An "Independent Plugin" is a program, such as a WebAssembly module, that
 
     a) Elaine loads at run time;
     b) interacts with Elaine only through the Plugin Interface; and
