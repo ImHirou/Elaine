@@ -1744,7 +1744,7 @@ void Game::leave_maps(u32 pi, bool crossing) {
 // ItemTags.MAP_INVISIBILITY_EQUIPMENT on any slot that is no hand.
 bool Game::hides_from_maps(u32 pi) const {
     const gen::loot::ItemSet& hiding = gen::loot::kItemSets[gen::loot::kHidesFromMaps];
-    const u16* const first = gen::loot::kSetItems + hiding.first;
+    const u16* const first = gen::loot::kSetItems.data() + hiding.first;
     for (const u32 slot : {inv::kFeet, inv::kLegs, inv::kChest, inv::kHead, inv::kBody, inv::kSaddle}) {
         const ItemStack& worn = players_[pi].menu.inv.items[slot];
         if (!worn.empty() && std::binary_search(first, first + hiding.n, static_cast<u16>(worn.item()))) return true;

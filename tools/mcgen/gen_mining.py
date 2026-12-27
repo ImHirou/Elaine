@@ -1484,7 +1484,8 @@ struct Table {
     unsigned char npools, nfuncs;
 };
 struct ItemSet {
-    unsigned short first, n;  // of kSetItems, sorted
+    unsigned first;  // of kSetItems, sorted
+    unsigned short n;
 };
 struct Enchanted {
     unsigned short enchantment, min;
@@ -1515,10 +1516,10 @@ struct Map {
 // put on (kItemSets) and those a table offers it for (`primary`; kNone: the same), and the enchantments it does
 // not go with (kItemSets, of enchantments; kNone: none).
 struct Enchantment {
-    unsigned char weight, max_level;
-    short min_base, min_per, max_base, max_per;
+    unsigned short weight, max_level;
+    int min_base, min_per, max_base, max_per;
     unsigned short supported, primary, exclusive;
-    unsigned char anvil_cost;  // what a level of it costs on an anvil (AnvilMenu.createResult)
+    int anvil_cost;  // what a level of it costs on an anvil (AnvilMenu.createResult)
 };
 // A table that something names - that fills a container, that dresses a mob - by its name.
 struct Chest {

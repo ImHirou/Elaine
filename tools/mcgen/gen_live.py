@@ -7,6 +7,8 @@ makes of those that are listed here what can be changed:
   BASES   tables by the number of an entry of a registry that packs add to. The array goes into a namespace `jar` where it stood, and
           `kX` is a base::Rows<T>: where the rows are and how many - the jar's, until somebody has made more of them (base::LiveRows).
           What a constant expression is made of asks `jar::kX`.
+  LONGER  the same of a table that goes by no such number, but that rows of those point into: a list of sets, and what is in them. Packs
+          append to it.
 
 What the headers declare so is defined once, in live_tables.inc, for proto/live.cpp."""
 import re
@@ -41,6 +43,8 @@ BASES: dict[str, tuple[str, int, int]] = {
     "trials::kConfigs": ("trial_spawner", 1, 0),
 }
 
+LONGER = {"loot::kItemSets", "loot::kSetItems"}
+
 ARRAY = re.compile(r"inline constexpr ([\w:]+(?: [\w:]+)*) (k\w+)((?:\[[^\]]*\])+) = \{")
 NAMESPACE = re.compile(r"namespace ([\w:]+) \{")
 
@@ -66,16 +70,16 @@ class Live:
             space = "::".join(n for n in open_ if n)
             m = ARRAY.match(line)
             table = f"{space}::{m.group(2)}".removeprefix("proto::gen::") if m else ""
-            if table in BASES:
+            if table in BASES or table in LONGER:
                 body = [line]
                 while not code(body[-1]).endswith("};"):
                     body.append(lines[i])
                     i += 1
-                registry, each, ahead = BASES[table]
+                registry, each, ahead = BASES.get(table, ("", 1, 0))
                 rows = f"base::Rows<{m.group(1)}{re.sub(r'^.[^]]*.', '', m.group(3))}>"  # (`short kX[43][2]`: rows of short[2])
                 many = {1: "a row", 2: "two rows"}[each] + " an entry" + (f", behind {ahead} of none" if ahead else "")
-                out += ["namespace jar {", *body, "}  // namespace jar",
-                        f"extern constinit {rows} {m.group(2)};  // by minecraft:{registry}: {many}"]
+                by = f"by minecraft:{registry}: {many}" if registry else "a data pack may append to it"
+                out += ["namespace jar {", *body, "}  // namespace jar", f"extern constinit {rows} {m.group(2)};  // {by}"]
                 self.found[table] = (name, f"namespace {space} {{\nLIVE_TABLE constinit {rows} {m.group(2)}{{jar::{m.group(2)}}};\n}}\n")
                 bases = True
                 continue
@@ -92,7 +96,7 @@ class Live:
 
     def definitions(self, head: str, ns_ident) -> dict[str, str]:
         """live_tables.inc, and live_by_entry.inc: how many rows each has to have."""
-        if missing := sorted(set(BASES) - set(self.found)):
+        if missing := sorted((set(BASES) | LONGER) - set(self.found)):
             raise SystemExit(f"mcgen: gen_live names tables that no header has: {', '.join(missing)}")
         head = head.replace("#pragma once\n", "")
         tables = [head, "// What the headers declare and a data pack may change (tools/mcgen/gen_live.py): for proto/live.cpp.\n"]

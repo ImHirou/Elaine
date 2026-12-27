@@ -53,12 +53,21 @@ class Record {
     // Codec.FLOAT, Codec.floatRange(least, most)
     float number(std::string_view key, float least = -kMostFloat, float most = kMostFloat);
     float number_or(std::string_view key, float otherwise, float least = -kMostFloat, float most = kMostFloat);
+    // MinMaxBounds.Doubles.CODEC: a number, or {min, max}, of which either may be left out - then there is no end on that side.
+    struct Range {
+        double min = -std::numeric_limits<double>::infinity(), max = std::numeric_limits<double>::infinity();
+    };
+    Range range(std::string_view key);
     // Codec.BOOL
     bool flag(std::string_view key);
     bool flag_or(std::string_view key, bool otherwise);
     // Codec.STRING
     std::string text(std::string_view key);
     std::string text_or(std::string_view key, std::string_view otherwise);
+    // ComponentSerialization.CODEC: a text, whatever may be shown to a client, as the tag that vanilla writes for it. (Whoever
+    // has no use for it asks whether it is one.)
+    std::vector<u8> shown_text(std::string_view key);
+    std::vector<u8> shown_text_or_none(std::string_view key);
     // Identifier.CODEC: in full, "minecraft:stone" for "stone".
     std::string id(std::string_view key);
     std::string id_or(std::string_view key, std::string_view otherwise);

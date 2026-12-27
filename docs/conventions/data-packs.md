@@ -20,8 +20,10 @@ their tags, loot tables and what they are made of (predicates, item modifiers, s
 | `src/server/packs/templates.*` | Where the templates of `structure/` lie; read by whoever keeps them (`server/templates.hpp`, `game-tests.md`) |
 | `src/server/packs/numbers.*`, `src/proto/registries.*` | Which number everything has that packs bring; the registries of this run ("Numbers") |
 | `src/server/packs/once.hpp` | `packs::Once`, WorldInfo's: what the server's tables are with what is read once |
+| `src/server/packs/told.*` | `packs::Told`: what a client is told of the entries that packs bring ("What a client is told") |
 | `src/base/live.*`, `rows.hpp` | Tables of the program that may come to say something else ("Four ways to keep a table") |
 | `src/proto/tags.*` | `proto::Tags`: the tags of every registry by their names, and the packet of them |
+| `src/proto/static_data.*` | What a client is sent as it is configured, made of the program's and of what packs brought: `build_config_burst` |
 | `src/server/packs/allowance.hpp` | `Allowance`: what one reading may cost, in bytes read, bytes kept and steps of work; asked in every loop whose length a pack decides |
 | `src/server/packs/reader.*` | `read_library`: what the start and every `/reload` make of a `Resources` |
 | `src/server/packs/start.*` | The start: `find_packs`, then `read_packs`, both ahead of the world |
@@ -72,7 +74,7 @@ Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs 
 
 - **Once**: `RegistryDataLoader.WORLD_REGISTRIES` and `DIMENSION_REGISTRIES` - what a world is made of and what a client is told of as it logs in: biomes and what makes them,
   dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. What the readers make of it is `WorldInfo`'s to keep, for as long as the server runs (`WorldInfo::once`).
-  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`).
+  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`), paintings, what a wolf is one of, and enchantments - these but for what they do (`effects`): one that a pack brings goes on a stack, is offered and shown, and does nothing yet, and the log says how many there are.
 - **With the start and with every `/reload`**: `ReloadableServerRegistries.RELOADABLE_REGISTRIES` (loot tables, predicates, item modifiers, number providers, slot sources, advancements, recipes), the functions, the
   tags of every registry, the templates. The place is `read_library`; what it makes is the `Library`.
 
@@ -98,7 +100,7 @@ void read_songs(const Reading& r, Once& out) {
         song.sound("sound_event");                             // by its name, or written out: how a pack has a sound of its own
         const float seconds = song.number("length_in_seconds", kAboveNought);
         const i32 signal = song.whole("comparator_output", 0, 15);
-        if (!is_text(song.tag("description"))) song.no("No key description, or it is no text");
+        song.shown_text("description");                        // every field the codec has, those too that nothing here uses
         if (!song.good()) return false;
         rows[songs.find(e.id)] = {ticks(seconds), static_cast<u8>(signal)};
         return true;
@@ -293,7 +295,15 @@ at, and the reading ends within a line or a file.
 
 ## What a client is told
 
-Vanilla tells every client everything with every reload (`PlayerList.reloadResources`): its advancements anew, all tags, what its screens ask about recipes, its recipe book. **Here a client is told what is another than it
+**As it is configured, of the registries** (`RegistryDataLoader.SYNCHRONIZED_REGISTRIES`, thirty-two of them): a packet for each, with its entries in the order of their numbers, which is where a client has its numbers from. A client has the jar's in its own copy of the game (`select_known_packs`: whoever has not is not let
+in) and is told their names; what a pack has brought, or has put in the place of one of the jar's, it is told whole. `proto::build_config_burst` makes the bytes once, as the server starts, and every client is sent the same.
+
+- **What it is told is the file's own JSON as a tag** (`packs::Told`), and no reader has anything to do for it: `Reading::each` hands on what a reader has read and found right. So a reader reads all of a file, those fields too that this server has no use for: **an entry that a client cannot read throws out everybody who joins.**
+- What the codec that a client is told by does not have - `NETWORK_CODEC` beside `DIRECT_CODEC`: the `spawn_conditions` of a variant - is left out: `kServersOwn` in `told.cpp`. Whoever makes a kind readable that has the two enters the difference there. It is a matter of bytes, for a client passes over a field it does not know.
+- One of the jar's that a filter took is told of by its name all the same, or all numbers behind it would be others. One whose file is wrong is told of as of the first of the jar's in its registry, by its own identifier and without what that one does: a client may be shown a stack that has it.
+- An entry with no word of what it is cannot be told of, and the server does not start: that is a kind whose reader went past `Reading::each`.
+
+**At a reload**: vanilla tells every client everything with every reload (`PlayerList.reloadResources`): its advancements anew, all tags, what its screens ask about recipes, its recipe book. **Here a client is told what is another than it
 has**: `Library::parts` has of the tags, the recipes and the advancements the version of the library that last changed them, a player what it was last told (`Player::packs_told`, which goes along to another
 dimension), and `Packs::tell_some` tells two players a loop until all have it. Of the three the recipes come from packs so far. A part that is the same object as before is told to nobody (`parts_of`,
 `library.cpp`): whoever reads one of them hands the last one on where what is *sent* of it is the same, whatever the files say, and has `tell` send the library's.

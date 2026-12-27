@@ -158,7 +158,7 @@ void enchant(ItemStack& s, u32 enchantment, i32 level) {
 
 bool in_set(u32 set, u32 what) {
     const rows::ItemSet& of = rows::kItemSets[set];
-    const u16* first = rows::kSetItems + of.first;
+    const u16* first = rows::kSetItems.data() + of.first;
     return std::binary_search(first, first + of.n, static_cast<u16>(what));
 }
 // Enchantment.areCompatible
@@ -288,7 +288,7 @@ struct Run {
             case rows::cond::kMatchTool: {  // ItemPredicate: of these items, with these enchantments
                 if (c.a != rows::kNone) {
                     const rows::ItemSet& set = rows::kItemSets[c.a];
-                    const u16* items = rows::kSetItems + set.first;
+                    const u16* items = rows::kSetItems.data() + set.first;
                     if (!std::binary_search(items, items + set.n, static_cast<u16>(ctx.tool->item()))) return false;
                 }
                 for (u32 i = 0; i < c.n; ++i)
@@ -332,7 +332,7 @@ struct Run {
                     case rows::cond::kEntityVehicle: {
                         const u32 type = c.kind == rows::cond::kEntityType ? who->type : who->vehicle;
                         const rows::ItemSet& set = rows::kItemSets[c.a];
-                        const u16* types = rows::kSetItems + set.first;
+                        const u16* types = rows::kSetItems.data() + set.first;
                         return type <= 0xFFFF && std::binary_search(types, types + set.n, static_cast<u16>(type));
                     }
                     case rows::cond::kEntityFlag: return (c.a == 0 ? who->on_fire : who->baby) == (c.b != 0);

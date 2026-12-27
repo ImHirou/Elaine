@@ -122,3 +122,133 @@ def packs_ground_a_world_keeps_its_numbers_and_is_held_before_it_is_read():
         with open(path, "w") as f:
             json.dump({**plain_world, "format": 2}, f)
         assert "registries" in refused()
+
+
+_GROUND_LOOKS = {"wild": "x:entity/blue", "tame": "x:entity/blue_tame", "angry": "x:entity/blue_angry"}
+GROUND_THREE = {
+    "x/enchantment/haste.json": {
+        "description": {"text": "Haste", "color": "red"}, "supported_items": "#minecraft:swords", "weight": 5, "max_level": 3,
+        "min_cost": {"base": 1, "per_level_above_first": 2}, "max_cost": {"base": 30, "per_level_above_first": 2}, "anvil_cost": 1,
+        "slots": ["mainhand"]},
+    "x/wolf_variant/blue.json": {"assets": _GROUND_LOOKS, "baby_assets": _GROUND_LOOKS, "spawn_conditions": [{"priority": 0}]},
+    "x/painting_variant/wide.json": {"width": 2, "height": 1, "asset_id": "x:wide", "title": "Wide"}}
+
+
+@test()
+def packs_ground_what_a_pack_brings_a_client_is_told_and_what_it_leaves_is_forgotten():
+    """A pack brings an enchantment, a wolf and a picture. A client that joins is told what each of the three is, by the numbers that
+    everything has which it is shown from then on: a sword in the hand and in a chest, one that a stand holds, a wolf, a picture. All of
+    them have it after a restart. Without the pack a client is told what the jar has and nothing else, and what the pack has left is gone,
+    and nothing with it: the sword keeps its other enchantment, the wolf and the picture are the first of their kind - and stay so when the
+    pack is there again. The world has given its numbers for good."""
+    kinds = {"enchantment": ("x:haste", len(ENCHANTMENT)), "wolf_variant": ("x:blue", len(mc.load_registry("wolf_variant"))),
+             "painting_variant": ("x:wide", len(mc.load_registry("painting_variant")))}
+    haste, sharpness = kinds["enchantment"][1], ENCHANTMENT["minecraft:sharpness"]
+    both, bare = {haste: 2, sharpness: 5}, {sharpness: 5}
+    x, y, z = (int(v) for v in SPAWN)
+    chest, stand = (x + 2, y, z), "@e[type=armor_stand,limit=1]"
+
+    with _PacksWorld() as w:
+        def run(brought: bool) -> Client:
+            """A server, and Alice on it, whose client was told of the pack's three, or of none."""
+            c = w.start().client()
+            config = join(c, "Alice")["config"]
+            for kind, (name, number) in kinds.items():
+                names, values = config["registries"]["minecraft:" + kind], config["values"]["minecraft:" + kind]
+                assert len(names) == number + brought and (names[-1] == name) == brought, (kind, names[-3:])
+                assert list(values) == [name] * brought, (kind, values)
+            if brought:
+                told = config["values"]["minecraft:enchantment"]["x:haste"]
+                assert told["description"] == {"text": "Haste", "color": "red"} and told["supported_items"] == "#minecraft:swords", told
+                assert set(config["values"]["minecraft:wolf_variant"]["x:blue"]) == {"assets", "baby_assets"}, config["values"]
+            c.send("player_loaded")
+            settle(c)
+            make_op(w.srv, c, "Alice")
+            return c
+
+        def seen(c: Client, enchanted: dict, wolf: str, picture: str) -> None:
+            """What the world has, and what Alice has."""
+            sword = (I["kDiamondSword"], 1, {"kEnchantments": enchanted})
+            assert c.slots[36] == sword, c.slots[36]
+            click(c, chest, 1, seq=1)
+            collect(c)
+            assert c.window and c.window["slots"][0] == sword, c.window
+            close_window(c)
+            settle(c)
+            worn = [e.equipment for e in of_type(c, "kArmorStand").values()]
+            assert len(worn) == 1 and sword in worn[0].values(), worn
+            assert _entity_tag(c, "@e[type=wolf,limit=1]", "variant") == f'"{wolf}"'
+            assert _entity_tag(c, "@e[type=painting,limit=1]", "variant") == f'"{picture}"'
+
+        def numbers() -> dict:
+            with open(os.path.join(w.path, "world.json")) as f:
+                world = json.load(f)
+            assert world["format"] == 2, world["format"]
+            return world["registries"]
+
+        _ground_pack(w.path, "p", GROUND_THREE)
+        a = run(True)
+        sword = 'diamond_sword[enchantments={"x:haste":2,"sharpness":5}]'
+        run_command(a, "give @s " + sword)
+        setblock(a, chest, "chest")
+        run_command(a, f"item replace block {chest[0]} {chest[1]} {chest[2]} container.0 with {sword}")
+        run_command(a, f'summon armor_stand {x} {y} {z + 3} {{equipment:{{mainhand:{{id:"diamond_sword",components:'
+                       '{enchantments:{"x:haste":2,"sharpness":5}}}}}')
+        run_command(a, f'summon wolf {x - 2} {y} {z} {{variant:"x:blue",NoAI:1b}}')
+        run_command(a, f"fill {x - 2} {y} {z + 6} {x + 2} {y + 3} {z + 6} stone")
+        run_command(a, f'summon painting {x} {y + 1} {z + 5} {{facing:2b,variant:"x:wide"}}')
+        settle(a, ticks=6)
+        seen(a, both, "x:blue", "x:wide")
+        w.stop()
+        given = {"minecraft:" + kind: {"jar": number, "names": [name]} for kind, (name, number) in kinds.items()}
+        assert numbers() == given
+
+        seen(run(True), both, "x:blue", "x:wide")
+        w.stop()
+        shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
+        first = ("minecraft:pale", mc.load_registry("painting_variant")[0])
+        seen(run(False), bare, *first)
+        w.stop()
+        assert numbers() == given
+        _ground_pack(w.path, "p", GROUND_THREE)
+        a = run(True)
+        seen(a, bare, *first)
+        # A client that is told of an enchantment may name it: a creative player's makes its own list of what there is.
+        a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(I["kDiamondSword"], 1, {"kEnchantments": varint(1) + varint(haste) + varint(3)}))
+        settle(a)
+        assert _entity_tag(a, "Alice", 'Inventory[{Slot:1b}].components."minecraft:enchantments"') == '{"x:haste": 3}'
+        w.stop()
+        assert numbers() == given
+
+
+@test()
+def packs_ground_a_mistake_in_a_file_takes_nothing_from_anybody():
+    """Somebody has made a mistake in two files of a pack. The server starts, says which, and has their entries by their numbers: the sword
+    keeps its enchantment and the wolf what it is, though they do nothing, and a client is told of both, for it is shown them. Nobody is
+    given that enchantment. With the files mended all is as it was."""
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", GROUND_THREE)
+        a = _packs_op(w.start())
+        run_command(a, 'give @s diamond_sword[enchantments={"x:haste":2}]')
+        x, y, z = (int(v) for v in SPAWN)
+        run_command(a, f'summon wolf {x - 2} {y} {z} {{variant:"x:blue",NoAI:1b}}')
+        haste = len(ENCHANTMENT)
+        sword = (I["kDiamondSword"], 1, {"kEnchantments": {haste: 2}})
+        for wrong in (True, False):
+            w.stop()
+            _ground_pack(w.path, "p", {**GROUND_THREE, **({"x/enchantment/haste.json": '{"weight": 5,}', "x/wolf_variant/blue.json": {}} if wrong else {})})
+            c = w.start().client()
+            config = join(c, "Alice")["config"]
+            assert config["registries"]["minecraft:enchantment"][haste:] == ["x:haste"], config["registries"]["minecraft:enchantment"][-3:]
+            assert config["registries"]["minecraft:wolf_variant"][-1] == "x:blue"
+            told = config["values"]["minecraft:enchantment"]["x:haste"]["description"]
+            assert told == ("x:haste" if wrong else {"text": "Haste", "color": "red"}), told
+            c.send("player_loaded")
+            settle(c)
+            make_op(w.srv, c, "Alice")
+            assert c.slots[36] == sword, (wrong, c.slots[36])
+            assert _entity_tag(c, "@e[type=wolf,limit=1]", "variant") == '"x:blue"'
+            said = said_one(c, "enchant Alice x:haste")
+            assert ("argument.resource.not_found" in json.dumps(said)) == wrong, said
+            log = w.srv.read_log()
+            assert ("data/x/enchantment/haste.json is left out" in log and "data/x/wolf_variant/blue.json is left out" in log) == wrong, log[-3000:]
