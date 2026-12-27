@@ -35,11 +35,18 @@ def _apacks_said(c: Client, line: str) -> dict:
     return answer
 
 
+def _apacks_yes(said: dict) -> bool:
+    """What `execute if` answers: that it passed, or how many did - or, as a failure, that it did not."""
+    yes = said.get("translate", "").startswith("commands.execute.conditional.pass")
+    assert yes or said == failure(tr("commands.execute.conditional.fail")), said
+    return yes
+
+
 def _apacks_made(c: Client, name: str, criterion: str | None = None) -> bool:
     """Whether it has made one, asked of the server: of one that nobody is shown its client knows nothing."""
     asks = f"{{{criterion}=true}}" if criterion else "true"
     said = _apacks_said(c, f"execute if entity @s[advancements={{x:{name}={asks}}}]")
-    return said["translate"].startswith("commands.execute.conditional.pass")      # (..._count)
+    return _apacks_yes(said)
 
 
 @test()
@@ -113,8 +120,8 @@ def advancements_pack_what_one_gives(srv: Server):
         "also_eaten": {"display": _apacks_shown("Also eaten", background="x:a"), "criteria": {"a": {"trigger": "minecraft:inventory_changed", "conditions": {
             "items": [{"items": "minecraft:beacon"}]}}}},
     }, {"given": ["scoreboard players add @s n 1", 'tellraw @s "given"', f"execute if entity @s[x={x - 1},y=-70,z={z - 1},dx=2,dy=90,dz=2] run scoreboard players add @s n 10"]},
-        loot_table={"five": {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:coal", "functions": [
-            {"function": "minecraft:set_count", "count": 5}]}]}]}})
+        loot_table={"five": {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:coal", "modifier": {
+            "type": "minecraft:set_count", "count": 5}}]}]}})
     said = _apacks_said_all(a, "advancement grant @s only x:all")
     assert [s if isinstance(s, str) else s["translate"] for s in said] == [
         "chat.type.advancement.task", "commands.advancement.grant.one.to.one.success", "given"], said
@@ -171,7 +178,7 @@ def advancements_pack_rewards_that_award_one_another(srv: Server):
         "dirt": {"criteria": has({"items": "minecraft:dirt"}), "rewards": {"loot": [stack("stone")], "function": "x:dirt"}},
         "stone": {"criteria": has({"items": "minecraft:stone"}), "rewards": {"loot": [stack("dirt")], "function": "x:stone"}}}
     for i in range(34):
-        numbered = {"functions": [{"function": "minecraft:set_custom_data", "tag": {"n": i + 1}}]}
+        numbered = {"modifier": {"type": "minecraft:set_custom_data", "tag": {"n": i + 1}}}
         advancements[f"c{i}"] = {"criteria": has({"items": "minecraft:stick", "predicates": {"minecraft:custom_data": {"n": i}}}),
                                  "rewards": {"loot": [stack("stick", **numbered)], "function": "x:one"}}
     for i, (item, gives) in enumerate((("coal", "flint"), ("flint", "clay_ball"), ("clay_ball", "brick"))):
@@ -185,7 +192,7 @@ def advancements_pack_rewards_that_award_one_another(srv: Server):
     assert _apacks_holds(a) == [] and _packs_score(a, "Alice") == 1100, (_apacks_holds(a), _packs_score(a, "Alice"))
     assert not _apacks_made(a, "dirt") and not _apacks_made(a, "stone")
 
-    run_command(a, "give @s stick[custom_data={n:0}]", ticks=3)
+    run_command(a, "give @s stick[custom_data={n:0b}]", ticks=3)       # (what a file calls 0 is a byte)
     assert _packs_score(a, "Alice") == 1134 and _apacks_made(a, "c33"), _packs_score(a, "Alice")
     assert len([s for s in a.slots if s and s[0] == I["kStick"]]) == 35
     run_command(a, "clear @s")
@@ -272,7 +279,7 @@ def advancements_pack_a_reward_that_takes_its_player_away(srv: Server):
     _apacks_said(a, "advancement grant Bob only x:kept")
     give(b, 41, I["kFlint"])
     _packs_hear(a, b, ticks=10)
-    assert said_one(a, "execute in minecraft:the_nether if entity @a[name=Bob,distance=0..]")["translate"].startswith("commands.execute.conditional.pass")
+    assert _apacks_yes(said_one(a, "execute in minecraft:the_nether if entity @a[name=Bob,distance=0..]"))
     for i in range(6):
         # (One more each time: so that their numbers are others.)
         _ground_pack(srv.world, "mine", _apacks_of("advancement", {f"a{i}": {"criteria": APACKS_NEVER}}))
@@ -285,8 +292,8 @@ def advancements_pack_a_reward_that_takes_its_player_away(srv: Server):
         _packs_until(lambda: "commands.datapack.list.available" in str(a.said(mark)), "the packs were read", a, b)
     _packs_hear(a, b, ticks=5)
     for name in ("kept", "dies", "goes"):
-        assert said_one(a, f"execute if entity @a[name=Bob,advancements={{x:{name}=true}}]")["translate"].startswith("commands.execute.conditional.pass"), name
-    assert said_one(a, "execute if entity @a[name=Bob,advancements={x:stays=true}]")["translate"].endswith("fail")
+        assert _apacks_yes(said_one(a, f"execute if entity @a[name=Bob,advancements={{x:{name}=true}}]")), name
+    assert not _apacks_yes(said_one(a, "execute if entity @a[name=Bob,advancements={x:stays=true}]"))
 
 
 @test()
@@ -317,7 +324,7 @@ def advancements_pack_and_the_recipes_of_packs(srv: Server):
     _packs_hear(a, ticks=2)
     assert "kBedrock" in _asks_makes(a) and made() == ["learnt"], (made(), _asks_makes(a))
     torch = "minecraft:recipes/decorations/torch"
-    assert not a.advancement_done(torch)
+    assert torch not in a.advancements or not a.advancement_done(torch)      # (one that nobody is shown is not told of)
     _pr_give(a, "Alice", "torch")
     _packs_hear(a, ticks=2)
     assert a.advancement_done(torch) and made() == ["learnt", "either"], made()
@@ -351,7 +358,7 @@ def advancements_pack_and_the_recipes_of_packs(srv: Server):
     a.send("chat_command", mc.mc_str("reload"))
     _packs_until(lambda: "commands.reload.failure" in str(a.said(mark)), "the reload failed", a)
     assert "Unknown recipe 'minecraft:stick'" in srv.read_log()
-    assert _apacks_said(a, "recipe give @s stick")["translate"].startswith("commands.recipe.give")
+    assert "commands.recipe.give" in str(_apacks_said(a, "recipe give @s stick"))       # (she knows it: that is a failure, of a recipe there is)
 
 
 @test()
@@ -427,7 +434,8 @@ def advancements_pack_conditions_of_its_own(srv: Server):
         _packs_hear(a, ticks=2)
         assert _apacks_made(a, name), f"{name} after {yes}"
     is_no_then_yes("count", ["give @s coal 6", "give @s stick 20"], ["give @s coal"])
-    is_no_then_yes("data", ["give @s stick[custom_data={k:2}]"], ["give @s stick[custom_data={k:1,m:3}]"])
+    # (A whole number of a file is the smallest tag that holds it - JsonOps over NbtOps: a byte -, and an int is another one.)
+    is_no_then_yes("data", ["give @s stick[custom_data={k:2b}]", "give @s stick[custom_data={k:1}]"], ["give @s stick[custom_data={k:1b,m:3}]"])
     is_no_then_yes("both", ["give @s flint 2"], ["give @s flint"])
     is_no_then_yes("slots", ["clear @s", "give @s ender_pearl 16", "give @s stick 63"], ["give @s stick"])
     is_no_then_yes("score", ["scoreboard players set @s n 4", "give @s stone"], ["scoreboard players set @s n 5", "give @s stone"])
@@ -466,7 +474,7 @@ def advancements_pack_a_reload_keeps_what_was_earned(srv: Server):
         out = []
         for asks in ("x:kept=true", "x:half={p=true}", "x:half=true", "x:more=true", "minecraft:end/root=true"):
             said = _apacks_said(a, f"execute if entity @a[name={name},advancements={{{asks}}}]")
-            out.append(said["translate"].startswith("commands.execute.conditional.pass"))
+            out.append(_apacks_yes(said))
         return out
     assert of("Alice") == of("Bob") == [True, True, False, True, True], (of("Alice"), of("Bob"))
     # Others in front of them, one criterion less, one more.
@@ -486,7 +494,7 @@ def advancements_pack_a_reload_keeps_what_was_earned(srv: Server):
     _ground_read(a, 'datapack disable "file/mine"')
     said = _apacks_said(a, "advancement grant @s only x:kept")
     assert "advancement.advancementNotFound" in str(said), said
-    assert said_one(a, "execute if entity @a[name=Bob,advancements={minecraft:end/root=true}]")["translate"].startswith("commands.execute.conditional.pass")
+    assert _apacks_yes(said_one(a, "execute if entity @a[name=Bob,advancements={minecraft:end/root=true}]"))
     _ground_read(a, 'datapack enable "file/mine"')
     assert of("Bob") == [False, False, False, False, True], of("Bob")
 

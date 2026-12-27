@@ -111,7 +111,7 @@ def gives(p) -> list:
     out = p.steps("apacks_gives")
     a, b = p.a, p.b
     p.console("scoreboard objectives add n dummy")
-    coal = {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:coal", "functions": [{"function": "minecraft:set_count", "count": 5}]}]}]}
+    coal = {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:coal", "modifier": {"type": "minecraft:set_count", "count": 5}}]}]}
     files = {name: {"display": shown(name, background="x:a"), "criteria": NEVER, "rewards": rewards} for name, rewards in {
         "points": {"experience": 30}, "fewer": {"experience": -10}, "stacks": {"loot": ["x:coal", coal]}, "of_the_jars": {"loot": "minecraft:blocks/diamond_block"},
         "recipes": {"recipes": ["minecraft:anvil", "x:nothing", "minecraft:beacon"]}, "runs": {"function": "x:runs"}, "nobodys": {"function": "x:nothing"},
@@ -193,8 +193,8 @@ def asks(p) -> list:
     cases = {
         "a count": (one("inventory_changed", items=[{"items": "minecraft:coal", "count": {"min": 7}}]), ["give @ coal 6", "give @ stick 20"], ["give @ coal"]),
         "a count of anything": (one("inventory_changed", items=[{"count": {"min": 30, "max": 40}}]), ["give @ coal 6", "give @ stick 20"], ["give @ flint 33"]),
-        "data of its own": (one("inventory_changed", items=[{"predicates": {"minecraft:custom_data": {"k": 1}}}]), ["give @ stick[custom_data={k:2}]"],
-                            ["give @ stick[custom_data={k:1,m:3}]"]),
+        "data of its own": (one("inventory_changed", items=[{"predicates": {"minecraft:custom_data": {"k": 1}}}]), ["give @ stick[custom_data={k:1}]"],
+                            ["give @ stick[custom_data={k:1b,m:3}]"]),      # (1 of a file is a byte)
         "a name": (one("inventory_changed", items=[{"components": {"minecraft:custom_name": "Mine"}}]), ["give @ stick[custom_name=Yours]"], ["give @ stick[custom_name=Mine]"]),
         "how many are full": (one("inventory_changed", slots={"full": {"min": 2}}), ["give @ ender_pearl 16", "give @ stick 63"], ["give @ stick"]),
         "how many are empty": (one("inventory_changed", slots={"empty": {"max": 38}}), ["give @ coal", "give @ stick"], ["give @ flint"]),
