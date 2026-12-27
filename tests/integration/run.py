@@ -402,7 +402,7 @@ def join(c: Client, name: str, online: bool = False, view: int = 2, chat: int = 
     out["config"] = c.configure(view_distance=view, chat=chat)
     out["login"] = mc.parse_login(c.expect("login"))
     c.entity_id = out["login"]["entity_id"]
-    c.dimension = out["login"]["dimension"]
+    c.dimension, c.dimension_type = out["login"]["dimension"], out["login"]["dimension_type"]
     r = c.expect("player_abilities")
     out["abilities"] = (r.u8(), r.f32(), r.f32())
     r.done()
@@ -29679,7 +29679,7 @@ def three_dimensions():
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)
-        assert sorted(kept["time"]["games"]) == ["minecraft:the_end", "minecraft:the_nether"], kept["time"]
+        assert sorted(kept["time"]["games"]) == sorted(["minecraft:the_end", "minecraft:the_nether", *MORE_DIMENSIONS]), kept["time"]
         assert kept["time"]["game"] > 0 and all(abs(v - kept["time"]["game"]) <= 2 for v in kept["time"]["games"].values()), kept["time"]
         assert kept["time"]["clocks"][ow]["total_ticks"] >= 1000, kept["time"]
         assert kept["spawn"] == [5, 70, 5] and kept["spawn_dimension"] == "minecraft:the_nether", kept
