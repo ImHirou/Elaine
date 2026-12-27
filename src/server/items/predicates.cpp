@@ -27,6 +27,7 @@
 #include "server/items/slot_source.hpp"
 #include "server/records/stats.hpp"
 #include "text/component.hpp"
+#include "worldgen/structure.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_EFFECTS_HPP
@@ -89,9 +90,13 @@ constexpr Registry kRegistries[] = {
     {"minecraft:block", [](std::string_view n) { return or_none(world::find_block(n)); }},
     {"minecraft:entity_type", [](std::string_view n) { return or_none(world::find_entity_type(n)); }},
     {"minecraft:worldgen/biome", [](std::string_view n) { return or_none(world::find_biome(n)); }},
-    // (By the registry, and not by the rows of world generation: those are in place when all files are read, and a trade that has
-    // a map to a structure of its pack's is one of them.)
-    {kStructureKey, ADDED_TO(worldgen_structure)},
+    // (With packs by the registry, and not by the rows of world generation: those are in place when all files are read, and a
+    // trade that has a map to a structure of its pack's is one of them. Without a pack that registry has no names.)
+    {kStructureKey,
+     [](std::string_view n) {
+         const reg::Registry& all = reg::registries[reg::worldgen_structure::kRegistry];
+         return static_cast<i32>(all.names ? reg::find(all, n) : worldgen::find_structure(n));
+     }},
     {"minecraft:fluid", NAMES(kFluids)},
     {"minecraft:enchantment", ADDED_TO(enchantment)},
     {"minecraft:potion", NAMES(sreg::kPotionNames)},
