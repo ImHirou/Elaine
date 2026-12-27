@@ -103,8 +103,8 @@ if(MC_SANITIZE)
 endif()
 target_include_directories(mc_flags INTERFACE ${CMAKE_SOURCE_DIR}/src)
 
-# Server code is built without exceptions and RTTI (smaller, faster, and LuaJIT unwinding through
-# C++ frames is off the table anyway). Tests keep the defaults because GoogleTest wants them.
+# Server code is built without exceptions and RTTI (smaller, faster; nothing unwinds
+# through a frame of ours). Tests keep the defaults because GoogleTest wants them.
 add_library(mc_core_flags INTERFACE)
 target_compile_options(mc_core_flags INTERFACE -fno-exceptions -fno-rtti)
 
