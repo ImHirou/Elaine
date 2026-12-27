@@ -136,7 +136,7 @@ class Dimension {
     // section, rarely in eight; this is a mask per chunk.
     static constexpr u32 kBlocks = 1, kLarge = 2, kEntityBlocks = 4, kFallBlocks = 8, kFluids = 16, kDanger = 32;
     ALWAYS_INLINE u32 holds(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) const {
-        const i32 s0 = std::max((y0 - min_y_) >> 4, 0), s1 = std::min((y1 - min_y_) >> 4, quick_sections_ - 1);
+        const i32 s0 = std::max((y0 - min_y_) >> 4, 0), s1 = std::min((y1 - min_y_) >> 4, quick_last_);
         if (UNLIKELY(s0 > s1)) return UNLIKELY(tall()) ? holds_tall(x0, y0, z0, x1, y1, z1) : 0;
         const u32 mask = (2u << s1) - (1u << s0);
         u32 out = 0;
@@ -418,10 +418,10 @@ class Dimension {
     i32 threshold_;
     i32 min_y_, max_y_;
     u32 sections_;
-    // What the questions ask that are asked of every block and every entity: of an ordinary dimension its bounds, of a tall one
+    // What the questions ask that are asked of every block and every entity: of an ordinary dimension its end, of a tall one
     // that there is nothing within them - so it leaves by the door of what is outside of a world, and behind that it is asked
     // (holds_tall, set_block_beyond).
-    i32 quick_sections_, quick_max_y_;
+    i32 quick_last_, quick_max_y_;  // the highest section; the highest block
     bool has_sky_;
     Layout layout_;
     Border border_;

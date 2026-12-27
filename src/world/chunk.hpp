@@ -21,7 +21,6 @@ namespace world {
 
 inline constexpr u32 kMaxSections = 24;                     // of an ordinary chunk; a taller one: chunk_ways.hpp
 inline constexpr u32 kMaxLightSections = kMaxSections + 2;  // light also exists one section below and above the world
-inline constexpr u32 kMostSections = 254;                   // DimensionType.Y_SIZE: 4064 blocks
 // ceillog2(height + 1) for every height from 256 to 510: the width vanilla's Heightmap packs with.
 inline constexpr u32 kHeightmapBits = 9;
 inline constexpr u32 kHeightmapWords = words_for(256, kHeightmapBits);  // 37

@@ -125,11 +125,13 @@ constexpr usize kColumnMapMost = 2 + 8 * words_for(256, 12);
 template <class S>
 void classify(const typename S::Chunk& c, bool sky, const typename S::Mask& filter, typename S::Mask& data,
               typename S::Mask& empty) {
+    typename S::Mask written = {}, nought = {};  // (of its own: what is written through a reference is written each time)
     for (u32 li = 0; li < c.light_count; ++li) {
         const LightLayer& l = sky ? c.sky_layer(li) : c.block_layer(li);
         if (!S::has(filter, li) || !l.present()) continue;
-        S::add(l.vanilla_empty() ? empty : data, li);
+        S::add(l.vanilla_empty() ? nought : written, li);
     }
+    data = written, empty = nought;
 }
 
 // Strategy.createForBiomes: one biome is no bits; up to eight are a palette of 1, 2 or 3 bits; more

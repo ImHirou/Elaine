@@ -80,7 +80,7 @@ Dimension::Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 com
       min_y_(dim::kTypes[type_id].min_y),
       max_y_(dim::kTypes[type_id].min_y + dim::kTypes[type_id].height - 1),
       sections_(static_cast<u32>(dim::kTypes[type_id].height) / 16),
-      quick_sections_(tall() ? 0 : static_cast<i32>(sections_)),
+      quick_last_(tall() ? -1 : static_cast<i32>(sections_) - 1),
       quick_max_y_(tall() ? INT32_MIN : max_y_),
       has_sky_(dim::kTypes[type_id].has_skylight),
       layout_{min_y_, min_y_ >> 4, sections_, has_sky_},
