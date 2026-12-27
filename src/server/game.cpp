@@ -236,14 +236,17 @@ static_assert(kOwnDimensions[kOverworldDimension].preset == worldgen::settings::
 
 namespace {
 
-// Whether anything may be made there: all but the void.
-bool has_ground(const WorldInfo& world, const DimensionRow& dim) {
-    return world.has_terrain(dim) || dim.generator == DimensionRow::kFlat || dim.generator == DimensionRow::kDebug;
+// Whether its chunks are made in stages, as far as its row says: not in the void, nor of layers on which its file has nothing
+// grow or stand.
+bool in_stages(const WorldInfo& world, const DimensionRow& dim) {
+    if (dim.generator != DimensionRow::kFlat) return world.has_terrain(dim) || dim.generator == DimensionRow::kDebug;
+    const world::FlatSettings& its = *dim.flat;
+    return its.features || !its.lakes.empty() || !its.own_sets || !its.sets.empty();
 }
 
-// generator_of, where there is anything for it to make: null of the void, and of layers on which nothing grows or stands.
+// generator_of, where there is anything for it to make: null of the void, and of layers alone.
 std::unique_ptr<worldgen::NoiseGenerator> staged_generator(const WorldInfo& world, const DimensionRow& dim) {
-    if (!has_ground(world, dim)) return nullptr;
+    if (!in_stages(world, dim)) return nullptr;
     auto made = generator_of(dim, world.seed, world.structures_of(dim));
     if (made->only_layers()) made.reset();
     return made;
@@ -325,7 +328,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     if (world::GenPipeline* generation = world_.store().generation()) {
         // (All together keep no more than three do, however many a world's data packs bring.)
         u32 made = 0;
-        for (const u32 d : there_) made += has_ground(world, kDimensions[d]) ? 1 : 0;
+        for (const u32 d : there_) made += in_stages(world, kDimensions[d]) ? 1 : 0;
         generation->set_budget((usize{s.generation_cache_mb} << 20) * 3 / std::max(made, 3u));
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
     }
