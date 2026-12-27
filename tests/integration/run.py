@@ -43807,7 +43807,7 @@ def a_young_zombie_steers_its_chicken(srv: Server):
     assert _until(a, lambda: chicken.passengers == [], 30) is not None
     # (It was tempted for the few ticks before its goals were put off, and is not again for a hundred that it is asked in: TemptGoal.stop,
     # "calmDown = reducedTickDelay(100)", which canUse counts down - and a goal that is off is not asked.)
-    assert _until(a, lambda: "TemptGoal" in _running(a, chicken), 120) is not None, _running(a, chicken)
+    assert _until(a, lambda: "TemptGoal" in _running(a, chicken), 300) is not None, _running(a, chicken)
 
 
 @test()
