@@ -6,14 +6,11 @@
 // floating islands.
 #include "generation_script.hpp"
 
-#include "numbers.hpp"
-#include "server/packs/read/carvers.hpp"
-#include "server/packs/read/feature_rows.hpp"
-#include "server/packs/read/readers.hpp"
-#include "server/packs/read/world_rows.hpp"
-#include "worldgen/generation.hpp"
+#include "../worldgen_twins.hpp"
+#include "generation_worlds.hpp"
 
 using namespace pack_numbers;
+using namespace generation_worlds;
 namespace gs = generation_script;
 namespace wg = proto::gen::worldgen;
 
@@ -27,16 +24,6 @@ constexpr u8 kMine[] = {
 };
 constexpr u8 kJar[] = {
 #embed "../data/worldgen_packs_jar.bin"
-};
-
-struct Parsed {
-    yyjson_doc* const doc;
-
-    explicit Parsed(std::string_view text) : doc(yyjson_read(text.data(), text.size(), 0)) { EXPECT_NE(doc, nullptr) << text; }
-    ~Parsed() { yyjson_doc_free(doc); }
-    Parsed(const Parsed&) = delete;
-    Parsed& operator=(const Parsed&) = delete;
-    yyjson_val* root() const { return yyjson_doc_get_root(doc); }
 };
 
 // The pack of ours, as the server has it while it is on: laid out in a folder, and all of its files read.
@@ -58,52 +45,24 @@ struct GenerationPack : PackNumbers {
         }
         put("mine", put_there);
     }
-};
-
-// The worlds of a pack - or of the jar alone -, a preset each and all of their rows in place, as long as this is there.
-struct Worlds {
-    std::unique_ptr<PackNumbers::Run> registries;
-    const Resources all;
-    const Numbers numbers;
-    Problems problems;
-    const Compilation lines;
-    const Reading reading;
-    Once once;
-    Generators& made;
-    base::LiveTables tables;
-
-    Worlds(PackNumbers& of, const Strings& packs)
-        : registries(of.run(packs)),
-          all(of.laid(packs)),
-          problems(all),
-          reading{all, numbers, problems, lines},
-          made(Generators::of(reading, once)) {
-        read_carvers(reading, once), read_biomes(reading, once);
-        for (const auto& w : problems.all()) ADD_FAILURE() << w.folder << " " << w.id << ": " << w.what;
-    }
-    // A preset of the overworld's of the jar's, with what `generator` says instead: {"settings": ..., "biome_source": ...}.
-    // ~0u: there is none, with `why`.
-    u32 add(const std::string& generator, i32 min_y, i32 height, std::string& why) {
-        const Parsed json(generator);
-        wg::Preset preset = wg::jar::kPresets[wg::preset::kOverworld];
-        Record in(reading, json.root(), nbt::Tag{}, why);
-        const u32 settings = made.settings(in, "settings");
-        if (settings == Generators::kNone || !made.sources.source(in, "biome_source", preset) ||
-            !made.preset(settings, min_y, height, preset, why))
-            return ~0u;
-        made.presets.push_back(preset);
-        return static_cast<u32>(made.presets.size() - 1);
-    }
-    void put() {
-        made.put(once.rows);
-        if (once.features) once.features->put(once.rows);
-        if (once.carvers) once.carvers->put(once.rows);
-        if (once.world) once.world->done();
-        tables.apply(once.rows.patches());
+    // How a world of its script is made: a dimension of the pack's, one of the jar's, or some settings with the overworld's
+    // biomes.
+    std::string generator_of(const gs::World& w) {
+        const auto by = [](std::string_view settings, std::string_view source) {
+            return "{\"settings\":\"" + std::string(settings) + "\",\"biome_source\":" + std::string(source) + "}";
+        };
+        if (const std::string_view settings = "settings "; w.name.starts_with(settings))
+            return by(w.name.substr(settings.size()), kOverworldsBiomes);
+        if (w.name == "minecraft:overworld") return by(w.name, kOverworldsBiomes);
+        if (w.name == "minecraft:the_nether") return by("nether", R"({"type":"multi_noise","preset":"nether"})");
+        if (w.name == "minecraft:the_end") return by("end", R"({"type":"the_end"})");
+        const Parsed dimension(files["mine/dimension/" + w.name.substr(5) + ".json"]);
+        char* const text = yyjson_val_write(yyjson_obj_get(dimension.root(), "generator"), 0, nullptr);
+        std::string its = text;
+        std::free(text);
+        return its;
     }
 };
-
-constexpr char kOverworldsBiomes[] = R"("biome_source":{"type":"multi_noise","preset":"overworld"})";
 
 }  // namespace
 
@@ -113,7 +72,9 @@ TEST_F(GenerationPack, EveryFileOfItIsRead) {
     Worlds worlds(*this, {"mine"});
     for (const std::string_view name : {"every", "old", "odd", "bare"}) {
         std::string why;
-        EXPECT_NE(worlds.add("{\"settings\":\"mine:" + std::string(name) + "\"," + kOverworldsBiomes + "}", -64, 384, why), ~0u)
+        EXPECT_NE(worlds.add("{\"settings\":\"mine:" + std::string(name) + "\",\"biome_source\":" + kOverworldsBiomes + "}", -64,
+                             384, why),
+                  ~0u)
             << name << ": " << why;
     }
 }
@@ -137,7 +98,8 @@ TEST_F(GenerationPack, ItsFunctionsAreVanillas) {
                 R"({"temperature":0,"vegetation":0,"continents":0,"erosion":0,"depth":0,"ridges":0,"chunk_surface_level":0,)"
                 R"("final_density":")" +
                     f.name + R"("},"material_rule":"mine:nothing","spawn_target":[],"sea_level":63,"disable_mob_generation":)" +
-                    R"(false,"legacy_random_source":)" + (of.legacy ? "true" : "false") + "}," + kOverworldsBiomes + "}",
+                    R"(false,"legacy_random_source":)" + (of.legacy ? "true" : "false") +
+                    "},\"biome_source\":" + kOverworldsBiomes + "}",
                 -64, 384, why);
             // (What ends vanilla in an exception is refused here.)
             EXPECT_EQ(preset == ~0u, !f.wrong.empty()) << f.name << ": " << why << "; vanilla: " << f.wrong;
@@ -162,16 +124,8 @@ TEST_F(GenerationPack, ItsWorldsAreVanillas) {
     for (const gs::World& w : script.worlds) {
         if (w.name.starts_with("minecraft:")) continue;  // (the jar's own: below)
         if (!w.wrong.empty()) continue;
-        std::string why, generator;
-        if (const std::string_view settings = "settings "; w.name.starts_with(settings)) {
-            generator = "{\"settings\":\"" + w.name.substr(settings.size()) + "\"," + kOverworldsBiomes + "}";
-        } else {
-            const Parsed dimension(files["mine/dimension/" + w.name.substr(5) + ".json"]);
-            char* const text = yyjson_val_write(yyjson_obj_get(dimension.root(), "generator"), 0, nullptr);
-            generator = text;
-            std::free(text);
-        }
-        const u32 preset = worlds.add(generator, w.min_y, w.height, why);
+        std::string why;
+        const u32 preset = worlds.add(generator_of(w), w.min_y, w.height, why);
         EXPECT_NE(preset, ~0u) << w.name << ": " << why;
         if (preset != ~0u) asked.push_back({&w, preset});
     }
@@ -185,6 +139,40 @@ TEST_F(GenerationPack, ItsWorldsAreVanillas) {
     EXPECT_GE(done.chunks, 12 * asked.size());
 }
 
+// The same worlds by the quick ways, those that go by them, held to the plain way at more places than vanilla was asked about: in
+// each of them something is of a make that no world of the jar's has.
+TEST_F(GenerationPack, ItsWorldsAreTheSameMadeQuickly) {
+    lay();
+    const gs::Script script(kMine);
+    Worlds worlds(*this, {"mine"});
+    std::vector<std::pair<std::string, u32>> asked;
+    for (const gs::World& w : script.worlds) {
+        std::string why;
+        const u32 preset = worlds.add(generator_of(w), w.min_y, w.height, why);
+        ASSERT_NE(preset, ~0u) << w.name << ": " << why;
+        asked.push_back({w.name, preset});
+    }
+    worlds.put();
+    u32 quick = 0;
+    std::string others;
+    std::mt19937 random(27);
+    for (const auto& [name, preset] : asked) {
+        SCOPED_TRACE(name);
+        const worldgen::NoiseWorld world(gs::kSeed, preset), as_vanilla(gs::kSeed, preset, true);
+        if (!world.quick()) {
+            others += "\n" + name + ": " + std::string(world.not_quick());
+            continue;
+        }
+        ++quick;
+        worldgen_twins::Twins twins(world, as_vanilla);
+        for (u32 round = 0; round < 4; ++round) {
+            const i32 cx = worldgen_twins::between(random, -4000, 4000), cz = worldgen_twins::between(random, -4000, 4000);
+            ASSERT_NO_FATAL_FAILURE(twins.expect_same_chunk(random, cx, cz, round % 2)) << name << ", chunk " << cx << ", " << cz;
+        }
+    }
+    EXPECT_GE(quick, 9u) << "of " << asked.size() << others;
+}
+
 // The jar's own: the three dimensions, and the settings that a world preset - amplified, large biomes - or nobody goes by.
 TEST_F(PackNumbers, TheSettingsOfTheJarAreVanillas) {
     const gs::Script script(kJar);
@@ -195,8 +183,9 @@ TEST_F(PackNumbers, TheSettingsOfTheJarAreVanillas) {
         ASSERT_EQ(w.wrong, "") << w.name;
         if (const std::string_view settings = "settings "; w.name.starts_with(settings)) {
             std::string why;
-            const u32 preset = worlds.add("{\"settings\":\"" + w.name.substr(settings.size()) + "\"," + kOverworldsBiomes + "}",
-                                          w.min_y, w.height, why);
+            const u32 preset =
+                worlds.add("{\"settings\":\"" + w.name.substr(settings.size()) + "\",\"biome_source\":" + kOverworldsBiomes + "}",
+                           w.min_y, w.height, why);
             ASSERT_NE(preset, ~0u) << w.name << ": " << why;
             asked.push_back({&w, preset});
             continue;

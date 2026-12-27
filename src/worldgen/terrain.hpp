@@ -33,7 +33,8 @@ inline u32 preset_named(std::string_view name) {
 
 class NoiseWorld {
   public:
-    explicit NoiseWorld(i64 seed, u32 preset = settings::preset::kOverworld);
+    // `plain`: its chunks are made the plain way, whatever its functions are: what the quick ways are held to (quick(), below).
+    explicit NoiseWorld(i64 seed, u32 preset = settings::preset::kOverworld, bool plain = false);
 
     i64 seed() const { return seed_; }
     // The seed as clients are told it, and as the biome of a block is zoomed by (BiomeManager).
@@ -129,11 +130,21 @@ struct TerrainArea {
     static constexpr i32 kMostChunks = 4;  // a side
 
     i32 chunk_x = 0, chunk_z = 0, chunks = 0;
-    CornerGrid corners;
     AquiferCells aquifers;
+    // A column of cells in pieces from the bottom up (CellPlans::slabs): the corners of each, and the cells of the chunk that is
+    // being made.
+    struct Slab {
+        CornerGrid corners;
+        ChunkCells cells;
+        CellBeard beard;
+        std::vector<float> added;  // what it points to
+    };
+    std::vector<Slab> slabs;
 
     // `sampler`: any context of the world, begun anew.
     void begin(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, i32 side);
+    // The cells of one of its chunks: from here on `slabs` has those. `sampler`: the chunk's own context.
+    void begin_chunk(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, const Beard* beard);
 };
 
 // How deep a chunk's surface goes, by column (x + z * 16): found as it is built, and asked for again where a carver opens it. (By

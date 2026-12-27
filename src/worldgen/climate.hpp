@@ -59,9 +59,12 @@ bool climate_is_indexed(const Generation& of);
 u16 climate_biome(i32 leaf);
 
 // Whether the climate of a place - of a preset that has one - is the same numbers whoever asks: the cell by itself, a chunk, or a
-// square of them. So it is of every preset of the jar's; a data pack's functions may say otherwise (Bounds::same_either_way), and
-// then a chunk's biomes are what that chunk asks for, and a carver's what it does.
+// square of them. So it is of every preset of the jar's; a data pack's functions may say something else to who asks for one cell
+// (Bounds::same_either_way): then the biomes that the carvers ask for are not those the chunk is filled with.
 bool one_climate(const Noises& noises, const proto::gen::worldgen::Preset& preset);
+// ...and whether it is the same for a chunk and for a square of them (Bounds::steady). Where it is not every chunk asks for its
+// own.
+bool one_climate_of_chunks(const Noises& noises, const proto::gen::worldgen::Preset& preset);
 
 // ChunkGenerator.doCreateBiomes and ChunkAccess.fillBiomesFromNoise: the biomes of a chunk's
 // 4x4x4 cells. `sampler` is a context of its own (vanilla makes one for a chunk's biomes, with

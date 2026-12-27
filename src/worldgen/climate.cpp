@@ -321,12 +321,22 @@ i32 climate_search(const Generation& of, const ClimateTarget& target, i32 last) 
     return index.pick(near, target.v[4], last);
 }
 
+namespace {
+
+template <class F>
+bool of_all_six(const wg::Preset& p, F&& is) {
+    bool all = p.biome_source == wg::BiomeSource::kMultiNoise;
+    for (const u32 node : {p.temperature, p.vegetation, p.continents, p.erosion, p.depth, p.ridges}) all = all && is(node);
+    return all;
+}
+
+}  // namespace
+
 bool one_climate(const Noises& noises, const wg::Preset& p) {
-    if (p.biome_source != wg::BiomeSource::kMultiNoise) return false;
-    bool one = true;
-    for (const u32 node : {p.temperature, p.vegetation, p.continents, p.erosion, p.depth, p.ridges})
-        one &= noises.bounds().same_either_way(node);
-    return one;
+    return of_all_six(p, [&](u32 node) { return noises.bounds().same_either_way(node); });
+}
+bool one_climate_of_chunks(const Noises& noises, const wg::Preset& p) {
+    return of_all_six(p, [&](u32 node) { return noises.bounds().steady(node); });
 }
 
 namespace {
@@ -508,7 +518,7 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
                     cells_[(x * width_ + z) * height_ + y] = place_biome(sampler, preset, qx0_ + x, (min_y >> 2) + y, qz0_ + z);
         return;
     }
-    if (UNLIKELY(!one_climate(sampler.noises(), preset))) {
+    if (UNLIKELY(!one_climate_of_chunks(sampler.noises(), preset))) {
         // Each chunk that has a cell here by itself, as vanilla fills it.
         u16 theirs[96 * 16];
         DCHECK(static_cast<usize>(height_) * 16 <= std::size(theirs));
@@ -523,8 +533,9 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
             }
         return;
     }
-    // The functions of the climate come out the same whichever volume they are sampled over, so these are the climates every
-    // chunk would find by itself. A cell where no other biome is as near is that biome whatever was asked before it.
+    // The functions of the climate come out the same whichever volume they are sampled over that begins as low, so these are the
+    // climates every chunk would find by itself. A cell where no other biome is as near is that biome whatever was asked before
+    // it.
     const Volume v{width_, height_, width_, qx0_ * 4, min_y, qz0_ * 4, 4, 4, 4};
     Scratch& scratch = sampler.scratch();
     const Scratch::Mark mark = scratch.mark();

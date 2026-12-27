@@ -143,8 +143,8 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
             return its;
         }
         case Op::kLog: {
-            Bound its = monotonic({std::max(a.least, 0.0f), std::max(a.most, 0.0f), a.nan},
-                                  [](float v) { return jmath::logf(static_cast<double>(v)); });
+            Bound its = with_room(monotonic({std::max(a.least, 0.0f), std::max(a.most, 0.0f), a.nan},
+                                            [](float v) { return jmath::logf(static_cast<double>(v)); }));
             its.nan |= a.least < 0.0f;
             return its;
         }
@@ -169,10 +169,11 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
             // (Of a number that is no less than nought it goes one way as the other grows.)
             const bool by = n.op == Op::kPowConstBase;
             if (by ? !(n.d0 > 0.0) : a.least < 0.0f || (n.d0 < 0.0 && a.may_be(0.0f))) return kAnything;
-            return monotonic(a, [&](float v) {
+            // (Whose last bit is nobody's promise: hence some room.)
+            return with_room(monotonic(a, [&](float v) {
                 const double x = static_cast<double>(v);
                 return by ? jmath::powf(n.d0, x) : jmath::powf(x, n.d0);
-            });
+            }));
         }
         case Op::kRangeChoice: return joined(b, c);
         case Op::kRangeChoiceConst: return {std::min(n.f2, n.f3), std::max(n.f2, n.f3), false};
@@ -327,6 +328,9 @@ u8 Bounds::find_steady(u32 node) const {
     switch (n.op) {
         case Op::kCache: return static_cast<u8>((steady & kVolume) | (same_[n.a] ? kValue : 0));
         case Op::kInterpolated:
+            // (Where a volume ends on a corner the cell behind it is not looked at, whose corners would else have come in with a
+            // weight of nought: the same, but where one of them is no number or has no end.)
+            if (!all_[n.a].plain()) return 0;
             return steady_[n.a] == (kVolume | kValue) ? steady : steady & kVolume;  // (a value: of the corners)
         case Op::kFindTopSurface:  // (which goes down a column by value, over a volume too)
             return static_cast<u8>((steady_[n.a] & kValue ? steady_[n.b] & kVolume : 0) | (steady & kValue));
