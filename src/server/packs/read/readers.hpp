@@ -13,6 +13,7 @@ struct Once;  // server/packs/once.hpp
 
 // ---- with the start and with every `/reload`: a part of the Library
 void read_loot(const Reading& r, Library& out);       // loot.cpp: tables, predicates, item modifiers, numbers, slot sources
+void read_recipes(const Reading& r, Library& out);    // recipes.cpp: what is crafted, cooked, cut, forged, brewed
 void read_functions(const Reading& r, Library& out);  // functions.cpp: and the tags of them
 void read_templates(const Reading& r, Library& out);  // templates.cpp: where each structure template lies
 

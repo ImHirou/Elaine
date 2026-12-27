@@ -67,12 +67,13 @@ Furnace::Ticked Furnace::tick() {
         if (!has_input) {
             cook = 0;
         } else if (const item::Smelting recipe = item::cooking(type, input.item()); recipe.result) {
-            const ItemStack made(recipe.result, recipe.count);  // recipe.assemble(input)
+            const ItemStack made = item::cooked(recipe);  // recipe.assemble(input)
             // canBurn: the result slot is empty, or holds the same thing with room for more.
             const ItemStack& result = items[kResult];
             const bool can_burn =
-                result.empty() || (item::same_item_same_components(result, made) &&
-                                   result.count() + made.count() <= std::min(kContainerLimit, made.max_stack()));
+                !made.empty() &&  // ("if (burnResult.isEmpty())": more than a stack of it, as a data pack may say)
+                (result.empty() || (item::same_item_same_components(result, made) &&
+                                    result.count() + made.count() <= std::min(kContainerLimit, made.max_stack())));
             if (!can_burn) {
                 cook = 0;
             } else {

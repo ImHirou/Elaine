@@ -158,7 +158,7 @@ void Game::tick_campfire(u32 chest) {
             if ((progress = java_add(progress, 1)) < c.num[Chest::kCookTotal + slot]) continue;
             // "recipeCache.getRecipeFor(input, level).map(r -> r.value().assemble(input)).orElse(itemStack)"
             const item::Smelting recipe = item::cooking(item::Cooker::kCampfire, c.items[slot].item());
-            ItemStack result = recipe.result != 0 ? ItemStack(recipe.result, recipe.count) : c.items[slot].take();
+            ItemStack result = recipe.result != 0 ? item::cooked(recipe) : c.items[slot].take();
             c.items[slot] = {};
             drop_contents(pos, &result, 1);
             show_items(pos);

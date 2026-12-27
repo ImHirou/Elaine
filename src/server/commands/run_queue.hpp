@@ -648,13 +648,15 @@ class Queue {
         if (!c->of.empty()) push_calls(std::move(c), f);
     }
     // DebugCommand.TraceCustomExecutor.runGuarded, in CustomCommandExecutor.WithErrorHandling.run. What a function that is
-    // followed returns nobody is told, and neither is who called the command: "CommandResultCallback.EMPTY".
+    // followed returns as a whole nobody is told: "CommandResultCallback.EMPTY".
     void trace(const Line& l, const Runner& r, bool forked, bool returns, Calls& c) {
         const Callback says = writes();
         if (UNLIKELY(!says)) return;
         if (!host_.traces(l, r.source, forked, returns, says->write)) return tell(r.told, false, 0);
         const u32 n = host_.called(), by = static_cast<u32>(c.who->of.size());
-        c.who->of.push_back({host_.followed(r.source), {}});
+        // (Its callback stays with the source, where `function` clears it: each line of what is followed tells it what it came
+        // to.)
+        c.who->of.push_back({host_.followed(r.source), r.told});
         const Ref<Sum> sum = sums_.make();
         sum->any = true;
         for (u32 i = 0; i < n; ++i) {

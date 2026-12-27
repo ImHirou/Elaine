@@ -3563,6 +3563,12 @@ class Game {
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
     BookFrames book_frames_;        // what several players are told of their books, made once
+    // The library has other recipes than `was`: whatever this game has of their numbers - its players' books, what made the
+    // result that lies in a menu - goes along, and what is told of them is made anew. ...and of one who comes from a game that
+    // had them.
+    void follow_recipes(const std::shared_ptr<const item::Recipes>& was);
+    void follow_recipes(Player& p);
+    void frame_recipes();  // recipes_frame_
     // Whatever makes something by a recipe asks may_make before and says recipe_used behind (RecipeCraftingHolder); a menu does
     // by way of its MenuWorld, and of Effect::kRecipeUsed.
     bool may_make(u32 pi, RecipeNumber recipe) const;
@@ -4275,6 +4281,10 @@ class Game {
     void command_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
                       const text::Text* target);
     void to_its_ear(const cmd::Source& source, const text::Text& message);
+    // The source a line keeps that is answered when this has long returned: whoever puts one by keeps this. It is the same one,
+    // unless a trace hears it (`/debug function`), which is over by then: who asked for that is told. `at_once`: vanilla has the
+    // answer before the command returns, so the trace says that here it has not.
+    cmd::Source for_later(const cmd::Source& source, bool at_once);
     // ---- /locate (server/commands/locate.cpp): a search for a structure is a worker's, and answered when it is back.
     struct Locating;
     struct LocatingList {

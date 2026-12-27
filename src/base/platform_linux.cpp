@@ -33,6 +33,7 @@ File open_file(const char* path, u32 mode) {
     flags |= (mode & kOpenWrite) ? ((mode & kOpenRead) ? O_RDWR : O_WRONLY) : O_RDONLY;
     if (mode & kOpenCreate) flags |= O_CREAT;
     if (mode & kOpenTruncate) flags |= O_TRUNC;
+    if (mode & kOpenNew) flags |= O_EXCL;
     return ::open(path, flags, mode & kOpenPrivate ? 0600 : 0644);
 }
 
@@ -90,6 +91,7 @@ void remove_file(const char* path) { ::unlink(path); }
 
 std::string file_error() { return std::strerror(errno); }
 bool file_missing() { return errno == ENOENT; }
+bool file_taken() { return errno == EEXIST; }
 
 // ---------------------------------------------------------------------------- threads
 

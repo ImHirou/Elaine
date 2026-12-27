@@ -407,10 +407,13 @@ struct Run {
                 }
                 case rows::func::kSmelt: {  // SmeltItemFunction: what a furnace makes of it, as many
                     if (d.count <= 0) break;
-                    if (const u32 result = item::smelting(d.item).result; result != 0) {
-                        d.item = result;
-                        d.count = std::min<i32>(d.count, static_cast<i32>(ItemStack(result, 1).max_stack()));
-                    }
+                    const item::Smelting by = item::smelting(d.item);
+                    const ItemStack one =
+                        item::cooked(by);  // "result.copyWithCount(Math.min(newCount, result.getMaxStackSize()))"
+                    if (one.empty()) break;
+                    d.count = static_cast<i32>(std::min<i64>(i64{d.count} * by.count, one.max_stack()));
+                    d.item = one.item();
+                    d.shaped = one.has_patch() ? one.with_count(1) : ItemStack();
                     break;
                 }
                 case rows::func::kSetPotion: d.potion = static_cast<u16>(f.a); break;

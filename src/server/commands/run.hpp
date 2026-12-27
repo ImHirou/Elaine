@@ -157,6 +157,7 @@ struct Game::Run {
     KeptLines::Body traced(u32 i, const cmd::Source& source, Write& write);
     cmd::Source followed(cmd::Source source) const;
     void to_the_trace(const cmd::Source& source, const text::Text& message);  // CommandSource.sendSystemMessage of the tracer
+    void answered_later(const cmd::Source& source);
 
     // CommandSourceStack.handleError: of one of several that a line has forked into nobody is told but who follows the run.
     void wrong(const cmd::Source& source, const text::Text& why, bool forked) {

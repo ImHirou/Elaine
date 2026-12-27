@@ -507,6 +507,7 @@ add_library(core STATIC
   src/item/stack.cpp
   src/item/using.cpp
   src/item/recipes.cpp
+  src/item/recipe_tables.cpp
   src/item/tool.cpp
   src/item/food.cpp
   src/item/equippable.cpp

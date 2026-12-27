@@ -289,7 +289,7 @@ i32 Game::Testing::run(Invocation& in) {
         return in.fail(Text::literal("Those are more tests than one command may run here: " + std::to_string(kMostTests)));
     g.shared_.tests().forget_failed();
     in.success(tr("commands.test.run.running").arg_long(static_cast<i64>(all.size())), false);
-    if (!TestRunner::start(g, in.source, std::move(all), in.integer("testsPerRow", kPerRow)))
+    if (!TestRunner::start(g, g.for_later(in.source, false), std::move(all), in.integer("testsPerRow", kPerRow)))
         return in.fail(Text::literal("The dimension of these tests does not tick, or another run has just begun"));
     return 1;
 }
@@ -318,7 +318,7 @@ i32 Game::Testing::verify(Invocation& in) {
         }
     }
     run->reports.resize(run->total);
-    run->source = in.source;
+    run->source = in.game.for_later(in.source, false);
     run->source.signing.reset();
     run->asker = TestRunner::asker_of(g, in.source);
     // "new StructureGridSpawner(testPos, 10, true)", for new ones and for those that stand; haltOnError(), clearBetweenBatches()

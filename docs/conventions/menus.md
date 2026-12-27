@@ -49,8 +49,8 @@ the smithing table, the cartography table): its inputs are `table_`, its result 
 `DataSlot` `data_`. Its `slotsChanged` is `Menu::station_changed`, called wherever vanilla's container says
 `setChanged` - more often than anything changed, so it must be a function of what the menu holds; it sends
 nothing (a click's changes go out when the click is done). What a station makes of its stacks is a pure
-function in `item/stations.hpp` over the generator's tables (`gen_game.py`, `Recipes`: stonecutting,
-smithing, the tags and costs the others ask). What a result that is taken does to the world is an `Effect`
+function in `item/stations.hpp` over the recipes there are (`item/recipe_tables.hpp`: the generator's tables, `gen_game.py`, `Recipes`, or
+a world's data packs': stonecutting, smithing) and the generator's tags and costs that the others ask. What a result that is taken does to the world is an `Effect`
 (`kTakeSound`, `kLevelEvent`, `kGrindstoneTaken`: `Game::station_effect`), and the little a menu asks of
 the game - a cartography table's maps - goes through `MenuWorld` in its `Ctx`, two plain functions. A new
 station: a row in `kStations` (`server/blocks/stations.cpp`), a `Menu::Kind`, its cases in `inventory_base`,
@@ -61,7 +61,7 @@ A **crafting grid** - the inventory's, a crafting table's, a crafter's - asks `i
 result is taken, `item::remaining` what it leaves: both of the recipe that matches, looked up again as `ResultSlot` does.
 Never `crafting_remainder` alone - a recipe has its own `getRemainingItems` (a banner copied stays). A recipe type of the
 jar that works its result out (a `CustomRecipe`) is a `Kind` of `proto::gen::recipe` in `gen_game.SPECIAL_CRAFTING` (its
-fields as ingredients) and a function of `item/recipes.cpp` beside the others; what it asks of the level goes through
+fields as ingredients), a function of `item/recipes.cpp` beside the others, and a row of `kSerializers` in `packs/read/recipes.cpp`; what it asks of the level goes through
 `item::CraftWorld` (a `MenuWorld` is one), what taking its result does through `MenuWorld::crafted`. Its steps go into a
 part of `container_probe.py` of its group (`-k dyeing`, `banner_copy`, `assembled`, `book_copy`, `repair`, `fireworks`,
 `map_extend`; a crafter's into a barrel there, by `into_barrel`).

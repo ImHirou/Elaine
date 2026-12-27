@@ -41,6 +41,7 @@ enum OpenMode : u32 {
     kOpenWrite = 2,
     kOpenCreate = 4,    // make it if it is not there
     kOpenTruncate = 8,  // empty it
+    kOpenNew = 32,      // with kOpenCreate: it is made by this very call, or cannot be opened (file_taken)
     kOpenPrivate = 16,  // if it is made, nobody but its owner may read it (Windows: whoever may in its directory)
 };
 // kNoFile when it cannot be opened; file_error() and file_missing() then speak of this call.
@@ -63,6 +64,7 @@ void remove_file(const char* path);
 // Of the call of this thread that failed last.
 std::string file_error();
 bool file_missing();
+bool file_taken();  // ...kOpenNew: there is one of that name
 
 // ---- threads ---------------------------------------------------------------------------------
 void set_thread_name(const char* name);  // of the calling thread; fifteen characters at most

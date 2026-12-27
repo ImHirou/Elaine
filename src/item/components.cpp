@@ -1198,7 +1198,8 @@ Patches::Patches() : slots_(1, nullptr), table_(64, 0) {
 }
 
 Patches::~Patches() {
-    for (const PatchId id : recipe_results_) release(id);
+    for (const PatchId id : recipe_results_)
+        if (id) release(id);  // (0: nobody has made that one here)
     // Every stack is gone by now; a patch still held is a reference somebody did not give back.
     DCHECK(live_ == 0);
     for (Patch* p : slots_) std::free(p);

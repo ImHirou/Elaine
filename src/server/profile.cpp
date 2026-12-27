@@ -10,7 +10,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <filesystem>
 
 #include "world/region.hpp"
 
@@ -68,6 +67,8 @@ std::vector<u32> longest(const Loop& l) {
     return of;
 }
 
+constexpr usize kNumber = std::string_view(" (9999)").size();
+
 constexpr std::string_view kMeasures =
     "Each dimension has a loop and a thread of its own. Times are by the clock, between the borders of a loop's phases.";
 
@@ -111,7 +112,9 @@ std::string text_of(const Report& r) {
         r.dimensions.empty() || r.dimensions[0].ns_per_tick == 0 ? 20 : 1e9 / static_cast<double>(r.dimensions[0].ns_per_tick);
     put(out, "// This is approximately %.2f ticks per second. It should be %.6g ticks per second\n\n", a_second(r.ticks, r.ns),
         paced);
-    for (const std::string& name : r.silent) out += name + ": it stood, and handed over nothing\n\n";
+    for (const Report::Stood& s : r.stood)
+        put(out, "%s: at one loop for %s%.3f s when this was written, and so in no table below\n\n", s.name.c_str(),
+            s.since_before ? "at least " : "", static_cast<double>(s.ns) / 1e9);
 
     std::vector<u64> scratch;
     for (const Dimension& d : r.dimensions) {
@@ -124,6 +127,9 @@ std::string text_of(const Report& r) {
         if (d.loops_over)
             put(out, "(the last %llu of them are counted here and nowhere below)\n",
                 static_cast<unsigned long long>(d.loops_over));
+        if (d.under_way > d.ns_per_tick)
+            put(out, "It was at a loop as this began, which took %.3f ms in all and is in none of what follows\n",
+                ms(d.under_way));
         put(out, "\n%-28s %10s %10s %10s %8s\n", "", "mean ms", "95 % ms", "worst ms", "% of it");
         const auto row = [&](std::string_view name, const Spread& s) {
             put(out, "%-28.*s %10.3f %10.3f %10.3f %8.1f\n", static_cast<int>(name.size()), name.data(), ms(s.mean), ms(s.usual),
@@ -199,8 +205,13 @@ std::string json_of(const Report& r) {
     number(root, "seconds", static_cast<double>(r.ns) / 1e9);
     yyjson_mut_obj_add_uint(doc, root, "ticks", r.ticks);
     number(root, "ticks_per_second", a_second(r.ticks, r.ns));
-    yyjson_mut_val* const silent = yyjson_mut_obj_add_arr(doc, root, "stood");
-    for (const std::string& name : r.silent) yyjson_mut_arr_add_strncpy(doc, silent, name.data(), name.size());
+    yyjson_mut_val* const stood = yyjson_mut_obj_add_arr(doc, root, "stood");
+    for (const Report::Stood& s : r.stood) {
+        yyjson_mut_val* const v = yyjson_mut_arr_add_obj(doc, stood);
+        text(v, "name", s.name);
+        number(v, "at_one_loop_s", static_cast<double>(s.ns) / 1e9);
+        yyjson_mut_obj_add_bool(doc, v, "since_before", s.since_before);
+    }
 
     std::vector<u64> scratch;
     yyjson_mut_val* const dimensions = yyjson_mut_obj_add_arr(doc, root, "dimensions");
@@ -212,6 +223,7 @@ std::string json_of(const Report& r) {
         yyjson_mut_obj_add_uint(doc, of, "loops_not_measured", d.loops_over);
         number(of, "loops_per_second", a_second(static_cast<double>(loops), r.ns));
         number(of, "ms_a_loop_has", ms(d.ns_per_tick));
+        number(of, "under_way_as_it_began_ms", ms(d.under_way));
         const auto times = [&](yyjson_mut_val* to, std::string_view key, const Spread& s) {
             yyjson_mut_val* const v = yyjson_mut_obj(doc);
             number(v, "mean_ms", ms(s.mean)), number(v, "p95_ms", ms(s.usual)), number(v, "worst_ms", ms(s.worst));
@@ -371,21 +383,21 @@ std::string file_time(i64 seconds) {
 
 // (Ours begins with a date and ends with a version: it is none of the names that Windows keeps to itself, and none that ends in a
 // count - the two other things findAvailableName looks at.)
-std::string available_name(const std::string& dir, std::string name, std::string_view ending) {
-    for (char& c : name)  // sanitizeName: SharedConstants.ILLEGAL_FILE_CHARACTERS, then [./"]
+std::string fit_name(std::string name, std::string_view ending) {
+    for (char& c : name)  // SharedConstants.ILLEGAL_FILE_CHARACTERS, then [./"]
         if (std::string_view("/\n\r\t\0\f`?*\\<>|\":.", 16).find(c) != std::string_view::npos) c = '_';
-    constexpr usize kMost = 255;  // MAX_FILE_NAME
-    const auto cut = [](std::string s, usize most) {
-        if (s.size() <= most) return s;
-        while (most > 0 && (static_cast<u8>(s[most]) & 0xC0) == 0x80) --most;  // (never inside of a letter)
-        s.resize(most);
-        return s;
-    };
-    name = cut(std::move(name), kMost - 8 - ending.size());
+    usize most = 255 - kNumber - ending.size();  // MAX_FILE_NAME (of bytes here: that is what a system counts)
+    if (name.size() <= most) return name;
+    while (most > 0 && (static_cast<u8>(name[most]) & 0xC0) == 0x80) --most;  // (never inside of a letter)
+    name.resize(most);
+    return name;
+}
+
+base::File new_file(const std::string& dir, const std::string& name, std::string_view ending, std::string& is) {
     for (u32 count = 0;; ++count) {
-        const std::string at = name + (count ? " (" + std::to_string(count) + ")" : "") + std::string(ending);
-        std::error_code ec;
-        if (count == 9999 || !std::filesystem::exists(dir + "/" + at, ec)) return at;
+        is = name + (count ? " (" + std::to_string(count) + ")" : "") + std::string(ending);
+        const base::File f = base::open_file((dir + "/" + is).c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenNew);
+        if (f >= 0 || !base::file_taken() || count == 9999) return f;
     }
 }
 
@@ -437,6 +449,7 @@ Recorder::State Recorder::look(bool leads, u64 now) {
         asked_.reset();
         finish_ = false;
         began_ = now;
+        for (std::atomic<u64>& at : loop_began_) at.store(0, std::memory_order_relaxed);
         ++rounds_;
         changed();
     }
@@ -446,7 +459,7 @@ std::optional<Recorder::Over> Recorder::over(u64 now, u32 games) {
     std::lock_guard lock(mutex_);
     if (!for_ || (!finish_ && now - began_ <= kLasts)) return std::nullopt;
     Over over{*for_, now - began_};
-    gathered_.push_back({rounds_, std::move(*for_), now + kPatience, games, {}});
+    gathered_.push_back({rounds_, std::move(*for_), began_, now + kPatience, games, {}});
     for_.reset();
     finish_ = false;
     changed();
@@ -467,7 +480,12 @@ std::optional<Recorder::Whole> Recorder::take(u64 now) {
     gathered_.erase(gathered_.begin());
     changed();
     std::sort(g.of.begin(), g.of.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    Whole whole{std::move(g.source), {}, g.waits_for};
+    Whole whole{std::move(g.source), {}, {}};
+    for (u32 d = 0; d < kMostDimensions; ++d) {
+        if ((g.waits_for >> d & 1) == 0) continue;
+        const u64 at = loop_began_[d].load(std::memory_order_relaxed);
+        whole.missing.push_back({d, now - std::min(now, at ? at : g.began), at == 0});
+    }
     for (auto& [dimension, what] : g.of) whole.dimensions.push_back(std::move(what));
     return whole;
 }

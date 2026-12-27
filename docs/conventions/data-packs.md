@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **tests and their environments (`game-tests.md`), functions and
-their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates** - and **recipes**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
 
 ## Where things are
 
@@ -82,7 +82,7 @@ packs are on is known before the world is opened: `find_packs` looks for it in `
 ## A kind of its own
 
 **To read a kind is to have a reader in its row of `kinds.cpp`** (`Kind::reload`, or `Kind::once`: whichever its moment is). There is no other list: from then on it is called at that moment, the jar's files of the kind lie among
-the packs', the entries that packs add to its registry have numbers - and it drops out of the warning. A row without one is counted in a line a pack ("The data pack file/x holds what this server does not read yet: 12 of recipe,
+the packs', the entries that packs add to its registry have numbers - and it drops out of the warning. A row without one is counted in a line a pack ("The data pack file/x holds what this server does not read yet: 12 of advancement,
 3 of tags/block"), and nothing of what the packs have of it is anywhere to be seen.
 
 A reader is one function, in a file of its own under `src/server/packs/read/`, declared in `read/readers.hpp`. It is given a `Reading` (`reading.hpp`) - the files, the numbers of every registry, the tags, and where to say what is
@@ -200,7 +200,7 @@ for. The registries themselves are a table in place.
 
 ## What is read
 
-`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `structure/*.nbt`, at any depth, in every
+`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `recipe/*.json`, `structure/*.nbt`, at any depth, in every
 namespace.
 
 - **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
@@ -224,6 +224,28 @@ namespace.
 **Packs with a feature.** `minecart_improvements`, `redstone_experiments` and `trade_rebalance` are there as in vanilla and cannot be switched on: "required flags are not enabled in this world",
 which is what vanilla says in a world that was not made with them. None is made with them here, for none of the three is built; a world of vanilla's that has one goes on
 without, and the log says so. `vanilla` cannot be switched off: what it holds is in the program.
+
+## Recipes
+
+`read/recipes.cpp` reads every serializer there is (`RecipeSerializers`: 22) into `item::Recipes` (`item/recipe_tables.hpp`), a part of the `Library`: the rows that `item/recipes.cpp` matches by - the same structs as the generated ones -, what each recipe is
+by its number, its displays as a client is sent them, `update_recipes` whole, and two indices, by item and by name. Without a pack that says something of recipes the part is null and the generated tables hold (`Recipes::the_jars`).
+
+- **Whoever makes something asks `item/recipes.hpp`** and never the tables: it goes by its thread's (`item::use_recipes`, which `Packs::finds` calls). A row, a recipe's number, a display's: all three are other numbers after a reload. In one tick they may be handed
+  on; what is kept for longer is a name, or goes along - a player's book and what made the result in its menu do, in `Game::follow_recipes`; a new place that keeps one is entered there. What the generated tables of the advancements say of a recipe is its place among
+  the jar's (`recipe_of_the_jar`, `place_in_the_jar`).
+- **The order is the registry's**, by the files' names, a pack's among the jar's: the first that matches wins, a stonecutter's buttons and the displays are numbered so. So the numbers are vanilla's, and the probe compares them.
+- What a recipe makes is one of three things in vanilla, and the difference shows: `ItemStackTemplate.create()` - its components without those the item has anyway -; `apply(components)`, where the recipe's own lie over what was worked out (a rocket, a pot);
+  and a `set` behind either, which has the last word (a star, a colour, a map). A template that makes no stack (two swords) is a recipe that matches and makes nothing: its row has a count of nought.
+- A tag that holds nothing leaves a recipe in the book that nobody can lay, and takes it out of `update_recipes` ("Recipe {} can't be placed due to empty ingredients and will be ignored").
+- `crafting_special_repairitem` is one object for all files of its kind, and a registry has a thing once: a second one is a mistake, in vanilla too.
+- **Left out and named, and no mistake**: a result with a component that a stack cannot carry here (`item/components.cpp`), and a trim's pattern written out in the recipe (`RegistryCodecs.holder` takes one; a stack's `trim` has a pattern by its number alone).
+- **One of the jar's recipes that a filter takes away while an advancement names it** fails a vanilla server's reload ("Unbound values in registry ... recipe": `recipe_unlocked` holds its recipe). Here the recipe is gone and nothing fails, until advancements are read:
+  it is their reader's to ask. (A pack that is right takes the advancement away too.)
+- What is asked with every tick - does the furnace's item cook, does the reagent make something of a bottle - is a table by item, or the short list of a reagent's recipes. A brewing recipe that asks for effects (`PotionsPredicate.effects`) has a `ComponentTest` beside its row
+  (`Recipes::tests`), which pays for what it looks at out of a small purse.
+
+Its limits, beside the reading's: 65 534 recipes, different ingredients and different components of results; a display 64 KB (an ingredient that lists forty thousand items is refused), all of them 8 MB, what is cut 1 MB of `update_recipes`. A grid is held
+against the recipes that name the item which the fewest name: at the worst all there are (what that costs with 65 534 of them is not measured; `bench "with data packs"` has the jar's own by way of a part).
 
 ## A reload, in its order
 
@@ -257,8 +279,11 @@ at, and the reading ends within a line or a file.
 
 Vanilla tells every client everything with every reload (`PlayerList.reloadResources`): its advancements anew, all tags, what its screens ask about recipes, its recipe book. **Here a client is told what is another than it
 has**: `Library::parts` has of the tags, the recipes and the advancements the version of the library that last changed them, a player what it was last told (`Player::packs_told`, which goes along to another
-dimension), and `Packs::tell_some` tells two players a loop until all have it. Today none of the three comes from a pack, so nothing is told. A part that is the same object as before is told to nobody (`parts_of`,
+dimension), and `Packs::tell_some` tells two players a loop until all have it. Of the three the recipes come from packs so far. A part that is the same object as before is told to nobody (`parts_of`,
 `library.cpp`): whoever reads one of them hands the last one on where what is *sent* of it is the same, whatever the files say, and has `tell` send the library's.
+
+**Who waits for its turn has a client that counts as before**, for twelve seconds with 500 players. So whoever sends something that goes by a new number - a recipe that is learnt - calls `Packs::told_first`, and that client is told there and then; and a click by an
+old number - in the book, on a stonecutter - does nothing but that. (What is on its way from a client as it is told is read by the new numbers, as in vanilla.)
 
 What it costs then (500 players, measured with nothing else running): the tags are 16 KB a player and one frame for all, the recipes 2 KB; the book and the advancements are each player's own, 15 to 35 KB, put together
 and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.4 ms for one with 1000. All in one tick that is 0.7 to 1.7 s, which is why it is two a loop: 3 to 7 ms, and twelve seconds for all.
@@ -295,7 +320,8 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 
 - Between a reload and its end the game goes on. A line of the *same function* or command block tick behind a `/reload` still finds what was there before; in vanilla it finds the new.
 - The games take a new library over one after the other, each between two of its ticks: for a loop a command that reaches into another dimension may find the other's there.
-- A reload tells a client only what is another than it has, today nothing ("What a client is told"). What a player could see of vanilla's: an advancements screen that is open is emptied and filled again, and loses
+- A recipe that a filter takes away is gone though an advancement of the jar's names it ("Recipes"); vanilla does not reload.
+- A reload tells a client only what is another than it has, and not every client in one tick ("What a client is told"). What a player could see of vanilla's: an advancements screen that is open is emptied and filled again, and loses
   the tab that was chosen; here it stays as it is.
 - A line that is typed behind a `/reload` and has nothing to do with packs is done after two seconds at the most, whether they are read or not; somebody else's at once. (A tag that it names, `#a:b`, is the one there was.)
 - A pack that takes more than there is for a reading is refused ("Limits"); vanilla reads it for as long as that lasts, or dies. No more than 100 000 functions can be put off at a time.
@@ -317,5 +343,6 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 
 ## Compared by
 
-`compare.py records_probe -k packs -k datapack -k schedule` (`record_steps/packs.py`, which writes packs into the folder of either server's world); scenarios `packs_*`; unit suites `Pack*`, `Packs`,
+`compare.py records_probe -k packs -k datapack -k schedule` (`record_steps/packs.py`, which writes packs into the folder of either server's world) and `-k pack_recipes` (a recipe of each serializer, shown and made, before a reload and after it, and some that
+are none: a pack with one mistake is taken by neither server, and then both agree on everything - so its `anew` looks whether it was taken); scenarios `packs_*`; unit suites `Pack*`, `Packs`,
 `TimerQueue`. (`Packs.AViewHasWhateverLiesUnderData` holds the layering to kinds that nobody reads.) The Python of the tests makes its archives with `zipfile`, the unit tests theirs byte by byte.

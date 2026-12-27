@@ -356,14 +356,16 @@ bool Game::waits_its_turn(const KeptLine& line, const cmd::Source& source) {
     const std::string_view stranger = Gate::stranger(*this, line);
     if (held_.empty() && stranger.empty()) return false;
     Held held;
-    if (source.told == cmd::Source::kPlayer)
-        if (const u32 pi = ents_.resolve(source.ear); pi < players_.size())
+    // (Who typed it, though a trace hears it: what that one may do is asked again when the line is done - Gate::still_may.)
+    const cmd::Source& typed = source.asker ? *source.asker : source;
+    if (typed.told == cmd::Source::kPlayer)
+        if (const u32 pi = ents_.resolve(typed.ear); pi < players_.size())
             held.who = players_[pi].uuid, held.address = players_[pi].address, held.name = players_[pi].name;
     if (Gate::too_many(*this, held.who)) {
         command_failure(source, Text::literal("Too many lines wait for Mojang to say who somebody is: this one is not done"));
         return true;
     }
-    held.source = source;
+    held.source = for_later(source, true);
     held.line = line.name.words.substr(line.begins);
     held.level = line.name.level;
     if (!stranger.empty()) {
@@ -498,6 +500,7 @@ cmd::Invocation Game::invocation(const KeptLine& line, const std::vector<LineSel
     if (deed.named && deed.named->size() == selectors.size())
         for (usize i = 0; i < selectors.size(); ++i) in.lists.push_back({selectors[i].sel, &(*deed.named)[i]});
     in.traced = deed.at.traced;
+    in.wanted |= in.traced;  // (who follows it reads what it came to where it stands)
     in.part = deed.part;
     in.stacks = deed.stacks;
     return in;
@@ -609,6 +612,7 @@ void Game::say_there(Game& g, Said& said) {
                            {said.sender, std::move(said.content), said.decorated, std::move(said.text), std::move(said.proof)},
                            said.chat_type, said.name, said.has_target ? &said.target : nullptr);
             break;
+        case Said::kLater: g.run_->answered_later(said.source); break;
         default: break;
     }
 }

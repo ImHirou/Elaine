@@ -465,7 +465,7 @@ void Game::reward_advancement(u32 pi, u32 advancement) {
     const advancement::Reward reward = advancement::reward(advancement);
     give_experience_points(pi, reward.experience);
     if (reward.recipe != advancement::kNone) {
-        const RecipeNumber recipe = static_cast<RecipeNumber>(reward.recipe);
+        const RecipeNumber recipe = recipe_of_the_jar(reward.recipe);  // (kNoRecipe is none to award: byKey(...).ifPresent)
         award_recipes(pi, {&recipe, 1});
     }
     const u32 flags = kRows[advancement].flags;

@@ -374,6 +374,9 @@ class Menu {
     // inventory, once more or (`all`: useMaxItems) as often as there is enough for; what lay there goes back first. True: there
     // is not enough (PLACE_GHOST_RECIPE).
     bool place_recipe(item::RecipeTable table, u32 row, bool all, const Ctx& cx);
+    // The recipes are others: what made the results that lie here is known by the row it has now - what lies there stays as it is
+    // until the grid changes, and says when it is taken what it was made by, as vanilla's holder of a recipe does.
+    void follow_recipes(const Renumbering& to);
 
     // AnvilMenu.setItemName, of the anvil that is open: the name its result is to have (what the client's text
     // field says; nothing: the item's own). False: one that is too long, or the name it had already.

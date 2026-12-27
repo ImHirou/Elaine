@@ -114,7 +114,7 @@ i32 Game::Assorted::fetch_profile(Invocation& in) {
         q.number = profiles.ask(q.argument);
     }
     if (q.number == 0) return in.fail(Text::literal("Too many profiles are asked for already: this one is not"));
-    q.source = in.source;
+    q.source = g.for_later(in.source, false);
     q.line = in.input;
     waits(g).questions.push_back(std::move(q));
     return 1;

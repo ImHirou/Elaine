@@ -16,7 +16,6 @@
 #include "proto/entity_codec.hpp"
 #include "server/dimensions.hpp"
 #include "server/packs/packs.hpp"
-#include "server/save/files.hpp"
 #include "world/block.hpp"
 
 namespace server {
@@ -29,6 +28,7 @@ namespace {
 
 Text tr(std::string_view key) { return Text::translatable(key); }
 
+static_assert(kDimensionCount <= Recorder::kMostDimensions);
 constexpr const char* kFolder = "debug/profiling";  // MetricsPersister.PROFILING_RESULTS_DIR
 
 // "%.2f" of each: how long, how many ticks, how many a second.
@@ -66,7 +66,7 @@ i32 Game::Profiling::perf_start(Invocation& in) {
     // (Whoever asks by RCON has its answer when the last copy of its source is gone, and that is not to be ten seconds from now:
     // it is told that this has begun and, as in vanilla, where a console has read its answer by then, no more. The log has the
     // file.)
-    cmd::Source later = in.source;
+    cmd::Source later = in.game.for_later(in.source, false);
     if (later.told == cmd::Source::kRemote) later.told = cmd::Source::kNobody, later.listener.reset();
     recorder.start(later);
     in.success(tr("commands.perf.started"), false);
@@ -108,16 +108,24 @@ void Game::Profiling::loop_begins(Game& g) {
                 s.laps.of.name = kDimensions[g.dimension_].name;
                 s.laps.of.ns_per_tick = g.rate_.ns_per_tick;
                 s.laps.of.loops.reserve(512);
-                if (leads(g)) s.threads = base::thread_times();
+                if (leads(g)) {
+                    s.threads = base::thread_times();
+                } else if (const u64 took = g.tick_times_[g.tick_ % kTickSamples];
+                           g.tick_ms_ * base::kNsPerMs + took > is.began) {
+                    s.laps.of.under_way = took;  // (the loop it was at as this began: it saw that when it was over)
+                }
             }
         }
     }
     if (UNLIKELY(s.collects))
         if (auto whole = recorder.take(now)) write(g, s, std::move(*whole));
-    if (s.round != 0)
-        s.laps.begin(std::max(base::now_ns(), s.laps.began));  // (behind what was done here for it)
-    else if (!s.clock && !s.collects && s.ended.empty())
+    if (s.round != 0) {
+        const u64 begins = std::max(base::now_ns(), s.laps.began);  // (behind what was done here for it)
+        s.laps.begin(begins);
+        recorder.loop_began(g.dimension_, begins);
+    } else if (!s.clock && !s.collects && s.ended.empty()) {
         g.profiling_.reset();
+    }
 }
 
 void Game::Profiling::loop_ends(Game& g, u64 sent) {
@@ -193,8 +201,8 @@ void Game::Profiling::write(Game& g, State& s, Recorder::Whole&& whole) {
     profile::Report& r = w->report;
     r.version = proto::gen::kVersionName;
     r.dimensions = std::move(whole.dimensions);
-    for (u32 d = 0; d < kDimensionCount; ++d)
-        if (whole.missing >> d & 1) r.silent.emplace_back(kDimensions[d].name);
+    for (const Recorder::Whole::Missing& m : whole.missing)
+        r.stood.push_back({std::string(kDimensions[m.dimension].name), m.ns, m.since_before});
     if (!s.ended.empty()) {
         r.ns = s.ended[0].ns, r.ticks = s.ended[0].ticks;
         r.threads = std::move(s.ended[0].threads);
@@ -235,18 +243,24 @@ void Game::Profiling::write_work(base::Task& t) {
     const std::vector<u8> bytes = profile::zip_of(profile::files_of(w.report), now);
     std::error_code ec;
     std::filesystem::create_directories(kFolder, ec);
-    // "%s-%s-%s": the time, the world's name, the version. (That may be a path here: its last part.)
-    std::string level = std::filesystem::path(w.level).filename().string();
-    const std::string name =
-        profile::available_name(kFolder, profile::file_time(now) + "-" + level + "-" + w.report.version, ".zip");
-    const std::string path = std::string(kFolder) + "/" + name, beside = temporary_name(path);
-    const base::File f = base::open_file(beside.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate);
+    // "%s-%s-%s": the time, what `level-name` says - all of it, where that is a path -, the version.
+    const std::string fit = profile::fit_name(profile::file_time(now) + "-" + w.level + "-" + w.report.version, ".zip");
+    std::string name;
+    const base::File own = profile::new_file(kFolder, fit, ".zip", name);
+    if (own < 0) return void(w.why = base::file_error());
+    base::close_file(own);
+    // (The name is ours from here on, and what stands there is empty or whole. What is written beside it has a short name: one
+    // that is made of a name of 255 bytes is too long.)
+    std::string part;
+    const base::File f = profile::new_file(kFolder, "perf-" + std::to_string(base::process_id()), ".tmp", part);
+    const std::string path = std::string(kFolder) + "/" + name, beside = std::string(kFolder) + "/" + part;
     bool good = f >= 0 && base::pwrite_all(f, bytes.data(), bytes.size(), 0);
     if (!good) w.why = base::file_error();
     if (f >= 0) base::close_file(f);
     if (good && !base::replace_file(beside.c_str(), path.c_str())) w.why = base::file_error(), good = false;
-    if (!good && f >= 0) base::remove_file(beside.c_str());
-    if (good) w.file = name;
+    if (good) return void(w.file = name);
+    if (f >= 0) base::remove_file(beside.c_str());
+    base::remove_file(path.c_str());
 }
 
 void Game::Profiling::write_done(base::Task& t) {
