@@ -119,12 +119,12 @@ BlockPos Game::top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) cons
     const sp::Type& t = sp::kTypes[type];
     const world::ColumnMap& map = t.heightmap == sp::kMotionBlocking ? c.motion_blocking : c.motion_blocking_no_leaves;
     BlockPos top{x, world_.min_y() + static_cast<i32>(map.get((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4)), z};
-    if (type_of(dim_).has_ceiling) top.y = under_the_roof(world_, x, top.y, z);
+    if (dim_type_.has_ceiling) top.y = under_the_roof(world_, x, top.y, z);
     if (t.placement == sp::kOnGround && (sp::kState[world_.block(x, top.y - 1, z)] & sp::kLandPath)) return {x, top.y - 1, z};
     return top;
 }
 
-static_assert(std::size(sp::kMonsterLight) == std::size(proto::gen::dimension::kTypes));
+static_assert(std::size(sp::jar::kMonsterLight) == std::size(proto::gen::dimension::jar::kTypes));
 
 // Monster.isDarkEnoughToSpawn: a draw against the sky's light, no more of a block's than the dimension's limit (none
 // in the overworld and the end; in the nether it is not asked), and what there is of both against the dimension's

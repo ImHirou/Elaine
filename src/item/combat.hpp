@@ -89,7 +89,9 @@ float enchanted_armor_effectiveness(const ItemStack& weapon, const Hit& hit, flo
 // (runIterationOnItem: the enchantments that are for that slot) against damage of a type with `tags`.
 float damage_protection(const ItemStack& piece, u32 slot, u64 tags, float value);
 bool damage_immunity(const ItemStack& piece, u32 slot, u64 tags);
-// Enchantment.matchingSlot
-inline bool enchantment_for_slot(u32 enchantment, u32 slot) { return (combat::kSlots[enchantment] >> slot) & 1; }
+// Enchantment.matchingSlot, of an enchantment that a row of gen::combat is about: one of the jar's.
+inline bool enchantment_for_slot(u32 enchantment, u32 slot) { return (combat::jar::kSlots[enchantment] >> slot) & 1; }
+// ...and of any there is.
+inline bool enchantment_matches_slot(u32 enchantment, u32 slot) { return (combat::kSlots[enchantment] >> slot) & 1; }
 
 }  // namespace item

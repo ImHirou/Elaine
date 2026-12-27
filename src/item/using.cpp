@@ -21,8 +21,8 @@ i32 use_duration(const ItemStack& stack) {
         case kind::kSpyglass: return 1200;
         case kind::kEnderEye: return 0;
         case kind::kInstrument: {
-            const Instrument* const played = instrument_of(stack);
-            return played ? static_cast<i32>(played->ticks) : 0;
+            Instrument played;
+            return instrument_of(stack, played) ? static_cast<i32>(played.ticks) : 0;
         }
         default: break;
     }

@@ -10,6 +10,7 @@
 #include "base/log.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/snbt.hpp"
+#include "proto/live.hpp"
 #include "proto/wire.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
@@ -369,6 +370,15 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         if (!leave_out(*files, problems, err)) return false;
     }
     made.tables.apply(made.rows.patches());
+    // (No pack's fault: who made the kind readable has forgotten one of the tables that go by its numbers.)
+    for (const proto::gen::ByEntry& t : proto::gen::tables_by_entry()) {
+        if (LIKELY(*t.rows >= t.needs())) continue;
+        err = "The table " + std::string(t.table) + " has " + std::to_string(*t.rows) + " rows, and needs " +
+              std::to_string(t.needs()) + " with what the data packs add to " +
+              std::string(proto::reg::registries[t.registry].key) +
+              ": that is a mistake in this server. Start it with --safeMode, or without that pack";
+        return false;
+    }
     if (made.tests) set_tests(std::move(*made.tests));
     return true;
 }

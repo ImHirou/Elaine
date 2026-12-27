@@ -195,8 +195,18 @@ reading, `ThreadTags` in `read_kinds`: a predicate of a new pack is not held aga
 | **A part of the `Library`** | recipes, advancements, loot, functions, tags by name, templates | the library's pointer and the part's, where an action asks |
 | **Beside the rows** | what no row can say: an effect with a condition of its own | one bit test where the rows are asked, false without packs |
 
-`base/live.hpp` has the first two: `LiveRows` is what a reader makes - rows, and the patches that lead to them -, `LiveTables` puts them in place and takes them back. A base is a `base::Rows<T>` (`rows.hpp`): where the rows are and how many, read like the array it stands
-for. The registries themselves are a table in place.
+`base/live.hpp` has the first two: `LiveRows` is what a reader makes - rows, and the patches that lead to them -, `LiveTables` puts them in place and takes them back. The registries themselves are a table in place.
+
+**By a base.** Every generated table that is indexed by the number of an entry of such a registry stands in `BASES` of `tools/mcgen/gen_live.py`, with the registry, how many rows an entry has and how many stand ahead of the first. The generator writes it into the namespace `jar` of where it stood
+(`damage::jar::kTypes`, a constant as ever, for constant expressions and for the jar's own), and `damage::kTypes` is a `base::Rows<T>` (`rows.hpp`): where the rows are and how many, read like the array it stands for - `kTypes[n]`, `for (const Type& t : kTypes)`, `std::size(kTypes)`. So:
+
+- who reads one row needs to know nothing of this, and pays a load. Who goes through all of them in a loop that writes bytes takes the base ahead of it (`const auto types = damage::kTypes;`), or the compiler loads it anew each time around;
+- what does not hold for a pack's entry - "row 3 is the overworld's" - is asked of `jar::`, in a `static_assert`;
+- a new table by such a number is entered there in the change that brings it. **One that is not is read beyond its end by the first pack that adds an entry.** One that is entered and that nobody fills is found as the server starts: `tables_by_entry` (`proto/live.hpp`) says how many rows each needs, and `read_once` refuses to go on.
+  By a biome or a structure there is none in the list yet: whoever reads those kinds enters them;
+- a game has its dimension's type at hand (`Game::dim_type_`).
+
+**What the jar's enchantments do** (`combat::kDamage`, `kProtection`...) are constants that a hit walks, and stay so: what a pack's enchantment does stands beside them (the fourth way), and one of the jar's that a pack has changed is asked there as well.
 
 ## What is read
 

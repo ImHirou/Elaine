@@ -152,7 +152,7 @@ i32 enchantment_level_of(LootLevel& level, u32 who, u32 enchantment) {
     if (who == LootLevel::kNobody || !level.flags(who).living) return 0;
     u32 most = 0;
     for (u32 slot = 0; slot < item::equip::kCount; ++slot)
-        if (item::enchantment_for_slot(enchantment, slot))
+        if (item::enchantment_matches_slot(enchantment, slot))
             most = std::max(most, level.worn(who, slot).enchantment_level(enchantment));
     return static_cast<i32>(most);
 }

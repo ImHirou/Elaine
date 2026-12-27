@@ -61,10 +61,11 @@ static_assert(kDimensionCount <= 4);
 // and the one that is no weather's whatever its type says.
 inline constexpr u32 kOverworldDimension = 0, kNetherDimension = 1, kEndDimension = 2;
 
-constexpr const proto::gen::dimension::Type& type_of(const DimensionRow& d) { return proto::gen::dimension::kTypes[d.type]; }
+// (A game has its own at hand: Game::dim_type_.)
+inline const proto::gen::dimension::Type& type_of(const DimensionRow& d) { return proto::gen::dimension::kTypes[d.type]; }
 
 // Level.canHaveWeather: "hasSkyLight && !hasCeiling && dimension != END".
-constexpr bool can_have_weather(u32 dimension) {
+inline bool can_have_weather(u32 dimension) {
     const proto::gen::dimension::Type& t = type_of(kDimensions[dimension]);
     return t.has_skylight && !t.has_ceiling && dimension != kEndDimension;
 }

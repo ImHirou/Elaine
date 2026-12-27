@@ -239,7 +239,7 @@ void Game::set_baby_zoglin(u32 row, bool baby) {
 // .getValue(EnvironmentAttributes.PIGLINS_ZOMBIFY, position())" - which is its dimension's alone (gen.py looks that no
 // biome and no timeline says anything of it).
 bool Game::hoglin_converting(u32 row) const {
-    return !ents_.monster(row, cold::kImmuneToZombification) && !no_ai(row) && type_of(kDimensions[dimension_]).piglins_zombify;
+    return !ents_.monster(row, cold::kImmuneToZombification) && !no_ai(row) && dim_type_.piglins_zombify;
 }
 
 // HoglinAi.isPacified, of one a hand is on (Hoglin.canFallInLove).

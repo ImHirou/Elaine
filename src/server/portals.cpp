@@ -754,7 +754,7 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
             // Level.NETHER".
             to = dimension_ == kNetherDimension ? kOverworldDimension : kNetherDimension;
             if (UNLIKELY(!there_.has(to))) return;  // "if (newLevel == null) return null"
-            const double scale = type_of(kDimensions[dimension_]).coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
+            const double scale = dim_type_.coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
             // "newWorldBorder.clampToBounds(entity.getX() * teleportationScale, entity.getY(), entity.getZ() *
             // teleportationScale)" - which is the border of the dimension it comes to, and so that game's to ask (find_place).
             a.kind = Arrival::kNetherPortal;
@@ -1136,7 +1136,7 @@ bool Game::create_portal(BlockPos origin, u8 axis, u16 had, Rectangle& out) {
     const i32 dx = axis == 0 ? 1 : 0, dz = axis == 0 ? 0 : 1;
     const i32 cwx = axis == 0 ? 0 : -1, cwz = axis == 0 ? 1 : 0;
     const i32 min_y = world_.min_y();
-    const i32 max_placeable = std::min(world_.max_y(), min_y + type_of(kDimensions[dimension_]).logical_height - 1);
+    const i32 max_placeable = std::min(world_.max_y(), min_y + dim_type_.logical_height - 1);
     const i32 cx0 = (origin.x - 18) >> 4, cz0 = (origin.z - 18) >> 4;
     const auto bit = [&](i32 x, i32 z) { return static_cast<u16>(1u << (((z >> 4) - cz0) * 4 + ((x >> 4) - cx0))); };
     // level.getBlockState: the chunk is held from here on.

@@ -123,9 +123,7 @@ bool Game::bed_rule_allows(u32 rule) const {
 
 // AbstractBedBlock.getBedRule: the value, where the bed stands, of the environment attribute its class
 // names - this game's dimension's (no biome and no timeline says anything of it: mcgen looks).
-u32 Game::bed_rule(const BlockInfo& info) const {
-    return type_of(kDimensions[dimension_]).bed_rules[info.alt[0] & gen::bed_rule::kStraw];
-}
+u32 Game::bed_rule(const BlockInfo& info) const { return dim_type_.bed_rules[info.alt[0] & gen::bed_rule::kStraw]; }
 
 // StrawBedBlock.destroyBed: heard, and gone - "setBlockAndUpdate(pos, AIR)", the other half with it.
 void Game::destroy_bed(BlockPos pos) {

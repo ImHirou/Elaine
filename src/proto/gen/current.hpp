@@ -11,6 +11,8 @@
 #define PROTO_GEN_DIR "proto/gen/v777"
 #define PROTO_GEN_REGISTRIES_INC \
     "proto/gen/v777/registries.inc"  // the registries as the jar has them (proto/registries.cpp only)
+#define PROTO_GEN_LIVE_TABLES_INC "proto/gen/v777/live_tables.inc"      // the tables that packs may change (proto/live.cpp only)
+#define PROTO_GEN_LIVE_BY_ENTRY_INC "proto/gen/v777/live_by_entry.inc"  // ...those by an entry's number (proto/live.cpp only)
 // Larger generated headers are included where they are used, through these macros:
 #define PROTO_GEN_BLOBS_HPP "proto/gen/v777/blobs.hpp"                      // embedded packet bodies (proto/static_data.cpp only)
 #define PROTO_GEN_BLOCK_DATA_HPP "proto/gen/v777/block_data.hpp"            // hot per-state tables (world/block.hpp)

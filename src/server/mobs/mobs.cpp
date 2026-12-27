@@ -972,7 +972,7 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
 float Game::light_magic(BlockPos pos) const {
     const float v = static_cast<float>(raw_brightness(pos)) / 15.0f;
     const float curved = v / (4.0f - 3.0f * v);
-    return curved + type_of(kDimensions[dimension_]).ambient_light * (1.0f - curved);
+    return curved + dim_type_.ambient_light * (1.0f - curved);
 }
 
 // ---------------------------------------------------------------------------- what the game tells a mind
@@ -1530,15 +1530,13 @@ bool Game::sees_sky(BlockPos pos) const {
 
 // Level.isBrightOutside: "!dimensionType().hasFixedTime() && skyDarken < 4" - never in the nether nor the end, whatever
 // the clock they share with the overworld says.
-bool Game::bright_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && sky_darken_ < 4; }
+bool Game::bright_outside() const { return !dim_type_.fixed_time && sky_darken_ < 4; }
 
 bool Game::day_runs() const {
-    return type_of(kDimensions[dimension_]).has_day ||
-           (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kDay & 1));
+    return dim_type_.has_day || (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kDay & 1));
 }
 bool Game::moon_runs() const {
-    return type_of(kDimensions[dimension_]).has_moon ||
-           (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kMoon & 1));
+    return dim_type_.has_moon || (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kMoon & 1));
 }
 
 // EnvironmentAttributes.MONSTERS_BURN: not by itself, and where there is a day while its timeline says so

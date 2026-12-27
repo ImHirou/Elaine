@@ -1176,7 +1176,7 @@ void Game::send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder) {
 // is off.
 void Game::draw_map(u32 pi, MapData& map, MapData::Holder& holder) {
     map_passed_.clear();
-    map_draw(map, holder, world_, type_of(dim_).has_ceiling, ents_.x[pi], ents_.z[pi], map_passed_);
+    map_draw(map, holder, world_, dim_type_.has_ceiling, ents_.x[pi], ents_.z[pi], map_passed_);
     if (LIKELY(map_passed_.empty())) return;
     std::sort(map_passed_.begin(), map_passed_.end(), std::greater<>());  // (from the last on: the others stay where they are)
     for (const u32 i : map_passed_)

@@ -151,7 +151,7 @@ bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3]) 
         if (!search.begun())
             search = SpawnSearch::begin(about, respawn_radius_, world_.border().distance(about.x, about.z),
                                         [this](u32 n) { return random_int(n); });
-        const i32 under_ceiling = type_of(dim_).has_ceiling ? generator_.spawn_height() : worldgen::kNoCeiling;
+        const i32 under_ceiling = dim_type_.has_ceiling ? generator_.spawn_height() : worldgen::kNoCeiling;
         const auto block = [this](i32 x, i32 y, i32 z) { return world_.block(x, y, z); };
         for (; !search.over(); ++search.next) {
             BlockPos at{};
@@ -240,6 +240,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       info_(world),
       shared_(shared),
       dim_(kDimensions[dimension]),
+      dim_type_(type_of(dim_)),
       dimension_(dimension),
       has_weather_(can_have_weather(dimension)),
       there_(DimensionSet::of_owners(mail.there())),
@@ -252,7 +253,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       // terrain, or nothing - or, of the nether and the end, their own terrain in a world that has
       // it, and nothing in one that has not: what an import brought lies over the void.
       made_by_world_(dim_.generator == DimensionRow::kWorld),
-      flat_generator_(type_of(dim_).min_y, static_cast<u32>(type_of(dim_).height) / 16, world.layers, world.biome),
+      flat_generator_(dim_type_.min_y, static_cast<u32>(dim_type_.height) / 16, world.layers, world.biome),
       empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
       noise_generator_(
           made_by_world_ ? world.noise ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures) : nullptr
@@ -264,7 +265,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes, world.writes),
-      poi_(type_of(dim_).min_y / 16, static_cast<u32>(type_of(dim_).height) / 16),
+      poi_(dim_type_.min_y / 16, static_cast<u32>(dim_type_.height) / 16),
       ents_(s.seats(), dimension),
       tracker_(ents_, s.compression_threshold, s.entity_broadcast_range),
       files_(workers, s.sync_chunk_writes, world.writes),

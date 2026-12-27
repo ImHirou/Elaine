@@ -402,6 +402,7 @@ add_library(core STATIC
   src/proto/frame.cpp
   src/proto/static_data.cpp
   src/proto/registries.cpp
+  src/proto/live.cpp
   src/proto/tags.cpp
   src/nbt/nbt.cpp
   src/nbt/snbt.cpp

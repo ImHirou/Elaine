@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A reader from end to end, for whoever writes the next (docs/conventions/data-packs.md, "A kind of its own"): the songs of a
 // jukebox, as rows by their number - read here and nowhere else, so that this is the example and no more. In the server the
-// reader stands in server/packs/read/, its name in the row of its kind, and the table is one of tools/mcgen/gen_live.py's.
+// reader stands in server/packs/read/, and its name in the row of its kind (kinds.cpp).
 #include <cmath>
 
 #include "numbers.hpp"
@@ -18,17 +18,15 @@ namespace food = proto::gen::food;
 
 namespace {
 
-// ---- the table: the generated rows, and the base that says where they are
-LIVE_TABLE constinit base::Rows<food::JukeboxSong> g_songs{food::kJukeboxSongs};
-
-// ---- the reader: JukeboxSong.DIRECT_CODEC, of every entry there is
+// JukeboxSong.DIRECT_CODEC, of every entry there is. (The table, food::kJukeboxSongs, is one of tools/mcgen/gen_live.py's:
+// `food::jar::kJukeboxSongs` is what the generator made of the jar.)
 void read_songs(const Reading& r, Once& out) {
     constexpr std::string_view kFolder = "jukebox_song";
     if (!r.wants(kFolder)) return;  // no pack touches it: the program's rows hold
     const Numbers::Of& songs = r.numbers.of(kFolder);
     // By number: the jar's as they are, and behind them for each that packs add what a song is that nobody hears - so that one
     // whose file is wrong, which a disc may name all the same, is over as soon as it begins.
-    std::vector<food::JukeboxSong> rows = r.rows<food::JukeboxSong>(kFolder, food::kJukeboxSongs);
+    std::vector<food::JukeboxSong> rows = r.rows<food::JukeboxSong>(kFolder, food::jar::kJukeboxSongs);
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Record song(r, e, why);
         song.sound("sound_event");  // (a client plays it: that it is one is all that is asked here)
@@ -42,7 +40,7 @@ void read_songs(const Reading& r, Once& out) {
         rows[songs.find(e.id)] = {static_cast<u32>(ticks), static_cast<u8>(signal)};
         return true;
     });
-    out.rows.take(g_songs, std::move(rows));
+    out.rows.take(food::kJukeboxSongs, std::move(rows));
 }
 
 // What a pack says of songs, read: the registries with it, and the table.
@@ -71,15 +69,15 @@ TEST(PackExample, OfTheJarsFilesItMakesTheProgramsRows) {
     oracle::Jar jar;
     Once made;
     read_songs(jar.reading(), made);
-    EXPECT_TRUE(oracle::same_rows(made.rows.made_for(g_songs), food::kJukeboxSongs, reg::jukebox_song::kNames));
+    EXPECT_TRUE(oracle::same_rows(made.rows.made_for(food::kJukeboxSongs), food::jar::kJukeboxSongs, reg::jukebox_song::kNames));
 }
 // ...and of the same files in a pack the same rows once more, which it can have from the files alone.
 TEST(PackExample, OfTheSameFilesInAPackItMakesTheSameRows) {
     oracle::Twice twice({"jukebox_song"});
     Once made;
     read_songs(twice.reading(), made);
-    EXPECT_TRUE(
-        oracle::same_rows(oracle::of_the_pack(made.rows.made_for(g_songs)), food::kJukeboxSongs, reg::jukebox_song::kNames));
+    EXPECT_TRUE(oracle::same_rows(oracle::of_the_pack(made.rows.made_for(food::kJukeboxSongs)), food::jar::kJukeboxSongs,
+                                  reg::jukebox_song::kNames));
 }
 
 // Then what a pack has: rows behind the jar's, one of the jar's that is another now, and what is wrong is named.
@@ -89,17 +87,17 @@ TEST_F(PackNumbers, AnExampleOfAPack) {
               "x/jukebox_song/wrong.json=" + song("\"music_disc.13\"", "0")});
     const Songs of(*this, {"a"});
     namespace song = reg::jukebox_song;
-    ASSERT_EQ(std::size(g_songs), song::count());
+    ASSERT_EQ(std::size(food::kJukeboxSongs), song::count());
     const u32 mine = reg::find(reg::registries[song::kRegistry], "x:mine");
     EXPECT_EQ(mine, song::kCount);
-    EXPECT_EQ(g_songs[mine].ticks, 41u);  // (2.01 s, rounded up)
-    EXPECT_EQ(g_songs[mine].comparator, 9);
-    EXPECT_EQ(g_songs[song::k13].ticks, 20u);
-    EXPECT_EQ(g_songs[song::k11].ticks, food::kJukeboxSongs[song::k11].ticks);
+    EXPECT_EQ(food::kJukeboxSongs[mine].ticks, 41u);  // (2.01 s, rounded up)
+    EXPECT_EQ(food::kJukeboxSongs[mine].comparator, 9);
+    EXPECT_EQ(food::kJukeboxSongs[song::k13].ticks, 20u);
+    EXPECT_EQ(food::kJukeboxSongs[song::k11].ticks, food::jar::kJukeboxSongs[song::k11].ticks);
     ASSERT_EQ(of.problems.all().size(), 1u);
     EXPECT_EQ(of.problems.all()[0].id, "x:wrong");
     EXPECT_EQ(of.problems.all()[0].path, "jukebox_song/wrong.json");
-    EXPECT_EQ(g_songs[mine + 1].ticks, 0u);  // (it has its number, and is nothing)
+    EXPECT_EQ(food::kJukeboxSongs[mine + 1].ticks, 0u);  // (it has its number, and is nothing)
 }
 
 // What no file of the jar's says, and the oracle does not see: a sound that is written out, which is how a pack has its own; how
@@ -113,8 +111,8 @@ TEST_F(PackNumbers, AnExampleOfWhatTheJarNeverSays) {
         files.push_back("x/jukebox_song/w" + std::to_string(i) + ".json=" + song(wrong[i], "2"));
     put("a", files);
     const Songs of(*this, {"a"});
-    EXPECT_EQ(g_songs[reg::jukebox_song::kCount].ticks, 80'000u);
-    EXPECT_EQ(g_songs[reg::jukebox_song::kCount + 1].ticks, 2147483647u);
+    EXPECT_EQ(food::kJukeboxSongs[reg::jukebox_song::kCount].ticks, 80'000u);
+    EXPECT_EQ(food::kJukeboxSongs[reg::jukebox_song::kCount + 1].ticks, 2147483647u);
     EXPECT_EQ(of.problems.all().size(), wrong.size() + 1);
 }
 
@@ -123,7 +121,7 @@ TEST_F(PackNumbers, AnExampleOfAFilter) {
     put("a", {"x/jukebox_song/mine.json=" + song("\"music_disc.13\"", "2")}, "^jukebox_song/13");
     const Songs of(*this, {"a"});
     EXPECT_FALSE(reg::jukebox_song::has(reg::jukebox_song::k13));
-    EXPECT_EQ(g_songs[reg::jukebox_song::k13].ticks, food::kJukeboxSongs[reg::jukebox_song::k13].ticks);
+    EXPECT_EQ(food::kJukeboxSongs[reg::jukebox_song::k13].ticks, food::jar::kJukeboxSongs[reg::jukebox_song::k13].ticks);
     EXPECT_TRUE(of.problems.none());
 }
 

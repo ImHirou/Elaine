@@ -2237,7 +2237,7 @@ class Game {
     float brightness_of(u32 row) const;
     bool sees_sky(proto::BlockPos pos) const;
     bool bright_outside() const;
-    bool dark_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && !bright_outside(); }  // isDarkOutside
+    bool dark_outside() const { return !dim_type_.fixed_time && !bright_outside(); }  // isDarkOutside
     bool monsters_burn() const;
     // Whether the timelines `day` and `moon` run here: by the dimension's type, or because a test's environment says so.
     bool day_runs() const;
@@ -6417,6 +6417,7 @@ class Game {
     LootWork* loot_work_ = nullptr;
     // Which dimension this game is: its row of the table, and its index there.
     const DimensionRow& dim_;
+    const proto::gen::dimension::Type& dim_type_;  // type_of(dim_): what a tick asks of its own dimension's
     u32 dimension_;
     bool has_weather_;  // Level.canHaveWeather: of the server's dimensions, the overworld
     // Which dimensions the server runs, this one among them: whoever means another asks first (elaine.json: dimensions.*).
