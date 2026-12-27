@@ -183,6 +183,10 @@ struct ReactorConfig {
     // How large the body of a play packet can be, and whether anybody reads it, by its id (proto/body_limits.hpp). Empty:
     // nobody looks.
     std::span<const proto::BodyLimit> play_limits;
+    // For the tests (server::Settings::tick_on_ping): the id of a play packet that nobody reads, and what is called with the
+    // number that ends one - when all that came before it can be read by its owner.
+    u32 asking_id = ~0u;
+    std::function<void(u32)> ask;
     u32 most_handshake = 1024;  // how large its frame can be: a proxy may say in it whom it brings
     bool header_first = false;  // whether a connection begins with something that is no frame (PreSink::on_header)
 

@@ -363,6 +363,10 @@ ALWAYS_INLINE void Reactor::pass_on(Port& port, Conn& c, std::span<const u8> bod
             const proto::BodyLimit limit = cfg_.play_limits[id];
             const bool longer = n - head > limit.bytes;
             if (UNLIKELY(!limit.read)) {
+                if (UNLIKELY(id == cfg_.asking_id)) {
+                    publish_ports();  // (what came before it, of whichever connection: that is what it is said behind)
+                    cfg_.ask(n - head >= 4 ? load_be32(body.data() + n - 4) : 0);
+                }
                 if (!longer) return;
                 n = head;
             } else if (UNLIKELY(longer)) {

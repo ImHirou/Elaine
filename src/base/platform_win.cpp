@@ -270,6 +270,8 @@ isize Stdin::read(char* buf, usize n) {
     return result;
 }
 
+bool Stdin::at_rest() const { return true; }
+
 void Stdin::stop() {
     u32 running = 0;
     state_.compare_exchange_strong(running, 1);
