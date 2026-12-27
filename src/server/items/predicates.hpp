@@ -292,6 +292,7 @@ struct DistanceFilter {
     Bounds x, y, z, horizontal, absolute;
     bool matches(const double (&from)[3], const double (&to)[3]) const;
 };
+bool read_distance_filter(LootReading& r, nbt::Tag tag, DistanceFilter& out);
 // EntityPredicate: each EntitySubPredicate that is named, in the order they are asked (PREDICATE_TYPE_ORDER: the type first,
 // what is with it behind the rest, its tag last - and of those of one kind the order they stand in; vanilla's is a hash map's).
 struct EntityFilter {

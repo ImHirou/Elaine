@@ -3193,7 +3193,7 @@ struct Game::Commands {
             const u32 pi = g.ents_.by_slot(slot);
             i32 changed = 0;
             if (of_it) {
-                changed = grant ? g.award_criterion(pi, criterion) : g.revoke_criterion(pi, criterion);
+                changed = grant ? award(g, pi, criterion) : g.revoke_criterion(pi, criterion);
             } else {
                 // Of everything that is granted at once nothing slides in at the corner of the screen ("showAdvancements" is
                 // false of that alone): what was there to be told before is told first, as ever.
@@ -3234,7 +3234,14 @@ struct Game::Commands {
     static bool grant_advancement(Game& g, u32 pi, u32 a) {
         if (g.players_[pi].records.advancements.done(a)) return false;
         const advancement::Range r = advancement::criteria(a);
-        for (u32 c = r.first; c < r.first + r.count; ++c) g.award_criterion(pi, c);
+        for (u32 c = r.first; c < r.first + r.count; ++c) award(g, pi, c);
+        return true;
+    }
+    // (What it gives is given there and then: it is announced ahead of what the line answers. A function that it gives comes
+    // behind the line, in its run, so the row stays the player's. Of a line that is no part of a run Game::act gives it.)
+    static bool award(Game& g, u32 pi, u32 criterion) {
+        if (!g.award_criterion(pi, criterion)) return false;
+        if (g.owes_rewards() && (g.run_->running || g.run_->begun)) g.give_owed_rewards();
         return true;
     }
     static bool revoke_advancement(Game& g, u32 pi, u32 a) {

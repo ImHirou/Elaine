@@ -629,6 +629,9 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
                                exact ? a.yaw : data.yaw, exact ? a.pitch : data.pitch, c.view, c.chat_visibility, exact);
     Player& p = players_[pi];
     const u32 seat = t.seat;
+    // (Of a game that had another library than this one: a `/reload` was under way.)
+    if (UNLIKELY(&p.records.advancements.of() != &advancement::tables()) && p.records.advancements.renumber())
+        p.listens = p.records.advancements.listens();
     // (What of its advancements changed over there and nobody told it: this game's to tell.)
     if (UNLIKELY(p.records.advancements.noted)) advancements_changed_.push_back(ents_.handle(pi));
     chat_relay_.unpack(c.chat, chat_to_[pi]);

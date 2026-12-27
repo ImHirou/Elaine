@@ -435,6 +435,7 @@ void Game::run() {
         // before what its own tick does).
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
         if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
+        if (owes_rewards()) give_owed_rewards();      // (of who has arrived, and what came of that)
         listen();                                     // (behind this loop's own commands, with everybody here who has come)
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
         if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
@@ -509,6 +510,9 @@ void Game::run() {
         move_ns += base::now_ns() - t_entities;
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
+        // What the entities' ticks and the players' own have earned and a data pack gives by a function: ahead of what is told,
+        // for the function of one that is awarded with every tick takes it back.
+        if (owes_rewards()) give_owed_rewards();
         // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): TICK, LEVITATION,
         // from where it falls and what it rides through are asked in sync_menus, each player's behind its menu.
         if (UNLIKELY(!advancements_changed_.empty())) tell_advancements();
@@ -538,6 +542,7 @@ void Game::run() {
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
         if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
         tick_players();
+        if (owes_rewards()) give_owed_rewards();       // (LOCATION, ENTER_BLOCK...)
         if (UNLIKELY(idle_timeout_ > 0)) kick_idle();  // (ServerGamePacketListenerImpl.tick: after the player's own)
         if (UNLIKELY(!unheard_from_.empty())) kick_unheard();
         if (UNLIKELY(++latencies_told_ > 600)) tell_latencies();

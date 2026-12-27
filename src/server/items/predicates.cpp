@@ -982,12 +982,6 @@ constexpr std::string_view kStatsOf[stat::gen::kTypeCount] = {"minecraft:block",
                                                               "minecraft:item",        "minecraft:item",        "minecraft:item",
                                                               "minecraft:entity_type", "minecraft:entity_type", ""};
 
-bool read_distance(LootReading& r, nbt::Tag tag, DistanceFilter& out) {
-    return read_bounds(r, tag, "x", false, out.x) && read_bounds(r, tag, "y", false, out.y) &&
-           read_bounds(r, tag, "z", false, out.z) && read_bounds(r, tag, "horizontal", false, out.horizontal) &&
-           read_bounds(r, tag, "absolute", false, out.absolute);
-}
-
 bool read_player(LootReading& r, nbt::Tag tag, E::Part& out) {
     if (!read_bounds(r, tag, "level", true, out.number[0])) return false;
     if (const nbt::Tag food = tag.get("food")) {
@@ -1085,7 +1079,7 @@ bool read_part(LootReading& r, nbt::Tag tag, E::Part& out) {
     }
     if (tag.type != nbt::kCompound) return r.no("Not a predicate of an entity");
     switch (out.kind) {
-        case E::kDistance: return read_distance(r, tag, out.distance);
+        case E::kDistance: return read_distance_filter(r, tag, out.distance);
         case E::kMovement: {
             static constexpr std::string_view kFields[] = {
                 "x", "y", "z", "speed", "horizontal_speed", "vertical_speed", "fall_distance"};
@@ -1297,6 +1291,13 @@ bool part_matches(const E::Part& p, LootLevel& level, const double* from, u32 wh
 }
 
 }  // namespace
+
+bool read_distance_filter(LootReading& r, nbt::Tag tag, DistanceFilter& out) {
+    if (tag.type != nbt::kCompound) return r.no("Not a predicate of a distance");
+    return read_bounds(r, tag, "x", false, out.x) && read_bounds(r, tag, "y", false, out.y) &&
+           read_bounds(r, tag, "z", false, out.z) && read_bounds(r, tag, "horizontal", false, out.horizontal) &&
+           read_bounds(r, tag, "absolute", false, out.absolute);
+}
 
 bool DistanceFilter::matches(const double (&from)[3], const double (&to)[3]) const {
     // (In floats: "(float) (x0 - x1)", and what is asked in doubles is their absolute values and the sums of their squares.)

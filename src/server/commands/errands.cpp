@@ -502,6 +502,7 @@ void Game::act(const KeptLine& line, const std::vector<LineSelector>& selectors,
     const entity::Handle was = std::exchange(running_as_, deed.at.source->entity);
     const i32 result = line.run(in);
     running_as_ = was;
+    if (owes_rewards()) give_owed_rewards();  // (a function comes behind the command, in its run)
     deed.away = in.away && !in.failed;
     if (!in.failed && !in.away) deed.came = {true, result};
     if (UNLIKELY(in.fault.has_value())) deed.fault = std::move(in.fault);

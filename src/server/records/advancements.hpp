@@ -2,7 +2,9 @@
 // How far a player is with every advancement: PlayerAdvancements (docs/conventions/records.md, "Advancements").
 //
 // An advancement and a criterion are named by their numbers (tools/mcgen/advancement_data.py): the advancements that have a
-// display come first, and an advancement's criteria are a range of the criteria's numbers. What each is, is `advancement`'s.
+// display come first, and an advancement's criteria are a range of the criteria's numbers. What each is, is `advancement`'s -
+// which says it out of the program's own tables, those of the jar, or out of what a data pack has made of them
+// (server/records/advancement_set.hpp).
 //
 //   award         Game::award_criterion: one criterion is met (PlayerAdvancements.award) - what is rewarded and announced follows
 //   what listens  a criterion that is not met, of an advancement that is not done (registerListeners): `listening`. Per trigger
@@ -33,13 +35,55 @@ namespace trigger = proto::gen::triggers;  // trigger::kInventoryChanged
 
 // ---------------------------------------------------------------------------- the advancements there are
 
+namespace criteria {
+struct Rows;  // server/records/conditions.hpp
+}
+namespace packs {
+struct Advancements;  // server/records/advancement_set.hpp
+}
+
 namespace advancement {
 
 namespace gen = proto::gen::advancements;
-inline constexpr u32 kCount = gen::kCount, kCriteria = gen::kCriteria;
-inline constexpr u32 kNone = 0xFFFF;  // no advancement; no criterion
+inline constexpr u32 kCount = gen::kCount, kCriteria = gen::kCriteria;  // the jar's
+inline constexpr u32 kNone = 0xFFFF;                                    // no advancement; no criterion
+// The most bytes a criterion's name may have (a client reads no string of more than 32767 letters, of three bytes each at the
+// most), and an advancement's id.
+inline constexpr u32 kMostOfAName = 32767 / 3;
 // What is said where the option players.advancements leaves them out, to whoever asks for one by name.
 inline constexpr std::string_view kSwitchedOff = "Advancements are switched off on this server";
+
+// What all of them are: where the rows of the tables lie, and how many there are. The program has one of these, over the tables
+// that were made of the jar's files; a world whose packs touch any has another, which is a part of the packs' Library and whole
+// by itself (packs::Advancements), numbered by the same rule. **A number means something with the tables it is a number in, and
+// with no others**: a game has one of them at a time, all its players' progress is counted in it (Game::renumber_advancements),
+// and what is kept or sent goes by names.
+struct Tables {
+    u32 count = 0, shown = 0;        // the advancements; the first so many have a display
+    u32 criteria = 0, trees = 0;     // the criteria of all of them; the trees they are in
+    const gen::Row* rows = nullptr;  // by advancement, and one more: where the last one ends
+    const u8* bytes = nullptr;       // ...as update_advancements carries each
+    const unsigned long long* requirements =
+        nullptr;  // one of each must be met: a bit a criterion, from the advancement's first...
+    // ...or, of one that has more of them than a word has bits (kWide), `requirements` lists from lists[requirement] on: each
+    // members[lists[i]] .. members[lists[i + 1]], criteria by their numbers.
+    const u32* lists = nullptr;
+    const u16* members = nullptr;
+    const u16* tree = nullptr;  // the trees one behind the other, each from its root down
+    const gen::Tree* roots = nullptr;
+    const u16* by_id = nullptr;
+    const u16* advancement_of = nullptr;  // by criterion
+    const u8* trigger_of = nullptr;
+    const u16* name_of = nullptr;
+    const std::string_view* names = nullptr;
+    const criteria::Rows* asks = nullptr;        // what each criterion asks
+    const packs::Advancements* packs = nullptr;  // null: these are the program's own
+};
+extern const Tables kOwn;  // the program's
+// This thread's: a game's, which sets it as it takes a Library over (Game::Packs::finds). Whoever else asks - a worker that reads
+// a pack's lines - has the program's own.
+extern constinit thread_local const Tables* t_tables;
+inline const Tables& tables() { return *t_tables; }
 
 std::string_view id(u32 advancement);                   // "minecraft:story/mine_stone"
 u32 find(const proto::Identifier& id);                  // ServerAdvancementManager.get; kNone
@@ -54,14 +98,14 @@ struct Range {
     u32 first, count;
 };
 Range criteria(u32 advancement);
-// AdvancementRewards, as far as any advancement of the pack goes: there is no loot in them and no function, and one recipe at the
-// most (gen_advancements.py stops at anything else).
+// AdvancementRewards: points, and a recipe, by its number (server/records/recipe_book.hpp; kNone) - which is all that one of the
+// jar's gives. What a data pack's gives besides points is in packs::Advancements::gifts, and here it is kNone.
 struct Reward {
-    i32 experience;  // points
-    u32 recipe;      // by its number (server/records/recipe_book.hpp); kNone
+    i32 experience;
+    u32 recipe;
 };
 Reward reward(u32 advancement);
-std::span<const u16> all();                   // ServerAdvancementManager.getAllAdvancements: by id
+std::span<const u16> all();  // ServerAdvancementManager.getAllAdvancements: by id, its path ahead of its namespace
 std::span<const u16> below(u32 advancement);  // AdvancementCommands.addChildren: its children, each with its own behind it
 std::span<const u8> wire(u32 advancement);    // as update_advancements carries it, its place in the tree included
 text::Text name(u32 advancement);             // Advancement.name: "[Stone Age]" in its colour, or its id
@@ -74,8 +118,8 @@ text::Text name(u32 advancement);             // Advancement.name: "[Stone Age]"
 template <class Parent, class Shown, class Hidden, class Done, class Out>
 void evaluate_visibility(u32 n, const Parent& parent, const Shown& shown, const Hidden& hidden, const Done& done,
                          const Out& out) {
-    u64 reached[(advancement::kCount + 63) / 64] = {};  // isSelfOrDescendantDone, handed up
-    DCHECK(n <= advancement::kCount);
+    static thread_local std::vector<u64> reached;  // isSelfOrDescendantDone, handed up. (Once it has grown: no allocation.)
+    reached.assign((n + 63) / 64, 0);
     for (u32 i = n; i-- > 0;) {
         const u32 above = parent(i);
         bool visible = done(i) || (reached[i >> 6] >> (i & 63) & 1);
@@ -99,19 +143,21 @@ void evaluate_visibility(u32 n, const Parent& parent, const Shown& shown, const 
 
 class Advancements {
   public:
-    Advancements();  // of a player that is new: nothing is met, every criterion listens
+    // Of a player that is new: nothing is met, every criterion listens. Of the tables this thread has.
+    Advancements();
     // Of a server that has none (the option players.advancements): nothing is met, nothing listens, and nothing makes it
     // otherwise. All who have none have this one between them, and no memory for it.
     static Advancements none();
 
-    bool listening(u32 criterion) const { return has(state_->now.open, criterion); }  // activeTriggers has it
-    bool done(u32 advancement) const { return has(state_->now.done, advancement); }   // AdvancementProgress.isDone
-    bool met(u32 criterion) const { return has(state_->now.met, criterion); }         // CriterionProgress.isDone
+    bool listening(u32 criterion) const { return has(state_->words(), criterion); }                // activeTriggers has it
+    bool done(u32 advancement) const { return has(state_->words() + state_->done, advancement); }  // AdvancementProgress.isDone
+    bool met(u32 criterion) const { return has(state_->words() + state_->met, criterion); }        // CriterionProgress.isDone
     // ...getObtained, in milliseconds: of one that is met.
-    i64 met_at(u32 criterion) const { return state_->met_at[criterion] >> kWithin; }
-    bool begun(u32 advancement) const { return met_of(advancement) != 0; }  // AdvancementProgress.hasProgress
-    bool begun() const;                                                     // ...of any
-    u64 listens() const { return state_->now.listens; }                     // a bit a trigger: some criterion of it listens
+    i64 met_at(u32 criterion) const { return state_->times()[criterion] >> kWithin; }
+    bool begun(u32 advancement) const;                             // AdvancementProgress.hasProgress
+    bool begun() const;                                            // ...of any
+    u64 listens() const { return state_->listens; }                // a bit a trigger: some criterion of it listens
+    const advancement::Tables& of() const { return *state_->of; }  // whose numbers these are
 
     // PlayerAdvancements.award, but for what comes of it to others (Game::award_criterion): the criterion is met, and who
     // listened for it - of an advancement that is done with it, for any of its criteria - listens no more. kDone: it is that that
@@ -128,10 +174,12 @@ class Advancements {
         std::vector<std::pair<i64, u16>> came;      // (`progress` as it is put in order)
     };
     bool news(News& out);
+    // Its client has nothing of it yet, or has what was before a `/reload`: what it is told next is all there is.
+    bool to_be_told_all() const { return state_->first_packet; }
 
     // setSelectedTab, of an advancement: a root that has a display, or none. True: it is another tab than it was.
     bool select_tab(u32 advancement);
-    u32 tab() const { return state_->now.tab; }  // kNone: none
+    u32 tab() const { return state_->tab; }  // kNone: none
 
     // It is on its game's list of those of whom something changed (Game::note_advancements), whom the list of the game it goes to
     // has to take over.
@@ -142,50 +190,61 @@ class Advancements {
     void save(base::ByteBuf& out) const;
     bool load(std::span<const u8> bytes);
 
-  private:
-    static constexpr u32 kWords = (advancement::kCount + 63) / 64;
-    static constexpr u32 kCriterionWords = (advancement::kCriteria + 63) / 64;
-    static constexpr u32 kWithin = 20;  // State::met_at: the bits below its milliseconds
+    // PlayerAdvancements.reload: the same progress in the tables this thread has now, as its file has it - whole seconds, and
+    // nothing of what is no more -, and its client is to be told all of it anew. False: these are the tables it is of already.
+    bool renumber();
 
-    struct Now {
-        u64 open[kCriterionWords];       // who listens: not met, and what it is a criterion of not done
-        u64 met[kCriterionWords + 1];    // (a word more: an advancement's criteria are read as 64 bits from any place on)
-        u64 done[kWords];                // what is asked of its criteria is met: worked out when one of them changes
-        u64 visible[kWords];             // what its client has
-        u64 changed[kWords];             // progressChanged
-        u64 listens;                     // `listening` != 0, a bit a trigger
-        u16 listening[trigger::kCount];  // how many criteria of each trigger listen
-        u16 tab;                         // lastSelectedTab
-        u8 trees;                        // rootsToUpdate, a bit a tree
-        u8 buckets;                      // progressChanged's table: two to the power of this
-        bool first_packet;               // isFirstPacket
-    };
-    static_assert(advancement::gen::kRoots <= 8 && trigger::kCount <= 64);
+  private:
+    static constexpr u32 kWithin = 20;  // State::times: the bits below its milliseconds
+
+    // One piece of memory: this, and behind it as many words as its tables ask for.
     struct State {
-        Now now;
-        // CriterionProgress.obtained, of those that are met: nobody writes the others. The milliseconds, and in the kWithin bits
-        // below them which of all that was awarded in that one it was - for nothing, for a time has the room.
-        i64 met_at[advancement::kCriteria];
+        const advancement::Tables* of;
+        std::shared_ptr<const packs::Advancements> keeps;  // ...if they are not the program's, for as long as this is there
+        u64 listens;                                       // `listening` != 0, a bit a trigger
+        u32 met, done, visible, changed, trees, at;        // where in words() each begins; `open` is the first
+        u16 listening[trigger::kCount];                    // how many criteria of each trigger listen
+        u16 tab;                                           // lastSelectedTab
+        u8 buckets;                                        // progressChanged's table: two to the power of this
+        bool first_packet;                                 // isFirstPacket
+
+        // open     who listens: not met, and what it is a criterion of not done
+        // met      (and a word more: an advancement's criteria are read as 64 bits from any place on)
+        // done     what is asked of its criteria is met: worked out when one of them changes
+        // visible  what its client has
+        // changed  progressChanged
+        // trees    rootsToUpdate, a bit a tree
+        // at       CriterionProgress.obtained, a word a criterion, of those that are met: nobody writes the others. The
+        //          milliseconds, and in the kWithin bits below them which of all that was awarded in that one it was - for
+        //          nothing, for a time has the room.
+        u64* words() { return reinterpret_cast<u64*>(this + 1); }
+        const u64* words() const { return reinterpret_cast<const u64*>(this + 1); }
+        i64* times() { return reinterpret_cast<i64*>(words() + at); }
+        const i64* times() const { return reinterpret_cast<const i64*>(words() + at); }
     };
+    static_assert(trigger::kCount <= 64 && alignof(State) >= alignof(u64) && sizeof(State) % sizeof(u64) == 0);
 
     static State* nobodys();  // everybody's who has none: read from every thread, and never written
+    static State* made(const advancement::Tables& of);
+    void begin();  // nothing is met: all but the times, which are left as they are
     bool is_none() const { return state_.get() == nobodys(); }
     explicit Advancements(State* of) : state_(of) {}
     struct Free {
-        void operator()(State* s) const {
-            if (s != nobodys()) delete s;
-        }
+        void operator()(State* s) const;
     };
 
-    static const Now& fresh();
     static bool has(const u64* bits, u32 i) { return (bits[i >> 6] >> (i & 63) & 1) != 0; }
-    u64 met_of(u32 advancement) const;  // which of its criteria are met: a bit each, from its first
+    u32 criterion_words() const { return (state_->of->criteria + 63) / 64; }
+    u32 advancement_words() const { return (state_->of->count + 63) / 64; }
+    template <class Do>
+    void each_met(u32 advancement, Do&& todo) const;  // todo(criterion), of its criteria those that are met
     bool complete(u32 advancement) const;
     i64 came(u32 advancement) const;
     void listen(u32 criterion);
     void unlisten(u32 criterion);
+    void look_at_tree(u32 advancement);
 
-    // (34 KB a player, most of it never touched: it moves with the player and is not copied)
+    // (34 KB a player of the jar's, most of it never touched: it moves with the player and is not copied)
     std::unique_ptr<State, Free> state_;
 };
 

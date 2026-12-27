@@ -972,6 +972,7 @@ class Game {
         set_acting(pi);
         on_packet(pi, body, n);
         set_acting(kNone);
+        if (owes_rewards()) give_owed_rewards();  // (ahead of the next packet, as whatever this one did)
     }
     // Whose packet is being handled (kNone: nobody's). What it has everyone near hear and see is counted (may_be_loud); what it
     // makes and changes that has a size is this player's to pay for when it is copied to those who look (entity/purses.hpp).
@@ -3535,6 +3536,23 @@ class Game {
     void note_advancements(u32 pi);
     void tell_advancements();
     void reward_advancement(u32 pi, u32 advancement);
+    void announce_advancement(u32 pi, u32 advancement);
+    // What a data pack's advancement gives besides points and recipes - loot, a function - may do anything: move rows, kill who
+    // was just awarded. So it is owed, by whoever awards in the middle of something, and given where a command may run: behind a
+    // packet, behind the players' ticks, behind the command it happened in (docs/conventions/records.md, "Advancements").
+    struct RewardOwed {
+        entity::Handle who;
+        u16 advancement;
+    };
+    std::vector<RewardOwed> rewards_owed_;
+    usize rewards_first_ = 0;  // what stands ahead of this one is being given by somebody further out
+    bool owes_rewards() const { return UNLIKELY(rewards_owed_.size() > rewards_first_); }
+    void give_owed_rewards();
+    void give_reward(u32 pi, u32 advancement);
+    // The packs' library is another, and with it what advancements there are: every player's are counted in the new ones'
+    // numbers.
+    void renumber_advancements();
+    bool enters_any_block_ = false;  // Criteria::enters_any_block, of those there are
     void on_seen_advancements(u32 pi, const proto::sb::SeenAdvancements& seen);
     std::vector<entity::Handle> advancements_changed_;  // whose Advancements::noted is set
     AdvancementFrame advancement_frame_;                // what several are told of theirs, made once

@@ -79,7 +79,14 @@ struct Game::Tables::Level final : LootLevel {
     std::vector<MapPlace> wanted;                   // maps whose places nobody has looked for
     const std::vector<MapPlace>* places = nullptr;  // ...and those that are known, for a line that is run again
 
-    u32 row(u32 slot) const { return slot == kNobody ? kNone : g.ents_.by_slot(slot); }
+    // Somebody who is gone, of whom nothing is left to ask but what it was (Asked::gone_one).
+    static constexpr u32 kGone = kNobody - 1;
+    u32 gone_type = 0;
+    // Where somebody is, if that is not where the entity table has it (Asked::stands).
+    u32 stands = kNobody;
+    const double* stands_at = nullptr;
+
+    u32 row(u32 slot) const { return slot >= kGone ? kNone : g.ents_.by_slot(slot); }
     u32 slot_of(u32 row) const { return row == kNone ? kNobody : g.ents_.slot[row]; }
 
     const packs::Library* packs() override { return g.library_.get(); }
@@ -147,12 +154,13 @@ struct Game::Tables::Level final : LootLevel {
     // ---- somebody
     u32 type(u32 who) override {
         const u32 r = row(who);
-        return r == kNone ? 0 : g.ents_.type[r];
+        return r == kNone ? who == kGone ? gone_type : 0 : g.ents_.type[r];
     }
     void place(u32 who, double (&at)[3]) override {
         const u32 r = row(who);
         if (r == kNone) return LootLevel::place(who, at);
         at[0] = g.ents_.x[r], at[1] = g.ents_.y[r], at[2] = g.ents_.z[r];
+        if (UNLIKELY(who == stands)) std::copy_n(stands_at, 3, at);
     }
     Flags flags(u32 who) override {
         namespace flag = entity::shared_flag;
@@ -591,6 +599,10 @@ Game::Tables::Line::~Line() {
 i32 Game::Tables::too_much(cmd::Invocation& in) { return in.fail(text::Text::literal(kTooMuch)); }
 
 void Game::Tables::Asked::who(LootTarget as, u32 row) { ctx.of(as) = level_->slot_of(row); }
+void Game::Tables::Asked::gone_one(LootTarget as, u32 type) { ctx.of(as) = Level::kGone, level_->gone_type = type; }
+void Game::Tables::Asked::stands(u32 row, const double* at) {
+    level_->stands = at ? level_->slot_of(row) : LootLevel::kNobody, level_->stands_at = at;
+}
 void Game::Tables::Asked::given(const loot::Params& all) {
     if (all.placed) origin(all.origin);
     who(LootTarget::kThis, all.self);

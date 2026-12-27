@@ -1407,12 +1407,12 @@ void Game::arrow_killed(u32 slot, u32 owner, entity::Handle target, u32 type) {
     const bool pierces = UNLIKELY(s.pierced != kNone);
     if (killed && pierces) pierced_[s.pierced].killed = type;  // (this one: the last that was entered)
     if (!(killed || pierces) || owner >= players_.size() || !Criteria::heard(*this, owner, trigger::kKilledByArrow)) return;
-    std::vector<u32> victims;
+    std::vector<Criteria::Victim> victims;  // (each with its row while it still lies there)
     if (pierces) {
         for (u32 i = s.pierced; i != kNone; i = pierced_[i].next)
-            if (pierced_[i].killed != kNone) victims.push_back(pierced_[i].killed);
+            if (pierced_[i].killed != kNone) victims.push_back({pierced_[i].killed, ents_.resolve(pierced_[i].who)});
     } else {
-        victims.push_back(type);
+        victims.push_back({type, victim});
     }
     const ItemStack weapon = s.weapon;
     Criteria::killed_by_arrow(*this, owner, victims, weapon.empty() ? nullptr : &weapon);

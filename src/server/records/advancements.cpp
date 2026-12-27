@@ -11,7 +11,13 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "proto/wire.hpp"
+#include "server/commands/run.hpp"
 #include "server/game.hpp"
+#include "server/items/jar_loot.hpp"
+#include "server/items/loot_level.hpp"
+#include "server/records/advancement_set.hpp"
+#include "server/records/conditions.hpp"
+#include "server/records/criteria.hpp"
 #include "text/text.hpp"
 
 #include PROTO_GEN_ADVANCEMENT_TABLES_HPP
@@ -25,9 +31,7 @@ using text::Text;
 namespace {
 
 namespace table = proto::gen::advancements;
-using table::kRows;
-
-constexpr std::string_view kNamespace = "minecraft:";  // (of every one of them: they are the vanilla pack's)
+using advancement::tables;
 
 template <class Do>
 void each_bit(u64 bits, u32 from, Do&& todo) {
@@ -46,12 +50,15 @@ u8 buckets_for(usize n, u8 buckets = 4) {
 // The order in which a HashSet has what was put into it one by one: by buckets, and in a bucket as they came. A client sees it:
 // it lays out the tabs of its advancements in the order it was sent the roots, and what is done slides in at the corner of its
 // screen in the order of the map it reads the progress into - by buckets again, and in one as they were sent.
-void in_the_order_of_a_set(std::vector<u16>& all, u8 buckets) {
+void in_the_order_of_a_set(const advancement::Tables& of, std::vector<u16>& all, u8 buckets) {
     if (all.size() < 2) return;
     const u32 mask = (1u << buckets) - 1;
-    std::stable_sort(all.begin(), all.end(), [mask](u16 a, u16 b) { return (kRows[a].hash & mask) < (kRows[b].hash & mask); });
+    std::stable_sort(all.begin(), all.end(),
+                     [mask, rows = of.rows](u16 a, u16 b) { return (rows[a].hash & mask) < (rows[b].hash & mask); });
 }
-void in_the_order_of_a_set(std::vector<u16>& all) { in_the_order_of_a_set(all, buckets_for(all.size())); }
+void in_the_order_of_a_set(const advancement::Tables& of, std::vector<u16>& all) {
+    in_the_order_of_a_set(of, all, buckets_for(all.size()));
+}
 
 constexpr i64 kMostSeconds = 8'000'000'000;  // (in the year 2223: a time is any number, and has room for so much)
 
@@ -63,8 +70,21 @@ namespace advancement {
 
 static_assert(kNone == table::kNone);
 
+constinit const Tables kOwn = [] {
+    Tables t;
+    t.count = kCount, t.shown = gen::kShown, t.criteria = kCriteria, t.trees = gen::kRoots;
+    t.rows = table::kRows, t.bytes = table::kBytes, t.requirements = table::kRequirements;
+    t.tree = table::kTree, t.roots = table::kTrees, t.by_id = table::kById;
+    t.advancement_of = table::kAdvancementOf, t.trigger_of = table::kTriggerOf;
+    t.name_of = table::kNameOf, t.names = table::kNames;
+    t.asks = &criteria::kOwn;
+    return t;
+}();
+constinit thread_local const Tables* t_tables = &kOwn;
+
 std::span<const u8> wire(u32 advancement) {
-    return {table::kBytes + kRows[advancement].bytes, table::kBytes + kRows[advancement + 1].bytes};
+    const Tables& t = tables();
+    return {t.bytes + t.rows[advancement].bytes, t.bytes + t.rows[advancement + 1].bytes};
 }
 
 std::string_view id(u32 advancement) {
@@ -75,17 +95,23 @@ std::string_view id(u32 advancement) {
 }
 
 u32 find(const Identifier& wanted) {
-    if (wanted.ns.size() + 1 != kNamespace.size() || !kNamespace.starts_with(wanted.ns)) return kNone;
-    const auto path = [](u32 at) { return id(table::kById[at]).substr(kNamespace.size()); };
-    u32 lo = 0, hi = kCount;
+    // (As they lie: Identifier.compareTo has the path ahead of the namespace.)
+    const Tables& t = tables();
+    const auto order = [&](u32 at) {
+        const std::string_view its = id(t.by_id[at]);
+        const usize colon = its.find(':');
+        const int path = its.substr(colon + 1).compare(wanted.path);
+        return path ? path : its.substr(0, colon).compare(wanted.ns);
+    };
+    u32 lo = 0, hi = t.count;
     while (lo < hi) {
         const u32 mid = (lo + hi) / 2;
-        if (path(mid) < wanted.path)
+        if (order(mid) < 0)
             lo = mid + 1;
         else
             hi = mid;
     }
-    return lo < kCount && path(lo) == wanted.path ? table::kById[lo] : kNone;
+    return lo < t.count && order(lo) == 0 ? t.by_id[lo] : kNone;
 }
 
 u32 find(std::string_view name) {
@@ -93,14 +119,17 @@ u32 find(std::string_view name) {
     return parse_identifier(name, wanted) ? find(wanted) : kNone;
 }
 
-u32 parent(u32 advancement) { return kRows[advancement].parent; }
-bool shown(u32 advancement) { return advancement < gen::kShown; }
+u32 parent(u32 advancement) { return tables().rows[advancement].parent; }
+bool shown(u32 advancement) { return advancement < tables().shown; }
 
-Range criteria(u32 advancement) { return {kRows[advancement].first, kRows[advancement].criteria}; }
-Reward reward(u32 advancement) { return {kRows[advancement].experience, kRows[advancement].recipe}; }
-std::string_view criterion_name(u32 criterion) { return table::kNames[table::kNameOf[criterion]]; }
-trigger::Trigger trigger_of(u32 criterion) { return static_cast<trigger::Trigger>(table::kTriggerOf[criterion]); }
-u32 of(u32 criterion) { return table::kAdvancementOf[criterion]; }
+Range criteria(u32 advancement) { return {tables().rows[advancement].first, tables().rows[advancement].criteria}; }
+Reward reward(u32 advancement) {
+    const table::Row& row = tables().rows[advancement];
+    return {row.experience, tables().packs ? kNone : row.gives};
+}
+std::string_view criterion_name(u32 criterion) { return tables().names[tables().name_of[criterion]]; }
+trigger::Trigger trigger_of(u32 criterion) { return static_cast<trigger::Trigger>(tables().trigger_of[criterion]); }
+u32 of(u32 criterion) { return tables().advancement_of[criterion]; }
 
 u32 criterion(u32 advancement, std::string_view name) {
     const Range r = criteria(advancement);
@@ -109,9 +138,17 @@ u32 criterion(u32 advancement, std::string_view name) {
     return kNone;
 }
 
-std::span<const u16> all() { return table::kById; }
+std::span<const u16> all() { return {tables().by_id, tables().count}; }
 std::span<const u16> below(u32 advancement) {
-    return std::span(table::kTree).subspan(kRows[advancement].place + 1u, kRows[advancement].below);
+    const table::Row& row = tables().rows[advancement];
+    return {tables().tree + row.place + 1u, row.below};  // (of one that is in no tree: none)
+}
+
+// "ComponentUtils.mergeStyles(title, Style.EMPTY.withColor(color))": what the title says of itself stays.
+static bool has_a_colour(std::span<const u8> tag) {
+    nbt::Doc doc;
+    return doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && doc.root().type == nbt::kCompound &&
+           doc.root().get("color");
 }
 
 // Advancement.decorateName: "wrapInSquareBrackets(title).withStyle(color)", where the title shows itself in that colour and the
@@ -120,8 +157,15 @@ Text name(u32 advancement) {
     if (!shown(advancement)) return Text::literal(id(advancement));
     static constexpr Color kColors[] = {Color::kGreen, Color::kDarkPurple,
                                         Color::kGreen};  // AdvancementType: task, challenge, goal
+    const Color color = kColors[tables().rows[advancement].flags & table::kFrame];
+    if (const packs::Advancements* const own = tables().packs) {
+        const packs::Advancements::Shown& d = own->displays[advancement];
+        Text tooltip = Text::encoded(d.title);
+        if (!has_a_colour(d.title)) tooltip.color(color);
+        tooltip.append("\n").append(Text::encoded(d.description));
+        return Text::translatable("chat.square_brackets").arg(Text::encoded(d.title).hover_text(std::move(tooltip))).color(color);
+    }
     const table::Display& d = table::kDisplays[advancement];
-    const Color color = kColors[kRows[advancement].flags & table::kFrame];
     Text tooltip = Text::translatable(d.title).color(color).append("\n").append(Text::translatable(d.description));
     return Text::translatable("chat.square_brackets")
         .arg(Text::translatable(d.title).hover_text(std::move(tooltip)))
@@ -132,112 +176,190 @@ Text name(u32 advancement) {
 
 // ---------------------------------------------------------------------------- one player's
 
-const Advancements::Now& Advancements::fresh() {
-    static constexpr Now kFresh = [] {
-        Now n{};
-        for (u32 c = 0; c < advancement::kCriteria; ++c) {
-            n.open[c >> 6] |= 1ull << (c & 63);
-            ++n.listening[table::kTriggerOf[c]];
-            n.listens |= 1ull << table::kTriggerOf[c];
-        }
-        n.tab = advancement::kNone;
-        n.buckets = 4;
-        n.first_packet = true;
-        return n;
-    }();
-    return kFresh;
+namespace {
+
+// How many advancements and criteria any tables may have (a number of either is sixteen bits), in words.
+constexpr u32 kMostWords = 0x10000 / 64;
+
+}  // namespace
+
+void Advancements::Free::operator()(State* s) const {
+    if (s == nobodys()) return;
+    s->~State();
+    ::operator delete(s, std::align_val_t{alignof(State)});
 }
 
-Advancements::Advancements() : state_(new State) { state_->now = fresh(); }  // (the times are left as they are)
+Advancements::State* Advancements::made(const advancement::Tables& of) {
+    const u32 criteria = (of.criteria + 63) / 64, all = (of.count + 63) / 64, trees = (of.trees + 63) / 64;
+    const u32 words = 2 * criteria + 1 + 3 * all + trees;
+    void* const memory =
+        ::operator new(sizeof(State) + (usize{words} + of.criteria) * sizeof(u64), std::align_val_t{alignof(State)});
+    State* const s = new (memory) State{};
+    s->of = &of;
+    if (of.packs) s->keeps = of.packs->shared_from_this();
+    s->met = criteria, s->done = s->met + criteria + 1, s->visible = s->done + all, s->changed = s->visible + all;
+    s->trees = s->changed + all, s->at = words;
+    return s;
+}
 
-Advancements::State* Advancements::nobodys() {
-    static const State nothing = [] {
-        State s{};
-        s.now.tab = advancement::kNone;
-        return s;
+void Advancements::begin() {
+    State& s = *state_;
+    const advancement::Tables& of = *s.of;
+    u64* const open = s.words();
+    std::memset(open, 0, usize{s.at} * sizeof(u64));
+    std::memset(open, 0xFF, usize{of.criteria / 64} * sizeof(u64));
+    if (of.criteria % 64) open[of.criteria / 64] = (1ull << of.criteria % 64) - 1;
+    // (How many criteria each trigger has: those of the program are counted while it is built.)
+    static constexpr auto count = [](const u8* trigger_of, u32 n, u16(&listening)[trigger::kCount]) {
+        for (u32 c = 0; c < n; ++c) ++listening[trigger_of[c]];
+    };
+    struct Counts {
+        u16 of[trigger::kCount] = {};
+    };
+    static constexpr Counts kOfTheJar = [] {
+        Counts c;
+        count(table::kTriggerOf, advancement::kCriteria, c.of);
+        return c;
     }();
-    return const_cast<State*>(&nothing);  // (who asks is_none() before it writes, writes to none)
+    if (LIKELY(!of.packs)) {
+        std::copy_n(kOfTheJar.of, std::size(kOfTheJar.of), s.listening);
+    } else {
+        std::fill(std::begin(s.listening), std::end(s.listening), u16{0});
+        count(of.trigger_of, of.criteria, s.listening);
+    }
+    s.listens = 0;
+    for (u32 t = 0; t < trigger::kCount; ++t) s.listens |= u64{s.listening[t] != 0} << t;
+    s.tab = advancement::kNone;
+    s.buckets = 4;
+    s.first_packet = true;
+}
+
+Advancements::Advancements() : state_(made(tables())) { begin(); }
+
+// (It says no of every number there may be, whatever the tables are that it is a number in.)
+Advancements::State* Advancements::nobodys() {
+    struct Nothing {
+        State s;
+        u64 words[6 * (kMostWords + 1)];
+    };
+    static_assert(offsetof(Nothing, words) == sizeof(State));
+    static const Nothing nothing = [] {
+        Nothing n{};
+        static constexpr advancement::Tables kNothing;
+        n.s.of = &kNothing;
+        constexpr u32 kEach = kMostWords + 1;
+        n.s.met = kEach, n.s.done = 2 * kEach, n.s.visible = 3 * kEach, n.s.changed = 4 * kEach, n.s.trees = n.s.at = 5 * kEach;
+        n.s.tab = advancement::kNone;
+        return n;
+    }();
+    return const_cast<State*>(&nothing.s);  // (who asks is_none() before it writes, writes to none)
 }
 Advancements Advancements::none() { return Advancements(nobodys()); }
 
 void Advancements::listen(u32 criterion) {
-    Now& s = state_->now;
-    const u32 which = table::kTriggerOf[criterion];
-    set_bit(s.open, criterion);
+    State& s = *state_;
+    const u32 which = s.of->trigger_of[criterion];
+    set_bit(s.words(), criterion);
     if (s.listening[which]++ == 0) s.listens |= 1ull << which;
 }
 
 void Advancements::unlisten(u32 criterion) {
-    Now& s = state_->now;
-    const u32 which = table::kTriggerOf[criterion];
-    clear_bit(s.open, criterion);
+    State& s = *state_;
+    const u32 which = s.of->trigger_of[criterion];
+    clear_bit(s.words(), criterion);
     if (--s.listening[which] == 0) s.listens &= ~(1ull << which);
 }
 
-u64 Advancements::met_of(u32 advancement) const {
-    const table::Row& row = kRows[advancement];
-    const u64* const from = state_->now.met + (row.first >> 6);
-    const u32 at = row.first & 63;
-    const u64 met = at ? from[0] >> at | from[1] << (64 - at) : from[0];
-    return met & ~0ull >> (64 - row.criteria);  // (it has one at the least and sixty-four at the most: gen_advancements.py)
+// markForVisibilityUpdate: "node = this.tree.get(advancement); if (node != null) this.rootsToUpdate.add(node.root())"
+void Advancements::look_at_tree(u32 advancement) {
+    if (const u32 root = state_->of->rows[advancement].root; LIKELY(root != advancement::kNone))
+        set_bit(state_->words() + state_->trees, root);
 }
 
+template <class Do>
+void Advancements::each_met(u32 advancement, Do&& todo) const {
+    const table::Row& row = state_->of->rows[advancement];
+    const u64* const met = state_->words() + state_->met;
+    // (A word at a time from its first criterion on, wherever that lies in one.)
+    for (u32 done = 0; done < row.criteria; done += 64) {
+        const u32 from = row.first + done, at = from & 63;
+        const u64* const word = met + (from >> 6);
+        const u64 bits = at ? word[0] >> at | word[1] << (64 - at) : word[0];
+        each_bit(bits & ~0ull >> (64 - std::min(64u, row.criteria - done)), from, todo);
+    }
+}
+
+bool Advancements::begun(u32 advancement) const {
+    bool any = false;
+    if (LIKELY(!is_none())) each_met(advancement, [&](u32) { any = true; });
+    return any;
+}
 bool Advancements::begun() const {
-    return std::any_of(std::begin(state_->now.met), std::end(state_->now.met), [](u64 word) { return word != 0; });
+    const u64* const met = state_->words() + state_->met;
+    return std::any_of(met, met + criterion_words(), [](u64 word) { return word != 0; });
 }
 
-// AdvancementRequirements.test: of each of its lists one is met. (There is a list: gen_advancements.py.)
+// AdvancementRequirements.test: of each of its lists one is met. (There is a list, and none of them is empty: Advancement.CODEC.)
 bool Advancements::complete(u32 advancement) const {
-    const table::Row& row = kRows[advancement];
-    const u64 met = met_of(advancement);
+    const advancement::Tables& t = *state_->of;
+    const table::Row& row = t.rows[advancement];
+    if (UNLIKELY(row.flags & table::kWide)) {
+        for (u32 i = row.requirement; i < row.requirement + row.requirements; ++i)
+            if (std::none_of(t.members + t.lists[i], t.members + t.lists[i + 1], [&](u16 c) { return met(c); })) return false;
+        return true;
+    }
+    u64 has = 0;
+    each_met(advancement, [&](u32 c) { has |= 1ull << (c - row.first); });
     for (u32 i = 0; i < row.requirements; ++i)
-        if (!(met & table::kRequirements[row.requirement + i])) return false;
+        if (!(has & t.requirements[row.requirement + i])) return false;
     return true;
 }
 
 Advancements::Award Advancements::award(u32 criterion, i64 now_ms, u32 nth) {
     if (UNLIKELY(is_none())) return Award::kNothing;  // (of a server without them: whoever asks for one has asked in vain)
-    Now& s = state_->now;
-    if (has(s.met, criterion)) return Award::kNothing;  // AdvancementProgress.grantProgress
-    const u32 a = table::kAdvancementOf[criterion];
-    set_bit(s.met, criterion);
+    if (met(criterion)) return Award::kNothing;       // AdvancementProgress.grantProgress
+    State& s = *state_;
+    u64* const words = s.words();
+    const u32 a = s.of->advancement_of[criterion];
+    set_bit(words + s.met, criterion);
     // (One that is among those that changed already keeps its place there, which its first has: the last of them says it,
     // `came`.)
-    const i64 place = has(s.changed, a) ? 0 : std::min(nth, (1u << kWithin) - 1);
-    state_->met_at[criterion] = std::clamp(now_ms, -kMostSeconds * 1000, kMostSeconds * 1000) * (i64{1} << kWithin) + place;
-    set_bit(s.changed, a);
-    if (has(s.done, a)) return Award::kMet;  // (by another of its criteria: none of them listens)
+    const i64 place = has(words + s.changed, a) ? 0 : std::min(nth, (1u << kWithin) - 1);
+    s.times()[criterion] = std::clamp(now_ms, -kMostSeconds * 1000, kMostSeconds * 1000) * (i64{1} << kWithin) + place;
+    set_bit(words + s.changed, a);
+    if (done(a)) return Award::kMet;  // (by another of its criteria: none of them listens)
     // unregisterListeners: whichever is met - or, of an advancement that is done, any
     if (!complete(a)) {
         unlisten(criterion);
         return Award::kMet;
     }
-    set_bit(s.done, a);
-    const table::Row& row = kRows[a];
+    set_bit(words + s.done, a);
+    const table::Row& row = s.of->rows[a];
     for (u32 c = row.first; c < u32{row.first} + row.criteria; ++c)
-        if (has(s.open, c)) unlisten(c);
-    s.trees |= static_cast<u8>(1u << row.root);  // markForVisibilityUpdate
+        if (listening(c)) unlisten(c);
+    look_at_tree(a);
     return Award::kDone;
 }
 
 bool Advancements::revoke(u32 criterion) {
-    Now& s = state_->now;
-    if (!has(s.met, criterion)) return false;  // AdvancementProgress.revokeProgress
-    const u32 a = table::kAdvancementOf[criterion];
-    clear_bit(s.met, criterion);
-    set_bit(s.changed, a);
+    if (!met(criterion)) return false;  // AdvancementProgress.revokeProgress
+    State& s = *state_;
+    u64* const words = s.words();
+    const u32 a = s.of->advancement_of[criterion];
+    clear_bit(words + s.met, criterion);
+    set_bit(words + s.changed, a);
     // registerListeners: of one that is done all the same nobody listens; else whoever is not met - of one that was done until
     // now that is not this one alone.
-    if (!has(s.done, a)) {
+    if (!done(a)) {
         listen(criterion);
         return true;
     }
     if (complete(a)) return true;
-    clear_bit(s.done, a);
-    const table::Row& row = kRows[a];
+    clear_bit(words + s.done, a);
+    const table::Row& row = s.of->rows[a];
     for (u32 c = row.first; c < u32{row.first} + row.criteria; ++c)
-        if (!has(s.met, c)) listen(c);
-    s.trees |= static_cast<u8>(1u << row.root);
+        if (!met(c)) listen(c);
+    look_at_tree(a);
     return true;
 }
 
@@ -246,66 +368,72 @@ bool Advancements::revoke(u32 criterion) {
 i64 Advancements::came(u32 advancement) const {
     if (!done(advancement)) return std::numeric_limits<i64>::max();
     i64 last = std::numeric_limits<i64>::min();
-    each_bit(met_of(advancement), kRows[advancement].first, [&](u32 c) { last = std::max(last, state_->met_at[c]); });
+    each_met(advancement, [&](u32 c) { last = std::max(last, state_->times()[c]); });
     return last;
 }
 
 bool Advancements::news(News& out) {
     out.added.clear(), out.removed.clear(), out.progress.clear(), out.came.clear();
     if (UNLIKELY(is_none())) return false;
-    Now& s = state_->now;
-    each_bit(s.trees, 0, [&](u32 t) {  // updateTreeVisibility
-        const table::Tree& tree = table::kTrees[t];
-        const u16* const nodes = table::kTree + tree.begin;
+    State& s = *state_;
+    const advancement::Tables& of = *s.of;
+    u64* const words = s.words();
+    u64* const changed = words + s.changed;
+    u64* const visible = words + s.visible;
+    const auto look = [&](u32 t) {  // updateTreeVisibility
+        const table::Tree& tree = of.roots[t];
+        const u16* const nodes = of.tree + tree.begin;
         evaluate_visibility(
             static_cast<u32>(tree.end - tree.begin),
             [&](u32 i) {
-                const u32 above = kRows[nodes[i]].parent;
-                return above == advancement::kNone ? above : static_cast<u32>(kRows[above].place - tree.begin);
+                const u32 above = of.rows[nodes[i]].parent;
+                return above == advancement::kNone ? above : static_cast<u32>(of.rows[above].place - tree.begin);
             },
-            [&](u32 i) { return advancement::shown(nodes[i]); },
-            [&](u32 i) { return (kRows[nodes[i]].flags & table::kHidden) != 0; }, [&](u32 i) { return has(s.done, nodes[i]); },
-            [&](u32 i, bool visible) {
+            [&](u32 i) { return nodes[i] < of.shown; }, [&](u32 i) { return (of.rows[nodes[i]].flags & table::kHidden) != 0; },
+            [&](u32 i) { return done(nodes[i]); },
+            [&](u32 i, bool is) {
                 const u16 a = nodes[i];
-                if (visible == has(s.visible, a)) return;
-                if (!visible) {
-                    clear_bit(s.visible, a);
+                if (is == has(visible, a)) return;
+                if (!is) {
+                    clear_bit(visible, a);
                     out.removed.push_back(a);
                     return;
                 }
-                set_bit(s.visible, a);
+                set_bit(visible, a);
                 out.added.push_back(a);
-                set_bit(s.changed, a);  // ("if (this.progress.containsKey(advancement))": every one is in there from the start)
+                set_bit(changed, a);  // ("if (this.progress.containsKey(advancement))": every one is in there from the start)
             });
-    });
-    s.trees = 0;
-    usize changed = 0;
-    for (u32 w = 0; w < kWords; ++w) {
-        each_bit(s.changed[w] & s.visible[w], w * 64, [&](u32 a) { out.came.emplace_back(came(a), static_cast<u16>(a)); });
-        changed += static_cast<usize>(std::popcount(s.changed[w]));
-        s.changed[w] = 0;
+    };
+    for (u32 w = s.trees; w < s.at; ++w) each_bit(std::exchange(words[w], 0), (w - s.trees) * 64, look);
+    usize n = 0;
+    for (u32 w = 0; w < advancement_words(); ++w) {
+        each_bit(changed[w] & visible[w], w * 64, [&](u32 a) { out.came.emplace_back(came(a), static_cast<u16>(a)); });
+        n += static_cast<usize>(std::popcount(changed[w]));
+        changed[w] = 0;
     }
-    s.buckets = buckets_for(changed, s.buckets);
+    s.buckets = buckets_for(n, s.buckets);
     // Whoever has nothing yet is sent nothing, and that was its first packet all the same.
     out.reset = s.first_packet;
     s.first_packet = false;
     if (out.added.empty() && out.removed.empty() && out.came.empty()) return false;
-    in_the_order_of_a_set(out.added);
-    in_the_order_of_a_set(out.removed);
+    in_the_order_of_a_set(of, out.added);
+    in_the_order_of_a_set(of, out.removed);
     // progressChanged is gone through, and what is visible of it put into the packet's map.
     std::sort(out.came.begin(), out.came.end());
     for (const auto& [when, a] : out.came) out.progress.push_back(a);
-    in_the_order_of_a_set(out.progress, s.buckets);
-    in_the_order_of_a_set(out.progress);
+    in_the_order_of_a_set(of, out.progress, s.buckets);
+    in_the_order_of_a_set(of, out.progress);
     return true;
 }
 
 bool Advancements::select_tab(u32 advancement) {
     if (UNLIKELY(is_none())) return false;
-    Now& s = state_->now;
+    State& s = *state_;
     const u16 was = s.tab;
-    const bool root = advancement != advancement::kNone && kRows[advancement].parent == advancement::kNone;
-    s.tab = static_cast<u16>(root && advancement::shown(advancement) ? advancement : advancement::kNone);
+    // (One whose parent is not there is no root, and in no tree.)
+    const bool root = advancement != advancement::kNone && s.of->rows[advancement].parent == advancement::kNone &&
+                      s.of->rows[advancement].root != advancement::kNone;
+    s.tab = static_cast<u16>(root && advancement < s.of->shown ? advancement : advancement::kNone);
     return s.tab != was;
 }
 
@@ -354,8 +482,12 @@ void AdvancementFrame::write(base::ByteBuf& out, i32 threshold, const UpdateAdva
         threshold_ = threshold;
         ++framed;
         frame_.clear();
-        [[maybe_unused]] const bool fits = frame_raw(frame_, threshold, {body.data, body.len});
-        DCHECK(fits);  // (all there is comes to 463 KB)
+        // (All there is of the jar's comes to 463 KB. A pack's are held to what a client takes at once when they are read -
+        // kMostToTell -, but not to what is left of them behind the compression.)
+        if (UNLIKELY(!frame_raw(frame_, threshold, {body.data, body.len}))) {
+            frame_.clear();
+            LOG_WARN("%u bytes of advancements are more than a client takes in one packet: they are not told", body.len);
+        }
     }
     out.append(frame_.data, frame_.len);
 }
@@ -371,51 +503,119 @@ void AdvancementFrame::forget_a_long_one() {
 // which stays what it is when a later version of the game puts advancements in between - the numbers of all of them go by their
 // ids) and when it was met, in seconds: vanilla's file says it as "yyyy-MM-dd HH:mm:ss Z", and whoever comes back is told whole
 // seconds.
+//
+// That number tells the jar's from one another and nobody else's: what is of a data pack is kept by its names (version 2). Behind
+// what version 1 has, how many advancements there are of which something so named is met, and each: its id, how many of its
+// criteria, and each of these: its name, and when. A file in which there is none of those is of version 1. One of the jar's that
+// a pack has put another in the place of is known by its names as well, if both are the jar's: so it is the same in a world that
+// has the pack no more.
 
 namespace {
 
-constexpr u8 kVersion = 1;
+constexpr u8 kVersion = 1, kVersionNamed = 2;
 constexpr u32 kCriterionBytes = 4 + 8;
+
+i64 seconds_of(i64 ms) { return std::chrono::floor<std::chrono::seconds>(std::chrono::milliseconds(ms)).count(); }
 
 }  // namespace
 
 void Advancements::save(base::ByteBuf& out) const {
-    const Now& s = state_->now;
+    if (UNLIKELY(is_none())) return;
+    const advancement::Tables& t = *state_->of;
+    const packs::Advancements* const own = t.packs;
+    const u64* const met = state_->words() + state_->met;
+    const auto jars = [&](u32 c) { return LIKELY(!own) ? c : u32{own->jar_of[c]}; };
     u32 n = 0;
-    for (const u64 word : s.met) n += static_cast<u32>(std::popcount(word));
-    if (n == 0) return;  // ("if (progress.hasProgress())": of none there is nothing to be said, as of a player that is new)
-    u8* p = put_be32(put_u8(out.reserve(1 + 4 + usize{n} * kCriterionBytes), kVersion), n);
-    for (u32 w = 0; w < kCriterionWords; ++w)
-        each_bit(s.met[w], w * 64, [&](u32 c) {
-            const i64 seconds = std::chrono::floor<std::chrono::seconds>(std::chrono::milliseconds(met_at(c))).count();
-            p = put_be64(put_be32(p, table::kKeyOf[c]), static_cast<u64>(seconds));
+    std::vector<u32> named;  // by criterion: those that are not the jar's
+    for (u32 w = 0; w < criterion_words(); ++w)
+        each_bit(met[w], w * 64, [&](u32 c) { jars(c) != advancement::kNone ? void(++n) : named.push_back(c); });
+    if (n == 0 && named.empty())
+        return;  // ("if (progress.hasProgress())": of none there is nothing to be said, as of a new player)
+    u8* p = put_be32(put_u8(out.reserve(1 + 4 + usize{n} * kCriterionBytes), named.empty() ? kVersion : kVersionNamed), n);
+    for (u32 w = 0; w < criterion_words(); ++w)
+        each_bit(met[w], w * 64, [&](u32 c) {
+            if (const u32 jar = jars(c); jar != advancement::kNone)
+                p = put_be64(put_be32(p, table::kKeyOf[jar]), static_cast<u64>(seconds_of(met_at(c))));
         });
     out.commit(p);
+    if (LIKELY(named.empty())) return;
+    // (An advancement's criteria stand one behind the other.)
+    const auto of_the_same = [&](usize i) {
+        usize end = i + 1;
+        while (end < named.size() && t.advancement_of[named[end]] == t.advancement_of[named[i]]) ++end;
+        return end;
+    };
+    const auto id_of = [&](u32 a) {
+        const u8* const bytes = t.bytes + t.rows[a].bytes;
+        u32 size = 0;
+        const u32 head = get_varint(bytes, t.bytes + t.rows[a + 1].bytes, size);
+        return std::string_view(reinterpret_cast<const char*>(bytes) + head, size);
+    };
+    u32 advancements = 0;
+    for (usize i = 0; i < named.size(); i = of_the_same(i)) ++advancements;
+    out.commit(put_varint(out.reserve(kVarIntMaxBytes), advancements));
+    for (usize i = 0; i < named.size();) {
+        const usize end = of_the_same(i);
+        const std::string_view id = id_of(t.advancement_of[named[i]]);
+        out.commit(put_varint(put_str(out.reserve(str_bound(id) + kVarIntMaxBytes), id), static_cast<u32>(end - i)));
+        for (; i < end; ++i) {
+            const std::string_view name = t.names[t.name_of[named[i]]];
+            out.commit(put_be64(put_str(out.reserve(str_bound(name) + 8), name), static_cast<u64>(seconds_of(met_at(named[i])))));
+        }
+    }
 }
 
 bool Advancements::load(std::span<const u8> bytes) {
     if (UNLIKELY(is_none())) return false;
-    state_->now = fresh();
+    begin();
+    const packs::Advancements* const own = state_->of->packs;
     Reader r(bytes);
     const u8 version = r.u8v();
     const u32 n = r.be32();
-    if (!r.ok || version != kVersion || r.remaining() != u64{n} * kCriterionBytes) return false;
+    if (!r.ok || (version != kVersion && version != kVersionNamed) || r.remaining() < u64{n} * kCriterionBytes ||
+        (version == kVersion && r.remaining() != u64{n} * kCriterionBytes))
+        return false;
     u32 gone = 0;
+    const auto is_met = [&](u32 criterion, i64 seconds) {
+        if (criterion == advancement::kNone) return void(++gone);
+        // applyFrom: what it says is there, is to be told, and its tree looked at - done or not
+        award(criterion, std::clamp(seconds, -kMostSeconds, kMostSeconds) * 1000);
+        look_at_tree(state_->of->advancement_of[criterion]);
+    };
     for (u32 i = 0; i < n; ++i) {
         const u32 key = r.be32();
-        const i64 seconds = std::clamp(static_cast<i64>(r.be64()), -kMostSeconds, kMostSeconds);
+        const i64 seconds = static_cast<i64>(r.be64());
         const u16* const at = std::lower_bound(std::begin(table::kByKey), std::end(table::kByKey), key,
                                                [](u16 c, u32 wanted) { return table::kKeyOf[c] < wanted; });
-        if (at == std::end(table::kByKey) || table::kKeyOf[*at] != key) {
-            ++gone;
-            continue;
+        const bool known = at != std::end(table::kByKey) && table::kKeyOf[*at] == key;
+        is_met(!known ? u32{advancement::kNone} : LIKELY(!own) ? u32{*at} : u32{own->of_jar[*at]}, seconds);
+    }
+    if (version == kVersionNamed) {
+        const u32 advancements = r.varint();
+        for (u32 i = 0; i < advancements && r.ok; ++i) {
+            const u32 a = advancement::find(r.str(advancement::kMostOfAName));
+            const u32 criteria = r.varint();
+            for (u32 k = 0; k < criteria && r.ok; ++k) {
+                const std::string_view name = r.str(advancement::kMostOfAName);
+                const i64 seconds = static_cast<i64>(r.be64());
+                if (r.ok) is_met(a == advancement::kNone ? a : advancement::criterion(a, name), seconds);
+            }
         }
-        // applyFrom: what it says is there, is to be told, and its tree looked at - done or not
-        award(*at, seconds * 1000);
-        state_->now.trees |= static_cast<u8>(1u << kRows[table::kAdvancementOf[*at]].root);
+        if (!r.ok || r.remaining() != 0) return false;
     }
     // "Ignored advancement '{}' in progress file {} - it doesn't exist anymore?"
     if (gone) LOG_WARN("%u criteria that a player had met are no longer any: they are left out", gone);
+    return true;
+}
+
+bool Advancements::renumber() {
+    if (is_none() || state_->of == &tables()) return false;
+    base::ByteBuf kept;
+    save(kept);
+    const bool was_noted = noted;
+    state_.reset(made(tables()));
+    noted = was_noted;
+    if (kept.len == 0 || !load({kept.data, kept.len})) begin();
     return true;
 }
 
@@ -458,22 +658,105 @@ bool Game::award_criterion(u32 pi, u32 criterion) {
     return true;
 }
 
-// AdvancementRewards.grant - no advancement of the pack gives loot or runs a function -, then "if (display.announceToChat() &&
-// getGameRules().get(SHOW_ADVANCEMENT_MESSAGES)) playerList.broadcastSystemMessage(display.type().createAnnouncement(...),
-// false)".
+// AdvancementRewards.grant, and what PlayerAdvancements.award says behind it.
 void Game::reward_advancement(u32 pi, u32 advancement) {
+    const table::Row& row = tables().rows[advancement];
     const advancement::Reward reward = advancement::reward(advancement);
     give_experience_points(pi, reward.experience);
-    if (reward.recipe != advancement::kNone) {
+    if (const packs::Advancements* const own = tables().packs; UNLIKELY(own != nullptr)) {
+        if (row.gives != advancement::kNone) {
+            const packs::Advancements::Gift& gift = own->gifts[row.gives];
+            if (!gift.loot.empty() || !gift.function.empty()) {  // (what follows is in vanilla's order there: give_reward)
+                rewards_owed_.push_back({ents_.handle(pi), static_cast<u16>(advancement)});
+                return;
+            }
+            give_reward(pi, advancement);
+        }
+    } else if (reward.recipe != advancement::kNone) {
         const RecipeNumber recipe = static_cast<RecipeNumber>(reward.recipe);
         award_recipes(pi, {&recipe, 1});
     }
-    const u32 flags = kRows[advancement].flags;
+    announce_advancement(pi, advancement);
+}
+
+// "if (display.announceToChat() && getGameRules().get(SHOW_ADVANCEMENT_MESSAGES)) playerList.broadcastSystemMessage(
+// display.type().createAnnouncement(...), false)".
+void Game::announce_advancement(u32 pi, u32 advancement) {
+    const u32 flags = tables().rows[advancement].flags;
     if (!(flags & table::kAnnounced) || !show_advancement_messages_) return;
     static constexpr std::string_view kAnnouncements[] = {"chat.type.advancement.task", "chat.type.advancement.challenge",
                                                           "chat.type.advancement.goal"};
     broadcast_system(
         Text::translatable(kAnnouncements[flags & table::kFrame]).arg(display_name(pi)).arg(advancement::name(advancement)));
+}
+
+// "for (lootTable : this.loot) for (itemStack : lootTable.getRandomItems(params)) ..."; "player.awardRecipesByKey(this.recipes)";
+// "server.getFunctions().execute(function, player.createCommandSourceStack().withSuppressedOutput().withPermission(
+// LevelBasedPermissionSet.GAMEMASTER))".
+void Game::give_reward(u32 pi, u32 advancement) {
+    // (What a function brings about may be another library. This one is held until it is done.)
+    const std::shared_ptr<const packs::Library> library = library_;
+    const packs::Advancements::Gift& gift = tables().packs->gifts[tables().rows[advancement].gives];
+    const entity::Handle who = ents_.handle(pi);
+    std::vector<ItemStack> made;
+    for (const LootTable& named : gift.loot) {
+        const LootTable& table = named.name.empty() ? named : drawn_loot_table(library.get(), named.name);
+        loot::Params given;
+        given.at(ents_.x[pi], ents_.y[pi], ents_.z[pi]).self = pi;
+        Tables::roll(*this, table, LootDraws::kSequence, given, 0, made);
+    }
+    bool changes = false;
+    for (ItemStack& stack : made) {
+        Player& p = players_[pi];
+        // "if (player.addItem(itemStack)) { level.playSound(null, ..., SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.2F,
+        // ((nextFloat() - nextFloat()) * 0.7F + 1.0F) * 2.0F); changes = true; } else { drop = player.drop(itemStack, false); ...
+        // drop.setNoPickUpDelay(); drop.setTarget(player.getUUID()); }"
+        dirty_[pi] |= kMenuDirty | kEquipDirty;
+        if (!p.menu.inv.add(-1, stack, p.instabuild())) {
+            drop_at_feet(pi, std::move(stack));
+            continue;
+        }
+        play_sound(gen::sound::kEntityItemPickup, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.2f,
+                   ((random_float() - random_float()) * 0.7f + 1.0f) * 2.0f);
+        changes = true;
+    }
+    if (changes) tell_menu(pi);  // "player.containerMenu.broadcastChanges()"
+    if (!gift.recipes.empty()) {
+        std::vector<RecipeNumber> recipes;  // (awardRecipesByKey: "this.server.getRecipeManager().byKey(id).ifPresent")
+        for (const std::string& id : gift.recipes)
+            if (const RecipeNumber recipe = find_recipe(id); recipe != kNoRecipe) recipes.push_back(recipe);
+        award_recipes(pi, recipes);
+    }
+    if (gift.function.empty()) return;
+    if (const u32 now = ents_.resolve(who); now < players_.size()) {
+        cmd::Source source = source_of(now);
+        source.silent = true, source.level = cmd::kGamemasters;
+        run_functions(std::span<const std::string>(&gift.function, 1), source);
+    }
+}
+
+// Each in its order, with all that comes of it: what a function's commands award is given behind the command it happened in
+// (Run::command), by a call of this one inside of this one, which looks at no more than has come since.
+void Game::give_owed_rewards() {
+    const usize first = rewards_first_;
+    for (usize i = first; i < rewards_owed_.size(); ++i) {
+        const RewardOwed owed = rewards_owed_[i];
+        const u32 pi = ents_.resolve(owed.who);
+        if (pi >= players_.size()) continue;  // (it has left)
+        rewards_first_ = rewards_owed_.size();
+        give_reward(pi, owed.advancement);
+        if (const u32 now = ents_.resolve(owed.who); now < players_.size()) announce_advancement(now, owed.advancement);
+        rewards_first_ = first;
+    }
+    rewards_owed_.resize(first);
+}
+
+void Game::renumber_advancements() {
+    enters_any_block_ = Criteria::enters_any_block();
+    rewards_owed_.clear();  // (numbers of what is no more. There are none: whatever was owed was given before this loop began.)
+    if (UNLIKELY(!has_.advancements)) return;
+    for (Player& p : players_)
+        if (p.records.advancements.renumber()) p.listens = p.records.advancements.listens();
 }
 
 // PlayerAdvancements.revoke
@@ -495,13 +778,15 @@ void Game::flush_advancements(u32 pi, bool show) {
 
 // ServerPlayer.tick: "this.updatePlayerAttributes(); this.advancements.flushDirty(this, true)" - here, of whom anything changed.
 // Who is dead and out of the level has no ticks until it is back, and hears of it then; who is on its way to another dimension,
-// there (unpack_traveller).
+// there (unpack_traveller). And who is to be told all there is, for a `/reload` has changed it, waits for its turn: that is a
+// millisecond each, and a pack that awards something with every tick would have everybody told at once (Packs::tell_some).
 void Game::tell_advancements() {
     usize wait = 0;
     for (const entity::Handle who : advancements_changed_) {
         const u32 pi = ents_.resolve(who);
         if (pi >= players_.size()) continue;  // (it has left)
-        if ((ents_.flags[pi] & entity::flag::kGone) || (dirty_[pi] & kLeaving)) {
+        const bool turn = LIKELY(players_[pi].packs_told.advancements == library_->parts.advancements);
+        if ((ents_.flags[pi] & entity::flag::kGone) || (dirty_[pi] & kLeaving) || !turn) {
             advancements_changed_[wait++] = who;
             continue;
         }

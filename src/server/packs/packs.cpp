@@ -11,6 +11,7 @@
 #include "server/packs/functions.hpp"
 #include "server/packs/templates.hpp"
 #include "server/packs/timers.hpp"
+#include "server/records/advancement_set.hpp"
 
 namespace server {
 
@@ -47,11 +48,18 @@ void Game::Packs::begin(Game& g) {
     p.repository = g.info_.packs.repository ? g.info_.packs.repository : std::make_shared<const packs::Repository>();
     if (g.info_.packs.library) g.library_ = g.info_.packs.library;
     finds(g);
+    g.renumber_advancements();
     took(g);
 }
 
-// Whoever asks for a tag by its name - a predicate, a component, an argument - knows no game: it finds them as this thread's.
-void Game::Packs::finds(const Game& g) { proto::t_tags = g.library_->tags.get(); }
+// Whoever asks for a tag by its name - a predicate, a component, an argument - knows no game: it finds them as this thread's. So
+// does whoever asks what an advancement is, or what a criterion asks.
+void Game::Packs::finds(const Game& g) {
+    proto::t_tags = g.library_->tags.get();
+    const packs::Advancements* const own = g.library_->advancements.get();
+    advancement::t_tables = own ? &own->tables : &advancement::kOwn;
+    criteria::t_rows = advancement::t_tables->asks;
+}
 
 // ServerFunctionManager.replaceLibrary: "postReload(library)".
 void Game::Packs::took(Game& g) {
@@ -70,8 +78,10 @@ void Game::Packs::hear(Game& g, const PackWord& word) {
     if (word.repository) p.repository = word.repository;
     if (word.library) {
         p.telling |= word.library->parts != g.library_->parts;
-        g.library_ = word.library;
+        // (What was goes when everybody's progress is counted in what is.)
+        const std::shared_ptr<const packs::Library> before = std::exchange(g.library_, word.library);
         finds(g);
+        if (g.library_->advancements != before->advancements) g.renumber_advancements();
         g.packs_changed();
         const PackTaken taken{word.library->version};
         g.box_.send_as(kHub, MailKind::kPacks, taken);
@@ -91,18 +101,9 @@ void Game::Packs::hear(Game& g, const PackWord& word) {
 // together and deflated for it alone. (saveAll ahead of it is left out: nothing of a player is read again from its file.)
 void Game::Packs::tell(Game& g, u32 pi, const packs::Parts& had) {
     const packs::Parts& now = g.library_->parts;
-    if (now.advancements != had.advancements && g.has_.advancements) {
-        // PlayerAdvancements.reload: read as from its file, by somebody whose client has nothing yet.
-        Advancements& mine = g.players_[pi].records.advancements;
-        base::ByteBuf kept;
-        mine.save(kept);
-        Advancements anew;
-        if (anew.load({kept.data, kept.len})) {
-            anew.noted = mine.noted;
-            mine = std::move(anew);
-            g.begin_advancements(pi);
-        }
-    }
+    // (PlayerAdvancements.reload: its progress was read anew as the library was taken over - Game::renumber_advancements - by
+    // somebody whose client has nothing yet, so all of it is what there is to tell.)
+    if (now.advancements != had.advancements && g.has_.advancements) g.note_advancements(pi);
     if (now.tags != had.tags) {
         // ClientboundUpdateTagsPacket: the same body as in the configuration state, under this state's number.
         const std::span<const u8> tags = (g.library_->tags ? *g.library_->tags : proto::Tags::of_the_jar()).body();

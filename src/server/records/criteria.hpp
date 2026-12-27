@@ -12,12 +12,14 @@
 //
 // Who takes part is named by rows of the entity table (kNobody: null), as they are at the moment of the call: nobody's row is
 // kept. Whom vanilla still holds as an object though it is gone by then is named by what is left of it to ask: its type
-// (`victim_types`, `cause`). A stack is read before anything is awarded, and never after. A call
-// may award: rewards are experience, stacks, recipes; it may end what somebody holds of the inventory, and adds no row and takes
-// none away (experience of an advancement is given and not dropped).
+// (`Victim`, `cause`). A stack is read before anything is awarded, and never after. A call
+// may award: experience and recipes are given there and then; it adds no row and takes none away (experience of an advancement is
+// given and not dropped). What a data pack's advancement gives besides - loot, a function, either of which may do anything - is
+// owed (Game::rewards_owed_) and given at the next place where a command may run: behind the packet, the players' ticks, the
+// command that this happened in.
 //
-// What a criterion asks is a table (tools/mcgen/gen_criteria.py), and conditions.hpp what it means. A trigger is told all that
-// vanilla tells it; what no criterion of the jar asks for is told all the same, and is not looked at.
+// What a criterion asks is a table (tools/mcgen/gen_criteria.py; of a data pack's: server/records/asks.hpp), and conditions.hpp
+// what it means. A trigger is told all that vanilla tells it, though no criterion of the jar asks for some of it.
 #pragma once
 
 #include <span>
@@ -33,6 +35,12 @@ struct Game::Criteria {
     // PlayerPredicate.lookingAt, up to whom it is asked of: whoever the look of the player in this row comes upon first, if it
     // sees them; kNobody. (A loot table's predicate asks it too: server/items/loot_level.cpp.)
     static u32 looked_at(const Game& g, u32 row, u32 types = ~0u);
+
+    // Somebody a trigger is told of behind its death: what it was, and its row where that is there still (kNobody).
+    struct Victim {
+        u32 type;
+        u32 row = kNobody;
+    };
 
     static bool heard(const Game& g, u32 pi, trigger::Trigger which) { return (g.players_[pi].listens >> which & 1) != 0; }
 
@@ -72,10 +80,10 @@ struct Game::Criteria {
     static void nether_travel(Game& g, u32 pi, const double (&from)[3]);
     static void fishing_rod_hooked(Game& g, u32 pi, const ItemStack& rod, u32 hook, u32 hooked,
                                    std::span<const ItemStack> caught);
-    static void channeled_lightning(Game& g, u32 pi, std::span<const u32> victim_types);
+    static void channeled_lightning(Game& g, u32 pi, std::span<const Victim> victims);
     static void shot_crossbow(Game& g, u32 pi, const ItemStack& crossbow);
     static void spear_mobs(Game& g, u32 pi, i32 count);
-    static void killed_by_arrow(Game& g, u32 pi, std::span<const u32> victim_types, const ItemStack* weapon);
+    static void killed_by_arrow(Game& g, u32 pi, std::span<const Victim> victims, const ItemStack* weapon);
     static void hero_of_the_village(Game& g, u32 pi);  // RAID_WIN
     static void voluntary_exile(Game& g, u32 pi);      // RAID_OMEN
     static void slide_down_block(Game& g, u32 pi, world::BlockState state);
@@ -107,6 +115,10 @@ struct Game::Criteria {
     // begins with this one: each slot of the player's own inventory whose stack is another than it was when it was last looked
     // at.
     static void look(Game& g, u32 pi, bool own = false);
+
+    // Whether the criteria this thread has ask for a block that physics does not name by itself, as one that does something to
+    // who is in it (phys::World::names_all).
+    static bool enters_any_block();
 
   private:
     struct World;  // what the game answers (criteria.cpp)

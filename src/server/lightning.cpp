@@ -254,10 +254,10 @@ void Game::bolt_hits(Bolt& bolt, double x, double y, double z) {
     parts_in(box, [&](u32 row, u32 part) { parts.push_back({ents_.handle(row), part}); });
     const u32 whose = bolt.cause == 0 ? kNone : ents_.resolve(bolt.cause);
     const bool told = whose < players_.size() && Criteria::heard(*this, whose, trigger::kChanneledLightning);
-    std::vector<u32> victims;
+    std::vector<Criteria::Victim> victims;
     if (UNLIKELY(told)) {
-        for (const entity::Handle who : bolt_hits_) victims.push_back(ents_.type[ents_.resolve(who)]);
-        victims.insert(victims.end(), parts.size(), entity_type::kEnderDragon);
+        for (const entity::Handle who : bolt_hits_) victims.push_back({ents_.type[ents_.resolve(who)]});
+        victims.insert(victims.end(), parts.size(), {entity_type::kEnderDragon});
     }
     for (const entity::Handle who : bolt_hits_)
         if (const u32 row = ents_.resolve(who); row != kNone) struck_by_lightning(row, slot);
@@ -266,7 +266,12 @@ void Game::bolt_hits(Bolt& bolt, double x, double y, double z) {
             hurt_part(row, p.part, entity::damage_of(dmg::kLightningBolt), 5.0f);
     for (const entity::Handle who : bolt_hits_)
         if (std::find(bolt.hit.begin(), bolt.hit.end(), who) == bolt.hit.end()) bolt.hit.push_back(who);
-    if (UNLIKELY(told)) Criteria::channeled_lightning(*this, whose, victims);
+    if (UNLIKELY(told)) {
+        for (usize i = 0; i < bolt_hits_.size(); ++i)  // (whoever is there still, as what it was)
+            if (const u32 row = ents_.resolve(bolt_hits_[i]); row != kNone && ents_.type[row] == victims[i].type)
+                victims[i].row = row;
+        Criteria::channeled_lightning(*this, whose, victims);
+    }
 }
 
 // ---------------------------------------------------------------------------- whom it hits
