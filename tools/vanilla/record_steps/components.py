@@ -297,6 +297,16 @@ def burnt(p) -> list:
     fires = (("stone", ""), ("diamond", 'damage_resistant:{types:"#is_fire"}'), ("netherite_ingot", '"!damage_resistant":{}'), ("netherite_scrap", ""),
              ("stick", 'damage_resistant:{types:"in_fire"}'), ("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("dirt", 'damage_resistant:{types:"#is_explosion"}'),
              ("nether_star", ""))
+    # What resists lava alone: in the lava, and when that is gone.
+    drop(("dirt", 'damage_resistant:{types:"lava"}'), ("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("stone", ""))
+    p.run(1)
+    p.console(f"setblock {x} {y} {z} lava")
+    there = lies(120)
+    p.console(f"fill {x - 8} {y} {z - 8} {x + 8} {y + 3} {z + 8} air replace lava")
+    out.append(("what resists lava alone", {"in it": there, "out of it, twenty": lies(20), "a hundred and forty": lies(120)}))
+    p.console(f"fill {x - 8} {y} {z - 8} {x + 8} {y + 3} {z + 8} air replace fire")
+    p.console("kill @e[type=item]")
+    p.run(2)
     for name, block in (("fire", "fire"), ("lava", "lava"), ("a campfire", "campfire"), ("a cactus", "cactus")):
         drop(*fires)
         p.run(1)
