@@ -27,6 +27,7 @@ using run::Way;
 //   pass          the same one (redirect)
 //   wrong         a stage that fails (redirect), wrongs: ...that forks
 //   store         what it comes to is written down as well (redirect: `execute store`)
+//   pay 2         so much for each of them, of the ten that a line has (redirect)
 //   run           nothing: `run`
 //   return run
 //   if f:name     those for whom the function returns a number go on; unless f:name
@@ -37,6 +38,7 @@ using run::Way;
 //   return 5, return fail
 //   call f g      `function`, of a tag that holds these
 //   nest line; nest call f     something that runs a line, or a function, from inside a command: with `;` for its " | "
+//   pay 2; pay 2, nest line    so much of what the line has, and what is left of it - and then that
 struct Line {
     struct Stage {
         Way way;
@@ -100,6 +102,9 @@ struct Types {
         std::string what;
         void clear() { into = nullptr; }
     };
+    struct Purse {
+        i32 left = 10;
+    };
 };
 
 struct Rig {
@@ -140,8 +145,13 @@ struct Rig {
     }
 
     // ---- the host
+    std::string pay(const std::string& what, usize times) {
+        queue.purse().left -= std::stoi(what.substr(4)) * static_cast<i32>(times);
+        return " (" + std::to_string(queue.purse().left) + " left)";
+    }
     bool modify(const Line* l, u32 stage, std::vector<Runner>& who, const Runner& original, bool forked, usize most) {
         const std::string& s = l->before[stage].what;
+        if (s.starts_with("pay ")) return log.push_back(s + " each" + pay(s, who.size())), true;
         std::vector<Runner> next;
         for (const Runner& r : who) {
             if (s == "wrong" || s == "wrongs") {
@@ -173,8 +183,12 @@ struct Rig {
         return true;
     }
     Came command(const Line* l, const Source& by, bool forked, bool wanted) {
-        const std::string& c = l->command;
+        std::string c = l->command;
         log.push_back(by.name + ": " + c + (wanted ? "" : " (nobody asks)"));
+        if (c.starts_with("pay ")) {
+            log.back() += pay(c, 1);
+            if (const usize then = c.find(", "); then != std::string::npos) c = c.substr(then + 2);
+        }
         if (c == "fail") {
             if (!forked) wrong_ = by.name + " is told: it cannot be done";
             return {};

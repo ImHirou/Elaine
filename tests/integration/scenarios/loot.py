@@ -234,13 +234,16 @@ def loot_a_line_has_one_purse_wherever_it_asks(srv: Server):
     settle(a, b)
     make_op(srv, a, "Alice")
     draws = {"type": "minecraft:int_value_check", "value": {"type": "minecraft:binomial", "n": 60000, "p": 0.5}, "test": {"min": 0}}
-    _loot_pack(a, srv, {"my/predicate/dear.json": {"type": "minecraft:all_of", "terms": [draws] * 5}})
+    never = draws | {"test": {"max": -1}}
+    _loot_pack(a, srv, {"my/predicate/dear.json": {"type": "minecraft:all_of", "terms": [draws] * 5},
+                        "my/predicate/never.json": {"type": "minecraft:any_of", "terms": [never] * 5}})
     much = "! That is more to draw than one command may here"
 
     def refused() -> None:
         for line in ("effect give @a[predicate=my:dear] speed", "execute as @a[predicate=my:dear] run effect give @s speed",
                      "execute as @a if predicate my:dear run effect give @s speed", "execute as @a unless predicate my:dear run effect give @s speed",
-                     "execute unless entity @a[predicate=my:dear] run effect give @s speed"):
+                     # (By one whom nobody fits: `entity` looks no further than to the first who does.)
+                     "execute unless entity @a[predicate=my:never] run effect give @s speed"):
             got = reaches(a, line, (b,))
             pass_ticks((a, b), lambda _: True)
             assert [_loot_words(m) for m in got] == [much], (line, got)

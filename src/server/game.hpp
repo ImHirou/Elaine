@@ -4105,28 +4105,27 @@ class Game {
         struct Asked {
             void (*work)(Game&, T&);
             T* what;
-            LootWork* purse;
+            LootWork* pays;  // (what is asked over there is asked by the line that is run here, out of its purse: Tables::Line)
         } asked{work, &what, loot_work_};
         return call_there(
             dimension,
             [](void* there, void* at) {
                 const Asked& a = *static_cast<const Asked*>(at);
-                const ForAnother doing(*static_cast<Game*>(there), a.purse);
+                const ForAnother doing(*static_cast<Game*>(there), a.pays);
                 a.work(*static_cast<Game*>(there), *a.what);
             },
             &asked);
     }
     bool call_there(u32 dimension, FloorEnd::Work work, void* what);
-    // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of. What it asks
-    // of conditions and tables is paid by the one it is done for, which stands and waits for it.
+    // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of.
     struct ForAnother {
-        ForAnother(Game& g, LootWork* purse);
+        ForAnother(Game& g, LootWork* pays);
         ~ForAnother();
         Game& g_;
-        LootWork* const work_;
         const u32 acting_;
         const entity::Handle pays_;
         const void* const waited_;  // Tables::carrying_out
+        LootWork* const work_;
     };
 
     // ---- a line, and what of it is another dimension's (server/commands/errands.cpp; server/commands/errand.hpp says how)
@@ -6359,8 +6358,8 @@ class Game {
     std::shared_ptr<const packs::Library> library_ = std::make_shared<const packs::Library>();
     std::unique_ptr<Packs> packs_;
     bool functions_tick_ = false;  // there is something for Packs::tick to run in the next tick
-    // Who pays for what a line, a text or a draw asks of the packs' and the jar's conditions, numbers and tables (Tables::Line,
-    // Tables::Asked): null while nothing asks.
+    // Who pays for what a line, a text or a draw asks of the packs' and the jar's conditions, numbers and tables: the line that a
+    // run is at (Run::Purse), a line outside of one (Tables::Line), a draw (Tables::Asked). Null while nothing asks.
     LootWork* loot_work_ = nullptr;
     // Which dimension this game is: its row of the table, and its index there.
     const DimensionRow& dim_;

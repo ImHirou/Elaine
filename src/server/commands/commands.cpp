@@ -110,7 +110,7 @@ bool cmd::Invocation::heard(bool broadcast) const { return part || game.command_
 i32 cmd::Invocation::fail(const text::Text& message) {  // CommandSourceStack.handleError
     failed = true;
     // (Whatever a handler fails of when the line has asked more than it may - nobody that a selector names, no such stack -, it
-    // is that. Where nobody is told of it here, Tables::Line tells.)
+    // is that. Where nobody is told of it here Run::command tells, or Tables::Line.)
     static const Text kTooMuch = Text::literal(Game::Tables::kTooMuch);
     const bool spent = Game::Tables::come_to_an_end(game);
     const Text& says = UNLIKELY(spent) ? kTooMuch : message;
@@ -119,10 +119,8 @@ i32 cmd::Invocation::fail(const text::Text& message) {  // CommandSourceStack.ha
     } else if (!forked && !source.silent) {
         if (UNLIKELY(fault.has_value())) game.command_failure(source, *fault);  // (it has said two)
         fault = says;
-    } else {
-        return 0;
     }
-    if (UNLIKELY(spent)) game.loot_work_->told = true;
+    if (UNLIKELY(spent) && !forked) game.loot_work_->told = true;
     return 0;
 }
 

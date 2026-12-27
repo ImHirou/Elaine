@@ -72,10 +72,11 @@ struct Game::Tables {
         LootContext ctx;
     };
 
-    // One line of a command as it runs: whatever it asks of conditions, numbers, modifiers and tables, of however many entities
-    // and by however many names, is paid from this one (kWorkOfALine). Where that comes to its end, and no handler has said so,
-    // it is said to the source as the line is done. Without a source: what is no line's - the text of a book, a sign - and is
-    // paid from the line, or the draw, that asks for it, if one does; else it has as much as a draw of the game's own.
+    // One line of a command that is no part of a run - one that has waited (Game::do_command) -, as it runs: whatever it asks of
+    // conditions, numbers, modifiers and tables, of however many entities and by however many names, is paid from this one
+    // (kWorkOfALine), as a run's lines pay from Run::Purse. Where that comes to its end, and no handler has said so, it is said
+    // to the source as the line is done. Without a source: what is no line's - the text of a book, a sign - and is paid from the
+    // line, or the draw, that asks for it, if one does; else it has as much as a draw of the game's own.
     class Line {
       public:
         Line(Game& g, const cmd::Source* source);

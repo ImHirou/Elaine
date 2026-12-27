@@ -92,7 +92,9 @@ void Game::Run::begin(Begun&& what) {
 void Game::Run::go() {
     running = true;
     worked_ = 0, began_ns_ = 0, told_of_ = false;
+    LootWork* const outer = std::exchange(g.loot_work_, &queue.purse());
     queue.run(g.max_command_sequence_length_, g.max_command_forks_);
+    g.loot_work_ = outer;
     running = false;
     fault.reset();
     // (Whatever a run has kept is somebody's who waits for it to be let go: an answer by RCON goes out with the last source of
@@ -141,17 +143,19 @@ void Game::Run::out_of_room() {
 // ---------------------------------------------------------------------------- the command
 
 run::Came Game::Run::command(const KeptLines::Line& line, const cmd::Source& source, bool forked, bool wanted) {
+    run::Came came;
     if (UNLIKELY(line->last.stage != cmd::Stage::kNothing)) {
-        const Tables::Line pays(g, &source);
-        return tested(line, source, forked);
+        came = tested(line, source, forked);
+    } else {
+        if (line->quick != KeptLine::Quick::kNo && source.silent && quick(*line, source, came)) return came;
+        if (UNLIKELY(line->in_turn) && g.waits_its_turn(*line, source)) return {};
+        const Outcome all = g.carry_out(*line, source, forked, wanted, fault);
+        came = {all.success, all.result};
     }
-    if (run::Came came; line->quick != KeptLine::Quick::kNo && source.silent && quick(*line, source, came)) return came;
-    if (UNLIKELY(line->in_turn) && g.waits_its_turn(*line, source)) return {};
-    // (Of a line for many sources each has as much, so far: docs/conventions/mining-and-loot.md would have it one purse a line.)
-    const Tables::Line pays(g, &source);
-    const Outcome came = g.carry_out(*line, source, forked, wanted, fault);
+    // (Instead of what the command made of it, "No entity was found".)
+    if (UNLIKELY(overspent())) fault = Text::literal(Tables::kTooMuch);
     if (UNLIKELY(came.success && fault)) say_wrong(source);  // (done in one dimension, and in another not)
-    return {came.success, came.result};
+    return came;
 }
 
 // ---------------------------------------------------------------------------- what is told

@@ -270,7 +270,7 @@ void Game::Run::of_them_there(Game& g, OfThem& ask) {
         part = ask.stage < own->parts.size() ? &own->parts[ask.stage] : &own->last;
     }
     for (usize i = 0; i < ask.them.size(); ++i) {
-        if (g.shared_.stopping() && !ask.goes_on) return;
+        if (enough(g, ask.goes_on)) return;
         const u32 row = g.ents_.resolve(ask.them[i].entity);
         if (row == kNone) continue;
         const u32 slot = g.ents_.slot[row];
@@ -296,7 +296,7 @@ void Game::Run::of_them_there(Game& g, OfThem& ask) {
 // (In lots, for `who` may each name all there are: of the next so many as keep what they name to some thousands.)
 void Game::Run::ask_them(const KeptLines::Line& line, u32 stage, std::span<Runner> who, Text* why, i32* count) {
     constexpr usize kAtOnce = 16384;
-    for (usize first = 0, lot = kAtOnce / (g.ents_.size() + 1) + 1; first < who.size() && !stopping();) {
+    for (usize first = 0, lot = kAtOnce / (g.ents_.size() + 1) + 1; first < who.size() && !enough(g, last);) {
         const std::span<Runner> part = who.subspan(first, std::min(lot, who.size() - first));
         ask_some(line, stage, part, answers_.data() + first, why, count);
         first += part.size();
@@ -450,12 +450,15 @@ void Game::Run::consider(const KeptLines::Line& line, u32 stage, std::span<Runne
             break;
         default: ask_levels(line, stage, who, why, count); break;
     }
+    if (UNLIKELY(Tables::come_to_an_end(g))) {  // (what was not asked to the end is so neither for `if` nor for `unless`)
+        all(Answer::kWrong);
+        if (why) *why = Text::literal(Tables::kTooMuch), g.loot_work_->told = true;
+    }
 }
 
 // addConditional's fork: "expect(c, expected, predicate.test(c))".
 void Game::Run::filter(const KeptLines::Line& line, u32 stage, std::vector<Runner>& who) {
     consider(line, stage, who, nullptr, nullptr);
-    if (UNLIKELY(Tables::come_to_an_end(g))) return who.clear();  // (some were not asked: `unless` would have them all go on)
     const Answer wanted = line->parts[stage].wanted ? Answer::kYes : Answer::kNo;
     usize kept = 0;
     for (usize k = 0; k < who.size(); ++k) {
@@ -473,7 +476,6 @@ run::Came Game::Run::tested(const KeptLines::Line& line, const cmd::Source& sour
     Text why;
     i32 count = 0;
     consider(line, line->stages(), {&one, 1}, forked ? nullptr : &why, &count);
-    if (UNLIKELY(Tables::come_to_an_end(g))) return {};  // (it is neither so nor not so: whoever has the purse says why)
     const Answer is = answers_[0];
     const auto no = [&](Text what) {  // (it is a command like any other: said behind its callback)
         if (!forked) fault = std::move(what);

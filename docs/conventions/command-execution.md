@@ -136,6 +136,9 @@ tick for ten seconds. Whoever writes
 a loop over sources or entities inside of a stage asks `stopping()` in it; what is done for a run by another game is told whether it goes on (`goes_on`), for the
 lines a game still has to do when it stops are carried out all the same (`Run::last`).
 
+**What a line asks of the packs' tables, conditions and numbers has an end too**: one purse for all of its stages and sources (`Queue::purse`,
+`Run::Purse`; `mining-and-loot.md`, "What it may cost"). Whoever asks for one source after the other stops when `Run::enough` says so.
+
 **What is wrong with a command is said behind its callback** (`ContextChain.runExecutable`: "onCommandComplete(context, false, 0)", then the throw, which
 `handleError` says): `Invocation::fail` puts it by (`Fault`), the queue tells the callback, and `say_wrong` says it - unless the callback has thrown itself.
 
