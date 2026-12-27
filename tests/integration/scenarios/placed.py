@@ -36,7 +36,7 @@ def placed_a_line_places_what_a_pack_brings():
              "x/worldgen/placed_feature/ground.json": {"feature": "x:one", "placement": []},
              "x/worldgen/placed_feature/first.json": {"feature": {"type": "simple_block", "to_place": "x:roof"}, "placement": up},
              "x/worldgen/block_state_provider/roof.json": {"type": "simple", "state": {"id": "oak_slab", "properties": {"type": "top"}}},
-             "x/worldgen/feature/never.json": {"type": "no_op"},
+             "x/worldgen/feature/never.json": {"type": "simple_block", "to_place": {"id": "torch"}},      # (on nothing it cannot stand)
              "minecraft/worldgen/feature/oak.json": {"type": "simple_block", "to_place": {"id": "clay"}}}
     with _PacksWorld() as w:
         a = _placed_world(w, files)
@@ -51,18 +51,18 @@ def placed_a_line_places_what_a_pack_brings():
         assert said_one(a, "place feature oak %d %d %d" % (x + 4, y, z))["translate"] == "commands.place.feature.success"
         settle(a)
         assert a.block_at((x + 4, y, z)) == mc.BLOCK["kClay"]
-        assert said_one(a, "place feature x:never") == failure(tr("commands.place.feature.failed"))
+        assert said_one(a, "place feature x:never %d %d %d" % (x, y + 9, z)) == failure(tr("commands.place.feature.failed"))
         assert suggestions(a, "/place feature x:t")[2] == ["x:tower"]
 
 
 @test(random_tick_speed=0)
 def placed_a_sapling_grows_into_what_a_pack_says():
     """Bone meal on an oak's sapling, which the pack has grow into a pillar of three: it stands where the sapling stood, and what is a block with a
-    shape of its own took that from the blocks beside it. One that comes to nothing leaves the sapling."""
+    shape of its own took that from the blocks beside it. One that places nothing leaves the sapling."""
     pillar = {"type": "block_column", "direction": "up", "allowed_placement": {"type": "true"}, "prioritize_tip": False,
               "layers": [{"height": 3, "provider": {"id": "hay_block"}}]}
     files = {f"minecraft/worldgen/feature/{name}.json": pillar for name in ("oak", "fancy_oak", "oak_bees_005", "fancy_oak_bees_005")}
-    files |= {f"minecraft/worldgen/feature/{name}.json": {"type": "no_op"} for name in ("birch", "birch_bees_005")}
+    files |= {f"minecraft/worldgen/feature/{name}.json": {"type": "simple_block", "to_place": {"id": "lily_pad"}} for name in ("birch", "birch_bees_005")}
     with _PacksWorld() as w:
         a = _placed_world(w, files)
         x, y, z = (int(v) for v in SPAWN)
@@ -75,12 +75,33 @@ def placed_a_sapling_grows_into_what_a_pack_says():
             for j, at in enumerate(((x + 2, y, z), (x + 2, y, z + 2))):
                 if j or a.block_at(at) != mc.BLOCK["kHayBlock"]:
                     click(a, at, 1, seq=2 * i + j + 1)
-                    settle(a)
+                    hears(2, a)
             if i > 12 and a.block_at((x + 2, y, z)) == mc.BLOCK["kHayBlock"]:
                 break
         assert [a.block_at((x + 2, y + i, z)) for i in range(4)] == [mc.BLOCK["kHayBlock"]] * 3 + [mc.BLOCK["kAir"]]
         sapling = a.block_at((x + 2, y, z + 2))
         assert mc.BLOCK["kBirchSapling"] <= sapling < mc.BLOCK["kBirchSapling"] + 2, sapling
+
+
+@test(random_tick_speed=0)
+def placed_a_sapling_whose_tree_a_filter_took_stays():
+    """A pack may take the game's own trees away (`filter` in its pack.mcmeta): then a square of saplings asks for one that is not there, takes the
+    bone meal, and stays what it is."""
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {"x/worldgen/feature/one.json": {"type": "simple_block", "to_place": {"id": "stone"}}},
+                     blocks=["worldgen/feature/pale_oak_bonemeal[.]json"])
+        a = _packs_op(w.start())
+        x, y, z = (int(v) for v in SPAWN)
+        square = [(x + dx, y, z + dz) for dx in (2, 3) for dz in (0, 1)]
+        for at in square:
+            run_command(a, f"setblock {at[0]} {y - 1} {at[2]} dirt")
+            run_command(a, f"setblock {at[0]} {y} {at[2]} pale_oak_sapling[stage=1]")
+        give(a, 36, I["kBoneMeal"], 64)
+        for i in range(30):
+            click(a, square[0], 1, seq=i + 1)
+            hears(2, a)
+        for at in square:
+            assert mc.BLOCK["kPaleOakSapling"] <= a.block_at(at) < mc.BLOCK["kPaleOakSapling"] + 2, (at, a.block_at(at))
 
 
 def _placed_heights(a: Client, chunks: list, state: int) -> set:
@@ -100,9 +121,12 @@ def placed_every_chunk_has_what_a_pack_says():
     seen = []
     for workers in (1, 4):
         with _PacksWorld() as w:
-            a = _placed_world(w, {"minecraft/worldgen/placed_feature/freeze_top_layer.json": PLACED_LAYER}, worker_threads=workers, view_distance=3,
-                              start_timeout=60, **PLACED_TERRAIN)
-            x, _, z = (math.floor(v) for v in a.pos)
+            _ground_pack(w.path, "p", {"minecraft/worldgen/placed_feature/freeze_top_layer.json": PLACED_LAYER})
+            srv = w.start(worker_threads=workers, view_distance=3, start_timeout=60, **PLACED_TERRAIN)
+            srv.console("tick freeze")
+            a = srv.client()
+            x, _, z = (math.floor(v) for v in join(a, "Alice")["teleport"]["pos"])
+            a.send("player_loaded")
             near = [((x >> 4) + dx, (z >> 4) + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)]
             let(a, lambda: all(c in a.chunks for c in near), ticks=2000)
             assert _placed_heights(a, near, mc.BLOCK["kGoldBlock"]) == {236}

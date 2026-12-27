@@ -236,8 +236,7 @@ ft::Height WorldRows::height(Record& in, Record::Both at, u32 deep) {
             row.inner = its.whole_or("inner", 1, 1);
         } else if (kind == "trapezoid") {
             range(ft::HeightOp::kTrapezoid);
-            // (Below nought vanilla draws from a range that has no end in it, and stops there.)
-            row.inner = its.whole_or("plateau", 0, 0);
+            row.inner = its.whole_or("plateau", 0);
         } else if (kind == "weighted_list") {
             std::vector<ft::Entry> entries;
             i32 total = 0;

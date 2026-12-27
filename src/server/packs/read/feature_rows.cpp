@@ -705,6 +705,10 @@ void FeatureRows::need(Named& of, const std::string& id) {
     of.of[id].is = Named::kRead;
 }
 
+bool FeatureRows::is_read_now(const std::string& feature) const {
+    const auto at = features_->of.find(feature);
+    return at != features_->of.end() && at->second.is == Named::kReading;
+}
 u32 FeatureRows::placed_named(const std::string& id) {
     const u32 row = named(*placed_, id);
     if (row != kNone) need(*placed_, id);
@@ -807,8 +811,10 @@ std::vector<u16> FeatureRows::placed_set(Record& in, const Record::Both& at, boo
         }
         const Numbers::Of& all = r_.numbers.of(kPlacedFolder);
         for (const u32 n : tag->members) {
-            const u32 row = placed_named(std::string(all.name(n)));
+            const std::string its(all.name(n));
+            const u32 row = placed_named(its);
             if (row == kNone || row > kMostRows) continue;
+            if (placed_->of[its].is == Named::kReading) return in.no(its + " is made of itself"), out;
             out.push_back(static_cast<u16>(row));
             t_->deepest = std::max<u8>(t_->deepest, static_cast<u8>(std::min<u32>(t_->depth_of_placed[row] + 1u, 255)));
         }
@@ -964,8 +970,7 @@ void FeatureRows::read_features() {
         if (all.find(id) != Numbers::kNone)
             own.push_back(id);
         else
-            t_->features[at.row] =
-                t_->features[t_->nothing];  // (a sapling that asks for it by its name finds none, and stays one)
+            t_->features[at.row] = {ft::FeatureType::kUnported, false, 0, 0, 0};  // (Game::feature_is_there)
     std::ranges::sort(own);
     const std::span<const std::string> kept = out_.rows.hold(std::move(own));
     for (const std::string& id : kept) names.push_back({id, static_cast<u16>(std::min<u32>(features_->of[id].row, kMostRows))});

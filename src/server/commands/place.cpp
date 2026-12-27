@@ -68,6 +68,7 @@ i32 Game::Land::place_feature(Invocation& in) {
     if (!chunks_there(g, at.x - 16, at.z - 16, at.x + 16, at.z + 16)) return in.fail(tr("argument.pos.unloaded"));
     const BlockPos from = near_world(g, at);
     const bool placed = g.live_run_whole(from, nullptr, [&](LiveWork& with) {
+        with.region.allow(worldgen::Region::kLiveWork), with.region.set_costs(worldgen::Region::kLiveSet);
         worldgen::Decorator decorator(with.region, with.work);
         return decorator.place_feature(static_cast<u32>(feature.integer), with.random, {from.x, from.y, from.z});
     });

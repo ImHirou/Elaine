@@ -84,28 +84,48 @@ class Region {
     // **What a feature may cost.** Somebody else has written a data pack's: a feature of features of features, a radius of two
     // thousand million, a count of as many again. Vanilla goes on for as long as that says - or ends in an exception, and the
     // server with it. Here each placed feature of a chunk has so much work to give, and all that is placed in the chunk so much
-    // together, in units of a block that is looked at (some five nanoseconds). Whoever goes through what a file says the size of
-    // pays for it ahead, and makes nothing more where it is refused: what stands by then stays. It is counted and not timed, so
-    // a chunk comes out the same whoever makes it. (None of the jar's takes a quarter of it: expect_cheap,
-    // tests/unit/feature_test.cpp.) `kLiveWork`: a tree of a data pack's that grows in a level (server/blocks/trees.cpp), while
-    // everybody waits.
-    static constexpr i64 kFeatureWork = i64{1} << 22, kChunkWork = i64{1} << 24, kLiveWork = i64{1} << 20;
+    // together, in units of a block that is looked at: some six nanoseconds (measured, 2026-12-27: each type of the jar's comes
+    // to four to twelve a unit of what it pays; how, and what a new one has to pay: docs/conventions/world-generation.md,
+    // "Features of data packs"). Whoever goes through what a file says the size of pays for it ahead, and makes nothing more
+    // where it is refused: what stands by then stays. It is counted and not timed, so a chunk comes out the same whoever makes
+    // it.
+    //
+    // `kFeatureWork`: a tenth of a second. The dearest of the jar's is a thirtieth of it (expect_cheap,
+    // tests/unit/feature_test.cpp); the dearest that a pack people have is known to place, Terralith's sand beaches where the
+    // noise is at its most, a quarter. `kChunkWork`: four tenths; a chunk of the jar's takes one thousandth. `kLiveWork`: what
+    // grows in a level that ticks, and
+    // `/place feature`: forty milliseconds, in which everybody waits.
+    static constexpr i64 kFeatureWork = i64{1} << 24, kChunkWork = i64{1} << 26, kLiveWork = 6'000'000;
     bool pay(i64 n) {
         left_ -= n;
         return LIKELY(left_ >= 0);
     }
+    // ...and what is known to have been done, or cannot be left half done: whoever pays next is told.
+    void charge(i64 n) { left_ -= n; }
+    i64 left() const { return left_; }  // (stands and tests)
     bool spent() const { return left_ < 0; }
-    void allow(i64 n) { left_ = n; }  // (whoever lends a Region chunks of a level that ticks: begin has given it a chunk's)
+    void allow(i64 n) {
+        left_ = n, unspent_ = 0;
+    }  // (whoever lends a Region chunks of a level that ticks: begin has given it a chunk's)
+    // What a block that is set costs: here, and in a level that ticks, where it is set once more, lit and told (kLiveSet).
+    static constexpr i64 kSet = 8, kLiveSet = 256;
+    // What the game does once for each when the chunk is a chunk of the world: a block that looks at its neighbours, an entity.
+    static constexpr i64 kMark = 64, kEntity = 1024;
+    void set_costs(i64 n) { set_costs_ = n; }
     // Vanilla ends in an exception here (a number is drawn below nought, of a list of none): nothing more comes of this feature.
-    void stop() { left_ = -1; }
-    // A part of what is left, for as long as this is there.
+    void stop() {
+        if (left_ >= 0) unspent_ = left_, left_ = -1;
+    }
+    // A part of what is left, for as long as this is there. (Of one that was stopped only what it has cost is gone: a feature
+    // that vanilla would have ended in an exception for takes nothing from those behind it.)
     class Share {
       public:
         Share(Region& of, i64 most) : of_(of), whole_(of.left_), part_(std::min(whole_, most)) { of.left_ = part_; }
         ~Share() {
             of_.counts_.stopped += of_.left_ < 0;
-            of_.counts_.dearest = std::max(of_.counts_.dearest, part_ - of_.left_);
-            of_.left_ = whole_ - (part_ - std::max<i64>(of_.left_, 0));
+            const i64 left = of_.left_ < 0 ? of_.unspent_ : of_.left_;
+            of_.counts_.dearest = std::max(of_.counts_.dearest, part_ - left);
+            of_.left_ = whole_ - (part_ - left), of_.unspent_ = 0;
         }
         Share(const Share&) = delete;
         Share& operator=(const Share&) = delete;
@@ -141,6 +161,13 @@ class Region {
     // LevelReader.getSeaLevel: the generator's - which in a world that no noise makes is not this NoiseWorld's.
     i32 sea_level() const { return sea_; }
     void set_sea_level(i32 y) { sea_ = y; }
+    // WorldGenerationContext: what a height is counted from (VerticalAnchor) - the noise's bottom, its depth, its sea. Of a level
+    // that is not made of noise they are its generator's own (FlatLevelSource: 0, 384, -63).
+    const settings::Preset& anchors() const { return UNLIKELY(anchors_.has_value()) ? *anchors_ : world_.preset(); }
+    void set_anchors(i32 min_y, i32 depth, i32 sea) {
+        anchors_ = world_.preset();
+        anchors_->min_y = min_y, anchors_->height = depth, anchors_->sea_level = sea;
+    }
     const Counts& counts() const { return counts_; }
     void note_unported_shapes(u64 count) { counts_.unported_shapes += count; }
 
@@ -400,6 +427,8 @@ class Region {
     const References* references_ = nullptr;
     u32 writing_ = 3;        // the flags of the set_block that is being logged
     i64 left_ = kChunkWork;  // pay
+    i64 set_costs_ = kSet, unspent_ = 0;
+    std::optional<settings::Preset> anchors_;
     WorldRandom random_{XoroshiroRandom{u64{0}, u64{0}}};
     Counts counts_;
 };

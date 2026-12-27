@@ -34,7 +34,7 @@ u32 pick(const base::Rows<ft::Entry>& entries, u32 first, u32 count, i32 total, 
     return pick_weighted(entries.data(), first, count, total, random);
 }
 
-constexpr i64 kPlace = 4;  // Region::pay: a place that is kept until its turn comes
+constexpr i64 kPlace = 8;  // Region::pay: a place that is kept until its turn comes, and what stands there is asked
 
 // Biome.BIOME_INFO_NOISE.getValue(x, z) of places that a file may have moved anywhere (a `noise_factor` of nought): out where no
 // int counts any more SimplexNoise finds none of its corners near, which is 0, and of what is no number it makes none.
@@ -107,7 +107,7 @@ bool test(Region& region, const ft::Predicate& p, Pos at) {
             return region.unobstructed(at.x, at.y, at.z);
         case ft::PredicateOp::kHeightRange: {
             // HeightRangePredicate: its anchors in the world it is asked in (WorldGenerationContext.of).
-            const settings::Preset& preset = region.world().preset();
+            const settings::Preset& preset = region.anchors();
             return at.y >= resolve(static_cast<ft::Anchor>(p.to[0]), static_cast<i32>(p.a), preset) &&
                    at.y <= resolve(static_cast<ft::Anchor>(p.to[1]), static_cast<i32>(p.b), preset);
         }
@@ -126,7 +126,7 @@ Decorator::Carried Decorator::carry(const ft::Modifier& m, FeatureRandom& random
             at = {x, at.y, z};
             return Carried::kOn;
         }
-        case ft::ModifierOp::kHeightRange: at.y = sample(ft::kHeights[m.a], random, region.world().preset()); return Carried::kOn;
+        case ft::ModifierOp::kHeightRange: at.y = sample(ft::kHeights[m.a], random, region.anchors()); return Carried::kOn;
         case ft::ModifierOp::kHeightmap:
             at.y = region.height(static_cast<u32>(m.a), at.x, at.z);
             return on(at.y > region.min_y());
@@ -151,6 +151,7 @@ Decorator::Carried Decorator::carry(const ft::Modifier& m, FeatureRandom& random
             const ft::Predicate& target = ft::kPredicates[m.a];
             const ft::Predicate& allowed = ft::kPredicates[m.b];
             if (!test(region, allowed, at)) return Carried::kGone;
+            region.charge(i64{2} * m.d);
             for (u32 i = 0; i < m.d; ++i) {
                 if (test(region, target, at)) return Carried::kOn;
                 at.y += m.flags & 1 ? 1 : -1;
@@ -280,7 +281,7 @@ bool Decorator::place(u32 placed_at, FeatureRandom& random, Pos origin, const To
     w.waiting.push_back(origin);
     w.waiting_at.push_back(0);
     while (w.waiting.size() > waiting) {
-        if (UNLIKELY(!region_.pay(1))) {  // (Region::Share: it has cost all it may)
+        if (UNLIKELY(!region_.pay(kPlace + 4 * placed.modifiers))) {  // (Region::Share: it has cost all it may)
             w.waiting.resize(waiting), w.waiting_at.resize(waiting);
             break;
         }
@@ -318,6 +319,7 @@ bool Decorator::place(u32 placed_at, FeatureRandom& random, Pos origin, const To
 
 bool Decorator::place_feature(u32 feature, FeatureRandom& random, Pos at) {
     const ft::Feature& f = ft::kFeatures[feature];
+    if (!region_.pay(kPlace)) return false;
     switch (f.type) {
         case ft::FeatureType::kUnported: return false;
         case ft::FeatureType::kNoOp: return true;
@@ -720,7 +722,8 @@ double clamped_map(double value, double from_min, double from_max, double to_min
 
 // NoiseProvider, NoiseThresholdProvider, DualNoiseProvider: the flowers of a field go by where they are.
 u16 Decorator::noise_state(const ft::NoiseProvider& p, FeatureRandom& random, Pos at) {
-    if (!region_.pay(p.layers + i64{p.slow_layers} * (1 + std::max(p.variety_max, 0)))) return ft::kProviderStates[p.states];
+    if (!region_.pay(8 * (p.layers + i64{p.slow_layers} * (1 + std::max(p.variety_max, 0)))))
+        return ft::kProviderStates[p.states];
     const FlowerNoises& flowers = *region_.world().generation().flowers;
     const Noise noise = flowers.of(p.noise, p.layers);
     const double scale = static_cast<double>(p.scale);
@@ -836,6 +839,7 @@ ft::SimpleBlock simple_block_of(u16 state) {
 // blocks with both its halves.
 bool Decorator::place_simple_block(const ft::Feature& f, FeatureRandom& random, Pos o) {
     Region& region = region_;
+    region.charge(12);
     const i32 made = optional_state(ft::kProviders[f.a], random, o);
     if (made < 0) return false;
     // (Of the jar's features the table has every state that the provider can give. A data pack's have none there.)
@@ -874,7 +878,7 @@ bool Decorator::place_simple_block(const ft::Feature& f, FeatureRandom& random, 
 // kelp with its tip - as far as the way is free; what does not fit is taken off the layers at one end.
 bool Decorator::place_block_column(const ft::Column& column, FeatureRandom& random, Pos origin) {
     Region& region = region_;
-    if (!region.pay(column.layers)) return false;
+    if (!region.pay(20 + 4 * column.layers)) return false;
     base::Few<i32, 16> heights(column.layers);
     i32 total = 0;
     for (u32 i = 0; i < column.layers; ++i) {
@@ -886,7 +890,7 @@ bool Decorator::place_block_column(const ft::Column& column, FeatureRandom& rand
     const ft::Predicate& allowed = ft::kPredicates[column.allowed_placement];
     Pos next{origin.x + dx, origin.y + dy, origin.z + dz};
     for (i32 y = 0; y < total; ++y) {
-        if (!region.pay(1)) return false;
+        if (!region.pay(4)) return false;
         if (!test(region, allowed, next)) {
             // truncate: from the first layer on where the tip counts, else from the last.
             i32 remove = total - y;
@@ -905,7 +909,7 @@ bool Decorator::place_block_column(const ft::Column& column, FeatureRandom& rand
     for (u32 i = 0; i < column.layers; ++i) {
         const ft::Provider& provider = ft::kProviders[ft::kColumnLayers[column.first + i].provider];
         for (i32 y = 0; y < heights[i]; ++y) {
-            if (!region.pay(1)) return false;
+            if (!region.pay(8)) return false;
             region.set_block(place.x, place.y, place.z, state_of(provider, random, place), 2);
             place = {place.x + dx, place.y + dy, place.z + dz};
         }
@@ -919,6 +923,7 @@ bool Decorator::place_bamboo(const ft::Bamboo& bamboo, FeatureRandom& random, Po
     if (!world::is_air(region.block(origin.x, origin.y, origin.z))) return false;
     if (!survives(region, ft::kSurvive[bamboo.survive], blk::kBamboo, origin.x, origin.y, origin.z)) return true;
     const i32 height = random.next_int(12) + 5;
+    region.charge(100);
     if (random.next_float() < bamboo.probability) {
         const i32 r = random.next_int(4) + 1;
         for (i32 x = origin.x - r; x <= origin.x + r; ++x)
@@ -946,7 +951,7 @@ bool Decorator::place_bamboo(const ft::Bamboo& bamboo, FeatureRandom& random, Po
 // further out - each block where there is air over something firm, or, by the toss of a coin, over a path.
 bool Decorator::place_block_pile(const ft::Provider& provider, FeatureRandom& random, Pos o) {
     Region& region = region_;
-    if (o.y < region.min_y() + 5) return false;
+    if (o.y < region.min_y() + 5 || !region.pay(2 * 7 * 7 * 8)) return false;
     const i32 xr = 2 + random.next_int(2);
     const i32 zr = 2 + random.next_int(2);
     const auto try_place = [&](i32 x, i32 y, i32 z) {
@@ -977,6 +982,7 @@ bool Decorator::place_block_pile(const ft::Provider& provider, FeatureRandom& ra
 bool Decorator::place_vines(u32 states, Pos o) {
     Region& region = region_;
     if (!world::is_air(region.block(o.x, o.y, o.z))) return false;
+    region.charge(16);
     for (u32 d = world::kUp; d < 6; ++d) {  // Direction.values()
         if (!in_state_set(ft::kSetVineAttaches[d],
                           region.block(o.x + world::kStepX[d], o.y + world::kStepY[d], o.z + world::kStepZ[d])))
@@ -1089,6 +1095,7 @@ bool Decorator::place_huge_fungus(const ft::Fungus& fungus, FeatureRandom& rando
         return false;  // chunkGenerator.getGenDepth(): the noise's
     bool huge = false;
     if (!fungus.planted) huge = random.next_float() < 0.06f;
+    if (!region.pay(total * 49 * 4)) return false;
     region.set_block(origin.x, origin.y, origin.z, world::kAir, 260);
     const auto replaceable = [&](Pos p, bool plants) {
         if (in_state_set(ft::kSetReplaceable, region.block(p.x, p.y, p.z))) return true;
@@ -1196,7 +1203,7 @@ bool Decorator::place_huge_mushroom(const ft::Mushroom& mushroom, bool red, Feat
     Region& region = region_;
     // (`foliage_radius` is any int. With one below nought no loop below begins.)
     const i64 across = 2 * i64{std::max(mushroom.foliage_radius, 0)} + 1;
-    if (across > 1024 || !region.pay(across * across * 12)) return region.stop(), false;
+    if (across > 1024 || !region.pay(across * across * 20)) return region.stop(), false;
     // getTreeHeight
     i32 height = random.next_int(3) + 4;
     if (random.next_int(12) == 0) height *= 2;
@@ -1279,6 +1286,7 @@ bool Decorator::place_disk(const ft::Disk& disk, FeatureRandom& random, Pos orig
                 const i32 state = optional_state(provider, random, {x, y, z});
                 if (state < 0) continue;
                 region.set_block(x, y, z, static_cast<u16>(state), 2);
+                region.charge(12);
                 if (!placed_above) mark_above(x, y, z);
                 placed_any = true;
                 placed_above = true;
@@ -1296,6 +1304,7 @@ bool Decorator::place_underwater_magma(const ft::Magma& magma, FeatureRandom& ra
     if (!is_water(region.block(origin.x, origin.y, origin.z))) return false;
     i32 floor = origin.y;
     for (i32 i = 1; i < magma.floor_search_range && is_water(region.block(origin.x, floor, origin.z)); ++i) --floor;
+    region.charge(16 + origin.y - floor);
     if (is_water(region.block(origin.x, floor, origin.z))) return false;
     // BlockState.getFaceOcclusionShape(direction) is not a whole face: what is behind it shows.
     const auto visible = [&](i32 x, i32 y, i32 z, world::Direction covered) {
@@ -1329,6 +1338,7 @@ bool Decorator::place_block_blob(u16 state, const ft::Predicate& can_place_on, F
     while (origin.y > region.min_y() + 3 && !test(region, can_place_on, {origin.x, origin.y - 1, origin.z}) && region.pay(1))
         --origin.y;
     if (origin.y <= region.min_y() + 3) return false;
+    region.charge(300);
     for (i32 c = 0; c < 3; ++c) {
         const i32 xr = random.next_int(2);
         const i32 yr = random.next_int(2);
@@ -1353,6 +1363,7 @@ bool Decorator::place_spring(const ft::Spring& spring, Pos o) {
     Region& region = region_;
     const auto rock = [&](i32 x, i32 y, i32 z) { return in_state_set(spring.valid_blocks, region.block(x, y, z)); };
     const auto hole = [&](i32 x, i32 y, i32 z) { return world::is_air(region.block(x, y, z)); };
+    region.charge(32);
     if (!rock(o.x, o.y + 1, o.z)) return false;
     if (spring.requires_block_below && !rock(o.x, o.y - 1, o.z)) return false;
     const u16 current = region.block(o.x, o.y, o.z);
@@ -1373,6 +1384,7 @@ bool Decorator::place_lake(const ft::Lake& lake, FeatureRandom& random, Pos orig
     Region& region = region_;
     if (origin.y <= region.min_y() + 4) return false;
     origin = {origin.x - 8, origin.y - 4, origin.z - 8};
+    if (!region.pay(16 * 16 * 8 * 8)) return false;
     bool grid[2048] = {};
     const auto in = [&](i32 xx, i32 zz, i32 yy) -> bool& { return grid[(xx * 16 + zz) * 8 + yy]; };
     const i32 spots = random.next_int(4) + 4;
@@ -1464,6 +1476,7 @@ bool Decorator::place_blue_ice(FeatureRandom& random, Pos o) {
         packed = region.block(o.x + kStep[d][0], o.y + kStep[d][1], o.z + kStep[d][2]) == blk::kPackedIce;
     if (!packed) return false;
     region.set_block(o.x, o.y, o.z, blk::kBlueIce, 2);
+    if (!region.pay(200 * 8)) return true;
     for (i32 i = 0; i < 200; ++i) {
         const i32 up = random.next_int(5);
         const i32 y_off = up - random.next_int(6);
@@ -1590,6 +1603,7 @@ bool Decorator::place_iceberg(u16 main, FeatureRandom& random, Pos origin) {
     const i32 wider = random.next_int(7);
     const i32 width = std::min(over_water_height + wider - random.next_int(5), 11);
     const i32 a = is_ellipse ? shape_ellipse_a : 11;
+    if (!region.pay(i64{4} * a * a * (over_water_height + under_water_height) * 6)) return false;
     // (An angle that comes from a double: our own cosine, which is the JVM's but for the last bit
     // of one angle in nine hundred - jmath.hpp.)
     const double cosine = jmath::cos(shape_angle), sine = jmath::sin(shape_angle);
@@ -1718,6 +1732,7 @@ bool Decorator::place_iceberg(u16 main, FeatureRandom& random, Pos origin) {
 // cold enough.
 bool Decorator::place_freeze_top_layer(Pos origin) {
     Region& region = region_;
+    if (!region.pay(256 * 24)) return false;
     for (i32 dx = 0; dx < 16; ++dx) {
         for (i32 dz = 0; dz < 16; ++dz) {
             const i32 x = origin.x + dx, z = origin.z + dz;
@@ -1740,7 +1755,7 @@ namespace {
 // A feature that took more than one may, or that vanilla would have ended in an exception for: once a minute, for a pack that has
 // one has it in every chunk.
 void warn_of_stopped(u32 placed, Pos at) {
-    static std::atomic<u64> next{0};
+    static constinit std::atomic<u64> next{0};  // (shared on purpose: said once by whichever worker finds it)
     const u64 now = base::now_ns();
     u64 due = next.load(std::memory_order_relaxed);
     if (now < due || !next.compare_exchange_strong(due, now + 60'000'000'000ull, std::memory_order_relaxed)) return;
@@ -1800,6 +1815,7 @@ void Decorator::decorate() {
 // FillLayerFeature: a layer of a block, wherever there is air so many blocks over the world's floor.
 bool Decorator::place_fill_layer(i32 height, u16 state, Pos origin) {
     const i32 y = region_.min_y() + height;
+    if (!region_.pay(256)) return false;
     for (i32 dx = 0; dx < 16; ++dx)
         for (i32 dz = 0; dz < 16; ++dz) {
             const i32 x = origin.x + dx, z = origin.z + dz;
@@ -1826,6 +1842,7 @@ bool Decorator::place_replacement(u32 first, u32 count, FeatureRandom& random, P
 bool Decorator::place_bonus_chest(FeatureRandom& random, Pos origin) {
     Region& region = region_;
     i32 xs[16], zs[16];
+    if (!region.pay(256 * 4)) return false;
     const auto shuffled = [&](i32(&list)[16], i32 first) {  // Util.toShuffledList(IntStream.rangeClosed(...), random)
         for (i32 i = 0; i < 16; ++i) list[i] = first + i;
         for (i32 i = 16; i > 1; --i) std::swap(list[i - 1], list[random.next_int(i)]);

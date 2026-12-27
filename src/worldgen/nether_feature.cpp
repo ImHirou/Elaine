@@ -77,6 +77,7 @@ bool Decorator::place_delta(const ft::Delta& delta, FeatureRandom& random, Pos o
     const i32 radius_x = sample(ft::kInts[delta.size], random);
     const i32 radius_z = sample(ft::kInts[delta.size], random);
     const i32 limit = std::max(radius_x, radius_z);
+    if (!region.pay((2 * radius_x + 1) * (2 * radius_z + 1) * 12)) return false;
     within_box_by_manhattan_distance(origin, radius_x, 0, radius_z, [&](Pos p) {
         if (manhattan(p, origin) > limit) return false;
         if (!clear(p)) return true;
@@ -101,6 +102,7 @@ bool Decorator::place_replace_blobs(u16 target, u16 replace, const ft::Int& radi
     // (origin.mutable().clamp(Y, level.getMinY() + 1, level.getMaxY()); findTarget)
     Pos centre = origin;
     centre.y = std::clamp(centre.y, region.min_y() + 1, region.min_y() + region.world_height() - 1);
+    if (!region.pay(centre.y - region.min_y())) return false;
     for (;; --centre.y) {
         if (centre.y <= region.min_y() + 1) return false;
         if (is_block(region.block(centre.x, centre.y, centre.z), target)) break;
@@ -110,6 +112,7 @@ bool Decorator::place_replace_blobs(u16 target, u16 replace, const ft::Int& radi
     const i32 radius_z = sample(radius, random);
     const i32 limit = std::max(radius_x, std::max(radius_y, radius_z));
     bool any = false;
+    if (!region.pay((2 * radius_x + 1) * (2 * radius_y + 1) * (2 * radius_z + 1) * 2)) return false;
     within_box_by_manhattan_distance(centre, radius_x, radius_y, radius_z, [&](Pos p) {
         if (manhattan(p, centre) > limit) return false;
         if (is_block(region.block(p.x, p.y, p.z), target)) {
@@ -128,7 +131,7 @@ bool Decorator::place_scattered_ore(const ft::Ore& ore, FeatureRandom& random, P
     Region& region = region_;
     const i32 tries = random.next_int(ore.size + 1);
     const float discard = ore.discard_chance_on_air_exposure;
-    if (!region.pay(tries * i64{ore.targets})) return false;
+    if (!region.pay(tries * (80 + i64{ore.targets} * 8))) return false;
     for (i32 i = 0; i < tries; ++i) {
         const float reach = static_cast<float>(std::min(i, 7));
         const auto away = [&] {  // getRandomPlacementInOneAxisRelativeToOrigin
@@ -164,7 +167,7 @@ bool Decorator::place_neighbor_spread(const ft::NeighborSpread& spread, FeatureR
     const ft::Provider& block = ft::kProviders[spread.provider];
     region.set_block(origin.x, origin.y, origin.z, state_of(block, random, origin), 2);
     const i32 attempts = sample(ft::kInts[spread.attempts], random);
-    if (!region.pay(attempts * 8)) return false;
+    if (!region.pay(attempts * 24)) return false;
     for (i32 i = 0; i < attempts; ++i) {
         const i32 x = sample(ft::kInts[spread.xz_offset], random);
         const i32 y = sample(ft::kInts[spread.y_offset], random);
@@ -188,7 +191,7 @@ bool Decorator::place_pillar(const ft::Pillar& pillar, FeatureRandom& random, Po
     const i32 step = pillar.up ? 1 : -1;
     Pos at = origin;
     while (test(region, ft::kPredicates[pillar.can_replace], at) && random.next_float() < pillar.chance_to_continue &&
-           !region.outside_height(at.y) && region.pay(1)) {
+           !region.outside_height(at.y) && region.pay(8)) {
         region.set_block(at.x, at.y, at.z, state_of(ft::kProviders[pillar.provider], random, at), 2);
         at.y += step;
     }
@@ -211,7 +214,7 @@ bool Decorator::place_patchy_square(const ft::PatchySquare& square, FeatureRando
             Pos base{origin.x + dx, origin.y, origin.z + dz};
             // (At least one look below, also where it may not be let down at all.)
             for (i32 drop = square.max_projection_height;
-                 region.pay(1) && test(region, ft::kPredicates[square.project_through], {base.x, base.y - 1, base.z});) {
+                 region.pay(6) && test(region, ft::kPredicates[square.project_through], {base.x, base.y - 1, base.z});) {
                 --base.y;
                 if (--drop <= 0) break;
             }
@@ -249,7 +252,7 @@ bool Decorator::place_column_cluster(const ft::ColumnCluster& cluster, FeatureRa
         const i32 blocks = column_height - manhattan(column, origin);
         if (blocks < 0) continue;
         const i32 column_reach = sample(ft::kInts[cluster.column_reach], random);
-        if (!region.pay((2 * column_reach + 1) * (2 * column_reach + 1) * (blocks + 1))) return placed;
+        if (!region.pay((2 * column_reach + 1) * (2 * column_reach + 1) * (blocks + 1) * 4)) return placed;
         // placeColumn (BlockPos.betweenClosed: x fastest, then z - the one layer of y between).
         for (i32 dz = -column_reach; dz <= column_reach; ++dz)
             for (i32 dx = -column_reach; dx <= column_reach; ++dx) {

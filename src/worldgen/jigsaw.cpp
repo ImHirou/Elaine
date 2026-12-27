@@ -440,6 +440,7 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog,
             // FeaturePoolElement: the placed feature, at the element's place.
             if (p.once && (at.x >> 4 != p.region.center_x() || at.z >> 4 != p.region.center_z())) return true;
             Decorator decorator(p.region, p.work);
+            const Region::Share share(p.region, Region::kFeatureWork);
             return decorator.place(e.a, p.random, at, nullptr);
         }
         case ElementType::kList:

@@ -127,6 +127,7 @@ class FeatureRows {
     static bool place_of(Record& in, const Record::Both& at, i32* out);  // BlockPos.CODEC
     u32 named(Named& of, const std::string& id);
     void need(Named& of, const std::string& id);
+    bool is_read_now(const std::string& feature) const;  // it is made of whoever asks
 
     // features.cpp, tree_features.cpp
     struct Features;

@@ -81,7 +81,8 @@ struct FeatureWork {
         std::vector<u64> shape;
     };
     std::vector<Edge> edges;
-    base::ByteBuf tag;  // a block entity's tag while it is written (a nest's bees)
+    std::unique_ptr<FeatureWork> within;  // for what a tree's decorator places (Decorator::place_within): none until one does
+    base::ByteBuf tag;                    // a block entity's tag while it is written (a nest's bees)
 
     // Caves (cave.cpp).
     JavaHashSet patch, patch_water;  // VegetationPatchFeature: the ground it laid, and where that holds water
@@ -237,6 +238,7 @@ class Decorator {
     bool place_fill_layer(i32 height, u16 state, Pos origin);
     bool place_replacement(u32 first, u32 count, FeatureRandom& random, Pos origin);
     friend struct TreeBuilder;  // (tree.cpp)
+    bool place_within(u32 feature, FeatureRandom& random, Pos at);
     u16 noise_state(const ft::NoiseProvider& provider, FeatureRandom& random, Pos at);
     i32 optional_state(const ft::Provider& provider, FeatureRandom& random, Pos at);
     u16 state_of(const ft::Provider& provider, FeatureRandom& random, Pos at);

@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -24,6 +27,7 @@
 #include "world/block.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/region.hpp"
+#include "worldgen/shape.hpp"
 
 namespace server::packs {
 
@@ -680,6 +684,234 @@ TEST_F(PackPlaced, WhatOthersAskOfOne) {
     EXPECT_EQ(ft::kPlacedSame[placed("x:a")], placed("x:a"));
     EXPECT_EQ(ft::kPlacedSame[placed("x:c")], placed("x:c"));
     EXPECT_EQ(ft::kPlacedSame[placed("x:twice0")], placed("x:good"));
+}
+
+namespace {
+
+// A tree of these leaves, one log's width, with these decorators.
+std::string tree_of(const std::string& leaves, const std::string& decorators, bool small = false) {
+    return R"({"type":"tree","trunk_provider":{"id":"oak_log"},"foliage_provider":{"id":")" + leaves +
+           R"("},"below_trunk_provider":{"id":"dirt"},"ignore_vines":true,"minimum_size":{"type":"two_layers_feature_size"},)"
+           R"("trunk_placer":{"type":"straight_trunk_placer","height_rand_a":0,"height_rand_b":0,"base_height":)" +
+           (small ? "1" : "5") +
+           "},"
+           R"("foliage_placer":{"type":"blob_foliage_placer","offset":0,"radius":)" +
+           (small ? R"(0,"height":1)" : R"(2,"height":3)") + R"(},"decorators":[)" + decorators + "]}";
+}
+const std::string kMoss = R"({"type":"pale_moss","leaves_probability":0.0,"trunk_probability":0.0,"ground_probability":1.0})";
+
+}  // namespace
+
+// A feature that places others while it is not done works in lists that those do not touch: a patch on every column of a patch,
+// and a tree at the foot of a tree.
+TEST_F(PackPlaced, OneWithinAnotherOfItsKind) {
+    const auto patch = [](const std::string& ground, const std::string& on_it, int radius) {
+        return R"({"type":"vegetation_patch","replaceable":["grass_block","dirt","clay"],"ground_state":{"id":")" + ground +
+               R"("},"vegetation_feature":)" + on_it +
+               R"(,"surface":"floor","depth":1,"extra_bottom_block_chance":0,"vertical_range":4,"vegetation_chance":1,"xz_radius":)" +
+               std::to_string(radius) + R"(,"extra_edge_column_chance":0})";
+    };
+    const std::string stone = R"({"feature":)" + kStone + R"(,"placement":[]})";
+    put("a", {put_at("patches", patch("clay", R"({"feature":)" + patch("sand", stone, 0) + R"(,"placement":[]})", 2)),
+              put_at("plain", patch("clay", stone, 2)), put_at("tree", tree_of("birch_leaves", kMoss)),
+              put_at("alone", tree_of("birch_leaves", "")),
+              "minecraft/worldgen/feature/pale_moss_patch.json=" + tree_of("oak_leaves", "", true)});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 0u) << wrong[0].id << ": " << wrong[0].what;
+    Ground ground;
+    const auto count = [](const Ground::Set& set, BlockState state) {
+        return std::ranges::count_if(set, [&](const auto& s) { return s.second == state; });
+    };
+    const auto of = [&](const char* name) {
+        ground.again();
+        return ground.place(placed(name));
+    };
+    const auto columns = count(of("x:plain"), first_of("minecraft:stone"));
+    ASSERT_EQ(columns, 25);
+    // Each of its columns becomes clay, and then the sand of the patch that is put on it, with a stone on that.
+    const Ground::Set both = of("x:patches");
+    EXPECT_EQ(count(both, first_of("minecraft:stone")), columns);
+    EXPECT_EQ(count(both, first_of("minecraft:sand")), columns);
+
+    // A tree with another at its foot, which is put up in its own trunk's place: every leaf of the first has the distance from
+    // its log that it has when it stands alone.
+    const Ground::Set alone = of("x:alone"), two = of("x:tree");
+    EXPECT_GT(count(two, first_of("minecraft:oak_log")), 0);
+    const u32 birch = world::block_of(first_of("minecraft:birch_leaves"));
+    u32 leaves = 0;
+    for (const auto& [at, state] : alone)
+        if (world::block_of(state) == birch) {
+            const auto its = two.find(at);
+            ASSERT_NE(its, two.end());
+            if (world::block_of(its->second) != birch) continue;  // (the other tree has put its log or its leaf there)
+            ++leaves;
+            EXPECT_LE(worldgen::prop::get(its->second, worldgen::prop::Prop::kDistance),
+                      worldgen::prop::get(state, worldgen::prop::Prop::kDistance))
+                << at[0] << " " << at[1] << " " << at[2];
+        }
+    EXPECT_GT(leaves, 10u);
+}
+
+// ...and one that comes back to itself is a mistake, whichever way: through what the code of a decorator names, and through a tag
+// alone.
+TEST_F(PackPlaced, ACircleIsAMistakeWhicheverWayItGoes) {
+    put("a",
+        {"minecraft/worldgen/feature/pale_moss_patch.json=" + tree_of("oak_leaves", kMoss),
+         R"(x/worldgen/placed_feature/one.json={"feature":{"type":"sequence","features":"#x:ring"},"placement":[]})",
+         R"(x/tags/worldgen/placed_feature/ring.json={"values":["x:one"]})", put_at("tree", tree_of("birch_leaves", kMoss))});
+    read({"a"});
+    EXPECT_NE(why("minecraft:pale_moss_patch").find("is made of itself"), std::string::npos) << why("minecraft:pale_moss_patch");
+    EXPECT_NE(why("x:one").find("is made of itself"), std::string::npos) << why("x:one");
+    EXPECT_EQ(why("x:tree"), "") << "it is said of the one that is wrong";
+}
+
+// A tag may hold any block. What the jar asks a tag about is asked of what has it, and what it asks a class about goes by no tag.
+TEST_F(PackPlaced, ATagMayHoldABlockThatItIsNotMadeFor) {
+    const BlockState stone = blk::kStone, slab = first_of("minecraft:oak_slab");
+    put("a", {R"(minecraft/tags/block/speleothems.json={"values":["stone"]})",
+              R"(minecraft/tags/block/campfires.json={"values":["oak_slab"]})",
+              R"(minecraft/tags/block/candles.json={"values":["oak_slab"]})",
+              R"(minecraft/tags/block/trapdoors.json={"values":["stone"]})"});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 0u) << wrong[0].what;
+    ASSERT_TRUE(there);
+    ASSERT_TRUE(worldgen::in_state_set(ft::kSetSpeleothems, stone));
+    EXPECT_FALSE(worldgen::speleothem_pointing(stone, world::kUp) || worldgen::speleothem_pointing(stone, world::kDown));
+    EXPECT_FALSE(worldgen::in_state_set(ft::kSetCampfires, slab) || worldgen::in_state_set(ft::kSetCandles, slab));
+    EXPECT_FALSE(worldgen::in_state_set(ft::kSetTrapdoors, stone));
+    // A property that a block has not: no division by its stride.
+    EXPECT_EQ(worldgen::prop::get(stone, worldgen::prop::Prop::kVerticalDirection), 0u);
+    EXPECT_FALSE(worldgen::prop::flag(stone, worldgen::prop::Prop::kLit));
+}
+
+// Numbers that stand the other way round, or below nought, where the jar takes them so.
+TEST_F(PackPlaced, NumbersAsTheJarTakesThem) {
+    const auto geode = [](int from, int to) {
+        return R"({"type":"geode","blocks":{"filling_provider":{"id":"air"},"inner_layer_provider":{"id":"amethyst_block"},)"
+               R"("alternate_inner_layer_provider":{"id":"budding_amethyst"},"middle_layer_provider":{"id":"calcite"},)"
+               R"("outer_layer_provider":{"id":"smooth_basalt"},"inner_placements":[{"id":"small_amethyst_bud"}],)"
+               R"("cannot_replace":[],"invalid_blocks":[]},"layers":{},"crack":{},"invalid_blocks_threshold":1,)"
+               R"("min_gen_offset":)" +
+               std::to_string(from) + R"(,"max_gen_offset":)" + std::to_string(to) + "}";
+    };
+    const auto spikes = [](int radius) {
+        return R"({"type":"end_spike","crystal_invulnerable":false,"spikes":[{"centerX":4,"centerZ":4,"height":80,"radius":)" +
+               std::to_string(radius) + "}]}";
+    };
+    const auto height = [](int plateau) {
+        return R"({"type":"height_range","height":{"type":"trapezoid","min_inclusive":{"absolute":100},"max_inclusive":)"
+               R"({"absolute":140},"plateau":)" +
+               std::to_string(plateau) + "}}";
+    };
+    put("a", {put_at("geode", geode(-16, 16)), put_at("geode_back", geode(16, -16)), put_at("spike", spikes(3)),
+              put_at("spike_back", spikes(-3)), put_at("wide", kStone, height(-10)), put_at("no_end", kStone, height(-100))});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 0u) << wrong[0].id << ": " << wrong[0].what;
+    Ground ground;
+    const auto of = [&](const char* name, i64 seed = 1) {
+        ground.again();
+        return ground.place(placed(name), seed, {4, 0, 4});
+    };
+    const Ground::Set geode_as_it_is = of("x:geode");
+    EXPECT_GT(geode_as_it_is.size(), 100u);
+    EXPECT_EQ(of("x:geode_back"), geode_as_it_is);
+    const Ground::Set spike = of("x:spike");
+    EXPECT_GT(spike.size(), 1000u);
+    EXPECT_EQ(of("x:spike_back"), spike);
+    // TrapezoidHeight.sample: plateauStart 25, plateauEnd 15 of 40: a number up to 15 and one up to 25.
+    i32 least = 1000, most = 0;
+    for (i64 seed = 0; seed < 400; ++seed) {
+        const Ground::Set one = of("x:wide", seed);
+        ASSERT_EQ(one.size(), 1u);
+        least = std::min(least, one.begin()->first[1]), most = std::max(most, one.begin()->first[1]);
+    }
+    EXPECT_TRUE(least >= 100 && least < 104 && most <= 140 && most > 136) << least << " " << most;
+    EXPECT_EQ(of("x:no_end").size(), 1u);  // (there vanilla throws)
+}
+
+// One of the jar's that a filter took is nobody's: who asks for it by its name - a sapling - is told so, and none comes of it.
+TEST_F(PackPlaced, OneThatAFilterTookIsNotThere) {
+    const auto row_of = [] {
+        for (const ft::NamedFeature& f : ft::jar::kNamedFeatures)
+            if (f.name == "minecraft:pale_oak_bonemeal") return f.feature;
+        return u16{0};
+    };
+    const u16 row = row_of();
+    ASSERT_EQ(ft::kFeatures[row].type, ft::FeatureType::kTree);
+    put("a", {put_at("one", kStone)}, "worldgen/feature/pale_oak_bonemeal.json");
+    read({"a"});
+    ASSERT_TRUE(there);
+    EXPECT_EQ(ft::kFeatures[row].type, ft::FeatureType::kUnported);
+    Ground ground;
+    EXPECT_EQ(ground.place_feature(row, 1, {4, kFloor, 4}), Ground::Set{});
+    EXPECT_FALSE(ground.placed_something);
+}
+
+// What each costs is what it does (Region::pay): as many of the dearest there are as a file may ask for come to an end, long
+// before all are placed - and one that is ended takes nothing from those behind it but what it has cost.
+TEST_F(PackPlaced, WhatIsDearIsPaidFor) {
+    const std::string all = R"({"type":"count","count":4096})";
+    Strings files, names;
+    const auto often = [&](const char* name, const std::string& feature) {
+        files.push_back(put_at(name, feature, all + "," + all + "," + all)), names.push_back(std::string("x:") + name);
+    };
+    often("iceberg", R"({"type":"iceberg","state":{"id":"packed_ice"}})");
+    often("lake", R"({"type":"lake","fluid":{"id":"water"},"barrier":{"id":"stone"},"can_place_feature":{"type":"true"},)"
+                  R"("can_replace_with_air_or_fluid":{"type":"true"},"can_replace_with_barrier":{"type":"true"}})");
+    often("blobs", R"({"type":"netherrack_replace_blobs","target":{"id":"stone"},"state":{"id":"clay"},"radius":12})");
+    often("top", R"({"type":"freeze_top_layer"})");
+    often("delta", R"({"type":"delta_feature","contents":{"id":"lava"},"rim":{"id":"stone"},"size":16,"rim_size":2})");
+    often("island", R"({"type":"end_island"})");
+    often(
+        "fungus",
+        R"({"type":"huge_fungus","valid_base_block":{"id":"grass_block"},"stem_state":{"id":"stone"},"hat_state":{"id":"clay"},)"
+        R"("decor_state":{"id":"glowstone"},"replaceable_blocks":{"type":"true"}})");
+    files.push_back(put_at("small", kStone));
+    files.push_back(put_at("asks", kStone, R"({"type":"biome"})"));
+    put("a", files);
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 0u) << wrong[0].id << ": " << wrong[0].what;
+    Ground ground;
+    for (const std::string& name : names) {
+        ground.again();
+        const auto from = std::chrono::steady_clock::now();
+        ground.place(placed(name));
+        EXPECT_TRUE(ground.spent) << name;
+        // (No test of a clock: said for who changes what one pays.)
+        if (std::getenv("FEATURE_COST"))
+            std::fprintf(stderr, "COST a whole share of %s: %.0f ms\n", name.c_str(),
+                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+    }
+    ground.again();
+    worldgen::Region& region = *ground.region;
+    const i64 before = region.left();
+    for (u32 i = 0; i < 100; ++i) {
+        ground.place(placed("x:asks"));  // ("Tried to biome check an unregistered feature")
+        EXPECT_TRUE(ground.spent);
+    }
+    EXPECT_GT(region.left(), before - 100'000);
+    EXPECT_EQ(ground.place(placed("x:small")).size(), 1u);
+}
+
+// What a sapling, bone meal or `/place feature` may take while everybody waits (Region::kLiveWork) is enough for each of the
+// jar's, with what a level does for every block that is set.
+TEST(PlacedInALevel, EachOfTheJarsIsDone) {
+    Ground ground;
+    i64 dearest = 0;
+    std::string which;
+    for (const ft::NamedFeature& f : ft::jar::kNamedFeatures)
+        for (const i32 y : {kFloor, 30, 2}) {
+            ground.again();
+            ground.region->allow(worldgen::Region::kLiveWork);
+            ground.region->set_costs(worldgen::Region::kLiveSet);
+            ground.place_feature(f.feature, y, {4, y, 4});
+            EXPECT_FALSE(ground.spent) << f.name << " at " << y;
+            const i64 took = worldgen::Region::kLiveWork - ground.region->left();
+            if (took > dearest) dearest = took, which = f.name;
+        }
+    EXPECT_LT(dearest, worldgen::Region::kLiveWork / 2) << which;
+    if (std::getenv("FEATURE_COST"))
+        std::fprintf(stderr, "COST in a level: %s, %lld\n", which.c_str(), static_cast<long long>(dearest));
 }
 
 // A pack that has nothing of these kinds costs nothing: no row is made anew.

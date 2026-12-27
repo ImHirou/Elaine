@@ -173,6 +173,7 @@ bool Game::live_begin(BlockPos around, bool whole, bool brings) {
     lf.at->set_trace(&lf.trace);
     lf.at->set_trace_flags(&lf.flags);
     lf.at->set_sea_level(sea_level_);
+    if (generator_.is_flat()) lf.at->set_anchors(0, 384, sea_level_);  // FlatLevelSource.getMinY, getGenDepth
     if (UNLIKELY(whole)) {
         lf.at->set_live_mobs(&lf.mobs);
         // LevelReader.getRawBrightness(pos, 0); getBrightness(LightLayer.BLOCK, pos)
@@ -192,7 +193,8 @@ bool Game::live_begin(BlockPos around, bool whole, bool brings) {
         });
     }
     lf.work.edge_is_callers = true;
-    if (features_of_packs()) lf.at->allow(worldgen::Region::kLiveWork);
+    // (Everybody waits for it, and each block of it is set once more in the level.)
+    lf.at->allow(worldgen::Region::kLiveWork), lf.at->set_costs(worldgen::Region::kLiveSet);
     // (The level's own source in vanilla: which tree it is, is nobody's to foretell.)
     lf.source.inner = worldgen::XoroshiroRandom{random(), random()};
     return true;
@@ -359,7 +361,8 @@ bool Game::live_run_whole(BlockPos around, LiveNotes* notes, const LiveMaker& ma
         lf.notes = nullptr;
         return false;
     }
-    lf.at->allow(worldgen::Region::kChunkWork);  // (whoever may say /place has said it)
+    // (A structure is as large as it is: whoever may say `/place` has said it. A feature has a tree's work: commands/place.cpp.)
+    lf.at->allow(worldgen::Region::kChunkWork), lf.at->set_costs(worldgen::Region::kSet);
     LiveWork with{*lf.at, lf.work, lf.source};
     const bool made = make(with);
     live_end();
@@ -376,6 +379,9 @@ bool Game::grow_feature(u32 feature, BlockPos origin) {
 }
 // What a sapling, a mushroom or bone meal places is one of a dozen features of the jar's, of which is known what they ask for.
 // With a data pack's features it may be anything.
+// Registries.FEATURE.get: a data pack may have taken one of the jar's away (`filter` in its pack.mcmeta), and who asks for it by
+// its name - a sapling, a mushroom - finds none, and stays what it is.
+bool Game::feature_is_there(u32 row) { return ft::kFeatures[row].type != ft::FeatureType::kUnported; }
 bool Game::features_of_packs() { return std::size(ft::kFeatures) != std::size(ft::jar::kFeatures); }
 
 bool Game::live_run(BlockPos around, const LivePlacer& place) {
@@ -435,7 +441,7 @@ bool Game::grow_tree(u32 grower, BlockState state, BlockPos pos) {
     };
     const i32 mega = pick(g->mega, g->mega_count, g->mega_total);
     BlockPos corner;
-    if (mega >= 0 && sapling_square(state, pos, corner)) {
+    if (mega >= 0 && feature_is_there(static_cast<u32>(mega)) && sapling_square(state, pos, corner)) {
         // (getSurroundingBlockStates: the four in this order, as they are)
         const BlockPos four[4] = {corner,
                                   {corner.x + 1, corner.y, corner.z},
@@ -451,7 +457,7 @@ bool Game::grow_tree(u32 grower, BlockState state, BlockPos pos) {
     const bool with_flowers = flowers_near(pos) && g->flower_count != 0;
     const i32 tree =
         with_flowers ? pick(g->flowers, g->flower_count, g->flower_total) : pick(g->trees, g->tree_count, g->tree_total);
-    if (tree < 0) return false;
+    if (tree < 0 || !feature_is_there(static_cast<u32>(tree))) return false;
     remove(pos);
     if (grow_feature(static_cast<u32>(tree), pos)) return true;
     set_block(pos, state, kUpdateAged);
@@ -479,10 +485,10 @@ bool Game::meal_azalea(BlockState state, BlockPos pos) {
 }
 
 // The feature a block names (MushroomBlock.feature, NetherFungusBlock.feature, BonemealableFeaturePlacerBlock.feature):
-// its row of the features' table, or -1.
+// its row of the features' table, or -1: of none, or of one that a data pack has taken away.
 i32 Game::feature_of(const BlockInfo& info) {
     for (const ft::BlockFeature& b : ft::kBlockFeatures)
-        if (b.first_state == info.first_state) return b.feature;
+        if (b.first_state == info.first_state) return feature_is_there(b.feature) ? static_cast<i32>(b.feature) : -1;
     return -1;
 }
 

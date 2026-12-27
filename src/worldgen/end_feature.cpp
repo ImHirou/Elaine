@@ -132,6 +132,7 @@ namespace {
 template <class Random>
 bool end_island(Region& region, Random& random, Pos o) {
     float size = static_cast<float>(random.next_int(3)) + 4.0f;
+    if (!region.pay(1024)) return false;
     for (i32 y = 0; size > 0.5f; --y) {
         for (i32 x = floor_float(-size); x <= ceil_float(size); ++x)
             for (i32 z = floor_float(-size); z <= ceil_float(size); ++z) {
@@ -161,6 +162,7 @@ bool Decorator::place_end_island_at(i64 seed, Pos o) {
 // BlockPos.betweenClosed's order: x, then y, then z.
 bool Decorator::place_end_gateway(const i32* exit, bool exact, Pos o) {
     Region& region = region_;
+    region.charge(1000);
     for (i32 z = o.z - 1; z <= o.z + 1; ++z)
         for (i32 y = o.y - 2; y <= o.y + 2; ++y)
             for (i32 x = o.x - 1; x <= o.x + 1; ++x) {
@@ -248,12 +250,14 @@ bool Decorator::place_end_spike(const ft::Feature& feature, FeatureRandom& rando
     EndSpike of_the_level[kEndSpikes];
     if (feature.c == 0) end_spikes_of(region_.world().seed(), of_the_level);
     const u32 count = feature.c ? feature.c : kEndSpikes;
-    if (!region_.pay(count)) return false;
+    if (!region_.pay(i64{count} + (feature.c ? 0 : 2000))) return false;
     for (u32 i = 0; i < count; ++i) {
         EndSpike spike;
         if (feature.c) {
             const ft::Spike& own = ft::kSpikes[feature.b + i];
-            spike = {own.x, own.z, std::max(own.radius, -1), own.height, own.guarded};
+            // (A radius below nought is one: BlockPos.betweenClosed goes from the lesser corner, and what lies near is asked by
+            // its square.)
+            spike = {own.x, own.z, static_cast<i32>(std::min<i64>(std::abs(i64{own.radius}), 1 << 20)), own.height, own.guarded};
         } else {
             spike = of_the_level[i];
         }
@@ -338,6 +342,7 @@ bool Decorator::place_end_podium(bool active, Pos o) {
 bool Decorator::place_chorus_plant(u32 supports, u16 flower, FeatureRandom& random, Pos o) {
     Region& region = region_;
     if (!world::is_air(region.block(o.x, o.y, o.z)) || !in_state_set(supports, region.block(o.x, o.y - 1, o.z))) return false;
+    if (!region.pay(4096)) return false;
     Chorus chorus{region, random, supports, flower, o, 8};
     chorus.plant(o.x, o.y, o.z);
     chorus.grow(o, 0);
@@ -347,6 +352,7 @@ bool Decorator::place_chorus_plant(u32 supports, u16 flower, FeatureRandom& rand
 // EndPlatformFeature: createEndPlatform(level, origin, false) - five by five of obsidian and three of air
 // over it, setBlockAndUpdate where the block is not that already ("is(block)": air is air of its own kind).
 bool Decorator::place_end_platform(Pos o) {
+    region_.charge(1000);
     for (i32 dz = -2; dz <= 2; ++dz)
         for (i32 dx = -2; dx <= 2; ++dx)
             for (i32 dy = -1; dy < 3; ++dy) {
