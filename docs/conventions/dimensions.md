@@ -1,11 +1,11 @@
 # Dimensions (designed 2026-12-20; steps 1-8 of 9 built)
 
 The server has three dimensions - the overworld, the nether, the end: three games, each on a thread of its own,
-beside the hub. (Or fewer, where `elaine.json` leaves them out: "A server without some of them". What this file says of all three is then said of those
-there are.) **A player crosses** (step 5) - sent by `execute in <dimension> run tp`, or coming back from death
+beside the hub. (Or fewer, where `elaine.json` leaves them out: "A server without some of them"; **or more, where data packs bring them**, thirty-one in
+all: "How many dimensions". What this file says of all three is then said of those there are.) **A player crosses** (step 5) - sent by `execute in <dimension> run tp`, or coming back from death
 to a place that is in another dimension - **and so does an entity, and both by a portal** (step 6: the nether's,
 the end's, an end gateway). **A command reaches into every dimension** (step 7): whom it names may be anywhere,
-and `execute in` makes any of the three its level. A
+and `execute in` makes any of them its level. A
 player is in the dimension its file says, a newcomer in the one the world's spawn is in, and the nether and the end
 have the terrain of their own generators (`generate-nether-and-end`; a world from before that, or an import, keeps
 what it had, over nothing). This file is what the three are built to. Build it in the order of "The order to build it in", and
@@ -25,8 +25,8 @@ command's reach, a line of chat, a changed game rule - is there **one loop later
 the one place where rule 7 (vanilla on the wire) gives way. "Where this differs from vanilla" lists every case;
 nothing is added to that list without asking.
 
-Not decided by this, and not designed here: more dimensions than vanilla's three (a data pack's), a dimension
-spread over several threads, a dimension in a process of its own. It is lag that is kept apart, not faults: a
+(A data pack's dimensions have a thread each as well: the user's word of 2026-12-27.) Not decided by this, and not designed
+here: a dimension spread over several threads, a dimension in a process of its own. It is lag that is kept apart, not faults: a
 crash in one game is still the crash of all.
 
 Why not the other ways: *dimensions in turn on one thread* is vanilla's, and what there was - no room gained, one
@@ -47,7 +47,7 @@ with everything that is the server's - a join, the roster - which is the thing t
    the tick rate; conducts a game that is frozen       the players that are in it, their output
    the console                                         its rng, its patch store, (later) its plugins
         │   ▲                                                  │   ▲
-        └───┴──── mail: one ring each way between any two of the four ────┘
+        └───┴──── mail: one ring each way between any two of them ────────┘
  workers "work-N": one pool, a port for each owner
 ```
 
@@ -59,7 +59,9 @@ with everything that is the server's - a join, the roster - which is the thing t
   per entity, per block or per tick: it has no tick. It sleeps until somebody rings (below) and answers at once,
   so what goes through it is not held up by any dimension.
 - A dimension is known by its index everywhere a byte or a bit names one: 0 the overworld, 1 the nether, 2 the end -
-  the order vanilla ticks its levels in. An owner of a ring is 0 for the hub and index + 1 for a game.
+  the order vanilla ticks its levels in -, and behind them a data pack's, by their numbers in the registry
+  `minecraft:dimension`. An owner of a ring is 0 for the hub and index + 1 for a game. **In a file a data pack's has another
+  number** ("On disk"). `kNoDimension` is none: a set (`DimensionSet::has`) and a handle know it for nobody's.
 
 ## Who owns what
 
@@ -113,8 +115,10 @@ waits there, so a port's order is the order things happened in. An owner that ha
 the hub, and a game from its `Routed` until the first word it says to it - only keeps what it reads: it is handed 64
 KiB and 256 packets of it in all (`Conn::awaited`), and the rest waits with the reactor for that word.
 
-**Mail** (built: `server/mail.hpp`): an `SpscBytes` each way between any two of the hub and the games - twelve
-rings. An owner has a `Mail::Box`, which is what it sends and reads with. A record is a header (kind, the loop it
+**Mail** (built: `server/mail.hpp`): an `SpscBytes` each way between any two of the hub and the games. Those of the hub are there
+from the start; **one between two games is made by the game that first says something into it** (`Mail::ring`: a pointer that is
+written once, with release, and read with acquire - whoever finds none has nothing to read there), so that sixteen dimensions of
+which nobody calls anything in another have thirty-two rings and not two hundred and seventy-two. An owner has a `Mail::Box`, which is what it sends and reads with. A record is a header (kind, the loop it
 was sent in) and bytes, or those and one pointer to a thing on the heap that nobody else holds (a `Parcel`: a
 `Traveller`, a file's `Bytes`, a `WorldState`). What may be mailed is a whole thing, as a worker is handed one:
 bytes, or an object whose owner changes with the push. Never a pointer into a world, a buffer of a pool (pools are
@@ -495,8 +499,10 @@ is put.
   there: `Game::named_by`, until the client has answered where it was put.) The cost on the wire: the 127 ids of one
   byte are players' alone, so with `max-players` above 127 (it is 500 by default) nothing that is not a player has
   one - where today the first 127 slots are whoever came first. Two bytes reach to 16383, as before.
-- **A handle names its dimension**: two bits of its generation are the dimension's index (`Store::dimension()`,
-  `entity::handle_dimension`). A handle that strays into
+- **A handle names its dimension**: twenty-four bits are the slot, thirty-two the generation and the highest eight the dimension's
+  index (`entity::handle_of`, `handle_dimension`, `Store::dimension()`). A store keeps the whole handle of each slot and compares
+  it whole, so nobody asks for the dimension apart (`Store::resolve`: fifteen instructions, where it was sixteen with two
+  bits of the generation). A handle that strays into
   another game - in a `Player` that was moved, in a plugin's message - resolves to nothing there, never to
   whatever has that slot. What must outlive a crossing refers by UUID, as what is saved does; a UUID that is not
   in this dimension has no entity here (a player's name is the roster's to give).
@@ -808,8 +814,15 @@ is a game's, and a command a plugin adds is added in each.
 
 ## On disk
 
-- Chunks: `chunks/minecraft/<dimension>/`, each game's `ChunkStore` its own, as the overworld's is (built:
-  `WorldInfo::chunk_dir(dimension)`; a directory is made when its first chunk is written).
+- Chunks: `chunks/<namespace>/<path>/` of the dimension's name (`chunks/minecraft/the_nether/`), each game's `ChunkStore` its own, as
+  the overworld's is (built: `WorldInfo::chunk_dir(dimension)`; a directory is made when its first chunk is written). What else is a dimension's
+  alone lies beside them: `poi.bin`, `raids.bin`, `portals.bin`, `dragon_fight.bin`.
+- **A number of a dimension in a file is the world's, not the run's** (`DimensionRow::in_file`, `dimension_in_file`,
+  `dimension_from_file`): nought, one, two for the three, and behind them every name that a data pack ever brought into this world, in the
+  order they came (`world.json`: `registries`, `minecraft:dimension`, as of any registry whose numbers files have). So another pack more,
+  or one less, moves nothing: a player's file, a place to come back to, a map say the same dimension as before. What `world.json` itself has by
+  dimension - a border, forced chunks, a game time - it has by the name. Two hundred and fifty numbers are all there are (a byte, with
+  `kNoDimension`), those of packs that are gone among them: with more the server does not start.
 - A player's file gains its dimension (built: version 12 - the dimension is the byte behind the version, so that
   the hub reads no more than two bytes of a file it hands on; the older ones are read as the overworld), and so
   does its respawn place. (Where it last died is not in the file at all - it never was: it is told at the login
@@ -913,6 +926,9 @@ The whole list. Each is the decision's price, not a gap to be closed later.
 17. With `allow_entering_nether_using_portals` off, a player whose own place to come back to is in the nether and good is sent back into the
    end by its exit portal, for the place is another game's to look at; vanilla does not let them leave.
 18. Two dimensions that draw from one random sequence in the same moment draw from two forks of it; one at a time is vanilla's sequence.
+19. Of data packs' dimensions (`data-packs-design.md`, part 1; the user's word of 2026-12-27): there are twenty-eight at the most; one is 256 to 384
+   blocks high, and each of the three as high as it always was (until W7); its type is named and not written out in its file, which no client can be
+   told; and who was in one whose pack is gone comes to the world's spawn - in vanilla to the spawn's level, at the numbers they had where they were.
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
 their order; every id a client is told.
@@ -991,15 +1007,34 @@ their order; every id a client is told.
 
 ## How many dimensions
 
-Three today, and nothing but one table says so. **The dimensions are rows of one table** (built:
-`server::kDimensions` in `server/dimensions.hpp` - name, directory, thread name, dimension type, generator, the
-biome and the sea level of one that has no terrain yet; the index is the row's, the clock the type's) and
+Three without a data pack, thirty-one at the most, and nothing but one table says so. **The dimensions are rows of one table** (built:
+`server::kDimensions` in `server/dimensions.hpp` - name, directory, thread name, dimension type, generator, the preset of its noise, the
+biome and the sea level of one that has no terrain, its number in files; the index is the row's, the clock the type's) and
 everything that is "one for each dimension" is made by walking it, or those of its rows the server runs (`server::DimensionSet`, next) - the games and
-their threads (`main.cpp`), the reactors' and the workers' ports, the mail's rings (`kOwners`), the directories on disk, what an import reads, what
+their threads (`main.cpp`), the reactors' and the workers' ports, the mail's rings (`owner_count()`), the directories on disk, what an import reads, what
 `login` names. No code names the overworld, the nether or the end where it means "each of them"; where it means
 that one (the overworld's weather, the end's platform), it names it through the table's index
-(`kOverworldDimension`) or asks the table (`can_have_weather`, `clock_owner`). A fourth dimension is then a row,
+(`kOverworldDimension`) or asks the table (`can_have_weather`, `clock_owner`). A fourth dimension is a row,
 its generator and whatever is its own - not a search through the code.
+
+**A data pack's** (built: `server/packs/read/dimensions.cpp`, `lay_dimensions`; `data-packs.md`, "Dimensions"). The table is laid once, as the packs
+are read, before there is any thread that could read it, and is the same until the server stops - a `/reload` has no say in it. It has
+the three first, then those that packs bring (`dimension_count()` of them all are *there*), **and behind those the names of all that packs have brought
+into this world and that are gone** (`kDimensions.size()`): of these there is no game, `DimensionSet` never has one, no command knows them, and
+what the world keeps of them - a border, forced chunks, the number in a player's file - stays under its name until the pack is back. So:
+
+- `for (const u32 d : there_)` is who runs; `d < dimension_count()` is whose type and generator are known; `d < kDimensions.size()` is of whom
+  the world keeps anything. A number out of a file goes through `dimension_from_file`, and what that says through `DimensionSet::has`.
+- **What makes its chunks is its row's to say** (`DimensionRow::Generator`): `kWorld` and `kOwn` are the world's word of its overworld and of its nether
+  and end, `kNoise`, `kFlat` and `kDebug` a pack's - of a new dimension, or in the place of one of the three, where it is ahead of the world's own
+  (`WorldDimensions.bake`). `WorldInfo::has_terrain` and `structures_of` say what a game asks of it. Whether the world is a flat one, which `login` and
+  `respawn` say of every level, is the overworld's generator's (`WorldInfo::is_flat`: `WorldData.isFlatWorld`).
+- **One of a type with `has_ender_dragon_fight` has a fight of its own** (`ServerLevel`'s constructor asks nothing else), wherever it lies: the fight is its
+  game's, and its file beside its chunks.
+- **A pack's dimension is neither the nether nor the end** to whoever asks for these by name: a fire lights no portal there, a nether portal leads to the
+  nether and an end portal to the end, and nobody sees the credits. That is vanilla's (`level.dimension() == Level.NETHER`...).
+- **How high it is stays as it was** when its first chunk was kept (`KeptDimension::min_y`, `height`; `heights_hold`): the file of a chunk does not say
+  how high the world was that it is of. With another height the server does not start (`data-packs-design.md`, W7).
 
 **A server without some of them** (built: `dimensions.nether`, `dimensions.end` of `elaine.json`; `docs/config.md`). Which it runs is a
 `server::DimensionSet`, made once (`dimensions_of`) and known to the mail, which every owner asks: `Game::there_`, `Hub::games_`. The table, the indices and the
@@ -1009,7 +1044,7 @@ answered as vanilla answers a level that is null, and nobody waits. So:
 
 - "Each of them" walks the set (`for (const u32 d : there_)`); the table is walked for what a world keeps, whoever runs it (`world.json`, an import).
 - **A dimension that is named by somebody** - a command's argument, a file - goes through `there_.named(name)` or `there_.has(d)`, never through
-  `dimension_named` and `kDimensionCount` alone: a command says "Unknown dimension", as of any other name.
+  `dimension_named` and `dimension_count()` alone: a command says "Unknown dimension", as of any other name.
 - A dimension that something keeps - a player's place to come back to, a villager's workplace, a lodestone - stays what it is and is asked of nobody.
 - What only leads there is not made: the strongholds are not looked for where there is no end.
 
@@ -1035,19 +1070,22 @@ first (`time.md`, "The attributes of a place").
 
 What the count is bound by:
 
-- **Two bits of a handle** (`entity::handle_dimension`): four dimensions. A fifth takes a bit from the generation,
-  which is a change of one constant and of nothing that is kept on disk (a handle is never saved).
-- **The mail's rings** are one each way between any two: 12 with three games, 20 with four, 30 with five. Each
-  game reads one for every other thread in every loop, which is nothing at this size.
+- **A bit for each in a word of thirty-two** (`DimensionSet`, `Mail::there`, who stands still, who has read what): thirty-one, and the hub
+  (`kMostDimensions`, `kMostOwners`). With more the server does not start, and says so.
+- **Eight bits of a handle**: two hundred and fifty-six ("Ids and handles").
+- **The mail's rings** are one each way between the hub and each, and one between any two games that ever spoke. Each game looks at
+  every other's in every loop, which is a load where there is none.
 - **Seats**: slots below `Settings::seats()` are players' in every store, so each dimension holds that many slots of
   columns whether anyone is there.
-- **A thread each**: more games than cores gain nothing.
+- **A thread each**: more games than cores gain nothing. One that nobody is in ticks all the same, as vanilla's does.
 
-So this is a design for a handful of dimensions, each with a core of its own. **Tens of worlds** (an arena for
+**Whoever writes something with a place for each dimension** makes it by `dimension_count()`, `owner_count()` or `kDimensions.size()` as the thing asks,
+or gives it `kMostOwners` places where it must not be allocated - never three.
+
+So this is a design for a handful of dimensions, each with a core of its own, that bears thirty-one. **Tens of worlds with people in each** (an arena for
 each match) are another shape, and it is not built here: a pool of tick threads that each run several games in
-turn, mail between games carried by the hub and not by a ring for each pair, more bits of a handle for the world,
-seats handed out per world. What stays as it is: the hub and what it owns, a connection's owner and `Route`, the
-traveller, arriving. What must not be done until then, so that the road stays open: nothing outside
+turn, mail between games carried by the hub and not by a ring for each pair, seats handed out per world. What stays as it is: the hub and what it owns, a
+connection's owner and `Route`, the traveller, arriving. What must not be done until then, so that the road stays open: nothing outside
 `server::Mail` knows that a ring joins two games directly (a sender names the game, never a ring), and nothing
 outside the thread's entry knows that a `Game` has a thread to itself (what is `thread_local` is so because of who
 ticks it, and a thread that ran several games would have to give each its own).

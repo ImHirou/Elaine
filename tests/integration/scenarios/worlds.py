@@ -1,0 +1,202 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Dimensions out of data packs (docs/conventions/dimensions.md, "How many there are"): that each is there and a thread runs it, what a client is
+# told of it, what is kept of it and what becomes of that when its pack is gone - and the world's own three where a pack says them anew. What
+# a row of the table has of a file, and what keeps a server from starting, is the units' to say (tests/unit/packs/worlds_test.cpp).
+
+
+def _worlds_flat(layers: list, biome: str, of: str = "minecraft:overworld", **more) -> dict:
+    """A dimension of layers, (how high, of what), with no structure anywhere."""
+    return {"type": of, "generator": {"type": "minecraft:flat", "settings": {
+        "layers": [{"height": height, "block": block} for height, block in layers], "biome": biome, "structure_overrides": [], **more}}}
+
+
+def _worlds_noise(of: str, settings, source: dict) -> dict:
+    return {"type": of, "generator": {"type": "minecraft:noise", "settings": settings, "biome_source": source}}
+
+
+WORLDS_PACK = {
+    "x/dimension/arena.json": _worlds_flat([(1, "bedrock"), (3, "sandstone")], "minecraft:desert"),
+    "x/dimension/nothing.json": _worlds_flat([], "minecraft:the_void"),
+    "x/dimension/every.json": {"type": "minecraft:overworld", "generator": {"type": "minecraft:debug"}}}
+WORLDS_OF_IT = ["x:arena", "x:every", "x:nothing"]
+
+
+def _worlds_biomes(c: Client, joined: dict, chunk: tuple, sections: int = 24) -> set:
+    """The biomes of a chunk the client holds, by their names."""
+    names = joined["config"]["registries"]["minecraft:worldgen/biome"]
+    parsed = mc.parse_chunk(mc.Reader(c.chunks.raw(chunk)), sections=sections)
+    return {names[mc.paletted_get(s["biomes"], i)] for s in parsed["sections"] for i in range(64)}
+
+
+def _worlds_join(w: _PacksWorld, **args) -> tuple:
+    a = w.start(**args).client()
+    joined = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(w.srv, a, "Alice")
+    return a, joined
+
+
+@test()
+def worlds_a_packs_dimensions_are_there():
+    """Three dimensions of a pack - layers, nothing, every state there is -: the login names them behind the world's own, a thread runs each, a line
+    may name them and is offered them; who goes there is told the level's type, its sea and that the world is a flat one (which is of the
+    overworld), and stands on what the pack says, in its biome. What is built there is there after a restart, and so are who was there, the
+    chunks that were forced and the place to come back to. Without the pack the server starts, offers none of them, and who was in one comes to
+    the world's spawn; with it all is as it was left."""
+    B = mc.BLOCK
+    own = [DIMS_OVERWORLD, DIMS_NETHER, DIMS_END]
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", WORLDS_PACK)
+        a, joined = _worlds_join(w)
+        assert joined["login"]["dimensions"] == own + WORLDS_OF_IT, joined["login"]
+        assert _dims_threads(w.srv) in (None, sorted(["tick-overworld", "tick-the_nether", "tick-the_end", "tick-arena", "tick-every", "tick-nothing"]))
+        assert suggestions(a, "/execute in x:") == (12, 2, WORLDS_OF_IT)
+
+        got = cross_over(a, "execute in x:arena run tp @s 8.5 -60 8.5")
+        types = joined["config"]["registries"]["minecraft:dimension_type"]
+        told = got["respawn"]
+        assert (told["dimension"], types[told["dimension_type"]], told["sea_level"], told["flat"], told["debug"]) == \
+            ("x:arena", "minecraft:overworld", -63, True, False), told
+        assert [a.block_at((8, y, 8)) for y in range(-64, -58)] == [B["kBedrock"], *[B["kSandstone"]] * 3, AIR, AIR]
+        assert _worlds_biomes(a, joined, (0, 0)) == {"minecraft:desert"}
+        assert run_command(a, "setblock 3 -60 3 diamond_block")["blocks"] == {(3, -60, 3): B["kDiamondBlock"]}
+        assert said_one(a, "forceload add 1000 1000") == tr("commands.forceload.added.single", "[62, 62]", "x:arena")
+        assert said_one(a, "spawnpoint @s 5 -60 5")["translate"] == "commands.spawnpoint.success.single"
+        # A line reaches into another of them, which nobody is in.
+        assert said_one(a, "execute in x:nothing run forceload add 0 0") == tr("commands.forceload.added.single", "[0, 0]", "x:nothing")
+        _packs_until(lambda: run_command(a, "execute in x:nothing if loaded 0 70 0")["said"] == [tr("commands.execute.conditional.pass")],
+                     "the chunk is there", a)
+        assert said_one(a, "execute in x:nothing run setblock 0 70 0 stone") == tr("commands.setblock.success", 0, 70, 0)
+
+        got = cross_over(a, "execute in x:every run tp @s 4.5 72 4.5")
+        assert (got["respawn"]["dimension"], got["respawn"]["sea_level"], got["respawn"]["debug"]) == ("x:every", 63, False), got["respawn"]
+        assert [a.block_at((x, 70, z)) for x, z in ((1, 1), (1, 3), (3, 1), (2, 3), (-1, 3))] == [AIR, B["kStone"], 190, AIR, AIR]
+        assert a.block_at((-20, 60, 7)) == B["kBarrier"] and a.block_at((-20, 61, 7)) == AIR
+        got = cross_over(a, "execute in x:nothing run tp @s 0.5 71 0.5")
+        assert got["respawn"]["dimension"] == "x:nothing"
+        assert a.block_at((0, 70, 0)) == B["kStone"] and {a.block_at((9, y, 9)) for y in range(-64, 320)} == {AIR}
+        a.close()
+        w.stop()
+
+        # Who was there is there again; and dies, and comes back where the arena has a place for her.
+        a, joined = _worlds_join(w)
+        assert joined["login"]["dimension"] == "x:nothing" and joined["teleport"]["pos"] == (0.5, 71.0, 0.5), (joined["login"], joined["teleport"])
+        assert a.block_at((0, 70, 0)) == B["kStone"]
+        _dims_dies(a)
+        back = come_back(a)
+        assert a.respawns[-1]["dimension"] == "x:arena" and back["teleport"]["pos"] == (5.5, -60.0, 5.5), (a.respawns[-1], back["teleport"])
+        assert a.block_at((3, -60, 3)) == B["kDiamondBlock"]
+        assert said_one(a, "forceload query 1000 1000") == tr("commands.forceload.query.success", "[62, 62]", "x:arena")
+        a.close()
+        w.stop()
+
+        os.rename(os.path.join(w.path, "datapacks", "p"), os.path.join(w.path, "p"))
+        a, joined = _worlds_join(w)
+        assert (joined["login"]["dimensions"], joined["login"]["dimension"]) == (own, DIMS_OVERWORLD), joined["login"]
+        assert "Alice was in x:arena, which this server does not have: it comes to the world's spawn" in w.srv.read_log()
+        assert joined["teleport"]["pos"] == SPAWN, joined["teleport"]
+        assert said_one(a, "execute in x:arena run list") == failure(tr("argument.dimension.invalid", "x:arena"))
+        assert suggestions(a, "/execute in ") == (12, 0, sorted(own))
+        a.close()
+        w.stop()
+
+        os.rename(os.path.join(w.path, "p"), os.path.join(w.path, "datapacks", "p"))
+        a, joined = _worlds_join(w)
+        assert joined["login"]["dimensions"] == own + WORLDS_OF_IT and joined["login"]["dimension"] == DIMS_OVERWORLD, joined["login"]
+        got = cross_over(a, "execute in x:arena run tp @s 8.5 -60 8.5")
+        assert a.block_at((3, -60, 3)) == B["kDiamondBlock"], got["respawn"]
+        assert said_one(a, "forceload query 1000 1000") == tr("commands.forceload.query.success", "[62, 62]", "x:arena")
+        a.close()
+
+
+@test()
+def worlds_a_portal_of_a_packs_dimension_leads_as_vanillas_do():
+    """A dimension of a pack is neither the nether nor the end (NetherPortalBlock, EndPortalBlock.getPortalDestination, BaseFireBlock.inPortalDimension):
+    a fire in a frame of obsidian lights no portal there; a nether portal that is put there leads to the nether, an end portal to the end."""
+    B = mc.BLOCK
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", WORLDS_PACK)
+        a, _ = _worlds_join(w)
+        run_command(a, "gamerule minecraft:fire_spread_radius_around_player 0")
+        cross_over(a, "execute in x:arena run tp @s 8.5 -60 8.5")
+        inside = nether_frame(a, 4, 4, 2, 3)
+        got = run_command(a, "setblock 5 -60 4 fire")["blocks"]
+        assert got.get((5, -60, 4)) == B["kFire"] and not {B["kNetherPortal"], B["kNetherPortal"] + 1} & set(got.values()), got
+        assert len(inside) == 6
+        for block, leads_to in (("nether_portal[axis=x]", DIMS_NETHER), ("end_portal", DIMS_END)):
+            run_command(a, f"setblock 12 -60 12 {block}")
+            a.order = []
+            run_command(a, "tp @s 12.5 -60 12.5", ticks=0)
+            there = crossed(a, said=False)
+            assert there["respawn"]["dimension"] == leads_to, (block, there["respawn"])
+            cross_over(a, "execute in x:arena run tp @s 8.5 -60 8.5")
+            run_command(a, "setblock 12 -60 12 air")
+        a.close()
+
+
+@test(heavy=True)
+def worlds_a_pack_says_the_three_anew():
+    """Packs of terrain say their biomes in dimension/overworld.json, which is ahead of what the world was made with (WorldDimensions.bake): the
+    overworld is then of the pack's biomes - on the jar's ground -, and the nether of the pack's settings, in a world that was made without one.
+    Without the pack a chunk that is made is the world's own again, and what the pack's were made of stays as it is."""
+    B = mc.BLOCK
+    gold = {**_noise_settings(_noise_slope(60), _noise_block("gold_block")), "noise": {"min_y": 0, "height": 128}, "sea_level": 20}
+    files = {**NOISE_WHOLE, "minecraft/dimension/overworld.json": _worlds_noise(DIMS_OVERWORLD, "minecraft:overworld", {"type": "fixed", "biome": "desert"}),
+             "minecraft/dimension/the_nether.json": _worlds_noise(DIMS_NETHER, gold, {"type": "minecraft:fixed", "biome": "minecraft:basalt_deltas"})}
+
+    def far(c: Client, joined: dict, x: int, z: int) -> set:
+        """She is taken there: the biomes of the chunks about her."""
+        taken_to(w.srv, c, "Alice", x, 200, z, 2)
+        return set().union(*(_worlds_biomes(c, joined, chunk) for chunk in mc.view_chunks(x >> 4, z >> 4, 2)))
+
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", files)
+        a, joined = _worlds_join(w, **NOISE_TERRAIN)
+        assert (joined["login"]["dimensions"], joined["login"]["sea_level"], joined["login"]["is_flat"]) == ([DIMS_OVERWORLD, DIMS_NETHER, DIMS_END], 63, False)
+        a.ignore = {"light_update"}
+        assert _worlds_biomes(a, joined, a.chunk_center) == {"minecraft:desert"}
+        assert far(a, joined, 1608, 1608) == {"minecraft:desert"}
+        ground = [a.block_at((1608, y, 1608)) for y in range(-64, 319)]
+        assert {B["kBedrock"], B["kStone"], B["kDeepslate"]} <= set(ground), set(ground)
+        got = cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+        assert (got["respawn"]["dimension"], got["respawn"]["sea_level"]) == (DIMS_NETHER, 20), got["respawn"]
+        assert _worlds_biomes(a, joined, (0, 0), sections=16) == {"minecraft:basalt_deltas"}
+        a.close()
+        w.stop()
+
+        shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
+        a, joined = _worlds_join(w, **NOISE_TERRAIN)
+        assert "do not say of world generation what they said" in w.srv.read_log()
+        a.ignore = {"light_update"}
+        assert joined["login"]["dimension"] == DIMS_NETHER, joined["login"]
+        column = [mc.chunk_block(mc.parse_chunk(mc.Reader(a.chunks.raw((0, 0))), sections=16), 8, y, 8, min_y=0) for y in range(256)]
+        assert B["kGoldBlock"] in column and _worlds_biomes(a, joined, (0, 0), sections=16) == {"minecraft:basalt_deltas"}, column
+        run_command(a, "tp @s 1608 70 1608")    # (typed by her, in the level she is in: the console's is the overworld)
+        a.sync_chunks(2, (100, 100))
+        parsed = mc.parse_chunk(mc.Reader(a.chunks.raw((100, 100))), sections=16)
+        assert {mc.chunk_block(parsed, 8, y, 8, min_y=0) for y in range(256)} == {AIR}
+        cross_over(a, "execute in minecraft:overworld run tp @s 1608.5 200 1608.5")
+        assert _worlds_biomes(a, joined, (100, 100)) == {"minecraft:desert"}
+        seen = far(a, joined, -4792, 1608) | far(a, joined, 4808, -3192)
+        assert seen != {"minecraft:desert"}, seen
+        a.close()
+
+
+@test()
+def worlds_one_that_is_wrong_keeps_the_server_from_starting():
+    """A world is made of its dimensions, for good: with one that is none, of a type there is not or as high as nothing here is the server does not
+    start, and says which file it is and what is wrong with it. Without that file it starts, and has no other than its own."""
+    plain = WORLDS_PACK["x/dimension/arena.json"]
+    low = {"ambient_light": 0, "coordinate_scale": 1, "has_skylight": True, "has_ceiling": False, "has_ender_dragon_fight": False, "monster_spawn_light_level": 0,
+           "monster_spawn_block_light_limit": 0, "logical_height": 128, "min_y": 0, "height": 128, "infiniburn": "#minecraft:infiniburn_overworld"}
+    with _PacksWorld() as w:
+        for files, says in (({"x/dimension/a.json": {**plain, "type": "x:none"}}, "Failed to get element x:none from registry minecraft:dimension_type"),
+                            ({"x/dimension/a.json": {"type": "minecraft:overworld", "generator": {"type": "x:swirl"}}}, "worldgen/chunk_generator]: x:swirl"),
+                            ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": low}, "from 0 to 128")):
+            log = _noise_refused(w, files)
+            assert "Failed to load the data packs" in log and "data/x/dimension/a.json of file/p" in log and says in log, (says, log[-3000:])
+        os.unlink(os.path.join(w.path, "datapacks", "p", "data", "x", "dimension", "a.json"))
+        a, joined = _worlds_join(w)
+        assert joined["login"]["dimensions"] == [DIMS_OVERWORLD, DIMS_NETHER, DIMS_END], joined["login"]
+        a.close()

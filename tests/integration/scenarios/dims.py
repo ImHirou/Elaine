@@ -6,7 +6,8 @@ DIMS_NETHER, DIMS_END, DIMS_OVERWORLD = "minecraft:the_nether", "minecraft:the_e
 
 
 def _dims_threads(srv: Server) -> list | None:
-    """The names of the server's threads that tick a dimension; None where the system does not say (Windows)."""
+    """The names of the server's threads that tick a dimension, but for those that every world of this run has more
+    (--more-dimensions); None where the system does not say (Windows)."""
     tasks = f"/proc/{srv.proc.pid}/task"
     if not os.path.isdir(tasks):
         return None
@@ -14,7 +15,10 @@ def _dims_threads(srv: Server) -> list | None:
     for task in os.listdir(tasks):
         with open(f"{tasks}/{task}/comm") as f:
             names.append(f.read().strip())
-    return sorted(n for n in names if n.startswith("tick-"))
+    names = [n for n in names if n.startswith("tick-")]
+    more = {n.replace("more:", "tick-") for n in MORE_DIMENSIONS}
+    assert more <= set(names), names
+    return sorted(set(names) - more)
 
 
 def _dims_files(directory: str) -> dict:
@@ -89,13 +93,13 @@ def dims_a_server_without_the_nether_knows_of_none(srv: Server):
     b = srv.client()
     jb = join(b, "Bob")
     a.expect("player_info_update")
-    assert jb["login"]["dimensions"] == [DIMS_OVERWORLD, DIMS_END], jb["login"]
+    assert jb["login"]["dimensions"] == [DIMS_OVERWORLD, DIMS_END, *MORE_DIMENSIONS], jb["login"]
     assert _dims_threads(srv) in (None, ["tick-overworld", "tick-the_end"]), _dims_threads(srv)
     b.close()
     a.expect("player_info_remove")
 
     assert said_one(a, f"execute in {DIMS_NETHER} run list") == failure(tr("argument.dimension.invalid", DIMS_NETHER))
-    assert suggestions(a, "/execute in ") == (12, 0, [DIMS_OVERWORLD, DIMS_END])
+    assert suggestions(a, "/execute in ") == (12, 0, [DIMS_OVERWORLD, DIMS_END, *MORE_DIMENSIONS])
     assert suggestions(a, "/execute in minecraft:the_") == (12, 14, [DIMS_END])
 
     B = mc.BLOCK
@@ -126,13 +130,13 @@ def dims_a_server_of_the_overworld_alone(srv: Server):
     b = srv.client()
     jb = join(b, "Bob")
     a.expect("player_info_update")
-    assert jb["login"]["dimensions"] == [DIMS_OVERWORLD], jb["login"]
+    assert jb["login"]["dimensions"] == [DIMS_OVERWORLD, *MORE_DIMENSIONS], jb["login"]
     assert _dims_threads(srv) in (None, ["tick-overworld"]), _dims_threads(srv)
     b.close()
     a.expect("player_info_remove")
     for level in (DIMS_NETHER, DIMS_END):
         assert said_one(a, f"execute in {level} run list") == failure(tr("argument.dimension.invalid", level))
-    assert suggestions(a, "/execute in ") == (12, 0, [DIMS_OVERWORLD])
+    assert suggestions(a, "/execute in ") == (12, 0, [DIMS_OVERWORLD, *MORE_DIMENSIONS])
     assert said_one(a, "time of minecraft:the_end set 700") == tr("commands.time.set.absolute", DIMS_END, 700)
     assert said_one(a, "gamerule minecraft:mob_griefing false") == tr("commands.gamerule.set", "mob_griefing", "false")
     assert said_one(a, "list") == tr("commands.list.players", 1, 500, player_name("Alice"))
