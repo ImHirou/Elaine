@@ -55,6 +55,8 @@ i32 climate_search_tree(const ClimateTarget& target, i32 last, u32 root);
 // Whether climate_search has an index to go by: the boxes of the preset's tree are of the kind it is made for (climate.cpp), as
 // those of every preset of the jar's are. Where they are not it goes by the tree.
 bool climate_is_indexed(const Generation& of);
+// ...and how many cells the index keeps for that: none, where there is only the tree.
+usize climate_index_cells(const Generation& of);
 // The biome a leaf gives: its network id in worldgen/biome.
 u16 climate_biome(i32 leaf);
 

@@ -2,6 +2,8 @@
 // What keeps a server from starting: a file that worlds are made by in which something is wrong, said of that file in vanilla's
 // words (its codecs', where they have some) - and what vanilla has no word for, for it would take for ever or all the memory
 // there is.
+#include <yyjson.h>
+
 #include <string>
 #include <vector>
 
@@ -14,6 +16,8 @@
 #include "server/packs/read/world_rows.hpp"
 #include "worldgen/biomes.hpp"
 #include "worldgen/carver.hpp"
+
+#include PROTO_GEN_WORLDGEN_HPP
 
 using namespace pack_numbers;
 
@@ -221,6 +225,42 @@ TEST_F(GenerationRefused, ABiomeWithTooManyCaves) {
     };
     EXPECT_EQ(of(4), "");
     EXPECT_EQ(of(5), "The carvers of minecraft:plains may begin 1280 caves in a chunk, and this server digs no more than 1024");
+}
+
+// ...and so is one of a pack's own, by its name.
+TEST_F(GenerationRefused, ABiomeOfAPacksWithTooManyCaves) {
+    Strings files{
+        "x/worldgen/carver/k.json=" +
+        cave(R"({"absolute":30})", R"("probability":0.1,"count":{"type":"uniform","min_inclusive":0,"max_inclusive":256})")};
+    for (i32 i = 0; i < 40; ++i)
+        files.push_back("x/worldgen/biome/b" + std::to_string(i) +
+                        R"(.json={"has_precipitation":true,"temperature":0.8,"downfall":0.4,"effects":{"water_color":4159204},)"
+                        R"("features":[],"carvers":["x:k","x:k","x:k","x:k","x:k"]})");
+    put("one", files);
+    const auto registries = run({"one"});
+    const Resources all = laid({"one"});
+    const Numbers numbers;
+    Problems problems(all);
+    const Compilation lines;
+    const Reading reading{all, numbers, problems, lines};
+    Once made;
+    Generators& generators = Generators::of(reading, made);
+    read_carvers(reading, made), read_biomes(reading, made);
+    for (const Problems::Wrong& w : problems.all()) ADD_FAILURE() << w.folder << " " << w.id << ": " << w.what;
+    constexpr std::string_view kSource = R"({"biome_source":{"type":"fixed","biome":"x:b39"}})";
+    yyjson_doc* const doc = yyjson_read(kSource.data(), kSource.size(), 0);
+    std::string why;
+    Record in(reading, yyjson_doc_get_root(doc), nbt::Tag{}, why);
+    proto::gen::worldgen::Preset preset = proto::gen::worldgen::jar::kPresets[0];
+    EXPECT_TRUE(generators.sources.source(in, "biome_source", preset)) << why;
+    generators.presets.push_back(preset);
+    yyjson_doc_free(doc);
+    generators.put(made.rows), made.features->put(made.rows), made.carvers->put(made.rows);
+    if (made.world) made.world->done();
+    base::LiveTables tables;
+    tables.apply(made.rows.patches());
+    EXPECT_FALSE(worldgen::biomes_are_whole(why));
+    EXPECT_EQ(why, "The carvers of x:b39 may begin 1280 caves in a chunk, and this server digs no more than 1024");
 }
 
 // What a world is made by has an end, or there is no world: it is said of the settings that ask for it.

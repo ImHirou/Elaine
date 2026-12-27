@@ -140,47 +140,17 @@ class ClimateIndex {
         rank_.resize(std::size(wg::kClimate));
         std::vector<i32> leaves;
         collect(root, leaves);
-        struct Depths {
-            i32 min, max;
-            std::vector<i32> leaves;
-        };
-        std::vector<Depths> by_depth;
-        for (const i32 leaf : leaves) {
-            const wg::ClimateNode& n = wg::kClimate[leaf];
-            auto it = by_depth.begin();
-            while (it != by_depth.end() && (it->min != n.min[kDepth] || it->max != n.max[kDepth])) ++it;
-            if (it == by_depth.end()) it = by_depth.insert(it, {n.min[kDepth], n.max[kDepth], {}});
-            it->leaves.push_back(leaf);
-        }
-        for (const Depths& d : by_depth)
-            for (const i32 leaf : d.leaves) {
-                if (d.leaves.size() <= kFew) {
-                    others_.push_back(leaf);
-                    continue;
-                }
-                for (u32 p = 0; p < kPlace; ++p)
-                    for (const i32 face : {wg::kClimate[leaf].min[kOf[p]], wg::kClimate[leaf].max[kOf[p]]})
-                        if (std::find(faces_[p].begin(), faces_[p].end(), face) == faces_[p].end()) faces_[p].push_back(face);
-            }
-        usize cells = 1;
-        for (std::vector<i32>& faces : faces_) {
-            std::sort(faces.begin(), faces.end());
-            cells *= faces.empty() ? 0 : faces.size() - 1;
-        }
-        for (const Depths& d : by_depth) {
-            if (d.leaves.size() <= kFew) continue;
-            if (grids_ == std::size(cell_)) return;
-            std::vector<u16>& grid = cell_[grids_++];
-            grid.assign(cells, kNone);
-            for (const i32 leaf : d.leaves)
-                if (!enter(grid, leaf)) return;
-            if (std::find(grid.begin(), grid.end(), kNone) != grid.end()) return;
-        }
-        whole_ = others_.size() + 32 * grids_ <= Near::kMost;
+        whole_ = lay(leaves);
+        if (whole_) return;
+        // (The tree alone answers then, and nothing of all this is kept.)
+        for (std::vector<i32>& faces : faces_) faces = {};
+        for (std::vector<u16>& grid : cell_) grid = {};
+        others_ = {}, grids_ = 0;
     }
 
     // Whether the boxes are of the kind the index is made for; else there is only the tree.
     bool whole() const { return whole_; }
+    usize cells() const { return cell_[0].size() + cell_[1].size(); }
 
     // The boxes that can be the nearest to a climate, whatever its depth is.
     void near(const ClimateTarget& t, Near& out) const {
@@ -263,6 +233,53 @@ class ClimateIndex {
     }
 
   private:
+    // A list of a data pack's may be of any boxes: forty that have no face in common make a grid of three thousand million cells.
+    // (The overworld's 7594 make one of some twenty thousand.)
+    static constexpr usize kMostCells = usize{1} << 22, kMostFaces = 1024;
+
+    bool lay(const std::vector<i32>& leaves) {
+        struct Depths {
+            i32 min, max;
+            std::vector<i32> leaves;
+        };
+        std::vector<Depths> by_depth;
+        for (const i32 leaf : leaves) {
+            const wg::ClimateNode& n = wg::kClimate[leaf];
+            auto it = by_depth.begin();
+            while (it != by_depth.end() && (it->min != n.min[kDepth] || it->max != n.max[kDepth])) ++it;
+            if (it == by_depth.end()) it = by_depth.insert(it, {n.min[kDepth], n.max[kDepth], {}});
+            it->leaves.push_back(leaf);
+            if (by_depth.size() > Near::kMost) return false;  // (there is one of each at the least that is near)
+        }
+        for (const Depths& d : by_depth)
+            for (const i32 leaf : d.leaves) {
+                if (d.leaves.size() <= kFew) {
+                    others_.push_back(leaf);
+                    continue;
+                }
+                const wg::ClimateNode& n = wg::kClimate[leaf];
+                for (u32 p = 0; p < kPlace; ++p) faces_[p].push_back(n.min[kOf[p]]), faces_[p].push_back(n.max[kOf[p]]);
+            }
+        usize cells = 1;
+        for (std::vector<i32>& faces : faces_) {
+            std::sort(faces.begin(), faces.end());
+            faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
+            const usize ranges = faces.empty() ? 0 : faces.size() - 1;
+            if (faces.size() > kMostFaces || (ranges != 0 && cells > kMostCells / ranges)) return false;
+            cells *= ranges;
+        }
+        for (const Depths& d : by_depth) {
+            if (d.leaves.size() <= kFew) continue;
+            if (grids_ == std::size(cell_)) return false;
+            std::vector<u16>& grid = cell_[grids_++];
+            grid.assign(cells, kNone);
+            for (const i32 leaf : d.leaves)
+                if (!enter(grid, leaf)) return false;
+            if (std::find(grid.begin(), grid.end(), kNone) != grid.end()) return false;
+        }
+        return others_.size() + 32 * grids_ <= Near::kMost;
+    }
+
     static constexpr u32 kPlace = 5, kDepth = 4;
     static constexpr u32 kOf[kPlace] = {0, 1, 2, 3, 5};  // temperature, humidity, continentalness, erosion, weirdness
     static constexpr usize kFew = 8;                     // boxes of one range of depths that are looked at one by one
@@ -283,8 +300,8 @@ class ClimateIndex {
         u32 from[kPlace], to[kPlace], at[kPlace];
         for (u32 p = 0; p < kPlace; ++p) {
             const std::vector<i32>& faces = faces_[p];
-            from[p] = static_cast<u32>(std::find(faces.begin(), faces.end(), n.min[kOf[p]]) - faces.begin());
-            to[p] = static_cast<u32>(std::find(faces.begin(), faces.end(), n.max[kOf[p]]) - faces.begin());
+            from[p] = static_cast<u32>(std::ranges::lower_bound(faces, n.min[kOf[p]]) - faces.begin());
+            to[p] = static_cast<u32>(std::ranges::lower_bound(faces, n.max[kOf[p]]) - faces.begin());
             if (from[p] >= to[p]) return false;
             at[p] = from[p];
         }
@@ -312,6 +329,7 @@ std::shared_ptr<const ClimateIndex> make_climate_index(u32 root) {
 }
 
 bool climate_is_indexed(const Generation& of) { return of.climate().whole(); }
+usize climate_index_cells(const Generation& of) { return of.climate().cells(); }
 
 i32 climate_search(const Generation& of, const ClimateTarget& target, i32 last) {
     const ClimateIndex& index = of.climate();
