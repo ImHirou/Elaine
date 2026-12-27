@@ -256,7 +256,7 @@ chunk has: `kSwampHut`). **A siege** (`VillageSiege`): rolled for at the clock's
 
 ## What a mob costs, and how long somebody lived there
 
-- **`spawn_costs`** (`kCosts`: five rows, two biomes of the nether): behind the other questions of a place, a type that costs something there comes only
+- **`spawn_costs`** (`kCosts`, a biome's by `kCostsOf`: five rows of the jar's, two biomes of the nether): behind the other questions of a place, a type that costs something there comes only
   where the energy it brings is within its biome's budget (`potential_energy_change`: every such mob's charge over its distance). Who
   weighs is looked for as a tick first asks - in the overworld never -, and whoever the tick makes is added.
 - **A chunk's inhabited time** (`Chunk::inhabited`): the ticks in which it ticked with a player near enough for mobs to spawn, whatever the rules let

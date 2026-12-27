@@ -12,6 +12,7 @@
 #include "nbt_bytes.hpp"
 #include "server/mobs/raids.hpp"
 
+#include PROTO_GEN_BIOMES_HPP
 #include PROTO_GEN_DIMENSION_TYPES_HPP
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_MOBS_HPP
@@ -170,8 +171,10 @@ TEST(Raids, WhereTheyMayBe) {
     ASSERT_EQ(std::size(raids::kCanStart), std::size(proto::gen::dimension::kTypes));
     for (u32 t = 0; t < std::size(raids::kCanStart); ++t)
         EXPECT_EQ(raids::kCanStart[t], t != reg::dimension_type::kTheNether) << "dimension type " << t;
-    ASSERT_EQ(std::size(raids::kNoPatrolBiomes), 1u);
-    EXPECT_EQ(raids::kNoPatrolBiomes[0], reg::worldgen_biome::kMushroomFields);
+    namespace environment = proto::gen::environment;
+    for (u32 b = 0; b < reg::worldgen_biome::kCount; ++b)
+        EXPECT_EQ(environment::says(b, environment::kAsksCanPillagerPatrolSpawn, true),
+                  b != reg::worldgen_biome::kMushroomFields);
     EXPECT_EQ(raids::kPatrolsFrom, 5 * 24000);  // the first five days
     // #raiders, which a bell asks for: whoever is a Raider.
     EXPECT_EQ(std::size(proto::gen::mobs::kRaiders), std::size(raids::kRaiderRows));

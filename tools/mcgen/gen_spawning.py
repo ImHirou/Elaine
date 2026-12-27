@@ -514,6 +514,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     entries: list[str] = []
     biome_rows, chances = [], []
     costs: list[tuple] = []
+    cost_of: list[tuple[int, int]] = []
     spawned: dict[str, int] = {}
 
     def listed(of: str, spawns: list) -> tuple[int, int, int]:
@@ -529,7 +530,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
                 die(f"gen_spawning: {of} spawns {e['type']} by a count that is not read: {c}")
             if e["type"] not in type_ids or not 0 < e["weight"] < 65536 or not 0 <= lo <= hi < 256:
                 die(f"gen_spawning: {of}: an entry that does not fit a row: {e}")
-            entries.append(f"    {{{type_ids[e['type']]}, {e['weight']}, {lo}, {hi}}},  // {of}: {e['type'].split(':', 1)[1]}")
+            entries.append(f"    {{{type_ids[e['type']]}, 0, {e['weight']}, {lo}, {hi}}},  // {of}: {e['type'].split(':', 1)[1]}")
             total += e["weight"]
         return first, len(entries) - first, total
 
@@ -556,10 +557,12 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
             die(f"gen_spawning: {biome} has a creature_world_gen_spawn_probability that is no number: {chance}")
         chances.append(cfloat32(chance))
         # MobSpawnSettings.MobSpawnCost: "energy_budget" and "charge", by type (NaturalSpawner.SpawnState.canSpawn)
+        first_cost = len(costs)
         for of, cost in sorted(spawns.get("spawn_costs", {}).items()):
             if set(cost) != {"energy_budget", "charge"}:
                 die(f"gen_spawning: {biome}: the spawn cost of {of} is not read: {cost}")
-            costs.append((biomes.index(biome), type_ids[of], float(cost["charge"]), float(cost["energy_budget"]), f"{biome}: {of}"))
+            costs.append((type_ids[of], float(cost["charge"]), float(cost["energy_budget"]), f"{biome}: {of}"))
+        cost_of.append((first_cost, len(costs) - first_cost))
 
     # ---- a structure, by its place in the registry (worldgen_structures.hpp's): what spawns in it instead
     structures = [s["name"] for s in worldgen.load(version, "structures")["structures"]]
@@ -702,9 +705,12 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
 
     o.append("// ---- a biome, by its id (its place among the names, sorted): what spawns there, a category at a time -\n"
              "// MobSpawnSettings.SpawnerData in the order of the biome's file, which is the order a draw walks them in.\n")
-    o.append("struct Entry {\n    unsigned short type, weight;\n    unsigned char min, max;  // how many at a time: a number, or one drawn between the two\n};\n")
+    o.append("struct Entry {\n    unsigned short type;\n"
+             "    unsigned short count;  // how many at a time. 0: a number, or one drawn between `min` and `max`; else what a data pack has\n"
+             "                           // written there, which is drawn some other way (server/mobs/spawn_counts.hpp): the n-th, from 1 on\n"
+             "    int weight;\n    short min, max;\n};\n")
     o.append(f"inline constexpr Entry kEntries[{max(len(entries), 1)}] = {{\n" + "\n".join(entries) + "\n};\n")
-    o.append("struct List {\n    unsigned short first, count;  // kEntries[first .. first + count)\n    unsigned total;               // of their weights\n};\n")
+    o.append("struct List {\n    unsigned first, count;  // kEntries[first .. first + count)\n    unsigned total;         // of their weights: nothing is drawn of a list of nought\n};\n")
     o.append(f"inline constexpr unsigned kBiomes = {len(biomes)};\n")
     o.append("inline constexpr List kSpawns[kBiomes][kCategories] = {\n" + "\n".join(biome_rows) + "\n};\n")
     o.append("// ---- a structure that says itself what spawns in it (Structure.spawnOverrides), by its place in the registry\n"
@@ -725,10 +731,13 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append(tags.named("kCatsSpawnIn", "worldgen/structure", "cats_spawn_in"))
     o.append(f"inline constexpr unsigned kSwampHut = {structures.index('swamp_hut')};\n")
     o.append("// What it costs to be of a type in a biome (MobSpawnSettings.getMobSpawnCost): the charge each has, and how much energy one\n"
-             "// more may bring - NaturalSpawner.SpawnState.canSpawn, PotentialCalculator. Of any other type and biome: nothing.\n")
-    o.append("struct Cost {\n    unsigned short biome, type;\n    double charge, budget;\n};\n")
+             "// more may bring - NaturalSpawner.SpawnState.canSpawn, PotentialCalculator. Of any other type and biome: nothing.\n"
+             "// kCosts[first .. first + count) are a biome's, by its number.\n")
+    o.append("struct Cost {\n    unsigned short type;\n    double charge, budget;\n};\n")
+    o.append("struct Costs {\n    unsigned first, count;\n};\n")
     o.append(f"inline constexpr Cost kCosts[{len(costs)}] = {{\n" + "".join(
-        f"    {{{b}, {t}, {charge!r}, {budget!r}}},  // {of}\n" for b, t, charge, budget, of in costs) + "};\n")
+        f"    {{{t}, {charge!r}, {budget!r}}},  // {of}\n" for t, charge, budget, of in costs) + "};\n")
+    o.append(f"inline constexpr Costs kCostsOf[kBiomes] = {{{', '.join(f'{{{a}, {b}}}' for a, b in cost_of)}}};\n")
     o.append("// EnvironmentAttributes.CREATURE_WORLD_GEN_SPAWN_PROBABILITY of the biome (a tenth where it says nothing).\n")
     o.append(f"inline constexpr float kCreatureChance[kBiomes] = {{{', '.join(chances)}}};\n")
     o.append("// Biome tags.\n")

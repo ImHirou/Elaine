@@ -507,10 +507,9 @@ void Game::meal_grass(BlockState state, BlockPos pos) {
         }
         if (!world::is_air(there) || !in_height) continue;
         if (live_float() < 0.125f) {
-            const u32 biome = live_biome(test);
-            if (biome >= std::size(ft::kBiomeMeal) || ft::kBiomeMeal[biome].count == 0) continue;
-            const ft::MealList& list = ft::kBiomeMeal[biome];
-            live_place(ft::kMealFeatures[list.first + live_int(list.count)], test, false);  // Util.getRandom
+            const u32 biome = live_biome(test), there_are = worldgen::bone_meal_features(biome);
+            if (there_are == 0) continue;
+            live_place(worldgen::bone_meal_feature(biome, live_int(there_are)), test, false);  // Util.getRandom
         } else {
             live_place(ft::kGrassBonemeal, test, true);
         }

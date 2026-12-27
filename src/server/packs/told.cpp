@@ -31,6 +31,8 @@ constexpr ServersOwn kServersOwn[] = {
     {"frog_variant", "spawn_conditions"},
     {"cat_variant", "spawn_conditions"},
     {"zombie_nautilus_variant", "spawn_conditions"},
+    {"worldgen/biome", "carvers"},
+    {"worldgen/biome", "features"},
 };
 // ...and what of one of the jar's is not said of an entry that is nothing: what it is called, and what it does.
 constexpr std::string_view kCalled[] = {"description", "title"}, kNotOfNothing[] = {"author", "effects"};

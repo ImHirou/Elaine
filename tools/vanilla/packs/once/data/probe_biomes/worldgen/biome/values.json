@@ -1,0 +1,177 @@
+{
+  "has_precipitation": false,
+  "temperature": -0.7,
+  "downfall": 0.4,
+  "effects": {
+    "water_color": 4159204,
+    "grass_color": [
+      1.0,
+      0.5,
+      0.0
+    ],
+    "foliage_color": "#10A020",
+    "dry_foliage_color": -1,
+    "grass_color_modifier": "swamp"
+  },
+  "carvers": "canyon",
+  "features": [
+    "#probe_biomes:some",
+    [
+      "ice_spike"
+    ],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [
+      "blue_ice"
+    ]
+  ],
+  "temperature_modifier": "frozen",
+  "attributes": {
+    "visual/fog_color": "#78A7ff",
+    "visual/fog_start_distance": -3,
+    "visual/fog_end_distance": 64,
+    "visual/sky_fog_end_distance": 0,
+    "visual/cloud_fog_end_distance": 1000.0,
+    "visual/water_fog_color": 7907327,
+    "visual/water_fog_start_distance": 1.5,
+    "visual/water_fog_end_distance": 40,
+    "visual/sky_color": [
+      1,
+      0,
+      0.5
+    ],
+    "visual/sunrise_sunset_color": "#80FF0000",
+    "visual/cloud_color": [
+      0,
+      0,
+      1,
+      0.25
+    ],
+    "visual/cloud_height": 200.33,
+    "visual/sun_angle": 90,
+    "visual/moon_angle": -90,
+    "visual/star_angle": 0,
+    "visual/moon_phase": "new_moon",
+    "visual/star_brightness": 1,
+    "visual/block_light_tint": -1,
+    "visual/sky_light_color": "#ffffff",
+    "visual/sky_light_factor": 0.5,
+    "visual/night_vision_color": "#999999",
+    "visual/ambient_light_color": "#000000",
+    "visual/default_dripstone_particle": {
+      "type": "dripping_lava"
+    },
+    "visual/ambient_particles": [
+      {
+        "particle": {
+          "type": "ash"
+        },
+        "probability": 0.1
+      },
+      {
+        "particle": {
+          "type": "dust",
+          "color": [
+            1,
+            0,
+            0
+          ],
+          "scale": 1
+        },
+        "probability": 1
+      }
+    ],
+    "audio/background_music": {
+      "default": {
+        "sound": "music.game",
+        "min_delay": 1,
+        "max_delay": 2
+      },
+      "creative": {
+        "sound": {
+          "sound_id": "probe_biomes:hum"
+        },
+        "min_delay": 0,
+        "max_delay": 0,
+        "replace_current_music": true
+      }
+    },
+    "audio/music_volume": 0.25,
+    "audio/ambient_sounds": {
+      "loop": {
+        "sound_id": "probe_biomes:hum",
+        "range": 3
+      },
+      "additions": [
+        {
+          "sound": "ambient.cave",
+          "tick_chance": 0.5
+        }
+      ],
+      "mood": {
+        "sound": "ambient.cave",
+        "tick_delay": 6000,
+        "block_search_extent": 8,
+        "offset": 2
+      }
+    },
+    "audio/firefly_bush_sounds": true,
+    "gameplay/can_start_raid": false,
+    "gameplay/water_evaporates": true,
+    "gameplay/bed_rule": {
+      "can_sleep": "always",
+      "can_set_spawn": "never",
+      "destroy_on_use": true,
+      "error_message": "no"
+    },
+    "gameplay/straw_bed_rule": {
+      "can_sleep": "never",
+      "can_set_spawn": "when_dark"
+    },
+    "gameplay/respawn_anchor_works": true,
+    "gameplay/nether_portal_spawns_piglin": true,
+    "gameplay/increased_fire_burnout": true,
+    "gameplay/eyeblossom_open": "default",
+    "gameplay/turtle_egg_hatch_chance": 0.5,
+    "gameplay/piglins_zombify": false,
+    "gameplay/snow_golem_melts": true,
+    "gameplay/creaking_active": true,
+    "gameplay/surface_slime_spawn_chance": 1,
+    "gameplay/cat_waking_up_gift_chance": 1,
+    "gameplay/bees_stay_in_hive": true,
+    "gameplay/monsters_burn": true,
+    "gameplay/can_pillager_patrol_spawn": false,
+    "gameplay/natural_mob_spawns": {
+      "spawns_by_category": {
+        "monster": [
+          {
+            "type": "husk",
+            "count": {
+              "type": "biased_to_bottom",
+              "min_inclusive": 1,
+              "max_inclusive": 4
+            },
+            "weight": 70000
+          }
+        ]
+      },
+      "spawn_costs": {
+        "husk": {
+          "energy_budget": 0.5,
+          "charge": 1
+        }
+      }
+    },
+    "gameplay/creature_world_gen_spawn_probability": 0.5,
+    "gameplay/villager_activity": "rest",
+    "gameplay/baby_villager_activity": "minecraft:play"
+  }
+}

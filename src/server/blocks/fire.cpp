@@ -27,11 +27,14 @@
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
 
+#include PROTO_GEN_BIOMES_HPP
+
 namespace server {
 
 using namespace proto;
 using world::BlockState;
 namespace block_kind = proto::gen::block_kind;
+namespace environment = proto::gen::environment;
 namespace props = proto::gen::props;
 namespace st = world::state;
 
@@ -190,9 +193,8 @@ void Game::tick_fire(BlockState state, BlockPos pos) {
         }
     }
     // EnvironmentAttributes.INCREASED_FIRE_BURNOUT, the biome's, of the cell of four blocks the fire is in.
-    bool increased_burnout = false;
-    const u16 biome = noise_biome_at(pos.x, pos.y, pos.z);
-    for (const u16 b : gen::fire::kBurnoutBiomes) increased_burnout |= b == biome;
+    const bool increased_burnout =
+        environment::says(noise_biome_at(pos.x, pos.y, pos.z), environment::kAsksIncreasedFireBurnout, false);
     const u32 extra = increased_burnout ? 50 : 0;
     fire_check_burn_out({pos.x + 1, pos.y, pos.z}, 300 - extra, age);
     fire_check_burn_out({pos.x - 1, pos.y, pos.z}, 300 - extra, age);

@@ -87,6 +87,7 @@ struct IntProvider {
     std::vector<i32> weights;        // (summed)
 
     i32 sample(const Draws& draws) const;
+    bool operator==(const IntProvider&) const = default;  // (a record's: two that are written alike are one)
 };
 // IntProviders.CODEC: a number, or {type: ...}. `at`: what stands there. False, and `in` has what is wrong.
 bool read_int_provider(const Reading& r, Record& in, Record::Both at, std::string& why, IntProvider& out, u32 deep = 0);
