@@ -193,6 +193,44 @@ TEST_F(PackSaid, ATimelineWithoutTheServersTracks) {
     EXPECT_TRUE(out.empty()) << testing::PrintToString(out);
 }
 
+// How dark a monster wants it is told by what the provider comes to: ClampedInt's codec has minInclusive() and maxInclusive() for
+// its getters, which are not the numbers it was given. And a constant is its number.
+TEST_F(PackSaid, ALightByWhatItComesTo) {
+    const auto type = [](const std::string& light) {
+        return "x/dimension_type/a.json={\"has_skylight\":true,\"has_ceiling\":false,\"has_ender_dragon_fight\":false,"
+               "\"coordinate_scale\":1,\"min_y\":0,\"height\":256,\"logical_height\":256,\"infiniburn\":\"#infiniburn_"
+               "overworld\","
+               "\"ambient_light\":0,\"monster_spawn_block_light_limit\":0,\"monster_spawn_light_level\":" +
+               light + "}";
+    };
+    const auto told_as = [&](const std::string& light) {
+        put("a", {type(light)});
+        read({"a"});
+        if (!wrong.empty()) return wrong[0];
+        const auto& all = told.at(reg::dimension_type::kRegistry);
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse(all.back().what, nbt::Form::kNameless, nbt::kUntrusted), nbt::Error::kNone);
+        std::string out;
+        nbt::print_snbt(doc.root().get("monster_spawn_light_level"), out);
+        return out;
+    };
+    const auto has = [](const std::string& in, std::initializer_list<std::string_view> all) {
+        for (const std::string_view one : all) EXPECT_NE(in.find(one), std::string::npos) << in << ": " << one;
+    };
+    EXPECT_EQ(told_as("7"), "7");
+    EXPECT_EQ(told_as("{\"type\":\"constant\",\"value\":7}"), "7");
+    has(told_as("{\"type\":\"clamped\",\"source\":4,\"min_inclusive\":1,\"max_inclusive\":9}"),
+        {"min_inclusive:4", "max_inclusive:4", "source:4", "\"minecraft:clamped\""});
+    has(told_as("{\"type\":\"clamped\",\"source\":{\"type\":\"uniform\",\"min_inclusive\":-5,\"max_inclusive\":40},"
+                "\"min_inclusive\":1,\"max_inclusive\":9}"),
+        {"min_inclusive:1", "max_inclusive:9", "min_inclusive:-5", "max_inclusive:40", "\"minecraft:uniform\""});
+    has(told_as("{\"type\":\"weighted_list\",\"distribution\":[{\"data\":3,\"weight\":2},{\"data\":5,\"weight\":7}]}"),
+        {"data:3", "weight:2", "data:5", "weight:7", "\"minecraft:weighted_list\""});
+    EXPECT_EQ(told_as("{\"type\":\"weighted_list\",\"distribution\":[{\"data\":3,\"weight\":1},{\"data\":20,\"weight\":1}]}"),
+              "x:a: Value provider too high: 15 [3-20]");
+    EXPECT_EQ(told_as("-1"), "x:a: Value provider too low: 0 [-1--1]");
+}
+
 // As somebody types it, and as it is written: names in full, texts as vanilla writes them, a list of one as that one, a constant
 // as its number, and neither what no codec knows nor what is as if it were not there.
 TEST_F(PackSaid, NothingThatSomebodySpelled) {

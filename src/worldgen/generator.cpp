@@ -346,6 +346,11 @@ void NoiseGenerator::locate_biome(BiomeSearch& search) {
     }
 }
 
+u16 NoiseGenerator::biome(i32 qx, i32 qy, i32 qz) const {
+    i32 last = kNoLeaf;
+    return biome_by_value(work_for(world_).uncached, world_.generation(), qx, qy, qz, last);
+}
+
 void NoiseGenerator::find_ring(RingStarts& rings) {
     const u32 index = static_cast<u32>(rings.places.size());
     if (index < placements_.ring_count()) {

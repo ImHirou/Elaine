@@ -128,6 +128,10 @@ def timelines_what_a_place_is_like_can_be_asked(srv: Server):
     assert _timelines_says(a, "gameplay/bees_stay_in_hive", "false")
     assert _timelines_says(a, "gameplay/bed_rule", '{can_sleep:when_dark,can_set_spawn:always,error_message:{translate:"block.minecraft.bed.no_sleep"}}')
     assert not _timelines_says(a, "gameplay/bed_rule", "{can_sleep:when_dark,can_set_spawn:always}")
+    # Where no chunk is, the biome is what the dimension's generator has there: the nether's, and not the overworld's.
+    for colour, there in (("#330808", "pass"), ("#c0d8ff", "fail")):
+        said = run_command(a, f'execute in the_nether if predicate {{type:environment_attribute_check,attribute:"visual/fog_color",value:"{colour}"}}')["said"]
+        assert f"conditional.{there}" in json.dumps(said), (colour, said)
     run_command(a, "time set 42000")
     assert _timelines_says(a, "gameplay/monsters_burn", "false") and _timelines_number(a, "gameplay/sky_light_level", 4.0000002)
     assert _timelines_says(a, "gameplay/villager_activity", "rest") and _timelines_says(a, "visual/moon_phase", "waning_gibbous")

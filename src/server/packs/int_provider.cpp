@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 
+#include "nbt/nbt.hpp"
 #include "proto/entity_codec.hpp"
 #include "proto/identifier.hpp"
 #include "server/packs/json.hpp"
@@ -92,6 +94,68 @@ i32 IntProvider::sample(const Draws& d) const {
     return 0;
 }
 
+i32 IntProvider::least() const {
+    if (kind == kClamped) return std::max(min, terms.front().least());
+    if (kind != kWeightedList) return min;
+    i32 out = std::numeric_limits<i32>::max();
+    for (const IntProvider& one : terms) out = std::min(out, one.least());
+    return out;
+}
+i32 IntProvider::most() const {
+    if (kind == kClamped) return std::min(max, terms.front().most());
+    if (kind != kWeightedList) return max;
+    i32 out = std::numeric_limits<i32>::min();
+    for (const IntProvider& one : terms) out = std::max(out, one.most());
+    return out;
+}
+
+namespace {
+
+constexpr std::string_view kKinds[] = {
+    "minecraft:constant", "minecraft:uniform",       "minecraft:biased_to_bottom", "minecraft:very_biased_to_bottom",
+    "minecraft:clamped",  "minecraft:weighted_list", "minecraft:clamped_normal",   "minecraft:trapezoid"};
+
+void put_provider(nbt::Writer& w, std::string_view name, const IntProvider& of);
+// Its fields, by the getters its codec has: ClampedInt's are the methods of IntProvider, and so what it comes to.
+void put_fields(nbt::Writer& w, const IntProvider& of) {
+    using P = IntProvider;
+    w.put_string("type", kKinds[of.kind]);
+    switch (of.kind) {
+        case P::kConstant: w.put_int("value", of.min); break;
+        case P::kWeightedList:
+            w.begin_list("distribution", nbt::kCompound, static_cast<u32>(of.terms.size()));
+            for (usize i = 0; i < of.terms.size(); ++i) {
+                put_provider(w, "data", of.terms[i]);
+                w.put_int("weight", of.weights[i] - (i ? of.weights[i - 1] : 0));
+                w.end_compound();
+            }
+            break;
+        case P::kTrapezoid: w.put_int("min", of.min), w.put_int("max", of.max), w.put_int("plateau", of.plateau); break;
+        case P::kClampedNormal: w.put_float("mean", of.mean), w.put_float("deviation", of.deviation); [[fallthrough]];
+        default: w.put_int("min_inclusive", of.least()), w.put_int("max_inclusive", of.most()); break;
+    }
+    if (of.kind == P::kClamped) put_provider(w, "source", of.terms.front());
+}
+void put_provider(nbt::Writer& w, std::string_view name, const IntProvider& of) {
+    if (of.kind == IntProvider::kConstant) return w.put_int(name, of.min);  // (Either.left: a number)
+    w.begin_compound(name), put_fields(w, of), w.end_compound();
+}
+
+}  // namespace
+
+void say_int_provider(Record& in, std::string_view key, const IntProvider& of) {
+    if (of.kind == IntProvider::kConstant) {
+        const u32 v = static_cast<u32>(of.min);
+        const u8 number[] = {nbt::kInt, static_cast<u8>(v >> 24), static_cast<u8>(v >> 16), static_cast<u8>(v >> 8),
+                             static_cast<u8>(v)};
+        return in.say(key, number);
+    }
+    base::ByteBuf said;
+    nbt::Writer w(said);
+    w.root(nbt::kCompound), put_fields(w, of), w.end_compound();
+    in.say(key, {said.data, said.len});
+}
+
 bool read_int_provider(const Reading& r, Record& in, Record::Both at, std::string& why, IntProvider& out, u32 deep) {
     constexpr u32 kDeepest = 64;
     using P = IntProvider;
@@ -101,9 +165,6 @@ bool read_int_provider(const Reading& r, Record& in, Record::Both at, std::strin
         out.min = out.max = Record::int_of(at.json);
         return in.good();
     }
-    static constexpr std::string_view kKinds[] = {
-        "minecraft:constant", "minecraft:uniform",       "minecraft:biased_to_bottom", "minecraft:very_biased_to_bottom",
-        "minecraft:clamped",  "minecraft:weighted_list", "minecraft:clamped_normal",   "minecraft:trapezoid"};
     Record its(r, at.json, at.tag, why);
     const std::string type = its.id("type");
     const auto* const kind = std::find(std::begin(kKinds), std::end(kKinds), type);

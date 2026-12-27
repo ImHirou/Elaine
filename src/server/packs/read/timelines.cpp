@@ -245,9 +245,16 @@ bool read_type(const Reading& r, const Element& e, std::string& why, u32 number,
     std::string tag;
     const std::vector<u32> burns = in.entries("infiniburn", "block", &tag);
     row.ambient_light = in.number("ambient_light");
-    if (in.good()) read_int_provider(r, in, "monster_spawn_light_level", why, out.monster_light);
-    if (in.good() && (out.monster_light.min < 0 || out.monster_light.max > 15))
-        return in.no("Value provider out of bounds: [0-15] (monster_spawn_light_level)");
+    constexpr std::string_view kLight = "monster_spawn_light_level";
+    if (in.good() && !in.has(kLight)) return in.no("No key " + std::string(kLight));
+    if (in.good()) read_int_provider(r, in, in.look(kLight), why, out.monster_light);
+    if (in.good()) {  // IntProviders.codec(0, 15): by what it comes to, whatever ends are written
+        const i32 least = out.monster_light.least(), most = out.monster_light.most();
+        const std::string ends = " [" + std::to_string(least) + "-" + std::to_string(most) + "]";
+        if (least < 0) return in.no("Value provider too low: 0" + ends);
+        if (most > 15) return in.no("Value provider too high: 15" + ends);
+        say_int_provider(in, kLight, out.monster_light);
+    }
     const i32 block_light = in.whole("monster_spawn_block_light_limit", 0, 15);
     in.one_of_or("skybox", kSkyboxes, 1), in.one_of_or("cardinal_light", kCardinalLights, 0);
     out.attributes = read_attributes(r, in, "attributes", AttributesOf::kADimension, left_out);
