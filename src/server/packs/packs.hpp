@@ -36,8 +36,8 @@ struct Game::Packs {
     static void run_lines(Game& g);  // those that waited, once a loop
     // A line that somebody types, by whichever way: run - or it waits (waits_for), and true. (`since_ms`: when it was typed.)
     static bool run_typed(Game& g, const cmd::Source& source, std::string_view line, u64 since_ms, usize place = ~usize{0});
-    // The line that is typed names somebody by that selector whom no dimension has. Are they on the way between two? Then it
-    // waits for them, nothing of it is done, and nobody is told anything yet.
+    // Nothing of the line that is typed is done, and it has looked in the dimensions for somebody whom none has. Are they online,
+    // which is to say on the way between two? Then all of it waits for them (Run::put_off), and nobody is told anything yet.
     static bool waits_for(Game& g, const cmd::Selector& sel);
     // The server stops: those that wait still, for whoever sees to a game's last lines (Game::run_last_lines).
     static std::vector<std::pair<cmd::Source, std::string>> take_lines(Game& g);
@@ -82,16 +82,6 @@ struct Game::Packs {
         u64 since_ms = 0;
         u32 reading = 0;  // it waits for this one alone, which reads what it wants (reads_first; Asked::id)
     };
-
-    // The line that is typed, until its command is run or a function called: from there on others are.
-    struct Typed {
-        const cmd::Source* source;
-        std::string_view line;
-        u64 since_ms;
-        usize place;  // among `lines`, where it waits again
-    };
-    const Typed* typed = nullptr;
-    bool put_off = false;  // it waits (again)
 
     std::shared_ptr<const packs::Repository> repository;  // never null
     std::vector<Asked> asked;

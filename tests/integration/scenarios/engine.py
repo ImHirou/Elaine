@@ -28,11 +28,13 @@ def _engine_start(srv: Server) -> tuple:
     return a, b
 
 
-def _engine_at_once(c: Client, *lines: str) -> list:
+def _engine_at_once(c: Client, *lines: str, behind: tuple = ()) -> list:
     """What `c` is told of these lines before the answer to a ping that is written right behind them - which a server gives where it
-    comes to it, in the middle of what it reads: so whatever is said of the lines by then was done when each of them was."""
+    comes to it, in the middle of what it reads: so whatever is said of the lines by then was done when each of them was. (`behind`: more lines, of the
+    same write.)"""
     mark = len(c.chat)
-    c.send_together(*(("chat_command", mc.mc_str(line)) for line in lines), ("ping_request", struct.pack(">q", 0xE2617E)))
+    typed = lambda these: [("chat_command", mc.mc_str(line)) for line in these]  # noqa: E731
+    c.send_together(*typed(lines), ("ping_request", struct.pack(">q", 0xE2617E)), *typed(behind))
     while True:
         name, r = c.recv()
         if name == "keep_alive":
@@ -635,6 +637,68 @@ def engine_a_typed_line_waits_for_who_is_on_the_way(srv: Server):
         keys = heard()
         kinds = ["commands.give.success.single", "commands.effect.give.success.single", "commands.experience.query.levels"]
         assert keys == ["commands.setblock.success"] + [k for n in range(6) for k in (kinds[n % 3], "commands.difficulty.query")], (turn, keys)
+
+
+@test(heavy=True, generate_nether_and_end="true", generate_structures="false")     # (so his other side takes its time)
+def engine_a_line_that_waits_for_somebody_is_done_once(srv: Server):
+    """Nothing of a typed line is done while it waits for who is on the way, and then all of it, once, whatever in it looked for them: its command, for the first of three sources; `if` and `unless`; whose data
+    fills in a macro - and `store` is told then. One that has summoned something waits no more, or it would summon with every try. And it waits only for whom it looks for in the dimensions: a bar's players, whose
+    scores, a team's members, whose name a text shows and who may come in is said by the list of who is online, and is answered while they are on the way."""
+    a, b = _engine_functions(srv, {"says": ['$tellraw @a "<$(foodLevel)>"']}), srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    for line in ("forceload add 0 0", 'bossbar add x "X"', "team add t"):
+        run_command(a, line)
+    now = [("bossbar set x players Bob", "commands.bossbar.set.players.success.some"), ("bossbar set x players @s", "commands.bossbar.set.players.success.some"),
+           ("scoreboard players add Bob n 1", "commands.scoreboard.players.add.success.single"), ("execute if score Bob n matches 1..", "commands.execute.conditional.pass"),
+           ("team join t Bob", "commands.team.join.success.single"), ("team leave Bob", "commands.team.leave.success.single"), ('tellraw @s {selector:"Bob"}', "Bob"),
+           ("whitelist add Bob", "commands.whitelist.add.success"), ("whitelist remove Bob", "commands.whitelist.remove.success")]
+    later = [("execute as @e[tag=three] run give Bob stone 1", *["commands.give.success.single"] * 3), ("execute unless entity Bob run say gone",),
+             ("execute if entity Bob", "commands.execute.conditional.pass_count"), ("execute if data entity Bob foodLevel", "commands.execute.conditional.pass_count"),
+             ("execute store result score #l n run clear Bob stone 0", "commands.clear.test.single"), ("scoreboard players get #l n", "commands.scoreboard.players.get.success"),
+             ("function e:says with entity Bob", "commands.function.scheduled.single", "<20>")]
+    summons = ("execute summon marker run effect clear Bob", "?")  # (done or not, as they are there or not; but once)
+    counts = ("execute if entity @e[type=marker,tag=!three,distance=..20]", "commands.execute.conditional.pass_count")
+
+    def key(m) -> str:
+        return m if isinstance(m, str) else m.get("translate") or m.get("text") or key(m["extra"][0])
+
+    on_the_way = 0
+    for turn in range(3):
+        at = 1000 * (turn + 1)
+        b.order, mark = [], len(a.chat)
+        a.send_together(("chat_command", mc.mc_str(f"execute in minecraft:overworld run tp Bob {at}.5 -60 4.5")), ("chat_command", mc.mc_str(f"tp @s {at}.5 -60 8.5")))
+        if turn:
+            crossed(b, said=False)
+            b.send("player_loaded")
+        for c in (a, b):
+            c.sync_chunks(2, (at >> 4, 0))
+            c.send("move_player_status_only", b"\x01")
+        pass_ticks((a, b), lambda _: of_type(a, "kPlayer") and len(a.said(mark)) == 2)
+        for _ in range(12):         # (a portal takes nobody who has crossed in the last ten: Player.getDimensionChangingDelay)
+            pass_ticks((a, b), lambda _: True)
+        b.order, mark = [], len(a.chat)
+        a.send("chat_command", mc.mc_str(f"setblock {at} -60 4 nether_portal"))
+        pass_ticks((a,), lambda _: a.said(mark) and not of_type(a, "kPlayer"))
+        lines = [summons, counts, *later, ("difficulty", "commands.difficulty.query")]
+        mark = len(a.chat) + len(now)
+        said = _engine_at_once(a, *(line for line, _ in now), behind=tuple(line for line, *_ in lines))
+        assert [key(m) for m in said] == [k for _, k in now], (turn, said)
+        crossed(b, said=False)
+        b.send("player_loaded")
+        log = srv.read_log()
+        on_the_way += log.rfind(f"Alice: /{now[-1][0]}") < log.rfind("Bob arrives in minecraft:the_nether")
+        pass_ticks((a, b), lambda _: "commands.difficulty.query" in map(key, a.said(mark)))
+        said, wanted = a.said(mark), [k for _, *keys in lines for k in keys]
+        got = ["?" if want == "?" else key(m) for m, want in zip(said, wanted)]
+        assert got == wanted and len(said) == len(wanted), (turn, [key(m) for m in said], wanted)
+        assert said[1]["with"] == [1], (turn, said[1])  # one marker
+        stones = [m["with"] for m in said if key(m) in ("commands.clear.test.single", "commands.scoreboard.players.get.success")]
+        assert (stones[0][0], stones[1][1]) == (3 * (turn + 1), 3 * (turn + 1)), (turn, stones)
+    assert on_the_way, "Bob was there before the first of them was typed, each time: this says nothing"
+    assert "gone" not in str(a.chat), a.chat
 
 
 @test()

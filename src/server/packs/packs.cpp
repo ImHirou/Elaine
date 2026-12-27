@@ -8,6 +8,7 @@
 #include "proto/frame.hpp"
 #include "proto/identifier.hpp"
 #include "proto/tags.hpp"
+#include "server/commands/run.hpp"
 #include "server/packs/functions.hpp"
 #include "server/packs/templates.hpp"
 #include "server/packs/timers.hpp"
@@ -301,29 +302,30 @@ void Game::Packs::run_lines(Game& g) {
 }
 
 bool Game::Packs::run_typed(Game& g, const cmd::Source& source, std::string_view line, u64 since_ms, usize place) {
-    Packs& p = *g.packs_;
-    const Typed typed{&source, line, since_ms, place};
-    p.typed = &typed;
+    Run& run = *g.run_;
+    const Run::Typed typed{&source, line, since_ms, place};
+    run.typed = &typed;
     g.run_command(source, line);
-    p.typed = nullptr;
-    return std::exchange(p.put_off, false);
+    run.typed = nullptr;
+    return std::exchange(run.put_off, false);
 }
 
 // Who is online is in PlayerList and in a level at every moment in vanilla. Here somebody who goes through a portal is in no
 // dimension until the other side is found or made, which is a worker's (dimensions.md, "Where this differs", 1 and 2): the list
 // of who is online has them, and no game does. So whoever types `/kick Bob`, `/tp Bob ~ ~ ~`, `/give Bob stone` meanwhile waits
 // for Bob, as they would there for the tick that makes the portal. (A line of a function or a command block does not: what stands
-// behind it would have to wait as well.)
+// behind it would have to wait as well. And what the list answers for - a bar's players, whose scores - asks for nobody.)
 bool Game::Packs::waits_for(Game& g, const cmd::Selector& sel) {
     Packs& p = *g.packs_;
-    if (LIKELY(p.typed == nullptr) || !(sel.by_name || sel.by_uuid)) return false;
+    Run& run = *g.run_;
+    if (LIKELY(!run.undone()) || !(sel.by_name || sel.by_uuid)) return false;
     bool online = false;
     g.others_.each([&](const Roster::Row& row) { online |= sel.by_name ? same_name(row.name, sel.name) : row.uuid == sel.uuid; });
-    if (!online || g.tick_ms_ - p.typed->since_ms > kMostOnTheWayMs) return false;
-    const Typed& t = *std::exchange(p.typed, nullptr);
+    if (!online || g.tick_ms_ - run.typed->since_ms > kMostOnTheWayMs) return false;
+    const Run::Typed& t = *std::exchange(run.typed, nullptr);
     p.lines.insert(p.lines.begin() + static_cast<std::ptrdiff_t>(std::min(t.place, p.lines.size())),
                    {*t.source, std::string(t.line), g.text_name(*t.source), 0, g.tick_ms_ + kMostWaitMs, t.since_ms, 0});
-    p.put_off = true;
+    run.put_off = true;
     return true;
 }
 

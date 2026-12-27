@@ -151,6 +151,7 @@ void Game::Run::out_of_room() {
 // ---------------------------------------------------------------------------- the command
 
 run::Came Game::Run::command(const KeptLines::Line& line, const cmd::Source& source, bool forked, bool wanted) {
+    if (UNLIKELY(put_off)) return {};  // (by the first of its sources)
     run::Came came;
     if (UNLIKELY(line->last.stage != cmd::Stage::kNothing)) {
         came = tested(line, source, forked);
@@ -174,6 +175,7 @@ void Game::Run::report(Write& w, const cmd::Source& source, const KeptLines::Bod
 }
 
 void Game::Run::write(Write& w, bool success, i32 result) {
+    if (UNLIKELY(put_off)) return;
     switch (w.kind) {
         case Write::kNothing: break;
         case Write::kCounts: {

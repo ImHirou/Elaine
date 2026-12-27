@@ -875,8 +875,15 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    its way there a loop or two later. (What a command does in another dimension is done when it is answered since 2026-12-26: the
    dimensions it reaches stand still for it.)
 5. Somebody that a command sends to another dimension is in neither until the loop after that (difference 1), and who goes through a portal until its
-   other side is found or made (2): a line behind it finds them in none. **A line that is typed waits for them** where it names them (`kick Bob`, `tp Alice Bob`, `execute at Bob run ...`), for ten
-   seconds at the most and with what the same one types behind it (`Packs::waits_for`); one of a function or a command block does not, and neither does `@a`. And a run that waits for the floor may have another game's done between two of its lines, in its own dimension
+   other side is found or made (2): a line behind it finds them in none. **A line that is typed** - by a player, on the console, by RCON - **waits for them** where it looks in the dimensions for
+   somebody by their name or UUID who is online and in none: for ten seconds at the most, with what the same one types behind it, and then all of it is done, once (`Packs::waits_for`, `Run::put_off`).
+   Which wait: every command that does something to whom it names, or reads where they are or what they have - `advancement`, `attribute`, `clear`, `compute`, `damage`, `data`, `dialog`, `effect`,
+   `enchant`, `experience`, `fetchprofile entity`, `function ... with entity`, `gamemode`, `give`, `item`, `kick`, `kill`, `loot`, `msg` of an operator, `particle`, `playsound`, `posteffect`, `recipe`,
+   `ride`, `rotate`, `spawnpoint`, `spectate`, `spreadplayers`, `stopsound`, `swing`, `tag`, `teleport`, `tellraw`, `title`, `transfer`, `waypoint`, a text that shows somebody's data -, and `execute` with
+   `as`, `at`, `positioned as`, `rotated as`, `facing entity`, `if`/`unless` `entity`, `data entity` and `items entity`, and `store ... entity`.
+   Which do not, for something else than a dimension answers: the list of who is online (`bossbar ... players`, `list`, `ban`, `ban-ip`, `pardon`, `op`, `deop`, `whitelist`, a name in a text), the
+   scoreboard (`scoreboard`, `team`, `trigger`, `if score`, `store ... score`), mail (`msg` of who may run no commands). Nor does a line of a function or a command block, one that has summoned something in
+   front of it, or one that says `@a`. And a run that waits for the floor may have another game's done between two of its lines, in its own dimension
    (`command-execution.md`, "Where this differs from vanilla").
 6. Two containers of one loot table opened in two dimensions in the same tick draw in either order; so do two
    maps made in the same tick take their numbers.

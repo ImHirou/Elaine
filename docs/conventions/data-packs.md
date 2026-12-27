@@ -221,7 +221,7 @@ without, and the log says so. `vanilla` cannot be switched off: what it holds is
 console a thousand. Who goes to another dimension has its lines with it (`send_along`): they are done there when the hub says that all that was asked before is (`PackRequest::kWait`). Those of a player who has left
 are not done, and the log says so; what still waits when the server stops is done or named as every last line is (`Game::run_last_lines`).
 `/place template` of a large structure that is not in memory waits in the same way, for the worker that reads it (`Packs::reads_first`), and what the same source types behind it waits for the line.
-**Whoever has another way in for typed lines asks `Packs::waits` first.** What comes by RCON waits for nobody's reload: it is a task in vanilla, and those are done while the server stands still (`BlockableEventLoop.managedBlock`),
+**Whoever has another way in for typed lines asks `Packs::waits` first, and runs them by `Packs::run_typed`** (a line may wait for who is on the way between two dimensions, too: `command-execution.md`). What comes by RCON waits for nobody's reload: it is a task in vanilla, and those are done while the server stands still (`BlockableEventLoop.managedBlock`),
 with the packs there were. (Behind a `/reload` of its own a connection sends nothing before that is answered: it has one line at a time.)
 
 `/datapack list` and `create` ask the disk, so they are answered when a worker has looked: a loop or more later. What they return is what was known when they were run. Where nobody is shown the answer (a function that
