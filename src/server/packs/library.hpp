@@ -32,6 +32,9 @@ struct LootCondition;  // ...
 struct LootTable;      // server/items/loot_table.hpp
 struct LootNumber;     // server/items/loot_context.hpp
 struct SlotSource;     // server/items/slot_source.hpp
+namespace trades {
+struct Stock;  // server/items/trade_stock.hpp
+}
 
 namespace packs {
 
@@ -123,6 +126,9 @@ struct Library {
     std::shared_ptr<const item::Recipes> recipes;  // item/recipe_tables.hpp
     std::shared_ptr<const Advancements> advancements;
     std::shared_ptr<const Templates> templates;
+    // What merchants sell. Which trades there are is read once, as the server starts; what the tags hold that they name is of
+    // these.
+    std::shared_ptr<const trades::Stock> trades;
     // What the program's own tables come to say with these tags: the rows, and the patches that lead there. (Nobody makes any
     // yet, and nobody puts them in place.)
     std::shared_ptr<const base::LiveRows> tables;

@@ -1,0 +1,14 @@
+{
+  "wants": {
+    "id": "cod",
+    "count": 200
+  },
+  "additional_wants": {
+    "id": "diamond_sword",
+    "count": 5
+  },
+  "gives": {
+    "id": "emerald",
+    "count": 64
+  }
+}

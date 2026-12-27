@@ -1,0 +1,11 @@
+{
+  "wants": {
+    "id": "emerald",
+    "count": 1
+  },
+  "gives": "leather",
+  "given_item_modifier": {
+    "type": "set_count",
+    "count": 0
+  }
+}

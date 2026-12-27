@@ -3,6 +3,7 @@
 // stacks it carries. docs/conventions/trading.md; server/mobs/merchants.cpp.
 #pragma once
 
+#include <memory>
 #include <vector>
 
 #include "entity/store.hpp"
@@ -12,6 +13,7 @@
 namespace server {
 
 class Game;
+struct MerchantPlaces;  // server/items/loot_level.hpp
 
 // What AbstractVillager keeps, by entity slot (Game::merchants_): of one that was asked for its offers, or carries something.
 struct Merchant {
@@ -22,8 +24,9 @@ struct Merchant {
     // A trade set that is still to be drawn from. In vanilla its offers are there already: what asks less for them meanwhile is
     // counted, and taken off as they are drawn (Game::miss_due_offers). (Not saved: who is loaded so begins at nought.)
     struct Due {
-        u8 set = 0;
+        u8 set = 0;  // of the jar's: no other is anybody's (gen::trades::kSets)
         i32 missed = 0;
+        i64 seed = 0;  // what it is drawn by where a pack's set has no sequence, the same each time; 0: not drawn yet
     };
     std::vector<Due> due;        // ...in their order: the first waits for a map's place
     entity::Handle trading = 0;  // tradingPlayer
@@ -49,6 +52,10 @@ struct Merchant {
         std::vector<u8> watery;
     };
     std::vector<Found> maps;
+    // ...and of the first of them where data packs say what is sold (Game::Tables::sell), whose maps are no rows: kWritten. Null:
+    // none was asked for.
+    static constexpr u32 kWritten = ~0u - 1;
+    std::shared_ptr<MerchantPlaces> places;
     bool searching = false;   // a worker has one of them, or it is in line
     bool waits = false;       // ...or none could be begun yet: too many were of late
     bool collecting = false;  // its class is naming the sets it is due (Game::update_trades)

@@ -1,0 +1,7 @@
+{
+  "trades": [
+    "probe_trades:level_1"
+  ],
+  "amount": 3,
+  "allow_duplicates": true
+}

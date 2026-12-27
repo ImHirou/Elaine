@@ -13,6 +13,8 @@
 #include "item/codec.hpp"
 #include "item/container.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
+#include "server/items/trade_stock.hpp"
 #include "server/items/trades.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/pickup.hpp"
@@ -151,6 +153,7 @@ void Game::drop_offers(u32 row) {
     }
     m->has_offers = m->searching = m->waits = false;
     m->offers.clear(), m->due.clear(), m->maps.clear();
+    m->places.reset();
     m->asker = {};
     m->payer = 0;
 }
@@ -215,9 +218,24 @@ void Game::draw_due_offers(u32 slot) {
 }
 
 // AbstractVillager.addOffersFromTradeSet, of a row of gen::trades::kSets. kNone: its offers are there; else the map (of
-// gen::loot::kMaps) that has to be looked for first, and nothing was drawn.
+// gen::loot::kMaps) that has to be looked for first, and nothing was drawn. The set is the first that is due.
 u32 Game::draw_offers(u32 row, u32 set) {
-    struct Run {
+    if (const std::shared_ptr<const trades::Stock> stock = library_->trades; UNLIKELY(stock != nullptr)) {
+        const u32 its = ents_.slot[row];
+        Merchant& before = *merchants_.find(its);
+        i64& seed = before.due.front().seed;
+        if (seed == 0) seed = static_cast<i64>(random() | 1);
+        std::shared_ptr<MerchantPlaces> places = before.places;
+        if (places && !places->all.empty() && !places->all.back().done) places->all.pop_back();  // (none was begun: MapThrottle)
+        item::Offers made;
+        const bool there = Tables::sell(*this, row, *stock, set, seed, places, made);
+        Merchant& m = *merchants_.find(its);  // (a predicate may have looked at what another of them carries)
+        m.places = std::move(places);
+        if (!there) return Merchant::kWritten;
+        for (item::Offer& o : made) m.offers.push_back(std::move(o));
+        return kNone;
+    }
+    struct Drawing {
         Game* game;
         const Merchant* merchant;
         worldgen::XoroshiroRandom random;
@@ -230,20 +248,20 @@ u32 Game::draw_offers(u32 row, u32 set) {
     static const ItemStack kNoTool;
     // The world's sequence of the set's name (LootContext.Builder.create(randomSequence)), held from the first look to the last.
     Shared::Held held(shared_);
-    const auto draw = [&](Run& run, item::Offers& out) {
+    const auto draw = [&](Drawing& run, item::Offers& out) {
         loot::Context ctx{world::kAir,
                           &kNoTool,
                           false,
                           &run,
                           [](void*, i32) { return world::kAir; },
-                          [](void* user) { return static_cast<Run*>(user)->random.next_float(); },
+                          [](void* user) { return static_cast<Drawing*>(user)->random.next_float(); },
                           [](void* user, u32 bound) {
-                              return static_cast<u32>(static_cast<Run*>(user)->random.next_int(static_cast<i32>(bound)));
+                              return static_cast<u32>(static_cast<Drawing*>(user)->random.next_int(static_cast<i32>(bound)));
                           }};
-        ctx.next_bool = [](void* user) { return static_cast<Run*>(user)->random.next_boolean(); };
+        ctx.next_bool = [](void* user) { return static_cast<Drawing*>(user)->random.next_boolean(); };
         ctx.biome = biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
         ctx.make_map = [](void* user, u32 map, const ItemStack& stack) {
-            Run& r = *static_cast<Run*>(user);
+            Drawing& r = *static_cast<Drawing*>(user);
             if (!r.leads || r.missing != kNone) return stack;
             for (const Merchant::Found& f : r.merchant->maps) {
                 if (f.map != map) continue;
@@ -268,12 +286,12 @@ u32 Game::draw_offers(u32 row, u32 set) {
     const bool leads = noise_generator_ && noise_generator_->has_starts() && !locating_.stopped;
     const worldgen::Seed128 at = held.peek_sequence(name);
     item::Offers made;
-    Run dry{this, merchants_.find(slot), worldgen::XoroshiroRandom(at.lo, at.hi), leads, true};
+    Drawing dry{this, merchants_.find(slot), worldgen::XoroshiroRandom(at.lo, at.hi), leads, true};
     draw(dry, made);
     if (dry.missing != kNone) return dry.missing;
     if (!dry.merchant->maps.empty()) {
         made.clear();
-        Run real{this, dry.merchant, worldgen::XoroshiroRandom(at.lo, at.hi), leads, false};
+        Drawing real{this, dry.merchant, worldgen::XoroshiroRandom(at.lo, at.hi), leads, false};
         draw(real, made);
     }
     RandomSequence& kept = held.sequence(name);

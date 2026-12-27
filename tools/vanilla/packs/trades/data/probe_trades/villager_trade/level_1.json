@@ -1,0 +1,10 @@
+{
+  "wants": {
+    "id": "emerald",
+    "count": 1
+  },
+  "gives": {
+    "id": "stick",
+    "count": 1
+  }
+}
