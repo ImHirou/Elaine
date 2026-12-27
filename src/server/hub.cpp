@@ -450,7 +450,8 @@ bool Hub::route(Joining& j) {
 // - PrepareSpawnTask.start; where it stands there, Game::begin_at_spawn).
 u32 Hub::game_of(const Joining& j) const {
     if (j.has_file)
-        if (const u32 d = player_dimension(j.file); d != kNoDimension && is_game(owner_of_dimension(d))) return owner_of_dimension(d);
+        if (const u32 d = player_dimension(j.file); d != kNoDimension && is_game(owner_of_dimension(d)))
+            return owner_of_dimension(d);
     const u32 game = owner_of_dimension(spawn_.dimension);
     return is_game(game) ? game : kOverworldGame;
 }

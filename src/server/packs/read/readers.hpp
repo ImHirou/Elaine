@@ -41,7 +41,7 @@ void read_generation(const Reading& r,
                                   // density_function,material_rule,material_condition,multi_noise_biome_source_parameter_list}/
 void read_state_providers(const Reading& r, Once& out);  // state_providers.cpp: worldgen/block_state_provider/
 void read_placed_features(const Reading& r, Once& out);  // feature_rows.cpp: worldgen/feature/ and worldgen/placed_feature/
-void read_dimensions(const Reading& r, Once& out);  // dimensions.cpp: dimension/ (behind types, noise and biomes)
+void read_dimensions(const Reading& r, Once& out);       // dimensions.cpp: dimension/ (behind types, noise and biomes)
 void read_environment(const Reading& r, Once& out);  // timelines.cpp: world_clock/, timeline/, dimension_type/ (environment.hpp)
 void lay_spawns(const Reading& r, Once& out);        // ...and what that makes of what spawns, behind all others
 void read_biomes(const Reading& r, Once& out);       // biomes.cpp: worldgen/biome/ (behind all that a biome names: world.hpp)

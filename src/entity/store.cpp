@@ -47,14 +47,11 @@ void Seats::give(u32 seat) {
 
 // The seats are slots from the start, free, and never on the list of the free ones: nothing but a
 // player is made in one.
-Store::Store(u32 seats, u32 dimension, u32 most)
-    : seats_(seats),
-      most_(most),
-      dimension_(dimension),
-      rests_(seats) {
+Store::Store(u32 seats, u32 dimension, u32 most) : seats_(seats), most_(most), dimension_(dimension), rests_(seats) {
     DCHECK(seats < most && most <= kMaxEntities && dimension < kDimensions);
     slot_dense_.reserve(seats), handle_of_slot_.reserve(seats);
-    for (u32 seat = 0; seat < seats; ++seat) slot_dense_.push_back(kNone), handle_of_slot_.push_back(handle_of(dimension, 1, seat));
+    for (u32 seat = 0; seat < seats; ++seat)
+        slot_dense_.push_back(kNone), handle_of_slot_.push_back(handle_of(dimension, 1, seat));
     grow(1024);
 }
 

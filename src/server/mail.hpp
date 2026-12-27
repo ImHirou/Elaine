@@ -300,11 +300,12 @@ class Mail {
     struct Count {
         CACHE_ALIGNED std::atomic<u32> value{0};
     };
-    // Null: one of the two is not there, or - of two games - nothing has been sent on it yet. (Acquire, against make_ring: who sees
-    // it sees it whole.)
+    // Null: one of the two is not there, or - of two games - nothing has been sent on it yet. (Acquire, against make_ring: who
+    // sees it sees it whole.)
     base::SpscBytes* ring(u32 from, u32 to) const { return rings_[from * owners_ + to].load(std::memory_order_acquire); }
-    // By the thread that sends as `from`, and no other: so nobody makes one twice. (What is written into it is seen by its reader as
-    // ever: it is published, and the bell is rung behind that - and who has read the count of the bell before does not sleep on it.)
+    // By the thread that sends as `from`, and no other: so nobody makes one twice. (What is written into it is seen by its reader
+    // as ever: it is published, and the bell is rung behind that - and who has read the count of the bell before does not sleep
+    // on it.)
     base::SpscBytes& make_ring(u32 from, u32 to, u32 bytes);
 
     u32 owners_, there_;
@@ -313,7 +314,8 @@ class Mail {
     std::unique_ptr<Count[]> begun_;
     std::unique_ptr<Count[]> looped_;
     std::unique_ptr<Count[]> held_;
-    std::unique_ptr<std::atomic<base::SpscBytes*>[]> rings_;  // [from * owners + to]; none to itself, nor of one that is not there
+    std::unique_ptr<std::atomic<base::SpscBytes*>[]>
+        rings_;  // [from * owners + to]; none to itself, nor of one that is not there
     std::vector<Box> boxes_;
     AskedTicks asked_ticks_;
 };

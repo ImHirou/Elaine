@@ -233,7 +233,8 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             yyjson_arr_foreach(yyjson_obj_getn(forced, kDimensions[d].name.data(), kDimensions[d].name.size()), at, count,
                                chunk) {
                 yyjson_val *x = yyjson_arr_get(chunk, 0), *z = yyjson_arr_get(chunk, 1);
-                if (yyjson_is_int(x) && yyjson_is_int(z)) keep_forced(out.kept.of(d).forced, yyjson_get_sint(x), yyjson_get_sint(z));
+                if (yyjson_is_int(x) && yyjson_is_int(z))
+                    keep_forced(out.kept.of(d).forced, yyjson_get_sint(x), yyjson_get_sint(z));
             }
         }
     }
@@ -626,10 +627,11 @@ bool heights_hold(WorldInfo& out, std::string& err) {
         const auto from_to = [](i32 min_y, i32 height) {
             return "from " + std::to_string(min_y) + " to " + std::to_string(i64{min_y} + height);
         };
-        err = "the chunks of " + std::string(kDimensions[d].name) + " in this world lie " + from_to(was.min_y, was.height) +
-              ", and its dimension type says " + from_to(type.min_y, type.height) +
-              " now: this server cannot read them into another height yet. Put back the data pack as it was, or give the dimension "
-              "another name";
+        err =
+            "the chunks of " + std::string(kDimensions[d].name) + " in this world lie " + from_to(was.min_y, was.height) +
+            ", and its dimension type says " + from_to(type.min_y, type.height) +
+            " now: this server cannot read them into another height yet. Put back the data pack as it was, or give the dimension "
+            "another name";
         return false;
     }
     return true;

@@ -45,13 +45,14 @@ int main(int argc, char** argv) {
     if (s.debug) base::set_log_level(base::LogLevel::Debug);
     proto::set_deflate_level(s.options.network.compression_level);
 
-    // Whoever asks the server to stop wakes the hub, which does the stopping - once there is one: a stop that is asked for while the
-    // packs are read is found when it begins.
+    // Whoever asks the server to stop wakes the hub, which does the stopping - once there is one: a stop that is asked for while
+    // the packs are read is found when it begins.
     std::atomic<base::Bell*> hub_bell{nullptr};
     base::on_stop_request(
         g_stop,
         [](void* at) {
-            if (base::Bell* const bell = static_cast<std::atomic<base::Bell*>*>(at)->load(std::memory_order_acquire)) bell->ring();
+            if (base::Bell* const bell = static_cast<std::atomic<base::Bell*>*>(at)->load(std::memory_order_acquire))
+                bell->ring();
         },
         &hub_bell);
 

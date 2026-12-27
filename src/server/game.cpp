@@ -269,10 +269,11 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       noise_generator_(world.has_terrain(dim_)
                            ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures_of(dim_), dim_.preset)
                            : nullptr),
-      generator_(noise_generator_                                                              ? static_cast<world::ChunkGenerator&>(*noise_generator_)
-                 : dim_.generator == DimensionRow::kFlat || (made_by_world_ && world.flat) ? static_cast<world::ChunkGenerator&>(flat_generator_)
+      generator_(noise_generator_ ? static_cast<world::ChunkGenerator&>(*noise_generator_)
+                 : dim_.generator == DimensionRow::kFlat || (made_by_world_ && world.flat)
+                     ? static_cast<world::ChunkGenerator&>(flat_generator_)
                  : dim_.generator == DimensionRow::kDebug ? static_cast<world::ChunkGenerator&>(debug_generator_)
-                                                              : empty_generator_),
+                                                          : empty_generator_),
       sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes, world.writes),
@@ -336,10 +337,10 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     load_portals();
     load_poi();
     load_raids();  // (before any chunk is: a raider's tag names the raid it is of)
-    // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
-    // it, or a data pack's: over the void there is no arena, and nothing to win (docs/conventions/end.md).
-    if (dimension == kEndDimension && (world.nether_and_end || dim_.generator != DimensionRow::kOwn) && dim_type_.dragon_fight)
-        begin_fight();
+    // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - whichever dimension is of such
+    // a type, for a data pack may bring several -, but not of the world's own end where nothing makes it: over the void there is
+    // no arena, and nothing to win (docs/conventions/end.md).
+    if (dim_type_.dragon_fight && (world.nether_and_end || dim_.generator != DimensionRow::kOwn)) begin_fight();
     load_bars(world.kept.bars);
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
@@ -1562,7 +1563,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.previous_game_mode = p.prev_mode;
     login.hashed_seed = static_cast<u64>(zoom_seed_);               // BiomeManager.obfuscateSeed
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
-    login.is_flat = info_.is_flat();  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
+    login.is_flat =
+        info_.is_flat();  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
     login.online_mode = s_.authenticates();
     login.enforces_secure_chat = enforces_secure_profile();

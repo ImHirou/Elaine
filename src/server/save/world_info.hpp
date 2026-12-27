@@ -91,13 +91,13 @@ struct MapStart {
 
 // ...and of one dimension: what is its own.
 struct KeptDimension {
-    // The game time of its game, which counts for itself (docs/conventions/dimensions.md, "Time"); below 0: the file says none, and
-    // it begins at the overworld's. (Of the overworld it is WorldTime's.)
+    // The game time of its game, which counts for itself (docs/conventions/dimensions.md, "Time"); below 0: the file says none,
+    // and it begins at the overworld's. (Of the overworld it is WorldTime's.)
     i64 game_time = -1;
     world::BorderSettings border;  // WorldBorder
     std::vector<i64> forced;       // TicketStorage, of TicketType.FORCED: ForcedChunks::all
-    // Of one that a data pack has brought: where its chunks begin and how high they are, as they lie in its files, which do not say
-    // so themselves. 0: it has none yet. (The three have the heights they always had: packs::Stems.)
+    // Of one that a data pack has brought: where its chunks begin and how high they are, as they lie in its files, which do not
+    // say so themselves. 0: it has none yet. (The three have the heights they always had: packs::Stems.)
     i32 min_y = 0, height = 0;
 };
 
@@ -119,8 +119,8 @@ struct WorldKept {
     std::string generation;                    // ...and what they said of world generation (packs/fingerprint.hpp)
     std::vector<ScheduledFunction> scheduled;  // TimerQueue: what `/schedule` has put off
 
-    // ...and of each dimension, by its index: of those too that no game is of - one that the server leaves out, one whose data pack
-    // is gone -, of which it stays what it was.
+    // ...and of each dimension, by its index: of those too that no game is of - one that the server leaves out, one whose data
+    // pack is gone -, of which it stays what it was.
     const KeptDimension& of(u32 dimension) const {
         static const KeptDimension kAsMade;
         return dimension < dimensions.size() ? dimensions[dimension] : kAsMade;
@@ -132,7 +132,9 @@ struct WorldKept {
     i64 game_time(u32 dimension) const {
         return dimension == kOverworldDimension || of(dimension).game_time < 0 ? time.game_time : of(dimension).game_time;
     }
-    void set_game_time(u32 dimension, i64 t) { (dimension == kOverworldDimension ? time.game_time : of(dimension).game_time) = t; }
+    void set_game_time(u32 dimension, i64 t) {
+        (dimension == kOverworldDimension ? time.game_time : of(dimension).game_time) = t;
+    }
 
   private:
     std::vector<KeptDimension> dimensions;
@@ -183,8 +185,8 @@ struct WorldInfo {
     // structure that came to the server later would end at the edge of what was there before it.
     // None in a world from before there were any.
     base::Bits structures;
-    // Whether it was to have any (WorldOptions.generateStructures), of a world that had no use for that list when it was made: a data
-    // pack may bring a dimension that has.
+    // Whether it was to have any (WorldOptions.generateStructures), of a world that had no use for that list when it was made: a
+    // data pack may bring a dimension that has.
     bool generate_structures = true;
     WorldSpawn spawn;  // as the world was opened with it
     // Where the world's spawn is, if that is a dimension this server leaves out: `spawn` is none then, and the overworld says

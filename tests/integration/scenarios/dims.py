@@ -179,12 +179,12 @@ def dims_what_a_dimension_kept_is_there_again():
         assert files and before["time"]["games"][DIMS_NETHER] > 0 and before["spawn_dimension"] == DIMS_NETHER, before
 
         srv = Server(EXE, world=world, options={"dimensions.nether": "false"})
-        srv.wait_log(f"the world's spawn is in {DIMS_NETHER}, which this server leaves out")
+        srv.wait_log(f"the world's spawn is in {DIMS_NETHER}, which this server does not have")
         b = srv.client()
         j = join(b, "Bob")
         assert j["login"]["dimension"] == DIMS_OVERWORLD and j["teleport"]["pos"] == SPAWN, (j["login"], j["teleport"])
         assert j["spawn"][0] == DIMS_OVERWORLD, j["spawn"]
-        assert f"Bob was in {DIMS_NETHER}, which this server leaves out" in srv.read_log()
+        assert f"Bob was in {DIMS_NETHER}, which this server does not have" in srv.read_log()
         b.send("player_loaded")
         settle(b)
         assert b.slots[36][:2] == (mc.ITEM["kDiamond"], 5), b.slots[36]

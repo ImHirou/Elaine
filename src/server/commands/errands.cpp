@@ -328,9 +328,9 @@ bool Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>&
         else
             name_here(*s.sel, source, s.players_only, mine);
         for (const u32 d : there_) {
-            std::vector<cmd::Named>* const from = d == dimension_                                  ? &mine.all
+            std::vector<cmd::Named>* const from = d == dimension_                                ? &mine.all
                                                   : (ask & bit(d)) && i < theirs[d].named.size() ? &theirs[d].named[i].all
-                                                                                                   : nullptr;
+                                                                                                 : nullptr;
             if (!from) continue;
             for (cmd::Named& n : *from) named[i].all.push_back(std::move(n));
         }

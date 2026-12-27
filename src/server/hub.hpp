@@ -248,8 +248,8 @@ class Hub {
 
     std::vector<Online> roster_;  // by seat
     std::vector<Counts> counts_;  // by owner
-    SaidLog<Said> said_;  // the last of them
-    u32 said_count_ = 0;  // how many there ever were
+    SaidLog<Said> said_;          // the last of them
+    u32 said_count_ = 0;          // how many there ever were
     u32 online_count_ = 0;
     bool names_changed_ = false;  // somebody came or went, or stands elsewhere in the list of who is online
     entity::Seats seats_;

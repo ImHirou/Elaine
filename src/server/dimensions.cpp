@@ -29,15 +29,22 @@ bool of_the_dimensions(const void* at) { return at == &kDimensions || at == &dim
 namespace {
 
 // Identifier.resolveAgainst: "FileUtil.resolvePath(root.resolve(namespace), FileUtil.decomposePath(path).getOrThrow())", which
-// knows no part that leads elsewhere. "": a name with one in it, or one that is none.
+// knows no part that leads elsewhere. "": a name with one in it, or one that is none - or one that no system has a folder of. (A
+// dimension's folder lies in that of another where its name begins with the other's, x:a/b in x:a's: no part of a name is called
+// as the files are that lie there.)
 std::string folder_of(std::string_view name) {
+    constexpr usize kMostOfAPart = 200, kMostOfAll = 1000;
     proto::Identifier id;
-    if (!proto::parse_identifier(name, id)) return {};
-    const auto leads_elsewhere = [](std::string_view part) { return part.empty() || part == "." || part == ".."; };
+    if (name.size() > kMostOfAll || !proto::parse_identifier(name, id)) return {};
+    const auto leads_elsewhere = [](std::string_view part) {
+        return part.empty() || part == "." || part == ".." || part.size() > kMostOfAPart;
+    };
     if (leads_elsewhere(id.ns)) return {};
     for (std::string_view left = id.path;;) {
         const usize slash = left.find('/');
-        if (leads_elsewhere(left.substr(0, slash))) return {};
+        const std::string_view part = left.substr(0, slash);
+        if (leads_elsewhere(part)) return {};
+        if (part.size() != id.path.size() && (part.find(".bin") != part.npos || part.ends_with(".tmp"))) return {};
         if (slash == std::string_view::npos) break;
         left.remove_prefix(slash + 1);
     }

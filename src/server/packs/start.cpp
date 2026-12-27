@@ -369,7 +369,8 @@ namespace {
 // packs have brought into this world and that are there no more. False, with `err`.
 bool lay_dimensions_of(const KeptNumbers& kept, Once& made, std::string& err) {
     const auto its = std::ranges::find(kept.of, proto::reg::dimension::kKey, &KeptNumbers::Of::registry);
-    const std::span<const std::string> names = its != kept.of.end() ? std::span<const std::string>(its->names) : std::span<const std::string>();
+    const std::span<const std::string> names =
+        its != kept.of.end() ? std::span<const std::string>(its->names) : std::span<const std::string>();
     if (LIKELY(!made.dimensions && names.empty())) return true;
     const std::span<const DimensionRow> rows = dimensions_of(made);
     if (lay_dimensions({rows.begin(), rows.end()}, names, made.rows, err)) return true;

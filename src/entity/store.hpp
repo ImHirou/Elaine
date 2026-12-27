@@ -73,7 +73,7 @@ inline constexpr u32 kNone = ~0u;
 // whatever the dimension.
 using Handle = u64;
 inline constexpr u32 kSlotBits = 24, kGenBits = 32, kDimensionBits = 8;
-inline constexpr u32 kDimensions = 1u << kDimensionBits;    // what those bits can name (server/dimensions.hpp: how many there are)
+inline constexpr u32 kDimensions = 1u << kDimensionBits;  // what those bits can name (server/dimensions.hpp: how many there are)
 inline constexpr u32 kMaxEntities = (1u << kSlotBits) - 1;  // also the mask of a handle's slot
 static_assert(kSlotBits + kGenBits + kDimensionBits == 64);
 static_assert(UuidIndex::kSlotBits == kSlotBits && UuidIndex::kNoSlot == kNone);

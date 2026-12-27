@@ -155,8 +155,8 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     proto::Reader r(bytes);
     const u8 version = r.u8v();
     if (version < 1 || version > record::kPlayerVersion) return false;
-    // (Before there was more than one: the overworld. One that the world knows nothing of is none, as one that is gone: it comes to
-    // the world's spawn - Game::begin_at_spawn.)
+    // (Before there was more than one: the overworld. One that the world knows nothing of is none, as one that is gone: it comes
+    // to the world's spawn - Game::begin_at_spawn.)
     out.dimension = version >= 12 ? static_cast<u8>(dimension_from_file(r.u8v())) : 0;
     const u8 flags = r.u8v();
     if (flags & ~(record::kPlayerOnGround | record::kPlayerFlying | (version >= 14 ? record::kPlayerGlides : 0))) return false;

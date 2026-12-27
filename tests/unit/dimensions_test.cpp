@@ -120,6 +120,13 @@ TEST(Dimensions, WhatTheTableRefuses) {
     };
     for (const char* name : {"a:../../etc", "a:x/../y", "a:", "a:x//y", "a:/x", "a:x/", ".:x", "a:."})
         EXPECT_NE(why(with({name}), {name}).find("there is no folder of that name"), std::string::npos) << name;
+    // (What lies beside the folder of a:x's own, a region's file or one that is being written, and what no system has a name
+    // for.)
+    for (const std::string& name : {std::string("a:x/r.0.0.bin"), std::string("a:x/poi.bin.12.tmp"), "a:" + std::string(201, 'x'),
+                                    "a:" + std::string(1000, '/')})
+        EXPECT_NE(why(with({name}), {name}).find("there is no folder of that name"), std::string::npos) << name;
+    for (const std::string& name : {std::string("a:x.bin"), "a:" + std::string(200, 'x'), std::string("a:x/y.z")})
+        EXPECT_EQ(why(with({name}), {name}), "none") << name;
     // (One that is gone as well: its folder is looked for as soon as its pack is back.)
     EXPECT_NE(why(with({}), {"a:../x"}).find("cannot be called"), std::string::npos);
     std::vector<std::string> many;

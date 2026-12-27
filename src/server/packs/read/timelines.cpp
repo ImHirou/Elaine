@@ -230,8 +230,8 @@ bool read_timeline(const Reading& r, const Element& e, std::string& why, Timelin
 }
 
 // DimensionType.DIRECT_CODEC. `row` has what one is that the program knows, or an overworld's.
-bool read_type(const Reading& r, const Element& e, std::string& why, const std::vector<TimelineTracks>& timelines,
-               dim::Type& row, sp::MonsterLight& light, int& clock, Environment::Type& out,
+bool read_type(const Reading& r, const Element& e, std::string& why, const std::vector<TimelineTracks>& timelines, dim::Type& row,
+               sp::MonsterLight& light, int& clock, Environment::Type& out,
                const std::function<void(const std::string&)>& left_out) {
     Record in(r, e, why);
     row.fixed_time = in.flag_or("has_fixed_time", false);

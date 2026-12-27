@@ -162,7 +162,7 @@ struct MapData {
     // While a map lies on the ground, or is on a cursor, nobody looks: who is the first to take it again is on it as it was.
     struct Absent {
         static constexpr u32 kOnItsWay = 1u << 31;  // (no dimension's: kMostDimensions)
-        static constexpr u64 kWait = 100;  // (loops: a word takes two or three)
+        static constexpr u64 kWait = 100;           // (loops: a word takes two or three)
         u64 key = 0, life = 0;
         // Where it carries the map: a bit for each dimension whose game says so - two for a loop or so, of one who goes from
         // the one to the other, for what they say comes in no order - or kOnItsWay, to where nobody has said so yet: it is
@@ -340,10 +340,11 @@ struct MapThrottle {
 };
 
 // A map's file (<world>/maps/<number>.bin): its version; where its middle is (i32 x 2); its scale; its flags; the
-// dimension it shows, by its number in a file (dimension_in_file; not in version 1: the overworld) - and its colours, of a map that has any (since version 3;
-// since version 4 a flag says so) - and, since version 4, the frames it hangs in, of one that hangs in any (a flag says so, too):
-// how many (u32), and of each i32 x 4 (MapData::Frame) - and its banners, of one that has any: how many (u32), and of each its
-// place (i32 x 3), its colour (u8), what its name is known by (u64), and the name behind its length (u32).
+// dimension it shows, by its number in a file (dimension_in_file; not in version 1: the overworld) - and its colours, of a map
+// that has any (since version 3; since version 4 a flag says so) - and, since version 4, the frames it hangs in, of one that
+// hangs in any (a flag says so, too): how many (u32), and of each i32 x 4 (MapData::Frame) - and its banners, of one that has
+// any: how many (u32), and of each its place (i32 x 3), its colour (u8), what its name is known by (u64), and the name behind its
+// length (u32).
 inline constexpr usize kMapHead = 12, kMapFileSize = kMapHead + MapColors::kCount;
 inline constexpr usize kFrameBytes = 4 * 4, kBannerBytes = 4 * 3 + 1 + 8 + 4;
 inline constexpr usize kLargestMapFile = kMapFileSize + 4 + (MapData::kMostTracked + 1) * kFrameBytes + 4 +
