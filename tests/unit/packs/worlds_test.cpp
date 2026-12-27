@@ -629,6 +629,22 @@ TEST_F(PackWorlds, ALevelTypeIsAnyPreset) {
         EXPECT_EQ(kDimensions[0].generator, DimensionRow::kNoise);
     }
     takes_out("a"), again();
+    // The jar's others: what makes amplified ground is no more than a chunk may cost; and a world of every state is none here.
+    for (const char* type : {"minecraft:amplified", "minecraft:single_biome_surface"}) {
+        s.level_type = type;
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << type << ": " << err;
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kNoise) << type;
+        EXPECT_EQ(kDimensions[2].generator, DimensionRow::kOwn) << type;
+        EXPECT_EQ(wg::kPresets[0].biome_source == wg::BiomeSource::kFixed, s.level_type.ends_with("surface")) << type;
+        again();
+    }
+    {
+        s.level_type = "minecraft:debug_all_block_states";
+        WorldInfo world;
+        EXPECT_FALSE(starts(world));
+        EXPECT_NE(err.find("no world whose overworld is minecraft:debug"), std::string::npos) << err;
+    }
 
     // A pack's: with a dimension of its own, without an end, and its nether is not the jar's.
     const std::string preset = R"({"dimensions":{"overworld":)" + flat("overworld", kLayers) + R"(,"x:moon":)" +
