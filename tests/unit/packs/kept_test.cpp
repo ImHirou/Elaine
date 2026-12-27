@@ -570,7 +570,7 @@ TEST_F(PackLeaves, AStructureHasANumberBeyondAByte) {
     };
     Bytes file;
     {
-        const auto all = run({"a", "b", "many"});
+        const auto all = run_all({"a", "b", "many"});
         ASSERT_TRUE(reg::worldgen_structure::has(kFar));
         world::Chunk c;
         c.x = 3, c.z = -7, c.sections_count = 24, c.light_count = 26;
@@ -584,13 +584,13 @@ TEST_F(PackLeaves, AStructureHasANumberBeyondAByte) {
     }
     {
         // The first is gone: each of the others is one less here, and has the number it was given in the file.
-        const auto rest = run({"b", "many"});
+        const auto rest = run_all({"b", "many"});
         const ReadChunk r(file);
         ASSERT_TRUE(r.ok) << r.err;
         ASSERT_EQ(held(r).size(), 3u);
         EXPECT_EQ(held(r)[1].structure(), kFar - 1);
         const Bytes written = chunk_bytes(const_cast<world::Chunk&>(r.chunk()));
-        const auto all = run({"a", "b", "many"});
+        const auto all = run_all({"a", "b", "many"});
         const ReadChunk back(written);
         ASSERT_TRUE(back.ok) << back.err;
         EXPECT_EQ(held(back), boxes);
