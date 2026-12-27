@@ -435,6 +435,16 @@ Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool fo
         }
         if (about != 0) acting = about;
     }
+    if (UNLIKELY(packs_->typed != nullptr) && waits) {
+        std::vector<u32> here;
+        for (usize i = 0; i < selectors.size(); ++i) {
+            const LineSelector& s = selectors[i];
+            if (!s.sel->by_name && !s.sel->by_uuid) continue;
+            if (!deed.named) select(*s.sel, source, s.players_only, here);
+            if ((deed.named ? named[i].all.empty() : here.empty()) && Packs::waits_for(*this, *s.sel)) return {};
+        }
+    }
+    packs_->typed = nullptr;
     const auto not_there = [&] { return no("That dimension does not tick: no command is run there"); };
     const auto done_in = [&](u32 d) {
         bool there = true;

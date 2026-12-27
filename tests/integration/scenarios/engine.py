@@ -597,6 +597,46 @@ def engine_what_a_command_begins_elsewhere_is_of_the_same_run():
 
 
 @test()
+def engine_a_typed_line_waits_for_who_is_on_the_way(srv: Server):
+    """Whoever is online is in PlayerList and in a level at every moment in vanilla. Here who goes through a portal is in no dimension until its other side is made, which is a worker's. A line that is typed
+    and names them waits for that, with what the same one types behind it: each is answered in the order they were typed, with what it did, and never that there is no such player. (Two lines in each of the
+    loops in which it happens, six times over: one of them comes at that moment.)"""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for c in (a, b):
+        c.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    for turn in range(6):
+        at = 1000 * (turn + 1)
+        b.order = []
+        a.send("chat_command", mc.mc_str(f"execute in minecraft:overworld run tp Bob {at}.5 -60 4.5"))
+        if turn:
+            crossed(b, said=False)
+            b.send("player_loaded")
+        else:
+            collect(b, teleports=[])
+        b.sync_chunks(2, (at >> 4, 0))
+        b.send("move_player_status_only", b"\x01")
+        pass_ticks((a, b), lambda _: True)
+        b.order, mark = [], len(a.chat)
+        lines = [f"execute in minecraft:overworld run setblock {at} -60 4 nether_portal"]
+        for n in range(6):
+            lines += [("give Bob stone 1", "effect give Bob speed 5", "execute at Bob run experience query Bob levels")[n % 3], "difficulty"]
+        for n in range(0, len(lines), 2):
+            a.send_together(*(("chat_command", mc.mc_str(line)) for line in lines[n:n + 2]))
+            pass_ticks((a,), lambda _: True)
+        crossed(b, said=False)
+        b.send("player_loaded")
+        heard = lambda: [m.get("translate") or m["extra"][0]["translate"] for m in a.said(mark)]  # noqa: E731
+        pass_ticks((a, b), lambda _: heard().count("commands.difficulty.query") == 6, ticks=400)
+        keys = heard()
+        kinds = ["commands.give.success.single", "commands.effect.give.success.single", "commands.experience.query.levels"]
+        assert keys == ["commands.setblock.success"] + [k for n in range(6) for k in (kinds[n % 3], "commands.difficulty.query")], (turn, keys)
+
+
+@test()
 def engine_a_function_that_never_ends_is_ended(srv: Server):
     """max_command_sequence_length: so many commands, stages and calls, and all of the run is over with nobody told; the server goes on."""
     a = _engine_functions(srv, {"ever": [ENGINE_ADDS + "1", "function e:ever"], "grows": ["execute as @e[tag=three] run function e:grows", ENGINE_ADDS + "1"], "ten": [ENGINE_ADDS + "1"] * 10})

@@ -34,6 +34,11 @@ struct Game::Packs {
     // that is no player and not the console: never.) Its whole order is run_lines'.
     static bool waits(Game& g, const cmd::Source& source, std::string_view line);
     static void run_lines(Game& g);  // those that waited, once a loop
+    // A line that somebody types, by whichever way: run - or it waits (waits_for), and true. (`since_ms`: when it was typed.)
+    static bool run_typed(Game& g, const cmd::Source& source, std::string_view line, u64 since_ms, usize place = ~usize{0});
+    // The line that is typed names somebody by that selector whom no dimension has. Are they on the way between two? Then it
+    // waits for them, nothing of it is done, and nobody is told anything yet.
+    static bool waits_for(Game& g, const cmd::Selector& sel);
     // The server stops: those that wait still, for whoever sees to a game's last lines (Game::run_last_lines).
     static std::vector<std::pair<cmd::Source, std::string>> take_lines(Game& g);
     // A player leaves for another dimension, and is there: what it typed and waits goes along.
@@ -78,6 +83,16 @@ struct Game::Packs {
         u32 reading = 0;  // it waits for this one alone, which reads what it wants (reads_first; Asked::id)
     };
 
+    // The line that is typed, until its command is run or a function called: from there on others are.
+    struct Typed {
+        const cmd::Source* source;
+        std::string_view line;
+        u64 since_ms;
+        usize place;  // among `lines`, where it waits again
+    };
+    const Typed* typed = nullptr;
+    bool put_off = false;  // it waits (again)
+
     std::shared_ptr<const packs::Repository> repository;  // never null
     std::vector<Asked> asked;
     std::deque<Line> lines;
@@ -92,6 +107,7 @@ struct Game::Packs {
     static constexpr usize kMostAsked = 32;
     static constexpr usize kMostWaiting = 32, kMostOfConsole = 1000;  // lines of one player, and of the console
     static constexpr u64 kMostWaitMs = 2000;                          // of a line that is not about packs
+    static constexpr u64 kMostOnTheWayMs = 10'000;                    // ...of one that names somebody who is on the way
     static constexpr u32 kToldALoop = 2;                              // players
 
     // The hub has as much of this game's to do as it is given: what is asked now is not done, and the source told so. (A function

@@ -557,7 +557,7 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
         system_message(pi, tr("chat.disabled.invalid_command_signature").color(Color::kRed));
         may = false;
     }
-    if (may && !Packs::waits(*this, source, line)) run_command(source, line);
+    if (may && !Packs::waits(*this, source, line)) Packs::run_typed(*this, source, line, tick_ms_);
     // The command may have removed players - this one among them.
     pi = ents_.resolve(who);
     if (pi < players_.size()) detect_spam(pi, false);
@@ -577,7 +577,7 @@ void Game::run_console() {
         std::string_view command = line.line;
         if (command.starts_with('/')) command.remove_prefix(1);  // Commands.trimOptionalPrefix
         const cmd::Source source = console_source(line);
-        if (!Packs::waits(*this, source, command)) run_command(source, command);
+        if (!Packs::waits(*this, source, command)) Packs::run_typed(*this, source, command, tick_ms_);
         line.listener.reset();  // (it is not told later than its line is done, for the lines behind it)
     }
 }

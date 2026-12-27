@@ -16,6 +16,7 @@
 #include "server/dimensions.hpp"
 #include "server/items/loot_level.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -315,6 +316,12 @@ bool Game::Run::stage_of(const KeptLines::Line& line, u32 stage, std::vector<Run
                 related(static_cast<cmd::Relation>(part.which), who, found_);
             else
                 whom(part.v[0]->selector, who, most, found_);
+            // (Nothing has been done yet by a line that has only asked - `summon` in front of it has.)
+            if (UNLIKELY(found_.empty() && g.packs_->typed != nullptr) && part.stage != Stage::kOn &&
+                std::none_of(line->parts.begin(), line->parts.begin() + stage,
+                             [](const KeptLine::Part& p) { return p.stage == Stage::kSummon; }) &&
+                Packs::waits_for(g, part.v[0]->selector))
+                return false;
             const bool eyes = part.stage == Stage::kFacingEntity && part.v[1]->flag;
             bool each = found_.size() == who.size();  // of every one of them one: they are changed where they stand
             for (u32 k = 0; k < found_.size() && each; ++k) each = found_[k].of == k;
