@@ -1806,6 +1806,14 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         for (u32 side = 0; side < 2; ++side)  // "if (!getShoulderEntityLeft().isEmpty())" (its first byte is that of a compound)
             if (const std::vector<u8>& who = p.shoulders[side].tag; UNLIKELY(!who.empty()))
                 w.put_raw(kShoulders[side], nbt::kCompound, {who.data() + 1, who.size() - 1});
+        if (p.has_death_pos) {  // Player: "lastDeathLocation.ifPresent(pos -> output.store("LastDeathLocation", GlobalPos.CODEC,
+                                // pos))"
+            w.begin_compound("LastDeathLocation");
+            w.put_string("dimension", kDimensions[p.death_dimension].name);
+            const i32 pos[3] = {p.death_pos.x, p.death_pos.y, p.death_pos.z};
+            w.put_int_array("pos", pos);
+            w.end_compound();
+        }
         if (p.respawn.set) {  // ServerPlayer.RespawnConfig.CODEC: LevelData.RespawnData's entries, and `forced` when it is
             w.begin_compound("respawn");
             w.put_string("dimension", kDimensions[p.respawn.dimension].name);

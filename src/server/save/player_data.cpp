@@ -24,6 +24,12 @@ bool can_fly(const PlayerData::Pearl& pearl) {
     return can;
 }
 
+// Where a player stood: nowhere farther out than one can be.
+bool inside(const proto::BlockPos& at) {
+    constexpr i32 kFar = static_cast<i32>(kMaxHorizontal), kDeep = static_cast<i32>(kMaxVertical);
+    return at.x >= -kFar - 1 && at.x <= kFar && at.z >= -kFar - 1 && at.z <= kFar && at.y >= -kDeep - 1 && at.y <= kDeep;
+}
+
 }  // namespace
 
 // Whatever is written here read_player has to take: a file it refuses is a player who has lost everything. What may be more than
@@ -148,6 +154,12 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
                                          (icon.has_color ? record::kPlayerIconColor : 0)));
     if (!icon.style.empty()) p = proto::put_str(p, icon.style);
     if (icon.has_color) p = proto::put_be32(p, static_cast<u32>(icon.color));
+    out.commit(p);
+    p = proto::put_u8(out.reserve(2 + 3 * 4), d.died ? 1 : 0);
+    if (d.died) {
+        p = proto::put_u8(p, dimension_in_file(d.death_dimension));
+        for (const i32 v : {d.death_at.x, d.death_at.y, d.death_at.z}) p = proto::put_be32(p, static_cast<u32>(v));
+    }
     out.commit(p);
 }
 
@@ -355,10 +367,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         out.has_raid_omen_at = has != 0;
         if (has)
             for (i32* v : {&out.raid_omen_at.x, &out.raid_omen_at.y, &out.raid_omen_at.z}) *v = static_cast<i32>(r.be32());
-        // Where a player stood: nowhere farther out than one can be.
-        constexpr i32 kFar = static_cast<i32>(kMaxHorizontal), kDeep = static_cast<i32>(kMaxVertical);
-        const proto::BlockPos at = out.raid_omen_at;
-        if (at.x < -kFar - 1 || at.x > kFar || at.z < -kFar - 1 || at.z > kFar || at.y < -kDeep - 1 || at.y > kDeep) return false;
+        if (!inside(out.raid_omen_at)) return false;
     }
     for (std::vector<u8>& who : out.shoulders) who.clear();
     if (version >= 17) {
@@ -436,6 +445,18 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         }
         out.icon.has_color = (has & record::kPlayerIconColor) != 0;
         if (out.icon.has_color) out.icon.color = static_cast<i32>(r.be32());
+    }
+    out.died = false, out.death_dimension = 0, out.death_at = {};
+    if (version >= 22) {
+        const u8 has = r.u8v();
+        if (has > 1) return false;
+        if (has) {
+            const u32 in = dimension_from_file(r.u8v());
+            for (i32* v : {&out.death_at.x, &out.death_at.y, &out.death_at.z}) *v = static_cast<i32>(r.be32());
+            if (!inside(out.death_at)) return false;
+            out.died = in != kNoDimension;
+            out.death_dimension = out.died ? static_cast<u8>(in) : u8{0};
+        }
     }
     return r.done();
 }

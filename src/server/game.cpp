@@ -1469,6 +1469,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             if (UNLIKELY(!saved->shoulders[side].empty())) put_on_shoulder(pi, side, std::move(saved->shoulders[side]));
         // What it did (server/records/records.hpp). One of the three that cannot be read is begun anew, and the others stay.
         const auto keep = [&](auto& into, std::span<const u8> bytes, const char* what) {
+        p.has_death_pos = saved->died, p.death_dimension = saved->death_dimension,
+        p.death_pos = saved->death_at;  // LastDeathLocation
             if (bytes.empty() || into.load(bytes)) return;
             LOG_ERROR("the %s of %s cannot be read: they begin anew", what, p.name.c_str());
             into = {};
@@ -1573,6 +1575,9 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
 
     ents_.set_shared_flag(pi, entity::shared_flag::kInvisible, p.spectator());  // updateInvisibilityStatus
     if (p.spectator()) ents_.flags[pi] |= entity::flag::kSpectator;
+    login.has_death = p.has_death_pos;
+    login.death_dimension = kDimensions[p.death_dimension].name;
+    login.death_pos = p.death_pos;
     send(pi, cb::PlayerAbilities{p.abilities().flags});
     send(pi, cb::SetHeldSlot{p.menu.inv.selected});
     // What a client's screens ask about recipes: which items a furnace takes (the shift-click
@@ -2121,6 +2126,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.since_rest = std::max(p.records.stats.get(stat::gen::kTimeSinceRest), 0);  // (its statistics have it too)
     // (What the options leave out goes back as it was read: nothing, of a player whose file had none of it.)
     const auto keep = [&](std::vector<u8>& into, const auto& of, bool has, std::vector<u8> Records::Kept::* as_read) {
+    d.died = p.has_death_pos, d.death_dimension = p.death_dimension, d.death_at = p.death_pos;
         if (UNLIKELY(!has)) {
             if (p.records.kept) into = p.records.kept.get()->*as_read;
             return;
