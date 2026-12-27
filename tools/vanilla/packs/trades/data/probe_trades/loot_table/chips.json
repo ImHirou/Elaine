@@ -6,12 +6,10 @@
         {
           "type": "item",
           "name": "stick",
-          "functions": [
-            {
-              "function": "set_count",
-              "count": 2
-            }
-          ]
+          "modifier": {
+            "type": "set_count",
+            "count": 2
+          }
         }
       ]
     }

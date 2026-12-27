@@ -157,8 +157,10 @@ bool Game::transform_by_rows(u32 transformer, BlockState old, BlockPos pos, u32 
 bool Game::transform_by_packs(const packs::BlockTransformers& all, u32 transformer, BlockPos pos, u32 face, Transformed& out) {
     // What these cost above a look at a block (StateLevel::left). Whether a place is free is asked of everybody near it, and of
     // all the lit TNT and the falling blocks of the dimension.
-    static constexpr i64 kSurvives = 4, kBiome = 4, kUnobstructed = 4;
-    static constexpr u32 kLookedAUnit = 4;
+    // (Measured 2026-12-27, a click a tick on a busy machine: 21 ns for each that is looked at, 300 for a biome and for a place
+    // that nobody is near, 120 for whether a cactus lives. Paid as one question each, a thousand TNT made it ticks of 340 ms.)
+    static constexpr i64 kSurvives = 4, kBiome = 8, kUnobstructed = 8;
+    static constexpr u32 kLookedAUnit = 2;
     struct Here final : packs::StateLevel {
         explicit Here(Game& game) : g(game) {
             min_y = g.world_.min_y(), height = static_cast<i32>(g.world_.sections() * 16), sea_level = g.sea_level_;

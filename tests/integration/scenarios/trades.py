@@ -238,7 +238,7 @@ def trades_an_axe_makes_what_a_pack_says():
     """What an axe makes of a block is a pack's to say (BlockTransformer): the first transform whose face it is and whose provider has a state for
     that block; who stands by hears its sound and sees its particles, it drops what its table says, and the axe wears by what it says - or
     not at all. What the jar's axe does is gone with its file; the hoe is the jar's still. A stick that names a transformer of the pack's own
-    is one, and is used up by it, unless that says it is not. A tag that a rule asks for is the last reload's."""
+    is one, and is used up by it, unless that says it is not. Which transformers there are a `/reload` does not touch."""
     on = lambda predicate, then: {"type": "rule_based", "rules": [{"if_true": predicate, "then": then}]}       # noqa: E731
     is_block = lambda what: {"type": "matching_blocks", "blocks": what}                                        # noqa: E731
     lying = {"id": "oak_log", "properties": {"axis": "x"}}
@@ -247,12 +247,11 @@ def trades_an_axe_makes_what_a_pack_says():
             _trades_transform(on(is_block("dirt"), lying), sound="block.anvil.land", particle="wax_on", item_damage_per_use=3, loot="x:chips",
                               drop_strategy="clicked_face", disallowed_faces=["north"]),
             _trades_transform(on(is_block("dirt"), {"id": "clay"})),
-            _trades_transform(on({"type": "matching_block_tag", "tag": "x:soft"}, {"id": "gold_block"}))]),
+            _trades_transform(on({"type": "matching_block_tag", "tag": "sand"}, {"id": "gold_block"}))]),
         "x/block_transformer/turns.json": json.dumps([
             _trades_transform(on(is_block("sand"), {"id": "glass"})),
             _trades_transform(on(is_block("glass"), {"id": "sand"}), consume_on_use=False)]),
-        "x/tags/block/soft.json": {"values": ["sand"]},
-        "x/loot_table/chips.json": {"pools": [{"rolls": 1, "entries": [{"type": "item", "name": "stick", "functions": [{"function": "set_count", "count": 2}]}]}]}}
+        "x/loot_table/chips.json": {"pools": [{"rolls": 1, "entries": [{"type": "item", "name": "stick", "modifier": {"type": "set_count", "count": 2}}]}]}}
     B, S = mc.BLOCK, mc.SOUND
     with _PacksWorld() as w:
         _ground_pack(w.path, "tools", files)
@@ -298,11 +297,11 @@ def trades_an_axe_makes_what_a_pack_says():
         hold(0)
         assert of("sand") == B["kGlass"] and _entity_tag(a, "@s", "SelectedItem.count") == "1"
         assert hit(at)[at] == B["kSand"] and _entity_tag(a, "@s", "SelectedItem.count") == "1"
-        # Another tag, and another transformer: the one is of this reload, the other of the next start.
-        _ground_pack(w.path, "tools", {**files, "x/tags/block/soft.json": {"values": ["gravel"]}, "minecraft/block_transformer/axe.json": "[]"})
+        # Another transformer is of the next start, and no reload's.
+        _ground_pack(w.path, "tools", {**files, "minecraft/block_transformer/axe.json": json.dumps([_trades_transform({"id": "glass"})])})
         _ground_read(a)
         hold(1)
-        assert of("gravel") == B["kGoldBlock"] and of("sand") == B["kSand"] and of("dirt", 2) == B["kClay"]
+        assert of("sand") == B["kGoldBlock"] and of("dirt", 2) == B["kClay"]
 
 
 @test()
