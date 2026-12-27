@@ -584,8 +584,8 @@ void Game::pop_furnace_experience(Furnace& f, double x, double y, double z, std:
     std::vector<Owed> owed;
     for (const nbt::Tag e : used.entries()) {
         const std::string id = nbt::to_utf8(e.name());
-        const float experience = item::cooking_experience(id);
-        if (!e.numeric() || experience < 0.0f) continue;
+        float experience = 0.0f;
+        if (!e.numeric() || !item::cooking_experience(id, experience)) continue;
         owed.push_back({e.as_int(), experience});
         if (recipes) recipes->push_back(find_recipe(id));
     }

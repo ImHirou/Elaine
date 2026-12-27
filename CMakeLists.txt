@@ -503,6 +503,7 @@ add_library(core STATIC
   src/item/dialog.cpp
   src/item/stack.cpp
   src/item/recipes.cpp
+  src/item/recipe_tables.cpp
   src/item/tool.cpp
   src/item/food.cpp
   src/item/combat.cpp

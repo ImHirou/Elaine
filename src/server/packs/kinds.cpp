@@ -32,7 +32,7 @@ constexpr Kind kKinds[] = {
     {"item_modifier", kJson, When::kReload, &read_loot},
     {"slot_source", kJson, When::kReload, &read_loot},
     {"advancement", kJson, When::kReload},
-    {"recipe", kJson, When::kReload},
+    {"recipe", kJson, When::kReload, &read_recipes},
     {"structure", ".nbt", When::kReload, &read_templates},  // (listed: each is read when it is first asked for)
     {"function", ".mcfunction", When::kReload, &read_functions},
     // RegistryDataLoader.WORLD_REGISTRIES, in its order

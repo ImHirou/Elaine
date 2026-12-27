@@ -3547,6 +3547,12 @@ class Game {
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
     BookFrames book_frames_;        // what several players are told of their books, made once
+    // The library has other recipes than `was`: whatever this game has of their numbers - its players' books, what made the
+    // result that lies in a menu - goes along, and what is told of them is made anew. ...and of one who comes from a game that
+    // had them.
+    void follow_recipes(const std::shared_ptr<const item::Recipes>& was);
+    void follow_recipes(Player& p);
+    void frame_recipes();  // recipes_frame_
     // Whatever makes something by a recipe asks may_make before and says recipe_used behind (RecipeCraftingHolder); a menu does
     // by way of its MenuWorld, and of Effect::kRecipeUsed.
     bool may_make(u32 pi, RecipeNumber recipe) const;

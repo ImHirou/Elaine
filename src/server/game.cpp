@@ -345,12 +345,21 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     for (auto& r : reactors_) slot_to_player_.emplace_back(r->max_conns(), kNone);
     touched_.assign(reactors_.size(), 0);
     carry_.resize(reactors_.size());
-    // The same for every client: the recipe property sets (mcgen), framed once.
-    frame_raw(recipes_frame_, s.compression_threshold, {gen::kUpdateRecipesBlob, sizeof gen::kUpdateRecipesBlob});
     init_titles();
     init_commands();
     run_ = std::make_unique<Run>(*this);
     Packs::begin(*this);
+}
+
+// update_recipes - the property sets and what a stonecutter cuts -: the same for every client, framed once for each lot of
+// recipes.
+void Game::frame_recipes() {
+    const std::span<const u8> told = item::recipes_told();
+    recipes_frame_.clear();
+    [[maybe_unused]] const bool framed =
+        frame_raw(recipes_frame_, s_.compression_threshold,
+                  told.empty() ? std::span<const u8>{gen::kUpdateRecipesBlob, sizeof gen::kUpdateRecipesBlob} : told);
+    DCHECK(framed);  // (the packs' reader takes no more of it than a frame holds)
 }
 
 Game::~Game() {
@@ -1323,6 +1332,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     const u32 ri = t.conn.reactor, seat = t.seat;
     Player made;
     if (UNLIKELY(!has_.advancements)) made.records.advancements = Advancements::none();
+    made.records.recipes.begin(library_->recipes);
     made.reactor = ri;
     made.slot = t.conn.slot;
     made.gen = t.conn.gen;
@@ -1402,6 +1412,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             p.records.stats.set(stat::gen::kTimeSinceRest, saved->since_rest);
         if (LIKELY(has_.advancements)) keep(p.records.advancements, saved->advancements, "advancements");
         if (LIKELY(has_.recipe_book)) keep(p.records.recipes, saved->recipes, "known recipes");
+        if (UNLIKELY(p.records.recipes.of() != library_->recipes)) p.records.recipes.begin(library_->recipes);  // (begun anew)
         if (UNLIKELY(!has_.statistics || !has_.advancements || !has_.recipe_book || !has_.hunger)) {
             p.records.kept = std::make_unique<Records::Kept>();
             Records::Kept& as_read = *p.records.kept;

@@ -196,7 +196,7 @@ def packs_reload_reads_them_anew_and_a_line_behind_it_knows_them(srv: Server):
 
 @test()
 def packs_reload_tells_nobody_what_he_has(srv: Server):
-    """Vanilla tells every client all its tags, recipes and advancements with every reload. None of that comes from a pack here yet, so it is what each
+    """Vanilla tells every client all its tags, recipes and advancements with every reload. Of a pack that says nothing of them they are what each
     has: nothing of it is sent - and a client has all of it still."""
     a = _packs_op(srv)
     b = srv.client()
@@ -594,12 +594,12 @@ def packs_that_hold_what_is_not_read_are_named():
     """A kind that this server does not read yet is counted in the log, those a world is made of before the world is opened; what it does read
     of such a pack is there."""
     with _PacksWorld() as w:
-        _packs_write(w.path, "p", {"x/recipe/a.json": "{}", "x/recipe/deep/b.json": "{}", "x/tags/block/c.json": [], "x/worldgen/biome/d.json": "{}",
+        _packs_write(w.path, "p", {"x/tags/item/a.json": [], "x/tags/item/deep/b.json": [], "x/tags/block/c.json": [], "x/worldgen/biome/d.json": "{}",
                                    "x/anything/e.json": "{}", "x/function/f.mcfunction": []})
         a = _packs_op(w.start())
         log = w.srv.read_log()
         says = "The data pack file/p holds what this server does not read yet: "
-        once, anew = says + "1 of worldgen/biome\n", says + "2 of recipe, 1 of tags/block\n"
+        once, anew = says + "1 of worldgen/biome\n", says + "1 of tags/block, 2 of tags/item\n"
         assert once in log and anew in log and log.index(once) < log.index(": a new flat world") < log.index(anew), log
         assert said_one(a, "schedule function x:f 1000")["translate"] == "commands.schedule.created.function"
 
