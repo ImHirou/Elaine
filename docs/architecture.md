@@ -608,7 +608,6 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
   `READ_COPIES`, `Game::block_entity_component`.)
 - The puff a silverfish comes out in (`Mob.spawnAnim`, an entity event) is not sent: nobody has
   been shown the silverfish when it would go.
-- `EnchantmentHelper.onHitBlock` (channeling on a lightning rod, in a thunderstorm) is not there.
 - A `player_action` with a negative sequence is passed over; vanilla acts on it first and then
   throws.
 
@@ -5546,7 +5545,7 @@ Roughly in dependency order:
 5. (Encryption is off the tick thread: "Reactor". What a crowd of 500 in online mode costs with it is still to be measured.)
 6. (Items are done: a stack says of itself what it does.)
 7. (Blocks are done: `docs/blocks-roadmap.md`.)
-8. (Commands are done.) **Data packs**: tags of anything but functions, what an enchantment of a pack does, damage types, clocks and
-   timelines, and what a world is made of - biomes, features, structures, noise, dimensions (`docs/data-packs-design.md` has the packages,
-   `docs/conventions/data-packs.md` what is read).
+8. (Commands are done.) **Data packs**: tags of anything but functions, clocks and timelines, and what a world is made of -
+   biomes, features, structures, noise, dimensions (`docs/data-packs-design.md` has the packages, `docs/conventions/data-packs.md`
+   what is read).
 9. Plugins (WebAssembly).

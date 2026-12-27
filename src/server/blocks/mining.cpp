@@ -521,6 +521,7 @@ void Game::show_worn() {
         tracker_.show_equipment(row, now, out_.data());
     }
     worn_pending_.clear();
+    boots_left_.clear();  // (each of them was among these, or is no more)
 }
 
 // Block.playerDestroy: the block drops what its table gave this tool (mined_: Block.dropResources,

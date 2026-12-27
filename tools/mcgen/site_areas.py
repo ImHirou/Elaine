@@ -278,7 +278,7 @@ def unfinished_items(game: dict, placeable: dict[str, bool], components) -> list
 AREAS: list = [
     ("datapacks", "Data packs",
      "Put a folder or a .zip into the world's datapacks/: what it says takes the place of the game's own, as on a vanilla server. Most of what "
-     "packs hold is read; tags, what an enchantment does and everything a world is made of are still to come. What a pack holds that is not read yet "
+     "packs hold is read; tags and everything a world is made of are still to come. What a pack holds that is not read yet "
      "is named in the log as the server starts.",
      [("With every /reload", [
          ("Folders and .zips, their order, overlays and filters", "done", ""),
@@ -300,8 +300,8 @@ AREAS: list = [
          ("Armor trims, banner and pot patterns", "done", ""),
          ("Dialogs and chat types", "done", ""),
          ("Tests for /test", "done", ""),
-         ("Enchantments", "part", "They are there by name, level and cost and can be given by a command, and do nothing yet."),
-         ("Damage types", "todo", "Only the game's own are there."),
+         ("Enchantments", "done", ""),
+         ("Damage types", "done", ""),
          ("Clocks and timelines", "todo", "Only the game's own are there."),
      ]), ("The world", [
          ("Biomes", "todo", "Worlds are made of the game's own."),
@@ -353,6 +353,8 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-27", "Data packs", "Enchantments of data packs do what they say: what a hit is worth and what comes of it, what happens where their wearer "
+     "goes, explosions, functions - and damage types of a pack's own.", "area.html?a=datapacks"),
     ("2026-12-27", "Data packs", "Data packs bring advancements of their own: new tabs, toasts and rewards - and all the packs that use one to run a "
      "function when something happens.", "area.html?a=datapacks"),
     ("2026-12-27", "Data packs", "Data packs add, change and take away recipes - crafting, smelting, stonecutting, smithing and brewing -, and after a "
