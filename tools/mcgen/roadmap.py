@@ -287,8 +287,8 @@ def roadmap_html(road: dict) -> str:
     put(3, "</ul>")
     put(2, "</div>")
     put(2, '<div class="grid">')
-    for cls, head, note, rows in (("c1", "Done", "What vanilla has was compared with a vanilla server before it was called done - but RCON and "
-                                   "signed chat: those, and proxies, only our own tests have spoken to yet.",
+    for cls, head, note, rows in (("c1", "Done", "What vanilla has was compared with a vanilla server before it was called done - but RCON: that, "
+                                   "and proxies, only our own tests have spoken to yet.",
                                    [(title, "") for title in road["done"]]),
                                   ("c3", "Next", "Decided, and up after what is being done.", road["next"]),
                                   ("c3", "Later", "", road["later"])):
