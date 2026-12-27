@@ -9,10 +9,14 @@
 #include <string_view>
 #include <vector>
 
+#include "proto/gen/current.hpp"
 #include "server/dimensions.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/record.hpp"
 #include "world/generator.hpp"
+
+#include PROTO_GEN_DIMENSION_TYPES_HPP
+#include PROTO_GEN_WORLDGEN_HPP
 
 namespace server::packs {
 

@@ -617,8 +617,12 @@ bool heights_hold(WorldInfo& out, std::string& err) {
     for (u32 d = static_cast<u32>(std::size(kOwnDimensions)); d < dimension_count(); ++d) {
         const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
         KeptDimension& was = out.kept.of(d);
-        if (was.height == 0) was.min_y = type.min_y, was.height = type.height;
         if (LIKELY(was.min_y == type.min_y && was.height == type.height)) continue;
+        std::error_code ec;
+        if (was.height == 0 || std::filesystem::is_empty(out.chunk_dir(d), ec) || ec) {  // (no chunk of it was ever kept)
+            was.min_y = type.min_y, was.height = type.height;
+            continue;
+        }
         const auto from_to = [](i32 min_y, i32 height) {
             return "from " + std::to_string(min_y) + " to " + std::to_string(i64{min_y} + height);
         };
