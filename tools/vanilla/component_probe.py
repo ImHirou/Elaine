@@ -595,6 +595,13 @@ def acting_cases() -> list[tuple]:
     add("tool: a block there is not", "kTool", tool(varint(2) + varint(60000) + b"\x00\x00"))
     add("tool: a tag there is not", "kTool", tool(varint(0) + utf8("minecraft:no_such_tag") + b"\x00\x00"))
     add("tool: it mends", "kTool", tool(wears=0xFFFFFFFF))
+    # ---- weapon: what a hit wears it by, the seconds it disables blocking for
+    add("weapon", "kWeapon", varint(7) + f32(2.5))
+    add("weapon: what it is when nothing is said", "kWeapon", varint(1) + f32(0.0))
+    add("weapon: all there is", "kWeapon", varint(0x7FFFFFFF) + f32(3.4028234663852886e38))
+    add("weapon: an axe's own", "kWeapon", varint(2) + f32(5.0), "kIronAxe")
+    add("weapon: it mends", "kWeapon", varint(0xFFFFFFFF) + f32(0.0))
+    add("weapon: for ever", "kWeapon", varint(1) + f32(float("inf")))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon"}
 
 
 class Bench:
@@ -53,6 +53,44 @@ class Bench:
                 "waits": b.cooldowns[waits:], "food": [b.food, b.saturation], "health": b.health,
                 "has": [[i, s] for i, s in enumerate(b.slots) if s], "effects": sorted(b.effects.get(b.entity_id, {})),
                 "moved": sum(1 for name, _ in b.log[packets:] if name == "player_position")}
+
+
+class Fight(Bench):
+    """B looks south at a pig of two hundred points that stands still a block and a half from it."""
+
+    def __init__(self, p):
+        super().__init__(p)
+        self.x, self.y, self.z = p.b.pos
+        self.stand()
+
+    def stand(self, off: float = 1.5, more: str = "") -> None:
+        self.p.console("kill @e[tag=prey]")
+        self.p.console(f'summon pig {self.x} {self.y} {self.z + off} {{Tags:[prey],NoAI:1b,Silent:1b,Health:200f,attributes:[{{id:"max_health",base:200d}}]{more}}}')
+        self.look(0.0, 10.0)
+        self.p.run(30)                      # (and the arm has rested)
+
+    def look(self, yaw: float, pitch: float) -> None:
+        self.p.b.send("move_player_rot", struct.pack(">ffB", yaw, pitch, 1))
+
+    def prey(self) -> int:
+        """The pig's number: of all there are, the one that B was told of last."""
+        return max(eid for eid, e in self.p.b.entities.items() if e.type == mc.ENTITY_TYPE["kPig"])
+
+    def attack(self, eid: int | None = None) -> None:
+        self.p.b.send_together(("attack", mc.varint(self.prey() if eid is None else eid)), ("punch",))
+
+    def stab(self) -> None:
+        self.p.b.send("player_action", mc.varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
+
+    def fought(self, do, ticks: int = 3) -> dict:
+        """facts(), with what became of the pig: the points it has, what hurt it, how the arm was seen to swing."""
+        p = self.p
+        hits, arms = len(p.a.damage_events), len(p.a.entity_log)
+        out = self.facts(do, ticks)
+        out["its health"] = p.said(p.a, "data get entity @e[tag=prey,limit=1] Health")
+        out["hurt by"] = [e[1] for e in p.a.damage_events[hits:]]
+        out["A sees"] = [e[2] for e in p.a.entity_log[arms:] if e[0] == "swing_animation" and e[1] == p.b.entity_id]
+        return out
 
 
 def eaten(p) -> list:
@@ -322,6 +360,43 @@ def waited(p) -> list:
     return out
 
 
+def armed(p) -> list:
+    out: list = []
+    h = Fight(p)
+    for name, what, times in (
+            ("a stick that wears by four", "stick[weapon={item_damage_per_attack:4},max_stack_size=1,max_damage=10,damage=0]", 3),
+            ("a stick that is no weapon", "stick[max_stack_size=1,max_damage=10,damage=0]", 1),
+            ("a weapon that does not wear", "stick[weapon={item_damage_per_attack:0},max_stack_size=1,max_damage=10,damage=0]", 1),
+            ("an axe that is no weapon", "iron_axe[!weapon]", 1), ("an axe that wears by nine", "iron_axe[weapon={item_damage_per_attack:9}]", 1),
+            ("a stick with all there is", "stick[weapon={item_damage_per_attack:2147483647},max_stack_size=1,max_damage=10,damage=5]", 1)):
+        h.hold(what)
+        for i in range(times):
+            p.run(30)
+            out.append((f"{name}, {i + 1}", h.fought(h.attack)))
+    # A holds a shield up, and B puts it down.
+    p.console(f"gamemode survival {p.a.name}")
+    for seconds in ("0", "0.02", "0.03", "2", "3e38"):
+        p.console(f"item replace entity {p.a.name} weapon.mainhand with shield")
+        h.hold(f"stick[weapon={{disable_blocking_for_seconds:{seconds}}}]")
+        p.a.send("use_item", mc.varint(0) + mc.varint(1) + struct.pack(">ff", 0.0, 0.0))
+        p.run(30)
+        waits = len(p.a.cooldowns)
+        p.console(f"execute as {p.a.name} at @s rotated ~ 0 run tp {p.b.name} ^ ^ ^2")
+        p.run(2)
+        h.attack(p.a.entity_id)
+        p.run(3)
+        told = p.a.cooldowns[waits:]
+        out.append((f"a shield, for {seconds} seconds", {"A waits": told, "A has": p.a.health}))
+        p.a.send("player_action", mc.varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
+        p.console(f"item replace entity {p.a.name} weapon.mainhand with air")
+        p.run(45)
+    p.console(f"gamemode creative {p.a.name}")
+    p.console("kill @e[tag=prey]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

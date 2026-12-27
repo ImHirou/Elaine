@@ -1214,6 +1214,16 @@ Verdict from(u32 type, Tag t, Out& out) {
             }
             return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
         }
+        case component::kWeapon: {
+            i32 wear;
+            float seconds;
+            if (t.type != nbt::kCompound || !optional(t, "item_damage_per_attack", wear, 1, as_int) ||
+                !optional(t, "disable_blocking_for_seconds", seconds, 0.0f, as_float))
+                return kBad;
+            out.varint(static_cast<u32>(wear));
+            out.be32(std::bit_cast<u32>(seconds));
+            return kOk;
+        }
         case component::kUseCooldown: {
             float seconds;
             std::string group;
@@ -1757,6 +1767,12 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
+        case component::kWeapon:
+            w.begin_compound(name);
+            if (const i32 wear = static_cast<i32>(in.varint()); wear != 1) w.put_int("item_damage_per_attack", wear);
+            if (const float seconds = in.f32(); seconds != 0.0f) w.put_float("disable_blocking_for_seconds", seconds);
+            w.end_compound();
+            break;
         case component::kUseCooldown:
             w.begin_compound(name);
             w.put_float("seconds", in.f32());

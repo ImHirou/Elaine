@@ -2505,6 +2505,7 @@ COMPONENT_READERS = {
     "kUseRemainder": _template,
     # the rules - blocks, a speed, whether they drop -, the speed of the rest, what a block wears it by, whether it breaks any in creative mode
     "kTool": lambda r: ([(_holder_set(r), _optional(r, Reader.f32), _optional(r, Reader.bool)) for _ in range(r.varint())], r.f32(), r.varint(), r.bool()),
+    "kWeapon": lambda r: (r.varint(), r.f32()),         # what a hit wears it by, the seconds a shield is down for
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

@@ -603,4 +603,34 @@ TEST(PatchedCooldown, HowLongAndOfWhichGroup) {
     EXPECT_EQ(item::cooldown_group(ItemStack(it::kEnderPearl, 1)).id(), "minecraft:ender_pearl");
 }
 
+// ---------------------------------------------------------------------------- weapon
+
+TEST(PatchedWeapon, WhatAHitWearsAndForHowLongAShieldIsDown) {
+    const Bytes both = vi(7) + f32(2.5f), none = vi(0) + f32(0.0f), most = vi(0x7FFFFFFF) + f32(FLT_MAX);
+    for (const Bytes& b : {both, none, most}) expect_kept(comp::kWeapon, b, b);
+    EXPECT_EQ(kept(comp::kWeapon, vi(0xFFFFFFFF) + f32(0.0f)).verdict, Verdict::kMalformed);  // NON_NEGATIVE_INT
+    for (const float seconds : {-1.0f, kNaN, kInf})
+        EXPECT_EQ(kept(comp::kWeapon, vi(1) + f32(seconds)).verdict, Verdict::kMalformed) << seconds;
+    EXPECT_EQ(kept(comp::kWeapon, vi(1)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kWeapon, "{}"), "{}");
+    EXPECT_EQ(through(comp::kWeapon, "{item_damage_per_attack:1,disable_blocking_for_seconds:0f}"), "{}");
+    EXPECT_EQ(through(comp::kWeapon, "{item_damage_per_attack:0,disable_blocking_for_seconds:5}"),
+              "{disable_blocking_for_seconds:5.0f,item_damage_per_attack:0}");
+    for (const char* wrong :
+         {"{item_damage_per_attack:-1}", "{disable_blocking_for_seconds:-1f}", "{item_damage_per_attack:x}", "5"})
+        EXPECT_EQ(through(comp::kWeapon, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kWeapon, "{}"), 0xc574b4c8u);
+    EXPECT_EQ(hash_of(comp::kWeapon, "{item_damage_per_attack:3,disable_blocking_for_seconds:1.5f}"), 0xc14ffaa3u);
+
+    const item::Weapon stick =
+        item::weapon_of(stack("{id:stick,components:{weapon:{item_damage_per_attack:4,disable_blocking_for_seconds:2f}}}"));
+    EXPECT_TRUE(stick.is);
+    EXPECT_EQ(stick.wear_per_attack, 4);
+    EXPECT_EQ(stick.disables_blocking, 2.0f);
+    EXPECT_TRUE(item::weapon_of(stack("{id:iron_axe,components:{damage:1}}")).is);
+    EXPECT_EQ(item::weapon_of(stack("{id:iron_axe,components:{damage:1}}")).disables_blocking, 5.0f);
+    EXPECT_EQ(item::weapon_of(stack("{id:iron_axe,components:{weapon:{}}}")).disables_blocking, 0.0f);
+    EXPECT_FALSE(item::weapon_of(stack("{id:iron_axe,components:{\"!weapon\":{}}}")).is);
+}
+
 }  // namespace

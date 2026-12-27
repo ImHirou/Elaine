@@ -270,3 +270,28 @@ def components_what_is_used_is_waited_for(srv: Server):
     assert b.slots[5] and b.cooldowns[-1] == ("minecraft:diamond", 1200), (b.slots[5], b.cooldowns)
     told = len(b.cooldowns)
     assert uses("wind_charge[!use_cooldown] 4", 8) == 1 and uses(slot=8) == 1 and len(b.cooldowns) == told, b.cooldowns
+
+
+@test(gamemode="survival")
+def components_a_stick_is_a_weapon(srv: Server):
+    """`weapon` of a stack's own: a stick that says so is worn by four with every hit and gone with the third, where one that says nothing is
+    not worn at all, and neither is an axe that is no weapon. One that disables blocking puts Alice's shield down for as long as it says."""
+    stick = "stick[weapon={item_damage_per_attack:4%s},max_stack_size=1,max_damage=10,damage=0]"
+    a, b, ida, idb, pig = fight_start(srv, stick % "", "stick[max_stack_size=1,max_damage=10,damage=0]", "iron_axe[!weapon]", stick % ",disable_blocking_for_seconds:2")
+    for slot, worn in ((0, (4, 8, None)), (1, (0, 0)), (2, (0,))):
+        for now in worn:
+            again(srv, a, b, slot)
+            was = a.entities[pig].data[D_HEALTH][1]
+            strike(srv, a, b, pig)
+            assert a.entities[pig].data[D_HEALTH][1] < was, (slot, now)
+            held = b.slots[36 + slot]
+            assert (held and held[2].get("kDamage", 0)) == now, (slot, now, held)
+    # ---- a shield, that Alice holds up looking at him
+    run_command(a, "give Alice shield")
+    hold(b, 3)
+    b.send("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1))
+    use(a, 1, -90.0, 0.0)
+    collect(a)
+    settle(a, b, ticks=30)
+    strike(srv, a, b, ida)
+    assert a.health == 20.0 and a.cooldowns == [("minecraft:shield", 40)], (a.health, a.cooldowns)

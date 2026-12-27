@@ -4,9 +4,8 @@
 // the stacks its victim wears - what their enchantments keep off. Tables of the items' own
 // components and of the jar's enchantments (tools/mcgen/gen_combat.py).
 //
-// As with a tool (item/tool.hpp), a stack's weapon is its item's: a patch may take one of these
-// components away, and one that sets another is no stack here (item/components.cpp refuses it).
-// The three a patch may say are read from it: ATTRIBUTE_MODIFIERS, ENCHANTMENTS and MINIMUM_ATTACK_CHARGE.
+// As with a tool (item/tool.hpp), a stack without a patch has the row of its item, and what a patch says is read from it where
+// it is asked for (item/patched.hpp).
 #pragma once
 
 #include <vector>

@@ -734,7 +734,7 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         const float seconds = disables_blocking(direct);
         const float cooldown = seconds * b->disable_cooldown_scale;
         if (seconds > 0.0f && cooldown > 0.0f) {
-            const i32 ticks = static_cast<i32>(std::lround(cooldown * 20.0f));
+            const i32 ticks = proto::java_round(cooldown * 20.0f);
             if (ticks > 0 && !equipment(pi, slot).empty()) {
                 // ItemCooldowns.addCooldown, LivingEntity.stopUsingItem, and the sound of it
                 add_cooldown(pi, equipment(pi, slot), ticks);

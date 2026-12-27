@@ -22,7 +22,15 @@ namespace damage = proto::gen::damage;
 
 namespace {
 
-// Whether a patch took the component away: all a patch can say of the components this file reads off the item.
+// Whether a patch says something of the component - and what: a value, or that the stack has none. False: it is as its item's row
+// has it.
+ALWAYS_INLINE bool said(const ItemStack& stack, u32 type, Patches::Found& f) {
+    if (LIKELY(!stack.has_patch())) return false;
+    f = patches().find(stack.patch(), type);
+    return f.state != Patches::State::kInherit;
+}
+
+// Whether a patch took the component away: all a patch can say of those this file reads off the item alone.
 ALWAYS_INLINE bool removed(const ItemStack& stack, u32 type) {
     return UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), type).state == Patches::State::kRemoved;
 }
@@ -118,8 +126,14 @@ double attribute_with(const ItemStack& stack, u32 attribute, double base, u32 sl
 }
 
 Weapon weapon_of(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kWeapon, f)) {
+        if (f.state == Patches::State::kRemoved) return {};
+        proto::Reader in(f.value);
+        const i32 wear = static_cast<i32>(in.varint());
+        return {true, wear, in.f32()};
+    }
     const combat::Item& row = combat_row(stack);
-    if (!(row.flags & combat::kWeapon) || removed(stack, component::kWeapon)) return {};
+    if (!(row.flags & combat::kWeapon)) return {};
     return {true, row.wear_per_attack, row.disables_blocking};
 }
 

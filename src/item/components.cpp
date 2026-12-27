@@ -620,6 +620,13 @@ Verdict t_equippable(Reader& in, Out& out) {
     return t_sound_event(in, out);
 }
 
+// Weapon.STREAM_CODEC: what a hit wears it by (P NON_NEGATIVE_INT), and for how many seconds one puts a shield down (P
+// NON_NEGATIVE_FLOAT).
+Verdict t_weapon(Reader& in, Out& out) {
+    if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+    return t_float_range(in, out, 0.0f, FLT_MAX);
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1078,6 +1085,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kUseRemainder: return t_template(in, out);  // UseRemainder.STREAM_CODEC: a template and nothing else
         case component::kEquippable: return t_equippable(in, out);
         case component::kTool: return t_tool(in, out);
+        case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);
         case component::kOminousBottleAmplifier: return t_int_range(in, out, 0, 4);  // P intRange(0, 4)
