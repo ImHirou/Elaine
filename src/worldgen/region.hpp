@@ -398,7 +398,7 @@ class Region {
     std::vector<u32>* trace_flags_ = nullptr;
     std::vector<std::vector<u8>>* live_mobs_ = nullptr;
     const References* references_ = nullptr;
-    u32 writing_ = 3;  // the flags of the set_block that is being logged
+    u32 writing_ = 3;        // the flags of the set_block that is being logged
     i64 left_ = kChunkWork;  // pay
     WorldRandom random_{XoroshiroRandom{u64{0}, u64{0}}};
     Counts counts_;

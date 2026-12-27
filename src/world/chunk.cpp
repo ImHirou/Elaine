@@ -217,12 +217,13 @@ void keep_start_tables() {
         return to.assign(&rows[0][0], &rows[0][0] + sizeof rows / sizeof rows[0][0]), to.data();
     };
     namespace tag = proto::gen::tag;
-    start_tables = {connect.data(),
-                    wall_above.data(),
-                    {biomes.data(), sets.words, sets.entries},
-                    {copied(support, state::kSupportBytes), copied(grow, state::kGrow), copied(holds, state::kHolds),
-                     copied(tree, state::kTree), connect.data(), copied(fire, proto::gen::fire::kOdds),
-                     copied(fluids, fluid::kFlags), sets_of(block_sets, tag::block::kSets), sets_of(fluid_sets, tag::fluid::kSets)}};
+    start_tables = {
+        connect.data(),
+        wall_above.data(),
+        {biomes.data(), sets.words, sets.entries},
+        {copied(support, state::kSupportBytes), copied(grow, state::kGrow), copied(holds, state::kHolds),
+         copied(tree, state::kTree), connect.data(), copied(fire, proto::gen::fire::kOdds), copied(fluids, fluid::kFlags),
+         sets_of(block_sets, tag::block::kSets), sets_of(fluid_sets, tag::fluid::kSets)}};
 }
 
 StateTablesChange::StateTablesChange() : traits_(state::kCount), random_(std::begin(state::kRandom), std::end(state::kRandom)) {

@@ -245,7 +245,8 @@ bool Decorator::place_vegetation_patch(const ft::Patch& patch, FeatureRandom& ra
     const i32 x_radius = java_add(sample(ft::kInts[patch.xz_radius], random), 1);
     const i32 z_radius = java_add(sample(ft::kInts[patch.xz_radius], random), 1);
     if (x_radius < 0 || z_radius < 0) return false;
-    if (x_radius > 512 || z_radius > 512 || !region.pay(i64{2 * x_radius + 1} * (2 * z_radius + 1) * 4)) return region.stop(), false;
+    if (x_radius > 512 || z_radius > 512 || !region.pay(i64{2 * x_radius + 1} * (2 * z_radius + 1) * 4))
+        return region.stop(), false;
     const i32 inwards = patch.ceiling ? 1 : -1;  // CaveSurface.getDirection: up to a ceiling, down to a floor
     const u32 sturdy = ft::kSetSturdy[patch.ceiling ? world::kDown : world::kUp];
     // placeGroundPatch: the ground of every column of the patch, as deep as it is drawn.

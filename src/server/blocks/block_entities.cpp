@@ -415,8 +415,9 @@ void Game::fill_loot(std::string_view name, i64 seed, const loot::Params& given,
 }
 
 // LevelReader.getBiome(pos): BiomeManager.getBiome - the cell the block is nearest to, by the
-// world's seed as clients know it - of the chunk that cell is in. (A chunk that is not here answers
-// in vanilla by its generator; here the block's own chunk does, with the cell brought into it.)
+// world's seed as clients know it - of the chunk that cell is in. (Of a chunk that is not here the generator
+// answers, as in vanilla (getUncachedNoiseBiome) - but beside one that is: there the block's own does, with the cell brought into
+// it.)
 u16 Game::biome_at(i32 x, i32 y, i32 z) const { return biome_of_cell(worldgen::zoom_cell(zoom_seed_, x, y, z), x, z); }
 
 // BiomeManager.getNoiseBiomeAtPosition: the cell of four blocks the block is in, as it is - what an
@@ -428,7 +429,7 @@ u16 Game::biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const {
     const world::Chunk* chunk = world_.find(cell.x >> 2, cell.z >> 2);
     if (!chunk) {
         chunk = world_.find(x >> 4, z >> 4);
-        if (!chunk) return info_.biome;
+        if (!chunk) return noise_generator_ ? noise_generator_->biome(cell.x, cell.y, cell.z) : own_biome();
         cell.x = std::clamp(cell.x, (x >> 4) * 4, (x >> 4) * 4 + 3), cell.z = std::clamp(cell.z, (z >> 4) * 4, (z >> 4) * 4 + 3);
     }
     // ChunkAccess.getNoiseBiome: the cell's height brought into the chunk's

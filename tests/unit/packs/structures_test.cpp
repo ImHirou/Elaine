@@ -15,6 +15,7 @@
 #include "oracle.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/feature_rows.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/spawns.hpp"
 #include "server/packs/tags.hpp"
@@ -100,6 +101,12 @@ bool does_the_same(const jg::Element& a, const jg::Element& b) {
     return a.a == b.a;
 }
 
+// What structures and features have in common, put in its place: as read_kinds does behind the last reader.
+void put_rows(packs::Once& made) {
+    if (made.features) made.features->put(made.rows), made.features.reset();
+    if (made.world) made.world->done(), made.world.reset();
+}
+
 #define SAME_ROWS(table) \
     EXPECT_TRUE(oracle::same_rows(made.rows.made_for(table), std::span(table.data(), table.size()))) << #table
 
@@ -107,6 +114,7 @@ TEST(PackStructuresOracle, OfTheJarsFilesNothingIsNew) {
     oracle::Jar jar;
     packs::Once made;
     packs::read_structures(jar.reading(), made);
+    put_rows(made);
     ASSERT_EQ(made.rows.made_for(st::kStructures).size(), std::size(st::jar::kStructures));
     for (u32 i = 0; i < std::size(st::jar::kStructures); ++i) {
         const st::Structure& row = made.rows.made_for(st::kStructures)[i];
@@ -154,6 +162,7 @@ TEST(PackStructuresOracle, OfTheSameFilesInAPackTheRowsLeadToTheSame) {
     oracle::Twice twice({kStructure, kSet, kPool, kList});
     packs::Once made;
     packs::read_structures(twice.reading(), made);
+    put_rows(made);
     const auto structures = made.rows.made_for(st::kStructures);
     const auto sets = made.rows.made_for(st::kSets);
     constexpr u32 kStructures = std::size(st::jar::kStructures), kSets = std::size(st::jar::kSets);
@@ -227,11 +236,13 @@ struct PackStructures : PackNumbers {
         put("p", all);
         tables.undo(), registries.reset(), made.rows = {}, made.spawns.reset(), wrong.clear();
         registries = run({"p"});
-        const packs::Resources laid_over = laid({"p"});
+        // (As the server lays them: of the jar's own files those of the kinds that somebody reads.)
+        const packs::Resources laid_over(laid({"p"}).packs(), &packs::lies_there_at_the_start);
         const packs::Numbers numbers;
         packs::Problems problems(laid_over);
         packs::read_structures(packs::Reading{laid_over, numbers, problems, {}}, made);
-        if (made.spawns) made.spawns->put(made.rows);  // (as read_kinds does)
+        put_rows(made);
+        if (made.spawns) made.spawns->put(made.rows);
         for (const packs::Problems::Wrong& w : problems.all()) wrong.push_back(w.id + ": " + w.what);
         tables.apply(made.rows.patches());
     }
@@ -462,12 +473,11 @@ TEST_F(PackStructures, WhatAStructureMaySayOfItself) {
     ASSERT_NE(sp::kOverrideOf[n], sp::kNoOverride);
     const sp::Override& cats = sp::kOverrides[sp::kOverrideOf[n]][sp::kCreature];
     EXPECT_EQ(cats.box, sp::kWholeBox);
-    ASSERT_EQ(cats.list.count, 1);
-    EXPECT_EQ(cats.list.total, 70000u);
+    ASSERT_EQ(cats.list.count, 2u);
+    EXPECT_EQ(cats.list.total, 70001u);
     EXPECT_EQ(sp::kEntries[cats.list.first].max, 3);
     EXPECT_EQ(sp::kEntries[cats.list.first].count, 0);
     // (A count that no row says by itself is kept beside the rows, as a biome's is.)
-    ASSERT_EQ(cats.list.count, 2u);
     ASSERT_NE(sp::kEntries[cats.list.first + 1].count, 0);
     ASSERT_NE(server::spawn_counts, nullptr);
     EXPECT_EQ((*server::spawn_counts)[sp::kEntries[cats.list.first + 1].count - 1u].kind, packs::IntProvider::kClamped);
@@ -545,14 +555,41 @@ TEST_F(PackStructures, WhatNeedsMoreThanThereIsDoesNotStart) {
         R"("location_predicate":{"predicate_type":"always_true"},"output_state":"dirt","block_entity_modifier":{"type":"clear"}}]}])";
     const std::string feature =
         R"({"weight":1,"element":{"element_type":"feature_pool_element","feature":"x:hay","projection":"rigid"}})";
-    read({"placed_feature/hay={}", "template_pool/p=" + pool_of(single()), "template_pool/hay=" + pool_of(feature),
-          "template_pool/behind=" + pool_of(single(), "\"x:hay\""), "template_pool/cleared=" + pool_of(single(clear)),
-          "structure/a=" + jigsaw_file(), "structure/b=" + jigsaw_file("", "\"x:hay\""),
-          "structure/c=" + jigsaw_file("", "\"x:behind\""), "structure/d=" + jigsaw_file("", "\"x:cleared\""),
+    read({R"(placed_feature/hay={"feature":{"type":"no_op"},"placement":[]})", "template_pool/p=" + pool_of(single()),
+          "template_pool/hay=" + pool_of(feature), "template_pool/behind=" + pool_of(single(), "\"x:hay\""),
+          "template_pool/cleared=" + pool_of(single(clear)), "structure/a=" + jigsaw_file(),
+          "structure/b=" + jigsaw_file("", "\"x:hay\""), "structure/c=" + jigsaw_file("", "\"x:behind\""),
+          "structure/d=" + jigsaw_file("", "\"x:cleared\""),
           "structure/e=" + jigsaw_file(R"(,"pool_aliases":[{"type":"direct","alias":"x:any","target":"x:hay"}])")});
     EXPECT_EQ(wrong, Strings{});
-    EXPECT_TRUE(structure("x:a").ported);
-    for (const char* id : {"x:b", "x:c", "x:d", "x:e"}) EXPECT_FALSE(structure(id).ported) << id;
+    EXPECT_FALSE(structure("x:d").ported);
+    // (A placed feature in a pool, one of a pack's: in the pool, in what is fallen back to, behind an alias.)
+    for (const char* id : {"x:a", "x:b", "x:c", "x:e"}) EXPECT_TRUE(structure(id).ported) << id;
+    const jg::Element& hay = element("x:hay");
+    ASSERT_EQ(hay.type, jg::ElementType::kFeature);
+    EXPECT_EQ(ft::kFeatures[ft::kPlaced[hay.a].feature].type, ft::FeatureType::kNoOp);
+    for (u32 i = 0; i < std::size(st::jar::kStructures); ++i) EXPECT_TRUE(st::kStructures[i].ported) << st::kStructures[i].name;
+}
+
+// A pack that brings one pool and one structure has all of the jar's read beside them, and those name placed features of the jar,
+// whose files the server does not lay as long as nobody reads that kind.
+TEST_F(PackStructures, TheJarsPoolsAreReadBesideOneOfAPack) {
+    read({"template_pool/p=" + pool_of(single()), "structure/a=" + jigsaw_file()});
+    EXPECT_EQ(wrong, Strings{});
+    u32 features = 0;
+    for (u32 i = 0; i < std::size(jg::jar::kPools); ++i) {
+        const jg::Pool &its = jg::kPools[i], &jar = jg::jar::kPools[i];
+        ASSERT_EQ(its.count, jar.count) << jar.name;
+        for (u32 k = 0; k < jar.count; ++k) {
+            const jg::Element &e = jg::kElements[jg::kPoolElements[its.first + k]],
+                              &of = jg::jar::kElements[jg::jar::kPoolElements[jar.first + k]];
+            ASSERT_EQ(e.type, of.type) << jar.name;
+            if (e.type != jg::ElementType::kFeature) continue;
+            EXPECT_EQ(e.a, of.a) << jar.name;
+            ++features;
+        }
+    }
+    EXPECT_GT(features, 50u);
     for (u32 i = 0; i < std::size(st::jar::kStructures); ++i) EXPECT_TRUE(st::kStructures[i].ported) << st::kStructures[i].name;
 }
 

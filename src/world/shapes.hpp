@@ -152,8 +152,8 @@ inline BlockState wall_block(const BlockInfo& info, bool waterlogged, u32 a, con
                                    (waterlogged ? 0 : props::wall::kWaterloggedStride));
 }
 
-// ---- PistonHeadBlock.isFittingBase: a piston of the head's own kind that is out, the way the head points. Of both: facing (north,
-// east, south, west, up, down) first, and what is left of two.
+// ---- PistonHeadBlock.isFittingBase: a piston of the head's own kind that is out, the way the head points. Of both: facing
+// (north, east, south, west, up, down) first, and what is left of two.
 inline bool fits_head(BlockState head, BlockState base) {
     namespace phead = props::piston_head;
     const bool sticky = (head - phead::kFirst) % 2 != 0;  // PistonType: normal, sticky
