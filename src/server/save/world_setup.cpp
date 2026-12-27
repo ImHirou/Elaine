@@ -471,6 +471,7 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
             yyjson_mut_obj_add(registries, text_value(of.registry), registry);
         }
     }
+    if (!kept.generation.empty()) yyjson_mut_obj_add_val(doc, root, "generation", text_value(kept.generation));
     yyjson_mut_val* packs = yyjson_mut_obj_add_obj(doc, root, "data_packs");
     for (const auto& [key, ids] : {std::pair{"enabled", &kept.packs.enabled}, std::pair{"disabled", &kept.packs.disabled}}) {
         yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, key);
@@ -609,7 +610,7 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
                  out.imported ? ", imported from vanilla" : "");
         if (!seeded) out.seed = random_seed();  // a world from before worlds had seeds: it has this one from now on
         // (A world of terrain from before such worlds had a spawn gets one when the game begins: Game::find_spawn.)
-        if ((seeded && !out.once.numbered) || !out.writes) return true;
+        if ((seeded && !out.once.numbered && !out.once.generation_is_new) || !out.writes) return true;
         return write_meta(meta, out, err);
     }
     // A world that is made here has the seed the settings name; one that vanilla made has its own.

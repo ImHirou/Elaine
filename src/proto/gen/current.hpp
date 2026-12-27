@@ -48,6 +48,8 @@
     "proto/gen/v777/spawning.hpp"  // what natural spawning reads: categories, rules, what a biome spawns (server/spawn*.cpp)
 #define PROTO_GEN_TRIALS_HPP \
     "proto/gen/v777/trials.hpp"  // the configs a trial spawner may name (server/blocks/trial_config.cpp only)
+#define PROTO_GEN_BIOMES_HPP \
+    "proto/gen/v777/biomes.hpp"  // the attributes of a place, and what a biome says of those the game asks
 #define PROTO_GEN_RAIDS_HPP \
     "proto/gen/v777/raids.hpp"  // a raid's waves, who leads one, where raids and patrols can be (server/mobs)
 #define PROTO_GEN_UPGRADE_HPP "proto/gen/v777/upgrade.hpp"  // what the jar's data fixes have as tables (nbt/upgrade only)

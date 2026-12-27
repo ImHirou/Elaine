@@ -543,7 +543,7 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
 | `proto/tags.hpp`: the tags of every registry by name; `tag::block::k...` | P1 and all | built: `read_tags` |
 | `Library::tables`: what a reload changes of the program's tables | P0, P1 | built: put in place by the switch, made by `tag_tables.cpp` |
 | `Once::rows`: the rows of world generation's tables, by a base each | W0 and W1, W3 to W6 | each adds rows to its own tables only |
-| `worldgen/biomes.hpp`: a row a biome: climate, features, carvers, spawns, attributes, the client's tag | W3 owns; W4 reads the carvers, W6 the attributes, P6 sends the tag, P5 and P3 name biomes | read as one file by W3 |
+| `worldgen/biomes.hpp` (climate, features, carvers, their order), `packs/attributes.hpp`, `packs/read/world.hpp` (what a reader of `worldgen/` has of another): built | W3 owns; W4 reads the carvers, W6 the attributes, P6 sends the tag, P5 and P3 name biomes | read as one file by W3 |
 | `loot`'s evaluator (`loot_context.hpp`, `predicates.hpp`) | P3, P5 | used, not changed; what is missing is asked of whoever holds `loot` |
 | `worldgen::LooseTemplate` and `server/structures.hpp` | W1, W2, `game-tests.md` | W1 owns the type; structure blocks and tests write and save templates; W2 changes the tag before either reads it |
 | `game.hpp`, `kinds.cpp`, `gen.py`, the generator of `registries.hpp` | nobody | a package that needs an edit there makes it as small as it can be |
@@ -662,7 +662,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
   `/place template` on both servers, each block and tag. It is also what an import of an older world would need, and what a stack in a pack's old NBT needs; those are not
   part of it.
 
-**W3 Features and biomes** · 3500 · risk high (size); two pieces of work, features and biomes, if the seam `biomes.hpp` is written first
+**W3 Features and biomes** · **biomes built** (`docs/conventions/data-packs.md`, "Biomes") · 3500 · risk high (size); two pieces of work, features and biomes, if the seam `biomes.hpp` is written first
 - *Scope.* 58 features, 18 placement modifiers, 10 state providers, 16 block predicates, 10 rule tests to rows; `FeatureSorter`, its cycles named as vanilla names them;
   what stands where (4.4); biomes: climate, carvers, features, spawns and costs, effects, attributes, the client's tag; growers, bone meal and `/place feature` by the new
   rows; spawns of any type that has a mind.

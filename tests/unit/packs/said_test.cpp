@@ -49,33 +49,22 @@ void differ(nbt::Tag file, nbt::Tag told, const std::string& path, std::set<std:
     }
 }
 
-constexpr std::string_view kKinds[] = {"chat_type",
-                                       "trim_pattern",
-                                       "trim_material",
-                                       "wolf_variant",
-                                       "wolf_sound_variant",
-                                       "pig_variant",
-                                       "pig_sound_variant",
-                                       "frog_variant",
-                                       "cat_variant",
-                                       "cat_sound_variant",
-                                       "cow_variant",
-                                       "cow_sound_variant",
-                                       "chicken_variant",
-                                       "chicken_sound_variant",
-                                       "zombie_nautilus_variant",
-                                       "painting_variant",
-                                       "sulfur_cube_archetype",
-                                       "banner_pattern",
-                                       "enchantment",
-                                       "jukebox_song",
-                                       "instrument",
-                                       "decorated_pot_pattern",
-                                       "dialog",
-                                       "block_transformer",
-                                       "test_environment",
-                                       "test_instance",
-                                       "damage_type"};
+constexpr std::string_view kKinds[] = {
+    "chat_type",        "trim_pattern",          "trim_material",   "wolf_variant",          "wolf_sound_variant",
+    "pig_variant",      "pig_sound_variant",     "frog_variant",    "cat_variant",           "cat_sound_variant",
+    "cow_variant",      "cow_sound_variant",     "chicken_variant", "chicken_sound_variant", "zombie_nautilus_variant",
+    "painting_variant", "sulfur_cube_archetype", "banner_pattern",  "enchantment",           "jukebox_song",
+    "instrument",       "decorated_pot_pattern", "dialog",          "block_transformer",     "test_environment",
+    "test_instance",    "damage_type",           "worldgen/biome"};
+// What of a biome's file is the server's own: what is no field of Biome.NETWORK_CODEC, and of its attributes those that are not
+// syncable. (All that the jar's biomes have of them.)
+constexpr std::string_view kOfABiome[] = {"carvers",
+                                          "features",
+                                          "attributes.minecraft:gameplay/natural_mob_spawns",
+                                          "attributes.minecraft:gameplay/creature_world_gen_spawn_probability",
+                                          "attributes.minecraft:gameplay/increased_fire_burnout",
+                                          "attributes.minecraft:gameplay/snow_golem_melts",
+                                          "attributes.minecraft:gameplay/can_pillager_patrol_spawn"};
 
 struct PackSaid : PackNumbers {
     std::unique_ptr<Run> registries;
@@ -144,6 +133,10 @@ TEST(PackSaidOracle, OfTheJarsFilesItIsWhatStandsInThem) {
                                     ? std::string(folder) + ".spawn_conditions: not told"
                                     : "";
         out.erase(own);
+        if (folder == "worldgen/biome") {
+            for (const std::string_view field : kOfABiome)
+                EXPECT_EQ(out.erase(std::string(folder) + "." + std::string(field) + ": not told"), 1u) << field;
+        }
         EXPECT_TRUE(out.empty()) << testing::PrintToString(out);
     }
 }

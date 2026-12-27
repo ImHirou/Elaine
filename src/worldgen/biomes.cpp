@@ -19,8 +19,10 @@ namespace {
 
 // Room for the sets of all biomes together: a pack of a thousand biomes and four thousand features takes one of these megabytes.
 constexpr usize kMostWords = usize{64} << 17;  // 64 MB
+// ...and features that all the biomes of a generator name, each as often as it is named.
+constexpr usize kMostNamed = usize{8} << 20;
 // What naming the biomes of a cycle may take, in features looked at: each biome is left out once, and all others are sorted.
-constexpr u64 kMostNaming = u64{1} << 28;
+constexpr u64 kMostNaming = u64{1} << 26;
 
 // What a sorter goes through: a biome's features one behind the other, step by step, as nodes. A node is a feature in a step
 // (FeatureSorter.FeatureData): the same feature in two steps is two of them.
@@ -118,10 +120,41 @@ std::string involved(const Nodes& nodes, std::span<const u16> biomes) {
     return out;
 }
 
+// fn(list) of each placed feature of a biome that bone meal grows something of, until one says that it is the last.
+template <class F>
+void each_meal(u32 biome, F&& fn) {
+    const auto meals = ft::kPlacedMeal;
+    for (u32 step = 0; step < steps_of(biome); ++step)
+        for (const u16 placed : features_of(biome, step))
+            if (placed < meals.size() && UNLIKELY(meals[placed].count != 0) && fn(meals[placed])) return;
+}
+
 }  // namespace
+
+u32 bone_meal_features(u32 biome) {
+    u32 out = 0;
+    each_meal(biome, [&](const ft::MealList& list) { return out += list.count, false; });
+    return out;
+}
+
+u16 bone_meal_feature(u32 biome, u32 n) {
+    u16 out = 0;
+    each_meal(biome, [&](const ft::MealList& list) {
+        if (n >= list.count) return n -= list.count, false;
+        return out = ft::kMealFeatures[list.first + n], true;
+    });
+    return out;
+}
 
 bool FeatureOrder::make(std::span<const u16> biomes, std::string& why) {
     *this = {};
+    usize named = 0;
+    for (const u16 biome : biomes)
+        for (u32 step = 0; step < steps_of(biome); ++step) named += features_of(biome, step).size();
+    if (named > kMostNamed) {
+        why = "Too many features in too many biomes: " + std::to_string(named);
+        return false;
+    }
     const Nodes nodes = nodes_of(biomes);
     std::vector<u32> order;
     order.reserve(nodes.count());
@@ -185,10 +218,18 @@ std::shared_ptr<const FeatureOrder> make_feature_order(const wg::Preset& preset)
     return out;
 }
 
-bool biomes_can_be_sorted(std::string& why) {
+bool biomes_are_whole(std::string& why) {
+    namespace biome = proto::reg::worldgen_biome;
     FeatureOrder order;
-    for (const wg::Preset& preset : wg::kPresets)
+    for (const wg::Preset& preset : wg::kPresets) {
+        for (const u16 b : possible_biomes(preset))
+            if (UNLIKELY(!biome::has(b))) {
+                why = "Unbound values in registry ResourceKey[minecraft:root / minecraft:worldgen/biome]: [" +
+                      (b < biome::kCount ? std::string(biome::kNames[b]) : "biome " + std::to_string(b)) + "]";
+                return false;
+            }
         if (!order.make(possible_biomes(preset), why)) return false;
+    }
     return true;
 }
 

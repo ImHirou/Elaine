@@ -13,6 +13,7 @@
 
 #include "server/items/loot.hpp"
 
+#include PROTO_GEN_BIOMES_HPP
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_LOOT_HPP
@@ -67,13 +68,10 @@ void Game::snow_golem_throw(MobTick& t, u32 target) {
 
 // EnvironmentAttributes.SNOW_GOLEM_MELTS at its position: its dimension's, unless the biome of the cell of four it is
 // in says otherwise (EnvironmentAttributeReader.getValue: BiomeManager.getNoiseBiomeAtPosition, by Mth.floor of each).
-// Every biome that says it says yes (gen_mobs checks), so either is enough.
 bool Game::snow_golem_melts(u32 row) const {
-    if (dim_type_.snow_golem_melts) return true;
+    namespace environment = proto::gen::environment;
     const u16 biome = noise_biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
-    bool melts = false;
-    for (const u16 b : gen::mobs::kSnowGolemMeltsBiomes) melts |= b == biome;
-    return melts;
+    return environment::says(biome, environment::kAsksSnowGolemMelts, dim_type_.snow_golem_melts);
 }
 
 // SnowGolem.aiStep, behind Mob's: where it melts, "hurtServer(level, damageSources().onFire(), 1.0f)"; then, with

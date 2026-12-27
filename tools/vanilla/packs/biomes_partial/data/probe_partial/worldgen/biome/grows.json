@@ -1,0 +1,29 @@
+{
+  "has_precipitation": true,
+  "temperature": 0.5,
+  "downfall": 0.25,
+  "effects": {
+    "water_color": "#3F76E4"
+  },
+  "carvers": [
+    5,
+    "cave",
+    {
+      "type": "somebody:elses"
+    }
+  ],
+  "features": [
+    [
+      "ice_spike",
+      7,
+      {
+        "feature": 3
+      }
+    ],
+    "ice_patch",
+    {},
+    [
+      "desert_well"
+    ]
+  ]
+}

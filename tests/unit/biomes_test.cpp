@@ -100,7 +100,7 @@ TEST(Biomes, TheJarsFeaturesAreInVanillasOrder) {
     }
     EXPECT_EQ(compared, std::size(ft::kSortedPlaced));
     std::string why;
-    EXPECT_TRUE(biomes_can_be_sorted(why)) << why;
+    EXPECT_TRUE(biomes_are_whole(why)) << why;
 }
 
 // Every placed feature of the registry has one row, by its number, and every carver.
@@ -120,6 +120,18 @@ TEST(Biomes, AnEntryOfARegistryHasItsRow) {
             ASSERT_EQ(carvers_of(b).size(), preset.carvers) << biome::kNames[b];
             for (u32 i = 0; i < preset.carvers; ++i) EXPECT_EQ(carvers_of(b)[i], preset.first_carver + i) << biome::kNames[b];
         }
+}
+
+// getBoneMealFeatures: of the jar's biomes what the generator found by going through their files.
+TEST(Biomes, BoneMealGrowsWhatTheBiomePlaces) {
+    u32 all = 0;
+    for (u32 b = 0; b < biome::kCount; ++b) {
+        const ft::MealList& list = ft::kBiomeMeal[b];
+        ASSERT_EQ(bone_meal_features(b), list.count) << biome::kNames[b];
+        for (u32 n = 0; n < list.count; ++n, ++all)
+            EXPECT_EQ(bone_meal_feature(b, n), ft::kMealFeatures[list.first + n]) << biome::kNames[b];
+    }
+    EXPECT_GT(all, 40u);
 }
 
 // What stands before another in one biome stands before it in all; where nothing says which, the one that was met first does: the

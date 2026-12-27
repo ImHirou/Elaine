@@ -1954,16 +1954,16 @@ struct GrowerBlock {
     out.append("""
 // What bone meal places that is a feature (tools/mcgen/gen_features.py: meal_features). kBlockFeatures: the
 // feature a block names - the first state of the block, the kFeatures row, and of a mushroom its feature's
-// foliage radius. kGrassBonemeal: the placed feature GrassBlock puts where it finds air; kBiomeMeal[biome]:
-// the features of that biome a flower of bone meal is one of (first, count in kMealFeatures) - which are those of
-// its placed features one behind the other: kPlacedMeal, by the row of kPlaced (PlacedFeature.getFeatures, and of
-// them the entries of minecraft:worldgen/feature that are in #can_spawn_from_bone_meal).
+// foliage radius. kGrassBonemeal: the placed feature GrassBlock puts where it finds air. kPlacedMeal, by the row of
+// kPlaced: what of it bone meal may grow by itself (first, count in kMealFeatures) - PlacedFeature.getFeatures, and
+// of them the entries of minecraft:worldgen/feature that are in #can_spawn_from_bone_meal. A flower of a biome is one
+// of those of all that it places (worldgen::bone_meal_features); kBiomeMeal says which those are, for the tests alone.
 struct BlockFeature {
     u16 first_state, feature;
     i32 radius;
 };
 struct MealList {
-    u16 first, count;
+    u32 first, count;
 };
 """)
     out.append(f"inline constexpr BlockFeature kBlockFeatures[{len(meal['blocks'])}] = {{\n")

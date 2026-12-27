@@ -105,7 +105,7 @@ def emit(hdr: str, version: str, game: dict, data, static_regs: dict) -> str:
         kinds.append((name, lead, sounds[fields[m.group(1)]]))
 
     # ---- the two attributes: what a dimension type, a biome and a timeline say of them (each is true where nobody does)
-    start, patrol_biomes, patrol_types, patrol_from = [], [], [], None
+    start, patrol_types, patrol_from = [], [], None
     dimension_types = data.entries("dimension_type")
     timelines = {}
     for path in sorted(n for n in data.zip.namelist() if n.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/"))
@@ -117,9 +117,7 @@ def emit(hdr: str, version: str, game: dict, data, static_regs: dict) -> str:
         if CAN_PATROL not in text:
             continue
         if "/biome/" in path:
-            if j["attributes"][CAN_PATROL] is not False:
-                die(f"{path}: {CAN_PATROL} is not plainly false")
-            patrol_biomes.append(data.entries("worldgen/biome").index("minecraft:" + path.rsplit("/", 1)[1][:-5]))
+            continue   # (environment::kSays: gen_biomes.py)
         else:
             track = j["tracks"][CAN_PATROL]
             if j.get("clock") != "minecraft:overworld" or "period_ticks" in j or track.get("modifier") != "and" or \
@@ -172,9 +170,8 @@ inline constexpr RaiderRow kRaiderRows[{len(kinds)}] = {{
 
 // EnvironmentAttributes.CAN_START_RAID, by dimension type (dimension::kTypes): no biome and no timeline says anything of it.
 inline constexpr bool kCanStart[{len(start)}] = {{{flags(start)}}};
-// EnvironmentAttributes.CAN_PILLAGER_PATROL_SPAWN: not in these biomes; and in a dimension type whose timelines have the one that
-// says so (kPatrolsWait), not before the overworld's clock is at this many ticks.
-inline constexpr unsigned short kNoPatrolBiomes[{len(patrol_biomes)}] = {{{', '.join(map(str, patrol_biomes))}}};
+// EnvironmentAttributes.CAN_PILLAGER_PATROL_SPAWN: as the biome says (environment::kSays); and in a dimension type whose timelines have
+// the one that says so (kPatrolsWait), not before the overworld's clock is at this many ticks.
 inline constexpr long long kPatrolsFrom = {patrol_from};
 inline constexpr bool kPatrolsWait[{len(patrol_types)}] = {{{flags(patrol_types)}}};
 

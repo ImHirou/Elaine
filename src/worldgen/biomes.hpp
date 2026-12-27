@@ -6,7 +6,7 @@
 //   Biome.ClimateSettings                  wg::kBiomeTemperature[biome]
 //   BiomeGenerationSettings.features       features_of(biome, step): placed features, as rows of ft::kPlaced
 //   BiomeGenerationSettings.getCarvers     carvers_of(biome): rows of wg::kCarvers
-//   BiomeGenerationSettings.getBoneMealFeatures   ft::kBiomeMeal[biome]
+//   BiomeGenerationSettings.getBoneMealFeatures   bone_meal_features(biome): rows of ft::kFeatures
 //   BiomeGenerationSettings.hasFeature     FeatureOrder::has
 //   FeatureSorter.buildFeaturesPerStep     FeatureOrder
 //
@@ -45,6 +45,10 @@ inline std::span<const u16> carvers_of(u32 biome) {
     const proto::gen::worldgen::BiomeCarvers& its = proto::gen::worldgen::kBiomeCarvers[biome];
     return {proto::gen::worldgen::kBiomeCarverRows.data() + its.first, its.count};
 }
+// What bone meal may grow there, in the order in which the biome places it - one that several of its placed features have is
+// there as often: how many, and which one is the n-th.
+u32 bone_meal_features(u32 biome);
+u16 bone_meal_feature(u32 biome, u32 n);
 // BiomeSource.possibleBiomes of a preset, each once, in the order of that set.
 inline std::span<const u16> possible_biomes(const proto::gen::worldgen::Preset& preset) {
     return {proto::gen::worldgen::kPresetBiomes.data() + preset.first_biome, preset.biome_count};
@@ -86,8 +90,9 @@ class FeatureOrder {
     std::vector<u64> bits_;
 };
 
-// Whether the biomes of every preset there is can be sorted (ChunkGenerator.validate). False, with `why`. Asked once as the
-// server starts, when all the rows that packs bring stand in their places: a start that cannot is refused.
-bool biomes_can_be_sorted(std::string& why);
+// Whether every biome that a preset's source names is there - a data pack may have taken one of the jar's away -, and they can be
+// sorted (ChunkGenerator.validate). False, with `why`. Asked once as the server starts, when all the rows that packs bring stand
+// in their places: where it is not so the start is refused.
+bool biomes_are_whole(std::string& why);
 
 }  // namespace worldgen
