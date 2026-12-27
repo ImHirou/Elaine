@@ -204,15 +204,15 @@ def worlds_a_pack_says_the_three_anew():
 
 @test()
 def worlds_one_that_is_wrong_keeps_the_server_from_starting():
-    """A world is made of its dimensions, for good: with one that is none, of a type there is not or as high as nothing here is the server does not
-    start, and says which file it is and what is wrong with it. Without that file it starts, and has no other than its own."""
+    """A world is made of its dimensions, for good: with one that is none, of a type there is not or that no world may be as high as the server does
+    not start, and says which file it is and what is wrong with it. Without that file it starts, and has no other than its own."""
     plain = WORLDS_PACK["x/dimension/arena.json"]
     low = {"ambient_light": 0, "coordinate_scale": 1, "has_skylight": True, "has_ceiling": False, "has_ender_dragon_fight": False, "monster_spawn_light_level": 0,
-           "monster_spawn_block_light_limit": 0, "logical_height": 128, "min_y": 0, "height": 128, "infiniburn": "#minecraft:infiniburn_overworld"}
+           "monster_spawn_block_light_limit": 0, "logical_height": 128, "min_y": 0, "height": 4080, "infiniburn": "#minecraft:infiniburn_overworld"}
     with _PacksWorld() as w:
         for files, says in (({"x/dimension/a.json": {**plain, "type": "x:none"}}, "Failed to get element x:none from registry minecraft:dimension_type"),
                             ({"x/dimension/a.json": {"type": "minecraft:overworld", "generator": {"type": "x:swirl"}}}, "worldgen/chunk_generator]: x:swirl"),
-                            ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": low}, "from 0 to 128")):
+                            ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": low}, "height")):
             log = _noise_refused(w, files)
             assert "Failed to load the data packs" in log and "data/x/dimension/a.json of file/p" in log and says in log, (says, log[-3000:])
         os.unlink(os.path.join(w.path, "datapacks", "p", "data", "x", "dimension", "a.json"))

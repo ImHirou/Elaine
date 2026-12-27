@@ -736,7 +736,7 @@ TEST(TallWorld, PointsOfInterestKeepTheirPlacesWhenAWorldGrows) {
     for (proto::Reader* r : {&whole, &short_one}) r->u8v(), r->u8v();
     EXPECT_EQ(whole.varint(), short_one.varint());
     EXPECT_EQ(std::vector<u8>(whole.p, whole.end), std::vector<u8>(short_one.p, short_one.end));
-    for (const base::ByteBuf* bytes : {&now, &taller.file()}) {
+    for (const base::ByteBuf* bytes : std::initializer_list<const base::ByteBuf*>{&now, &taller.file()}) {
         poi::Index back(-4, 24, -4);
         ASSERT_TRUE(back.read({bytes->data, bytes->len}));
         for (const i32 y : {-60, 70, 319}) EXPECT_NE(back.type_at({5, y, 6}), poi::kNoType) << y;
