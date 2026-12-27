@@ -515,6 +515,20 @@ TEST(TallWorld, WhatNoPacketHoldsIsToldFromTheTop) {
         EXPECT_GT(out.len, 1u << 20);
         EXPECT_LE(out.len, usize{proto::kMaxFrame} + 3);
     }
+    // Of more block entities than are told every tag is left out, and the caller knows of each that it was: of those behind the
+    // last that was told as well.
+    u8 text[9] = {};
+    std::vector<BlockEntityTag> tags(all.size());
+    for (usize i = 0; i < tags.size(); ++i) tags[i].bytes = text, tags[i].len = i % 3 == 0 ? 2 : i % 3 == 1 ? 5 : 9;
+    made->chunk.block_entity_tags = tags.data();
+    base::ByteBuf body;
+    TagCut cut = write_chunk_body(body, made->chunk, usize{proto::kMaxFrame} - 1);
+    Told t;
+    ASSERT_NO_FATAL_FAILURE(read_told(body, 254, t));  // (which finds no tag in it)
+    EXPECT_EQ(t.block_entities, 32768u);
+    EXPECT_TRUE(cut.any());
+    for (const BlockEntityTag& tag : tags) ASSERT_EQ(cut.takes(tag.len), tag.len <= 2);
+    made->chunk.block_entity_tags = nullptr;
     made->chunk.block_entities = nullptr, made->chunk.block_entity_count = 0;
 }
 
@@ -645,6 +659,23 @@ TEST(TallWorld, AChunkIsReadToTheHeightOfItsWorld) {
         Chunk& r = back.made->chunk;
         EXPECT_FALSE(r.dirty) << "nothing of it has changed: its file has all of it until something does";
         const i32 highest = is.min_y + static_cast<i32>(is.sections) * 16 - 1;
+        // ...and is written with others in it as it was: back in a world as high as its own, all of it is there.
+        ASSERT_EQ(back.made->other_height != nullptr, bottom < is.min_y || top > highest);
+        if (back.made->other_height) {
+            const std::vector<u8> cow = {7, 1, 2, 3, 4};
+            for (const std::span<const u8> who : {std::span<const u8>(cow), std::span<const u8>()}) {
+                base::ByteBuf again;
+                encode_other_height(*back.made->other_height, who, again);
+                const Kept whole(again, w.dim.layout());
+                ASSERT_TRUE(whole.ok);
+                EXPECT_FALSE(whole.made->other_height);
+                EXPECT_TRUE(std::ranges::equal(whole.made->parts.entities, who));
+                EXPECT_EQ(whole.made->chunk.post_process.len, 12u);
+                EXPECT_EQ(whole.made->parts.ticks.size(), ticks.len);
+                for (i32 y = bottom; y <= top; y += 16)
+                    ASSERT_TRUE(whole.blocks(y) == blocks_of(c.sections[static_cast<u32>(y - bottom) / 16])) << y;
+            }
+        }
         const auto stays = [&](i32 y) { return y >= is.min_y && y <= highest; };
         for (i32 y = is.min_y; y <= highest; y += 16) {
             const u32 si = static_cast<u32>((y - bottom) >> 4);

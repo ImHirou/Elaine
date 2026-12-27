@@ -660,7 +660,7 @@ void note_heights(WorldInfo& out, bool ran) {
         };
         LOG_WARN(
             "the chunks of %s in this world lie %s, and its dimension type says %s now: what is outside of that is left out, "
-            "and is lost with each chunk that is written again",
+            "and is lost with each chunk in which something changes",
             std::string(kDimensions[d].name).c_str(), from_to(min_y, height).c_str(), from_to(type.min_y, type.height).c_str());
     }
 }

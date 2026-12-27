@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The dimensions that data packs bring (server/packs/read/dimensions.cpp), as a start of the server has them: a row each, by the
 // numbers that the world keeps; what keeps the server from starting; what is left of one whose pack is gone.
+#include <algorithm>
 #include <memory>
 
 #include "base/workers.hpp"
@@ -519,8 +520,9 @@ TEST_F(PackWorlds, OnesHeightMayBecomeAnother) {
         has("a", {"x/dimension/a.json=" + flat("x:t", kLayers),
                   R"(x/dimension_type/t.json={"ambient_light":0,"coordinate_scale":1,"has_skylight":true,"has_ceiling":false,)"
                   R"("has_ender_dragon_fight":false,"monster_spawn_light_level":0,"monster_spawn_block_light_limit":0,)"
-                  R"("infiniburn":"#minecraft:infiniburn_overworld","logical_height":128,"min_y":)" +
-                      std::to_string(min_y) + R"(,"height":)" + std::to_string(height) + "}"});
+                  R"("infiniburn":"#minecraft:infiniburn_overworld","logical_height":)" +
+                      std::to_string(std::min(height, 128)) + R"(,"min_y":)" + std::to_string(min_y) + R"(,"height":)" +
+                      std::to_string(height) + "}"});
     };
     using Height = std::pair<i32, i32>;
     const auto opened = [&] {
