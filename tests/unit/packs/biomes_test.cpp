@@ -8,6 +8,7 @@
 // dimension says yes to.
 #include <chrono>
 #include <map>
+#include <set>
 #include <thread>
 
 #include "base/workers.hpp"
@@ -16,6 +17,7 @@
 #include "oracle.hpp"
 #include "server/mobs/spawn_counts.hpp"
 #include "server/packs/attributes.hpp"
+#include "server/packs/fingerprint.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
@@ -264,6 +266,7 @@ TEST_F(PackBiomes, OneOfTheJarsMayBeSaidAnew) {
     read({"a"});
     ASSERT_TRUE(wrong.empty()) << wrong.begin()->first << ": " << wrong.begin()->second;
     EXPECT_EQ(biome::count(), +biome::kCount);
+    EXPECT_EQ(worldgen::biomes_of_other_carvers(), std::vector<std::string>{"minecraft:plains"});  // (the start says so)
     EXPECT_EQ(worldgen::steps_of(biome::kPlains), 1u);
     EXPECT_EQ(worldgen::steps_of(biome::kDesert), 11u);
     EXPECT_EQ(sp::kSpawns[biome::kPlains][sp::kCreature].count, 0u);
@@ -312,6 +315,11 @@ TEST_F(PackBiomes, WhatIsWrongIsNamed) {
     };
     expect("[]", "Not a JSON object");
     expect("{}", "No key has_precipitation");
+    // (Codec.FLOAT takes what is beyond a float.)
+    EXPECT_EQ(of("{\"has_precipitation\":true,\"temperature\":1e39,\"downfall\":-1e39,\"effects\":{\"water_color\":0},"
+                 "\"carvers\":[],\"features\":[]}"),
+              "");
+    EXPECT_EQ(wg::kBiomeTemperature[kMine].temperature, kMostFloat);
     expect(biome_of("", "[\"x:none\"]"), "Failed to get element x:none from registry minecraft:worldgen/carver");
     expect(biome_of("", "7"), "carvers: ");
     expect(biome_of("", "[]", "[[\"ice_spike\",\"x:none\"]]"),
@@ -351,6 +359,7 @@ TEST_F(PackBiomes, AttributesAreToldAsTheirCodecsWriteThem) {
         {"visual/cloud_color", "{\"modifier\":\"multiply\",\"argument\":\"#40808080\"}",
          "{argument:\"#40808080\",modifier:\"multiply\"}"},
         {"visual/cloud_color", "[0,0,1,0.25]", "\"#3f0000ff\""},
+        {"visual/sky_color", "[9000000,0,-0.001]", "\"#ff00ff\""},  // ("(int)Math.floor" ends at the greatest there is, "& 255")
         {"visual/fog_color", "{\"modifier\":\"blend_to_gray\",\"argument\":{\"brightness\":0.5,\"factor\":1}}",
          "{argument:{brightness:0.5f,factor:1.0f},modifier:\"blend_to_gray\"}"},
         {"visual/fog_start_distance", "-3", "-3.0f"},
@@ -472,6 +481,18 @@ TEST_F(PackBiomes, OfTwoOfANameTheLastCounts) {
 }
 
 // ---------------------------------------------------------------------------- what spawns
+
+// WeightedListInt has no equals: two lists that are written alike are two, and one that is drawn otherwise is what it says.
+TEST_F(PackBiomes, CountsThatAreWeighedAreNoOneElses) {
+    const auto with = [](const std::string& count) { return "{\"type\":\"zombie\",\"count\":" + count + ",\"weight\":1}"; };
+    const std::string weighed = "{\"type\":\"weighted_list\",\"distribution\":[{\"data\":2,\"weight\":1}]}",
+                      low = "{\"type\":\"biased_to_bottom\",\"min_inclusive\":1,\"max_inclusive\":9}";
+    ASSERT_EQ(of(biome_of(spawns(with(weighed) + "," + with(weighed) + "," + with(low) + "," + with(low)))), "");
+    const sp::Entry* const e = &sp::kEntries[sp::kSpawns[kMine][sp::kMonster].first];
+    EXPECT_NE(e[0].count, e[1].count);
+    EXPECT_NE(e[0].count, 0);
+    EXPECT_EQ(e[2].count, e[3].count);
+}
 
 TEST_F(PackBiomes, WhatSpawnsIsARowEach) {
     ASSERT_EQ(of(biome_of(spawns(
@@ -598,4 +619,41 @@ TEST_F(PackBiomes, AChunkOfAPacksBiomeIsAFunctionOfItsPlace) {
         EXPECT_EQ(chunk->marks, other.marks);
         EXPECT_EQ(chunk->tags, other.tags);
     }
+}
+
+// The word of what packs say of generation: of the biomes' files, and of the tags that generation goes by, whoever says them.
+// None where it is the jar's word, and nobody else's tags are in it.
+TEST_F(PackBiomes, TheWordOfGenerationIsOfFilesAndOfTags) {
+    const auto word = [&](const Strings& on) {
+        const std::unique_ptr<Run> its = (tables.undo(), registries.reset(), run(on));
+        const Resources files = laid(on);
+        const Numbers numbers;
+        const Compilation lines;
+        Problems problems(files);
+        const std::shared_ptr<const proto::Tags> tags = read_tags(&files, numbers, nullptr);
+        return fingerprint({files, numbers, problems, lines, nullptr, tags.get()});
+    };
+    put("none", {"x/recipe/a.json", "x/tags/block/mine.json={\"values\":[\"stone\"]}",
+                 "minecraft/tags/item/planks.json={\"values\":[\"stick\"]}",
+                 "minecraft/tags/timeline/in_overworld.json={\"replace\":true,\"values\":[]}"});
+    EXPECT_EQ(word({"none"}), "");
+    put("stone", {"minecraft/tags/block/base_stone_overworld.json={\"values\":[\"obsidian\"]}"});
+    put("glass", {"minecraft/tags/block/base_stone_overworld.json={\"values\":[\"glass\"]}"});
+    put("code", {"minecraft/tags/block/features_cannot_replace.json={\"values\":[\"dirt\"]}"});
+    put("biome", {"x/worldgen/biome/mine.json=" + biome_of("")});
+    put("other", {"x/worldgen/biome/mine.json=" + biome_of("", "[]", "[[]]")});
+    std::set<std::string> all;
+    for (const char* name : {"stone", "glass", "code", "biome", "other"}) {
+        const std::string one = word({name});
+        EXPECT_EQ(one.size(), 16u) << name;
+        EXPECT_EQ(one, word({name})) << name;
+        EXPECT_TRUE(all.insert(one).second) << name;
+    }
+    EXPECT_TRUE(all.insert(word({"stone", "biome"})).second);
+    // (A tag that says what the jar says is the jar's.)
+    put("same", {"minecraft/tags/block/features_cannot_replace.json={\"values\":[]}"});
+    EXPECT_EQ(word({"same"}), "");
+    const proto::Tags& jar = proto::Tags::of_the_jar();
+    for (const auto& [registry, name] : tags_of_generation())
+        EXPECT_NE(jar.find(registry, name), nullptr) << registry << " " << name;
 }

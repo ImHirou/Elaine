@@ -2,7 +2,11 @@
 #include "server/packs/fingerprint.hpp"
 
 #include <cstdio>
+#include <set>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "server/packs/kinds.hpp"
 
@@ -19,15 +23,66 @@ struct Hash {
     }
 };
 
+using Named = std::pair<std::string_view, std::string_view>;  // a registry, and a tag of it
+
 }  // namespace
+
+// The tags that vanilla's generation asks by itself, beside those that its files name: every field of BlockTags, FluidTags,
+// BiomeTags and FeatureTags that a class of net.minecraft.world.level.{levelgen,biome} reads, ChunkGenerator and WorldGenRegion
+// (26.3). (Whether a plant can stay where it is put is asked of its block, which goes by a tag of its own as often as not: those
+// are not here.)
+constexpr Named kAsked[] = {{"minecraft:block", "minecraft:air"},
+                            {"minecraft:block", "minecraft:base_stone_overworld"},
+                            {"minecraft:block", "minecraft:beneath_bamboo_podzol_replaceable"},
+                            {"minecraft:block", "minecraft:blocks_motion_in_heightmap"},
+                            {"minecraft:block", "minecraft:blocks_motion_in_heightmap_no_leaves"},
+                            {"minecraft:block", "minecraft:features_cannot_replace"},
+                            {"minecraft:block", "minecraft:ice"},
+                            {"minecraft:block", "minecraft:leaves"},
+                            {"minecraft:block", "minecraft:logs"},
+                            {"minecraft:block", "minecraft:replaceable_by_mushrooms"},
+                            {"minecraft:block", "minecraft:replaceable_by_trees"},
+                            {"minecraft:block", "minecraft:slabs"},
+                            {"minecraft:block", "minecraft:stairs"},
+                            {"minecraft:block", "minecraft:supports_chorus_plant"},
+                            {"minecraft:block", "minecraft:uncarvable"},
+                            {"minecraft:block", "minecraft:walls"},
+                            {"minecraft:fluid", "minecraft:lava"},
+                            {"minecraft:fluid", "minecraft:water"},
+                            {"minecraft:worldgen/biome", "minecraft:mineshaft_blocking"},
+                            {"minecraft:worldgen/biome", "minecraft:required_ocean_monument_surrounding"},
+                            {"minecraft:worldgen/feature", "minecraft:can_spawn_from_bone_meal"}};
+std::span<const std::pair<std::string_view, std::string_view>> tags_of_generation() { return kAsked; }
 
 std::string fingerprint(const Reading& r) {
     constexpr std::string_view kTags = "tags/worldgen";
     Hash hash;
     bool any = false;
     std::string bytes, why;
+    // Which tags count is said by the jar's files, whether or not their kind is read here yet, and by the list above; of those
+    // whose members are not the jar's.
+    const proto::Tags &own = proto::Tags::of_the_jar(), &now = r.tags();
+    std::set<Named> counted;
+    const auto tag = [&](std::string_view registry, std::string_view name) {
+        const proto::Tags::Tag *const was = own.find(registry, name), *const its = now.find(registry, name);
+        if ((was != nullptr) == (its != nullptr) && (!was || was->members == its->members)) return;
+        if (!counted.emplace(registry, name).second) return;
+        any = true;
+        hash.add(registry), hash.add(name);
+        if (!its) return hash.add("gone");
+        const Numbers::Of& names = r.numbers.of(registry.substr(std::string_view("minecraft:").size()));
+        for (const u32 member : its->members) hash.add(names.name(member));
+    };
+    for (const auto& [registry, name] : kAsked) tag(registry, name);
+    std::vector<std::string> registries;
+    for (const std::string_view registry : Numbers::registries()) registries.push_back("minecraft:" + std::string(registry));
     for (const Kind& kind : kinds()) {
-        if (!kind.refuses || !kind.read() || !r.wants(kind.folder)) continue;
+        if (!kind.refuses) continue;
+        // (Not a dimension type's: which timelines run in one, and what burns there for ever, moves no block that is generated.)
+        if (kind.folder.starts_with("worldgen/"))
+            for (const std::string_view name : r.changed_tags_of(kind.folder))
+                for (const std::string& registry : registries) tag(registry, name);
+        if (!kind.read() || !r.files.touched(kind.folder)) continue;
         any = true;
         hash.add(kind.folder);
         r.files.each(kind.folder, kind.ending, [&](const std::string& id, std::span<const Resources::Resource> stack) {
@@ -35,12 +90,6 @@ std::string fingerprint(const Reading& r) {
             if (r.files.own(stack.back())) return;
             if (r.files.read(stack.back(), bytes, why)) hash.add(bytes);
         });
-        for (const std::string_view tag : r.changed_tags_of(kind.folder)) {
-            hash.add(tag);
-            for (const std::string_view registry : Numbers::registries())
-                if (const proto::Tags::Tag* const its = r.tags().find("minecraft:" + std::string(registry), tag))
-                    for (const u32 member : its->members) hash.add(r.numbers.of(registry).name(member));
-        }
     }
     // (What the packs' own files name by a tag of theirs is one of these.)
     if (any)

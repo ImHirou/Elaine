@@ -537,10 +537,13 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
                 const BlockPos pos = top_spawn_pos(type, c, x, z);
                 if (known && spawn_position_ok(type, pos)) {
                     const double width = static_cast<double>(t.width);
-                    const double fx = std::clamp(static_cast<double>(x), static_cast<double>(xo) + width,
-                                                 static_cast<double>(xo) + 16.0 - width);
-                    const double fz = std::clamp(static_cast<double>(z), static_cast<double>(zo) + width,
-                                                 static_cast<double>(zo) + 16.0 - width);
+                    // Mth.clamp, "value < min ? min : Math.min(value, max)": of whoever is wider than half a chunk the ends are
+                    // the other way round.
+                    const auto within = [&](i32 at, i32 from) {
+                        const double v = static_cast<double>(at), least = static_cast<double>(from) + width;
+                        return v < least ? least : std::min(v, static_cast<double>(from) + 16.0 - width);
+                    };
+                    const double fx = within(x, xo), fz = within(z, zo);
                     const double fy = static_cast<double>(pos.y);
                     // (Neither of these moves on before the next attempt: the same place is asked again.)
                     if (!spawn_box_free(type, SpawnReason::kChunkGeneration, fx, fy, fz)) continue;

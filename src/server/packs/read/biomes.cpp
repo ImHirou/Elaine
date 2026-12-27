@@ -213,6 +213,7 @@ void read_biomes(const Reading& r, Once& out) {
                 return biome.no("features: There are more of them than there is room for");
             its_lists.push_back({steps.of(all), static_cast<u16>(all.size())});
         }
+        if (!may.keep(its_lists.size() * sizeof(ft::StepList))) return biome.no(may.why());
         steps_of[at] = {static_cast<u32>(lists.size()), static_cast<u16>(its_lists.size())};
         lists.insert(lists.end(), its_lists.begin(), its_lists.end());
         if (!biome.good()) return false;
@@ -221,6 +222,7 @@ void read_biomes(const Reading& r, Once& out) {
         spawns_of[at] = {}, costs_of[at] = {};
         if (const AttributeWord* const w = its.find(env::attribute::kGameplayNaturalMobSpawns); w && w->spawns) {
             for (u32 c = 0; c < sp::kCategories; ++c) spawns_of[at][c] = spawns.of(w->spawns->of[c], may);
+            if (!may.keep(w->spawns->costs.size() * sizeof(sp::Cost))) return biome.no(may.why());
             costs_of[at] = {static_cast<u32>(costs.size()), static_cast<u32>(w->spawns->costs.size())};
             for (const MobSpawns::Cost& c : w->spawns->costs) costs.push_back({static_cast<u16>(c.type), c.charge, c.budget});
         }

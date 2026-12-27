@@ -121,7 +121,11 @@ float Record::number(std::string_view key, float least, float most) {
     yyjson_val* const v = needed(key);
     if (!v) return 0.0f;
     if (!yyjson_is_num(v)) return no("Not a number: " + shown(v)), 0.0f;
-    const float its = static_cast<float>(yyjson_get_num(v));
+    // (Number.floatValue: what is beyond a float is infinite, which Codec.FLOAT takes and a range does not. Here the first is the
+    // greatest there is: nobody behind a pack has to think of an infinity.)
+    const double said = yyjson_get_num(v);
+    const bool any = least == -kMostFloat && most == kMostFloat;
+    const float its = static_cast<float>(any ? std::clamp(said, -double{kMostFloat}, double{kMostFloat}) : said);
     // (Float.compareTo: a nought with a sign is less than one without.)
     if (its >= least && its <= most && !(its == 0.0f && least == 0.0f && std::signbit(its) && !std::signbit(least))) {
         if (writes(key)) nbt::Writer(*out_).put_float(called(key), its);

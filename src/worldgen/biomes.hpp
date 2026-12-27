@@ -14,7 +14,9 @@
 //
 // **A placed feature is its row of ft::kPlaced**, here and wherever one names another. A row is one of vanilla's objects: an
 // entry of the registry minecraft:worldgen/placed_feature has one, whoever names it (ft::kPlacedOf, by the entry's number), and
-// one that is written out where it stands has a row of its own each time - two that say the same are two to a FeatureSorter.
+// one that is written out where it stands has a row of its own each time. **Two that say the same are two to a FeatureSorter**
+// (Reference2IntOpenHashMap), and each is placed; **and they are one to hasFeature**, which looks into a set of records: at the
+// border of two biomes that have one each vanilla places both in both. ft::kPlacedSame says which are the same.
 #pragma once
 
 #include <span>
@@ -76,8 +78,8 @@ class FeatureOrder {
     base::BitView of(u32 biome, u32 step) const {
         return {bits_.data() + usize{biome} * 2 * stride_ + word_[step], word_[step + 1] - word_[step]};
     }
-    // hasFeature: whether a biome has the feature of that place at all, in whichever step. (Any biome there is: what stands at a
-    // place may be none of the generator's.)
+    // hasFeature: whether a biome has the feature of that place at all, or one that says the same, in whichever step. (Any biome
+    // there is: what stands at a place may be none of the generator's.)
     bool has(u32 biome, u32 step, u32 index) const {
         return bits_[(usize{biome} * 2 + 1) * stride_ + word_[step] + (index >> 6)] >> (index & 63) & 1;
     }
@@ -94,5 +96,10 @@ class FeatureOrder {
 // sorted (ChunkGenerator.validate). False, with `why`. Asked once as the server starts, when all the rows that packs bring stand
 // in their places: where it is not so the start is refused.
 bool biomes_are_whole(std::string& why);
+
+// The biomes of a source whose carvers are not those that the ground of its preset is cut by: a chunk goes by one list for all of
+// them yet (carver.cpp, Preset::first_carver), and what such a biome says of it has no effect. By their names. (It goes with
+// that.)
+std::vector<std::string> biomes_of_other_carvers();
 
 }  // namespace worldgen
