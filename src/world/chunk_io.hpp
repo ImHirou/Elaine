@@ -49,8 +49,10 @@
 #pragma once
 
 #include <cstdlib>
+#include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "base/buf.hpp"
 #include "world/chunk.hpp"
@@ -85,6 +87,16 @@ inline void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf&
 // it): its blocks will be the generator's, and its height is whatever it is by then.
 void encode_kept(const Chunk& c, base::ByteBuf& out);
 
+// The bytes of a chunk of which something lies outside of the world, where its dimension is not as high as when they were
+// written: they are what is written again for as long as nothing in the chunk has changed - with other entities, which come and
+// go and are no part of it (vanilla has them in files of their own, EntityStorage). `entities_at`: where theirs begin, the length
+// first.
+struct OtherHeight {
+    std::vector<u8> bytes;
+    usize entities_at;
+};
+void encode_other_height(const OtherHeight& was, std::span<const u8> entities, base::ByteBuf& out);
+
 // A chunk outside the world. Its sections, its biomes, the light layers it was saved with (in
 // chunk.sky / chunk.block: what was loaded, not what is stored - Dimension::adopt queues them) and
 // the parts all live in the arena; adopting it copies them into the world's pools.
@@ -92,10 +104,11 @@ struct LoadedChunk {
     ChunkArena arena;
     SectionAllocator alloc{arena};
     ChunkParts parts;
-    bool fresh = false;   // made by the generator just now: it has never been saved
-    bool unmade = false;  // its blocks are still to come from a generator that makes chunks in stages
-    u32 traits = 0;       // derive(): bit 0 large collision shapes, bit 1 blocks that act on entities
-    Chunk chunk;          // (the last: what a tall one has beside it lies behind)
+    bool fresh = false;                         // made by the generator just now: it has never been saved
+    bool unmade = false;                        // its blocks are still to come from a generator that makes chunks in stages
+    u32 traits = 0;                             // derive(): bit 0 large collision shapes, bit 1 blocks that act on entities
+    std::unique_ptr<OtherHeight> other_height;  // what it was read from, if not all of it is in the world
+    Chunk chunk;                                // (the last: what a tall one has beside it lies behind)
 
     // One for a chunk of so many sections: more memory than the type says, where that is more than an ordinary chunk's. To
     // `delete`, as one that was made by `new` for an ordinary chunk.
@@ -114,7 +127,7 @@ struct LoadedChunk {
 // A chunk that was written when its dimension began elsewhere, or ended (a data pack's dimension type), is read as vanilla
 // reads one (SerializableChunkData.parse, read): each section to its height, those that are in the world no more left out - and
 // what is scheduled, marked or lit in them -, those it had not air and plains. It is not to be written for that: until
-// something in it changes, its file has it all.
+// something in it changes, its file has it all (LoadedChunk::other_height).
 //
 // A generator that makes chunks in stages (ChunkGenerator::staged) is not run from here. Where
 // the blocks are its to make, `out` has everything but them and says so (`unmade`): the caller has

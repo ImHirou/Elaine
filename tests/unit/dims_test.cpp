@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "base/live.hpp"
 #include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "proto/frame.hpp"
@@ -81,6 +82,23 @@ TEST(LeftOut, TheDimensionsAServerRuns) {
     // As owners of rings: the hub, and a game's number is what it always is.
     EXPECT_EQ(no_nether.owners(), 0b1011u);
     EXPECT_EQ(DimensionSet::of_owners(no_nether.owners()), no_nether);
+
+    // Those of data packs run whatever is left out of the three: who wants none of them takes the pack away. (A table of five.)
+    std::vector<DimensionRow> rows(std::begin(kOwnDimensions), std::end(kOwnDimensions));
+    const std::vector<std::string> names{"x:arena", "x:moon"};
+    for (const std::string& name : names) rows.emplace_back(kOwnDimensions[0]).name = name;
+    base::LiveTables tables;
+    base::LiveRows made;
+    std::string err;
+    ASSERT_TRUE(lay_dimensions(std::move(rows), names, made, err)) << err;
+    tables.apply(made.patches());
+    EXPECT_EQ(listed(without(true, true)), (std::vector<u32>{0, 1, 2, 3, 4}));
+    EXPECT_EQ(without(true, true), DimensionSet());
+    EXPECT_EQ(listed(without(false, true)), (std::vector<u32>{0, 2, 3, 4}));
+    EXPECT_EQ(listed(without(false, false)), (std::vector<u32>{0, 3, 4}));
+    EXPECT_EQ(without(false, true).owners(), 0b111011u);
+    EXPECT_EQ(without(false, false).named("x:moon"), 4u);
+    EXPECT_EQ(without(false, false).named("minecraft:the_end"), kNoDimension);
 }
 
 // The end's clock runs on where there is no end: a clock is the server's.

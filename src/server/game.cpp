@@ -234,6 +234,26 @@ static_assert(kOwnDimensions[kOverworldDimension].preset == worldgen::settings::
               kOwnDimensions[kNetherDimension].preset == worldgen::settings::preset::kNether &&
               kOwnDimensions[kEndDimension].preset == worldgen::settings::preset::kEnd);
 
+namespace {
+
+// Whether its chunks are made in stages, as far as its row says: not in the void, nor of layers on which its file has nothing
+// grow or stand.
+bool in_stages(const WorldInfo& world, const DimensionRow& dim) {
+    if (dim.generator != DimensionRow::kFlat) return world.has_terrain(dim) || dim.generator == DimensionRow::kDebug;
+    const world::FlatSettings& its = *dim.flat;
+    return its.features || !its.lakes.empty() || !its.own_sets || !its.sets.empty();
+}
+
+// generator_of, where there is anything for it to make: null of the void, and of layers alone.
+std::unique_ptr<worldgen::NoiseGenerator> staged_generator(const WorldInfo& world, const DimensionRow& dim) {
+    if (!in_stages(world, dim)) return nullptr;
+    auto made = generator_of(dim, world.seed, world.structures_of(dim));
+    if (made->only_layers()) made.reset();
+    return made;
+}
+
+}  // namespace
+
 Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
            const WorldInfo& world, base::Workers& workers, Shared& shared, std::vector<Op> ops)
     : s_(s),
@@ -263,17 +283,12 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       // it, and nothing in one that has not: what an import brought lies over the void. Or what a data pack says.
       made_by_world_(dim_.generator == DimensionRow::kWorld),
       flat_generator_(dim_type_.min_y, static_cast<u32>(dim_type_.height) / 16, dim_.flat ? dim_.flat->layers : world.layers,
-                      dim_.flat ? dim_.flat->biome : world.biome),
+                      dim_.flat ? dim_.flat->biome : world.biome, dim_.flat != nullptr),
       empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
-      debug_generator_(dim_type_.min_y, dim_.biome),
-      noise_generator_(world.has_terrain(dim_)
-                           ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures_of(dim_), dim_.preset)
-                           : nullptr),
-      generator_(noise_generator_ ? static_cast<world::ChunkGenerator&>(*noise_generator_)
-                 : dim_.generator == DimensionRow::kFlat || (made_by_world_ && world.flat)
-                     ? static_cast<world::ChunkGenerator&>(flat_generator_)
-                 : dim_.generator == DimensionRow::kDebug ? static_cast<world::ChunkGenerator&>(debug_generator_)
-                                                          : empty_generator_),
+      noise_generator_(staged_generator(world, dim_)),
+      generator_(noise_generator_                                         ? static_cast<world::ChunkGenerator&>(*noise_generator_)
+                 : dim_.flat != nullptr || (made_by_world_ && world.flat) ? static_cast<world::ChunkGenerator&>(flat_generator_)
+                                                                          : empty_generator_),
       sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes, world.writes),
@@ -311,7 +326,10 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     if (!s.options.world.vibrations) listeners_.deafen();
     look_at_the_date();
     if (world::GenPipeline* generation = world_.store().generation()) {
-        generation->set_budget(usize{s.generation_cache_mb} << 20);
+        // (All together keep no more than three do, however many a world's data packs bring.)
+        u32 made = 0;
+        for (const u32 d : there_) made += in_stages(world, kDimensions[d]) ? 1 : 0;
+        generation->set_budget((usize{s.generation_cache_mb} << 20) * 3 / std::max(made, 3u));
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
     }
     random_value_ = static_cast<u32>(random());  // Level.randValue: RandomSource.create().nextInt()

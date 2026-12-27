@@ -311,6 +311,10 @@ namespace {
 template <class S>
 TagCut cut_tags(const typename S::Chunk& c, usize most, const Told& told) {
     if (LIKELY(!c.block_entity_tags || told.bound + tags_len<S>(c) <= most)) return {};
+    // (Where not even all of its block entities are told, no tag is: whoever sends the rest behind it goes by TagCut::takes,
+    // which knows a tag by its length and not whose it is.)
+    if constexpr (S::kTall)
+        if (UNLIKELY(told.block_entities < c.block_entity_count)) return {3, 0};
     std::vector<u32> lens;
     for (u32 i = 0; i < told.block_entities; ++i)
         if (c.block_entity_tags[i].len > 2) lens.push_back(c.block_entity_tags[i].len);

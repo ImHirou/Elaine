@@ -27,8 +27,10 @@ namespace worldgen {
 // What a world stands on that no noise makes, for who asks for a column of it (FlatLevelSource.getBaseHeight, getBaseColumn): the
 // states of its layers, from the bottom of the world up; none of the void.
 struct Ground {
-    std::span<const u16> layers;
-    i32 sea;  // ChunkGenerator.getSeaLevel
+    std::span<const u16> layers;  // FlatLevelGeneratorSettings.getLayers: air for one that a feature lays (FillLayerFeature)
+    i32 sea;                      // ChunkGenerator.getSeaLevel
+    // What a height that is drawn is counted from (WorldGenerationContext), where the world's own preset does not say it.
+    const settings::Preset* counted = nullptr;
 };
 
 // Structure.GenerationContext: what a structure that tries to start in a chunk has to go by.

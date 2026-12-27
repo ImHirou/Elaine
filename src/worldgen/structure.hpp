@@ -22,6 +22,10 @@
 #include "worldgen/climate.hpp"
 #include "worldgen/terrain.hpp"
 
+namespace world {
+struct FlatSettings;  // world/generator.hpp
+}
+
 namespace worldgen {
 
 // Structure.GenerationContext.makeRandom, and every source a placement draws from.
@@ -91,9 +95,12 @@ class StructurePlacements {
     // `enabled`: a set of structures (proto::gen::worldgen::structure::kStructures). A structure that
     // is not enabled is in the world as one whose biomes a data pack emptied: it never starts, and
     // a set none of whose structures can start anywhere is none of the world's.
-    StructurePlacements(const NoiseWorld& world, base::Bits enabled);
+    // `flat`: of a world of layers (createForFlat): the sets it names, in its order, and rings that go by no seed.
+    StructurePlacements(const NoiseWorld& world, base::Bits enabled, const world::FlatSettings* flat = nullptr);
 
     const base::Bits& enabled() const { return enabled_; }
+    // possibleStructureSets, in the order in which a chunk tries them.
+    std::span<const u16> order() const { return order_; }
     bool any() const { return any_; }
     // ChunkGeneratorStructureState.possibleStructureSets has the set.
     bool possible(u32 set) const { return possible_.has(set); }
@@ -130,6 +137,8 @@ class StructurePlacements {
 
     const NoiseWorld& world_;
     base::Bits enabled_, possible_;  // the structures; the sets
+    std::vector<u16> order_;
+    i64 rings_seed_;  // concentricRingsSeed
     bool any_ = false;
     std::vector<RingSet> ring_sets_;
     std::vector<Ring> rings_;
@@ -139,9 +148,10 @@ class StructurePlacements {
 // ChunkGenerator.createStructures: what a chunk tries, set by set. `attempt(ctx, structure)` makes
 // the start of that structure in the chunk, or says that there is none (tryGenerateStructure). A
 // set of several structures draws which to try, and again among the rest when that one does not
-// start. (One call a start that is tried: a handful a chunk at most.)
+// start; one of which a structure has started in the chunk already - two sets may have one in common - is passed over
+// (`started(ctx, structure)`: getStartForStructure). (One call a start that is tried: a handful a chunk at most.)
 using StartAttempt = bool (*)(void* ctx, u32 structure);
 void create_structures(const StructurePlacements& placements, i64 seed, i32 cx, i32 cz, RingSearch& search, StartAttempt attempt,
-                       void* ctx);
+                       StartAttempt started, void* ctx);
 
 }  // namespace worldgen

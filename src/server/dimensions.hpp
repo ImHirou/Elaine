@@ -171,7 +171,8 @@ class DimensionSet {
     u32 bits_;
 };
 // What the options leave of them (server/options.cpp: dimensions.nether, dimensions.end).
-DimensionSet dimensions_of(const Options& options);
+// ...`without`: a bit each for those that the world has none of (WorldInfo::without).
+DimensionSet dimensions_of(const Options& options, u32 without = 0);
 
 // A game's owner in the mail and in every port (server/mail.hpp: the hub is 0), and back.
 constexpr u32 owner_of_dimension(u32 dimension) { return dimension + 1; }

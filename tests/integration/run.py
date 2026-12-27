@@ -37097,7 +37097,9 @@ def a_cow_comes_to_wheat(srv: Server):
     told = a.debug_values[(cow.id, GOALS)]
     assert [(priority, name) for priority, _, name in told] == list(enumerate(names)), told
     assert not any(runs for _, runs, name in told if name in ("TemptGoal", "BreedGoal", "FollowParentGoal", "FloatGoal", "PanicGoal"))
-    assert a.debug_values.get((cow.id, PATHS)) is None      # (no path, and none told)
+    # (No path, and none told - but for one that goes for a stroll of its own just now, as one does every few seconds.)
+    strolls = any(runs for _, runs, name in a.debug_values[(cow.id, GOALS)] if name == "WaterAvoidingRandomStrollGoal")
+    assert strolls or a.debug_values.get((cow.id, PATHS)) is None
 
     # Wheat in a hand: within its tempt range (ten blocks) it comes.
     give(a, 36, I["kWheat"])

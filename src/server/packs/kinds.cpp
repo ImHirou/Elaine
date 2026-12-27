@@ -60,8 +60,8 @@ constexpr Kind kKinds[] = {
     of_the_world("worldgen/density_function", &read_generation),
     of_the_world("worldgen/material_rule", &read_generation),
     of_the_world("worldgen/material_condition", &read_generation),
-    of_the_world("worldgen/world_preset"),
-    of_the_world("worldgen/flat_level_generator_preset"),
+    of_the_world("worldgen/world_preset", &read_world_presets),
+    of_the_world("worldgen/flat_level_generator_preset", &read_world_presets),
     once("trim_pattern", &read_looks),
     once("trim_material", &read_looks),
     once("trial_spawner", &read_trial_spawners),
@@ -100,8 +100,8 @@ constexpr Kind kKinds[] = {
     of_the_world("dimension", &read_dimensions),
 };
 // Tags are of a registry, and there are of no others: a folder `tags/blocks/`, as it was called once, is nothing. Read are those
-// of functions, and those of every registry of whose entries this server has the names. (What a `/reload` reads - loot tables,
-// recipes - may have tags as well. Nothing in vanilla asks for one, and no client is told of any.)
+// of functions, those of every registry of whose entries this server has the names (tags.hpp), and those of what a `/reload`
+// reads anew: loot tables and what they are made of, recipes, advancements (named_tags.hpp; no client is told of them).
 constexpr std::string_view kTags = "tags/";
 bool of_tags(std::string_view registry) { return registry == "function" || Numbers::has(registry) || kind_named(registry); }
 

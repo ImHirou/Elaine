@@ -66,6 +66,9 @@ class FeatureOrder {
     // Of these biomes, which are each there once: whose come first decides where there is a choice. False, with `why`, in
     // vanilla's words and the biomes by their names: there is none, and the order is one of nothing.
     bool make(std::span<const u16> biomes, std::string& why);
+    // ...where one of them does not bring all that it names (make_flat_order).
+    struct Brings;
+    bool make(std::span<const u16> biomes, const Brings& brings, std::string& why);
 
     // The longest list of steps that a biome has.
     u32 steps() const { return static_cast<u32>(first_.size()) - 1; }
@@ -94,7 +97,9 @@ class FeatureOrder {
 
 // Whether every biome that a preset's source names is there - a data pack may have taken one of the jar's away -, they can be
 // sorted (ChunkGenerator.validate), and their carvers have an end. False, with `why`. Asked once as the server starts, when all
-// the rows that packs bring stand in their places: where it is not so the start is refused.
-bool biomes_are_whole(std::string& why);
+// the rows that packs bring stand in their places: where it is not so the start is refused. `leaves_out`: by a preset's number,
+// of a world that no noise makes: nothing digs there (kNoCarvers), and it may be that nothing of its biome grows (kNoFeatures).
+enum LeavesOut : u8 { kNoCarvers = 1, kNoFeatures = 2 };
+bool biomes_are_whole(std::string& why, std::span<const u8> leaves_out = {});
 
 }  // namespace worldgen

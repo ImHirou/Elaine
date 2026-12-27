@@ -129,7 +129,7 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
         case Name::kMany: {
             const nbt::Tag inputs = tag.get("inputs");
             if (!inputs) return r.missing("inputs");
-            const bool ok = each_of_set(r, inputs, "numbers", [&](nbt::Tag t) {
+            const bool ok = each_of_set(r, inputs, whole ? LootRegistry::kInt : LootRegistry::kFloat, [&](nbt::Tag t) {
                 return read_number(r, t, whole, out.terms.emplace_back(nought(whole)));
             });
             return ok && unbounded(out);

@@ -89,7 +89,8 @@ bool read_loot_entry(LootReading& r, nbt::Tag tag, LootEntry& out) {
         out.kind = Entry::kLootTable;
         const nbt::Tag value = tag.get("value");
         if (!value) return r.missing("value");
-        if (!each_of_set(r, value, "loot tables", [&](nbt::Tag t) { return read_loot_table(r, t, out.tables.emplace_back()); }) ||
+        if (!each_of_set(r, value, LootRegistry::kTable,
+                         [&](nbt::Tag t) { return read_loot_table(r, t, out.tables.emplace_back()); }) ||
             !read_flag(r, tag, "expand", false, out.expand))
             return false;
     } else if (type == "dynamic") {

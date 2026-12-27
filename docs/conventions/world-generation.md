@@ -261,7 +261,14 @@ always did: nothing, as its goldens were written. Two aids for a site that diffe
 for the emit and for the test, makes both append that chunk's blocks ("x y z state") to the file, to be diffed (`*:<file>` in a
 test: every chunk it compares - what a golden covers); `WORLDGEN_UNPORTED=<file>` names the shapes and spawns that were counted.
 **The server** gives the nether and the end a generator each where the world has them (`WorldInfo::nether_and_end`,
-`server/dimensions.hpp`: `generate-nether-and-end`, on as in vanilla under any `level-type`; the tests' worlds are made without). Each of the three games has a pipeline of its own, and `generation-cache-mb` is what each may keep - three times the number, where all three are walked at once.
+`server/dimensions.hpp`: `generate-nether-and-end`, on as in vanilla under any `level-type`; the tests' worlds are made without). Each game has a pipeline of its own, and `generation-cache-mb` is what each may keep - as many times the number as there are dimensions that are walked at once, and three times it at the most: where data packs bring more that are generated, they share that.
+**A world that no noise makes** - of layers (`FlatLevelSource`), of every state there is (`DebugLevelSource`), both a data pack's - goes the same way: `NoiseGenerator` with
+a `Plain`, whose base is the same column everywhere and whose features, structures, searches and boxes are what they are in any world. What differs is vanilla's own, and stands where it is asked: a column is the layers'
+(`StartContext::ground`), heights are counted from nought and not from the bottom (`FlatLevelSource.getMinY`: the preset's `min_y`, `generator_min_y`), the features are the biome's less some and with the lakes
+(`make_flat_order`), a layer that stops nobody - grass, a carpet - is no ground and is laid behind the last feature (`Decorator::set_fills`), rings of strongholds go by no seed, and only the sets that are named have structures, in the order they are named
+(`StructurePlacements`: `createForFlat`). Where nothing grows or stands on the layers (`only_layers`) the game takes `world::FlatGenerator`, which makes a chunk in one go; the flat world of `level-type=flat` is that, without the villages and the strongholds vanilla's has.
+Held to a vanilla server by `structure_probe.py ported --pack=tools/vanilla/packs/layers_plains --stops=... <exe>` (`layers_sea`, `layers_void`): a pack that says the overworld anew. (2026-12-28, plains, a sea and the void: 952 chunks, 67 starts of ten
+structures, 1456 lists of references, 0 differ. The places are `structure_dump sites 20261123 1 village_plains ... --pack <pack>`, five chunks east and south of each.)
 **Held to a running vanilla server**: their terrain and biomes, by `terrain_probe.py ... --dimension=the_nether` (`the_end`) - the
 three steps by hand, each with the option: the world's spawn is put in that dimension and its region files are read (2026-12-20:
 0 cells and 0 chunks differ in either). **Not yet**: their features and structures - `feature_probe` and `structure_probe` write an

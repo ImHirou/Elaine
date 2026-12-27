@@ -27,7 +27,8 @@ struct FlowerNoises;  // feature.cpp
 class FeatureOrder;   // biomes.hpp
 
 struct Generation {
-    explicit Generation(u32 preset);
+    // `own`: the order of what is placed there, where that is not all that its biomes bring (make_flat_order).
+    explicit Generation(u32 preset, std::shared_ptr<const FeatureOrder> own = nullptr);
     Generation(const Generation&) = delete;
     Generation& operator=(const Generation&) = delete;
 
@@ -59,5 +60,10 @@ std::shared_ptr<const SurfaceRules> make_surface_rules(const proto::gen::worldge
 bool lists_by_biome(const SurfaceRules& rules);
 std::shared_ptr<const FlowerNoises> make_flower_noises();
 std::shared_ptr<const FeatureOrder> make_feature_order(const proto::gen::worldgen::Preset& preset);
+// FlatLevelGeneratorSettings.adjustGenerationSettings, as far as it is about features: what a world of layers in that biome
+// places - its lakes (rows of ft::kPlaced), if it is to have any, and, if anything grows there, what the biome brings, but for
+// the steps of the structures and with lakes that of the lakes. (The layers that it takes out of the ground and has a feature lay
+// are NoiseGenerator::Plain's.)
+std::shared_ptr<const FeatureOrder> make_flat_order(u16 biome, std::span<const u16> lakes, bool grows);
 
 }  // namespace worldgen

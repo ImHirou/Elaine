@@ -55,7 +55,9 @@ struct LiveFeatures {
     // RandomState's seeds, of a dimension whose chunks no generator of noise makes (a flat one): a Region is
     // one of a world - its height, its sea. Nothing a tree does asks it for more.
     std::unique_ptr<worldgen::NoiseWorld> own_world;
-    worldgen::Ground ground{};          // ...and what such a dimension stands on (Game::place_world)
+    worldgen::Ground ground{};  // ...and what such a dimension stands on (Game::place_world): its layers, and
+    std::vector<u16> layers;    // from where to where a height is drawn in one
+    worldgen::settings::Preset counted{};
     std::vector<i32> trace;             // x, y, z, state of every block the features set, in that order...
     std::vector<u32> flags;             // ...and how each was set (Region::set_trace_flags)
     std::vector<std::vector<u8>> mobs;  // whom a piece made, for the game to finalize (Region::set_live_mobs)
@@ -176,7 +178,7 @@ bool Game::live_begin(BlockPos around, bool whole, bool brings) {
     lf.at->set_trace(&lf.trace);
     lf.at->set_trace_flags(&lf.flags);
     lf.at->set_sea_level(sea_level_);
-    if (generator_.is_flat()) lf.at->set_anchors(0, 384, sea_level_);  // FlatLevelSource.getMinY, getGenDepth
+    if (of_no_noise()) lf.at->set_anchors(plain_min_y(), plain_depth(), sea_level_);
     if (UNLIKELY(whole)) {
         lf.at->set_live_mobs(&lf.mobs);
         // LevelReader.getRawBrightness(pos, 0); getBrightness(LightLayer.BLOCK, pos)
@@ -347,11 +349,19 @@ void Game::live_rest() {
 // The generator's world - or, where no noise makes this dimension, one of its seed for what a Region asks of one, and what is
 // there instead of terrain: the layers of a flat world, or nothing.
 worldgen::PlaceWorld Game::place_world() {
-    if (noise_generator_) return {noise_generator_->world()};
+    if (noise_generator_) return {noise_generator_->world(), noise_generator_->ground(), own_biome()};
     if (!live_features_) live_features_.reset(new LiveFeatures());
     LiveFeatures& lf = *live_features_;
     if (!lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dim_.preset);
-    if (generator_.is_flat()) lf.ground.layers = flat_generator_.column();
+    if (generator_.is_flat() && !lf.ground.counted) {
+        // (FlatLevelGeneratorSettings.adjustGenerationSettings: a layer that stops nobody is none, but what a feature lays.)
+        namespace wg = worldgen::settings;
+        for (const BlockState s : flat_generator_.column())
+            lf.layers.push_back(wg::kHeightmaps[s] & wg::kMotionBlocking ? s : u16{world::kAir});
+        lf.counted = wg::kPresets[dim_.preset];
+        lf.counted.min_y = plain_min_y(), lf.counted.gen_depth = plain_depth(), lf.counted.sea_level = sea_level_;
+        lf.ground.layers = lf.layers, lf.ground.counted = &lf.counted;
+    }
     lf.ground.sea = sea_level_;
     return {*lf.own_world, &lf.ground, own_biome()};
 }

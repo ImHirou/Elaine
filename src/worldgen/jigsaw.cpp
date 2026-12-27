@@ -462,7 +462,7 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     // first is built, and a start without a piece is none (StructureStart.isValid).
     if (j.max_depth <= 0) return false;
     // (HeightProvider.sample: a number, or one drawn between two - UniformHeight.)
-    const i32 height = UNLIKELY(j.height != 0)       ? drawn(ft::kHeights[j.height - 1u], random, ctx.world.preset())
+    const i32 height = UNLIKELY(j.height != 0)       ? drawn(ft::kHeights[j.height - 1u], random, counted_from(ctx))
                        : j.start_low == j.start_high ? j.start_low
                                                      : random.next_int(j.start_high - j.start_low + 1) + j.start_low;
     Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, 0, {}};

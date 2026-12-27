@@ -12,8 +12,10 @@
 #include "item/components.hpp"
 #include "item/food.hpp"
 #include "item/patched.hpp"
+#include "nbt/snbt.hpp"
 #include "proto/gen/current.hpp"
 #include "server/items/loot_table.hpp"
+#include "server/packs/allowance.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/library.hpp"
 #include "server/packs/own.hpp"
@@ -175,6 +177,25 @@ std::string_view loot_registry_name(LootRegistry which) {
 }
 std::string_view loot_folder(LootRegistry which) {
     return loot_registry_name(which).substr(std::string_view("minecraft:").size());
+}
+
+const packs::NamedTags* loot_tags(const LootReading& r, LootRegistry of) {
+    const packs::Loot* const its = r.made ? r.made : r.known ? r.known->loot.get() : nullptr;
+    return its ? &its->tags[static_cast<usize>(of)] : nullptr;
+}
+bool open_tag(LootReading& r, const packs::NamedTags* tags, std::string_view registry, nbt::Tag name, nbt::Doc& out) {
+    // What one of the entries is once it is read, at the most: they are kept, as many times as the tag is named.
+    constexpr u64 kKept =
+        std::max({sizeof(LootTable), sizeof(LootCondition), sizeof(ItemModifier), sizeof(SlotSource), sizeof(LootNumber)}) + 32;
+    std::string id = nbt::to_utf8(name.str().substr(1));
+    if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
+    const packs::NamedTags::One* const tag = tags ? tags->find(id) : nullptr;
+    if (!tag) return r.no_such(registry, id, true, "Unknown tag '#" + id + "' of " + std::string(registry));
+    r.of_tags += tag->count;
+    if (tag->count > LootReading::kMostOfTags || r.of_tags > LootReading::kMostOfTags)
+        return r.no("The tags it names hold more than " + std::to_string(LootReading::kMostOfTags) + " in all");
+    if (r.may && !r.may->keep(kKept * tag->count)) return r.no(r.may->why());
+    return out.parse(tag->entries, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone || r.no("A tag is not read");
 }
 
 bool loot_name_there(const packs::Library* packs, LootRegistry which, std::string_view id) {

@@ -63,7 +63,7 @@ bool read_condition(LootReading& r, nbt::Tag tag, LootCondition& out) {
     if (type == "all_of" || type == "any_of") {
         out.kind = type == "all_of" ? C::kAllOf : C::kAnyOf;
         const nbt::Tag terms = tag.get("terms");
-        return terms ? each_of_set(r, terms, "predicates",
+        return terms ? each_of_set(r, terms, LootRegistry::kPredicate,
                                    [&](nbt::Tag t) { return read_condition(r, t, out.terms.emplace_back()); })
                      : r.missing("terms");
     }

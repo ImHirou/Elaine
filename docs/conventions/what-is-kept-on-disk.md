@@ -2,11 +2,12 @@
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
 both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 5, its block
-entities 8, its entities 8, a player's file 20, a map's 4, `portals.bin` 1 or 2, `poi.bin` 1 or 2, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
+entities 8, its entities 8, a player's file 22, a map's 4, `portals.bin` 1 or 2, `poi.bin` 1 or 2, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
 declared: `world/chunk_io.cpp`, `server/save/persist.hpp`, `player_data.hpp`). Ids in them
 are this data version's (`world.json` says which); **what a data pack brought has the number the world has given it** (`world.json`: `registries`), which is not
 always the one of this run: who reads or writes one goes by `reg::from_file` and `reg::to_file` (`data-packs.md`, "Numbers"). A world that has any is of
-`format` 2, so that no server from before there were any opens it and takes such a chunk for a broken one; every other stays of 1. Whom something names is kept as a UUID, and is looked for when
+`format` 2, so that no server from before there were any opens it and takes such a chunk for a broken one; one that was made of a preset (`dimensions`: what each of its dimensions was made with, as
+the preset has it, and `null` for one of the three that it has not; `data-packs.md`, "Dimensions") is of 3, for a server that knows nothing of that would go on with other terrain; every other stays of 1. Whom something names is kept as a UUID, and is looked for when
 it is asked for, not only as it is read: that one's chunk may be the next to come (`entity::Ref`;
 `docs/architecture.md`, "Who an entity is"). An entity whose UUID is in the level already is passed over, and the
 log says so. Who sits on something is kept behind it, in the chunk of what they all sit on in the end - or in the file of the
@@ -82,7 +83,8 @@ the byte behind its count of sections (without it 24 sections begin at -4 and 16
 (`lowest_unsaid`). So the files of a world like the game's are byte for byte what they were, and a server from before reads them. **A dimension that lies otherwise than when a file was written** - a
 data pack came, or went - reads it to its own heights, as vanilla does (`SerializableChunkData.parse`): each section, tick and mark to where it was, what is outside of the
 world left out, what is new air and plains. The chunk is not written for that, so what is left out is there again with the pack, until something in the chunk
-changes. (Vanilla keeps a heightmap of the old bottom if it is as many bits wide, and puts the marks of `PostProcessing` by their place in the list: both are off by the
+changes. Who comes, goes or stands in it is no change: vanilla has entities in files of their own, and here such a chunk is written as the bytes it was read from, with
+other entities (`OtherHeight`, held beside the chunk for as long). (Vanilla keeps a heightmap of the old bottom if it is as many bits wide, and puts the marks of `PostProcessing` by their place in the list: both are off by the
 difference. Here the maps are made anew and the marks go with their blocks.) What is told by its own y - a block entity, an entity, a structure's box, a raid - needs none of this.
 
 **A world that is not written** (`WorldInfo::writes`, `saving.world`): everything is read as ever, and whatever would write asks first. The ways to the disk are
