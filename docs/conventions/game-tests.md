@@ -84,7 +84,7 @@ stands there, behind the players and ahead of the chunks, which is where vanilla
 over air and 0.54 over stone, a quick build on a laptop with other work on it, 2026-12-27), and what is not there of the world is asked for and waited for (`chunks_open`). **Then all its structures are set
 down in one tick**, as vanilla has them: what stands lives, and none is to have lived longer than another, or without its environment. That tick is as long as they are large. Fifty ordinary tests over chunks
 that are loaded stand in the tick they were asked for in. A screen or a line that empties rooms itself - `reset*`, `clear*`, a test instance block's Reset - does it at once, and so 2^21 blocks at the most
-(`TestBlocks::kAtOnce`: about a second), of all it means together. One line runs 65 536 tests at the most and verifies 250, which is asked before a structure is read; a run that goes on until somebody stops
+(`TestBlocks::kAtOnce`: 0.8 to 1.6 s, measured with a load of 22 beside it), of all it means together. One line runs 65 536 tests at the most and verifies 250, which is asked before a structure is read; a run that goes on until somebody stops
 it (`run x 0`) keeps nothing of what is over. An environment is made of 4096 at the most, and none of itself.
 
 **What there was before is read in the game's own copy**, and the server has one of a rule, the difficulty, a clock: what the batch before put back in another dimension is here when the hub has passed it on.

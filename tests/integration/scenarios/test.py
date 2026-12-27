@@ -551,7 +551,8 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     collect(a)    # (what an operator is told of what another has done)
     a.mark_chat_read()
     for size in ((2147483647, 2147483647, 2147483647), (-2147483648, 1, 1), (1, 1, 100000)):
-        assert press(RESET, size=size) == ([], {}), size
+        said, changed = press(RESET, size=size)      # (it empties none of it, and says why)
+        assert len(said) == 1 and "larger than this server empties at once" in str(said) and changed == {}, (size, said, changed)
         assert press(SAVE_TEST, size=size) == ([], {}), size
     assert _template(path) == tag, (_template(path), tag)
 
@@ -702,7 +703,7 @@ def test_runs_what_a_pack_brings():
         assert ("yellow", "Flaky test my:flaky failed, attempt: 1/3, successes: 0 (2 required)") in said, said
         # Of two that hear it in one tick the first is told, as they lie in the template - and this one lies turned round about.
         said = _test_plain(_test_says(a, "test run my:both_fail", "my:both_fail failed!"))
-        assert any(s[1].startswith("my:both_fail failed! The first on tick") for s in said), said
+        assert any(str(s[1]).startswith("my:both_fail failed! The first on tick") for s in said if len(s) > 1), said
         said = _test_plain(_test_says(a, "test run my:flaky", "my:flaky failed!"))
         assert any(s[0] == "red" and re.fullmatch(r"my:flaky failed! Not enough successes: 0 out of 2 attempts\. Required successes: 2\. max attempts: 3\. "
                                                   r"cause: Not today on tick \d+", s[1]) for s in said), said
