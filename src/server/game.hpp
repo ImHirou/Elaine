@@ -6340,6 +6340,13 @@ class Game {
         // breaks none where mob_griefing is off. (NONE is `keeps_blocks`, TRIGGER is not `breaks`.)
         enum Interaction : u8 { kTnt, kBlock, kMob };
         Interaction interaction = kTnt;
+        // What one came to: the points that its rays looked at, the places they reached, the blocks it broke, the lines of sight
+        // to whom it reached, by their length in blocks, and what it told how many (in bytes, each).
+        struct Walked {
+            u64 points = 0, sight = 0;
+            usize bytes = 0;
+            u32 reached = 0, broken = 0, told = 0;
+        };
         // ---- of what a data pack's enchantment sets off (ExplodeEffect)
         // SimpleExplosionDamageCalculator, of it: no ray gets past what is in `immune`, a bit a block, and nothing else resists
         // - without a set every block resists as it does.
@@ -6348,7 +6355,7 @@ class Game {
         const DamageSource* hurts_as = nullptr;                // whose damage it is, whole
         std::span<const u8> small_made = {}, large_made = {};  // its particles with their options, in place of the numbers above
         std::span<const proto::cb::ExplosionParticle> rises = {};  // what comes of the blocks, in place of the two of all others
-        u32* reached = nullptr;                                    // told how many places its rays have reached: who pays asks
+        Walked* walked = nullptr;                                  // told what it came to, for who pays for it
     };
     static Blast tnt_blast();
     static Blast wind_blast(float knockback, u32 sound);  // a burst of wind (server/entities/wind_charges.cpp)

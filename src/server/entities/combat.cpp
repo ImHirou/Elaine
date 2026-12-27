@@ -593,7 +593,9 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             }
         }
     }
-    if (weapon && source.cause != entity::kNoEntity && LIKELY(!weapon->empty()) && UNLIKELY(weapon->enchanted())) {
+    // ("source.getEntity() instanceof LivingEntity": of one who has shot and is gone nothing on the bow does anything.)
+    const u32 dealer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    if (weapon && dealer != kNone && LIKELY(!weapon->empty()) && UNLIKELY(weapon->enchanted()) && living(dealer)) {
         const ItemStack stack = *weapon;  // (an effect may wear the stack it is read from)
         // runIterationOnItem(weapon, MAINHAND, attacker, ...): the enchantments that are for the main hand
         for (u32 i = 0; i < combat::kIgnitesCount; ++i) {

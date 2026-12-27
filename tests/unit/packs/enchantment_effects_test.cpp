@@ -148,24 +148,25 @@ TEST_F(OfTheJar, AHitIsWorthWhatTheRowsSay) {
 TEST_F(OfTheJar, ArmorKeepsOffWhatTheRowsSay) {
     for (u32 type = 0; type < damage::kCount; ++type) {
         const u64 tags = damage::jar::kTypes[type].tags;
-        for (u32 e = 0; e < reg::enchantment::kCount; ++e) {
-            const ItemStack piece = enchanted(gen::item::kDiamondBoots, {{e, 3}});
-            Fight f(gen::entity_type::kPig, gen::entity_type::kPlayer, gen::entity_type::kPlayer, type);
-            Drawn drawn;
-            for (u32 slot = 0; slot < item::equip::kCount; ++slot) {
-                EXPECT_EQ(hook(*effects, piece, combat::kDoesDamageProtection, f.ctx, drawn, 0.0f, slot),
-                          item::damage_protection(piece, slot, tags, 0.0f))
-                    << reg::enchantment::kNames[e] << " against " << damage::jar::kTypes[type].name << " in " << slot;
-                bool immune = false;
-                packs::each_that_does(*effects, piece, combat::kDoesDamageImmunity, slot,
-                                      [&](const packs::EnchantmentDoes& does, i32 level) {
-                                          f.ctx.enchantment_level = level;
-                                          for (const auto& v : does.values_of(combat::kDoesDamageImmunity))
-                                              immune |= v.needs.hold(f.ctx);
-                                      });
-                EXPECT_EQ(immune, item::damage_immunity(piece, slot, tags)) << reg::enchantment::kNames[e];
+        for (u32 e = 0; e < reg::enchantment::kCount; ++e)
+            for (const i32 at : kLevels) {
+                const ItemStack piece = enchanted(gen::item::kDiamondBoots, {{e, at}});
+                Fight f(gen::entity_type::kPig, gen::entity_type::kPlayer, gen::entity_type::kPlayer, type);
+                Drawn drawn;
+                for (u32 slot = 0; slot < item::equip::kCount; ++slot) {
+                    EXPECT_EQ(hook(*effects, piece, combat::kDoesDamageProtection, f.ctx, drawn, 0.0f, slot),
+                              item::damage_protection(piece, slot, tags, 0.0f))
+                        << reg::enchantment::kNames[e] << " against " << damage::jar::kTypes[type].name << " in " << slot;
+                    bool immune = false;
+                    packs::each_that_does(*effects, piece, combat::kDoesDamageImmunity, slot,
+                                          [&](const packs::EnchantmentDoes& does, i32 level) {
+                                              f.ctx.enchantment_level = level;
+                                              for (const auto& v : does.values_of(combat::kDoesDamageImmunity))
+                                                  immune |= v.needs.hold(f.ctx);
+                                          });
+                    EXPECT_EQ(immune, item::damage_immunity(piece, slot, tags)) << reg::enchantment::kNames[e];
+                }
             }
-        }
     }
 }
 

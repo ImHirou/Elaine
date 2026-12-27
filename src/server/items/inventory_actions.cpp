@@ -383,8 +383,10 @@ void Game::show_equipment(u32 pi, bool ticks) {
             Enchants::run(*this, pi, movers_[ents_.slot[pi]].quick);
         else
             run_boots(pi);
-        // (They may have worn by it - or, of a data pack's enchantment, any other piece: that is no other with the next tick.)
-        for (u32 slot = 0; slot < equip::kCount; ++slot) now[slot] = equipment(pi, slot);
+        // (They may have worn by it - or, of a data pack's enchantment, any other piece: that is no other with the next tick.
+        // What has broken by it is shown as it was, and is gone with the next tick: that is what takes back all it gave.)
+        for (u32 slot = 0; slot < equip::kCount; ++slot)
+            if (const ItemStack& is = equipment(pi, slot); !is.empty() || now[slot].empty()) now[slot] = is;
     }
     tracker_.show_equipment(pi, now, out_.data());
 }

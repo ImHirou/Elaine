@@ -1568,7 +1568,11 @@ TEST(Collide, ABlastWithAListIsStoppedByWhatIsOnIt) {
     std::vector<BlockAt> out;
     std::vector<u64> immune(block_of(static_cast<BlockState>(blk::kGlass)) / 64 + 1);  // (no longer than its last block needs)
     immune.back() = 1ull << (block_of(static_cast<BlockState>(blk::kGlass)) % 64);
-    blast_positions(dim, 8.5, -59.5, 8.5, 4.0f, strengths, scratch, out, BlastRule::kListed, immune);
+    // (What it has walked is what somebody pays for: some three points a place, and none of a blast that reaches nothing.)
+    EXPECT_EQ(blast_positions(dim, 8.5, -59.5, 8.5, 0.0f, strengths, scratch, out, BlastRule::kListed, immune), 0u);
+    EXPECT_TRUE(out.empty());
+    const u64 points = blast_positions(dim, 8.5, -59.5, 8.5, 4.0f, strengths, scratch, out, BlastRule::kListed, immune);
+    EXPECT_GT(points, 2 * out.size());
     const auto reached = [&](i32 x, i32 y, i32 z) {
         return std::any_of(out.begin(), out.end(), [&](const BlockAt& b) { return b.x == x && b.y == y && b.z == z; });
     };
