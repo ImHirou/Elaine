@@ -35,7 +35,7 @@ std::unique_ptr<world::GenChunk> chunk_at(i32 cx, i32 cz, i32 ground) {
         }
         c->sections[si].assign(c->alloc, states.data());
     }
-    std::fill(std::begin(c->cells), std::end(c->cells), u16{3});
+    std::fill_n(c->cells, world::kMaxSections * 64, u16{3});
     c->biomes_present.set(3);
     prime_heightmaps(*c, (1u << hm::kCount) - 1);
     return c;

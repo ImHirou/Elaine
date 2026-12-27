@@ -214,7 +214,12 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     }
     RuleReader::World world{{out.min_y, out.gen_depth, its.sea_level}, compiler, material_};
     out.first_vein = static_cast<u16>(material_.veins.size());
+    const usize rules = material_.rules.size();
     if (!rules_.compile(its.rule, world, out.material_root, why)) return why += " (material_rule)", false;
+    // (A block may be asked all of them one after the other, and a chunk has a hundred thousand.)
+    constexpr usize kMostRules = 10'000;
+    if (material_.rules.size() - rules > kMostRules)
+        return why = "The rule of its surface is made of more than ten thousand (material_rule)", false;
     out.veins = static_cast<u16>(material_.veins.size() - out.first_vein);
     out.caches = static_cast<u16>(compiler.caches());
     constexpr u32 kSet = wg::kBlendedMinLimit + wg::kBlendedMaxLimit + wg::kBlendedMain;
@@ -271,9 +276,17 @@ bool Generators::affordable(const wg::Preset& p, std::string& why) const {
                                p.aquifer.surface_level})
             if (!at(node)) return say("aquifers");
     }
+    // (Of the veins vanilla samples every one over every chunk, whether anybody comes to ask or not.)
+    u64 of_veins = 0;
     for (u32 i = 0; i < p.veins; ++i) {
         const wg::OreVein& v = material_.veins[p.first_vein + i];
-        if (!over(v.density, height) || !over(v.richness, height) || !at(v.filler_gap)) return say("material_rule");
+        for (const u32 node : {v.density, v.richness}) {
+            if (!over(node, height)) return say("material_rule");
+            of_veins += costs.last();
+        }
+        if (!at(v.filler_gap)) return say("material_rule");
+        if (of_veins > worldgen::Costs::kMostOfAChunk)
+            return why = "Its ore veins take longer to work out than a server has", say("material_rule");
     }
     for (usize i = p.spawn.parameter; i < spawn_parameters_.size(); ++i)
         if (!at(spawn_parameters_[i].node)) return say("spawn_target");
@@ -302,6 +315,12 @@ void Generators::put(base::LiveRows& rows) {
     rows.take(wg::kSpawnPoints, std::move(spawn_points_));
     rows.take(wg::kSpawnParameters, std::move(spawn_parameters_));
     rows.take(wg::kPresets, std::move(presets));
+}
+
+bool Generators::in_another_level(u32 at, i32 min_y, i32 height, std::string& why) {
+    const u32 settings = settings_of(r_.numbers.of(kSettings).find(kOfTheJar[at]));
+    // (That there is none was said where the three were read, or is no matter: read_generation.)
+    return settings == kNone || preset(settings, min_y, height, presets[at], why);
 }
 
 void read_generation(const Reading& r, Once& out) {

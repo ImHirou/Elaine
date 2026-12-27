@@ -2,13 +2,14 @@
 #include "world/poi.hpp"
 
 #include "proto/tags.hpp"
+#include "world/chunk_ways.hpp"
 
 #include <bit>
 #include <bitset>
 
 namespace world::poi {
 
-static_assert(kCount <= 32 && kMaxSections <= 256);
+static_assert(kCount <= 32 && kMostSections <= 256);
 
 std::optional<Types> types_named(std::string_view id, bool tag) {
     if (tag) {
@@ -224,14 +225,20 @@ u32 held_in(const Section& s) {
     return n;
 }
 
+// f(section), of those that hold a point of interest or have held one.
+template <class F>
+void each_section(const Chunk& chunk, F&& f) {
+    with_way(chunk.sections_count, [&]<class S>(S) { S::each(S::of(chunk).poi_sections, f); });
+}
+
 }  // namespace
 
 void Index::adopt(const Chunk& c) {
     const u64 key = key_of(c.x, c.z);
     u32 at = by_chunk_.find(key);
-    if (LIKELY(c.poi_sections == 0 && at == kNone)) return;
+    if (LIKELY(c.poi_sections == 0 && at == kNone)) return;  // (of a tall chunk it says whether there is any)
     u32 held = 0;
-    for (u32 m = c.poi_sections; m; m &= m - 1) held += held_in(c.sections[std::countr_zero(m)]);
+    each_section(c, [&](u32 si) { held += held_in(c.sections[si]); });
     // As it was when it left, which is how nearly all come back: each is looked at where it is, and no section is walked.
     if (at != kNone) {
         usize known = 0;
@@ -250,10 +257,9 @@ void Index::adopt(const Chunk& c) {
     Column made{c.x, c.z, {}};
     if (at != kNone)
         for (Cell& cell : columns_[at].cells) set_village(columns_[at], cell, false);
-    for (u32 m = held ? c.poi_sections : 0; m; m &= m - 1) {
-        const u32 si = static_cast<u32>(std::countr_zero(m));
+    const auto refresh = [&](u32 si) {
         const u32 count = held_in(c.sections[si]);
-        if (count == 0) continue;
+        if (count == 0) return;
         const Cell* had = nullptr;
         if (at != kNone)
             for (const Cell& cell : columns_[at].cells)
@@ -274,7 +280,8 @@ void Index::adopt(const Chunk& c) {
         }
         sort(made, cell);
         made.cells.push_back(std::move(cell));
-    }
+    };
+    if (held) each_section(c, refresh);
     unsaved_ = true;
     if (made.cells.empty()) {
         drop_column(at);
@@ -406,16 +413,23 @@ void Index::villages_in(SectionPos center, i32 radius, std::vector<SectionPos>& 
 // ---------------------------------------------------------------------------- its file
 
 namespace {
-constexpr u8 kFileVersion = 1;
+constexpr u8 kFileVersion = 1, kPlacedVersion = 2;
 // A chunk that lies farther out than this is none (the world ends at 30 000 000 blocks).
 constexpr i32 kFarthestChunk = 1 << 22;
 }  // namespace
 
-// u8 version, VarInt chunks, then of each: i32 x, i32 z, u8 sections, of each: u8 which (from the lowest), VarInt n, n times a
-// record in three bytes, the least first (as in memory: place, type, free tickets). The types are those of this data version.
+// u8 version, of version 2: i8 the section's y of the lowest section, VarInt chunks, then of each: i32 x, i32 z, u8 sections, of
+// each: u8 which (from the lowest), VarInt n, n times a record in three bytes, the least first (as in memory: place, type, free
+// tickets). The types are those of this data version.
+void Index::put_file_head(base::ByteBuf& out) const {
+    const bool said = min_section_ != unsaid_;
+    u8* p = proto::put_u8(out.reserve(2), said ? kPlacedVersion : kFileVersion);
+    out.commit(said ? proto::put_u8(p, static_cast<u8>(min_section_)) : p);
+}
+
 void Index::write(base::ByteBuf& out) const {
-    out.commit(proto::put_varint(proto::put_u8(out.reserve(1 + proto::kVarIntMaxBytes), kFileVersion),
-                                 static_cast<u32>(columns_.size())));
+    put_file_head(out);
+    out.commit(proto::put_varint(out.reserve(proto::kVarIntMaxBytes), static_cast<u32>(columns_.size())));
     for (const Column& c : columns_) write_column(c, out);
 }
 
@@ -437,7 +451,8 @@ void Index::begin_file() {
     unsaved_ = false;
     file_at_ = file_columns_ = 0;
     file_.clear();
-    file_.commit(proto::put_u8(file_.reserve(1 + proto::kVarIntMaxBytes), kFileVersion) + proto::kVarIntMaxBytes);
+    put_file_head(file_);
+    file_.commit(file_.reserve(proto::kVarIntMaxBytes) + proto::kVarIntMaxBytes);
 }
 
 bool Index::write_some(u32 chunks) {
@@ -445,22 +460,29 @@ bool Index::write_some(u32 chunks) {
     for (; file_at_ < end; ++file_at_, ++file_columns_) write_column(columns_[file_at_], file_);
     if (end < columns_.size()) return false;
     // How many there are is known now: a VarInt in all of its five bytes.
+    u8* const chunks_at = file_.data + (file_.data[0] == kPlacedVersion ? 2 : 1);
     for (u32 i = 0; i < proto::kVarIntMaxBytes; ++i)
-        file_.data[1 + i] = static_cast<u8>((file_columns_ >> (7 * i) & 0x7F) | (i + 1 < proto::kVarIntMaxBytes ? 0x80 : 0));
+        chunks_at[i] = static_cast<u8>((file_columns_ >> (7 * i) & 0x7F) | (i + 1 < proto::kVarIntMaxBytes ? 0x80 : 0));
     file_at_ = kNone;
     return true;
 }
 
 bool Index::read(std::span<const u8> bytes) {
     proto::Reader in_file(bytes.data(), bytes.size());
-    if (in_file.u8v() != kFileVersion) return false;
+    const u8 version = in_file.u8v();
+    if (version != kFileVersion && version != kPlacedVersion) return false;
+    // How far up the file's sections are here: the dimension may begin elsewhere by now (a data pack that came, or went).
+    const i32 lowest = version == kPlacedVersion ? static_cast<i8>(in_file.u8v())
+                       : unsaid_ == kAlwaysSaid  ? min_section_
+                                                 : unsaid_;
+    const i32 up = lowest - min_section_;
     for (u32 chunks = in_file.varint(); in_file.ok && chunks; --chunks) {
         Column c;
         c.x = static_cast<i32>(in_file.be32()), c.z = static_cast<i32>(in_file.be32());
         i32 last = -1;
         for (u32 cells = in_file.u8v(); in_file.ok && cells; --cells) {
             Cell cell;
-            cell.section = in_file.u8v();
+            const i32 section = in_file.u8v() + up;
             std::bitset<Section::kVolume> seen;
             for (u32 n = in_file.varint(); in_file.ok && n; --n) {
                 u32 r = in_file.u8v();
@@ -470,8 +492,9 @@ bool Index::read(std::span<const u8> bytes) {
                 seen[r & 0xFFF] = true;
                 cell.records.push_back(r);
             }
-            if (cell.section >= sections_ || cell.section <= last || cell.records.empty()) continue;
-            last = cell.section;
+            if (section < 0 || section >= static_cast<i32>(sections_) || section <= last || cell.records.empty()) continue;
+            cell.section = static_cast<u8>(section);
+            last = section;
             sort(c, cell);
             c.cells.push_back(std::move(cell));
         }

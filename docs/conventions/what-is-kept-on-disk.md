@@ -2,7 +2,7 @@
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
 both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 5, its block
-entities 8, its entities 8, a player's file 20, a map's 4, `portals.bin` 1, `poi.bin` 1, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
+entities 8, its entities 8, a player's file 20, a map's 4, `portals.bin` 1 or 2, `poi.bin` 1 or 2, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
 declared: `world/chunk_io.cpp`, `server/save/persist.hpp`, `player_data.hpp`). Ids in them
 are this data version's (`world.json` says which); **what a data pack brought has the number the world has given it** (`world.json`: `registries`), which is not
 always the one of this run: who reads or writes one goes by `reg::from_file` and `reg::to_file` (`data-packs.md`, "Numbers"). A world that has any is of
@@ -73,9 +73,17 @@ as it joins (`Game::begin_at_spawn`), and its next file says that. The place a p
 forced chunks, its game time - the hub writes them again as it read them (`WorldKept::of(d)` for every `d < kDimensions.size()`, those that are gone among
 them) - and is what the dimension has when the pack is back. **A number that a file has for a dimension is the world's** (`dimension_in_file` as it is written, `dimension_from_file` as
 it is read): the names behind those numbers are in `registries`, and none is ever given twice. A number nobody knows reads as `kNoDimension`: a player's file is read all the
-same, and it comes to the world's spawn; a place to come back to that is there is none. `heights` has, by the name, `[min_y, height]` of each pack's dimension that a
-chunk was ever kept of: a chunk's file does not say how high the world was, and `heights_hold` lets no server start that would read it into another. `generator.generate_structures`
+same, and it comes to the world's spawn; a place to come back to that is there is none. `heights` has, by the name, `[min_y, height]` of each pack's dimension, and of
+one of the three that is not as high as it always was, for the log alone (`note_heights`). `generator.generate_structures`
 is `false` in a world that was made without structures and has no list of them (a flat one): a pack's dimension has none either.
+
+**Where a file's heights begin.** What counts from a dimension's lowest section says where that is, unless it is where the game's own has it: a chunk by the flag 128 and
+the byte behind its count of sections (without it 24 sections begin at -4 and 16 at 0), `poi.bin` and `portals.bin` by being of version 2
+(`lowest_unsaid`). So the files of a world like the game's are byte for byte what they were, and a server from before reads them. **A dimension that lies otherwise than when a file was written** - a
+data pack came, or went - reads it to its own heights, as vanilla does (`SerializableChunkData.parse`): each section, tick and mark to where it was, what is outside of the
+world left out, what is new air and plains. The chunk is not written for that, so what is left out is there again with the pack, until something in the chunk
+changes. (Vanilla keeps a heightmap of the old bottom if it is as many bits wide, and puts the marks of `PostProcessing` by their place in the list: both are off by the
+difference. Here the maps are made anew and the marks go with their blocks.) What is told by its own y - a block entity, an entity, a structure's box, a raid - needs none of this.
 
 **A world that is not written** (`WorldInfo::writes`, `saving.world`): everything is read as ever, and whatever would write asks first. The ways to the disk are
 few, and each knows by itself: `world::ChunkStore` keeps what is saved as bytes in memory, from which the chunk is read when it is asked for again - the

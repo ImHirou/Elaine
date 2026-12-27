@@ -14,8 +14,11 @@
 //                 64 pieces: the boxes are all that its generator had to say when it was asked last, the pieces of the structures
 //                   an advancement asks for among them (nothing, of one that knows no structures). With 16 and without this:
 //                   written before those were kept, or by a build from before; the generator is asked once more
+//                 128 placed: the byte behind the count of sections says where the lowest of them is
 //   i32 x, z
-//   u8  sections, light sections
+//   u8  sections
+//   u8  light sections, two more than that - or, where the flag says so, i8: the section's y of the lowest. Without the flag a
+//       chunk of 24 sections begins at -4 and one of 16 at 0, as the three dimensions of the game do: theirs are written so
 //   per section       u8 bits: 0 (u16 state) | 1..8 (u16 n, n x u16 palette, 512 x bits bytes of
 //                     indices) | 16 (4096 x u16); the same dense layout as in memory
 //                     u16 biome, u8 n: 0, or n x u16 palette + 64 index bytes
@@ -45,6 +48,7 @@
 // they follow from the blocks, and the worker that reads a chunk works them out.
 #pragma once
 
+#include <cstdlib>
 #include <span>
 #include <string>
 
@@ -67,11 +71,18 @@ struct ChunkParts {
     std::span<const u8> made_block_entities = {};
 };
 
-// Appends the chunk to `out`. The chunk is only read.
-void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out);
+// Where the lowest section of a chunk is whose bytes do not say it (the flag 128). Of so many sections there never was one but
+// where `now` is, if it is neither of the two.
+constexpr i32 lowest_unsaid(u32 sections, i32 now) { return sections == 24 ? -4 : sections == 16 ? 0 : now; }
+
+// Appends the chunk to `out`. The chunk is only read. `lowest`: its dimension's min_section.
+void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out, i32 lowest);
+inline void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
+    encode_chunk(c, parts, out, lowest_unsaid(c.sections_count, 0));
+}
 
 // A chunk of which nothing is stored but Chunk::keep (an import that had only entities for
-// it): its blocks will be the generator's.
+// it): its blocks will be the generator's, and its height is whatever it is by then.
 void encode_kept(const Chunk& c, base::ByteBuf& out);
 
 // A chunk outside the world. Its sections, its biomes, the light layers it was saved with (in
@@ -80,16 +91,30 @@ void encode_kept(const Chunk& c, base::ByteBuf& out);
 struct LoadedChunk {
     ChunkArena arena;
     SectionAllocator alloc{arena};
-    Chunk chunk;
     ChunkParts parts;
     bool fresh = false;   // made by the generator just now: it has never been saved
     bool unmade = false;  // its blocks are still to come from a generator that makes chunks in stages
     u32 traits = 0;       // derive(): bit 0 large collision shapes, bit 1 blocks that act on entities
+    Chunk chunk;          // (the last: what a tall one has beside it lies behind)
+
+    // One for a chunk of so many sections: more memory than the type says, where that is more than an ordinary chunk's. To
+    // `delete`, as one that was made by `new` for an ordinary chunk.
+    static LoadedChunk* make(u32 sections);
+    static void* operator new(usize bytes) { return room(bytes); }
+    static void operator delete(void* p) { std::free(p); }
+
+  private:
+    static void* room(usize bytes);
 };
 
 // Make `out` the chunk at (cx, cz) that `blob` holds - or, with an empty blob, the one the
 // generator makes - and derive what follows from its blocks. False (with `err`) if the blob is
-// not a chunk of this layout; `out` is then not to be used.
+// not a chunk; `out` is then not to be used.
+//
+// A chunk that was written when its dimension began elsewhere, or ended (a data pack's dimension type), is read as vanilla
+// reads one (SerializableChunkData.parse, read): each section to its height, those that are in the world no more left out - and
+// what is scheduled, marked or lit in them -, those it had not air and plains. It is not to be written for that: until
+// something in it changes, its file has it all.
 //
 // A generator that makes chunks in stages (ChunkGenerator::staged) is not run from here. Where
 // the blocks are its to make, `out` has everything but them and says so (`unmade`): the caller has

@@ -90,18 +90,26 @@ Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume
         skip_above_y_ = std::numeric_limits<i32>::min();
         return;
     }
-    const i32 max_x = volume.min_x + volume.size_x * volume.step_x - 1, max_z = volume.min_z + volume.size_z * volume.step_z - 1;
     // Above the highest surface - over the columns of the cells around the volume - there is nothing but what the sea is: no
     // cell is asked there.
-    const i32 max_surface =
-        max_surface_level(from_grid_xz(grid_xz(volume.min_x - 5), 0), from_grid_xz(grid_xz(volume.min_z - 5), 0),
-                          from_grid_xz(grid_xz(max_x - 5) + 1, 9), from_grid_xz(grid_xz(max_z - 5) + 1, 9));
+    const i32 max_surface = max_surface_level(around(volume));
     skip_above_y_ = java_sub(java_add(java_mul(grid_y(java_add(max_surface, 8 + 12)) + 1, 12), 11), 1);
     if (UNLIKELY(plain_)) return;
     // That is some twenty blocks over it, by vanilla's reckoning. But no cell there holds water higher than the sea or the
     // surface over it (compute_fluid: a level is the sea's, or no higher than the lowest surface around), and five blocks over
     // the highest of the levels around there is nothing but air, whoever is asked (looked_at).
     skip_above_y_ = std::min(skip_above_y_, std::max(sea_level_, max_surface) + kDryOver - 1);
+}
+
+Volume Aquifer::around(const Volume& volume) {
+    const auto along = [](i32 size, i32 min, i32 step, i32& count, i32& from) {
+        const i32 first = from_grid_xz(grid_xz(min - 5), 0), last = from_grid_xz(grid_xz(min + size * step - 1 - 5) + 1, 9);
+        from = first & ~3, count = (last >> 2) - (first >> 2) + 1;
+    };
+    Volume out{0, 1, 0, 0, 0, 0, 4, 1, 4};
+    along(volume.size_x, volume.min_x, volume.step_x, out.size_x, out.min_x);
+    along(volume.size_z, volume.min_z, volume.step_z, out.size_z, out.min_z);
+    return out;
 }
 
 // The surface over the sixteen quart columns of a chunk.
@@ -134,10 +142,9 @@ i32 Aquifer::surface_level(i32 x, i32 z) {
 }
 
 // maxSurfaceLevel
-i32 Aquifer::max_surface_level(i32 min_x, i32 min_z, i32 max_x, i32 max_z) {
+i32 Aquifer::max_surface_level(const Volume& v) {
     if (UNLIKELY(plain_)) {
         // (All of them as one volume: the first that the chunk's context is asked for.)
-        const Volume v{(max_x >> 2) - (min_x >> 2) + 1, 1, (max_z >> 2) - (min_z >> 2) + 1, min_x & ~3, 0, min_z & ~3, 4, 1, 4};
         Scratch& scratch = sampler_.scratch();
         const Scratch::Mark mark = scratch.mark();
         float* const levels = scratch.take(v.size());
@@ -154,8 +161,8 @@ i32 Aquifer::max_surface_level(i32 min_x, i32 min_z, i32 max_x, i32 max_z) {
         scratch.release(mark);
     }
     i32 max_y = std::numeric_limits<i32>::min();
-    for (i32 qz = min_z >> 2; qz <= max_z >> 2; ++qz)
-        for (i32 qx = min_x >> 2; qx <= max_x >> 2; ++qx) max_y = std::max(max_y, surface_level(qx << 2, qz << 2));
+    for (i32 z = 0; z < v.size_z; ++z)
+        for (i32 x = 0; x < v.size_x; ++x) max_y = std::max(max_y, surface_level(v.block_x(x), v.block_z(z)));
     return max_y;
 }
 

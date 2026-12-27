@@ -27,7 +27,7 @@ bool same(const GenChunk& a, const GenChunk& b) {
     for (u32 si = 0; si < a.sections_count; ++si)
         for (u32 i = 0; i < 4096; ++i)
             if (a.sections[si].get(i) != b.sections[si].get(i)) return false;
-    if (!std::equal(std::begin(a.cells), std::begin(a.cells) + a.sections_count * 64, std::begin(b.cells))) return false;
+    if (!std::equal(a.cells, a.cells + a.sections_count * 64, b.cells)) return false;
     for (u32 map = 0; map < heightmap::kCount; ++map)
         if (!std::equal(std::begin(a.height[map]), std::end(a.height[map]), std::begin(b.height[map]))) return false;
     return a.marks == b.marks && a.block_ticks.size() == b.block_ticks.size() && a.fluid_ticks.size() == b.fluid_ticks.size() &&
@@ -60,8 +60,8 @@ struct GenPipeline::StartsJob {
     u32 square;
 };
 
-GenPipeline::GenPipeline(base::Workers& workers, ChunkGenerator& gen, Made made, void* ctx)
-    : workers_(workers), gen_(gen), made_(made), ctx_(ctx), has_starts_(gen.has_starts()) {
+GenPipeline::GenPipeline(base::Workers& workers, ChunkGenerator& gen, Made made, void* ctx, u32 sections)
+    : workers_(workers), gen_(gen), made_(made), ctx_(ctx), sections_(sections), has_starts_(gen.has_starts()) {
     // No more out than the workers will come to soon: what is handed to a worker cannot be
     // taken back when something more urgent turns up. (Nor is it in kept_bytes_, or held to the
     // budget: sixteen chunks a task, some megabyte.)
@@ -476,7 +476,7 @@ void GenPipeline::area_work(base::Task& t) {
     auto& p = *static_cast<GenPipeline*>(t.ctx);
     auto* job = static_cast<AreaJob*>(t.data);
     if (job->pass == 1) {
-        for (GenChunk*& g : job->area) g = new GenChunk();
+        for (GenChunk*& g : job->area) g = GenChunk::make(p.sections_);
         p.gen_.make_bases(job->x0, job->z0, job->around, job->area);
     }
     p.gen_.decorate(job->area, job->x0, job->z0, job->pass, job->around);

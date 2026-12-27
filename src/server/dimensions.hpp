@@ -98,6 +98,17 @@ inline constexpr u32 kOverworldDimension = 0, kNetherDimension = 1, kEndDimensio
 // (A game has its own at hand: Game::dim_type_.)
 inline const proto::gen::dimension::Type& type_of(const DimensionRow& d) { return proto::gen::dimension::kTypes[d.type]; }
 
+// Where the lowest block of a dimension is in those of its files that do not say it: they are from before a dimension could begin
+// anywhere else, or of one that still begins there. Of one that a data pack brought every file says it (INT32_MIN).
+inline i32 lowest_unsaid(u32 dimension) {
+    return dimension < std::size(kOwnDimensions) ? proto::gen::dimension::jar::kTypes[kOwnDimensions[dimension].type].min_y
+                                                 : INT32_MIN;
+}
+inline i32 lowest_section_unsaid(u32 dimension) {
+    const i32 lowest = lowest_unsaid(dimension);
+    return lowest == INT32_MIN ? lowest : lowest >> 4;
+}
+
 // Level.canHaveWeather: "hasSkyLight && !hasCeiling && dimension != END".
 inline bool can_have_weather(u32 dimension) {
     const proto::gen::dimension::Type& t = type_of(kDimensions[dimension]);

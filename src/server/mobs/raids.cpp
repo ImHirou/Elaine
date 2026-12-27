@@ -615,7 +615,7 @@ bool Game::find_wave_pos(const Raid& r, i32 tries, BlockPos& out) {
         const world::Chunk* c = world_.find(at.x >> 4, at.z >> 4);
         at.y =
             world_.min_y() +
-            (c ? static_cast<i32>(c->world_surface.get((static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4)) : 0);
+            (c ? static_cast<i32>(c->world_surface_at((static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4)) : 0);
         if (std::abs(at.y - r.center.y) > 96) continue;
         if (is_village(at) && seconds > 7) continue;
         if (!chunks_about(at.x, at.z, 10) || !ticks_entities_at(at)) continue;
@@ -843,7 +843,8 @@ void Game::load_raids() {
         bytes.insert(bytes.end(), part, part + n);
     std::fclose(file);
     KeptRaids kept;
-    if (!read_raids(bytes, world_.min_y(), world_.max_y(), kept)) {
+    // (Where any world can lie, for this one may have been another height when the raid began: DimensionType.MIN_Y, MAX_Y.)
+    if (!read_raids(bytes, -2032, 2031, kept)) {
         LOG_ERROR("%s/raids.bin is not a file this server reads: the raids that went on are forgotten", dir.c_str());
         return;
     }

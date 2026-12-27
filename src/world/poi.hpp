@@ -70,7 +70,10 @@ inline constexpr i32 kMaxVillageDistance = 6;  // MAX_VILLAGE_DISTANCE: as far a
 
 class Index {
   public:
-    Index(i32 min_section, u32 sections) : min_section_(min_section), sections_(sections) {}
+    // `unsaid`: where the lowest section is of a file that does not say so (version 1): one that lies there is written so.
+    static constexpr i32 kAlwaysSaid = INT32_MIN;
+    Index(i32 min_section, u32 sections, i32 unsaid) : min_section_(min_section), sections_(sections), unsaid_(unsaid) {}
+    Index(i32 min_section, u32 sections) : Index(min_section, sections, min_section) {}
 
     // ---- what the blocks say
     // ServerLevel.updatePOIOnBlockStateChange; for the caller to ask first: kOfState of the two differ.
@@ -288,6 +291,7 @@ class Index {
     void remove(BlockPos pos);
     void set_free(const Place& at, u32 free);
     void drop_column(u32 at);
+    void put_file_head(base::ByteBuf& out) const;
     static void write_column(const Column& c, base::ByteBuf& out);
     static u32 places_for(u32 of_type);
     u32 order_in(const Column& c, const Cell& cell, u32 r, u32 of_type) const;
@@ -296,6 +300,7 @@ class Index {
 
     i32 min_section_;
     u32 sections_;
+    i32 unsaid_;
     bool unsaved_ = false;
     base::ByteBuf file_;    // begin_file
     u32 file_at_ = kNone;   // the first column that is not in it yet

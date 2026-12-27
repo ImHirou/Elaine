@@ -293,7 +293,7 @@ struct TestChunk {
         c.sections_count = kSections;
     }
     ~TestChunk() {
-        for (Section& s : c.sections) s.release(alloc);
+        for (u32 si = 0; si < kMaxSections; ++si) c.sections[si].release(alloc);
     }
     void set(BlockPos p, BlockState s) {
         c.sections[(p.y >> 4) - kMinSection].set(

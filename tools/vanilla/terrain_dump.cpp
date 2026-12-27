@@ -3,7 +3,7 @@
 // as src/worldgen makes it, a chunk as the last step of vanilla's `terrain` status leaves it -
 // for tools/vanilla/terrain_probe.py, which holds it against what a vanilla server saved.
 //
-// WORLDGEN_PACK=<a folder or a .zip a line>: with those data packs, read as the server reads them (terrain_probe.py pack).
+// --pack <a folder or a .zip>, any number of them: with those data packs, as a server that starts with them (packs_of.hpp).
 //
 // The file, little-endian: "TERRDMP2", i64 seed, u32 chunks, u32 biomes and the name of each by its number (u32 length, the
 // bytes); of each chunk
@@ -20,7 +20,8 @@
 #include <memory>
 #include <vector>
 
-#include "with_packs.hpp"
+#include "item/components.hpp"
+#include "packs_of.hpp"
 #include "world/region.hpp"
 #include "worldgen/carver.hpp"
 #include "worldgen/climate.hpp"
@@ -40,6 +41,9 @@ void put(std::vector<u8>& out, const T* values, usize count) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    item::Patches stacks;  // (what a pack's loot tables and recipes are made of)
+    const item::ThreadPatches this_threads(stacks);
+    const PacksOf packs(argc, argv);
     if (argc != 3) {
         std::fprintf(stderr, "usage: %s <seed> <out>   (chunks on stdin: \"x z\" a line)\n", argv[0]);
         return 2;
@@ -48,7 +52,6 @@ int main(int argc, char** argv) {
     std::vector<std::pair<i32, i32>> wanted;
     for (int x, z; std::scanf("%d %d", &x, &z) == 2;) wanted.push_back({x, z});
 
-    if (const char* packs = std::getenv("WORLDGEN_PACK"); packs && !with_packs(packs)) return 1;
     // WORLDGEN_PRESET=nether|end: that dimension's generator (the overworld's without it).
     u32 preset = settings::preset::kOverworld;
     if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == ~0u) {

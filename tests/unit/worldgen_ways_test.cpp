@@ -27,15 +27,18 @@
 #include "worldgen/material.hpp"
 #include "worldgen/structure.hpp"
 #include "worldgen/terrain.hpp"
+#include "worldgen_twins.hpp"
 
 namespace worldgen {
 namespace {
 
 namespace wg = proto::gen::worldgen;
+using worldgen_twins::between;
+using worldgen_twins::expect_same;
+using worldgen_twins::some_beard;
+using worldgen_twins::Twins;
 
 constexpr i64 kSeed = -7319042;
-
-i32 between(std::mt19937& random, i32 low, i32 high) { return std::uniform_int_distribution<i32>(low, high)(random); }
 
 // (A nought is a nought: which sign it has is where the two ways may differ, and nothing asks.)
 u32 bits(float v) { return std::bit_cast<u32>(v == 0.0f ? 0.0f : v); }
@@ -272,19 +275,6 @@ TEST(WorldgenWays, ACarversBiomeIsTheSearchesAlsoWhereTwoAreAsNear) {
     EXPECT_GE(hang_on_the_last, 40u) << "of " << columns << " columns";
 }
 
-Beard some_beard(std::mt19937& random, i32 cx, i32 cz) {
-    Beard beard;
-    const auto near = [&](i32 chunk) { return chunk * 16 + between(random, -20, 30); };
-    const i32 ground = between(random, -40, 90);
-    for (i32 i = between(random, 1, 8); i > 0; --i) {
-        const i32 x = near(cx), y = ground + between(random, -12, 12), z = near(cz);
-        beard.add({x, y, z, x + between(random, 0, 14), y + between(random, 0, 20), z + between(random, 0, 14)},
-                  static_cast<Beard::Adjustment>(between(random, 0, 4)), between(random, -2, 6));
-    }
-    for (i32 i = between(random, 0, 9); i > 0; --i) beard.add_junction(near(cx), ground + between(random, -8, 8), near(cz));
-    return beard;
-}
-
 TEST(WorldgenWays, WhatAStructureAddsToAChunkIsTheSameByItsParts) {
     std::mt19937 random(6);
     constexpr i32 kLow = -64, kHigh = 160;
@@ -307,13 +297,6 @@ TEST(WorldgenWays, WhatAStructureAddsToAChunkIsTheSameByItsParts) {
                     ASSERT_EQ(bits(aligned[y << 8 | z << 4 | x]), bits(want[v.index(x, y, z)]))
                         << "round " << round << ": " << x << ", " << y + kLow << ", " << z;
     }
-}
-
-void expect_same(const Terrain& a, const Terrain& b) {
-    ASSERT_EQ(std::memcmp(a.blocks, b.blocks, usize{a.sections} * 4096 * 2), 0);
-    ASSERT_EQ(std::memcmp(a.world_surface_wg, b.world_surface_wg, sizeof a.world_surface_wg), 0);
-    ASSERT_EQ(std::memcmp(a.ocean_floor_wg, b.ocean_floor_wg, sizeof a.ocean_floor_wg), 0);
-    for (u32 si = 0; si < a.sections; ++si) ASSERT_EQ(a.post_process[si], b.post_process[si]) << "marks of section " << si;
 }
 
 // The most that comes of one layer of a noise, whatever the seed: a cell of it is gone through, and at every point each of its
@@ -380,7 +363,7 @@ TEST(WorldgenWays, NoNoiseComesToMoreThanItCan) {
                 amplitudes += std::fabs(static_cast<double>(layer.amplitude));
                 most += std::fabs(static_cast<double>(layer.amplitude)) * of_the_cell;
             }
-            const double bound = static_cast<double>(world.cells().noise_most(id));
+            const double bound = static_cast<double>(world.noises().bounds().noise_most(id));
             ASSERT_LE(most, bound) << "noise " << id;
             ASSERT_LE(bound, amplitudes * (noise.smeared ? pulled_down : plain) * 1.005) << "noise " << id;  // (no idle bound)
             smeared += noise.smeared;
@@ -408,7 +391,7 @@ Ends ends_of(const NoiseWorld& world, u32 node) {
     switch (n.op) {
         case Op::kConstant: return {f0, f0};
         case Op::kNoise: {
-            const double most = static_cast<double>(world.cells().noise_most(n.noise));
+            const double most = static_cast<double>(world.noises().bounds().noise_most(n.noise));
             return {-most, most};
         }
         case Op::kGradient: {
@@ -493,17 +476,19 @@ TEST(WorldgenWays, WhereAMinStopsAtItsLeftSideTheRightOneIsNoLess) {
             const bool min = n.op == wg::Op::kMin;
             const Ends right = ends_of(world, n.b);
             const double end = min ? right.least : right.most, room = 1e-5 * std::fabs(end);
-            // What CornerGrid::eval goes by, and what ChunkCells::bound does.
-            const double used = static_cast<double>(!corners ? n.f0 : min ? plans.least(n.b) : plans.most(n.b));
-            if (min) {
-                EXPECT_LE(used, std::max(end, -kAny) + room) << "node " << node << (corners ? ", at corners" : ", by blocks");
+            // What CornerGrid::eval goes by, and ChunkCells::bound.
+            const double used = static_cast<double>(min ? plans.least(n.b) : plans.most(n.b));
+            if (std::fabs(end) >= kAny) {
+                // (Nothing is said here of what depends on x and z alone.)
+            } else if (min) {
+                EXPECT_LE(used, end + room) << "node " << node << (corners ? ", at corners" : ", by blocks");
             } else {
-                EXPECT_GE(used, std::min(end, kAny) - room) << "node " << node << (corners ? ", at corners" : ", by blocks");
+                EXPECT_GE(used, end - room) << "node " << node << (corners ? ", at corners" : ", by blocks");
             }
             ++(corners ? at_corners : by_blocks);
         };
-        each_min(wg::kNodes[world.preset().final_density].a, false, look);
-        if (plans.veins)
+        each_min(world.preset().final_density, false, look);
+        if (!plans.veins.empty())
             for (const wg::OreVein& vein : wg::kOreVeins) {
                 each_min(vein.density, false, look);
                 each_min(vein.richness, false, look);
@@ -542,20 +527,21 @@ TEST(WorldgenWays, ACornerIsWhatAVolumeOfThemHas) {
         Sampler sampler(world.noises()), by_volume(world.noises()), by_value(world.noises(), false);
         TerrainArea area;
         area.begin(world, sampler, place.cx, place.cz, 1);
-        const i32 around = area.corners.around(), count = area.corners.corners();
+        CornerGrid& grid = area.slabs[0].corners;
+        const i32 around = grid.around(), count = grid.corners();
         const std::vector<u64> need(static_cast<usize>(around * around), (u64{1} << count) - 1);
         const Volume v{around,        count,         around,       place.cx * 16, world.min_y(),
                        place.cz * 16, plans.cell_xz, plans.cell_y, plans.cell_xz};
-        for (u32 input = 0; input < plans.inputs; ++input) {
+        for (u32 input = 0; input < plans.input.size(); ++input) {
             const u32 node = wg::kNodes[plans.input[input]].a;
-            area.corners.want(input, place.cx, place.cz, need.data());
+            grid.want(input, place.cx, place.cz, need.data());
             std::vector<float> whole(v.size());
             by_volume.volume(node, whole.data(), v);
             for (i32 z = 0; z < around; ++z)
                 for (i32 x = 0; x < around; ++x)
                     for (i32 y = 0; y < count; ++y) {
                         const float want = whole[v.index(x, y, z)];
-                        ASSERT_EQ(bits(area.corners.column(input, place.cx, place.cz, x, z)[y]), bits(want))
+                        ASSERT_EQ(bits(grid.column(input, place.cx, place.cz, x, z)[y]), bits(want))
                             << "seed " << place.seed << ", preset " << place.preset << ", input " << input << ", corner "
                             << v.block_x(x) << ", " << v.block_y(y) << ", " << v.block_z(z);
                         if (&place == &places[0] && v.block_x(x) == 23362464 && v.block_y(y) == 136 && v.block_z(z) == 127992)
@@ -578,18 +564,19 @@ TEST(WorldgenWays, ACornerIsWithinWhatItCanBe) {
             const i32 cx = between(random, -2000, 2000), cz = between(random, -2000, 2000);
             TerrainArea area;
             area.begin(world, sampler, cx, cz, 1);
-            const i32 around = area.corners.around(), count = area.corners.corners();
-            const u32 stride = area.corners.limits_stride();
+            CornerGrid& grid = area.slabs[0].corners;
+            const i32 around = grid.around(), count = grid.corners();
+            const u32 stride = grid.stride();
             std::vector<u64> need(static_cast<usize>(around * around), (u64{1} << count) - 1);
-            for (u32 input = 0; input < plans.inputs; ++input) {
+            for (u32 input = 0; input < plans.input.size(); ++input) {
                 std::vector<float> least(need.size() * stride), most(need.size() * stride);
-                area.corners.limits(input, cx, cz, need.data(), least.data(), most.data());
-                area.corners.want(input, cx, cz, need.data());
+                grid.limits(input, cx, cz, need.data(), least.data(), most.data());
+                grid.want(input, cx, cz, need.data());
                 for (i32 z = 0; z < around; ++z)
                     for (i32 x = 0; x < around; ++x)
                         for (i32 y = 0; y < count; ++y) {
                             const usize at = static_cast<usize>(x + z * around) * stride + static_cast<usize>(y);
-                            const float is = area.corners.column(input, cx, cz, x, z)[y];
+                            const float is = grid.column(input, cx, cz, x, z)[y];
                             ASSERT_LE(least[at], is) << "preset " << preset << ", input " << input << ", corner " << y;
                             ASSERT_GE(most[at], is) << "preset " << preset << ", input " << input << ", corner " << y;
                             known += most[at] < 0.0f || least[at] > 0.0f;
@@ -609,7 +596,7 @@ TEST(WorldgenWays, TerrainByCellsIsTerrainByBlocks) {
     const auto area = std::make_unique<TerrainArea>();
     for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
         const NoiseWorld world(kSeed, preset);
-        ASSERT_TRUE(world.cells().whole);
+        ASSERT_TRUE(world.quick()) << world.not_quick();
         Sampler sampler(world.noises());
         for (u32 round = 0; round < 14; ++round) {
             const i32 x0 = between(random, -2000, 2000), z0 = between(random, -2000, 2000), side = between(random, 1, 4);
@@ -682,38 +669,27 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
     }
 }
 
-// A preset whose functions there are no cells for is made as vanilla makes it. There is none; a version may bring one.
-TEST(WorldgenWays, WithoutCellsAChunkIsMadeBlockByBlock) {
-    NoiseWorld world(kSeed);
-    ASSERT_TRUE(world.cells().whole && world.cells().veins);
-    const_cast<CellPlans&>(world.cells()).whole = false;
-    std::mt19937 random(15);
-    const auto fallen_back = std::make_unique<Terrain>(), plain = std::make_unique<Terrain>();
-    Sampler climate(world.noises()), sampler(world.noises());
-    std::vector<u16> own(world.level_sections() * 64);
-    BiomeGrid grid;
-    u32 of_veins = 0;
-    for (u32 round = 0; round < 6; ++round) {
-        const i32 cx = between(random, -4000, 4000), cz = between(random, -4000, 4000);
-        climate.reset();
-        fill_biome_grid(climate, world.generation(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
-        {
-            fallen_back->begin(world, cx, cz);
-            NoiseChunk chunk(world, sampler, cx, cz);
-            fill_from_noise(chunk, *fallen_back);
-            build_surface(world, chunk, grid, *fallen_back);
+// A world that is not made the quick ways - a data pack's functions may be such - has an aquifer a chunk, asks for everything
+// where vanilla asks, and samples every block. One of the jar's comes out the same.
+TEST(WorldgenWays, AChunkIsTheSameWhenItIsMadeAsVanillaMakesIt) {
+    for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
+        const NoiseWorld world(kSeed, preset), as_vanilla(kSeed, preset, true);
+        ASSERT_TRUE(world.quick() && !as_vanilla.quick());
+        Twins twins(world, as_vanilla);
+        std::mt19937 random(15 + preset);
+        u32 of_veins = 0;
+        for (u32 round = 0; round < 8; ++round) {
+            const i32 cx = between(random, -4000, 4000), cz = between(random, -4000, 4000);
+            ASSERT_NO_FATAL_FAILURE(twins.expect_same_chunk(random, cx, cz, round % 2))
+                << "preset " << preset << ", chunk " << cx << ", " << cz;
+            const Terrain& t = twins.terrain();
+            for (u32 i = 0; i < t.sections * 4096; ++i)
+                for (const wg::OreVein& vein : wg::kOreVeins) of_veins += t.blocks[i] == vein.filler;
         }
-        {
-            plain->begin(world, cx, cz);
-            NoiseChunk chunk(world, sampler, cx, cz);
-            fill_from_every_density(chunk, *plain);
-            build_surface_by_blocks(world, chunk, grid, *plain);
+        if (preset == settings::preset::kOverworld) {
+            EXPECT_GT(of_veins, 0u);
         }
-        ASSERT_NO_FATAL_FAILURE(expect_same(*fallen_back, *plain)) << "chunk " << cx << ", " << cz;
-        for (u32 i = 0; i < plain->sections * 4096; ++i)
-            for (const wg::OreVein& vein : wg::kOreVeins) of_veins += plain->blocks[i] == vein.filler;
     }
-    EXPECT_GT(of_veins, 0u);
 }
 
 void expect_same(const world::GenChunk& a, const world::GenChunk& b) {

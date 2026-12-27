@@ -36,7 +36,8 @@ Region::Region(RegionWork& work, const NoiseWorld& world, world::GenChunk* const
       height_(static_cast<u32>(world.level_height())),
       sections_(world.level_sections()),
       sea_(world.sea_level()) {
-    DCHECK(width * depth <= RegionWork::kChunks);
+    DCHECK(width * depth <= RegionWork::kChunks && sections_ <= world::kMostSections);
+    work.have_room(width * depth * sections_);
     for (u32 slot = 0; slot < width * depth; ++slot) {
         world::GenChunk* c = chunks[slot];
         DCHECK(c && c->x == x0 + static_cast<i32>(slot % width) && c->z == z0 + static_cast<i32>(slot / width));
@@ -59,9 +60,9 @@ Region::Region(RegionWork& work, const NoiseWorld& world, world::GenChunk* const
     if (ticks != 0)
         for (u32 slot = 0; slot < width * depth; ++slot) {
             for (const world::SavedTick& t : chunks_[slot]->block_ticks)
-                tick_is_new(u64{slot} << 48 | u64{t.type} << 17 | u64{t.y} << 8 | u64{t.z} << 4 | t.x);
+                tick_is_new(u64{slot} << 48 | u64{t.type} << 20 | u64{t.y} << 8 | u64{t.z} << 4 | t.x);
             for (const world::SavedTick& t : chunks_[slot]->fluid_ticks)
-                tick_is_new(u64{1} << 63 | u64{slot} << 48 | u64{t.type} << 17 | u64{t.y} << 8 | u64{t.z} << 4 | t.x);
+                tick_is_new(u64{1} << 63 | u64{slot} << 48 | u64{t.type} << 20 | u64{t.y} << 8 | u64{t.z} << 4 | t.x);
         }
 }
 
@@ -79,7 +80,7 @@ void Region::begin(i32 chunk_x, i32 chunk_z) {
 }
 
 u16* Region::spread(u32 section) {
-    DCHECK(used_ < RegionWork::kSections);
+    DCHECK(used_ < work_.room);
     u16* states = &work_.flat[usize{used_++} * 4096];
     const world::Section& packed = chunks_[section / sections_]->sections[section % sections_];
     if (packed.uniform())
@@ -94,8 +95,8 @@ void Region::commit() {
     for (u32 slot = 0; slot < width_ * depth_; ++slot) {
         world::GenChunk& c = *chunks_[slot];
         for (u32 bits = dirty_[slot]; bits; bits &= bits - 1) {
-            const u32 si = static_cast<u32>(std::countr_zero(bits));
-            c.sections[si].assign(c.alloc, flat_[slot * sections_ + si]);
+            for (u32 si = static_cast<u32>(std::countr_zero(bits)); si < sections_; si += 32)
+                if (const u16* const states = flat_[slot * sections_ + si]) c.sections[si].assign(c.alloc, states);
         }
         dirty_[slot] = 0;
     }
@@ -145,7 +146,7 @@ bool Region::set_block(i32 x, i32 y, i32 z, u16 state, u32 flags) {
     const u32 i = (up & 15) << 8 | (static_cast<u32>(z) & 15) << 4 | (static_cast<u32>(x) & 15);
     const u16 old = states[i];
     states[i] = state;
-    dirty_[slot] |= 1u << (up >> 4);
+    dirty_[slot] |= dirty_bit(up);
     non_air_[section] = static_cast<u16>(non_air_[section] + !world::is_air(state) - !world::is_air(old));
     if (UNLIKELY(log_ != nullptr)) {
         writing_ = (writing_ & kDestroyed) | flags;
@@ -179,7 +180,7 @@ bool Region::put_raw(i32 x, i32 y, i32 z, u16 state) {
     const u32 i = (up & 15) << 8 | (static_cast<u32>(z) & 15) << 4 | (static_cast<u32>(x) & 15);
     const u16 old = states[i];
     states[i] = state;
-    dirty_[slot] |= 1u << (up >> 4);
+    dirty_[slot] |= dirty_bit(up);
     non_air_[section] = static_cast<u16>(non_air_[section] + !world::is_air(state) - !world::is_air(old));
     if (UNLIKELY(log_ != nullptr)) {
         writing_ = kBare;
@@ -324,7 +325,7 @@ void Region::schedule_tick(i32 x, i32 y, i32 z, u32 type, bool fluid, i32 priori
     }
     const u32 up = static_cast<u32>(y - min_y_);
     const u8 lx = static_cast<u8>(x & 15), lz = static_cast<u8>(z & 15);
-    if (!tick_is_new(u64{fluid} << 63 | u64{slot} << 48 | u64{type} << 17 | u64{up} << 8 | u64{lz} << 4 | lx)) return;
+    if (!tick_is_new(u64{fluid} << 63 | u64{slot} << 48 | u64{type} << 20 | u64{up} << 8 | u64{lz} << 4 | lx)) return;
     world::GenChunk& chunk = *chunks_[slot];
     (fluid ? chunk.fluid_ticks : chunk.block_ticks).push_back({type, lx, lz, up, 0, static_cast<i8>(priority)});
 }
@@ -333,7 +334,7 @@ bool Region::has_block_tick(i32 x, i32 y, i32 z, u32 block) const {
     const u32 slot = slot_of(x >> 4, z >> 4);
     if (UNLIKELY(slot == kNoSlot || outside_height(y))) return false;
     const std::vector<u64>& table = work_.ticks;
-    const u64 key = u64{slot} << 48 | u64{block} << 17 | u64{static_cast<u32>(y - min_y_)} << 8 |
+    const u64 key = u64{slot} << 48 | u64{block} << 20 | u64{static_cast<u32>(y - min_y_)} << 8 |
                     u64{static_cast<u32>(z & 15)} << 4 | static_cast<u32>(x & 15);
     const usize mask = table.size() - 1;
     for (usize at = (key * 0x9E3779B97F4A7C15ull) >> 20 & mask;; at = (at + 1) & mask) {

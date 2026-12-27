@@ -220,9 +220,9 @@ TEST_F(PackWorlds, OneThatIsWrongKeepsTheServerFromStarting) {
         R"("ambient_light":0,"coordinate_scale":1,"has_skylight":true,"has_ceiling":false,"has_ender_dragon_fight":false,)"
         R"("monster_spawn_light_level":0,"monster_spawn_block_light_limit":0,"logical_height":128,"min_y":0,)"
         R"("infiniburn":"#minecraft:infiniburn_overworld","height":)";
-    expect({"x/dimension/a.json=" + flat("x:low", kLayers), "x/dimension_type/low.json={" + low + "128}"}, "from 0 to 128");
-    EXPECT_EQ(refuses({"x/dimension_type/low.json={" + low + "128}"}), "");  // (a type of which nothing is may be as it likes)
-    expect({"minecraft/dimension/overworld.json=" + flat("minecraft:the_nether", kLayers)}, "from 0 to 256");
+    // (A dimension may be as low as it likes, and one of the three of another's type.)
+    EXPECT_EQ(refuses({"x/dimension/a.json=" + flat("x:low", kLayers), "x/dimension_type/low.json={" + low + "128}"}), "");
+    EXPECT_EQ(refuses({"minecraft/dimension/overworld.json=" + flat("minecraft:the_nether", kLayers)}), "");
     expect({std::string("minecraft/dimension/overworld.json=") +
             R"({"type":"minecraft:overworld","generator":{"type":"minecraft:debug"}})"},
            "minecraft:debug");
@@ -305,8 +305,9 @@ TEST_F(PackWorlds, OneWhosePackIsGoneKeepsItsName) {
     EXPECT_EQ(kDimensions[3].in_file, 3);
 }
 
-// The chunks of a file do not say how high they are: a dimension that has any is as high as it was, or the server does not start.
-TEST_F(PackWorlds, OnesHeightHolds) {
+// A dimension may be of another height than when its chunks were made: they are read to the height it has (TallWorld), the server
+// starts, and what the world says of it is what it is now.
+TEST_F(PackWorlds, OnesHeightMayBecomeAnother) {
     const auto of_type = [&](i32 min_y, i32 height) {
         has("a", {"x/dimension/a.json=" + flat("x:t", kLayers),
                   R"(x/dimension_type/t.json={"ambient_light":0,"coordinate_scale":1,"has_skylight":true,"has_ceiling":false,)"
@@ -314,27 +315,54 @@ TEST_F(PackWorlds, OnesHeightHolds) {
                   R"("infiniburn":"#minecraft:infiniburn_overworld","logical_height":128,"min_y":)" +
                       std::to_string(min_y) + R"(,"height":)" + std::to_string(height) + "}"});
     };
+    using Height = std::pair<i32, i32>;
     const auto opened = [&] {
         WorldInfo world;
-        return opens(world);
+        EXPECT_TRUE(opens(world)) << err;
+        return Height{world.kept.of(3).min_y, world.kept.of(3).height};
     };
     of_type(-32, 320);
-    ASSERT_TRUE(opened()) << err;
+    EXPECT_EQ(opened(), (Height{-32, 320}));
     of_type(-32, 256);
-    ASSERT_TRUE(opened()) << err;  // (nobody has been there)
+    EXPECT_EQ(opened(), (Height{-32, 256}));
     std::filesystem::create_directories(dir.path + "/chunks/x/a");
     std::ofstream(dir.path + "/chunks/x/a/r.0.0.bin") << "a region";
-    ASSERT_TRUE(opened()) << err;
-    of_type(-32, 320);
-    EXPECT_FALSE(opened());
-    EXPECT_NE(err.find("lie from -32 to 224"), std::string::npos) << err;
-    EXPECT_NE(err.find("says from -32 to 288"), std::string::npos) << err;
-    of_type(0, 256);
-    EXPECT_FALSE(opened());
+    of_type(-2032, 4064);
+    EXPECT_EQ(opened(), (Height{-2032, 4064}));
+    of_type(0, 16);
+    EXPECT_EQ(opened(), (Height{0, 16}));
+    // One that is gone is what it was, for when it is back.
     takes_out("a");
-    EXPECT_TRUE(opened()) << err;
-    of_type(-32, 256);
-    EXPECT_TRUE(opened()) << err;
+    EXPECT_EQ(opened(), (Height{0, 16}));
+}
+
+// One of the three whose type a pack says anew: its terrain is the settings' it always had, as they lie in such a level
+// (NoiseSettings.clampToHeightAccessor), and the world writes its height down for as long as it is another.
+TEST_F(PackWorlds, TheOverworldMayBeginElsewhere) {
+    const auto overworld = [&](i32 min_y, i32 height) {
+        has("a", {R"(minecraft/dimension_type/overworld.json={"ambient_light":0,"coordinate_scale":1,"has_skylight":true,)"
+                  R"("has_ceiling":false,"has_ender_dragon_fight":false,"monster_spawn_light_level":0,)"
+                  R"("monster_spawn_block_light_limit":0,"infiniburn":"#minecraft:infiniburn_overworld","logical_height":128,)"
+                  R"("min_y":)" +
+                  std::to_string(min_y) + R"(,"height":)" + std::to_string(height) + "}"});
+    };
+    const auto preset = [] { return wg::kPresets[wg::preset::kOverworld]; };
+    {
+        overworld(-32, 256);
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(preset().level_min_y, -32);
+        EXPECT_EQ(preset().level_height, 256);
+        EXPECT_EQ(preset().min_y, -32);
+        EXPECT_EQ(preset().height, 256);
+        EXPECT_EQ(world.kept.of(0).min_y, -32);
+        EXPECT_EQ(world.kept.of(0).height, 256);
+        EXPECT_EQ(preset().biome_source, wg::BiomeSource::kMultiNoise);
+    }
+    takes_out("a");
+    WorldInfo world;
+    ASSERT_TRUE(opens(world)) << err;
+    EXPECT_EQ(world.kept.of(0).height, 0);
 }
 
 // DebugLevelSource.getBlockStateFor: 35723 states in rows of ceil(sqrt(35723)) = 190, 189 of them.

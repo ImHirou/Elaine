@@ -40,7 +40,7 @@ struct Nine {
             c.x = 10 + i % 3, c.z = -7 + i / 3;
             c.sections_count = 24;
             for (u32 s = 0; s < 24; ++s) c.sections[s].fill(c.alloc, world::kAir);
-            std::fill(std::begin(c.cells), std::end(c.cells), static_cast<u16>(biome));
+            std::fill_n(c.cells, world::kMaxSections * 64, static_cast<u16>(biome));
             c.biomes_present.set(biome);
             prime_heightmaps(c, (1u << world::heightmap::kCount) - 1);
             chunks[i] = &c;
