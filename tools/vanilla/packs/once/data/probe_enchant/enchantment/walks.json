@@ -1,0 +1,77 @@
+{
+  "description": "walks",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "feet"
+  ],
+  "effects": {
+    "minecraft:location_changed": [
+      {
+        "effect": {
+          "type": "minecraft:all_of",
+          "effects": [
+            {
+              "type": "minecraft:attribute",
+              "id": "probe_enchant:walks",
+              "attribute": "minecraft:max_health",
+              "amount": {
+                "type": "minecraft:linear",
+                "base": 4,
+                "per_level_above_first": 4
+              },
+              "operation": "add_value"
+            }
+          ]
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "stepping_on": {
+              "block": {
+                "blocks": "minecraft:gold_block"
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:run_function",
+          "function": "probe_enchant:walked"
+        },
+        "requirements": {
+          "type": "minecraft:all_of",
+          "terms": [
+            {
+              "type": "minecraft:entity_properties",
+              "entity": "this",
+              "predicate": {
+                "stepping_on": {
+                  "block": {
+                    "blocks": "minecraft:gold_block"
+                  }
+                }
+              }
+            },
+            {
+              "type": "minecraft:enchantment_active_check",
+              "active": false
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

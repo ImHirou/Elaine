@@ -1,0 +1,74 @@
+{
+  "description": "damage",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "any"
+  ],
+  "effects": {
+    "minecraft:damage": [
+      {
+        "effect": {
+          "type": "minecraft:all_of",
+          "effects": [
+            {
+              "type": "minecraft:add",
+              "value": {
+                "type": "minecraft:linear",
+                "base": 2,
+                "per_level_above_first": 2
+              }
+            },
+            {
+              "type": "minecraft:multiply",
+              "factor": 2
+            },
+            {
+              "type": "minecraft:exponential",
+              "base": 2,
+              "exponent": {
+                "type": "minecraft:lookup",
+                "values": [
+                  1,
+                  2
+                ],
+                "fallback": 0
+              }
+            }
+          ]
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "entity_type": "#minecraft:undead"
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:add",
+          "value": {
+            "type": "minecraft:clamped",
+            "value": {
+              "type": "minecraft:levels_squared",
+              "added": 1
+            },
+            "min": 0,
+            "max": 4
+          }
+        }
+      }
+    ]
+  }
+}

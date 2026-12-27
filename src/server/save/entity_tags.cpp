@@ -21,6 +21,7 @@
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/items/predicates.hpp"
 #include "server/locator.hpp"
@@ -992,7 +993,7 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     t.item = {};
     // (Whether it shines is not read again: ThrownTrident.readAdditionalSaveData leaves ID_FOIL as it is - of one that comes back
     // with its chunk, or of a command's, not.)
-    if (s.kind == kShotTrident) ents_.set_trident(row, item::trident_loyalty(ents_.item[row]), ents_.trident_foil(row));
+    if (s.kind == kShotTrident) ents_.set_trident(row, Enchants::loyalty(*this, ents_.item[row], row), ents_.trident_foil(row));
     s.weapon = std::move(t.arrow_weapon);
     s.pickup = static_cast<u8>(t.arrow_pickup);
     s.base_damage = t.arrow_damage;

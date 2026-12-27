@@ -101,6 +101,11 @@ bool blocks_attacks(const ItemStack& stack);
 bool resists(const ItemStack& stack, u32 damage_type);
 // LivingEntity.canGlideUsing(stack, slot): it has GLIDER, is worn where it belongs, and one more use would not be its end.
 bool can_glide_with(const ItemStack& stack, u32 slot);
+// EnchantmentHelper.has(stack, componentType): whether an enchantment of the stack has a component of EnchantmentEffectComponents
+// (combat::kDoes..., of a data pack's as of the jar's) - PREVENT_EQUIPMENT_DROP, the curse of vanishing; PREVENT_ARMOR_CHANGE,
+// that of binding. enchantments_that: how many of those that are for `slot` do.
+bool enchantments_do(const ItemStack& stack, combat::Does which);
+u32 enchantments_that(const ItemStack& stack, combat::Does which, u32 slot);
 // Whether an enchantment of the stack does something where whoever wears it goes (LOCATION_CHANGED, TICK: gen_boots.py).
 bool acts_where_it_goes(const ItemStack& stack);
 // MOB_VISIBILITY, of a stack that lies in EquipmentSlot `slot`: over how much of its range something of this type sees who has it

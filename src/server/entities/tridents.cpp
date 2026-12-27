@@ -22,6 +22,7 @@
 #include "item/ammo.hpp"
 #include "item/combat.hpp"
 #include "item/tool.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
 
@@ -66,7 +67,7 @@ bool of_types(u32 set, u32 type) { return ((combat::kTypeSets[set][type >> 6] >>
 // nowhere, is not (FAIL).
 Game::Used Game::use_trident(u32 pi, const ItemStack& held, u32 hand) {
     if (item::next_damage_breaks(held)) return Used::kFail;
-    if (item::trident_spin_strength(held) > 0.0f && !in_water_or_rain(pi)) return Used::kFail;
+    if (Enchants::spin_strength(*this, held, pi) > 0.0f && !in_water_or_rain(pi)) return Used::kFail;
     start_using(pi, hand, kWeaponUse);
     return Used::kConsume;
 }
@@ -79,17 +80,17 @@ bool Game::release_trident(u32 pi, u32 hand, i32 held_for) {
     Player& p = players_[pi];
     Inventory& inv = p.menu.inv;
     const u32 at = hand == 0 ? static_cast<u32>(inv.selected) : static_cast<u32>(inv::kOffhand);
-    const float strength = item::trident_spin_strength(inv.items[at]);
+    const float strength = Enchants::spin_strength(*this, inv.items[at], pi);
     if (strength > 0.0f && (!in_water_or_rain(pi) || is_passenger(pi))) return false;
     if (item::next_damage_breaks(inv.items[at])) return false;
     const bool thrown = !(strength > 0.0f);  // ("if (riptideStrength == 0.0f) ... else if (riptideStrength > 0.0f)")
     if (UNLIKELY(thrown && ents_.full())) return false;
     if (UNLIKELY(!may_use(pi, inv.items[at]))) return false;  // (it is made anew, as worn as it is now)
-    const u32 sound = item::trident_sound(inv.items[at]);
+    const u32 sound = Enchants::trident_sound(*this, inv.items[at]);
     award_stat(pi, stat::used(inv.items[at].item()));
     if (const ItemStack& stack = inv.items[at]; stack.damageable() && !p.instabuild()) {
         // hurtWithoutBreaking
-        if (const i32 worn = item::wear_after_enchantments(stack, 1, &Game::random_float_of, this); worn != 0) {
+        if (const i32 worn = Enchants::wear(*this, stack, 1, pi); worn != 0) {
             const i32 now = std::min(java_add(item::damage_value(stack), worn), item::max_damage(stack) - 1);
             Criteria::item_durability_changed(*this, pi, stack, now);
             wear_to(pi, hand == 0 ? equip::kMainhand : equip::kOffhand, now);
@@ -104,7 +105,7 @@ bool Game::release_trident(u32 pi, u32 hand, i32 held_for) {
         // AbstractArrow's constructor and setOwner, then "if (player.hasInfiniteMaterials()) trident.pickup = CREATIVE_ONLY".
         shots_[slot].pickup = p.instabuild() || item::intangible(stack) ? kPickupCreativeOnly : kPickupAllowed;
         ents_.set_trident(row, ents_.trident_loyalty(row), item::shines(stack));
-        spawned_of(slot, stack);
+        spawned_of(slot, stack, Enchants::kNowhere);
         entity_sound(slot, sound, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
         return true;
     }
@@ -157,7 +158,7 @@ void Game::wear_weapon_item(u32 pi, i32 amount) {
     if (p.spin.at == inv::kOffhand) return wear(pi, equip::kOffhand, amount);
     ItemStack& stack = inv.items[p.spin.at];
     if (weapon_item(pi).empty() || !stack.damageable() || p.instabuild()) return;
-    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount > 0) amount = Enchants::wear(*this, stack, amount, pi);
     if (amount == 0) return;
     const i32 now = java_add(item::damage_value(stack), amount), most = item::max_damage(stack);
     Criteria::item_durability_changed(*this, pi, stack, now);
@@ -271,7 +272,7 @@ bool Game::trident_hit_entity(u32 slot, entity::Handle target, const double[3]) 
     source.direct = slot;
     source.cause = owner == kNone ? slot : ents_.slot[owner];  // "damageSources().trident(this, owner == null ? this : owner)"
     const item::Hit who{ents_.type[victim], owner == kNone ? ents_.type[row] : ents_.type[owner], ents_.type[row]};
-    const float damage = item::enchanted_damage(weapon, who, kDamage);
+    const float damage = Enchants::damage(*this, weapon, who, victim, source, kDamage);
     shots_[slot].dealt_damage = true;
     // Where lightning would strike it - "victim.position()", which what the hit removed (an armor stand, an end crystal) still
     // has: so it is asked before the hit, and again of what is there behind it -, and as what that is heard. (A part of a dragon
@@ -290,12 +291,12 @@ bool Game::trident_hit_entity(u32 slot, entity::Handle target, const double[3]) 
     const bool hurt = hurt_part(victim, part, source, damage);
     if (hurt) {
         // (Of what is done to a part of a dragon one thing alone is seen: the lightning that strikes it.)
-        if (LIKELY(part == kNone)) post_attack_effects(target, source, &weapon);
+        post_attack_effects(target, source, &weapon, Enchants::kShotItem, part);
         if (const u32 now = ents_.resolve(target); now != kNone) look(now);
-        channeling_strikes(weapon, slot, source.cause, at, heard_as, silent);
+        if (!beside(combat::kDoesPostAttack)) channeling_strikes(weapon, slot, source.cause, at, heard_as, silent);
         // "if (entity instanceof LivingEntity mob) { doKnockback(mob, damageSource); doPostHurtEffects(mob); }"
         if (const u32 now = ents_.resolve(target); part == kNone && now != kNone && is_shot(slot) && living(now))
-            shot_knocks(slot, now, shot_owner(slot));
+            shot_knocks(slot, now, shot_owner(slot), source);
     }
     if (!is_shot(slot)) return false;
     // "if (entity.projectileReceivesSideEffectsOnHit(wasHurt))": of all there are an enderman alone says no, of a hit that did
@@ -310,16 +311,10 @@ bool Game::trident_hit_entity(u32 slot, entity::Handle target, const double[3]) 
     return false;
 }
 
-// EnchantmentHelper.onHitBlock, of the block a trident is about to stay in ("hitResult.getBlockPos().clampLocationWithin(
-// hitResult.getLocation())": a hundred-thousandth inside of it) - ENCHANTMENT_EFFECTS HIT_BLOCK, of which channeling's is all
-// there is: lightning in a lightning rod.
-void Game::trident_hit_block(u32 slot, const world::ClipHit& hit) {
-    const ItemStack& stack = ents_.item[ents_.by_slot(slot)];
-    if (LIKELY(!thundering()) || !stack.enchanted()) return;
-    const u32 block = world::block_of(world_.block(hit.x, hit.y, hit.z));
-    if (!((combat::kStruckBlocks[block >> 6] >> (block & 63)) & 1)) return;
+// "hitResult.getBlockPos().clampLocationWithin(hitResult.getLocation())": where what flew met the block, a hundred-thousandth
+// inside of it.
+void Game::within_block(const world::ClipHit& hit, double (&at)[3]) {
     const i32 cell[3] = {hit.x, hit.y, hit.z};
-    double at[3];
     for (u32 a = 0; a < 3; ++a) {
         // BlockPos.clampLocationWithin: "Mth.clamp(location.x, (double) ((float) getX() + 1.0E-5f), (double) (getX() + 1) -
         // 9.999999747378752E-6)"
@@ -327,6 +322,29 @@ void Game::trident_hit_block(u32 slot, const world::ClipHit& hit) {
                      most = static_cast<double>(cell[a]) + 1.0 - 9.999999747378752e-6;
         at[a] = hit.at[a] < least ? least : std::min(hit.at[a], most);
     }
+}
+
+// AbstractArrow.hitBlockEnchantmentEffects, ThrownTrident's, of the enchantments of data packs: HIT_BLOCK of what it was shot
+// with, or of the trident itself. (The jar's own: trident_hit_block.)
+void Game::shot_struck_block(u32 slot, const world::ClipHit& hit) {
+    double at[3];
+    within_block(hit, at);
+    const u32 row = ents_.by_slot(slot);
+    const bool trident = shots_[slot].kind == kShotTrident;
+    const ItemStack weapon = trident ? ents_.item[row] : shots_[slot].weapon;
+    Enchants::hit_block(*this, weapon, trident ? Enchants::kShotItem : Enchants::kShotWeapon, row, shot_owner(slot), at,
+                        world_.block(hit.x, hit.y, hit.z));
+}
+
+// EnchantmentHelper.onHitBlock, of the block a trident is about to stay in - HIT_BLOCK, of which channeling's is all there is
+// without a data pack: lightning in a lightning rod.
+void Game::trident_hit_block(u32 slot, const world::ClipHit& hit) {
+    const ItemStack& stack = ents_.item[ents_.by_slot(slot)];
+    if (LIKELY(!thundering() || beside(combat::kDoesHitBlock)) || !stack.enchanted()) return;
+    const u32 block = world::block_of(world_.block(hit.x, hit.y, hit.z));
+    if (!((combat::kStruckBlocks[block >> 6] >> (block & 63)) & 1)) return;
+    double at[3];
+    within_block(hit, at);
     if (!sees_sky({hit.x, hit.y, hit.z})) return;
     const u32 row = ents_.by_slot(slot), owner = shot_owner(slot);
     const entity::Cold* cold = ents_.cold(row);

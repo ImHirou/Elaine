@@ -134,7 +134,7 @@ void Game::wind_charge_hit(u32 slot, entity::Handle victim, const double at[3], 
                 hurt_somebody(owner, part == kNone ? hit : kNone);  // "owner.setLastHurtMob(entity)"
             // "if (entity.hurtServer(level, source, 1.0f) && entity instanceof LivingEntity mob) doPostAttackEffects(level, mob,
             // source)" (a part of a dragon is none)
-            if (hurt_part(hit, part, source, 1.0f) && LIKELY(part == kNone)) post_attack_effects(victim, source, nullptr);
+            if (hurt_part(hit, part, source, 1.0f)) post_attack_effects(victim, source, nullptr, 0, part);
         }
         if (!is_shot(slot)) return;
         const u32 row = ents_.by_slot(slot);  // (the hit may have moved the rows)
@@ -177,7 +177,7 @@ void Game::large_fireball_hit(u32 slot, entity::Handle victim, const double at[3
         source.direct = slot;
         source.cause = owner == kNone ? slot : ents_.slot[owner];
         hurt_part(hit, part, source, 6.0f);
-        if (LIKELY(part == kNone)) post_attack_effects(victim, source, nullptr);
+        post_attack_effects(victim, source, nullptr, 0, part);
     }
     if (!is_shot(slot)) return;
     if (block)

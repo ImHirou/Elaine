@@ -203,14 +203,9 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
             return unbounded(out);
         }
         case N::kEnchantmentLevel: {
-            // "level = context.getOptional(ENCHANTMENT_LEVEL)": the enchantments' own contexts have one, and no other. So it is
-            // what the value is at no level.
-            LevelValue amount;
-            if (!read_level_value(r, tag, "amount", amount)) return false;
-            out.kind = N::kConstant;
-            out.part = amount.at(0);
+            // "level = context.getOptional(ENCHANTMENT_LEVEL)": the enchantments' own contexts have one, and no other.
             out.of_level = true;
-            return true;
+            return read_level_value(r, tag, "amount", out.by_level.emplace_back());
         }
         default: return false;
     }
@@ -473,6 +468,12 @@ bool float_unsafe(const LootNumber& n, LootContext& ctx, float& out, std::string
             if (!term(0, a) || !term(1, b)) return false;
             out = a >= b ? a : ctx.next_float() * (b - a) + a;
             return true;
+        case N::kEnchantmentLevel: {
+            const LevelValue& amount = n.by_level.front();
+            if (!ctx.pay(amount.nodes)) return false;
+            out = amount.at(std::max(ctx.enchantment_level, 0));  // (of none it is what the value is at no level)
+            return true;
+        }
         case N::kConvert: {  // "(float) value"
             i32 v;
             if (!int_unsafe(n.terms[0], ctx, v, why)) return false;

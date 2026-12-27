@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "server/entities/enchantment_effects.hpp"
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
@@ -1439,15 +1440,20 @@ bool Game::hurt_target(MobTick& t, u32 target) {
                                                        : static_cast<u32>(dmg::kMobAttack);
     source.cause = source.direct = slot;
     const item::Hit who{ents_.type[target], t.mind.type, t.mind.type};
-    damage = item::enchanted_damage(weapon, who, damage);                  // EnchantmentHelper.modifyDamage
-    if (UNLIKELY(mace)) damage = damage + mace_bonus(t.row, weapon, who);  // Item.getAttackDamageBonus: a mace's alone
+    damage = Enchants::damage(*this, weapon, who, target, source, damage);  // EnchantmentHelper.modifyDamage
+    if (UNLIKELY(mace))
+        damage = damage + mace_bonus(t.row, weapon, who, target, source);  // Item.getAttackDamageBonus: a mace's alone
     const bool was_hurt = hurt(target, source, damage);
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return was_hurt;
     target = ents_.resolve(victim);
-    if (!was_hurt) return false;
+    if (!was_hurt) {
+        post_piercing_attack(t.row);
+        t.row = ents_.by_slot(slot);  // (what a lunge of a data pack's does may move it, or leave nothing of it)
+        return false;
+    }
     // causeExtraKnockback(target, getKnockback(target, source), ...)
-    const float thrown =
-        item::enchanted_knockback(weapon, who, static_cast<float>(ents_.attrs.value(slot, attr::kAttackKnockback))) / 2.0f;
+    const float base_thrown = static_cast<float>(ents_.attrs.value(slot, attr::kAttackKnockback));
+    const float thrown = Enchants::knockback(*this, weapon, who, target, source, base_thrown) / 2.0f;
     if (thrown > 0.0f && target != kNone && living(target)) {
         const double yaw = static_cast<double>(t.self.yaw * 0.017453292f);
         knockback(target, static_cast<double>(thrown), static_cast<double>(phys::mth_sin(yaw)),
@@ -1462,6 +1468,8 @@ bool Game::hurt_target(MobTick& t, u32 target) {
     hurt_somebody(t.row, ents_.resolve(victim));                         // "setLastHurtMob(target)"
     if (creaking) make_sound(t.row, gen::sound::kEntityCreakingAttack);  // Creaking.playAttackSound (Mob's own is nothing)
     if (const auto fn = hooks_of(t.mind.type).attack_sound; UNLIKELY(fn != nullptr)) fn(*this, t.row);
+    post_piercing_attack(t.row);  // (the last of it, whether or not the hit did anything: a spear that lunges)
+    if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return true;
     // Zombie.doHurtTarget: "if (getMainHandItem().isEmpty() && isOnFire() && random.nextFloat() < difficulty * 0.3f)
     // target.igniteForSeconds(2 * (int) difficulty)" - by how hard the place it stands in is.
     if ((t.type.classes & mobs::kClassZombie) && weapon.empty()) {

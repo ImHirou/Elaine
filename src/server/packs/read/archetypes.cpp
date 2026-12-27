@@ -12,6 +12,7 @@
 
 #include "entity/attributes.hpp"
 #include "proto/gen/current.hpp"
+#include "server/packs/float_provider.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
@@ -43,49 +44,14 @@ struct Made {
     u32 weight = 0;  // of the gifts, as entity::Attributes counts them
 };
 
-// FloatProviders.codec(0.0f): a number, or one of four by its `type`; the least of it is no less than nought.
+// FloatProviders.codec(0.0f), as a row has it.
 void amount(Record& of, cube::Touch& out) {
-    const Record::Both said = of.look("amount");
-    if (!said.json || !Record::is_record(said.json)) {
-        out.kind = cube::kAlways, out.amount[0] = of.number("amount");
-    } else {
-        // (CONSTANT_OR_DISPATCH_CODEC: a constant is written as its number alone.)
-        if (const nbt::Tag type = said.tag.get("type"), value = said.tag.get("value");
-            type.type == nbt::kString && value.numeric() && (type.str() == "constant" || type.str() == "minecraft:constant")) {
-            base::ByteBuf number;
-            nbt::Writer w(number);
-            w.root(nbt::kFloat), w.put_float(static_cast<float>(value.as_double()));
-            of.say("amount", {number.data, number.len});
-        }
-        of.within("amount", [&](Record& its) {
-            constexpr std::string_view kTypes[] = {"minecraft:constant", "minecraft:uniform", "minecraft:clamped_normal",
-                                                   "minecraft:trapezoid"};
-            static_assert(cube::kAlways == 0 && cube::kUniform == 1 && cube::kClampedNormal == 2 && cube::kTrapezoid == 3);
-            const std::string type = its.id("type");
-            const auto at = std::ranges::find(kTypes, type);
-            if (!its.good()) return;
-            if (at == std::end(kTypes)) return void(its.no("Unknown registry key in minecraft:float_provider_type: " + type));
-            out.kind = static_cast<cube::Amount>(at - std::begin(kTypes));
-            float (&v)[4] = out.amount;
-            switch (out.kind) {
-                case cube::kAlways: v[0] = its.number("value"); break;
-                case cube::kUniform:
-                    v[0] = its.number("min_inclusive"), v[1] = its.number("max_exclusive");
-                    if (its.good() && !(v[1] > v[0])) its.no("Max must be larger than min");
-                    break;
-                case cube::kClampedNormal:
-                    v[0] = its.number("mean"), v[1] = its.number("deviation"), v[2] = its.number("min"), v[3] = its.number("max");
-                    if (its.good() && !(v[3] >= v[2])) its.no("Max must be larger than min");
-                    break;
-                case cube::kTrapezoid:
-                    v[0] = its.number("min"), v[1] = its.number("max"), v[2] = its.number("plateau");
-                    if (its.good() && !(v[1] >= v[0])) its.no("Max must be larger than min");
-                    if (its.good() && !(v[2] <= v[1] - v[0])) its.no("Plateau can at most be the full span");
-                    break;
-            }
-        });
-    }
-    if (of.good() && out.amount[out.kind == cube::kClampedNormal ? 2 : 0] < 0.0f) of.no("Value provider too low (amount)");
+    using F = FloatProvider;
+    static_assert(cube::kAlways == u8{F::kConstant} && cube::kUniform == u8{F::kUniform} &&
+                  cube::kClampedNormal == u8{F::kClampedNormal} && cube::kTrapezoid == u8{F::kTrapezoid});
+    const FloatProvider said = read_float_provider(of, "amount", 0.0f);
+    out.kind = static_cast<cube::Amount>(said.kind);
+    std::ranges::copy(said.v, out.amount);
 }
 
 Made archetype(Record& of, WrittenSounds& sounds) {
