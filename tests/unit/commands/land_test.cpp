@@ -439,7 +439,7 @@ TEST(Placed, ATemplateComesOutOfTheTablesWhole) {
             furnace = true;
             ASSERT_GE(b.tag, 0);
             nbt::Doc doc;
-            ASSERT_EQ(doc.parse(t.tags[static_cast<usize>(b.tag)].bytes, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+            ASSERT_EQ(doc.parse(t.tags[static_cast<usize>(b.tag)], nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
             EXPECT_EQ(doc.root().get("id").str(), "minecraft:furnace");
         }
     }
@@ -447,9 +447,9 @@ TEST(Placed, ATemplateComesOutOfTheTablesWhole) {
     // A jigsaw has what its file says of it: the words, and the state it becomes.
     worldgen::take_template(worldgen::find_template("ancient_city/city_center/city_center_1"), t);
     u32 jigsaws = 0;
-    for (const worldgen::LooseTemplate::Tag& tag : t.tags) {
+    for (const std::vector<u8>& tag : t.tags) {
         nbt::Doc doc;
-        ASSERT_EQ(doc.parse(tag.bytes, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        ASSERT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
         if (doc.root().get("id").str() != "minecraft:jigsaw") continue;
         ++jigsaws;
         EXPECT_FALSE(doc.root().get("final_state").str().empty());
