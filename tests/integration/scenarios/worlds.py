@@ -135,6 +135,15 @@ def worlds_a_portal_of_a_packs_dimension_leads_as_vanillas_do():
         a.close()
 
 
+def _worlds_taken(srv: Server, c: Client, where: str, x: int, y: int, z: int) -> None:
+    """The console takes Alice to a place of a dimension, and she has the chunks about her. (A world of terrain runs meanwhile: what flows and grows
+    is heard when it comes.)"""
+    srv.console(f"execute in {where} run tp Alice {x} {y} {z}")
+    near = set(mc.view_chunks(x >> 4, z >> 4, 2))
+    hears_until(lambda: c.dimension == where and c.chunk_center == (x >> 4, z >> 4) and near <= set(c.chunks), c, what=f"she is at {x}, {z} in {where}")
+    c.send("player_loaded")
+
+
 @test(heavy=True)
 def worlds_a_pack_says_the_three_anew():
     """Packs of terrain say their biomes in dimension/overworld.json, which is ahead of what the world was made with (WorldDimensions.bake): the
@@ -145,40 +154,50 @@ def worlds_a_pack_says_the_three_anew():
     files = {**NOISE_WHOLE, "minecraft/dimension/overworld.json": _worlds_noise(DIMS_OVERWORLD, "minecraft:overworld", {"type": "fixed", "biome": "desert"}),
              "minecraft/dimension/the_nether.json": _worlds_noise(DIMS_NETHER, gold, {"type": "minecraft:fixed", "biome": "minecraft:basalt_deltas"})}
 
-    def far(c: Client, joined: dict, x: int, z: int) -> set:
-        """She is taken there: the biomes of the chunks about her."""
-        taken_to(w.srv, c, "Alice", x, 200, z, 2)
-        return set().union(*(_worlds_biomes(c, joined, chunk) for chunk in mc.view_chunks(x >> 4, z >> 4, 2)))
+    def comes(srv: Server) -> tuple[Client, dict]:
+        c = srv.client()
+        c.ignore = {"light_update"}
+        joined = join(c, "Alice")
+        c.send("player_loaded")
+        hears(4, c)
+        return c, joined
+
+    def nether(c: Client, chunk: tuple, x: int, z: int) -> list:
+        parsed = mc.parse_chunk(mc.Reader(c.chunks.raw(chunk)), sections=16)
+        return [mc.chunk_block(parsed, x, y, z, min_y=0) for y in range(256)]
 
     with _PacksWorld() as w:
         _ground_pack(w.path, "p", files)
-        a, joined = _worlds_join(w, **NOISE_TERRAIN)
+        srv = w.start(**NOISE_TERRAIN)
+        a, joined = comes(srv)
         assert (joined["login"]["dimensions"], joined["login"]["sea_level"], joined["login"]["is_flat"]) == ([DIMS_OVERWORLD, DIMS_NETHER, DIMS_END], 63, False)
-        a.ignore = {"light_update"}
         assert _worlds_biomes(a, joined, a.chunk_center) == {"minecraft:desert"}
-        assert far(a, joined, 1608, 1608) == {"minecraft:desert"}
-        ground = [a.block_at((1608, y, 1608)) for y in range(-64, 319)]
-        assert {B["kBedrock"], B["kStone"], B["kDeepslate"]} <= set(ground), set(ground)
-        got = cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
-        assert (got["respawn"]["dimension"], got["respawn"]["sea_level"]) == (DIMS_NETHER, 20), got["respawn"]
+        _worlds_taken(srv, a, DIMS_OVERWORLD, 1608, 200, 1608)
+        assert _worlds_biomes(a, joined, (100, 100)) == {"minecraft:desert"}
+        ground = {a.block_at((1608, y, 1608)) for y in range(-64, 319)}
+        assert {B["kBedrock"], B["kStone"], B["kDeepslate"]} <= ground, ground
+        _worlds_taken(srv, a, DIMS_NETHER, 8, 70, 8)
+        assert a.respawns[-1]["sea_level"] == 20, a.respawns[-1]
         assert _worlds_biomes(a, joined, (0, 0), sections=16) == {"minecraft:basalt_deltas"}
+        column = nether(a, (0, 0), 8, 8)
+        assert column[:20] == [B["kGoldBlock"]] * 20 and set(column[66:]) == {AIR}, column
         a.close()
         w.stop()
 
         shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
-        a, joined = _worlds_join(w, **NOISE_TERRAIN)
-        assert "do not say of world generation what they said" in w.srv.read_log()
-        a.ignore = {"light_update"}
-        assert joined["login"]["dimension"] == DIMS_NETHER, joined["login"]
-        column = [mc.chunk_block(mc.parse_chunk(mc.Reader(a.chunks.raw((0, 0))), sections=16), 8, y, 8, min_y=0) for y in range(256)]
-        assert B["kGoldBlock"] in column and _worlds_biomes(a, joined, (0, 0), sections=16) == {"minecraft:basalt_deltas"}, column
-        run_command(a, "tp @s 1608 70 1608")    # (typed by her, in the level she is in: the console's is the overworld)
-        a.sync_chunks(2, (100, 100))
-        parsed = mc.parse_chunk(mc.Reader(a.chunks.raw((100, 100))), sections=16)
-        assert {mc.chunk_block(parsed, 8, y, 8, min_y=0) for y in range(256)} == {AIR}
-        cross_over(a, "execute in minecraft:overworld run tp @s 1608.5 200 1608.5")
+        srv = w.start(**NOISE_TERRAIN)
+        a, joined = comes(srv)
+        assert "do not say of world generation what they said" in srv.read_log()
+        assert joined["login"]["dimension"] == DIMS_NETHER and joined["login"]["sea_level"] != 20, joined["login"]
+        assert nether(a, (0, 0), 8, 8)[:20] == [B["kGoldBlock"]] * 20 and _worlds_biomes(a, joined, (0, 0), sections=16) == {"minecraft:basalt_deltas"}
+        _worlds_taken(srv, a, DIMS_NETHER, 1608, 70, 1608)
+        assert set(nether(a, (100, 100), 8, 8)) == {AIR}, "a nether that the world was made without"
+        _worlds_taken(srv, a, DIMS_OVERWORLD, 1608, 200, 1608)
         assert _worlds_biomes(a, joined, (100, 100)) == {"minecraft:desert"}
-        seen = far(a, joined, -4792, 1608) | far(a, joined, 4808, -3192)
+        seen = set()
+        for x, z in ((-4792, 1608), (4808, -3192)):
+            _worlds_taken(srv, a, DIMS_OVERWORLD, x, 200, z)
+            seen |= _worlds_biomes(a, joined, (x >> 4, z >> 4))
         assert seen != {"minecraft:desert"}, seen
         a.close()
 
