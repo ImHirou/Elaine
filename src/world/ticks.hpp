@@ -52,7 +52,7 @@ struct ScheduledTick {
     i64 trigger;  // ScheduledTick.triggerTick: the game time it is due at (in ChunkTicks::saved: its delay). Signed, as
                   // vanilla's: a tick that was overdue when it was saved may be due before the time a server starts at.
     u64 order;    // priority above subTickOrder, both biased to be unsigned: INTRA_TICK_DRAIN_ORDER is `<` on this
-    u32 what;     // type << 17 | (y - min y) << 8 | z << 4 | x, x and z inside the chunk
+    u32 what;     // type << 20 | (y - min y) << 8 | z << 4 | x, x and z inside the chunk (LevelTicks::pack)
     u32 unused;
 };
 static_assert(sizeof(ScheduledTick) == 24);
@@ -69,6 +69,11 @@ struct ChunkTicks {
     u32 slot = kNone;  // LevelTicks: its place among the chunks whose heap holds a tick
 };
 
+// How a chunk's bytes have them: u8 version, u32 count, then count x (u32 what, i32 delay, i8 priority). Version 1 has nine bits
+// for the height and the type behind them (type << 17), which is what every world up to 512 blocks is written with; version 2,
+// of what is taller, has `what` as it is above: twelve bits for the height. Either is read whatever the height is.
+constexpr bool ticks_need_height(u32 sections) { return sections > 32; }
+
 // Whether `bytes` are the scheduled ticks of a chunk (LevelTicks::write) in a dimension of this
 // many types and this height - or nothing at all. What a worker asks before it hands a chunk on.
 bool ticks_valid(std::span<const u8> bytes, u32 types, u32 height);
@@ -83,8 +88,11 @@ struct SavedTick {
     i8 priority;
 };
 // ...and a chunk's worth of them in the form LevelTicks::write gives, appended to `out`: in the
-// order they are handed in, which is the order they will run in where nothing else decides.
-void write_saved_ticks(std::span<const SavedTick> ticks, base::ByteBuf& out);
+// order they are handed in, which is the order they will run in where nothing else decides. `high`: ticks_need_height.
+void write_saved_ticks(std::span<const SavedTick> ticks, base::ByteBuf& out, bool high = false);
+// The ticks of a chunk of `height` blocks that ticks_valid() passed, each `up` blocks higher (or lower), and those that are in
+// none of `new_height` blocks then left out: of a world whose dimension begins elsewhere now, or ends.
+void move_saved_ticks(std::span<const u8> bytes, i32 up, u32 new_height, base::ByteBuf& out);
 
 class LevelTicks {
   public:
@@ -156,15 +164,17 @@ class LevelTicks {
     // How many ticks wait, anywhere (LevelTicks.count).
     u64 count() const { return count_; }
 
-    // ---- as bytes (world/chunk_io.hpp): u8 version, u32 count, then count x (u32 what, i32 delay, i8 priority)
+    // ---- as bytes (world/chunk_io.hpp)
     // LevelChunkTicks.pack: what was loaded and never unpacked as it is, then the rest in the order
-    // it was scheduled in, each with the game ticks left until it is due.
-    static void write(const ChunkTicks* t, i64 now, base::ByteBuf& out);
+    // it was scheduled in, each with the game ticks left until it is due. `high`: ticks_need_height.
+    static void write(const ChunkTicks* t, i64 now, base::ByteBuf& out, bool high = false);
     // The ticks of a chunk that has just been adopted, from bytes that ticks_valid() passed.
     void read(Chunk& c, std::span<const u8> bytes);
 
+    static constexpr u32 kTypeShift = 20, kHeightMask = 4095;  // (as many blocks as a world is high at the most)
+    static_assert(state::kBlockCount < (1u << (32 - kTypeShift)) - 1 && kMostSections * 16 <= kHeightMask + 1);
     ALWAYS_INLINE u32 pack(i32 x, i32 y, i32 z, u32 type) const {
-        return type << 17 | static_cast<u32>(y - min_y_) << 8 | static_cast<u32>(z & 15) << 4 | static_cast<u32>(x & 15);
+        return type << kTypeShift | static_cast<u32>(y - min_y_) << 8 | static_cast<u32>(z & 15) << 4 | static_cast<u32>(x & 15);
     }
 
   private:
@@ -180,8 +190,8 @@ class LevelTicks {
     void list(Chunk& c, ChunkTicks& t);
     void unlist(ChunkTicks& t);
     Due due_of(const Chunk& c, const ScheduledTick& tick) const {
-        return {c.x * 16 + static_cast<i32>(tick.what & 15), min_y_ + static_cast<i32>((tick.what >> 8) & 511),
-                c.z * 16 + static_cast<i32>((tick.what >> 4) & 15), tick.what >> 17, tick.order};
+        return {c.x * 16 + static_cast<i32>(tick.what & 15), min_y_ + static_cast<i32>((tick.what >> 8) & kHeightMask),
+                c.z * 16 + static_cast<i32>((tick.what >> 4) & 15), tick.what >> kTypeShift, tick.order};
     }
 
     u32 types_;

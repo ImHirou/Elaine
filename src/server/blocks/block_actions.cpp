@@ -1210,11 +1210,14 @@ void Game::broadcast_changes() {
     // others have all its neighbours and their client recomputes the same values from the block
     // change itself.
     for (world::Chunk* c : world_.light_changes()) {
-        if (!(c->sky_changed | c->block_changed)) continue;
+        if (!(c->sky_changed | c->block_changed) && LIKELY(!c->tall())) continue;
         find_viewers(c->x, c->z, true);
         if (border_.empty()) continue;
         scratch_.clear();
-        world::write_light_update(scratch_, threshold, *c, c->sky_changed, c->block_changed);
+        if (LIKELY(!c->tall()))
+            world::write_light_update(scratch_, threshold, *c, c->sky_changed, c->block_changed);
+        else
+            world::write_light_update_tall(scratch_, threshold, *c);  // (nothing, where no light of it has changed)
         for (u32 pi : border_) out(pi).append(scratch_.data, scratch_.len);
     }
 

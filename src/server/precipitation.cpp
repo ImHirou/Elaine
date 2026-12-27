@@ -35,12 +35,13 @@ constexpr u32 kMostLayers = 8;  // SnowLayerBlock.MAX_HEIGHT
 // its sections.)
 void Game::look_at_new_chunk(const world::Chunk& c) {
     bool cold = false, cauldron = false, rod = false;
+    const u16* const its_biomes = c.biome_row();
     for (u32 si = 0; si < c.sections_count; ++si) {
         const auto biome = [&](u16 id) { cold = cold || worldgen::may_freeze(id, world_.max_y(), sea_level_); };
         if (const world::BiomeSection* mixed = c.biomes ? &c.biomes[si] : nullptr; mixed && mixed->count != 0)
             for (u32 i = 0; i < mixed->count && !cold; ++i) biome(mixed->palette[i]);
         else if (!cold)
-            biome(c.biome[si]);
+            biome(its_biomes[si]);
         const auto block = [&](BlockState s) {
             const u8 kind = world::block_info_of(s).kind;
             cauldron = cauldron || kind == block_kind::kCauldron;
@@ -83,7 +84,7 @@ void Game::tick_precipitation() {
 // nothing is drawn for any of them.)
 void Game::precipitate(const world::Chunk& c, u32 column, bool rains) {
     // getHeightmapPos(MOTION_BLOCKING, pos): over the highest block that stops what moves, or holds a fluid
-    const BlockPos top{c.x * 16 + static_cast<i32>(column & 15), world_.min_y() + static_cast<i32>(c.motion_blocking.get(column)),
+    const BlockPos top{c.x * 16 + static_cast<i32>(column & 15), world_.min_y() + static_cast<i32>(c.motion_blocking_at(column)),
                        c.z * 16 + static_cast<i32>(column >> 4)};
     const BlockPos below{top.x, top.y - 1, top.z};
     if (below.y < world_.min_y()) return;  // (a column of nothing: neither is a place, and nothing stands on it)

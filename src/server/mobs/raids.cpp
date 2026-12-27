@@ -615,7 +615,7 @@ bool Game::find_wave_pos(const Raid& r, i32 tries, BlockPos& out) {
         const world::Chunk* c = world_.find(at.x >> 4, at.z >> 4);
         at.y =
             world_.min_y() +
-            (c ? static_cast<i32>(c->world_surface.get((static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4)) : 0);
+            (c ? static_cast<i32>(c->world_surface_at((static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4)) : 0);
         if (std::abs(at.y - r.center.y) > 96) continue;
         if (is_village(at) && seconds > 7) continue;
         if (!chunks_about(at.x, at.z, 10) || !ticks_entities_at(at)) continue;

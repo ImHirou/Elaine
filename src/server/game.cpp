@@ -161,8 +161,8 @@ bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3]) 
             if (!spawn_chunk_ready(at)) return false;
             const world::Chunk& c = *world_.find(at.x >> 4, at.z >> 4);
             const u32 column = (static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4;
-            const worldgen::ColumnTops tops{world_.min_y() + static_cast<i32>(c.motion_blocking.get(column)) - 1,
-                                            world_.min_y() + static_cast<i32>(c.world_surface.get(column)) - 1};
+            const worldgen::ColumnTops tops{world_.min_y() + static_cast<i32>(c.motion_blocking_at(column)) - 1,
+                                            world_.min_y() + static_cast<i32>(c.world_surface_at(column)) - 1};
             if (!worldgen::spawn_in_column(at.x, at.z, world_.min_y(), static_cast<i32>(world_.sections() * 16), under_ceiling,
                                            block, at.y, tops) ||
                 !room_to_appear(at))

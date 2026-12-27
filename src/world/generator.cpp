@@ -16,8 +16,8 @@ FlatGenerator::FlatGenerator(i32 min_y, u32 sections, std::vector<Layer> layers,
 }
 
 void FlatGenerator::generate(Chunk& c, SectionAllocator& a) {
+    fill_biome(c, biome_);
     for (u32 si = 0; si < c.sections_count; ++si) {
-        c.biome[si] = biome_;
         Section& s = c.sections[si];
         const auto at = [&](u32 ly) {
             const usize y = static_cast<usize>(si) * 16 + ly;

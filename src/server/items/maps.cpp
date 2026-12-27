@@ -609,7 +609,7 @@ void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& wor
                 for (i32 dz = 0; dz < scale; ++dz) {
                     const i32 bx = area_x + dx, bz = area_z + dz;
                     // "chunk.getHeight(WORLD_SURFACE, x, z) + 1": the first block that is free
-                    i32 column = static_cast<i32>(chunk->world_surface.get(static_cast<u32>((bx & 15) + (bz & 15) * 16))) + min_y;
+                    i32 column = static_cast<i32>(chunk->world_surface_at(static_cast<u32>((bx & 15) + (bz & 15) * 16))) + min_y;
                     world::BlockState state = kBedrock;
                     if (column > min_y) {
                         do {

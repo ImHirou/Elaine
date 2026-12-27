@@ -361,7 +361,7 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             const i32 sx = spawn_now().x, sz = spawn_now().z;
             if (!chunks_here(sx, sz, sx, sz, at_once)) return Found::kWaits;
             const world::Chunk* c = world_.find(sx >> 4, sz >> 4);
-            const u32 top = c ? c->motion_blocking_no_leaves.get(static_cast<u32>(sx & 15) + static_cast<u32>(sz & 15) * 16) : 0;
+            const u32 top = c ? c->motion_blocking_no_leaves_at(static_cast<u32>(sx & 15) + static_cast<u32>(sz & 15) * 16) : 0;
             out.x = sx + 0.5, out.y = world_.min_y() + static_cast<i32>(top), out.z = sz + 0.5;
             settle_motion(who, world_spawn_.yaw, world_spawn_.pitch, kDelta | kRotation, out);
             out.sound = out.ticket = out.ticket_here = true;
@@ -1177,7 +1177,7 @@ bool Game::create_portal(BlockPos origin, u8 axis, u16 had, Rectangle& out) {
         // column and the one beside it, the portal's way.
         if (UNLIKELY(!in_border({x, 0, z}) || !in_border({x + dx, 0, z + dz}))) continue;
         const world::Chunk* c = had & bit(x, z) ? world_.find(x >> 4, z >> 4) : nullptr;
-        const u32 top = c ? c->motion_blocking.get(static_cast<u32>(x & 15) + static_cast<u32>(z & 15) * 16) : 0;
+        const u32 top = c ? c->motion_blocking_at(static_cast<u32>(x & 15) + static_cast<u32>(z & 15) * 16) : 0;
         const i32 height = std::min(max_placeable, min_y + static_cast<i32>(top));
         for (i32 y = height; y >= min_y; --y) {
             if (!replaceable(x, y, z)) continue;

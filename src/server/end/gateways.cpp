@@ -33,9 +33,6 @@ constexpr i32 kLookAhead = 3;                 // (ours: so many chunks of the wa
 // BlockState.isCollisionShapeFullBlock (gen_physics: that is kShapeCube)
 bool full_block(BlockState s) { return (gen::physics::kState[s] & gen::physics::kShapeMask) == gen::physics::kShapeCube; }
 
-// LevelChunk.getHighestFilledSectionIndex: of the sections that hold anything but air, the highest; -1: none does.
-i32 highest_filled(const world::Chunk& c) { return c.filled_sections ? 31 - std::countl_zero(c.filled_sections) : -1; }
-
 }  // namespace
 
 // findTallestBlock(level, around, dist, allowBedrock): of the columns within `dist` blocks - the middle one left out where
@@ -94,7 +91,7 @@ bool Game::find_gateway_exit(BlockPos entry, BlockPos& exit) {
             }
             return false;
         }
-        const bool empty = highest_filled(*c) == -1;  // isChunkEmpty
+        const bool empty = c->highest_filled() == -1;  // isChunkEmpty
         if (back ? !empty && s->left-- > 0 : empty && s->left-- > 0) {
             s->at[0] = s->at[0] + s->way[0] * step, s->at[1] = s->at[1] + s->way[1] * step;
             continue;
@@ -151,7 +148,7 @@ bool Game::find_gateway_exit(BlockPos entry, BlockPos& exit) {
 // chunk the squared distance changes by some 31 000, over thirty blocks of height by 2 700 -, the first of several as near (x
 // first, then y, then z).
 bool Game::valid_spawn_in_chunk(const world::Chunk& c, BlockPos& out) const {
-    const i32 top = highest_filled(c);
+    const i32 top = c.highest_filled();
     const i32 last = (top < 0 ? world_.min_y() : world_.min_y() + top * 16) + 16 - 1;  // getHighestSectionPosition() + 16 - 1
     bool any = false;
     double closest = 0.0;

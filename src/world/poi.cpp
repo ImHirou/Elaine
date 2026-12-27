@@ -2,13 +2,14 @@
 #include "world/poi.hpp"
 
 #include "proto/tags.hpp"
+#include "world/chunk_ways.hpp"
 
 #include <bit>
 #include <bitset>
 
 namespace world::poi {
 
-static_assert(kCount <= 32 && kMaxSections <= 256);
+static_assert(kCount <= 32 && kMostSections <= 256);
 
 std::optional<Types> types_named(std::string_view id, bool tag) {
     if (tag) {
@@ -224,14 +225,20 @@ u32 held_in(const Section& s) {
     return n;
 }
 
+// f(section), of those that hold a point of interest or have held one.
+template <class F>
+void each_section(const Chunk& chunk, F&& f) {
+    with_way(chunk.sections_count, [&]<class S>(S) { S::each(S::of(chunk).poi_sections, f); });
+}
+
 }  // namespace
 
 void Index::adopt(const Chunk& c) {
     const u64 key = key_of(c.x, c.z);
     u32 at = by_chunk_.find(key);
-    if (LIKELY(c.poi_sections == 0 && at == kNone)) return;
+    if (LIKELY(c.poi_sections == 0 && at == kNone)) return;  // (of a tall chunk it says whether there is any)
     u32 held = 0;
-    for (u32 m = c.poi_sections; m; m &= m - 1) held += held_in(c.sections[std::countr_zero(m)]);
+    each_section(c, [&](u32 si) { held += held_in(c.sections[si]); });
     // As it was when it left, which is how nearly all come back: each is looked at where it is, and no section is walked.
     if (at != kNone) {
         usize known = 0;
@@ -250,10 +257,9 @@ void Index::adopt(const Chunk& c) {
     Column made{c.x, c.z, {}};
     if (at != kNone)
         for (Cell& cell : columns_[at].cells) set_village(columns_[at], cell, false);
-    for (u32 m = held ? c.poi_sections : 0; m; m &= m - 1) {
-        const u32 si = static_cast<u32>(std::countr_zero(m));
+    const auto refresh = [&](u32 si) {
         const u32 count = held_in(c.sections[si]);
-        if (count == 0) continue;
+        if (count == 0) return;
         const Cell* had = nullptr;
         if (at != kNone)
             for (const Cell& cell : columns_[at].cells)
@@ -274,7 +280,8 @@ void Index::adopt(const Chunk& c) {
         }
         sort(made, cell);
         made.cells.push_back(std::move(cell));
-    }
+    };
+    if (held) each_section(c, refresh);
     unsaved_ = true;
     if (made.cells.empty()) {
         drop_column(at);

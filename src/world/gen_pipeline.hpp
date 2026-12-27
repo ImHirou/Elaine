@@ -59,7 +59,8 @@ class GenPipeline {
     // A chunk that was asked for is made: it is the receiver's from here on, to delete.
     using Made = void (*)(void* ctx, i32 cx, i32 cz, GenChunk* chunk);
 
-    GenPipeline(base::Workers& workers, ChunkGenerator& gen, Made made, void* ctx);
+    // `sections`: how many the chunks have.
+    GenPipeline(base::Workers& workers, ChunkGenerator& gen, Made made, void* ctx, u32 sections = kMaxSections);
     // Nothing may be out with a worker: stop(), then Workers::drain().
     ~GenPipeline();
     GenPipeline(const GenPipeline&) = delete;
@@ -173,7 +174,7 @@ class GenPipeline {
     void start();
     void rebuild();
     void sweep();
-    static usize bytes_of(const GenChunk& g) { return sizeof(GenChunk) + g.arena.reserved_bytes(); }
+    static usize bytes_of(const GenChunk& g) { return g.own_bytes() + g.arena.reserved_bytes(); }
 
     static void area_work(base::Task& t);
     static void area_done(base::Task& t);
@@ -184,6 +185,7 @@ class GenPipeline {
     ChunkGenerator& gen_;
     Made made_;
     void* ctx_;
+    const u32 sections_;
     std::deque<Node> nodes_;  // (a deque: a node stays where it is while others are added)
     std::vector<u32> free_;
     std::unordered_map<u64, u32> index_;     // looked at a few times a task, never per tick

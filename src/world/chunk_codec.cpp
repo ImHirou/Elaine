@@ -70,10 +70,24 @@ usize block_states_size(const Section& s) {
     return n;
 }
 
-u8* put_layers(u8* p, const Chunk& c, bool sky, u64 mask) {
-    p = put_varint(p, static_cast<u32>(std::popcount(mask)));
-    for (u64 m = mask; m; m &= m - 1) {
-        const u32 li = static_cast<u32>(std::countr_zero(m));
+u8* put_bit_set(u8* p, u32 bits) { return proto::put_bit_set(p, u64{bits}); }
+template <u32 W>
+u8* put_bit_set(u8* p, const SectionMask<W>& bits) {
+    u8 bytes[W * 8];
+    for (u32 i = 0; i < W; ++i) store_le<u64>(bytes + 8 * i, bits.w[i]);
+    u32 n = W * 8;
+    while (n && bytes[n - 1] == 0) --n;
+    p = put_varint(p, n);
+    std::memcpy(p, bytes, n);
+    return p + n;
+}
+template <class S>
+constexpr usize kMostBits = 1 + (S::kTall ? S::kLight / 8 : kBitSetMaxBytes - 1);
+
+template <class S>
+u8* put_layers(u8* p, const typename S::Chunk& c, bool sky, const typename S::Mask& mask) {
+    p = put_varint(p, S::count(mask));
+    S::each(mask, [&](u32 li) {
         const LightLayer& l = sky ? c.sky_layer(li) : c.block_layer(li);
         p = put_varint(p, LightLayer::kBytes);
         if (l.has_array()) {
@@ -83,7 +97,7 @@ u8* put_layers(u8* p, const Chunk& c, bool sky, u64 mask) {
             std::memset(p, static_cast<int>(v | v << 4), LightLayer::kBytes);
         }
         p += LightLayer::kBytes;
-    }
+    });
     return p;
 }
 
@@ -93,13 +107,28 @@ u8* put_column_map(u8* p, u32 type, const ColumnMap& map) {
     for (u64 w : map.w) p = put_be64(p, w);
     return p;
 }
+// Heightmap: "Mth.ceillog2(chunk.getHeight() + 1)" bits a column: what a dimension has whose height is not of nine bits.
+template <class Columns>
+NOINLINE u8* pack_column_map(u8* p, u32 type, const Columns& map, u32 sections) {
+    const u32 bits = static_cast<u32>(std::bit_width(sections * 16)), words = words_for(256, bits);
+    u64 packed[words_for(256, 12)] = {};
+    static_assert(std::bit_width(kMostSections * 16) == 12);
+    for (u32 i = 0; i < 256; ++i) words_set(packed, bits, i, map.get(i));
+    p = put_varint(p, type);
+    p = put_varint(p, words);
+    for (u32 i = 0; i < words; ++i) p = put_be64(p, packed[i]);
+    return p;
+}
+constexpr usize kColumnMapMost = 2 + 8 * words_for(256, 12);
 
 // ClientboundLightUpdatePacketData.prepareSectionData for every requested section of one layer.
-void classify(const Chunk& c, bool sky, u32 filter, u64& data, u64& empty) {
+template <class S>
+void classify(const typename S::Chunk& c, bool sky, const typename S::Mask& filter, typename S::Mask& data,
+              typename S::Mask& empty) {
     for (u32 li = 0; li < c.light_count; ++li) {
         const LightLayer& l = sky ? c.sky_layer(li) : c.block_layer(li);
-        if (!((filter >> li) & 1) || !l.present()) continue;
-        (l.vanilla_empty() ? empty : data) |= 1ull << li;
+        if (!S::has(filter, li) || !l.present()) continue;
+        S::add(l.vanilla_empty() ? empty : data, li);
     }
 }
 
@@ -143,11 +172,11 @@ usize biomes_size(u32 biome, const BiomeSection* b) {
 
 usize biomes_wire_size(const Chunk& c) {
     usize n = 0;
-    for (u32 si = 0; si < c.sections_count; ++si) n += biomes_size(c.biome[si], c.biomes ? &c.biomes[si] : nullptr);
+    for (u32 si = 0; si < c.sections_count; ++si) n += biomes_size(c.biome_of(si), c.biomes ? &c.biomes[si] : nullptr);
     return n;
 }
 u8* put_chunk_biomes(u8* p, const Chunk& c) {
-    for (u32 si = 0; si < c.sections_count; ++si) p = put_biomes(p, c.biome[si], c.biomes ? &c.biomes[si] : nullptr);
+    for (u32 si = 0; si < c.sections_count; ++si) p = put_biomes(p, c.biome_of(si), c.biomes ? &c.biomes[si] : nullptr);
     return p;
 }
 
@@ -162,91 +191,166 @@ u8* put_section(u8* p, const Section& s, u32 biome, const BiomeSection* biomes) 
     return put_biomes(p, biome, biomes);
 }
 
-usize light_wire_bound(const Chunk& c, u32 sky_mask, u32 block_mask) {
-    u64 sky = 0, block = 0, es = 0, eb = 0;
-    classify(c, true, sky_mask, sky, es);
-    classify(c, false, block_mask, block, eb);
-    return 4 * kBitSetMaxBytes + 2 * kVarIntMaxBytes +
-           static_cast<usize>(std::popcount(sky) + std::popcount(block)) * (2 + LightLayer::kBytes);
+namespace {
+
+template <class S>
+usize light_bound_of(const typename S::Chunk& c, const typename S::Mask& sky_mask, const typename S::Mask& block_mask) {
+    typename S::Mask sky = {}, block = {}, es = {}, eb = {};
+    classify<S>(c, true, sky_mask, sky, es);
+    classify<S>(c, false, block_mask, block, eb);
+    return 4 * kMostBits<S> + 2 * kVarIntMaxBytes +
+           static_cast<usize>(S::count(sky) + S::count(block)) * (2 + LightLayer::kBytes);
 }
 
-u8* put_light(u8* p, const Chunk& c, u32 sky_mask, u32 block_mask) {
-    u64 sky = 0, block = 0, empty_sky = 0, empty_block = 0;
-    classify(c, true, sky_mask, sky, empty_sky);
-    classify(c, false, block_mask, block, empty_block);
+template <class S>
+u8* put_light_of(u8* p, const typename S::Chunk& c, const typename S::Mask& sky_mask, const typename S::Mask& block_mask) {
+    typename S::Mask sky = {}, block = {}, empty_sky = {}, empty_block = {};
+    classify<S>(c, true, sky_mask, sky, empty_sky);
+    classify<S>(c, false, block_mask, block, empty_block);
     p = put_bit_set(p, sky);
     p = put_bit_set(p, block);
     p = put_bit_set(p, empty_sky);
     p = put_bit_set(p, empty_block);
-    p = put_layers(p, c, true, sky);
-    return put_layers(p, c, false, block);
+    p = put_layers<S>(p, c, true, sky);
+    return put_layers<S>(p, c, false, block);
+}
+
+}  // namespace
+
+usize light_wire_bound(const Chunk& c, u32 sky_mask, u32 block_mask) {
+    DCHECK(!c.tall());
+    return light_bound_of<Ordinary>(c, sky_mask, block_mask);
+}
+u8* put_light(u8* p, const Chunk& c, u32 sky_mask, u32 block_mask) {
+    DCHECK(!c.tall());
+    return put_light_of<Ordinary>(p, c, sky_mask, block_mask);
 }
 
 namespace {
 
+// A block entity without its tag.
+constexpr usize kBareBlockEntity = 1 + 2 + kVarIntMaxBytes + 1;
+// What there is but the sections, their light and the block entities.
+template <class S>
+constexpr usize kBareHead =
+    kVarIntMaxBytes + 8 + 1 + 3 * (S::kTall ? kColumnMapMost + 1 : 2 + 2 + 8 * kHeightmapWords) + 5 + kVarIntMaxBytes;
+
 // The body of a chunk's packet without its block entities' tags - a byte for each says that there is none.
-usize bare_body_bound(const Chunk& c) {
-    usize n = kVarIntMaxBytes + 8 + 1 + 3 * (2 + 2 + 8 * kHeightmapWords) + 5 + kVarIntMaxBytes +
-              static_cast<usize>(c.block_entity_count) * (1 + 2 + kVarIntMaxBytes + 1);
+template <class S>
+usize bare_body_bound(const typename S::Chunk& c) {
+    usize n = kBareHead<S> + static_cast<usize>(c.block_entity_count) * kBareBlockEntity;
     for (u32 si = 0; si < c.sections_count; ++si)
         n += section_wire_size(c.sections[si], c.biome[si], c.biomes ? &c.biomes[si] : nullptr);
-    return n + light_wire_bound(c, ~0u, ~0u);
+    return n + light_bound_of<S>(c, S::all(), S::all());
 }
-// ...is no more than this, whatever the chunk is: a block entity in every block, every section written out, every light
-// layer there.
+// ...is no more than this, whatever the chunk is - an ordinary one -: a block entity in every block, every section written out,
+// every light layer there.
 constexpr usize kMostSection = 4 + 1 + 2 * kSectionVolume + 1 + 8 * 64;
-constexpr usize kBareBodyMost = 1024 + 5 + 3 * 8 * kHeightmapWords +
-                                kMaxSections * kSectionVolume * (1 + 2 + kVarIntMaxBytes + 1) + kMaxSections * kMostSection +
-                                2 * kMaxLightSections * (2 + LightLayer::kBytes);
+constexpr usize kBareBodyMost = 1024 + 5 + 3 * 8 * kHeightmapWords + kMaxSections * kSectionVolume * kBareBlockEntity +
+                                kMaxSections * kMostSection + 2 * kMaxLightSections * (2 + LightLayer::kBytes);
 static_assert(kBareBodyMost < kMaxFrame, "a chunk without its block entities' tags always fits a frame");
 
-}  // namespace
+// Which of a chunk's sections are told, and how many of its block entities: all, of any ordinary chunk.
+struct Told {
+    u32 from = 0;              // the sections from here up are what they are; those under it are air
+    u32 block_entities = ~0u;  // the first so many of its list
+    usize bound = 0;           // bare_body_bound, of this
+};
+template <class S>
+Told told_of(const typename S::Chunk& c, usize most) {
+    Told out{0, c.block_entity_count, bare_body_bound<S>(c)};
+    if constexpr (S::kTall) {
+        // ClientboundLevelChunkPacketData.TWO_MEGABYTES: the most a client takes of sections.
+        constexpr usize kMostSections = usize{2} << 20, kAirSection = 4 + 2 + 1 + kVarIntMaxBytes;
+        usize sections = 0;
+        for (u32 si = 0; si < c.sections_count; ++si)
+            sections += section_wire_size(c.sections[si], c.biome[si], c.biomes ? &c.biomes[si] : nullptr);
+        if (LIKELY(out.bound <= most && sections <= kMostSections)) return out;
+        out.block_entities = std::min(c.block_entity_count, 32768u);
+        usize left = most - kBareHead<S> - out.block_entities * kBareBlockEntity - 4 * kMostBits<S> - 2 * kVarIntMaxBytes -
+                     c.sections_count * kAirSection;
+        usize room = kMostSections - c.sections_count * kAirSection;
+        out.from = c.sections_count;
+        while (out.from != 0) {
+            const u32 si = out.from - 1;
+            const usize its = section_wire_size(c.sections[si], c.biome[si], c.biomes ? &c.biomes[si] : nullptr);
+            const usize with_light = its + 4 * (2 + LightLayer::kBytes);  // (its own, and that of the one over the highest)
+            if (its > room || with_light > left) break;
+            room -= its, left -= with_light, --out.from;
+        }
+        out.bound = most;
+    }
+    return out;
+}
 
-usize chunk_body_bound(const Chunk& c) {
-    usize n = bare_body_bound(c);
+template <class S>
+usize tags_len(const typename S::Chunk& c) {
+    usize n = 0;
     if (c.block_entity_tags)
         for (u32 i = 0; i < c.block_entity_count; ++i) n += c.block_entity_tags[i].len;
     return n;
 }
 
+}  // namespace
+
+usize chunk_body_bound(const Chunk& c) {
+    return with_way(c.sections_count, [&]<class S>(S) { return bare_body_bound<S>(S::of(c)) + tags_len<S>(S::of(c)); });
+}
+
 namespace {
 
-TagCut cut_tags(const Chunk& c, usize most) {
-    if (LIKELY(!c.block_entity_tags || chunk_body_bound(c) <= most)) return {};
+template <class S>
+TagCut cut_tags(const typename S::Chunk& c, usize most, const Told& told) {
+    if (LIKELY(!c.block_entity_tags || told.bound + tags_len<S>(c) <= most)) return {};
     std::vector<u32> lens;
-    for (u32 i = 0; i < c.block_entity_count; ++i)
+    for (u32 i = 0; i < told.block_entities; ++i)
         if (c.block_entity_tags[i].len > 2) lens.push_back(c.block_entity_tags[i].len);
     std::sort(lens.begin(), lens.end());
-    usize n = bare_body_bound(c), kept = 0;
+    usize n = told.bound, kept = 0;
     while (kept < lens.size() && n + lens[kept] <= most) n += lens[kept++];
     if (kept == lens.size()) return {};
     const auto first = std::lower_bound(lens.begin(), lens.end(), lens[kept]);
     return {lens[kept], static_cast<u32>(kept) - static_cast<u32>(first - lens.begin())};
 }
 
-u8* put_chunk(u8* p, const Chunk& c, TagCut cut) {
+template <class S>
+u8* put_chunk(u8* p, const typename S::Chunk& c, TagCut cut, const Told& told) {
     p = put_be32(p, static_cast<u32>(c.x));
     p = put_be32(p, static_cast<u32>(c.z));
     // The three Heightmap.Types with Usage.CLIENT. It is a map on the wire: the order is free.
     p = put_varint(p, 3);
-    p = put_column_map(p, kWorldSurface, c.world_surface);
-    p = put_column_map(p, kMotionBlocking, c.motion_blocking);
-    p = put_column_map(p, kMotionBlockingNoLeaves, c.motion_blocking_no_leaves);
+    if (!S::kTall && LIKELY(c.sections_count >= 16)) {
+        if constexpr (!S::kTall) {
+            p = put_column_map(p, kWorldSurface, c.world_surface);
+            p = put_column_map(p, kMotionBlocking, c.motion_blocking);
+            p = put_column_map(p, kMotionBlockingNoLeaves, c.motion_blocking_no_leaves);
+        }
+    } else {
+        p = pack_column_map(p, kWorldSurface, c.world_surface, c.sections_count);
+        p = pack_column_map(p, kMotionBlocking, c.motion_blocking, c.sections_count);
+        p = pack_column_map(p, kMotionBlockingNoLeaves, c.motion_blocking_no_leaves, c.sections_count);
+    }
 
+    // (Of an ordinary chunk `from` is nought and known to be: nothing is asked for it.)
+    const u32 from = S::kTall ? told.from : 0;
+    const Section air;
     usize size = 0;
     const auto biomes_of = [&](u32 si) { return c.biomes ? &c.biomes[si] : nullptr; };
-    for (u32 si = 0; si < c.sections_count; ++si) size += section_wire_size(c.sections[si], c.biome[si], biomes_of(si));
+    for (u32 si = 0; si < from; ++si) size += section_wire_size(air, c.biome[si], nullptr);
+    for (u32 si = from; si < c.sections_count; ++si) size += section_wire_size(c.sections[si], c.biome[si], biomes_of(si));
     p = put_varint(p, static_cast<u32>(size));
     [[maybe_unused]] const u8* start = p;
-    for (u32 si = 0; si < c.sections_count; ++si) p = put_section(p, c.sections[si], c.biome[si], biomes_of(si));
+    for (u32 si = 0; si < from; ++si) p = put_section(p, air, c.biome[si], nullptr);
+    for (u32 si = from; si < c.sections_count; ++si) p = put_section(p, c.sections[si], c.biome[si], biomes_of(si));
     DCHECK(static_cast<usize>(p - start) == size);
 
     // ClientboundLevelChunkPacketData.BlockEntityInfo: packed x/z, y, type, and the block entity's
     // update tag - BlockEntity.getUpdateTag(), which is empty for most types (a chest and a
     // furnace keep their contents to themselves), and an empty tag travels as "no tag": one
     // TAG_End (FriendlyByteBuf.writeNbt(null)). A sign's is its text.
-    p = put_varint(p, c.block_entity_count);
-    for (u32 i = 0; i < c.block_entity_count; ++i) {
+    const u32 block_entities = S::kTall ? told.block_entities : c.block_entity_count;
+    p = put_varint(p, block_entities);
+    for (u32 i = 0; i < block_entities; ++i) {
         const BlockEntityRef& be = c.block_entities[i];
         p = put_u8(p, be.xz);
         p = put_be16(p, static_cast<u16>(be.y));
@@ -258,25 +362,30 @@ u8* put_chunk(u8* p, const Chunk& c, TagCut cut) {
         else
             p = put_u8(p, 0);
     }
-    return put_light(p, c, ~0u, ~0u);
+    typename S::Mask light = S::all();
+    if constexpr (S::kTall)
+        if (UNLIKELY(from != 0)) light = from < c.sections_count ? S::run(from + 1, S::kLight - 1) : typename S::Mask{};
+    return put_light_of<S>(p, c, light, light);
 }
 
-}  // namespace
-
-TagCut write_chunk_body(base::ByteBuf& out, const Chunk& c, usize most) {
-    const TagCut cut = cut_tags(c, most);
-    u8* p = out.reserve(std::min(chunk_body_bound(c), most));
-    out.commit(put_chunk(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut));
+template <class S>
+TagCut write_body_of(base::ByteBuf& out, const typename S::Chunk& c, usize most) {
+    const Told told = told_of<S>(c, most);
+    const TagCut cut = cut_tags<S>(c, most, told);
+    u8* p = out.reserve(std::min(told.bound + tags_len<S>(c), most));
+    out.commit(put_chunk<S>(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut, told));
     return cut;
 }
 
-TagCut write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure) {
+template <class S>
+TagCut write_packet_of(base::ByteBuf& out, i32 threshold, const typename S::Chunk& c, bool sure) {
     TagCut cut;
     const auto framed = [&](usize most) {
-        cut = cut_tags(c, most);
+        const Told told = told_of<S>(c, most);
+        cut = cut_tags<S>(c, most, told);
         FrameMark m;
-        u8* p = frame_begin(out, threshold, std::min(chunk_body_bound(c), most), m);
-        return frame_end(out, threshold, m, put_chunk(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut));
+        u8* p = frame_begin(out, threshold, std::min(told.bound + tags_len<S>(c), most), m);
+        return frame_end(out, threshold, m, put_chunk<S>(put_varint(p, ids::play::cb::kLevelChunkWithLight), c, cut, told));
     };
     // What is more than a frame holds as it is may deflate to one.
     if (threshold >= 0 && !sure && framed(kMaxBody)) return cut;
@@ -285,14 +394,38 @@ TagCut write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, boo
     return cut;
 }
 
-void write_light_update(base::ByteBuf& out, i32 threshold, const Chunk& c, u32 sky_mask, u32 block_mask) {
+template <class S>
+void write_light_of(base::ByteBuf& out, i32 threshold, const typename S::Chunk& c, const typename S::Mask& sky_mask,
+                    const typename S::Mask& block_mask) {
     FrameMark m;
-    u8* p = frame_begin(out, threshold, light_wire_bound(c, sky_mask, block_mask) + 3 * kVarIntMaxBytes, m);
+    u8* p = frame_begin(out, threshold, light_bound_of<S>(c, sky_mask, block_mask) + 3 * kVarIntMaxBytes, m);
     p = put_varint(p, ids::play::cb::kLightUpdate);
     p = put_varint(p, static_cast<u32>(c.x));
     p = put_varint(p, static_cast<u32>(c.z));
-    p = put_light(p, c, sky_mask, block_mask);
+    p = put_light_of<S>(p, c, sky_mask, block_mask);
     frame_end(out, threshold, m, p);
+}
+
+}  // namespace
+
+TagCut write_chunk_body(base::ByteBuf& out, const Chunk& c, usize most) {
+    return with_way(c.sections_count, [&]<class S>(S) { return write_body_of<S>(out, S::of(c), most); });
+}
+
+TagCut write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure) {
+    return with_way(c.sections_count, [&]<class S>(S) { return write_packet_of<S>(out, threshold, S::of(c), sure); });
+}
+
+void write_light_update(base::ByteBuf& out, i32 threshold, const Chunk& c, u32 sky_mask, u32 block_mask) {
+    DCHECK(!c.tall());
+    write_light_of<Ordinary>(out, threshold, c, sky_mask, block_mask);
+}
+void write_light_update_tall(base::ByteBuf& out, i32 threshold, const Chunk& c) {
+    with_way(c.sections_count, [&]<class S>(S) {
+        const typename S::Chunk& its = S::of(c);
+        if (S::any(its.sky_changed | its.block_changed))
+            write_light_of<S>(out, threshold, its, its.sky_changed, its.block_changed);
+    });
 }
 
 }  // namespace world

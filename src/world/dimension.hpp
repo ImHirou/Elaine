@@ -39,6 +39,7 @@
 #include "world/border.hpp"
 #include "world/chunk.hpp"
 #include "world/chunk_map.hpp"
+#include "world/chunk_ways.hpp"
 #include "world/generator.hpp"
 #include "world/light.hpp"
 #include "world/store.hpp"
@@ -85,6 +86,8 @@ class Dimension {
     u32 sections() const { return sections_; }
     bool has_skylight() const { return has_sky_; }
     const Layout& layout() const { return layout_; }
+    // Whether its chunks have more sections than an ordinary one (world/chunk_ways.hpp).
+    bool tall() const { return sections_ > kMaxSections; }
     // Level.getWorldBorder: here, because whoever asks about blocks asks it too. The game moves it, and says so to whom it
     // concerns (server/world_border.cpp).
     const Border& border() const { return border_; }
@@ -121,8 +124,8 @@ class Dimension {
     // section, rarely in eight; this is a mask per chunk.
     static constexpr u32 kBlocks = 1, kLarge = 2, kEntityBlocks = 4, kFallBlocks = 8, kFluids = 16, kDanger = 32;
     ALWAYS_INLINE u32 holds(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) const {
-        const i32 s0 = std::max((y0 - min_y_) >> 4, 0), s1 = std::min((y1 - min_y_) >> 4, static_cast<i32>(sections_) - 1);
-        if (s0 > s1) return 0;
+        const i32 s0 = std::max((y0 - min_y_) >> 4, 0), s1 = std::min((y1 - min_y_) >> 4, quick_sections_ - 1);
+        if (UNLIKELY(s0 > s1)) return UNLIKELY(tall()) ? holds_tall(x0, y0, z0, x1, y1, z1) : 0;
         const u32 mask = (2u << s1) - (1u << s0);
         u32 out = 0;
         for (i32 cz = z0 >> 4; cz <= z1 >> 4; ++cz) {
@@ -327,12 +330,13 @@ class Dimension {
     void refill_biomes(Chunk& c, F&& becomes) {
         for (u32 si = 0; si < c.sections_count; ++si) {
             const BiomeSection* const had = c.biomes && c.biomes[si].count ? &c.biomes[si] : nullptr;
-            BiomeFill fill(had ? had->palette[0] : c.biome[si]);
+            const u16 one = c.biome_of(si);
+            BiomeFill fill(had ? had->palette[0] : one);
             for (u32 x = 0; x < 4; ++x)
                 for (u32 y = 0; y < 4; ++y)
                     for (u32 z = 0; z < 4; ++z) {
                         const u32 cell = y << 4 | z << 2 | x;
-                        const u16 now = had ? had->palette[had->index[cell]] : c.biome[si];
+                        const u16 now = had ? had->palette[had->index[cell]] : one;
                         fill.set(cell, static_cast<u16>(becomes(c.x * 4 + static_cast<i32>(x),
                                                                 (min_y_ >> 2) + static_cast<i32>(si * 4 + y),
                                                                 c.z * 4 + static_cast<i32>(z), now)));
@@ -365,19 +369,28 @@ class Dimension {
 
   private:
     struct FrameJob;
-    void update_heightmaps(Chunk& c, u32 lx, i32 y, u32 lz, BlockState s);
+    COLD u32 holds_tall(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) const;
+    COLD bool set_block_beyond(i32 x, i32 y, i32 z, BlockState s, bool tell);
+    template <class S>
+    void update_heightmaps(typename S::Chunk& c, u32 lx, i32 y, u32 lz, BlockState s);
     void squeeze(Chunk& c);
     void encode(Chunk& c, bool sure = false);
-    bool set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s, bool tell = true);
+    template <class S>
+    bool set_block_raw(typename S::Chunk& c, i32 x, i32 y, i32 z, BlockState s, bool tell = true);
     static void free_block_entities(Chunk& c);
-    void recount_random(Chunk& c, u32 si, u32 lx, i32 y, u32 lz, BlockState old, BlockState s);
-    u32 active_mask(const Chunk& c) const;
-    void refresh_active(Chunk& c);
+    template <class S>
+    void recount_random(typename S::Chunk& c, u32 si, u32 lx, i32 y, u32 lz, BlockState old, BlockState s);
+    template <class S>
+    typename S::Mask active_mask(const typename S::Chunk& c) const;
+    template <class S>
+    void refresh_active(typename S::Chunk& c);
     void status_changed(Chunk& c);
     void finish_if_ready(Chunk& c);
     void start_ticking(Chunk& c);
     void stop_ticking(Chunk& c);
     Chunk& adopt(LoadedChunk& lc);
+    template <class S>
+    Chunk* taken_in(const LoadedChunk& lc);
     void promote_around(i32 cx, i32 cz);
     void put_biomes(Chunk& c, u32 section, const BiomeFill& fill);
     void invalidate(Chunk& c) {
@@ -393,6 +406,10 @@ class Dimension {
     i32 threshold_;
     i32 min_y_, max_y_;
     u32 sections_;
+    // What the questions ask that are asked of every block and every entity: of an ordinary dimension its bounds, of a tall one
+    // that there is nothing within them - so it leaves by the door of what is outside of a world, and behind that it is asked
+    // (holds_tall, set_block_beyond).
+    i32 quick_sections_, quick_max_y_;
     bool has_sky_;
     Layout layout_;
     Border border_;
@@ -404,7 +421,7 @@ class Dimension {
 
     ChunkMap map_;
     SectionAllocator alloc_;
-    BlockPool chunk_pool_{sizeof(Chunk)};
+    BlockPool chunk_pool_;
     LightEngine light_;
     base::Workers own_workers_{0};  // when none are given: everything on the calling thread
     base::Workers& workers_;

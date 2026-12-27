@@ -12,6 +12,7 @@
 //                    bits 16       no palette, 1024 longs of raw ids (ceillog2 of the state count)
 //                  entries fill each long from its low bits and never span two longs
 //   chunk          i32 x, i32 z | VarInt 3 x (VarInt type, VarInt 37, 37 longs) | VarInt size + sections
+//                  (37 longs of heights of nine bits, from 256 to 511 blocks: ceillog2(height + 1) bits each)
 //                  | VarInt 0 block entities | light
 //   light          4 bit sets (sky, block, empty sky, empty block; ByteBufCodecs.BIT_SET = VarInt
 //                  byte count + little-endian bytes, not longs), then VarInt count + per set bit
@@ -23,7 +24,7 @@
 #pragma once
 
 #include "base/buf.hpp"
-#include "world/chunk.hpp"
+#include "world/chunk_ways.hpp"
 
 namespace world {
 
@@ -44,7 +45,13 @@ u8* put_chunk_biomes(u8* p, const Chunk& c);
 // What comes back says which: a tag that finds no room here fits a packet of its own, and is told in one (Game::send_chunks).
 usize chunk_body_bound(const Chunk& c);  // with every tag it has
 TagCut write_chunk_body(base::ByteBuf& out, const Chunk& c, usize most);
-// Light data for the light sections named in the two masks (all of them for a chunk packet).
+// **Of a tall chunk no frame may hold even what is left then**: 254 sections written out are two megabytes, and as much as a
+// client takes of them (ClientboundLevelChunkPacketData.TWO_MEGABYTES), its light is one more, and there is room in it for a
+// million block entities. A chunk like that is told from its highest section down, as far as it goes: what lies under that is
+// air to the client, without light. (Vanilla closes the connection. No terrain comes near it: such a chunk is one of three
+// hundred kinds of blocks in every section, all through.)
+
+// Light data for the light sections named in the two masks (all of them for a chunk packet), of an ordinary chunk.
 usize light_wire_bound(const Chunk& c, u32 sky_mask, u32 block_mask);
 u8* put_light(u8* p, const Chunk& c, u32 sky_mask, u32 block_mask);
 
@@ -53,5 +60,7 @@ u8* put_light(u8* p, const Chunk& c, u32 sky_mask, u32 block_mask);
 // the time to deflate four times as much first and find that it does not fit.
 TagCut write_chunk_packet(base::ByteBuf& out, i32 threshold, const Chunk& c, bool sure = false);
 void write_light_update(base::ByteBuf& out, i32 threshold, const Chunk& c, u32 sky_mask, u32 block_mask);
+// ...of a chunk that is no ordinary one, what has changed in it since the light engine last listed it; nothing, if nothing has.
+void write_light_update_tall(base::ByteBuf& out, i32 threshold, const Chunk& c);
 
 }  // namespace world

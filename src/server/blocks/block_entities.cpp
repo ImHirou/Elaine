@@ -440,7 +440,7 @@ u16 Game::biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const {
         const world::BiomeSection& b = chunk->biomes[section];
         return b.palette[b.index[(qy & 3) << 4 | (cell.z & 3) << 2 | (cell.x & 3)]];
     }
-    return chunk->biome[section];
+    return chunk->biome_of(section);
 }
 
 // Containers.dropContents: every stack falls out in pieces of 10 to 30, all pieces of a stack

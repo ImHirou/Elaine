@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "world/chunk.hpp"
+#include "world/chunk_ways.hpp"
 
 #include <immintrin.h>
 
@@ -79,30 +79,33 @@ u32 section_traits(BlockState s) {
 }
 
 namespace {
-void mark(u32& mask, u32 bit, bool on) { mask = on ? mask | bit : mask & ~bit; }
-void mark_traits(Chunk& c, u32 bit, u32 traits) {
-    mark(c.large_sections, bit, traits & 1), mark(c.entity_sections, bit, traits & 2), mark(c.fall_sections, bit, traits & 4);
-    mark(c.danger_sections, bit, traits & 8), mark(c.poi_sections, bit, traits & 16);
-}
-}  // namespace
 
-u32 fill_section_masks(Chunk& c) {
+template <class S>
+void mark_traits(typename S::Chunk& c, u32 si, u32 traits) {
+    S::put(c.large_sections, si, traits & 1), S::put(c.entity_sections, si, traits & 2), S::put(c.fall_sections, si, traits & 4);
+    S::put(c.danger_sections, si, traits & 8), S::put(c.poi_sections, si, traits & 16);
+}
+
+template <class S>
+u32 fill_section_masks_of(typename S::Chunk& c) {
     u32 any = 0;
     c.filled_sections = c.large_sections = c.entity_sections = c.fall_sections = c.fluid_sections = c.danger_sections =
-        c.poi_sections = 0;
+        c.poi_sections = typename S::Mask{};
     for (u32 si = 0; si < c.sections_count; ++si) {
-        const u32 traits = traits_of_section(c.sections[si]), bit = 1u << si;
-        if (!c.sections[si].only_air()) c.filled_sections |= bit;
-        if (c.sections[si].fluids) c.fluid_sections |= bit;
-        mark_traits(c, bit, traits);
+        const u32 traits = traits_of_section(c.sections[si]);
+        if (!c.sections[si].only_air()) S::add(c.filled_sections, si);
+        if (c.sections[si].fluids) S::add(c.fluid_sections, si);
+        mark_traits<S>(c, si, traits);
         any |= traits;
     }
+    S::sum_up_facts(c);
     return any & 3;
 }
 
 // Highest block per column matching each map's predicate, stored as (y + 1 - min_y), 0 when the
 // column has none.
-void prime_heightmaps(Chunk& c) {
+template <class S>
+void prime_heightmaps_of(typename S::Chunk& c) {
     c.world_surface.fill(0);
     c.motion_blocking.fill(0);
     c.motion_blocking_no_leaves.fill(0);
@@ -135,7 +138,8 @@ void prime_heightmaps(Chunk& c) {
     }
 }
 
-void fill_sky_sources(Chunk& c, const Layout& l) {
+template <class S>
+void fill_sky_sources_of(typename S::Chunk& c, const Layout& l) {
     const i32 base = l.min_y - 1;  // ChunkSkyLightSources.minY
     // (Vanilla begins every column at the top of the highest section that holds anything. Air under air hides nothing from the
     // sky, so the highest block that is none is where there is something to see, and where that is has just been found.)
@@ -147,12 +151,11 @@ void fill_sky_sources(Chunk& c, const Layout& l) {
         }
 }
 
-namespace {
 // Chunk::random and its bits of the masks, of the section `si` alone.
-void count_random_ticks_of(Chunk& c, u32 si) {
+template <class S>
+void count_random_ticks_of(typename S::Chunk& c, u32 si) {
     constexpr u32 kCounted = state::kRandomAlways | state::kSpreader | state::kNylium | state::kSoil;
     const Section& s = c.sections[si];
-    const u32 bit = 1u << si;
     u32 always = 0, dying = 0, targets = 0;
     // Most sections hold no state that counts: their palette says so.
     u32 any = 0;
@@ -186,14 +189,58 @@ void count_random_ticks_of(Chunk& c, u32 si) {
         }
     }
     c.random[si] = {static_cast<u16>(always), static_cast<u16>(dying), static_cast<u16>(targets)};
-    mark(c.ticking_sections, bit, s.ticking != 0), mark(c.always_sections, bit, always != 0);
-    mark(c.dying_sections, bit, dying != 0), mark(c.target_sections, bit, targets != 0);
+    S::put(c.ticking_sections, si, s.ticking != 0), S::put(c.always_sections, si, always != 0);
+    S::put(c.dying_sections, si, dying != 0), S::put(c.target_sections, si, targets != 0);
+}
+
+template <class S>
+void count_random_ticks_of(typename S::Chunk& c) {
+    c.ticking_sections = c.always_sections = c.dying_sections = c.target_sections = typename S::Mask{};
+    for (u32 si = 0; si < c.sections_count; ++si) count_random_ticks_of<S>(c, si);
+}
+
+}  // namespace
+
+u32 fill_section_masks(Chunk& c) {
+    return with_way(c.sections_count, [&]<class S>(S) { return fill_section_masks_of<S>(S::of(c)); });
+}
+void prime_heightmaps(Chunk& c) {
+    with_way(c.sections_count, [&]<class S>(S) { prime_heightmaps_of<S>(S::of(c)); });
+}
+void fill_sky_sources(Chunk& c, const Layout& l) {
+    with_way(c.sections_count, [&]<class S>(S) { fill_sky_sources_of<S>(S::of(c), l); });
+}
+void count_random_ticks(Chunk& c) {
+    with_way(c.sections_count, [&]<class S>(S) { count_random_ticks_of<S>(S::of(c)); });
+}
+
+// ---- of a chunk that is no ordinary one (Chunk::tall)
+
+namespace {
+template <class F>
+decltype(auto) of_tall(const Chunk& c, F&& f) {
+    return c.sections_count <= Tall<1>::kSections ? f(Tall<1>::of(c)) : f(Tall<4>::of(c));
 }
 }  // namespace
 
-void count_random_ticks(Chunk& c) {
-    c.ticking_sections = c.always_sections = c.dying_sections = c.target_sections = 0;
-    for (u32 si = 0; si < c.sections_count; ++si) count_random_ticks_of(c, si);
+u32 Chunk::tall_height(u32 map, u32 column) const {
+    return of_tall(*this, [&](const auto& c) {
+        return map == kWorldSurface     ? c.world_surface.get(column)
+               : map == kMotionBlocking ? c.motion_blocking.get(column)
+                                        : c.motion_blocking_no_leaves.get(column);
+    });
+}
+u16* Chunk::tall_biome(u32 si) {
+    return of_tall(*this, [&](const auto& c) { return const_cast<u16*>(&c.biome[si]); });
+}
+void fill_biome(Chunk& c, u16 id) {
+    with_way(c.sections_count, [&]<class S>(S) { std::fill_n(S::of(c).biome, c.sections_count, id); });
+}
+i32 Chunk::highest_filled() const {
+    return with_way(sections_count, [&]<class S>(S) { return S::highest(S::of(*this).filled_sections); });
+}
+bool Chunk::filled(u32 si) const {
+    return with_way(sections_count, [&]<class S>(S) { return S::has(S::of(*this).filled_sections, si); });
 }
 
 StateTables state_tables;
@@ -244,9 +291,10 @@ void StateTablesChange::done() {
     }
 }
 
-bool renew_facts(Chunk& c) {
-    const u32 by = std::exchange(c.facts_by, state_tables.number);
-    if (LIKELY(by == state_tables.number)) return false;
+namespace {
+// What is left of renew_facts where the tables have changed since those numbered `by`.
+template <class S>
+bool renew_facts_of(typename S::Chunk& c, u32 by) {
     // Whether a section holds a state of which that has changed since: its palette says so.
     const auto has_one = [by](const Section& s, const std::vector<u32>& changed) {
         if (changed.empty()) return false;
@@ -257,24 +305,35 @@ bool renew_facts(Chunk& c) {
     bool any = false, over = false;  // `over`: the section above it was one
     for (u32 si = c.sections_count; si-- > 0;) {
         const Section& s = c.sections[si];
-        if (has_one(s, state_tables.traits)) mark_traits(c, 1u << si, traits_of_section(s)), any = true;
+        if (has_one(s, state_tables.traits)) mark_traits<S>(c, si, traits_of_section(s)), any = true;
         // (What lies on a block is asked too, and on the highest of a section lies the lowest of the next.)
         const bool its = has_one(s, state_tables.random);
-        if (its || over) count_random_ticks_of(c, si), any = true;
+        if (its || over) count_random_ticks_of<S>(c, si), any = true;
         over = its;
     }
+    if (any) S::sum_up_facts(c), S::sum_up_ticking(c);
     return any;
+}
+}  // namespace
+
+bool renew_facts(Chunk& c) {
+    const u32 by = std::exchange(c.facts_by, state_tables.number);
+    if (LIKELY(by == state_tables.number)) return false;
+    return with_way(c.sections_count, [&]<class S>(S) { return renew_facts_of<S>(S::of(c), by); });
 }
 
 u32 derive(Chunk& c, const Layout& l) {
     c.sections_count = static_cast<u8>(l.sections);
-    c.light_count = static_cast<u8>(l.sections + 2);
+    c.light_count = static_cast<u16>(l.sections + 2);
     c.facts_by = state_tables.number;
-    count_random_ticks(c);
-    const u32 any = fill_section_masks(c);
-    prime_heightmaps(c);
-    if (l.has_skylight) fill_sky_sources(c, l);
-    return any;
+    return with_way(l.sections, [&]<class S>(S) {
+        typename S::Chunk& of = S::of(c);
+        count_random_ticks_of<S>(of);
+        const u32 any = fill_section_masks_of<S>(of);
+        prime_heightmaps_of<S>(of);
+        if (l.has_skylight) fill_sky_sources_of<S>(of, l);
+        return any;
+    });
 }
 
 }  // namespace world

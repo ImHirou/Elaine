@@ -61,9 +61,15 @@ struct GenNote {
 };
 
 struct GenChunk {
-    GenChunk() = default;
+    GenChunk() = default;  // (for an ordinary chunk: up to kMaxSections)
     GenChunk(const GenChunk&) = delete;
     GenChunk& operator=(const GenChunk&) = delete;
+    // One for a chunk of so many sections, to `delete` (LoadedChunk::make: the same).
+    static GenChunk* make(u32 sections);
+    static void* operator new(usize bytes) { return room(bytes); }
+    static void operator delete(void* p) { std::free(p); }
+    // What one of its height takes, without what is in its arena.
+    usize own_bytes() const { return sizeof(GenChunk) + more_bytes(sections_count); }
 
     ChunkArena arena;
     SectionAllocator alloc{arena};
@@ -71,10 +77,9 @@ struct GenChunk {
     u8 sections_count = 0;
     u8 version = 0;          // how many passes of decoration it has been through
     bool decorated = false;  // its own features have run (ChunkStatus.FEATURES)
-    Section sections[kMaxSections];
     // The biome of every cell (4x4x4 blocks), by section, and in one by y << 4 | z << 2 | x - and
     // which biomes there are among them.
-    u16 cells[kMaxSections * 64];
+    u16* cells = own_cells_;
     base::Bits biomes_present;
     // The first free y of every column for each heightmap, counted from the bottom of the world;
     // by x + z * 16.
@@ -96,6 +101,16 @@ struct GenChunk {
     // The boxes in the chunk of the structures that are asked about later (Chunk::structure_boxes): known once
     // the chunk is decorated.
     std::vector<StructureBox> structure_boxes;
+
+  private:
+    static void* room(usize bytes);
+    static usize more_bytes(u32 sections) {
+        return sections <= kMaxSections ? 0 : (sections - kMaxSections) * sizeof(Section) + usize{sections} * 64 * sizeof(u16);
+    }
+    u16 own_cells_[kMaxSections * 64];
+
+  public:
+    SectionRow sections;  // (the last; a tall chunk's others are behind them, and its cells behind those)
 };
 
 // The note of the piece `key` names, as the chunk at (cx, cz) finds it when the piece is placed

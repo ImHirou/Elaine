@@ -72,7 +72,7 @@ struct ChunkStore::SyncJob {
 
 ChunkStore::ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenerator& gen, std::string dir, bool sync, bool writes)
     : workers_(workers), layout_(layout), gen_(gen), dir_(std::move(dir)), sync_(sync), writes_(writes) {
-    if (gen_.staged()) pipeline_ = std::make_unique<GenPipeline>(workers_, gen_, &made, this);
+    if (gen_.staged()) pipeline_ = std::make_unique<GenPipeline>(workers_, gen_, &made, this, layout_.sections);
     if (dir_.empty()) return;
     std::error_code ec;
     if (writes_) std::filesystem::create_directories(dir_, ec);
@@ -306,7 +306,7 @@ void ChunkStore::hand_out(LoadJob* job) {
 // made() goes on.
 void ChunkStore::await_made(LoadJob* job) {
     if (!job->out) {
-        job->out = new LoadedChunk();
+        job->out = LoadedChunk::make(layout_.sections);
         load_chunk({}, job->cx, job->cz, layout_, gen_, *job->out, job->error);
     }
     DCHECK(job->out->unmade);
@@ -366,7 +366,7 @@ void ChunkStore::load_work(base::Task& t) {
     } else if (job->region) {
         if (region_read(job->fd, job->entry, raw, job->error)) bytes = raw;
     }
-    auto* lc = new LoadedChunk();
+    LoadedChunk* lc = LoadedChunk::make(s.layout_.sections);
     if (job->error.empty() && load_chunk(bytes, job->cx, job->cz, s.layout_, s.gen_, *lc, job->error)) {
         job->out = lc;
         return;
@@ -374,7 +374,7 @@ void ChunkStore::load_work(base::Task& t) {
     // What is on disk for it cannot be read. The world goes on with what the generator makes there;
     // the bytes stay where they are until the chunk is saved again.
     delete lc;
-    lc = new LoadedChunk();
+    lc = LoadedChunk::make(s.layout_.sections);
     std::string ignored;
     load_chunk({}, job->cx, job->cz, s.layout_, s.gen_, *lc, ignored);
     job->out = lc;

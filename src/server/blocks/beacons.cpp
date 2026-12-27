@@ -288,7 +288,7 @@ void Game::tick_beacons() {
             check_y = b.last_check_y + 1;
         }
         const i32 top =
-            static_cast<i32>(chunk->world_surface.get(static_cast<u32>((pos.x & 15) + (pos.z & 15) * 16))) + world_.min_y();
+            static_cast<i32>(chunk->world_surface_at(static_cast<u32>((pos.x & 15) + (pos.z & 15) * 16))) + world_.min_y();
         for (i32 n = 0; n < kBlocksCheckPerTick && check_y <= top; ++n) {
             const BlockState s = world_.block(pos.x, check_y, pos.z);
             if (tagged(gen::beacon::kBeam, s)) {

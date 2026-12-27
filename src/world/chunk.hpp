@@ -2,9 +2,11 @@
 // Chunk: one 16x16 column of sections plus everything derived from its blocks that the client is
 // sent (heightmaps, light) and the cached wire frame.
 //
-// A chunk is one fixed-size block: every vanilla dimension is at most 24 sections tall, so arrays
-// are sized for that instead of chasing a per-dimension layout through pointers. The generated
-// dimension types are checked against these limits at compile time (world/dimension.cpp).
+// A chunk is one block of memory: every vanilla dimension is at most 24 sections tall, so arrays are
+// sized for that instead of chasing a per-dimension layout through pointers. A dimension of a data
+// pack's may be taller: what its chunks have by section is behind this block, under the same names
+// (world/chunk_ways.hpp) - all but the sections themselves, which are the last thing in here and go
+// on from there, so that a block is read in one way whatever the height.
 #pragma once
 
 #include <span>
@@ -17,8 +19,9 @@
 
 namespace world {
 
-inline constexpr u32 kMaxSections = 24;
+inline constexpr u32 kMaxSections = 24;                     // of an ordinary chunk; a taller one: chunk_ways.hpp
 inline constexpr u32 kMaxLightSections = kMaxSections + 2;  // light also exists one section below and above the world
+inline constexpr u32 kMostSections = 254;                   // DimensionType.Y_SIZE: 4064 blocks
 // ceillog2(height + 1) for every height from 256 to 510: the width vanilla's Heightmap packs with.
 inline constexpr u32 kHeightmapBits = 9;
 inline constexpr u32 kHeightmapWords = words_for(256, kHeightmapBits);  // 37
@@ -27,8 +30,17 @@ inline constexpr u32 kHeightmapWords = words_for(256, kHeightmapBits);  // 37
 // which is also the densest one, so the chunk encoder only byte-swaps. Index = x + z*16.
 struct ColumnMap {
     u64 w[kHeightmapWords];
-    ALWAYS_INLINE u32 get(u32 i) const { return words_get(w, kHeightmapBits, i); }
-    ALWAYS_INLINE void set(u32 i, u32 v) { words_set(w, kHeightmapBits, i, v); }
+    // (words_get and words_set, of an index under 256: that divided by the seven of a word is one multiplication and a shift,
+    // where any u32 takes four steps more.)
+    static constexpr u32 word_of(u32 i) { return i * 9363u >> 16; }
+    static constexpr u32 shift_of(u32 i) { return (i - word_of(i) * (64 / kHeightmapBits)) * kHeightmapBits; }
+    static constexpr u32 kMask = (1u << kHeightmapBits) - 1;
+    ALWAYS_INLINE u32 get(u32 i) const { return static_cast<u32>(w[word_of(i)] >> shift_of(i)) & kMask; }
+    ALWAYS_INLINE void set(u32 i, u32 v) {
+        const u32 sh = shift_of(i);
+        u64& x = w[word_of(i)];
+        x = (x & ~(u64{kMask} << sh)) | (static_cast<u64>(v) << sh);
+    }
     void fill(u32 v) {
         u64 word = 0;
         for (u32 k = 0; k < 64 / kHeightmapBits; ++k) word |= static_cast<u64>(v) << (k * kHeightmapBits);
@@ -37,6 +49,11 @@ struct ColumnMap {
         w[kHeightmapWords - 1] &= (1ull << ((256 % (64 / kHeightmapBits)) * kHeightmapBits)) - 1;
     }
 };
+static_assert([] {
+    for (u32 i = 0; i < 256; ++i)
+        if (ColumnMap::word_of(i) != i / 7 || ColumnMap::shift_of(i) != i % 7 * 9) return false;
+    return true;
+}());
 
 // Heightmap types the client is sent (Heightmap.Types with Usage.CLIENT), by wire id.
 enum : u32 { kWorldSurface = 1, kMotionBlocking = 4, kMotionBlockingNoLeaves = 5 };
@@ -109,7 +126,9 @@ struct BiomeSection {
 // Light layers that were loaded for a chunk and are waiting for their section to store light:
 // LayerLightSectionStorage.queuedSections. A section stores light while a section around it holds
 // a block; the one around it may be in a chunk that has not been loaded yet.
-struct LightQueue;
+template <u32 N>
+struct LightQueueOf;
+using LightQueue = LightQueueOf<kMaxLightSections>;
 
 // A block entity as its chunk knows it: where it is, of which type, and - for whoever keeps what
 // it holds (the server's chests and furnaces) - a handle to that. The chunk packet lists them:
@@ -199,6 +218,17 @@ enum class ChunkStatus : u8 {
     Lit,         // its own light sources are propagated (vanilla LIGHT)
 };
 
+// The sections of a chunk, from the lowest up: as many as its dimension has. A chunk that is taller than an ordinary one has
+// the rest of them right behind these (TallChunk), so an index goes on past the end of this array: by way of a pointer, for
+// what a compiler is told of an array it takes at its word.
+struct SectionRow {
+    ALWAYS_INLINE Section& operator[](usize i) { return reinterpret_cast<Section*>(this)[i]; }
+    ALWAYS_INLINE const Section& operator[](usize i) const { return reinterpret_cast<const Section*>(this)[i]; }
+
+  private:
+    Section own_[kMaxSections];
+};
+
 struct Chunk {
     i32 x = 0, z = 0;
     ChunkStatus status = ChunkStatus::Generated;
@@ -211,7 +241,7 @@ struct Chunk {
     bool frame_valid = false;
     bool light_listed = false;  // queued in the light engine's changed list
     u8 sections_count = 0;
-    u8 light_count = 0;
+    u16 light_count = 0;
     // Differs from what is on disk (ChunkAccess.isUnsaved): a block, a light value, a block entity
     // changed - or it has never been saved. What it holds that the game owns (containers, entities)
     // is the game's to mark.
@@ -333,21 +363,47 @@ struct Chunk {
     LightLayer sky[kMaxLightSections];
     LightLayer block[kMaxLightSections];
 
-    Section sections[kMaxSections];
     u16 biome[kMaxSections] = {};  // one biome per section for now (network id in worldgen/biome)
 
     ColumnMap world_surface, motion_blocking, motion_blocking_no_leaves;
     ColumnMap sky_sources;  // lowest y that still has direct sky light, stored minus (min_y - 1)
 
+    // Whether what is by section - the masks, the light, the biomes, the column maps - is not here but behind the sections.
+    // (Its masks here are not empty for that: `active_sections`, `ticking_sections` and `poi_sections` say whether there is any
+    // such section at all, `danger_sections` is folded: ai::Cells::danger_near.)
+    bool tall() const { return sections_count > kMaxSections; }
+    // The first free block of a column over what is no air, over what stops a motion or is a fluid, and over that without
+    // leaves: counted from the world's lowest, by x + z * 16. Of any chunk, as `biome_of`: the biome of a section that has one.
+    ALWAYS_INLINE u32 world_surface_at(u32 column) const {
+        return LIKELY(!tall()) ? world_surface.get(column) : tall_height(kWorldSurface, column);
+    }
+    ALWAYS_INLINE u32 motion_blocking_at(u32 column) const {
+        return LIKELY(!tall()) ? motion_blocking.get(column) : tall_height(kMotionBlocking, column);
+    }
+    ALWAYS_INLINE u32 motion_blocking_no_leaves_at(u32 column) const {
+        return LIKELY(!tall()) ? motion_blocking_no_leaves.get(column) : tall_height(kMotionBlockingNoLeaves, column);
+    }
+    ALWAYS_INLINE u16& biome_of(u32 si) { return LIKELY(!tall()) ? biome[si] : *tall_biome(si); }
+    ALWAYS_INLINE u16 biome_of(u32 si) const { return const_cast<Chunk*>(this)->biome_of(si); }
+    const u16* biome_row() const { return &const_cast<Chunk*>(this)->biome_of(0); }  // ...of all of them, for who asks for each
+    COLD u32 tall_height(u32 map, u32 column) const;
+    COLD u16* tall_biome(u32 si);
+    // LevelChunk.getHighestFilledSectionIndex: of the sections that hold anything but air the highest; -1: none does.
+    i32 highest_filled() const;
+    bool filled(u32 si) const;
+
     // The layer a client is sent and a file is written for a light section: the stored one, or the
     // one that waits to be (LayerLightSectionStorage.getDataLayerData).
     inline const LightLayer& sky_layer(u32 li) const;
     inline const LightLayer& block_layer(u32 li) const;
+
+    SectionRow sections;  // (the last, and nothing behind it)
 };
 
-struct LightQueue {
-    LightLayer sky[kMaxLightSections];
-    LightLayer block[kMaxLightSections];
+template <u32 N>
+struct LightQueueOf {
+    LightLayer sky[N];
+    LightLayer block[N];
 };
 inline std::span<const StructureBox> boxes_of(const Chunk& c) {
     return {reinterpret_cast<const StructureBox*>(c.structure_boxes.bytes), c.structure_boxes.len / sizeof(StructureBox)};
@@ -406,6 +462,8 @@ class StateTablesChange {
 // another. (Its heightmaps stay as they are until a block changes, as in vanilla, which keeps them as it keeps the blocks.)
 // Whether anything was made again.
 bool renew_facts(Chunk& c);
+// Every section has this biome: what a generator says of a world of one.
+void fill_biome(Chunk& c, u16 id);
 // All of the above, and the non-air counts are the sections' own: after this a chunk whose
 // sections, biomes and light are in place is ready to be adopted.
 u32 derive(Chunk& c, const Layout& l);

@@ -82,7 +82,7 @@ bool Game::siege_pos(double out[3]) {
         const i32 x = about.x + static_cast<i32>(random_int(16)) - 8, z = about.z + static_cast<i32>(random_int(16)) - 8;
         // Level.getHeight(WORLD_SURFACE, x, z): over the highest block; the bottom of the world where the chunk is not there
         const world::Chunk* c = world_.find(x >> 4, z >> 4);
-        const u32 up = c ? c->world_surface.get((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4) : 0;
+        const u32 up = c ? c->world_surface_at((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4) : 0;
         const BlockPos at{x, world_.min_y() + static_cast<i32>(up), z};
         if (!is_village(at) || !check_spawn_rules(entity_type::kZombie, SpawnReason::kEvent, at)) continue;
         out[0] = x + 0.5, out[1] = at.y, out[2] = z + 0.5;  // Vec3.atBottomCenterOf
