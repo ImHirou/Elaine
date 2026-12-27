@@ -453,6 +453,10 @@ def components_a_stick_is_held_up(srv: Server):
     assert takes(f"stick[blocks_attacks={{{half},item_damage:{{threshold:1,base:1,factor:2}},block_sound:{{sound_id:'my:clang'}},bypassed_by:magic}},{worn}]",
                  (4, "generic"), (4, "fall"), (1, "generic"), (4, "magic")) == (True, [2.0, 0.0, 0.5, 4.0], 5 + 9)
     assert [s[0] for s in a.sounds[heard:]].count("my:clang") == 3, a.sounds[heard:]
+    # What breaks by the hit keeps it off, and is not heard to: the hit is told as any other.
+    heard, told = len(a.sounds), len(a.damage_events)
+    assert takes(f"stick[blocks_attacks={{{half},item_damage:{{threshold:0,base:100,factor:0}},block_sound:{{sound_id:'my:clang'}}}},{worn}]", (4, "generic"))[1:] == ([2.0], None)
+    assert "my:clang" not in [s[0] for s in a.sounds[heard:]] and len(a.damage_events) == told + 1, a.sounds[heard:]
     assert takes(f"stick[blocks_attacks={{block_delay_seconds:10,{half}}},{worn}]", (4, "generic")) == (True, [4.0], 0)
     assert takes("shield[!blocks_attacks]", (4, "generic")) == (False, [4.0], 0)
     assert takes(f"apple[blocks_attacks={{{half}}},consumable={{consume_seconds:100}},food={{nutrition:1,saturation:1,can_always_eat:true}}]", (4, "generic")) == (True, [2.0], 0)
@@ -509,3 +513,260 @@ def components_a_stick_is_mended(srv: Server):
     assert mended("iron_sword[damage=249]", "iron_ingot") == 249 - 3 * 62
     assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "iron_ingot") is None
     assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "coarse_dirt") == 249 - 3 * 62
+
+
+@test(gamemode="survival")
+def components_a_hat_hides_from_zombies(srv: Server):
+    """`mob_visibility` of a stack's own, on the head: a zombie eight blocks off does not come for whoever wears a stick that hides him from
+    zombies, and does for one that hides him from skeletons - or that he has in his hand and not on his head."""
+    a, b, ida, idb = hurt_start(srv)
+    run_command(a, "gamemode creative Alice")
+    run_command(a, "time set midnight")
+    run_command(a, "difficulty easy")
+
+    def comes(slot: str, of: str) -> bool:
+        """Does it raise its arms for Bob within three seconds?"""
+        run_command(a, "clear Bob")
+        run_command(a, f"item replace entity Bob {slot} with stick[equippable={{slot:head}},mob_visibility={{targeting_entity_types:{of},visibility:0}}]")
+        zombie = _mob(a, "kZombie", f"summon zombie {SPAWN[0] + 2} {SPAWN[1]} {SPAWN[2] + 8} {{attributes:[{NO_SPEED_ATTRIBUTE}]}}")
+        up = False
+        for _ in range(60):
+            settle(a, b, ticks=1)
+            up = up or bool(zombie.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4)
+        run_command(a, "kill @e[type=zombie]")
+        settle(a, b, ticks=22)
+        return up
+    assert not comes("armor.head", "zombie")
+    assert comes("armor.head", "skeleton") and comes("weapon.mainhand", "zombie")
+
+
+@test()
+def components_a_quiet_apple(srv: Server):
+    """`use_effects` of a stack's own: who begins to eat an apple is heard by what listens - not with one that says it is quiet, nor with one that
+    has no such component; a spear that says nothing is quiet, and one that says so is not."""
+    a, put, hit, hold, told = ears_start(srv)
+    run_command(a, "gamemode survival @s")
+    EVENT = "ItemInteractStart"
+
+    def heard(what: str) -> bool:
+        a.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        run_command(a, f"item replace entity @s hotbar.0 with {what}")
+        a.send("set_carried_item", struct.pack(">h", 0))
+        settle(a)
+        told()
+        hit.seq += 1
+        use(a, hit.seq, 0.0, -90.0)
+        step_game(a, 2)
+        return EVENT in [event[0] for event in told()]
+    apple = "apple[food={nutrition:1,saturation:1,can_always_eat:true}%s]"
+    assert heard(apple % "") and not heard(apple % ",use_effects={interact_vibrations:false}") and not heard(apple % ",!use_effects")
+    assert not heard("iron_spear") and heard("iron_spear[use_effects={}]")
+
+
+@test(gamemode="survival")
+def components_the_arm_goes_as_the_stack_says(srv: Server):
+    """`attack_animation` and `interact_animation` of a stack's own: Alice sees Bob's arm stab for twenty ticks when he punches with a stick that says
+    so, and go as another says when he throws it, puts it on, places it or shears with it. A hit right behind a use is a weak one, as
+    one behind a hit is."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[attack_animation={type:stab,duration:20}]")
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2])
+    seq = iter(range(1, 100))
+
+    def sees(do) -> list:
+        settle(a, b, ticks=30)
+        mark = len(a.entity_log)
+        do()
+        settle(a, b, ticks=3)
+        return [e[2] for e in a.entity_log[mark:] if e[:2] == ("swing_animation", idb)]
+    own = "interact_animation={type:stab,duration:9}"
+    hold(b, 0)
+    assert sees(lambda: b.send("punch")) == [(0, 2, 20)]
+    for what, do in ((f"snowball[{own}]", lambda: use(b, next(seq), 90.0, 0.0)), (f"leather_helmet[{own}]", lambda: use(b, next(seq), 90.0, 0.0)),
+                     (f"stone[{own}]", lambda: click(b, (x - 2, y - 1, z + 3), 1, seq=next(seq)))):
+        _bob_gets(a, b, what, 1)
+        assert sees(do) == [(0, 2, 9)], what
+    _bob_gets(a, b, "stone", 1)
+    assert sees(lambda: click(b, (x - 2, y - 1, z + 4), 1, seq=next(seq))) == [(0, 1, 6)]
+    # ---- the arm has to rest behind a use
+    lost = []
+    for first in (None, lambda: click(b, (x - 2, y - 1, z + 5), 1, seq=next(seq))):
+        _bob_gets(a, b, "stone[attribute_modifiers=[{type:attack_damage,amount:9,operation:add_value,id:x,slot:mainhand}]]", 2)
+        again(srv, a, b)
+        was = a.entities[pig].data[D_HEALTH][1]
+        if first:
+            first()
+        b.send_together(("attack", varint(pig)), ("punch",))
+        settle(a, b, ticks=4)
+        lost.append(was - a.entities[pig].data[D_HEALTH][1])
+    assert lost[0] == 10.0 and 0 < lost[1] < 5.0, lost
+
+
+@test(gamemode="survival")
+def components_a_stone_is_compost(srv: Server):
+    """`compostable` of a stack's own: a stone that says three layers is three, one that says none is used up for nothing, one whose number is
+    called what nobody is called neither; by the name of the jar's own number the first is always one. Seeds that are none are not taken."""
+    a, b, ida, idb = hurt_start(srv)
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    seq = iter(range(1, 100))
+
+    def level(what: str, before: int = 0) -> tuple:
+        """How full it is once he has put one in, and how many he has left."""
+        run_command(a, f"setblock {x} {y} {z} composter[level={before}]")
+        _bob_gets(a, b, f"{what} 5")
+        click(b, (x, y, z), 1, seq=next(seq))
+        settle(a, b)
+        now = next(n for n in range(9) if said_one(a, f"execute if block {x} {y} {z} composter[level={n}]") == tr("commands.execute.conditional.pass"))
+        run_command(a, f"setblock {x} {y} {z} air")
+        run_command(a, f"setblock {x} {y + 1} {z} air")
+        return now, b.slots[36][1]
+    assert level("stone[compostable={layers:3}]") == (3, 4) and level("stone[compostable={layers:3}]", 2) == (5, 4)
+    assert level("stone[compostable={layers:0}]", 2) == (2, 4) and level("stone[compostable={layers:'my:number'}]", 2) == (2, 4)
+    assert level("stone[compostable={layers:'compostable/low'}]") == (1, 4) and level("stone[compostable={layers:'compostable/always_add_one'}]", 4) == (5, 4)
+    assert level("wheat_seeds[!compostable]", 2) == (2, 5)
+    assert level("stone[compostable={layers:2147483647}]", 1) == (0, 4), "as Java adds"
+
+
+@test()
+def components_a_stone_burns(srv: Server):
+    """`cooking_fuel` of a stack's own, in a furnace: a stone that burns for forty ticks and cooks ten times as fast has two potatoes baked with the
+    first, one by the name of coal's number burns as coal does, and coal that is none is no fuel - a shift-click puts it nowhere."""
+    a, put, hit, hold = block_start(srv)
+    at = (10, -60, 8)
+
+    def lit(fuel: str, ticks: int) -> str:
+        """What the furnace says of itself so many ticks behind the first: the fuel that is left, what burns yet, how much is done."""
+        put(at, "air")
+        put(at, f'furnace{{Items:[{{Slot:0b,id:"minecraft:potato",count:9}},{{Slot:1b,id:"minecraft:{fuel.split("[")[0]}",count:5,components:{{{fuel.split("[")[1]}}}}}]}}')
+        settle(a, ticks=ticks)
+        return plain_text(said_one(a, "data get block {} {} {}".format(*at))["with"][-1])
+    first = lit("stone[cooking_fuel:{burn_time:40,speed_multiplier:10f}", 50)
+    assert "baked_potato" in first and "lit_total_time: 40" in first, first
+    second = lit("stone[cooking_fuel:{burn_time:\"cooking/time_coal\",speed_multiplier:1f}", 5)
+    assert "1600" in second, second
+    third = lit("coal[\"!cooking_fuel\":{}", 5)
+    assert "1600" not in third and "count" in third, third
+    # ---- the menu: where a shift-click puts it
+    put(at, "air")
+    put(at, "furnace")
+    run_command(a, "item replace entity @s hotbar.1 with stone[cooking_fuel={burn_time:40,speed_multiplier:1}] 3")
+    run_command(a, "item replace entity @s hotbar.2 with coal[!cooking_fuel] 3")
+    a.send("set_carried_item", struct.pack(">h", 8))
+    hit.seq += 1
+    click(a, at, 1, hit.seq)
+    collect(a)
+    for slot in (31, 32):
+        menu_click(a, slot, 0, QUICK_MOVE)
+    settle(a)
+    assert a.window["slots"][1][:2] == (I["kStone"], 3), a.window["slots"][:3]
+
+
+@test()
+def components_a_stone_brews(srv: Server):
+    """`brewing_fuel` of a stack's own: a stone that is good for three brews, forty times as fast, has the first potion done in ten ticks and two left;
+    by the name of the jar's number it is good for twenty. Blaze powder that is none is not burnt."""
+    a, put, hit, hold = block_start(srv)
+    at = (10, -60, 8)
+
+    def stand(item: str, comps: str, ticks: int) -> str:
+        put(at, "air")
+        put(at, f'brewing_stand{{Items:[{{Slot:0b,id:"minecraft:potion",count:1,components:{{potion_contents:{{potion:"water"}}}}}},{{Slot:3b,id:"minecraft:nether_wart",count:4}},'
+                f'{{Slot:4b,id:"minecraft:{item}",count:5,components:{{{comps}}}}}]}}')
+        settle(a, ticks=ticks)
+        return plain_text(said_one(a, "data get block {} {} {}".format(*at))["with"][-1])
+    first = stand("stone", "brewing_fuel:{uses:3,speed_multiplier:40f}", 14)
+    assert "awkward" in first and stand_fuel(a, at) == 2, first
+    stand("stone", 'brewing_fuel:{uses:"brewing/uses_default",speed_multiplier:1f}', 4)
+    assert stand_fuel(a, at) == 19
+    stand("blaze_powder", '"!brewing_fuel":{}', 4)
+    assert stand_fuel(a, at) == 0
+
+
+def stand_fuel(a: Client, at: tuple) -> int:
+    """`/data get block ... Fuel`: the brews that are left of what burns in a brewing stand."""
+    return int(plain_text(said_one(a, "data get block {} {} {} Fuel".format(*at))["with"][-1]).rstrip("bsL"))
+
+
+@test(gamemode="survival")
+def components_an_adventurer_may_where_his_stack_says(srv: Server):
+    """`can_break` and `can_place_on` of a stack's own: in adventure mode Bob breaks the stone that his pickaxe names and no dirt, a log that lies
+    the way it says and no other; he puts a torch on what it names and on nothing else, empties a bucket over it, and lights TNT with what
+    may break it. In survival nobody asks."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = {"block_changed_ack", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    seq = iter(range(1, 200))
+    run_command(a, "gamemode adventure Bob")
+
+    def is_there(block: str, at: tuple) -> bool:
+        return said_one(a, "execute if block {} {} {} {}".format(*at, block)) == tr("commands.execute.conditional.pass")
+
+    def breaks(block: str, tool: str) -> bool:
+        run_command(a, f"setblock {x} {y} {z} {block}")
+        _bob_gets(a, b, f"{tool}")
+        dig(b, (x, y, z), seq=next(seq))
+        settle(a, b, ticks=4)
+        gone = is_there("air", (x, y, z))
+        dig(b, (x, y, z), seq=next(seq), action=1)
+        run_command(a, f"setblock {x} {y} {z} air")
+        run_command(a, "kill @e[type=item]")
+        return gone
+    fast = "tool={rules:[],default_mining_speed:10000}"
+    assert breaks("stone", f"stick[{fast},can_break={{blocks:stone}}]") and not breaks("dirt", f"stick[{fast},can_break={{blocks:stone}}]")
+    assert not breaks("stone", f"stick[{fast}]") and not breaks("stone", f"stick[{fast},can_place_on={{blocks:stone}}]")
+    log = f"stick[{fast},can_break=[{{blocks:dirt}},{{blocks:'#logs',state:{{axis:x}}}}]]"
+    assert breaks("oak_log[axis=x]", log) and not breaks("oak_log[axis=y]", log) and breaks("dirt", log)
+
+    def puts(what: str, on: str, block: str, look: bool = False) -> bool:
+        run_command(a, f"setblock {x} {y - 1} {z} {on}")
+        _bob_gets(a, b, what)
+        if look:
+            run_command(a, f"tp Bob {x + 0.5} {y + 1} {z + 0.5} 0 90")
+            settle(a, b, ticks=2)
+            use(b, next(seq), 0.0, 90.0)
+        else:
+            click(b, (x, y - 1, z), 1, seq=next(seq))
+        settle(a, b, ticks=3)
+        there = is_there(block, (x, y, z))
+        run_command(a, f"setblock {x} {y} {z} air")
+        run_command(a, f"setblock {x} {y - 1} {z} grass_block")
+        return there
+    torch = "torch[can_place_on={blocks:gold_block}]"
+    assert puts(torch, "gold_block", "torch") and not puts(torch, "stone", "torch") and not puts("torch", "gold_block", "torch")
+    lit = "flint_and_steel[can_place_on={blocks:gold_block},can_break={blocks:tnt}]"
+    run_command(a, "gamerule tnt_explodes true")
+    for tool, gone in (("flint_and_steel[can_place_on={blocks:tnt}]", False), (lit, True)):
+        run_command(a, f"setblock {x} {y} {z + 3} tnt")
+        _bob_gets(a, b, tool)
+        click(b, (x, y, z + 3), 1, seq=next(seq))
+        settle(a, b, ticks=3)
+        assert is_there("air", (x, y, z + 3)) == gone, tool
+        run_command(a, "kill @e[type=tnt]")
+        run_command(a, f"setblock {x} {y} {z + 3} air")
+    bucket = "water_bucket[can_place_on={blocks:gold_block}]"
+    assert puts(bucket, "gold_block", "water", True) and not puts(bucket, "stone", "water", True)
+    run_command(a, "gamemode survival Bob")
+    assert puts("torch", "stone", "torch")
+
+
+@test(gamemode="survival")
+def components_a_stick_strips(srv: Server):
+    """`block_transformer` of a stack's own: a stick with an axe's strips a log and wears by it, one with a hoe's tills the ground, a stone with a
+    shovel's is placed where it can be; an axe that has none strips nothing."""
+    a, b, ida, idb = hurt_start(srv)
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    seq = iter(range(1, 100))
+
+    def makes(what: str, block: str, into: str) -> tuple:
+        run_command(a, f"setblock {x} {y} {z} {block}")
+        _bob_gets(a, b, what)
+        click(b, (x, y, z), 1, seq=next(seq))
+        settle(a, b)
+        there = said_one(a, f"execute if block {x} {y} {z} {into}") == tr("commands.execute.conditional.pass")
+        run_command(a, f"setblock {x} {y} {z} air")
+        run_command(a, f"setblock {x} {y + 1} {z} air")
+        return there, b.slots[36] and b.slots[36][2].get("kDamage", 0)
+    worn = "max_stack_size=1,max_damage=10,damage=0"
+    assert makes(f"stick[block_transformer=axe,{worn}]", "oak_log[axis=x]", "stripped_oak_log[axis=x]") == (True, 1)
+    assert makes(f"stick[block_transformer=hoe,{worn}]", "dirt", "farmland") == (True, 1)
+    assert makes(f"stick[block_transformer=hoe,{worn}]", "oak_log", "oak_log") == (True, 0)
+    assert makes("iron_axe[!block_transformer]", "oak_log", "oak_log") == (True, 0)

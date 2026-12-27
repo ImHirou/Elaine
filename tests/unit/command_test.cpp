@@ -588,8 +588,8 @@ TEST(CommandArguments, ItemsAndTags) {
     EXPECT_EQ(with("diamond["), "Expected ']' @8");
     EXPECT_EQ(with("diamond[damage=]"), "Expected a valid unquoted string @15");
     EXPECT_EQ(with("diamond[damage=-1]"), "Malformed 'minecraft:damage' component: 'Not a valid value of this component' @15");
-    EXPECT_EQ(with("diamond[block_transformer=axe]"),
-              "Items with the component minecraft:block_transformer are not supported by this server yet @8");
+    EXPECT_EQ(with("diamond[can_break={predicates:{damage:{}}}]"),
+              "Malformed 'minecraft:can_break' component: 'A value this server does not read yet' @18");
     item = {};
     cursor = 0;
     ASSERT_TRUE(cmd::parse_item("#minecraft:planks", cursor, true, item, err));

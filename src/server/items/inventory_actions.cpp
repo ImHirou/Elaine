@@ -616,6 +616,12 @@ bool Game::swing(u32 row, u32 hand, proto::Swing how, bool to_self) {
     return true;
 }
 
+// "if (swing(hand, animation, sendToSwingingEntity)) resetAttackStrengthTicker()": what a use swings the arm by, a hit right
+// behind it is as weak as one behind a hit.
+void Game::swing_for_use(u32 pi, u32 hand, proto::Swing how, bool to_self) {
+    if (swing(pi, hand, how, to_self)) players_[pi].attack_reset = players_[pi].ticks;
+}
+
 // The last swing of a tick that held more of them than are told as they come.
 void Game::show_owed_swing(u32 pi) {
     dirty_[pi] &= static_cast<u8>(~kSwingOwed);

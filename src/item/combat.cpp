@@ -317,6 +317,26 @@ bool can_glide_with(const ItemStack& stack, u32 slot) {
     return glider && stack.equip_slot() == slot && !next_damage_breaks(stack);
 }
 
+double seen_over(const ItemStack& stack, u32 slot, u32 by_type) {
+    if (UNLIKELY(stack.has_patch())) {
+        if (stack.equip_slot() != slot) return 1.0;
+        if (const Patches::Found f = patches().find(stack.patch(), component::kMobVisibility);
+            f.state == Patches::State::kRemoved) {
+            return 1.0;
+        } else if (f.state == Patches::State::kSet) {
+            proto::Reader in(f.value);
+            const Holders of(in, "minecraft:entity_type");
+            const float visibility = in.f32();
+            return of.has(by_type) ? static_cast<double>(visibility) : 1.0;
+        }
+    } else if (LIKELY(slot != equip::kHead)) {  // (all that say so of themselves are worn there: gen_combat.py)
+        return 1.0;
+    }
+    for (const combat::Visibility& v : combat::kVisibilities)
+        if (v.item == stack.item()) return (v.of[by_type >> 6] >> (by_type & 63)) & 1 ? static_cast<double>(v.visibility) : 1.0;
+    return 1.0;
+}
+
 bool acts_where_it_goes(const ItemStack& stack) {
     if (LIKELY(stack.empty() || !stack.enchanted())) return false;
     const auto any = [&](const auto& rows) {

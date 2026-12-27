@@ -121,7 +121,10 @@ void VillagerMind::use_composter(T& t) {
         if (use <= 0) continue;
         left -= use;
         for (i32 j = 0; j < use && composter_level(now) != kComposterFull; ++j) {  // ComposterBlock.insertItem
-            now = g.compost(now, at, gen::food::kCompostChance[*kind], t.row);
+            // (Of a stack that is none its patch says so of: "compostable != null", and nothing is taken.)
+            const ItemStack& one = Villagers::inventory(g, t.row)[static_cast<u32>(i)];
+            if (UNLIKELY(!item::compostable(one))) break;
+            now = g.compost(now, at, g.compost_layers(one, now, at), t.row);
             if ((t.row = g.ents_.by_slot(t.slot)) == kNone) return;
             Villagers::inventory(g, t.row)[static_cast<u32>(i)].shrink(1);
         }

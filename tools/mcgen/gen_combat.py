@@ -499,6 +499,28 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if len(block_strikes) > 1:
         die("more than one hit_block effect: the blocks are one set (gen::combat::kStruckBlocks)")
 
+    # ---------------------------------------------------------------- who is seen by whom
+    # MobVisibility, of the items that have it: LivingEntity.getVisibilityPercent asks it of what lies in the slot its EQUIPPABLE names.
+    visibilities = []
+    for name in sorted(item_ids, key=item_ids.get):
+        c = components_of(name)
+        if (seen := c.get("minecraft:mob_visibility")) is None:
+            continue
+        fields(seen, {"targeting_entity_types", "visibility"}, f"{name}, mob_visibility")
+        if c.get("minecraft:equippable", {}).get("slot") != "head":
+            die(f"{name}: its mob_visibility is none of a head's: item::seen_over asks heads alone")
+        whom = seen["targeting_entity_types"]
+        whom = [whom] if isinstance(whom, str) else whom
+        members = set()
+        for spec in whom:
+            if spec.startswith("#") and spec[1:] in entity_tags:
+                members |= set(entity_tags[spec[1:]])
+            elif spec in entity_ids:
+                members.add(entity_ids[spec])
+            else:
+                die(f"{name}: mob_visibility of {spec}, which is neither an entity type nor a tag of them")
+        visibilities.append((item_ids[name], float(seen["visibility"]), sorted(members), name.split(":", 1)[1]))
+
     # ---------------------------------------------------------------- the file
     def lv(v: tuple) -> str:
         return f"{{{LEVEL_VALUES.index(v[0])}, {cfloat32(v[1])}, {cfloat32(v[2])}, {cfloat32(v[3])}, {cfloat32(v[4])}}}"
@@ -622,7 +644,10 @@ inline constexpr unsigned long long kTypeSets[{max(len(type_sets), 1)}][kTypeWor
 """)
     for members, label in zip(type_sets, type_set_names):
         o.append(f"    {bits(members, type_words)},  // {label}\n")
-    o.append("""};
+    o.append("};\n\n// MobVisibility of an item that is worn on the head: `of` these types see its wearer over `visibility` of the range.\n"
+             "struct Visibility {\n    unsigned short item;\n    float visibility;\n    unsigned long long of[kTypeWords];\n};\n")
+    o.append(table("Visibility", "kVisibilities", [f"    {{{i}, {cfloat32(v)}, {bits(of, type_words)}}},  // {n}\n" for i, v, of, n in visibilities]))
+    o.append("""
 
 // Whom a requirement asks about (LootContext.EntityTarget).
 inline constexpr unsigned char kAnybody = 0;   // no requirement

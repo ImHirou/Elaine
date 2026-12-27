@@ -215,7 +215,7 @@ bool can_place(ContainerView& c, u32 slot, const ItemStack& stack) {
     // BrewingStandBlockEntity.canPlaceItem: fuel into the fuel's slot, a reagent into the reagent's, and into a
     // bottle's place that is empty what a bottle's place takes.
     if (c.kind == block_kind::kBrewingStand)
-        return slot == 4   ? item::brewing_fuel(stack) != 0
+        return slot == 4   ? item::is_brewing_fuel(stack)
                : slot == 3 ? item::brewing_reagent(stack)
                            : item::potion_input(stack) && c.part[0][slot].empty();
     if (!c.furnace) return true;

@@ -641,6 +641,52 @@ void Game::Tables::Asked::given(const loot::Params& all) {
     ctx.tool = all.tool, ctx.luck = all.luck;
 }
 void Game::Tables::Asked::gone(BlockPos pos, world::BlockState left) { level_->gone = pos, level_->left = left; }
+bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockPos pos) {
+    if (LIKELY(!stack.has_patch())) return false;
+    const item::Patches::Found f = item::patches().find(stack.patch(), type);
+    if (f.state != item::Patches::State::kSet) return false;
+    base::ByteBuf tag;
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    item::value_to_nbt(type, f.value, w, "is");
+    w.end_compound();
+    nbt::Doc doc;
+    if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+    const nbt::Tag is = doc.root().get("is");
+    Level level(g, false);
+    const auto matches = [&](nbt::Tag one) {
+        std::string why;
+        LootReading r{nullptr, why};
+        BlockFilter filter;
+        if (!read_block_filter(r, one, filter)) return false;
+        filter.components = {};  // (BlockPredicate.matches(BlockInWorld), which this is asked by, looks at none)
+        return filter.matches(level, pos);
+    };
+    if (is.type == nbt::kCompound) return matches(is);
+    for (const nbt::Tag one : is.elements())
+        if (matches(one)) return true;
+    return false;
+}
+
+i32 Game::Tables::resolved(Game& g, const item::Resolvable& n, BlockPos pos, world::BlockState state, i32 otherwise) {
+    if (n.name.empty()) return static_cast<i32>(n.bits);
+    const LootNumber* const number = named_number(g.library_.get(), n.name, true);
+    if (!number) return otherwise;
+    Asked asked(g, kTheGame);
+    asked.middle_of(pos);
+    asked.block(pos, state);
+    return int_of(*number, asked.ctx);
+}
+float Game::Tables::resolved(Game& g, const item::Resolvable& n, BlockPos pos, world::BlockState state, float otherwise) {
+    if (n.name.empty()) return std::bit_cast<float>(n.bits);
+    const LootNumber* const number = named_number(g.library_.get(), n.name, false);
+    if (!number) return otherwise;
+    Asked asked(g, kTheGame);
+    asked.middle_of(pos);
+    asked.block(pos, state);
+    return float_of(*number, asked.ctx);
+}
+
 void Game::Tables::Asked::block(BlockPos pos, world::BlockState state) {
     ctx.has_state = true, ctx.state = state, ctx.block = pos;
     ctx.has_entity = level_->block_entity(pos);

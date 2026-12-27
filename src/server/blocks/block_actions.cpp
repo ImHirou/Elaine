@@ -21,6 +21,7 @@
 #include "item/using.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/records/criteria.hpp"
 #include "server/viewers.hpp"
 #include "world/chunk_codec.hpp"
@@ -299,10 +300,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         const bool unknown = takes_click && (block.kind == gen::block_kind::kPlain || (be && (be->data & kOpaqueBlockEntity)) ||
                                              (be && !admit_copy(p, kept_bytes(*be, block.kind))));
         // InteractionResult.SUCCESS - of the block, or of BlockItem.place: the arm swings. The
-        // client predicted it for itself; the others see the hand's interact animation, which no
-        // item changes (gen.py checks). Vanilla runs the swing twice here - the same branch
-        // stands twice in handleUseItemOn - and so sends two packets; the second begins the same
-        // swing again in the same tick, which no client can tell from one.
+        // client predicted it for itself; the others see the hand's interact animation, the stack's as it was before. Vanilla
+        // runs the swing twice here - the same branch stands twice in handleUseItemOn - and so sends two packets; the second
+        // begins the same swing again in the same tick, which no client can tell from one.
         last_use_face_ = u.direction;
         using_ = &u;
         // InteractionResult.consumesAction
@@ -325,11 +325,12 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             item_took_ ? Criteria::item_used_on_block(*this, pi, pos, held) : Criteria::default_block_use(*this, pi, pos);
         // ...then the item's useOn: of a block item BlockItem.place, of an egg SpawnEggItem.useOn,
         // of a honeycomb its own - and of any other Item.useOn, which asks the stack's transformer.
-        // ItemStack.useOn: not of who may not build - an adventurer, a spectator (no stack has a
-        // can_place_on here). What was used is used up (ItemStack.consume, in each of them) and a
+        // ItemStack.useOn: not of who may not build - an adventurer, a spectator -, but on what his stack's
+        // CAN_PLACE_ON names. What was used is used up (ItemStack.consume, in each of them) and a
         // tool wears (hurtAndBreak: the axe) - but for a creative player. Nothing of a stack on its
         // cooldown: "if (itemStack.isEmpty() || player.getCooldowns().isOnCooldown(itemStack)) return PASS".
-        if (used == Used::kPass && !unknown && !held.empty() && !on_cooldown(p, held) && p.may_build()) {
+        if (used == Used::kPass && !unknown && !held.empty() && !on_cooldown(p, held) &&
+            (LIKELY(p.may_build()) || (!p.spectator() && Tables::names_block(*this, held, item::component::kCanPlaceOn, pos)))) {
             if (held.info().kind == gen::item_kind::kSpawnEgg) {
                 used = use_spawn_egg(pi, u, held);
                 if (used != Used::kPass) consume(pi, u.hand);
@@ -416,7 +417,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         put_out_of_hand_.reset();
         // Only a Success swings - SUCCESS, or SUCCESS_SERVER: the client did not know it would (a sign
         // whose editor opens) and is shown its own arm with everybody else. CONSUME does not.
-        if (used == Used::kSuccess || used == Used::kSuccessServer) swing(pi, u.hand, {}, used == Used::kSuccessServer);
+        if (used == Used::kSuccess || used == Used::kSuccessServer)
+            swing_for_use(pi, u.hand, held.interact_swing(), used == Used::kSuccessServer);
         // ...and who would have put something over the top of the world or under its bottom, and nothing came of the click, is
         // told how far one may build - of the top twice over: that is asked in both of the branches that stand twice.
         const bool over = u.direction == world::kUp && pos.y >= world_.max_y();
@@ -488,7 +490,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     if (by_components && held.equip_slot() != item::kNoEquipSlot && item::swappable(held)) {
         if (use_equippable(pi, held, u.hand) != Used::kSuccess) return;
         done();
-        swing(pi, u.hand, {}, false);
+        swing_for_use(pi, u.hand, held.interact_swing(), false);
         // ServerPlayerGameMode.useItem: where the hand holds another stack than it used, the whole
         // menu is told anew (sendAllDataToRemote); else what changed is, as with any tick.
         if (!item::matches(held, u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]))
@@ -524,7 +526,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // BundleItem.use: "player.startUsingItem(hand); return SUCCESS" - held up, for its contents to fall out - and the arm swings.
     if (kind == gen::item_kind::kBundle) {
         start_using(pi, u.hand, kBundleTicks);
-        swing(pi, u.hand, {}, false);
+        swing_for_use(pi, u.hand, held.interact_swing(), false);
         return;
     }
     // WritableBookItem.use, WrittenBookItem.use: "player.openItemGui(itemStack, hand); return SUCCESS".
@@ -533,7 +535,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         open_book(pi, u.hand);
         award_stat(pi, stat::used(held.item()));
         done();
-        swing(pi, u.hand, {}, false);
+        swing_for_use(pi, u.hand, held.interact_swing(), false);
         return;
     }
     // InstrumentItem.use, SpyglassItem.use: held up, and heard (server/items/held_up.cpp). CONSUME: no arm swings.
@@ -548,7 +550,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (!may_use(pi, held)) return;  // (its components become the thing's that flies - and of a potion the cloud's)
         if (throw_item(pi, held, u.hand) == Used::kSuccess) done();
         told_anew();
-        swing(pi, u.hand, {}, false);  // (its own client predicted that)
+        swing_for_use(pi, u.hand, held.interact_swing(), false);  // (its own client predicted that)
         dirty_[pi] |= kEquipDirty;
         return;
     }
@@ -557,7 +559,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (!use_rocket(pi, held, u.hand)) return;
         done();
         told_anew();
-        swing(pi, u.hand, {}, false);
+        swing_for_use(pi, u.hand, held.interact_swing(), false);
         dirty_[pi] |= kEquipDirty;
         return;
     }
@@ -576,7 +578,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (used != Used::kSuccess && used != Used::kSuccessServer) return;
         done();
         told_anew();  // (who threw an eye holds its hand up: not then)
-        swing(pi, u.hand, {}, used == Used::kSuccessServer);
+        swing_for_use(pi, u.hand, held.interact_swing(), used == Used::kSuccessServer);
         dirty_[pi] |= kEquipDirty;
         return;
     }
@@ -587,7 +589,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
             return;
         done();
         if (!told_anew()) tell_menu(pi);
-        swing(pi, u.hand, {}, false);
+        swing_for_use(pi, u.hand, held.interact_swing(), false);
         dirty_[pi] |= kEquipDirty;
         return;
     }
@@ -597,13 +599,12 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         const Used used = use_knowledge_book(pi, held, u.hand);
         if (used == Used::kSuccess) done();
         if (!told_anew()) tell_menu(pi);
-        if (used == Used::kSuccess) swing(pi, u.hand, {}, false);
+        if (used == Used::kSuccess) swing_for_use(pi, u.hand, held.interact_swing(), false);
         dirty_[pi] |= kEquipDirty;
         return;
     }
-    // (A bucket and an egg both ask Player.mayUseItemAt of what they look at,
-    // and FAIL: who may not build uses neither.)
-    if (!p.may_build()) return;
+    // (A bucket and an egg both ask Player.mayUseItemAt of what they look at, and FAIL. What is put on water asks nobody:
+    // PlaceOnWaterBlockItem.use is no ItemStack.useOn.)
     const Used used = kind == gen::item_kind::kBucket         ? use_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kMobBucket    ? use_mob_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kSpawnEgg     ? use_spawn_egg(pi, held)
@@ -612,7 +613,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     if (used == Used::kPass) return;
     if (kind == gen::item_kind::kSpawnEgg) consume(pi, u.hand);
     if (used == Used::kSuccess || used == Used::kSuccessServer) done();
-    swing(pi, u.hand, {}, used == Used::kSuccessServer);
+    swing_for_use(pi, u.hand, held.interact_swing(), used == Used::kSuccessServer);
     // Player.inventoryMenu.broadcastChanges comes with the player's tick; what the hand holds is
     // what the use made of it (a creative player keeps its bucket: ItemUtils.createFilledResult).
     tell_menu(pi);

@@ -4,6 +4,8 @@
 #include "item/combat.hpp"
 #include "item/food.hpp"
 
+#include PROTO_GEN_GAME_EVENTS_HPP
+
 namespace item {
 
 namespace kind = proto::gen::item_kind;
@@ -28,6 +30,21 @@ i32 use_duration(const ItemStack& stack) {
     }
     if (const Edible e = edible_of(stack); e.consumed()) return e.ticks;
     return blocks_attacks(stack) || is_kinetic(stack) ? kHeldUp : 0;
+}
+
+UseEffects use_effects_of(const ItemStack& stack) {
+    if (stack.empty()) return {};
+    if (UNLIKELY(stack.has_patch())) {
+        const Patches::Found f = patches().find(stack.patch(), proto::gen::component::kUseEffects);
+        if (f.state == Patches::State::kRemoved) return {};
+        if (f.state == Patches::State::kSet) {
+            proto::Reader in(f.value);
+            in.u8v();  // canSprint
+            return {true, in.u8v() != 0};
+        }
+    }
+    return {true, !proto::gen::game_event::in(proto::gen::game_event::kUsedUnheard,
+                                              stack.item())};  // (every item has them: gen_events.py)
 }
 
 }  // namespace item

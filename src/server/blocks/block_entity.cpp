@@ -54,7 +54,7 @@ void Furnace::set_item(u32 slot, ItemStack stack) {
     }
 }
 
-Furnace::Ticked Furnace::tick() {
+Furnace::Ticked Furnace::tick(SaysFuel says) {
     Ticked out;
     const bool was_lit = lit_remaining > 0;
     bool lit = false;
@@ -81,9 +81,12 @@ Furnace::Ticked Furnace::tick() {
                     // getBurnDuration, getSpeedMultiplier: the fuel's, by the block it burns in
                     // (0 and 1 for what has no COOKING_FUEL: a bucket waiting for a wet sponge).
                     const bool fast = item::fast_cooking(type);
-                    const i32 burns = static_cast<i32>(item::fuel_ticks(fuel, fast));
+                    i32 burns = 0;
+                    if (LIKELY(!fuel.has_patch() || !says.of) || !says.of(says.game, *this, burns, speed)) {
+                        burns = static_cast<i32>(item::fuel_ticks(fuel, fast));
+                        speed = burns > 0 && fast ? proto::gen::kFastCookingSpeed : 1.0f;
+                    }
                     lit_remaining = lit_total = burns;
-                    speed = burns > 0 && fast ? proto::gen::kFastCookingSpeed : 1.0f;
                     if (cook_total > 0 && cook < cook_total) {
                         const float done = static_cast<float>(cook) / static_cast<float>(cook_total);
                         cook_total = total_cook_time(recipe.ticks, speed);

@@ -571,6 +571,11 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
     switch (block_kind_now) {
         case block_kind::kTnt:  // TntBlock.useItemOn: lit by flint and steel or a fire charge, in either hand
             if (held.item() != gen::item::kFlintAndSteel && held.item() != gen::item::kFireCharge) return Used::kPass;
+            // TntBlock.prime: "player.gameMode() == ADVENTURE && !itemStack.canBreakBlockInAdventureMode(...)": it is not lit,
+            // and the click is its all the same - where TNT goes off at all.
+            if (UNLIKELY(tnt_explodes_ && players_[pi].mode == GameType::kAdventure &&
+                         !Tables::names_block(*this, held, item::component::kCanBreak, pos)))
+                return Used::kSuccess;
             if (!prime_tnt(pos, 80, true, pi)) {
                 system_message(pi, text::Text::translatable("block.minecraft.tnt.disabled"), true);  // sendOverlayMessage
                 return Used::kPass;
@@ -1547,7 +1552,17 @@ void Game::tick_furnaces() {
         world::Chunk* chunk = world_.find(f.x >> 4, f.z >> 4);
         if (UNLIKELY(!chunk || !chunk->ticking || !in_border({f.x, f.y, f.z}))) continue;
         chunk->dirty = true;  // BlockEntity.setChanged: what it holds is no longer what is on disk
-        Furnace::Ticked t = f.tick();
+        Furnace::Ticked t = f.tick({[](void* game, const Furnace& lit, i32& burns, float& speed) {
+                                        item::Resolvable time, fast;
+                                        if (!item::said_fuel(lit.items[Furnace::kFuel], time, fast)) return false;
+                                        Game& g = *static_cast<Game*>(game);
+                                        const BlockPos at{lit.x, lit.y, lit.z};
+                                        const BlockState state = g.world_.block(at.x, at.y, at.z);
+                                        burns = Tables::resolved(g, time, at, state, i32{0});
+                                        speed = Tables::resolved(g, fast, at, state, 1.0f);
+                                        return true;
+                                    },
+                                    this});
         const BlockPos pos{f.x, f.y, f.z};
         if (UNLIKELY(t.lit_changed)) {  // the block's `lit` follows: it glows, and the light with it
             const BlockState state = world_.block(pos.x, pos.y, pos.z);

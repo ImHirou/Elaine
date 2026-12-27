@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning", "components_brewed", "components_allowed", "components_transformed"}
 
 
 class Bench:
@@ -19,7 +19,11 @@ class Bench:
         p.console("clear @a")
         p.console(f"effect clear {p.b.name}")
         p.console(f"gamemode survival {p.b.name}")
-        p.console("gamerule natural_health_regeneration false")     # (a player heals by ticks of its own, one a loop of the server)
+        # (A player heals, and in a peaceful world is fed, by ticks of its own, one a loop of the server: so not at all, and full to begin with.)
+        p.console("gamerule natural_health_regeneration false")
+        p.console(f"effect give {p.b.name} saturation 1 20 true")
+        p.run(3)
+        p.console(f"effect clear {p.b.name}")
         p.b.send("set_carried_item", struct.pack(">h", 0))
         p.sync()
 
@@ -40,8 +44,9 @@ class Bench:
         self.p.b.send("player_action", mc.varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
 
     def heard(self, client, since: int) -> list:
-        """What a client heard: the sound - by its name - and its source."""
-        return [[self.name_of.get(s[0], s[0]) if isinstance(s[0], int) else s[0], s[1]] for s in client.heard[since:]]
+        """What a client heard: the sound - by its name - and its source. (No footsteps: when one falls goes by how far somebody has walked ever since he came.)"""
+        heard = [[self.name_of.get(s[0], s[0]) if isinstance(s[0], int) else s[0], s[1]] for s in client.heard[since:]]
+        return [s for s in heard if not str(s[0]).endswith(".step")]
 
     def facts(self, do, ticks: int) -> dict:
         """`do`, and what came of it in so many ticks."""
@@ -61,6 +66,7 @@ class Fight(Bench):
 
     def __init__(self, p):
         super().__init__(p)
+        p.console("gamerule mob_drops false")       # (what a pig leaves is drawn, and B stands where it falls)
         self.x, self.y, self.z = p.b.pos
         self.stand()
 
@@ -188,9 +194,7 @@ def worn(p) -> list:
         h.hold(f"stick[equippable={{slot:chest,damage_on_hurt:{says}}},max_stack_size=1,max_damage=50,damage=0]", "armor.chest")
         p.console(f"effect give {b.name} instant_health 1 4")
         p.run(12)
-        facts = wears(lambda: p.console(f"damage {b.name} 9 minecraft:mob_attack"))
-        facts["A hears"] = [s for s in facts["A hears"] if not s[0].endswith(".step")]      # (thrown, it may take a step: no matter of what it wears)
-        out.append((f"hit, damage_on_hurt {says}", facts))
+        out.append((f"hit, damage_on_hurt {says}", wears(lambda: p.console(f"damage {b.name} 9 minecraft:mob_attack"))))
     h.hold("air", "armor.chest")
     for name, what in (("shift-clicked", "stone[equippable={slot:chest}] 3"), ("shift-clicked, for a pig", "stone[equippable={slot:chest,allowed_entities:pig}]")):
         h.hold(what)
@@ -293,6 +297,16 @@ def burnt(p) -> list:
     fires = (("stone", ""), ("diamond", 'damage_resistant:{types:"#is_fire"}'), ("netherite_ingot", '"!damage_resistant":{}'), ("netherite_scrap", ""),
              ("stick", 'damage_resistant:{types:"in_fire"}'), ("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("dirt", 'damage_resistant:{types:"#is_explosion"}'),
              ("nether_star", ""))
+    # What resists lava alone: in the lava, and when that is gone.
+    drop(("dirt", 'damage_resistant:{types:"lava"}'), ("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("stone", ""))
+    p.run(1)
+    p.console(f"setblock {x} {y} {z} lava")
+    there = lies(120)
+    p.console(f"fill {x - 8} {y} {z - 8} {x + 8} {y + 3} {z + 8} air replace lava")
+    out.append(("what resists lava alone", {"in it": there, "out of it, twenty": lies(20), "a hundred and forty": lies(120)}))
+    p.console(f"fill {x - 8} {y} {z - 8} {x + 8} {y + 3} {z + 8} air replace fire")
+    p.console("kill @e[type=item]")
+    p.run(2)
     for name, block in (("fire", "fire"), ("lava", "lava"), ("a campfire", "campfire"), ("a cactus", "cactus")):
         drop(*fires)
         p.run(1)
@@ -680,8 +694,196 @@ def mended(p) -> list:
     return out
 
 
+def hidden(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = [int(v) for v in p.b.pos]
+    p.console("time set midnight")
+    p.console("difficulty easy")
+    for where, what in (("armor.head", "stick[equippable={slot:head},mob_visibility={targeting_entity_types:zombie,visibility:0.25}]"), ("armor.head", "zombie_head"),
+                        ("armor.head", "zombie_head[!mob_visibility]"), ("armor.head", "air"), ("armor.feet", "stick[equippable={slot:feet},mob_visibility={targeting_entity_types:'#zombies',visibility:0.25}]"),
+                        ("weapon.mainhand", "stick[equippable={slot:head},mob_visibility={targeting_entity_types:zombie,visibility:0}]"),
+                        ("armor.head", "stick[equippable={slot:head},mob_visibility={targeting_entity_types:skeleton,visibility:0}]")):
+        # (A zombie looks for somebody over thirty-five blocks: over a quarter of them, over half of them.)
+        for off in (6, 12, 20):
+            p.console("kill @e[tag=eyes]")
+            p.console(f"clear {p.b.name}")
+            h.hold(what, where)
+            p.console(f'summon zombie {x} {y} {z + off} {{Tags:[eyes],Silent:1b,PersistenceRequired:1b,attributes:[{{id:"movement_speed",base:0d}}]}}')
+            p.run(60)
+            zombie = max(eid for eid, e in p.a.entities.items() if e.type == mc.ENTITY_TYPE["kZombie"])
+            data = p.a.entities[zombie].data
+            out.append((f"{what} in {where}, {off} blocks", {"after him": bool(data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4)}))
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def swung(p) -> list:
+    out: list = []
+    h = Fight(p)
+    x, y, z = p.at(1, 0, 2)
+    own = "interact_animation={type:stab,duration:9}"
+
+    def arm(do, ticks: int = 3) -> dict:
+        facts = h.fought(do, ticks)
+        return {"A sees": facts["A sees"], "B is told": facts["B is told of B"], "hurt by": facts["hurt by"], "its health": facts["its health"]}
+    for name, what, do in (
+            ("a punch", "stick[attack_animation={type:stab,duration:20}]", lambda: p.b.send("punch")), ("a hit", "stick[attack_animation={type:none,duration:3}]", h.attack),
+            ("a stab", "iron_spear[attack_animation={duration:2}]", h.stab), ("a spear that says none", "iron_spear[!attack_animation]", h.stab),
+            ("a snowball", f"snowball[{own}]", h.use), ("a hat", f"leather_helmet[{own}]", h.use), ("a stone", f"stone[{own}]", lambda: h.use_on((x, y - 1, z))),
+            ("a stone that is eaten", f"stone[{own},consumable={{consume_seconds:0}}]", h.use), ("a bucket", f"water_bucket[{own}]", lambda: h.use(0, 0.0, 60.0)),
+            ("a book", f"written_book[written_book_content={{title:x,author:y,pages:[]}},{own}]", h.use), ("a stick on nothing", f"stick[{own}]", h.use),
+            ("a name", f"name_tag[custom_name=Pig,{own}]", lambda: p.b.send("interact", mc.interact(h.prey())))):
+        h.hold(what)
+        p.run(30)
+        out.append((name, arm(do)))
+    # A hit right behind a use, and one that has rested.
+    for name, first in (("rested", lambda: None), ("behind a stone that is placed", lambda: h.use_on((x + 1, y - 1, z))), ("behind a hat", h.use)):
+        what = "leather_helmet" if "hat" in name else "stone"
+        h.stand()
+        h.hold(what + "[attribute_modifiers=[{type:attack_damage,amount:9,operation:add_value,id:x,slot:mainhand}]] 1")
+        p.run(30)
+
+        def both(f=first) -> None:
+            f()
+            h.attack()
+        out.append((f"a hit, {name}", arm(both)))
+    p.console(f"fill {x - 1} {y} {z - 2} {x + 2} {y + 2} {z + 2} air")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def composted(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+    for what in ("stone[compostable={layers:1}]", "stone[compostable={layers:3}]", "stone[compostable={layers:0}]", "stone[compostable={layers:-3}]", "stone[compostable={layers:2147483647}]",
+                 "stone[compostable={layers:'compostable/low'}]", "stone[compostable={layers:'compostable/always_add_one'}]", "stone[compostable={layers:'probe:nothing'}]", "wheat_seeds[!compostable]"):
+        for level in (0, 1, 5, 7):
+            if level and "low" in what:         # (by a chance)
+                continue
+            p.console(f"setblock {x} {y} {z} composter[level={level}]")
+            h.hold(f"{what} 5")
+            facts = h.facts(lambda: h.use_on((x, y, z)), 2)
+            now = [n for n in range(9) if any("conditional.pass" in str(m) for m in p.said(p.a, f"execute if block {x} {y} {z} composter[level={n}]"))]
+            p.run(22)
+            later = [n for n in range(9) if any("conditional.pass" in str(m) for m in p.said(p.a, f"execute if block {x} {y} {z} composter[level={n}]"))]
+            out.append((f"{what} into {level}", {"level": now, "a second later": later, "has": facts["has"]}))
+            p.console(f"setblock {x} {y} {z} air")
+            p.console(f"setblock {x} {y + 1} {z} air")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def burning(p) -> list:
+    out: list = []
+    x, y, z = p.at(1, 0, 1)
+    keys = ("lit_time_remaining", "lit_total_time", "cooking_time_spent", "cooking_total_time", "speed_multiplier", "Items")
+    for block in ("furnace", "smoker"):
+        for name, comps in (("forty ticks, at once", "cooking_fuel:{burn_time:40,speed_multiplier:200f}"), ("forty ticks, half as fast", "cooking_fuel:{burn_time:40,speed_multiplier:0.5f}"),
+                            ("by coal's name", 'cooking_fuel:{burn_time:"cooking/time_coal",speed_multiplier:"cooking/speed_default"}'), ("by names there are not", 'cooking_fuel:{burn_time:"probe:a",speed_multiplier:"probe:b"}'),
+                            ("in no time", "cooking_fuel:{burn_time:0,speed_multiplier:4f}"), ("backwards", "cooking_fuel:{burn_time:-5,speed_multiplier:-4f}"),
+                            ("for ever", "cooking_fuel:{burn_time:2147483647,speed_multiplier:1f}"), ("none", '"!cooking_fuel":{}'), ("nothing said", "rarity:epic")):
+            p.console(f'setblock {x} {y} {z} {block}{{Items:[{{Slot:0b,id:"minecraft:potato",count:9}},{{Slot:1b,id:"minecraft:coal",count:5,components:{{{comps}}}}}]}}')
+            for ticks in (1, 4, 40):
+                p.run(ticks)
+                out.append((f"{block}, {name}, {ticks} more", {k: p.said(p.a, f"data get block {x} {y} {z} {k}") for k in keys}))
+            p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=!player]")
+    p.run(2)
+    return out
+
+
+def brewed(p) -> list:
+    out: list = []
+    x, y, z = p.at(1, 0, 1)
+    for name, comps in (("three, forty times as fast", "brewing_fuel:{uses:3,speed_multiplier:40f}"), ("one, half as fast", "brewing_fuel:{uses:1,speed_multiplier:0.5f}"), ("for nothing", "brewing_fuel:{uses:0,speed_multiplier:4f}"),
+                        ("backwards", "brewing_fuel:{uses:-2,speed_multiplier:-4f}"), ("by names", 'brewing_fuel:{uses:"brewing/uses_default",speed_multiplier:"brewing/speed_default"}'),
+                        ("by names there are not", 'brewing_fuel:{uses:"probe:a",speed_multiplier:"probe:b"}'), ("none", '"!brewing_fuel":{}'), ("nothing said", "rarity:epic")):
+        p.console(f'setblock {x} {y} {z} brewing_stand{{Items:[{{Slot:0b,id:"minecraft:potion",count:1,components:{{potion_contents:{{potion:"water"}}}}}},{{Slot:3b,id:"minecraft:nether_wart",count:4}},'
+                  f'{{Slot:4b,id:"minecraft:blaze_powder",count:5,components:{{{comps}}}}}]}}')
+        for ticks in (1, 3, 12):
+            p.run(ticks)
+            out.append((f"{name}, {ticks} more", {k: p.said(p.a, f"data get block {x} {y} {z} {k}") for k in ("Fuel", "total_fuel", "speed_multiplier", "BrewTime", "Items")}))
+        p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=!player]")
+    p.run(2)
+    return out
+
+
+def allowed(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+    fast = "tool={rules:[],default_mining_speed:10000}"
+
+    def there(at: tuple) -> list:
+        return [b for b in ("air", "stone", "dirt", "oak_log", "chest", "tnt", "torch", "water", "lily_pad", "gold_block") if any("conditional.pass" in str(m) for m in p.said(p.a, "execute if block {} {} {} {}".format(*at, b)))]
+    for mode in ("adventure", "spectator", "survival"):
+        p.console(f"gamemode {mode} {p.b.name}")
+        for block, says in (("stone", "can_break={blocks:stone}"), ("dirt", "can_break={blocks:stone}"), ("stone", "can_break={}"), ("stone", "can_place_on={blocks:stone}"), ("oak_log[axis=x]", "can_break={blocks:'#logs',state:{axis:x}}"),
+                            ("oak_log[axis=y]", "can_break={blocks:'#logs',state:{axis:x}}"), ("chest{Items:[{Slot:0b,id:'minecraft:stone',count:1}]}", "can_break={nbt:{Items:[{id:'minecraft:stone'}]}}"),
+                            ("chest", "can_break={nbt:{Items:[{id:'minecraft:stone'}]}}"), ("chest", "can_break={blocks:chest,components:{custom_name:x}}"), ("dirt", "can_break=[{blocks:stone},{blocks:dirt}]")):
+            p.console(f"setblock {x} {y} {z} {block}")
+            h.hold(f"stick[{fast},{says}]")
+            h.seq += 1
+            facts = h.facts(lambda: p.b.send("player_action", mc.varint(0) + mc.pack_block_pos(x, y, z) + bytes([1]) + mc.varint(h.seq)), 3)
+            out.append((f"{mode}: {block.split('{')[0]} with {says}", {"left": there((x, y, z)), "has": facts["has"]}))
+            p.b.send("player_action", mc.varint(1) + mc.pack_block_pos(x, y, z) + bytes([1]) + mc.varint(0))
+            p.console(f"setblock {x} {y} {z} air")
+            p.console("kill @e[type=item]")
+        for what, on in (("torch[can_place_on={blocks:gold_block}]", "gold_block"), ("torch[can_place_on={blocks:gold_block}]", "stone"), ("torch", "gold_block"), ("torch[can_break={blocks:gold_block}]", "gold_block")):
+            p.console(f"setblock {x} {y - 1} {z} {on}")
+            h.hold(what)
+            facts = h.facts(lambda: h.use_on((x, y - 1, z)), 2)
+            out.append((f"{mode}: {what} on {on}", {"there": there((x, y, z)), "has": facts["has"]}))
+            p.console(f"setblock {x} {y} {z} air")
+        for says in ("can_place_on={blocks:tnt}", "can_break={blocks:tnt}"):
+            p.console(f"setblock {x} {y} {z} tnt")
+            h.hold(f"flint_and_steel[{says}]")
+            facts = h.facts(lambda: h.use_on((x, y, z)), 2)
+            out.append((f"{mode}: TNT, {says}", {"there": there((x, y, z)), "has": facts["has"], "A hears": facts["A hears"]}))
+            p.console("kill @e[type=tnt]")
+            p.console(f"setblock {x} {y} {z} air")
+        p.console(f"setblock {x} {y - 1} {z} grass_block")
+    p.console(f"gamemode survival {p.b.name}")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
+def transformed(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+    worn = "max_stack_size=1,max_damage=10,damage=0"
+    for what in (f"stick[block_transformer=axe,{worn}]", f"stick[block_transformer=hoe,{worn}]", f"stick[block_transformer=shovel,{worn}]", "iron_axe[block_transformer=hoe]", "iron_axe[!block_transformer]", "stone[block_transformer=axe]"):
+        for block in ("oak_log[axis=x]", "dirt", "grass_block", "waxed_exposed_copper", "rooted_dirt"):
+            p.console(f"setblock {x} {y} {z} {block}")
+            h.hold(what)
+            facts = h.facts(lambda: h.use_on((x, y, z)), 2)
+            now = [b for b in ("oak_log", "stripped_oak_log", "dirt", "grass_block", "farmland", "dirt_path", "waxed_exposed_copper", "exposed_copper", "rooted_dirt")
+                   if any("conditional.pass" in str(m) for m in p.said(p.a, f"execute if block {x} {y} {z} {b}"))]
+            out.append((f"{what} on {block}", {"is": now, "A hears": facts["A hears"], "has": facts["has"]}))
+            p.console(f"setblock {x} {y} {z} air")
+            p.console(f"setblock {x} {y + 1} {z} air")
+            p.console("kill @e[type=item]")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed, "components_allowed": allowed, "components_transformed": transformed}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
+    p.console("gamerule mob_drops true")
     return out

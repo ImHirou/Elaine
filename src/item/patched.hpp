@@ -36,6 +36,17 @@ Sound read_sound(proto::Reader& in);
 // Optional<Holder<SoundEvent>>
 inline Sound read_optional_sound(proto::Reader& in) { return in.u8v() ? read_sound(in) : Sound{}; }
 
+// ResolvableInt, ResolvableFloat: a number, or the name of one - a context_int_provider or a context_float_provider - that is
+// worked out where the stack is used, by the block it is used in (Game::Tables::resolved). The name lies in the patch.
+struct Resolvable {
+    u32 bits = 0;           // the number: an i32, or a float's bits
+    std::string_view name;  // ...where this is empty
+};
+inline Resolvable read_resolvable(proto::Reader& in) {
+    if (in.u8v()) return {in.be32(), {}};
+    return {0, in.str(~0u)};
+}
+
 // HolderSet (ByteBufCodecs.holderSet): a tag by its name, or entries one by one - which a stack has no more of than their
 // registry has (item/components.cpp).
 class Holders {

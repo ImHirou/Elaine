@@ -1199,6 +1199,7 @@ class Game {
     void drop_at_feet(u32 pi, ItemStack stack);
     void on_punch(u32 pi);
     bool swing(u32 row, u32 hand, proto::Swing how, bool to_self);
+    void swing_for_use(u32 pi, u32 hand, proto::Swing how, bool to_self);  // ServerPlayer.swingAndResetAttackStrength
     void show_owed_swing(u32 pi);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
@@ -1424,7 +1425,7 @@ class Game {
                    double at[3]);
     static float shot_margin(const Shot& s);
     bool shot_deflected(u32 slot, u32 target);
-    bool shot_may_break(u32 slot);
+    bool shot_may_break(u32 slot, proto::BlockPos pos);
     bool shot_may_interact(u32 slot, proto::BlockPos pos);
     void deflect_shot(u32 slot, double power);
     void deflect_shot(u32 slot, const double (&power)[3]);  // ...an axis its own
@@ -3732,6 +3733,9 @@ class Game {
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
     void add_cooldown(u32 pi, const ItemStack& stack, i32 ticks);
+    // Player.blockActionRestricted, mayUseItemAt: who may not build does so all the same where his stack names the block.
+    bool action_restricted(u32 pi, proto::BlockPos pos);
+    bool may_use_at(u32 pi, proto::BlockPos at, u32 face, const ItemStack& held);
     void end_cooldown(u32 pi, usize at);
     // Consumable.startConsuming, by who may eat it: begun on - or, of what takes no time, had: which is paid for as so many times
     // the bytes of its components, for there is no end to how often it is done in a tick.
@@ -3743,7 +3747,6 @@ class Game {
     void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
-    static bool used_unheard(const ItemStack& stack);                // UseEffects.interactVibrations: no
     void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
@@ -5325,7 +5328,9 @@ class Game {
     void teleport_dragon_egg(world::BlockState state, proto::BlockPos pos);
     void attack_block(u32 pi, world::BlockState state, proto::BlockPos pos);
     void light_redstone_ore(world::BlockState state, proto::BlockPos pos);
-    world::BlockState compost(world::BlockState state, proto::BlockPos pos, u32 chance, u32 by);
+    // How many layers one of the stack would be in this composter: drawn, or worked out.
+    i32 compost_layers(const ItemStack& stack, world::BlockState state, proto::BlockPos pos);
+    world::BlockState compost(world::BlockState state, proto::BlockPos pos, i32 layers, u32 by);
     world::BlockState take_compost(world::BlockState state, proto::BlockPos pos, u32 by);
     void tick_clicked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void clicked_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
