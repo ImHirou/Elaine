@@ -197,6 +197,9 @@ def worlds_none_lies_where_anothers_files_are():
             assert time.monotonic() < ends, "the chunk that was forced never came"
         assert said_one(a, "execute in x:low run setblock 0 300 0 stone") == tr("commands.setblock.success", 0, 300, 0)
         assert "in this world lie" not in w.srv.read_log(), "a chunk of x:low was taken for lost"
+        _worlds_goes(a, "x:low", 0.5, 301.0, 0.5)
+        assert [a.block_at((0, y, 0)) for y in (-1, 0, 3, 4, 300, 320)] == \
+            [B["kVoidAir"], B["kBedrock"], B["kSandstone"], AIR, B["kStone"], B["kVoidAir"]], "a level that begins at nought"
         a.close()
         w.stop()
 
@@ -222,6 +225,65 @@ def worlds_a_portal_of_a_packs_dimension_leads_as_vanillas_do():
             _worlds_there(a, leads_to, since)       # (in the nether a portal is looked for, and made)
             _worlds_goes(a, "x:arena", 8.5, -60.0, 8.5)
             run_command(a, "setblock 12 -60 12 air")
+        a.close()
+
+
+@test(heavy=True)
+def worlds_what_grows_and_stands_on_layers():
+    """FlatLevelSource: a dimension of layers has the structures it names, and what its biome brings where it says so, as a world of terrain has them: a
+    village stands on its grass with people in it, and about it are flowers. It is there again after a restart, and what the file does not name is nowhere.
+    And in a dimension of every state there is a chest is one, with room in it."""
+    B = mc.BLOCK
+    land = _worlds_flat([(1, "bedrock"), (62, "stone"), (1, "grass_block"), (1, "short_grass")], "minecraft:plains", features=True,
+                        structure_overrides=["minecraft:villages"])
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {"x/dimension/land.json": land, "x/dimension/every.json": WORLDS_PACK["x/dimension/every.json"]})
+        a, _ = _worlds_join(w, level_seed=20261123, random_tick_speed=0)
+        assert _structures_told(a, "execute in x:land run locate structure minecraft:stronghold") == \
+            failure(tr("commands.locate.structure.not_found", "minecraft:stronghold"))
+        x, z = _structures_place(_structures_told(a, "execute in x:land run locate structure minecraft:village_plains"))
+        _worlds_goes(a, "x:land", x + 8.5, 40.0, z + 8.5)
+
+        def ground() -> list:
+            return [a.block_at((bx, -1, bz)) for bx in range(x - 16, x + 32) for bz in range(z - 16, z + 32)]
+
+        was = ground()
+        assert {B["kGrassBlock"], B["kDirtPath"]} <= set(was), "no street of a village"
+        above = [a.block_at((bx, 0, bz)) for bx in range(x - 32, x + 48) for bz in range(z - 32, z + 48)]
+        flowers = {B[k] for k in ("kDandelion", "kPoppy", "kAzureBluet", "kOxeyeDaisy", "kCornflower", "kRedTulip", "kOrangeTulip", "kWhiteTulip", "kPinkTulip")}
+        assert above.count(B["kShortGrass"]) > 1000 and flowers & set(above), "the layer that is laid last, and what the plains bring"
+        _worlds_waits(a, lambda: of_type(a, "kVillager"), "somebody lives there")
+        a.close()
+        w.stop()
+
+        a, joined = _worlds_join(w, random_tick_speed=0)
+        assert joined["login"]["dimension"] == "x:land" and ground() == was, joined["login"]
+        state = B["kChest"]
+        px, pz = 2 * (state // 190) + 1, 2 * (state % 190) + 1      # DebugLevelSource.getBlockStateFor
+        _worlds_goes(a, "x:every", px + 0.5, 72.0, pz + 0.5)
+        assert a.block_at((px, 70, pz)) == state
+        has = shown(said_one(a, f"data get block {px} 70 {pz}")["with"][3])
+        assert 'id: "minecraft:chest"' in has and "Items: []" in has, has
+        a.close()
+
+
+@test()
+def worlds_a_mineshaft_of_a_flat_world_lies_over_nought():
+    """StructurePiecesBuilder.moveBelowSeaLevel counts from ChunkGenerator.getMinY, and FlatLevelSource's is nought wherever its world begins: a mineshaft
+    that is placed in a flat world hangs in the air, its lowest block two over nought, and does not lie in the ground at -62."""
+    B = mc.BLOCK
+    with _PacksWorld() as w:
+        a, _ = _worlds_join(w, level_seed=20261123)
+        assert said_one(a, "forceload add -112 -112 127 127")["translate"] == "commands.forceload.added.multiple"
+        ends = time.monotonic() + 45                    # (a mineshaft stands in chunks that are there, or not at all)
+        while any(run_command(a, f"execute if loaded {x} 0 {z}")["said"] != [tr("commands.execute.conditional.pass")] for x in (-112, 127) for z in (-112, 127)):
+            assert time.monotonic() < ends, "the chunks that were forced never came"
+        said = _structures_told(a, "place structure minecraft:mineshaft 8 -60 8")
+        assert said.get("translate") == "commands.place.structure.success", said
+        collect(a, ticks=3)
+        # (Where there is no ground over it a mineshaft is nothing but its hollow: StructurePiece.isInterior asks for some.)
+        hollow = {y for x in range(-24, 40, 2) for z in range(-24, 40) for y in range(-64, 24) if a.block_at((x, y, z)) == B["kCaveAir"]}
+        assert hollow and min(hollow) == 2 and max(hollow) > 8, sorted(hollow)
         a.close()
 
 
@@ -319,12 +381,45 @@ def worlds_one_that_is_wrong_keeps_the_server_from_starting():
     not start, and says which file it is and what is wrong with it. Without that file it starts, and has no other than its own."""
     plain = WORLDS_PACK["x/dimension/arena.json"]
     with _PacksWorld() as w:
-        for files, says in (({"x/dimension/a.json": {**plain, "type": "x:none"}}, "Failed to get element x:none from registry minecraft:dimension_type"),
-                            ({"x/dimension/a.json": {"type": "minecraft:overworld", "generator": {"type": "x:swirl"}}}, "worldgen/chunk_generator]: x:swirl"),
-                            ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": _worlds_type(0, 4080)}, "height")):
+        for files, which, says in (({"x/dimension/a.json": {**plain, "type": "x:none"}}, "dimension/a", "Failed to get element x:none from registry minecraft:dimension_type"),
+                                   ({"x/dimension/a.json": {"type": "minecraft:overworld", "generator": {"type": "x:swirl"}}}, "dimension/a",
+                                    "worldgen/chunk_generator]: x:swirl"),
+                                   ({"x/dimension/a.json": {**plain, "type": "x:low"}, "x/dimension_type/low.json": _worlds_type(0, 4080)}, "dimension_type/low",
+                                    "Value 4080 outside of range [16:4064] (height)")):
             log = _noise_refused(w, files)
-            assert "Failed to load the data packs" in log and "data/x/dimension/a.json of file/p" in log and says in log, (says, log[-3000:])
-        os.unlink(os.path.join(w.path, "datapacks", "p", "data", "x", "dimension", "a.json"))
+            assert "Failed to load the data packs" in log and f"data/x/{which}.json of file/p" in log and says in log, (says, log[-3000:])
+        shutil.rmtree(os.path.join(w.path, "datapacks", "p", "data", "x"))
         a, joined = _worlds_join(w)
         assert joined["login"]["dimensions"] == [DIMS_OVERWORLD, DIMS_NETHER, DIMS_END], joined["login"]
+        a.close()
+
+
+@test()
+def worlds_a_new_world_is_of_the_preset_that_is_named():
+    """level-type names a preset of worlds, a pack's as well as the jar's (WorldDimensionData.create): the world has the dimensions of that and no other -
+    here one more, and no end -, begins on its ground, and has them at the next start too, when the pack is gone and the settings say another. Of
+    a flat one generator-settings says what it is of."""
+    B = mc.BLOCK
+    preset = {"dimensions": {DIMS_OVERWORLD: WORLDS_PACK["x/dimension/arena.json"], DIMS_NETHER: _worlds_flat([(5, "netherrack")], "minecraft:nether_wastes", DIMS_NETHER),
+                             "x:moon": _worlds_flat([(2, "end_stone")], "minecraft:the_end")}}
+    has = [DIMS_OVERWORLD, DIMS_NETHER, "x:moon"]
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {"x/worldgen/world_preset/islands.json": preset})
+        for again in (False, True):
+            a, joined = _worlds_join(w, **({} if again else {"level_type": "x:islands"}))
+            assert joined["login"]["dimensions"] == has and joined["login"]["is_flat"], joined["login"]
+            assert joined["spawn"][1] == (0, -60, 0) and joined["teleport"]["pos"] == (0.5, -60.0, 0.5), (joined["spawn"], joined["teleport"])
+            assert [a.block_at((0, y, 0)) for y in range(-64, -59)] == [B["kBedrock"], *[B["kSandstone"]] * 3, AIR]
+            assert said_one(a, f"execute in {DIMS_END} run list") == failure(tr("argument.dimension.invalid", DIMS_END))
+            assert suggestions(a, "/execute in ") == (12, 0, has)
+            _worlds_goes(a, "x:moon", 0.5, -62.0, 0.5)
+            assert a.block_at((0, -63, 0)) == B["kEndStone"]
+            _worlds_goes(a, DIMS_OVERWORLD, 0.5, -60.0, 0.5)
+            a.close()
+            w.stop()
+            shutil.rmtree(os.path.join(w.path, "datapacks", "p"), ignore_errors=True)
+    with _PacksWorld() as w:
+        a, joined = _worlds_join(w, generator_settings=json.dumps({"layers": [{"height": 3, "block": "tuff"}], "biome": "minecraft:taiga", "structure_overrides": []}))
+        assert joined["login"]["dimensions"] == [DIMS_OVERWORLD, DIMS_NETHER, DIMS_END] and joined["login"]["is_flat"], joined["login"]
+        assert {a.block_at((3, y, 5)) for y in range(-64, -61)} == {B["kTuff"]} and _worlds_biomes(a, joined, (0, 0)) == {"minecraft:taiga"}
         a.close()

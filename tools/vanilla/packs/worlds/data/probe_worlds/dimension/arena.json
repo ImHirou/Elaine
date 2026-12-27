@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:overworld",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "layers": [
+        {
+          "height": 1,
+          "block": "minecraft:bedrock"
+        },
+        {
+          "height": 3,
+          "block": "minecraft:sandstone"
+        }
+      ],
+      "biome": "minecraft:desert",
+      "structure_overrides": []
+    }
+  }
+}

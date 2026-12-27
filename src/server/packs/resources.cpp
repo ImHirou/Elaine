@@ -22,7 +22,7 @@ Resources::Resources(std::vector<Pack> packs, Jars jars, const std::atomic<bool>
     for (u32 p = 0; p < packs_.size() && !may_.over(); ++p) {
         if (static_cast<i32>(p) == own_)
             push_own(p, jars);
-        else if (!packs_[p].path.empty() || packs_[p].of_a_feature())
+        else if (!packs_[p].path.empty() || packs_[p].of_a_feature() || !packs_[p].texts.empty())
             push(p);
     }
 }
@@ -65,7 +65,9 @@ void Resources::push(u32 number) {
     std::string why;
     may_.of(number);
     auto files = std::make_shared<PackFiles>();
-    if (pack.of_a_feature()) {
+    if (!pack.texts.empty()) {
+        files->open_texts(pack.texts);
+    } else if (pack.of_a_feature()) {
         files->open_texts(feature_files(pack.id));
     } else if (!pack.archive) {
         files->open_folder(pack.path);
@@ -82,7 +84,12 @@ void Resources::push(u32 number) {
         if (!files->read(meta, may_, bytes, why, PackFiles::kMostMeta) || !read_filter(bytes, may_, filter, why)) {
             LOG_ERROR("Failed to get filter section from pack %s: %s", pack.id.c_str(), why.c_str());
         } else if (!filter.blocks.empty()) {
-            std::erase_if(files_, [&](const auto& one) { return filter.blocks_file(one.first.space, one.first.path, may_); });
+            std::erase_if(files_, [&](auto& one) {
+                if (!filter.blocks_file(one.first.space, one.first.path, may_)) return false;
+                // (What a world is made with is in no pack: WorldGenSettings, of its own file.)
+                std::erase_if(one.second, [&](const Resource& r) { return packs_[r.pack].texts.empty(); });
+                return one.second.empty();
+            });
         }
         why.clear();
     }

@@ -7,9 +7,10 @@
 //   onCrystalDestroyed, abortRespawnSequence, tryRespawn, respawnDragon, resetSpikeCrystals, setRespawnStage), DragonRespawnStage
 //   (START to END), BlockPattern
 //
-// There is one, and it is the end's game's (docs/conventions/end.md). What it builds - the way home, a gateway, a spike anew -
-// are world generation's own functions (worldgen/end_feature.cpp), run over the chunks of the living world (Game::live_run) and
-// set as vanilla sets them. What it asks of the dragon and of the crystals goes through Game's block "the end".
+// There is one in each dimension whose type has one, and it is that game's (docs/conventions/end.md). What it builds - the way
+// home, a gateway, a spike anew - are world generation's own functions (worldgen/end_feature.cpp), run over the chunks of the
+// living world (Game::live_run) and set as vanilla sets them. What it asks of the dragon and of the crystals goes through Game's
+// block "the end".
 //
 // Vanilla reads a chunk that is not there on the spot, wherever it asks for one. Here the arena's chunks are asked for when
 // somebody comes near (hold_arena), and until all of them have come nothing of the fight goes on but its bar - which vanilla has

@@ -53,7 +53,8 @@ std::string_view path_of(std::string_view id) { return id.starts_with("minecraft
 
 int attempts(i64 seed, bool ported) {
     const NoiseWorld world(seed);
-    const StructurePlacements placements(world, ported ? with_those_of_packs(ported_structures()) : base::Bits(~u64{0}));
+    const StructurePlacements placements(world, ported ? with_those_of_packs(ported_structures()) : base::Bits(~u64{0}),
+                                         server::kDimensions[server::kOverworldDimension].flat);
     RingSearch search(world.noises());
     struct Told {
         const char* next;
@@ -74,7 +75,7 @@ int attempts(i64 seed, bool ported) {
                 }
                 return *t.next++ == '1';
             },
-            &told);
+            [](void*, u32) { return false; }, &told);
         std::printf("%d %d%s\n", x, z, told.tried.c_str());
     }
     return 0;
@@ -92,7 +93,8 @@ int sites(i64 seed, const base::Bits& ours, int argc, char** argv) {
     if (left.empty())
         for (u32 i = std::size(st::jar::kStructures); i < structure_count(); ++i)
             if (st::kStructures[i].ported) left[i] = want;
-    NoiseGenerator generator(seed, ours);
+    const auto made_by = server::generator_of(server::kDimensions[server::kOverworldDimension], seed, ours);
+    NoiseGenerator& generator = *made_by;
     constexpr i32 kFarthest = 24;  // squares of sixteen chunks: six thousand blocks
     for (i32 ring = 0; ring <= kFarthest && !left.empty(); ++ring)
         for (i32 z = -ring; z <= ring; ++z)
@@ -126,7 +128,9 @@ int main(int argc, char** argv) {
     if (argc >= 3 && std::strcmp(argv[1], "attempts") == 0)
         return attempts(std::strtoll(argv[2], nullptr, 10), argc > 3 && std::strcmp(argv[3], "ported") == 0);
     if (argc >= 7 && std::strcmp(argv[1], "locate") == 0) {
-        NoiseGenerator generator(std::strtoll(argv[2], nullptr, 10), ours);
+        const auto made_by =
+            server::generator_of(server::kDimensions[server::kOverworldDimension], std::strtoll(argv[2], nullptr, 10), ours);
+        NoiseGenerator& generator = *made_by;
         for (int i = 6; i < argc; ++i) {
             Search search;
             search.x = std::atoi(argv[3]), search.y = std::atoi(argv[4]), search.z = std::atoi(argv[5]);

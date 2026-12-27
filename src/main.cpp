@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
     // game for each dimension that the options leave, on a thread of its own. Everything there is one of for each owner is
     // made for those and no other (server/dimensions.hpp).
     const u32 owners = server::owner_count();
-    const server::DimensionSet there = server::dimensions_of(s.options);
+    const server::DimensionSet there = server::dimensions_of(s.options, world.without);
     // What goes round in a ring is what its players do, and in time it is written from end to end: a server for two dozen has
     // less of it than one for hundreds. (Four kilobytes a player; what a loop sends beyond that waits - server/mail.hpp.)
     const u32 mail_bytes = std::clamp(std::bit_ceil(s.max_players) * 4096u, 256u << 10, 1u << 20);

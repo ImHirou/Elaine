@@ -44,10 +44,13 @@ build/release/bench [filter]                               # micro-benchmarks (r
                                                            # `bench flush` = the end of a tick for 500 players: the game's part and the reactors',
                                                            # `bench cfb8`, `bench 'chat:'` = a line to 500, signed and not, `bench waypoints`
 tools/idle_cost.py build/release/elaine                    # what a server costs that nobody is on - memory, threads, processor time -, with
-                                                           # three dimensions and fewer; `--asleep`: when it stands (pause-when-empty-seconds)
+                                                           # three dimensions and fewer, or with `--dimensions 3,5,16`: so many, those of a data
+                                                           # pack behind the three; `--asleep`: when it stands (pause-when-empty-seconds)
 build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
                                                            # (`level-seed`, `level-type` - minecraft:normal, the default as in
-                                                           # vanilla, or minecraft:flat - say what a world that is made new is,
+                                                           # vanilla, minecraft:flat, minecraft:amplified... or a preset of a data
+                                                           # pack's - say what a world that is made new is, `generator-settings` what a
+                                                           # flat one is of (vanilla's JSON),
                                                            # `generate-structures` whether it has the structures this server makes,
                                                            # `generate-nether-and-end` - on, as in vanilla - whether its nether and
                                                            # its end have their terrain or are the void)

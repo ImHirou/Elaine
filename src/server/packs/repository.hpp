@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/types.hpp"
@@ -51,6 +52,11 @@ struct Pack {
     std::vector<std::string> features, overlays;  // (server/packs/metadata.hpp)
     std::string path;                             // where it lies: a folder, or an archive; of one that is built in nothing
     bool archive = false;
+    // The world's own word of itself, laid beneath all others as if it were a pack (start.cpp): its files,
+    // "data/x/dimension/a.json". It is in no list of packs, and no filter takes anything of it. `spare`: it is what
+    // `generator-settings` says, and the world does without it where it cannot be read.
+    std::vector<std::pair<std::string, std::string>> texts;
+    bool spare = false;
 
     // The program has its files, and they are not its tables: a feature's (server/packs/own.hpp, feature_files).
     bool of_a_feature() const { return source == kFeature; }

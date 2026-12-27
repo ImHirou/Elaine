@@ -85,7 +85,8 @@ static bool add_files(const Reading& r, Hash& hash) {
     std::vector<std::string> registries;
     for (const std::string_view registry : Numbers::registries()) registries.push_back("minecraft:" + std::string(registry));
     for (const Kind& kind : kinds()) {
-        if (!kind.refuses) continue;
+        if (!kind.refuses || kind.folder == "worldgen/world_preset" || kind.folder == "worldgen/flat_level_generator_preset")
+            continue;  // (those are what a world may be made of: one that is made has its own)
         // (Not a dimension type's: which timelines run in one, and what burns there for ever, moves no block that is generated.)
         if (kind.folder.starts_with("worldgen/"))
             for (const std::string_view name : r.changed_tags_of(kind.folder))

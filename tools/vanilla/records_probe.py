@@ -111,7 +111,8 @@ class Player(mc.Client):
         self.state = "play"
         got, r = self.recv_any()
         assert got == "login", got
-        self.entity_id = r.i32()
+        self.joined = mc.parse_login(r)     # (what a login says of the server and of the level: CommonPlayerSpawnInfo)
+        self.entity_id, self.dimension = self.joined["entity_id"], self.joined["dimension"]
         self.sock.settimeout(WAIT)
         lock.join(self)
         lock.chunks(self)

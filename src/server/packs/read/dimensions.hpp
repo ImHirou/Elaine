@@ -31,8 +31,8 @@ std::span<const DimensionRow> dimensions_of(const Once& made);
 
 class Stems {
   public:
-    // `into`: as many rows as there are to be.
-    Stems(const Reading& r, Once& out, ReadDimensions& into) : r_(r), out_(out), into_(into) {}
+    // `into`: as many rows as there are to be. `kept`: not so, and they are looked at alone: nobody makes a dimension of them.
+    Stems(const Reading& r, Once& out, ReadDimensions& into, bool kept = true) : r_(r), out_(out), into_(into), kept_(kept) {}
 
     // The dimension of the number `at`, which is called so, into its row. One of the three has the preset of its number, any
     // other one more. False, and the record has what is wrong.
@@ -51,9 +51,10 @@ class Stems {
     const Reading& r_;
     Once& out_;
     ReadDimensions& into_;
+    const bool kept_;
 };
 
 // FlatLevelGeneratorSettings.CODEC, of the record that is one.
-void read_flat_settings(const Reading& r, Record& in, world::FlatSettings& out);
+void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSettings& out);
 
 }  // namespace server::packs

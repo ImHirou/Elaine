@@ -2,11 +2,12 @@
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
 both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 5, its block
-entities 8, its entities 8, a player's file 20, a map's 4, `portals.bin` 1 or 2, `poi.bin` 1 or 2, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
+entities 8, its entities 8, a player's file 22, a map's 4, `portals.bin` 1 or 2, `poi.bin` 1 or 2, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
 declared: `world/chunk_io.cpp`, `server/save/persist.hpp`, `player_data.hpp`). Ids in them
 are this data version's (`world.json` says which); **what a data pack brought has the number the world has given it** (`world.json`: `registries`), which is not
 always the one of this run: who reads or writes one goes by `reg::from_file` and `reg::to_file` (`data-packs.md`, "Numbers"). A world that has any is of
-`format` 2, so that no server from before there were any opens it and takes such a chunk for a broken one; every other stays of 1. Whom something names is kept as a UUID, and is looked for when
+`format` 2, so that no server from before there were any opens it and takes such a chunk for a broken one; one that was made of a preset (`dimensions`: what each of its dimensions was made with, as
+the preset has it, and `null` for one of the three that it has not; `data-packs.md`, "Dimensions") is of 3, for a server that knows nothing of that would go on with other terrain; every other stays of 1. Whom something names is kept as a UUID, and is looked for when
 it is asked for, not only as it is read: that one's chunk may be the next to come (`entity::Ref`;
 `docs/architecture.md`, "Who an entity is"). An entity whose UUID is in the level already is passed over, and the
 log says so. Who sits on something is kept behind it, in the chunk of what they all sit on in the end - or in the file of the

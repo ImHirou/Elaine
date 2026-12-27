@@ -23,6 +23,7 @@
 #pragma once
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -46,12 +47,16 @@
 #include "world/border.hpp"
 #include "world/generator.hpp"
 
+namespace worldgen {
+class NoiseGenerator;  // worldgen/generator.hpp
+}
+
 namespace server {
 
 // world.json's `format`. A world whose data packs' entries were given numbers (packs::KeptNumbers) is of one of its own: a server
 // from before there were any finds a chunk's biome 67 to be none, makes the chunk anew and writes it, and a player with
 // enchantment 43 to be nobody - so it is not to open that world. One that never had such a pack stays what it was.
-inline constexpr i64 kWorldFormat = 1, kWorldFormatWithNumbers = 2;
+inline constexpr i64 kWorldFormat = 1, kWorldFormatWithNumbers = 2, kWorldFormatWithDimensions = 3;
 
 // Where players appear: a block position, and the middle of that block is where they stand.
 // Without one it is (8, top of the generator's ground, 8). The way a newcomer faces there
@@ -118,6 +123,11 @@ struct WorldKept {
     packs::KeptNumbers numbers;                // ...and which number each entry has that they ever added to a registry
     std::string generation;                    // ...and what they said of world generation (packs/fingerprint.hpp)
     std::vector<ScheduledFunction> scheduled;  // TimerQueue: what `/schedule` has put off
+    // The dimensions that the world was made with, where they are others than this server says in its own words (WorldInfo::flat,
+    // noise, nether_and_end): WorldGenSettings' `dimensions`, each by its name as LevelStem.CODEC has it, in JSON - "null": the
+    // world has none of that name, one of the nether and the end. A data pack's `dimension/` is ahead of them.
+    // (server/packs/start.cpp lays them beneath all packs.)
+    std::vector<std::pair<std::string, std::string>> made_with;
 
     // ...and of each dimension, by its index: of those too that no game is of - one that the server leaves out, one whose data
     // pack is gone -, of which it stays what it was.
@@ -204,6 +214,9 @@ struct WorldInfo {
     base::File lock_fd = base::kNoFile;          // session.lock: the world's, alone or with others that only read it
     base::File players_lock_fd = base::kNoFile;  // ...and that of `player_dir`, always alone
 
+    // Which of the nether and the end the world was made without, a bit each: there is no such level, and no way there.
+    u32 without = 0;
+
     // Whether noise makes that dimension: the world's own, that of the nether and the end where it has them, or a data pack's.
     bool has_terrain(const DimensionRow& row) const {
         return row.generator == DimensionRow::kWorld ? noise
@@ -233,6 +246,11 @@ struct WorldInfo {
     WorldInfo& operator=(const WorldInfo&) = delete;
     ~WorldInfo();
 };
+
+// What makes the chunks of that dimension in stages, which is all that anything grows or stands in: noise by its preset, or a
+// data pack's layers, or every state there is - with `structures`, those of them that its biomes let it have. (Whether the world
+// has the terrain of one of its own three is WorldInfo::has_terrain's to say.)
+std::unique_ptr<worldgen::NoiseGenerator> generator_of(const DimensionRow& row, i64 seed, base::Bits structures);
 
 // world.json as text: what `info` says of the world, with the spawn it has now and what it keeps.
 std::string world_json(const WorldInfo& info, const WorldSpawn& spawn, const WorldKept& kept);

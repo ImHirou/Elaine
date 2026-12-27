@@ -161,17 +161,24 @@ TEST_F(PackTags, TheyAreThoseOfWhatThereIs) {
     EXPECT_EQ(of(tags, kEnchantment, "x:t"), (Strings{"minecraft:sharpness"}));
 }
 
-TEST_F(PackTags, AnEntryOfAKindThatNobodyReadsIsLeftOut) {
-    ASSERT_FALSE(takes_entries("worldgen/world_preset"));
+// Of every kind there is a reader: so an entry of a pack's is one to a tag, though no table has a row for it (a preset of
+// worlds).
+TEST_F(PackTags, AnEntryThatHasNoRowIsInATag) {
+    ASSERT_TRUE(takes_entries("worldgen/world_preset"));
     constexpr std::string_view kPreset = "minecraft:worldgen/world_preset";
     ASSERT_FALSE(the_jars().of(kPreset).empty());
     const std::string own = the_jars().of(kPreset)[0].name, file = own.substr(own.find(':') + 1);
     put("a",
         {"x/worldgen/world_preset/mine.json", "minecraft/tags/worldgen/world_preset/" + file + ".json={\"values\":[\"x:mine\"]}",
-         R"(x/tags/worldgen/world_preset/other.json={"values":["x:mine","x:not_there"]})"});
+         R"(x/tags/worldgen/world_preset/other.json={"values":["x:mine","x:not_there"]})",
+         R"(x/tags/worldgen/world_preset/one.json={"values":["x:mine"]})"});
+    const auto run_with = run({"a"});
     const Made a = read({"a"});
-    EXPECT_EQ(of(a, kPreset, own), of(nullptr, kPreset, own));
+    Strings with = of(nullptr, kPreset, own);
+    with.push_back("x:mine");
+    EXPECT_EQ(of(a, kPreset, own), with);
     EXPECT_EQ(of(a, kPreset, "x:other"), (Strings{"(none)"}));
+    EXPECT_EQ(of(a, kPreset, "x:one"), (Strings{"x:mine"}));
 }
 
 // A part of the library that says what the last one said is the same object, for a client is told of what is another.

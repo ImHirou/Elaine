@@ -14,6 +14,7 @@
 
 #include "base/log.hpp"
 #include "proto/gen/current.hpp"
+#include "proto/identifier.hpp"
 #include "server/packs/read/generation.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/world.hpp"
@@ -46,7 +47,7 @@ std::span<const DimensionRow> dimensions_of(const Once& made) {
     return made.dimensions ? std::span<const DimensionRow>(made.dimensions->rows) : std::span<const DimensionRow>(kOwnDimensions);
 }
 
-void read_flat_settings(const Reading& r, Record& in, world::FlatSettings& out) {
+void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSettings& out) {
     i64 all = 0;
     in.each("layers", [&](Record& layer) {  // FlatLayerInfo.CODEC
         const i32 height = layer.whole("height", 0, kYSize);
@@ -56,13 +57,20 @@ void read_flat_settings(const Reading& r, Record& in, world::FlatSettings& out) 
         out.layers.push_back({world::block_info(block).default_state, static_cast<u32>(height)});
         all += height;
     });
-    out.lakes = in.flag_always("lakes", false), out.features = in.flag_always("features", false);
+    const bool lakes = in.flag_always("lakes", false);
+    out.features = in.flag_always("features", false);
     // "RegistryOps.retrieveElement": of these three each has to be there, whether it is used or not.
     if (in.good() && !reg::worldgen_biome::has(reg::worldgen_biome::kPlains))
         return void(in.no("Can't access registry element: minecraft:plains"));
-    for (const std::string_view lake : {"minecraft:lake_lava_underground", "minecraft:lake_lava_surface"})
-        if (in.good() && r.numbers.find(kPlaced, lake) == Numbers::kNone)
-            return void(in.no("Can't access registry element: " + std::string(lake)));
+    for (const std::string_view lake : {"minecraft:lake_lava_underground", "minecraft:lake_lava_surface"}) {
+        const u32 number = r.numbers.find(kPlaced, lake);
+        if (in.good() && number == Numbers::kNone) return void(in.no("Can't access registry element: " + std::string(lake)));
+        if (!in.good() || !lakes) continue;
+        std::string why;
+        const u32 row = row_of_placed_feature(r, made, number, why);
+        if (row == Numbers::kNone) return void(in.no(std::move(why)));
+        out.lakes.push_back(static_cast<u16>(row));
+    }
     // validateHeight
     if (in.good() && all > kYSize) return void(in.no("Sum of layer heights is > " + std::to_string(kYSize)));
     if (!in.good()) return;
@@ -92,6 +100,7 @@ const dim::Type& Stems::type_of(u32 type) const { return so_far(out_, dim::kType
 
 // How high terrain may be here, so far. (docs/data-packs-design.md, W7: this goes when the generator's own memory is as tall.)
 bool Stems::made_so_high(u32 type, std::string& why) const {
+    if (!kept_) return true;
     const dim::Type& its = type_of(type);
     if (its.height <= wg::kMaxLevelHeight) return true;
     why = "A dimension of terrain that lies " + from_to(its) + ": this server makes terrain of " +
@@ -116,6 +125,7 @@ bool Stems::stays(u32 at, std::string& why) const {
 }
 
 void Stems::has_preset(u32 at, DimensionRow& row, const wg::Preset& preset) {
+    if (!kept_) return;
     std::vector<wg::Preset>& all = Generators::of(r_, out_).presets;
     if (at >= wg::preset::kCount) all.push_back(preset);
     row.preset = static_cast<u16>(at < wg::preset::kCount ? at : all.size() - 1);
@@ -137,17 +147,21 @@ void Stems::noise(Record& generator, u32 at, DimensionRow& row) {
     has_preset(at, row, preset);
 }
 
-// What a tree that grows there, or a feature that is placed by hand, asks of a world of noise (blocks/trees.cpp): the overworld's
-// functions, in this one's heights and with its one biome.
+// A preset without a noise of its own: what grows and stands there asks a world of noise for its heights, its sea and its one
+// biome (NoiseGenerator::Plain; a tree that grows in the living world: blocks/trees.cpp). The functions are the overworld's, and
+// nobody asks them.
 void Stems::without_noise(u32 at, DimensionRow& row) {
     wg::Preset preset = wg::jar::kPresets[wg::preset::kOverworld];
     preset.name = preset.dimension = row.name;
     const dim::Type& type = type_of(row.type);
     const i32 top = std::min(preset.min_y + preset.height, type.min_y + type.height);
     preset.level_min_y = type.min_y, preset.level_height = type.height;
-    preset.min_y = std::max(preset.min_y, type.min_y);  // (NoiseSettings.clampToHeightAccessor: Generators::preset)
+    // ("Math.max(heightAccessor.getMinY(), generator.getMinY())", and that is nought of either, wherever their world begins: a
+    // height that is counted from the bottom is counted from there. FlatLevelSource, DebugLevelSource: getMinY, getGenDepth.)
+    preset.min_y = std::max(0, type.min_y);
     preset.height = std::max(top - preset.min_y, 0), preset.gen_depth = std::min(preset.gen_depth, type.height);
     preset.sea_level = row.sea_level;
+    preset.mob_generation = false;  // (their spawnOriginalMobs is empty)
     Generators::of(r_, out_).sources.fixed(row.biome, preset);
     has_preset(at, row, preset);
 }
@@ -167,7 +181,7 @@ bool Stems::read(Record& in, u32 at, std::string_view name) {
         if (type == "minecraft:noise") return noise(its, at, row);
         if (type == "minecraft:flat") {  // FlatLevelSource.CODEC
             auto flat = std::make_unique<world::FlatSettings>();
-            its.within("settings", [&](Record& settings) { read_flat_settings(r_, settings, *flat); });
+            its.within("settings", [&](Record& settings) { read_flat_settings(r_, out_, settings, *flat); });
             if (!its.good()) return;
             row.generator = DimensionRow::kFlat, row.biome = flat->biome, row.sea_level = -63;
             row.flat = flat.get();
@@ -175,7 +189,8 @@ bool Stems::read(Record& in, u32 at, std::string_view name) {
         } else if (type == "minecraft:debug") {
             // (Level.isDebug is the whole world's, and goes by the overworld's generator: nothing is put there, nothing ticks,
             // everybody watches. That is not here.)
-            if (at == kOverworldDimension) return void(its.no("This server has no world whose overworld is minecraft:debug"));
+            if (at == kOverworldDimension && kept_)
+                return void(its.no("This server has no world whose overworld is minecraft:debug"));
             if (!reg::worldgen_biome::has(reg::worldgen_biome::kPlains))
                 return void(its.no("Can't access registry element: minecraft:plains"));
             row.generator = DimensionRow::kDebug, row.sea_level = 63;
@@ -213,6 +228,47 @@ void read_dimensions(const Reading& r, Once& out) {
         if (std::string why; !said[at] && !stems.stays(at, why))
             r.problems.wrong(kType, std::string(kOwnDimensions[at].name) + ": " + why);
     out.dimensions = std::move(made);
+}
+
+// ---------------------------------------------------------------------------- what a world may be made of
+
+// `worldgen/world_preset` (WorldPreset.DIRECT_CODEC) and `worldgen/flat_level_generator_preset` (FlatLevelGeneratorPreset's,
+// which a client's screen for a new world shows). A world that is new is made of the one that `level-type` names, and reads its
+// dimensions as its own from then on (start.cpp); of the others nothing is kept. But they are read: with a mistake in one vanilla
+// does not start.
+void read_world_presets(const Reading& r, Once& out) {
+    constexpr std::string_view kPreset = "worldgen/world_preset", kFlatPreset = "worldgen/flat_level_generator_preset";
+    if (out.again) return;
+    ReadDimensions looked_at;
+    looked_at.rows.assign(kOwn + 1, kOwnDimensions[kOverworldDimension]), looked_at.flat.resize(kOwn + 1);
+    Stems stems(r, out, looked_at, false);
+    if (r.wants(kPreset))
+        r.each(kPreset, [&](const Element& e, std::string& why) {
+            Record in(r, e, why);
+            bool overworld = false;
+            for (const auto& [key, stem] : in.members("dimensions")) {
+                proto::Identifier id;
+                if (!proto::parse_identifier(key, id))
+                    return in.no("dimensions: Not a valid resource location: " + std::string(key));
+                const std::string name = std::string(id.ns) + ":" + std::string(id.path);
+                const auto own = std::ranges::find(kOwnDimensions, std::string_view(name), &DimensionRow::name);
+                const u32 at = static_cast<u32>(own - std::begin(kOwnDimensions));
+                overworld |= at == kOverworldDimension;
+                in.record_of(stem, [&](Record& its) { stems.read(its, at, name); });
+                if (!in.good()) return in.no("dimensions." + name);
+            }
+            return in.good() && (overworld || in.no("Missing overworld dimension"));
+        });
+    if (r.wants(kFlatPreset))
+        r.each(kFlatPreset, [&](const Element& e, std::string& why) {
+            Record in(r, e, why);
+            in.entry("display", "item");
+            in.within("settings", [&](Record& its) {
+                world::FlatSettings settings;
+                read_flat_settings(r, out, its, settings);
+            });
+            return in.good();
+        });
 }
 
 }  // namespace server::packs

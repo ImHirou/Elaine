@@ -321,7 +321,7 @@ bool start_stronghold(StartContext& ctx, u32 structure, StartRandom& random) {
         // StructurePiecesBuilder.moveBelowSeaLevel, ten blocks under the sea.
         const Box around = b.list.box();
         const i32 max_y = sea_level(ctx) - 10;
-        i32 top = (around.y1 - around.y0 + 1) + ctx.world.min_y() + 1;
+        i32 top = (around.y1 - around.y0 + 1) + generator_min_y(ctx) + 1;
         if (top < max_y) top += random.next_int(max_y - top);
         const i32 dy = top - around.y1;
         for (Piece& piece : b.list.pieces) piece.box.y0 += dy, piece.box.y1 += dy;

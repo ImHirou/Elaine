@@ -35,7 +35,9 @@ inline u32 preset_named(std::string_view name) {
 class NoiseWorld {
   public:
     // `plain`: its chunks are made the plain way, whatever its functions are: what the quick ways are held to (quick(), below).
-    explicit NoiseWorld(i64 seed, u32 preset = settings::preset::kOverworld, bool plain = false);
+    // `features`: Generation's `own`.
+    explicit NoiseWorld(i64 seed, u32 preset = settings::preset::kOverworld, bool plain = false,
+                        std::shared_ptr<const FeatureOrder> features = nullptr);
 
     i64 seed() const { return seed_; }
     // The seed as clients are told it, and as the biome of a block is zoomed by (BiomeManager).

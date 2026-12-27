@@ -3206,7 +3206,7 @@ class Game {
     struct PodiumMatch;
     bool find_exit_portal(PodiumMatch& match);
     bool podium_at(proto::BlockPos from, PodiumMatch& match) const;
-    std::unique_ptr<DragonFight> fight_;  // null: this end has none, and no other dimension has
+    std::unique_ptr<DragonFight> fight_;  // null: this dimension has none (begin_fight)
     // The dragon (server/end/dragon.cpp: EnderDragon, its parts and its phases).
     u32 spawn_dragon(double x, double y, double z, float yaw, u8 phase);  // its row; kNone: there is no room for one
     // EnderDragon.hurt(level, part, source, damage)
@@ -6666,11 +6666,17 @@ class Game {
     bool made_by_world_;                   // its chunks are made by the world's own generator (DimensionRow::kWorld)
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
-    world::DebugGenerator debug_generator_;
-    std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;  // this dimension's terrain, of a world that has it
+    std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;  // this dimension's terrain, of a world that has it; or a data
+                                                                 // pack's layers, where anything grows or stands on them
     std::unique_ptr<LiveFeatures, LiveFeaturesFree>
         live_features_;  // what a tree grows with, once one has (server/blocks/trees.cpp)
     world::ChunkGenerator& generator_;
+    // FlatLevelSource's and DebugLevelSource's getMinY and getGenDepth are 0 and 384, whatever the dimension is; what is counted
+    // from the bottom or the top of such a world goes by these (WorldGenerationContext: "Math.max(level.getMinY(),
+    // generator.getMinY())", "Math.min(level.getHeight(), generator.getGenDepth())").
+    bool of_no_noise() const { return generator_.is_flat() || dim_.generator == DimensionRow::kDebug; }
+    i32 plain_min_y() const { return std::max(world_.min_y(), 0); }
+    i32 plain_depth() const { return std::min(static_cast<i32>(world_.sections()) * 16, 384); }
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
     world::poi::Index poi_;  // the dimension's points of interest, and its villages (docs/conventions/villages.md)
