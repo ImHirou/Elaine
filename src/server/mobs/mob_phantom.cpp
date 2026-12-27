@@ -211,7 +211,7 @@ struct ClassCode<Phantom> {
         if (at.x < -kEdge || at.z < -kEdge || at.x >= kEdge || at.z >= kEdge)
             top = g.sea_level_ + 1;
         else if (const world::Chunk* c = g.world_.find(at.x >> 4, at.z >> 4))
-            top += static_cast<i32>(c->motion_blocking.get((static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4));
+            top += static_cast<i32>(c->motion_blocking_at((static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4));
         o.anchor.y = top + 10 + static_cast<i32>(t.next_int(20));
     }
     // Eight to eleven seconds of circling, and it swoops - which is heard a long way off ("playSound(PHANTOM_SWOOP, 10.0f, 0.95f

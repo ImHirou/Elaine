@@ -417,7 +417,7 @@ void Game::thunder_in(i32 cx, i32 cz) {
 // nothing in it - "center.getY() == getMinY() - 1" - never comes to pass: getHeight says getMinY() of such a one.)
 BlockPos Game::lightning_target(i32 x, i32 z) {
     const world::Chunk* c = world_.find(x >> 4, z >> 4);
-    const u32 top = c ? c->motion_blocking.get(static_cast<u32>(x & 15) | static_cast<u32>(z & 15) << 4) : 0;
+    const u32 top = c ? c->motion_blocking_at(static_cast<u32>(x & 15) | static_cast<u32>(z & 15) << 4) : 0;
     const BlockPos center{x, world_.min_y() + static_cast<i32>(top), z};  // getHeightmapPos(MOTION_BLOCKING, pos)
     if (BlockPos at; nearest_rod(center, at)) return {at.x, at.y + 1, at.z};
     // "AABB.encapsulatingFullBlocks(center, center.atY(getMaxY() + 1)).inflate(3.0)"
@@ -455,7 +455,7 @@ bool Game::nearest_rod(BlockPos center, BlockPos& rod) {
                   dz = std::max({z0 - center.z, center.z - (z0 + 15), i64{0}});
         if (dx * dx + dz * dz >= best) continue;
         for (u32 column = 0; column < 256; ++column) {
-            const u32 top = c->world_surface.get(column);
+            const u32 top = c->world_surface_at(column);
             if (top == 0) continue;
             const BlockPos pos{at.x * 16 + static_cast<i32>(column & 15), world_.min_y() + static_cast<i32>(top) - 1,
                                at.z * 16 + static_cast<i32>(column >> 4)};

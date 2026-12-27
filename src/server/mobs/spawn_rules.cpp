@@ -112,8 +112,9 @@ i32 under_the_roof(const world::Dimension& blocks, i32 x, i32 y, i32 z) {
 // it can be walked through (SpawnPlacementTypes.ON_GROUND.adjustSpawnPosition: grass, snow).
 BlockPos Game::top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) const {
     const sp::Type& t = sp::kTypes[type];
-    const world::ColumnMap& map = t.heightmap == sp::kMotionBlocking ? c.motion_blocking : c.motion_blocking_no_leaves;
-    BlockPos top{x, world_.min_y() + static_cast<i32>(map.get((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4)), z};
+    const u32 column = (static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4;
+    const u32 up = t.heightmap == sp::kMotionBlocking ? c.motion_blocking_at(column) : c.motion_blocking_no_leaves_at(column);
+    BlockPos top{x, world_.min_y() + static_cast<i32>(up), z};
     if (dim_type_.has_ceiling) top.y = under_the_roof(world_, x, top.y, z);
     if (t.placement == sp::kOnGround && (sp::kState[world_.block(x, top.y - 1, z)] & sp::kLandPath)) return {x, top.y - 1, z};
     return top;
@@ -211,8 +212,8 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
             // draw of four, on what lets a bat spawn
             const world::Chunk* c = world_.find(pos.x >> 4, pos.z >> 4);
             if (!c) return false;
-            const i32 top = world_.min_y() + static_cast<i32>(c->world_surface.get((static_cast<u32>(pos.x) & 15) |
-                                                                                   (static_cast<u32>(pos.z) & 15) << 4));
+            const i32 top = world_.min_y() + static_cast<i32>(c->world_surface_at((static_cast<u32>(pos.x) & 15) |
+                                                                                  (static_cast<u32>(pos.z) & 15) << 4));
             if (pos.y >= top) return false;
             if (random() >> 63) return false;  // "random.nextBoolean()"
             if (static_cast<i32>(raw_brightness(pos)) > static_cast<i32>(random_int(4))) return false;

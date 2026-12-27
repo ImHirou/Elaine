@@ -743,6 +743,7 @@ if(MC_TESTS)
       tests/unit/dragon_test.cpp
       tests/unit/hanging_test.cpp
       tests/unit/light_test.cpp
+      tests/unit/tall_test.cpp
       tests/unit/listeners_test.cpp
       tests/unit/entity_test.cpp
       tests/unit/purses_test.cpp

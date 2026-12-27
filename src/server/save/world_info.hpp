@@ -96,8 +96,8 @@ struct KeptDimension {
     i64 game_time = -1;
     world::BorderSettings border;  // WorldBorder
     std::vector<i64> forced;       // TicketStorage, of TicketType.FORCED: ForcedChunks::all
-    // Of one that a data pack has brought: where its chunks begin and how high they are, as they lie in its files, which do not
-    // say so themselves. 0: it has none yet. (The three have the heights they always had: packs::Stems.)
+    // Where it begins and how high it is, as this world last ran: for the log, which says when that is another (note_heights). 0:
+    // it has not run yet - or is one of the three, with the heights they always had.
     i32 min_y = 0, height = 0;
 };
 

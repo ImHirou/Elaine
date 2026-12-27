@@ -531,7 +531,7 @@ bool Game::find_exit_portal(PodiumMatch& match) {
     // of them where there is none: as an end is first come to, and as its dragon is called. What has no bedrock in its reach is
     // no place for it: six blocks back from where it begins, and twelve on.
     constexpr i32 kBack = kPatternSize - 1, kOn = 2 * (kPatternSize - 1);
-    const i32 top = world_.min_y() + static_cast<i32>(c->motion_blocking.get(0));
+    const i32 top = world_.min_y() + static_cast<i32>(c->motion_blocking_at(0));
     const auto bedrock_in = [&](i32 y) {
         for (i32 z = -kBack; z <= kOn; ++z)
             for (i32 x = -kBack; x <= kOn; ++x)
@@ -619,7 +619,7 @@ void Game::fight_dragon_killed(u32 row) {
         // "setBlockAndUpdate(getHeightmapPos(MOTION_BLOCKING, getPodiumLocation(origin)), Blocks.DRAGON_EGG.defaultBlockState())"
         have_chunks_about(0, 0);
         const world::Chunk* c = world_.find(0, 0);
-        set_block({0, world_.min_y() + static_cast<i32>(c->motion_blocking.get(0)), 0},
+        set_block({0, world_.min_y() + static_cast<i32>(c->motion_blocking_at(0)), 0},
                   static_cast<BlockState>(gen::block::kDragonEgg));
         save_with_fight(0, 0, 0, 0);
     }
@@ -649,7 +649,7 @@ void Game::spawn_exit_portal(bool active) {
     if (!f.has_portal) {
         have_chunks_about(0, 0);
         const world::Chunk* c = world_.find(0, 0);
-        BlockPos at{0, world_.min_y() + static_cast<i32>(c->motion_blocking_no_leaves.get(0)) - 1, 0};
+        BlockPos at{0, world_.min_y() + static_cast<i32>(c->motion_blocking_no_leaves_at(0)) - 1, 0};
         while (state_for_client(at) == kBedrock && at.y > 63) --at.y;
         at.y = std::max(world_.min_y() + 1, at.y);
         f.has_portal = true, f.portal = at;

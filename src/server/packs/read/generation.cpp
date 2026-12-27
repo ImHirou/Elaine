@@ -280,6 +280,12 @@ void Generators::put(base::LiveRows& rows) {
     rows.take(wg::kPresets, std::move(presets));
 }
 
+bool Generators::in_another_level(u32 at, i32 min_y, i32 height, std::string& why) {
+    const u32 settings = settings_of(r_.numbers.of(kSettings).find(kOfTheJar[at]));
+    // (That there is none was said where the three were read, or is no matter: read_generation.)
+    return settings == kNone || preset(settings, min_y, height, presets[at], why);
+}
+
 void read_generation(const Reading& r, Once& out) {
     // (Behind a `/reload` the worlds are what they were: nothing is generated otherwise in the middle of one.)
     if (out.again || !Generators::wanted(r)) return;

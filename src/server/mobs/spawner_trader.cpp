@@ -42,7 +42,7 @@ struct ClassCode<TraderVisitor> {
             const world::Chunk* const c = g.world_.find(x >> 4, z >> 4);
             if (!c) continue;
             const u32 column = (static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4;
-            const BlockPos top{x, g.world_.min_y() + static_cast<i32>(c->motion_blocking_no_leaves.get(column)), z};
+            const BlockPos top{x, g.world_.min_y() + static_cast<i32>(c->motion_blocking_no_leaves_at(column)), z};
             if (!g.spawn_position_ok(gen::entity_type::kWanderingTrader, top)) continue;
             at = top;
             return true;

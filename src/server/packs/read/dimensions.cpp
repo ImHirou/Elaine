@@ -90,25 +90,25 @@ void read_flat_settings(const Reading& r, Record& in, world::FlatSettings& out) 
 
 const dim::Type& Stems::type_of(u32 type) const { return so_far(out_, dim::kTypes)[type]; }
 
-// What this server has chunks for (docs/data-packs-design.md, W7: whoever builds that takes this out). Of the three a world has
-// chunks of the heights they always had.
-bool Stems::fits(u32 at, u32 type, std::string& why) const {
+// How high terrain may be here, so far. (docs/data-packs-design.md, W7: this goes when the generator's own memory is as tall.)
+bool Stems::made_so_high(u32 type, std::string& why) const {
     const dim::Type& its = type_of(type);
-    if (at < kOwn) {
-        const dim::Type& was = dim::jar::kTypes[kOwnDimensions[at].type];
-        if (its.min_y == was.min_y && its.height == was.height) return true;
-        why = "A dimension that lies " + from_to(its) + ": this server has it " + from_to(was) + " alone, so far";
-        return false;
-    }
-    if (world::has_chunks_of(its.height)) return true;
-    why = "A dimension that lies " + from_to(its) + ": this server has dimensions of " + std::to_string(world::kLeastHeight) +
-          " to " + std::to_string(world::kMostHeight) + " blocks from the bottom to the top alone, so far";
+    if (its.height <= wg::kMaxLevelHeight) return true;
+    why = "A dimension of terrain that lies " + from_to(its) + ": this server makes terrain of " +
+          std::to_string(wg::kMaxLevelHeight) + " blocks from the bottom to the top at the most, so far";
     return false;
 }
 
+// (What makes its chunks is the world's to say, and whatever that is asks the preset of the dimension's number for its heights:
+// NoiseSettings.clampToHeightAccessor, which may leave out of the settings what lay in the world as it was.)
 bool Stems::stays(u32 at, std::string& why) const {
     const u32 type = kOwnDimensions[at].type;
-    if (reg::dimension_type::has(type)) return fits(at, type, why);
+    if (reg::dimension_type::has(type)) {
+        const dim::Type& its = type_of(type);
+        const wg::Preset& own = wg::jar::kPresets[at];
+        if (its.min_y == own.level_min_y && its.height == own.level_height) return true;
+        return made_so_high(type, why) && Generators::of(r_, out_).in_another_level(at, its.min_y, its.height, why);
+    }
     // (A filter has taken it: a world that is made of nothing.)
     why = "Unbound values in registry ResourceKey[minecraft:root / minecraft:dimension_type]: [" +
           std::string(reg::dimension_type::kNames[type]) + "]";
@@ -130,6 +130,7 @@ void Stems::noise(Record& generator, u32 at, DimensionRow& row) {
     const u32 settings = made.settings(generator, "settings");
     if (settings == Generators::kNone || !made.sources.source(generator, "biome_source", preset)) return;
     const dim::Type& type = type_of(row.type);
+    if (std::string why; !made_so_high(row.type, why)) return void(generator.no(std::move(why)));
     if (std::string why; !made.preset(settings, type.min_y, type.height, preset, why)) return void(generator.no(std::move(why)));
     row.generator = DimensionRow::kNoise;
     row.sea_level = preset.sea_level;
@@ -160,7 +161,6 @@ bool Stems::read(Record& in, u32 at, std::string_view name) {
         return in.no("type: Not the name of a dimension type: one that is written out here cannot be told to a client");
     row.type = in.entry("type", kType);
     if (!in.good()) return false;
-    if (std::string why; !fits(at, row.type, why)) return in.no(std::move(why));
     in.within("generator", [&](Record& its) {  // ChunkGenerator.CODEC, ChunkGenerators.bootstrap
         const std::string type = its.id("type");
         if (!its.good()) return;

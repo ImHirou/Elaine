@@ -307,7 +307,7 @@ TEST(ScheduledTicks, AreSavedAsDelaysAndCountAgainWhenTheChunkTicks) {
     const i8 priorities[4] = {0, 2, -1, 0};
     for (u32 i = 0; i < 4; ++i) {
         const u8* r = bytes.data + 5 + i * 9;
-        EXPECT_EQ(load_le<u32>(r), ticks.pack(-16 + static_cast<i32>(i), 0, 64, 9));
+        EXPECT_EQ(load_le<u32>(r), 9u << 17 | static_cast<u32>(0 - kMinY) << 8 | i);  // (nine bits of height: version 1)
         EXPECT_EQ(load_le<i32>(r + 4), delays[i]);
         EXPECT_EQ(static_cast<i8>(r[8]), priorities[i]);
     }
@@ -321,7 +321,7 @@ TEST(ScheduledTicks, AreSavedAsDelaysAndCountAgainWhenTheChunkTicks) {
         bad[5 + 8] = 4;  // a priority that is none
         EXPECT_FALSE(ticks_valid(bad, kTypes, kHeight));
         bad[5 + 8] = 0;
-        bad[0] = 2;
+        bad[0] = 3;
         EXPECT_FALSE(ticks_valid(bad, kTypes, kHeight));
     }
 

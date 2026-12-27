@@ -91,10 +91,11 @@ u32 natural_categories(const world::Chunk& c) {
         for (u32 cat = 0; cat < sp::kCategories; ++cat)
             if (cat != sp::kMisc && !(mask >> cat & 1) && has_natural(sp::kSpawns[biome][cat])) mask |= 1u << cat;
     };
+    const u16* const biomes = c.biome_row();
     for (u32 s = 0; s < c.sections_count; ++s) {
         const world::BiomeSection* many = c.biomes ? &c.biomes[s] : nullptr;
         if (LIKELY(!many || many->count == 0))
-            add(c.biome[s]);
+            add(biomes[s]);
         else
             for (u32 i = 0; i < many->count; ++i) add(many->palette[i]);
     }
@@ -335,7 +336,7 @@ void Game::tick_spawning() {
             // NaturalSpawner.spawnCategoryForChunk, getRandomPosWithin: a column of the chunk, and a height
             // in it from the bottom of the world to one over its highest block.
             const i32 x = chunk->x * 16 + static_cast<i32>(random_int(16)), z = chunk->z * 16 + static_cast<i32>(random_int(16));
-            const u32 top = chunk->world_surface.get((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4);
+            const u32 top = chunk->world_surface_at((static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4);
             const i32 y = min_y + static_cast<i32>(random_int(top + 1));
             if (y < min_y + 1) continue;
             spawn_category_at(c, *chunk, {x, y, z});

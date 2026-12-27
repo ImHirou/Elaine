@@ -34,7 +34,7 @@ u32 Game::falls_in(BlockPos pos) const {
     const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
     const i32 top =
         world_.min_y() +
-        (chunk ? static_cast<i32>(chunk->motion_blocking.get(static_cast<u32>(pos.x & 15) + static_cast<u32>(pos.z & 15) * 16))
+        (chunk ? static_cast<i32>(chunk->motion_blocking_at(static_cast<u32>(pos.x & 15) + static_cast<u32>(pos.z & 15) * 16))
                : 0);
     if (top > pos.y) return kNone;
     const u16 biome = biome_at(pos.x, pos.y, pos.z);

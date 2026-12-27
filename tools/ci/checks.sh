@@ -35,6 +35,13 @@ else
     fail=1
 fi
 
+# What a chunk has by section and by column is asked of the chunk, which may be taller than its arrays are long
+# (docs/conventions/dimensions.md, "How high one is").
+if git grep -nE '(world_surface|motion_blocking|motion_blocking_no_leaves|sky_sources)[.]get\(|(->|[.])biome\[[a-z]' -- 'src/server' 'src/ai' 'src/phys' 'src/entity'; then
+    echo "a chunk's own arrays: ask Chunk::world_surface_at and its kin, Chunk::biome_of"
+    fail=1
+fi
+
 # One for each thread (docs/conventions/dimensions.md): a variable outside every object - function-local `static`, or at
 # namespace scope - that is written after start-up is `thread_local`, or a member. What is left is listed here, with why. (A
 # LIVE_TABLE is written by base::LiveTables alone, before there is another thread or while all of them stand:

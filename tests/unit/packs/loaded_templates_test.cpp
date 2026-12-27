@@ -124,8 +124,9 @@ void same_template(const TemplateView& made, const TemplateView& jar, const std:
             const std::string where = name + ", block " + std::to_string(i);
             ASSERT_EQ(a.kind, b.kind) << where;
             EXPECT_EQ(std::tie(a.draws, a.keeps), std::tie(b.draws, b.keeps)) << where;
-            if (b.kind == tpl::TagKind::kBlockEntity || b.kind == tpl::TagKind::kMarker)
+            if (b.kind == tpl::TagKind::kBlockEntity || b.kind == tpl::TagKind::kMarker) {
                 EXPECT_EQ(made.names[a.name], jar.names[b.name]) << where;
+            }
             if (b.kind == tpl::TagKind::kJigsaw) {
                 const tpl::Jigsaw &j = made.jigsaws[a.jigsaw], &k = jar.jigsaws[b.jigsaw];
                 EXPECT_EQ(made.names[j.name], jar.names[k.name]) << where;
@@ -195,7 +196,7 @@ TEST(LoadedTemplates, OfTheJarsFilesAreTheJarsRows) {
     // (What a block entity is where nothing is said of it: this version writes it down.)
     const std::set<std::string> unsaid = {"the file alone: Items []",
                                           "the file alone: patterns []",
-                                          "the jar's rows alone: components {}",
+
                                           "the jar's rows alone: is_waxed 0b",
                                           "the jar's rows alone: last_vibration_frequency 0",
                                           "the jar's rows alone: listener {event_delay:0,selector:{tick:-1L}}",
@@ -281,7 +282,7 @@ TEST(LoadedTemplates, KeepATagOnceForAllPalettes) {
     EXPECT_LT(made->bytes.size(), 70'000u);
     EXPECT_EQ(made->tags.size(), std::size(of));
     for (usize p = 0; p < std::size(of); ++p)
-        EXPECT_EQ(made->view.bytes_of(made->view.tag(blocks_of(made->view, p)[0].tag)).size(), 60'000u + 9u) << p;
+        EXPECT_EQ(made->view.bytes_of(made->view.tag(blocks_of(made->view, p)[0].tag)).size(), 60'000u + 9u + 14u) << p;
     std::string why;
     EXPECT_EQ(server::load_template(t, why, 30'000), nullptr);  // (no more than it may come to)
     EXPECT_NE(why, "");
@@ -307,7 +308,7 @@ TEST(LoadedTemplates, CountMoreTagsThanAFileHas) {
             const base::ByteBuf its = compound(made->view.bytes_of(made->view.tag(all[static_cast<usize>(i)].tag)));
             nbt::Doc doc;
             ASSERT_EQ(doc.parse({its.data, its.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
-            ASSERT_EQ(snbt(doc.root()), "{n:" + std::to_string(i) + "}") << p;
+            ASSERT_EQ(snbt(doc.root()), "{components:{},n:" + std::to_string(i) + "}") << p;
         }
     }
 }
@@ -339,6 +340,44 @@ TEST(LoadedTemplates, KnowAnEntityByItsPathAlone) {
     const auto made = loaded(t);
     ASSERT_TRUE(made);
     EXPECT_EQ(made->view.names[made->entities[0].id], "minecraft:villager");
+}
+
+// A mob of a template is finalized as it is placed where generation knows its class; else the tag says that the game has to,
+// once.
+TEST(LoadedTemplates, MobsAreFinalizedHereOrByTheGame) {
+    LooseTemplate t;
+    t.size = {3, 1, 1};
+    t.palettes.push_back({{{0, 0, 0}, blk::kStone, -1}});
+    for (const char* id : {"bat", "zombie", "armor_stand"})
+        t.entities.push_back({0.5 + static_cast<double>(t.entities.size()),
+                              0.0,
+                              0.5,
+                              {static_cast<i32>(t.entities.size()), 0, 0},
+                              tag_of("{id:\"minecraft:" + std::string(id) + "\"}")});
+    const auto made = loaded(t);
+    ASSERT_TRUE(made);
+    const worldgen::NoiseWorld world(20261227);
+    VoidRegion place(world);
+    worldgen::FeatureWork work;
+    worldgen::TemplateSettings s;
+    s.finalize_entities = true;
+    worldgen::FeatureRandom random{worldgen::XoroshiroRandom{u64{1}, u64{7}}};
+    ASSERT_TRUE(worldgen::TemplatePlacer(*place.region, work).place(made->view, {4, 3, 4}, s, random, 2));
+    std::map<std::string, std::string> tags;
+    for (const auto& chunk : place.owned)
+        for (usize at = 0; at < chunk->entities.size();) {
+            const u32 len = load_le<u32>(chunk->entities.data() + at);
+            nbt::Doc doc;
+            ASSERT_EQ(doc.parse({chunk->entities.data() + at + 4, len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+            tags[std::string(doc.root().get("id").str())] = snbt(doc.root());
+            at += 4 + usize{len};
+        }
+    ASSERT_EQ(tags.size(), 3u);
+    const auto says = [&](const char* id, std::string_view what) { return tags[id].find(what) != std::string::npos; };
+    EXPECT_FALSE(says("minecraft:bat", "finalize_spawn")) << tags["minecraft:bat"];
+    EXPECT_TRUE(says("minecraft:bat", "random_spawn_bonus")) << tags["minecraft:bat"];  // (Mob.finalizeSpawn)
+    EXPECT_TRUE(says("minecraft:zombie", "finalize_spawn:1b")) << tags["minecraft:zombie"];
+    EXPECT_FALSE(says("minecraft:armor_stand", "finalize_spawn")) << tags["minecraft:armor_stand"];
 }
 
 }  // namespace

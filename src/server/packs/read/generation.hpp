@@ -51,6 +51,10 @@ class Generators {
     // with `why`: vanilla ends in an exception as the world is made or with its first chunk, or it is more than is done.
     bool preset(u32 settings, i32 level_min_y, i32 level_height, proto::gen::worldgen::Preset& out, std::string& why);
 
+    // One of the three once more, as it is in a level of other heights - of which a pack's dimension type says that. False, with
+    // `why`, as above.
+    bool in_another_level(u32 at, i32 min_y, i32 height, std::string& why);
+
     // Where a world has its biomes from, which is not the settings' to say: into the same preset.
     BiomeSources sources;
     // The rows of proto::gen::worldgen::kPresets: the jar's three worlds, made anew of the files as they are now, and what is

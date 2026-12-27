@@ -105,7 +105,7 @@ void float_target(const world::Dimension& w, const ai::Self& self, i32 near, ai:
     // here.
     const i32 height =
         w.min_y() +
-        (c ? static_cast<i32>(c->motion_blocking.get(static_cast<u32>(at.x & 15) + static_cast<u32>(at.z & 15) * 16)) : 0);
+        (c ? static_cast<i32>(c->motion_blocking_at(static_cast<u32>(at.x & 15) + static_cast<u32>(at.z & 15) * 16)) : 0);
     if (height < at.y && height > w.min_y()) out[1] = self.y - std::fabs(self.y - out[1]);
 }
 

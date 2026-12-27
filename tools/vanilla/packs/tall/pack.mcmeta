@@ -1,0 +1,7 @@
+{
+  "pack": {
+    "description": "Dimensions of 4064, 1008, 576 and 128 blocks: for `compare.py records_probe -k tall_ --pack tools/vanilla/packs/tall`",
+    "min_format": 121,
+    "max_format": 121
+  }
+}
