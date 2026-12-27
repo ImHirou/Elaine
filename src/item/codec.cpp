@@ -1214,6 +1214,12 @@ Verdict from(u32 type, Tag t, Out& out) {
             }
             return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
         }
+        case component::kDamageType: {  // RegistryCodecs.holder: a name
+            u32 type;
+            if (!as_entry(t, reg::damage_type::names(), type)) return kBad;
+            out.varint(type);
+            return kOk;
+        }
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -1767,6 +1773,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
+        case component::kDamageType: w.put_string(name, reg::damage_type::names()[in.varint()]); break;
         case component::kWeapon:
             w.begin_compound(name);
             if (const i32 wear = static_cast<i32>(in.varint()); wear != 1) w.put_int("item_damage_per_attack", wear);

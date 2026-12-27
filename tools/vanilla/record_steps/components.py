@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type"}
 
 
 class Bench:
@@ -397,6 +397,30 @@ def armed(p) -> list:
     return out
 
 
+def typed(p) -> list:
+    out: list = []
+    h = Fight(p)
+    for name, what in (("a cactus", "stick[damage_type=cactus]"), ("fire", "stick[damage_type=in_fire]"), ("what goes by armor and all", "stick[damage_type=generic_kill]"),
+                       ("a fall", "iron_sword[damage_type=fall]"), ("a mace's own", "mace[damage_type=magic]"), ("nothing said", "stick")):
+        h.hold(what)
+        p.run(30)
+        out.append((f"hit with {name}", h.fought(h.attack)))
+    p.console("effect give @e[tag=prey] fire_resistance 1000")
+    h.hold("stick[damage_type=in_fire]")
+    p.run(30)
+    out.append(("fire, and it does not burn", h.fought(h.attack)))
+    h.stand(3.0)
+    for what in ("iron_spear", "iron_spear[!damage_type]", "iron_spear[damage_type=sting]"):
+        h.hold(what)
+        p.run(30)
+        out.append((f"stabbed with {what}", h.fought(h.stab)))
+        p.console(f"tp @e[tag=prey] {h.x} {h.y} {h.z + 3.0}")
+    p.console("kill @e[tag=prey]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

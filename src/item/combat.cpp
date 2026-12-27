@@ -138,8 +138,10 @@ Weapon weapon_of(const ItemStack& stack) {
 }
 
 u32 damage_type_of(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kDamageType, f))
+        return f.state == Patches::State::kRemoved ? kHoldersOwn : proto::Reader(f.value).varint();
     const combat::Item& row = combat_row(stack);
-    return row.damage_type == combat::kNone || removed(stack, component::kDamageType) ? combat::kNone : row.damage_type;
+    return row.damage_type == combat::kNone ? kHoldersOwn : row.damage_type;
 }
 
 float minimum_attack_charge(const ItemStack& stack) {

@@ -143,7 +143,7 @@ TEST(Combat, WhatAStackIsAsAWeapon) {
     EXPECT_FALSE(item::is_sword(ItemStack(it::kIronAxe, 1)));
     EXPECT_FALSE(item::is_sword(ItemStack(it::kIronSpear, 1)));
     EXPECT_EQ(item::damage_type_of(ItemStack(it::kIronSpear, 1)), dmg::kSpear);
-    EXPECT_EQ(item::damage_type_of(ItemStack(it::kIronSword, 1)), item::combat::kNone);
+    EXPECT_EQ(item::damage_type_of(ItemStack(it::kIronSword, 1)), item::kHoldersOwn);
     const item::combat::Range* reach = item::attack_range_of(ItemStack(it::kWoodenSpear, 1));
     ASSERT_NE(reach, nullptr);
     EXPECT_EQ(reach->min_reach, 2.0f);

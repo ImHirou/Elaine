@@ -295,3 +295,21 @@ def components_a_stick_is_a_weapon(srv: Server):
     settle(a, b, ticks=30)
     strike(srv, a, b, ida)
     assert a.health == 20.0 and a.cooldowns == [("minecraft:shield", 40)], (a.health, a.cooldowns)
+
+
+@test(gamemode="survival")
+def components_a_stick_pricks(srv: Server):
+    """`damage_type` of a stack's own: what a hit with it is told as, dealt by whoever hit, and what keeps it off - a pig that fire does not
+    hurt is not hurt by a stick of fire, and is by a plain one."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[damage_type=cactus]", "stick[damage_type=in_fire]", "stick")
+    T = mc.DAMAGE_TYPE
+    for slot, told in ((0, "minecraft:cactus"), (1, "minecraft:in_fire"), (2, "minecraft:player_attack")):
+        again(srv, a, b, slot)
+        strike(srv, a, b, pig)
+        assert a.damage_events[-1] == (pig, T[told], idb, idb, None), (slot, a.damage_events[-1])
+    run_command(a, "effect give @e[type=pig] fire_resistance 100")
+    for slot, hits in ((1, 0), (2, 1)):
+        again(srv, a, b, slot)
+        mark = len(a.damage_events)
+        strike(srv, a, b, pig)
+        assert len(a.damage_events) - mark == hits, (slot, a.damage_events[mark:])

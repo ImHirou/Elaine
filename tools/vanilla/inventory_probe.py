@@ -269,6 +269,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
             ("a stone to be waited for", "kStone", {"kUseCooldown": f32(1.5) + b"\x01" + utf8("probe:group")},
              {"kUseCooldown": {"seconds": mc.Float(1.5), "cooldown_group": "probe:group"}}),
             ("a stick to hit with", "kStick", {"kWeapon": varint(3) + f32(1.5)}, {"kWeapon": {"item_damage_per_attack": 3, "disable_blocking_for_seconds": mc.Float(1.5)}}),
+            ("a stick that pricks", "kStick", {"kDamageType": varint(mc.DAMAGE_TYPE["minecraft:cactus"])}, {"kDamageType": "minecraft:cactus"}),
             ("a stick that mines", "kStick", {
                 "kTool": varint(2) + varint(0) + utf8("minecraft:mineable/pickaxe") + b"\x01" + f32(8.0) + b"\x01\x01" + varint(2) + varint(1) + b"\x00\x01\x00" + f32(2.0) + varint(3) + b"\x00"},
              {"kTool": {"rules": [{"blocks": "#minecraft:mineable/pickaxe", "speed": mc.Float(8.0), "correct_for_drops": True},

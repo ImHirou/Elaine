@@ -1440,7 +1440,7 @@ bool Game::hurt_target(MobTick& t, u32 target) {
     const bool mace = !weapon.empty() && weapon.info().kind == gen::item_kind::kMace;
     DamageSource source;
     const u32 of_item = item::damage_type_of(weapon);
-    source.type = of_item != gen::combat::kNone        ? of_item
+    source.type = of_item != item::kHoldersOwn         ? of_item
                   : UNLIKELY(mace) && can_smash(t.row) ? static_cast<u32>(dmg::kMaceSmash)
                                                        : static_cast<u32>(dmg::kMobAttack);
     source.cause = source.direct = slot;

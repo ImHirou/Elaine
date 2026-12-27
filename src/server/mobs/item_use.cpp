@@ -279,7 +279,7 @@ bool Game::mob_stab(u32 row, u32 slot, entity::Handle target, float base, bool d
                     held = equipment(row, equip::kMainhand);  // (copies: a hit may move what holds them)
     DamageSource source;
     const u32 of_item = item::damage_type_of(weapon);
-    source.type = of_item != combat::kNone ? of_item : dmg::kMobAttack;
+    source.type = of_item != item::kHoldersOwn ? of_item : dmg::kMobAttack;
     source.cause = source.direct = self;
     const item::Hit who{ents_.type[whom], ents_.type[row], ents_.type[row]};
     const float damage = item::enchanted_damage(weapon, who, base);

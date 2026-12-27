@@ -602,6 +602,10 @@ def acting_cases() -> list[tuple]:
     add("weapon: an axe's own", "kWeapon", varint(2) + f32(5.0), "kIronAxe")
     add("weapon: it mends", "kWeapon", varint(0xFFFFFFFF) + f32(0.0))
     add("weapon: for ever", "kWeapon", varint(1) + f32(float("inf")))
+    # ---- damage_type: what its hits are
+    add("damage type", "kDamageType", varint(mc.DAMAGE_TYPE["minecraft:cactus"]))
+    add("damage type: a spear's own", "kDamageType", varint(mc.DAMAGE_TYPE["minecraft:spear"]), "kIronSpear")
+    add("damage type: none there is", "kDamageType", varint(4000))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

@@ -219,7 +219,7 @@ entity::DamageSource Game::attack_source(u32 pi, const ItemStack& weapon) const 
     const u32 type = item::damage_type_of(weapon);
     // MaceItem.getItemDamageSource: "canSmashAttack(attacker) ? damageSources().mace(attacker) : null"
     const bool smash = !weapon.empty() && weapon.info().kind == gen::item_kind::kMace && can_smash(pi);
-    source.type = type != combat::kNone ? type : smash ? dmg::kMaceSmash : dmg::kPlayerAttack;
+    source.type = type != item::kHoldersOwn ? type : smash ? dmg::kMaceSmash : dmg::kPlayerAttack;
     source.cause = source.direct = ents_.slot[pi];
     return source;
 }

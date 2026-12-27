@@ -45,7 +45,8 @@ struct Weapon {
     float disables_blocking = 0.0f;  // Weapon.disableBlockingForSeconds
 };
 Weapon weapon_of(const ItemStack& stack);
-// ItemStack.get(DataComponents.DAMAGE_TYPE): the damage type its hits are, combat::kNone for its holder's.
+// ItemStack.get(DataComponents.DAMAGE_TYPE): the damage type its hits are, kHoldersOwn for its holder's.
+inline constexpr u32 kHoldersOwn = ~0u;
 u32 damage_type_of(const ItemStack& stack);
 // ItemStack.getOrDefault(DataComponents.MINIMUM_ATTACK_CHARGE, 0.0f)
 float minimum_attack_charge(const ItemStack& stack);

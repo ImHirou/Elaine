@@ -1085,6 +1085,8 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kUseRemainder: return t_template(in, out);  // UseRemainder.STREAM_CODEC: a template and nothing else
         case component::kEquippable: return t_equippable(in, out);
         case component::kTool: return t_tool(in, out);
+        // DamageType.STREAM_CODEC: ByteBufCodecs.holderRegistry
+        case component::kDamageType: return t_registry_entry(in, out, reg::damage_type::kRegistry);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

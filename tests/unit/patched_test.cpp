@@ -633,4 +633,21 @@ TEST(PatchedWeapon, WhatAHitWearsAndForHowLongAShieldIsDown) {
     EXPECT_FALSE(item::weapon_of(stack("{id:iron_axe,components:{\"!weapon\":{}}}")).is);
 }
 
+// ---------------------------------------------------------------------------- damage_type
+
+TEST(PatchedDamageType, ByItsNumberAndItsName) {
+    namespace dmg = proto::gen::damage;
+    expect_kept(comp::kDamageType, vi(dmg::kCactus), vi(dmg::kCactus));
+    EXPECT_EQ(kept(comp::kDamageType, vi(dmg::kCount)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kDamageType, {}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kDamageType, "cactus"), "\"minecraft:cactus\"");
+    for (const char* wrong : {"nothing_there", "3", "{message_id:x,scaling:never,exhaustion:0}", "\"#is_fire\""})
+        EXPECT_EQ(through(comp::kDamageType, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kDamageType, "cactus"), 0x124e9fc4u);
+    EXPECT_EQ(item::damage_type_of(stack("{id:stick,components:{damage_type:in_fire}}")), dmg::kInFire);
+    EXPECT_EQ(item::damage_type_of(stack("{id:iron_spear,components:{damage:1}}")), dmg::kSpear);
+    EXPECT_EQ(item::damage_type_of(stack("{id:iron_spear,components:{damage_type:generic}}")), dmg::kGeneric);
+    EXPECT_EQ(item::damage_type_of(stack("{id:iron_spear,components:{\"!damage_type\":{}}}")), item::kHoldersOwn);
+}
+
 }  // namespace
