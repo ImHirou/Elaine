@@ -278,7 +278,7 @@ changing that area:
 | `command-execution.md` | what happens around a handler: runs, `/execute`, functions, what a command came to, and how a line reaches into dimensions that tick on threads of their own |
 | `options.md` | `elaine.json`: what the server can leave out - what is an option, entering one, what off means (the manual is `docs/config.md`) |
 | `data-packs.md`, `old-versions.md` | what a world's packs hold: what lies over what, the two moments, a kind of its own, what a reload does; tags that older versions of the game wrote, a step a data fix |
-| `game-tests.md` | structure templates by name, the structure, jigsaw, test and test instance blocks, `/test` (not there yet) |
+| `game-tests.md` | structure templates by name, the structure, jigsaw, test and test instance blocks, `/test` and its runner |
 | `waypoints.md` | the locator bar: who is transmitted and who receives, the pass once a tick, `/waypoint` |
 | `proxies.md`, `remote-console.md` | the server behind a proxy: what each says and why it is believed, whose a connection's address is; RCON and the query: how a line's answer comes back, the door |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |
