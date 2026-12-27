@@ -96,6 +96,9 @@ struct KeptDimension {
     i64 game_time = -1;
     world::BorderSettings border;  // WorldBorder
     std::vector<i64> forced;       // TicketStorage, of TicketType.FORCED: ForcedChunks::all
+    // Of one that a data pack has brought: where its chunks begin and how high they are, as they lie in its files, which do not say
+    // so themselves. 0: it has none yet. (The three have the heights they always had: packs::Stems.)
+    i32 min_y = 0, height = 0;
 };
 
 // What world.json keeps of a world that runs: what time it is - each game's count of ticks, the
@@ -180,6 +183,9 @@ struct WorldInfo {
     // structure that came to the server later would end at the edge of what was there before it.
     // None in a world from before there were any.
     base::Bits structures;
+    // Whether it was to have any (WorldOptions.generateStructures), of a world that had no use for that list when it was made: a data
+    // pack may bring a dimension that has.
+    bool generate_structures = true;
     WorldSpawn spawn;  // as the world was opened with it
     // Where the world's spawn is, if that is a dimension this server leaves out: `spawn` is none then, and the overworld says
     // where it begins. world.json has this one until somebody sets another.
@@ -195,6 +201,20 @@ struct WorldInfo {
     using MapStart = server::MapStart;
     base::File lock_fd = base::kNoFile;          // session.lock: the world's, alone or with others that only read it
     base::File players_lock_fd = base::kNoFile;  // ...and that of `player_dir`, always alone
+
+    // Whether noise makes that dimension: the world's own, that of the nether and the end where it has them, or a data pack's.
+    bool has_terrain(const DimensionRow& row) const {
+        return row.generator == DimensionRow::kWorld ? noise
+               : row.generator == DimensionRow::kOwn ? nether_and_end
+                                                     : row.generator == DimensionRow::kNoise;
+    }
+    // ...and which structures it has, as far as its biomes let them.
+    base::Bits structures_of(const DimensionRow& row) const;
+    // WorldData.isFlatWorld: the overworld's generator is one of layers, whoever says so. What every level says of itself.
+    bool is_flat() const {
+        const DimensionRow::Generator overworld = kDimensions[kOverworldDimension].generator;
+        return overworld == DimensionRow::kWorld ? flat : overworld == DimensionRow::kFlat;
+    }
 
     // A dimension's regions; empty with `dir`.
     std::string chunk_dir(u32 dimension) const {

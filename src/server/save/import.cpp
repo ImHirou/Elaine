@@ -911,6 +911,8 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     if (read_nbt_gz(dir + "/data/minecraft/world_gen_settings.dat", gen_bytes, gen_doc)) {
         // WorldGenSettings.CODEC: the fields of WorldOptions - the seed first - beside the dimensions.
         if (const nbt::Tag seed = gen_doc.root().get("data").get("seed"); seed.numeric()) info.seed = seed.as_long();
+        if (const nbt::Tag any = gen_doc.root().get("data").get("generate_structures"); any.numeric())
+            info.generate_structures = any.as_double() != 0;
         const nbt::Tag generator = gen_doc.root().get("data").get("dimensions").get("minecraft:overworld").get("generator");
         if (generator.type == nbt::kCompound && text(generator.get("type")) == "minecraft:flat") {
             const nbt::Tag settings = generator.get("settings"), layers = settings.get("layers");

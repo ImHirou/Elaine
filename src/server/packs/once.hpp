@@ -20,7 +20,8 @@ struct TrialConfigs;
 
 namespace server::packs {
 
-struct Environment;   // server/packs/environment.hpp
+struct Environment;     // server/packs/environment.hpp
+struct ReadDimensions;  // server/packs/read/dimensions.hpp
 class WrittenSounds;  // server/packs/read/sounds.hpp
 class Generators;     // server/packs/read/generation.hpp
 class CarverRows;     // server/packs/read/carvers.hpp
@@ -42,6 +43,9 @@ struct Once {
     // What clocks, timelines, dimension types and biomes say of the attributes of a place, all there are; null: what the jar's
     // do.
     std::shared_ptr<const Environment> environment;
+    // The dimensions there are, where a pack touches them or their types: what the table is laid of (server/dimensions.hpp), and
+    // what its rows point to. Null: the program's three.
+    std::shared_ptr<const ReadDimensions> dimensions;
     // The tags as the server started with them (null: the jar's), by which all of this was read, and by which the world is
     // generated for as long as it runs (docs/conventions/data-packs.md, "Tags"): a `/reload` that changes one changes the
     // Library's.

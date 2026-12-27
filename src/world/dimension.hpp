@@ -29,6 +29,7 @@
 // never the world.
 #pragma once
 
+#include <bit>
 #include <span>
 #include <string>
 #include <vector>
@@ -53,6 +54,17 @@ inline constexpr bool kCheckDormantSections = false;
 #else
 inline constexpr bool kCheckDormantSections = true;
 #endif
+
+// Whether a dimension of that many blocks from its bottom to its top has chunks here. Chunk is a block of one size: kMaxSections
+// sections and column maps of kHeightmapBits bits, which is what a client reads them by, too (Heightmap: "Mth.ceillog2(
+// level.getHeight() + 1)" bits; ChunkSkyLightSources: "Mth.ceillog2(height + 2)"). Where it begins makes no difference. (Any other
+// waits for docs/data-packs-design.md, W7.)
+inline constexpr i32 kLeastHeight = 256, kMostHeight = static_cast<i32>(kMaxSections) * 16;
+constexpr bool has_chunks_of(i32 height) {
+    return height >= kLeastHeight && height <= kMostHeight && height % 16 == 0 &&
+           std::bit_width(static_cast<u32>(height)) == static_cast<int>(kHeightmapBits) &&
+           std::bit_width(static_cast<u32>(height) + 1) == static_cast<int>(kHeightmapBits);
+}
 
 class Dimension {
   public:

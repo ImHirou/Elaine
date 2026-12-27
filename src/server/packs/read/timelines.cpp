@@ -21,6 +21,7 @@
 #include "server/packs/environment.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/dimensions.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/spawns.hpp"
 #include "server/packs/read/world.hpp"
@@ -229,11 +230,10 @@ bool read_timeline(const Reading& r, const Element& e, std::string& why, Timelin
 }
 
 // DimensionType.DIRECT_CODEC. `row` has what one is that the program knows, or an overworld's.
-bool read_type(const Reading& r, const Element& e, std::string& why, u32 number, const std::vector<TimelineTracks>& timelines,
+bool read_type(const Reading& r, const Element& e, std::string& why, const std::vector<TimelineTracks>& timelines,
                dim::Type& row, sp::MonsterLight& light, int& clock, Environment::Type& out,
                const std::function<void(const std::string&)>& left_out) {
     Record in(r, e, why);
-    const dim::Type was = row;
     row.fixed_time = in.flag_or("has_fixed_time", false);
     row.has_skylight = in.flag("has_skylight"), row.has_ceiling = in.flag("has_ceiling");
     row.dragon_fight = in.flag("has_ender_dragon_fight");
@@ -266,11 +266,8 @@ bool read_type(const Reading& r, const Element& e, std::string& why, u32 number,
     if (row.logical_height > row.height) return in.no("logical_height cannot be higher than height");
     if (row.height % 16 != 0) return in.no("height has to be multiple of 16");
     if (row.min_y % 16 != 0) return in.no("min_y has to be a multiple of 16");
-    // (docs/data-packs-design.md, W7. A type that no dimension is of may be as high as it likes: overworld_caves.)
-    if (std::ranges::count(kDimensions, number, &DimensionRow::type) && (row.min_y != was.min_y || row.height != was.height))
-        return in.no("A dimension that lies from " + std::to_string(row.min_y) + " to " + std::to_string(row.min_y + row.height) +
-                     ": this server has it from " + std::to_string(was.min_y) + " to " + std::to_string(was.min_y + was.height) +
-                     " alone, so far");
+    // (Whether there can be a dimension of it is asked where there is one: read/dimensions.cpp. A type that none is of may be as
+    // high as it likes.)
     usize tracks = 0;
     for (const u32 t : out.timelines) tracks += timelines[t].tracks.size();
     if (tracks > kMostTracks || !r.files.may().keep(4 * out.timelines.size()))
@@ -346,14 +343,8 @@ std::shared_ptr<Environment> read_all(const Reading& r, base::LiveRows* rows) {
         u32 said = 0;
         const u32 at = types.find(e.id);
         there[at] = 1;
-        return read_type(r, e, why, at, out->timelines, type_rows[at], lights[at], clocks[at], out->types[at], log_of(e, said));
+        return read_type(r, e, why, out->timelines, type_rows[at], lights[at], clocks[at], out->types[at], log_of(e, said));
     });
-    // (A dimension there is has one of these: one that a filter has taken is a world that is made of nothing.)
-    for (const DimensionRow& d : kDimensions)
-        if (!there[d.type])
-            r.problems.wrong(kType, "Unbound values in registry ResourceKey[minecraft:root / minecraft:dimension_type]: [" +
-                                        std::string(reg::dimension_type::kNames[d.type]) + "]");
-
     out->biomes.resize(biomes.count());
     bool rows_have_it = true;
     Reading::Buffers buffers;
@@ -437,7 +428,10 @@ void lay_spawns(const Reading& r, Once& out) {
     const usize biomes = all->biomes.size();
     if (spawns.size() != biomes || costs_of.size() != biomes || chances.size() != biomes) return;
     bool any = false;
-    for (const DimensionRow& d : kDimensions) {
+    std::vector<u32> laid;  // (two dimensions may be of one type)
+    for (const DimensionRow& d : dimensions_of(out)) {
+        if (std::ranges::count(laid, d.type)) continue;
+        laid.push_back(d.type);
         Environment::Type& type = all->types[d.type];
         std::vector<const AttributeTrack*> tracks;
         usize times = 1;
