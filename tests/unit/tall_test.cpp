@@ -515,6 +515,20 @@ TEST(TallWorld, WhatNoPacketHoldsIsToldFromTheTop) {
         EXPECT_GT(out.len, 1u << 20);
         EXPECT_LE(out.len, usize{proto::kMaxFrame} + 3);
     }
+    // Of more block entities than are told every tag is left out, and the caller knows of each that it was: of those behind the
+    // last that was told as well.
+    u8 text[9] = {};
+    std::vector<BlockEntityTag> tags(all.size());
+    for (usize i = 0; i < tags.size(); ++i) tags[i].bytes = text, tags[i].len = i % 3 == 0 ? 2 : i % 3 == 1 ? 5 : 9;
+    made->chunk.block_entity_tags = tags.data();
+    base::ByteBuf body;
+    TagCut cut = write_chunk_body(body, made->chunk, usize{proto::kMaxFrame} - 1);
+    Told t;
+    ASSERT_NO_FATAL_FAILURE(read_told(body, 254, t));  // (which finds no tag in it)
+    EXPECT_EQ(t.block_entities, 32768u);
+    EXPECT_TRUE(cut.any());
+    for (const BlockEntityTag& tag : tags) ASSERT_EQ(cut.takes(tag.len), tag.len <= 2);
+    made->chunk.block_entity_tags = nullptr;
     made->chunk.block_entities = nullptr, made->chunk.block_entity_count = 0;
 }
 
