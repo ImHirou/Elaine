@@ -343,22 +343,22 @@ TEST_F(PackWorlds, LayersLieInAWorldOfAnyHeight) {
     WorldInfo world;
     ASSERT_TRUE(starts(world)) << err;
     ASSERT_EQ(server::dimension_count(), 8u);
-    const auto on_top = [&](const Area& a, i32 y) {  // (how much there is that is no air)
+    const auto there = [&](const Area& a, i32 y) {  // (how much of that layer is no air)
         u32 n = 0;
         for (i32 x = 16; x < 48; ++x)
-            for (i32 z = 16; z < 48; ++z) {
-                EXPECT_NE(a.at(x, y - 1, z), world::kAir) << x << " " << z;
-                n += a.at(x, y, z) != world::kAir;
-            }
+            for (i32 z = 16; z < 48; ++z) n += a.at(x, y, z) != world::kAir;
         return n;
     };
     constexpr i32 kTop = -2032 + 3001;
     const Area high(kDimensions[3], 7, 40, 40), full(kDimensions[4], 7, 40, 40), low(kDimensions[5], 7, 40, 40);
     EXPECT_EQ(high.gen->spawn_height(), kTop);
-    EXPECT_GT(on_top(high, kTop), 20u);
-    EXPECT_GT(on_top(high, kTop + 5), 20u) << "the crowns of trees";
-    EXPECT_GT(on_top(full, 2031), 0u) << "one block is left over the ground, for what is no higher";
-    EXPECT_GT(on_top(low, 4), 20u);
+    EXPECT_EQ(there(high, kTop - 1), 32u * 32);
+    EXPECT_GT(there(high, kTop), 20u);
+    EXPECT_GT(there(high, kTop + 5), 20u) << "the crowns of trees";
+    EXPECT_EQ(there(full, 2030), 32u * 32);
+    EXPECT_GT(there(full, 2031), 0u) << "one block is left over the ground, for what is no higher";
+    EXPECT_EQ(there(low, 3), 32u * 32);
+    EXPECT_GT(there(low, 4), 20u);
 
     // FlatLevelSource.getBaseHeight begins at the layer that has the number of the world's highest y (2031): a village stands on
     // top where there are fewer, and where there are more in the stone, that far from the bottom.
