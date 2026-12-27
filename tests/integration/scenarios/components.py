@@ -520,14 +520,15 @@ def components_a_hat_hides_from_zombies(srv: Server):
     """`mob_visibility` of a stack's own, on the head: a zombie eight blocks off does not come for whoever wears a stick that hides him from
     zombies, and does for one that hides him from skeletons - or that he has in his hand and not on his head."""
     a, b, ida, idb = hurt_start(srv)
-    run_command(a, "gamemode creative Alice")
+    a.send("chat_command", mc.mc_str("gamemode creative Alice"))
+    hears(4, a, b)
     run_command(a, "time set midnight")
     run_command(a, "difficulty easy")
 
-    def comes(slot: str, of: str) -> bool:
+    def comes(slot: str, of: str, worn: str = "head") -> bool:
         """Does it raise its arms for Bob within three seconds?"""
         run_command(a, "clear Bob")
-        run_command(a, f"item replace entity Bob {slot} with stick[equippable={{slot:head}},mob_visibility={{targeting_entity_types:{of},visibility:0}}]")
+        run_command(a, f"item replace entity Bob {slot} with stick[equippable={{slot:{worn}}},mob_visibility={{targeting_entity_types:{of},visibility:0}}]")
         zombie = _mob(a, "kZombie", f"summon zombie {SPAWN[0] + 2} {SPAWN[1]} {SPAWN[2] + 8} {{attributes:[{NO_SPEED_ATTRIBUTE}]}}")
         up = False
         for _ in range(60):
@@ -536,7 +537,7 @@ def components_a_hat_hides_from_zombies(srv: Server):
         run_command(a, "kill @e[type=zombie]")
         settle(a, b, ticks=22)
         return up
-    assert not comes("armor.head", "zombie")
+    assert not comes("armor.head", "zombie") and not comes("armor.chest", "zombie", "chest")
     assert comes("armor.head", "skeleton") and comes("weapon.mainhand", "zombie")
 
 
@@ -545,8 +546,9 @@ def components_a_quiet_apple(srv: Server):
     """`use_effects` of a stack's own: who begins to eat an apple is heard by what listens - not with one that says it is quiet, nor with one that
     has no such component; a spear that says nothing is quiet, and one that says so is not."""
     a, put, hit, hold, told = ears_start(srv)
-    run_command(a, "gamemode survival @s")
+    change_mode(a, "gamemode survival @s")
     EVENT = "ItemInteractStart"
+    put((8, -60, 13), "sculk_sensor")                      # (where nothing listens nobody is asked)
 
     def heard(what: str) -> bool:
         a.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
@@ -561,6 +563,17 @@ def components_a_quiet_apple(srv: Server):
     apple = "apple[food={nutrition:1,saturation:1,can_always_eat:true}%s]"
     assert heard(apple % "") and not heard(apple % ",use_effects={interact_vibrations:false}") and not heard(apple % ",!use_effects")
     assert not heard("iron_spear") and heard("iron_spear[use_effects={}]")
+    # ---- bone meal, once it has grown something - and has some left
+    put((9, -60, 10), "farmland")
+
+    def feeds(what: str) -> bool:
+        put((9, -59, 10), "wheat")
+        run_command(a, f"item replace entity @s hotbar.0 with {what}")
+        settle(a)
+        told()
+        hit((9, -59, 10))
+        return "ItemInteractFinish" in [event[0] for event in told()]
+    assert feeds("bone_meal 3") and not feeds("bone_meal 3[use_effects={interact_vibrations:false}]".replace(" 3[", "[") + " 3") and not feeds("bone_meal")
 
 
 @test(gamemode="survival")
@@ -571,6 +584,7 @@ def components_the_arm_goes_as_the_stack_says(srv: Server):
     a, b, ida, idb, pig = fight_start(srv, "stick[attack_animation={type:stab,duration:20}]")
     x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2])
     seq = iter(range(1, 100))
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
 
     def sees(do) -> list:
         settle(a, b, ticks=30)
@@ -587,6 +601,11 @@ def components_the_arm_goes_as_the_stack_says(srv: Server):
         assert sees(do) == [(0, 2, 9)], what
     _bob_gets(a, b, "stone", 1)
     assert sees(lambda: click(b, (x - 2, y - 1, z + 4), 1, seq=next(seq))) == [(0, 1, 6)]
+    # ---- of the last one that is put down nothing is left: the hand goes as an empty one
+    _bob_gets(a, b, "torch[interact_animation={type:stab,duration:20}]", 1)
+    assert sees(lambda: click(b, (x + 2, y - 1, z - 1), 1, seq=next(seq))) == [(0, 2, 20)] and b.slots[37] is None, b.slots[37]
+    run_command(a, f"setblock {x + 2} {y} {z - 2} lever[face=floor]")
+    assert sees(lambda: click(b, (x + 2, y, z - 2), 1, seq=next(seq))) == [(0, 1, 6)]
     # ---- the arm has to rest behind a use
     lost = []
     for first in (None, lambda: click(b, (x - 2, y - 1, z + 5), 1, seq=next(seq))):
@@ -608,6 +627,7 @@ def components_a_stone_is_compost(srv: Server):
     a, b, ida, idb = hurt_start(srv)
     x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
     seq = iter(range(1, 100))
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
 
     def level(what: str, before: int = 0) -> tuple:
         """How full it is once he has put one in, and how many he has left."""
@@ -648,7 +668,7 @@ def components_a_stone_burns(srv: Server):
     # ---- the menu: where a shift-click puts it
     put(at, "air")
     put(at, "furnace")
-    run_command(a, "item replace entity @s hotbar.1 with stone[cooking_fuel={burn_time:40,speed_multiplier:1}] 3")
+    run_command(a, "item replace entity @s hotbar.1 with diamond[cooking_fuel={burn_time:40,speed_multiplier:1}] 3")
     run_command(a, "item replace entity @s hotbar.2 with coal[!cooking_fuel] 3")
     a.send("set_carried_item", struct.pack(">h", 8))
     hit.seq += 1
@@ -657,7 +677,7 @@ def components_a_stone_burns(srv: Server):
     for slot in (31, 32):
         menu_click(a, slot, 0, QUICK_MOVE)
     settle(a)
-    assert a.window["slots"][1][:2] == (I["kStone"], 3), a.window["slots"][:3]
+    assert a.window["slots"][1][:2] == (I["kDiamond"], 3), a.window["slots"][:3]
 
 
 @test()
@@ -692,10 +712,11 @@ def components_an_adventurer_may_where_his_stack_says(srv: Server):
     the way it says and no other; he puts a torch on what it names and on nothing else, empties a bucket over it, and lights TNT with what
     may break it. In survival nobody asks."""
     a, b, ida, idb = hurt_start(srv)
-    a.ignore = {"block_changed_ack", "section_blocks_update", "light_update"}
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
     x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
     seq = iter(range(1, 200))
-    run_command(a, "gamemode adventure Bob")
+    a.send("chat_command", mc.mc_str("gamemode adventure Bob"))
+    hears(4, a, b)
 
     def is_there(block: str, at: tuple) -> bool:
         return said_one(a, "execute if block {} {} {} {}".format(*at, block)) == tr("commands.execute.conditional.pass")
@@ -721,7 +742,7 @@ def components_an_adventurer_may_where_his_stack_says(srv: Server):
         _bob_gets(a, b, what)
         if look:
             run_command(a, f"tp Bob {x + 0.5} {y + 1} {z + 0.5} 0 90")
-            settle(a, b, ticks=2)
+            hears(2, a, b)
             use(b, next(seq), 0.0, 90.0)
         else:
             click(b, (x, y - 1, z), 1, seq=next(seq))
@@ -744,7 +765,8 @@ def components_an_adventurer_may_where_his_stack_says(srv: Server):
         run_command(a, f"setblock {x} {y} {z + 3} air")
     bucket = "water_bucket[can_place_on={blocks:gold_block}]"
     assert puts(bucket, "gold_block", "water", True) and not puts(bucket, "stone", "water", True)
-    run_command(a, "gamemode survival Bob")
+    a.send("chat_command", mc.mc_str("gamemode survival Bob"))
+    hears(4, a, b)
     assert puts("torch", "stone", "torch")
 
 
@@ -755,6 +777,7 @@ def components_a_stick_strips(srv: Server):
     a, b, ida, idb = hurt_start(srv)
     x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
     seq = iter(range(1, 100))
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
 
     def makes(what: str, block: str, into: str) -> tuple:
         run_command(a, f"setblock {x} {y} {z} {block}")
@@ -804,6 +827,8 @@ def components_what_is_eaten_without_end_is_paid_for(srv: Server):
     a, b = srv.client(), srv.client()
     join(a, "Alice")
     join(b, "Bob")
+    a.expect("player_info_update")
+    a.ignore = b.ignore = {"block_changed_ack"}
     for c in (a, b):
         c.send("player_loaded")
     settle(a, b)
@@ -833,3 +858,130 @@ def components_what_is_eaten_without_end_is_paid_for(srv: Server):
     heard, had, ticks = eats("a:" + "z" * 29998, long, 2, 40)
     often = 16 * 90000
     assert (16 << 20) // often <= had <= ((16 << 20) + (128 << 10) * ticks) // often + 2 and heard > 0, (had, heard, ticks)
+
+
+@test(gamemode="survival")
+def components_a_mob_uses_what_its_stack_says(srv: Server):
+    """What a mob holds does what its components say. A zombie with two stones that save has two lives more. A skeleton that draws a bow
+    with `blocks_attacks` is not hurt from before it, and that is heard; it is from behind. The fox that eats a stone has a bowl in its mouth."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    a.send("chat_command", mc.mc_str("gamemode creative Alice"))
+    hears(4, a, b)
+    run_command(a, "time set midnight")
+    run_command(a, "difficulty easy")
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2])
+    health = lambda of: float(plain_text(said_one(a, f"data get entity @e[type={of},limit=1] Health")["with"][-1]).rstrip("f"))
+    holds = "equipment:{mainhand:{id:%s,count:%d,components:{%s}}}"
+    _mob(a, "kZombie", f"summon zombie {x} {y} {z + 9} {{NoAI:1b,{holds % ('stone', 2, 'death_protection:{}')}}}")
+    for _ in range(2):
+        run_command(a, "damage @e[type=zombie,limit=1] 100")
+        assert health("zombie") == 1.0
+        settle(a, b, ticks=22)
+    run_command(a, "damage @e[type=zombie,limit=1] 100")
+    settle(a, b, ticks=24)
+    assert not of_type(a, "kZombie")
+    # ---- the bow
+    bow = 'blocks_attacks:{block_sound:\\"item.shield.block\\"}'.replace("\\", "")
+    skeleton = _mob(a, "kSkeleton", f"summon skeleton {x} {y} {z + 6} {{attributes:[{NO_SPEED_ATTRIBUTE}],{holds % ('bow', 1, bow)}}}")
+    for _ in range(400):
+        if skeleton.data.get(mc.DATA["kLivingEntityFlags"], (0, 0))[1] & 1:
+            break
+        settle(a, b, ticks=1)
+    else:
+        raise AssertionError("it never draws")
+    run_command(a, "tick freeze")
+    heard = len(a.sounds)
+    run_command(a, "damage @e[type=skeleton,limit=1] 5 mob_attack by Bob")
+    assert health("skeleton") == 20.0 and [s[0] for s in a.sounds[heard:]].count(mc.SOUND["kItemShieldBlock"]) == 1, (health("skeleton"), a.sounds[heard:])
+    run_command(a, f"damage @e[type=skeleton,limit=1] 5 mob_attack at {x} {y} {z + 12}")
+    assert health("skeleton") == 15.0
+    run_command(a, "tick unfreeze")
+    run_command(a, "kill @e[type=skeleton]")
+    # ---- the fox
+    _mob(a, "kFox", f"summon fox {x} {y} {z + 9} {{{holds % ('stone', 1, 'food:{nutrition:1,saturation:1},consumable:{consume_seconds:0.05},use_remainder:{id:bowl}')}}}")
+    for _ in range(40):
+        settle(a, b, ticks=30)
+        mouth = plain_text(said_one(a, "data get entity @e[type=fox,limit=1] equipment.mainhand")["with"][-1])
+        if "bowl" in mouth and "stone" not in mouth:
+            return
+    raise AssertionError(mouth)
+
+
+@test(gamemode="survival")
+def components_what_an_adventurer_shoots_and_hatches(srv: Server):
+    """`can_break` of an arrow that an adventurer shot: a burning one lights the TNT it names, any the chorus flower it names, and no other does.
+    `can_place_on` of a spawn egg and of a bucket with a fish."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    seq = iter(range(1, 200))
+    a.send("chat_command", mc.mc_str("gamemode adventure Bob"))
+    hears(4, a, b)
+    run_command(a, "gamerule tnt_explodes true")
+    bob = "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Bob").replace("-", "")))
+
+    def breaks(block: str, names: str) -> bool:
+        run_command(a, f"setblock {x} {y - 1} {z + 4} end_stone")
+        run_command(a, f"setblock {x} {y} {z + 4} {block}")
+        run_command(a, f"summon arrow {x + 0.5} {y + 0.5} {z + 2.2} {{Owner:{bob},Fire:200s,Motion:[0d,0d,1.5d],item:{{id:arrow,count:1,components:{{{names}}}}}}}")
+        settle(a, b, ticks=6)
+        gone = said_one(a, f"execute if block {x} {y} {z + 4} air") == tr("commands.execute.conditional.pass")
+        for kind in ("arrow", "tnt", "item"):
+            run_command(a, f"kill @e[type={kind}]")
+        run_command(a, f"setblock {x} {y} {z + 4} air")
+        return gone
+    assert breaks("tnt", "can_break:{blocks:tnt}") and not breaks("tnt", "can_break:{blocks:stone}") and not breaks("tnt", "")
+    assert breaks("chorus_flower", "can_break:{blocks:chorus_flower}") and not breaks("chorus_flower", "can_break:{blocks:tnt}")
+
+    def hatches(kind: str, what: str, on: str, look: bool = False) -> bool:
+        run_command(a, f"setblock {x} {y - 1} {z} {on}")
+        _bob_gets(a, b, what)
+        if look:
+            run_command(a, f"tp Bob {x + 0.5} {y + 1} {z + 0.5} 0 90")
+            hears(2, a, b)
+            use(b, next(seq), 0.0, 90.0)
+        else:
+            click(b, (x, y - 1, z), 1, seq=next(seq))
+        settle(a, b, ticks=3)
+        there = bool(of_type(a, kind))
+        run_command(a, f"kill @e[type={kind[1:].lower()}]")
+        settle(a, b, ticks=24)
+        run_command(a, f"setblock {x} {y} {z} air")
+        return there
+    for kind, what, look in (("kPig", "pig_spawn_egg", False), ("kCod", "cod_bucket", True)):
+        named = what + "[can_place_on={blocks:gold_block}]"
+        assert hatches(kind, named, "gold_block", look) and not hatches(kind, named, "stone", look) and not hatches(kind, what, "gold_block", look), kind
+
+
+@test(gamemode="survival")
+def components_what_else_takes_them(srv: Server):
+    """`use_remainder` of what is placed as a block, and of what an animal is fed; `brewing_fuel` of what a hopper puts in; a
+    `turtle_helmet` that is worn on the feet gives breath."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    _bob_gets(a, b, "stone[use_remainder={id:bowl}] 2")
+    click(b, (x, y - 1, z), 1, seq=1)
+    settle(a, b)
+    assert b.slots[36][:2] == (I["kStone"], 1) and [s for s in b.slots if s and s[0] == I["kBowl"]] == [plain("kBowl")], b.slots
+    click(b, (x, y - 1, z + 1), 1, seq=2)
+    settle(a, b)
+    assert b.slots[36] == plain("kBowl"), b.slots[36]
+    run_command(a, "clear Bob")
+    pig = _mob(a, "kPig", f"summon pig {x} {y} {z + 2} {{NoAI:1b}}")
+    _bob_gets(a, b, "carrot[use_remainder={id:bowl}]")
+    b.send("interact", mc.interact(pig.id))
+    settle(a, b)
+    assert b.slots[36] == plain("kBowl"), b.slots[36]
+    # ---- through a hopper (a composter is no container of one here yet)
+    stand = (x + 3, y, z + 3)
+    run_command(a, "setblock {} {} {} brewing_stand".format(*stand))
+    run_command(a, "setblock {} {} {} hopper[facing=south]{{Items:[{{Slot:0b,id:stone,count:1,components:{{brewing_fuel:{{uses:3,speed_multiplier:1f}}}}}}]}}".format(stand[0], y, z + 2))
+    settle(a, b, ticks=12)
+    assert stand_fuel(a, stand) == 3
+    # ---- on the feet
+    for slot, breath in (("head", False), ("feet", True)):
+        run_command(a, f"item replace entity Bob armor.feet with turtle_helmet[equippable={{slot:{slot}}}]")
+        settle(a, b, ticks=3)
+        assert (mc.EFFECT["kWaterBreathing"] in b.effects.get(idb, {})) == breath, (slot, b.effects)

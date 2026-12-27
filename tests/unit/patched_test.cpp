@@ -1375,7 +1375,9 @@ TEST(PatchedTool, IsGoneThroughOnce) {
         others.push_back(tool(5000 + i, 1));
         EXPECT_GT(item::tool_to_make(others.back()), 0u);
         EXPECT_EQ(item::mining_speed(others.back(), stone), static_cast<float>(5000 + i));
-        if (i < 63) EXPECT_EQ(item::mining_speed(worn, stone), 4001.0f);
+        if (i < 63) {
+            EXPECT_EQ(item::mining_speed(worn, stone), 4001.0f);
+        }
     }
     EXPECT_EQ(item::tool_to_make(one), 0u) << "it was asked for all along";
     EXPECT_GT(item::tool_to_make(others[0]), 0u) << "and this one was not";
@@ -1397,6 +1399,82 @@ TEST(PatchedTool, IsGoneThroughOnce) {
         item::can_destroy_block(stack("{id:stick,components:{tool:{rules:[],can_destroy_blocks_in_creative:0b}}}"), true));
     EXPECT_TRUE(
         item::can_destroy_block(stack("{id:stick,components:{tool:{rules:[],can_destroy_blocks_in_creative:0b}}}"), false));
+}
+
+// ---------------------------------------------------------------------------- a name twice in a block predicate
+
+// Vanilla puts its sender out: both maps are collected by name, and a second one is an exception.
+TEST(PatchedPredicates, NameNothingTwice) {
+    const Bytes any{0};
+    const auto state = [&](const Bytes& properties) {
+        return kept(comp::kCanBreak, vi(1) + any + Bytes{1} + properties + Bytes{0} + vi(0) + vi(0)).verdict;
+    };
+    const Bytes axis = str("axis") + Bytes{1} + str("x"), ranged = str("axis") + Bytes{0, 0, 0},
+                lit = str("lit") + Bytes{1} + str("true");
+    EXPECT_EQ(state(vi(2) + axis + lit), Verdict::kOk);
+    EXPECT_EQ(state(vi(2) + axis + axis), Verdict::kMalformed);
+    EXPECT_EQ(state(vi(3) + axis + lit + ranged), Verdict::kMalformed);
+    const auto components = [&](const Bytes& all) {
+        return kept(comp::kCanPlaceOn, vi(1) + any + any + any + all + vi(0)).verdict;
+    };
+    const Bytes damage = vi(comp::kDamage) + vi(3), whole = vi(comp::kUnbreakable);
+    EXPECT_EQ(components(vi(2) + damage + whole), Verdict::kOk);
+    EXPECT_EQ(components(vi(2) + damage + damage), Verdict::kMalformed);
+    EXPECT_EQ(components(vi(3) + damage + whole + damage), Verdict::kMalformed);
+    // Each predicate by itself.
+    const Bytes one = any + Bytes{1} + vi(1) + axis + Bytes{0} + vi(1) + damage + vi(0);
+    EXPECT_EQ(kept(comp::kCanBreak, vi(2) + one + one).verdict, Verdict::kOk);
+}
+
+// As whoever clicks goes through them (Game::Tables::names_block).
+TEST(PatchedPredicates, AreGoneThroughOneByOne) {
+    const ItemStack s = stack(
+        "{id:stick,components:{can_break:[{blocks:stone},{blocks:[dirt,sand],state:{axis:x,age:{min:\"2\"},level:{max:\"5\"}}},"
+        "{blocks:\"#logs\",nbt:{a:1b,b:[1,2]},components:{damage:3,unbreakable:{}}},{}]}}");
+    const u32 stone = block_named("minecraft:stone"), sand = block_named("minecraft:sand"),
+              log = block_named("minecraft:oak_log");
+    item::BlockPredicates all(item::patches().find(s.patch(), comp::kCanBreak).value);
+    item::BlockPredicates::One one;
+    ASSERT_TRUE(all.next(one));
+    EXPECT_FALSE(one.any_block);
+    EXPECT_TRUE(one.blocks.has(stone) && !one.blocks.has(sand) && one.properties == 0 && one.nbt.empty());
+    ASSERT_TRUE(all.next(one));
+    EXPECT_TRUE(one.blocks.has(sand) && !one.blocks.has(stone) && one.nbt.empty());
+    ASSERT_EQ(one.properties, 3u);
+    EXPECT_EQ(Bytes(one.state.begin(), one.state.end()).size(), (str("axis") + Bytes{1} + str("x") + str("age") + Bytes{0, 1} +
+                                                                 str("2") + Bytes{0} + str("level") + Bytes{0, 0, 1} + str("5"))
+                                                                    .size());
+    ASSERT_TRUE(all.next(one));
+    EXPECT_TRUE(one.blocks.has(log) && !one.blocks.has(stone) && one.properties == 0);
+    nbt::Doc tag;
+    ASSERT_EQ(tag.parse(one.nbt, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    std::string text;
+    nbt::print_snbt(tag.root(), text);
+    EXPECT_EQ(text, "{a:1b,b:[1,2]}");
+    ASSERT_TRUE(all.next(one));
+    EXPECT_TRUE(one.any_block && one.properties == 0 && one.nbt.empty());
+    EXPECT_FALSE(all.next(one));
+}
+
+// A group's name is told with every use, however many there are in a tick.
+TEST(PatchedCooldown, AGroupHasAShortName) {
+    const auto of = [](usize letters) { return f32(0.01f) + Bytes{1} + str("a:" + std::string(letters, 'b')); };
+    EXPECT_EQ(kept(comp::kUseCooldown, of(200)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kUseCooldown, of(300)).verdict, Verdict::kUnsupported);
+}
+
+// ItemStack.getComponents: "isEmpty() ? DataComponentMap.EMPTY" - a hand whose last one is gone swings as an empty one, though
+// what it was is still written there.
+TEST(PatchedSwing, OfWhatIsUsedUpIsAnEmptyHands) {
+    ItemStack s =
+        stack("{id:torch,components:{interact_animation:{type:stab,duration:100},attack_animation:{type:stab,duration:90}}}");
+    EXPECT_EQ(s.interact_swing().ticks, 100u);
+    EXPECT_EQ(s.attack_swing().ticks, 90u);
+    s.shrink(1);
+    const proto::Swing none = ItemStack().interact_swing(), hits = ItemStack().attack_swing();
+    EXPECT_EQ(s.interact_swing().ticks, none.ticks);
+    EXPECT_EQ(s.interact_swing().type, none.type);
+    EXPECT_EQ(s.attack_swing().ticks, hits.ticks);
 }
 
 }  // namespace

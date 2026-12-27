@@ -121,8 +121,9 @@ struct Game::Tables {
     static float resolved(Game& g, const item::Resolvable& n, proto::BlockPos pos, world::BlockState state, float otherwise);
 
     // ItemStack.canBreakBlockInAdventureMode, canPlaceOnBlockInAdventureMode (`type`: CAN_BREAK, CAN_PLACE_ON): does what the
-    // stack says name the block at `pos`? (No item says so of itself.)
-    static bool names_block(Game& g, const ItemStack& stack, u32 type, proto::BlockPos pos);
+    // stack says name the block at `pos`? (No item says so of itself.) Player `pi`, whose click it is, pays for what is gone
+    // through - or is told no.
+    static bool names_block(Game& g, const ItemStack& stack, u32 type, proto::BlockPos pos, u32 pi = kNone);
 
     // ---- where the game draws
     // Is any of the jar's tables another with the packs this game has?

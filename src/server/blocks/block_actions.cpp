@@ -333,7 +333,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // tool wears (hurtAndBreak: the axe) - but for a creative player. Nothing of a stack on its
         // cooldown: "if (itemStack.isEmpty() || player.getCooldowns().isOnCooldown(itemStack)) return PASS".
         if (used == Used::kPass && !unknown && !held.empty() && !on_cooldown(p, held) &&
-            (LIKELY(p.may_build()) || (!p.spectator() && Tables::names_block(*this, held, item::component::kCanPlaceOn, pos)))) {
+            (LIKELY(p.may_build()) ||
+             (!p.spectator() && Tables::names_block(*this, held, item::component::kCanPlaceOn, pos, pi)))) {
             if (held.info().kind == gen::item_kind::kSpawnEgg) {
                 used = use_spawn_egg(pi, u, held);
                 if (used != Used::kPass) consume(pi, u.hand);
