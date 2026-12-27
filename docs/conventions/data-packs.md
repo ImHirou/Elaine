@@ -214,13 +214,15 @@ without, and the log says so. `vanilla` cannot be switched off: what it holds is
 5. Its next tick of a game that runs begins with `#minecraft:load`, then `#minecraft:tick` (`ServerFunctionManager.tick`, the first thing of `tickChildren`), at
    `getGameLoopSender`: the world's spawn, a gamemaster's rights, nobody told. (A server that nobody is on - `pause-when-empty-seconds` - runs neither, as in vanilla; what its console asks of the packs is done.) What `/schedule` put off runs right behind the overworld's game time (`ServerLevel.tickTime`).
 
-**Lines that wait.** Vanilla stands still while it reads; here everything goes on. So that a line that is typed behind a `/reload` finds what the packs hold then, the
-lines of whoever asked, and every line about packs by whomever (`reload`, `datapack`, `function`, `schedule`), wait in that game until the answer is there, and are run in their order, each as if typed then
+**Lines that wait.** Vanilla stands still while it reads (`MinecraftServer.reloadResources`: "managedBlock(result::isDone)"), and reads packets and the console's lines between two ticks: whatever anybody types behind a
+`/reload` is done with the new packs. Here everything goes on. So the lines of whoever asked, and every line by whomever that is about packs or names something they hold (`about_packs`: `function`, `loot`, `place`...,
+`execute ... run function`, `if predicate`, `[predicate=...]` - **who brings a kind that a line may name enters it there**), wait in that game until the answer is there, and are run in their order, each as if typed then
 (`Packs::waits`). `/stop` waits for nothing, and **a line that is not about packs for two seconds at the most**: a `/ban` does not hang on what somebody has put into a pack. A player has 32 waiting at the most, the
 console a thousand. Who goes to another dimension has its lines with it (`send_along`): they are done there when the hub says that all that was asked before is (`PackRequest::kWait`). Those of a player who has left
 are not done, and the log says so; what still waits when the server stops is done or named as every last line is (`Game::run_last_lines`).
 `/place template` of a large structure that is not in memory waits in the same way, for the worker that reads it (`Packs::reads_first`), and what the same source types behind it waits for the line.
-**Whoever has another way in for typed lines asks `Packs::waits` first.** (What comes by RCON is the console's, and is answered when its line is done: its listener waits with it.)
+**Whoever has another way in for typed lines asks `Packs::waits` first.** What comes by RCON waits for nobody's reload: it is a task in vanilla, and those are done while the server stands still (`BlockableEventLoop.managedBlock`),
+with the packs there were. (Behind a `/reload` of its own a connection sends nothing before that is answered: it has one line at a time.)
 
 `/datapack list` and `create` ask the disk, so they are answered when a worker has looked: a loop or more later. What they return is what was known when they were run. Where nobody is shown the answer (a function that
 runs by itself) `list` returns that and asks nobody.
@@ -273,7 +275,7 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - The games take a new library over one after the other, each between two of its ticks: for a loop a command that reaches into another dimension may find the other's there.
 - A reload tells a client only what is another than it has, today nothing ("What a client is told"). What a player could see of vanilla's: an advancements screen that is open is emptied and filled again, and loses
   the tab that was chosen; here it stays as it is.
-- A line that is typed behind a `/reload` and has nothing to do with packs is done after two seconds at the most, whether they are read or not.
+- A line that is typed behind a `/reload` and has nothing to do with packs is done after two seconds at the most, whether they are read or not; somebody else's at once. (A tag that it names, `#a:b`, is the one there was.)
 - A pack that takes more than there is for a reading is refused ("Limits"); vanilla reads it for as long as that lasts, or dies. No more than 100 000 functions can be put off at a time.
 - `/datapack list`, `create`: above. `vanilla` cannot be disabled.
 - A pack with a mistake in a table, a predicate or a modifier does not keep the server from starting.
