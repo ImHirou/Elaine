@@ -491,7 +491,7 @@ std::string_view pool_name(u32 pool) { return jg::kPools[pool].name; }
 bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 max_depth, Pos at, std::vector<JigsawPart>& out) {
     out.clear();
     Sampler climate_sampler(in.world.noises()), column(in.world.noises());
-    StartClimate climate{climate_sampler, in.world.preset()};
+    StartClimate climate{climate_sampler, in.world.generation()};
     if (in.ground) climate.only = in.biome;
     const StructurePlacements none(in.world, 0);
     StartsBuilder unused;

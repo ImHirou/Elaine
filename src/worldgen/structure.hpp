@@ -52,8 +52,8 @@ base::Bits ported_structures();
 // begins at the leaf the search before found (in vanilla, at whatever its thread searched last:
 // a chunk here begins with none).
 struct StartClimate {
-    Sampler& sampler;                            // begun anew for the chunk
-    const proto::gen::worldgen::Preset& preset;  // the world's: whose functions, and which source of biomes
+    Sampler& sampler;      // begun anew for the chunk
+    const Generation& of;  // the world's: whose functions, and which source of biomes
     i32 last = kNoLeaf;
     // FixedBiomeSource: the one biome of a world that no climate makes (`/place structure` in a flat one).
     i32 only = -1;

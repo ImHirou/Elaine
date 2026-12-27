@@ -372,7 +372,7 @@ TEST(Structure, AStartIsToldTheBiomesVanillaTellsIt) {
     for (u32 s = 0; s < g.scripts.size(); ++s) {
         const Golden::Script& script = g.scripts[s];
         sampler.reset();
-        StartClimate climate{sampler, world.preset()};
+        StartClimate climate{sampler, world.generation()};
         for (u32 k = 0; k < script.questions.size(); ++k) {
             const Golden::Question& q = script.questions[k];
             if (q.kind == 0) {

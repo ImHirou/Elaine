@@ -58,10 +58,11 @@ base::Bits ported_structures() {
 // ---------------------------------------------------------------------------- the climate of a start
 
 u16 StartClimate::biome(i32 qx, i32 qy, i32 qz) {
-    return only >= 0 ? static_cast<u16>(only) : biome_by_value(sampler, preset, qx, qy, qz, last);
+    return only >= 0 ? static_cast<u16>(only) : biome_by_value(sampler, of, qx, qy, qz, last);
 }
 
 bool StartClimate::could_exist_in_column(base::BitView biomes, i32 x, i32 z, i32 min_y, i32 max_y) {
+    const wg::Preset& preset = of.preset;
     const i32 qx = x >> 2, qz = z >> 2, min_qy = min_y >> 2, max_qy = max_y >> 2;
     if (preset.biome_source != wg::BiomeSource::kMultiNoise) {
         // BiomeSource.createResolverForChunk: the resolver itself, a cell at a time.
@@ -80,9 +81,10 @@ bool StartClimate::could_exist_in_column(base::BitView biomes, i32 x, i32 z, i32
     bool could = false;
     for (i32 qy = 0; qy < v.size_y && !could; ++qy) {
         const u32 at = v.index(0, qy, 0);
-        last = climate_search(climate_target(climate[at], climate[size + at], climate[2 * size + at], climate[3 * size + at],
+        last = climate_search(of,
+                              climate_target(climate[at], climate[size + at], climate[2 * size + at], climate[3 * size + at],
                                              climate[4 * size + at], climate[5 * size + at]),
-                              last, preset.climate_root);
+                              last);
         could = biomes.has(climate_biome(last));
     }
     scratch.release(mark);
@@ -186,7 +188,7 @@ ChunkAt StructurePlacements::ring(u32 index, RingSearch& search) const {
     const i32 centre_x = (ring.x * 16 + 8) >> 2, centre_z = (ring.z * 16 + 8) >> 2;
     constexpr i32 kRadius = 112 >> 2;
     search.sampler.reset();  // (createCachingResolver: a context of the search's own)
-    StartClimate climate{search.sampler, world_.preset()};
+    StartClimate climate{search.sampler, world_.generation()};
     LegacyRandom random(ring.fork);
     ChunkAt at = {ring.x, ring.z};
     i32 found = 0;

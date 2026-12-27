@@ -13,7 +13,8 @@
 
 namespace base {
 
-// One whose words lie somewhere else: a member of a table's row, a table of words, a Bits. A number beyond its words is not in it.
+// One whose words lie somewhere else: a member of a table's row, a table of words, a Bits. A number beyond its words is not in
+// it.
 struct BitView {
     const u64* words = nullptr;
     u32 count = 0;  // of words

@@ -152,14 +152,15 @@ TEST(WorldgenWays, TheNearestClimateIsTheTreesOwn) {
         }
     };
     for (const u32 preset : {settings::preset::kOverworld, settings::preset::kNether}) {
-        const u32 root = settings::kPresets[preset].climate_root;
-        ASSERT_TRUE(climate_is_indexed(root));  // (else both of these go by the tree)
+        const Generation of(preset);
+        const u32 root = of.preset.climate_root;
+        ASSERT_TRUE(climate_is_indexed(of));  // (else both of these go by the tree)
         i32 last = kNoLeaf;
         for (u32 i = 0; i < 60000; ++i) {
             ClimateTarget t{{parameter(), parameter(), parameter(), parameter(), parameter(), parameter(), 0}};
             if (preset == settings::preset::kNether) t.v[2] = t.v[3] = t.v[4] = t.v[5] = 0;
             const i32 want = climate_search_tree(t, last, root);
-            ASSERT_EQ(climate_search(t, last, root), want) << "search " << i << " from leaf " << last;
+            ASSERT_EQ(climate_search(of, t, last), want) << "search " << i << " from leaf " << last;
             last = random() % 16 ? want : kNoLeaf;  // (what was found before stays where two are as near)
         }
     }
@@ -174,7 +175,7 @@ TEST(WorldgenWays, TheBiomeOfABlockIsThatOfTheNearestCell) {
     u32 several = 0;
     for (u32 round = 0; round < 12; ++round) {
         const i32 cx = between(random, -3000, 3000), cz = between(random, -3000, 3000);
-        fill_biome_grid(climate, world.preset(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
+        fill_biome_grid(climate, world.generation(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
         const ZoomedBiomes zoomed(grid, world.zoom_seed());
         for (u32 i = 0; i < 6000; ++i) {
             const i32 x = cx * 16 + between(random, 0, 15), z = cz * 16 + between(random, 0, 15);
@@ -200,8 +201,8 @@ TEST(WorldgenWays, ACarversBiomeIsTheSearchesAlsoWhereTwoAreAsNear) {
     u32 columns = 0, hang_on_the_last = 0;
     for (u32 round = 0; round < 6000 && hang_on_the_last < 40; ++round) {
         climate.reset();
-        fill_biome_grid(climate, world.preset(), between(random, -9000, 9000), between(random, -9000, 9000), world.level_min_y(),
-                        world.level_sections(), grid, own.data());
+        fill_biome_grid(climate, world.generation(), between(random, -9000, 9000), between(random, -9000, 9000),
+                        world.level_min_y(), world.level_sections(), grid, own.data());
         for (i32 column = 0; column < kW * kW; ++column) {
             if (grid.sure[column]) continue;
             ++columns;
@@ -213,7 +214,7 @@ TEST(WorldgenWays, ACarversBiomeIsTheSearchesAlsoWhereTwoAreAsNear) {
             i32 first = -1;
             for (const auto& [bx, bz] : {std::pair{x - 1, z}, {x + 1, z}, {x, z - 1}, {x, z + 1}}) {
                 if (bx < 0 || bz < 0 || bx >= kW || bz >= kW) continue;
-                CarverBiomes by_search{by_value, world.preset()}, by_grid{by_value, world.preset(), kNoLeaf, &grid};
+                CarverBiomes by_search{by_value, world.generation()}, by_grid{by_value, world.generation(), kNoLeaf, &grid};
                 std::vector<QuartCell> asked;
                 const auto height = [&] { return between(random, 0, grid.height - 1); };
                 for (i32 i = between(random, 0, 5); i > 0; --i)
@@ -613,7 +614,7 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
             const i32 cx = between(random, -4000, 4000), cz = between(random, -4000, 4000);
             climate.reset();
             BiomeColumns columns;
-            columns.begin(climate, world.preset(), cx, cz, 1, world.level_min_y(), world.level_sections());
+            columns.begin(climate, world.generation(), cx, cz, 1, world.level_min_y(), world.level_sections());
             BiomeGrid grid;
             columns.grid(climate, cx, cz, grid, own.data());
             bool fresh = false;
@@ -638,7 +639,9 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
         }
         u32 biomes = 0;
         seen.each([&](u32) { ++biomes; });
-        EXPECT_GE(biomes, preset == settings::preset::kOverworld ? 45u : preset == settings::preset::kNether ? 5u : 4u)
+        EXPECT_GE(biomes, preset == settings::preset::kOverworld ? 45u
+                          : preset == settings::preset::kNether  ? 5u
+                                                                 : 4u)
             << tested << " chunks";
     }
 }
@@ -657,7 +660,7 @@ TEST(WorldgenWays, WithoutCellsAChunkIsMadeBlockByBlock) {
     for (u32 round = 0; round < 6; ++round) {
         const i32 cx = between(random, -4000, 4000), cz = between(random, -4000, 4000);
         climate.reset();
-        fill_biome_grid(climate, world.preset(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
+        fill_biome_grid(climate, world.generation(), cx, cz, world.level_min_y(), world.level_sections(), grid, own.data());
         {
             fallen_back->begin(world, cx, cz);
             NoiseChunk chunk(world, sampler, cx, cz);

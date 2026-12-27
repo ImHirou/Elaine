@@ -3,6 +3,7 @@
 
 #include <immintrin.h>
 
+#include <atomic>
 #include <bit>
 #include <memory>
 
@@ -20,12 +21,19 @@ Sampler& reset(Sampler& s) {
     return s;
 }
 
+u64 next_number() {
+    static constinit std::atomic<u64> made{0};  // (whichever thread makes a world)
+    return made.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 }  // namespace
 
 NoiseWorld::NoiseWorld(i64 seed, u32 preset)
     : seed_(seed),
       zoom_seed_(obfuscate_seed(seed)),
-      preset_(&wg::kPresets[preset]),
+      number_(next_number()),
+      generation_(std::make_shared<const Generation>(preset)),
+      preset_(&generation_->preset),
       noises_(seed, preset),
       cells_(*preset_, noises_) {
     one_climate_ = preset_->biome_source == wg::BiomeSource::kMultiNoise;
@@ -417,18 +425,15 @@ void iterate_column(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, F&&
     const CellPlans& plans = world.cells();
     if (UNLIKELY(!plans.whole)) return iterate_every_density(world, sampler, x, z, block);
     struct Standing {
-        const NoiseWorld* world = nullptr;
-        i64 seed = 0;  // (...and which it is: once it is gone another may be given its address)
-        u32 preset = 0;
+        u64 world = 0;  // NoiseWorld::number
         TerrainArea area;
     };
     thread_local std::unique_ptr<Standing> standing;
     if (!standing) standing = std::make_unique<Standing>();
     Standing& s = *standing;
     const i32 cx = x >> 4, cz = z >> 4;
-    if (s.world != &world || s.seed != world.seed() || s.preset != world.preset_id() || s.area.chunk_x != cx ||
-        s.area.chunk_z != cz) {
-        s.world = &world, s.seed = world.seed(), s.preset = world.preset_id();
+    if (s.world != world.number() || s.area.chunk_x != cx || s.area.chunk_z != cz) {
+        s.world = world.number();
         s.area.begin(world, sampler, cx, cz, 1);
     }
     Aquifer aquifer(sampler, world, Volume{1, world.height(), 1, x, world.min_y(), z}, s.area.aquifers);

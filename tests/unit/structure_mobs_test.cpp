@@ -412,7 +412,7 @@ TEST(StructureMobs, ACamelIsTameSinceItWasPutThere) {
 TEST(StructureMobs, WhoWasPutThereBeforeIsFinalizedAsTheChunkIsRead) {
     const NoiseWorld noise{1};
     Sampler sampler(noise.noises());
-    StartClimate climate{sampler, noise.preset()};
+    StartClimate climate{sampler, noise.generation()};
     const auto begun = [&] { return noise.random(proto::gen::worldgen::random_name::kWorldgenRegionRandom).at(kX, 0, kZ); };
     WorldRandom random = begun(), source = begun();
     base::ByteBuf out;

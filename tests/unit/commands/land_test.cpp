@@ -200,7 +200,7 @@ TEST(LocateBiome, IsTheFirstOfTheSpiralThatHasIt) {
         while (!there && spiral.next()) {
             for (const i32 y : {70, 134, 6, 198, -58, 262}) {
                 const i32 bx = 100 + spiral.x * 32, bz = -300 + spiral.z * 32;
-                if (worldgen::biome_by_value(sampler, generator.world().preset(), bx >> 2, y >> 2, bz >> 2, last) != s.biome)
+                if (worldgen::biome_by_value(sampler, generator.world().generation(), bx >> 2, y >> 2, bz >> 2, last) != s.biome)
                     continue;
                 EXPECT_EQ((std::vector<i32>{s.at[0], s.at[1], s.at[2]}), (std::vector<i32>{bx, y, bz})) << biome;
                 there = true;

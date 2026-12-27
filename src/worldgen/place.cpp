@@ -21,7 +21,7 @@ u32 find_pool(std::string_view name) {
 
 bool start_anywhere(const PlaceWorld& in, u32 structure, i32 cx, i32 cz, OwnStart& out) {
     Sampler climate_sampler(in.world.noises()), column(in.world.noises());
-    StartClimate climate{climate_sampler, in.world.preset()};
+    StartClimate climate{climate_sampler, in.world.generation()};
     if (in.ground) climate.only = in.biome;
     const StructurePlacements none(in.world, 0);
     StartsBuilder made;

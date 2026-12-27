@@ -18,6 +18,7 @@
 
 #include "base/bits.hpp"
 #include "worldgen/density.hpp"
+#include "worldgen/generation.hpp"
 
 namespace worldgen {
 
@@ -46,14 +47,14 @@ ALWAYS_INLINE ClimateTarget climate_target(float temperature, float humidity, fl
 inline constexpr i32 kNoLeaf = -1;
 
 // Climate.RTree.search: the leaf nearest to `target`. `last` is the leaf the search before
-// found (kNoLeaf: there was none): it stays unless another is strictly nearer. `root`: the tree -
-// a multi-noise preset's `climate_root` (the overworld's by default). Found without the tree (ClimateIndex, climate.cpp).
-i32 climate_search(const ClimateTarget& target, i32 last, u32 root = 0);
+// found (kNoLeaf: there was none): it stays unless another is strictly nearer. `of`: a multi-noise preset's, whose tree
+// it is (Preset::climate_root). Found without the tree (ClimateIndex, climate.cpp).
+i32 climate_search(const Generation& of, const ClimateTarget& target, i32 last);
 // The same by the tree, node by node as vanilla goes through it: what the other is held to.
-i32 climate_search_tree(const ClimateTarget& target, i32 last, u32 root = 0);
-// Whether climate_search has an index to go by: the boxes of the tree at `root` are of the kind it is made for (climate.cpp), as
-// those of every preset are. Where they are not it goes by the tree.
-bool climate_is_indexed(u32 root);
+i32 climate_search_tree(const ClimateTarget& target, i32 last, u32 root);
+// Whether climate_search has an index to go by: the boxes of the preset's tree are of the kind it is made for (climate.cpp), as
+// those of every preset of the jar's are. Where they are not it goes by the tree.
+bool climate_is_indexed(const Generation& of);
 // The biome a leaf gives: its network id in worldgen/biome.
 u16 climate_biome(i32 leaf);
 
@@ -66,13 +67,13 @@ u16 climate_biome(i32 leaf);
 // first such cell, whatever its thread searched last.
 // A preset whose source is the end's (TheEndBiomeSource) has no tree: a cell's biome is a function
 // of the cell, and nothing is ever tied.
-void fill_biomes(Sampler& sampler, const proto::gen::worldgen::Preset& preset, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections,
-                 u16* out, u8* tied = nullptr);
+void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, u16* out,
+                 u8* tied = nullptr);
 
 // BiomeSource.getNoiseBiome through a Climate.Sampler, a cell by value: a multi-noise source's - the
 // six functions at the cell's block, each by itself, and the tree searched from `last`, which
 // becomes the leaf found - or the end's.
-u16 biome_by_value(Sampler& sampler, const proto::gen::worldgen::Preset& preset, i32 qx, i32 qy, i32 qz, i32& last);
+u16 biome_by_value(Sampler& sampler, const Generation& of, i32 qx, i32 qy, i32 qz, i32& last);
 
 // The biomes a chunk's terrain is made by: the chunk's own cells and one ring of the cells of the
 // chunks around it - what vanilla reads of its neighbours through a WorldGenRegion. The biome of
@@ -102,8 +103,7 @@ class BiomeColumns {
     static constexpr i32 kMostChunks = 4;  // a side
 
     // The chunks (chunk_x, chunk_z) .. `chunks` a side. `sampler` is a context of the climate's own, begun anew.
-    void begin(Sampler& sampler, const proto::gen::worldgen::Preset& preset, i32 chunk_x, i32 chunk_z, i32 chunks, i32 min_y,
-               u32 sections);
+    void begin(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 chunks, i32 min_y, u32 sections);
     // The grid of one of the chunks, and - as fill_biomes - the chunk's own cells into `own`. A neighbour's cell is what the
     // neighbour's own filling makes of it: where two biomes are equally near there, the neighbour is filled as it would be,
     // for its answer depends on the cell before.
@@ -112,15 +112,15 @@ class BiomeColumns {
   private:
     static constexpr i32 kWidth = kMostChunks * 4 + 2;
 
-    const proto::gen::worldgen::Preset* preset_ = nullptr;
+    const Generation* of_ = nullptr;
     i32 qx0_ = 0, qz0_ = 0, width_ = 0, min_y_ = 0, height_ = 0;  // the first column, the columns a side; the cells of one
     u16 cells_[kWidth * kWidth * 96];                             // by (x * width + z) * height + y
     bool unsure_[kWidth * kWidth];  // a column in which another biome is somewhere exactly as near as the one it has here
 };
 
 // The grid of a chunk that stands alone.
-void fill_biome_grid(Sampler& sampler, const proto::gen::worldgen::Preset& preset, i32 chunk_x, i32 chunk_z, i32 min_y,
-                     u32 sections, BiomeGrid& grid, u16* own);
+void fill_biome_grid(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, BiomeGrid& grid,
+                     u16* own);
 
 // BiomeManager.getBiome: the cell whose biome a block has. `zoom_seed` is the world's seed as
 // clients are told it (obfuscate_seed) - a client zooms the same way.
@@ -182,7 +182,7 @@ void spawn_origin(Sampler& sampler, i32& x, i32& z);
 // were left out until then are gone through after all.
 struct CarverBiomes {
     Sampler& climate;
-    const proto::gen::worldgen::Preset& preset;
+    const Generation& of;
     i32 last = kNoLeaf;
     const BiomeGrid* grid = nullptr;
     std::vector<QuartCell> left_out = {};

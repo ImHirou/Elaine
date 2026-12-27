@@ -727,39 +727,30 @@ bool should_snow(Region& region, u16 biome, i32 x, i32 y, i32 z) {
 
 }  // namespace
 
-namespace {
-
 // The noises of the state providers that go by one (NoiseBasedStateProvider): made of a fixed seed, so
 // the same in every world - laid out once as the layers they are.
-const Noise& provider_noise(u32 first, u32 count) {
-    static const std::vector<Layer> layers = [] {
-        std::vector<Layer> made(std::size(ft::kProviderLayers));
-        for (usize i = 0; i < made.size(); ++i) {
+struct FlowerNoises {
+    std::vector<Layer> layers;  // by ft::kProviderLayers
+
+    FlowerNoises() : layers(std::size(ft::kProviderLayers)) {
+        for (usize i = 0; i < layers.size(); ++i) {
             const ft::ProviderLayer& from = ft::kProviderLayers[i];
-            made[i].noise.offset_x = from.offsets[0];
-            made[i].noise.offset_y = from.offsets[1];
-            made[i].noise.offset_z = from.offsets[2];
-            made[i].noise.fudge_y_scale = 0.0;
-            std::copy(std::begin(from.perms), std::end(from.perms), made[i].noise.perms);
-            made[i].noise.pair_up();
-            made[i].frequency = from.frequency;
-            made[i].amplitude = from.amplitude;
+            Layer& made = layers[i];
+            made.noise.offset_x = from.offsets[0];
+            made.noise.offset_y = from.offsets[1];
+            made.noise.offset_z = from.offsets[2];
+            made.noise.fudge_y_scale = 0.0;
+            std::copy(std::begin(from.perms), std::end(from.perms), made.noise.perms);
+            made.noise.pair_up();
+            made.frequency = from.frequency;
+            made.amplitude = from.amplitude;
         }
-        return made;
-    }();
-    static const std::vector<Noise> noises = [] {
-        // (One for every run of layers that a provider names.)
-        std::vector<Noise> made;
-        for (const ft::NoiseProvider& p : ft::kNoiseProviders) {
-            made.push_back({layers.data() + p.noise, p.layers, false});
-            made.push_back({layers.data() + p.slow, p.slow_layers, false});
-        }
-        return made;
-    }();
-    for (const Noise& n : noises)
-        if (n.layers == layers.data() + first && n.count == count) return n;
-    return noises[0];
-}
+    }
+    Noise of(u32 first, u32 count) const { return {&layers[first], count, false}; }
+};
+std::shared_ptr<const FlowerNoises> make_flower_noises() { return std::make_shared<const FlowerNoises>(); }
+
+namespace {
 
 // NoiseProvider.getRandomState(states, noiseValue): which of so many states a noise value picks.
 u32 by_noise(float noise_value, u32 count) {
@@ -780,7 +771,8 @@ double clamped_map(double value, double from_min, double from_max, double to_min
 
 // NoiseProvider, NoiseThresholdProvider, DualNoiseProvider: the flowers of a field go by where they are.
 u16 Decorator::noise_state(const ft::NoiseProvider& p, FeatureRandom& random, Pos at) {
-    const Noise& noise = provider_noise(p.noise, p.layers);
+    const FlowerNoises& flowers = *region_.world().generation().flowers;
+    const Noise noise = flowers.of(p.noise, p.layers);
     const double scale = static_cast<double>(p.scale);
     // NoiseBasedStateProvider.getNoiseValue
     const float value =
@@ -796,7 +788,7 @@ u16 Decorator::noise_state(const ft::NoiseProvider& p, FeatureRandom& random, Po
         }
         case ft::NoiseKind::kDualNoise: {
             // A slower noise says how many kinds grow here, and which: each from a place of its own on it.
-            const Noise& slow = provider_noise(p.slow, p.slow_layers);
+            const Noise slow = flowers.of(p.slow, p.slow_layers);
             const auto slow_value = [&](i32 x, i32 y, i32 z) {
                 return slow.get(static_cast<double>(static_cast<float>(x) * p.slow_scale),
                                 static_cast<double>(static_cast<float>(y) * p.slow_scale),

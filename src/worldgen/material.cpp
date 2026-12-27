@@ -155,15 +155,6 @@ struct Rules {
             if (!levelled) find_still(preset, b);
         }
     }
-    // The rules are the jar's: one of each preset for all the worlds there are.
-    static const Rules& of(const NoiseWorld& world) {
-        static const std::vector<Rules> all = [] {
-            std::vector<Rules> made;
-            for (const wg::Preset& preset : wg::kPresets) made.emplace_back(preset);
-            return made;
-        }();
-        return all[world.preset_id()];
-    }
 
   private:
     enum class Known : u8 { kNo, kYes, kOpen };
@@ -289,6 +280,17 @@ struct Rules {
         return static_cast<u16>(rules.size() - 1);
     }
 };
+
+}  // namespace
+
+struct SurfaceRules : Rules {
+    using Rules::Rules;
+};
+std::shared_ptr<const SurfaceRules> make_surface_rules(const wg::Preset& preset) {
+    return std::make_shared<const SurfaceRules>(preset);
+}
+
+namespace {
 
 // ---- the ore veins
 
@@ -881,7 +883,7 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     // (Veins go by cells. Of a preset whose functions there are no cells for they are sampled as vanilla does it, over the
     // whole chunk - which is not what a block sampled by itself has: a step up its column is added again for every block.)
     if (UNLIKELY(!world.cells().whole)) return build_surface_by_blocks(world, chunk, grid, terrain);
-    const Rules& rules = Rules::of(world);
+    const Rules& rules = *world.generation().surface;
     const i32 min_y = terrain.min_y, min_x = terrain.chunk_x * 16, min_z = terrain.chunk_z * 16;
     const bool pillars = grid.has(sf::kErodedBadlands), icebergs = grid.has(sf::kFrozenOcean) || grid.has(sf::kDeepFrozenOcean);
     // (The end is of one stone, and has it already.)
@@ -1037,7 +1039,7 @@ i32 surface_depth(const NoiseWorld& world, i32 x, i32 z) {
 }  // namespace
 
 void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& grid, Terrain& terrain) {
-    const Rules& rules = Rules::of(world);
+    const Rules& rules = *world.generation().surface;
     const Rule& rule = rules.rules[rules.whole];
     Sampler& sampler = chunk.sampler();
     SampledVeins veins{chunk.volume()};
@@ -1098,7 +1100,7 @@ void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const B
 
 bool top_material(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const Terrain& terrain, i32 x, i32 y, i32 z,
                   bool under_fluid, u16& out) {
-    const Rules& rules = Rules::of(world);
+    const Rules& rules = *world.generation().surface;
     Context context(world, rules, chunk.sampler(), nullptr, nullptr, &biomes);
     // (Of a chunk whose surface was built they are what its columns were found to have.)
     const SurfaceLevels& levels = chunk.levels();
