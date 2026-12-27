@@ -4,9 +4,12 @@
 
 #include <utility>
 
+#include "base/clock.hpp"
 #include "base/log.hpp"
+#include "base/platform.hpp"
 #include "proto/entity_codec.hpp"
 #include "server/custom_bars.hpp"
+#include "server/dimensions.hpp"
 #include "server/items/loot_level.hpp"
 #include "server/records/scores.hpp"
 
@@ -22,7 +25,7 @@ Text tr(std::string_view key) { return Text::translatable(key); }
 
 // Commands.performCommand: the line read as this source may, then carried out - or what is wrong with it said, and where. Where
 // it goes on in another dimension that one stands still for it, and all of it is done when this returns (server/floor.hpp).
-Outcome Game::run_command(const cmd::Source& source, std::string_view line, bool wanted) {
+Outcome Game::run_command(const cmd::Source& source, std::string_view line, bool wanted, ReadLine* beside) {
     // What a command has others hear and see is not counted against the player whose packet it came with (may_be_loud), be it
     // typed or on a sign. What is counted is how often one is run: a line by detect_spam, a click by use_sign.
     const u32 acting = std::exchange(acting_, kNone);
@@ -30,7 +33,7 @@ Outcome Game::run_command(const cmd::Source& source, std::string_view line, bool
     Outcome came;
     {
         const InOneGo whole(*this);
-        came = run_->line(source, line, wanted);
+        came = run_->line(source, line, wanted, beside);
     }
     acting_ = ents_.resolve(who);  // (another row perhaps, or none: a command may take players out)
     return came;
@@ -44,7 +47,10 @@ Outcome Game::do_command(const cmd::Source& source, std::string_view words, u8 l
     if (!line) return unreadable(source, words, why), Outcome{};
     const InOneGo whole(*this);
     const Tables::Line pays(*this, &source);
-    return carry_out(*line, source, forked, false);
+    Fault fault;
+    const Outcome came = carry_out(*line, source, forked, false, fault);
+    if (fault) command_failure(source, *fault);
+    return came;
 }
 
 // Commands.finishParsing: what is wrong with a line, and the line up to there.
@@ -53,9 +59,10 @@ void Game::unreadable(const cmd::Source& source, std::string_view words, const c
     if (why.cursor >= 0) command_failure(source, cmd::error_context(words, why.cursor));
 }
 
-Outcome Game::Run::line(const cmd::Source& source, std::string_view words, bool wanted) {
+// (`words`, and what is beside them, are looked at before anything is run: a command block may take itself away.)
+Outcome Game::Run::line(const cmd::Source& source, std::string_view words, bool wanted, ReadLine* beside) {
     cmd::Error why;
-    KeptLines::Line read = lines.read(words, source.level, why);
+    KeptLines::Line read = lines.read(words, source.level, why, beside);
     if (!read) return g.unreadable(source, words, why), Outcome{};
     if (UNLIKELY(begun != nullptr)) return begun->push_back({source, std::string(words)}), Outcome{};
     Outcome came;
@@ -76,7 +83,7 @@ Outcome Game::Run::line(const cmd::Source& source, std::string_view words, bool 
 }
 void Game::Run::begin(Begun&& what) {
     if (UNLIKELY(begun != nullptr)) return begun->push_back(std::move(what));
-    if (!what.function) return line(what.source, what.what, false), void();
+    if (!what.function) return line(what.source, what.what, false, nullptr), void();
     // (By its name, which is the same in every game.)
     if (const packs::Function* const f = g.library_->function(what.what))
         call(static_cast<u32>(f - g.library_->functions.data()), what.source);
@@ -84,8 +91,39 @@ void Game::Run::begin(Begun&& what) {
 
 void Game::Run::go() {
     running = true;
+    worked_ = 0, began_ns_ = 0, told_of_ = false;
     queue.run(g.max_command_sequence_length_, g.max_command_forks_);
     running = false;
+    fault.reset();
+    // (Whatever a run has kept is somebody's who waits for it to be let go: an answer by RCON goes out with the last source of
+    // its line.)
+    DCHECK(queue.holds_nothing());
+    empty_all();
+    // (One in ten thousand has taken that much, and was no moment: the machine has it back.)
+    if (UNLIKELY(queue.let_go() > usize{32} << 20)) base::give_memory_back();
+}
+void Game::Run::empty_all() {
+    constexpr usize kKept = usize{256} << 10;
+    run::empty(next_, kKept), run::empty(found_, kKept), run::empty(slots_, kKept), run::empty(answers_, kKept);
+    run::empty(counts_, kKept), run::empty(name_ends_, kKept);
+    if (UNLIKELY(names_.capacity() > kKept)) names_ = {};
+}
+
+void Game::Run::stopped() {
+    const std::string_view what = queue.at();
+    LOG_WARN("the server stops, and this is not carried out to its end: %.*s", static_cast<int>(what.size()), what.data());
+}
+// (From the first look on: what a run did before that is no time.)
+void Game::Run::look_at_the_clock() {
+    worked_ = 0;
+    const u64 now = base::now_ns();
+    if (began_ns_ == 0) began_ns_ = now;
+    if (told_of_ || now - began_ns_ < 10 * base::kNsPerSec) return;
+    told_of_ = true;
+    const std::string_view what = queue.at();
+    LOG_WARN("%.*s has held the tick of %.*s for ten seconds, and goes on: max_command_sequence_length is %d",
+             static_cast<int>(what.size()), what.data(), static_cast<int>(kDimensions[g.dimension_].name.size()),
+             kDimensions[g.dimension_].name.data(), g.max_command_sequence_length_);
 }
 void Game::Run::broke(std::string_view what) {
     if (!running) return;  // (the command of another game's run, or none: it has failed, and that is all)
@@ -111,7 +149,8 @@ run::Came Game::Run::command(const KeptLines::Line& line, const cmd::Source& sou
     if (UNLIKELY(line->in_turn) && g.waits_its_turn(*line, source)) return {};
     // (Of a line for many sources each has as much, so far: docs/conventions/mining-and-loot.md would have it one purse a line.)
     const Tables::Line pays(g, &source);
-    const Outcome came = g.carry_out(*line, source, forked, wanted);
+    const Outcome came = g.carry_out(*line, source, forked, wanted, fault);
+    if (UNLIKELY(came.success && fault)) say_wrong(source);  // (done in one dimension, and in another not)
     return {came.success, came.result};
 }
 
@@ -119,8 +158,7 @@ run::Came Game::Run::command(const KeptLines::Line& line, const cmd::Source& sou
 
 void Game::Run::report(Write& w, const cmd::Source& source, const KeptLines::Body& function) {
     w.kind = Write::kSays;
-    w.source = source;
-    w.function = function;
+    w.says = std::make_unique<Write::Says>(source, function);
 }
 
 void Game::Run::write(Write& w, bool success, i32 result) {
@@ -133,7 +171,7 @@ void Game::Run::write(Write& w, bool success, i32 result) {
             break;
         }
         case Write::kSays:  // (whatever it returned, a failure too: of that it says nought)
-            g.command_success(w.source, tr("commands.function.result").arg(w.function->id()).arg(result), true);
+            g.command_success(w.says->source, tr("commands.function.result").arg(w.says->function->id()).arg(result), true);
             break;
         case Write::kScores: store_scores(w, w.result ? result : success ? 1 : 0); break;
         case Write::kBar: {  // CustomBossEvent.setValue, setMax. (One that is gone by now is in vanilla's hand, and nobody's.)
@@ -182,7 +220,9 @@ void Game::Run::store_scores(const Write& w, i32 value) {
 // ExecuteCommand.storeData, of what the target has now: "path.set(data, constructor.apply(value))".
 void Game::Run::store_there(Game& g, DataThere& there) {
     const Write& w = *there.write;
-    DataTarget target = w.target;
+    DataTarget target;
+    target.kind = w.of, target.pos = w.pos, target.slot = w.slot;
+    if (target.kind == DataTarget::kStorage) target.storage = w.words;
     if (target.kind == DataTarget::kEntity) {
         const u32 row = g.ents_.by_slot(target.slot),
                   now = row != kNone && g.ents_.uuid[row] == w.who ? row : g.entity_with(w.who);

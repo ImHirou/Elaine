@@ -361,7 +361,7 @@ void Game::fill_loot(std::string_view name, i64 seed, const loot::Params& given,
             begun = held->peek_sequence(name);
         }
     }
-    struct Run {
+    struct Filling {
         worldgen::LegacyRandom legacy;
         worldgen::XoroshiroRandom sequence;
         bool by_sequence;
@@ -376,23 +376,23 @@ void Game::fill_loot(std::string_view name, i64 seed, const loot::Params& given,
                       &run,
                       [](void*, i32) { return world::kAir; },
                       [](void* user) {
-                          Run& r = *static_cast<Run*>(user);
+                          Filling& r = *static_cast<Filling*>(user);
                           return r.by_sequence ? r.sequence.next_float() : r.legacy.next_float();
                       },
                       [](void* user, u32 bound) {
-                          Run& r = *static_cast<Run*>(user);
+                          Filling& r = *static_cast<Filling*>(user);
                           const i32 b = static_cast<i32>(bound);
                           return static_cast<u32>(r.by_sequence ? r.sequence.next_int(b) : r.legacy.next_int(b));
                       }};
     ctx.next_bool = [](void* user) {
-        Run& r = *static_cast<Run*>(user);
+        Filling& r = *static_cast<Filling*>(user);
         return r.by_sequence ? r.sequence.next_boolean() : r.legacy.next_boolean();
     };
     ctx.biome = biome_at(floor_int(given.origin[0]), floor_int(given.origin[1]), floor_int(given.origin[2]));
     // ExplorationMapFunction: the place its map leads to was found before the table is run (and a dry
     // run only says that it will be asked for).
     ctx.make_map = [](void* user, u32 map, const ItemStack& stack) {
-        Run& r = *static_cast<Run*>(user);
+        Filling& r = *static_cast<Filling*>(user);
         const u32 asked = r.maps++;
         if (r.dry) {
             r.dry->push_back(map);
@@ -1500,6 +1500,16 @@ void Game::block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1, u32 of) {
         if (e.x == x && e.y == y && e.z == z && e.b0 == b0 && e.b1 == b1 && e.block == block) return;
     }
     block_events_.push_back({x, y, z, b0, b1, block});
+}
+
+void Game::clear_block_events(const i32 lo[3], const i32 hi[3]) {
+    const auto from = block_events_.begin() + static_cast<std::ptrdiff_t>(block_events_run_);
+    block_events_.erase(std::remove_if(from, block_events_.end(),
+                                       [&](const BlockEventData& e) {
+                                           return e.x >= lo[0] && e.x <= hi[0] && e.y >= lo[1] && e.y <= hi[1] && e.z >= lo[2] &&
+                                                  e.z <= hi[2];
+                                       }),
+                        block_events_.end());
 }
 
 // ServerLevel.runBlockEvents: each event, in the order it was asked for - one that an event asks for while it

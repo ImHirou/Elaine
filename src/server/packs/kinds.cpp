@@ -26,7 +26,7 @@ constexpr Kind kKinds[] = {
     {"slot_source", kJson, When::kReload, true},
     {"advancement", kJson, When::kReload, false},
     {"recipe", kJson, When::kReload, false},
-    {"structure", ".nbt", When::kReload, false},
+    {"structure", ".nbt", When::kReload, true},  // (listed: each is read when it is first asked for)
     // RegistryDataLoader.WORLD_REGISTRIES, in its order
     {"dimension_type", kJson, When::kOnce, false},
     {"worldgen/biome", kJson, When::kOnce, false},

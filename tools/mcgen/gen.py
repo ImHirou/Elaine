@@ -111,50 +111,6 @@ from mcgen import ROOT, die, javap, jar_for, vdir, version_info
 # ----------------------------------------------------------------------------- wire helpers
 
 
-def structure_size(gz: bytes) -> tuple[int, int, int]:
-    """The `size` of a structure template (a gzipped NBT compound): StructureTemplate.getSize."""
-    import gzip
-    data = gzip.decompress(gz)
-    pos = [0]
-
-    def take(n: int) -> bytes:
-        out = data[pos[0]:pos[0] + n]
-        pos[0] += n
-        return out
-
-    def name() -> str:
-        return take(struct.unpack(">H", take(2))[0]).decode()
-
-    def skip(tag: int):
-        if tag in (1, 2, 3, 4, 5, 6):
-            return struct.unpack({1: ">b", 2: ">h", 3: ">i", 4: ">q", 5: ">f", 6: ">d"}[tag], take({1: 1, 2: 2, 3: 4, 4: 8, 5: 4, 6: 8}[tag]))[0]
-        if tag == 7:
-            return take(struct.unpack(">i", take(4))[0])
-        if tag == 8:
-            return name()
-        if tag == 9:
-            inner, n = take(1)[0], struct.unpack(">i", take(4))[0]
-            return [skip(inner) for _ in range(n)]
-        if tag == 10:
-            out = {}
-            while (t := take(1)[0]) != 0:
-                key = name()
-                out[key] = skip(t)
-            return out
-        if tag in (11, 12):
-            n = struct.unpack(">i", take(4))[0]
-            return take(n * (4 if tag == 11 else 8))
-        die(f"structure template: NBT tag type {tag}")
-
-    if take(1)[0] != 10:
-        die("structure template: not a compound")
-    name()
-    size = skip(10).get("size")
-    if not (isinstance(size, list) and len(size) == 3 and all(isinstance(v, int) for v in size)):
-        die(f"structure template: size is {size}")
-    return tuple(size)
-
-
 def nbt_of_json(v) -> bytes:
     """A JSON value as a nameless NBT tag (type, payload), the way JsonOps' values convert: a
     whole number an int (a long if it has to be), another a double, true and false bytes, a list
@@ -2677,25 +2633,30 @@ namespace proto::gen {
                       "};  // " + ", ".join(m.split(":", 1)[1] for m in logs) + "\n"
                       f"inline constexpr int kActiveFrom = {frames[0]['ticks']}, kActiveUntil = {frames[1]['ticks']};\n"
                       "}  // namespace creaking\n\n")
-    # The test_instance registry (GameTestInstance): what a test instance block says of the test it names
-    # (describe(): FunctionGameTestInstance's rows) and the size of its structure (StructureTemplate.getSize) - the
-    # answer to its screen's query. Only tests of functions: a test of another type describes itself otherwise.
+    # The test_instance registry (GameTestInstance): what TestData.CODEC has of each, its defaults filled in. Only tests of
+    # functions: one of blocks has none, and another type would describe itself otherwise.
+    turns = {"none": 0, "clockwise_90": 1, "180": 2, "counterclockwise_90": 3}   # Rotation, by its index
     tests = []
     for path in sorted(n for n in vanilla.names if n.startswith("data/minecraft/test_instance/") and n.endswith(".json")):
         test = json.loads(vanilla.zip.read(path))
         if test.get("type") != "minecraft:function" or not isinstance(test.get("environment"), str):
             die(f"{path}: a test instance of type {test.get('type')} - teach gen.py how it describes itself (GameTestInstance)")
-        structure = with_ns(test["structure"])
-        ns, rest = structure.split(":", 1)
-        size = structure_size(vanilla.zip.read(f"data/{ns}/structure/{rest}.nbt"))
-        tests.append(("minecraft:" + path[len("data/minecraft/test_instance/"):-5], with_ns(test["function"]), structure,
-                      with_ns(test["environment"]), with_ns(test.get("dimension", "minecraft:overworld")), size))
-    meal_table.append("// The tests of the test_instance registry: name, function, structure, environment, dimension, and the\n"
-                      "// structure's size.\nnamespace test_instance {\nstruct Test {\n    const char *name, *function, "
-                      "*structure, *environment, *dimension;\n    int size[3];\n};\n"
+        known = {"type", "function", "environment", "dimension", "structure", "max_ticks", "setup_ticks", "required", "rotation", "manual_only",
+                 "max_attempts", "required_successes", "sky_access", "padding"}
+        if set(test) - known:
+            die(f"{path}: a test instance says {sorted(set(test) - known)}: read TestData.CODEC again")
+        names = ("minecraft:" + path[len("data/minecraft/test_instance/"):-5], with_ns(test["function"]), with_ns(test["structure"]),
+                 with_ns(test["environment"]), with_ns(test.get("dimension", "minecraft:overworld")))
+        flag = lambda key, fallback: "true" if test.get(key, fallback) else "false"
+        tests.append(", ".join(f'"{n}"' for n in names) + f", {test['max_ticks']}, {test.get('setup_ticks', 0)}, {flag('required', True)}, "
+                     f"{turns[test.get('rotation', 'none')]}, {flag('manual_only', False)}, {test.get('max_attempts', 1)}, "
+                     f"{test.get('required_successes', 1)}, {flag('sky_access', False)}, {test.get('padding', 0)}")
+    meal_table.append("// The tests of the test_instance registry, as their files have them (TestData): the rotation is Rotation's index.\n"
+                      "namespace test_instance {\nstruct Test {\n    const char *name, *function, *structure, *environment, *dimension;\n"
+                      "    int max_ticks, setup_ticks;\n    bool required;\n    unsigned rotation;\n    bool manual_only;\n"
+                      "    int max_attempts, required_successes;\n    bool sky_access;\n    int padding;\n};\n"
                       f"inline constexpr Test kTests[{len(tests)}] = {{\n" +
-                      "".join(f'    {{"{n}", "{f}", "{st}", "{e}", "{d}", {{{sz[0]}, {sz[1]}, {sz[2]}}}}},\n'
-                              for n, f, st, e, d, sz in tests) + "};\n}  // namespace test_instance\n\n")
+                      "".join(f"    {{{t}}},\n" for t in tests) + "};\n}  // namespace test_instance\n\n")
     # FireBlock: the two maps its bootStrap fills (setFlammable puts a block into both), and what else a block is
     # to a fire - by block id. getIgniteOdds / getBurnOdds answer nothing for a state that is waterlogged: of the
     # blocks that burn that is "it holds a fluid", which server/blocks/fire.cpp asks (checked here).

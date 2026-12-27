@@ -5,6 +5,7 @@
 
 #include "nbt/upgrade/json.hpp"
 #include "nbt/upgrade/steps.hpp"
+#include "nbt/upgrade/uri.hpp"
 
 namespace nbt::upgrade {
 
@@ -44,30 +45,6 @@ void text_component_stringified_flags(Tree& t, const Step&, Said&) {
 }
 
 namespace {
-
-// validateUri: new URI(uri), of which only what refuses an address people write is here: a blank, a quote, a bracket out of its
-// place, a "%" without its two digits (RFC 2396's characters; what java.net.URI says of a host is not ported: it takes an
-// authority of any kind). Then its scheme.
-bool valid_uri(sv uri) {
-    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
-    const auto digit = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); };
-    const usize colon = uri.find(':');
-    if (colon == sv::npos) return false;
-    std::string scheme;
-    for (const char c : uri.substr(0, colon)) scheme += lower(c);
-    if (scheme != "http" && scheme != "https") return false;
-    bool fragment = false;
-    for (usize i = colon + 1; i < uri.size(); ++i) {
-        const char c = uri[i];
-        if (static_cast<u8>(c) <= ' ' || c == 0x7F || sv("\"<>\\^`{|}").find(c) != sv::npos) return false;
-        if (c == '%' && (i + 2 >= uri.size() || !digit(uri[i + 1]) || !digit(uri[i + 2]))) return false;
-        if (c == '#') {
-            if (fragment) return false;
-            fragment = true;
-        }
-    }
-    return uri.size() > colon + 1;  // ("Expected scheme-specific part")
-}
 
 // validateChat: no section sign, no control character.
 bool valid_chat(sv s) {
@@ -125,6 +102,11 @@ void fix_click_event(Tree& click) {
 }  // namespace
 
 void text_component_hover_and_click_event(Tree& t, const Step&, Said&) {
+    // ("hasHover || hasClick": a hover event whose action V4290 does not know is none, and a text with no other is left
+    // untouched. The game reads no hoverEvent any more; made a hover_event, it would cost the text itself.)
+    const Tree* const hover = get(t, "hoverEvent");
+    const sv action = hover ? text_or(get(*hover, "action")) : sv();
+    if (action != "show_text" && action != "show_item" && action != "show_entity" && !get(t, "clickEvent")) return;
     rename(t, "hoverEvent", "hover_event", fix_hover_event);
     rename(t, "clickEvent", "click_event", fix_click_event);
 }

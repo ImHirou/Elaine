@@ -68,6 +68,7 @@ class Region {
   public:
     struct Pos {
         i32 x, y, z;
+        bool operator==(const Pos&) const = default;
     };
     // What happened that vanilla's features do not do (and what a stand reports).
     struct Counts {

@@ -23,6 +23,7 @@
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
 #include "server/save/persist.hpp"
+#include "server/structures.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
 
@@ -639,6 +640,7 @@ void Game::run() {
     locating_.stopped = strongholds_.stopped = true;
     stop_locating();
     stop_strongholds();
+    Structures::finish(*this);
     save_world();
     // The hub has it all - who left with what, what world.json keeps - and is told that nothing
     // more comes: it writes the files, and the server ends when they are written.
@@ -1856,7 +1858,7 @@ void Game::remove_player(u32 pi) {
     Player& p = players_[pi];
     const Uuid uuid = p.uuid;
     slot_to_player_[p.reactor][p.slot] = kNone;
-    remember_name(pi);  // (`/kick @s` names who it was behind that)
+    remember(pi);  // (`/kick @s` names who it was behind that)
     // removePlayerFromWorld: "Steve left the game" first.
     if (LIKELY(s_.options.players.join_messages))
         broadcast_system(Text::translatable("multiplayer.player.left").arg(display_name(pi)).color(text::Color::kYellow), pi);
@@ -2569,6 +2571,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kSetJigsawBlock: {
             const auto j = sb::SetJigsawBlock::decode(rd);
             if (rd.done()) on_set_jigsaw_block(pi, j);
+            break;
+        }
+        case sbid::kJigsawGenerate: {
+            const auto j = sb::JigsawGenerate::decode(rd);
+            if (rd.done()) on_jigsaw_generate(pi, j);
             break;
         }
         case sbid::kSetStructureBlock: {

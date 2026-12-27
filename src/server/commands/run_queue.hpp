@@ -59,6 +59,7 @@ class Ref {
         T of;
         u32 refs = 0;
         Pool<T>* home = nullptr;
+        Box* next = nullptr;  // (of those that are given back: Pool::give)
     };
     Box* it_ = nullptr;
 };
@@ -79,17 +80,42 @@ class Pool {
         return r;
     }
     usize out() const { return all_.size() - free_.size(); }
+    // Nobody has any of them: the memory they are goes too, where they are more than so many. How much that was.
+    usize trim(usize most) {
+        if (LIKELY(all_.size() <= most) || out() != 0) return 0;
+        const usize bytes = all_.size() * sizeof(Box);
+        std::vector<Box*>().swap(free_);
+        std::vector<std::unique_ptr<Box>>().swap(all_);
+        return bytes;
+    }
 
   private:
     friend class Ref<T>;
     using Box = typename Ref<T>::Box;
+    // One may hold the next, and that one the next: a function that calls itself makes a chain of callbacks as long as a run may
+    // be. So what is given back while another is cleared waits until that is done, and no chain is a call inside of a call.
     void give(Box* b) {
-        b->of.clear();
-        free_.push_back(b);
+        b->next = std::exchange(given_, b);
+        if (clears_) return;
+        clears_ = true;
+        while (Box* const one = given_) {
+            given_ = one->next;
+            one->of.clear();
+            free_.push_back(one);
+        }
+        clears_ = false;
     }
     std::vector<std::unique_ptr<Box>> all_;
     std::vector<Box*> free_;
+    Box* given_ = nullptr;
+    bool clears_ = false;
 };
+// A list is used again with the memory it has, but for one that was very long.
+template <class V>
+void empty(V& list, usize bytes = usize{64} << 10) {
+    list.clear();
+    if (UNLIKELY(list.capacity() * sizeof(typename V::value_type) > bytes)) V().swap(list);
+}
 
 // ---------------------------------------------------------------------------- what a line is, to the queue
 
@@ -120,6 +146,9 @@ class Tracer {
     virtual ~Tracer() = default;
     virtual void on_command(u32 depth, std::string_view line) = 0;
     virtual void on_return(u32 depth, std::string_view line, i32 result) = 0;
+    // (Nobody calls it: `/debug function` is not here. CommandSourceStack.handleError hands the tracer every error it is given,
+    // that of a line which has forked among them: whoever builds that command has the host say them, where it says what is
+    // wrong.)
     virtual void on_error(std::string_view message) = 0;
     virtual void on_call(u32 depth, std::string_view function, u32 lines) = 0;
 };
@@ -145,7 +174,7 @@ struct Runner {
 template <class T>
 struct List {
     std::vector<Runner<T>> of;
-    void clear() { of.clear(); }
+    void clear() { empty(of); }
 };
 struct Sum {  // FunctionCommand's Accumulator
     bool any = false;
@@ -183,6 +212,8 @@ struct Told {
 //                               the stage, for all of `who`: what is left of them, or what they have become. False: the line is
 //                               over, and who had to be told has been. No list comes to `most`: "command.forkLimit".
 //   command(line, source, forked, wanted) -> Came
+//                               What is wrong with it is not said yet, but put by for
+//   say_wrong(source)           which comes behind its callback (ContextChain.runExecutable tells that, and throws then)
 //   functions(line, stage, source, forked) -> bool
 //                               the functions that a stage or (stage == line->stages()) the command names, for that source, and
 //                               the arguments they are given. False: there are none, or something is wrong, and that has been
@@ -192,6 +223,7 @@ struct Told {
 //   hears(source) -> bool       whether that source is told what a function it calls returns (not CommandSourceStack.isSilent)
 //   report(write, source, body)             ...and `write` is to do that
 //   write(write, success, result)
+//   stops(work) -> bool         asked ahead of each command, each call, and each stage of so many sources: is all of it to end?
 //   out_of_commands(), out_of_room()        the log
 template <class T, class Host>
 class Queue {
@@ -204,9 +236,11 @@ class Queue {
     using Told = run::Told<T>;
     using Callback = Ref<Told>;
 
-    // More entries, calls and sources than this at once and the run is over (ExecutionContext.MAX_QUEUE_DEPTH, which is ten
-    // million there: a gigabyte).
+    // More entries, calls, sources and callbacks than this at once and the run is over (ExecutionContext.MAX_QUEUE_DEPTH, which
+    // is ten million there, of entries alone: a gigabyte).
     static constexpr usize kMostQueued = 1'000'000;
+    // What a run took it gives back behind itself, but for so much: callbacks; of the others each; bytes of the queue itself.
+    static constexpr usize kKeptTold = 2048, kKeptOthers = 64, kKeptBytes = usize{1} << 20;
 
     explicit Queue(Host& host, usize most_queued = kMostQueued) : host_(host), most_queued_(most_queued) {}
 
@@ -247,10 +281,12 @@ class Queue {
             depth_ = e.frame.depth;
             execute(e);
         }
-        stack_.clear(), fresh_.clear();
+        empty(stack_, kKeptBytes), empty(fresh_, kKeptBytes);
         queued_ = 0, depth_ = 0;
         under_ = nullptr;
+        in_ = {}, typed_ = {};
         tracer_.reset();
+        let_go_ = told_.trim(kKeptTold) + lists_.trim(kKeptOthers) + sums_.trim(kKeptOthers) + calls_.trim(kKeptOthers);
     }
     // All of it ends here and now, and nobody is told anything more: what vanilla's own code throws goes through everything up to
     // who began it ("catch (Exception)" of Commands.performCommand and ServerFunctionManager.execute). Called by the host out of
@@ -264,8 +300,10 @@ class Queue {
         c->kind = Told::kBoth, c->first = first, c->then = then;
         return c;
     }
-    // One that writes something - its `write`, which is the host's to fill in -, and tells `then`.
+    // One that writes something - its `write`, which is the host's to fill in -, and tells `then`. None: there is no room for one
+    // more, and the run is over.
     Callback writes(Callback then = {}) {
+        if (UNLIKELY(told_.out() >= most_queued_)) return room_ = false, Callback();
         Callback c = told_.make();
         c->kind = Told::kHost, c->then = std::move(then);
         return c;
@@ -275,6 +313,10 @@ class Queue {
     void trace(std::unique_ptr<Tracer> tracer) { tracer_ = std::move(tracer); }
     // Whatever is kept between two runs is memory and nothing else.
     bool holds_nothing() const { return told_.out() + lists_.out() + sums_.out() + calls_.out() == 0; }
+    // How many bytes the last run took that nobody keeps.
+    usize let_go() const { return let_go_; }
+    // What is being carried out: a function by its name, or the line that somebody typed.
+    std::string_view at() const { return in_ ? in_->name() : typed_ ? typed_->text() : std::string_view(); }
 
   private:
     // Frame: how deep; who is told what it returned; and what of the queue goes when it does (FrameControl): whatever is on top
@@ -300,7 +342,7 @@ class Queue {
     struct Calls {
         std::vector<Call> of;
         Ref<List> who;
-        void clear() { of.clear(), who = {}; }
+        void clear() { empty(of), who = {}; }
     };
     struct Entry {
         enum Kind : u8 {
@@ -330,8 +372,19 @@ class Queue {
         l->of.push_back(std::move(r));
         return l;
     }
+    // Is there room for so many more? If there is not the run ends with what it is at (handleQueueOverflow).
+    bool room_for(usize more) {
+        if (UNLIKELY(told_.out() + queued_ + stack_.size() + fresh_.size() + more > most_queued_)) room_ = false;
+        return room_;
+    }
+    // incrementCost
+    void spend(usize work) {
+        --quota_;
+        if (UNLIKELY(host_.stops(work))) end();
+    }
     void push_calls(Ref<Calls> calls, Frame f) {
-        if ((queued_ += calls->of.size()) + stack_.size() + fresh_.size() > most_queued_) room_ = false;
+        room_for(calls->of.size());
+        queued_ += calls->of.size();
         Entry e(Entry::kCalls, std::move(f));
         e.calls = std::move(calls);
         fresh_.push_back(std::move(e));
@@ -353,22 +406,27 @@ class Queue {
         if (under_) stack_.push_back(std::move(*std::exchange(under_, nullptr)));
     }
 
+    // (`then` leads as far as functions have called one another, `first` no further than one line has stages.)
     void tell(const Callback& c, bool success, i32 result) {
-        if (!c || UNLIKELY(over_)) return;
-        switch (c->kind) {
-            case Told::kBoth: tell(c->first, success, result); break;
-            case Told::kAdd: c->sum->any = true, c->sum->all = java_add(c->sum->all, result); break;
-            case Told::kPick:
-                if ((result != 0) == c->wanted) c->into->of.push_back(c->from->of[c->which]);
-                break;
-            case Told::kHost: host_.write(c->write, success, result); break;
+        for (const Callback* at = &c; *at && LIKELY(!over_); at = &(*at)->then) {
+            Told& t = **at;
+            switch (t.kind) {
+                case Told::kBoth: tell(t.first, success, result); break;
+                case Told::kAdd: t.sum->any = true, t.sum->all = java_add(t.sum->all, result); break;
+                case Told::kPick:
+                    if ((result != 0) == t.wanted) t.into->of.push_back(t.from->of[t.which]);
+                    break;
+                case Told::kHost: host_.write(t.write, success, result); break;
+            }
         }
-        tell(c->then, success, result);
     }
 
     void execute(Entry& e) {
         switch (e.kind) {
-            case Entry::kLine: line(e.line, e.who->of[0], e.frame); break;
+            case Entry::kLine:
+                in_ = {}, typed_ = e.line;
+                line(e.line, e.who->of[0], e.frame);
+                break;
             case Entry::kBody: lines(e); break;
             case Entry::kCommands: commands(e.line, e.who, e.at, e.frame, e.forked); break;
             case Entry::kGoOn: go(e.line, e.at, e.who, e.original->of[0], e.frame, e.forked, e.returns); break;
@@ -384,6 +442,7 @@ class Queue {
         const Ref<List> who = e.who;
         const Frame frame = e.frame;
         const Runner& runs = who->of[e.which];
+        in_ = body;
         for (const u32 n = body->size(); e.at < n;) {
             const Line at = body->line(e.at++);
             const bool more = e.at < n;
@@ -391,7 +450,7 @@ class Queue {
             line(at, runs, frame);
             const bool still = std::exchange(under_, nullptr) != nullptr;
             if (!more || !still) return;
-            if (!fresh_.empty() || quota_ <= 0) return stack_.push_back(std::move(e));
+            if (!fresh_.empty() || quota_ <= 0 || UNLIKELY(!room_)) return stack_.push_back(std::move(e));
         }
     }
 
@@ -409,9 +468,9 @@ class Queue {
             switch (l->way(stage)) {
                 case Way::kPass: break;
                 case Way::kModify:
-                    --quota_;
-                    if (!host_.modify(l, stage, who->of, original, forked, most_)) return;
-                    if (UNLIKELY(who->of.size() + queued_ > most_queued_)) room_ = false;
+                    spend(who->of.size());
+                    if (UNLIKELY(over_) || !host_.modify(l, stage, who->of, original, forked, most_)) return;
+                    if (UNLIKELY(!room_for(who->of.size()))) return;
                     break;
                 case Way::kReturnRun:
                     if (who->of.empty()) {
@@ -445,7 +504,10 @@ class Queue {
             case End::kFunction: {
                 Ref<Calls> c = calls_.make();
                 c->who = lists_.make();
-                for (const Runner& r : who->of) function(l, r, f, forked, returns, *c);
+                for (const Runner& r : who->of) {
+                    function(l, r, f, forked, returns, *c);
+                    if (UNLIKELY(!room_ || over_)) return;
+                }
                 if (!c->of.empty()) push_calls(std::move(c), f);
                 return;
             }
@@ -473,9 +535,12 @@ class Queue {
 
     // ExecuteCommand.execute
     void command(const Line& l, const Runner& r, const Frame& f, bool forked) {
-        --quota_;
+        spend(1);
+        if (UNLIKELY(over_)) return;
         const Came came = host_.command(l, r.source, forked, static_cast<bool>(r.told));
         tell(r.told, came.success, came.success ? came.result : 0);
+        // (What the callback throws goes where the error would have gone: nobody hears of that one then.)
+        if (!came.success && LIKELY(!over_)) host_.say_wrong(r.source);
         // (ContextChain.runExecutable returns 1 for a success of one of many. An error of one alone is the tracer's by itself.)
         if (UNLIKELY(tracer_ != nullptr) && (came.success || forked))
             tracer_->on_return(f.depth, l->text(), !came.success ? 0 : forked ? 1 : came.result);
@@ -503,12 +568,15 @@ class Queue {
         }
         bool whole = true;
         for (u32 i = 0; i < n && whole; ++i) {
+            if (UNLIKELY(!room_for(c.of.size() + c.who->of.size()))) return;
             Body body = host_.function(i, r.source, forked);
+            if (UNLIKELY(over_)) return;
             whole = static_cast<bool>(body);
             if (!whole) break;  // (FunctionInstantiationException: those before it are queued and stay so)
             Callback its = back;
             if (host_.hears(r.source)) {  // decorateOutputIfNeeded
                 its = writes(back);
+                if (UNLIKELY(!its)) return;
                 host_.report(its->write, r.source, body);
             }
             c.of.push_back({Call::kFunction, returns, by, std::move(body), std::move(its), {}});
@@ -533,7 +601,8 @@ class Queue {
                 return discard(e.frame.discard);
             }
             // CallFunction.execute
-            --quota_;
+            spend(1);
+            if (UNLIKELY(over_)) return;
             if (UNLIKELY(tracer_ != nullptr)) tracer_->on_call(e.frame.depth, call.body->name(), call.body->size());
             const u32 depth = e.frame.depth + 1;
             Entry body(Entry::kBody, {depth, call.parent ? e.frame.discard : depth, std::move(call.back)});
@@ -552,6 +621,7 @@ class Queue {
         Ref<Calls> each = calls_.make();
         for (u32 i = 0; i < n; ++i) {
             Body body = host_.function(i, original.source, forked);
+            if (UNLIKELY(over_)) return;
             if (!body) break;  // (said, and gone on with those before it: there is no `return` in vanilla's handler)
             each->of.push_back({Call::kFunction, true, 0, std::move(body), {}, {}});
         }
@@ -588,12 +658,15 @@ class Queue {
     Pool<Calls> calls_;
     std::vector<Entry> stack_, fresh_;  // commandQueue; newTopCommands
     Entry* under_ = nullptr;            // the rest of the function whose line is being carried out
-    i32 quota_ = 0;                     // commandQuota
-    usize most_ = 0;                    // forkLimit
-    usize queued_ = 0;                  // the calls that wait, in all entries
-    u32 depth_ = 0;                     // currentFrameDepth
-    bool room_ = true;                  // ...not queueOverflow
-    bool over_ = false;                 // end()
+    Body in_{};                         // at()
+    Line typed_{};
+    i32 quota_ = 0;      // commandQuota
+    usize most_ = 0;     // forkLimit
+    usize queued_ = 0;   // the calls that wait, in all entries
+    u32 depth_ = 0;      // currentFrameDepth
+    bool room_ = true;   // ...not queueOverflow
+    bool over_ = false;  // end()
+    usize let_go_ = 0;
     std::unique_ptr<Tracer> tracer_;
 };
 

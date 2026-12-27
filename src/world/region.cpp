@@ -53,8 +53,8 @@ bool any_used(const std::vector<u64>& used, u32 first, u32 n) {
 }
 
 template <class Inflate>
-bool inflate_growing(std::span<const u8> stored, std::vector<u8>& out, Inflate&& inflate) {
-    usize cap = std::max<usize>(stored.size() * 8, 64 * 1024);
+bool inflate_growing(std::span<const u8> stored, std::vector<u8>& out, Inflate&& inflate, usize most = kMostInflated) {
+    usize cap = std::min(std::max<usize>(stored.size() * 8, 64 * 1024), most);
     for (;;) {
         out.resize(cap);
         usize got = 0;
@@ -63,8 +63,8 @@ bool inflate_growing(std::span<const u8> stored, std::vector<u8>& out, Inflate&&
             out.resize(got);
             return true;
         }
-        if (r != LIBDEFLATE_INSUFFICIENT_SPACE || cap > (1u << 30)) return false;
-        cap *= 4;
+        if (r != LIBDEFLATE_INSUFFICIENT_SPACE || cap >= most) return false;
+        cap = std::min(cap * 4, most);
     }
 }
 
@@ -85,8 +85,12 @@ bool inflate_bytes(std::span<const u8> stored, u8* raw, usize raw_bytes) {
 bool inflate_zlib(std::span<const u8> stored, std::vector<u8>& out) {
     return inflate_growing(stored, out, libdeflate_zlib_decompress);
 }
-bool inflate_gzip(std::span<const u8> stored, std::vector<u8>& out) {
-    return inflate_growing(stored, out, libdeflate_gzip_decompress);
+bool inflate_gzip(std::span<const u8> stored, std::vector<u8>& out, usize most) {
+    return inflate_growing(stored, out, libdeflate_gzip_decompress, most);
+}
+void deflate_gzip(std::span<const u8> raw, std::vector<u8>& out) {
+    out.resize(libdeflate_gzip_compress_bound(compressor(), raw.size()));
+    out.resize(libdeflate_gzip_compress(compressor(), raw.data(), raw.size(), out.data(), out.size()));
 }
 
 u32 crc32_of(std::span<const u8> bytes) { return libdeflate_crc32(0, bytes.data(), bytes.size()); }

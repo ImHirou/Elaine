@@ -1334,6 +1334,14 @@ u32 Game::last_hurt_by_mob(u32 row) {
     }
     return in_level(by);
 }
+// ...where that one is in no row here, and may be in another dimension: "level.getEntityInAnyDimension". Null: nobody is.
+const entity::Ref* Game::hurt_from_elsewhere(u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (slot >= movers_.size()) return nullptr;
+    entity::Vitals& v = movers_[slot].vitals;
+    if (!v.by_mob.some || java_sub(tick_count(row), v.by_mob_tick) > 100) return nullptr;
+    return referred(v.by_mob, true) == kNone ? &v.by_mob : nullptr;
+}
 
 // Sensing.hasLineOfSight(target): asked once a tick of each it is asked of - of the one last asked about, here.
 bool Game::sees(MobTick& t, u32 target) {

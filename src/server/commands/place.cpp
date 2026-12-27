@@ -7,8 +7,7 @@
 // chunk, as it does where it generates and as this command has it in vanilla; a jigsaw's piece, which vanilla places in one go,
 // does so too. A template is placed block by block in the world itself (server/structures.cpp).
 //
-// What is not there: a feature that is written out in the line (its codec is a data pack's), and the templates of a data pack or
-// of the world's own `generated/`: a name is one of the jar's.
+// What is not there: a feature that is written out in the line (its codec is a data pack's).
 #include <algorithm>
 
 #include "server/commands/land.hpp"
@@ -88,18 +87,8 @@ i32 Game::Land::place_jigsaw(Invocation& in) {
     BlockPos at;
     if (!placed_at(in, "position", at)) return 0;
     if (!chunks_there(g, at.x, at.z, at.x, at.z)) return in.fail(tr("argument.pos.unloaded"));
-    const BlockPos about = near_world(g, at);
-    const worldgen::Pos to{about.x, about.y, about.z};
-    std::vector<worldgen::JigsawPart> parts;
-    if (!worldgen::jigsaw_parts(g.place_world(), pool, in.string("target"), in.integer("max_depth"), to, parts))
+    if (!Structures::jigsaw(g, pool, in.string("target"), in.integer("max_depth"), at, false))
         return in.fail(tr("commands.place.jigsaw.failed"));
-    for (const worldgen::JigsawPart& part : parts)
-        each_chunk(part.box.x0, part.box.z0, part.box.x1, part.box.z1, [&](i32 cx, i32 cz) {
-            g.live_run_whole({cx * 16, about.y, cz * 16}, nullptr, [&](LiveWork& with) {
-                worldgen::place_jigsaw_part(with.region, with.work, with.random, part, to);
-                return true;
-            });
-        });
     in.success(told(tr("commands.place.jigsaw.success"), at));
     return 1;
 }
@@ -133,13 +122,12 @@ i32 Game::Land::place_template(Invocation& in) {
     const std::string& name = in.value("template")->text;
     BlockPos at;
     if (!placed_at(in, "pos", at)) return 0;
-    const u32 id = worldgen::find_template(own_name(name));
-    if (id == ~0u) return in.fail(tr("commands.place.template.invalid").arg(name));
-    worldgen::LooseTemplate made;
-    worldgen::take_template(id, made);
+    const Templates::Ptr made = g.shared_.templates().get(name);
+    if (!made) return in.fail(tr("commands.place.template.invalid").arg(name));
     // "checkLoaded(level, ChunkPos.containing(pos), ChunkPos.containing(pos.offset(structureTemplate.getSize())))": as if it were
     // not turned.
-    if (!chunks_there(g, at.x, at.z, at.x + made.size.x, at.z + made.size.z)) return in.fail(tr("argument.pos.unloaded"));
+    if (!chunks_there(g, at.x, at.z, java_add(at.x, made->size.x), java_add(at.z, made->size.z)))
+        return in.fail(tr("argument.pos.unloaded"));
     Structures::Settings settings;
     if (const cmd::Value* v = in.value("rotation")) settings.rotation = static_cast<u32>(v->integer);
     if (const cmd::Value* v = in.value("mirror")) settings.mirror = static_cast<u32>(v->integer);
@@ -151,7 +139,7 @@ i32 Game::Land::place_template(Invocation& in) {
     if (settings.integrity < 1.0f) settings.random = &rot;
     const u32 flags =
         kUpdateClients | (strict ? kUpdateKnownShape | kUpdateSuppressDrops | kUpdateSkipContainer | kUpdateSkipOnPlace : 0u);
-    if (!Structures::place(g, made, at, settings, loot, flags)) return in.fail(tr("commands.place.template.failed"));
+    if (!Structures::place(g, *made, at, settings, loot, flags)) return in.fail(tr("commands.place.template.failed"));
     in.success(told(tr("commands.place.template.success").arg(name), at));
     return 1;
 }

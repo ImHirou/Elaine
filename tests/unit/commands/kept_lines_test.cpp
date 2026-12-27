@@ -63,8 +63,9 @@ struct Kept {
         library = std::move(made);
     }
     KeptLines::Body function(std::string_view id, std::string_view arguments = {}) {
-        said = {};
+        said = {}, thrown.clear();
         const packs::Function* const f = library->function(id);
+        if (!f) return ADD_FAILURE() << "there is no " << id, KeptLines::Body();
         std::vector<u8> tag;
         nbt::Doc doc;
         nbt::Tag root{};
@@ -75,7 +76,7 @@ struct Kept {
             EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
             root = doc.root();
         }
-        return lines->function(static_cast<u32>(f - library->functions.data()), root, said);
+        return lines->function(static_cast<u32>(f - library->functions.data()), root, said, thrown);
     }
     std::vector<std::string> words(const KeptLines::Body& b) {
         std::vector<std::string> out;
@@ -85,6 +86,7 @@ struct Kept {
 
     cmd::Error why;
     text::Text said;
+    std::string thrown;
 };
 
 using Words = std::vector<std::string>;
@@ -260,6 +262,64 @@ TEST(KeptLines, ALineThatComesAgainIsNotReadAgain) {
     EXPECT_EQ(first->text(), "say hi");
 }
 
+// What a command block has beside its command: a map has more of them than there are lines kept by their words.
+TEST(KeptLines, WhatIsKeptBesideACommand) {
+    Kept k;
+    ReadLine beside;
+    std::string words = "say 0";
+    const auto read = [&](ReadLine& its, u8 level = cmd::kGamemasters) {
+        k.why = {};
+        return k.lines->read(words, level, k.why, &its);
+    };
+    const KeptLines::Line first = read(beside);
+    ASSERT_TRUE(first);
+    for (u32 i = 1; i < 5000; ++i) ASSERT_TRUE(k.read("say " + std::to_string(i)));
+    EXPECT_NE(k.read(words), first);  // (by its words it is none that is kept any more)
+    EXPECT_EQ(read(beside), first);
+
+    // It is of those words, for that level, in that tree of commands, with those packs.
+    words = "say something else";
+    EXPECT_EQ(read(beside)->text(), words);
+    words = "say 0";
+    EXPECT_EQ(read(beside)->text(), words);
+    const KeptLines::Line admins = read(beside, cmd::kAdmins);
+    EXPECT_EQ(admins->name.level, cmd::kAdmins);
+    EXPECT_EQ(read(beside)->name.level, cmd::kGamemasters);
+    const KeptLines::Line before = read(beside);
+    k.packs({"a:b", "say x"});
+    const KeptLines::Line behind = read(beside);
+    EXPECT_NE(behind, before);
+    EXPECT_EQ(read(beside), behind);
+    k.registry.add("more", cmd::kAll, &nothing);
+    EXPECT_NE(read(beside), behind);
+
+    // What is no command says so each time, until it is one.
+    words = "frobnicate";
+    for (u32 i = 0; i < 2; ++i) {
+        EXPECT_FALSE(read(beside)) << i;
+        EXPECT_EQ(k.why.message.plain(), "Unknown or incomplete command. See below for error") << i;
+        EXPECT_EQ(k.why.cursor, 0) << i;
+    }
+    k.registry.add("frobnicate", cmd::kAll, &nothing);
+    EXPECT_TRUE(read(beside));
+
+    // A block that is made after this one (a clone of it) reads its own; one that is moved takes what it has along.
+    const KeptLines::Line its = read(beside);
+    ReadLine copy = beside, moved = std::move(beside);
+    for (u32 i = 0; i < 5000; ++i) ASSERT_TRUE(k.read("say " + std::to_string(i)));
+    EXPECT_EQ(read(moved), its);
+    EXPECT_NE(read(copy), its);
+    EXPECT_TRUE(read(beside));
+
+    // A line of a thousand stages is read each time.
+    words = "execute";
+    for (u32 i = 0; i < 1000; ++i) words += " as @e[tag=t" + std::to_string(i) + "]";
+    words += " run list";
+    const KeptLines::Line long_one = read(copy);
+    ASSERT_TRUE(long_one) << k.why.message.plain();
+    EXPECT_NE(read(copy), long_one);
+}
+
 // PlainTextFunction: its lines, read when they are come to and then the same ones - whoever calls it, however often.
 TEST(KeptLines, AFunctionIsReadOnce) {
     Kept k;
@@ -332,6 +392,22 @@ TEST(KeptLines, AMacroIsFilledIn) {
     with(8);
     EXPECT_EQ(with(0), made[0]);
     EXPECT_NE(with(1), made[1]);
+}
+
+// CommandFunction.checkCommandLineLength, of a line as it grows: nobody catches that, and all of the run is over. (Letters are
+// counted, not bytes, and each value once however often it stands there.)
+TEST(KeptLines, AMacroThatGrowsTooLongIsThrown) {
+    Kept k;
+    std::string line = "$say ", fits = "$say ", value, begins;
+    for (u32 i = 0; i < 70; ++i) line += "$(a)";
+    for (u32 i = 0; i < 1; ++i) fits += "$(a)";
+    for (u32 i = 0; i < 30'000; ++i) value += "\xC3\xA9";
+    for (u32 i = 0; i < 508; ++i) begins += "\xC3\xA9";
+    k.packs({"a:fits", fits.c_str(), "", "a:long", line.c_str(), "say b"});  // (sorted, as a library is)
+    EXPECT_FALSE(k.function("a:long", "{a:\"" + value + "\"}"));
+    EXPECT_EQ(k.thrown, "Command too long: 2010004 characters, contents: say " + begins + "...");
+    EXPECT_TRUE(k.function("a:fits", "{a:\"x\"}"));
+    EXPECT_TRUE(k.thrown.empty());
 }
 
 // function-permission-level: what a function's lines may be is asked as they are read.

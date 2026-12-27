@@ -5288,7 +5288,6 @@ None of it is touched unless a command runs.
 - `/tellraw`: a component this server does not read (see "A text component is read by a codec")
   is refused; why a tag is no component is said in words of our own, where vanilla quotes
   DataFixerUpper.
-- `/tp ... facing` and `/rotate ... facing` look from the feet always: there is no `execute anchored`.
 - `/setidletimeout` holds until the server stops: a dedicated server writes it into its server.properties, and this
   one writes no server.properties (nor does `/defaultgamemode` or `/difficulty` here).
 - `/version` prints the jar's build time as `Date.toString` does, at the time of day where the server is and with
@@ -5297,7 +5296,7 @@ None of it is touched unless a command runs.
   as in vanilla.
 - `/kill`: what lives dies of it as of any hit ("Health and damage") - with nothing dropped by a
   mob, yet.
-- Of `/execute` all but `in` and `run`, and every command about something that does not exist here.
+- `/debug function` (who follows a run line by line has a place in it: `run::Tracer`), and every command about something that does not exist here.
   (`/op`, `/ban` and `/whitelist` of somebody who is not here: `docs/conventions/access.md`, "Names".)
 
 ## Chat (src/server/chat.cpp)

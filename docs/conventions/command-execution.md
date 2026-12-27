@@ -112,30 +112,50 @@ hears later either.
 
 | File | Has |
 |---|---|
-| `server/commands/run_queue.hpp` | **the order**: `ExecutionContext` and everything it queues, as a template over a host - nothing of the server is in it, and the unit tests have a host of their own (`RunQueue.*`) |
+| `server/commands/run_queue.hpp` | **the order**: `ExecutionContext` and everything it queues, as a template over a host - nothing of the server is in it, and the unit tests have a host of their own (`RunQueue.*`); `RunVanilla.*` holds it to vanilla's classes, written out as they stand, over lines that chance puts together |
 | `server/commands/run.hpp`, `run.cpp` | the host: `Game::Run`. Who begins a run, the command at the end of a line, what a callback writes |
 | `server/commands/execute.cpp`, `conditions.cpp` | the stages; what `if` and `unless` ask |
+| `server/commands/whom.cpp`, `gone.hpp` | whom a selector in one of them names, in every dimension, and whose scores; who was taken out of the world while the run is under way |
 | `server/commands/functions.cpp` | which functions, with what arguments, and what is said of them; `Game::run_functions`, for whoever has one run that nobody typed: the packs' `load` and `tick`, what `/schedule` put off (by their places in the library), an advancement's reward (by its name) |
 | `server/commands/quick.cpp` | the lines a pack has most of, where nobody hears them |
-| `server/commands/kept_lines.hpp`, `macros.hpp` | the lines a game has read, and those that are filled in |
+| `server/commands/kept_lines.hpp`, `macros.hpp`, `read_line.hpp` | the lines a game has read, those that are filled in, and what a command block keeps beside its command |
 | `server/commands/execute_tree.cpp` | the nodes of `execute`, `function`, `return` |
 
 **The order is vanilla's, entry for entry** - what comes behind what, what a `return` throws away, who is told, when the two limits end it - with
 one thing done otherwise, which nobody can tell: a line of a function is carried out where it is come to, not queued first, as long as nothing has
-to lie on what waits. Bounds of ours: a queue is a million entries, calls and sources (vanilla's ten million are a gigabyte), so a line never has
-more sources than that whatever `max_command_forks` says; a line has at most 1024 stages; the names that wait to be written to (`store ... score @e`)
-are 64 MiB together.
+to lie on what waits.
+
+**A run has an end whatever it is told to do.** Bounds of ours: a million entries, calls, sources and callbacks at once (vanilla's ten million entries are a
+gigabyte), counted as they are made and not when all are there - so a line never has more sources than that whatever `max_command_forks` says; a line has at
+most 1024 stages; the names that wait to be written to (`store ... score @e`) are 64 MiB together. What a run took beyond a moment's need it gives back behind
+itself (`Pool::trim`, `run::empty`). **A chain of callbacks is as long as functions have called one another** (`return run execute store ... run function
+<itself>`), so nothing walks one, or lets go of one, by a call inside of a call. And **a run looks whether it is to stop**, ahead of each command and stage
+(`Run::stops`, `Shared::stopping`): with `max_command_sequence_length` as high as a pack sets it a game may not come to its mail for as long as it takes, and
+a server that is told to stop must: what is under way has a second from then. The log says what was not carried out to its end, and names - once - whoever has held a
+tick for ten seconds. Whoever writes
+a loop over sources or entities inside of a stage asks `stopping()` in it; what is done for a run by another game is told whether it goes on (`goes_on`), for the
+lines a game still has to do when it stops are carried out all the same (`Run::last`).
+
+**What is wrong with a command is said behind its callback** (`ContextChain.runExecutable`: "onCommandComplete(context, false, 0)", then the throw, which
+`handleError` says): `Invocation::fail` puts it by (`Fault`), the queue tells the callback, and `say_wrong` says it - unless the callback has thrown itself.
 
 A run belongs to one game, the one it began in. A source in it may be anywhere:
 
 - **A source** (`cmd::Source`) has who is told (`CommandSource`: `told`, `ear`, `listener`) apart from who it is (`getEntity`: `entity`, a handle, which names
   its dimension): `execute as` changes the second alone. It has its level, its place, its turn, its anchor, its permission level, whether it is silent.
   It holds nothing that is dear to copy: what its entity is called is asked where that is, when somebody is to read it
-  (`Game::shown_name`) - of one that this run took away, from a list that lasts as long as the run (`Game::Gone`). Its callback is beside it, in the
-  run (`run::Runner`): no other game sees it.
+  (`Game::shown_name`). Its callback is beside it, in the run (`run::Runner`): no other game sees it.
+- **Who is gone is still who runs it.** Vanilla's source has the entity in its hand, and `@s` does not ask whether that is still in a level: a marker's function
+  goes on behind `kill @s`, from where it stood. Here a row that is given back is another's, so whoever leaves the world while a run is under way is
+  remembered for as long as that lasts (`GoneList`: its place, turn, name, tags, team, type), and `@s` answers with it wherever it is only read: in every
+  stage, in `if entity`, in what a handler reads (`Commands::entity_read`), as the holder of a score. A new thing that a selector may ask is asked of one that is gone in
+  `Game::gone_self`, or it is none that is asked for so.
 - **A stage is done for all sources of the line at once** (`Run::modify`), and what it asks is asked where it is: a condition on blocks in the game of
   the source's level (`ask_levels`), one on somebody's data or slots in the game that has them (`ask_them`), a selector in every game that may have
-  somebody (`whom`), `on` where its entity is (`related`) - **one question for as many sources as stand in one dimension behind one another**. The rest -
+  somebody (`whom`), `on` where its entity is (`related`) - **one question for as many sources as stand in one dimension behind one another**. `as @e at @e` is so
+  many times so many: another game is asked in lots that keep its answer to some megabytes, and for no more than the line may have; a selector that says the same
+  whoever asks (`@e[tag=boss]`) is asked once for all of them; and where one is enough (`if entity`) each game stops at the first. Whose score is meant by `@a` is on the list of
+  who is online, which every game has: nobody stands still for it, and who is between two games is counted (`Run::score_names`). The rest -
   `align`, `anchored`, `positioned <pos>`, scores, storages, boss bars, stopwatches - needs nobody. What is asked lies on the asker's stack or in its
   run, sources and all; the one that is asked reads and writes it there. **What a run keeps between two questions is its own game's to touch**: a game may be
   asked while its own run waits, so a function that is called for another (`..._there`) has all it needs on its stack.
@@ -149,10 +169,12 @@ A run belongs to one game, the one it began in. A source in it may be anywhere:
   `command.failed` (`Run::broke`).
 
 **Read once** (`KeptLines`). A game keeps every line it has read: a function's for as long as that version of the packs is what there is - a reload makes
-another, and a run that has begun goes on with its own -, any other by its words, 256 of them. What is kept is small: names, pointers, and the values, which all
+another, and a run that has begun goes on with its own -, a command block's and a cart's beside its command (`ReadLine`: a map has a thousand of them), any other by its
+words, 256 of them; one that is more than 64 KiB once it is read is read each time. What is kept is small: names, pointers, and the values, which all
 lines of the packs share that have the same words in the same kind of place (a `cmd::Value` is seven hundred bytes). What can be worked out of the words is
 worked out here and not when the line runs: whom it names and what of them is read (`selectors_of`), which biomes a tag has, whether it is one of those of
-`quick.cpp`. A macro's lines are read when they are filled in; eight fillings of a function are kept, as in vanilla.
+`quick.cpp`. A macro's lines are read when they are filled in; eight fillings of a function are kept, as in vanilla. Of what it is called with only what it
+asks for by name is brought over (`DataAccess::members`): a storage may be megabytes.
 
 **A new part of `/execute`**: a `cmd::Stage`, its node in `execute_tree.cpp`, a case of `Run::modify` - or, of a condition, of `consider` and `here` - and its steps in
 `tools/vanilla/record_steps/engine.py`. A condition says three things, yes, no and wrong: neither `if` nor `unless` lets a source go on of which it is wrong.
@@ -193,7 +215,9 @@ silent source, a forked error); a queue keeps its memory. Vanilla on this machin
   other's done in its own dimension between two of its commands: two that want each other could not both be first.
 - What the server has one of and every game a copy (a game rule, a clock) is another in the other dimensions a loop after a run set it, also for the rest
   of that run (`dimensions.md`, 4). Somebody a command sent to another dimension is in neither until then (1).
-- Who runs a line and is gone (`kill @s`, then more of the same function) is nobody to a selector, and `@s` finds nobody; vanilla has the entity in its
-  hand still. What it is called, and whose score is meant by it, is still known (`Game::Gone`, its UUID).
+- What a command does *to* who is gone - `kill @s`, then `tag @s add x` - finds nobody, and is a failure; vanilla does it to an entity that nobody will see again, and
+  counts it. So does what asks of one more than is remembered: its data, whom it belongs to, what a predicate says of it.
+- A name in a macro that holds a sign beyond ASCII which is no letter (`$(a–b)`) is a name here; in vanilla the function is not there (`macros.cpp`).
+- What a pack's loot tables, predicates and modifiers cost one line has an end (`mining-and-loot.md`), and so has what a run may hold (above).
 - A line that is held for chunks, for Mojang or for the places of maps has come to nought where somebody asks (`execute store`), and what stands behind it
   goes on without it.

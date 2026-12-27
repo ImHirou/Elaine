@@ -143,6 +143,11 @@ class LevelTicks {
     void waiting_in(const Chunk& c, const i32 lo[3], const i32 hi[3], i64 now, std::vector<Copied>& out) const;
     void add_copied(Chunk& c, i32 x, i32 y, i32 z, const Copied& tick, i64 now, i64 least, i64 most);
 
+    // LevelTicks.clearArea, likewise in two halves: the ticks of the box, both ends in it, that wait in a chunk, and those of
+    // this tick, are gone.
+    void clear_waiting(Chunk& c, const i32 lo[3], const i32 hi[3]);
+    void clear_running(const i32 lo[3], const i32 hi[3]);
+
     // LevelChunk.unpackTicks: the ticks a chunk was loaded with become due `delay` game ticks from
     // `now`, in the order they were saved in - before everything scheduled since the server started.
     void unpack(Chunk& c, i64 now);

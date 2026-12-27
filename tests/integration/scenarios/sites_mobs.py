@@ -123,7 +123,8 @@ def sites_mobs_who_sits_on_a_horse_has_tamed_it(srv: Server):
     hold(b, 8)
     settle(b)
     _sit_on(b, b.entities[horse.id])
-    assert not _keeper_has(b, "husbandry/tame_an_animal")
+    # (It may take to him in any tick, the very first as well: one in fifty.)
+    assert not _keeper_has(b, "husbandry/tame_an_animal") or _horse_flags(horse) & HORSE_TAME
     assert _until_by(a, lambda: _horse_flags(horse) & HORSE_TAME, 1000, 10), horse.data
     assert _keeper_has(b, "husbandry/tame_an_animal") and not _keeper_has(a, "husbandry/tame_an_animal")
 

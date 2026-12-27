@@ -146,4 +146,14 @@ Tree take(Tree& t, sv name) {
     return i == Tree::Fields::kNone ? Tree() : all.take(i);
 }
 
+void put_back(Tree& t) {
+    if (Tree was = take(t, kAside); was && !was.numeric()) t = std::move(was);
+    if (t.type() == kCompound && t.fields()) {
+        for (Tree::Entry& e : t.own_fields().all())
+            if (e.value) put_back(e.value);
+    } else {
+        for (Tree& e : elements(t)) put_back(e);
+    }
+}
+
 }  // namespace nbt::upgrade

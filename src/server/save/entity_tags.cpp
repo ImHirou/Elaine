@@ -54,17 +54,17 @@ u32 sound_event_id(std::string name, u32 otherwise) {
     return it == std::end(names) ? otherwise : static_cast<u32>(it - std::begin(names));
 }
 
-// BlockState.CODEC (26.3: "Codec.either(BLOCK.byNameCodec(), FULL_CODEC)"): the block's name alone - its default
-// state -, or {id, properties} (StateHolder.codec: a dispatch on "id", then lenientOptionalFieldOf("properties") - a
-// property that is not named, or named wrongly, is the default state's). Not the {Name, Properties} of a chunk's palette.
 u32 entity_type_of(nbt::Tag id) {
     proto::Identifier name;
     if (id.type != nbt::kString || !proto::parse_identifier(id.str(), name)) return world::kNoId;
     return world::find_entity_type(std::string(name.ns) + ":" + std::string(name.path));
 }
 
-bool block_state_of(nbt::Tag state, world::BlockState& out) {
-    const nbt::Tag name = state.type == nbt::kCompound ? state.get("id") : state;
+// BlockState.CODEC (26.3: "Codec.either(BLOCK.byNameCodec(), FULL_CODEC)"): the block's name alone - its default
+// state -, or {id, properties} (StateHolder.codec: a dispatch on "id", then lenientOptionalFieldOf("properties") - a
+// property that is not named, or named wrongly, is the default state's). Not the {Name, Properties} of a chunk's palette.
+bool block_state_of(nbt::Tag state, world::BlockState& out, std::string_view id_key, std::string_view properties_key) {
+    const nbt::Tag name = state.type == nbt::kCompound ? state.get(id_key) : state;
     if (name.type != nbt::kString) return false;
     std::string id = nbt::to_utf8(name.str());
     if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
@@ -72,7 +72,7 @@ bool block_state_of(nbt::Tag state, world::BlockState& out) {
     if (block == world::kNoId) return false;
     const world::BlockInfo& bi = world::block_info(block);
     world::BlockState s = bi.default_state;
-    if (const nbt::Tag given = state.get("properties"); given.type == nbt::kCompound) {
+    if (const nbt::Tag given = state.get(properties_key); given.type == nbt::kCompound) {
         for (u32 i = 0, n = world::block_property_count(block); i < n; ++i) {
             const world::BlockProperty p = world::block_property(block, i);
             const nbt::Tag value = given.get(p.name);

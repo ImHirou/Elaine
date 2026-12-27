@@ -14,6 +14,7 @@
 #include "nbt/upgrade/json.hpp"
 #include "nbt/upgrade/steps.hpp"
 #include "nbt/upgrade/upgrade.hpp"
+#include "nbt/upgrade/uri.hpp"
 
 namespace {
 
@@ -46,17 +47,25 @@ std::string shown(const Tree& t) {
 }
 std::string shown(std::string_view snbt) { return shown(tree(snbt)); }
 
-template <class Fn>
-std::string after(Fn&& fn, std::string_view snbt, i32 from) {
-    Tree t = tree(snbt);
+// The chain as it is called; and once more with no step left out for what is not there (Work::every): `only` as the filter has
+// it, and `holds`, are for speed, and every case here holds them to it.
+std::string after(bool (*fn)(Tree&, i32, Said&), Ref ref, std::string_view snbt, i32 from) {
+    Tree t = tree(snbt), all = tree(snbt);
     Said said;
-    fn(t, from, said);
+    EXPECT_TRUE(fn(t, from, said));
+    Work every{u64{1} << 40, true};
+    const bool known = ref != Ref::kEntity && ref != Ref::kBlockEntity;
+    const Tree* const id = get(t, "id");
+    if (t && (known || (is_text(id) && said.lines().empty()))) {
+        EXPECT_TRUE(bring_up(ref, all, from, said, every));
+        EXPECT_EQ(shown(all), shown(t)) << "a step was left out that had something to do: " << snbt << " from " << from;
+    }
     return shown(t);
 }
-std::string state_of(std::string_view snbt, i32 from) { return after(block_state, snbt, from); }
-std::string block_entity_of(std::string_view snbt, i32 from) { return after(block_entity, snbt, from); }
-std::string item_of(std::string_view snbt, i32 from) { return after(item, snbt, from); }
-std::string entity_of(std::string_view snbt, i32 from) { return after(entity, snbt, from); }
+std::string state_of(std::string_view snbt, i32 from) { return after(block_state, Ref::kBlockState, snbt, from); }
+std::string block_entity_of(std::string_view snbt, i32 from) { return after(block_entity, Ref::kBlockEntity, snbt, from); }
+std::string item_of(std::string_view snbt, i32 from) { return after(item, Ref::kItem, snbt, from); }
+std::string entity_of(std::string_view snbt, i32 from) { return after(entity, Ref::kEntity, snbt, from); }
 
 // The step of that fix and version alone, on a tag of its type.
 std::string step(const char* fix, i32 version, std::string_view snbt, i32 sub = 0) {
@@ -685,6 +694,122 @@ TEST(Upgrade, WhatIsDeepEnds) {
     Said said;
     block_entity(name, 4289, said);
     EXPECT_LT(name.weight(), 1u << 20);
+}
+
+TEST(Upgrade, WhatItsVersionDoesNotKnowIsNeverTouched) {
+    // The file's version decides, for what lies in a thing too: breezes came at 3689, and the steps behind that leave this one
+    // alone - whatever its rider or its mount has the steps look for.
+    const std::string breeze = R"({id:"minecraft:breeze",HandItems:[{id:"minecraft:grass",Count:1b}],FallDistance:1f})";
+    EXPECT_EQ(entity_of(R"({id:"minecraft:zombie",Passengers:[)" + breeze + "]}", 3465),
+              shown(R"({id:"minecraft:zombie",Passengers:[)" + breeze + "]}"));
+    EXPECT_EQ(
+        entity_of(
+            R"({id:"minecraft:zombie",FallDistance:2f,HandItems:[{id:"minecraft:grass",Count:1b}],Passengers:[)" + breeze + "]}",
+            3465),
+        shown(
+            R"({id:"minecraft:zombie",fall_distance:2d,equipment:{mainhand:{id:"minecraft:short_grass",count:1}},Passengers:[)" +
+            breeze + "]}"));
+    EXPECT_EQ(
+        block_entity_of(
+            R"({id:"minecraft:mob_spawner",SpawnData:{entity:{id:"minecraft:cow",FallDistance:1f}},SpawnPotentials:[{weight:1,data:{entity:)" +
+                breeze + "}}]}",
+            3465),
+        shown(
+            R"({id:"minecraft:mob_spawner",SpawnData:{entity:{id:"minecraft:cow",fall_distance:1d}},SpawnPotentials:[{weight:1,data:{entity:)" +
+            breeze + "}}]}"));
+    // In a stack, which is made anew at 3818.5: a block entity that is none, with nothing in it but its id, and with more.
+    EXPECT_EQ(item_of(R"({id:"minecraft:stone",Count:1b,tag:{BlockEntityTag:{id:"a:b"}}})", 3465),
+              shown(R"({id:"minecraft:stone",count:1})"));
+    EXPECT_EQ(
+        item_of(R"({id:"minecraft:stone",Count:1b,tag:{BlockEntityTag:{id:"a:b",Items:[{id:"minecraft:grass",Count:1b}]}}})",
+                3465),
+        shown(
+            R"({id:"minecraft:stone",count:1,components:{"minecraft:block_entity_data":{id:"a:b",Items:[{id:"minecraft:grass",Count:1b}]}}})"));
+    // A text that was a tag before texts were.
+    const char* const odd = R"({id:"minecraft:chest",CustomName:{text:"a",clickEvent:{action:"open_file",value:"b"}}})";
+    EXPECT_EQ(block_entity_of(odd, 3465), shown(odd));
+    EXPECT_EQ(block_entity_of(R"({id:"minecraft:chest",CustomName:[{text:"a",bold:"true"}]})", 3465),
+              shown(R"({id:"minecraft:chest",CustomName:[{text:"a",bold:"true"}]})"));
+    EXPECT_EQ(
+        entity_of(R"({id:"minecraft:area_effect_cloud",Particle:{type:"block",block_state:{Name:"minecraft:grass"}}})", 3465),
+        shown(
+            R"({id:"minecraft:area_effect_cloud",Particle:{type:"block",block_state:{Name:"minecraft:grass"}},potion_duration_scale:0.25f})"));
+}
+
+TEST(Upgrade, AHoverEventThatIsNoneStays) {
+    const auto of = [](sv json) {
+        return block_entity_of("{id:\"minecraft:chest\",CustomName:'" + std::string(json) + "'}", 3465);
+    };
+    const auto is = [](sv snbt) { return shown("{id:\"minecraft:chest\",CustomName:" + std::string(snbt) + "}"); };
+    EXPECT_EQ(of(R"({"text":"a","hoverEvent":{"action":"show_achievement"}})"),
+              is(R"({text:"a",hoverEvent:{action:"show_achievement"}})"));
+    EXPECT_EQ(of(R"({"text":"a","hoverEvent":{"contents":"x"}})"), is(R"({text:"a",hoverEvent:{contents:"x"}})"));
+    EXPECT_EQ(of(R"({"text":"a","hoverEvent":"x"})"), is(R"({text:"a",hoverEvent:"x"})"));
+    // Beside a click event the text is written and read, and its hover event renamed with it.
+    EXPECT_EQ(of(R"({"text":"a","hoverEvent":"x","clickEvent":{"action":"open_file","value":"b"}})"),
+              is(R"({text:"a",hover_event:"x",click_event:{action:"open_file",path:"b"}})"));
+}
+
+TEST(Upgrade, AddressesAsJavaReadsThem) {
+    for (const char* good :
+         {"http://a", "HTTPS://a.b/c?d#e", "http:a", "http:///a", "http:/a", "http://?a", "http://a_b:x", "http://u@a:1/",
+          "http://a/%41", "http://a/\xC3\xA9", "http://[::1]", "http://u@[1:2:3:4:5:6:7:8]:80/a", "http://[::1.2.3.4%eth0]:/",
+          "http://a/?[b]", "http:a[b]", "http://a:99999999999"})
+        EXPECT_TRUE(valid_uri(good)) << good;
+    for (const char* bad : {"",
+                            "http",
+                            "http:",
+                            "http:#a",
+                            "http://",
+                            "ftp://a",
+                            "//a",
+                            ":a",
+                            "http://a b",
+                            "http://a/[x]",
+                            "http://a[",
+                            "http://[",
+                            "http://[]",
+                            "http://[::1",
+                            "http://[1:2]",
+                            "http://[::1]a",
+                            "http://[::12345]",
+                            "http://[::1]:99999999999",
+                            "http://[1::2::3]",
+                            "http://a/%4",
+                            "http://a/%zz",
+                            "http://a#b#c",
+                            "http://a|b",
+                            "http://a/\xC2\xA0",
+                            "http://[::1.2.3.256]"})
+        EXPECT_FALSE(valid_uri(bad)) << bad;
+    EXPECT_EQ(
+        block_entity_of(
+            R"({id:"minecraft:chest",CustomName:'{"text":"a","clickEvent":{"action":"open_url","value":"http://"}}'})", 4289),
+        shown(R"({id:"minecraft:chest",CustomName:{text:"a"}})"));
+}
+
+TEST(Upgrade, AFileThatCostsTooMuchIsGivenUp) {
+    // Small to read, and walked by each of the steps that its first stacks bring on.
+    std::string items = R"({id:"minecraft:grass",Count:1b,tag:{Enchantments:[{id:"sweeping",lvl:1s}]}})";
+    for (int i = 0; i < 1000; ++i) items += ",{}";
+    const std::string snbt = R"({DataVersion:1976,blocks:[{pos:[0,0,0],state:0,nbt:{id:"minecraft:chest",Items:[)" + items +
+                             R"(]}}],palette:[{Name:"minecraft:grass"}],entities:[]})";
+    base::ByteBuf bytes, out;
+    nbt::SnbtError err;
+    nbt::Doc doc;
+    ASSERT_TRUE(nbt::read_snbt_fully(snbt, bytes, err));
+    ASSERT_EQ(parse(doc, bytes), nbt::Error::kNone);
+    out.append("abc", 3);
+    Said said;
+    Work little{10000};
+    EXPECT_FALSE(structure_within(doc.root(), 1976, out, said, little));
+    EXPECT_EQ(out.len, 3u);
+    ASSERT_EQ(said.lines().size(), 1u);
+    EXPECT_EQ(said.lines()[0].kind, Said::Kind::kTooMuch);
+    Work enough{1000000};
+    EXPECT_TRUE(structure_within(doc.root(), 1976, out, said, enough));
+    EXPECT_GT(out.len, 3u);
+    EXPECT_EQ(said.lines().size(), 1u);
 }
 
 TEST(Upgrade, WhatIsSaidIsSaidOnce) {

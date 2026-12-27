@@ -2149,6 +2149,7 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     for (u32 i = 0; i < 100; ++i) book.text(1024);
     check(id::kEditBook, book.raw(1).text(32), sb::EditBook::decode);
     check(id::kInteract, Widest().var(1).var(1).raw(6, 0x05).var(1).raw(1), sb::Interact::decode);  // (bit 2: a long scale)
+    check(id::kJigsawGenerate, Widest().raw(8).var(20).raw(1), sb::JigsawGenerate::decode);
     check(id::kKeepAlive, Widest().raw(8), [](Reader& r) { r.be64(); });
     check(id::kMovePlayerPos, Widest().raw(25), sb::MovePlayer::decode_pos);
     check(id::kMovePlayerPosRot, Widest().raw(33), sb::MovePlayer::decode_pos_rot);
