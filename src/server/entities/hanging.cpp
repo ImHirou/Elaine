@@ -78,6 +78,12 @@ world::Aabb frame_box(BlockPos pos, u32 dir, bool map) {
     return of_size(at, size);
 }
 
+u32 widest_picture() {
+    u32 widest = 1;
+    for (const gen::painting::Variant& v : gen::painting::kVariants) widest = std::max({widest, u32{v.width}, u32{v.height}});
+    return widest;
+}
+
 world::Aabb painting_box(BlockPos pos, u32 dir, i32 width, i32 height) {
     double at[3];
     against_wall(pos, dir, at);
@@ -279,7 +285,7 @@ bool Game::hung_fits(u32 type, BlockPos pos, u32 dir, const world::Aabb& box, u3
         behind.min[a] = behind.min[a] + move[a] + 1.0E-7, behind.max[a] = behind.max[a] + move[a] - 1.0E-7;
         lo[a] = floor_int(behind.min[a]), hi[a] = floor_int(behind.max[a]);
     }
-    for (i32 x = lo[0]; x <= hi[0]; ++x)  // (four blocks by four, at the most: painting::kWidest)
+    for (i32 x = lo[0]; x <= hi[0]; ++x)  // (sixteen blocks by sixteen, at the most: hanging::widest_picture)
         for (i32 y = lo[1]; y <= hi[1]; ++y)
             for (i32 z = lo[2]; z <= hi[2]; ++z)
                 if (!holds_hung(world_.block(x, y, z))) return false;

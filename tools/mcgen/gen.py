@@ -6,6 +6,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   packet_ids.hpp      packet ids per state/direction, name tables
   registries.hpp      the registries a pack may add to: the numbers of the jar's entries (our order = sorted), which are network ids
                       where the registry is synchronized; registries.inc: each as proto/registries.cpp begins with it
+  live_tables.inc     the tables that a data pack may change, defined (gen_live.py); live_by_entry.inc: those by an entry's number
   registry_data.bin   pre-serialized configuration `registry_data` packet bodies (known-pack form)
   blobs.hpp           #embed wrappers for the packet .bin files
   tags.bin            pre-serialized `update_tags` packet body; tags_not_told.bin: the tags of the other registries, alike
@@ -93,6 +94,7 @@ import gen_commands
 import gen_criteria
 import gen_game
 import gen_leashes
+import gen_live
 import gen_loot_data
 import gen_poi
 import gen_mining
@@ -4031,9 +4033,10 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
 
     out.mkdir(parents=True, exist_ok=True)
     saved: dict[str, bool] = {}  # file name -> did its content change
+    live = gen_live.Live()  # (what a data pack may change of a header's tables is no constant)
 
     def save(name: str, content: str | bytes) -> None:
-        saved[name] = put(out / name, content)
+        saved[name] = put(out / name, live.header(name, content) if name.endswith(".hpp") else content)
 
     save("meta.hpp", emit_meta(v))
     save("packet_ids.hpp", emit_packet_ids(v, packets))
@@ -4148,6 +4151,8 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     stats.update(tables.pop("_stats"))
     tables.update(gen_vanilla_pack.emit(hdr, data, varint, mc_str))
     for name, content in tables.items():
+        save(name, content)
+    for name, content in live.definitions(hdr, ns_ident).items():
         save(name, content)
     stats["files"] = len(saved)
     stats["names"] = sorted(saved)

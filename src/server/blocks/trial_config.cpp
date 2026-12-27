@@ -151,10 +151,11 @@ const TrialConfig& trial_config(u32 entry) {
     return kAll[entry];
 }
 
+// (Asked once a spawner, as its tag is read. In no order but the jar's own: what packs add stands behind.)
 i32 find_trial_config(std::string_view name) {
-    const auto* const at = std::lower_bound(std::begin(rows::kConfigs), std::end(rows::kConfigs), name,
-                                            [](const rows::Config& c, std::string_view n) { return c.name < n; });
-    return at != std::end(rows::kConfigs) && at->name == name ? static_cast<i32>(at - rows::kConfigs) : -1;
+    for (u32 i = 0; i < rows::kConfigs.size(); ++i)
+        if (rows::kConfigs[i].name == name) return static_cast<i32>(i);
+    return -1;
 }
 
 // ---------------------------------------------------------------------------- its tag

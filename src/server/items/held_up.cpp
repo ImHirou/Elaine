@@ -23,14 +23,14 @@ using namespace proto;
 // its range - but for its holder, whose client plays it itself - and not to be used again before it is over. (CONSUME: no arm
 // swings. FAIL without one. No instrument of the jar's wears what it is played on: gen_food.py holds them to that.)
 void Game::play_instrument(u32 pi, const ItemStack& held, u32 hand) {
-    const item::Instrument* const instrument = item::instrument_of(held);
-    if (!instrument) return;
+    item::Instrument instrument;
+    if (!item::instrument_of(held, instrument)) return;
     const u32 item = held.item();
-    start_using(pi, hand, static_cast<i32>(instrument->ticks));
+    start_using(pi, hand, static_cast<i32>(instrument.ticks));
     // play: "level.playSound(player, player, soundEvent, SoundSource.RECORDS, instrument.range() / 16.0f, 1.0f)"
-    entity_sound(ents_.slot[pi], instrument->sound, cb::Sound::kSourceRecords, instrument->range / 16.0f, 1.0f, pi);
+    entity_sound(ents_.slot[pi], instrument.sound, cb::Sound::kSourceRecords, instrument.range / 16.0f, 1.0f, pi);
     game_event_of(events::kInstrumentPlay, pi);  // "level.gameEvent(INSTRUMENT_PLAY, player.position(), Context.of(player))"
-    if (instrument->ticks > 0) add_cooldown(pi, held, static_cast<i32>(instrument->ticks));
+    if (instrument.ticks > 0) add_cooldown(pi, held, static_cast<i32>(instrument.ticks));
     award_stat(pi, stat::used(item));
 }
 

@@ -42,6 +42,7 @@ class Registry;
 namespace packs {
 
 struct Library;
+class Told;  // server/packs/told.hpp
 
 // What a function's lines are held against.
 struct Compilation {
@@ -93,7 +94,8 @@ struct Reading {
     const Library* last = nullptr;              // what a reload comes after: a part that says what it said is handed on as it is
     const proto::Tags* changed_tags = nullptr;  // null: they are the jar's (tags_as_they_are). While this is read they are the
                                                 // thread's as well: whoever is asked by a name here goes by them (read_kinds)
-    bool whole = false;  // read what the jar has though no pack touches it: the oracle (tests/unit/packs/oracle.hpp)
+    bool whole = false;    // read what the jar has though no pack touches it: the oracle (tests/unit/packs/oracle.hpp)
+    Told* told = nullptr;  // where what a client is to be told of what is read goes: of that no reader has to know
 
     bool wants(std::string_view folder) const { return whole || files.touched(folder); }
     const proto::Tags& tags() const { return changed_tags ? *changed_tags : proto::Tags::of_the_jar(); }  // of every registry
@@ -118,7 +120,10 @@ struct Reading {
             std::string why;
             if (read(top, buffers, why)) {
                 const Element element{id, buffers.doc.root(), buffers.json.root(), top, files.own(top)};
-                if (fn(element, why)) return;
+                if (fn(element, why)) {
+                    if (told && !element.own) tell(folder, id, buffers);
+                    return;
+                }
             }
             if (!files.may().over()) problems.wrong(folder, top, id, why);  // (that is said once, of the pack)
         });
@@ -132,6 +137,9 @@ struct Reading {
         nbt::Doc doc;
     };
     bool read(const Resources::Resource& file, Buffers& buffers, std::string& why) const;
+
+  private:
+    void tell(std::string_view folder, std::string_view id, const Buffers& buffers) const;
 };
 
 // The tags of every registry as they are with the entries this run has of each: without those of the jar's that name one which a

@@ -1176,7 +1176,7 @@ void Game::send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder) {
 // is off.
 void Game::draw_map(u32 pi, MapData& map, MapData::Holder& holder) {
     map_passed_.clear();
-    map_draw(map, holder, world_, type_of(dim_).has_ceiling, ents_.x[pi], ents_.z[pi], map_passed_);
+    map_draw(map, holder, world_, dim_type_.has_ceiling, ents_.x[pi], ents_.z[pi], map_passed_);
     if (LIKELY(map_passed_.empty())) return;
     std::sort(map_passed_.begin(), map_passed_.end(), std::greater<>());  // (from the last on: the others stay where they are)
     for (const u32 i : map_passed_)
@@ -1744,7 +1744,7 @@ void Game::leave_maps(u32 pi, bool crossing) {
 // ItemTags.MAP_INVISIBILITY_EQUIPMENT on any slot that is no hand.
 bool Game::hides_from_maps(u32 pi) const {
     const gen::loot::ItemSet& hiding = gen::loot::kItemSets[gen::loot::kHidesFromMaps];
-    const u16* const first = gen::loot::kSetItems + hiding.first;
+    const u16* const first = gen::loot::kSetItems.data() + hiding.first;
     for (const u32 slot : {inv::kFeet, inv::kLegs, inv::kChest, inv::kHead, inv::kBody, inv::kSaddle}) {
         const ItemStack& worn = players_[pi].menu.inv.items[slot];
         if (!worn.empty() && std::binary_search(first, first + hiding.n, static_cast<u16>(worn.item()))) return true;

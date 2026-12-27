@@ -141,8 +141,7 @@ bool ClassCode<Piglin>::off_hand_free(const Game& g, u32 row) { return !loved(g.
 // AbstractPiglin.isConverting: "!isImmuneToZombification() && !isNoAi() && level().environmentAttributes().getValue(
 // EnvironmentAttributes.PIGLINS_ZOMBIFY, position())" - which is its dimension's alone (Game::hoglin_converting).
 bool ClassCode<Piglin>::converting(const Game& g, u32 row) {
-    return type_of(kDimensions[g.dimension_]).piglins_zombify && !g.no_ai(row) &&
-           !g.ents_.shown(row, ed::abstract_piglin::kImmuneToZombification);
+    return g.dim_type_.piglins_zombify && !g.no_ai(row) && !g.ents_.shown(row, ed::abstract_piglin::kImmuneToZombification);
 }
 
 // hoglinsOutnumberPiglins: the grown ones it sees of both, and itself.

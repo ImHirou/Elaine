@@ -169,7 +169,7 @@ void Game::tick_fire(BlockState state, BlockPos pos) {
     if (!fire_survives(state, pos)) remove_block(pos);
     const BlockPos below{pos.x, pos.y - 1, pos.z};
     const bool infiniburn =  // "belowState.is(level.dimensionType().infiniburn())"
-        (fire_flags(state_for_client(below)) & gen::fire::kInfiniburn[type_of(kDimensions[dimension_]).infiniburn]) != 0;
+        (fire_flags(state_for_client(below)) & gen::fire::kInfiniburn[dim_type_.infiniburn]) != 0;
     const u32 age = fire_age(state);
     if (!infiniburn && raining() && fire_near_rain(pos) &&
         random_float() < 0.2f + static_cast<float>(static_cast<i32>(age)) * 0.03f) {

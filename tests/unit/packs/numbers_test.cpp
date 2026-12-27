@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "numbers.hpp"
+#include "proto/live.hpp"
 #include "proto/tags.hpp"
 #include "server/packs/reading.hpp"
 
@@ -44,6 +45,13 @@ TEST(Registries, AreTheJarsWithoutAPack) {
     EXPECT_EQ(reg::to_file(r, 3), 3u);
     EXPECT_EQ(reg::registry_named("worldgen/biome"), &reg::registries[reg::worldgen_biome::kRegistry]);
     EXPECT_EQ(reg::registry_named("minecraft:block"), nullptr);
+}
+
+// A table that goes by an entry's number has a row for each - of the jar's, before anybody has made more of them.
+TEST(Registries, EveryTableByANumberHasItsRows) {
+    EXPECT_FALSE(proto::gen::tables_by_entry().empty());
+    for (const proto::gen::ByEntry& t : proto::gen::tables_by_entry())
+        EXPECT_EQ(*t.rows, t.needs()) << t.table << ", by " << reg::registries[t.registry].key;
 }
 
 TEST_F(PackNumbers, WhatPacksAddComesBehindTheJars) {

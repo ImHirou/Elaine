@@ -9,6 +9,7 @@
 #include "proto/identifier.hpp"
 #include "proto/tags.hpp"
 #include "server/packs/json.hpp"
+#include "text/component.hpp"
 
 namespace server::packs {
 
@@ -81,6 +82,22 @@ float Record::number_or(std::string_view key, float otherwise, float least, floa
     return has(key) ? number(key, least, most) : otherwise;
 }
 
+Record::Range Record::range(std::string_view key) {
+    yyjson_val* const v = needed(key);
+    if (!v) return {};
+    if (yyjson_is_num(v)) return {yyjson_get_num(v), yyjson_get_num(v)};
+    Range out;
+    within(key, [&](Record& its) {
+        for (const auto& [name, end] : {std::pair{"min", &out.min}, std::pair{"max", &out.max}})
+            if (yyjson_val* const at = its.json(name); at && !yyjson_is_num(at))
+                its.no("Not a number: " + shown(at));
+            else if (at)
+                *end = yyjson_get_num(at);
+        if (out.min > out.max) its.no("Swapped bounds in range: " + shown(v));
+    });
+    return out;
+}
+
 bool Record::flag(std::string_view key) {
     yyjson_val* const v = needed(key);
     if (v && !yyjson_is_bool(v)) no("Not a boolean: " + shown(v));
@@ -96,6 +113,15 @@ std::string Record::text(std::string_view key) {
 std::string Record::text_or(std::string_view key, std::string_view otherwise) {
     return has(key) ? text(key) : std::string(otherwise);
 }
+
+std::vector<u8> Record::shown_text(std::string_view key) {
+    yyjson_val* const v = needed(key);
+    base::ByteBuf out;
+    if (v && text::transcode(tag(key), out) != text::Result::kOk)
+        no("Not a text component: " + shown(v) + " (" + std::string(key) + ")");
+    return good_ ? std::vector<u8>(out.data, out.data + out.len) : std::vector<u8>();
+}
+std::vector<u8> Record::shown_text_or_none(std::string_view key) { return has(key) ? shown_text(key) : std::vector<u8>(); }
 
 bool Record::is_id(yyjson_val* value, std::string& full) {
     proto::Identifier id;

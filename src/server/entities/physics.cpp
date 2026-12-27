@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "server/entities/hanging.hpp"
 #include "server/game.hpp"
 
 #include "ai/control.hpp"
@@ -1130,10 +1131,11 @@ bool Game::push_entities(u32 row, float width, float height) {
 
 // How far to its side anything of a type may reach from where it is: half its width - and a shulker, open at a wall, a block
 // out of its own (shulker_box).
-// - as a painting may be four blocks wide, and a frame with a map in it is one. And a large salmon is half as large again as its
-// type.
+// - as a painting may be as wide as the widest there is, and a frame with a map in it is one. And a large salmon is half as large
+// again as its type.
 float Game::side_of(u32 type, float width) {
-    if (UNLIKELY(entity::hangs(type))) return entity::is_frame(type) ? 0.5f : static_cast<float>(gen::painting::kWidest) / 2.0f;
+    if (UNLIKELY(entity::hangs(type)))
+        return entity::is_frame(type) ? 0.5f : static_cast<float>(hanging::widest_picture()) / 2.0f;
     if (UNLIKELY(type == entity_type::kShulker)) return 1.5f;
     // (...and a slime that comes by itself is up to four times as wide as its type, which is as wide as the smallest.)
     if (UNLIKELY(CubeCode::is_cube(type))) return width * 2.0f;

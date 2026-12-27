@@ -19,5 +19,8 @@ void read_templates(const Reading& r, Library& out);  // templates.cpp: where ea
 
 // ---- once, before the world is opened: rows of Once, or what it has beside them
 void read_tests(const Reading& r, Once& out);  // tests.cpp: test_environment/ and test_instance/, docs/conventions/game-tests.md
+void read_paintings(const Reading& r, Once& out);     // paintings.cpp: painting_variant/
+void read_wolves(const Reading& r, Once& out);        // wolves.cpp: wolf_variant/
+void read_enchantments(const Reading& r, Once& out);  // enchantments.cpp: enchantment/, but for what one does
 
 }  // namespace server::packs

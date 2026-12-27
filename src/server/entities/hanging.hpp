@@ -42,6 +42,8 @@ inline constexpr std::string_view kDyes[16] = {"white", "orange", "magenta",    
 world::Aabb frame_box(proto::BlockPos pos, u32 dir, bool map);
 // Painting.calculateBoundingBox, of a picture so many blocks wide and high. `dir`: one of the four.
 world::Aabb painting_box(proto::BlockPos pos, u32 dir, i32 width, i32 height);
+// How many blocks the widest or highest picture there is has: four of the jar's, and a data pack's may have sixteen.
+u32 widest_picture();
 // AABB.getCenter: where it stands.
 void centre_of(const world::Aabb& box, double at[3]);
 // Direction.get2DDataValue: south, west, north, east. (Of up and down it is -1 there, and 0 here.)

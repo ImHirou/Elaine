@@ -10,11 +10,13 @@
 #include "base/log.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/snbt.hpp"
+#include "proto/live.hpp"
 #include "proto/wire.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/reader.hpp"
 #include "server/packs/resources.hpp"
+#include "server/packs/told.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "server/tests/registry.hpp"
@@ -355,7 +357,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     const KeptNumbers before = kept;
     for (;;) {
         made.tables.undo();
-        made.numbers = {}, made.rows = {}, made.tests.reset();
+        made.numbers = {}, made.rows = {}, made.tests.reset(), made.told = {};
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
         made.tables.apply(made.numbers.patches());
@@ -364,11 +366,24 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         const Compilation no_lines;
         const std::shared_ptr<const proto::Tags> tags = tags_as_they_are();
         Problems problems(*files);
-        read_kinds(Reading{*files, numbers, problems, no_lines, nullptr, tags.get()}, made);
-        if (problems.none() || files->may().over()) break;
+        Told told;
+        read_kinds(Reading{*files, numbers, problems, no_lines, nullptr, tags.get(), false, &told}, made);
+        if (problems.none() || files->may().over()) {
+            if (!told.all(made.told, err)) return false;
+            break;
+        }
         if (!leave_out(*files, problems, err)) return false;
     }
     made.tables.apply(made.rows.patches());
+    // (No pack's fault: who made the kind readable has forgotten one of the tables that go by its numbers.)
+    for (const proto::gen::ByEntry& t : proto::gen::tables_by_entry()) {
+        if (LIKELY(*t.rows >= t.needs())) continue;
+        err = "The table " + std::string(t.table) + " has " + std::to_string(*t.rows) + " rows, and needs " +
+              std::to_string(t.needs()) + " with what the data packs add to " +
+              std::string(proto::reg::registries[t.registry].key) +
+              ": that is a mistake in this server. Start it with --safeMode, or without that pack";
+        return false;
+    }
     if (made.tests) set_tests(std::move(*made.tests));
     return true;
 }

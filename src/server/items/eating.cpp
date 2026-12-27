@@ -357,7 +357,7 @@ void Game::teleport_randomly(u32 pi, float diameter, bool trail) {
         double xx = x0 + (random_double() - 0.5) * static_cast<double>(diameter);
         const double drawn = y0 + (random_double() - 0.5) * static_cast<double>(diameter);
         // "Mth.clamp(..., level.getMinY(), level.getMinY() + level.getLogicalHeight() - 1)": not over the nether's roof
-        const i32 top = world_.min_y() + type_of(kDimensions[dimension_]).logical_height - 1;
+        const i32 top = world_.min_y() + dim_type_.logical_height - 1;
         double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(top));
         double zz = z0 + (random_double() - 0.5) * static_cast<double>(diameter);
         if (UNLIKELY(is_passenger(pi))) {  // "if (user.isPassenger()) user.stopRiding()", whatever comes of the try
@@ -444,7 +444,7 @@ bool Game::mob_teleports_randomly(u32 slot, float diameter, bool trail) {
         u32 row = ents_.by_slot(slot);
         double xx = ents_.x[row] + (random_double() - 0.5) * static_cast<double>(diameter);
         const double drawn = ents_.y[row] + (random_double() - 0.5) * static_cast<double>(diameter);
-        const i32 top = world_.min_y() + type_of(kDimensions[dimension_]).logical_height - 1;
+        const i32 top = world_.min_y() + dim_type_.logical_height - 1;
         double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(top));
         double zz = ents_.z[row] + (random_double() - 0.5) * static_cast<double>(diameter);
         if (UNLIKELY(is_passenger(row))) {  // "if (user.isPassenger()) user.stopRiding()", whatever comes of the try
