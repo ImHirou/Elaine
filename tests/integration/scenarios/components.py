@@ -464,3 +464,33 @@ def components_a_stone_saves(srv: Server):
     run_command(a, "damage Bob 100")
     settle(a, b)
     assert b.health == 0.0, b.health
+
+
+@test()
+def components_a_stick_is_mended(srv: Server):
+    """`repairable` of a stack's own, on an anvil: a stick that says so is mended with dirt, a quarter of its hundred for each - and not with
+    iron, which mends a sword that says nothing, and no more one that says dirt does."""
+    a, put, hit, hold = block_start(srv)
+    put((10, -60, 8), "anvil")
+
+    def mended(what: str, by: str) -> int | None:
+        """How worn it would be behind the anvil; None: nothing comes of it."""
+        run_command(a, f"item replace entity @s hotbar.1 with {what}")
+        run_command(a, f"item replace entity @s hotbar.2 with {by} 3")
+        hit.seq += 1
+        a.send("set_carried_item", struct.pack(">h", 8))
+        click(a, (10, -60, 8), 1, hit.seq)
+        collect(a)
+        menu_click(a, 31, 0, QUICK_MOVE)
+        menu_click(a, 32, 0, QUICK_MOVE)
+        settle(a)
+        got = a.window["slots"][2]
+        close_window(a)
+        settle(a)
+        run_command(a, "clear @s")
+        return got and got[2].get("kDamage", 0)
+    stick = "stick[repairable={items:dirt},max_stack_size=1,max_damage=100,damage=90]"
+    assert mended(stick, "dirt") == 15 and mended(stick, "iron_ingot") is None
+    assert mended("iron_sword[damage=249]", "iron_ingot") == 249 - 3 * 62
+    assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "iron_ingot") is None
+    assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "podzol") == 249 - 3 * 62

@@ -1347,6 +1347,8 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         case component::kDeathProtection:
             return t.type == nbt::kCompound ? consume_effects_from(t.get("death_effects"), out) : kBad;
+        case component::kRepairable:  // {items: a HolderSet}
+            return t.type == nbt::kCompound ? holders_from(t.get("items"), out, world::find_item) : kBad;
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -1965,6 +1967,11 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         case component::kDeathProtection:
             w.begin_compound(name);
             consume_effects_to(in, w, "death_effects");
+            w.end_compound();
+            break;
+        case component::kRepairable:
+            w.begin_compound(name);
+            holders_to(in, w, "items", world::item_name);
             w.end_compound();
             break;
         case component::kWeapon:

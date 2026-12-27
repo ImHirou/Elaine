@@ -1158,6 +1158,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kKineticWeapon: return t_kinetic_weapon(in, out);
         case component::kBlocksAttacks: return t_blocks_attacks(in, out);
         case component::kDeathProtection: return t_consume_effects(in, out);  // DeathProtection.STREAM_CODEC
+        case component::kRepairable: return t_holder_set(in, out, "minecraft:item", proto::gen::item::kCount);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

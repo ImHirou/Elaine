@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended"}
 
 
 class Bench:
@@ -615,6 +615,48 @@ def saved(p) -> list:
     return out
 
 
+def mended(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+    p.console(f"setblock {x} {y} {z} anvil")
+    p.console(f"gamemode creative {p.b.name}")
+    for what, by in (("stick[repairable={items:dirt},max_stack_size=1,max_damage=100,damage=90]", "dirt 3"), ("stick[repairable={items:dirt},max_stack_size=1,max_damage=100,damage=90]", "iron_ingot 3"),
+                     ("iron_sword[damage=200,repairable={items:[]}]", "iron_ingot 3"), ("iron_sword[damage=200,repairable={items:'#planks'}]", "oak_planks 2"),
+                     ("iron_sword[damage=200,!repairable]", "iron_ingot 3"), ("iron_sword[damage=200]", "iron_ingot 3"), ("stick[repairable={items:dirt}]", "dirt")):
+        p.console(f"clear {p.b.name}")
+        h.hold(what, "hotbar.1")
+        h.hold(by, "hotbar.2")
+        p.b.send("set_carried_item", struct.pack(">h", 8))
+        h.use_on((x, y, z))
+        p.run(2)
+        for slot in (31, 32):
+            p.b.send("container_click", mc.varint(p.b.window["id"]) + mc.varint(p.b.state_id) + struct.pack(">hb", slot, 0) + mc.varint(1) + mc.varint(0) + b"\x00")
+            p.run(1)
+        out.append((f"{what} with {by}", {"on it": p.b.window["slots"][:3]}))
+        p.b.send("container_close", mc.varint(p.b.window["id"]))
+        p.b.window = p.b.cursor = None
+        p.run(1)
+    # The armor of a wolf that is his, in his hand.
+    for says, by in (("repairable={items:stick},", "stick"), ("repairable={items:stick},", "armadillo_scute"), ("", "armadillo_scute")):
+        p.console("kill @e[tag=mine]")
+        comps = "repairable:{items:stick}," if says else ""
+        p.console(f'summon wolf {x} {y} {z + 2} {{Tags:[mine],NoAI:1b,Silent:1b,Sitting:1b,equipment:{{body:{{id:"minecraft:wolf_armor",components:{{{comps}damage:40}}}}}}}}')
+        p.console(f"data modify entity @e[tag=mine,limit=1] Owner set from entity {p.b.name} UUID")
+        h.hold(f"{by} 3", "hotbar.8")
+        p.run(2)
+        wolf = max(eid for eid, e in p.b.entities.items() if e.type == mc.ENTITY_TYPE["kWolf"])
+        p.b.send("interact", mc.interact(wolf))
+        p.run(2)
+        out.append((f"a wolf's armor that says {says or 'nothing'} with {by}", {"worn": p.said(p.a, "data get entity @e[tag=mine,limit=1] equipment.body.components.minecraft:damage")}))
+    p.console(f"gamemode survival {p.b.name}")
+    p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

@@ -636,6 +636,10 @@ def acting_cases() -> list[tuple]:
     add("death protection", "kDeathProtection", varint(2) + varint(2) + varint(4) + varint(3))
     add("death protection: nothing", "kDeathProtection", varint(0))
     add("death protection: an effect there is not", "kDeathProtection", varint(1) + varint(9))
+    # ---- repairable: a set of items
+    add("repairable: a tag", "kRepairable", varint(0) + utf8("minecraft:planks"))
+    add("repairable: two", "kRepairable", varint(3) + varint(mc.ITEM["kStick"]) + varint(mc.ITEM["kDirt"]))
+    add("repairable: an item there is not", "kRepairable", varint(2) + varint(60000))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

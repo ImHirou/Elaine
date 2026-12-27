@@ -38,6 +38,7 @@
 
 #include "item/codec.hpp"
 #include "item/components.hpp"
+#include "item/patched.hpp"
 #include "item/recipes.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
@@ -890,9 +891,14 @@ bool repairs(u32 item, u32 with) {
     return set != rows::kNone && in_set(set, with);
 }
 bool mends(const ItemStack& stack, const ItemStack& with) {
-    using State = item::Patches::State;
-    if (stack.has_patch() && item::patches().find(stack.patch(), item::component::kRepairable).state == State::kRemoved)
-        return false;
+    if (UNLIKELY(stack.has_patch())) {
+        const item::Patches::Found f = item::patches().find(stack.patch(), item::component::kRepairable);
+        if (f.state == item::Patches::State::kRemoved) return false;
+        if (f.state == item::Patches::State::kSet) {
+            proto::Reader in(f.value);
+            return !with.empty() && item::Holders(in, "minecraft:item").has(with.item());
+        }
+    }
     return repairs(stack.item(), with.item());
 }
 

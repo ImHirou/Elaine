@@ -15,6 +15,7 @@
 #include "item/using.hpp"
 #include "proto/tags.hpp"
 #include "server/items/food.hpp"
+#include "server/items/loot.hpp"
 #include "server/mobs/pickup.hpp"
 #include "stack_bytes.hpp"
 
@@ -32,6 +33,7 @@ using item::Verdict;
 namespace comp = proto::gen::component;
 namespace fx = proto::gen::effect;
 namespace it = proto::gen::item;
+namespace loot = server::loot;
 namespace sound = proto::gen::sound;
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN(), kInf = std::numeric_limits<float>::infinity();
@@ -929,6 +931,28 @@ TEST(PatchedProtection, WhatItGives) {
     EXPECT_FALSE(item::death_protection(ItemStack(it::kStone, 1), effects));
     ASSERT_TRUE(item::death_protection(ItemStack(it::kTotemOfUndying, 1), effects));
     EXPECT_FALSE(effects.empty());
+}
+
+// ---------------------------------------------------------------------------- repairable
+
+TEST(PatchedMending, WhatMendsIt) {
+    const Bytes tagged = vi(0) + str("minecraft:planks"), two = vi(3) + vi(it::kStick) + vi(it::kDirt), none = vi(1);
+    for (const Bytes& b : {tagged, two, none}) expect_kept(comp::kRepairable, b, b);
+    EXPECT_EQ(kept(comp::kRepairable, vi(2) + vi(60000)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kRepairable, vi(0) + str("minecraft:nothing")).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kRepairable, "{items:[stick]}"), "{items:\"minecraft:stick\"}");
+    EXPECT_EQ(through(comp::kRepairable, "{items:\"#planks\"}"), "{items:\"#minecraft:planks\"}");
+    for (const char* wrong : {"{}", "{items:nothing_there}", "{items:3}", "stick"})
+        EXPECT_EQ(through(comp::kRepairable, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kRepairable, "{items:[stick,dirt]}"), 0x901cbfe7u);
+
+    const ItemStack stick(it::kStick, 1), dirt(it::kDirt, 1), iron(it::kIronIngot, 1), oak(it::kOakPlanks, 1);
+    const ItemStack by_two = stack("{id:diamond_sword,components:{repairable:{items:[stick,dirt]}}}"),
+                    by_tag = stack("{id:stone,components:{repairable:{items:\"#planks\"}}}");
+    EXPECT_TRUE(loot::mends(by_two, stick) && loot::mends(by_two, dirt) && !loot::mends(by_two, ItemStack(it::kDiamond, 1)));
+    EXPECT_TRUE(loot::mends(by_tag, oak) && !loot::mends(by_tag, stick) && !loot::mends(by_tag, ItemStack()));
+    EXPECT_TRUE(loot::mends(stack("{id:iron_sword,components:{damage:1}}"), iron));
+    EXPECT_FALSE(loot::mends(stack("{id:iron_sword,components:{\"!repairable\":{}}}"), iron));
 }
 
 }  // namespace
