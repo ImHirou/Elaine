@@ -74,8 +74,7 @@ struct Asked {
 const Asked kAskedBiomes[] = {{&st::kMineshaftBlocking, "minecraft:mineshaft_blocking"},
                               {&st::kMoreFrequentDrowned, "minecraft:more_frequent_drowned_spawns"},
                               {&st::kCoralNautilus, "minecraft:spawns_coral_variant_zombie_nautilus"},
-                              {&st::kMonumentSurrounding, "minecraft:required_ocean_monument_surrounding"},
-                              {&st::kWaterOnMapOutlines, "minecraft:water_on_map_outlines"}};
+                              {&st::kMonumentSurrounding, "minecraft:required_ocean_monument_surrounding"}};
 const Asked kAskedBlocks[] = {{&st::kSetIce, "minecraft:ice"},
                               {&st::kSetFeaturesCannotReplace, "minecraft:features_cannot_replace"}};
 

@@ -100,14 +100,14 @@ std::shared_ptr<const proto::Tags> read_tags(const Resources* files, const Numbe
         std::vector<Tag> its;
         if (files && (whole || files->touched("tags/" + registry))) {
             its = read_registry(*files, registry, numbers.of(registry));
-            // (TagLoader.loadPendingTags: "if (!tags.tags().isEmpty())" - of a registry that is left with none at a reload
-            // the tags stay what they were.)
-            if (last && its.empty()) its.assign(was.of(key).begin(), was.of(key).end());
         } else if (UNLIKELY(r && r->absent)) {
             its = with_what_there_is(own, *r);
         } else {
             its.assign(own.begin(), own.end());
         }
+        // (TagLoader.loadPendingTags: "if (!tags.tags().isEmpty())" - of a registry that is left with none at a reload the tags
+        // stay what they were: a filter has taken all, or the pack is gone that brought the only ones, as of effects and sounds.)
+        if (last && its.empty()) its.assign(was.of(key).begin(), was.of(key).end());
         another |= !std::ranges::equal(its, own);
         if (!its.empty()) all.push_back({key, std::move(its)});
     }

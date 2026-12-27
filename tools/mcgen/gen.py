@@ -1425,6 +1425,11 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         fluid_amount.append(fs["amount"])
         fluid_flags.append((fsbit["kIsSource"] if fs["source"] else 0) | (fsbit["kIsFalling"] if falling else 0))
         fluid_legacy.append(fs["legacy_block"])
+    # What vanilla asks of #water and #lava the port asks of these flags (world::is_water, is_lava), what it asks of a fluid's class of its family
+    # (Fluid.isSame, entityInside): a pack may tell the two apart. In the jar they are one - else a place that asks the wrong one shows.
+    for k, tag in enumerate(("water", "lava")):
+        if set(tags._members("fluid", tag)) != {fluid_ids[f] for f, fam in family_of.items() if fam == k}:
+            die(f"#{tag} of fluids is not the family of minecraft:{tag} any more: hold every fluid_family and is_{tag} against the jar again")
     tags.table("fluid::kFlags", len(fluid_states), of="fluid_state")
     for flag, tag in (("kInWater", "water"), ("kInLava", "lava"), ("kFloatable", "entity_floatable")):
         for i, f in enumerate(tags.column("fluid::kFlags", fsbit[flag], [("fluid", tag, fsbit[flag]), (None, None, 0)], {"fluid": fluid_type})):

@@ -146,8 +146,8 @@ TEST(WorldgenRows, BiomesMayHaveNumbersBeyondTwoWords) {
     auto sets = copied(st::kSets);
     for (st::Set& s : sets) s.preferred = set_of(s.preferred);
     rows.take(st::kSets, std::move(sets));
-    for (base::Rows<u64>* tag : {&st::kMineshaftBlocking, &st::kMoreFrequentDrowned, &st::kCoralNautilus,
-                                 &st::kMonumentSurrounding, &st::kWaterOnMapOutlines}) {
+    for (base::Rows<u64>* tag :
+         {&st::kMineshaftBlocking, &st::kMoreFrequentDrowned, &st::kCoralNautilus, &st::kMonumentSurrounding}) {
         const base::BitView all = set_of(*tag);
         rows.take(*tag, std::vector<u64>(all.words, all.words + all.count));
     }

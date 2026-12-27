@@ -95,7 +95,7 @@ def tags_a_line_behind_a_reload_names_what_it_brought(srv: Server):
     a = _packs_op(srv)
     run_command(a, "setblock 2 -58 2 oak_log")
     _tags_pack(srv.world, "p", TAGS_MINE)
-    said = _packs_ask(a, "reload", "execute if block 2 -58 2 #x:mine", "execute if block 2 -58 2 #x:mine run say hi", answers=3)
+    said = _packs_ask(a, "reload", "execute if block 2 -58 2 #x:mine", "execute if block 2 -58 2 #x:mine run tellraw @s \"hi\"", answers=3)
     assert said[:2] == [tr("commands.reload.success"), tr("commands.execute.conditional.pass")] and "hi" in json.dumps(said[2]), said
 
 
@@ -311,3 +311,96 @@ def tags_have_no_empty_hand_in_them(srv: Server):
         run_command(a, "kill @e[type=item]")
         step_game(a, 21)
     assert srv.proc.poll() is None
+
+
+@test()
+def tags_wake_who_rests(srv: Server):
+    """Who lies still is not ticked - until what it rests by is something else: a chicken in stone that chokes nobody, as a pack has it, begins to
+    choke when the pack is gone, and does no more as it is back. (Of glass the jar says so itself, whatever #causes_suffocation holds: Blocks.never.)"""
+    a = _packs_op(srv)
+    run_command(a, "gamemode creative")
+    none = {"minecraft:block/causes_suffocation": {"values": ["glass"], "replace": True}}
+    _tags_pack(srv.world, "p", none)
+    _tags_read(a)
+    for block in ("setblock 6 -60 6 stone", "setblock 6 -59 6 stone"):
+        run_command(a, block)
+    _mob(a, "kChicken", "summon chicken 6.5 -60 6.5 {" + NO_SPEED + ',Tags:["still"]}')
+    health = lambda: float(_entity_tag(a, "@e[tag=still,limit=1]", "Health").rstrip("f"))      # noqa: E731
+    collect(a, 80)
+    assert health() == 4.0
+    shutil.rmtree(os.path.join(srv.world, "datapacks", "p"))
+    _tags_read(a)
+    collect(a, 12)
+    assert health() < 4.0
+    _tags_pack(srv.world, "p", none)
+    _tags_read(a)
+    left = health()
+    collect(a, 40)
+    assert health() == left > 0
+
+
+@test()
+def tags_are_one_in_every_dimension(srv: Server):
+    """All games take a reload over in one moment, each with chunks of its own: grass is snowy under what is #snow in the nether as well."""
+    a = _packs_op(srv)
+    worlds = ("overworld", "the_nether", "the_end")
+    for d in worlds:
+        run_command(a, f"execute in {d} run forceload add 8 8")
+
+    def snowy() -> list:
+        for block in ("8 100 8 air", "8 99 8 grass_block", "8 100 8 stone"):
+            for d in worlds:
+                run_command(a, f"execute in {d} run setblock {block}")
+        return [_tags_holds(a, f"block 8 99 8 grass_block[snowy=true]") if d == "overworld" else
+                said_one(a, f"execute in {d} if block 8 99 8 grass_block[snowy=true]").get("translate") == "commands.execute.conditional.pass" for d in worlds]
+
+    assert snowy() == [False] * 3
+    _tags_pack(srv.world, "p", {"minecraft:block/snow": ["stone"]})
+    _tags_read(a)
+    assert snowy() == [True] * 3
+    shutil.rmtree(os.path.join(srv.world, "datapacks", "p"))
+    _tags_read(a)
+    assert snowy() == [False] * 3
+
+
+@test()
+def tags_are_told_to_all_at_once(srv: Server):
+    """A client climbs and swims by the tags it knows, and is held to those that are in force: everybody is told of a reload's in the loop that takes it
+    over, however many there are - of recipes and advancements, which are made for each alone, two a loop."""
+    a = _packs_op(srv)
+    others = [srv.client() for _ in range(15)]
+    for i, c in enumerate(others):
+        join(c, f"Bot{i}")
+        c.send("player_loaded")
+    everybody = (a, *others)
+    for c in everybody:
+        c.ignore = {"player_info_update", "system_chat"}
+    settle(*everybody)
+    _tags_pack(srv.world, "p", {"x:item/mine": ["stick"]})
+    a.ignore = {"player_info_update"}
+    a.send("chat_command", mc.mc_str("reload"))
+    mark = len(a.chat)
+    _packs_until(lambda: a.tags["minecraft:item"].get("x:mine") is not None, "she was told", a)
+    settle(*others, ticks=1)            # (one word to all of them, which the next loop answers: two a loop would be at the third pair)
+    for c in others:
+        assert c.tags["minecraft:item"].get("x:mine") == [I["kStick"]]
+    assert a.said(mark)
+
+
+@test()
+def tags_that_changed_while_one_was_let_in_are_known_to_it(srv: Server):
+    """Who is being configured as a reload comes was told of the tags of before, or of those behind it: as it plays it knows those that are in force."""
+    a = _packs_op(srv)
+    _tags_pack(srv.world, "p", {"x:item/mine": ["stick"]})
+    a.ignore = {"player_info_update"}
+    b = srv.client()
+    configure = b.configure
+
+    def late(**more) -> dict:           # (let in, and told how things are: before she says a word of herself there is a reload)
+        _packs_ask(a, "reload")
+        return configure(**more)
+    b.configure = late
+    join(b, "Bob")
+    b.send("player_loaded")
+    collect(b, 6)
+    assert b.tags["minecraft:item"].get("x:mine") == [I["kStick"]]

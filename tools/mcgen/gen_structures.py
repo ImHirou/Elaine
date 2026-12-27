@@ -321,7 +321,6 @@ PIECE_BIOMES = {
     "kMoreFrequentDrowned": "more_frequent_drowned_spawns",   # Drowned.finalizeSpawn: where a drowned with a trident has no mount
     "kCoralNautilus": "spawns_coral_variant_zombie_nautilus",   # ...and where that mount is the coral one (zombie_nautilus_variant/warm.json)
     "kMonumentSurrounding": "required_ocean_monument_surrounding",   # OceanMonumentStructure.findGenerationPoint
-    "kWaterOnMapOutlines": "water_on_map_outlines",   # MapItem.renderBiomePreviewMap: what a map nobody has been on draws as water
 }
 
 

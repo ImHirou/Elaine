@@ -143,15 +143,16 @@ void Game::try_spawn_golem(BlockPos pos) {
     const BlockPos body = cell(m, 0, 1);
     const BlockState copper = state_at(body), head = state_at(cell(m, 0, 0));
     if (!make(kCopperGolem, gen::entity_type::kCopperGolem, 0, 0) || made == kNone) return;
-    for (const auto& built : gen::mobs::copper_golem::kBuilt) {
-        if (built.copper != world::block_of(copper)) continue;
-        // replaceCopperBlockWithChest: a chest of the same copper, turned as the pumpkin was; beside another, half of a pair.
-        const u32 facing = world::kNorth + (head - world::block_info_of(head).first_state);  // `facing` is all a pumpkin has
-        set_block(body, copper_chest_at(world::block_info(built.chest), facing, body), kUpdateClients);
-        // "copperGolem.spawn(getWeatherStateFromPattern(match))"
-        if (const u32 row = ents_.by_slot(made); row != kNone) golem_built(row, built.weather);
-        return;
-    }
+    // replaceCopperBlockWithChest: a chest of the same copper, turned as the pumpkin was; beside another, half of a pair. Of what
+    // else is of #copper a plain one ("getOrDefault(copperBlock, Blocks.COPPER_CHEST.weathering().unaffected())").
+    const u32 of = world::block_of(copper);
+    u32 chest = world::block_of(static_cast<BlockState>(gen::block::kCopperChest));
+    for (const auto& built : gen::mobs::copper_golem::kBuilt)
+        if (built.copper == of) chest = built.chest;
+    const u32 facing = world::kNorth + (head - world::block_info_of(head).first_state);  // `facing` is all a pumpkin has
+    set_block(body, copper_chest_at(world::block_info(chest), facing, body), kUpdateClients);
+    // "copperGolem.spawn(getWeatherStateFromPattern(match))"
+    if (const u32 row = ents_.by_slot(made); row != kNone) golem_built(row, world::weathered(of));
 }
 
 // WitherSkullBlock.checkSpawn, from its setPlacedBy: a wither skeleton's skull that is the third on a T of soul

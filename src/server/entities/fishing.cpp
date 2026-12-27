@@ -245,7 +245,7 @@ void Game::tick_fishing_hook(u32 slot, u32 row) {
     }
     const BlockPos at{floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2])};
     const world::FluidState fluid = world::fluid_of(world_.block(at.x, at.y, at.z));
-    const bool water = fluid && world::fluid_family(fluid) == world::fluid::kWaterFamily;
+    const bool water = world::is_water(fluid);
     const float height = water ? world::fluid_height(world_, fluid, at.x, at.y, at.z) : 0.0f;
     const bool in_water = height > 0.0f;
     const auto stays = [&] {

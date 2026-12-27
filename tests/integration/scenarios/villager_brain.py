@@ -334,7 +334,8 @@ def villager_brain_sleeps_in_its_bed(srv: Server):
 
     def up(where: str) -> None:
         assert _vbrain_lies(v) is None and shown_bed() == free, (where, v.data, shown_bed())
-        assert v.pos[1] == VBRAIN[1] and 0.7 < math.dist(v.pos[::2], (head[0] + 0.5, head[2] + 0.5)) < 2.5, (where, v.pos)
+        # (It is put a hair over the floor and comes down with the next tick.)
+        assert 0 <= v.pos[1] - VBRAIN[1] < 0.05 and 0.7 < math.dist(v.pos[::2], (head[0] + 0.5, head[2] + 0.5)) < 2.5, (where, v.pos)
 
     # (The bed is found as a workplace is: villager_brain_takes_up_a_trade.)
     assert _vbrain_waits(a, asleep, 250, step=1) is not None, _brain(a, v)

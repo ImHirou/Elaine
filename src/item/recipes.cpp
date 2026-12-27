@@ -216,7 +216,7 @@ Smelting cooking(Cooker type, u32 item) {
 }
 Smelting cooking(Cooker type, u32 item, u16& last) {
     const Recipes& t = recipes();
-    const RecipeIndex& index = recipe_index(t);
+    const RecipeIndex& index = recipe_index();
     if (UNLIKELY(index.cook_twice) && last && last <= t.cooking.size()) {
         const rc::Cooking& c = t.cooking[last - 1u];
         if (c.type == static_cast<u32>(type) && t.takes(c.ingredient, item)) return smelting_of(t, last - 1u);
@@ -284,7 +284,7 @@ bool Brewer::makes(const ItemStack& bottle, ItemStack* out) {
         takes(t, last_ - 1u, bottle, of_bottle)) {
         found = last_ - 1u;
     } else {
-        for (const u16 row : recipe_index(t).brewing.rows(reagent_.item())) {
+        for (const u16 row : recipe_index().brewing.rows(reagent_.item())) {
             if (!takes(t, row, bottle, of_bottle)) continue;
             found = row;
             break;

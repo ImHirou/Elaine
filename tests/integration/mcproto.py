@@ -91,7 +91,7 @@ def load_names(header: str, array: str, within: str = "") -> list[str]:
 def load_structures() -> dict[str, int]:
     """{'fortress': 23, ...}: the structures, each by its place in the registry (which no client is told)."""
     text = (_gen_dir() / "worldgen_structures.hpp").read_text()
-    rows = re.findall(r'^    \{"minecraft:(\w+)", Type::', text, re.M)
+    rows = re.findall(r'^    \{"minecraft:([\w/]+)", Type::', text, re.M)
     assert rows, "worldgen_structures.hpp has its structures in another form than this reads"
     return {name: i for i, name in enumerate(rows)}
 

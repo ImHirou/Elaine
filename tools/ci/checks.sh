@@ -106,6 +106,53 @@ for f in subprocess.run(["git", "ls-files", "--", *others], capture_output=True,
 sys.exit(bad)
 EOF
 
+# Every set of a tag's that the generators make is asked (docs/conventions/data-packs.md, "Tags"): it stands in a table, or in the C++ by its
+# name, or by the name a generator has given it - and that one in a file that knows its namespace. A set that nobody asks is a place that
+# asks something else: an iron golem that offered its poppy to nobody came of one.
+python3 - <<'EOF' || fail=1
+import pathlib, re, subprocess, sys
+gen = pathlib.Path("src") / re.search(r'#define PROTO_GEN_DIR "([^"]+)"', open("src/proto/gen/current.hpp").read()).group(1)
+sets, space = [], ""
+for line in open(gen / "tag_sets.hpp"):
+    if m := re.match(r"namespace (\w+) \{", line):
+        space = m.group(1)
+    elif m := re.match(r"inline constexpr \w+ (k\w+)\{\d+\};", line):
+        sets.append(f"tag::{space}::{m.group(1)}")
+if len(sets) < 100:
+    sys.exit(f"checks: {len(sets)} sets of tags: this check does not know how tag_sets.hpp is written any more")
+in_a_table, names, code = set(), {}, []  # a set -> the names it has: (namespace, name)
+for h in sorted(gen.glob("*.hpp")):
+    spaces, rest = [""], []
+    for line in open(h, encoding="utf-8") if h.name != "tag_sets.hpp" else ():
+        if m := re.match(r"namespace ([\w:]+) \{", line):
+            spaces.append(m.group(1).split("::")[-1])
+        elif re.match(r"\}  // namespace", line) and len(spaces) > 1:
+            spaces.pop()
+        elif m := re.match(r"inline constexpr tag::\w+ (k\w+) = (tag::\w+::k\w+);", line):
+            names.setdefault(m.group(2), []).append((spaces[-1], m.group(1)))
+        else:
+            rest.append(line.split("//")[0])
+            in_a_table |= set(re.findall(r"tag::\w+::k\w+", rest[-1]))
+    code.append(" ".join(spaces) + "".join(rest))
+files = subprocess.run(["git", "ls-files", "--", "src/*.cpp", "src/*.hpp", "src/*.inl", ":!src/proto/gen"], capture_output=True, text=True, check=True)
+code += [re.sub(r"//.*", "", open(f, encoding="utf-8").read()) for f in files.stdout.split()]
+words, said = [set(re.findall(r"\w+", text)) for text in code], set()
+called = {}  # a namespace -> what else it is called: "namespace events = proto::gen::game_event"
+for text in code:
+    said |= set(re.findall(r"tag::\w+::k\w+", text))
+    for name, of in re.findall(r"\bnamespace (\w+) = [\w:]*?(\w+);", text):
+        called.setdefault(of, {of}).add(name)
+bad = 0
+for its in sets:
+    unasked = [f"{where}::{name}, which is {its}" for where, name in names.get(its, []) if not any(name in w and w & called.get(where, {where}) for w in words)]
+    if its not in in_a_table and its not in said and its not in names:
+        unasked.append(its)
+    for what in unasked:
+        print(f"nobody asks {what}: whoever is to ask it asks something else")
+        bad = 1
+sys.exit(bad)
+EOF
+
 # Every option of the server's own (src/server/options.cpp: kRows) stands in its manual.
 grep -oE '\{"[a-z_]+(\.[a-z_]+)+", FIELD' src/server/options.cpp | sed -E 's/^\{"(.*)", FIELD$/\1/' | while IFS= read -r option; do
     grep -qF "| \`$option\` |" docs/config.md || echo "docs/config.md has no line for the option $option"

@@ -127,7 +127,7 @@ void Game::spread_fluid(const world::FluidRules& r, BlockPos pos, BlockState sta
         const u32 type = world::fluid_type(becomes);
         if (world::can_be_replaced_with(world_, world::fluid_of(under), below.x, below.y, below.z, type, world::kDown) &&
             world::can_hold_specific(under, type)) {
-            spread_to(r, below, under, world::kDown, becomes);
+            spread_to(r, below, under, world::kDown, becomes, held);
             if (world::source_neighbor_count(world_, r, pos.x, pos.y, pos.z) >= 3) spread_to_sides(r, pos, state, held);
             return;
         }
@@ -146,7 +146,7 @@ void Game::spread_to_sides(const world::FluidRules& r, BlockPos pos, BlockState 
         const u32 dir = ways.dir[i];
         const BlockPos to{pos.x + world::kStepX[dir], pos.y, pos.z + world::kStepZ[dir]};
         // (The block that is there now: an earlier one of these may have changed it.)
-        spread_to(r, to, world_.block(to.x, to.y, to.z), dir, ways.fluid[i]);
+        spread_to(r, to, world_.block(to.x, to.y, to.z), dir, ways.fluid[i], held);
     }
 }
 
@@ -156,9 +156,9 @@ void Game::spread_to_sides(const world::FluidRules& r, BlockPos pos, BlockState 
 // breaking (WaterFluid.beforeDestroyingBlock); lava burns it with a hiss and nothing is left
 // (LavaFluid's) - and the fluid's own block takes its place.
 // LavaFluid.spreadTo comes first: lava that comes down on water makes stone of it.
-void Game::spread_to(const world::FluidRules& r, BlockPos pos, BlockState state, u32 dir, FluidState becomes) {
+void Game::spread_to(const world::FluidRules& r, BlockPos pos, BlockState state, u32 dir, FluidState becomes, FluidState self) {
     const bool lava = r.family == fluid::kLavaFamily;
-    if (lava && dir == world::kDown && world::holds_water(world_.block(pos.x, pos.y, pos.z))) {
+    if (lava && dir == world::kDown && world::is_lava(self) && world::holds_water(world_.block(pos.x, pos.y, pos.z))) {
         // (Of water's own block: water in a block that holds it only hisses.)
         if (world::block_info_of(state).kind == block_kind::kLiquid) set_block(pos, blk::kStone);
         level_event(kLevelEventLavaFizz, pos, 0);
@@ -182,7 +182,8 @@ void Game::spread_to(const world::FluidRules& r, BlockPos pos, BlockState state,
 // west, east - and where there is water it turns to obsidian (a source) or cobblestone (lava
 // that flowed); over soul soil, beside blue ice, to basalt. Then it does not flow.
 bool Game::should_spread_liquid(BlockPos pos, BlockState state) {
-    if (!(fluid::kFlags[world::fluid_of(state)] & fluid::kInLava)) return true;
+    // ("this.fluid.is(FluidTags.LAVA)": the block has one fluid, which is the source, however much there is of it.)
+    if (!world::is_lava(fluid::kSourceOf[world::fluid_family(world::fluid_of(state))][0])) return true;
     static constexpr u8 kLook[5] = {world::kUp, world::kNorth, world::kSouth, world::kWest, world::kEast};
     const bool over_soul_soil = world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(blk::kSoulSoil);
     for (const u32 dir : kLook) {

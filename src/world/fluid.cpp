@@ -236,7 +236,7 @@ InWater water_around(const Dimension& d, const Aabb& whole, double x, double eye
         for (i32 cy = y0; cy <= y1; ++cy) {
             for (i32 cz = z0; cz <= z1; ++cz) {
                 const FluidState f = fluid_of(d.block(cx, cy, cz));
-                if (LIKELY(!f) || fluid_family(f) != fluid::kWaterFamily) continue;
+                if (LIKELY(!is_water(f))) continue;
                 const double bottom = static_cast<double>(cy);
                 const float height = fluid_height(d, f, cx, cy, cz);
                 if (bottom + static_cast<double>(height) < box.min[1]) continue;
@@ -254,10 +254,9 @@ InWater water_around(const Dimension& d, const Aabb& whole, double x, double eye
 bool can_be_replaced_with(const Dimension& d, FluidState held, i32 x, i32 y, i32 z, u32 with, u32 dir) {
     switch (fluid_family(held)) {
         // WaterFluid: only what comes from above, and is not water, takes water's place.
-        case fluid::kWaterFamily: return dir == kDown && fluid::kFamily[with] != fluid::kWaterFamily;
+        case fluid::kWaterFamily: return dir == kDown && !tag::has(tag::fluid::kWater, with);
         // LavaFluid: water takes the place of lava that stands high enough in its cell.
-        case fluid::kLavaFamily:
-            return fluid_height(d, held, x, y, z) >= kLavaCutoff && fluid::kFamily[with] == fluid::kWaterFamily;
+        case fluid::kLavaFamily: return fluid_height(d, held, x, y, z) >= kLavaCutoff && tag::has(tag::fluid::kWater, with);
         default: return true;  // EmptyFluid
     }
 }

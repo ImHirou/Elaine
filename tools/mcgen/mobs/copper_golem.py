@@ -109,20 +109,19 @@ def emit(j) -> str:
         for age, state in enumerate(STATES):
             older = "" if age == 0 else state + "_"
             block = "copper_block" if age == 0 else f"{state}_copper"
-            rows.append((f"{waxed}{block}", f"{waxed}{older}copper_chest", age))
+            rows.append((f"{waxed}{block}", f"{waxed}{older}copper_chest"))
     states = {name.split(":", 1)[1]: blk for name, blk in j.game["blocks"].items()}
     o = ["// CopperGolemOxidationLevels: what it sounds like, by how far it has weathered\n"]
     for name, ids in (("kHurtSound", hurt), ("kDeathSound", death)):
         o.append(f"inline constexpr unsigned short {name}[4] = {{{', '.join(map(str, ids))}}};\n")
     o.append("\n" + j.set("kCopper", "block", "copper", "What a golem is built on (CarvedPumpkinBlock.trySpawnGolem)."))
-    o.append("""// ...of those that weather the block of the chest each becomes, and how far the golem has weathered (block ids)
+    o.append("""// ...of those that weather, with wax on or without, the block of the chest each becomes (block ids)
 struct Built {
     unsigned short copper, chest;
-    unsigned char weather;
 };
 inline constexpr Built kBuilt[] = {
 """)
-    o += [f"    {{{states[block]['id']}, {states[chest]['id']}, {age}}},  // {block} -> {chest}\n" for block, chest, age in rows]
+    o += [f"    {{{states[block]['id']}, {states[chest]['id']}}},  // {block} -> {chest}\n" for block, chest in rows]
     o.append("};\n")
     o.append(j.set("kSource", "block", "copper_chests", "TRANSPORT_ITEM_SOURCE_BLOCK."))
     o.append(j.ids("kDestination", sorted(states[n]["id"] for n in ("chest", "trapped_chest")), "TRANSPORT_ITEM_DESTINATION_BLOCK"))

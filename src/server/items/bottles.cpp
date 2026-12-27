@@ -23,11 +23,6 @@ namespace {
 // BlockTags.CONVERTIBLE_TO_MUD
 bool becomes_mud(BlockState state) { return world::is(state, world::tag::block::kConvertibleToMud); }
 
-bool holds_water(BlockState state) {  // "getFluidState(pos).is(FluidTags.WATER)"
-    const world::FluidState f = world::fluid_of(state);
-    return f && world::fluid_family(f) == world::fluid::kWaterFamily;
-}
-
 }  // namespace
 
 // BottleItem.use: a cloud within two blocks that is a dragon's gives its breath, and is half a block less; else water from where
@@ -49,7 +44,7 @@ Game::Used Game::use_bottle(u32 pi, u32 hand) {
         return Used::kSuccess;
     }
     const world::ClipHit hit = pov_hit(pi, world::ClipFluid::kSourceOnly);
-    if (!hit.hit || !holds_water(world_.block(hit.x, hit.y, hit.z))) return Used::kPass;
+    if (!hit.hit || !world::holds_water(world_.block(hit.x, hit.y, hit.z))) return Used::kPass;
     // (Its own client hears it by itself.)
     play_sound(gen::sound::kItemBottleFill, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
     game_event(events::kFluidPickup, {hit.x, hit.y, hit.z}, pi);
@@ -91,7 +86,7 @@ bool Game::dispense_bottle(BlockPos front, ItemStack& filled) {
         filled = ItemStack(gen::item::kHoneyBottle, 1);
         return true;
     }
-    if (!holds_water(world_.block(front.x, front.y, front.z))) return false;
+    if (!world::holds_water(world_.block(front.x, front.y, front.z))) return false;
     filled = item::water_bottle();
     return true;
 }

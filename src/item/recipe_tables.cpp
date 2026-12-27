@@ -40,7 +40,13 @@ constinit const Recipes kOwn = [] {
     return r;
 }();
 
-constinit thread_local const Recipes* t_recipes = nullptr;  // null: the program's own
+// This thread's, and what is worked out of them. A furnace asks for both with every tick it burns: so there is always one,
+// whoever's it is, and no `static` to be asked whether it is made (2 ns of the 4.5 that a lookup took: bench "smelting").
+struct Here {
+    const Recipes* of;
+    const RecipeIndex* index;  // null: nobody has asked yet
+};
+constinit thread_local Here t_here{&kOwn, nullptr};
 
 // The ingredients of a crafting recipe. (mcgen and the packs' reader fill what a recipe does not use with kNoIngredient.)
 template <class F>
@@ -156,14 +162,17 @@ u32 RecipeNames::find(u64 key) const {
     return at != by_key.end() && at->first == key ? at->second : kNoRecipe;
 }
 
-const Recipes& recipes() { return LIKELY(!t_recipes) ? kOwn : *t_recipes; }
+const Recipes& recipes() { return *t_here.of; }
 
 const RecipeIndex& recipe_index(const Recipes& of) {
     if (UNLIKELY(of.index)) return *of.index;
     static const RecipeIndex own(kOwn);  // (of data that never changes, read by every thread)
     return own;
 }
-const RecipeIndex& recipe_index() { return recipe_index(recipes()); }
+const RecipeIndex& recipe_index() {
+    if (UNLIKELY(!t_here.index)) t_here.index = &recipe_index(*t_here.of);
+    return *t_here.index;
+}
 
 const RecipeNames& recipe_names(const Recipes& of) {
     if (UNLIKELY(of.names)) return *of.names;
@@ -180,8 +189,10 @@ u32 row_now(const Recipes& of, RecipeTable table, u32 row) {
 }
 
 void use_recipes(const Recipes* made) {
-    if (made == t_recipes) return;
-    t_recipes = made;
+    const Recipes* const of = made ? made : &kOwn;
+    const bool same = of == t_here.of;
+    t_here = {of, nullptr};
+    if (same) return;
     // (What the last one's results were made with is held by them no longer: item/recipes.cpp makes these anew.)
     if (!t_patches) return;
     for (const PatchId id : patches().recipe_results())
