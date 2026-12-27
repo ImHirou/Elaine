@@ -150,6 +150,30 @@ def enchant_a_filter_that_takes_what_the_jar_goes_by_stops_the_start():
 
 
 @test()
+def enchant_a_blast_loses_nothing_of_what_drops_by_twenties():
+    """What a blast's blocks drop is gathered in stacks of sixteen. Of one that dropped as twenty the four too many go over into what
+    comes behind it (ItemEntity.merge with a limit of 16: its delta is below nought then), and are not lost."""
+    twenty = _loot_one("minecraft:stick", modifier={"type": "minecraft:set_count", "count": 20})
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, {"minecraft/loot_table/blocks/dirt.json": twenty})
+        x, y, z = (math.floor(v) for v in SPAWN)
+        run_command(a, "scoreboard objectives add n dummy")
+        run_command(a, "gamerule tnt_explosion_drop_decay false")
+        run_command(a, f"fill {x + 1} {y + 20} {z} {x + 4} {y + 20} {z} dirt")
+        run_command(a, f"summon tnt {x + 3} {y + 22} {z + 0.5} {{fuse:1,NoGravity:1b}}")
+        collect(a, 5)
+        run_command(a, "scoreboard players set gone n 0")
+        for i in range(1, 5):
+            run_command(a, f"execute if block {x + i} {y + 20} {z} air run scoreboard players add gone n 1")
+        assert _packs_score(a, "gone") == 4, _packs_score(a, "gone")
+        run_command(a, "execute as @e[type=item] store result score @s n run data get entity @s Item.count")
+        run_command(a, "scoreboard players set all n 0")
+        run_command(a, "scoreboard players operation all n += @e[type=item] n")
+        assert _packs_score(a, "all") == 80, (_packs_score(a, "all"), "four times twenty")
+        w.stop()
+
+
+@test()
 def enchant_where_its_wearer_goes():
     """Boots whose wearer is stronger on gold: the attribute comes as it steps there and goes as it leaves, or takes them off; a function runs
     once, as it begins. And what has `tick` runs its function with every tick of a pig that rests, wherever it holds it."""

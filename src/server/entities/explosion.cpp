@@ -47,7 +47,6 @@ constexpr float kPower = 4.0f;                   // PrimedTnt.DEFAULT_EXPLOSION_
 constexpr double kTwoPi = 6.2831854820251465;    // (double) ((float) Math.PI * 2)
 constexpr double kLaunch = 0.20000000298023224;  // (double) 0.2f
 constexpr double kExplodePacketRange2 = 4096.0;  // ServerLevel.explode: 64 blocks
-constexpr i32 kStackCollectorLimit = 16;         // ServerExplosion.StackCollector.tryMerge
 constexpr u64 kPopPickupDelay = 10;              // ItemEntity.setDefaultPickUpDelay
 
 using world::entity_box;
@@ -486,7 +485,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
 
     // ---- interactWithBlocks: every block drops what its loot table gives without a tool (TNT
     // does not: it goes off), stacks of one kind are gathered up to 16, and the block is gone.
-    collected_.clear();
+    gathered_.clear();
     for (const world::BlockAt at :
          kind.keeps_blocks ? std::span<const world::BlockAt>{} : std::span<const world::BlockAt>{blown_}) {
         const BlockPos pos{at.x, at.y, at.z};
@@ -512,20 +511,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             drops_.clear();
             block_drops(state, pos, ItemStack(), true, drops_, 0, decays ? &radius : nullptr,
                         source == kNone ? kNone : ents_.by_slot(source));  // "THIS_ENTITY, explosion.getDirectSourceEntity()"
-            for (ItemStack& stack : drops_) {
-                // addOrAppendStack: ItemEntity.areMergable / merge(.., 16) against every stack so far.
-                for (Collected& c : collected_) {
-                    if (stack.count() + c.stack.count() > stack.max_stack() || !item::same_item_same_components(c.stack, stack))
-                        continue;
-                    const i32 have = static_cast<i32>(c.stack.count());
-                    const i32 delta = std::min(std::min(static_cast<i32>(c.stack.max_stack()), kStackCollectorLimit) - have,
-                                               static_cast<i32>(stack.count()));
-                    c.stack.set_count(static_cast<u32>(have + delta));
-                    stack.shrink(static_cast<u32>(std::max(delta, 0)));
-                    if (stack.empty()) break;
-                }
-                if (!stack.empty()) collected_.push_back({pos, std::move(stack)});
-            }
+            for (ItemStack& stack : drops_) gathered_.add(pos, std::move(stack));
         }
         set_block(pos, world::kAir);  // setBlockAndUpdate: a chest spills, the neighbours hear of it
         if (UNLIKELY(info.kind == block_kind::kBeehive)) anger_bees_near(pos);  // BeehiveBlock.onExplosionHit, behind Block's
@@ -534,13 +520,14 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             prime_tnt(pos, static_cast<i32>(random_int(static_cast<u32>(std::max(1, kFuse / 4)))) + kFuse / 8, false,
                       whose == 0 ? kNone : ents_.resolve(whose));
     }
-    for (Collected& c : collected_) {  // Block.popResource: near the middle of the block
+    walked.asked = gathered_.asked;
+    for (Gathered::Stack& c : gathered_.all()) {  // Block.popResource: near the middle of the block
         const double px = c.pos.x + 0.5 + (random_double() * 0.5 - 0.25);
         const double py = c.pos.y + 0.5 + (random_double() * 0.5 - 0.25) - 0.125;
         const double pz = c.pos.z + 0.5 + (random_double() * 0.5 - 0.25);
         if (block_drops_) spawn_item(std::move(c.stack), px, py, pz, kPopPickupDelay);
     }
-    collected_.clear();
+    gathered_.clear();
     if (kind.fire) explosion_fire();  // createFire (server/blocks/fire.cpp)
 
     // ---- ServerLevel.explode: the packet, to everyone within 64 blocks.
