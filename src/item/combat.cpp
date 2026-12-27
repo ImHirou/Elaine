@@ -153,9 +153,17 @@ float minimum_attack_charge(const ItemStack& stack) {
     return std::bit_cast<float>(__builtin_bswap32(bits));
 }
 
-const combat::Range* attack_range_of(const ItemStack& stack) {
+const combat::Range* attack_range_of(const ItemStack& stack, combat::Range& own) {
+    if (Patches::Found f; said(stack, component::kAttackRange, f)) {
+        if (f.state == Patches::State::kRemoved) return nullptr;
+        proto::Reader in(f.value);
+        for (float* const v : {&own.min_reach, &own.max_reach, &own.min_creative_reach, &own.max_creative_reach,
+                               &own.hitbox_margin, &own.mob_factor})
+            *v = in.f32();
+        return &own;
+    }
     const combat::Item& row = combat_row(stack);
-    return row.range == combat::kNone || removed(stack, component::kAttackRange) ? nullptr : &combat::kRanges[row.range];
+    return row.range == combat::kNone ? nullptr : &combat::kRanges[row.range];
 }
 
 const combat::Kinetic* kinetic_of(const ItemStack& stack) {

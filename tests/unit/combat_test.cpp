@@ -144,13 +144,14 @@ TEST(Combat, WhatAStackIsAsAWeapon) {
     EXPECT_FALSE(item::is_sword(ItemStack(it::kIronSpear, 1)));
     EXPECT_EQ(item::damage_type_of(ItemStack(it::kIronSpear, 1)), dmg::kSpear);
     EXPECT_EQ(item::damage_type_of(ItemStack(it::kIronSword, 1)), item::kHoldersOwn);
-    const item::combat::Range* reach = item::attack_range_of(ItemStack(it::kWoodenSpear, 1));
+    item::combat::Range own;
+    const item::combat::Range* reach = item::attack_range_of(ItemStack(it::kWoodenSpear, 1), own);
     ASSERT_NE(reach, nullptr);
     EXPECT_EQ(reach->min_reach, 2.0f);
     EXPECT_EQ(reach->max_reach, 4.5f);
     EXPECT_EQ(reach->max_creative_reach, 6.5f);
     EXPECT_EQ(reach->hitbox_margin, 0.125f);
-    EXPECT_EQ(item::attack_range_of(ItemStack(it::kIronSword, 1)), nullptr);
+    EXPECT_EQ(item::attack_range_of(ItemStack(it::kIronSword, 1), own), nullptr);
     ASSERT_NE(item::piercing_of(ItemStack(it::kIronSpear, 1)), nullptr);
     ASSERT_NE(item::kinetic_of(ItemStack(it::kIronSpear, 1)), nullptr);
     EXPECT_EQ(item::kinetic_of(ItemStack(it::kIronSpear, 1))->delay_ticks, 12);

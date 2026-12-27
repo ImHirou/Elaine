@@ -606,6 +606,13 @@ def acting_cases() -> list[tuple]:
     add("damage type", "kDamageType", varint(mc.DAMAGE_TYPE["minecraft:cactus"]))
     add("damage type: a spear's own", "kDamageType", varint(mc.DAMAGE_TYPE["minecraft:spear"]), "kIronSpear")
     add("damage type: none there is", "kDamageType", varint(4000))
+    # ---- attack_range: least and most reach, a creative player's, the margin, a mob's share
+    reach = lambda *v: b"".join(f32(x) for x in v)          # noqa: E731
+    add("attack range", "kAttackRange", reach(1, 64, 2, 63.5, 1, 2))
+    add("attack range: what it is when nothing is said", "kAttackRange", reach(0, 3, 0, 5, 0.3, 1))
+    add("attack range: the least over the most", "kAttackRange", reach(5, 1, 5, 1, 0, 1))
+    add("attack range: too far", "kAttackRange", reach(0, 65, 0, 5, 0.3, 1))
+    add("attack range: too wide", "kAttackRange", reach(0, 3, 0, 5, 1.5, 1))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

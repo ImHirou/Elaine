@@ -650,4 +650,52 @@ TEST(PatchedDamageType, ByItsNumberAndItsName) {
     EXPECT_EQ(item::damage_type_of(stack("{id:iron_spear,components:{\"!damage_type\":{}}}")), item::kHoldersOwn);
 }
 
+// ---------------------------------------------------------------------------- attack_range
+
+TEST(PatchedReach, SixNumbersEachToItsMost) {
+    const auto reach = [](std::initializer_list<float> v) {
+        Bytes b;
+        for (const float f : v) b = b + f32(f);
+        return b;
+    };
+    const Bytes all = reach({1.0f, 64.0f, 2.0f, 63.5f, 1.0f, 2.0f}), none = reach({0, 0, 0, 0, 0, 0});
+    for (const Bytes& b : {all, none}) expect_kept(comp::kAttackRange, b, b);
+    // A least that is over the most is nobody's to refuse: it reaches nothing.
+    const Bytes backwards = reach({5, 1, 5, 1, 0, 1});
+    expect_kept(comp::kAttackRange, backwards, backwards);
+    for (u32 i = 0; i < 6; ++i)
+        for (const float wrong : {-0.5f, i < 4 ? 64.5f : i == 4 ? 1.5f : 2.5f, kNaN, kInf}) {
+            float v[6] = {0, 3, 0, 5, 0.3f, 1};
+            v[i] = wrong;
+            EXPECT_EQ(kept(comp::kAttackRange, reach({v[0], v[1], v[2], v[3], v[4], v[5]})).verdict, Verdict::kMalformed)
+                << i << ' ' << wrong;
+        }
+    EXPECT_EQ(kept(comp::kAttackRange, reach({0, 3, 0, 5, 0.3f})).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kAttackRange, "{}"), "{}");
+    EXPECT_EQ(through(comp::kAttackRange,
+                      "{min_reach:0f,max_reach:3,min_creative_reach:0,max_creative_reach:5,hitbox_margin:0.3f,mob_factor:1}"),
+              "{}");
+    EXPECT_EQ(through(comp::kAttackRange, "{min_reach:1,max_reach:20,mob_factor:0.5f}"),
+              "{max_reach:20.0f,min_reach:1.0f,mob_factor:0.5f}");
+    for (const char* wrong : {"{max_reach:65}", "{min_reach:-1}", "{hitbox_margin:2}", "{mob_factor:3}", "{max_reach:far}", "7"})
+        EXPECT_EQ(through(comp::kAttackRange, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kAttackRange, "{max_reach:20f,mob_factor:0.5f}"), 0x901ec1e6u);
+
+    item::combat::Range own;
+    const auto of = [&](const char* snbt) { return item::attack_range_of(stack(snbt), own); };
+    const item::combat::Range* const far =
+        of("{id:stick,components:{attack_range:{min_reach:1f,max_reach:20f,mob_factor:0.5f}}}");
+    ASSERT_NE(far, nullptr);
+    EXPECT_EQ(far->min_reach, 1.0f);
+    EXPECT_EQ(far->max_reach, 20.0f);
+    EXPECT_EQ(far->min_creative_reach, 0.0f);
+    EXPECT_EQ(far->max_creative_reach, 5.0f);
+    EXPECT_EQ(far->hitbox_margin, 0.3f);
+    EXPECT_EQ(far->mob_factor, 0.5f);
+    EXPECT_EQ(of("{id:stick,components:{damage:1}}"), nullptr);
+    EXPECT_EQ(of("{id:iron_spear,components:{\"!attack_range\":{}}}"), nullptr);
+    ASSERT_NE(of("{id:iron_spear,components:{damage:1}}"), nullptr);
+    EXPECT_EQ(of("{id:iron_spear,components:{damage:1}}")->min_reach, 2.0f);
+}
+
 }  // namespace

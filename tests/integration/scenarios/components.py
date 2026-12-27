@@ -313,3 +313,30 @@ def components_a_stick_pricks(srv: Server):
         mark = len(a.damage_events)
         strike(srv, a, b, pig)
         assert len(a.damage_events) - mark == hits, (slot, a.damage_events[mark:])
+
+
+@test(gamemode="survival")
+def components_a_stick_reaches_far(srv: Server):
+    """`attack_range` of a stack's own. A pig ten blocks off is hit with a stick that reaches twenty and with no other - nor with that one by who
+    is in creative mode, for whom it says five; one that reaches nothing nearer than five blocks does not hit what stands before Bob. A
+    spear that says ten stabs what is eight blocks off."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[attack_range={max_reach:20}]", "stick", "stick[attack_range={min_reach:5,max_reach:20}]",
+                                      "iron_spear[attack_range={max_reach:10}]", "iron_spear")
+
+    def hit(slot: int, off: float, stab: bool = False) -> bool:
+        srv.console("tp @e[type=pig] {} {} {}".format(SPAWN[0] + 2, SPAWN[1], SPAWN[2] + off))
+        hold(b, slot)
+        b.send("move_player_rot", struct.pack(">ffB", 0.0, math.degrees(math.atan2(1.17, off)), 1))
+        settle(a, b, ticks=30)
+        mark = len(a.damage_events)
+        if stab:
+            b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+            settle(a, b, ticks=4)
+        else:
+            strike(srv, a, b, pig)
+        return len(a.damage_events) > mark
+    assert hit(0, 10.0) and not hit(1, 10.0)
+    assert hit(0, 1.5) and hit(1, 1.5) and not hit(2, 1.5) and hit(2, 10.0)
+    assert hit(3, 8.0, True) and not hit(4, 8.0, True)
+    run_command(a, "gamemode creative Bob")
+    assert not hit(0, 10.0) and hit(0, 7.0)

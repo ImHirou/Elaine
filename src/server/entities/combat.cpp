@@ -170,7 +170,8 @@ bool Game::within_attack_range(u32 pi, const ItemStack& weapon, const world::Aab
     }
     const double distance = std::sqrt(d2);
     float least, most, margin;
-    if (const combat::Range* r = item::attack_range_of(weapon)) {
+    combat::Range own;
+    if (const combat::Range* r = item::attack_range_of(weapon, own)) {
         const bool creative = players_[pi].mode == GameType::kCreative;  // Player.isCreative
         least = creative ? r->min_creative_reach : r->min_reach;
         most = creative ? r->max_creative_reach : r->max_reach;
@@ -682,7 +683,8 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
     hit.clear();
     const bool player = pi < players_.size();
     float least, most, margin;
-    if (const combat::Range* r = item::attack_range_of(weapon)) {
+    combat::Range own;
+    if (const combat::Range* r = item::attack_range_of(weapon, own)) {
         const bool creative = player && players_[pi].mode == GameType::kCreative;
         least = creative ? r->min_creative_reach : r->min_reach;
         most = creative ? r->max_creative_reach : r->max_reach;

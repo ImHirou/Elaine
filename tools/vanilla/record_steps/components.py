@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach"}
 
 
 class Bench:
@@ -421,6 +421,34 @@ def typed(p) -> list:
     return out
 
 
+def reached(p) -> list:
+    out: list = []
+    h = Fight(p)
+    rows = (("far", "stick[attack_range={max_reach:20}]", (1.5, 10.0, 22.5, 24.5)), ("not near", "stick[attack_range={min_reach:5,max_reach:8}]", (1.5, 2.6, 6.0, 11.0, 12.5)),
+            ("nothing said", "stick", (5.5, 7.5)), ("the least over the most", "stick[attack_range={min_reach:9,max_reach:4}]", (1.5, 6.5)),
+            ("no reach at all", "stick[attack_range={max_reach:0,hitbox_margin:0}]", (1.5, 3.8)), ("a spear that has none", "iron_spear[!attack_range]", (1.5, 4.0)))
+    for mode in ("survival", "creative"):
+        p.console(f"gamemode {mode} {p.b.name}")
+        for name, what, places in rows:
+            h.hold(what)
+            for off in places:
+                h.stand(off)
+                out.append((f"{mode}, {name}, {off} blocks", {k: v for k, v in h.fought(h.attack).items() if k in ("hurt by", "its health")}))
+    p.console(f"gamemode survival {p.b.name}")
+    for what, places in (("iron_spear[attack_range={max_reach:10}]", (1.5, 8.0, 10.2, 11.5)), ("iron_spear[attack_range={min_reach:3,max_reach:6,hitbox_margin:1}]", (2.4, 5.0, 6.5)),
+                         ("iron_spear[!attack_range]", (1.5, 3.2, 4.0))):
+        h.hold(what)
+        for off in places:
+            h.stand(off)
+            h.look(0.0, 10.0)
+            p.run(2)
+            out.append((f"stabbed with {what}, {off} blocks", {k: v for k, v in h.fought(h.stab).items() if k in ("hurt by", "its health")}))
+    p.console("kill @e[tag=prey]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

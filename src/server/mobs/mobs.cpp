@@ -1360,8 +1360,9 @@ bool Game::within_melee_range(const MobTick& t, u32 target) const {
     double reach = kFist, least = 0.0;
     constexpr u8 kInOffhand = entity::living_flag::kUsingItem | entity::living_flag::kOffHand;
     const bool off = (ents_.living_flags[t.row] & kInOffhand) == kInOffhand;
+    gen::combat::Range own_range;
     if (const ItemStack& active = equipment(t.row, off ? item::equip::kOffhand : item::equip::kMainhand); !active.empty())
-        if (const gen::combat::Range* r = item::attack_range_of(active)) {
+        if (const gen::combat::Range* r = item::attack_range_of(active, own_range)) {
             reach = static_cast<double>(r->max_reach * r->mob_factor);
             least = static_cast<double>(r->min_reach * r->mob_factor);
         }

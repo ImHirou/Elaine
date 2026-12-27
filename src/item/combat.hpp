@@ -50,8 +50,9 @@ inline constexpr u32 kHoldersOwn = ~0u;
 u32 damage_type_of(const ItemStack& stack);
 // ItemStack.getOrDefault(DataComponents.MINIMUM_ATTACK_CHARGE, 0.0f)
 float minimum_attack_charge(const ItemStack& stack);
-// ATTACK_RANGE, KINETIC_WEAPON, PIERCING_WEAPON, BLOCKS_ATTACKS: null without the component.
-const combat::Range* attack_range_of(const ItemStack& stack);
+// ItemStack.get(ATTACK_RANGE): null without one. `own` is where that of a patch is put.
+const combat::Range* attack_range_of(const ItemStack& stack, combat::Range& own);
+// KINETIC_WEAPON, PIERCING_WEAPON, BLOCKS_ATTACKS: null without the component.
 const combat::Kinetic* kinetic_of(const ItemStack& stack);
 const combat::Piercing* piercing_of(const ItemStack& stack);
 const combat::Blocks* blocks_of(const ItemStack& stack);

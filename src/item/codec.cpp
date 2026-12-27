@@ -992,6 +992,13 @@ void consume_effects_to(Reader& in, nbt::Writer& w, std::string_view name) {
     }
 }
 
+// AttackRange.CODEC, in the order of its StreamCodec: what each of the six is called, and what it is where nothing is said.
+constexpr struct {
+    std::string_view name;
+    float otherwise;
+} kReaches[] = {{"min_reach", 0.0f},          {"max_reach", 3.0f},     {"min_creative_reach", 0.0f},
+                {"max_creative_reach", 5.0f}, {"hitbox_margin", 0.3f}, {"mob_factor", 1.0f}};
+
 Verdict from(u32 type, Tag t, Out& out) {
     if (const Names names = registry_names(type); !names.empty()) {
         u32 id;
@@ -1218,6 +1225,15 @@ Verdict from(u32 type, Tag t, Out& out) {
             u32 type;
             if (!as_entry(t, reg::damage_type::names(), type)) return kBad;
             out.varint(type);
+            return kOk;
+        }
+        case component::kAttackRange: {
+            if (t.type != nbt::kCompound) return kBad;
+            for (const auto& reach : kReaches) {
+                float v;
+                if (!optional(t, reach.name, v, reach.otherwise, as_float)) return kBad;
+                out.be32(std::bit_cast<u32>(v));
+            }
             return kOk;
         }
         case component::kWeapon: {
@@ -1774,6 +1790,12 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             break;
         }
         case component::kDamageType: w.put_string(name, reg::damage_type::names()[in.varint()]); break;
+        case component::kAttackRange:
+            w.begin_compound(name);
+            for (const auto& reach : kReaches)
+                if (const float v = in.f32(); v != reach.otherwise) w.put_float(reach.name, v);
+            w.end_compound();
+            break;
         case component::kWeapon:
             w.begin_compound(name);
             if (const i32 wear = static_cast<i32>(in.varint()); wear != 1) w.put_int("item_damage_per_attack", wear);

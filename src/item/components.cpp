@@ -627,6 +627,14 @@ Verdict t_weapon(Reader& in, Out& out) {
     return t_float_range(in, out, 0.0f, FLT_MAX);
 }
 
+// AttackRange.STREAM_CODEC: the least and the most reach, a creative player's two (P floatRange(0, 64)), how much wider than it
+// is a target counts (P 0 to 1), and what a mob has of all that (P 0 to 2).
+Verdict t_attack_range(Reader& in, Out& out) {
+    for (const float most : {64.0f, 64.0f, 64.0f, 64.0f, 1.0f, 2.0f})
+        if (const Verdict v = t_float_range(in, out, 0.0f, most); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1087,6 +1095,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kTool: return t_tool(in, out);
         // DamageType.STREAM_CODEC: ByteBufCodecs.holderRegistry
         case component::kDamageType: return t_registry_entry(in, out, reg::damage_type::kRegistry);
+        case component::kAttackRange: return t_attack_range(in, out);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);
