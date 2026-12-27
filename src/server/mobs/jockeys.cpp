@@ -142,8 +142,8 @@ void Game::come_on_nautilus(u32 slot, SpawnReason reason) {
     const u32 row = ents_.by_slot(slot);
     const bool structure = reason == SpawnReason::kStructure;
     if ((reason != SpawnReason::kNatural && !structure) || equipment(row, item::equip::kMainhand).item() != it::kTrident) return;
-    const bool many = base::BitView(gen::spawning::kMoreDrowned)
-                          .has(biome_at(floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])));
+    const u32 biome = biome_at(floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row]));
+    const bool many = base::among(gen::spawning::kMoreDrowned, biome);
     if (!jockeys::on_nautilus(true, baby_zombie(row), many, [&] { return random_float(); })) return;
     if (const u32 nautilus = make_beside(slot, entity_type::kZombieNautilus, reason); nautilus != kNone) {
         if (structure) ents_.make_cold(ents_.by_slot(nautilus)).bits |= entity::cold::kPersistent;  // setPersistenceRequired

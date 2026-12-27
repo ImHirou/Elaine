@@ -16,6 +16,7 @@
 
 #include PROTO_GEN_ITEMS_HPP
 
+#include "members.hpp"
 #include "states.hpp"
 
 using namespace world;
@@ -233,11 +234,10 @@ TEST(Mounts, AStriderHasItsRows) {
     EXPECT_TRUE(m.water_sensitive);
     EXPECT_FALSE(m.classes & mobs::kClassMonster);  // (it lives with the monsters and is an Animal)
     EXPECT_EQ(m.offspring, entity_type::kStrider);
-    ASSERT_EQ(m.food_count, 1u);
-    EXPECT_EQ(mobs::kItems[m.food], proto::gen::item::kWarpedFungus);
+    EXPECT_EQ(members_of(m.food), std::vector<u32>{proto::gen::item::kWarpedFungus});
     const mobs::GoalRow* rows = &mobs::kRows[m.goals];
     EXPECT_EQ(rows[2].kind, mobs::kGoalTempt);
-    EXPECT_EQ(rows[2].item_count, 2u);  // the fungus, and one on a stick
+    EXPECT_EQ(members_of(rows[2].items).size(), 2u);  // the fungus, and one on a stick
     EXPECT_EQ(rows[3].kind, mobs::kGoalStriderGoToLava);
     EXPECT_EQ(rows[5].kind, mobs::kGoalRandomStroll);
     EXPECT_EQ(rows[5].n, 60);

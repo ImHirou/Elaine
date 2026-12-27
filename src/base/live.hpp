@@ -13,7 +13,9 @@
 // what is left of the last). A server that changes none has them so as well (seal).
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <type_traits>
@@ -114,6 +116,14 @@ class LiveRows {
         const std::span<const T> its(*all);
         held_.push_back(std::move(all));
         return its;
+    }
+
+    // All of another's behind these.
+    void take_all(LiveRows&& other) {
+        patches_.insert(patches_.end(), other.patches_.begin(), other.patches_.end());
+        made_.insert(made_.end(), other.made_.begin(), other.made_.end());
+        std::move(other.held_.begin(), other.held_.end(), std::back_inserter(held_));
+        other = {};
     }
 
     std::span<const LivePatch> patches() const { return patches_; }

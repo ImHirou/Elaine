@@ -1084,9 +1084,9 @@ def schedules(timeline: dict, spoken_of: list, activity_ids: dict) -> list:
 
 
 def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activity_ids: dict, memory_ids: dict, cfloat32,
-         timeline: dict, spoken_of: list, doors: list) -> tuple:
+         timeline: dict, spoken_of: list, doors: str) -> tuple:
     """(the text of the tables, {mob class: the index of its brain in kBrains}). `timeline`, `spoken_of`: schedules()'s;
-    `doors`: the numbers of the blocks of #mob_interactable_doors."""
+    `doors`: the line that has the blocks of #mob_interactable_doors."""
     from gen_spawning import CATEGORIES     # (which imports gen_mobs, and that this)
     check(version, methods_of, digest_of, fields_of)
     memories = list(MEMORIES)
@@ -1344,9 +1344,7 @@ inline constexpr unsigned char kPreCanMove = 6;                    // Creaking.c
 };
 """ + "".join(f"inline constexpr ScheduleFrame kSchedule{camel(name)}Frames[] = {{"
               + ", ".join(f"{{{t}, kActivity{camel(a)}}}" for t, a in frames) + "};\n"
-              for name, frames in schedules(timeline, spoken_of, activity_ids)) + """// The blocks of #mob_interactable_doors (InteractWithDoor), sorted.
-inline constexpr unsigned short kMobInteractableDoors[] = {""" + ", ".join(str(b) for b in doors) + """};
-inline constexpr unsigned short kAnyType = 0xFFFF;
+              for name, frames in schedules(timeline, spoken_of, activity_ids)) + """""" + doors + """inline constexpr unsigned short kAnyType = 0xFFFF;
 """ + "".join(f"inline constexpr int kFirstNamed{one} = {HERE[what]};\n" for one, what in (("Finder", "FINDERS"), ("Forget", "FORGETS"), ("Stop", "STOPS"), ("Look", "LOOKS")))
              + "// What families entered (tools/mcgen/mobs/), in the order of their ids: a function each, by name (server/mobs/behaviors.hpp).\n"
              + f"#define MOBS_PREDICATES(X) {' '.join(f'X({w})' for w in _named(PREDICATES, 'PREDICATES', 'kPre'))}\n"

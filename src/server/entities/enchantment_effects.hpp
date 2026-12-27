@@ -15,7 +15,10 @@
 // **Behind each of these that runs effects a row is asked for anew**, and nothing that points into a table is held across it.
 #pragma once
 
+#include <bit>
+#include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "item/ammo.hpp"
@@ -105,7 +108,7 @@ struct Game::Enchants {
     static float spread(Game& g, const ItemStack& weapon, u32 shooter, float angle) {  // processProjectileSpread
         return LIKELY(!g.beside(combat::kDoesProjectileSpread))
                    ? item::projectile_spread(weapon, angle)
-                   : java_most(0.0f, of_entity(g, combat::kDoesProjectileSpread, weapon, shooter, angle));
+                   : finite(java_most(0.0f, of_entity(g, combat::kDoesProjectileSpread, weapon, shooter, angle)));
     }
     // ThrownTrident.getLoyaltyFromItem: "(byte) Mth.clamp(getTridentReturnToOwnerAcceleration(level, item, this), 0, 127)"
     static i32 loyalty(Game& g, const ItemStack& stack, u32 trident) {
@@ -162,7 +165,7 @@ struct Game::Enchants {
     static u64 packed(const AtWork& a) { return u64{a.slot} << 32 | u64{a.enchantment} << 16 | a.effect; }
     static AtWork unpacked(u64 a) { return {static_cast<u8>(a >> 32), static_cast<u16>(a >> 16), static_cast<u16>(a)}; }
     static std::vector<AtWork> leaves(Game& g, u32 slot);  // a player goes to another dimension, and is there
-    static void arrives(Game& g, u32 slot, std::vector<AtWork> all);
+    static void arrives(Game& g, u32 slot, const std::vector<AtWork>& all);
 
     // A function that is owed (Game::RewardOwed::call): run, of whom and where the effect was.
     struct Call {
@@ -177,9 +180,27 @@ struct Game::Enchants {
     static void entity_gone(Game& g, u32 row);  // Game::remove_entity: what a hit takes away at once is still where it stood
 
     // ---- what a game has of it
+    struct Working {  // ...of one slot's stack and one of its enchantments: a bit an effect
+        u8 slot;
+        u16 enchantment;
+        std::vector<u64> bits;
+        template <class F>
+        void each(F&& fn) const {
+            for (usize i = 0; i < bits.size(); ++i)
+                for (u64 left = bits[i]; left; left &= left - 1)
+                    fn(static_cast<u16>(i * 64 + static_cast<usize>(std::countr_zero(left))));
+        }
+    };
     struct Kept {  // (by entity slot)
         entity::Handle who = 0;
-        std::vector<AtWork> all;
+        std::vector<Working> all;
+        std::vector<std::pair<u8, ItemStack>> as_left;  // of a mob: a piece that wore as it was put on, as it is since
+        usize last = 0;                                 // which of `all` was asked for last
+        bool is(const Working& at, u16 effect);
+        void set(const Working& at, u16 effect, bool on);
+
+      private:
+        Working* of(const Working& at);
     };
     std::vector<Kept> at_work;
     std::vector<Call> calls;     // those that are owed; let go of when none is
@@ -209,7 +230,9 @@ struct Game::Enchants {
     // In units of fifty nanoseconds, or what is taken for that: a dimension's in a tick; somebody's in a tick, and as much as
     // they save up of it, which is what one hook has at the most; and of the jar's own in a hook, of which none asks that much.
     static constexpr i64 kWorkOfATick = 1 << 18, kShareOfATick = 1 << 13, kMostSaved = 1 << 16, kWorkOfTheJars = 1 << 20;
-    static constexpr i64 kCommandsShare = 8;      // of max_command_sequence_length: somebody's functions in a tick
+    // Of max_command_sequence_length: so much for the functions of a dimension in a tick, which is as much as somebody saves up;
+    // and somebody's in a tick.
+    static constexpr i64 kCommandsOfATick = 4, kCommandsShare = 64;
     static constexpr i32 kMostShots = 1024;       // ChargedProjectiles.MAX_SIZE
     static constexpr i32 kMostPoints = 1 << 20;   // of experience, of one block or mob: some four hundred orbs
     static constexpr usize kMostCalls = 4096;     // owed at a time
@@ -224,15 +247,17 @@ struct Game::Enchants {
     static float of_item(Game& g, Does which, const ItemStack& stack, const ItemStack& asked, u32 whose, float value);
     static float of_entity(Game& g, Does which, const ItemStack& stack, u32 who, float value);
     static float plain(Game& g, Does which, const ItemStack& stack, u32 whose, float value);  // modifyUnfilteredValue
+    static u32 near(const Game& g, const double (&at)[3], double range);
     static u32 payer(Game& g, u32 row);
     static i32 of_mob_experience(Game& g, u32 killer, u32 killed, i32 amount);
     static i32 whole(float v) { return proto::java_int(static_cast<double>(v)); }  // MutableFloat.intValue
     static i32 points(float v) { return std::min(whole(v), kMostPoints); }
     static float java_most(float a, float b) { return b > a || b != b ? b : a; }  // Math.max
+    static float finite(float v) { return std::isfinite(v) ? v : 0.0f; }          // (an angle: nothing flies along no number)
     static float thrust(float v) { return v != v ? 0.0f : std::clamp(v, -kMostThrust, kMostThrust); }
     static void apply(Doing& d, const packs::EntityEffect& e, bool begins);
     static void ended(Game& g, u32 row, const packs::EntityEffect& e, i32 level, u32 slot);  // onDeactivated
-    static void end(Game& g, u32 row, const AtWork& a, i32 level);
+    static void end(Game& g, u32 row, const Working& a, i32 level);
     static void explode(Doing& d, const packs::Explosion& e);
     static void replace(Doing& d, const packs::EntityEffect& e, bool disk);
     static void set_properties(Doing& d, const packs::EntityEffect& e);

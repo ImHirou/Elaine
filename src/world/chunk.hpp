@@ -8,6 +8,7 @@
 #pragma once
 
 #include <span>
+#include <vector>
 
 #include "world/bits.hpp"
 #include "world/pool.hpp"
@@ -292,6 +293,9 @@ struct Chunk {
     // ...and those that hold, or held, a point of interest (poi::kOfState): what the dimension's index of them looks at as the
     // chunk comes (poi::Index::adopt). Most chunks have none.
     u32 poi_sections = 0;
+    // Which state of the program's tables (StateTables::number) the masks above and the counts of random ticks below were made
+    // by.
+    u32 facts_by = 0;
     // ---- block ticks. Which chunks are simulated is the game's to say, by the players' simulation
     // distance: how many of them have this chunk within it (ChunkLevel.isEntityTicking: where mobs come, and random
     // ticks - Dimension::ticks_at_random), and how many within one chunk more (scheduled ticks: isBlockTicking).
@@ -364,6 +368,41 @@ void fill_sky_sources(Chunk& c, const Layout& l);
 // Chunk::random and the four masks that say which of its counts are not zero (not
 // active_sections: that takes the chunks around it, and is the dimension's to work out).
 void count_random_ticks(Chunk& c);
+// Of what a tag says - this breaks a fall, a path keeps away from that, grass spreads to this - the tables of block states come
+// to say something else where a data pack changes the tag, at a `/reload`, while chunks are loaded that were read by what they
+// said before.
+struct StateTables {
+    u32 number = 0;            // so many times has what a chunk keeps of a state changed; never without packs
+    std::vector<u32> changed;  // by state: the number with which it last did
+};
+extern StateTables state_tables;  // written by whoever changes the tables, while every game and worker stands
+// ...and what generation reads of the tables that a tag has a part in: as the server started with them, for as long as it runs,
+// for a chunk that is generated is a function of the seed and its place, and not of how often somebody has said /reload.
+struct StartTables {
+    const u8* connect = state::kConnect;
+    const u8* wall_above = state::kWallAbove;
+    proto::gen::tag::Rows biomes;  // the sets of tag::biome
+    bool has(proto::gen::tag::Biome set, u32 biome) const {
+        return biome < biomes.entries && (biomes.rows[set.row * biomes.words + (biome >> 6)] >> (biome & 63) & 1);
+    }
+};
+extern StartTables start_tables;
+// They are a copy from here on: the tables are about to be changed for the first time since the start. (Everybody stands.)
+void keep_start_tables();
+
+// What is around such a change: it is made as the tables say what they said, and `done` when they say what they shall.
+class StateTablesChange {
+  public:
+    StateTablesChange();
+    void done();
+
+  private:
+    std::vector<u16> was_;
+};
+// The masks and the counts of a chunk that were made by other tables than there are now, where a state that is in it has become
+// another. (Its heightmaps stay as they are until a block changes, as in vanilla, which keeps them as it keeps the blocks.)
+// Whether anything was made again.
+bool renew_facts(Chunk& c);
 // All of the above, and the non-air counts are the sections' own: after this a chunk whose
 // sections, biomes and light are in place is ready to be adopted.
 u32 derive(Chunk& c, const Layout& l);

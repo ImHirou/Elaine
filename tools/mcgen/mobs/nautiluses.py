@@ -161,8 +161,8 @@ BRAINS = {
 
 def emit(j) -> str:
     # (That a zombie nautilus is of one of two variants, by one tag of biomes: gen_structures.nautilus_draws holds the jar to it.)
-    return (j.ids("kTames", j.tag("item", "nautilus_taming_items"), "#nautilus_taming_items: what a wild one takes from a hand")
-            + j.ids("kBucketFood", j.tag("item", "nautilus_bucket_food"), "#nautilus_bucket_food: what leaves a bucket of water")
-            + j.ids("kHostiles", j.tag("entity_type", "nautilus_hostiles"), "#nautilus_hostiles: whom one goes after unprovoked")
-            + j.ids("kCoralBiomes", j.tag("biome", "spawns_coral_variant_zombie_nautilus"),
+    return (j.set("kTames", "item", "nautilus_taming_items", "#nautilus_taming_items: what a wild one takes from a hand")
+            + j.set("kBucketFood", "item", "nautilus_bucket_food", "#nautilus_bucket_food: what leaves a bucket of water")
+            + j.set("kHostiles", "entity_type", "nautilus_hostiles", "#nautilus_hostiles: whom one goes after unprovoked")
+            + j.set("kCoralBiomes", "biome", "spawns_coral_variant_zombie_nautilus",
                     "#spawns_coral_variant_zombie_nautilus: where a zombie nautilus is the warm one"))

@@ -8,6 +8,7 @@
 #include <set>
 #include <vector>
 
+#include "../members.hpp"
 #include "server/items/loot.hpp"
 #include "server/mobs/goals.hpp"
 
@@ -121,13 +122,13 @@ TEST(Panda, WhatItsClassSaysOfIt) {
     EXPECT_EQ(type().target_count, 1u);
     EXPECT_EQ(mobs::kRows[type().targets].kind, mobs::kGoalPandaHurtByTarget);
     EXPECT_TRUE(server::is_food(type(), proto::gen::item::kBamboo));
-    EXPECT_EQ(type().food_count, 1u);
+    EXPECT_EQ(members_of(type().food).size(), 1u);
     // "EntityTypes.PANDA.getDimensions().scale(0.5f).withEyeHeight(0.28125f)", of 1.3 by 1.25
     EXPECT_EQ(type().baby[0], 1.3f * 0.5f);
     EXPECT_EQ(type().baby[1], 1.25f * 0.5f);
     EXPECT_EQ(type().baby[2], 0.28125f);
-    const std::set<u32> eats{std::begin(mobs::panda::kEatsFromGround), std::end(mobs::panda::kEatsFromGround)};
-    EXPECT_EQ(eats, (std::set<u32>{proto::gen::item::kBamboo, proto::gen::item::kCake}));
+    const std::vector<u32> eats = members_of(mobs::panda::kEatsFromGround);
+    EXPECT_EQ(std::set<u32>(eats.begin(), eats.end()), (std::set<u32>{proto::gen::item::kBamboo, proto::gen::item::kCake}));
     for (u32 i = 0; i < type().goal_count; ++i) {
         const mobs::GoalRow& row = mobs::kRows[type().goals + i];
         EXPECT_EQ((row.bits & mobs::kRowKept) != 0, row.kind == mobs::kGoalPandaRoll) << i;  // isInterruptable: "return false"

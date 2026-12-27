@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <span>
 
+#include "../members.hpp"
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -45,7 +46,7 @@ TEST(Parrot, EatsSeedsAndNoCookies) {
     EXPECT_FALSE(server::listed(mobs::parrot::kFood, it::kCookie));
     EXPECT_FALSE(server::listed(mobs::parrot::kFood, it::kWheat));
     EXPECT_TRUE(server::listed(mobs::parrot::kPoisonousFood, it::kCookie));
-    EXPECT_EQ(std::size(mobs::parrot::kPoisonousFood), 1u);
+    EXPECT_EQ(members_of(mobs::parrot::kPoisonousFood).size(), 1u);
     EXPECT_FALSE(server::is_food(parrot(), it::kWheatSeeds));
     EXPECT_EQ(parrot().baby[0], 0.0f) << "canBeABaby: no";
 }

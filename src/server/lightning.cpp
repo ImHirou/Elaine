@@ -408,7 +408,7 @@ void Game::thunder_in(i32 cx, i32 cz) {
     if (!raining_at(pos)) return;
     // "isTrap": a skeleton horse waits there now and then (server/mobs/mob_horse.cpp), and that bolt is only seen
     // (setVisualOnly).
-    const bool trap = skeleton_trap_at(pos, is_rod(world_.block(pos.x, pos.y - 1, pos.z)));
+    const bool trap = skeleton_trap_at(pos, world::is(world_.block(pos.x, pos.y - 1, pos.z), world::tag::block::kLightningRods));
     strike_lightning(static_cast<double>(pos.x) + 0.5, static_cast<double>(pos.y), static_cast<double>(pos.z) + 0.5, kNone, trap);
 }
 

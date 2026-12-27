@@ -13,8 +13,10 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/platform.hpp"
@@ -53,6 +55,9 @@ class PackFiles {
     // The jar's own data pack, and in it those of its kinds that `jars` says yes of (null: all). (It has no pack.mcmeta here:
     // what that says is built_in's, repository.cpp.)
     void open_own(bool (*jars)(std::string_view folder));
+    // Files that somebody has kept of packs that were read before, as they were: paths and what stands in each.
+    using Texts = std::vector<std::pair<std::string, std::string>>;
+    void open_texts(Texts files) { texts_ = std::move(files); }
     const OwnPack* own() const { return own_.get(); }           // null: it is another
     bool has_of_own(u32 kind) const { return own_has_[kind]; }  // ...by the place among its kinds
 
@@ -77,6 +82,7 @@ class PackFiles {
     std::vector<PackFile> files_;  // of an archive, sorted by path, each once
     std::unique_ptr<OwnPack> own_;
     std::vector<bool> own_has_;
+    std::optional<Texts> texts_;
 };
 
 }  // namespace server::packs

@@ -14,6 +14,7 @@
 #include "entity/riding.hpp"
 #include "entity/variants.hpp"
 #include "item/combat.hpp"
+#include "item/equippable.hpp"
 #include "phys/riding.hpp"
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/goals.hpp"
@@ -50,7 +51,7 @@ Game::Used Game::equip_on_target(u32 pi, u32 row, u32 hand) {
     if (LIKELY(!item::put_on_others(held))) return Used::kPass;
     const u32 where = held.equip_slot();
     // isEquippableInSlot, hasItemInSlot, isAlive
-    if (!can_use_slot(row, where) || !pickup::fits(held, ents_.type[row]) || !equipment(row, where).empty() || dead_or_dying(row))
+    if (!can_use_slot(row, where) || !item::fits(held, ents_.type[row]) || !equipment(row, where).empty() || dead_or_dying(row))
         return Used::kPass;
     const u32 slot = ents_.slot[row];
     equip_in_world(row, where, held.with_count(1));

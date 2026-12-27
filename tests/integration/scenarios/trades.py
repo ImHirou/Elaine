@@ -234,6 +234,27 @@ def _trades_transform(provider, **more) -> dict:
 
 
 @test()
+def trades_a_tag_puts_one_into_a_level():
+    """The jar's sets are tags (`#farmer/level_1`), and most packs bring a trade by putting it into one: what a farmer sells is what the tag has, as
+    the server starts and behind each `/reload`; and without the pack what the jar's has."""
+    emerald = I["kEmerald"]
+    bone, apple = (((emerald, 1, {}), None, plain(what), 4) for what in ("kBone", "kApple"))
+    trades = _trades_of({"x:bone": {"wants": {"id": "emerald"}, "gives": "bone"}, "x:apple": {"wants": {"id": "emerald"}, "gives": "apple"}})
+    of = lambda *names: {**trades, "minecraft/tags/villager_trade/farmer/level_1.json": {"values": list(names), "replace": True}}      # noqa: E731
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "shop", of("x:bone"))
+        a = wet_start(w.start())
+        assert _trades_sold(a, _villager_data("farmer")) == [bone]
+        _ground_pack(w.path, "shop", of("x:bone", "x:apple"))
+        _ground_read(a)
+        assert _trades_sold(a, _villager_data("farmer")) == sorted([bone, apple], key=str)
+        shutil.rmtree(os.path.join(w.path, "datapacks", "shop"))
+        _ground_read(a)
+        sold = _trades_sold(a, _villager_data("farmer"))
+        assert len(sold) == 2 and bone not in sold and apple not in sold, sold
+
+
+@test()
 def trades_an_axe_makes_what_a_pack_says():
     """What an axe makes of a block is a pack's to say (BlockTransformer): the first transform whose face it is and whose provider has a state for
     that block; who stands by hears its sound and sees its particles, it drops what its table says, and the axe wears by what it says - or
@@ -247,7 +268,8 @@ def trades_an_axe_makes_what_a_pack_says():
             _trades_transform(on(is_block("dirt"), lying), sound="block.anvil.land", particle="wax_on", item_damage_per_use=3, loot="x:chips",
                               drop_strategy="clicked_face", disallowed_faces=["north"]),
             _trades_transform(on(is_block("dirt"), {"id": "clay"})),
-            _trades_transform(on({"type": "matching_block_tag", "tag": "sand"}, {"id": "gold_block"}))]),
+            _trades_transform(on({"type": "matching_block_tag", "tag": "x:soft"}, {"id": "gold_block"}))]),
+        "x/tags/block/soft.json": {"values": ["sand"]},
         "x/block_transformer/turns.json": json.dumps([
             _trades_transform(on(is_block("sand"), {"id": "glass"})),
             _trades_transform(on(is_block("glass"), {"id": "sand"}), consume_on_use=False)]),
@@ -302,6 +324,10 @@ def trades_an_axe_makes_what_a_pack_says():
         _ground_read(a)
         hold(1)
         assert of("sand") == B["kGoldBlock"] and of("dirt", 2) == B["kClay"]
+        # What one names by a tag is what the tag has now.
+        _ground_pack(w.path, "tools", {**files, "x/tags/block/soft.json": {"values": ["gravel"]}})
+        _ground_read(a)
+        assert of("gravel") == B["kGoldBlock"] and of("sand") == B["kSand"]
 
 
 @test()

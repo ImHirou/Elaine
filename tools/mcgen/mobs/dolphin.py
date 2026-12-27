@@ -74,12 +74,6 @@ CLASSES = {
 
 def emit(j) -> str:
     guardians = sorted(j.entity_ids[t["name"].split(":", 1)[1]] for t in j.game["entities"]["types"] if "Guardian" in t["class"])
-    # BlockTags.BLOCKS_DOLPHIN_JUMP is everything that blocks motion: a bit a block.
-    in_the_way = j.tag("block", "blocks_dolphin_jump")
-    words = [0] * (max(in_the_way) // 64 + 1)
-    for block in in_the_way:
-        words[block // 64] |= 1 << block % 64
-    return (j.ids("kFishes", j.tag("item", "fishes"), "ItemTags.FISHES: what a hand feeds it")
+    return (j.set("kFishes", "item", "fishes", "ItemTags.FISHES: what a hand feeds it")
             + j.ids("kGuardians", guardians, "Guardian.class, and what is below it")
-            + "// BlockTags.BLOCKS_DOLPHIN_JUMP, by the block's number: bit block % 64 of word block / 64. (Of a block past them, no.)\n"
-            + "inline constexpr unsigned long long kBlocksJump[] = {" + ", ".join(f"{w:#x}ull" for w in words) + "};\n")
+            + j.set("kBlocksJump", "block", "blocks_dolphin_jump", "DolphinJumpGoal.waterIsClear, surfaceIsClear."))

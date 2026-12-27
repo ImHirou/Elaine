@@ -15,7 +15,7 @@ not be there.
 
 | Vanilla | Here (`g.poi_`, `namespace poi = world::poi`) |
 |---|---|
-| `Predicate<Holder<PoiType>>` | `poi::Types`, a bit a type: `poi::only(poi::kHome)`, `poi::tag::kVillage`, `kAcquirableJobSite`, `kBeeHome`; by a villager's profession `poi::kHeldJobSite[p]`, `poi::kAcquirableJobSite[p]`; `poi::kAllTypes` |
+| `Predicate<Holder<PoiType>>` | `poi::Types`, a bit a type: `poi::only(poi::kHome)`, what a tag has now: `poi::village_types()`, `job_site_types()`, `hive_types()`; by a villager's profession `poi::kHeldJobSite[p]`, `poi::kAcquirableJobSite[p]` (`kAnyJob`: `job_site_types()`); `poi::kAllTypes` |
 | `Occupancy.HAS_SPACE`, `IS_OCCUPIED`, `ANY` | `poi::Occupancy::kHasSpace`, `kOccupied`, `kAny` |
 | `getInRange`, `getInSquare`, `getCountInRange` | `in_range`, `in_square` (a visitor: true ends it), `count_in_range` |
 | `find(types, filter, center, r, how)`, `findClosest`, `findClosestWithType` | `find(types, center, r, how, filter)`, `find_closest(...)`: a `poi::Record` (`pos`, `type`, `free`) |

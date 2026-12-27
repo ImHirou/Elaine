@@ -247,14 +247,14 @@ TEST(GameEvents, RowsAreTheJars) {
 TEST(GameEvents, WoolMufflesAndStopsAndAmethystAnswers) {
     const auto block = [](const char* name) { return world::block_of(state_of(name)); };
     for (const char* name : {"minecraft:white_wool", "minecraft:black_wool"}) {
-        EXPECT_TRUE(events::in(events::kDampens, block(name))) << name;
-        EXPECT_TRUE(events::in(events::kOccludes, block(name))) << name;
+        EXPECT_TRUE(base::among(events::kDampens, block(name))) << name;
+        EXPECT_TRUE(base::among(events::kOccludes, block(name))) << name;
     }
-    EXPECT_TRUE(events::in(events::kDampens, block("minecraft:red_carpet")));
-    EXPECT_FALSE(events::in(events::kOccludes, block("minecraft:red_carpet")));
-    EXPECT_FALSE(events::in(events::kDampens, block("minecraft:stone")));
-    EXPECT_TRUE(events::in(events::kResonates, block("minecraft:amethyst_block")));
-    EXPECT_FALSE(events::in(events::kResonates, block("minecraft:budding_amethyst")));
-    EXPECT_TRUE(events::in(events::kDampensItem, proto::gen::item::kWhiteWool));
-    EXPECT_FALSE(events::in(events::kDampensItem, proto::gen::item::kStone));
+    EXPECT_TRUE(base::among(events::kDampens, block("minecraft:red_carpet")));
+    EXPECT_FALSE(base::among(events::kOccludes, block("minecraft:red_carpet")));
+    EXPECT_FALSE(base::among(events::kDampens, block("minecraft:stone")));
+    EXPECT_TRUE(base::among(events::kResonates, block("minecraft:amethyst_block")));
+    EXPECT_FALSE(base::among(events::kResonates, block("minecraft:budding_amethyst")));
+    EXPECT_TRUE(base::among(events::kDampensItem, proto::gen::item::kWhiteWool));
+    EXPECT_FALSE(base::among(events::kDampensItem, proto::gen::item::kStone));
 }

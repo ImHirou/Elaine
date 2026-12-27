@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "../members.hpp"
 #include "../states.hpp"
 #include "phys/physics.hpp"
 #include "world/block.hpp"
@@ -92,14 +93,13 @@ void near(const std::array<double, 3>& is, const std::array<double, 3>& wanted, 
 
 // #sulfur_cube_swallowable is what the archetypes' tags are together, each block in one of them - and by id, as it is searched.
 TEST(SulfurCube, SwallowsWhatIsOfAnArchetype) {
-    std::vector<unsigned short> items;
+    std::vector<u32> items;
     for (const tables::Swallowed& s : tables::kSwallowed) {
         items.push_back(s.item);
         EXPECT_TRUE(s.swallowed && s.archetype > 0 && s.archetype < std::size(tables::kArchetypes)) << s.item;
     }
     EXPECT_TRUE(std::is_sorted(items.begin(), items.end()));
-    EXPECT_TRUE(std::equal(items.begin(), items.end(), std::begin(proto::gen::kSulfurCubeSwallowable),
-                           std::end(proto::gen::kSulfurCubeSwallowable)));
+    EXPECT_EQ(items, members_of(proto::gen::kSulfurCubeSwallowable));
 }
 
 // data/minecraft/sulfur_cube_archetype: explosive, hot, slow_bouncy, light - and DEFAULT_KNOCKBACK_MODIFIERS and
@@ -198,8 +198,7 @@ TEST(SulfurCube, WantsWhatACubeWantsAndABlock) {
                                         {mobs::kGoalSulfurCubeSearchForItems, 3, kLook, 0}}));
     EXPECT_EQ(mob.target_count, 0);
     EXPECT_EQ(mob.max_head_x, 0);
-    ASSERT_EQ(mob.food_count, 1);
-    EXPECT_EQ(mobs::kItems[mob.food], it::kSlimeBall);
+    EXPECT_EQ(members_of(mob.food), std::vector<u32>{it::kSlimeBall});
     EXPECT_EQ(mob.offspring, et::kSulfurCube);
     // (How large a young one is its size says: here it is as large as its type.)
     EXPECT_EQ(mob.baby[0], et::kInfo[et::kSulfurCube].width);

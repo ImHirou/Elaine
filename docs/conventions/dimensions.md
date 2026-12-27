@@ -980,6 +980,13 @@ their order; every id a client is told.
   -k kick_stop -k setworldspawn -k is_kept -k three_dimensions -k the_nether_and_the_end -k chat -j 2`; for who
   crosses, `-k cross -k on_the_way -k another_dimension`) and the
   suites with threads (`unit_tests --gtest_filter='Workers*:Hub*:ReactorPorts*:Mail*:Shared*:Scoreboard*'`).
+  **Run over all that crosses threads on 2026-12-27** (`server_exe` of fdb0a5f4a, 269 runs of scenarios: `-k engine_ -k packs_ -k portal
+  -k dims_ -k another_dimension -k join_ -k save -k rcon_ -k stop -k crypt_ -k proxy_ -k chat_ -k access_ -k scoreboard_ -k teams_ -k a_map_ -k trace_
+  -k locate`...; and `Standstill.*`, `Workers.*`, `Mail.*`, `Spsc.*`): no race of ours. What it does say is inside of `libcrypto` - two threads that
+  ask `RAND_bytes` at once, in a library that is not built with it -; `called_from_lib:libcrypto.so` in a file that `TSAN_OPTIONS=suppressions=`
+  names should leave that out (not tried). With `exitcode=0 log_path=<where>` beside it a server that has said something does not fail its scenario, and says it in a file. The
+  last 310 of its files took two compilers forty minutes beside other builds, and the 269 runs nine minutes, two at a time. A server was given a minute to begin instead of five
+  seconds (`start_timeout`).
   A report makes the server leave with 66, which a scenario takes for a failure.
 
 ## How many dimensions

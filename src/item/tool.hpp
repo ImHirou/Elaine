@@ -12,6 +12,9 @@
 
 #include "base/types.hpp"
 #include "item/stack.hpp"
+#include "proto/gen/current.hpp"
+
+#include PROTO_GEN_TAG_SETS_HPP
 
 namespace item {
 
@@ -31,7 +34,9 @@ u32 mining_hook_of(u32 block);
 // IceBlock.playerDestroy: the block under ice that makes water of it - #ice_melts_when_destroyed_above,
 // or what BlockState.liquid() says yes for.
 bool ice_melts_over(u32 block);
-// EnchantmentHelper.hasTag(tool, PREVENTS_ICE_MELTING / PREVENTS_INFESTED_SPAWNS)
+// EnchantmentHelper.hasTag: whether one of the enchantments the stack has is of that tag.
+bool has_enchantment_of(const ItemStack& stack, proto::gen::tag::Enchantment set);
+// ...PREVENTS_ICE_MELTING, PREVENTS_INFESTED_SPAWNS
 bool prevents_ice_melting(const ItemStack& tool);
 bool prevents_infested_spawns(const ItemStack& tool);
 // BeehiveBlock.playerDestroy: "EnchantmentHelper.hasTag(tool, PREVENTS_BEE_SPAWNS_WHEN_MINING)" - silk touch keeps the bees in.

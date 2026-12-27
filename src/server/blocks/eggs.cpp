@@ -39,11 +39,6 @@ constexpr i32 kSnifferHatchTicks = 24000, kSnifferBoostedHatchTicks = 12000, kSn
 constexpr i32 kFrogspawnMinDelay = 3600, kFrogspawnMaxDelay = 12000;
 constexpr i32 kTurtleBabyAge = -24000;  // AgeableMob.BABY_START_AGE ("turtle.setAge(-24000)")
 
-template <usize N>
-bool one_of(const unsigned short (&blocks)[N], BlockState state) {
-    return std::find(std::begin(blocks), std::end(blocks), world::block_of(state)) != std::end(blocks);
-}
-
 u32 eggs_of(BlockState state, const BlockInfo& info) { return (state - info.first_state) / props::turtle_egg::kEggsStride + 1; }
 u32 hatch_of(BlockState state, const BlockInfo& info) { return (state - info.first_state) % props::turtle_egg::kEggsStride; }
 
@@ -58,7 +53,10 @@ BlockState Game::turtle_egg_for_placement(const BlockInfo& block, BlockPos at) c
 
 // FrogspawnBlock.mayPlaceOn: on a source of water, with nothing wet in its own place.
 bool Game::frogspawn_survives(BlockPos pos) const {
-    return world::holds_water_source(state_for_client({pos.x, pos.y - 1, pos.z})) && !world::fluid_of(state_for_client(pos));
+    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
+    return (world::fluid_is(below, world::tag::fluid::kSupportsFrogspawn) ||
+            world::is(below, world::tag::block::kSupportsFrogspawn)) &&
+           !world::fluid_of(state_for_client(pos));
 }
 
 // onPlace of the three - of every state that is set, a later one of the same block too.
@@ -66,10 +64,10 @@ void Game::egg_placed(BlockState state, const BlockInfo& info, BlockPos pos) {
     const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
     switch (info.kind) {
         case block_kind::kTurtleEgg:  // on sand it is seen to settle
-            if (one_of(gen::attached::kSand, below)) level_event(kLevelEventTurtleEggPlacement, pos, 15);
+            if (world::is(below, gen::attached::kSand)) level_event(kLevelEventTurtleEggPlacement, pos, 15);
             break;
         case block_kind::kSnifferEgg: {  // a third of its time to the next crack - of half the time on moss - and a little more
-            const bool boosted = one_of(gen::attached::kSnifferEggBoost, below);
+            const bool boosted = world::is(below, gen::attached::kSnifferEggBoost);
             if (boosted) level_event(kLevelEventEggCrack, pos, 0);
             game_event(events::kBlockPlace, pos, kNone, state);
             schedule_tick(pos, state,
@@ -126,7 +124,7 @@ void Game::tick_egg(BlockState state, const BlockInfo& info, BlockPos pos) {
 void Game::tick_turtle_egg(BlockState state, BlockPos pos) {
     const float chance = turtle_egg_hatch_chance(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks, day_runs());
     if (!(chance > 0.0f && random_float() < chance)) return;
-    if (!one_of(gen::attached::kSand, state_for_client({pos.x, pos.y - 1, pos.z}))) return;
+    if (!world::is(state_for_client({pos.x, pos.y - 1, pos.z}), gen::attached::kSand)) return;
     const BlockInfo& info = world::block_info_of(state);
     const double cx = pos.x + 0.5, cy = pos.y + 0.5, cz = pos.z + 0.5;
     const float pitch = 0.9f + random_float() * 0.2f;

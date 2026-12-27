@@ -31,7 +31,7 @@ struct MoveThroughState {
 
 // "getPoiManager().find(e -> e.is(PoiTypeTags.VILLAGE), this::hasNotVisited, center, 10, IS_OCCUPIED)"
 std::optional<BlockPos> next_place(const poi::Index& index, const MoveThroughState& s, BlockPos center) {
-    return index.find(poi::tag::kVillage, center, 10, poi::Occupancy::kOccupied, [&](BlockPos p) { return !s.been_to(p); });
+    return index.find(poi::village_types(), center, 10, poi::Occupancy::kOccupied, [&](BlockPos p) { return !s.been_to(p); });
 }
 
 // What a place is worth by the goal's lambda: nothing outside a village, or with nothing within ten blocks that it has not

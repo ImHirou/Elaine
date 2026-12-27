@@ -83,7 +83,7 @@ bool is_chest(BlockState s) {
 bool chest_connects(const world::BlockInfo& chest, BlockState to) {
     const world::BlockInfo& other = world::block_info_of(to);
     if (other.kind != block_kind::kChest) return false;
-    return copper_chest(chest) ? copper_chest(other) : &chest == &other;
+    return copper_chest(chest) ? world::is(to, world::tag::block::kCopperChests) : &chest == &other;
 }
 // CopperChestBlock.weatherState, as BlockInfo::weather has it: of the chest, or of the chest it
 // is without its wax.
@@ -1360,7 +1360,7 @@ bool Game::menu_still_valid(u32 pi) {
                        block_kind::kCraftingTable &&
                    within_reach(pi, p.open_pos, kMenuReach);
         case Menu::Kind::kAnvil:  // AnvilMenu.isValidBlock: #anvil
-            return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind == block_kind::kAnvil &&
+            return world::is(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z), world::tag::block::kAnvil) &&
                    within_reach(pi, p.open_pos, kMenuReach);
         default:
             if (!Menu::station(p.menu.kind())) return true;

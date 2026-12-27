@@ -23,6 +23,7 @@
 #include PROTO_GEN_STATIC_IDS_HPP
 #include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
 
+#include "../members.hpp"
 #include "../states.hpp"
 
 namespace {
@@ -35,10 +36,6 @@ namespace reg = proto::reg;
 const mobs::Mob& mob(u32 type) { return mobs::kMobs[mobs::kMobOf[type]]; }
 const mobs::GoalRow& goal(u32 type, u32 at) { return mobs::kRows[mob(type).goals + at]; }
 const mobs::GoalRow& target(u32 type, u32 at) { return mobs::kRows[mob(type).targets + at]; }
-template <usize N>
-bool has(const unsigned short (&ids)[N], u32 id) {
-    return std::binary_search(std::begin(ids), std::end(ids), static_cast<unsigned short>(id));
-}
 u32 block(std::string_view name) { return world::block_of(state_of(name)); }
 
 struct Goal {
@@ -128,8 +125,7 @@ TEST(Cats, AreBlackInAHutAndByAFullMoon) {
     EXPECT_EQ(of(false, false).size(), 10u);
     EXPECT_FALSE(of(false, false).contains(black));
     EXPECT_EQ(cats::kBrightMoon, 0.9);  // (DimensionType.MOON_BRIGHTNESS_PER_PHASE: 1, 0.75, 0.5, ...)
-    EXPECT_EQ(std::vector<u32>(std::begin(cats::kBlackIn), std::end(cats::kBlackIn)),
-              std::vector<u32>{static_cast<u32>(proto::gen::worldgen::structure::id::kSwampHut)});
+    EXPECT_EQ(members_of(cats::kBlackIn), std::vector<u32>{static_cast<u32>(proto::gen::worldgen::structure::id::kSwampHut)});
 }
 
 TEST(Cats, SoundAsTheirVariantAndTheirAge) {
@@ -152,16 +148,16 @@ TEST(Cats, SoundAsTheirVariantAndTheirAge) {
 }
 
 TEST(Cats, LieOnBedsAndSitOnThreeKindsOfBlock) {
-    EXPECT_EQ(std::size(cats::kLieOn), 16u);  // #beds: none of straw
+    EXPECT_EQ(members_of(cats::kLieOn).size(), 16u);  // #beds: none of straw
     EXPECT_FALSE(has(cats::kLieOn, block("minecraft:straw_bed")));
-    EXPECT_EQ(std::size(cats::kSitOn), 18u);
+    EXPECT_EQ(members_of(cats::kSitOn).size(), 18u);
     for (const std::string_view name : {"minecraft:chest", "minecraft:furnace", "minecraft:red_bed"})
         EXPECT_TRUE(has(cats::kSitOn, block(name)));
     for (const std::string_view name : {"minecraft:trapped_chest", "minecraft:smoker"})
         EXPECT_FALSE(has(cats::kSitOn, block(name)));
     for (const std::string_view name : {"minecraft:magma_block", "minecraft:powder_snow", "minecraft:lava_cauldron"})
         EXPECT_TRUE(has(cats::kNoTeleport, block(name)));
-    EXPECT_EQ(std::size(cats::kCollarDyes), 16u);
+    EXPECT_EQ(members_of(cats::kCollarDyes).size(), 16u);
 }
 
 // timeline/day.json, "gameplay/cat_waking_up_gift_chance": 0.7 from its tick 23667, nought from 362.

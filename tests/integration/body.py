@@ -48,6 +48,7 @@ class _Tables:
         text = "".join((mc._gen_dir() / name).read_text() for name in ("physics.hpp", "live_tables.inc"))  # (kMaterials: a pack may change it)
         self.collision = (mc._gen_dir() / "state_collision.bin").read_bytes()
         self.state = (mc._gen_dir() / "state_physics.bin").read_bytes()
+        self.tagged = (mc._gen_dir() / "state_physics_tags.bin").read_bytes()     # (as the jar's tags have it)
 
         def numbers(name: str) -> str:
             return re.search(name + r"\[\w*\] = \{(.*?)\n?\};", text, re.S).group(1)
@@ -68,8 +69,12 @@ class _Tables:
         self.cube = next(i for i, (_, boxes) in enumerate(self.shapes) if boxes == [(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)])
 
     def material(self, state: int) -> tuple:
-        """friction, speed factor, jump factor, bounce, flags, kInside*"""
+        """friction, speed factor, jump factor, bounce, flags, kInside* - of the flags what no tag says: those are tags_of's"""
         return self.materials[self.state[state] >> 3]
+
+    def tags_of(self, state: int) -> int:
+        """What the tags of its block say: FENCE, WALL_OR_GATE, CLIMBABLE."""
+        return self.tagged[state]
 
     def is_cube(self, state: int) -> bool:
         return int.from_bytes(self.collision[2 * state:2 * state + 2], "little") == self.cube
@@ -89,7 +94,8 @@ class _Tables:
 
 
 TABLES = _Tables()
-WALL_OR_GATE, FENCE, CLIMBABLE, ASKED_SHAPE, STEP_SLIME = 0x2, 0x1, 0x8, 0x200, 0x20
+WALL_OR_GATE, FENCE, CLIMBABLE = 0x2, 0x1, 0x8    # of _Tables.tags_of
+ASKED_SHAPE, STEP_SLIME = 0x200, 0x20              # of a material's flags
 
 
 def moved(box: tuple, x: float, y: float, z: float) -> tuple:
@@ -272,13 +278,13 @@ class Body:
             return self.state(self.pos[0], self.pos[1] - down, self.pos[2])
         x, y, z = self.under
         state = self.blocks.block(self.under) or 0
-        flags = TABLES.material(state)[4]
+        flags = TABLES.tags_of(state)
         if down > 1.0e-5 and not (down <= 0.5 and flags & FENCE or flags & WALL_OR_GATE):
             return self.blocks.block((x, math.floor(self.pos[1] - down), z)) or 0
         return state
 
     def climbs(self) -> bool:           # LivingEntity.onClimbable
-        return bool(TABLES.material(self.state(*self.pos))[4] & CLIMBABLE)
+        return bool(TABLES.tags_of(self.state(*self.pos)) & CLIMBABLE)
 
     def _find_support(self, moved_by: tuple | None) -> None:
         """Entity.checkSupportingBlock: of the blocks a sliver under its feet touches, the nearest."""

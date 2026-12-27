@@ -111,16 +111,11 @@ def emit(j) -> str:
             block = "copper_block" if age == 0 else f"{state}_copper"
             rows.append((f"{waxed}{block}", f"{waxed}{older}copper_chest", age))
     states = {name.split(":", 1)[1]: blk for name, blk in j.game["blocks"].items()}
-    if sorted(states[name]["id"] for name, _, _ in rows) != j.tag("block", "copper"):
-        die("#copper is another set of blocks: what a golem is built on becomes a chest by server/blocks/golems.cpp")
-    for _, chest, _ in rows:
-        if states[chest]["id"] not in j.tag("block", "copper_chests"):
-            die(f"{chest} is none of #copper_chests")
     o = ["// CopperGolemOxidationLevels: what it sounds like, by how far it has weathered\n"]
     for name, ids in (("kHurtSound", hurt), ("kDeathSound", death)):
         o.append(f"inline constexpr unsigned short {name}[4] = {{{', '.join(map(str, ids))}}};\n")
-    o.append("""
-// #copper: the block a golem is built on, the block of the chest it becomes, and how far the golem has weathered (block ids)
+    o.append("\n" + j.set("kCopper", "block", "copper", "What a golem is built on (CarvedPumpkinBlock.trySpawnGolem)."))
+    o.append("""// ...of those that weather the block of the chest each becomes, and how far the golem has weathered (block ids)
 struct Built {
     unsigned short copper, chest;
     unsigned char weather;
@@ -129,7 +124,8 @@ inline constexpr Built kBuilt[] = {
 """)
     o += [f"    {{{states[block]['id']}, {states[chest]['id']}, {age}}},  // {block} -> {chest}\n" for block, chest, age in rows]
     o.append("};\n")
-    o.append(j.ids("kSource", j.tag("block", "copper_chests"), "TRANSPORT_ITEM_SOURCE_BLOCK: #copper_chests (block ids, sorted)"))
+    o.append(j.set("kSource", "block", "copper_chests", "TRANSPORT_ITEM_SOURCE_BLOCK."))
     o.append(j.ids("kDestination", sorted(states[n]["id"] for n in ("chest", "trapped_chest")), "TRANSPORT_ITEM_DESTINATION_BLOCK"))
-    o.append(j.ids("kTakesPoppy", j.tag("entity_type", "accepts_iron_golem_gift"), "#accepts_iron_golem_gift (entity types, sorted)"))
+    o.append(j.set("kTakesPoppy", "entity_type", "accepts_iron_golem_gift", "AcceptsIronGolemGift: whom a poppy is given to,"))
+    o.append(j.set("kCandidates", "entity_type", "candidate_for_iron_golem_gift", "...of those it goes to with one (OfferFlowerGoal.canUse)."))
     return "".join(o)

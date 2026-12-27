@@ -9,6 +9,7 @@
 #include <set>
 #include <vector>
 
+#include "../members.hpp"
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -137,7 +138,7 @@ TEST(Fox, WhatItHuntsIsByItsColour) {
 
 TEST(Fox, WhatItsClassSaysOfIt) {
     EXPECT_EQ(type().goal_count, 21u);
-    EXPECT_EQ(type().food_count, 2u);
+    EXPECT_EQ(members_of(type().food).size(), 2u);
     EXPECT_TRUE(server::is_food(type(), it::kSweetBerries) && server::is_food(type(), it::kGlowBerries));
     // "EntityTypes.FOX.getDimensions().scale(0.6f).withEyeHeight(0.34375f)", of 0.6 by 0.7
     EXPECT_EQ(type().baby[0], 0.6f * 0.6f);

@@ -41,6 +41,11 @@ ALWAYS_INLINE constexpr u32 opposite(u32 dir) { return dir ^ 1; }
 ALWAYS_INLINE u32 flags_of(BlockState s) { return state::kFlags[s]; }
 ALWAYS_INLINE bool is_air(BlockState s) { return state::kFlags[s] & state::kIsAir; }
 ALWAYS_INLINE bool is_replaceable(BlockState s) { return state::kFlags[s] & state::kReplaceable; }
+// BlockStateBase.is(TagKey), FluidState.is(TagKey), for what is asked too seldom to be a bit of a state's: is its block, or the
+// fluid in it, of this tag's set (docs/conventions/data-packs.md, "Tags")?
+namespace tag = proto::gen::tag;
+u32 block_of(BlockState s);
+inline bool is(BlockState s, tag::Block set) { return tag::has(set, block_of(s)); }
 ALWAYS_INLINE u32 emission(BlockState s) { return state::kLight[s] >> 4; }
 ALWAYS_INLINE u32 dampening(BlockState s) { return state::kLight[s] & 15; }
 // LightEngine.getOpacity(): light always loses at least one level per block.
@@ -94,6 +99,9 @@ ALWAYS_INLINE BlockState fluid_block(FluidState f) { return fluid::kLegacy[f]; }
 // FluidState.is(FluidTags.WATER): water, still or flowing, as the block or with it (waterlogged) -
 // and FluidState.is(Fluids.WATER): a source of it.
 ALWAYS_INLINE bool holds_water(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kInWater; }
+ALWAYS_INLINE bool fluid_is(BlockState s, tag::Fluid set) { return tag::has(set, fluid::kType[state::kFluid[s]]); }
+// FluidState.is(FluidTags.ENTITY_FLOATABLE)
+ALWAYS_INLINE bool floats_things(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kFloatable; }
 ALWAYS_INLINE bool holds_water_source(BlockState s) { return fluid::kType[state::kFluid[s]] == fluid::kWater; }
 // FluidState.is(FluidTags.LAVA): lava, still or flowing.
 ALWAYS_INLINE bool holds_lava(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kInLava; }
@@ -118,7 +126,6 @@ ALWAYS_INLINE bool collision_face_full(BlockState s, u32 dir) {
 u32 section_traits(BlockState s);
 
 // ---- cold tables (world/block.cpp)
-u32 block_of(BlockState s);
 const BlockInfo& block_info(u32 block);
 inline const BlockInfo& block_info_of(BlockState s) { return block_info(block_of(s)); }
 std::string_view block_name(u32 block);
@@ -172,6 +179,11 @@ struct BlockProperty {
 };
 u32 block_property_count(u32 block);
 BlockProperty block_property(u32 block, u32 index);
+// BlockState.getOptionalValue, trySetValue, for a property of which only the name is known - of a block that a tag has brought:
+// the place of its value among those it can have, kNoId where the block has no such property. And the state with another one: the
+// same where it has none, or not so many values.
+u32 property_value(BlockState s, std::string_view name);
+BlockState with_property(BlockState s, std::string_view name, u32 value);
 // Collision boxes of a state in block-local coordinates; empty for states without collision.
 // `dynamic` is set when vanilla computes the shape from the position or the entity instead.
 std::span<const Box> collision_boxes(BlockState s, bool& dynamic);

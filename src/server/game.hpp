@@ -1382,11 +1382,14 @@ class Game {
     }  // AbstractWindCharge
     // AbstractHurtingProjectile: what speeds up by a power of its own (Cold::power) and flies by tick_fireball.
     static bool hurting_kind(u8 kind) { return fireball_kind(kind) || wind_charge_kind(kind); }
-    // #redirectable_projectile: what a blow, and what else flies into it, sends another way (Game::redirect_shot).
-    static bool redirectable_kind(u8 kind) { return wind_charge_kind(kind) || kind == kShotLargeFireball; }
+    // What a blow, and what else flies into it, sends another way (Game::redirect_shot).
+    static bool redirectable(u32 type) {
+        return proto::gen::tag::has(proto::gen::tag::entity_type::kRedirectableProjectile, type);
+    }
     // Of what flies, what something else that flies can hit, and a spear (ShulkerBullet.isPickable; Projectile.isPickable:
-    // #redirectable_projectile): it is in target_grid_.
-    static bool target_kind(u8 kind) { return kind == kShotBullet || redirectable_kind(kind); }
+    // #redirectable_projectile as the jar has it): it is in target_grid_. (What a data pack takes out of the tag is there and is
+    // not hit; what it puts in is redirected by a blow and by an explosion, and by nothing that flies.)
+    static bool target_kind(u8 kind) { return kind == kShotBullet || wind_charge_kind(kind) || kind == kShotLargeFireball; }
     static const phys::Kind& body_of_shot(u8 kind);
     bool is_shot(u32 slot) const { return slot < shots_.size() && shots_[slot].kind != kNoShot; }
     u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
@@ -1539,6 +1542,9 @@ class Game {
         };
         static constexpr u8 kMostWaiting = 64;
         std::vector<Waits> waiting;  // who has thrown one before they were known
+        // ...and who has where #eye_of_ender_located is not what the jar has in it: each click is a search of its own, and
+        // these are in the order those come back in.
+        std::vector<Waits> looking;
     } strongholds_;
     bool strongholds_known() const { return !strongholds_.out && strongholds_.rings.done; }
     void find_strongholds();
@@ -1548,8 +1554,9 @@ class Game {
     void stop_strongholds();
     Used throw_ender_eye(u32 pi, const ItemStack& held, u32 hand);
     void throw_waiting_eyes();
-    void throw_waiting_eye(entity::Handle who, u32 hand);
-    Used launch_ender_eye(u32 pi, const ItemStack& held, u32 hand);
+    void throw_waiting_eye(entity::Handle who, u32 hand, const i32* to);
+    static void eye_looked(Game& g, entity::Handle who, const worldgen::Search& search);
+    Used launch_ender_eye(u32 pi, const ItemStack& held, u32 hand, const i32* to);
     void tick_ender_eye(u32 slot, u32 row);
     // ---- fishing (server/entities/fishing.cpp): the rod, and the hook on its line. A FishingHook is what one has beside its
     // Shot, by its slot: made by add_shot, let go of by remove_shot.
@@ -1815,8 +1822,9 @@ class Game {
         // run since they were put on; which rows of gen::combat::kQuickens are at work (a bit each: LivingEntity.
         // activeLocationDependentEnchantments); and the block it was in as they last were (LivingEntity.lastPos). (Where a data
         // pack has such an enchantment these are of all that it holds and wears, `quick` is the slots that are fresh, a bit
-        // each, and kWalksAlways says that something of it acts with every tick: Enchants.)
-        static constexpr u8 kBootsWorn = 1, kBootsFresh = 2, kWalksAlways = 4;
+        // each, and kWalksAlways says that something of it acts with every tick: Enchants.) kBootsAsLeft: a mob's that wore as
+        // they were put on, and are seen to be another pair for that: boots_left_.
+        static constexpr u8 kBootsWorn = 1, kBootsFresh = 2, kWalksAlways = 4, kBootsAsLeft = 8;
         u8 boots = 0, quick = 0;
         i32 boots_at[3] = {0, 0, 0};
         // Of a mob at rest that nobody is near: its place in dozing_ (kNone: it is asked what it wants), and the pass over the
@@ -2513,7 +2521,7 @@ class Game {
     bool enderman_teleport(u32 slot);
     bool enderman_teleport_towards(u32 slot, u32 target);
     // LivingEntity.randomTeleport: onto the first block below there that can be stood on, and is none of `avoid`.
-    bool random_teleport(u32 slot, double x, double y, double z, bool particles, std::span<const unsigned short> avoid);
+    bool random_teleport(u32 slot, double x, double y, double z, bool particles, proto::gen::tag::Block avoid);
     bool enderman_teleport_to(u32 slot, double x, double y, double z);
     void enderman_dodge(u32 slot);
     void enderman_step(MobTick& t);
@@ -6340,6 +6348,13 @@ class Game {
         // breaks none where mob_griefing is off. (NONE is `keeps_blocks`, TRIGGER is not `breaks`.)
         enum Interaction : u8 { kTnt, kBlock, kMob };
         Interaction interaction = kTnt;
+        // What one came to: the points that its rays looked at, the places they reached, the blocks it broke, the lines of sight
+        // to whom it reached, by their length in blocks, and what it told how many (in bytes, each).
+        struct Walked {
+            u64 points = 0, sight = 0;
+            usize bytes = 0;
+            u32 reached = 0, broken = 0, told = 0;
+        };
         // ---- of what a data pack's enchantment sets off (ExplodeEffect)
         // SimpleExplosionDamageCalculator, of it: no ray gets past what is in `immune`, a bit a block, and nothing else resists
         // - without a set every block resists as it does.
@@ -6348,7 +6363,7 @@ class Game {
         const DamageSource* hurts_as = nullptr;                // whose damage it is, whole
         std::span<const u8> small_made = {}, large_made = {};  // its particles with their options, in place of the numbers above
         std::span<const proto::cb::ExplosionParticle> rises = {};  // what comes of the blocks, in place of the two of all others
-        u32* reached = nullptr;                                    // told how many places its rays have reached: who pays asks
+        Walked* walked = nullptr;                                  // told what it came to, for who pays for it
     };
     static Blast tnt_blast();
     static Blast wind_blast(float knockback, u32 sound);  // a burst of wind (server/entities/wind_charges.cpp)
@@ -6517,6 +6532,8 @@ class Game {
     Waypoints waypoints_;
     std::vector<u32> waypoint_of_;
     sleep::Status sleep_;
+    // The boots of mobs that wore as they were put on, as they are since (Mover::kBootsAsLeft): those are no other pair.
+    std::vector<std::pair<entity::Handle, ItemStack>> boots_left_;
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
     std::vector<Touched> stab_hits_;

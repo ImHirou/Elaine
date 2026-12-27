@@ -189,13 +189,10 @@ bool Goals::tempt_can_use(T& t, const Row& row, void* state) {
     Game::Targeting how;
     how.range = g.ents_.attrs.value(t.slot, entity::attr::kTemptRange);
     how.line_of_sight = false;
-    const std::span<const unsigned short> items{mobs::kItems + row.items, row.item_count};
     const u32 found = g.nearest_player(t, how, t.self.x, t.self.y, t.self.z, [&](u32 pi) {
         for (const u32 hand : {item::equip::kMainhand, item::equip::kOffhand}) {
             const ItemStack& held = g.equipment(pi, hand);
-            if (held.empty()) continue;
-            for (const unsigned short food : items)
-                if (held.item() == food) return true;
+            if (!held.empty() && mobs::wants(row.items, held.item())) return true;
         }
         return false;
     });

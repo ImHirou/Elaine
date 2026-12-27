@@ -374,10 +374,7 @@ u32 enchantments_that(const ItemStack& stack, combat::Does which, u32 slot) {
     return n;
 }
 
-bool is_sword(const ItemStack& stack) {
-    return !stack.empty() &&
-           std::binary_search(std::begin(combat::kSwords), std::end(combat::kSwords), static_cast<u16>(stack.item()));
-}
+bool is_sword(const ItemStack& stack) { return !stack.empty() && proto::gen::tag::has(combat::kSwords, stack.item()); }
 
 float enchanted_damage(const ItemStack& weapon, const Hit& hit, float value) {
     return add_values(combat::kDamage, combat::kDamageCount, weapon, hit, value);

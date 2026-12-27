@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 
 import gen_boots
+import gen_tags
 from mcgen import die
 from gen_mining import EQUIPMENT_SLOTS, LEVEL_VALUES, OPERATIONS, SLOT_GROUPS, level_value
 
@@ -73,9 +74,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     sounds, particles, block_ids = ids_of("minecraft:sound_event"), ids_of("minecraft:particle_type"), ids_of("minecraft:block")
     damage_ids = {n: i for i, n in enumerate(vanilla.entries("damage_type"))}
     damage_tags = sorted(flatten_tags(vanilla.tags("damage_type"), damage_ids, "minecraft:damage_type"))   # gen_damage's kTag* bits
-    entity_tags = flatten_tags(vanilla.tags("entity_type"), entity_ids, "minecraft:entity_type")
-    item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
-    block_tags = flatten_tags(vanilla.tags("block"), block_ids, "minecraft:block")
+    entity_tags, block_tags = vanilla.tags("entity_type"), vanilla.tags("block")
+    tags = gen_tags.tags
     enchantment_ids = {name: i for i, name in enumerate(enchantments)}
 
     def sound(spec, where: str) -> int:
@@ -107,6 +107,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     reductions: list[tuple] = []
     rows: list[tuple] = [((), 0, 0, NONE, NONE, NONE, NONE, NONE, 0.0, NO_SOUND, "nothing of all this")]
     row_of = [0] * len(item_ids)
+    wearers: list[tuple] = []       # (an item, a tag of entity types, or with a count of `wearer_types`: those)
+    wearer_types: list[int] = []
 
     def intern(table: list, row: tuple) -> int:
         if row not in table:
@@ -201,6 +203,16 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                 flags.append("kWearsWhenHurt")
             if e.get("equip_on_interact", False):
                 flags.append("kPutOnOthers")
+            if not e.get("dispensable", True):
+                die(f"{name}: a dispenser puts it on nobody - item::dispensable says yes of every item's own")
+            if (allowed := e.get("allowed_entities")) is not None:
+                # Equippable.canBeEquippedBy: a tag, or some types - a saddle, a harness, a carpet, the armour of animals.
+                if isinstance(allowed, str) and allowed.startswith("#"):
+                    wearers.append((item_ids[name], tags.ref("entity_type", allowed.split(":", 1)[1]), 0, 0, name.split(":", 1)[1]))
+                else:
+                    who = [entity_ids[t] for t in ([allowed] if isinstance(allowed, str) else allowed)]
+                    wearers.append((item_ids[name], "tag::EntityType{0}", len(wearer_types), len(who), name.split(":", 1)[1]))
+                    wearer_types += who
             if e.get("can_be_sheared", False):
                 flags.append("kShornOff")
                 shorn = sound(e.get("shearing_sound", "minecraft:item.shears.snip"), f"{name}, equippable")   # (the codec's default)
@@ -213,15 +225,15 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             rows.append(row)
             same = len(rows) - 1
         row_of[item_ids[name]] = same
+    wearers.sort()
+    if not any(name == "saddle" for *_, name in wearers):
+        die("no saddle among the items that say whom they fit: read Equippable.canBeEquippedBy again")
     if len(rows) > 255:
         die("more than 255 kinds of item in a fight: widen gen::combat::kItemOf")
     first_of, flat = [], []
     for row in rows:
         first_of.append(len(flat))
         flat += row[0]
-    if "minecraft:swords" not in item_tags:
-        die("gen_combat: the item tag #swords is gone: read Player.isSweepAttack again")
-    swords = sorted(item_tags["minecraft:swords"])
 
     # ---------------------------------------------------------------- enchantments
     type_sets: list[tuple] = []
@@ -233,15 +245,19 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
         if spec.startswith("#"):
             if spec[1:] not in entity_tags:
                 die(f"{where}: {spec} is no entity type tag of the jar")
-            members = tuple(sorted(entity_tags[spec[1:]]))
+            if spec not in type_set_names:
+                members = tuple(sorted(tags.copy(f"combat::kTypeSets[{len(type_sets)}][0]", "entity_type", spec.split(":", 1)[1])))
+                type_sets.append(members)     # (another set may have the same members, until a data pack has its say)
+                type_set_names.append(spec)
+            return type_set_names.index(spec)
         elif spec in entity_ids:
             members = (entity_ids[spec],)
         else:
             die(f"{where}: {spec} is no entity type")
-        if members not in type_sets:
+        if spec not in type_set_names:
             type_sets.append(members)
             type_set_names.append(spec)
-        return type_sets.index(members)
+        return type_set_names.index(spec)
 
     def who_is(req, where: str) -> tuple:
         """A requirement that is nothing, or `the entity of this role is of this type`: (role, set of types)."""
@@ -376,7 +392,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             who, types_of = who_is(terms[1], where)
             if who != "kVictim":
                 die(f"{where}: it asks of {who} what the table asks of what hit: {effect}")
-            block_strikes.append((eid, NONE, NONE, types_of, *strike(effect["effect"], where), sorted(block_tags[tag[1:]]), name))
+            block_strikes.append((eid, NONE, NONE, types_of, *strike(effect["effect"], where),
+                                  sorted(tags.copy("combat::kStruckBlocks[0]", "block", tag.split(":", 1)[1])), name))
         for effect in effects.get("minecraft:post_attack", []):
             where = f"{name}, post_attack"
             fields(effect, {"effect", "requirements", "enchanted", "affected"}, where)
@@ -452,7 +469,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                 explodes.append((eid, *whose, float(what["radius"]), tuple(map(float, kb["values"])),
                                  level_value(kb["fallback"], where), float(p["minecraft:movement"]["fall_distance"]["min"]),
                                  sound(what["sound"], where), particles[small["type"]], particles[large["type"]],
-                                 sorted(block_tags[immune[1:]]), name))
+                                 sorted(tags.copy("combat::kBurstImmune[0]", "block", immune.split(":", 1)[1])), name))
             else:
                 die(f"{where}: the effect {what['type']} - a row here and a case in src/server/entities/combat.cpp, or LEFT_OUT")
         for effect in effects.get("minecraft:post_piercing_attack", []):
@@ -490,17 +507,15 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                            level_value(impulse["magnitude"], where), tuple(map(float, impulse["direction"])),
                            tuple(map(float, impulse["coordinate_scale"])), tuple(sound(s, where) for s in noise["sound"]),
                            float(noise["volume"]), float(noise["pitch"]), fed, name))
-    if "minecraft:redirectable_projectile" not in entity_tags:
-        die("gen_combat: the entity type tag #redirectable_projectile is gone: read AbstractArrow.isAttackable again")
     types = {t["name"]: t for t in game["entities"]["types"]}
     seen_classes = set()
     attackable = []
     for name in sorted(entity_ids, key=entity_ids.get):
         chain = types[name]["class"]
         seen_classes |= set(chain)
-        arrow = "AbstractArrow" in chain and entity_ids[name] not in entity_tags["minecraft:redirectable_projectile"]
-        flags = (["kNotAttackable"] if arrow or set(chain) & set(NOT_ATTACKABLE) else []) + (
-            ["kKicks"] if arrow or set(chain) & set(KICKS) else [])
+        arrow = "AbstractArrow" in chain
+        flags = ["kIfRedirectable"] if arrow else (["kNotAttackable"] if set(chain) & set(NOT_ATTACKABLE) else []) + (
+            ["kKicks"] if set(chain) & set(KICKS) else [])
         attackable.append((" | ".join(flags) or "0", name))
     if set(NOT_ATTACKABLE) - seen_classes or "AbstractArrow" not in seen_classes:
         die(f"gen_combat.NOT_ATTACKABLE names classes no entity type has: {sorted(set(NOT_ATTACKABLE) - seen_classes)}")
@@ -522,15 +537,10 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
         if c.get("minecraft:equippable", {}).get("slot") != "head":
             die(f"{name}: its mob_visibility is none of a head's: item::seen_over asks heads alone")
         whom = seen["targeting_entity_types"]
-        whom = [whom] if isinstance(whom, str) else whom
-        members = set()
-        for spec in whom:
-            if spec.startswith("#") and spec[1:] in entity_tags:
-                members |= set(entity_tags[spec[1:]])
-            elif spec in entity_ids:
-                members.add(entity_ids[spec])
-            else:
-                die(f"{name}: mob_visibility of {spec}, which is neither an entity type nor a tag of them")
+        if isinstance(whom, str) and whom.startswith("#"):
+            members = tags.copy(f"combat::kVisibilities[{len(visibilities)}].of[0]", "entity_type", whom.split(":", 1)[1])
+        else:
+            members = [entity_ids[spec] for spec in ([whom] if isinstance(whom, str) else whom)]
         visibilities.append((item_ids[name], float(seen["visibility"]), sorted(members), name.split(":", 1)[1]))
 
     # ---------------------------------------------------------------- the file
@@ -555,6 +565,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
 
     o = [hdr, f"""
 #include <string_view>
+
+#include "tag_sets.hpp"
 
 // What a hit reads of the stacks in it (tools/mcgen/gen_combat.py).
 // Source: reports/item_components, the jar's enchantments and tags.
@@ -615,7 +627,20 @@ struct Item {
     o.append(f"}};\n// The row of an item's own components, by item id.\ninline constexpr unsigned char kItemOf[{len(row_of)}] = {{\n")
     for i in range(0, len(row_of), 32):
         o.append("    " + ", ".join(map(str, row_of[i:i + 32])) + ",\n")
-    o.append("};\n\n// AttackRange.\nstruct Range {\n    float min_reach, max_reach, min_creative_reach, max_creative_reach, "
+    o.append("""};
+
+// Equippable.canBeEquippedBy of the items that say whom they fit (world::item_flag::kEquipRestricted; every other fits everybody), by
+// item id: the types of a tag - or, where there is a count, those from kWearerTypes[first] on.
+struct Wearers {
+    unsigned short item;
+    tag::EntityType tag;
+    unsigned char first, count;
+};
+inline constexpr Wearers kWearers[] = {
+""" + "".join(f"    {{{item}, {tag}, {first}, {count}}},  // {name}\n" for item, tag, first, count, name in wearers) + f"""}};
+inline constexpr unsigned short kWearerTypes[] = {{{', '.join(map(str, wearer_types))}}};
+""")
+    o.append("\n// AttackRange.\nstruct Range {\n    float min_reach, max_reach, min_creative_reach, max_creative_reach, "
              "hitbox_margin, mob_factor;\n};\n")
     o.append(table("Range", "kRanges", ["    {" + ", ".join(cfloat32(x) for x in r) + "},\n" for r in ranges]))
     o.append("\n// KineticWeapon.Condition: -1 ticks, there is none.\nstruct Condition {\n    int max_duration_ticks;\n"
@@ -641,8 +666,7 @@ struct Item {
     o.append(table("Blocks", "kBlocks", [
         f"    {{{cfloat32(b[0])}, {cfloat32(b[1])}, {cfloat32(b[2])}, {cfloat32(b[3])}, {cfloat32(b[4])}, 0x{b[5]:X}ull, "
         f"{snd(b[6])}, {snd(b[7])}, {b[8]}, {b[9]}}},\n" for b in blocks]))
-    o.append(f"\n// The items of #swords: what sweeps (Player.isSweepAttack).\n"
-             f"inline constexpr unsigned short kSwords[{len(swords)}] = {{{', '.join(map(str, swords))}}};\n")
+    o.append("\n// What sweeps (Player.isSweepAttack).\n" + tags.named("kSwords", "item", "swords"))
 
     o.append(f"""
 // ---- enchantments
@@ -781,6 +805,7 @@ struct Value {
     o.append("\n// ---- entity types\n\n// What a hit by hand finds of an entity type.\n"
              "inline constexpr unsigned char kNotAttackable = 1;  // Entity.isAttackable is false: a hit is no hit\n"
              "inline constexpr unsigned char kKicks = 2;          // handleAttack: who hits one is put out\n"
+             "inline constexpr unsigned char kIfRedirectable = 4; // an arrow: neither where its type is in #redirectable_projectile, and else both\n"
              f"inline constexpr unsigned char kAttackable[{len(attackable)}] = {{\n")
     o.extend(f"    {flags},  // {name.split(':', 1)[1]}\n" for flags, name in attackable)
     o.append("};\n\n}  // namespace proto::gen::combat\n")

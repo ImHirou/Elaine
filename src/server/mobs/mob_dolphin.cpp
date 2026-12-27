@@ -59,10 +59,7 @@ Step step_of(float yaw) {
     return kSteps[floor_int(static_cast<double>(yaw) / 90.0 + 0.5) & 3];
 }
 
-bool in_the_way(world::BlockState s) {  // "is(BlockTags.BLOCKS_DOLPHIN_JUMP)"
-    const u32 block = world::block_of(s);
-    return block / 64 < std::size(own_tables::kBlocksJump) && (own_tables::kBlocksJump[block / 64] >> (block % 64) & 1) != 0;
-}
+bool in_the_way(world::BlockState s) { return world::is(s, own_tables::kBlocksJump); }
 
 struct SwimWithState {
     u64 player;  // DolphinSwimWithPlayerGoal.player

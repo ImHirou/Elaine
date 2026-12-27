@@ -118,11 +118,12 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     // menus that are open on it have been closed.
     u32 gone_kind = block_kind::kPlain, gone = 0;
     // BlockState.shouldChangedStateKeepBlockEntity: a copper chest that becomes another copper
-    // chest - weathered, or the block of the chest it joined - is the chest it was.
+    // chest - weathered, or the block of the chest it joined - is the chest it was ("oldState.is(BlockTags.COPPER_CHESTS)").
     // ...and a copper golem's statue that becomes another (CopperGolemStatueBlock: "oldState.is(COPPER_GOLEM_STATUES)").
-    const bool kept =
-        (was.kind == block_kind::kChest && now.kind == block_kind::kChest && copper_chest(was) && copper_chest(now)) ||
-        (was.kind == block_kind::kGolemStatue && now.kind == block_kind::kGolemStatue);
+    const bool kept = (was.kind == block_kind::kChest && now.kind == block_kind::kChest && copper_chest(now) &&
+                       world::is(old, world::tag::block::kCopperChests)) ||
+                      (was.kind == block_kind::kGolemStatue && now.kind == block_kind::kGolemStatue &&
+                       world::is(old, world::tag::block::kCopperGolemStatues));
     const bool goes = old_block != new_block && !kept && (world::flags_of(old) & st::kBlockEntity);
     if (UNLIKELY(ear_kind(now.kind)) && old_block == new_block) ear_state_changed(pos);  // (does it listen still? again?)
     if (goes) tag_goes(pos);
@@ -532,7 +533,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
             return nether_portal_update_shape(state, pos, dir, neighbour);  // server/blocks/portal_blocks.cpp
         case block_kind::kSnowy:
         case block_kind::kSpreading:  // SnowyBlock: snowy while what lies on it is snow
-            return dir == world::kUp ? info.alt[(world::block_info_of(neighbour).flags & block_flag::kSnowTag) ? 1 : 0] : state;
+            return dir == world::kUp ? info.alt[world::is(neighbour, world::tag::block::kSnow) ? 1 : 0] : state;
         case block_kind::kTorch:  // BaseTorchBlock: it stands on something, or not at all
             return dir == world::kDown && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kWallTorch:
@@ -753,9 +754,10 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
             return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsNetherWart) != 0;
         case block_kind::kCrop: return crop_survives(info, pos);
         case block_kind::kStem:
-        case block_kind::kAttachedStem:  // StemBlock / AttachedStemBlock.mayPlaceOn: what a crop stands on (gen.py holds the tags
-                                         // equal)
-            return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsCrops) != 0;
+        case block_kind::kAttachedStem:  // StemBlock / AttachedStemBlock.mayPlaceOn
+            return world::is(state_for_client({pos.x, pos.y - 1, pos.z}), info.alt[0] == gen::block::kPumpkin
+                                                                              ? world::tag::block::kSupportsPumpkinStem
+                                                                              : world::tag::block::kSupportsMelonStem);
         case block_kind::kFarmland: return farmland_survives(pos);
         case block_kind::kDoublePlant:
         case block_kind::kTallSeagrass:
@@ -1010,7 +1012,7 @@ void Game::tick_spreading(BlockState state, BlockPos pos) {
         if (!(st::kRandom[state_for_client(to)] & st::kSoil)) continue;
         const BlockState over = state_for_client({to.x, to.y + 1, to.z});
         if (st::kRandom[over] & st::kNoSpread) continue;  // !canPropagate
-        set_block(to, info.alt[(world::block_info_of(over).flags & block_flag::kSnowTag) ? 1 : 0]);
+        set_block(to, info.alt[world::is(over, world::tag::block::kSnow) ? 1 : 0]);
     }
 }
 

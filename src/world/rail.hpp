@@ -25,10 +25,11 @@ enum Shape : u32 {
     kNorthEast
 };
 
-// BaseRailBlock.isRail: #rails, all of them a BaseRailBlock.
+// BaseRailBlock.isRail: "state.is(BlockTags.RAILS) && state.getBlock() instanceof BaseRailBlock"
 inline bool is_rail(BlockState s) {
     const u32 kind = block_info_of(s).kind;
-    return kind == block_kind::kRail || kind == block_kind::kPoweredRail || kind == block_kind::kDetectorRail;
+    return (kind == block_kind::kRail || kind == block_kind::kPoweredRail || kind == block_kind::kDetectorRail) &&
+           is(s, tag::block::kRails);
 }
 inline bool is_straight(const BlockInfo& info) { return info.kind != block_kind::kRail; }  // BaseRailBlock.isStraight
 inline u32 shape_of(BlockState s, const BlockInfo& info) {

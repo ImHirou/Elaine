@@ -59,12 +59,6 @@ struct TemptedState {  // TemptGoal, of one that nothing scares: where the playe
     i32 calm_down;     // calmDown: selector ticks until it may be tempted again
 };
 
-bool one_of(std::span<const unsigned short> all, u32 id) {
-    for (const unsigned short one : all)
-        if (one == id) return true;
-    return false;
-}
-
 }  // namespace
 
 bool Code::young(const Game& g, u32 row) { return Behaviors::is_baby(g, row); }
@@ -402,11 +396,10 @@ bool Code::tempt_can_use(T& t, const Row& row, void* state) {
     how.range = g.ents_.attrs.value(t.slot, attr::kTemptRange);
     how.line_of_sight = false;
     const bool harnessed = g.wears_rightly(t.row, equip::kBody);
-    const std::span<const unsigned short> items = harnessed ? std::span{mobs::kItems + t.type.food, t.type.food_count}
-                                                            : std::span{mobs::kItems + row.items, row.item_count};
+    const mobs::Items items = harnessed ? t.type.food : row.items;
     const u32 found = g.nearest_player(t, how, t.self.x, t.self.y, t.self.z, [&](u32 pi) {
         for (const u32 hand : {equip::kMainhand, equip::kOffhand})
-            if (const ItemStack& held = g.equipment(pi, hand); !held.empty() && one_of(items, held.item())) return true;
+            if (const ItemStack& held = g.equipment(pi, hand); !held.empty() && mobs::wants(items, held.item())) return true;
         return false;
     });
     s.player = found == kNone ? 0 : g.ents_.handle(found);
@@ -446,7 +439,7 @@ void Code::sense_followable(T& t) {
     if (!ai::has_memory(*t.brain, *t.def, mobs::kMemoryNearestVisibleLivingEntities)) return;
     const Game& g = t.g;
     const u32 adult = Behaviors::visible_closest(
-        t, [&](u32 who) { return one_of(tables::kFollowable, g.ents_.type[who]) && !Behaviors::is_baby(g, who); });
+        t, [&](u32 who) { return base::among(tables::kFollowable, g.ents_.type[who]) && !Behaviors::is_baby(g, who); });
     if (adult != kNone)
         ai::set_entity(*t.brain, *t.def, mobs::kMemoryNearestVisibleAdult, g.ents_.handle(adult));
     else

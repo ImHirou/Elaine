@@ -44,10 +44,6 @@ constexpr i32 kMaxHeadY = 75;             // Mob.getMaxHeadYRot
 
 static_assert(phys::kDragonParts == dragon_part::kCount && entity::kDragonParts == dragon_part::kCount);
 
-bool one_of(std::span<const unsigned short> blocks, world::BlockState state) {
-    return std::binary_search(blocks.begin(), blocks.end(), static_cast<unsigned short>(world::block_of(state)));
-}
-
 }  // namespace
 
 // ---------------------------------------------------------------------------- made, and gone
@@ -307,8 +303,8 @@ bool Game::dragon_breaks(const world::Aabb& box) {
         for (i32 y = y0; y <= y1; ++y) {
             for (i32 z = z0; z <= z1; ++z) {
                 const world::BlockState state = world_.block(x, y, z);
-                if (LIKELY(world::is_air(state)) || one_of(mobs::kDragonTransparent, state)) continue;
-                if (!mob_griefing_ || one_of(mobs::kDragonImmune, state))
+                if (LIKELY(world::is_air(state)) || world::is(state, mobs::kDragonTransparent)) continue;
+                if (!mob_griefing_ || world::is(state, mobs::kDragonImmune))
                     hit_wall = true;
                 else
                     destroyed |= remove_block({x, y, z});

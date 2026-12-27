@@ -32,14 +32,19 @@ class Tags {
         bool operator==(const Registry&) const = default;
     };
 
-    // Of these, in any order: whoever has read a world's packs.
-    explicit Tags(std::vector<Registry> all);
+    // Of these, in any order: whoever has read a world's packs. `gone`: those that there are none of any more, with what each
+    // held when it was last there.
+    explicit Tags(std::vector<Registry> all, std::vector<Registry> gone = {});
     Tags(const Tags&) = delete;
     Tags& operator=(const Tags&) = delete;
 
     // Null: the registry has no tag of that name. (One that holds nothing is one.)
     const Tag* find(std::string_view registry, std::string_view name) const;
     std::span<const Tag> of(std::string_view registry) const;
+    // ...or, where it is gone, what it held. For what is read once, as the server starts, and names tags: what vanilla keeps of
+    // one there is a HolderSet.Named, which a `/reload` fills anew only where the tag is there (MappedRegistry.prepareTagReload).
+    const Tag* find_held(std::string_view registry, std::string_view name) const;
+    std::span<const Tag> gone_of(std::string_view registry) const { return in(gone_, registry); }
     const std::vector<Registry>& all() const { return all_; }  // sorted by key
 
     // ClientboundUpdateTagsPacket without the packet's number: of the registries a client knows
@@ -55,7 +60,10 @@ class Tags {
   private:
     Tags() = default;
 
-    std::vector<Registry> all_;
+    static std::span<const Tag> in(const std::vector<Registry>& all, std::string_view registry);
+    static const Tag* find(std::span<const Tag> all, std::string_view name);
+
+    std::vector<Registry> all_, gone_;
     std::vector<u8> made_;  // the body, but for the jar's, which is in the program
     std::span<const u8> body_;
     u64 number_ = 0;

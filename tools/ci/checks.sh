@@ -52,6 +52,9 @@ allowed = {  # file: variables
     "src/server/blocks/trial_config.cpp": {"configs"},  # set once before any thread: the trial spawners' configs of the data packs
     "src/server/packs/of_the_start.cpp": {"start"},    # the same: what the data packs say of what is read once and names tags
     "src/server/tests/registry.cpp": {"all"},          # set once before any thread: the tests of the data packs
+    # written as a LIVE_TABLE is, and in the same moment (server/packs/standstill.cpp): of which states of blocks the tables have come
+    # to say something else, and what they said when the server started, for generation. `start_tables` points at the latter.
+    "src/world/chunk.cpp": {"state_tables", "connect", "wall_above", "biomes"},
     # set once, by the first item::Patches (a thread-safe static)
     "src/text/component.cpp": {"item_components", "dialogs", "compilers"},
 }

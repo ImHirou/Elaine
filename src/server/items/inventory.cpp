@@ -5,13 +5,13 @@
 #include <bit>
 
 #include "item/codec.hpp"
+#include "item/equippable.hpp"
 #include "item/food.hpp"
 #include "item/recipe_tables.hpp"
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
 #include "server/blocks/enchanting.hpp"
-#include "server/mobs/pickup.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -289,7 +289,7 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
         // LivingEntity.isEquippableInSlot: the item's EQUIPPABLE names this slot and admits players.
         case SlotKind::kArmor: return s.equip_slot() == armor_slot(slot) && s.players_may_wear();
         case SlotKind::kGear:  // ...of the mount's
-            return s.equip_slot() == gear_slot(slot) && (c_.mount_slots >> gear_slot(slot) & 1) && pickup::fits(s, c_.mount_type);
+            return s.equip_slot() == gear_slot(slot) && (c_.mount_slots >> gear_slot(slot) & 1) && item::fits(s, c_.mount_type);
         case SlotKind::kFuel: return item::is_fuel(s) || s.item() == gen::item::kBucket;  // FurnaceFuelSlot
         case SlotKind::kPayment: return item::is_beacon_payment(s.item());                // BeaconMenu.PaymentSlot
         case SlotKind::kLapis: return s.item() == gen::item::kLapisLazuli;                // "itemStack.is(Items.LAPIS_LAZULI)"

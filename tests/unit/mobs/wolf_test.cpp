@@ -9,6 +9,7 @@
 #include <set>
 #include <vector>
 
+#include "../members.hpp"
 #include "server/mobs/class_hooks.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -99,7 +100,7 @@ TEST(Wolf, HasAVoiceOfItsVariantAndAYoungOneItsOwn) {
     }
 }
 
-TEST(Wolf, WearsEveryDyeAroundItsNeck) { EXPECT_EQ(std::size(wolf::kCollarDyes), 16u); }
+TEST(Wolf, WearsEveryDyeAroundItsNeck) { EXPECT_EQ(members_of(wolf::kCollarDyes).size(), 16u); }
 
 // "new Crackiness(0.95f, 0.69f, 0.32f)" of what is left of sixty-four: less than each.
 TEST(Wolf, ArmorIsHeardToCrackThreeTimes) {

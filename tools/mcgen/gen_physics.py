@@ -8,6 +8,7 @@ Emitted (included by src/world/collide.cpp and src/phys/):
                      kShapes / kShapeCoords / kShapeCells (collision shapes as vanilla holds them:
                      a grid of cells, some of them full), kEntity (how each entity type moves)
   state_physics.bin  kState
+  state_physics_tags.bin  kTagged
 
 A collision shape in vanilla is not a list of boxes but a VoxelShape: per axis a list of
 coordinates, and a bit per cell of the grid they cut. The grid is what an entity collides with
@@ -26,6 +27,7 @@ import re
 import struct
 import zipfile
 
+import gen_tags
 import mcgen
 import pseudo
 from mcgen import die, jar_for
@@ -141,18 +143,26 @@ ASKED_COLLISION_SHAPE = {"PowderSnowBlock", "ScaffoldingBlock",
                          # ...and what a piston is moving: its block entity's (where the block is on its way) - nothing in
                          # the table, world::block_collisions asks the dimension (kMovingShape, Dimension::moving_shape).
                          "MovingPistonBlock"}
+# The blocks whose isSuffocating Blocks says itself (Blocks.never, Blocks.always, NOT_CLOSED_SHULKER, NOT_EXTENDED_PISTON): by class, by name, or by
+# the last word of it.
+OWN_SUFFOCATING = {"ShulkerBoxBlock", "PistonBaseBlock", "MovingPistonBlock", "leaves", "glass", "grate", "mangrove_roots", "farmland", "soul_sand",
+                   "dirt_path", "mud"}
 # ...and the classes whose shape is their block entity's and changes while it stands: what a piston is moving, and
 # a shulker box (ShulkerBoxBlock.getShape: the box with its lid as far up as it is; the table has it shut, a whole
 # block). Their material says so (kMovingShape), and a collision query that meets one asks the dimension for the
 # shape it has just now - none there: the table's.
 MOVING_SHAPE = {"MovingPistonBlock", "ShulkerBoxBlock"}
 
+# What of it is a tag's to say, a bit each in kTagged[state] - apart from the material, for a data pack may put any block in any of them.
+TAG_FLAGS = [
+    ("kFence", "fences", "an entity on it stands on it even 0.2 blocks down (Entity.getOnPos)"),
+    ("kWallOrGate", "walls", "...or a FenceGateBlock: the same at any depth"),
+    ("kSuppressesBounce", "suppresses_bounce", "nothing bounces off it (honey)"),
+    ("kClimbable", "climbable", "LivingEntity.onClimbable"),
+    ("kFallResetting", "fall_damage_resetting", "a fast fall through it starts over"),
+    ("kGlideThrough", "can_glide_through", "...of what can be climbed: who glides does not hold on to it (LivingEntity.onClimbable)"),
+]
 MATERIAL_FLAGS = [
-    ("kFence", 0x1, "#fences: an entity on it stands on it even 0.2 blocks down (Entity.getOnPos)"),
-    ("kWallOrGate", 0x2, "#walls or a FenceGateBlock: the same at any depth"),
-    ("kSuppressesBounce", 0x4, "#suppresses_bounce: nothing bounces off it (honey)"),
-    ("kClimbable", 0x8, "#climbable"),
-    ("kFallResetting", 0x10, "#fall_damage_resetting: a fast fall through it starts over"),
     ("kStepSlime", 0x20, "SlimeBlock.stepOn: what stands on it nearly still loses most of its horizontal speed"),
     ("kOwnSpeedFactor", 0x40, "the block of water, a bubble column: what is in it is slowed by it alone, whatever is under it "
                               "(Entity.getBlockSpeedFactor)"),
@@ -567,9 +577,6 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
 
     # ---- materials
     block_names = [b["name"] for b in ext_blocks]
-    fences, walls, no_bounce = set(tagged("fences")), set(tagged("walls")), set(tagged("suppresses_bounce"))
-    climbable, fall_reset = set(tagged("climbable")), set(tagged("fall_damage_resetting"))
-    glide_through = sorted(tagged("can_glide_through"))     # (no flag: the materials are thirty-two, and it is asked of few)
     flag = {name: value for name, value, _ in MATERIAL_FLAGS}
     materials: list[tuple] = []
     material_of: list[int] = []
@@ -577,11 +584,6 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         gb = game["blocks"][name]
         s = gb["settings"]
         f = 0
-        f |= flag["kFence"] if bid in fences else 0
-        f |= flag["kWallOrGate"] if bid in walls or "FenceGateBlock" in gb["class"] else 0
-        f |= flag["kSuppressesBounce"] if bid in no_bounce else 0
-        f |= flag["kClimbable"] if bid in climbable else 0
-        f |= flag["kFallResetting"] if bid in fall_reset else 0
         f |= flag["kOwnSpeedFactor"] if name in OWN_SPEED_FACTOR else 0
         f |= flag["kAskedShape"] if gb["hooks"].get("getCollisionShape") == "ScaffoldingBlock" else 0
         f |= flag["kMovingShape"] if gb["class"][0] in MOVING_SHAPE else 0
@@ -695,14 +697,33 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         state[i] = kind | (4 if is_large else 0) | rank[state_material.get(i, material_of[bid])] << 3
     if not moved_boxes or len(moved_boxes) > 255:
         die("gen_physics.MOVED_COLLISION_SHAPE: no such block, or more boxes than a byte counts")
-    # BlockState.isSuffocating, a bit a state (gamedata: asked of every state).
+    # ---- kTagged
+    tags = gen_tags.tags
+    by_state = {"block": st["block"]}
+    of_state = [game["blocks"][block_names[b]] for b in st["block"]]
+    tags.table("physics::kTagged", n, of="state")
+    tagged_states = [0] * n
+    for bit, (name, tag, _) in enumerate(TAG_FLAGS):
+        gates = [(None, None, [1 << bit if "FenceGateBlock" in b["class"] else None for b in of_state])] if name == "kWallOrGate" else []
+        for i, v in enumerate(tags.column("physics::kTagged", 1 << bit, [*gates, ("block", tag, 1 << bit), (None, None, 0)], by_state)):
+            tagged_states[i] |= v
+    # BlockState.isSuffocating, a bit a state (gamedata: asked of every state). Of a block that says nothing of its own it is
+    # "state.is(BlockTags.CAUSES_SUFFOCATION) && state.isCollisionShapeFullBlock(level, pos)" (BlockBehaviour.Properties).
     choking = game["states"]["columns"]["suffocating"]
     if len(choking) != n:
         die("gamedata/states.json: `suffocating` is not a column of every state - run: mcgen.py gamedata")
+    full = [bool(v) for v in game["states"]["columns"]["collision_full_block"]]
+    own = [any(c in OWN_SUFFOCATING for c in (b["class"][0], b["name"].split(":", 1)[1], b["name"].rsplit("_", 1)[-1])) for b in of_state]
+    tags.table("physics::kSuffocating", n, of="state", width=0)
+    now = tags.column("physics::kSuffocating", 1, [(None, None, [int(bool(choking[s])) if own[s] else None if full[s] else 0 for s in range(n)]),
+                                                   ("block", "causes_suffocation", 1), (None, None, 0)], by_state)
+    if odd := sorted({of_state[s]["name"] for s in range(n) if now[s] != bool(choking[s])}):
+        die(f"{', '.join(odd)}: isSuffocating is not a whole block's of #causes_suffocation - Blocks gives it one of its own: gen_physics.OWN_SUFFOCATING")
     choking_words = [sum(1 << b for b in range(64) if w * 64 + b < n and choking[w * 64 + b]) for w in range((n + 63) // 64)]
 
     o = [hdr, """
 #include "entities.hpp"
+#include "tag_sets.hpp"
 
 // What entity physics reads off a block state and an entity type (tools/mcgen/gen_physics.py).
 namespace proto::gen::physics {
@@ -761,9 +782,9 @@ struct Material {
         die("the end portal has more states than one, or its getEntityInsideCollisionShape is another's: phys tells it by its state")
     o.append(f"inline constexpr unsigned short kEndPortal = {end_portal[0]['id']};  // the state of the end portal: "
              "kInsideTold only where its slab is met\n")
-    o.append("// #can_glide_through, by block: what can be climbed and who glides does not hold on to (LivingEntity.onClimbable).\n"
-             f"inline constexpr unsigned short kGlideThrough[] = {{{', '.join(map(str, glide_through))}}};  // "
-             + ", ".join(block_names[b].split(":", 1)[1] for b in glide_through) + "\n")
+    o.append("// ---- kTagged[state]: what the tags of its block say.\n" + "".join(
+        f"inline constexpr unsigned char {name} = 0x{1 << bit:X};  // #{tag}: {why}\n" for bit, (name, tag, why) in enumerate(TAG_FLAGS)) +
+        "inline constexpr unsigned char kTagged[] = {\n#embed \"state_physics_tags.bin\"\n};\n")
     o.append(f"inline constexpr Material kMaterials[{len(materials)}] = {{\n")
     for old in order:
         fr, sp, ju, bo, f, inside, fall, reduction = materials[old]
@@ -985,17 +1006,8 @@ struct Shape {
                  f", {word('kPushes', f.get('pushes', 'everybody'))}, "
                  f"{word('kFlaps', f.get('flaps', 'by_way' if name == 'minecraft:chicken' else 'never'))}, {f.get('every', 0)}, "
                  f"{f.get('ahead', 0)}, {cdouble(f.get('liquid_jump', 0.0))}, {cdouble(f.get('tick_keeps', 1.0))}}},  // {name.split(':', 1)[1]}\n")
-    # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
-    with zipfile.ZipFile(jar_for(version, client=False)) as z:
-        import json as _json
-        walkers = _json.loads(z.read("data/minecraft/tags/entity_type/powder_snow_walkable_mobs.json"))["values"]
-    walkers = [w.split(":", 1)[1] if isinstance(w, str) else w for w in walkers]
-    if not walkers or any(not isinstance(w, str) or w.startswith("#") or w not in entity_ids for w in walkers):
-        die(f"#powder_snow_walkable_mobs is {walkers}: empty, a tag in it, or a type that is none")
-    o.append("};\n\n// PowderSnowBlock.canEntityWalkOnPowderSnow: the entity types of #powder_snow_walkable_mobs.\n"
-             f"inline constexpr unsigned short kSnowWalkers[{len(walkers)}] = {{" + ", ".join(str(entity_ids[w]) for w in walkers) +
-             "};  // " + ", ".join(walkers) + "\n")
+    o.append("};\n\n" + tags.named("kSnowWalkers", "entity_type", "powder_snow_walkable_mobs", "PowderSnowBlock.canEntityWalkOnPowderSnow."))
     o.append("\n}  // namespace proto::gen::physics\n")
     stats = {"materials": len(materials), "shapes_grid": sum(k == 3 for k in kinds),
              "movers": sum(r[1] != "kMoverNone" for r in rows.values())}
-    return {"physics.hpp": "".join(o), "state_physics.bin": bytes(state), "_physics_stats": stats}
+    return {"physics.hpp": "".join(o), "state_physics.bin": bytes(state), "state_physics_tags.bin": bytes(tagged_states), "_physics_stats": stats}

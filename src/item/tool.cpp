@@ -20,6 +20,7 @@ namespace item {
 
 namespace mining = proto::gen::mining;
 namespace component = proto::gen::component;
+namespace tag = proto::gen::tag;
 
 namespace {
 
@@ -179,23 +180,16 @@ u32 mining_hook_of(u32 block) {
 
 bool ice_melts_over(u32 block) { return in_set(mining::kIceMeltsOverSet, block) || in_set(mining::kLiquidSet, block); }
 
-bool prevents_ice_melting(const ItemStack& tool) {
-    for (const u16 enchantment : mining::kPreventsIceMelting)
-        if (tool.enchantment_level(enchantment)) return true;
-    return false;
+// EnchantmentHelper.hasTag(stack, tag)
+bool has_enchantment_of(const ItemStack& stack, tag::Enchantment set) {
+    if (LIKELY(!stack.enchanted())) return false;
+    bool found = false;
+    tag::each(set, [&](u32 enchantment) { found |= stack.enchantment_level(enchantment) != 0; });
+    return found;
 }
-
-bool prevents_infested_spawns(const ItemStack& tool) {
-    for (const u16 enchantment : mining::kPreventsInfestedSpawns)
-        if (tool.enchantment_level(enchantment)) return true;
-    return false;
-}
-
-bool prevents_bee_spawns(const ItemStack& tool) {
-    for (const u16 enchantment : mining::kPreventsBeeSpawns)
-        if (tool.enchantment_level(enchantment)) return true;
-    return false;
-}
+bool prevents_ice_melting(const ItemStack& tool) { return has_enchantment_of(tool, mining::kPreventsIceMelting); }
+bool prevents_infested_spawns(const ItemStack& tool) { return has_enchantment_of(tool, mining::kPreventsInfestedSpawns); }
+bool prevents_bee_spawns(const ItemStack& tool) { return has_enchantment_of(tool, mining::kPreventsBeeSpawns); }
 
 bool has_tool(const ItemStack& stack) {
     if (UNLIKELY(stack.has_patch()))
@@ -370,8 +364,7 @@ i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_flo
         const u32 level = stack.enchantment_level(w.enchantment);
         if (!level) continue;
         // The effect's requirement: a MatchTool over the stack itself, or its inverse.
-        const u16* items = mining::kWearItems + w.first_item;
-        if (std::binary_search(items, items + w.items, static_cast<u16>(stack.item())) == w.inverted) continue;
+        if (w.items != mining::kAnything && base::among(tag::Item{w.items}, stack.item()) == w.inverted) continue;
         change -= static_cast<float>(let_off(change, level_value(w.chance, static_cast<i32>(level)), next_float, user));
     }
     return proto::java_int(static_cast<double>(change));  // MutableFloat.intValue

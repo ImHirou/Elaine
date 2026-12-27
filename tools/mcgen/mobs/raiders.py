@@ -114,5 +114,5 @@ def emit(j) -> str:
     return ("// The potions of minecraft:potion that a witch drinks, and those that she throws.\n"
             + "".join(potion(n) for n in ("water_breathing", "fire_resistance", "healing", "swiftness",
                                           "regeneration", "slowness", "poison", "weakness", "harming"))
-            + j.ids("kRaidersTag", j.tag("entity_type", "raiders"), "#raiders: who may ride a ravager and leave it its own mind")
-            + j.ids("kPillagerPreferredWeapons", j.tag("item", "pillager_preferred_weapons"), "#pillager_preferred_weapons"))
+            + j.set("kRaidersTag", "entity_type", "raiders", "#raiders: who may ride a ravager and leave it its own mind")
+            + j.set("kPillagerPreferredWeapons", "item", "pillager_preferred_weapons", "#pillager_preferred_weapons"))

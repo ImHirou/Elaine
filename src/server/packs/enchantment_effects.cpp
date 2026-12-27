@@ -56,6 +56,7 @@ float ValueEffect::process(i32 level, const Draws& draws, float value, LootWork&
 
 void modify(const EnchantmentDoes& does, Does which, i32 level, LootContext& ctx, const Draws& draws, float& value) {
     for (const ConditionalValue& v : does.values_of(which)) {
+        if (UNLIKELY(ctx.spent())) return;
         // (Of a value of many parts those are paid for ahead, which `process` counts one for one: a table by levels, a fraction
         // of fractions.)
         if (!v.needs.hold(ctx) || !ctx.pay(v.effect.nodes)) continue;

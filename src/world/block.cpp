@@ -153,6 +153,25 @@ BlockProperty block_property(u32 block, u32 index) {
     return {p.name, {cmd::kPropertyValues + p.first_value, p.values}, use.stride};
 }
 
+u32 property_value(BlockState s, std::string_view name) {
+    const u32 block = block_of(s);
+    for (u32 i = 0; i < block_property_count(block); ++i)
+        if (const BlockProperty p = block_property(block, i); p.name == name)
+            return (s - block_info(block).first_state) / p.stride % static_cast<u32>(p.values.size());
+    return kNoId;
+}
+
+BlockState with_property(BlockState s, std::string_view name, u32 value) {
+    const u32 block = block_of(s);
+    for (u32 i = 0; i < block_property_count(block); ++i)
+        if (const BlockProperty p = block_property(block, i); p.name == name) {
+            if (value >= p.values.size()) return s;
+            const u32 had = (s - block_info(block).first_state) / p.stride % static_cast<u32>(p.values.size());
+            return static_cast<BlockState>(s + (value - had) * p.stride);
+        }
+    return s;
+}
+
 std::span<const Box> outline_boxes(BlockState s) {
     const u32 id = state::outline_of(s) & state::kOutlineMask;
     return {gen::kOutlineBoxes + gen::kOutlineFirst[id], gen::kOutlineBoxes + gen::kOutlineFirst[id + 1]};

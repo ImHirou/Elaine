@@ -16,6 +16,7 @@
 #include "ai/long_jump.hpp"
 #include "world/block.hpp"
 
+#include "members.hpp"
 #include "states.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -251,23 +252,19 @@ TEST(Frog, LeapsUnderARoofAtOneAngleAlone) {
 TEST(Frog, ItsKindIsItsBiomes) {
     namespace biome = reg::worldgen_biome;
     namespace kind = reg::frog_variant;
-    static_assert(std::size(mobs::kFrogVariantOf) == biome::kCount);
     for (const u32 b : {biome::kDesert, biome::kMangroveSwamp, biome::kWarmOcean, biome::kJungle, biome::kBambooJungle,
                         biome::kSavannaPlateau, biome::kBadlands, biome::kNetherWastes, biome::kWarpedForest})
-        EXPECT_EQ(mobs::kFrogVariantOf[b], kind::kWarm) << biome::kNames[b];
+        EXPECT_EQ(mobs::frog_of(b), kind::kWarm) << biome::kNames[b];
     for (const u32 b : {biome::kSnowyPlains, biome::kIceSpikes, biome::kGrove, biome::kSnowyTaiga, biome::kFrozenRiver,
                         biome::kDeepFrozenOcean, biome::kDeepDark, biome::kTheEnd, biome::kEndHighlands})
-        EXPECT_EQ(mobs::kFrogVariantOf[b], kind::kCold) << biome::kNames[b];
+        EXPECT_EQ(mobs::frog_of(b), kind::kCold) << biome::kNames[b];
     for (const u32 b : {biome::kSwamp, biome::kPlains, biome::kForest, biome::kRiver, biome::kTaiga, biome::kColdOcean,
                         biome::kLukewarmOcean, biome::kLushCaves})
-        EXPECT_EQ(mobs::kFrogVariantOf[b], kind::kTemperate) << biome::kNames[b];
+        EXPECT_EQ(mobs::frog_of(b), kind::kTemperate) << biome::kNames[b];
 }
 
 // data/minecraft/tags/entity_type/frog_food.json: a slime and a magma cube.
-TEST(Frog, EatsTheTwoCubes) {
-    EXPECT_EQ(std::vector<u32>(std::begin(mobs::kFrogEats), std::end(mobs::kFrogEats)),
-              sorted({entity_type::kSlime, entity_type::kMagmaCube}));
-}
+TEST(Frog, EatsTheTwoCubes) { EXPECT_EQ(members_of(mobs::kFrogEats), sorted({entity_type::kSlime, entity_type::kMagmaCube})); }
 
 // Frog.checkFrogSpawnRules: "level.getBlockState(pos.below()).is(BlockTags.FROGS_SPAWNABLE_ON) && isBrightEnoughToSpawn(level,
 // pos)" - and the two swamps list it: weight 10, two to five of them.
@@ -281,11 +278,10 @@ TEST(Frog, SpawnsInTheSwamps) {
     EXPECT_EQ(type.placement, sp::kOnGround);
     EXPECT_EQ(type.rule, sp::kRuleBrightOn);
     EXPECT_EQ(type.walk, sp::kWalkAnimal);
-    std::vector<u32> on, tag;
-    for (u32 i = 0; i < type.on_count; ++i) on.push_back(sp::kBlocks[type.on + i]);
+    std::vector<u32> tag;
     for (const char* name : {"grass_block", "mud", "mangrove_roots", "muddy_mangrove_roots"})
         tag.push_back(world::block_of(state_of(std::string("minecraft:") + name)));
-    EXPECT_EQ(sorted(on), sorted(tag));
+    EXPECT_EQ(members_of(type.on), sorted(tag));
     u32 lists = 0;
     for (u32 b = 0; b < biome::kCount; ++b) {
         const sp::List& creatures = sp::kSpawns[b][sp::kCreature];

@@ -1131,8 +1131,7 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
     // before; here it is what the cell is.)
     Box water{{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}};
     return clip_impl(w, from, to, [&](BlockState s, i32 x, i32 y, i32 z) {
-        if (physics::kMaterials[physics::kState[s] >> physics::kMaterialShift].flags & physics::kFallResetting)
-            return std::span<const Box>(kFullBlock, 1u);
+        if (physics::kTagged[s] & physics::kFallResetting) return std::span<const Box>(kFullBlock, 1u);
         if (UNLIKELY(portals != FallsThrough::kPortals) && portal(s)) return std::span<const Box>(kFullBlock, 1u);
         if (!holds_water(s)) return std::span<const Box>();
         water.max[1] = static_cast<double>(fluid_height(w, fluid_of(s), x, y, z));
@@ -1143,19 +1142,15 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
 // ---------------------------------------------------------------------------- explosions
 
 // WitherBoss.canDestroy: "!state.isAir() && !state.is(BlockTags.WITHER_IMMUNE)".
-bool wither_breaks(BlockState state) {
-    if (is_air(state)) return false;
-    const auto& immune = proto::gen::attached::kWitherImmune;
-    return std::find(std::begin(immune), std::end(immune), block_of(state)) == std::end(immune);
-}
+bool wither_breaks(BlockState state) { return !is_air(state) && !is(state, proto::gen::attached::kWitherImmune); }
 
-void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
-                     BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule, std::span<const u64> immune) {
+u64 blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
+                    BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule, std::span<const u64> immune) {
     constexpr float kStep = 0.3f, kLoss = 0.22500001f;
     constexpr double kStepD = 0.30000001192092896;  // (double) 0.3f
     constexpr double kHorizontalLimit = 3.0e7;      // Level.isInWorldBoundsHorizontal
     out.clear();
-    if (!(radius > 0.0f)) return;  // (no ray gets anywhere - a creeper's radius is what its tag says -, and there is no cube)
+    if (!(radius > 0.0f)) return 0;  // (no ray gets anywhere - a creeper's radius is what its tag says -, and there is no cube)
     // What the rays take is a set (a HashSet<BlockPos> in vanilla): here a bit per block of the
     // cube a ray can reach - it loses 0.225 of at most 1.3 radii every 0.3 blocks -, as much of it
     // as is inside the world. Next to it, what each of those blocks resists with, looked up when a
@@ -1169,12 +1164,13 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
     const i32 reach = static_cast<i32>(radius * 1.3f / kLoss * kStep) + 2;
     const i32 cx = floor_i(x) - reach, cy = std::max(floor_i(y) - reach, w.min_y()), cz = floor_i(z) - reach;
     const i32 top = std::min(floor_i(y) + reach, w.max_y());
-    if (top < cy) return;  // (it is so far above or below the world that no ray begins in it)
+    if (top < cy) return 0;  // (it is so far above or below the world that no ray begins in it)
     const usize side = 2 * static_cast<usize>(reach) + 1, high = static_cast<usize>(top - cy) + 1, cells = side * high * side;
     // Air: Optional.empty(). And what a blast that spares rails leaves where it is: air under a rail, and a block, which wears a
     // ray down as if it resisted by nought.
     constexpr float kUnknown = -2.0f, kNoResistance = -1.0f, kSparedAir = -3.0f, kSpared = -4.0f;
     std::vector<usize> far;
+    u64 points = 0;
     const auto left_alone = [&](BlockState state, i32 bx, i32 by, i32 bz) {
         return rail::is_rail(state) || rail::is_rail(w.block(bx, by + 1, bz));
     };
@@ -1192,7 +1188,7 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
                     xd /= d, yd /= d, zd /= d;
                     float power = radius * (0.7f + strengths[ray++] * 0.6f);
                     double xp = x, yp = y, zp = z;
-                    for (; power > 0; power -= kLoss) {
+                    for (; power > 0; power -= kLoss, ++points) {
                         const i32 bx = floor_i(xp), by = floor_i(yp), bz = floor_i(zp);
                         // Level.isInWorldBounds
                         if (by < w.min_y() || by > w.max_y() || std::fabs(static_cast<double>(bx)) >= kHorizontalLimit ||
@@ -1212,7 +1208,7 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
                                 state == kAir || is_air(state) ? kNoResistance : block_info_of(state).explosion_resistance;
                             // "block.is(immuneBlocks) ? Optional.of(3600000.0f) : Optional.empty()"
                             if (rule == BlastRule::kWind)
-                                resistance = (block_info_of(state).flags & block_flag::kWindProof) ? 3600000.0f : kNoResistance;
+                                resistance = is(state, tag::block::kBlocksWindChargeExplosions) ? 3600000.0f : kNoResistance;
                             else if (UNLIKELY(rule == BlastRule::kListed))
                                 resistance = block_of(state) >> 6 < immune.size() &&
                                                      (immune[block_of(state) >> 6] >> (block_of(state) & 63) & 1)
@@ -1263,7 +1259,7 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
             out.push_back(
                 {cx + static_cast<i32>(row / high), cy + static_cast<i32>(row % high), cz + static_cast<i32>(cell % side)});
         }
-        return;
+        return points;
     }
     for (usize word = 0; word < scratch.reached.size(); ++word) {
         for (u64 bits = scratch.reached[word]; bits; bits &= bits - 1) {
@@ -1274,6 +1270,7 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
                            cz + static_cast<i32>(bit % static_cast<u32>(side))});
         }
     }
+    return points;
 }
 
 }  // namespace world

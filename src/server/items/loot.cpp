@@ -57,6 +57,7 @@ using namespace proto;
 using item::ItemStack;
 using world::BlockState;
 namespace rows = gen::loot;
+namespace tag = gen::tag;
 namespace block_kind = gen::block_kind;
 
 namespace loot {
@@ -157,7 +158,8 @@ void enchant(ItemStack& s, u32 enchantment, i32 level) {
     });
 }
 
-bool in_set(u32 set, u32 what) {
+bool in_set(u32 set, u32 what) {  // (of items)
+    if (LIKELY(set & rows::kTagSet)) return tag::has(tag::Item{static_cast<u16>(set & ~u32{rows::kTagSet})}, what);
     const rows::ItemSet& of = rows::kItemSets[set];
     const u16* first = rows::kSetItems.data() + of.first;
     return std::binary_search(first, first + of.n, static_cast<u16>(what));
@@ -166,7 +168,12 @@ bool in_set(u32 set, u32 what) {
 bool compatible(u32 a, u32 b) {
     if (a == b) return false;
     const u16 xa = rows::kEnchantments[a].exclusive, xb = rows::kEnchantments[b].exclusive;
-    return !(xa != rows::kNone && in_set(xa, b)) && !(xb != rows::kNone && in_set(xb, a));
+    const auto bars = [](u32 set, u32 other) {
+        if (set == rows::kNone) return false;
+        if (LIKELY(set & rows::kTagSet)) return tag::has(tag::Enchantment{static_cast<u16>(set & ~u32{rows::kTagSet})}, other);
+        return in_set(set, other);
+    };
+    return !bars(xa, b) && !bars(xb, a);
 }
 
 }  // namespace

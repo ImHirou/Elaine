@@ -60,9 +60,7 @@ void Game::frog_memories(u32 row) {
 // entity.is(EntityTypeTags.FROG_FOOD)".
 bool Game::frog_eats(u32 row) const {
     if (CubeCode::is_cube(ents_.type[row]) && CubeCode::size(*this, row) != 1) return false;
-    for (const unsigned short type : mobs::kFrogEats)
-        if (type == ents_.type[row]) return true;
-    return false;
+    return base::among(mobs::kFrogEats, ents_.type[row]);
 }
 
 // FrogAttackablesSensor.doTick (NearestVisibleLivingEntitySensor's: every twenty ticks): the nearest it sees that it may

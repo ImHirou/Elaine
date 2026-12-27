@@ -14,6 +14,7 @@
 
 #include <vector>
 
+#include "world/chunk.hpp"
 #include "world/shapes.hpp"
 #include "worldgen/props.hpp"
 #include "worldgen/survive.hpp"
@@ -267,7 +268,7 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
             if (shapes::flag(state, info, shapes::props::cross::kWaterloggedStride)) water_tick();
             if (direction < world::kNorth) return state;
             return shapes::with_flag(state, info, shapes::kCrossStride[direction],
-                                     shapes::connects(info.kind, state, neighbour, direction));
+                                     shapes::connects(info.kind, state, neighbour, direction, world::start_tables.connect));
         }
         case ShapeOp::kChest: {
             // ChestBlock: a single chest becomes the other half of a half that reaches for it, and a
@@ -310,9 +311,10 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
             for (u32 d = world::kNorth; d <= world::kEast; ++d)
                 connected[d] = shapes::wall_side(state, info, d) != shapes::kSideNone;
             if (direction != world::kUp)
-                connected[direction] = shapes::connects(shapes::block_kind::kWall, state, neighbour, direction);
+                connected[direction] =
+                    shapes::connects(shapes::block_kind::kWall, state, neighbour, direction, world::start_tables.connect);
             const u16 above = direction == world::kUp ? neighbour : level.block(x, y + 1, z);
-            return shapes::wall_block(info, wet, shapes::wall_above(above, x, z), connected);
+            return shapes::wall_block(info, wet, shapes::wall_above(above, x, z, world::start_tables.wall_above), connected);
         }
         case ShapeOp::kWallHung:
             // LadderBlock, WallSignBlock: gone with what it hangs on.

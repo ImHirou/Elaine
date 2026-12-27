@@ -869,7 +869,7 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
         case block_flag::kPlaceAxis: return block.alt[kAxisOf[u.direction]];  // RotatedPillarBlock
         case block_flag::kPlaceSnowy: {                                       // SnowyBlock
             const BlockState above = state_for_client({at.x, at.y + 1, at.z});
-            return block.alt[(world::block_info_of(above).flags & block_flag::kSnowTag) ? 1 : 0];
+            return block.alt[world::is(above, world::tag::block::kSnow) ? 1 : 0];
         }
         case block_flag::kPlaceFacing: {  // AbstractFurnaceBlock: facing the one who places it, unlit
             const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi]));

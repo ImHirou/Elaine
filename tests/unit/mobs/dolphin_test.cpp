@@ -13,6 +13,7 @@
 
 #include "world/block.hpp"
 
+#include "../members.hpp"
 #include "../states.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -75,7 +76,7 @@ TEST(Dolphin, AGuardiansHitIsLetBe) {
 }
 
 TEST(Dolphin, IsFedFishRawAndCooked) {
-    std::vector<u32> fed(std::begin(tables::kFishes), std::end(tables::kFishes));
+    std::vector<u32> fed = members_of(tables::kFishes);
     std::vector<u32> want{item_id::kCod,          item_id::kCookedCod,  item_id::kSalmon,
                           item_id::kCookedSalmon, item_id::kPufferfish, item_id::kTropicalFish};
     std::sort(fed.begin(), fed.end()), std::sort(want.begin(), want.end());
@@ -84,10 +85,7 @@ TEST(Dolphin, IsFedFishRawAndCooked) {
 
 // #blocks_dolphin_jump: a fence that holds water is in the way, and a slab; water is not, nor what grows in it.
 TEST(Dolphin, WhatIsInTheWayOfALeap) {
-    const auto in_the_way = [](std::string_view what) {
-        const u32 block = world::block_of(state_of(what));
-        return block / 64 < std::size(tables::kBlocksJump) && (tables::kBlocksJump[block / 64] >> (block % 64) & 1) != 0;
-    };
+    const auto in_the_way = [](std::string_view what) { return world::is(state_of(what), tables::kBlocksJump); };
     for (const char* what : {"minecraft:stone", "minecraft:oak_fence", "minecraft:stone_slab", "minecraft:tube_coral_block"})
         EXPECT_TRUE(in_the_way(what)) << what;
     for (const char* what :

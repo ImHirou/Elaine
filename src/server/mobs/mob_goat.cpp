@@ -21,6 +21,7 @@
 
 #include "ai/control.hpp"
 #include "ai/navigation.hpp"
+#include "proto/tags.hpp"
 #include "server/items/loot.hpp"
 #include "worldgen/random.hpp"
 
@@ -245,8 +246,7 @@ bool Behaviors::ram_at_horn_breaker(const T& t) {
     const i32 x = floor_int(t.self.x + (none ? 0.0 : vx / length)), z = floor_int(t.self.z + (none ? 0.0 : vz / length));
     const i32 y = floor_int(t.self.y);
     const auto snaps = [&](i32 up) {  // "level.getBlockState(pos).is(BlockTags.SNAPS_GOAT_HORN)"
-        const auto block = static_cast<unsigned short>(world::block_of(g.world_.block(x, y + up, z)));
-        return std::binary_search(std::begin(mobs::kSnapsGoatHorn), std::end(mobs::kSnapsGoatHorn), block);
+        return world::is(g.world_.block(x, y + up, z), mobs::kSnapsGoatHorn);
     };
     return snaps(0) || snaps(1);
 }
@@ -381,15 +381,18 @@ bool Game::goat_drop_horn(u32 row) {
     if (Behaviors::is_baby(*this, row) || (!left && !right)) return false;
     const bool lose_left = left && (!right || random_int(2) != 0);
     set_goat(row, lose_left ? goat::kNoLeftHorn : goat::kNoRightHorn, true);
-    const std::span<const unsigned char> horns =
-        screams(row) ? std::span<const unsigned char>{mobs::kScreamingGoatHorns} : mobs::kRegularGoatHorns;
+    const proto::Tags::Tag* const horns = proto::tags().find(
+        "minecraft:instrument", screams(row) ? "minecraft:screaming_goat_horns" : "minecraft:regular_goat_horns");
     worldgen::LegacyRandom of_its_own(static_cast<i64>(java_hash(ents_.uuid[row])));
-    const u32 instrument = horns[static_cast<u32>(of_its_own.next_int(static_cast<i32>(horns.size())))];
+    std::optional<u32> instrument;  // ("...orElseGet(() -> new ItemStack(Items.GOAT_HORN))")
+    if (horns && !horns->members.empty())
+        instrument = horns->members[static_cast<u32>(of_its_own.next_int(static_cast<i32>(horns->members.size())))];
     // "(double) Mth.randomBetween(random, -0.2f, 0.2f)": "nextFloat() * (max - min) + min"
     const double dx = static_cast<double>(random_float() * (0.2f - -0.2f) + -0.2f);
     const double dy = static_cast<double>(random_float() * (0.7f - 0.3f) + 0.3f);
     const double dz = static_cast<double>(random_float() * (0.2f - -0.2f) + -0.2f);
-    spawn_item(loot::goat_horn(instrument), ents_.x[row], ents_.y[row], ents_.z[row], dx, dy, dz, 0);
+    spawn_item(instrument ? loot::goat_horn(*instrument) : ItemStack{gen::item::kGoatHorn, 1}, ents_.x[row], ents_.y[row],
+               ents_.z[row], dx, dy, dz, 0);
     return true;
 }
 

@@ -10,6 +10,7 @@ out here and is a case of src/server/entities/boots.cpp. Anything else stops the
 """
 from __future__ import annotations
 
+import gen_tags
 from mcgen import die
 from gen_mining import OPERATIONS, level_value
 
@@ -163,9 +164,7 @@ def rows(enchantments: list, effects_of, tags_of: dict, ids: dict, game: dict) -
         die(f"gen_boots: soul speed and what is like it ask for more than one tag, and the tables have one set of blocks: {ground}")
     if len(out["quickens"]) > 8:
         die("gen_boots: Game::Mover::quick is a bit a row")
-    if set(tags_of["minecraft:air"]) != {ids["block"][f"minecraft:{n}"] for n in ("air", "void_air", "cave_air")}:
-        die("gen_boots: #air is not what world::is_air asks: Game::freezes_over")
-    out["ground"] = sorted(tags_of[ground.pop()]) if ground else []
+    out["ground"] = sorted(gen_tags.tags.copy("combat::kQuickGround[0]", "block", ground.pop().split(":", 1)[1])) if ground else []
     return out
 
 
@@ -187,6 +186,7 @@ struct Disk {
     unsigned char event;  // GameEvent, for each block of it
 };
 """]
+    o.append(gen_tags.tags.named("kIcedUnder", "block", "air", "What is over the water that a disk takes the place of (Game::freezes_over)."))
     o.append(table("Disk", "kDisks", [
         f"    {{{eid}, {lv(radius)}, {cfloat32(least)}, {cfloat32(most)}, {{{', '.join(map(str, offset))}}}, {state}, {event}}},  // {label(name)}\n"
         for eid, radius, least, most, offset, state, event, name in found["disks"]]))

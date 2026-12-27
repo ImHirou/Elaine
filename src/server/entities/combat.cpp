@@ -55,6 +55,14 @@ namespace equip = item::equip;
 
 namespace {
 
+// Entity.isAttackable, and who is put out for hitting it. AbstractArrow's: "is(EntityTypeTags.REDIRECTABLE_PROJECTILE)".
+u32 attackable(u32 type) {
+    const u32 says = combat::kAttackable[type];
+    if (LIKELY(says != combat::kIfRedirectable)) return says;
+    const bool may = gen::tag::has(gen::tag::entity_type::kRedirectableProjectile, type);
+    return may ? 0 : combat::kNotAttackable | combat::kKicks;
+}
+
 constexpr double kDefaultKnockback = 0.4000000059604645;  // (double) 0.4f
 
 // "yRot * ((float) Math.PI / 180.0f)", as every knockback of a player's has it.
@@ -202,7 +210,7 @@ void Game::on_attack(u32 pi, const sb::Attack& a) {
     if (item::is_piercing(held)) return;
     // (No client comes to this by itself: it cannot aim at itself, an item, an orb or an arrow - Entity.isPickable -, and
     // the number of what it could aim at is no other thing's before it has seen it go: entity::Store::kRestMs.)
-    if (row == pi || (combat::kAttackable[ents_.type[row]] & combat::kKicks)) {
+    if (row == pi || (attackable(ents_.type[row]) & combat::kKicks)) {
         LOG_WARN("Player %s tried to attack an invalid entity", p.name.c_str());
         kick(pi, Text::translatable("multiplayer.disconnect.invalid_entity_attacked"));
         return;
@@ -324,7 +332,7 @@ void Game::attack(u32 pi, u32 row, u32 part) {
     const u32 type = ents_.type[row];
     // cannotAttack: "!entity.isAttackable() || entity.skipAttackInteraction(this)" - the second is
     // an armor stand's where the player may not interact, and that of what hangs, which is taken down by it.
-    if (combat::kAttackable[type] & combat::kNotAttackable) return;
+    if (attackable(type) & combat::kNotAttackable) return;
     if (UNLIKELY(out_of_hand(row))) return;
     if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return;
     // (BlockAttachedEntity.skipAttackInteraction: "hurtOrSimulate(damageSources().playerAttack(player), 0.0f)", and that is all.)
@@ -593,7 +601,9 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             }
         }
     }
-    if (weapon && source.cause != entity::kNoEntity && LIKELY(!weapon->empty()) && UNLIKELY(weapon->enchanted())) {
+    // ("source.getEntity() instanceof LivingEntity": of one who has shot and is gone nothing on the bow does anything.)
+    const u32 dealer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    if (weapon && dealer != kNone && LIKELY(!weapon->empty()) && UNLIKELY(weapon->enchanted()) && living(dealer)) {
         const ItemStack stack = *weapon;  // (an effect may wear the stack it is read from)
         // runIterationOnItem(weapon, MAINHAND, attacker, ...): the enchantments that are for the main hand
         for (u32 i = 0; i < combat::kIgnitesCount; ++i) {
@@ -790,9 +800,9 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
     const entity::Handle target = touched.who;
     const bool whole = LIKELY(touched.part == kNone);  // (else: a part of a dragon, as in attack())
     u32 row = ents_.resolve(target);
-    if (row == kNone || (combat::kAttackable[ents_.type[row]] & combat::kNotAttackable)) return false;  // cannotAttack
-    if (UNLIKELY(out_of_hand(row))) return false;                                                       // (skipAttackInteraction)
-    if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return false;  // (...skipAttackInteraction)
+    if (row == kNone || (attackable(ents_.type[row]) & combat::kNotAttackable)) return false;  // cannotAttack
+    if (UNLIKELY(out_of_hand(row))) return false;                                              // (skipAttackInteraction)
+    if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return false;                            // (...skipAttackInteraction)
     if (UNLIKELY(ents_.type[row] == entity_type::kLeashKnot) && hurt_knot(row, attack_source(pi, equipment(pi, slot))))
         return false;
     const DamageSource source = attack_source(pi, equipment(pi, slot));

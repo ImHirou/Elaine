@@ -632,7 +632,7 @@ void import_poi_chunk(nbt::Tag root, i32 cx, i32 cz, std::vector<world::poi::Rec
             if (r.type != nbt::kCompound) continue;
             i32 at[3];
             const nbt::Tag pos = r.get("pos");
-            const poi::Types type = poi::types_named(text(r.get("type")), false);
+            const poi::Types type = poi::types_named(text(r.get("type")), false).value_or(0);
             if (!type || !pos.collection() || pos.size() != 3 || !three_ints(pos, at)) continue;
             if (at[0] >> 4 != cx || at[2] >> 4 != cz) continue;
             // ("free_tickets" is not read: whoever holds the others is not in this world - import.hpp.)

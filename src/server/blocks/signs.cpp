@@ -550,9 +550,10 @@ BlockState Game::sign_for_placement(u32 pi, const sb::UseItemOn& u, const world:
     const u32 looks = direction_of_yaw(yaw);
     const bool sneaks = players_[pi].shift;
     bool middle = !world::collision_full_below(above) || sneaks;
-    if (!sneaks && above_kind == block_kind::kWallHangingSign) {
+    const bool under_one = !sneaks && world::is(above, world::tag::block::kAllHangingSigns);
+    if (under_one && above_kind == block_kind::kWallHangingSign) {
         if (same_axis(sign_facing(above), looks)) middle = false;
-    } else if (!sneaks && above_kind == block_kind::kHangingSign) {
+    } else if (under_one && above_kind == block_kind::kHangingSign) {
         const u32 rotation = sign_rotation(above);  // RotationSegment.convertToDirection: only the four straight ones
         const u32 straight = rotation == 0   ? world::kNorth
                              : rotation == 4 ? world::kEast
@@ -567,7 +568,8 @@ BlockState Game::sign_for_placement(u32 pi, const sb::UseItemOn& u, const world:
     // same way - is on one side of it (WallHangingSignBlock.canPlace).
     const auto attaches = [&](BlockState s, BlockPos to, u32 face) {
         const BlockState other = state_for_client(to);
-        if (world::block_info_of(other).kind == block_kind::kWallHangingSign)
+        if (world::block_info_of(other).kind == block_kind::kWallHangingSign &&
+            world::is(other, world::tag::block::kWallHangingSigns))
             return same_axis(sign_facing(other), sign_facing(s));
         return world::face_sturdy(other, face);
     };

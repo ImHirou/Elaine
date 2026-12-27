@@ -34,13 +34,13 @@ TEST(Villages, APointOfInterestIsNamedByItselfOrByATag) {
     EXPECT_EQ(poi::types_named("minecraft:home", false), poi::only(poi::kHome));
     EXPECT_EQ(poi::types_named("minecraft:lightning_rod", false), poi::only(poi::kLightningRod));
     // data/minecraft/tags/point_of_interest_type: village.json is #acquirable_job_site, home and meeting
-    EXPECT_EQ(poi::types_named("minecraft:village", true), poi::tag::kVillage);
+    EXPECT_EQ(poi::types_named("minecraft:village", true), poi::village_types());
     EXPECT_EQ(poi::types_named("minecraft:bee_home", true), poi::only(poi::kBeehive) | poi::only(poi::kBeeNest));
     // A tag is no type and a type no tag; nor is what only begins so either.
     for (const char* name : {"minecraft:village", "minecraft:hom", "minecraft:home2", "home", ""})
-        EXPECT_EQ(poi::types_named(name, false), 0u) << name;
+        EXPECT_FALSE(poi::types_named(name, false)) << name;
     for (const char* name : {"minecraft:home", "minecraft:villages", "village", ""})
-        EXPECT_EQ(poi::types_named(name, true), 0u) << name;
+        EXPECT_FALSE(poi::types_named(name, true)) << name;
 }
 
 Bytes record(u32 x, u32 y, u32 z, std::string_view type, u32 free) {
@@ -164,7 +164,7 @@ TEST(Villages, AMobCostsSomethingInTwoBiomesOfTheNether) {
 
 // #without_zombie_sieges and #cats_spawn_in: one of each.
 TEST(Villages, WhereNoSiegeComesAndWhereACatDoes) {
-    for (u32 b = 0; b < sp::kBiomes; ++b) EXPECT_EQ(base::BitView(sp::kWithoutSieges).has(b), b == biome::kMushroomFields) << b;
+    for (u32 b = 0; b < sp::kBiomes; ++b) EXPECT_EQ(base::among(sp::kWithoutSieges, b), b == biome::kMushroomFields) << b;
     const sp::Override& hut = sp::kOverrides[sp::kOverrideOf[sp::kSwampHut]][sp::kMonster];
     EXPECT_EQ(hut.box, sp::kPieceBox);
 }

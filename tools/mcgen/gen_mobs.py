@@ -32,6 +32,7 @@ import zipfile
 
 import gen_brains
 import gen_mining
+import gen_tags
 import gen_physics
 import mcgen
 import pseudo
@@ -2281,11 +2282,9 @@ def _sound_sets(data, registry: str, sound_ids: dict, own: list[str]) -> tuple[l
     return rows, names.index("minecraft:classic"), bool(young)
 
 
-def _climates(data, biome_tags: dict, biome_count: int, registries: tuple = ("cow_variant", "pig_variant", "chicken_variant"),
-              by_tag: dict = VARIANT_BIOMES) -> tuple[list[int], dict[str, int]]:
-    """Which of a farm animal's variants a biome gives it - 0 temperate, 1 warm, 2 cold - and the ids of those in
-    the three registries (which must agree: one table serves the cow, the pig and the chicken). Of a frog the same,
-    of its own registry and by its own tags."""
+def _climates(data, registries: tuple = ("cow_variant", "pig_variant", "chicken_variant"), by_tag: dict = VARIANT_BIOMES) -> dict[str, int]:
+    """The ids of a farm animal's variants, by the climate that gives it one - in the three registries, which must agree: one table
+    serves the cow, the pig and the chicken. Of a frog the same, of its own registry and by its own tags."""
     ids = None
     for registry in registries:
         names = data.entries(registry)
@@ -2301,13 +2300,10 @@ def _climates(data, biome_tags: dict, biome_count: int, registries: tuple = ("co
         if len(names) != 3 or (ids is not None and here != ids):
             die(f"{registry}: its variants are not the three - of a farm animal, in the order of the others' ({names})")
         ids = here
-    climate = [0] * biome_count
-    for which, (short, tag) in enumerate(by_tag.items(), start=1):
-        for biome in biome_tags[tag[1:]]:
-            if climate[biome]:
-                die(f"a biome is in both {list(by_tag.values())}: which variant spawns there is a draw nobody ported")
-            climate[biome] = which
-    return climate, ids
+    warm, cold = (set(gen_tags.tags._members("worldgen/biome", tag.split(":", 1)[1])) for tag in by_tag.values())
+    if warm & cold:
+        die(f"a biome is in both {list(by_tag.values())}: which variant spawns there is a draw nobody ported")
+    return ids
 
 
 def _villagers(version: str, biome_names: list[str], types: dict[str, dict]) -> list[int]:
@@ -2350,6 +2346,72 @@ def _dye_mix(data, colors: list[str]) -> list[list[int]]:
     return mix
 
 
+def _path_states(tags: gen_tags.Tags, of_state: list[dict], by_state: dict[str, list[int]], cols: dict) -> bytes:
+    """path::kState: WalkNodeEvaluator.getPathTypeFromState line for line, for half of what it asks are tags, and a data pack may change
+    those (gen_tags.py); and BlockState.isPathfindable. Both are held against what the jar's own methods answered of every state (gamedata)."""
+    n = len(of_state)
+    ids = {name: i for i, (name, _) in enumerate(PATH_TYPES)}
+    types, open_to = cols["path_type"], cols["pathfindable"]
+
+    def where(asked, value) -> tuple:
+        """A step that asks no tag: `value` of the states of which it holds."""
+        return (None, None, [value if asked(s) else None for s in range(n)])
+
+    def named(*names: str):
+        return lambda s: of_state[s]["name"].split(":", 1)[1] in names
+
+    def is_a(cls: str):
+        return lambda s: cls in of_state[s]["class"]
+
+    tags.table("path::kState", n, of="state")
+    kind = tags.column("path::kState", 0x1F, [
+        where(lambda s: of_state[s]["settings"]["isAir"], ids["OPEN"]),
+        ("block", "trapdoors", ids["TRAPDOOR"]), where(named("lily_pad", "big_dripleaf"), ids["TRAPDOOR"]),
+        where(named("powder_snow"), ids["POWDER_SNOW"]),
+        where(named("cactus", "sweet_berry_bush"), ids["DAMAGING"]),
+        where(named("honey_block"), ids["STICKY_HONEY"]),
+        where(named("cocoa"), ids["COCOA"]),
+        where(named("wither_rose"), ids["DAMAGE_CAUTIOUS"]), ("block", "speleothems", ids["DAMAGE_CAUTIOUS"]),
+        ("fluid", "lava", ids["LAVA"]),
+        *burning(of_state, ids["FIRE"]),
+        # (Open, or of wood - which a hand opens - or of iron: what the jar said of a door, whatever tag it is put in.)
+        (None, None, [types[s] if "DoorBlock" in of_state[s]["class"] else None for s in range(n)]),
+        where(is_a("BaseRailBlock"), ids["RAIL"]),
+        where(is_a("LeavesBlock"), ids["LEAVES"]),
+        ("block", "fences", ids["FENCE"]), ("block", "walls", ids["FENCE"]),
+        where(lambda s: "FenceGateBlock" in of_state[s]["class"] and not gen_tags.has_value(of_state[s], s, "open", "true"), ids["FENCE"]),
+        where(lambda s: "LiquidBlock" not in of_state[s]["class"] and not open_to[s] & 1, ids["BLOCKED"]),
+        ("fluid", "water", ids["WATER"]),
+        (None, None, ids["OPEN"])], by_state)
+    if kind != types:
+        s = next(s for s in range(n) if kind[s] != types[s])
+        die(f"state {s} ({of_state[s]['name']}): {PATH_TYPES[kind[s]][0]} by gen_mobs._path_states, {PATH_TYPES[types[s]][0]} by the jar: read "
+            "WalkNodeEvaluator.getPathTypeFromState again")
+    # LiquidBlock.isPathfindable: "!this.fluid.is(FluidTags.LAVA)", whoever asks. The rest is a tag's to say only of the water: of BlockBehaviour's own
+    # method and of these classes', "state.getFluidState().is(FluidTags.WATER)".
+    by_fluid = (None, "BlockBehaviour", "SlabBlock", "ShelfBlock", "CopperGolemStatueBlock")
+    liquid = [("LiquidBlock" in b["class"]) for b in of_state]
+    asked = [b["hooks"].get("isPathfindable") in by_fluid for b in of_state]
+    if odd := next((s for s in range(n) if asked[s] and bool(open_to[s] & 2) != (by_state["fluid"][s] in set(tags._members("fluid", "water")))), None):
+        die(f"state {odd} ({of_state[odd]['name']}): isPathfindable(WATER) is not \"its fluid is in #water\"")
+    ways = tags.column("path::kState", 0xE0, [
+        ("fluid", "lava", [0 if its else None for its in liquid]),
+        (None, None, [0xE0 if its else None for its in liquid]),
+        ("fluid", "water", [0x40 | open_to[s] << 5 & 0xA0 if asked[s] else None for s in range(n)]),
+        (None, None, [open_to[s] << 5 & (0xA0 if asked[s] else 0xE0) for s in range(n)])], by_state)
+    if odd := next((s for s in range(n) if ways[s] != open_to[s] << 5), None):
+        die(f"state {odd} ({of_state[odd]['name']}): not as pathfindable by gen_mobs._path_states as by the jar")
+    return bytes(a | b for a, b in zip(kind, ways))
+
+
+def burning(of_state: list[dict], value: int) -> list[tuple]:
+    """NodeEvaluator.isBurningBlock, as steps of a column of block states (gen_tags.py): #fire, lava, magma, a campfire that is lit
+    (CampfireBlock.isLitCampfire: of #campfires, by its property), a cauldron of lava."""
+    names = {f"minecraft:{b}" for b in ("lava", "magma_block", "lava_cauldron")}
+    return [("block", "fire", value), (None, None, [value if b["name"] in names else None for b in of_state]),
+            ("block", "campfires", [value if gen_tags.has_value(b, s, "lit", "true") else None for s, b in enumerate(of_state)])]
+
+
 def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict, block_tags: dict, item_tags: dict, cfloat32,
          data, biome_tags: dict, components_of) -> dict:
     """`fluid_tags`, `block_tags`, `item_tags`, `biome_tags`: the tags of fluids, blocks, items and biomes, flattened to
@@ -2376,10 +2438,6 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict
         die("path::kState keeps a path type in five bits")
     if len(cols["path_type"]) != n or len(cols["pathfindable"]) != n:
         die("gamedata states.path_type: not a value a state - run: mcgen.py gamedata")
-    # Where WalkNodeEvaluator asks FluidTags.ENTITY_FLOATABLE the port asks for water (world::holds_water).
-    if set(fluid_tags.get("minecraft:entity_floatable", ())) != set(fluid_tags["minecraft:water"]):
-        die("the fluid tag #entity_floatable is no longer #water: src/ai/walk_nodes.cpp asks world::holds_water for it")
-
     # A section says of itself whether it holds a fluid (Chunk::fluid_sections) and whether it has held anything
     # else of DANGER (danger_sections): water and lava must be fluids for that to be all of it.
     dry = [i for i in range(n) if PATH_TYPES[cols["path_type"][i]][0] in ("WATER", "LAVA") and cols["fluid_state"][i] == 0]
@@ -2394,7 +2452,13 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict
                 f"       read it again (mcgen.py pseudo {cls}), port what changed, then enter {now}")
 
     # ---- per state
-    state_path = bytes(cols["path_type"][i] | cols["pathfindable"][i] << 5 for i in range(n))
+    tags = gen_tags.tags
+    fluid_ids = static_regs["minecraft:fluid"]["entries"]
+    fluid_of = [fluid_ids[f["fluid"]]["protocol_id"] for f in game["fluids"]["states"]]
+    by_state = {"block": cols["block"], "fluid": [fluid_of[f] for f in cols["fluid_state"]]}
+    blocks_of = [game["blocks"][name] for name in block_names]
+    of_state = [blocks_of[b] for b in cols["block"]]
+    state_path = _path_states(tags, of_state, by_state, cols)
     # The top of a state's collision shape, as nobody in particular meets it (WalkNodeEvaluator.getFloorLevel:
     # "shape.isEmpty() ? 0 : shape.max(Axis.Y)" of getCollisionShape(level, pos)). One whose shape is its block
     # entity's is asked of the dimension (kFloorAsk).
@@ -2415,14 +2479,9 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict
         die("path::kFloor is a byte: more heights of collision shapes than it counts")
 
     # ---- what following a path asks of a state: the tags of its block
-    walk = bytearray(n)
-    for bit, tag in enumerate(WALK_TAGS):
-        if f"minecraft:{tag}" not in block_tags:
-            die(f"the block tag #{tag} is gone: MoveControl.tick / PathNavigation.trimPath asked it - read them again")
-        members = set(block_tags[f"minecraft:{tag}"])
-        for i in range(n):
-            if cols["block"][i] in members:
-                walk[i] |= 1 << bit
+    tags.table("path::kWalk", n, of="state")
+    walk = bytes(map(sum, zip(*(tags.column("path::kWalk", 1 << bit, [("block", tag, 1 << bit), (None, None, 0)], by_state)
+                               for bit, tag in enumerate(WALK_TAGS)))))
 
     # ---- maluses, by class and then by entity type
     calls = _malus_calls(version)
@@ -2461,6 +2520,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict
 
     o = [hdr, """
 #include "entities.hpp"
+#include "tag_sets.hpp"
 
 // What a mob's pathfinder reads off a block state and off its own type (tools/mcgen/gen_mobs.py).
 namespace proto::gen::path {
@@ -2529,62 +2589,19 @@ inline constexpr unsigned char kFloor[] = {
     if len(colors) != 16 or [c["id"] for c in game["enums"]["net.minecraft.world.item.DyeColor"]] != list(range(16)):
         die("DyeColor is not sixteen colours by id: a sheep keeps its wool's in four bits")
     biome_names = data.entries("worldgen/biome")
-    climate, climate_ids = _climates(data, biome_tags, len(biome_names))
-    frog_climate, frog_ids = _climates(data, biome_tags, len(biome_names), ("frog_variant",), FROG_BIOMES)
-    frog_of = [frog_ids[("temperate", "warm", "cold")[c]] for c in frog_climate]
+    climate_ids = _climates(data)
+    frog_ids = _climates(data, ("frog_variant",), FROG_BIOMES)
     villager_of = _villagers(version, biome_names, static_regs["minecraft:villager_type"]["entries"])
-    # Where TryFindLandNearLiquid is given FluidTags.FROG_TRIES_TO_FIND_LAND_NEAR - of the fluids water, and not
-    # flowing water - the port asks for a source.
-    if fluid_tags.get("minecraft:frog_tries_to_find_land_near") != [static_regs["minecraft:fluid"]["entries"]["minecraft:water"]["protocol_id"]]:
-        die("the fluid tag #frog_tries_to_find_land_near is not minecraft:water alone: server/mobs/behaviors_water.cpp asks "
-            "world::holds_water_source for it")
-    # ...and where TryFindLiquidGoal and TryFindLiquid are given a dolphin's and an axolotl's (goals_water.cpp, behaviors_water.cpp).
-    for tag in ("dolphin_tries_to_find", "axolotl_tries_to_find"):
-        if fluid_tags.get(f"minecraft:{tag}") != fluid_tags["minecraft:frog_tries_to_find_land_near"]:
-            die(f"the fluid tag #{tag} is not minecraft:water alone: TryFindLiquidGoal and TryFindLiquid ask world::holds_water_source for it")
     dye_mix = _dye_mix(data, colors)
-    if "minecraft:edible_for_sheep" not in block_tags:
-        die("the block tag #edible_for_sheep is gone: EatBlockGoal asked it - read it again")
-    edible = sorted(block_tags["minecraft:edible_for_sheep"])
-    # Strider.tick asks #strider_warm_blocks of the block it is in and of the one it is on; the port asks for lava (strider_before).
-    if list(block_tags.get("minecraft:strider_warm_blocks", ())) != [block_ids["minecraft:lava"]["protocol_id"]]:
-        die("the block tag #strider_warm_blocks is no longer lava alone: server/mobs/mob_strider.cpp asks world::holds_lava for it")
-    holdable = sorted(block_tags["minecraft:enderman_holdable"])
-    no_teleport = sorted(block_tags["minecraft:enderman_does_not_teleport_to"])
-    shulker_no_teleport = sorted(block_tags["minecraft:shulker_does_not_teleport_to"])
-    repellents = sorted(block_tags.get("minecraft:hoglin_repellents") or die("the block tag #hoglin_repellents is gone (HoglinSpecificSensor)"))
-    diggable = sorted(block_tags.get("minecraft:sniffer_diggable_block") or die("the block tag #sniffer_diggable_block is gone"))
-    cures = sorted(block_tags.get("minecraft:speeds_up_zombie_villager_curing")
-                   or die("the block tag #speeds_up_zombie_villager_curing is gone (ZombieVillager.getConversionProgress)"))
-    snaps_horn = sorted(block_tags.get("minecraft:snaps_goat_horn")
-                        or die("the block tag #snaps_goat_horn is gone: RamTarget.hasRammedHornBreakingBlock asked it"))
-    # EnderDragon.checkWalls: what it flies through, and what it cannot take away.
-    dragon_transparent, dragon_immune = (sorted(block_tags.get(f"minecraft:{tag}") or die(f"the block tag #{tag} is gone: EnderDragon.checkWalls asked it"))
-                                         for tag in ("dragon_transparent", "dragon_immune"))
-    # Goat.createHorn draws one of a tag's instruments (Registry.getRandomElementOf): their order is the tag's.
-    instruments = {name: i for i, name in enumerate(data.entries("instrument"))}
-    horns = [gen_mining.flatten_ordered(data.tags("instrument"), instruments, f"#minecraft:{tag}", "gen_mobs, Goat.createHorn")
-             for tag in ("regular_goat_horns", "screaming_goat_horns")]
-    if not all(horns):
-        die("a tag of goat horns is empty: Goat.createHorn makes a horn of no instrument then - mob_goat.cpp draws of one that is not")
-    disguise = sorted(item_tags.get("minecraft:gaze_disguise_equipment") or die("the item tag #gaze_disguise_equipment is gone"))
-    unlockable = data.tags("entity_type").get("minecraft:cannot_be_age_locked")
-    if not unlockable or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in unlockable):
-        die(f"the entity type tag #cannot_be_age_locked is {unlockable}: gone, or with a tag or a type that is none in it")
-    unlockable = sorted(entity_ids[v.split(":", 1)[1]] for v in unlockable)
     sets_of: dict[str, tuple] = {}      # a registry of sound variants -> (its rows, the classic one's id, a set for the young)
-    items: list[int] = []
-    foods: dict[str, tuple] = {}
 
-    def item_list(what: str, who: str) -> tuple[int, int]:
-        """An item ("carrot_on_a_stick") or an item tag ("#cow_food") as a run of gen::mobs::kItems."""
-        if what not in foods:
-            members = item_tags.get("minecraft:" + what[1:]) if what.startswith("#") else [item_ids.get("minecraft:" + what)]
-            if not members or None in members:
-                die(f"{who}: {what} is no item or item tag")
-            foods[what] = (len(items), len(members))
-            items.extend(members)
-        return foods[what]
+    def item_list(what: str, who: str) -> str:
+        """An item ("carrot_on_a_stick") or an item tag ("#cow_food") as a gen::mobs::Items."""
+        if what.startswith("#"):
+            return f"{{{tags.ref('item', what[1:])}.row}}"
+        if "minecraft:" + what not in item_ids:
+            die(f"{who}: {what} is no item")
+        return f"{{kOneItem | {item_ids['minecraft:' + what]}}}"
 
     # The entity types of a class, by id: whom a goal that names a class is after, avoids, or calls.
     chains = {t["name"].split(":", 1)[1]: t["class"] for t in game["entities"]["types"]}
@@ -2633,38 +2650,6 @@ inline constexpr unsigned char kFloor[] = {
     zombies = sorted(entity_ids[n] for n in of_class("Zombie", "Zombie.killedEntity"))
     tamables = sorted(entity_ids[n] for n in of_class("TamableAnimal", "TamableAnimal"))
     illagers = sorted(entity_ids[n] for n in of_class("AbstractIllager", "AbstractIllager.considersEntityAsAlly"))
-    if illagers != sorted(entity_ids[n] for n in tagged_types("illager_friends", "AbstractIllager.considersEntityAsAlly")):
-        die("the entity type tag #illager_friends is not the types of class AbstractIllager any more: Game::can_target asks "
-            "only of an illager whether the other is its friend, where friends that are none would ask it of them too")
-    # Whom an item that says so fits (Equippable.canBeEquippedBy: allowed_entities), of the ones that do not fit
-    # everybody: a saddle, a harness, the armour of animals. (The rest of the component is world::ItemInfo's.)
-    wearers: list[tuple] = []
-    for name in item_ids:
-        equippable = components_of(name).get("minecraft:equippable")
-        if equippable is None:
-            continue
-        if not equippable.get("dispensable", True):
-            die(f"{name}: a dispenser puts it on nobody (EQUIPPABLE.dispensable) - item::dispensable says yes of every item's own")
-        allowed = equippable.get("allowed_entities")
-        if allowed is None:
-            continue
-        fits: list[str] = []
-        for v in [allowed] if isinstance(allowed, str) else allowed:
-            fits += tagged_types(v[1:].split(":", 1)[1], name) if v.startswith("#") else [v.split(":", 1)[1]]
-        wearers.append((item_ids[name], *type_list(sorted(set(fits))), name.split(":", 1)[1]))
-    if not any(name == "saddle" for *_, name in wearers):
-        die("no saddle among the items that say whom they fit: read Equippable.canBeEquippedBy again")
-    wearers.sort()
-    # What a class makes of an item it finds (server/mobs/pickup.cpp): the tag an AbstractSkeleton would rather hold
-    # (getPreferredWeaponType), the one it leaves lie (wantsToPickUp) and the one a WitherSkeleton does (canHoldItem) - and the
-    # one a young zombie does that rides (Zombie.canHoldItem).
-    picks = {}
-    for tag in ("skeleton_preferred_weapons", "spears", "wither_skeleton_disliked_weapons", "eggs"):
-        if not item_tags.get("minecraft:" + tag):
-            die(f"the item tag #{tag} is gone: a mob asked it of what it picks up - read AbstractSkeleton, WitherSkeleton and "
-                "Zombie again")
-        picks[tag] = ", ".join(str(i) for i in sorted(item_tags["minecraft:" + tag]))
-
     # SuspiciousEffectHolder.tryGet(item): the block an item is of, if that is one - a FlowerBlock (no item is one by itself) - and
     # what a stew of it does. Each has one effect (FlowerBlock.makeEffectList).
     stew_flowers = []
@@ -2680,21 +2665,6 @@ inline constexpr unsigned char kFloor[] = {
     stew_effect_ids = static_regs["minecraft:mob_effect"]["entries"]
     stew_flowers = [(i, stew_effect_ids[e]["protocol_id"], d, n) for i, e, d, n in sorted(stew_flowers)]
 
-    # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one
-    # (Game::frog_eats).
-    frog_eats = sorted(entity_ids[name] for name in tagged_types("frog_food", "a frog"))
-
-    burns = data.tags("entity_type").get("minecraft:burn_in_daylight")
-    if not burns or any(not isinstance(v, str) or v.startswith("#") for v in burns):
-        die(f"the entity type tag #burn_in_daylight is {burns}: gone, or with a tag in it (Mob.aiStep asks it: burnUndead)")
-    burns = {v.split(":", 1)[1] for v in burns}
-    igniters = item_tags.get("minecraft:creeper_igniters")
-    if not igniters:
-        die("the item tag #creeper_igniters is gone: Creeper.mobInteract asked it - read it again")
-    calm = data.tags("entity_type").get("minecraft:no_anger_from_wind_charge")
-    if not calm or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in calm):
-        die(f"the entity type tag #no_anger_from_wind_charge is {calm}: gone, or with a tag in it (resolveMobResponsibleForDamage)")
-    calm = sorted(entity_ids[v.split(":", 1)[1]] for v in calm)
     # EnvironmentAttributes.MONSTERS_BURN: false where a dimension says nothing, and the day's timeline says "or
     # true" for a part of it - from one keyframe to the other, round the end of the day.
     day = json.loads(data.zip.read("data/minecraft/timeline/day.json"))
@@ -2737,7 +2707,7 @@ inline constexpr unsigned char kFloor[] = {
         bits = (1 if kind.get("every_tick") else 0) | (2 if "left_out" in kind else 0) | (4 if kind.get("kept") else 0)
         f = [0.0, 0.0, 0.0]
         speed = speed2 = 0.0
-        item_first = item_count = type_first = type_count = n = 0
+        items_of, type_first, type_count, n = "kNoItems", 0, 0, 0
         opts = []
         base = cls if "left_out" in kind else next(iter(kind["digest"])).rsplit(".", 1)[-1]
         melee = "MeleeAttackGoal" in kind.get("digest", {})
@@ -2758,8 +2728,9 @@ inline constexpr unsigned char kFloor[] = {
         if cls == "MoveBackToVillageGoal":
             f[0] = float(bool(params["check_no_action"]))     # MoveBackToVillageGoal(mob, speedModifier, checkNoActionTime)
         if cls == "OfferFlowerGoal":
-            # getNearestEntity(EntityTypeTags.CANDIDATE_FOR_IRON_GOLEM_GIFT, ...): the types of the tag it asks.
-            type_first, type_count = type_list(tagged_types(params["tag"], t["name"]))
+            # getNearestEntity(EntityTypeTags.CANDIDATE_FOR_IRON_GOLEM_GIFT, ...): gen::mobs::copper_golem::kCandidates, whatever its row says.
+            if params["tag"] != "candidate_for_iron_golem_gift":
+                die(f"{t['name']}: an OfferFlowerGoal of #{params['tag']}")
         if cls == "LookAtPlayerGoal":
             # LookAtPlayerGoal(mob, lookAtType, lookDistance, probability = 0.02f, onlyHorizontal = false)
             f[0], f[1], f[2] = params["distance"], params.get("probability", 0.02), float(bool(params.get("horizontal")))
@@ -2775,7 +2746,7 @@ inline constexpr unsigned char kFloor[] = {
             # WaterAvoidingRandomStrollGoal(mob, speedModifier, probability): PROBABILITY, 0.001f, where it is given none.
             f[0] = params.get("probability", 0.001)
         if cls == "TemptGoal":
-            item_first, item_count = item_list(params["items"], t["name"])
+            items_of = item_list(params["items"], t["name"])
         if cls == "PanicGoal":
             # PanicGoal(mob, speedModifier, panicCausingDamageTypes): a polar bear's lambda - "bear.isBaby() ?
             # PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES" - is f[0] 1; the tag it is given else, PANIC_CAUSES, is 0.
@@ -2873,7 +2844,7 @@ inline constexpr unsigned char kFloor[] = {
             elif field == "types":      # a class, or the types themselves
                 type_first, type_count = type_list(of_class(value, t["name"]) if isinstance(value, str) else list(value))
             elif field == "items":
-                item_first, item_count = item_list(value, t["name"])
+                items_of = item_list(value, t["name"])
             else:
                 die(f"gen_mobs.GOALS[{its!r}].fields: a row has no {field!r}")
         select = 0
@@ -2884,7 +2855,7 @@ inline constexpr unsigned char kFloor[] = {
             else:
                 opts.append(word)
         return (f"    {{kGoal{goal_id(its)}, {prio}, {flag_bits}, {bits}, {{{', '.join(cfloat32(v) for v in f)}}}, "
-                f"{float(speed)!r}, {float(speed2)!r}, {item_first}, {item_count}, {type_first}, {type_count}, {n}, "
+                f"{float(speed)!r}, {float(speed2)!r}, {items_of}, {type_first}, {type_count}, {n}, "
                 f"{' | '.join(opts) or '0'}, {select}, \"{goal_told(its)}\"}},  // {short}{'' if goal_told(its) else ': ' + its}\n")
 
     def fields_of(v: str, cls: str) -> str:
@@ -2899,8 +2870,7 @@ inline constexpr unsigned char kFloor[] = {
         json.loads(data.zip.read("data/minecraft/timeline/villager_schedule.json")),
         [key for n in data.names if n.endswith(".json") and n.startswith(("data/minecraft/dimension_type/", "data/minecraft/worldgen/biome/"))
          for key in json.loads(data.zip.read(n)).get("attributes", {})],
-        sorted(block_tags.get("minecraft:mob_interactable_doors")
-               or die("the block tag #mob_interactable_doors is gone: InteractWithDoor asked it")))
+        tags.named("kMobInteractableDoors", "block", "mob_interactable_doors", "InteractWithDoor."))
     for cls in brain_of:
         if cls not in PORTED_MOBS or "makeBrain" not in PORTED_MOBS[cls]["declares"]:
             die(f"gen_brains.BRAINS[{cls}]: no class of gen_mobs.PORTED_MOBS that declares makeBrain (and no `variant_of`)")
@@ -2975,7 +2945,7 @@ inline constexpr unsigned char kFloor[] = {
                 if facts["sounds"] != "cow_sound_variant":
                     die(f"{t['name']} sounds like the classic one of {facts['sounds']}: Game::sound_set knows that of a mooshroom alone")
                 sounds = "kSoundsClassicCow"
-        food = item_list(facts["food"], t["name"]) if facts["food"] and facts["food"] != "nothing" else (0, 0)
+        food = item_list(facts["food"], t["name"]) if facts["food"] and facts["food"] != "nothing" else "kNoItems"
         if facts["offspring"] and facts["offspring"] != "nothing" and facts["offspring"] not in entity_ids:
             die(f"{t['name']}: its offspring, {facts['offspring']}, is no entity type")
         # (A class whose canBeABaby says no has no BABY_DIMENSIONS: a frog.)
@@ -3018,13 +2988,13 @@ inline constexpr unsigned char kFloor[] = {
         mobs_out.append(
             f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, {late_of['goal']}, {late_of['target']}, "
             f"kNav{''.join(p.capitalize() for p in nav.split('_'))}, kFall{facts['fall'].capitalize()}, "
-            f"{'true' if short in burns else 'false'}, {'true' if facts['water_sensitive'] else 'false'}, {facts['max_head_x']}, "
+            f"{'true' if facts['water_sensitive'] else 'false'}, {facts['max_head_x']}, "
             f"{facts['max_head_y']}, {facts['head_rot_speed']}, {facts['interval']}, "
             f"{ambient_id if ambient_id is not None else 'kNoSound'}, {cfloat32(facts['volume'])}, "
             f"kWalkValue{facts['walk_value'].capitalize()}, {'true' if facts['stays'] else 'false'}, "
             f"{'true' if t['allowed_in_peaceful'] else 'false'}, {category['despawnDistance']}, {category['noDespawnDistance']}, "
             f"{'true' if in_part else 'false'},\n     "
-            + (" | ".join(f"kClass{c}" for c in reversed(own)) if len(own) > 1 else f"kClass{own[0]}") + f", {food[0]}, {food[1]}, "
+            + (" | ".join(f"kClass{c}" for c in reversed(own)) if len(own) > 1 else f"kClass{own[0]}") + f", {food}, "
             f"{entity_ids[facts['offspring']] if facts['offspring'] not in (None, 'nothing') else 'kNoOffspring'}, "
             f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_default}, "
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
@@ -3064,24 +3034,33 @@ inline constexpr unsigned short kOptLongMemory = 4096;     // NearestAttackableT
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an
 // AvoidEntityGoal the one it walks with, and `speed2` the one it runs with; of a LongDistancePatrolGoal `speed2` a leader's). `f`: its floats - the distance it
 // looks over (LookAtPlayerGoal), keeps away over (AvoidEntityGoal) or shoots over (RangedBowAttackGoal), how high
-// it leaps (LeapAtTargetGoal). `items`: what a TemptGoal follows, kItems[items .. items + item_count). `types`:
+// it leaps (LeapAtTargetGoal). `items`: what a TemptGoal follows. `types`:
 // kTypes[types .. types + type_count), the entity types of the class it is after (NearestAttackableTargetGoal),
 // keeps away from (AvoidEntityGoal), calls to its side (HurtByTargetGoal) or looks at (a LookAtPlayerGoal of no player). `n`: how
 // seldom it looks for a target (randomInterval) or strolls (RandomStrollGoal.interval), the ticks between two shots (attackIntervalMin) - or, of a BreakDoorGoal, the difficulties
 // it breaks a door on, a bit each by Difficulty's id (`f`: the ticks that takes).
 #define MOBS_SELECTORS(X) """ + " ".join(f"X({w[len('kSelect'):]})" for w in named_selectors) + """
+// What a mob is fed or lured with: the items of a tag (a row of tag::item::kSets), one item (kOneItem | its id), or nothing.
+struct Items {
+    unsigned short what;
+};
+inline constexpr unsigned short kOneItem = 0x8000;
+inline constexpr Items kNoItems{0xFFFF};
+inline bool wants(Items items, unsigned item) {
+    if (items.what & kOneItem) return items.what == (kOneItem | item);
+    return tag::has(tag::Item{items.what}, item);
+}
 struct GoalRow {
     unsigned char kind, priority, flags, bits;
     float f[3];
     double speed, speed2;
-    unsigned short items, item_count;
+    Items items;
     unsigned short types, type_count;
     unsigned short n;
     unsigned short opts;  // kOpt*, kSelect*
     unsigned char select;  // whom else it takes nobody but: kSelectFn<word> of MOBS_SELECTORS, from one on; 0: nobody asks
     const char* name;  // the class's simple name: what an operator is told (goal_selectors) - of an anonymous class, nothing
 };
-inline constexpr unsigned short kItems[] = {""" + ", ".join(str(i) for i in items) + """};
 inline constexpr unsigned short kTypes[] = {""" + ", ".join(str(i) for i in type_ids) + """};
 inline constexpr GoalRow kRows[] = {
 """ + "".join(rows_out) + """};
@@ -3158,43 +3137,32 @@ inline constexpr unsigned char kSoundsNone = 0, kSoundsClassicCow = 1""" + "".jo
               f", kSounds{name} = {i}" for i, name in enumerate(SOUND_TABLES.values(), 2)) + """;
 inline constexpr unsigned short kNoOffspring = 0xFFFF;
 inline constexpr unsigned char kNoArrowEffect = 0xFF;
-// BlockTags.EDIBLE_FOR_SHEEP: the blocks an EatBlockGoal eats where its mob stands in one (by block id).
-inline constexpr unsigned short kEdibleForSheep[] = {""" + ", ".join(str(b) for b in edible) + """};
-// BlockTags.ENDERMAN_HOLDABLE: the blocks an enderman takes up (Enderman.EndermanTakeBlockGoal), and
-// ENDERMAN_DOES_NOT_TELEPORT_TO: what it does not come to stand on or in (Enderman.teleport) - by block id, sorted.
-inline constexpr unsigned short kEndermanHoldable[] = {""" + ", ".join(str(b) for b in holdable) + """};
-inline constexpr unsigned short kEndermanDoesNotTeleportTo[] = {""" + ", ".join(str(b) for b in no_teleport) + """};
-// #shulker_does_not_teleport_to: the blocks a shulker does not go to sit on (Shulker.teleportSomewhere).
-inline constexpr unsigned short kShulkerDoesNotTeleportTo[] = {""" + ", ".join(str(b) for b in shulker_no_teleport) + """};
-// BlockTags.HOGLIN_REPELLENTS: what a hoglin keeps away from, and is passive for (HoglinSpecificSensor).
-inline constexpr unsigned short kHoglinRepellents[] = {""" + ", ".join(str(b) for b in repellents) + """};
-// BlockTags.SNIFFER_DIGGABLE_BLOCK: what a sniffer digs in (Sniffer.canDig) - by block id, sorted.
-inline constexpr unsigned short kSnifferDiggable[] = {""" + ", ".join(str(b) for b in diggable) + """};
-// The types that are a Zombie: by whom a villager that is killed becomes a zombie villager
-// (Zombie.killedEntity) - and BlockTags.SPEEDS_UP_ZOMBIE_VILLAGER_CURING, what one that is becoming a villager again likes to have
-// about it (ZombieVillager.getConversionProgress), by block id. Both sorted.
+// ---- what is asked of a tag
+""" + "".join(tags.named(name, kind, tag, why) for name, kind, tag, why in (
+        ("kEdibleForSheep", "block", "edible_for_sheep", "An EatBlockGoal eats it where its mob stands in one."),
+        ("kEndermanHoldable", "block", "enderman_holdable", "Enderman.EndermanTakeBlockGoal: it takes it up,"),
+        ("kEndermanDoesNotTeleportTo", "block", "enderman_does_not_teleport_to", "...and does not come to stand on or in it (Enderman.teleport)."),
+        ("kShulkerDoesNotTeleportTo", "block", "shulker_does_not_teleport_to", "Shulker.teleportSomewhere: it does not go to sit on it."),
+        ("kHoglinRepellents", "block", "hoglin_repellents", "HoglinSpecificSensor: a hoglin keeps away from it, and is passive for it."),
+        ("kSnifferDiggable", "block", "sniffer_diggable_block", "Sniffer.canDig."),
+        ("kStriderWarm", "block", "strider_warm_blocks", "Strider.tick: in or on it a strider is warm."),
+        ("kCuresZombieVillager", "block", "speeds_up_zombie_villager_curing", "ZombieVillager.getConversionProgress: what one that is becoming a villager again likes to have about it."),
+        ("kSnapsGoatHorn", "block", "snaps_goat_horn", "RamTarget.hasRammedHornBreakingBlock: a goat that runs into it breaks a horn off."),
+        ("kDragonTransparent", "block", "dragon_transparent", "EnderDragon.checkWalls: it flies through this as through air,"),
+        ("kDragonImmune", "block", "dragon_immune", "...and this stops it."),
+        ("kGazeDisguise", "item", "gaze_disguise_equipment", "On a player's head, an enderman is not stared at (LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM)."),
+        ("kCreeperIgniters", "item", "creeper_igniters", "Creeper.mobInteract: a hand lights a creeper with it."),
+        ("kSkeletonPreferredWeapons", "item", "skeleton_preferred_weapons", "Of what lies by a mob (server/mobs/pickup.cpp): AbstractSkeleton.getPreferredWeaponType,"),
+        ("kSpears", "item", "spears", "...what its wantsToPickUp leaves lie,"),
+        ("kWitherSkeletonDislikedWeapons", "item", "wither_skeleton_disliked_weapons", "...what WitherSkeleton.canHoldItem does,"),
+        ("kEggs", "item", "eggs", "...and Zombie.canHoldItem of a young one that rides."),
+        ("kBurnInDaylight", "entity_type", "burn_in_daylight", "Mob.aiStep: the sun sets it alight (burnUndead)."),
+        ("kNoAngerFromWindCharge", "entity_type", "no_anger_from_wind_charge", "LivingEntity.resolveMobResponsibleForDamage: a charge of wind does not turn it on who shot it."),
+        ("kIllagerFriends", "entity_type", "illager_friends", "AbstractIllager.considersEntityAsAlly: an illager takes it for its ally."),
+        ("kCannotBeAgeLocked", "entity_type", "cannot_be_age_locked", "AgeableMob.canUseGoldenDandelion: a golden dandelion does nothing to it."),
+        ("kFrogEats", "entity_type", "frog_food", "Frog.canEat: a frog catches it with its tongue (a cube of size one: Game::frog_eats)."))) + """
+// The types that are a Zombie: by whom a villager that is killed becomes a zombie villager (Zombie.killedEntity).
 inline constexpr unsigned short kZombies[] = {""" + ", ".join(str(t) for t in zombies) + """};
-inline constexpr unsigned short kCuresZombieVillager[] = {""" + ", ".join(str(b) for b in cures) + """};
-// BlockTags.SNAPS_GOAT_HORN: the blocks a goat that runs into one breaks a horn off on (RamTarget.hasRammedHornBreakingBlock),
-// and InstrumentTags.REGULAR_GOAT_HORNS, SCREAMING_GOAT_HORNS: what the horn is an instrument of (Goat.createHorn), by
-// minecraft:instrument's id, in the tag's order - it is drawn from.
-inline constexpr unsigned short kSnapsGoatHorn[] = {""" + ", ".join(str(b) for b in snaps_horn) + """};
-// EnderDragon.checkWalls: #dragon_transparent, which it flies through as through air, and #dragon_immune, which stops it.
-inline constexpr unsigned short kDragonTransparent[] = {""" + ", ".join(str(b) for b in dragon_transparent) + """};
-inline constexpr unsigned short kDragonImmune[] = {""" + ", ".join(str(b) for b in dragon_immune) + """};
-inline constexpr unsigned char kRegularGoatHorns[] = {""" + ", ".join(str(i) for i in horns[0]) + """};
-inline constexpr unsigned char kScreamingGoatHorns[] = {""" + ", ".join(str(i) for i in horns[1]) + """};
-// ItemTags.GAZE_DISGUISE_EQUIPMENT: on a player's head, an enderman is not stared at (LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM).
-inline constexpr unsigned short kGazeDisguise[] = {""" + ", ".join(str(i) for i in disguise) + """};
-// ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).
-inline constexpr unsigned short kCreeperIgniters[] = {""" + ", ".join(str(i) for i in sorted(igniters)) + """};
-// What a mob makes of an item that lies by it (server/mobs/pickup.cpp), by item id, sorted: ItemTags.
-// SKELETON_PREFERRED_WEAPONS (AbstractSkeleton.getPreferredWeaponType), SPEARS (what its wantsToPickUp leaves lie) and
-// WITHER_SKELETON_DISLIKED_WEAPONS (what WitherSkeleton.canHoldItem does), EGGS (what Zombie.canHoldItem does of a young one that rides).
-inline constexpr unsigned short kSkeletonPreferredWeapons[] = {""" + picks["skeleton_preferred_weapons"] + """};
-inline constexpr unsigned short kSpears[] = {""" + picks["spears"] + """};
-inline constexpr unsigned short kWitherSkeletonDislikedWeapons[] = {""" + picks["wither_skeleton_disliked_weapons"] + """};
-inline constexpr unsigned short kEggs[] = {""" + picks["eggs"] + """};
 // SuspiciousEffectHolder.tryGet: the flowers a brown mooshroom is fed, by item id, and what the stew it gives then does
 // (SuspiciousStewEffects.Entry: a mob_effect, and for how many ticks).
 struct StewFlower {
@@ -3204,22 +3172,10 @@ struct StewFlower {
 };
 inline constexpr StewFlower kStewFlowers[] = {
 """ + "".join(f"    {{{item}, {effect}, {ticks}}},  // {name}\n" for item, effect, ticks, name in stew_flowers) + """};
-// Equippable.canBeEquippedBy of the items that say whom they fit (world::item_flag::kEquipRestricted; every other fits
-// everybody): the entity types kTypes[first .. first + count), by item id.
-struct Wearers {
-    unsigned short item, first;
-    unsigned char count;
-};
-inline constexpr Wearers kWearers[] = {
-""" + "".join(f"    {{{item}, {first}, {count}}},  // {name}\n" for item, first, count, name in wearers) + """};
-// EntityTypeTags.NO_ANGER_FROM_WIND_CHARGE: whom a charge of wind does not turn on who shot it
-// (LivingEntity.resolveMobResponsibleForDamage).
-inline constexpr unsigned short kNoAngerFromWindCharge[] = {""" + ", ".join(str(t) for t in calm) + """};
 // The entity types whose class implements Enemy and is no Creeper, by id, sorted: what an iron golem that pushes one
 // may take for its target (IronGolem.doPush).
 inline constexpr unsigned short kGolemPushes[] = {""" + ", ".join(str(t) for t in golem_pushes) + """};
-// The entity types of class Raider: whose hits a raider's HurtByTargetGoal lets be. And EntityTypeTags.ILLAGER_FRIENDS, which
-// are those of class AbstractIllager: whom an illager takes for its ally (AbstractIllager.considersEntityAsAlly).
+// The entity types of class Raider: whose hits a raider's HurtByTargetGoal lets be. And those of class AbstractIllager.
 inline constexpr unsigned short kRaiders[] = {""" + ", ".join(str(t) for t in raiders) + """};
 inline constexpr unsigned short kIllagers[] = {""" + ", ".join(str(t) for t in illagers) + """};
 // "extends TamableAnimal": who may be tame (entity::is_tamable says the same of a type).
@@ -3230,25 +3186,23 @@ inline constexpr int kBurnFrom = """ + str(burn_from) + """, kBurnUntil = """ + 
 // EnvironmentAttributes.SNOW_GOLEM_MELTS of a biome: where it says yes, by worldgen/biome's id (the dimension's own
 // is dimension::Type::snow_golem_melts, which a biome overrides; none says no).
 inline constexpr unsigned short kSnowGolemMeltsBiomes[] = {""" + ", ".join(str(b) for b in melt_biomes) + """};
-// EntityTypeTags.CANNOT_BE_AGE_LOCKED: the types a golden dandelion does nothing to (AgeableMob.canUseGoldenDandelion).
-inline constexpr unsigned short kCannotBeAgeLocked[] = {""" + ", ".join(str(t) for t in unlockable) + """};
 // Which registry a type's model variant is of (Cow.DATA_VARIANT_ID ...): the three hold a cold, a temperate and a
-// warm one, under the same ids - what a biome gives an animal that spawns in it is kClimate, by worldgen/biome's id
+// warm one, under the same ids - what a biome gives an animal that spawns in it is climate_of
 // (VariantUtils.selectVariantToSpawn over their spawn_conditions; SheepColorSpawnRules asks the same two tags).
 inline constexpr unsigned char kVariantsNone = 0, kVariantsCow = 1, kVariantsPig = 2, kVariantsChicken = 3;
-inline constexpr unsigned char kVariantsFrog = 4;  // (a registry of the same three; by its own tags: kFrogVariantOf)
+inline constexpr unsigned char kVariantsFrog = 4;  // (a registry of the same three; by its own tags: frog_of)
 inline constexpr unsigned char kTemperate = 0, kWarm = 1, kCold = 2;
 inline constexpr unsigned char kVariantOf[3] = {""" + ", ".join(str(climate_ids[k]) for k in ("temperate", "warm", "cold")) + """};  // by climate
-inline constexpr unsigned char kClimate[""" + str(len(climate)) + """] = {
-""" + "".join("    " + ", ".join(str(c) for c in climate[i:i + 32]) + ",\n" for i in range(0, len(climate), 32)) + """};
-// The variant a frog that spawns in a biome is of - an id of minecraft:frog_variant, by worldgen/biome's.
-inline constexpr unsigned char kFrogVariantOf[""" + str(len(frog_of)) + """] = {
-""" + "".join("    " + ", ".join(str(c) for c in frog_of[i:i + 32]) + ",\n" for i in range(0, len(frog_of), 32)) + """};
+""" + tags.named("kWarmBiomes", "worldgen/biome", "spawns_warm_variant_farm_animals") + tags.named("kColdBiomes", "worldgen/biome", "spawns_cold_variant_farm_animals") + """inline unsigned climate_of(unsigned biome) {
+    return tag::has(kWarmBiomes, biome) ? kWarm : tag::has(kColdBiomes, biome) ? kCold : kTemperate;
+}
+// The variant a frog that spawns in a biome is of - an id of minecraft:frog_variant.
+""" + tags.named("kWarmForFrogs", "worldgen/biome", "spawns_warm_variant_frogs") + tags.named("kColdForFrogs", "worldgen/biome", "spawns_cold_variant_frogs") + """inline unsigned frog_of(unsigned biome) {
+    return tag::has(kWarmForFrogs, biome) ? """ + str(frog_ids["warm"]) + """ : tag::has(kColdForFrogs, biome) ? """ + str(frog_ids["cold"]) + " : " + str(frog_ids["temperate"]) + """;
+}
 // The kind a villager is of that a biome has (VillagerType.byBiome) - an id of minecraft:villager_type, by worldgen/biome's.
 inline constexpr unsigned char kVillagerOf[""" + str(len(villager_of)) + """] = {
 """ + "".join("    " + ", ".join(str(c) for c in villager_of[i:i + 32]) + ",\n" for i in range(0, len(villager_of), 32)) + """};
-// EntityTypeTags.FROG_FOOD: whom a frog catches with its tongue (Frog.canEat), by entity type id, sorted.
-inline constexpr unsigned short kFrogEats[] = {""" + ", ".join(str(t) for t in frog_eats) + """};
 // DyeColor.getMixedColor, of what the recipes say: the colour two dyes make in a crafting grid, by the two
 // colours' ids; kNoMix where no recipe takes the two (then it is one of them, by a draw).
 inline constexpr unsigned char kNoMix = 0xFF;
@@ -3279,7 +3233,6 @@ struct Mob {
     unsigned char late_targets;              // ...and the last of its targets (Mind::absent_targets)
     unsigned char nav;                       // kNav*: its PathNavigation
     unsigned char fall;                      // kFall*: Mob.getMaxFallDistance, or its class's
-    bool burns;                              // #burn_in_daylight: Mob.aiStep sets it alight under the sun (burnUndead)
     bool water_sensitive;                    // isSensitiveToWater: water and rain hurt it (the tail of LivingEntity.aiStep)
     unsigned char max_head_x, max_head_y, head_rot_speed;  // getMaxHeadXRot, getMaxHeadYRot, getHeadRotSpeed
     unsigned short ambient_interval;         // getAmbientSoundInterval
@@ -3291,7 +3244,7 @@ struct Mob {
     int despawn_distance, no_despawn_distance;  // its MobCategory's
     bool in_part;                            // a goal or a method of its classes is left out (gen_mobs.PORTED_MOBS)
     ClassMask classes;                       // kClass*: the ported classes of its chain
-    unsigned short food, food_count;         // Animal.isFood: kItems[food .. food + food_count)
+    Items food;                              // Animal.isFood
     unsigned short offspring;                // getBreedOffspring: the entity type of its young; kNoOffspring
     float baby[3];                           // its BABY_DIMENSIONS: width, height, eye height
     // Its sounds by sound variant: kSounds*, whose table has them at [variant * (young_sounds ? 2 : 1) + (young_sounds && it is

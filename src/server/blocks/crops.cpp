@@ -221,7 +221,10 @@ void Game::tick_stem(BlockState state, BlockPos pos) {
                                           world::kWest};  // Direction.Plane.HORIZONTAL
     const u32 dir = kHorizontal[random_int(4)];
     const BlockPos to{pos.x + world::kStepX[dir], pos.y, pos.z + world::kStepZ[dir]};
-    if (!world::is_air(state_for_client(to)) || !(st::kGrow[state_for_client({to.x, to.y - 1, to.z})] & st::kSupportsStemFruit))
+    if (!world::is_air(state_for_client(to)) ||
+        !world::is(state_for_client({to.x, to.y - 1, to.z}), info.alt[0] == gen::block::kPumpkin
+                                                                 ? world::tag::block::kSupportsPumpkinStemFruit
+                                                                 : world::tag::block::kSupportsMelonStemFruit))
         return;
     set_block(to, info.alt[0]);
     set_block(pos, static_cast<BlockState>(info.alt[1] + (dir - world::kNorth)));  // `facing`: north, south, west, east

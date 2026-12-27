@@ -78,10 +78,13 @@ class InForce {
     // Whether these are another's rows than those that are there.
     bool changes(const std::shared_ptr<const base::LiveRows>& rows) const { return rows != rows_; }
     void put(std::shared_ptr<const base::LiveRows> rows);
+    // The first that was put is the start's: what is generated goes by it for good (world::start_tables).
+    void started();
 
   private:
     std::shared_ptr<const base::LiveRows> rows_;  // null: the program's own, but for what was made once
     base::LiveTables tables_;
+    bool started_ = false, kept_ = false;
 };
 
 }  // namespace packs

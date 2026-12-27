@@ -192,7 +192,7 @@ And 178 are mentioned in our C++, some only in a comment. By their names tags ar
 | Behind | Used by | Whole then | By downloads |
 |---|---|---|---|
 | `packs` + `loot`: functions, loot, predicates, modifiers, numbers | 88 | 15 | 30 % |
-| P1 tags | 75 | 27 | 32 % |
+| P1 tags (built) | 75 | 27 | 32 % |
 | P3 advancements | 37 | 37 | 37 % |
 | W1 + W2 structures and templates | 41 | 57 | 51 % |
 | P2 recipes | 18 | 63 | 52 % |
@@ -325,30 +325,19 @@ the rows by the oracle of P5 anyway.
 
 ### 3.4 Tags
 
-- **By number, for the program:** `tag::block::kFences` is a number the generator gives to every tag the jar has; its members are a bitset, 168 bytes for blocks, 208 for
-  items, 24 for types - 50 KB, 49 KB and 1 KB in all, in place. A question is `(set[tag][block >> 6] >> (block & 63)) & 1`: one load more than a bit of a state, and no
-  more than a comparison of `among`. A pack's new tags have a name only.
-- **By name, for whoever reads a name:** the part `Tags`: of every registry the tags, sorted, each its members in the tag's order - which counts: item lists of recipes,
-  trades and the client's packet have it. Both users of `tags_body()` ask it. Without packs it is made of `tags.bin` when a name is first asked for, as today; the
-  generator adds the registries no client is told of (structures, trades).
-- **What was baked is derived again.** For each table of 2.5 the generator writes rows `{table, mask, tag, how}` (`how`: any state of the block; or a rule with a name,
-  where a state decides) into `tag_bits.hpp`, and `derive_tag_bits(tags) -> patches` runs them: only over the blocks whose membership changed. A unit test clears the bits
-  of every table and derives them from the jar's tags: they have to come back to the bit. `tagged()` in all generators becomes one function that writes down who asked for
-  what; a tag that is asked for and has neither a row nor a bitset fails the generation.
-- **Lists asked with `among`** become the bitset; their users change by name, some 49 lines.
-- **Tags that were one come apart:** where the generator holds two equal, the code asks each. `kSupport` has 16 bits, all in use: with equal tags apart it becomes
-  bitsets, asked when a neighbour changes, not in a loop.
-- **Physics' materials:** 32 of 32 are used, five bits of `physics::kState`. A pack that makes chains climbable needs a 33rd. `kState` becomes `u16` (8 bits of material):
-  36 KB more, the same number of loads. To be measured (`bench phys`); if it costs, material 31 is "ask the side table" instead: one comparison at the 17 places that read
-  a material.
-- **Item facts** follow from the default components, which name tags: `ItemInfo::flags`, tool rules, `loot::kRepairable` are rows of the same derivation.
-- **Loaded chunks:** the patch list says which states changed. A game walks its chunks: a section whose palette has none of them is left (some microseconds a chunk); of
-  the others the masks, the random-tick counts and the heightmaps are made again (`world/chunk.cpp:66-170`). A chunk that a worker handed back before the switch and
-  nobody has adopted yet carries the number of the tags it was read by, and is looked at as it comes in. Vanilla goes on with a section's old counts until it is loaded
-  anew; nobody will see the difference.
-- **Worked out once, of the tags of whoever asked first**, and wrong after a reload: `blocks/hives.cpp` `inhabits` (`#beehive_inhabitors`), `mobs/mob_hoglins.cpp` `repels_hoglins`. P1 makes them sets like the others.
-- **What P1 finds built:** the tables in place (`IN_PLACE` in `gen_live.py`), `base::LiveRows` for the patches, `Library::tables` to hang them in - the start and the switch put them there -, `Packs::take_over` for the facts of chunks, a number for each set of tags (`proto::Tags::number()`), and the client's frame.
-- **World generation keeps the tags it started with** until the server is started again (4.2).
+(Built, P1. How it is used stands in `docs/conventions/data-packs.md`, "Tags"; here is what was built otherwise than it was designed, and why.)
+
+- **By number, for the program:** `tag::item::kCowFood` is a row of `tag::item::kSets`, for the tags that somebody here asks (some 100 of blocks, 115 of items, 25 of types), in place: 168, 208 and 24 bytes each. `(set[row][id >> 6] >> (id & 63)) & 1`: the row is a constant, so it is one load, where `among` was a search. The sets of registries that packs add to are reached
+  by a base (`tag::Rows`), for they may be longer.
+- **By name, for whoever reads a name:** the part `Tags`, as designed. The jar's tags are not kept as files beside it: `tags.bin` for what a client is told, `tags_not_told.bin` for the rest.
+- **What was baked is derived again** by steps, not by rows of `{table, mask, tag, how}`: a rule with a name in Python and another in C++ is two rules. Here a generator writes a column down once, as a list of steps of which the first that holds says the value, and both make the table of that. The list has room for what no tag says - "unless it is full", "of these states" - as runs of states, so no rule
+  needs a name in C++. The steps of every column are 240 KB of the program that nobody reads without a pack.
+- **Physics' materials:** neither a `u16` nor a 33rd: what a tag says of a block has left the material (`physics::kTagged[state]`, a byte), and `physics::kState` is a constant again. Who asks for a fence, a ladder, a cobweb has one load where there were two; the collision loop, which asks for none, is what it was.
+- **Tags that were one come apart**: each is asked where vanilla asks it. That, not the tables, was most of the work: some hundred and fifty places, of which a third asked a class where vanilla asks a tag.
+- **Item facts** that a tag's name stands in (`repairable`, `damage_resistant`, a tool's rules, whom gear fits) are sets and copies like all else.
+- **Loaded chunks:** masks and random ticks as designed, by a number a state (`world::StateTables`) instead of a list a reload: a chunk that has seen no reload for a while asks once. The heightmaps are left as they are: vanilla keeps a chunk's, and they right themselves with the next change in a column.
+- **What is read once and becomes rows** (variants, the sulfur cube's archetypes) is read a second time from what was kept of its files, by the tags of now. (`with_tags`, what the trees have, would have been a second reader for each.)
+- **World generation keeps the tags it started with** until the server is started again (4.2): what it shares with the game of the tables that a tag has a part in it reads from `world::start_tables`.
 
 ### 3.5 The switch
 
@@ -551,8 +540,8 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
 | Seam | Between | Is |
 |---|---|---|
 | `packs/reading.hpp`: `Reading`, `void read_<kind>(const Reading&, Once&)` or `(const Reading&, Library&)` | P0 and all | what a reader is given; what it says is wrong is named with its file |
-| `proto/tags.hpp`: the tags of every registry by name; `tag::block::k...` | P1 and all | there is a `Tags` of the jar's, less what a filter took; P1 reads the packs' |
-| `Library::tables`: what a reload changes of the program's tables | P0, P1 | put in place by the switch; P1 makes it |
+| `proto/tags.hpp`: the tags of every registry by name; `tag::block::k...` | P1 and all | built: `read_tags` |
+| `Library::tables`: what a reload changes of the program's tables | P0, P1 | built: put in place by the switch, made by `tag_tables.cpp` |
 | `Once::rows`: the rows of world generation's tables, by a base each | W0 and W1, W3 to W6 | each adds rows to its own tables only |
 | `worldgen/biomes.hpp`: a row a biome: climate, features, carvers, spawns, attributes, the client's tag | W3 owns; W4 reads the carvers, W6 the attributes, P6 sends the tag, P5 and P3 name biomes | read as one file by W3 |
 | `loot`'s evaluator (`loot_context.hpp`, `predicates.hpp`) | P3, P5 | used, not changed; what is missing is asked of whoever holds `loot` |
@@ -586,14 +575,9 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - The jar's files in the program and `vanilla` a pack; numbers, `proto/registries.*`, `world.json`'s `registries`; the tables of 2.3 by a base and those of 2.5 in place; `Library` as parts; the switch; what a client is told, made as the server starts; `Reading`, `Record`, the oracle, `compare.py --pack`. Three kinds are read to see that it holds: paintings, what a wolf
   is one of, and enchantments but for what they do.
 
-**P1 Tags** · 2500 · risk high (breadth) · behind P0
-- *Scope.* 3.4 whole: `TagLoader` for all registries (the reader for functions' tags is there: `packs:server/packs/reader.cpp:124-149`), bitsets, `derive_tag_bits`, the
-  hundred lists, physics' materials, equal tags apart, item facts, loaded chunks, the client's frame, names in commands and components, `tables_changed_by` for tables
-  that name a changed tag, all tags of 2.5 written down.
-- *Owns.* `packs/tags.*`, `packs/read/tags.cpp`, `tools/mcgen/gen_tag_bits.py`, `base/among.hpp` and its 26 users, `world/chunk.cpp`'s derived facts.
-- *Reads.* `TagLoader`, `TagFile`, `TagEntry`, and per tag the class that asks for it.
-- *Compared by.* A probe with a pack that changes twenty tags: chains that are climbed, a dirt that a wither cannot break, a fence that is none, food for a cow, `#curse`;
-  each before and after a `/reload`.
+**P1 Tags** · built (`docs/conventions/data-packs.md`, "Tags")
+- *Scope.* 3.4 whole. Left to others: the tables that world generation alone reads (`wg::kHeightmaps`, the sets of `worldgen_state_sets.bin`), which say what the jar's tags say until the readers of `worldgen/` make them with the tags of the start.
+- *Compared by.* `records_probe -k tags_names -k tags_asked`.
 
 **P2 Recipes** · built (`docs/conventions/data-packs.md`, "Recipes")
 - *Scope.* All 22 serializers; results with components; the order they are tried in (the registry's: a pack's between the jar's by name, so matching goes by a sorted
@@ -628,7 +612,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Order inside.* consumable and food, equippable, tool, damage_resistant, use_cooldown; then the rest. Each is a hand-over of its own. *Compared by.* `component_probe`
   (the codecs), `inventory_probe`, `mob_probe` and `swing_probe` with stacks that `/give` makes: no pack is needed.
 
-**P5 Enchantments and damage types** · built (`docs/conventions/data-packs.md`, "What an enchantment does"); a pack's tags of either wait for P1
+**P5 Enchantments and damage types** · built (`docs/conventions/data-packs.md`, "What an enchantment does")
 - *Scope.* Way D: an enchantment of a pack has its effects as read, by the 31 components of `EnchantmentEffectComponents`; a word of bits says which components any such
   enchantment has, and each hook asks its bit ahead of the rows (3.3: where it is set, the evaluator answers for all of them). The hooks are the static functions of `EnchantmentHelper`, some 30 (`modifyDamage`, `doPostAttackEffects`,
   `runLocationChangedEffects`, ...). Values, conditions, 15 kinds of effect on an entity and with an attribute 16 on a place, `run_function`, attributes; the enchanting table, anvil, loot and trades

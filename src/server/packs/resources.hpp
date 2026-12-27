@@ -47,6 +47,8 @@ class Resources {
     // there - but where the packs are more than is read of any (may().over()): then this is not all of them.
     explicit Resources(std::vector<Pack> packs, Jars jars = nullptr, const std::atomic<bool>* give_up = nullptr,
                        std::array<u64, 3> most = Allowance::kMost);
+    // Files kept of packs that were read before ("data/x/cow_variant/red.json"), as if they were one pack's.
+    explicit Resources(PackFiles::Texts files);
     ~Resources();
     Resources(const Resources&) = delete;
     Resources& operator=(const Resources&) = delete;

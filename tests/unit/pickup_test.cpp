@@ -11,12 +11,14 @@
 
 #include "item/combat.hpp"
 #include "item/components.hpp"
+#include "item/equippable.hpp"
 #include "item/stack.hpp"
 #include "proto/varint.hpp"
 #include "proto/wire.hpp"
 #include "server/mobs/pickup.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
+#include PROTO_GEN_COMBAT_HPP
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_ITEMS_HPP
 
@@ -28,6 +30,7 @@ namespace et = proto::gen::entity_type;
 namespace attr = proto::gen::attribute;
 namespace comp = proto::gen::component;
 namespace ench = proto::gen::reg::enchantment;
+namespace combat = proto::gen::combat;
 namespace mobs = proto::gen::mobs;
 
 namespace {
@@ -231,12 +234,12 @@ TEST(MobPickup, WhomAPieceFits) {
     EXPECT_TRUE(fits(wolf, et::kWolf) && !fits(wolf, et::kZombie));
     EXPECT_TRUE(fits(carpet, et::kLlama) && fits(carpet, et::kTraderLlama) && !fits(carpet, et::kSheep));
     EXPECT_TRUE(fits(ItemStack(it::kIronHelmet, 1), et::kZombie) && fits(ItemStack(it::kIronHelmet, 1), et::kCow));
-    for (usize i = 1; i < std::size(mobs::kWearers); ++i) EXPECT_LT(mobs::kWearers[i - 1].item, mobs::kWearers[i].item);
+    for (usize i = 1; i < std::size(combat::kWearers); ++i) EXPECT_LT(combat::kWearers[i - 1].item, combat::kWearers[i].item);
     // A camel and a camel husk: a saddle, and nothing that is worn on a body - all of which is made for somebody else, so what
     // AbstractHorse.canDispenserEquipIntoSlot says of that slot (`wears_saddle`, server/mobs/pickup.cpp) is never asked.
     EXPECT_TRUE(fits(saddle, et::kCamel) && fits(saddle, et::kCamelHusk));
     u32 on_a_body = 0;
-    for (const mobs::Wearers& w : mobs::kWearers) {
+    for (const combat::Wearers& w : combat::kWearers) {
         const ItemStack worn(w.item, 1);
         if (worn.equip_slot() != eq::kBody) continue;
         ++on_a_body;

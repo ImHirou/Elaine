@@ -250,7 +250,8 @@ bool Game::Slots::OfBlock::takes(i32 number, const ItemStack& stack) {
 
 namespace {
 
-// WorldlyContainer.canTakeItemThroughFace: out of a furnace's bottom its fuel slot gives only buckets.
+// WorldlyContainer.canTakeItemThroughFace: out of a furnace's bottom its fuel slot gives only what is in
+// #furnace_fuel_bottom_takeable - buckets.
 // Container.canTakeItem(into, ...), of the two that mind who takes: a jukebox gives its disc to what has an empty
 // slot, a chiseled bookshelf a book to what has one - or a stack of the same that has room for it.
 bool can_take(ContainerView& c, u32 slot, const ItemStack& stack, u32 face, const ItemStack* into, u32 into_slots) {
@@ -266,7 +267,7 @@ bool can_take(ContainerView& c, u32 slot, const ItemStack& stack, u32 face, cons
     // BrewingStandBlockEntity.canTakeItemThroughFace: out of the reagent's slot only a glass bottle.
     if (c.kind == block_kind::kBrewingStand) return slot != 3 || stack.item() == proto::gen::item::kGlassBottle;
     if (!c.furnace || face != world::kDown || slot != Furnace::kFuel) return true;
-    return stack.item() == proto::gen::item::kWaterBucket || stack.item() == proto::gen::item::kBucket;
+    return item::leaves_a_furnace(stack.item());
 }
 
 }  // namespace

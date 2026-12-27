@@ -40,11 +40,6 @@ constexpr i32 kInvulnerableTicks = 8;          // INVULNERABILITY_ANIMATION_DURA
 constexpr i32 kMaxStuck = 4;                   // MAX_PLAYER_STUCK_COUNTER
 constexpr u8 kEventInvulnerable = 66;          // "level().broadcastEntityEvent(this, 66)"
 
-template <std::size_t N>
-bool one_of(const unsigned short (&items)[N], u32 item) {
-    return std::find(std::begin(items), std::end(items), item) != std::end(items);
-}
-
 }  // namespace
 
 // Creaking's constructor: "getNavigation().setCanFloat(true)" (its controls are Game::think's; "xpReward = 0": gen_experience).
@@ -98,7 +93,7 @@ bool Game::creaking_can_move(MobTick& t) {
         // LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM
         if (active)
             if (const ItemStack& head = equipment(pi, item::equip::kHead);
-                UNLIKELY(!head.empty()) && one_of(mobs::kGazeDisguise, head.item()))
+                UNLIKELY(!head.empty()) && base::among(mobs::kGazeDisguise, head.item()))
                 continue;
         // One that is after nobody is held by nobody further off, look as they may: how far is asked first here, for a look is
         // three heights and a line of sight to each.

@@ -409,7 +409,6 @@ TEST(PatchedEquippable, AsTags) {
 }
 
 TEST(PatchedEquippable, WhereAStackIsWornAndByWhom) {
-    using server::pickup::fits;
     // A stone on the head, a helmet on the feet, a sword in the off hand: every slot by its id.
     static constexpr std::pair<const char*, u32> kSlots[] = {
         {"mainhand", equip::kMainhand}, {"offhand", equip::kOffhand}, {"feet", equip::kFeet}, {"legs", equip::kLegs},

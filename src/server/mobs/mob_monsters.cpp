@@ -262,7 +262,7 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
         water_hurts(row);
         if ((row = ents_.by_slot(slot)) == kNone) return false;
     }
-    if (type.burns) burn_undead(row);
+    if (base::among(mobs::kBurnInDaylight, ents_.type[row])) burn_undead(row);
     // (A silverfish that went into a stone is discarded, and picks up nothing more.)
     if (UNLIKELY(type.classes & mobs::kClassSilverfish) && own<SilverfishOwn>(m, mobs::kClassSilverfish).merged &&
         ents_.by_slot(slot) != kNone)

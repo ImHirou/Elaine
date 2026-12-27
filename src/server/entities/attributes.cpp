@@ -242,8 +242,7 @@ void Game::frost_speed(u32 row) {
         world::BlockState under;
         if (body.has_support) {  // Entity.getOnPos(0.2f): a fence or a wall it stands on is that block itself
             under = world_.block(body.support[0], body.support[1], body.support[2]);
-            if (!(gp::kMaterials[gp::kState[under] >> gp::kMaterialShift].flags & (gp::kFence | gp::kWallOrGate)))
-                under = world_.block(body.support[0], y, body.support[2]);
+            if (!(gp::kTagged[under] & (gp::kFence | gp::kWallOrGate))) under = world_.block(body.support[0], y, body.support[2]);
         } else {
             under = world_.block(floor_int(ents_.x[row]), y, floor_int(ents_.z[row]));
         }

@@ -4,6 +4,7 @@
 // of the 26.3 jar.
 #include <gtest/gtest.h>
 
+#include "../members.hpp"
 #include "base/among.hpp"
 #include "base/types.hpp"
 #include "proto/gen/current.hpp"
@@ -17,7 +18,7 @@ TEST(SitesMobs, WhatCountsAsAFish) {
     for (const u32 fish :
          {item::kCod, item::kCookedCod, item::kSalmon, item::kCookedSalmon, item::kPufferfish, item::kTropicalFish})
         EXPECT_TRUE(base::among(proto::gen::mobs::dolphin::kFishes, fish)) << fish;
-    EXPECT_EQ(std::size(proto::gen::mobs::dolphin::kFishes), 6u);
+    EXPECT_EQ(members_of(proto::gen::mobs::dolphin::kFishes).size(), 6u);
     // What else the table gameplay/fishing gives, and what only sounds like one.
     for (const u32 none : {item::kInkSac, item::kLilyPad, item::kNautilusShell, item::kCodBucket, item::kFishingRod, item::kAir})
         EXPECT_FALSE(base::among(proto::gen::mobs::dolphin::kFishes, none)) << none;

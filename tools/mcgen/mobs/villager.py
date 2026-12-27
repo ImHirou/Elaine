@@ -150,5 +150,5 @@ def emit(j) -> str:
             + "".join(f'    {{"{name}", {weight}, {most}, {day}, {transfer}}},\n' for _, name, weight, most, day, transfer in kinds) + "};\n"
             "// VillagerData.NEXT_LEVEL_XP_THRESHOLDS: the experience it has to have for the level behind this one, by its level.\n"
             f"inline constexpr int kNextLevelXp[] = {{{', '.join(v for _, v in steps)}}};\n"
-            + j.ids("kPicksUp", j.tag("item", "villager_picks_up"), "#villager_picks_up: what every one of them picks up")
-            + j.ids("kPlantableSeeds", j.tag("item", "villager_plantable_seeds"), "#villager_plantable_seeds: what a farmer sows"))
+            + j.set("kPicksUp", "item", "villager_picks_up", "#villager_picks_up: what every one of them picks up")
+            + j.set("kPlantableSeeds", "item", "villager_plantable_seeds", "#villager_plantable_seeds: what a farmer sows"))

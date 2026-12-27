@@ -75,9 +75,7 @@ bool fits(const Pattern& p, char c, BlockState state) {
             return world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kCarvedPumpkin)) ||
                    world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kJackOLantern));
         case '#':
-            if (p.wither)
-                return std::find(std::begin(gen::attached::kWitherBase), std::end(gen::attached::kWitherBase),
-                                 world::block_of(state)) != std::end(gen::attached::kWitherBase);
+            if (p.wither) return world::is(state, gen::attached::kWitherBase);
             return p.body_tag ? (world::state::kGrow[state] & p.body_tag) != 0
                               : world::block_of(state) == world::block_of(p.body);
         case '~': return world::is_air(state);

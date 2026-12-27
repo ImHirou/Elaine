@@ -25,6 +25,7 @@ import importlib
 from dataclasses import dataclass
 from typing import Any, Callable
 
+import gen_tags
 from mcgen import die
 
 FAMILIES = [
@@ -65,6 +66,10 @@ class Jar:
         if not found:
             die(f"the {kind} tag #{name} is gone, or empty: read again what asked it")
         return sorted(found)
+
+    def set(self, name: str, kind: str, tag: str, comment: str = "") -> str:
+        """The set of a tag, under a name of the family's own (gen_tags.py); the C++ asks base::among(name, id)."""
+        return gen_tags.tags.named(name, "worldgen/biome" if kind == "biome" else kind, tag, comment)
 
     @staticmethod
     def ids(name: str, ids, comment: str = "") -> str:

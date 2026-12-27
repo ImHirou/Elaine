@@ -118,9 +118,7 @@ struct ClassCode<AbstractNautilus> {
 
     // ---- a hand on it
 
-    static bool of(std::span<const unsigned short> items, const ItemStack& stack) {
-        return !stack.empty() && listed(items, stack.item());
-    }
+    static bool of(gen::tag::Item items, const ItemStack& stack) { return !stack.empty() && listed(items, stack.item()); }
 
     // usePlayerItem: a fish in a bucket leaves the water it swam in.
     static bool use_item(Game& g, u32, u32 pi, u32 hand) {

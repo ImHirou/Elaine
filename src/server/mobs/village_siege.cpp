@@ -57,7 +57,7 @@ bool Game::set_up_siege() {
         if (players_[pi].spectator()) continue;
         const BlockPos center{floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])};
         if (!is_village(center)) continue;
-        if (base::BitView(sp::kWithoutSieges).has(biome_at(center.x, center.y, center.z))) continue;
+        if (base::among(sp::kWithoutSieges, biome_at(center.x, center.y, center.z))) continue;
         for (i32 i = 0; i < 10; ++i) {
             const double angle = static_cast<double>(random_float() * 6.2831855f);
             s.at = {center.x + floor_int(static_cast<double>(phys::mth_cos(angle) * 32.0f)), center.y,

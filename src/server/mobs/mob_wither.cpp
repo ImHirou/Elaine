@@ -45,7 +45,7 @@ constexpr u32 kLevelEventWitherShoots = 1024;       // LevelEvent.SOUND_WITHER_B
 constexpr i32 kStarAge = -6000;  // ItemEntity.setExtendedLifetime: "this.age = -6000", twice as long as any other
 
 // "is(EntityTypeTags.WITHER_FRIENDS)"
-bool is_friend(u32 type) { return std::binary_search(std::begin(of_wither::kFriends), std::end(of_wither::kFriends), type); }
+bool is_friend(u32 type) { return base::among(of_wither::kFriends, type); }
 
 }  // namespace
 

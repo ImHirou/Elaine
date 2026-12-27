@@ -177,5 +177,5 @@ def emit(j) -> str:
     startles = sorted(j.entity_ids[n] for n, chain in chains.items() if {"Chicken", "Rabbit", "Monster"} & set(chain))
     if any("TamableAnimal" in chains[n] or n == "fox" for n in chains if j.entity_ids[n] in startles):
         die("FoxAlertableEntitiesSelector: a monster that may be tame, or is a fox - read its order again")
-    return (j.ids("kSnowBiomes", j.tag("biome", "spawns_snow_foxes"), "Fox.Variant.byBiome: where a fox is white (#spawns_snow_foxes)")
+    return (j.set("kSnowBiomes", "biome", "spawns_snow_foxes", "Fox.Variant.byBiome: where a fox is white (#spawns_snow_foxes)")
             + j.ids("kStartles", startles, "FoxAlertableEntitiesSelector: a chicken, a rabbit, a monster - whatever they are at"))

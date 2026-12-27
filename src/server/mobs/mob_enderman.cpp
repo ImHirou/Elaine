@@ -65,10 +65,6 @@ struct LookForPlayerState {
     i32 teleport_time;  // teleportTime
 };
 
-bool one_of(std::span<const unsigned short> sorted, u32 id) {
-    return std::binary_search(sorted.begin(), sorted.end(), static_cast<unsigned short>(id));
-}
-
 // Vec3.normalize: "dist < 1.0E-5f ? ZERO : new Vec3(x / dist, y / dist, z / dist)" (the float, as a double).
 void normalize(double v[3]) {
     const double dist = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -302,7 +298,7 @@ void Game::enderman_set_target(u32 row, ai::Mind& m, bool some) {
 // eyes (hasLineOfSight(this, COLLIDER, NONE, gazeHeight): and not further than 128).
 bool Game::stared_at_by(u32 row, u32 pi) const {
     if (const ItemStack& head = equipment(pi, item::equip::kHead);
-        UNLIKELY(!head.empty()) && one_of(mobs::kGazeDisguise, head.item()))
+        UNLIKELY(!head.empty()) && base::among(mobs::kGazeDisguise, head.item()))
         return false;
     const double eyes[] = {ents_.y[row] + static_cast<double>(size_of(row).eyes)};
     return looking_at(row, pi, 0.025, true, world::ClipBlock::kCollider, eyes);
@@ -335,7 +331,7 @@ bool Game::looking_at(u32 row, u32 pi, double cone, bool narrows, world::ClipBlo
 // (#entities_can_teleport_to), and onto it if that is none of `avoid`, its body fits in with no liquid and none of them in it,
 // and, of an enderman, what it would stand on holds no water (canRandomlyTeleportTo). True: it went. (Who sits on it goes with
 // it: teleportPassengers.)
-bool Game::random_teleport(u32 slot, double x, double y, double z, bool particles, std::span<const unsigned short> avoid) {
+bool Game::random_teleport(u32 slot, double x, double y, double z, bool particles, gen::tag::Block avoid) {
     constexpr u8 kEventTeleport = 46;  // EntityEvent.TELEPORT
     const u32 row = ents_.by_slot(slot);
     if (row == kNone) return false;
@@ -358,7 +354,7 @@ bool Game::random_teleport(u32 slot, double x, double y, double z, bool particle
     }
     if (!found) return false;
     // checkPositionAndTeleport
-    if (one_of(avoid, world::block_of(onto))) return false;
+    if (base::among(avoid, world::block_of(onto))) return false;
     const PoseSize size = size_of(row);
     const world::Aabb box = world::entity_box(x, y, z, size.width, size.height);
     if (!no_collision(box)) return false;
@@ -367,7 +363,7 @@ bool Game::random_teleport(u32 slot, double x, double y, double z, bool particle
         for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]); ++cz)
             for (i32 cx = floor_int(box.min[0]); cx <= floor_int(box.max[0]); ++cx) {
                 const BlockState in = world_.block(cx, cy, cz);
-                if (world::fluid_of(in) != 0 || one_of(avoid, world::block_of(in))) return false;
+                if (world::fluid_of(in) != 0 || base::among(avoid, world::block_of(in))) return false;
             }
     // Enderman.canRandomlyTeleportTo: "!level().getBlockState(BlockPos.containing(x, y, z).below()).getFluidState().is(WATER)"
     if (ents_.type[row] == entity_type::kEnderman && world::holds_water(world_.block(bx, floor_int(y) - 1, bz))) return false;
@@ -574,7 +570,7 @@ void Goals::take_block_tick(T& t, const Row&, void*) {
     const double to[3] = {static_cast<double>(xt) + 0.5, static_cast<double>(yt) + 0.5, static_cast<double>(zt) + 0.5};
     const world::ClipHit hit = world::clip(g.world_, from, to, world::ClipBlock::kOutline, world::ClipFluid::kNone);
     const bool reachable = !hit.hit || (hit.x == xt && hit.y == yt && hit.z == zt);
-    if (!one_of(mobs::kEndermanHoldable, world::block_of(state)) || !reachable) return;
+    if (!base::among(mobs::kEndermanHoldable, world::block_of(state)) || !reachable) return;
     // "level.removeBlock(pos, false)": what its fluid leaves - none of these holds one.
     g.set_block({xt, yt, zt}, world::kAir);
     if ((t.row = g.ents_.by_slot(slot)) == kNone) return;

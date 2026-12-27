@@ -24,9 +24,9 @@ import json
 import re
 import zipfile
 
-import bitsets
 import gen_mobs
 import gen_structures
+import gen_tags
 import mcgen
 import pseudo
 import worldgen
@@ -367,34 +367,26 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         set_types.append([] if isinstance(entry, str) else sorted(type_ids[name] for name in entry))
     none_set, all_set = legend.index("none"), legend.index("all")
 
-    def tag(name: str) -> list[int]:
-        if f"minecraft:{name}" not in block_tags:
-            die(f"gen_spawning: there is no block tag #{name}")
-        return sorted(block_tags[f"minecraft:{name}"])
-
-    def lit(state: int, block: dict) -> bool:
-        for p in block["properties"]:
-            if p["name"] == "lit":
-                return p["values"][(state - block["first_state"]) // p["stride"] % len(p["values"])] == "true"
-        return False
-
+    tags = gen_tags.tags
+    by_state = {"block": cols["block"]}
     block_of_id = sorted(blocks.values(), key=lambda b: b["id"])
-    inside = set(tag("prevent_mob_spawning_inside"))
-    fire, campfires = set(tag("fire")), set(tag("campfires"))
-    burning_blocks = {block_ids["minecraft:lava"], block_ids["minecraft:magma_block"], block_ids["minecraft:lava_cauldron"]}
+    of_state = [block_of_id[b] for b in cols["block"]]
     hurting = {block_ids[f"minecraft:{b}"] for b in ("wither_rose", "sweet_berry_bush", "cactus", "powder_snow")}
     land = states["legend"]["pathfindable"].index("LAND")
+    tags.table("spawning::kState", n, of="state")
+    tags.table("spawning::kEmptyIfDry", n, of="state", width=0)
+    no_room = [bool(cols["collision_full_block"][s] or cols["signal_source"][s]) for s in range(n)]
+    empty = tags.column("spawning::kState", 8, [(None, None, [0 if no_room[s] or cols["fluid_state"][s] else None for s in range(n)]),
+                                                ("block", "prevent_mob_spawning_inside", 0), (None, None, 8)], by_state)
+    # kEmpty but for the fluid: an iron golem asks it of its own block (IronGolem.checkSpawnObstruction)
+    dry = tags.column("spawning::kEmptyIfDry", 1, [(None, None, [0 if its else None for its in no_room]),
+                                                   ("block", "prevent_mob_spawning_inside", 0), (None, None, 1)], by_state)
+    dry = [sum(bit << i for i, bit in enumerate(dry[w:w + 64])) for w in range(0, n, 64)]
+    burns = tags.column("spawning::kState", 16, [*gen_mobs.burning(of_state, 16), (None, None, 0)], by_state)
     table = bytearray(n)
-    dry = [0] * ((n + 63) // 64)  # kEmpty but for the fluid: an iron golem asks it of its own block (IronGolem.checkSpawnObstruction)
     for s in range(n):
         b = cols["block"][s]
-        bits = cols["valid_spawn"][s]
-        if not cols["collision_full_block"][s] and not cols["signal_source"][s] and b not in inside:
-            dry[s >> 6] |= 1 << (s & 63)
-            if cols["fluid_state"][s] == 0:
-                bits |= 8
-        if b in fire or b in burning_blocks or (b in campfires and lit(s, block_of_id[b])):
-            bits |= 16
+        bits = cols["valid_spawn"][s] | empty[s] | burns[s]
         if b in hurting:
             bits |= 32
         if cols["pathfindable"][s] >> land & 1:
@@ -430,16 +422,6 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     for cls in ("AbstractFish", "AbstractSchoolingFish", "Cod", "Salmon", "TropicalFish"):
         if (lines := _methods(version, fish + cls).get("getMaxSchoolSize")) != ([SCHOOLS[cls]] if cls in SCHOOLS else None):
             problems.append(f'SCHOOLS["{cls}"]: getMaxSchoolSize reads {lines}')
-
-    lists: list[int] = []      # block ids, one list behind another
-    spans: dict[tuple, tuple[int, int]] = {}
-
-    def span(members: list[int]) -> tuple[int, int]:
-        key = tuple(members)
-        if key not in spans:
-            spans[key] = (len(lists), len(members))
-            lists.extend(members)
-        return spans[key]
 
     rows, left_out = [], {}
     classes: list[str] = []  # a type's exact class (EntityTypeTest.forExactClass): its first, by the order they come in
@@ -515,8 +497,8 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
             flags.append("kNatural")
         elif is_mob:
             left_out[name] = why
-        first, count = span(tag(rule_tag)) if rule_tag else (0, 0)
-        ifirst, icount = span(tag(immune[len("#minecraft:"):]))
+        on = tags.ref("block", rule_tag) if rule_tag else "kNowhere"
+        immune = tags.ref("block", immune[len("#minecraft:"):])
         scale = t["fields"].get("spawnDimensionsScale")
         if scale is None:
             die(f"gen_spawning: {name} has no spawnDimensionsScale")
@@ -524,7 +506,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
             classes.append(chain[0])
         rows.append(f"    {{{CATEGORIES.index(t['category'])}, {PLACEMENTS.index(placement)}, {HEIGHTMAPS[heightmap]}, "
                     f"kRule{camel(kind)}, kWalk{camel(walk)}, kObstruct{camel(obstruction)}, {cluster}, "
-                    f"{' | '.join(flags) or '0'}, {first}, {count}, {ifirst}, {icount}, {classes.index(chain[0])}, "
+                    f"{' | '.join(flags) or '0'}, {on}, {immune}, {classes.index(chain[0])}, "
                     f"{cfloat32(t['width'])}, {cfloat32(t['height'])}, {cfloat32(scale)}}},  // {name.split(':', 1)[1]}")
 
     # ---- a biome
@@ -605,12 +587,6 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         die(f"gen_spawning: NetherFortressStructure.FORTRESS_ENEMIES is {enemies}, fortress.json's monsters are {filed}: "
             "spawning.cpp takes the one for the other")
 
-    def biome_bits(name: str) -> str:
-        members = biome_tags.get(f"minecraft:{name}")
-        if members is None:
-            die(f"gen_spawning: there is no biome tag #{name}")
-        return ", ".join(bitsets.words_of(sum(1 << b for b in set(members))) or ["0"])
-
     # A dimension type by its id - its place among the names, sorted, as reg::dimension_type has it. An IntProvider: a
     # number (ConstantInt, which draws nothing) or uniform.
     prefix = "data/minecraft/dimension_type/"
@@ -649,7 +625,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         die("gen_spawning: what was ported is not what the jar has - read it again (mcgen.py pseudo), then enter the digest:\n       "
             + "\n       ".join(problems))
 
-    o = [hdr, "#pragma once\n\n#include \"base/bits.hpp\"\n#include \"entities.hpp\"\n\n"]
+    o = [hdr, "#pragma once\n\n#include \"entities.hpp\"\n#include \"tag_sets.hpp\"\n\n"]
     o.append("// What natural spawning reads (tools/mcgen/gen_spawning.py; docs/conventions/spawning.md).\n")
     o.append("namespace proto::gen::spawning {\n\n")
     o.append("// ---- net.minecraft.world.entity.MobCategory, by ordinal\n")
@@ -701,22 +677,19 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append("struct Type {\n    unsigned char category, placement, heightmap, rule, walk, obstruction;\n"
              "    unsigned char cluster;             // Mob.getMaxSpawnClusterSize\n"
              "    unsigned char flags;\n"
-             "    unsigned short on, on_count;       // the blocks its rule asks for below it: kBlocks[on .. on + on_count)\n"
-             "    unsigned short immune, immune_count;  // EntityType.immuneTo, the same\n"
+             "    tag::Block on;                     // the blocks its rule asks for below it; kNowhere: it asks for none by a tag\n"
+             "    tag::Block immune;                 // EntityType.immuneTo\n"
              "    unsigned short klass;              // its exact class: two types of one class have one number (a spawner counts by it)\n"
              "    float width, height, scale;        // EntityType.getWidth, getHeight, spawnDimensionsScale\n};\n")
+    o.append("inline constexpr tag::Block kNowhere{0xFFFF};\n")
     o.append("inline constexpr Type kTypes[entity_type::kCount] = {\n" + "\n".join(rows) + "\n};\n")
-    animals = span(tag("animals_spawnable_on"))
-    leaves = span(tag("leaves"))
     # InfestedBlock.isCompatibleHostBlock: a block an infested one stands for (its hostBlock; BLOCK_BY_HOST_BLOCK).
     hosts = sorted({block_ids[b["fields"]["hostBlock"]] for b in blocks.values() if "InfestedBlock" in b["class"]})
     if len(hosts) < 7:
         die(f"gen_spawning: the infested blocks' hosts were not read ({hosts})")
-    hosts_span = span(hosts)
-    o.append(f"inline constexpr unsigned short kBlocks[{max(len(lists), 1)}] = {{{', '.join(map(str, lists)) or '0'}}};  // block ids\n")
-    o.append(f"inline constexpr Span kAnimalsOn = {{{animals[0]}, {animals[1]}}};  // #animals_spawnable_on, which a polar bear's rule falls back on\n")
-    o.append(f"inline constexpr Span kLeaves = {{{leaves[0]}, {leaves[1]}}};  // #leaves, which an ocelot spawns on (or grass)\n")
-    o.append(f"inline constexpr Span kInfestedHosts = {{{hosts_span[0]}, {hosts_span[1]}}};  // InfestedBlock.isCompatibleHostBlock\n")
+    o.append(tags.named("kAnimalsOn", "block", "animals_spawnable_on", "What a polar bear's rule falls back on."))
+    o.append(tags.named("kLeaves", "block", "leaves", "What an ocelot spawns on (or grass)."))
+    o.append(f"inline constexpr unsigned short kInfestedHosts[{len(hosts)}] = {{{', '.join(map(str, hosts))}}};  // InfestedBlock.isCompatibleHostBlock\n")
     # InfestedBlock.infestedStateByHost, hostStateByInfested: the other block, with the properties of this one
     # (copyProperty) - which the two have alike, so that a state is as far from the first of the one as of the other.
     pairs = sorted((block_ids[b["fields"]["hostBlock"]], b["id"], b["name"]) for b in blocks.values() if "InfestedBlock" in b["class"])
@@ -746,11 +719,10 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append("// ...and the one whose monsters come on its bricks too, wherever these lie in the box around it all\n"
              "// (NaturalSpawner.isInNetherFortressBounds).\n")
     o.append(f"inline constexpr unsigned kFortress = {structures.index('fortress')};\n")
-    # StructureTags.CATS_SPAWN_IN (CatSpawner.tick): the one structure of the tag, whose pieces' boxes a chunk has.
-    huts = json.loads(data.zip.read("data/minecraft/tags/worldgen/structure/cats_spawn_in.json"))["values"]
-    if huts != ["minecraft:swamp_hut"] or gen_structures.spawn_overrides(data, ["swamp_hut"])[0].get("monster", ("", 0))[0] != "piece":
-        die(f"gen_spawning: #cats_spawn_in is {huts}: spawner_cats.cpp asks a chunk's boxes for a swamp hut's pieces")
-    o.append("// ...and the one a cat comes to beside a village's (#cats_spawn_in).\n")
+    if gen_structures.spawn_overrides(data, ["swamp_hut"])[0].get("monster", ("", 0))[0] != "piece":
+        die("gen_spawning: a swamp hut's monsters are of its pieces no more: spawner_cats.cpp has those boxes of a chunk")
+    o.append("// ...and those a cat comes to beside a village's (CatSpawner.tick).\n")
+    o.append(tags.named("kCatsSpawnIn", "worldgen/structure", "cats_spawn_in"))
     o.append(f"inline constexpr unsigned kSwampHut = {structures.index('swamp_hut')};\n")
     o.append("// What it costs to be of a type in a biome (MobSpawnSettings.getMobSpawnCost): the charge each has, and how much energy one\n"
              "// more may bring - NaturalSpawner.SpawnState.canSpawn, PotentialCalculator. Of any other type and biome: nothing.\n")
@@ -759,14 +731,12 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         f"    {{{b}, {t}, {charge!r}, {budget!r}}},  // {of}\n" for b, t, charge, budget, of in costs) + "};\n")
     o.append("// EnvironmentAttributes.CREATURE_WORLD_GEN_SPAWN_PROBABILITY of the biome (a tenth where it says nothing).\n")
     o.append(f"inline constexpr float kCreatureChance[kBiomes] = {{{', '.join(chances)}}};\n")
-    o.append("// Biome tags: sets (base::BitView), each as long as its last biome needs.\n")
-    o.append(f"inline constexpr u64 kPolarBearAlternate[] = {{{biome_bits('polar_bears_spawn_on_alternate_blocks')}}};\n")
-    o.append(f"inline constexpr u64 kWithoutSieges[] = {{{biome_bits('without_zombie_sieges')}}};\n")
-    o.append(f"inline constexpr u64 kReducedWaterAmbient[] = {{{biome_bits('reduce_water_ambient_spawns')}}};\n")
-    o.append(f"inline constexpr u64 kMoreDrowned[] = {{{biome_bits('more_frequent_drowned_spawns')}}};\n")
-    o.append(f"inline constexpr u64 kSurfaceSlimes[] = {{{biome_bits('allows_surface_slime_spawns')}}};\n")
-    o.append(f"inline constexpr u64 kTropicalFishAnywhere[] = "
-             f"{{{biome_bits('allows_tropical_fish_spawns_at_any_height')}}};\n\n")
+    o.append("// Biome tags.\n")
+    for name, of in (("kPolarBearAlternate", "polar_bears_spawn_on_alternate_blocks"), ("kWithoutSieges", "without_zombie_sieges"),
+                     ("kReducedWaterAmbient", "reduce_water_ambient_spawns"), ("kMoreDrowned", "more_frequent_drowned_spawns"),
+                     ("kSurfaceSlimes", "allows_surface_slime_spawns"), ("kTropicalFishAnywhere", "allows_tropical_fish_spawns_at_any_height")):
+        o.append(tags.named(name, "worldgen/biome", of))
+    o.append("\n")
     o.append("// ---- how dark it has to be for a monster, by reg::dimension_type: DimensionType.monsterSpawnBlockLightLimit (15: a\n"
              "// block's light is not asked), and monsterSpawnLightTest - drawn between the two, or the number both are (no draw).\n")
     o.append("struct MonsterLight {\n    signed char block_limit, min, max;\n};\n")

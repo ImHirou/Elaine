@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <iterator>
 
+#include "server/blocks/lit.hpp"
 #include "server/game.hpp"
 #include "server/mobs/sulfur_cube.hpp"
 #include "server/records/criteria.hpp"
@@ -268,13 +269,10 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         } else if (fire_can_be_placed_at(front, facing)) {  // ("canBePlacedAt(level, targetPos, facing)": up and down too)
             set_block(front, fire_state(front));
             game_event(events::kBlockPlace, front);
-        } else if (const u32 kind = world::block_info_of(target).kind;
-                   kind == block_kind::kCandle || kind == block_kind::kCandleCake) {
-            if (light_candle(target, front)) game_event(events::kBlockChange, front);  // (CandleBlock.canLight is its own to ask)
-        } else if (campfire_can_light(target)) {  // CampfireBlock.canLight: "setBlockAndUpdate(.., LIT, true)"
-            set_block(front, static_cast<BlockState>(target - props::campfire::kLitStride));
+        } else if (lit::campfire_can_be(target) || lit::candle_can_be(target)) {  // "setBlockAndUpdate(.., LIT, true)"
+            set_block(front, lit::with(target, true));
             game_event(events::kBlockChange, front);
-        } else if (kind == block_kind::kTnt) {
+        } else if (world::block_info_of(target).kind == block_kind::kTnt) {
             lit = prime_tnt(front, 80, true);
             if (lit) remove_block(front);
         }

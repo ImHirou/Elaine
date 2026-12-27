@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "../members.hpp"
 #include "entity/bucketed.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/spawning.hpp"
@@ -56,7 +57,8 @@ TEST(Fish, HaveTheGoalsOfTheirClasses) {
 }
 
 TEST(Fish, ScareNoPufferfish) {
-    std::set<u32> of(std::begin(mobs::fish::kNotScaryForPufferfish), std::end(mobs::fish::kNotScaryForPufferfish));
+    const std::vector<u32> all = members_of(mobs::fish::kNotScaryForPufferfish);
+    const std::set<u32> of(all.begin(), all.end());
     EXPECT_EQ(of, (std::set<u32>{et::kTurtle, et::kGuardian, et::kElderGuardian, et::kCod, et::kPufferfish, et::kSalmon,
                                  et::kTropicalFish, et::kDolphin, et::kSquid, et::kGlowSquid, et::kTadpole, et::kNautilus,
                                  et::kZombieNautilus, et::kSulfurCube}));

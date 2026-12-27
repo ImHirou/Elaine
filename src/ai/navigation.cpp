@@ -39,7 +39,7 @@ i32 surface_y(const Nav& nav, const Self& self, const world::Dimension& blocks) 
     if (!(self.in_water && nav.can_float)) return floor_i(self.y + 0.5);
     const i32 x = floor_i(self.x), z = floor_i(self.z), by = floor_i(self.y);
     i32 surface = by;
-    for (i32 steps = 0; world::holds_water(blocks.block(x, surface, z));) {  // FluidTags.ENTITY_FLOATABLE: #water
+    for (i32 steps = 0; world::floats_things(blocks.block(x, surface, z));) {
         ++surface;
         if (++steps > 16) return by;
     }

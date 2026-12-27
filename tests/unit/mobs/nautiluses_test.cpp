@@ -9,6 +9,7 @@
 #include <cmath>
 #include <vector>
 
+#include "../members.hpp"
 #include "ai/brain.hpp"
 #include "item/components.hpp"
 #include "item/food.hpp"
@@ -30,10 +31,6 @@ using server::NautilusOwn;
 
 const mobs::Mob& mob_of(u32 type) { return mobs::kMobs[mobs::kMobOf[type]]; }
 
-template <class List>
-std::vector<u32> all_of(const List& list) {
-    return {std::begin(list), std::end(list)};
-}
 std::vector<u32> sorted(std::vector<u32> list) {
     std::sort(list.begin(), list.end());
     return list;
@@ -127,15 +124,15 @@ TEST(Nautiluses, ADashIsSeenForSixTicksAndWaitedForForty) {
 TEST(Nautiluses, WhatTheTagsName) {
     for (const u32 type : {et::kNautilus, et::kZombieNautilus}) {
         const mobs::Mob& m = mob_of(type);
-        EXPECT_EQ(sorted({mobs::kItems + m.food, mobs::kItems + m.food + m.food_count}),
+        EXPECT_EQ(members_of(m.food),
                   sorted({it::kCod, it::kCookedCod, it::kSalmon, it::kCookedSalmon, it::kPufferfish, it::kTropicalFish,
                           it::kPufferfishBucket, it::kCodBucket, it::kSalmonBucket, it::kTropicalFishBucket}));
     }
-    EXPECT_EQ(all_of(mobs::nautiluses::kTames), sorted({it::kPufferfishBucket, it::kPufferfish}));
-    EXPECT_EQ(all_of(mobs::nautiluses::kBucketFood),
+    EXPECT_EQ(members_of(mobs::nautiluses::kTames), sorted({it::kPufferfishBucket, it::kPufferfish}));
+    EXPECT_EQ(members_of(mobs::nautiluses::kBucketFood),
               sorted({it::kPufferfishBucket, it::kCodBucket, it::kSalmonBucket, it::kTropicalFishBucket}));
-    EXPECT_EQ(all_of(mobs::nautiluses::kHostiles), (std::vector<u32>{et::kPufferfish}));
-    EXPECT_EQ(all_of(mobs::nautiluses::kCoralBiomes), (std::vector<u32>{proto::reg::worldgen_biome::kWarmOcean}));
+    EXPECT_EQ(members_of(mobs::nautiluses::kHostiles), (std::vector<u32>{et::kPufferfish}));
+    EXPECT_EQ(members_of(mobs::nautiluses::kCoralBiomes), (std::vector<u32>{proto::reg::worldgen_biome::kWarmOcean}));
 }
 
 // TamableAnimal.feed: "itemStack.get(DataComponents.FOOD)" - of everything it eats, a fish in a bucket too, which nobody
@@ -242,8 +239,8 @@ TEST(Nautiluses, AreMadeAsTheirClassSays) {
     EXPECT_EQ(living.baby[1], info.height * 0.5f);
     EXPECT_EQ(living.baby[2], info.eye_height * 0.5f);
     EXPECT_EQ(mob_of(et::kZombieNautilus).offspring, mobs::kNoOffspring);
-    EXPECT_FALSE(living.burns);
-    EXPECT_TRUE(mob_of(et::kZombieNautilus).burns);  // #burn_in_daylight
+    EXPECT_FALSE(proto::gen::tag::has(mobs::kBurnInDaylight, et::kNautilus));
+    EXPECT_TRUE(proto::gen::tag::has(mobs::kBurnInDaylight, et::kZombieNautilus));
 }
 
 // What AbstractNautilus overrides both have of it, what each has of its own is not the other's; and nobody has half of what a

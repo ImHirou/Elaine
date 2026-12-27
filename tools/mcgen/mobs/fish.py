@@ -116,5 +116,5 @@ CLASSES = {
 
 
 def emit(j) -> str:
-    return j.ids("kNotScaryForPufferfish", j.tag("entity_type", "not_scary_for_pufferfish"),
+    return j.set("kNotScaryForPufferfish", "entity_type", "not_scary_for_pufferfish",
                  "#not_scary_for_pufferfish: whom a pufferfish does not blow itself up for, nor stings (Pufferfish.SCARY_MOB)")

@@ -293,10 +293,7 @@ bool Game::shulker_teleport(u32 row) {
         const u32 face = shulker_surface(row, target);
         if (face == kNoFace) continue;
         const BlockPos base = step_of(target, face);
-        const u32 on = world::block_of(world_.block(base.x, base.y, base.z));
-        if (std::find(std::begin(mobs::kShulkerDoesNotTeleportTo), std::end(mobs::kShulkerDoesNotTeleportTo), on) !=
-            std::end(mobs::kShulkerDoesNotTeleportTo))
-            continue;
+        if (world::is(world_.block(base.x, base.y, base.z), mobs::kShulkerDoesNotTeleportTo)) continue;
         if (UNLIKELY(ents_.mounted(row))) {
             const u32 slot = ents_.slot[row];
             eject_passengers(row);

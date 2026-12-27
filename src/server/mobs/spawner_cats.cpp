@@ -21,7 +21,8 @@ namespace entity_type = proto::gen::entity_type;
 namespace {
 
 constexpr i32 kEvery = 1200;  // TICK_DELAY
-// The hut's pieces are what a chunk keeps the boxes of.
+// The hut's pieces are what a chunk keeps the boxes of. (A structure that a data pack puts into #cats_spawn_in has none in its
+// chunks unless it says itself what spawns in it: there no cat comes.)
 static_assert(sp::jar::kOverrides[sp::jar::kOverrideOf[sp::kSwampHut]][sp::kMonster].box == sp::kPieceBox);
 
 }  // namespace
@@ -64,7 +65,7 @@ void Game::tick_cat_spawner(bool) {
         const u32 x = static_cast<u32>(at.x) & 15, z = static_cast<u32>(at.z) & 15;
         bool in_hut = false;
         for (const world::StructureBox& b : world::boxes_of(*c))
-            in_hut |= b.structure() == sp::kSwampHut && !b.whole() && b.contains(x, at.y, z);
+            in_hut |= base::among(sp::kCatsSpawnIn, b.structure()) && !b.whole() && b.contains(x, at.y, z);
         if (!in_hut || cats_within(16.0) != 0) return;
         stays = true;
     }
