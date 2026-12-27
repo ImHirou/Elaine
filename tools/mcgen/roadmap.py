@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Writes docs/blocks-roadmap.md: every block of the game, by the class that gives it its
 behaviour, as a checklist of what the server simulates and what is still to be ported. And
-site/data.js: vanilla's commands with which of them the server has, for the website's Commands page; and
 site/areas.js, the website's pages of the areas in progress (tools/mcgen/site_areas.py). And the roadmap: README.md's lists of what is not done and the
 lists of site/roadmap.html, each between two markers in a file otherwise written by hand, from the
 lists of site_areas.py, with how far each area in progress is counted off the pages above.
@@ -17,7 +16,7 @@ in PORTED_BLOCKS, `mcgen.py generate`, and run this. What is curated here is the
 milestones below group the block classes by the system they wait for.
 
 Reads the caches of `mcgen.py blockdata`, `gamedata` and `reports`, and for the commands the lines
-src/server/commands/commands.cpp and execute_tree.cpp register; runs nothing.
+src/server/commands/*.cpp register; runs nothing.
 """
 from __future__ import annotations
 
@@ -35,12 +34,10 @@ import site_areas  # noqa: E402
 from mcgen import ROOT, die, vdir, version_info  # noqa: E402
 
 OUT = ROOT / "docs" / "blocks-roadmap.md"
-SITE = ROOT / "site" / "data.js"
 SITE_AREAS = ROOT / "site" / "areas.js"
 README = ROOT / "README.md"
 ROADMAP_HTML = ROOT / "site" / "roadmap.html"
-COMMANDS_CPP = ROOT / "src" / "server" / "commands" / "commands.cpp"
-EXECUTE_TREE_CPP = COMMANDS_CPP.with_name("execute_tree.cpp")
+COMMANDS = ROOT / "src" / "server" / "commands"
 # What this script writes into a file that is otherwise written by hand lies between these two lines.
 BEGIN = "<!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->"
 END = "<!-- End of what roadmap.py writes. -->"
@@ -151,7 +148,8 @@ SYSTEMS = [
 ]
 
 
-# Vanilla's commands that no server like this one can have, and so are none that is missing.
+# Vanilla's commands that no server like this one can have, and so are none that is missing (Commands' constructor: the first where
+# "JvmProfiler.INSTANCE.isAvailable()", the others of a client's own server alone, "commandSelection.includeIntegrated").
 NOT_A_SERVERS = {
     "jfr": "a recording of the Java machine",
     "publish": "opens a client's own world to its network",
@@ -161,34 +159,34 @@ NOT_A_SERVERS = {
 
 def our_commands() -> dict[str, list[str]]:
     """The commands the server registers, each with its other names: the first word of every
-    `r.add(...)` and every `r.alias(...)` of commands.cpp, and of the `r.redirect(...)` and `r.end(...)` of
-    execute_tree.cpp, whose commands a run carries out itself. A line that begins with a variable
+    `r.add(...)` and every `r.alias(...)` of commands/*.cpp, and of every `r.redirect(...)` and `r.end(...)`: commands
+    that a run carries out itself. A line that begins with a variable
     (`attribute + "get ..."`, `at + " set ..."`) is followed to the first word that variable is given."""
-    src = COMMANDS_CPP.read_text()
+    src = "\n".join(path.read_text() for path in sorted(COMMANDS.glob("*.cpp")))
     names: dict[str, list[str]] = {}
     for m in re.finditer(r'\br\.add\(\s*(?:"([\w-]+)|(\w+)\s*\+)', src):
         word = m.group(1)
         if word is None:
             var = re.search(r'\b%s\b\s*[=:]\s*\{?\s*(?:std::string\()?"([\w-]+)' % m.group(2), src)
             if not var:
-                die(f"commands.cpp: what `{m.group(2)}` begins with is not a string this script can read")
+                die(f"src/server/commands: what `{m.group(2)}` begins with is not a string this script can read")
             word = var.group(1)
         names.setdefault(word, [])
     if not names:
-        die("commands.cpp: no r.add(...) found - has registering commands changed its shape?")
-    for m in re.finditer(r'\br\.(?:redirect|end)\(\s*"([\w-]+)', EXECUTE_TREE_CPP.read_text()):
+        die("src/server/commands: no r.add(...) found - has registering commands changed its shape?")
+    for m in re.finditer(r'\br\.(?:redirect|end)\(\s*"([\w-]+)', src):
         names.setdefault(m.group(1), [])
     for m in re.finditer(r'\br\.alias\(\s*"([\w-]+)",\s*"([\w-]+)"', src):
         if m.group(2) not in names:
-            die(f"commands.cpp: alias {m.group(1)} of a command that is not registered: {m.group(2)}")
+            die(f"src/server/commands: alias {m.group(1)} of a command that is not registered: {m.group(2)}")
         names[m.group(2)].append(m.group(1))
     return names
 
 
-def site_data(v: dict, d: Path, jar, game: dict, placeable: dict[str, bool]) -> dict:
-    """site/data.js. Commands: [name, done, level, other names], without those of NOT_A_SERVERS. Blocks, Recipes and Items are done and have no list: a
-    block of the jar that cannot be placed, a recipe that the server does not make, or an item that lacks something,
-    stops the script."""
+def all_there(d: Path, jar, game: dict, placeable: dict[str, bool]) -> None:
+    """Commands, Blocks, Recipes and Items are done and have no list: a command that is not registered (but for those of
+    NOT_A_SERVERS), a block of the jar that cannot be placed, a recipe that the server does not make, or an item that lacks
+    something, stops the script."""
     report = d / "reports" / "commands.json"
     if not report.exists():
         die("reports/commands.json is missing - run: mcgen.py reports")
@@ -197,17 +195,9 @@ def site_data(v: dict, d: Path, jar, game: dict, placeable: dict[str, bool]) -> 
     unknown = sorted(n for n, alias in ours.items() for n in [n, *alias] if n not in vanilla)
     if unknown:
         die(f"commands of ours that vanilla does not have: {unknown}")
-    other: dict[str, list[str]] = {}
-    for name, node in vanilla.items():
-        if "redirect" in node and len(node["redirect"]) == 1 and not node.get("children"):
-            other.setdefault(node["redirect"][0], []).append(name)
-    aliases = {a for names in other.values() for a in names}
-    commands = []
-    for name in sorted(vanilla):
-        if name in aliases or name in NOT_A_SERVERS:
-            continue
-        level = vanilla[name].get("permissions", {}).get("permission", {}).get("level", "all")
-        commands.append([name, int(name in ours), level, sorted(other.get(name, []))])
+    absent = sorted(set(vanilla) - {n for name, alias in ours.items() for n in [name, *alias]} - set(NOT_A_SERVERS))
+    if absent:
+        die(f"commands of vanilla's that are not registered (Commands is done in site_areas.DONE_AREAS): {absent}")
     lacking = sorted(name for name, done in placeable.items() if not done)
     if lacking:
         die(f"blocks of the jar that cannot be placed (Blocks is done in site_areas.DONE_AREAS): {lacking}")
@@ -218,7 +208,6 @@ def site_data(v: dict, d: Path, jar, game: dict, placeable: dict[str, bool]) -> 
     unfinished = site_areas.unfinished_items(game, placeable, d / "reports" / "item_components")
     if unfinished:
         die(f"items of the jar that are not done (Items is, in site_areas.DONE_AREAS): {unfinished}")
-    return {"version": v["id"], "commands": commands}
 
 
 def script(name: str, data: dict, source: str) -> str:
@@ -227,16 +216,11 @@ def script(name: str, data: dict, source: str) -> str:
             f"const {name} = {json.dumps(data, separators=(',', ':'))};\n")
 
 
-def counts(site: dict, areas: dict) -> dict[str, tuple[int, int, int]]:
-    """(done, in part, of) of every list of the site and of every area page: what the roadmap says of each."""
+def counts(areas: dict) -> dict[str, tuple[int, int, int]]:
+    """(done, in part, of) of every area page: what the roadmap says of each."""
     def tally(states: list[int]) -> tuple[int, int, int]:
         return states.count(2), states.count(1), len(states)
-    out = {"commands": tally([2 * r[1] for r in site["commands"]])}
-    if set(out) != set(site_areas.LISTS):
-        die(f"site_areas.LISTS is not the lists roadmap.py counts: {sorted(out)}")
-    for area in areas["areas"]:
-        out[area["id"]] = tally([row[1] for _, rows in area["groups"] for row in rows])
-    return out
+    return {area["id"]: tally([row[1] for _, rows in area["groups"] for row in rows]) for area in areas["areas"]}
 
 
 def splice(path: Path, text: str) -> str:
@@ -274,18 +258,19 @@ def roadmap_html(road: dict) -> str:
     def width(n: int, of: int) -> str:
         return f"{100 * n / of:.1f}".removesuffix(".0")
 
-    put(2, '<div class="card c2 wide">')
-    put(3, f'<h3>In progress <small>{len(road["progress"])}</small></h3>')
-    put(3, '<p class="legend bars"><span class="on">done</span><span class="part">in part</span>'
-           '<span class="off">not yet</span></p>')
-    put(3, '<ul class="progress">')
-    for title, href, done, part, of in road["progress"]:
-        bar = f'<i style="width:{width(done, of)}%"></i>' + (f'<b style="width:{width(part, of)}%"></b>' if part else "")
-        more = f'<span class="p">{part} in part</span>' if part else ""
-        put(4, f'<li><a href="{esc(href)}">{esc(title)}</a><span class="bar">{bar}</span><span class="n">{done}/{of}</span>'
-               f"{more}</li>")
-    put(3, "</ul>")
-    put(2, "</div>")
+    if road["progress"]:
+        put(2, '<div class="card c2 wide">')
+        put(3, f'<h3>In progress <small>{len(road["progress"])}</small></h3>')
+        put(3, '<p class="legend bars"><span class="on">done</span><span class="part">in part</span>'
+               '<span class="off">not yet</span></p>')
+        put(3, '<ul class="progress">')
+        for title, href, done, part, of in road["progress"]:
+            bar = f'<i style="width:{width(done, of)}%"></i>' + (f'<b style="width:{width(part, of)}%"></b>' if part else "")
+            more = f'<span class="p">{part} in part</span>' if part else ""
+            put(4, f'<li><a href="{esc(href)}">{esc(title)}</a><span class="bar">{bar}</span><span class="n">{done}/{of}</span>'
+                   f"{more}</li>")
+        put(3, "</ul>")
+        put(2, "</div>")
     put(2, '<div class="grid">')
     for cls, head, note, rows in (("c1", "Done", "What vanilla has was compared with a vanilla server before it was called done - but RCON: that, "
                                    "and proxies, only our own tests have spoken to yet.",
@@ -405,13 +390,13 @@ What the block classes lean on. A milestone below is workable once the systems i
                        f"{' - ' + ', '.join(f'`{h}`' for h in hooks) if hooks else ''}  \n"
                        f"  {', '.join(name for name, _, _ in blocks)}\n")
     vanilla = gen.VanillaData(version)
-    site = site_data(v, d, vanilla, game, placeable)
+    all_there(d, vanilla, game, placeable)
     areas = site_areas.areas(v["id"], vanilla, game)
-    road = site_areas.roadmap(counts(site, areas))
+    road = site_areas.roadmap(counts(areas))
     for title, _, done, part, of in road["progress"]:
         if done == of:
             print(f"roadmap: {title} is {done}/{of} - done? Then it moves to site_areas.DONE_AREAS")
-    return {OUT: "".join(out), SITE: script("DATA", site, ""),
+    return {OUT: "".join(out),
             SITE_AREAS: script("AREAS", areas, " from tools/mcgen/site_areas.py"),
             README: splice(README, roadmap_readme(road)), ROADMAP_HTML: splice(ROADMAP_HTML, roadmap_html(road))}
 

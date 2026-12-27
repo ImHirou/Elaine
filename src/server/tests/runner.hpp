@@ -44,14 +44,21 @@ struct TestError {
     std::string root() const;        // Util.describeError: the message of what lies at the bottom of it
 };
 
-// GameTestInfo, of one that is set up.
+// GameTestInfo, of one that has its place.
 struct RunningTest {
     PlannedTest plan;
     i32 tick = 0;
     bool chunks_there = false, started = false, done = false, by_blocks = false;
     worldgen::Box structure{}, room{};  // getStructureBoundingBox, getTestBoundingBox
+    u32 turn = 0;                       // GameTestInfo.getRotation: its test's and its own
     u64 began_ns = 0, ran_ms = 0;
     std::optional<TestError> error;
+    // Until it stands: what is to, as it was read when its room was measured, and the loop its room was emptied in. `fits`: there
+    // is one, and room for it.
+    TestBlockData data;
+    Templates::Ptr what;
+    bool fits = false;
+    u64 emptied = 0;
 };
 
 // TestEnvironmentDefinition.Activation: what an environment has changed, and what there was.
@@ -72,6 +79,8 @@ struct TestAsker {
     u32 dimension = 0;
     double x = 0, y = 0, z = 0;
     float yaw = 0, pitch = 0;
+    entity::Handle entity = 0;  // 0: it has left the server
+    std::string name;           // ...where it was called this
 };
 
 // GameTestRunner, and what it, its batches and its listeners keep.
@@ -86,6 +95,7 @@ struct TestRun {
         i32 in_row = 0;
     };
 
+    u32 number = 0;  // TestsWord::claim
     cmd::Source source;
     TestAsker asker;
     // StructureGridSpawner: how many beside one another; `clears`: what stood in it goes with every batch.
@@ -111,14 +121,17 @@ struct TestRun {
     enum Step : u8 {
         kNext,    // the next batch is to begin, or nothing is left
         kClears,  // rooms of the last one are emptied
-        kPlaces,  // structures are set down
+        kGoes,    // it is the next batch's dimension that it has to be in
+        kOpens,   // rooms are measured and emptied, one behind the other
+        kBuilds,  // ...all of them are: their structures are set down together, and it begins
         kRuns,
     } step = kNext;
     std::vector<std::pair<worldgen::Box, proto::BlockPos>> rooms;  // kClears: each, and its block
     bool breaks = false;                                           // ...which goes as well
     usize place = 0;                                               // which of the rooms, or of the batch's tests
-    bool opened = false;                                           // kPlaces: that one's block stands
-    u64 cleared = 0;                                               // cells of its room
+    bool opened = false;                                           // kOpens: that one's block stands
+    std::optional<RunningTest> opening;                            // ...and this is that one
+    u64 cleared = 0;                                               // rows of its room
 
     bool stopped = false;  // GameTestTicker.clear: nothing of it goes on
 };
@@ -149,11 +162,14 @@ struct Game::TestRunner {
     static void stop_here(Game& g);
     static void adopt(Game& g, Run& run);
     static void set_up(Game& g, const Run& run);
-    static void begin_batch(Game& g, const Run& run);
     static bool next(Game& g, const Run& run);
     static bool clear_rooms(Game& g, TestRun& run, i64& left);
-    static bool place_rooms(Game& g, TestRun& run, i64& left);
+    static bool goes(Game& g, const Run& run);
+    static bool open_rooms(Game& g, TestRun& run, i64& left);
     static bool corner_of(Game& g, TestRun& run, TestRun::Grid& grid);
+    static bool build(Game& g, const Run& run);
+    static void begin_batch(Game& g, const Run& run);
+    static void speaks(Game& g, TestRun& run);
     static void over(Game& g, const Run& run);
 
     static void tick_test(Game& g, TestRun& run, RunningTest& t);

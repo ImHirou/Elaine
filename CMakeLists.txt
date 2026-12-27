@@ -503,10 +503,13 @@ add_library(core STATIC
   src/item/bundle.cpp
   src/item/codec.cpp
   src/item/dialog.cpp
+  src/item/patched.cpp
   src/item/stack.cpp
+  src/item/using.cpp
   src/item/recipes.cpp
   src/item/tool.cpp
   src/item/food.cpp
+  src/item/equippable.cpp
   src/item/combat.cpp
   src/item/ammo.cpp
   src/item/trading.cpp
@@ -566,6 +569,7 @@ add_library(core STATIC
   src/server/remote_console.cpp
   src/server/access.cpp
   src/server/names.cpp
+  src/server/profile.cpp
   src/server/profiles.cpp
   src/server/commands/access.cpp
   src/server/hub.cpp
@@ -711,6 +715,7 @@ if(MC_TESTS)
       tests/unit/mining_test.cpp
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
+      tests/unit/patched_test.cpp
       tests/unit/clouds_test.cpp
       tests/unit/bucketed_test.cpp
       tests/unit/trial_test.cpp

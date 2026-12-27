@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/futex.h>
 #include <malloc.h>
@@ -9,12 +10,14 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "base/cgroup.hpp"
@@ -141,6 +144,77 @@ long futex(std::atomic<u32>& word, int op, u32 value, const timespec* timeout) {
 }  // namespace
 
 u32 process_id() { return static_cast<u32>(::getpid()); }
+
+namespace {
+// The number behind `key` in a file of lines "key:   123 kB".
+u64 number_of(std::string_view text, std::string_view key) {
+    usize at = text.starts_with(key) ? 0 : text.find("\n" + std::string(key));
+    if (at == std::string_view::npos) return 0;
+    at = text.find_first_of("0123456789", at + key.size());
+    u64 n = 0;
+    while (at < text.size() && text[at] >= '0' && text[at] <= '9') n = n * 10 + static_cast<u64>(text[at++] - '0');
+    return n;
+}
+std::string mib_of(u64 kib) {
+    char out[32];
+    std::snprintf(out, sizeof out, "%.2f", static_cast<double>(kib) / 1024.0);
+    return out;
+}
+}  // namespace
+
+std::vector<ThreadTime> thread_times() {
+    std::vector<ThreadTime> out;
+    DIR* const tasks = ::opendir("/proc/self/task");
+    if (!tasks) return out;
+    while (const dirent* const e = ::readdir(tasks)) {
+        const u32 id = static_cast<u32>(std::strtoul(e->d_name, nullptr, 10));
+        if (id == 0) continue;
+        const std::string at = std::string("/proc/self/task/") + e->d_name;
+        ThreadTime t;
+        t.id = id;
+        t.name = text_of(at + "/comm");
+        while (!t.name.empty() && t.name.back() == '\n') t.name.pop_back();
+        unsigned long long ran = 0, wanted = 0;
+        // (Of a kernel that does not keep it the two are nought: then what /proc/<pid>/stat has of it, in hundredths of a
+        // second.)
+        if (std::sscanf(text_of(at + "/schedstat").c_str(), "%llu %llu", &ran, &wanted) != 2 || ran == 0) {
+            const std::string stat = text_of(at + "/stat");
+            unsigned long long user = 0, kernel = 0;
+            if (const usize end = stat.rfind(')'); end != std::string::npos)
+                std::sscanf(stat.c_str() + end + 1, " %*c %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %llu %llu", &user, &kernel);
+            ran = (user + kernel) * (kNsPerSec / static_cast<u64>(std::max(sysconf(_SC_CLK_TCK), 1L)));
+        }
+        t.ran_ns = ran, t.wanted_ns = wanted;
+        out.push_back(std::move(t));
+    }
+    ::closedir(tasks);
+    return out;
+}
+
+std::vector<std::pair<std::string, std::string>> system_report() {
+    std::vector<std::pair<std::string, std::string>> out;
+    utsname system{};
+    if (::uname(&system) == 0)
+        out.emplace_back("Operating System", std::string(system.sysname) + " (" + system.machine + ") version " + system.release);
+    out.emplace_back("CPUs", std::to_string(usable_processors()));
+    const std::string processor = text_of("/proc/cpuinfo");
+    if (usize at = processor.find("model name"); at != std::string::npos && (at = processor.find(": ", at)) != std::string::npos)
+        out.emplace_back("Processor Name", processor.substr(at + 2, processor.find('\n', at) - at - 2));
+    out.emplace_back("Number of logical CPUs", std::to_string(sysconf(_SC_NPROCESSORS_ONLN)));
+    const std::string memory = text_of("/proc/meminfo"), process = text_of("/proc/self/status");
+    out.emplace_back("Physical memory (MiB)", mib_of(number_of(memory, "MemTotal:")));
+    out.emplace_back("Physical memory available (MiB)", mib_of(number_of(memory, "MemAvailable:")));
+    out.emplace_back("Swap memory total (MiB)", mib_of(number_of(memory, "SwapTotal:")));
+    out.emplace_back("Swap memory used (MiB)", mib_of(number_of(memory, "SwapTotal:") - number_of(memory, "SwapFree:")));
+    rusage used{};
+    ::getrusage(RUSAGE_SELF, &used);
+    out.emplace_back("Process Loads", "user: " + std::to_string(used.ru_utime.tv_sec) +
+                                          "s, kernel: " + std::to_string(used.ru_stime.tv_sec) + "s");
+    out.emplace_back("Process Virtual Size (MiB)", mib_of(number_of(process, "VmSize:")));
+    out.emplace_back("Process Resident Size (MiB)", mib_of(number_of(process, "VmRSS:")));
+    out.emplace_back("Process Resident Size, the most (MiB)", mib_of(number_of(process, "VmHWM:")));
+    return out;
+}
 
 void give_memory_back() {
 #if defined(__GLIBC__)

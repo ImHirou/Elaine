@@ -79,12 +79,13 @@ bool Game::Assorted::enchant(Invocation& in, const std::vector<u32>& slots, u32 
             if (one) return in.fail(Text::literal("That is more than somebody can carry on this server"));
             continue;
         }
-        if (++out.count == 1)
-            out.single =
+        if (++out.count == 1 && out.words)
+            out.words->single =
                 tr("commands.enchant.success.single").arg(full_name(which, level)).arg(g.display_name(g.ents_.by_slot(slot)));
     }
-    out.multiple = tr("commands.enchant.success.multiple").arg(full_name(which, level)).arg(Text::kHole);
-    out.failed = tr("commands.enchant.failed");
+    if (!out.words) return true;
+    out.words->multiple = tr("commands.enchant.success.multiple").arg(full_name(which, level)).arg(Text::kHole);
+    out.words->failed = tr("commands.enchant.failed");
     return true;
 }
 

@@ -25,13 +25,14 @@ namespace cb = proto::cb;
 
 namespace {
 
-// What a tick does of setting up: so many blocks of rooms are emptied, and a structure is set down whole. A batch of ordinary
-// tests - fifty of ten blocks a side - is a tenth of it, and stands in one tick, as in vanilla.
-constexpr i64 kBlocksATick = 1 << 19;
-constexpr i64 kATest = 4096;  // ...and what one counts for beside its room
+// What a tick does of setting up: so many blocks of rooms are emptied, 50 to 70 ms of them (0.32 us a block over air, 0.54 over
+// stone: a quick build on a laptop with other work on it, 2026-12-27). A batch of ordinary tests - fifty of ten blocks a side -
+// is half of it, and stands in the tick it was asked for in, as in vanilla.
+constexpr i64 kBlocksATick = 1 << 17;
+constexpr i64 kATest = 256;  // ...and what one counts for beside its room
 
 Text tr(std::string_view key) { return Text::translatable(key); }
-Text brackets(Text inside) { return std::move(Text::literal("[").append(std::move(inside)).append("]")); }
+Text brackets(Text inside) { return tr("chat.square_brackets").arg(std::move(inside)); }  // ComponentUtils.wrapInSquareBrackets
 
 std::string number(const char* format, i64 a) {
     char out[48];
@@ -150,28 +151,33 @@ void Game::TestRunner::end_environment(Game& g, TestRun& run) {
     const TestActivation was = std::move(*run.environment);
     run.environment.reset();  // (first: a function of its own may stop the run)
     put_back(g, was);
+    g.shared_.tests().changed({g.dimension_, g.sets_said_});
 }
 
 // ---------------------------------------------------------------------------- one run at a time
 
 void Game::TestRunner::stop_here(Game& g) {
-    if (!g.tests_) return;
+    if (!g.tests_ || g.shared_.tests().goes_on(g.tests_->number)) return;  // (somebody has begun another meanwhile)
     const Run run = std::move(g.tests_);
     g.tests_.reset();
     run->stopped = true;
-    g.shared_.tests().moves(TestsWord::kNowhere);
     end_environment(g, *run);
 }
 
 void Game::TestRunner::stop(Game& g) {
+    // (One that is on its way to a dimension, this one perhaps, finds there that it goes on no more: adopt.)
+    const u32 where = g.shared_.tests().stop();
     if (g.tests_) return stop_here(g);
-    const u32 where = g.shared_.tests().where();
     if (LIKELY(where == TestsWord::kNowhere) || where == g.dimension_) return;
     u8 nothing = 0;
     g.have(where, +[](Game& there, u8&) { stop_here(there); }, nothing);
 }
 
 void Game::TestRunner::adopt(Game& g, Run& run) {
+    if (!g.shared_.tests().goes_on(run->number)) {
+        run->stopped = true;
+        return;
+    }
     g.tests_ = run;
     set_up(g, run);
 }
@@ -180,9 +186,9 @@ bool Game::TestRunner::begin(Game& g, Run run) {
     if (run->batches.empty()) return true;
     const InOneGo whole(g);
     const u32 to = run->batches[0].tests[0].dimension;
-    if (!g.shared_.tests().claim(to)) return false;  // (whoever begins one stops what runs first: another game has been quicker)
+    if (!g.shared_.tests().claim(to, run->number)) return false;  // (who begins one stops what runs first: another was quicker)
     if (!g.have(to, +[](Game& there, Run& what) { adopt(there, what); }, run)) {
-        g.shared_.tests().moves(TestsWord::kNowhere);
+        g.shared_.tests().over(run->number);
         return false;
     }
     run->source.listener.reset();  // (RCON has its answer when the line is done, and is told nothing of what comes later)
@@ -210,22 +216,18 @@ bool Game::TestRunner::unsettled(const Game& g) { return g.tests_ && g.tests_->s
 void Game::TestRunner::set_up(Game& g, const Run& run) {
     const InOneGo whole(g);
     i64 left = kBlocksATick;
-    while (!run->stopped) switch (run->step) {
-            case TestRun::kNext:
-                if (!next(g, run)) return;
-                break;
-            case TestRun::kClears:
-                if (!clear_rooms(g, *run, left)) return;
-                break;
-            case TestRun::kPlaces:
-                if (!place_rooms(g, *run, left)) return;
-                begin_batch(g, run);
-                break;
+    bool on = true;
+    while (on && !run->stopped) switch (run->step) {
+            case TestRun::kNext: on = next(g, run); break;
+            case TestRun::kClears: on = clear_rooms(g, *run, left); break;
+            case TestRun::kGoes: on = goes(g, run); break;
+            case TestRun::kOpens: on = open_rooms(g, *run, left); break;
+            case TestRun::kBuilds: on = build(g, run); break;
             case TestRun::kRuns: return;
         }
 }
 
-// The next batch, or what comes behind the last. False: there is nothing for this game to do any more.
+// The next batch, or what comes behind the last. False: it is over.
 bool Game::TestRunner::next(Game& g, const Run& r) {
     TestRun& run = *r;
     if (run.at >= run.batches.size()) {
@@ -240,30 +242,16 @@ bool Game::TestRunner::next(Game& g, const Run& r) {
         run.again.clear();
         run.at = 0;
     }
-    const u32 to = run.batches[run.at].tests[0].dimension;
-    if (to != g.dimension_) {
-        // Another dimension's: what this one's environment has changed is put back before it goes. (Vanilla has the structures of
-        // the next batch set down first.)
-        end_environment(g, run);
-        if (run.stopped) return false;
-        g.tests_.reset();
-        g.shared_.tests().moves(to);
-        Run it = r;
-        if (g.have(to, +[](Game& there, Run& what) { adopt(there, what); }, it)) return false;
-        g.shared_.tests().moves(TestsWord::kNowhere);
-        run.stopped = true;
-        LOG_WARN("The tests of %s are not run: that dimension does not tick", std::string(kDimensions[to].name).c_str());
-        g.command_failure(run.source, tr("argument.dimension.invalid").arg(Text::literal(kDimensions[to].name)));
-        return false;
-    }
-    // "if (batchIndex > 0 && this.clearBetweenBatches)", and StructureGridSpawner.onBatchStart, which empties the same rooms.
+    // "if (batchIndex > 0 && this.clearBetweenBatches)", and StructureGridSpawner.onBatchStart, which empties the same rooms -
+    // here, where they stand, whichever dimension the next is in.
     run.rooms.clear();
     run.breaks = run.at > 0 && run.clears_between;
     if (run.breaks || run.grid_clears)
-        for (const RunningTest& t : run.now) run.rooms.emplace_back(t.room, t.plan.at);
+        for (const RunningTest& t : run.now)
+            if (t.fits || run.breaks) run.rooms.emplace_back(t.room, t.plan.at);
     run.now.clear();
     run.open = 0;
-    run.place = 0, run.cleared = 0, run.opened = false;
+    run.place = 0, run.cleared = 0;
     run.step = TestRun::kClears;
     return true;
 }
@@ -271,16 +259,47 @@ bool Game::TestRunner::next(Game& g, const Run& r) {
 bool Game::TestRunner::clear_rooms(Game& g, TestRun& run, i64& left) {
     for (; run.place < run.rooms.size(); ++run.place, run.cleared = 0) {
         const auto& [room, block] = run.rooms[run.place];
-        if (!chunks_open(g.world_, room) || !TestBlocks::clear_some(g, room, run.cleared, left)) return false;
+        if (TestBlocks::walkable(room) && (!chunks_open(g.world_, room) || !TestBlocks::clear_some(g, room, run.cleared, left)))
+            return false;
         if (run.breaks) g.break_block(block, false);  // "level.destroyBlock(testInstanceBlockEntity.getBlockPos(), false)"
     }
     if (run.grid_clears)
         for (TestRun::Grid& grid : run.grids)
-            if (grid.begun) grid.next = grid.first, grid.z0 = grid.first.z, grid.z1 = grid.first.z + 1, grid.in_row = 0;
-    run.place = 0, run.cleared = 0, run.opened = false;
-    run.step = TestRun::kPlaces;
+            if (grid.begun) grid.next = grid.first, grid.z0 = grid.first.z, grid.z1 = java_add(grid.first.z, 1), grid.in_row = 0;
+    run.step = TestRun::kGoes;
     return true;
 }
+
+// To the dimension of the batch, if this is another. False: it is there now, and this game has it no more.
+bool Game::TestRunner::goes(Game& g, const Run& r) {
+    TestRun& run = *r;
+    const u32 to = run.batches[run.at].tests[0].dimension;
+    if (to != g.dimension_) {
+        // What this one's environment has changed is put back before it goes. (Vanilla has the structures of the next batch set
+        // down first.)
+        end_environment(g, run);
+        if (run.stopped) return false;
+        g.tests_.reset();
+        Run it = r;
+        if (!g.shared_.tests().goes_to(run.number, to)) return run.stopped = true, false;
+        if (g.have(to, +[](Game& there, Run& what) { adopt(there, what); }, it)) return false;
+        g.shared_.tests().over(run.number);
+        run.stopped = true;
+        LOG_WARN("The tests of %s are not run: that dimension does not tick", std::string(kDimensions[to].name).c_str());
+        speaks(g, run);
+        g.command_failure(run.source, tr("argument.dimension.invalid").arg(Text::literal(kDimensions[to].name)));
+        return false;
+    }
+    run.place = 0, run.cleared = 0, run.opened = false;
+    run.opening.reset();
+    run.step = TestRun::kOpens;
+    return true;
+}
+
+namespace {
+constexpr i32 kEdge = 30'000'000;
+bool in_the_world(i32 x, i32 z) { return x >= -kEdge && x < kEdge && z >= -kEdge && z < kEdge; }
+}  // namespace
 
 // createTestPositionAround: three blocks to the south of who runs it, on the ground there. False: that chunk is on its way.
 bool Game::TestRunner::corner_of(Game& g, TestRun& run, TestRun::Grid& grid) {
@@ -290,7 +309,7 @@ bool Game::TestRunner::corner_of(Game& g, TestRun& run, TestRun::Grid& grid) {
             if (g.players_[pi].uuid == run.asker.uuid)
                 run.asker.x = g.ents_.x[pi], run.asker.y = g.ents_.y[pi], run.asker.z = g.ents_.z[pi];
     const i32 x = proto::floor_int(run.asker.x), z = proto::floor_int(run.asker.z);
-    if (!chunks_open(g.world_, {x, 0, z, x, 0, z})) return false;
+    if (in_the_world(x, z) && !chunks_open(g.world_, {x, 0, z, x, 0, z})) return false;
     i32 y = 0;
     surface(g, g.dimension_, x, z, y);
     grid.begun = true;
@@ -299,62 +318,58 @@ bool Game::TestRunner::corner_of(Game& g, TestRun& run, TestRun::Grid& grid) {
     return true;
 }
 
-// createStructuresForBatch: of each GameTestInfo.prepareTestStructure, and startExecution(1). False: not all of them stand yet.
-bool Game::TestRunner::place_rooms(Game& g, TestRun& run, i64& left) {
+// createStructuresForBatch, as far as the rooms go: each has its place, its block, its chunks, and nothing in it. False: not all
+// of them do yet.
+bool Game::TestRunner::open_rooms(Game& g, TestRun& run, i64& left) {
     const TestBatch& batch = run.batches[run.at];
     for (; run.place < batch.tests.size(); ++run.place) {
         if (left <= 0) return false;
-        PlannedTest plan = batch.tests[run.place];
         TestRun::Grid& grid = run.grids[g.dimension_];
-        const bool in_grid = run.all_in_grid || !plan.stands;
-        if (in_grid && !corner_of(g, run, grid)) return false;
-        const BlockPos at = in_grid ? grid.next : plan.at;
-        plan.stands = true, plan.at = at;
-        // createTestInstanceBlock
-        const Templates::Ptr structure = g.shared_.templates().get(plan.test->structure);
-        TestBlockData d;
-        d.test = plan.test->id;
-        d.rotation = plan.rotation;
-        d.size[0] = structure ? structure->size.x : 1, d.size[1] = structure ? structure->size.y : 1;
-        d.size[2] = structure ? structure->size.z : 1;
-        const Box own = TestBlocks::structure_box(at, d), room = TestBlocks::test_box(at, d);
-        const bool fits = structure && TestBlocks::walkable(room);
-        Box all = fits ? room : Box{at.x, at.y, at.z, at.x, at.y, at.z};
-        all.x0 = std::min(all.x0, at.x), all.z0 = std::min(all.z0, at.z);
-        all.x1 = std::max(all.x1, at.x), all.z1 = std::max(all.z1, at.z);
-        if (!chunks_open(g.world_, all)) return false;
-        if (!run.opened) {
+        const bool in_grid = run.all_in_grid || !batch.tests[run.place].stands;
+        if (!run.opening) {
+            if (in_grid && !corner_of(g, run, grid)) return false;
+            // createTestInstanceBlock: what its block says, and where that lies. (A `/reload` may bring another structure while
+            // its room is emptied: it is this one.)
+            RunningTest& t = run.opening.emplace();
+            t.plan = batch.tests[run.place];
+            if (in_grid) t.plan.at = grid.next;
+            t.plan.stands = true;
+            t.what = g.shared_.templates().get(t.plan.test->structure);
+            t.data.test = t.plan.test->id, t.data.rotation = t.plan.rotation;
+            t.turn = (t.plan.test->rotation + t.plan.rotation) & 3;
+            t.data.size[0] = t.what ? t.what->size.x : 1, t.data.size[1] = t.what ? t.what->size.y : 1;
+            t.data.size[2] = t.what ? t.what->size.z : 1;
+            t.structure = TestBlocks::structure_box(t.plan.at, t.data), t.room = TestBlocks::test_box(t.plan.at, t.data);
+            t.fits = t.what && TestBlocks::walkable(t.room);
+            // (It may just have been read.)
+            if (t.what && !t.what->palettes.empty()) left -= static_cast<i64>(t.what->palettes[0].size());
+        }
+        RunningTest& t = *run.opening;
+        const BlockPos at = t.plan.at;
+        const bool in_world = in_the_world(at.x, at.z) && at.y >= g.world_.min_y() && at.y <= g.world_.max_y();
+        if (in_world) {
+            Box all = t.fits ? t.room : Box{at.x, at.y, at.z, at.x, at.y, at.z};
+            all.x0 = std::min(all.x0, at.x), all.z0 = std::min(all.z0, at.z);
+            all.x1 = std::max(all.x1, at.x), all.z1 = std::max(all.z1, at.z);
+            if (!chunks_open(g.world_, all)) return false;
+        }
+        if (in_world && !run.opened) {
             g.set_block(at, static_cast<BlockState>(gen::block::kTestInstanceBlock), kUpdateNeighbors | kUpdateClients);
-            if (TestBlockData there; !TestBlocks::at(g, at, there)) {  // (above the world: it is dropped, and never done)
-                left -= kATest;
-                continue;
+            if (TestBlockData there; TestBlocks::at(g, at, there)) {
+                TestBlocks::set(g, at, t.data);
+                if (t.fits) TestBlocks::force_chunks(g, t.structure);
+                run.opened = true, run.cleared = 0;
             }
-            TestBlocks::set(g, at, d);
-            if (fits) TestBlocks::force_chunks(g, own);
-            run.opened = true, run.cleared = 0;
         }
-        if (fits && !TestBlocks::clear_some(g, room, run.cleared, left)) return false;
-        RunningTest t;
-        t.plan = plan;
-        t.structure = own, t.room = room;
-        if (fits) {
-            TestBlocks::put_down(g, at, d, *structure);
-            left -= static_cast<i64>(structure->palettes.empty() ? 0 : structure->palettes[0].size());
-        } else {
-            fail(t, tr("test.error.structure.failure").arg(plan.test->id));
+        if (!run.opened) {  // (outside of the world: it is dropped, and never done)
+            run.opening.reset();
+            left -= kATest;
+            continue;
         }
-        TestBlocks::encase(g, at);
-        if (fits) {
-            const i32 lo[3] = {room.x0, room.y0, room.z0}, hi[3] = {room.x1, room.y1, room.z1};
-            g.world_.clear_ticks(lo, hi);
-            g.clear_block_events(lo, hi);
-        }
-        ++run.reports[plan.report].attempts;  // testStructureLoaded
-        // startExecution(1): "this.tickCount = -(this.test.value().setupTicks() + tickDelay + 1)"
-        t.tick = java_sub(0, java_add(plan.test->setup_ticks, 2));
+        if (t.fits && !TestBlocks::clear_some(g, t.room, run.cleared, left)) return false;
         if (in_grid) {  // StructureGridSpawner.spawnStructure, by the room as an AABB (getTestBounds)
-            grid.z0 = std::min(grid.z0, room.z0), grid.z1 = std::max(grid.z1, java_add(room.z1, 1));
-            grid.next.x = java_add(grid.next.x, java_add(java_sub(java_add(room.x1, 1), room.x0), 5));
+            grid.z0 = std::min(grid.z0, t.room.z0), grid.z1 = std::max(grid.z1, java_add(t.room.z1, 1));
+            grid.next.x = java_add(grid.next.x, java_add(java_sub(java_add(t.room.x1, 1), t.room.x0), 5));
             if (++grid.in_row >= run.per_row) {
                 grid.in_row = 0;
                 grid.next.z = java_add(grid.next.z, java_add(java_sub(grid.z1, grid.z0), 6));
@@ -362,10 +377,45 @@ bool Game::TestRunner::place_rooms(Game& g, TestRun& run, i64& left) {
                 grid.z0 = grid.next.z, grid.z1 = java_add(grid.next.z, 1);
             }
         }
+        t.emptied = g.tick_;
         run.now.push_back(std::move(t));
+        run.opening.reset();
         run.opened = false, run.cleared = 0;
         left -= kATest;
     }
+    run.step = TestRun::kBuilds;
+    return true;
+}
+
+// All structures at once, in one tick: what stands lives, and none of it is to have lived longer than another, nor without what
+// its environment says. False: this game has not heard yet what the batch before has put back in another dimension.
+bool Game::TestRunner::build(Game& g, const Run& r) {
+    TestRun& run = *r;
+    const TestsWord::Changed last = g.shared_.tests().changed();
+    if (last.dimension != TestsWord::kNowhere && last.dimension != g.dimension_ &&
+        static_cast<i32>(g.sets_heard_[owner_of_dimension(last.dimension)] - last.said) < 0)
+        return false;
+    for (RunningTest& t : run.now) {
+        const Box& room = t.room;
+        if (t.fits) {
+            // (Water has come back into a room that was emptied some ticks ago, and somebody may have walked in.)
+            if (t.emptied != g.tick_) TestBlocks::empty_again(g, room);
+            TestBlocks::put_down(g, t.plan.at, t.data, *t.what);
+        } else {
+            fail(t, tr("test.error.structure.failure").arg(t.plan.test->id));
+        }
+        TestBlocks::encase(g, t.plan.at);
+        if (t.fits) {
+            const i32 lo[3] = {room.x0, room.y0, room.z0}, hi[3] = {room.x1, room.y1, room.z1};
+            g.world_.clear_ticks(lo, hi);
+            g.clear_block_events(lo, hi);
+        }
+        t.what.reset();
+        ++run.reports[t.plan.report].attempts;  // testStructureLoaded
+        // startExecution(1): "this.tickCount = -(this.test.value().setupTicks() + tickDelay + 1)"
+        t.tick = java_sub(0, java_add(t.plan.test->setup_ticks, 2));
+    }
+    begin_batch(g, r);
     return true;
 }
 
@@ -380,13 +430,29 @@ void Game::TestRunner::begin_batch(Game& g, const Run& r) {
     if (run.stopped) return;
     // (A function it runs may stop all of this: what it has changed is put back all the same.)
     TestActivation now = activate(g, *first.with);
-    if (run.stopped) return put_back(g, now);
+    g.shared_.tests().changed({g.dimension_, g.sets_said_});
+    if (run.stopped) {
+        put_back(g, now);
+        g.shared_.tests().changed({g.dimension_, g.sets_said_});
+        return;
+    }
     run.environment = std::move(now);
-    // TestBatchSummaryDisplayer.testBatchStarting
-    g.command_success(run.source, tr("commands.test.batch.starting").arg(environment).arg(index), true);
     run.open = run.now.size();
     run.step = TestRun::kRuns;
     if (run.open == 0) ++run.at, run.step = TestRun::kNext;  // (of none of it is there a block: vanilla waits for ever)
+    // TestBatchSummaryDisplayer.testBatchStarting
+    speaks(g, run);
+    g.command_success(run.source, tr("commands.test.batch.starting").arg(environment).arg(index), true);
+}
+
+// The run's source as it is by now: vanilla's holds the player itself, wherever that goes, and what it was called when it has
+// left.
+void Game::TestRunner::speaks(Game& g, TestRun& run) {
+    if (!run.asker.player) return;
+    run.asker = asker_now(g, run.asker);
+    run.source.entity = run.asker.entity;
+    run.source.is_player = run.asker.entity != 0;
+    if (run.asker.entity == 0) run.source.name = run.asker.name;
 }
 
 // ---------------------------------------------------------------------------- a tick (GameTestTicker.tick)
@@ -460,7 +526,7 @@ void Game::TestRunner::start_test(Game& g, RunningTest& t) {
         return fail(t, Text::literal("Trying to access missing test function: " + test.function), TestError::kUnknown);
     }
     // BlockBasedTestInstance.run
-    const std::vector<BlockPos> starts = TestBlocks::blocks_of(g, t.structure, TestBlocks::kStarts);
+    const std::vector<BlockPos> starts = TestBlocks::blocks_of(g, t.structure, t.turn, TestBlocks::kStarts);
     if (starts.size() != 1)
         return fail(
             t, tr(starts.empty() ? "test_block.error.missing" : "test_block.error.too_many").arg(tr("test_block.mode.start")));
@@ -470,12 +536,12 @@ void Game::TestRunner::start_test(Game& g, RunningTest& t) {
 
 // ...what it does with every tick from there on.
 void Game::TestRunner::check_blocks(Game& g, RunningTest& t) {
-    const std::vector<BlockPos> accepts = TestBlocks::blocks_of(g, t.structure, TestBlocks::kAccepts);
+    const std::vector<BlockPos> accepts = TestBlocks::blocks_of(g, t.structure, t.turn, TestBlocks::kAccepts);
     if (accepts.empty()) return fail(t, tr("test_block.error.missing").arg(tr("test_block.mode.accept")));
     if (std::ranges::any_of(accepts, [&](BlockPos p) { return TestBlocks::triggered(g, p); })) return succeed(g, t);
-    for (const BlockPos p : TestBlocks::blocks_of(g, t.structure, TestBlocks::kFails))
+    for (const BlockPos p : TestBlocks::blocks_of(g, t.structure, t.turn, TestBlocks::kFails))
         if (TestBlocks::triggered(g, p)) return fail(t, Text::literal(TestBlocks::message_of(g, p)));  // (it stays triggered)
-    for (const BlockPos p : TestBlocks::blocks_of(g, t.structure, TestBlocks::kLogs))
+    for (const BlockPos p : TestBlocks::blocks_of(g, t.structure, t.turn, TestBlocks::kLogs))
         if (TestBlocks::triggered(g, p)) {
             g.test_block_trigger(p, TestBlocks::kLogs);           // (which says it once more than its signal has)
             g.tick_test_block(g.world_.block(p.x, p.y, p.z), p);  // reset
@@ -578,6 +644,7 @@ void Game::TestRunner::passed(Game& g, TestRun& run, RunningTest& t) {
         rerun(run, t);
     }
     count(g, run, t);
+    if (run.stopped) return;
     TestBlocks::remove_barriers(g, t.plan.at);
 }
 
@@ -606,13 +673,13 @@ void Game::TestRunner::failed(Game& g, TestRun& run, RunningTest& t) {
             report_failure(g, t, all);
         }
     }
-    count(g, run, t);
     g.shared_.tests().remember_failed(test.id);
+    count(g, run, t);
+    if (run.stopped) return;  // (while another dimension was asked where somebody is: what runs here may be another by now)
     if (run.halts_on_error) {
         // (Those that come behind it in this tick are not ticked any more, where vanilla ticks them once and drops them.)
-        end_environment(g, run);
         let_chunks_go(g);
-        stop_here(g);
+        stop(g);
     }
 }
 
@@ -623,6 +690,7 @@ void Game::TestRunner::count(Game& g, TestRun& run, const RunningTest& t) {
     if (std::ranges::find(run.dimensions, u32{t.plan.dimension}) == run.dimensions.end())
         run.dimensions.push_back(t.plan.dimension);
     if (run.done != run.total) return;
+    speaks(g, run);
     const cmd::Source source = run.source;
     g.command_success(
         source, std::move(tr("commands.test.summary").arg_long(static_cast<i64>(run.total)).color(text::Color::kWhite)), true);
@@ -642,7 +710,7 @@ void Game::TestRunner::count(Game& g, TestRun& run, const RunningTest& t) {
 void Game::TestRunner::over(Game& g, const Run& run) {
     run->stopped = true;
     g.tests_.reset();
-    g.shared_.tests().moves(TestsWord::kNowhere);
+    g.shared_.tests().over(run->number);
 }
 
 // ---------------------------------------------------------------------------- where everybody is
@@ -659,12 +727,14 @@ TestAsker Game::TestRunner::asker_of(Game& g, const cmd::Source& source) {
 TestAsker Game::TestRunner::asker_now(Game& g, const TestAsker& was) {
     TestAsker out = was;
     if (!was.player) return out;
+    out.entity = 0;
     const auto look = +[](Game& there, TestAsker& ask) {
         for (u32 pi = 0; pi < there.players_.size(); ++pi) {
             if (there.players_[pi].uuid != ask.uuid) continue;
             ask.dimension = there.dimension_;
             ask.x = there.ents_.x[pi], ask.y = there.ents_.y[pi], ask.z = there.ents_.z[pi];
             ask.yaw = there.ents_.yaw[pi], ask.pitch = there.ents_.pitch[pi];
+            ask.entity = there.ents_.handle(pi), ask.name = there.players_[pi].name;
         }
     };
     if (const Roster::Row* const away = g.others_.who(was.uuid))

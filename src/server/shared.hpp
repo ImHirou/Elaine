@@ -40,6 +40,7 @@
 #include "server/login/services_keys.hpp"
 #include "server/names.hpp"
 #include "server/packs/timers.hpp"
+#include "server/profile.hpp"
 #include "server/profiles.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/world_info.hpp"
@@ -167,6 +168,9 @@ class Shared {
     Templates& templates() { return templates_; }
     // Where tests run, and which failed: a mutex of its own.
     TestsWord& tests() { return tests_; }
+    // Whether the loops are recorded, for whom, and what of it is there: `/debug start`, `/perf` (a mutex of its own, but for one
+    // word that every game looks at once a loop).
+    profile::Recorder& recorder() { return recorder_; }
 
     // The server stops: the hub says so, and a game hears it by mail, where its loop begins. What it is in the middle of is done
     // before that; but a run of commands may be as long as a pack has made it. So whoever may be long asks this as it goes on
@@ -213,6 +217,7 @@ class Shared {
     Storages storages_;
     Templates templates_;
     TestsWord tests_;
+    profile::Recorder recorder_;
     TimerQueue timers_;
     Profiles profiles_{names_};  // (behind the names, which its threads write)
 };

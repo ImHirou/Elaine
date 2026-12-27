@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "item/tool.hpp"
 
+#include <nmmintrin.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iterator>
+#include <memory>
+#include <vector>
 
 #include "item/codec.hpp"
 #include "proto/entity_codec.hpp"
 #include "proto/gen/current.hpp"
+#include "proto/tags.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_MINING_HPP
@@ -21,13 +27,86 @@ namespace {
 
 ALWAYS_INLINE bool in_set(u32 set, u32 block) { return (mining::kBlockSets[set][block >> 6] >> (block & 63)) & 1; }
 
-// ItemStack.get(DataComponents.TOOL): kTools[0] is "none".
-const mining::Tool& tool_of(const ItemStack& stack) {
-    if (stack.empty()) return mining::kTools[0];
-    const u32 tool = mining::kToolOf[stack.item()];
-    if (UNLIKELY(tool && stack.has_patch()) && patches().find(stack.patch(), component::kTool).state == Patches::State::kRemoved)
-        return mining::kTools[0];
-    return mining::kTools[tool];
+// ItemStack.get(DataComponents.TOOL), an item's own: kTools[0] is "none".
+const mining::Tool& own_tool(const ItemStack& stack) { return mining::kTools[stack.empty() ? 0 : mining::kToolOf[stack.item()]]; }
+
+// The TOOL that a patch sets, made flat. A list of rules is gone through for a block until one names it, by a tag that is
+// looked for by its name, and whoever digs is asked with every tick: here that is one load. It takes a microsecond or
+// two to make, and six kilobytes: so many are kept as there are places, each found by what the patch says - which is the same of
+// a tool that has worn, though its patch is another with every block.
+struct Flat {
+    std::vector<u8> value;              // the component it was made of...
+    const proto::Tags* tags = nullptr;  // ...with these tags
+    float speed[mining::kBlocks];       // Tool.getMiningSpeed
+    u8 correct[mining::kBlocks];        // Tool.isCorrectForDrops
+    i32 damage_per_block = 0;
+    bool destroys_in_creative = false;
+
+    void make(std::span<const u8> of);
+};
+void Flat::make(std::span<const u8> of) {
+    value.assign(of.begin(), of.end());
+    tags = &proto::tags();
+    constexpr u8 kUnsaid = 2;
+    std::fill(std::begin(speed), std::end(speed), 0.0f);  // (a rule's is over nought)
+    std::fill(std::begin(correct), std::end(correct), kUnsaid);
+    proto::Reader in(of);
+    std::vector<u32> named;
+    for (u32 rules = in.varint(); rules > 0 && in.ok; --rules) {
+        named.clear();
+        std::span<const u32> blocks;
+        if (const u32 n = in.varint(); n == 0) {
+            if (const proto::Tags::Tag* const tag = tags->find("minecraft:block", in.str(~0u))) blocks = tag->members;
+        } else {
+            for (u32 i = 1; i < n && in.ok; ++i) named.push_back(in.varint());
+            blocks = named;
+        }
+        const float says_speed = in.u8v() ? in.f32() : 0.0f;
+        const u8 says_correct = in.u8v() ? in.u8v() : kUnsaid;
+        // The first rule that has one and names the block: what one before this said stays.
+        for (const u32 b : blocks) {
+            if (b >= mining::kBlocks) continue;
+            if (speed[b] == 0.0f) speed[b] = says_speed;
+            if (correct[b] == kUnsaid) correct[b] = says_correct;
+        }
+    }
+    const float otherwise = in.f32();
+    for (float& s : speed)
+        if (s == 0.0f) s = otherwise;
+    for (u8& c : correct) c = c == 1;
+    damage_per_block = static_cast<i32>(in.varint());
+    destroys_in_creative = in.u8v() != 0;
+}
+
+constexpr usize kFlatTools = 64;
+const Flat& flat(std::span<const u8> value) {
+    thread_local std::unique_ptr<Flat> kept[kFlatTools];
+    // (Where it is kept goes by its length and its two ends; that it is the one, by all of it.)
+    u32 h = _mm_crc32_u32(0, static_cast<u32>(value.size()));
+    const usize end = std::min<usize>(value.size(), 32);
+    for (const u8 b : value.first(end)) h = _mm_crc32_u8(h, b);
+    for (const u8 b : value.last(end)) h = _mm_crc32_u8(h, b);
+    std::unique_ptr<Flat>& at = kept[h % kFlatTools];
+    if (LIKELY(at && at->tags == &proto::tags() && at->value.size() == value.size() &&
+               std::memcmp(at->value.data(), value.data(), value.size()) == 0))
+        return *at;
+    if (!at) at = std::make_unique<Flat>();
+    at->make(value);
+    return *at;
+}
+
+// A stack's tool: what its patch says, or its item's own.
+struct Asked {
+    const Flat* patched = nullptr;
+    const mining::Tool* own = nullptr;  // ...where that is null
+};
+ALWAYS_INLINE Asked tool_of(const ItemStack& stack) {
+    if (UNLIKELY(stack.has_patch())) {
+        const Patches::Found f = patches().find(stack.patch(), component::kTool);
+        if (f.state == Patches::State::kSet) return {&flat(f.value), nullptr};
+        if (f.state == Patches::State::kRemoved) return {nullptr, &mining::kTools[0]};
+    }
+    return {nullptr, &own_tool(stack)};
 }
 
 }  // namespace
@@ -71,11 +150,17 @@ bool prevents_bee_spawns(const ItemStack& tool) {
     return false;
 }
 
-bool has_tool(const ItemStack& stack) { return &tool_of(stack) != &mining::kTools[0]; }
+bool has_tool(const ItemStack& stack) {
+    const Asked tool = tool_of(stack);
+    return tool.patched || tool.own != &mining::kTools[0];
+}
 
 // Tool.getMiningSpeed
 float mining_speed(const ItemStack& stack, u32 block) {
-    const mining::Tool& tool = tool_of(stack);
+    DCHECK(block < mining::kBlocks);
+    const Asked asked = tool_of(stack);
+    if (UNLIKELY(asked.patched != nullptr)) return asked.patched->speed[block];
+    const mining::Tool& tool = *asked.own;
     for (u32 i = 0; i < tool.rules; ++i) {
         const mining::Rule& rule = mining::kRules[tool.first_rule + i];
         if (rule.speed != 0.0f && in_set(rule.set, block)) return rule.speed;
@@ -85,7 +170,10 @@ float mining_speed(const ItemStack& stack, u32 block) {
 
 // Tool.isCorrectForDrops
 bool correct_for_drops(const ItemStack& stack, u32 block) {
-    const mining::Tool& tool = tool_of(stack);
+    DCHECK(block < mining::kBlocks);
+    const Asked asked = tool_of(stack);
+    if (UNLIKELY(asked.patched != nullptr)) return asked.patched->correct[block] != 0;
+    const mining::Tool& tool = *asked.own;
     for (u32 i = 0; i < tool.rules; ++i) {
         const mining::Rule& rule = mining::kRules[tool.first_rule + i];
         if (rule.correct >= 0 && in_set(rule.set, block)) return rule.correct != 0;
@@ -97,7 +185,8 @@ bool can_destroy_block(const ItemStack& stack, bool instabuild) {
     if (stack.empty()) return true;
     for (const u16 never : mining::kNeverDestroys)
         if (stack.item() == never) return false;
-    return tool_of(stack).destroys_in_creative || !instabuild;
+    const Asked tool = tool_of(stack);
+    return !instabuild || (tool.patched ? tool.patched->destroys_in_creative : tool.own->destroys_in_creative);
 }
 
 namespace {
@@ -228,11 +317,12 @@ i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_flo
     return proto::java_int(static_cast<double>(change));  // MutableFloat.intValue
 }
 
-u32 mining_wear(const ItemStack& stack, u32 block) {
-    const mining::Tool& tool = tool_of(stack);
-    if (&tool == &mining::kTools[0]) return 0;
-    if (tool.wears_on_any ? in_set(mining::kFireSet, block) : destroy_time(block) == 0.0f) return 0;
-    return tool.damage_per_block;
+i32 mining_wear(const ItemStack& stack, u32 block) {
+    if (!has_tool(stack)) return 0;
+    const Asked tool = tool_of(stack);
+    // (ShearsItem's own mineBlock goes by its item, whatever tool the stack has.)
+    if (own_tool(stack).wears_on_any ? in_set(mining::kFireSet, block) : destroy_time(block) == 0.0f) return 0;
+    return tool.patched ? tool.patched->damage_per_block : i32{tool.own->damage_per_block};
 }
 
 }  // namespace item

@@ -172,6 +172,21 @@ void set_thread_background() { SetThreadPriority(GetCurrentThread(), THREAD_PRIO
 u32 usable_processors() { return std::max(std::thread::hardware_concurrency(), 1u); }
 
 u32 process_id() { return GetCurrentProcessId(); }
+
+// (Not asked: which thread is whose is the C++ library's to know here, and nobody has measured on Windows.)
+std::vector<ThreadTime> thread_times() { return {}; }
+std::vector<std::pair<std::string, std::string>> system_report() {
+    std::vector<std::pair<std::string, std::string>> out;
+    out.emplace_back("Operating System", "Windows (amd64)");
+    out.emplace_back("CPUs", std::to_string(usable_processors()));
+    MEMORYSTATUSEX memory{};
+    memory.dwLength = sizeof memory;
+    if (GlobalMemoryStatusEx(&memory)) {
+        out.emplace_back("Physical memory (MiB)", std::to_string(memory.ullTotalPhys >> 20));
+        out.emplace_back("Physical memory available (MiB)", std::to_string(memory.ullAvailPhys >> 20));
+    }
+    return out;
+}
 void give_memory_back() {}  // (the process's heap gives back by itself what it gives back)
 
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {

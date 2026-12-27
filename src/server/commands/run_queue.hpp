@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -132,6 +133,7 @@ enum class End : u8 {
     kReturn,      // `return <value>` (ReturnValueCustomExecutor)
     kReturnFail,  // `return fail` (ReturnFailCustomExecutor)
     kFunction,    // `function` (FunctionCommand.FunctionCustomExecutor)
+    kTrace,       // `debug function` (DebugCommand.TraceCustomExecutor)
 };
 
 // What a command came to: what its callback is told (CommandResultCallback.onResult).
@@ -146,11 +148,13 @@ class Tracer {
     virtual ~Tracer() = default;
     virtual void on_command(u32 depth, std::string_view line) = 0;
     virtual void on_return(u32 depth, std::string_view line, i32 result) = 0;
-    // (Nobody calls it: `/debug function` is not here. CommandSourceStack.handleError hands the tracer every error it is given,
-    // that of a line which has forked among them: whoever builds that command has the host say them, where it says what is
-    // wrong.)
+    // What CommandSourceStack.handleError is given, who runs the line silent or not: the host says it, where it says what is
+    // wrong. Of a line that has forked that is a function there is not, or too many sources, and never what is wrong with a stage
+    // or the command itself: ContextChain (runModifier, runExecutable) keeps that to itself then.
     virtual void on_error(std::string_view message) = 0;
     virtual void on_call(u32 depth, std::string_view function, u32 lines) = 0;
+    // One of those that are followed is about to be called: "output.println(function.id())" (DebugCommand.TraceCustomExecutor).
+    virtual void on_traced(std::string_view) {}
 };
 
 // ---------------------------------------------------------------------------- who runs it, and who is told
@@ -221,6 +225,13 @@ struct Told {
 //                               the arguments they are given. False: there are none, or something is wrong, and that has been
 //                               said. How many: called() - and function(i, source, forked): one, its macros filled in; none:
 //                               that cannot be, and has been said.
+//   traces(line, source, forked, returns, write) -> bool
+//                               `debug function`, for that source: the functions it names - called() - and who follows the run
+//                               from here on (trace()). False: it cannot be, and that has been said. `write` is to say what was
+//                               followed, once that is done.
+//   traced(i, source, write) -> Body        ...one of them; none: a macro, which is given nothing to fill it in, and that has
+//                               been said. (A host without `debug function` has neither of the two.)
+//   followed(source) -> Source  who runs their lines
 //   inner(source) -> Source     who runs the lines of a function that this source has called (modifySenderForExecution)
 //   hears(source) -> bool       whether that source is told what a function it calls returns (not CommandSourceStack.isSilent)
 //   report(write, source, body)             ...and `write` is to do that
@@ -337,6 +348,7 @@ class Queue {
             kFunction,  // CallFunction, by who->of[which]
             kFall,      // FallthroughTask: none of them has returned
             kSum,       // "if (accumulator.anyResult) originalCallback.onSuccess(accumulator.sum)"
+            kTraced,    // kFunction, which `debug function` has called
         };
         Kind kind = kFall;
         bool parent = false;  // returnParentFrame: what it returns ends the frame it is called in
@@ -357,7 +369,8 @@ class Queue {
             kCommands,  // ContinuationTask over ExecuteCommand: the command of `line`, for each of `who` from `at` on
             kGoOn,      // BuildContexts.Continuation: `line` from the stage `at` on, for `who`; `original`: who began it
             kCalls,     // `calls` from `at` on
-            kTests,     // IsolatedCall, for each of `who` from `at` on: which of `calls` returns what
+            kCall,   // ...of which there is one, a function: its lines, once that has been paid for. Its frame is its own already
+            kTests,  // IsolatedCall, for each of `who` from `at` on: which of `calls` returns what
         };
         Entry(Kind k, Frame f) : kind(k), frame(std::move(f)) {}
         Kind kind;
@@ -444,6 +457,14 @@ class Queue {
                 go(e.line, e.at, e.who, e.original->of[0], e.frame, e.forked, e.returns);
                 break;
             case Entry::kCalls: calls(e); break;
+            case Entry::kCall:  // CallFunction.execute
+                spend(1);
+                if (UNLIKELY(over_)) return;
+                if (UNLIKELY(tracer_ != nullptr)) tracer_->on_call(e.frame.depth - 1, e.body->name(), e.body->size());
+                e.kind = Entry::kBody;
+                if (UNLIKELY(quota_ <= 0)) return stack_.push_back(std::move(e));  // (run() says that there are none left)
+                lines(e);
+                break;
             case Entry::kTests: test(e); break;
         }
     }
@@ -471,7 +492,10 @@ class Queue {
     void line(const Line& l, const Runner& r, const Frame& f) {
         if (UNLIKELY(tracer_ != nullptr)) tracer_->on_command(f.depth, l->text());
         purse_ = Purse();
-        if (LIKELY(l->stages() == 0 && l->end() == End::kCommand)) return command(l, r, f, false);
+        if (LIKELY(l->stages() == 0)) {
+            if (LIKELY(l->end() == End::kCommand)) return command(l, r, f, false);
+            if (l->end() == End::kFunction) return call(l, {&r, 1}, f, false, false);
+        }
         go(l, 0, alone(r), r, f, false, false);
     }
 
@@ -515,23 +539,36 @@ class Queue {
                 }
                 return;
             }
-            case End::kFunction: {
-                Ref<Calls> c = calls_.make();
-                c->who = lists_.make();
-                for (const Runner& r : who->of) {
-                    function(l, r, f, forked, returns, *c);
-                    if (UNLIKELY(!room_ || over_)) return;
-                }
-                if (!c->of.empty()) push_calls(std::move(c), f);
-                return;
-            }
+            case End::kFunction: return call(l, who->of, f, forked, returns);
             case End::kCommand: break;
+            case End::kTrace: return traces(l, who->of, f, forked, returns);
         }
         if (returns) {  // "returningSource = currentSources.get(0)": it, and no other
             who->of.erase(who->of.begin() + 1, who->of.end());
             who->of[0].told = both(who->of[0].told, f.back);
         }
         if (quota_ > 0) commands(l, who, 0, f, forked);
+    }
+
+    // `function`, for each of them: they are queued one behind the other, in one frame.
+    void call(const Line& l, std::span<const Runner> who, const Frame& f, bool forked, bool returns) {
+        Ref<Calls> c = calls_.make();
+        c->who = lists_.make();
+        for (const Runner& r : who) {
+            function(l, r, f, forked, returns, *c);
+            if (UNLIKELY(!room_ || over_)) return;
+        }
+        if (c->of.empty()) return;
+        if (c->of.size() != 1 || c->of[0].kind != Call::kFunction || UNLIKELY(!fresh_.empty()))
+            return push_calls(std::move(c), f);
+        // (What a pack's lines call is one function for one source, as a rule. Nothing else is queued by this line, so it comes
+        // to lie on the rest of the function right here.)
+        if (UNLIKELY(!room_for(1))) return;
+        Call& one = c->of[0];
+        Entry e(Entry::kCall, {f.depth + 1, one.parent ? f.discard : f.depth + 1, std::move(one.back)});
+        e.body = std::move(one.body), e.who = std::move(c->who), e.which = one.which;
+        settle();
+        stack_.push_back(std::move(e));
     }
 
     // The command for each of them, until one of them has queued something - which comes before the next.
@@ -600,6 +637,37 @@ class Queue {
         if (!whole) tell(r.told, false, 0);
     }
 
+    // `debug function`, for each of them - of whom the first alone is followed.
+    void traces(const Line& l, std::span<const Runner> who, const Frame& f, bool forked, bool returns) {
+        Ref<Calls> c = calls_.make();
+        c->who = lists_.make();
+        for (const Runner& r : who) {
+            if constexpr (requires { &Host::traces; }) trace(l, r, forked, returns, *c);
+            if (UNLIKELY(!room_ || over_)) return;
+        }
+        if (!c->of.empty()) push_calls(std::move(c), f);
+    }
+    // DebugCommand.TraceCustomExecutor.runGuarded, in CustomCommandExecutor.WithErrorHandling.run. What a function that is
+    // followed returns nobody is told, and neither is who called the command: "CommandResultCallback.EMPTY".
+    void trace(const Line& l, const Runner& r, bool forked, bool returns, Calls& c) {
+        const Callback says = writes();
+        if (UNLIKELY(!says)) return;
+        if (!host_.traces(l, r.source, forked, returns, says->write)) return tell(r.told, false, 0);
+        const u32 n = host_.called(), by = static_cast<u32>(c.who->of.size());
+        c.who->of.push_back({host_.followed(r.source), {}});
+        const Ref<Sum> sum = sums_.make();
+        sum->any = true;
+        for (u32 i = 0; i < n; ++i) {
+            if (UNLIKELY(!room_for(c.of.size() + c.who->of.size()))) return;
+            Body body = host_.traced(i, r.source, says->write);
+            if (UNLIKELY(over_)) return;
+            if (!body) continue;
+            sum->all = java_add(sum->all, static_cast<i32>(body->size()));
+            c.of.push_back({Call::kTraced, false, by, std::move(body), {}, {}});
+        }
+        c.of.push_back({Call::kSum, false, by, {}, says, sum});
+    }
+
     void calls(Entry& e) {
         const Ref<Calls> keep = e.calls;
         for (Calls& c = *keep; e.at < c.of.size();) {
@@ -614,6 +682,7 @@ class Queue {
                 queued_ -= c.of.size() - e.at;
                 return discard(e.frame.discard);
             }
+            if (UNLIKELY(call.kind == Call::kTraced && tracer_ != nullptr)) tracer_->on_traced(call.body->name());
             // CallFunction.execute
             spend(1);
             if (UNLIKELY(over_)) return;

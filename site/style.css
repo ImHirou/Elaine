@@ -700,54 +700,7 @@ footer p {
     }
 }
 
-/* Blocks and Commands: a search box, a filter, the list. */
-
-.tools {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 8px;
-}
-
-.tools input {
-    flex: 1;
-    min-width: 220px;
-    padding: 8px 12px;
-    font: inherit;
-    color: #fff;
-    background: #090a0e;
-    border: 2px solid var(--edge-light);
-    border-radius: 0;
-    box-shadow: inset 2px 2px 0 var(--shadow);
-    outline: none;
-}
-
-.tools input:focus {
-    border-color: var(--peri);
-}
-
-.tools input::placeholder {
-    color: var(--muted);
-}
-
-.seg {
-    display: flex;
-}
-
-.seg .btn {
-    margin: 0 0 0 -2px;
-    font: inherit;
-    cursor: pointer;
-}
-
-.seg .btn:first-child {
-    margin-left: 0;
-}
-
-.seg .btn[aria-pressed="true"] {
-    background: #4d5fc4;
-    box-shadow: inset 2px 2px 0 #33408c, inset -2px -2px 0 #8e9cff;
-}
+/* An area's page: its groups, each a list. */
 
 #list h2 {
     font-size: 16px;
@@ -786,10 +739,6 @@ footer p {
 .items .off::before {
     background: none;
     border: 2px solid var(--edge-light);
-}
-
-.aka {
-    color: var(--muted);
 }
 
 [hidden] {

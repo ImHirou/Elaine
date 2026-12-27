@@ -2462,6 +2462,26 @@ def _sound_event(r: Reader):
     return v - 1 if v else (r.str(), r.f32() if r.bool() else None)
 
 
+def _optional(r: Reader, value):
+    """ByteBufCodecs.optional: a flag, and the value where it is set."""
+    return value(r) if r.bool() else None
+
+
+def _consume_effects(r: Reader) -> list:
+    """ConsumeEffect.STREAM_CODEC, a list of them: each its type and what that one has."""
+    out = []
+    for _ in range(r.varint()):
+        kind = CONSUME_EFFECTS[r.varint()]
+        out.append((kind, *{"apply_effects": lambda: ([(r.varint(), _effect_details(r)) for _ in range(r.varint())], r.f32()),
+                            "remove_effects": lambda: (_holder_set(r),), "clear_all_effects": lambda: (),
+                            "teleport_randomly": lambda: (r.f32(), r.bool()), "play_sound": lambda: (_sound_event(r),)}[kind]()))
+    return out
+
+
+# ConsumeEffect.Type, by its id
+CONSUME_EFFECTS = ("apply_effects", "remove_effects", "clear_all_effects", "teleport_randomly", "play_sound")
+
+
 def _profile(r: Reader) -> tuple:
     """ResolvableProfile.STREAM_CODEC: a whole profile or a part of one (a flag says which), then a PlayerSkin.Patch."""
     def properties():
@@ -2479,6 +2499,17 @@ COMPONENT_READERS = {
     "kMaxStackSize": Reader.varint, "kMaxDamage": Reader.varint, "kDamage": Reader.varint, "kRepairCost": Reader.varint,
     "kOminousBottleAmplifier": Reader.varint, "kMapId": Reader.svarint, "kRarity": Reader.varint,
     "kVillagerFood": Reader.varint,         # (its nutrition)
+    "kFood": lambda r: (r.varint(), r.f32(), r.bool()),       # nutrition, saturation, whether it can always be eaten
+    # seconds, ItemUseAnimation, sound, crumbs, what it gives
+    "kConsumable": lambda r: (r.f32(), r.varint(), _sound_event(r), r.bool(), _consume_effects(r)),
+    "kUseRemainder": _template,
+    # the rules - blocks, a speed, whether they drop -, the speed of the rest, what a block wears it by, whether it breaks any in creative mode
+    "kTool": lambda r: ([(_holder_set(r), _optional(r, Reader.f32), _optional(r, Reader.bool)) for _ in range(r.varint())], r.f32(), r.varint(), r.bool()),
+    "kDamageResistant": _holder_set,
+    "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
+    # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off
+    "kEquippable": lambda r: (r.varint(), _sound_event(r), _optional(r, Reader.str), _optional(r, Reader.str), _optional(r, _holder_set),
+                              tuple(r.bool() for _ in range(5)), _sound_event(r)),
     "kUnbreakable": _UNIT, "kGlider": _UNIT, "kWaxed": _UNIT,
     "kEnchantmentGlintOverride": Reader.bool, "kMinimumAttackCharge": Reader.f32, "kPotionDurationScale": Reader.f32,
     "kDyedColor": Reader.i32,
@@ -2779,12 +2810,13 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         r.done()
     elif name == "sound":
         # Holder<SoundEvent>: a registry id + 1, or 0 and the event itself (its name, and a
-        # range if it has a fixed one) - then the sound is listed by its name.
+        # range if it has a fixed one) - then the sound is listed by its name, or by (name, range).
         holder = r.varint()
         sound = holder - 1
         if holder == 0:
             sound = r.str()
-            assert not r.bool(), "a sound event with a fixed range"
+            if r.bool():
+                sound = (sound, r.f32())
         heard = (sound, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32())
         (self.ambient_sounds if sound in AMBIENT_SOUNDS else self.step_sounds if sound in STEP_SOUNDS else self.sounds).append(heard)
         self.heard.append(heard)

@@ -46,6 +46,8 @@
 // put into words (Invocation::heard). A game's thread only.
 #pragma once
 
+#include <algorithm>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -265,6 +267,7 @@ enum class Stage : u8 {
     kReturn,
     kReturnFail,
     kFunction,
+    kTrace,  // `debug function`
 };
 enum class Relation : u8 { kOwner, kLeasher, kTarget, kAttacker, kVehicle, kController, kOrigin, kPassengers };
 enum class Number : u8 { kInt, kFloat, kShort, kLong, kDouble, kByte };
@@ -421,6 +424,7 @@ struct Source {
         kPlayer,   // ServerPlayer.commandSource: of `ear`
         kBlock,    // BaseCommandBlock.CloseableCommandBlockSource: of the block below, into whose LastOutput it goes
         kCart,     // ...of the cart with a command block `ear`
+        kTrace,    // DebugCommand.Tracer: the file of the trace `ear` of the run that the game of the dimension `home` is at
     };
     Ear told = kConsole;
     // The console is told what a player typed who has gone since (Game::Gate::still_may): the operators read of it as of any
@@ -435,7 +439,7 @@ struct Source {
     // The command block that runs it, whether or not it keeps what it is told: its Gadget, and where that is.
     u32 block = kNone;
     i32 block_x = 0, block_y = 0, block_z = 0;
-    u8 home = 0;  // ...in which dimension
+    u8 home = 0;  // ...in which dimension (kBlock, kTrace)
 
     // ---- who it is: getEntity
     u64 entity = 0;  // an entity::Handle; 0: nobody
@@ -590,7 +594,11 @@ struct Invocation {
     // The entity the command is about is its source's, which is in another dimension: nothing was done here, and the command is
     // run there (Game::carry_out).
     bool away = false;
+    // Nothing was done yet, and what it wanted to know is known by now (Tables::wait_for_maps): it is to be run once more.
+    bool again = false;
     Fault fault = std::nullopt;  // what fail() was given, for who runs the line to say
+    // Somebody follows the run (`/debug function`), and reads what is wrong of a source that is silent, too.
+    bool traced = false;
 
   private:
     const Step* find(std::string_view name) const {
@@ -711,7 +719,19 @@ class Registry {
         u32 redirect = kNone;
         Onward onward;
         std::vector<u32> children;
+        // Of each of those the first eight letters of its name: the root has a hundred, and whoever reads a line looks for one
+        // word among them (parse_nodes).
+        std::vector<u64> heads;
     };
+    static u64 head_of(std::string_view name) {
+        u64 head = 0;
+        if (!name.empty()) std::memcpy(&head, name.data(), std::min(name.size(), sizeof head));
+        return head;
+    }
+    void enter_child(u32 parent, u32 id) {
+        nodes_[parent].children.push_back(id);
+        nodes_[parent].heads.push_back(head_of(nodes_[id].name));
+    }
     struct Reading;
 
     u32 child(u32 parent, const Node& like, std::string& err);

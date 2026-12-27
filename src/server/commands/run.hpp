@@ -45,6 +45,7 @@ struct Game::Run {
             kScores,  // of the objective `words`[0, ends[0]) the score of each whose name is behind that (ends[i - 1], ends[i])
             kBar,     // of the bar of that id
             kData,    // of `target`, at the path of `part`
+            kTraces,  // DebugCommand.TraceCustomExecutor: what was followed, to who asked (`says`), and in which file (`words`)
         };
         Kind kind = kNothing;
         bool result = false;
@@ -64,12 +65,13 @@ struct Game::Run {
         // kSays. (Of a line that somebody typed: a source is as large as all the rest.)
         struct Says {
             cmd::Source source;
-            KeptLines::Body function;
+            KeptLines::Body function;  // (kTraces: the one there was, if it was one alone)
+            i32 functions = 0;         // kTraces: how many
         };
         std::unique_ptr<Says> says;
         std::string_view objective() const { return std::string_view(words).substr(0, ends[0]); }
         void clear() {
-            if (kind == kSays) says.reset();
+            if (kind == kSays || kind == kTraces) says.reset();
             if (kind == kBar || kind == kData) line = {}, part = nullptr;
             kind = kNothing;
             came = nullptr;
@@ -112,15 +114,16 @@ struct Game::Run {
     run::Came command(const KeptLines::Line& line, const cmd::Source& source, bool forked, bool wanted);
     void say_wrong(const cmd::Source& source) {
         if (LIKELY(!fault)) return;
-        g.command_failure(source, *fault);
+        wrong(source, *fault, false);
         fault.reset();
     }
     bool functions(const KeptLines::Line& line, u32 stage, const cmd::Source& source, bool forked);
     u32 called() const { return static_cast<u32>(called_.size()); }
     KeptLines::Body function(u32 i, const cmd::Source& source, bool forked);
-    // FunctionCommand.modifySenderForExecution: it says nothing, and may do what a gamemaster may at the least.
+    // FunctionCommand.modifySenderForExecution: it says nothing, and may do what a gamemaster may at the least. One that a trace
+    // hears goes on saying it (withSuppressedOutput: "this.silent || this.source.alwaysAccepts()" is left as it is).
     cmd::Source inner(cmd::Source source) const {
-        source.silent = true;
+        if (LIKELY(source.told != cmd::Source::kTrace)) source.silent = true;
         source.level = std::max(source.level, static_cast<u8>(cmd::kGamemasters));
         return source;
     }
@@ -147,8 +150,17 @@ struct Game::Run {
         return UNLIKELY(purse.spent && !purse.told) && (purse.told = true);
     }
 
-    // CommandSourceStack.handleError: of one of several that a line has forked into nobody is told.
+    // ---- `/debug function` (server/commands/debug.cpp)
+    struct Tracer;
+    bool traced() const { return UNLIKELY(queue.tracer() != nullptr); }
+    bool traces(const KeptLines::Line& line, const cmd::Source& source, bool forked, bool returns, Write& write);
+    KeptLines::Body traced(u32 i, const cmd::Source& source, Write& write);
+    cmd::Source followed(cmd::Source source) const;
+    void to_the_trace(const cmd::Source& source, const text::Text& message);  // CommandSource.sendSystemMessage of the tracer
+
+    // CommandSourceStack.handleError: of one of several that a line has forked into nobody is told but who follows the run.
     void wrong(const cmd::Source& source, const text::Text& why, bool forked) {
+        if (traced()) queue.tracer()->on_error(why.plain());
         if (!forked) g.command_failure(source, why);
     }
 
@@ -191,6 +203,7 @@ struct Game::Run {
     u64 began_ns_ = 0;
     bool told_of_ = false;
     bool broken_off_ = false;  // the server stops, and it did not come to its end
+    u64 trace_ = 0;            // the number of the last trace: that of the run it is at, while anybody follows it
 
     // ---- the stages (server/commands/execute.cpp)
     // Somebody a stage has found - whom its selector names, whose owner is asked for -, for the source at `of`: what of them

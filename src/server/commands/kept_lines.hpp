@@ -87,6 +87,7 @@ struct KeptLine {
         return last.stage == cmd::Stage::kReturn       ? run::End::kReturn
                : last.stage == cmd::Stage::kReturnFail ? run::End::kReturnFail
                : last.stage == cmd::Stage::kFunction   ? run::End::kFunction
+               : last.stage == cmd::Stage::kTrace      ? run::End::kTrace
                                                        : run::End::kCommand;
     }
     i32 value() const { return last.v[0]->integer; }  // of `return <value>`

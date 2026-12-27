@@ -61,6 +61,7 @@ Rules:
 | Sanitizers | `dev` preset: ASan / UBSan / LSan - the gate of AGENTS.md | None (MinGW-w64's GCC has none): `dev` is a debug build with `DCHECK`s. **The gate is Linux's** |
 | Timers | The kernel's | 1 ms timer ticks for the process and a high-resolution timer for the tick's sleep (`platform_win.cpp`) |
 | Processors | Those the process is let run on, and no more than its control group's quota (`cpu.max`, version 2) or that of a group around it | Those it is let run on; a job object's limit is not looked at |
+| What a thread has had (`thread_times`, for `/perf`) | `/proc/self/task/*/schedstat` | Not asked: the report says so |
 | Workers that generate | A niceness of five: a third of what another thread weighs, but always something | A priority below normal: an order and no share - on a machine that is busy they wait for what is above them. What that does to a new world there is not verified |
 | Toolchain | GCC 15+ or Clang | MinGW-w64's GCC only (MSYS2 UCRT64): the code is gnu++23, and MSVC has neither its attributes nor `#embed` |
 | Dependencies | liburing, libdeflate, OpenSSL, libcurl, yyjson, GoogleTest | libdeflate, OpenSSL, yyjson, GoogleTest (MSYS2 packages, static) |

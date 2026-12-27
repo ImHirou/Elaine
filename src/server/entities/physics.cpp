@@ -74,11 +74,12 @@ void Game::start_ticking(u32 slot, u8 mover) {
     mv.awake_until = static_cast<u32>(mv.born) + kStaysAwake;
     mv.order = static_cast<u32>(tick_order_.size());
     tick_order_.push_back(slot);
-    // Entity.fireImmune: its type's - and, of an item, its stack's (ItemEntity.fireImmune).
+    // Entity.fireImmune: its type's - and, of an item, its stack's (ItemEntity.fireImmune:
+    // "!getItem().canBeHurtBy(damageSources() .inFire())"; of another that is put in its place, set_lying).
     const u32 row = ents_.by_slot(slot);
     // (A creaking that is bound to a heart is, from when it is: Game::set_transient, apply_entity_tag.)
     mv.body.fire_immune = gp::kEntity[ents_.type[row]].fire_immune ||
-                          (mover == gp::kMoverItem && ents_.item[row].resists(world::item_flag::kFireProof));
+                          (mover == gp::kMoverItem && item::resists(ents_.item[row], gen::damage::kInFire));
     if (UNLIKELY(mover == gp::kMoverDragon)) dragon_made(slot);  // (server/end/dragon.cpp)
     // Mob's constructor, of a type that thinks: its mind.
     if (mover == gp::kMoverLiving && mobs::kMobOf[ents_.type[row]] != mobs::kNoMob) make_mind(slot);

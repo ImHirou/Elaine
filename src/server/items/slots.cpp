@@ -169,7 +169,7 @@ bool Game::Slots::OfEntity::set(i32 n, ItemStack stack) {
     if (entity::is_frame(type)) {
         g.set_framed(row, std::move(stack));
     } else if (type == entity_type::kItem) {
-        g.ents_.set_item(row, std::move(stack));
+        g.set_lying(slot, std::move(stack));
         g.wake(slot);  // (an empty one is gone with its next tick)
     } else {
         const u8 kind = g.shots_[slot].kind;

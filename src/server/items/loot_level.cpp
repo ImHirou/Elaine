@@ -52,11 +52,13 @@ struct Game::Tables::Waiting {
     std::string line;     // the whole of it: its command is run for `source`, which what stands in front has made
     bool forked = false;  // (Invocation::forked: what is wrong with it is told to nobody, later as well)
     std::vector<MapPlace> places;
-    u32 again = 0;  // how often it was begun again
+    u32 again = 0;         // how often it was begun again
+    bool at_once = false;  // it is looked for here and now
 };
 struct Game::TableWaits::State {
     std::vector<std::unique_ptr<Tables::Waiting>> list;
     std::vector<std::unique_ptr<Tables::Waiting>> ready;  // lines whose places are known (run_lines)
+    std::unique_ptr<Tables::Waiting> at_once;             // ...and one that has not waited: its handler is about to be run again
     const Tables::Waiting* now = nullptr;                 // the one that is carried out again, with its places known
     u32 ids = 0;
 };
@@ -733,16 +735,29 @@ bool Game::Tables::wait(Game& g, std::unique_ptr<Waiting> what, Asked& asked) {
     // (A table that draws again may want other maps than it did: three times over it is looked for, and then a map is what it is
     // where there is no such place.)
     if (all.now) what->again = all.now->again + 1, what->places = all.now->places;
-    if (wanted.size() > kMostMaps || what->again > 3 || all.list.size() >= kMostWaits || !g.noise_generator_ ||
-        !g.noise_generator_->has_starts() || g.locating_.stopped) {
+    if (wanted.size() > kMostMaps || what->again > 3 || (!what->at_once && all.list.size() >= kMostWaits) ||
+        !g.noise_generator_ || !g.noise_generator_->has_starts() || g.locating_.stopped) {
         wanted.clear();
         return false;
     }
     what->id = ++all.ids;
     for (const MapPlace& p : wanted) what->places.push_back(p);
     asked.put_off_ = true;
-    look_for_next(g, *all.list.emplace_back(std::move(what)));
+    if (!what->at_once) return look_for_next(g, *all.list.emplace_back(std::move(what))), true;
+    for (MapPlace& p : what->places) {
+        if (p.done) continue;
+        worldgen::Search search = search_of(g, p);
+        while (!search.done) g.noise_generator_->locate(search);
+        leads_to(g, p, search);
+    }
+    all.at_once = std::move(what);
+    all.now = all.at_once.get();
     return true;
+}
+void Game::Tables::forget_at_once(Game& g) {
+    TableWaits::State& all = *g.table_waits_.state;
+    all.now = nullptr;
+    all.at_once.reset();
 }
 
 // "level.findNearestMapStructure(destination, lootBlockPos, searchRadius, skipKnownStructures)", of the first place that is not
@@ -750,13 +765,20 @@ bool Game::Tables::wait(Game& g, std::unique_ptr<Waiting> what, Asked& asked) {
 void Game::Tables::look_for_next(Game& g, Waiting& what) {
     const usize i = static_cast<usize>(
         std::find_if(what.places.begin(), what.places.end(), [](const MapPlace& p) { return !p.done; }) - what.places.begin());
-    const MapPlace& p = what.places[i];
+    g.queue_search_for(static_cast<u64>(what.id) << 32 | i, search_of(g, what.places[i]), &Tables::found);
+}
+worldgen::Search Game::Tables::search_of(Game& g, const MapPlace& p) {
     worldgen::Search search;
     search.wanted = p.wanted.structures;
     search.x = p.from.x, search.y = p.from.y, search.z = p.from.z;
     search.max_radius = p.wanted.radius, search.zoom = p.wanted.zoom, search.skip_known = p.wanted.skip;
     if (p.wanted.skip) g.known_starts(search);
-    g.queue_search_for(static_cast<u64>(what.id) << 32 | i, std::move(search), &Tables::found);
+    return search;
+}
+void Game::Tables::leads_to(Game& g, MapPlace& p, const worldgen::Search& search) {
+    g.claim_starts(search);
+    p.done = true, p.found = search.found, p.watery = search.watery;
+    std::copy_n(search.at, 3, p.at);
 }
 
 void Game::Tables::found(Game& g, entity::Handle which, const worldgen::Search& search) {
@@ -764,10 +786,7 @@ void Game::Tables::found(Game& g, entity::Handle which, const worldgen::Search& 
     const auto its = std::find_if(all.list.begin(), all.list.end(), [&](const auto& w) { return w->id == which >> 32; });
     if (its == all.list.end()) return;
     std::vector<MapPlace>& places = (*its)->places;
-    MapPlace& p = places[static_cast<usize>(which & 0xFFFFFFFF)];
-    g.claim_starts(search);
-    p.done = true, p.found = search.found, p.watery = search.watery;
-    std::copy_n(search.at, 3, p.at);
+    leads_to(g, places[static_cast<usize>(which & 0xFFFFFFFF)], search);
     if (!std::all_of(places.begin(), places.end(), [](const MapPlace& x) { return x.done; })) return look_for_next(g, **its);
     std::unique_ptr<Waiting> what = std::move(*its);
     all.list.erase(its);
@@ -817,7 +836,10 @@ bool Game::Tables::wait_for_maps(cmd::Invocation& in, Asked& asked) {
     if (!asked.wants_maps() || !alone(in)) return false;
     auto held = std::make_unique<Waiting>();
     held->source = in.source, held->line = in.input, held->forked = in.forked;
-    return wait(in.game, std::move(held), asked);
+    held->at_once = in.wanted;
+    const bool waits = wait(in.game, std::move(held), asked);
+    in.again = waits && in.wanted;
+    return waits;
 }
 bool Game::Tables::wait_for_chest(Game& g, BlockPos pos, Asked& asked, u32 by) {
     if (!asked.wants_maps()) return false;

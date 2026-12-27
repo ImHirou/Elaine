@@ -328,7 +328,7 @@ struct ClassHooks {
     // canUseSlot. "super.", behind kSuper: any slot.
     Answer (*can_use_slot)(const Game& g, u32 row, u32 slot) = nullptr;
     // getEquipSound, of what is put into the slot it is made for: `sound` is "equippable.equipSound()".
-    u32 (*equip_sound)(const Game& g, u32 row, u32 slot, u32 sound) = nullptr;
+    item::Sound (*equip_sound)(const Game& g, u32 row, u32 slot, const item::Sound& sound) = nullptr;
     // collectEquipmentChanges, ahead of LivingEntity's: what it holds and wears was `before` (null: nothing yet, it has just
     // come) and is `now`, by EquipmentSlot. It sets no equipment, makes and removes nobody.
     void (*equipped)(Game& g, u32 row, const item::ItemStack* before, const item::ItemStack* now) = nullptr;

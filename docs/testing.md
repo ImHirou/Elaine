@@ -36,6 +36,7 @@ The whole of them; AGENTS.md has the gate.
 - No server a scenario starts asks Mojang for anything: `run.py` gives each a `profile-server` and a `services-server` that refuse, and says `--white-list=false`.
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
+  and runs in a directory of its own where the scenario says so (`@test(own_folder=True)`, `srv.folder`: for what a server writes where it stands) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario
   asks for terrain (`@test(level_type="minecraft:normal")`), and so do the probes that start ours (`compare.py`,
   `block_probe.py`) -

@@ -41,6 +41,7 @@
 #include "server/commands/data_access.hpp"
 #include "server/commands/execute_tree.hpp"
 #include "server/commands/land.hpp"
+#include "server/commands/perf.hpp"
 #include "server/commands/run.hpp"
 #include "server/commands/shown.hpp"
 #include "server/commands/test.hpp"
@@ -117,7 +118,7 @@ i32 cmd::Invocation::fail(const text::Text& message) {  // CommandSourceStack.ha
     const Text& says = UNLIKELY(spent) ? kTooMuch : message;
     if (UNLIKELY(part != nullptr)) {
         if (!part->has_fault) part->has_fault = true, part->fault = says;
-    } else if (!forked && !source.silent) {
+    } else if (!forked && (!source.silent || UNLIKELY(traced))) {
         if (UNLIKELY(fault.has_value())) game.command_failure(source, *fault);  // (it has said two)
         fault = says;
     }
@@ -192,7 +193,8 @@ u32 Game::told_in(const cmd::Source& source) {
             return away ? away->dimension : dimension_;
         }
         case cmd::Source::kCart: return entity::handle_dimension(source.ear);
-        case cmd::Source::kBlock: return source.home;
+        case cmd::Source::kBlock:
+        case cmd::Source::kTrace: return source.home;
         default: return dimension_;
     }
 }
@@ -224,12 +226,15 @@ void Game::system_message(u32 pi, const Text& message, bool overlay) {
 bool Game::command_heard(const cmd::Source& source, bool broadcast) const {
     if (source.silent || source.told == cmd::Source::kNobody) return false;
     // (The consoles, here and outside, are told whatever the rule is.)
-    return broadcast || send_command_feedback_ || source.told == cmd::Source::kConsole || source.told == cmd::Source::kRemote;
+    // (...and so is a trace, "acceptsSuccess() { return true; }", which informs nobody else.)
+    return broadcast || send_command_feedback_ || source.told == cmd::Source::kConsole || source.told == cmd::Source::kRemote ||
+           source.told == cmd::Source::kTrace;
 }
 void Game::command_success(const cmd::Source& source, const Text& message, bool broadcast) {
     using cmd::Source;
     if (source.silent || source.told == Source::kNobody) return;
     if (UNLIKELY(told_in(source) != dimension_)) return tell_elsewhere({source, Said::kSuccess, broadcast, message});
+    if (UNLIKELY(source.told == Source::kTrace)) return run_->to_the_trace(source, message);
     const bool block = source.told == Source::kBlock || source.told == Source::kCart;
     u32 heard = kNone;  // the row of the player that is told
     if (block) {
@@ -294,6 +299,7 @@ void Game::to_its_ear(const cmd::Source& source, const Text& message) {
             break;
         case cmd::Source::kBlock:
         case cmd::Source::kCart: command_block_said(source, message); break;
+        case cmd::Source::kTrace: run_->to_the_trace(source, message); break;
     }
 }
 
@@ -3508,22 +3514,26 @@ struct Game::Commands {
 
     // ---- /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch (server/commands/assorted.hpp)
     static i32 tallied(Invocation& in, Assorted::Tally& t) {
+        if (!t.words) {  // (as feedback has it: that nothing was changed is a failure all the same)
+            in.failed = t.count == 0;
+            return static_cast<i32>(t.count);
+        }
         const auto multiple = [&](u32 n) {
-            Text all = t.multiple;
+            Text all = t.words->multiple;
             all.fill(static_cast<i32>(n));
             return all;
         };
-        return feedback(in, t.count, std::move(t.single), multiple, &t.failed);
+        return feedback(in, t.count, std::move(t.words->single), multiple, &t.words->failed);
     }
     static i32 tag(Invocation& in) {
         std::vector<u32> slots;
-        Assorted::Tally t;
+        Assorted::Tally t(in);
         if (!entities(in, "targets", slots)) return 0;
         return Assorted::change_tags(in, slots, t) ? tallied(in, t) : 0;
     }
     static i32 enchant(Invocation& in) {
         std::vector<u32> slots;
-        Assorted::Tally t;
+        Assorted::Tally t(in);
         if (!entities(in, "targets", slots)) return 0;
         return Assorted::enchant(in, slots, given(in, "targets", slots, nullptr), t) ? tallied(in, t) : 0;
     }
@@ -3698,6 +3708,9 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("datapack disable <name:string=@packs_on>", cmd::kGamemasters, &Packs::disable);
     r.add("datapack list [(available|enabled)]", cmd::kGamemasters, &Packs::list);
     r.add("datapack @4create <id:string> <description:component>", cmd::kGamemasters, &Packs::create);
+    r.add("debug start", cmd::kAdmins, &Profiling::debug_start);
+    r.add("debug stop", cmd::kAdmins, &Profiling::debug_stop);
+    r.end("debug function <name:function>", cmd::kAdmins, cmd::Stage::kTrace);
     r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
     r.add("dialog show <targets:players> <dialog:dialog>", cmd::kGamemasters, &C::show);
     r.add("dialog clear <targets:players>", cmd::kGamemasters, &C::show);
@@ -3958,6 +3971,8 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("op <targets:profile=@no_operators>", cmd::kAdmins, &C::op);
     r.add("pardon <targets:profile=@banned>", cmd::kAdmins, &Gate::pardon);
     r.add("pardon-ip <target:word=@banned_addresses>", cmd::kAdmins, &Gate::pardon_ip);
+    r.add("perf start", cmd::kOwners, &Profiling::perf_start);
+    r.add("perf stop", cmd::kOwners, &Profiling::perf_stop);
     r.add("save-all [flush]", cmd::kOwners, &Land::save_all);
     r.add("save-off", cmd::kOwners, &Land::save_off);
     r.add("save-on", cmd::kOwners, &Land::save_on);
