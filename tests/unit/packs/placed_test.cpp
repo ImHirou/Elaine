@@ -618,7 +618,7 @@ TEST_F(PackPlaced, OneOfTheJarsGoesByAPacksProcessors) {
         {R"(minecraft/worldgen/processor_list/fossil_rot.json={"processors":[{"processor_type":"block_rot","integrity":0}]})"});
     read({"a"});
     ASSERT_EQ(wrong.size(), 0u) << wrong[0].what;
-    ASSERT_TRUE(made->features);
+    ASSERT_TRUE(there);
     EXPECT_EQ(bones(), 0);
 }
 
@@ -1016,7 +1016,7 @@ TEST_F(PackPlaced, ADistanceIsFromWhereItIsPlaced) {
 TEST_F(PackPlaced, WhatNoPackTouchesIsNotMade) {
     put("a", {"x/jukebox_song/a.json={}"});
     read({"a"});
-    EXPECT_FALSE(made->features);
+    EXPECT_FALSE(there);
     EXPECT_EQ(std::size(ft::kPlaced), std::size(ft::jar::kPlaced));
 }
 
