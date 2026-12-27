@@ -17,6 +17,7 @@
 #include "server/packs/templates.hpp"
 #include "server/packs/timers.hpp"
 #include "server/records/advancement_set.hpp"
+#include "worldgen/place.hpp"
 
 namespace server {
 
@@ -329,11 +330,18 @@ void Game::Packs::tick_timers(Game& g) {
 struct Game::Packs::Reading {
     Game* game;
     u32 id;
-    std::string name;
+    std::string name;                             // of a template
+    const worldgen::NoiseWorld* world = nullptr;  // ...or a structure, which starts in it: anywhere
+    u32 structure = 0;
 };
 void Game::Packs::read_work(base::Task& t) {
     const auto& r = *static_cast<const Reading*>(t.data);
-    r.game->shared_.templates().get(r.name);
+    if (r.world) {
+        worldgen::OwnStart unused;
+        worldgen::start_anywhere({*r.world}, r.structure, 0, 0, unused);
+    } else {
+        r.game->shared_.templates().get(r.name);
+    }
 }
 void Game::Packs::read_done(base::Task& t) {
     const std::unique_ptr<Reading> r(static_cast<Reading*>(t.data));
@@ -342,21 +350,30 @@ void Game::Packs::read_done(base::Task& t) {
 }
 
 bool Game::Packs::reads_first(Game& g, const cmd::Source& source, std::string_view line) {
-    constexpr std::string_view kPlace = "place template ";
-    if (LIKELY(!line.starts_with(kPlace)) || source.level < cmd::kGamemasters) return false;
-    line.remove_prefix(kPlace.size());
+    constexpr std::string_view kPlace = "place template ", kStart = "place structure ";
+    const bool starts = line.starts_with(kStart);
+    if (LIKELY(!line.starts_with(kPlace) && !starts) || source.level < cmd::kGamemasters) return false;
+    line.remove_prefix(starts ? kStart.size() : kPlace.size());
     Packs& p = *g.packs_;
     proto::Identifier id;
     if (p.asked.size() >= kMostAsked || !proto::parse_identifier(line.substr(0, line.find(' ')), id)) return false;
     std::string name = std::string(id.ns) + ":" + std::string(id.path);
-    if (!g.shared_.templates().takes_long(name)) return false;
+    auto reading = std::make_unique<Reading>(&g, 0u, std::move(name));
+    if (starts) {
+        const u32 structure = worldgen::find_structure(reading->name);
+        if (structure == ~0u || !worldgen::starts_of_templates(structure) || !p.started.insert(structure).second) return false;
+        reading->world = &g.place_world().world, reading->structure = structure;
+    } else if (!g.shared_.templates().takes_long(reading->name)) {
+        return false;
+    }
     Asked asked;
     asked.id = ++p.ids;
     asked.what = PackRequest::kWait;
     asked.source = source;
     asked.since_ms = g.tick_ms_;
     ++g.structures_out_;
-    g.workers_.submit_long({&read_work, &read_done, &g, new Reading{&g, asked.id, std::move(name)}, 0, 0, 0, 0}, 8);
+    reading->id = asked.id;
+    g.workers_.submit_long({&read_work, &read_done, &g, reading.release(), 0, 0, 0, 0}, 8);
     g.workers_.kick();
     p.asked.push_back(std::move(asked));
     return true;

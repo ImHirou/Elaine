@@ -38,10 +38,10 @@ def _structures_files() -> dict:
             "x/tags/worldgen/structure/mine.json": ["x:tops"]}
 
 
-def _structures_located(a: Client, what: str) -> dict:
-    """What `/locate structure` answers: a search is a worker's, and takes as many ticks as it takes."""
+def _structures_told(a: Client, line: str) -> dict:
+    """What a line answers that a worker has something to do for: it takes as many ticks as it takes."""
     mark = len(a.chat)
-    a.send("chat_command", mc.mc_str("locate structure " + what))
+    a.send("chat_command", mc.mc_str(line))
     for _ in range(4000):
         collect(a, ticks=1)
         if len(a.chat) > mark:
@@ -49,6 +49,10 @@ def _structures_located(a: Client, what: str) -> dict:
     said = a.said(mark)
     assert len(said) == 1, said
     return said[0]
+
+
+def _structures_located(a: Client, what: str) -> dict:
+    return _structures_told(a, "locate structure " + what)
 
 
 def _structures_op(srv: Server) -> Client:
@@ -91,6 +95,9 @@ def structures_of_a_pack_stand_where_their_set_puts_them():
             assert said_one(a, f"forceload add {x} {z}")["translate"] == "commands.forceload.added.single"
             there = said_one(a, f"execute positioned {x} 0 {z} positioned over motion_blocking_no_leaves if block ~ ~-1 ~ {block}")
             assert there["translate"] == "commands.execute.conditional.pass", (name, x, z, there)
+        # ...and where somebody has one placed, twice: the first time a worker reads its templates ahead of the line.
+        for _ in range(2):
+            assert _structures_told(a, f"place structure x:own {x} 0 {z}")["translate"] == "commands.place.structure.success"
         assert _structures_located(a, "x:none") == failure(tr("commands.locate.structure.invalid", "x:none"))
         offered = str(suggestions(a, "/locate structure x:"))
         assert "x:tops" in offered and "x:hay" in offered and "x:own" in offered and "minecraft:x:" not in offered, offered

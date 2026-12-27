@@ -288,7 +288,7 @@ there, though the jar's own files in these folders use four; features will ask t
   and named; vanilla does not start then.
 - An item modifier or a slot source that is a list is wrong, though what somebody types may be one (`LootItemFunctions.TYPED_CODEC`, `SlotSources.TYPED_CODEC`).
 - **A structure is listed and not opened** (`Library::templates`): it is read when somebody first asks for it, out of its file as that is then, whatever version wrote it (`game-tests.md`, "By name"). So one
-  that is broken fails no reload, and an archive with structures stays open for as long as the library that has them. World generation places the jar's still.
+  that is broken fails no reload, and an archive with structures stays open for as long as the library that has them. World generation has its own, as they were when the server started (`world-generation.md`, "Structures of data packs").
 - **An advancement** may name a predicate, a loot table, a recipe that it asks for: those have to be there. A parent, a function it runs and a recipe it gives need not
   (`records.md`, "Of data packs"). An icon with a component that this server does not read yet is shown without any, and the log says so. One that names what
   a pack brings and nobody reads yet - a biome of its own - is left out, with a line in the log, and is no mistake: nothing fails of it.
