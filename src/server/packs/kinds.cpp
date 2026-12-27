@@ -9,6 +9,7 @@
 #include "base/log.hpp"
 #include "server/packs/numbers.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/feature_rows.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/resources.hpp"
@@ -43,8 +44,8 @@ constexpr Kind kKinds[] = {
     of_the_world("worldgen/biome"),
     once("chat_type", &read_chat_types),
     of_the_world("worldgen/carver"),
-    of_the_world("worldgen/feature"),
-    of_the_world("worldgen/placed_feature"),
+    of_the_world("worldgen/feature", &read_placed_features),
+    of_the_world("worldgen/placed_feature", &read_placed_features),
     of_the_world("worldgen/structure"),
     of_the_world("worldgen/structure_set"),
     of_the_world("worldgen/processor_list"),
@@ -89,7 +90,7 @@ constexpr Kind kKinds[] = {
     once("trade_set", &read_trades),
     once("decorated_pot_pattern", &read_looks),
     once("block_transformer", &read_transformers),
-    of_the_world("worldgen/block_state_provider"),
+    of_the_world("worldgen/block_state_provider", &read_state_providers),
     // ...DIMENSION_REGISTRIES
     of_the_world("dimension"),
 };
@@ -178,6 +179,7 @@ void read_kinds(const Reading& r, Library& out) { call(&Kind::reload, r, out); }
 void read_kinds(const Reading& r, Once& out) {
     call(&Kind::once, r, out);
     if (out.sounds) out.sounds->put(out.rows);
+    if (out.features) out.features->put(out.rows), out.features.reset();
 }
 
 }  // namespace server::packs

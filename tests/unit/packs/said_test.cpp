@@ -75,7 +75,8 @@ constexpr std::string_view kKinds[] = {"chat_type",
                                        "block_transformer",
                                        "test_environment",
                                        "test_instance",
-                                       "damage_type"};
+                                       "damage_type",
+                                       "worldgen/block_state_provider"};
 
 struct PackSaid : PackNumbers {
     std::unique_ptr<Run> registries;

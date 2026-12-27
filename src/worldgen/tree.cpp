@@ -15,6 +15,7 @@
 
 #include "nbt/nbt.hpp"
 #include "phys/mth.hpp"
+#include "proto/entity_codec.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/jmath.hpp"
 #include "worldgen/mth.hpp"
@@ -527,6 +528,7 @@ struct TreeBuilder {
     }
     void leaves_row(Pos origin, i32 radius, i32 y, bool double_trunk) {
         const i32 more = double_trunk ? 1 : 0;
+        if (radius < 0 || !region.pay((2 * radius + 1 + more) * (2 * radius + 1 + more))) return;
         for (i32 dx = -radius; dx <= radius + more; ++dx)
             for (i32 dz = -radius; dz <= radius + more; ++dz)
                 if (!skip_signed(dx, y, dz, radius, double_trunk)) try_place_leaf({origin.x + dx, origin.y + y, origin.z + dz});
@@ -565,6 +567,7 @@ struct TreeBuilder {
     }
     void poplar_row(Pos origin, i32 radius, i32 y, bool double_trunk, i32 foliage_height, bool flip) {
         const i32 more = double_trunk ? 1 : 0;
+        if (radius < 0 || !region.pay((2 * radius + 1 + more) * (2 * radius + 1 + more))) return;
         for (i32 dx = -radius; dx <= radius + more; ++dx)
             for (i32 dz = -radius; dz <= radius + more; ++dz) {
                 const bool partial = partial_row(foliage_height, y);
@@ -642,8 +645,10 @@ struct TreeBuilder {
                 i32 previous = 0;
                 for (i32 yy = at.pos.y - height_with_offset + offset; yy <= at.pos.y + offset; ++yy) {
                     const i32 yo = at.pos.y - yy;
-                    const i32 smooth = leaf_radius + at.radius_offset +
-                                       floor_int(static_cast<float>(yo) / static_cast<float>(height_with_offset) * 3.5f);
+                    // (A crown of no height is a division by nought: what (int) makes of that is Java's to say.)
+                    const i32 smooth = java_add(leaf_radius + at.radius_offset,
+                                                proto::floor_int(static_cast<double>(
+                                                    static_cast<float>(yo) / static_cast<float>(height_with_offset) * 3.5f)));
                     const i32 jagged = yo > 0 && smooth == previous && (yy & 1) == 0 ? smooth + 1 : smooth;
                     leaves_row({at.pos.x, yy, at.pos.z}, jagged, 0, double_trunk);
                     previous = smooth;
@@ -677,6 +682,9 @@ struct TreeBuilder {
                 return;
             }
             case ft::FoliageType::kRandomSpread:
+                // ("random.nextInt(leafRadius)", which of nought is an exception)
+                if (f.b > 0 && UNLIKELY(leaf_radius <= 0 || foliage_height <= 0)) return region.stop();
+                if (!region.pay(f.b)) return;
                 for (i32 i = 0; i < f.b; ++i) {
                     // (Six draws, in the order they stand in vanilla's one expression.)
                     const i32 x0 = random.next_int(leaf_radius);
@@ -797,6 +805,7 @@ struct TreeBuilder {
         const ft::TreeSize& size = ft::kTreeSizes[tree->size];
         for (i32 y = 0; y <= max_height + 1; ++y) {
             const i32 r = size_at(size, max_height, y);
+            if (!region.pay((2 * r + 1) * (2 * r + 1))) return y - 2;
             for (i32 x = -r; x <= r; ++x)
                 for (i32 z = -r; z <= r; ++z) {
                     const Pos at{p.x + x, p.y + y, p.z + z};
@@ -1027,6 +1036,7 @@ struct TreeBuilder {
             const Pos p = moved(leaf, direction);
             if (taken.contains(p.x, p.y, p.z)) continue;
             if (random.next_float() >= dec.f[0]) continue;
+            if (!region.pay(i64{2 * dec.a + 1} * (2 * dec.a + 1) * (2 * dec.b + 1))) return;
             bool empty = true;  // hasRequiredEmptyBlocks
             for (i32 n = 1; n <= dec.c && empty; ++n) empty = is_air(moved(leaf, direction, n));
             if (!empty) continue;
@@ -1061,6 +1071,9 @@ struct TreeBuilder {
             min_x = std::min(min_x, p.x), max_x = std::max(max_x, p.x);
             min_z = std::min(min_z, p.z), max_z = std::max(max_z, p.z);
         }
+        // (A radius and a height of any size there is. In vanilla what they come to wraps, and mostly ends in an exception.)
+        constexpr i32 kFar = 1 << 20;
+        if (dec.b > kFar || dec.c > kFar || !region.pay(dec.a)) return region.stop();
         min_x -= dec.b, max_x += dec.b, min_z -= dec.b, max_z += dec.b;
         const i32 low = min_y - dec.c, high = min_y + dec.c;
         for (i32 i = 0; i < dec.a; ++i) {
@@ -1180,7 +1193,7 @@ struct TreeBuilder {
     }
 
     void decorate(u32 first, u32 count) {
-        for (u32 i = first; i < first + count; ++i) {
+        for (u32 i = first; i < first + count && !region.spent(); ++i) {
             const ft::TreeDecorator& dec = ft::kTreeDecorators[i];
             switch (dec.type) {
                 case ft::TreeDecoratorType::kBeehive: beehive(dec); break;
@@ -1227,7 +1240,6 @@ struct TreeBuilder {
             if (!box.inside(p.x, p.y, p.z)) continue;
             if (smallest != 0) {
                 const u16 state = block(p);
-                DCHECK(prop::has(state, Prop::kDistance));
                 region.set_block(p.x, p.y, p.z, prop::with(state, Prop::kDistance, static_cast<u32>(smallest - 1)), 19);
             }
             shape.fill(p);
@@ -1279,6 +1291,7 @@ struct TreeBuilder {
         grow(work.decorations);
         if (!any) return false;
         const usize cells = static_cast<usize>(box.xs()) * static_cast<usize>(box.ys()) * static_cast<usize>(box.zs());
+        if (!region.pay(static_cast<i64>(cells / 8))) return true;
         work.shape.assign((cells + 63) / 64, 0);
         Shape shape{work.shape, box};
         update_leaves(shape, box);

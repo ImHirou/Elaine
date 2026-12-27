@@ -35,6 +35,8 @@ void read_enchantments(const Reading& r, Once& out);    // enchantments.cpp: enc
 void read_trial_spawners(const Reading& r, Once& out);  // trial_spawners.cpp: trial_spawner/
 void read_enchantment_providers(const Reading& r, Once& out);  // enchantment_providers.cpp: enchantment_provider/
 void read_transformers(const Reading& r, Once& out);           // transformers.cpp: block_transformer/
+void read_state_providers(const Reading& r, Once& out);        // state_providers.cpp: worldgen/block_state_provider/
+void read_placed_features(const Reading& r, Once& out);  // feature_rows.cpp: worldgen/feature/ and worldgen/placed_feature/
 
 // ---- ...and what of that is a part of the Library, for it goes by the tags (server/packs/of_the_start.hpp): all there is of a
 // kind. `jars`: the jar's files alone, whose numbers are their places - of registries that no client is told of the program has

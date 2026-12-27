@@ -361,6 +361,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     for (;;) {
         made.tables.undo();
         made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.sounds.reset(),
+        made.features.reset(),
         made.told = {}, made.tags.reset();
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;

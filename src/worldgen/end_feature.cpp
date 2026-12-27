@@ -3,6 +3,7 @@
 // EndGatewayFeature, EndSpikeFeature, ChorusPlantFeature, EndPlatformFeature - what the end's biomes
 // place in a chunk that is made - and EndPodiumFeature, which the dragon's fight alone places, as it does a
 // gateway and a spike of its own (server/end/fight.cpp, in a Region of the living world: Game::live_run).
+#include <algorithm>
 #include <cmath>
 
 #include "nbt/nbt.hpp"
@@ -239,16 +240,31 @@ void Decorator::place_spike_top(const EndSpike& spike) {
     region_.set_block(spike.x, spike.height + 1, spike.z, blk::kFire, 3);
 }
 
-// EndSpikeFeature, of the level's ten spikes: the one whose middle is in the chunk, and an end crystal on it.
-bool Decorator::place_end_spike(bool invulnerable, FeatureRandom& random, Pos origin) {
-    EndSpike spikes[kEndSpikes];
-    end_spikes_of(region_.world().seed(), spikes);
-    for (const EndSpike& spike : spikes) {
+// EndSpikeFeature, of the level's ten spikes - or of those that a data pack's says itself: the one whose middle is in the chunk,
+// and an end crystal on it.
+bool Decorator::place_end_spike(const ft::Feature& feature, FeatureRandom& random, Pos origin) {
+    const bool invulnerable = feature.a & 1;
+    const i32* const target = feature.a >> 1 ? ft::kFixedPositions[(feature.a >> 1) - 1] : nullptr;
+    EndSpike of_the_level[kEndSpikes];
+    if (feature.c == 0) end_spikes_of(region_.world().seed(), of_the_level);
+    const u32 count = feature.c ? feature.c : kEndSpikes;
+    if (!region_.pay(count)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        EndSpike spike;
+        if (feature.c) {
+            const ft::Spike& own = ft::kSpikes[feature.b + i];
+            spike = {own.x, own.z, std::max(own.radius, -1), own.height, own.guarded};
+        } else {
+            spike = of_the_level[i];
+        }
         if (spike.x >> 4 != origin.x >> 4 || spike.z >> 4 != origin.z >> 4) continue;  // isCenterWithinChunk
+        // (Of any radius and any height. What lies beyond the chunks around is nobody's to write, in vanilla either.)
+        const i64 side = 2 * i64{spike.radius} + 1, up = i64{spike.height} + 11 - region_.min_y();
+        if (side > 1024 || up > 8192 || !region_.pay(side * side * std::max<i64>(up, 0))) return region_.stop(), false;
         place_spike_pillar(spike);
         // The crystal (EntityTypes.END_CRYSTAL.create, snapTo the middle of the block over the spike,
         // turned at random), as the tag it is to be made of: what it is, where, and whether it can be hurt
-        // (setPermanentlyInvulnerable, saved as Invulnerable). It aims at nothing (gen_features.py).
+        // (setPermanentlyInvulnerable, saved as Invulnerable).
         const float yaw = random.next_float() * 360.0f;
         base::ByteBuf tag;
         nbt::Writer w(tag);
@@ -262,6 +278,7 @@ bool Decorator::place_end_spike(bool invulnerable, FeatureRandom& random, Pos or
         w.put_float(yaw);
         w.put_float(0.0f);
         if (invulnerable) w.put_byte("Invulnerable", 1);
+        if (target) w.put_int_array("beam_target", {target, 3});
         w.end_compound();
         region_.add_entity(spike.x, spike.z, {tag.data, tag.len});
         place_spike_top(spike);

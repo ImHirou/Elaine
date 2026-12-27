@@ -184,6 +184,8 @@ BlockProperty block_property(u32 block, u32 index);
 // same where it has none, or not so many values.
 u32 property_value(BlockState s, std::string_view name);
 BlockState with_property(BlockState s, std::string_view name, u32 value);
+// BlockState.withPropertiesOf: `into` with every property of `from` that it has too - the same name, and the same values.
+BlockState with_properties_of(BlockState into, BlockState from);
 // Collision boxes of a state in block-local coordinates; empty for states without collision.
 // `dynamic` is set when vanilla computes the shape from the position or the entity instead.
 std::span<const Box> collision_boxes(BlockState s, bool& dynamic);

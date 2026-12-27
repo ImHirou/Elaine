@@ -5,7 +5,7 @@
 //   TurtleEggBlock (getStateForPlacement, onPlace, randomTick, shouldUpdateHatchLevel, onSand, stepOn, fallOn,
 //   destroyEgg, canDestroyEgg, decreaseEggs, playerDestroy)
 //   SnifferEggBlock (onPlace, hatchBoost, tick)
-//   FrogspawnBlock (canSurvive, mayPlaceOn, onPlace, tick, hatchFrogspawn, spawnTadpoles)
+//   FrogspawnBlock (mayPlaceOn, onPlace, tick, hatchFrogspawn, spawnTadpoles)
 //
 // What hatches is an entity as /summon makes one. A small sniffer, a small turtle and a tadpole, which grows into a frog, have
 // their minds (server/mobs/mob_sniffer.cpp, mob_turtle.cpp, mob_tadpole.cpp). The two that are not grown up grow
@@ -51,14 +51,6 @@ BlockState Game::turtle_egg_for_placement(const BlockInfo& block, BlockPos at) c
     return eggs_of(there, block) < 4 ? static_cast<BlockState>(there + props::turtle_egg::kEggsStride) : there;
 }
 
-// FrogspawnBlock.mayPlaceOn: on a source of water, with nothing wet in its own place.
-bool Game::frogspawn_survives(BlockPos pos) const {
-    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
-    return (world::fluid_is(below, world::tag::fluid::kSupportsFrogspawn) ||
-            world::is(below, world::tag::block::kSupportsFrogspawn)) &&
-           !world::fluid_of(state_for_client(pos));
-}
-
 // onPlace of the three - of every state that is set, a later one of the same block too.
 void Game::egg_placed(BlockState state, const BlockInfo& info, BlockPos pos) {
     const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
@@ -102,7 +94,7 @@ void Game::tick_egg(BlockState state, const BlockInfo& info, BlockPos pos) {
         set_age(ents_.by_slot(summon(entity_type::kSniffer, cx, cy, cz, yaw)), baby_start_age(entity_type::kSniffer));
         return;
     }
-    const bool stays = frogspawn_survives(pos);
+    const bool stays = can_survive(state, pos);
     break_block(pos, false);
     if (!stays) return;
     play_sound(gen::sound::kBlockFrogspawnHatch, cb::Sound::kSourceBlocks, cx, cy, cz, 1.0f, 1.0f);

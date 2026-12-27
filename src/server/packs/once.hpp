@@ -20,6 +20,7 @@ struct TrialConfigs;
 namespace server::packs {
 
 class WrittenSounds;  // server/packs/read/sounds.hpp
+class FeatureRows;    // server/packs/read/feature_rows.hpp
 
 struct Once {
     // In the place of the program's own: the registries as they are in this run (proto/registries.hpp), and the rows of whatever
@@ -38,6 +39,8 @@ struct Once {
     std::shared_ptr<const proto::Tags> tags;
     // While it is read: the sounds that packs have written out, whichever kind they stand in; then they are rows as all else.
     std::shared_ptr<WrittenSounds> sounds;
+    // ...and the rows of world generation's features, which its other kinds point into.
+    std::shared_ptr<FeatureRows> features;
     // What a client is told of all that beyond its own copy of the game (server/packs/told.hpp): once, as it is configured.
     proto::ToldEntries told;
     // The world has given numbers to entries that had none (KeptNumbers): its world.json is to say so before a file holds one.

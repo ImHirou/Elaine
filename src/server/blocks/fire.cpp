@@ -4,8 +4,8 @@
 //
 // From the 26.3 jar, each function names the method it follows:
 //   BaseFireBlock (getState, canBePlacedAt, onPlace), FireBlock (getStateForPlacement, getStateWithAge,
-//   canSurvive, updateShape, onPlace, tick, checkBurnOut, getIgniteOdds, getBurnOdds, isValidFireLocation,
-//   isNearRain), SoulFireBlock (canSurvive, updateShape)
+//   updateShape, onPlace, tick, checkBurnOut, getIgniteOdds, getBurnOdds, isValidFireLocation,
+//   isNearRain), SoulFireBlock (updateShape)
 //   ServerLevel.canSpreadFireAround, ChunkMap.anyPlayerCloseEnoughTo
 //   LavaFluid (randomTick, hasFlammableNeighbours, isFlammable), ServerExplosion.createFire
 //
@@ -85,19 +85,10 @@ bool Game::fire_valid_location(BlockPos pos) const {
     return false;
 }
 
-// FireBlock.canSurvive: on a whole face, or where something around it burns. SoulFireBlock.canSurvive: on
-// what is of #soul_fire_base_blocks.
-bool Game::fire_survives(BlockState state, BlockPos pos) const {
-    const BlockPos below{pos.x, pos.y - 1, pos.z};
-    if (world::block_info_of(state).kind == block_kind::kSoulFire)
-        return (fire_flags(state_for_client(below)) & gen::fire::kSoulBase) != 0;
-    return face_sturdy_at(below, world::kUp) || fire_valid_location(pos);
-}
-
 // FireBlock.updateShape: what it would be placed as here, at the age it has - or nothing, where it cannot
 // stay. SoulFireBlock.updateShape: itself, or nothing.
 BlockState Game::fire_update_shape(BlockState state, BlockPos pos) const {
-    if (!fire_survives(state, pos)) return world::kAir;
+    if (!can_survive(state, pos)) return world::kAir;
     return world::block_info_of(state).kind == block_kind::kSoulFire ? state : fire_with_age(pos, fire_age(state));
 }
 
@@ -105,7 +96,7 @@ BlockState Game::fire_update_shape(BlockState state, BlockPos pos) const {
 // dimension of portals (server/blocks/portal_blocks.cpp) - or else goes where it cannot be.
 // FireBlock.onPlace: behind that it asks for its tick - whatever its age was changed from, and a portal or none.
 void Game::fire_placed(BlockState state, BlockPos pos, BlockState old) {
-    if (world::block_of(old) != world::block_of(state) && !light_nether_portal(pos) && !fire_survives(state, pos))
+    if (world::block_of(old) != world::block_of(state) && !light_nether_portal(pos) && !can_survive(state, pos))
         remove_block(pos);
     if (world::block_info_of(state).kind == block_kind::kFire) schedule_tick(pos, state, 30 + static_cast<i32>(random_int(10)));
 }
@@ -113,7 +104,7 @@ void Game::fire_placed(BlockState state, BlockPos pos, BlockState old) {
 // BaseFireBlock.canBePlacedAt(level, pos, forwardDirection): in air, where the fire it would be can stay - or where it
 // would light a portal (isPortal: server/blocks/portal_blocks.cpp), which is asked only where it could not stay.
 bool Game::fire_can_be_placed_at(BlockPos pos, u32 forward) {
-    return world::is_air(state_for_client(pos)) && (fire_survives(fire_state(pos), pos) || fire_is_portal(pos, forward));
+    return world::is_air(state_for_client(pos)) && (can_survive(fire_state(pos), pos) || fire_is_portal(pos, forward));
 }
 
 // ServerLevel.canSpreadFireAround: the game rule fire_spread_radius_around_player - everywhere at -1, else
@@ -166,7 +157,7 @@ void Game::fire_check_burn_out(BlockPos pos, u32 chance, u32 age) {
 void Game::tick_fire(BlockState state, BlockPos pos) {
     schedule_tick(pos, state, 30 + static_cast<i32>(random_int(10)));
     if (!can_spread_fire_around(pos)) return;
-    if (!fire_survives(state, pos)) remove_block(pos);
+    if (!can_survive(state, pos)) remove_block(pos);
     const BlockPos below{pos.x, pos.y - 1, pos.z};
     const bool infiniburn =  // "belowState.is(level.dimensionType().infiniburn())"
         (fire_flags(state_for_client(below)) & gen::fire::kInfiniburn[dim_type_.infiniburn]) != 0;

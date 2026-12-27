@@ -78,7 +78,8 @@ std::shared_ptr<const BlockTransformers> read_transformers(const Reading& r, boo
     return made;
 }
 void read_transformers(const Reading& r, Once& out) {
-    if (r.wants(kFolder)) out.start.transformers = read_transformers(r, false);
+    // (One of the jar's may name a state provider that a pack has changed.)
+    if (r.wants(kFolder) || r.wants("worldgen/block_state_provider")) out.start.transformers = read_transformers(r, false);
 }
 
 std::shared_ptr<const BlockTransformers> with_tags(std::shared_ptr<const BlockTransformers> of, const proto::Tags& tags,

@@ -152,6 +152,7 @@ class Record {
     // The elements of a list as they are, for whatever else they may be; nothing where it is no list. (One that is null has no
     // tag, for there is none for that.)
     std::vector<Both> elements(std::string_view key);
+    static std::vector<Both> elements_of(const Both& list);  // (of what is known to be one)
     // The members of a map whose names are data, in the file's order; nothing where it is no map.
     std::vector<std::pair<std::string_view, Both>> members(std::string_view key);
     // A field as it stands, for what is read by somebody else's reader - a predicate, a text, a stack: they read tags. Null, or

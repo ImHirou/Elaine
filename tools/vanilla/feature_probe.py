@@ -6,6 +6,8 @@
     feature_probe.py ported <exe> [--only=WORD,...] [--keep=DIR]   # vanilla, src/worldgen in its order, their diff
                                                     # --stops=X:Z,X:Z: the chunks the player is taken to, where a feature is
                                                     # rare (FEATURE_SITES=1 has the unit test of the attempts name some)
+    feature_probe.py pack <exe> [--keep=DIR]        # the same in a world with a data pack, whose features are what no file of the jar's
+                                                    # says (placed_pack.py): how the server reads one, and what it makes of it
     feature_probe.py vanilla <out.json> [bot] [--ported=<exe>] [--only=WORD,...]
                                                     # runs vanilla in a world of this probe's own; what it saved, and in which order it made it
     feature_probe.py jar <out.bin> <vanilla.json>   # the jar's own classes, asked without a server, decorating in that order
@@ -65,6 +67,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import struct
@@ -81,6 +84,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plat  # noqa: E402
 plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
+import placed_pack  # noqa: E402
 from entity_probe import Bot  # noqa: E402
 from terrain_probe import MIN_Y, SECTIONS, SEED, STOPS, States, region_chunks, unpack, write_world  # noqa: E402
 from world_probe import JAVA, PORT, SERVER_DIR, Vanilla, fresh_name, raw_pump  # noqa: E402
@@ -174,6 +178,12 @@ def read_chunk(tag: dict, states: States) -> dict | None:
 PACK = "only-some-features"
 
 
+def pack_format() -> int:
+    import zipfile
+    with zipfile.ZipFile(ROOT / ".cache" / "mc" / mc.META["version"] / "server-inner.jar") as jar:
+        return json.loads(jar.read("version.json"))["pack_version"]["data_major"]
+
+
 def dump_tool(exe: str) -> Path:
     """build/<preset>/feature_dump beside the server `exe`, built."""
     tool = Path(exe).resolve().parent / plat.exe("feature_dump")
@@ -194,7 +204,7 @@ def isolation_pack(features: dict[str, bool], kept: list[str]):
     def write(path: Path) -> None:
         import zipfile
         jar = zipfile.ZipFile(ROOT / ".cache" / "mc" / mc.META["version"] / "server-inner.jar")
-        data = json.loads(jar.read("version.json"))["pack_version"]["data_major"]
+        data = pack_format()
         (path / "data" / "probe" / "worldgen" / "feature").mkdir(parents=True)
         (path / "data" / "probe" / "worldgen" / "feature" / "nothing.json").write_text(json.dumps({"type": "minecraft:no_op"}))
         placed = path / "data" / "minecraft" / "worldgen" / "placed_feature"
@@ -208,8 +218,9 @@ def isolation_pack(features: dict[str, bool], kept: list[str]):
     return write
 
 
-def record_vanilla(out: str, seed: int, name: str | None = None, features: dict[str, bool] | None = None, kept: list[str] | None = None) -> None:
-    """`kept`: the features of the biomes that are left in the world (None: the game's own, all of them)."""
+def record_vanilla(out: str, seed: int, name: str | None = None, features: dict[str, bool] | None = None, kept: list[str] | None = None, pack=None) -> None:
+    """`kept`: the features of the biomes that are left in the world (None: the game's own, all of them). `pack`: writes the data pack the world
+    has instead."""
     world = SERVER_DIR / WORLD
     if world.exists():
         shutil.rmtree(world)
@@ -217,7 +228,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None, features: dict[
     debug = SERVER_DIR / "debug"
     before = set(debug.glob("*.jfr")) if debug.exists() else set()
     try:
-        write_world(world, seed, pack=None if kept is None else isolation_pack(features, kept), pack_name=PACK)
+        write_world(world, seed, pack=pack or (None if kept is None else isolation_pack(features, kept)), pack_name=PACK)
         v = Vanilla(WORLD, log, ("--jfrProfile",))
         try:
             v.until(r"Done \(")
@@ -301,20 +312,23 @@ def record_jar(out: str, vanilla_path: str) -> None:
         print(f"read further off than a decoration writes: {said['far']}")
 
 
-def record_ours(exe: str, out: str, vanilla_path: str) -> None:
+def record_ours(exe: str, out: str, vanilla_path: str, pack: Path | None = None) -> None:
     """src/worldgen (tools/vanilla/feature_dump.cpp), in the server's order, with the features the server's world had."""
     theirs = json.loads(Path(vanilla_path).read_text())
-    tool = dump_tool(exe)
+    tool = Path(exe).resolve() if Path(exe).name.startswith("feature_dump") else dump_tool(exe)
     asked = "".join(f"{what} {x} {z}\n" for what, x, z in steps(theirs["events"]))
     only = []
     names = Path(out).with_suffix(".only")
     if theirs.get("kept") is not None:
         names.write_text("".join(f"{name}\n" for name in theirs["kept"]))
         only = ["--only", str(names)]
-    made = subprocess.run([str(tool), str(theirs["seed"]), out, *only], input=asked, text=True, capture_output=True)
+    env = dict(os.environ, WORLDGEN_PACK=str(pack)) if pack else None
+    made = subprocess.run([str(tool), str(theirs["seed"]), out, *only], input=asked, text=True, capture_output=True, env=env)
     names.unlink(missing_ok=True)
     if made.returncode != 0:
         raise SystemExit(f"feature_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")
+    if made.stderr:
+        print(made.stderr[-4000:].rstrip())
     r = In(Path(out).read_bytes())
     assert r.bytes(8) == b"FEATDMP2"
     _, count, *counted = r.take("qI6Q")
@@ -533,7 +547,7 @@ def main() -> int:
         record_ours(args[1], args[2], args[3])
     elif len(args) >= 3 and args[0] == "diff":
         return diff(args[1], args[2])
-    elif args == ["run"] or (len(args) == 2 and args[0] == "ported"):
+    elif args == ["run"] or (len(args) == 2 and args[0] in ("ported", "pack")):
         work = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="feature-probe-"))
         work.mkdir(parents=True, exist_ok=True)
         try:
@@ -541,6 +555,11 @@ def main() -> int:
                 record_vanilla(str(work / "vanilla.json"), seed)
                 record_jar(str(work / "jar.bin"), str(work / "vanilla.json"))
                 return diff(str(work / "vanilla.json"), str(work / "jar.bin"))
+            if args[0] == "pack":
+                placed_pack.write(work / "pack", pack_format())
+                record_vanilla(str(work / "vanilla.json"), seed, pack=lambda path: placed_pack.write(path, pack_format()))
+                record_ours(args[1], str(work / "ours.bin"), str(work / "vanilla.json"), work / "pack")
+                return diff(str(work / "vanilla.json"), str(work / "ours.bin"))
             features, kept = kept_features(args[1], words)
             record_vanilla(str(work / "vanilla.json"), seed, None, features, kept)
             record_ours(args[1], str(work / "ours.bin"), str(work / "vanilla.json"))

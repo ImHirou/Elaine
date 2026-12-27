@@ -5,9 +5,8 @@
 //
 // A hundred classes have the method; which of them a block has is a table (ft::kShapeOf: gamedata's
 // owner of the hook), and what it does is a case here, written from the class and named after it.
-// Most classes cannot stand beside a tree in a world of terrain and features (rails, doors,
-// redstone); they have no case, and whatever would call one is counted
-// (`unported`, Region::Counts::unported_shapes) - tests and probes hold that at nothing.
+// Half of the classes stand nowhere in the jar's worlds where this is asked (a repeater, a bell): those are kUnported in the
+// table, and have their cases in worldgen/shape_rules.hpp, by the block's kind.
 //
 // A template over whoever can say what block is where and take a tick: the generator's Region.
 #pragma once
@@ -17,6 +16,7 @@
 #include "world/chunk.hpp"
 #include "world/shapes.hpp"
 #include "worldgen/props.hpp"
+#include "worldgen/shape_rules.hpp"
 #include "worldgen/survive.hpp"
 
 namespace worldgen {
@@ -100,7 +100,7 @@ u32 speleothem_thickness(Level& level, u32 block, i32 x, i32 y, i32 z, u32 tip, 
 // the source a rule draws from (the level's own: LevelAccessor.getRandom).
 // `direction`: from the block to the neighbour whose state is `neighbour`.
 template <class Level>
-u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u16 neighbour, u64& unported) {
+u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u16 neighbour) {
     namespace ft = proto::gen::worldgen::feature;
     namespace blk = proto::gen::block;
     using ft::Prop;
@@ -108,15 +108,10 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
     const u32 block = world::block_of(state);
     const ShapeOp op = ft::kShapeOf[block];
     if (op == ShapeOp::kNone) return state;
-    // BlockState.canSurvive, for the rules that ask it. (A rule that is not ported: counted, and the block stays.)
+    // BlockState.canSurvive, for the rules that ask it. (Of a state that the table has no row for: by its own rule.)
     const auto survives_here = [&]() {
         const u16 row = ft::kShapeSurvive[ft::kShapeSurviveAt[block] + (state - world::block_info(block).first_state)];
-        if (row == 0xFFFF) {
-            trace_unported("canSurvive of the state", state);
-            ++unported;
-            return true;
-        }
-        return survives(level, ft::kSurvive[row], x, y, z);
+        return row == 0xFFFF ? stays_by_rule(level, state, x, y, z) : survives(level, ft::kSurvive[row], state, x, y, z);
     };
     const auto water_tick = [&]() { level.schedule_tick(x, y, z, world::fluid::kWater, true); };
     const auto block_tick = [&]() { level.schedule_tick(x, y, z, block, false); };
@@ -270,35 +265,10 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
             return shapes::with_flag(state, info, shapes::kCrossStride[direction],
                                      shapes::connects(info.kind, state, neighbour, direction, world::start_tables.connect));
         }
-        case ShapeOp::kChest: {
-            // ChestBlock: a single chest becomes the other half of a half that reaches for it, and a
-            // half whose other half is gone a single chest.
-            namespace shapes = world::shapes;
-            enum : u32 { kSingle, kLeft, kRight };
-            constexpr u32 kClockwise[6] = {0, 0, world::kEast, world::kWest, world::kNorth, world::kSouth};
-            const u32 first = world::block_info(block).first_state;
-            const auto type_of = [&](u32 s) {
-                return (s - first) % shapes::props::chest::kFacingStride / shapes::props::chest::kTypeStride;
-            };
-            const auto facing_of = [&](u32 s) { return world::kNorth + (s - first) / shapes::props::chest::kFacingStride; };
-            const auto with_type = [&](u32 type) {
-                return static_cast<u16>(state + (static_cast<i32>(type) - static_cast<i32>(type_of(state))) *
-                                                    static_cast<i32>(shapes::props::chest::kTypeStride));
-            };
-            // getConnectedDirection: where a half's other half is.
-            const auto connected = [&](u32 s) {
-                return type_of(s) == kLeft ? kClockwise[facing_of(s)] : shapes::kCounterClockwise[facing_of(s)];
-            };
-            if (shapes::flag(state, world::block_info(block), shapes::props::chest::kWaterloggedStride)) water_tick();
-            if (world::block_of(neighbour) == block && direction >= world::kNorth) {
-                const u32 other = type_of(neighbour);
-                if (type_of(state) == kSingle && other != kSingle && facing_of(state) == facing_of(neighbour) &&
-                    connected(neighbour) == world::opposite(direction))
-                    return with_type(other == kLeft ? kRight : kLeft);
-                return state;
-            }
-            return connected(state) == direction ? with_type(kSingle) : state;
-        }
+        case ShapeOp::kChest:  // ChestBlock
+            if (world::shapes::flag(state, world::block_info(block), world::shapes::props::chest::kWaterloggedStride))
+                water_tick();
+            return shape_rules::chest_beside(state, direction, neighbour, world::block_of(neighbour) == block);
         case ShapeOp::kWall: {
             // WallBlock: its sides as they are - or, towards the neighbour, as that now says - under
             // what stands on it (topUpdate, sideUpdate).
@@ -485,20 +455,18 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
             return state;
         case ShapeOp::kUnported: break;
     }
-    trace_unported("updateShape of the block", block);
-    ++unported;
-    return state;
+    return shape_by_rule(level, state, x, y, z, direction, neighbour);
 }
 
 // Block.updateFromNeighbourShapes: a block told of all six of its neighbours, in the order shapes
 // are asked in - west, east, north, south, down, up.
 template <class Level>
-u16 update_from_neighbour_shapes(Level& level, u16 state, i32 x, i32 y, i32 z, u64& unported) {
+u16 update_from_neighbour_shapes(Level& level, u16 state, i32 x, i32 y, i32 z) {
     constexpr u32 kOrder[6] = {world::kWest, world::kEast, world::kNorth, world::kSouth, world::kDown, world::kUp};
     for (const u32 direction : kOrder) {
         const u16 neighbour =
             level.block(x + world::kStepX[direction], y + world::kStepY[direction], z + world::kStepZ[direction]);
-        state = update_shape(level, state, x, y, z, direction, neighbour, unported);
+        state = update_shape(level, state, x, y, z, direction, neighbour);
     }
     return state;
 }
@@ -562,18 +530,16 @@ void for_all_faces(const ShapeBits& shape, Face&& face) {
 // StructureTemplate.updateShapeAtEdge: every face between a block that was set and one that was
 // not - the block inside is told of its neighbour, then the neighbour of it, the faces in the
 // order of for_all_faces. `flags`: what a block that changes is set with (the caller's, less
-// the bit that tells neighbours). `level`: update_shape's, and set_block and note_unported_shapes.
+// the bit that tells neighbours). `level`: update_shape's, and set_block.
 template <class Level>
 void update_shape_at_edge(Level& level, const ShapeBits& shape, u32 flags) {
     for_all_faces(shape, [&](i32 x, i32 y, i32 z, u32 direction) {
         const i32 nx = x + world::kStepX[direction], ny = y + world::kStepY[direction], nz = z + world::kStepZ[direction];
         const u16 state = level.block(x, y, z), beside = level.block(nx, ny, nz);
-        u64 unported = 0;
-        const u16 made = update_shape(level, state, x, y, z, direction, beside, unported);
+        const u16 made = update_shape(level, state, x, y, z, direction, beside);
         if (made != state) level.set_block(x, y, z, made, flags);
-        const u16 made_beside = update_shape(level, beside, nx, ny, nz, world::opposite(direction), made, unported);
+        const u16 made_beside = update_shape(level, beside, nx, ny, nz, world::opposite(direction), made);
         if (made_beside != beside) level.set_block(nx, ny, nz, made_beside, flags);
-        if (unported) level.note_unported_shapes(unported);
     });
 }
 

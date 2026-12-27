@@ -13,6 +13,7 @@
 #include "world/bits.hpp"
 #include "world/pool.hpp"
 #include "world/section.hpp"
+#include "world/stay_tables.hpp"
 
 namespace world {
 
@@ -382,6 +383,7 @@ struct StartTables {
     const u8* connect = state::kConnect;
     const u8* wall_above = state::kWallAbove;
     proto::gen::tag::Rows biomes;  // the sets of tag::biome
+    StayTables stay;               // what decides whether a block can stay (world/stay.hpp)
     bool has(proto::gen::tag::Biome set, u32 biome) const {
         return biome < biomes.entries && (biomes.rows[set.row * biomes.words + (biome >> 6)] >> (biome & 63) & 1);
     }

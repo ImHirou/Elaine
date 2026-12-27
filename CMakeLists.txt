@@ -777,6 +777,7 @@ if(MC_TESTS)
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
+      tests/unit/block_rules_test.cpp
       tests/unit/end_test.cpp
       tests/unit/structure_test.cpp
       tests/unit/structure_mobs_test.cpp

@@ -6,7 +6,7 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   SaplingBlock (randomTick, advanceTree, the three of BonemealableBlock)
 //   TreeGrower (growTree, canGrow, getMinimumHeight, hasFlowers, findTwoByTwoSaplingPos)
-//   MangrovePropaguleBlock (canSurvive, updateShape, randomTick, getStateForPlacement, bone meal)
+//   MangrovePropaguleBlock (updateShape, randomTick, getStateForPlacement, bone meal)
 //   LeavesBlock (updateShape, tick, randomTick, updateDistance, getStateForPlacement), MangroveLeavesBlock
 //   TreeFeature.place as far as it differs in a level from a chunk in the making: what is told to whom
 // Their place in the hooks is server/blocks/block_updates.cpp.
@@ -76,6 +76,14 @@ const ft::Grower* grower_of(const BlockInfo& info) {
     for (const ft::GrowerBlock& b : ft::kGrowerBlocks)
         if (b.first_state == info.first_state) return &ft::kGrowers[b.grower];
     return nullptr;
+}
+
+// TreeGrower.getMinimumHeight, 0 where there is none: "treeFeature.trunkPlacer().getBaseHeight()" of its shortest tree - as long
+// as that is a tree, of which a data pack may have made something else.
+i32 minimum_height(const ft::Grower& g) {
+    if (g.shortest >= std::size(ft::kFeatures)) return 0;
+    const ft::Feature& f = ft::kFeatures[g.shortest];
+    return f.type == ft::FeatureType::kTree ? ft::kTrunks[ft::kTrees[f.a].trunk].base_height : 0;
 }
 
 // ---- MangrovePropaguleBlock's state: age (0..4), hanging, stage (0, 1), waterlogged - each of the last (true, false).
@@ -175,8 +183,16 @@ bool Game::live_begin(BlockPos around, bool whole) {
                                               : g.raw_brightness({x, y, z}, 0));
             },
             this);
+        // EntityGetter.isUnobstructed(null, Shapes.block().move(pos))
+        lf.at->set_free([](const void* game, i32 x, i32 y, i32 z) {
+            const world::Box cell{{static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)},
+                                  {x + 1.0, y + 1.0, z + 1.0}};
+            constexpr double kWhereItIs[3] = {0.0, 0.0, 0.0};
+            return !static_cast<const Game*>(game)->anybody_in({&cell, 1}, kWhereItIs, nullptr);
+        });
     }
     lf.work.edge_is_callers = true;
+    if (features_of_packs()) lf.at->allow(worldgen::Region::kLiveWork);
     // (The level's own source in vanilla: which tree it is, is nobody's to foretell.)
     lf.source.inner = worldgen::XoroshiroRandom{random(), random()};
     return true;
@@ -282,6 +298,7 @@ void Game::live_end() {
             if (made_beside != beside) set_block(beside_pos, made_beside, kUpdateClients);
         });
     }
+    lf.whole = false;
 }
 
 // What `whole` placed beside its blocks: the ticks it asked for - at once, unless the block that was set asked for its own ("one
@@ -342,21 +359,24 @@ bool Game::live_run_whole(BlockPos around, LiveNotes* notes, const LiveMaker& ma
         lf.notes = nullptr;
         return false;
     }
+    lf.at->allow(worldgen::Region::kChunkWork);  // (whoever may say /place has said it)
     LiveWork with{*lf.at, lf.work, lf.source};
     const bool made = make(with);
     live_end();
-    lf.whole = false;
     lf.notes = nullptr;
     return made;
 }
 
 // One feature, at once: Feature.place in the live world. False: it placed nothing.
 bool Game::grow_feature(u32 feature, BlockPos origin) {
-    if (!live_begin(origin)) return false;
+    if (!live_begin(origin, features_of_packs())) return false;
     const bool placed = live_place(feature, origin, false);
     live_end();
     return placed;
 }
+// What a sapling, a mushroom or bone meal places is one of a dozen features of the jar's, of which is known what they ask for.
+// With a data pack's features it may be anything.
+bool Game::features_of_packs() { return std::size(ft::kFeatures) != std::size(ft::jar::kFeatures); }
 
 bool Game::live_run(BlockPos around, const LivePlacer& place) {
     if (!live_begin(around)) return false;
@@ -451,7 +471,7 @@ void Game::advance_tree(BlockState state, BlockPos pos) {
 // AzaleaBlock, of BonemealableBlock: with room for its tree and no fluid over it, it takes the bone meal, and
 // nearly every other time is the tree (TreeGrower.AZALEA).
 bool Game::meal_azalea(BlockState state, BlockPos pos) {
-    const i32 top = pos.y + std::max(ft::kGrowers[ft::kAzaleaGrower].min_height, 0) + 2;
+    const i32 top = pos.y + minimum_height(ft::kGrowers[ft::kAzaleaGrower]) + 2;
     if (top < world_.min_y() || top > world_.max_y() || world::fluid_of(state_for_client({pos.x, pos.y + 1, pos.z})))
         return false;
     if (static_cast<double>(random_float()) < 0.45) grow_tree(ft::kAzaleaGrower, state, pos);
@@ -459,13 +479,10 @@ bool Game::meal_azalea(BlockState state, BlockPos pos) {
 }
 
 // The feature a block names (MushroomBlock.feature, NetherFungusBlock.feature, BonemealableFeaturePlacerBlock.feature):
-// its row of the features' table, or -1; `radius`: of a mushroom, its feature's foliage radius.
-i32 Game::feature_of(const BlockInfo& info, i32* radius) const {
+// its row of the features' table, or -1.
+i32 Game::feature_of(const BlockInfo& info) {
     for (const ft::BlockFeature& b : ft::kBlockFeatures)
-        if (b.first_state == info.first_state) {
-            if (radius) *radius = b.radius;
-            return b.feature;
-        }
+        if (b.first_state == info.first_state) return b.feature;
     return -1;
 }
 
@@ -473,7 +490,7 @@ i32 Game::feature_of(const BlockInfo& info, i32* radius) const {
 // from the block above - and where it ends in air, short grass (the placed feature grass_bonemeal) or, one time
 // in eight, one of the biome's flowers; short grass it comes upon is tall grass one time in ten.
 void Game::meal_grass(BlockState state, BlockPos pos) {
-    if (!live_begin(pos)) return;
+    if (!live_begin(pos, features_of_packs())) return;
     const u32 grass_block = world::block_of(state);
     const BlockInfo& short_grass = world::block_info_of(static_cast<BlockState>(gen::block::kShortGrass));
     const BlockInfo& tall_grass = world::block_info_of(static_cast<BlockState>(gen::block::kTallGrass));
@@ -521,13 +538,6 @@ void Game::meal_grass(BlockState state, BlockPos pos) {
 // NyliumBlock.performBonemeal: the nether's vegetation, on it.
 void Game::meal_nylium(BlockPos above) { grow_feature(ft::kNyliumBonemeal, above); }
 
-// MangrovePropaguleBlock.canSurvive: one that hangs, under what holds it (mangrove leaves); one that
-// stands, on what its class says (VegetationBlock.mayPlaceOn: its bit of state::kSupport).
-bool Game::propagule_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    if (propagule_hangs(state, info)) return (st::kTree[state_for_client({pos.x, pos.y + 1, pos.z})] & st::kHoldsPropagule) != 0;
-    return (st::kSupport[state_for_client({pos.x, pos.y - 1, pos.z})] & info.alt[0]) != 0;
-}
-
 // MangrovePropaguleBlock.getStateForPlacement: standing, of the last age, wet in a source of water.
 BlockState Game::propagule_for_placement(const BlockInfo& block, BlockPos at) const {
     const bool wet = world::holds_water_source(state_for_client(at));
@@ -562,7 +572,7 @@ BlockState Game::leaves_for_placement(const BlockInfo& block, BlockPos at) const
 // tick of the water in a wet one is asked for by Game::update_shape, for every class at once.
 BlockState Game::tree_update(BlockState state, const BlockInfo& info, BlockPos pos, u32 dir, BlockState neighbour) {
     if (info.kind == block_kind::kPropagule)  // (the block above, then - as a plant - whichever: one question here)
-        return propagule_survives(state, info, pos) ? state : world::kAir;
+        return can_survive(state, pos) ? state : world::kAir;
     // LeavesBlock.updateShape: unless the neighbour is the log it already counts from, it looks again a tick on.
     const u32 from_neighbour = distance_at(neighbour) + 1;
     if (from_neighbour != 1 || leaf_distance(state, info) != from_neighbour) schedule_tick(pos, state, 1);
@@ -612,7 +622,7 @@ bool Game::meal_tree(BlockState state, const BlockInfo& info, BlockPos pos) {
             BlockPos corner;
             if ((flowers ? g->flower_count : g->tree_count) == 0 && g->mega_count != 0 && !sapling_square(state, pos, corner))
                 return false;
-            const i32 top = pos.y + std::max(g->min_height, 0);
+            const i32 top = pos.y + minimum_height(*g);
             if (top < world_.min_y() || top > world_.max_y()) return false;
             if (static_cast<double>(random_float()) < 0.45) advance_tree(state, pos);
             return true;

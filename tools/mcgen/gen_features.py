@@ -62,6 +62,8 @@ PORTED_FEATURES = {
     "end_platform": "kEndPlatform",
     # What no biome places, but the game itself - and `/place feature`.
     "end_podium": "kEndPodium", "bonus_chest": "kBonusChest", "void_start_platform": "kVoidStartPlatform",
+    # What no file of the jar's is one of: a data pack's (server/packs/read/features.cpp makes the rows).
+    "fill_layer": "kFillLayer", "replace_single_block": "kReplaceBlock",
 }
 # ...and the types that wait for theirs: none now, of any dimension. A type in neither list stops the run.
 UNPORTED_FEATURES: set[str] = set()
@@ -151,6 +153,21 @@ class StateSets:
             self.index[bits] = len(self.kept)
             self.kept.append(bits)
             self.sources.append(canon(source))
+        return self.index[bits]
+
+    def own(self, bits: int, source) -> int:
+        """A set of a number of its own, though there may be another of the same states: what a tag of a data pack's makes of it is not to
+        befall that one."""
+        self.kept.append(bits)
+        self.sources.append(self.sources[self.index[bits]] if bits in self.index else canon(source))
+        return len(self.kept) - 1
+
+    def part(self, bits: int) -> int:
+        """A set that no predicate of vanilla's is: what one of kTagSets is made of."""
+        if bits not in self.index:
+            self.index[bits] = len(self.kept)
+            self.kept.append(bits)
+            self.sources.append("")
         return self.index[bits]
 
     def _tagged(self, tags: dict, tag: str, what: str, depth: int = 0) -> set[str]:
@@ -450,7 +467,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         if kind == "would_survive":
             self.need(kind, value, {"state"}, {"offset"})
             rule, ported = self.survive_rule(self.blocks.state(value["state"]))
-            return ("row", ("kWouldSurvive", self.offset(value), rule, 0, (0, 0, 0)), ported)
+            return ("row", ("kWouldSurvive", self.offset(value), rule, self.blocks.state(value["state"]), (0, 0, 0)), ported)
         die(f"gen_features: a predicate of the type {kind}: src/worldgen has no word for it")
 
     def _ported(self, made) -> bool:
@@ -942,7 +959,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         # EndSpikeFeature: no spikes of its own is the level's (getSpikesForLevel), which is all src/worldgen knows.
         self.need(kind, value, {"spikes"}, {"crystal_invulnerable", "crystal_beam_target"})
         if value["spikes"] or "crystal_beam_target" in value:
-            die(f"gen_features: an end spike written as {canon(value)[:200]}: src/worldgen places the level's spikes, with crystals that aim at nothing")
+            die(f"gen_features: an end spike written as {canon(value)[:200]}: this makes no row of kSpikes (server/packs/read/features.cpp does)")
         return ("kEndSpike", int(bool(value.get("crystal_invulnerable", False))), 0, 0)
 
     def feature(self, value) -> int:
@@ -1153,7 +1170,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
                 parts = parts and has_rule
                 self.simple_blocks.rows.append((state, rule, *self.double_plant(state)))
             parts = parts and has
-            row = ("kSimpleBlock", provider, first | (len(self.simple_blocks.rows) - first) << 20, int(bool(value.get("schedule_tick", False))))
+            row = ("kSimpleBlock", provider, first, (len(self.simple_blocks.rows) - first) << 1 | int(bool(value.get("schedule_tick", False))))
         elif kind == "tree":
             row, has = self.tree(value)
             parts = parts and has
@@ -1206,7 +1223,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         elif kind == "fossil":
             row = self.fossil(value)
         else:
-            die(f"gen_features: {kind} is listed as ported and has no table")
+            die(f"gen_features: {kind} is listed as ported and has no table here: no file of the jar's was one of these")
         self.nested.update(uses)
         self.feature_ported.append(parts and all(self.placed[p][3] for p in uses))
         return self.features.run([row])
@@ -1214,7 +1231,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
 
 def tree_growers(t, version: str) -> dict:
     """TreeGrower, of every block that has one (a field of the block: SaplingBlock.treeGrower): its three
-    weighted lists as rows of features, and getMinimumHeight - the base height of the trunk of its shortest tree.
+    weighted lists as rows of features, and the shortest of its trees (getMinimumHeight).
     The features are made here if no biome has them: a sapling's tree is not always a forest's."""
     import gamedata
     entries, rows, by_name, of_block = [], [], {}, []
@@ -1237,14 +1254,9 @@ def tree_growers(t, version: str) -> dict:
                 if sum(i["weight"] for i in items) != grower[field]["totalWeight"]:
                     die(f"gen_features: the tree grower {grower['name']}: {field} do not weigh what the list says")
                 lists += [first, len(items), grower[field]["totalWeight"]]
-            height = -1
             shortest = grower.get("shortestTreeType")
-            if shortest is not None:   # (feature instanceof TreeFeature: trunkPlacer().getBaseHeight())
-                value = t.load("feature", shortest)
-                if value["type"] == "minecraft:tree":
-                    height = value.get("config", value)["trunk_placer"]["base_height"]
             by_name[grower["name"]] = len(rows)
-            rows.append(tuple(lists) + (height,))
+            rows.append(tuple(lists) + (0xFFFF if shortest is None else t.feature_ref(shortest),))
         of_block.append((t.blocks.blocks[b["name"]]["states"][0]["id"], by_name[grower["name"]], b["name"]))
     # TreeGrower.AZALEA is no block's field: AzaleaBlock names it itself (performBonemeal).
     azalea = t.feature_ref("minecraft:azalea_tree")
@@ -1252,7 +1264,7 @@ def tree_growers(t, version: str) -> dict:
         die("gen_features: the azalea's tree is not ported")
     by_name["azalea"] = len(rows)
     entries.append((azalea, 1))
-    rows.append((len(entries) - 1, 1, 1, len(entries), 0, 0, len(entries), 0, 0, t.load("feature", "minecraft:azalea_tree")["trunk_placer"]["base_height"]))
+    rows.append((len(entries) - 1, 1, 1, len(entries), 0, 0, len(entries), 0, 0, azalea))
     if not rows:
         die("gen_features: no block has a treeGrower: gamedata/blocks.json is older than the extractor - run: mcgen.py gamedata")
     return {"entries": entries, "rows": rows, "names": sorted(by_name, key=by_name.get), "blocks": sorted(of_block),
@@ -1272,10 +1284,7 @@ def meal_features(t, version: str, vanilla) -> dict:
         row = t.feature_ref(name)
         if not t.feature_ported[row]:
             die(f"gen_features: {b['name']} grows into {name}, which is not ported")
-        value = t.load("feature", name)
-        # MushroomBlock.isValidBonemealTarget: 4 + AbstractHugeMushroomFeature.foliageRadius() blocks of room
-        radius = value.get("foliage_radius", 2) if value["type"] in ("minecraft:huge_brown_mushroom", "minecraft:huge_red_mushroom") else 0
-        of_block.append((t.blocks.blocks[b["name"]]["states"][0]["id"], row, radius, b["name"]))
+        of_block.append((t.blocks.blocks[b["name"]]["states"][0]["id"], row, b["name"]))
     tagged = vanilla.tags("worldgen/feature").get("minecraft:can_spawn_from_bone_meal")
     if not tagged:
         die("gen_features: no feature is in #can_spawn_from_bone_meal")
@@ -1461,9 +1470,11 @@ struct Height {
 // BlockPredicate. kStateIn: the block at the offset is in state set a. kNot: not kPredicates[a].
 // kAllOf, kAnyOf: kPredicateLists[a .. a + b), asked in that order. kInsideWorld: the offset is
 // within the world's height. kVolume: kPredicates[a] of every block from the offset to `to`.
-// kWouldSurvive: a block state could stand at the offset - by kSurvive[a], its own canSurvive.
+// kWouldSurvive: block state b could stand at the offset - by kSurvive[a], its own canSurvive.
 // kHeightRange: the block's y is between the anchors a and b (ints), of the kinds to[0] and to[1] (Anchor).
-enum class PredicateOp : u8 { kStateIn, kNot, kAllOf, kAnyOf, kInsideWorld, kVolume, kWouldSurvive, kHeightRange };
+// Of data packs alone: kBiomeIn: the biome there (without the offset) is in the set kPredicateBiomes[a .. a + b).
+// kUnobstructed: nobody is in the way of a block (the same).
+enum class PredicateOp : u8 { kStateIn, kNot, kAllOf, kAnyOf, kInsideWorld, kVolume, kWouldSurvive, kHeightRange, kBiomeIn, kUnobstructed };
 struct Predicate {
     PredicateOp op;
     i8 dx, dy, dz;
@@ -1506,14 +1517,18 @@ struct Modifier {
 // kOre: kOres[a]. kDisk: kDisks[a]. kUnderwaterMagma: kMagmas[a]. kBlockBlob: state a, on what the
 // predicate b holds for. kSpring: kSprings[a]. kLake: kLakes[a]. kSpike: state a, on what predicate b
 // holds for, through what predicate c holds for. kIceberg: of state a. kBlueIce, kFreezeTopLayer: no
-// more to say. kSimpleBlock: what the provider a gives - one of kSimpleBlocks[b & 0xFFFFF .. + (b >> 20)) -
-// if it can stay; with a tick asked for if c. kBlockColumn: kColumns[a]. kBamboo: kBamboos[a]. kVines:
+// more to say. kSimpleBlock: what the provider a gives - one of kSimpleBlocks[b .. b + (c >> 1)), or, where those are none, any
+// state, by its own rule (a data pack's) - if it can stay; with a tick asked for if c & 1. kBlockColumn: kColumns[a]. kBamboo: kBamboos[a]. kVines:
 // one of kProviderStates[a .. a + 5), a vine on the side up, north, south, west, east. kCoralTree,
 // kCoralClaw: of the placed feature a, block by block. kHugeBrownMushroom, kHugeRedMushroom:
 // kMushrooms[a]. kTree: kTrees[a]. kFallenTree: kFallenTrees[a]. kTemplate: kTemplateFeatures[a]. kFossil:
 // kFossils[a]. kBlockPile: of what the provider a gives. kUnported: a type that waits for its code.
 // The end's: kChorusPlant: on state set a, ending in the flower b. kEndGateway: a bit 1: it has an exit,
-// kFixedPositions[b]; bit 2: exact. kEndSpike: a: the crystals are invulnerable. kEndPodium: a: it is active.
+// kFixedPositions[b]; bit 2: exact. kEndSpike: a bit 1: the crystals are invulnerable; the rest of a: what they aim at,
+// kFixedPositions[(a >> 1) - 1], if it is not 0; of the pillars kSpikes[b .. b + c), or of the level's ten where they are none.
+// kEndPodium: a: it is active.
+// Data packs' alone: kFillLayer: where there is air a blocks over the world's floor, state b. kReplaceBlock: the first of
+// kOreTargets[a .. a + b) that the block there is of says what it becomes.
 enum class FeatureType : u8 {
     kUnported, kNoOp, kRandomSelector, kSimpleRandomSelector, kWeightedRandomSelector, kRandomBooleanSelector, kSequence, kOverlay,
     kOre, kDisk, kUnderwaterMagma, kBlockBlob, kSpring, kLake, kBlueIce, kSpike, kIceberg, kFreezeTopLayer, kSimpleBlock,
@@ -1523,6 +1538,7 @@ enum class FeatureType : u8 {
     kDelta, kReplaceBlobs, kScatteredOre, kNeighborSpread, kPillar, kPatchySquare, kColumnCluster,  // the nether's: nether_feature.cpp
     kEndIsland, kEndGateway, kEndSpike, kChorusPlant, kEndPlatform,
     kEndPodium, kBonusChest, kVoidStartPlatform,  // the game's own, and `/place feature`'s: no biome has them
+    kFillLayer, kReplaceBlock,                    // data packs': no file of the jar's is one
 };
 struct Feature {
     FeatureType type;
@@ -1536,7 +1552,7 @@ struct Chance {
 
 // RuleTest: what a block state at a height is to an ore. kStateIn: in state set a. kHeight: the
 // block's y is a .. b. kNot: not kRules[a]. kAllOf, kAnyOf: kRuleLists[a .. a + b), in that order.
-// kRandomStateIn (a structure processor's only): in state set a, and a draw under the float whose
+// kRandomStateIn (a structure processor's, or a data pack's): in state set a, and a draw under the float whose
 // bits are b - made only where the state is of the set.
 enum class RuleOp : u8 { kStateIn, kHeight, kNot, kAllOf, kAnyOf, kRandomStateIn };
 struct Rule {
@@ -1564,8 +1580,9 @@ struct Ore {
 // of that state among kRotations[b .. b + c). kRandomizedInt: what the provider a gives with a
 // property of it set to a number drawn of kInts[d] - the row of that state among
 // kIntStates[b .. b + c), or the state as it is where there is none. kRandomBlock: one of
-// kProviderStates[a .. a + b). kNoise: kNoiseProviders[a].
-enum class ProviderOp : u8 { kSimple, kRuleBased, kWeighted, kRotated, kRandomizedInt, kRandomBlock, kNoise, kUnported };
+// kProviderStates[a .. a + b). kNoise: kNoiseProviders[a]. kCopyProperties (a data pack's): what the provider a gives, with
+// the properties of the block that is there.
+enum class ProviderOp : u8 { kSimple, kRuleBased, kWeighted, kRotated, kRandomizedInt, kRandomBlock, kNoise, kUnported, kCopyProperties };
 struct Provider {
     ProviderOp op;
     u32 a, b, c, d;
@@ -1597,11 +1614,12 @@ struct NoiseProvider {
     NoiseKind kind;
     u16 noise, layers, slow, slow_layers;
     float scale, slow_scale;
-    u16 states, state_count;
+    u32 states;
+    u16 state_count;
     i32 variety_min, variety_max;
     float threshold, high_chance;
-    u16 default_state;
-    u16 low, low_count, high, high_count;
+    u16 default_state, low_count, high_count;
+    u32 low, high;
 };
 
 // BlockState.canSurvive. kAll: each of kSurvivePairs[a .. a + b) holds - the block at its offset is in
@@ -1609,8 +1627,9 @@ struct NoiseProvider {
 // four sides. kSmallDripleaf: the block below is of set a, or the place holds a block of set b and
 // the block below is of set c. kMushroom: the block below is of set a, or it is dark enough and
 // that block is of set b. kFire: the block below is of set a, or one of the six beside it is of set b.
-// kUnported: a class that waits for its code.
-enum class SurviveOp : u8 { kAlways, kNever, kAll, kSugarCane, kSmallDripleaf, kMushroom, kCrop, kFire, kUnported };
+// kUnported: a class that waits for its code. kByRule (a data pack's): whatever the state is, the rule of its block
+// (world/stay.hpp).
+enum class SurviveOp : u8 { kAlways, kNever, kAll, kSugarCane, kSmallDripleaf, kMushroom, kCrop, kFire, kUnported, kByRule };
 struct Survive {
     SurviveOp op;
     u32 a, b, c;
@@ -1712,6 +1731,7 @@ struct Placed {
     out.append(f"\ninline constexpr Predicate kPredicates[{max(1, len(t.predicates.rows))}] = {{\n")
     out += [f"    {{PredicateOp::{op}, {dx}, {dy}, {dz}, {a}, {b}, {{{to[0]}, {to[1]}, {to[2]}}}}},\n" for op, (dx, dy, dz), a, b, to in t.predicates.rows]
     out.append("};\n")
+    out.append("inline constexpr u64 kPredicateBiomes[1] = {0};  // (no predicate of the jar's asks for a biome)\n")
     lists = t.predicate_lists.rows
     out.append(f"inline constexpr u16 kPredicateLists[{max(1, len(lists))}] = {{{', '.join(map(str, lists)) or '0'}}};\n")
     out.append(f"inline constexpr double kDoubles[{max(1, len(t.doubles.rows))}] = {{{', '.join(float(d).hex() for d in t.doubles.rows) or '0.0'}}};\n")
@@ -1754,7 +1774,7 @@ struct Placed {
     for r in t.noise_providers.rows:
         out.append(f"    {{NoiseKind::{r['kind']}, {r['noise'][0]}, {r['noise'][1]}, {r['slow'][0]}, {r['slow'][1]}, {cfloat(r['scale'])}, {cfloat(r['slow_scale'])}, "
                    f"{r['states'][0]}, {r['states'][1]}, {r['variety'][0]}, {r['variety'][1]}, {cfloat(r['threshold'])}, {cfloat(r['high_chance'])}, "
-                   f"{r['default']}, {r['low'][0]}, {r['low'][1]}, {r['high'][0]}, {r['high'][1]}}},\n")
+                   f"{r['default']}, {r['low'][1]}, {r['high'][1]}, {r['low'][0]}, {r['high'][0]}}},\n")
     out.append("};\n")
     out.append(f"inline constexpr Survive kSurvive[{max(1, len(t.survive.rows))}] = {{"
                + ", ".join(f"{{SurviveOp::{op}, {a}, {b}, {c}}}" for op, a, b, c in t.survive.rows) + "};\n")
@@ -1791,6 +1811,16 @@ struct Placed {
                + ", ".join(f"{{{a}, {b}, {'true' if c else 'false'}, {d}, {e}, {f}}}" for a, b, c, d, e, f in t.springs.rows) + "};\n")
     out.append(f"inline constexpr Lake kLakes[{max(1, len(t.lakes.rows))}] = {{"
                + ", ".join("{" + ", ".join(map(str, row)) + "}" for row in t.lakes.rows) + "};\n")
+    out.append("""// EndSpikeFeature.EndSpike, of a feature that says its own (none of the jar's does).
+struct Spike {
+    i32 x, z, radius, height;
+    bool guarded;
+};
+inline constexpr Spike kSpikes[1] = {{0, 0, 0, 0, false}};
+// TemplateFeature.TemplateEntry.rotations, of an entry that says its own: how many, and each by its ordinal. An entry of
+// kTemplateEntries is a template, and above its sixteen bits where its list begins here - or nothing: any of the four ways.
+inline constexpr u8 kTemplateRotations[1] = {0};
+""")
     out.append(emit_nether(t))
     emit_trees(t, out)
     emit_caves(t, out)
@@ -1859,8 +1889,56 @@ struct Placed {
     out.append("\n// Sets of block states that src/worldgen/feature.cpp asks about by name: BlockState.liquid(); what a\n"
                "// layer of snow may lie on (SnowLayerBlock.canSurvive, asked of the state below); and - a set a\n"
                "// direction, by its ordinal - whether BlockState.getFaceOcclusionShape(direction) is a whole face.\n")
+    # Those that a tag has a say in, and how: what is in it whatever the tags hold, the tags whose blocks (or fluids) are, and the one whose
+    # are not. (server/packs/read/feature_rows.cpp makes them anew where a data pack has changed one of the tags.)
+    air, whole = sets.facts["air"], sets.facts["fluid_source"] & sets.facts["fluid_full"]
+    eight = sum(1 << s["id"] for s in t.blocks.blocks["minecraft:snow"]["states"] if s["properties"]["layers"] == "8")
+    of_tags = {
+        "kSetSnowSurvivesOn": (sets.facts["collision_face_full_up"] | eight, None, ("support_override_snow_layer",), "cannot_support_snow_layer"),
+        "kSetMushroomGrowsThrough": (air, None, ("replaceable_by_mushrooms",), ""), "kSetMushroomHasRoomIn": (air, None, ("leaves",), ""),
+        "kSetTreeGrowsThrough": (air, None, ("replaceable_by_trees",), ""), "kSetAirOrLeaves": (air, None, ("leaves",), ""),
+        "kSetBubbleColumnBelow": (0, None, ("enables_bubble_column_drag_down", "enables_bubble_column_push_up"), ""),
+        "kSetHangsChain": (sets.facts["sturdy_center_down"] & ~falling_blocks(t), None, (), "unstable_bottom_center"),
+        "kSetHoldsWater": (0, None, ("#water",), ""), "kSetHoldsLava": (0, None, ("#lava",), ""),
+        "kSetBubbleColumnIn": (0, whole, ("#bubble_column_can_occupy",), ""),
+    }
+    for name, tag_name in (("kSetLogs", "logs"), ("kSetKeepsLeaves", "prevents_nearby_leaf_decay"), ("kSetSnowySetting", "snow"),
+                           ("kSetPaleOakLogs", "pale_oak_logs"), ("kSetSculkReplaceable", "sculk_replaceable"),
+                           ("kSetSculkReplaceableWorldGen", "sculk_replaceable_world_gen"), ("kSetSculkGrowthInhibitors", "sculk_growth_inhibitors"),
+                           ("kSetFire", "fire"), ("kSetFeaturesCannotReplace", "features_cannot_replace"), ("kSetBaseStoneOverworld", "base_stone_overworld"),
+                           ("kSetSpeleothems", "speleothems"), ("kSetContinuousGeyser", "causes_continuous_geyser_eruptions"),
+                           ("kSetPeriodicGeyser", "causes_periodic_geyser_eruptions"), ("kSetCampfires", "campfires"), ("kSetCandles", "candles"),
+                           ("kSetWalls", "walls"), ("kSetTrapdoors", "trapdoors")):
+        of_tags[name] = (0, None, (tag_name,), "")
+    tag_rows = []
     for name, bits in code.items():
-        out.append(f"inline constexpr u32 {name} = {sets.keep(bits, names.get(name, name))};\n")
+        if name not in of_tags:
+            out.append(f"inline constexpr u32 {name} = {sets.keep(bits, names.get(name, name))};\n")
+            continue
+        always, within, with_, without = of_tags[name]
+        states = lambda n: sets.fluids_in("#minecraft:" + n[1:]) if n.startswith("#") else tag(n)
+        made = always
+        for n in with_:
+            made |= states(n)
+        made &= sets.everything if within is None else within
+        if without:
+            made &= ~states(without)
+        if made != bits:
+            die(f"gen_features: {name} is not what its row of kTagSets says")
+        number = sets.own(bits, names.get(name, name))
+        out.append(f"inline constexpr u32 {name} = {number};\n")
+        full = lambda n: json.dumps(("#" if n.startswith("#") else "") + "minecraft:" + n.lstrip("#") if n else "")
+        tag_rows.append(f"    {{{number}, {sets.part(always) if always else '~0u'}, {'~0u' if within is None else sets.part(within)}, "
+                        f"{{{', '.join(full(n) for n in (*with_, '', '')[:2])}}}, {full(without)}}},  // {name}\n")
+    out.append("""// Of those the ones that go by tags: "x:y" of blocks, "#x:y" of fluids. In such a set is what is in `always` or of one of `with`, as far
+// as it is in `within` and is not of `without` (~0u: no such set; "": no such tag). Each has a number of its own, whatever else holds
+// the same states.
+struct TagSet {
+    u32 set, always, within;
+    std::string_view with[2], without;
+};
+"""
+               f"inline constexpr TagSet kTagSets[{len(tag_rows)}] = {{\n" + "".join(tag_rows) + "};\n")
     out.append("// BlockState.isFaceSturdy(direction): a whole face on that side.\n")
     out.append("inline constexpr u32 kSetSturdy[6] = {" + ", ".join(str(sets.keep(sets.facts[f'sturdy_{d}'], f'kSetSturdy {d}')) for d in DIRECTIONS) + "};\n")
     out.append("// Block.isFaceFull(getCollisionShape(), direction): the collision shape has a whole face on that side.\n")
@@ -1897,8 +1975,8 @@ inline constexpr Placed kPlaced[{len(t.placed)}] = {{
 // TreeGrower (tools/mcgen/gen_features.py: tree_growers): what a sapling grows into in the live world - a
 // tree of `trees`, or of `flowers` where a flower is near and there are any; four of a kind in a square a
 // tree of `mega`. Each a weighted list of kFeatures rows (kGrowerTrees: first, count, the weights' sum).
-// min_height: TreeGrower.getMinimumHeight, -1 for none. kGrowerBlocks: the first state of each block that
-// has a grower, and which.
+// shortest: TreeGrower.shortestTreeType, whose trunk's base height is getMinimumHeight, 0xFFFF for none.
+// kGrowerBlocks: the first state of each block that has a grower, and which.
 struct Grower {
     u16 trees, tree_count;
     i32 tree_total;
@@ -1906,7 +1984,7 @@ struct Grower {
     i32 mega_total;
     u16 flowers, flower_count;
     i32 flower_total;
-    i32 min_height;
+    u16 shortest;
 };
 struct GrowerBlock {
     u16 first_state, grower;
@@ -1925,20 +2003,18 @@ struct GrowerBlock {
     out.append(f"inline constexpr u32 kAzaleaGrower = {growers['azalea']};  // TreeGrower.AZALEA (AzaleaBlock.performBonemeal)\n")
     out.append("""
 // What bone meal places that is a feature (tools/mcgen/gen_features.py: meal_features). kBlockFeatures: the
-// feature a block names - the first state of the block, the kFeatures row, and of a mushroom its feature's
-// foliage radius. kGrassBonemeal: the placed feature GrassBlock puts where it finds air; kBiomeMeal[biome]:
+// feature a block names - the first state of the block, and the kFeatures row. kGrassBonemeal: the placed feature GrassBlock puts where it finds air; kBiomeMeal[biome]:
 // the features of that biome a flower of bone meal is one of (first, count in kMealFeatures).
 struct BlockFeature {
     u16 first_state, feature;
-    i32 radius;
 };
 struct MealList {
     u16 first, count;
 };
 """)
     out.append(f"inline constexpr BlockFeature kBlockFeatures[{len(meal['blocks'])}] = {{\n")
-    for state, row, radius, name in meal["blocks"]:
-        out.append(f"    {{{state}, {row}, {radius}}},  // {strip(name)}\n")
+    for state, row, name in meal["blocks"]:
+        out.append(f"    {{{state}, {row}}},  // {strip(name)}\n")
     out.append("};\n")
     out.append(f"inline constexpr u32 kGrassBonemeal = {meal['grass']}, kNyliumBonemeal = {meal['nylium']};  // kPlaced, kFeatures\n")
     out.append(f"inline constexpr u16 kMealFeatures[{max(1, len(meal['flat']))}] = {{{', '.join(map(str, meal['flat'])) or '0'}}};\n")
@@ -1951,6 +2027,12 @@ struct MealList {
                "struct NamedFeature {\n    std::string_view name;\n    u16 feature;  // kFeatures\n};\n"
                f"inline constexpr NamedFeature kNamedFeatures[{len(named)}] = {{\n")
     out += [f'    {{"{name}", {row}}},\n' for name, row in sorted(named.items())]
+    out.append("};\n")
+
+    out.append("// The lists of processors by their names (minecraft:worldgen/processor_list), those that a feature or a pool of the jar's has.\n"
+               "struct NamedProcessors {\n    std::string_view name;\n    ProcessorList list;\n};\n"
+               f"inline constexpr NamedProcessors kNamedProcessors[{len(t.processor_lists)}] = {{\n")
+    out += [f'    {{"{name if ":" in name else "minecraft:" + name}", {{{first}, {count}}}}},\n' for name, (first, count) in sorted(t.processor_lists.items())]
     out.append("};\n")
 
     # The order: per step the placed features by index; per biome and step the indices it has.

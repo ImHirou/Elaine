@@ -152,4 +152,18 @@ inline BlockState wall_block(const BlockInfo& info, bool waterlogged, u32 a, con
                                    (waterlogged ? 0 : props::wall::kWaterloggedStride));
 }
 
+// ---- PistonHeadBlock.isFittingBase: a piston of the head's own kind that is out, the way the head points. Of both: facing (north,
+// east, south, west, up, down) first, and what is left of two.
+inline bool fits_head(BlockState head, BlockState base) {
+    namespace phead = props::piston_head;
+    const bool sticky = (head - phead::kFirst) % 2 != 0;  // PistonType: normal, sticky
+    const BlockInfo& info = world::block_info_of(base);
+    if (world::block_of(base) !=
+        world::block_of(static_cast<BlockState>(sticky ? proto::gen::block::kStickyPiston : proto::gen::block::kPiston)))
+        return false;
+    const u32 at = base - info.first_state;
+    return at / props::piston::kExtendedStride % 2 == 0 &&
+           at / props::piston::kFacingStride % 6 == (head - phead::kFirst) / phead::kFacingStride;
+}
+
 }  // namespace world::shapes

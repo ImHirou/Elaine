@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What gives a signal because of what is on it, in it or beside it: pressure plates, string and
 // its hooks, the target, the copper bulb, the lightning rod, the note block. Ports of (26.3):
-//   BasePressurePlateBlock (canSurvive, updateShape, tick, entityInside, checkPressed, updateNeighbours,
+//   BasePressurePlateBlock (updateShape, tick, entityInside, checkPressed, updateNeighbours,
 //   affectNeighborsAfterRemoval, getEntityCount), PressurePlateBlock / WeightedPressurePlateBlock
 //   (getSignalStrength, getPressedTime)
 //   TripWireBlock (getStateForPlacement, updateShape, onPlace, affectNeighborsAfterRemoval,
 //   playerWillDestroy, updateSource, entityInside, tick, checkPressed, shouldConnectTo),
-//   TripWireHookBlock (canSurvive, updateShape, getStateForPlacement, setPlacedBy, calculateState, tick,
+//   TripWireHookBlock (updateShape, getStateForPlacement, setPlacedBy, calculateState, tick,
 //   emitState, notifyNeighbors, onRemoved)
 //   TargetBlock (tick, onPlace), CopperBulbBlock (onPlace, neighborChanged, checkAndFlip),
 //   LightningRodBlock (getStateForPlacement, tick, onPlace, affectNeighborsAfterRemoval, updateNeighbours)
@@ -463,7 +463,7 @@ BlockState Game::detector_update(BlockState state, const BlockInfo& info, BlockP
         case block_kind::kNoteBlock:  // NoteBlock.updateShape: what is over or under it changed - its instrument may have
             return dir < world::kNorth ? note_with_instrument_at(state, pos) : state;
         case block_kind::kPistonHead:  // PistonHeadBlock.updateShape: gone with its base
-            return world::opposite(dir) == head_facing(state) && !piston_head_survives(state, pos) ? world::kAir : state;
+            return world::opposite(dir) == head_facing(state) && !can_survive(state, pos) ? world::kAir : state;
         default: return state;
     }
 }
@@ -523,24 +523,6 @@ void Game::detector_removed(BlockState old, const BlockInfo& info, BlockPos pos,
                                     world::block_of(old));
             break;
         default: break;
-    }
-}
-
-bool Game::detector_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    switch (info.kind) {
-        case block_kind::kPlate:
-        case block_kind::kWeightedPlate:
-            return supports_rigid({pos.x, pos.y - 1, pos.z}) || face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
-        case block_kind::kTripwireHook: {  // on a whole face behind it
-            const u32 facing = hook_facing(state);
-            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
-        }
-        case block_kind::kPistonHead: return piston_head_survives(state, pos);
-        case block_kind::kRail:
-        case block_kind::kPoweredRail:
-        case block_kind::kDetectorRail:  // BaseRailBlock.canSurvive: on what holds a rigid block
-            return supports_rigid({pos.x, pos.y - 1, pos.z});
-        default: return true;
     }
 }
 

@@ -62,21 +62,12 @@ void Game::coral_die_tick(BlockState state, BlockPos pos) {
     if (!coral_wet(state, pos)) schedule_tick(pos, state, 60 + static_cast<i32>(random_int(40)));
 }
 
-// BaseCoralPlantTypeBlock.canSurvive: on a whole face - BaseCoralWallFanBlock's: against one.
-bool Game::coral_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
-    if (info.kind == block_kind::kCoralWallFan) {
-        const u32 facing = wall_fan_facing(state, info);
-        return face_sturdy_at(step(pos, world::opposite(facing)), facing);
-    }
-    return face_sturdy_at({pos.x, pos.y - 1, pos.z}, world::kUp);
-}
-
 // updateShape of the seven classes: gone with what holds it; and the living look for water (alt[2]: what it
 // dies into - the dead have none).
 BlockState Game::coral_update(BlockState state, const BlockInfo& info, BlockPos pos, u32 dir) {
-    if (info.kind == block_kind::kCoral && dir == world::kDown && !coral_survives(state, info, pos)) return world::kAir;
+    if (info.kind == block_kind::kCoral && dir == world::kDown && !can_survive(state, pos)) return world::kAir;
     if (info.kind == block_kind::kCoralWallFan && world::opposite(dir) == wall_fan_facing(state, info) &&
-        !coral_survives(state, info, pos))
+        !can_survive(state, pos))
         return world::kAir;
     if (info.alt[2]) coral_die_tick(state, pos);
     return state;
@@ -100,7 +91,6 @@ BlockState Game::coral_for_placement(u32 pi, const sb::UseItemOn& u, const Block
                                      bool replacing_clicked) const {
     const u32 dry = full_water(state_for_client(at)) ? 0 : 1;
     if (kind == world::block_flag::kPlaceCoral) return static_cast<BlockState>(block.first_state + dry);
-    const BlockInfo& wall_block = world::block_info_of(static_cast<BlockState>(block.alt[1]));
     u32 dirs[6];
     placement_directions(pi, u.direction, replacing_clicked, dirs);
     BlockState wall = world::Section::kNoState;
@@ -108,7 +98,7 @@ BlockState Game::coral_for_placement(u32 pi, const sb::UseItemOn& u, const Block
         if (dir < world::kNorth) continue;
         const BlockState s = static_cast<BlockState>(
             block.alt[1] + (world::opposite(dir) - world::kNorth) * props::coral_wall_fan::kFacingStride + dry);
-        if (coral_survives(s, wall_block, at)) {
+        if (can_survive(s, at)) {
             wall = s;
             break;
         }
@@ -130,17 +120,6 @@ BlockState Game::sea_pickle_for_placement(const BlockInfo& block, BlockPos at) c
     if (world::block_of(there) == world::block_of(static_cast<BlockState>(block.first_state)))
         return static_cast<BlockState>(there + (sea_pickles(there, block) < 4 ? props::sea_pickle::kPicklesStride : 0));
     return static_cast<BlockState>(block.first_state + (world::holds_water_source(there) ? 0 : 1));
-}
-
-// SeaPickleBlock.mayPlaceOn, of the block under it: the top of its collision shape is not empty, or its upper
-// face is whole ("!getCollisionShape().getFaceShape(UP).isEmpty() || isFaceSturdy(UP)").
-bool Game::sea_pickle_survives(BlockPos pos) const {
-    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
-    if (world::face_sturdy(below, world::kUp)) return true;
-    bool dynamic = false;
-    for (const world::Box& b : world::collision_boxes(below, dynamic))
-        if (b.max[1] >= 1.0) return true;
-    return false;
 }
 
 // `pickles`: 1..4

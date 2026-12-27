@@ -12,6 +12,8 @@
 // dripleaves server/blocks/dripleaf.cpp.
 #include "server/game.hpp"
 
+#include PROTO_GEN_WORLDGEN_FEATURES_HPP
+
 namespace server {
 
 using namespace proto;
@@ -20,6 +22,7 @@ using world::BlockState;
 namespace block_kind = proto::gen::block_kind;
 namespace meal = proto::gen::meal;
 namespace st = world::state;
+namespace ft = proto::gen::worldgen::feature;
 
 // False where the block is no target now (isValidBonemealTarget); a target takes the bone meal whether it
 // helped or not (isBonemealSuccess).
@@ -56,7 +59,7 @@ bool Game::meal_other(BlockState state, const BlockInfo& info, BlockPos pos) {
             return true;
         case meal::kPlacer:  // BonemealableFeaturePlacerBlock: its feature on it
             if (!empty(above)) return false;
-            if (const i32 feature = feature_of(info, nullptr); feature >= 0) grow_feature(static_cast<u32>(feature), above);
+            if (const i32 feature = feature_of(info); feature >= 0) grow_feature(static_cast<u32>(feature), above);
             return true;
         case meal::kAzalea: return meal_azalea(state, pos);
         case meal::kHangingMoss: return meal_hanging_moss(state, info, pos);  // server/blocks/attached.cpp
@@ -69,16 +72,21 @@ bool Game::meal_other(BlockState state, const BlockInfo& info, BlockPos pos) {
         case meal::kMushroom: {
             // MushroomBlock: with room for the cap, four times in ten the huge one - the mushroom gone first,
             // and back if none came (growMushroom).
-            i32 radius = 0;
-            const i32 feature = feature_of(info, &radius);
-            if (feature < 0 || !inside(pos.y + 4 + radius)) return false;
+            const i32 feature = feature_of(info);
+            if (feature < 0) return false;
+            // "feature instanceof AbstractHugeMushroomFeature mushroomFeature", and room for "4 +
+            // mushroomFeature.foliageRadius()".
+            const ft::Feature& huge = ft::kFeatures[feature];
+            if (huge.type != ft::FeatureType::kHugeBrownMushroom && huge.type != ft::FeatureType::kHugeRedMushroom) return false;
+            const i64 room = 4 + i64{ft::kMushrooms[huge.a].foliage_radius};
+            if (room > 4096 || !inside(pos.y + static_cast<i32>(room))) return false;
             if (!(static_cast<double>(random_float()) < 0.4)) return true;
             remove_block(pos);
             if (!grow_feature(static_cast<u32>(feature), pos)) set_block(pos, state);
             return true;
         }
         case meal::kFungus: {  // NetherFungusBlock: on its own nylium, four times in ten the huge one
-            const i32 feature = feature_of(info, nullptr);
+            const i32 feature = feature_of(info);
             if (feature < 0 || world::block_of(state_for_client(below)) != world::block_of(to) || !inside(above.y)) return false;
             if (static_cast<double>(random_float()) < 0.4) grow_feature(static_cast<u32>(feature), pos);
             return true;

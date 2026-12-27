@@ -155,7 +155,7 @@ i32 Game::bolt_lights(BlockPos pos, u32 more) {
     const auto light = [&](BlockPos at) {
         if (!world::is_air(state_for_client(at))) return;
         const BlockState fire = fire_state(at);
-        if (fire_survives(fire, at)) set_block(at, fire), ++lit;
+        if (can_survive(fire, at)) set_block(at, fire), ++lit;
     };
     light(pos);
     for (u32 i = 0; i < more; ++i) {
