@@ -126,8 +126,9 @@ TEST(Villages, ASiegeIsRolledForAtMidnight) {
 TEST(Villages, AMobCostsSomethingInTwoBiomesOfTheNether) {
     ASSERT_EQ(std::size(sp::kCosts), 5u);
     const auto cost = [](u32 where, u32 type) -> const sp::Cost* {
-        for (const sp::Cost& c : sp::kCosts)
-            if (c.biome == where && c.type == type) return &c;
+        const sp::Costs& of = sp::kCostsOf[where];
+        for (u32 i = of.first; i < of.first + of.count; ++i)
+            if (sp::kCosts[i].type == type) return &sp::kCosts[i];
         return nullptr;
     };
     for (const u32 type : {entity_type::kEnderman, entity_type::kGhast, entity_type::kSkeleton, entity_type::kStrider}) {

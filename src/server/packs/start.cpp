@@ -13,6 +13,7 @@
 #include "proto/live.hpp"
 #include "proto/wire.hpp"
 #include "server/blocks/trial_config.hpp"
+#include "server/packs/fingerprint.hpp"
 #include "server/packs/followed.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
@@ -24,6 +25,7 @@
 #include "server/settings.hpp"
 #include "server/tests/registry.hpp"
 #include "world/region.hpp"
+#include "worldgen/biomes.hpp"
 
 namespace server::packs {
 
@@ -106,7 +108,8 @@ constexpr std::string_view kWaysOut =
 
 // world.json's `data_packs`, and the numbers it has given. One from before there were any has none: DataPackConfig.DEFAULT, to
 // which every pack is new.
-bool of_world_json(const std::string& path, std::string_view bytes, Config& out, KeptNumbers& numbers, std::string& why) {
+bool of_world_json(const std::string& path, std::string_view bytes, Config& out, WorldKept& world, std::string& why) {
+    KeptNumbers& numbers = world.numbers;
     Json json;
     std::string wrong;
     if (!json.parse(bytes, wrong, false, kMostOfWorld)) {
@@ -125,6 +128,7 @@ bool of_world_json(const std::string& path, std::string_view bytes, Config& out,
               std::to_string(kWorldFormatWithNumbers) + "), and does not say which (\"registries\"): put back what was there";
         return false;
     }
+    world.generation = text_of(member(json.root(), "generation"));
     yyjson_val* const said = section_of(json.root(), "data_packs");
     if (!said) return true;
     out = {{}, {}};
@@ -323,8 +327,9 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
         const Found of_ours = file_of(ours, bytes, err);
         if (of_ours == Found::kBroken) return false;
         if (of_ours == Found::kRead) {
+            o.was_there = true;
             kept = Config{};
-            if (!of_world_json(ours, bytes, kept, world.kept.numbers, err)) return false;
+            if (!of_world_json(ours, bytes, kept, world.kept, err)) return false;
         } else {
             const Found of_theirs = file_of(theirs, bytes, err);
             if (of_theirs == Found::kBroken) return false;
@@ -361,7 +366,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     for (;;) {
         made.tables.undo();
         made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.sounds.reset(),
-        made.told = {}, made.tags.reset();
+        made.spawns.reset(), made.told = {}, made.tags.reset(), made.generation.clear();
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
@@ -376,6 +381,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         if (problems.none() || files->may().over()) {
             if (!told.all(made.told, err)) return false;
             made.start.files = kept_to_follow({*files, numbers, problems, no_lines, nullptr, made.tags.get()});
+            made.generation = fingerprint({*files, numbers, problems, no_lines, nullptr, made.tags.get()});
             break;
         }
         if (!leave_out(*files, problems, err)) return false;
@@ -388,6 +394,14 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
               std::to_string(t.needs()) + " with what the data packs add to " +
               std::string(proto::reg::registries[t.registry].key) +
               ": that is a mistake in this server. Start it with --safeMode, or without that pack";
+        return false;
+    }
+    // ChunkGenerator.validate: the features of each generator's biomes have an order. (No one file's fault, and a world is made
+    // of it.)
+    if (std::string why; !worldgen::biomes_are_whole(why)) {
+        err = "Failed to load the data packs: " + why +
+              ". A world is made of that, and what is made is there for good, so the server does not start. " +
+              std::string(kWaysOut);
         return false;
     }
     if (made.tests) set_tests(std::move(*made.tests));
@@ -418,6 +432,13 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
         if (broken) LOG_WARN("%u of what the data packs hold cannot be read, and is left out (above)", broken);
         world.once.numbered = kept != world.kept.numbers;
         world.kept.numbers = std::move(kept);
+        world.once.generation_is_new = world.once.generation != world.kept.generation;
+        if (o.was_there && world.once.generation_is_new)
+            LOG_WARN(
+                "The data packs do not say of world generation what they said when this world last ran: chunks that are made "
+                "from now "
+                "on may not meet those that are there");
+        world.kept.generation = world.once.generation;
         o.resources.reset();
         world.in_force->put(o.library->tables), world.in_force->started();
         base::LiveTables::seal();

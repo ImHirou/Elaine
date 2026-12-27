@@ -919,6 +919,14 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         rows = [self.placed_ref(v) for v in value]
         return self.placed_lists.run(rows), len(rows), rows
 
+    def biome_features(self, vanilla, biome: str) -> list[list[int]]:
+        """PlacedFeature.LIST_OF_LISTS_CODEC of a biome's file: the rows of its placed features, step by step."""
+        steps = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/biome/{strip(biome)}.json"))["features"]
+        for step in steps:
+            if not isinstance(step, list) or not all(isinstance(name, str) and not name.startswith("#") for name in step):
+                die(f"gen_features: {biome} has a step of features written as {canon(step)[:200]}")
+        return [[self.placed_ref(name) for name in step] for step in steps]
+
     def end_feature(self, kind: str, value) -> tuple:
         """The end's five types (src/worldgen/end_feature.cpp): records whose fields are the row."""
         if kind in ("end_island", "end_platform"):
@@ -1336,7 +1344,23 @@ def meal_features(t, version: str, vanilla) -> dict:
     nylium = t.feature_ref("minecraft:nylium_bonemeal")
     if not t.placed[grass][3] or not t.feature_ported[nylium]:
         die("gen_features: grass_bonemeal or nylium_bonemeal is not ported")
-    return {"blocks": sorted(of_block), "flat": flat, "biomes": biomes, "grass": grass, "nylium": nylium}
+    # (PlacedFeature.getFeatures, of every row there is: asked when all of them have been made.)
+    def of_rows() -> list[tuple[int, int]]:
+        out = []
+        written_out = {at: json.loads(key) for key, at in t.inline_placed.items()}
+        for at, name in enumerate(t.placed_names):
+            found: list = []
+            of_placed(name or written_out[at], found)
+            rows = [t.feature_ref(one) for one in found]
+            if rows not in runs:
+                runs.append(rows)
+                firsts.append(len(flat))
+                flat.extend(rows)
+            out.append((firsts[runs.index(rows)], len(rows)))
+        return out
+    runs: list[list[int]] = []
+    firsts: list[int] = []
+    return {"blocks": sorted(of_block), "flat": flat, "biomes": biomes, "grass": grass, "nylium": nylium, "of_rows": of_rows}
 
 
 def cfloat32(x: float) -> str:
@@ -1413,6 +1437,10 @@ def emit(hdr: str, version: str, vanilla, blocks, presets: list, pieces: dict) -
     jigsaw.rest()
     for name in sorted(t.blob.all):
         t.template(name)
+    # What a biome puts into a chunk (BiomeGenerationSettings.features), of every biome, those too that no preset has - and every placed
+    # feature of the registry: a data pack's biome may name any.
+    of_biomes = [t.biome_features(vanilla, name) for name in t.biome_ids]
+    placed_of = [t.placed_ref(name) for name in vanilla.entries("worldgen/placed_feature")]
     order = t.order
     for preset, steps in t.preset_steps.items():
         if len(steps) != len(STEPS):
@@ -1926,14 +1954,16 @@ struct GrowerBlock {
     out.append("""
 // What bone meal places that is a feature (tools/mcgen/gen_features.py: meal_features). kBlockFeatures: the
 // feature a block names - the first state of the block, the kFeatures row, and of a mushroom its feature's
-// foliage radius. kGrassBonemeal: the placed feature GrassBlock puts where it finds air; kBiomeMeal[biome]:
-// the features of that biome a flower of bone meal is one of (first, count in kMealFeatures).
+// foliage radius. kGrassBonemeal: the placed feature GrassBlock puts where it finds air. kPlacedMeal, by the row of
+// kPlaced: what of it bone meal may grow by itself (first, count in kMealFeatures) - PlacedFeature.getFeatures, and
+// of them the entries of minecraft:worldgen/feature that are in #can_spawn_from_bone_meal. A flower of a biome is one
+// of those of all that it places (worldgen::bone_meal_features); kBiomeMeal says which those are, for the tests alone.
 struct BlockFeature {
     u16 first_state, feature;
     i32 radius;
 };
 struct MealList {
-    u16 first, count;
+    u32 first, count;
 };
 """)
     out.append(f"inline constexpr BlockFeature kBlockFeatures[{len(meal['blocks'])}] = {{\n")
@@ -1941,9 +1971,11 @@ struct MealList {
         out.append(f"    {{{state}, {row}, {radius}}},  // {strip(name)}\n")
     out.append("};\n")
     out.append(f"inline constexpr u32 kGrassBonemeal = {meal['grass']}, kNyliumBonemeal = {meal['nylium']};  // kPlaced, kFeatures\n")
+    of_rows = meal["of_rows"]()
     out.append(f"inline constexpr u16 kMealFeatures[{max(1, len(meal['flat']))}] = {{{', '.join(map(str, meal['flat'])) or '0'}}};\n")
     out.append(f"inline constexpr MealList kBiomeMeal[{len(meal['biomes'])}] = {{"
                + ", ".join(f"{{{a}, {b}}}" for a, b in meal["biomes"]) + "};\n")
+    out.append(f"inline constexpr MealList kPlacedMeal[{len(of_rows)}] = {{" + ", ".join(f"{{{a}, {b}}}" for a, b in of_rows) + "};\n")
     out.append(f"inline constexpr std::string_view kPlacedNames[{len(t.placed_names)}] = {{\n")
     out += [f'    "{name}",\n' for name in t.placed_names]
     out.append("};\n")
@@ -1953,7 +1985,38 @@ struct MealList {
     out += [f'    {{"{name}", {row}}},\n' for name, row in sorted(named.items())]
     out.append("};\n")
 
-    # The order: per step the placed features by index; per biome and step the indices it has.
+    lists, rows, firsts, at_ = [], [], [], {}
+    for steps in of_biomes:
+        firsts.append((len(lists), len(steps)))
+        for step in steps:
+            key = tuple(step)
+            if key not in at_:
+                at_[key] = len(rows)
+                rows += step
+            lists.append((at_[key], len(step)))
+    out.append(f"""
+// GenerationStep.Decoration, how many there are, and what each is called. (A biome may have more steps of features than that, or fewer:
+// FeatureSorter counts the longest list.)
+inline constexpr u32 kSteps = {len(STEPS)};
+inline constexpr std::string_view kStepNames[kSteps] = {{{', '.join(f'"{s}"' for s in STEPS)}}};
+
+// What a biome puts into a chunk (BiomeGenerationSettings.features), by its number: a list a step - kStepLists[first + step] -, and
+// what is in it: rows of kPlaced, kStepRows[first .. first + count), in the order of the biome's file. (worldgen/biomes.hpp asks.)
+struct BiomeSteps {{
+    u32 first;
+    u16 steps;
+}};
+struct StepList {{
+    u32 first;
+    u16 count;
+}};
+inline constexpr BiomeSteps kBiomeSteps[{len(firsts)}] = {{{', '.join(f'{{{a}, {b}}}' for a, b in firsts)}}};
+inline constexpr StepList kStepLists[{len(lists)}] = {{{', '.join(f'{{{a}, {b}}}' for a, b in lists)}}};
+inline constexpr u16 kStepRows[{len(rows)}] = {{{', '.join(map(str, rows))}}};
+// By the number of an entry of minecraft:worldgen/placed_feature: its row of kPlaced.
+inline constexpr u16 kPlacedOf[{len(placed_of)}] = {{{', '.join(map(str, placed_of))}}};
+""")
+    # What vanilla made of that (features.json): the oracle of worldgen::FeatureOrder, and nothing else reads it.
     firsts, flat = [], []
     for steps in t.preset_steps.values():
         row = []
@@ -1963,31 +2026,24 @@ struct MealList {
         row.append(len(flat))
         firsts.append(row)
     out.append(f"""
-// GenerationStep.Decoration, and FeatureSorter's order - a generator's own, so one a preset
-// (proto::gen::worldgen::kPresets): the placed features of step s of preset p are
-// kStepPlaced[kStepFirst[p][s] .. kStepFirst[p][s + 1]), and a feature's place among them is the
-// index its random source is seeded with.
-inline constexpr u32 kSteps = {len(STEPS)};
-inline constexpr u16 kStepFirst[{len(firsts)}][kSteps + 1] = {{
+// The order in which vanilla sorts them all (FeatureSorter), as it told the extractor, a preset (proto::gen::worldgen::kPresets) after the
+// other: for the tests of who does so here (worldgen::FeatureOrder), and nobody else. The placed features of step s of preset p are
+// kSortedPlaced[kSortedFirst[p][s] .. kSortedFirst[p][s + 1]), and a feature's place among them is the index its random source is seeded
+// with; kSortedOf: which of them a biome has, in the order of its own preset.
+inline constexpr u16 kSortedFirst[{len(firsts)}][kSteps + 1] = {{
 {''.join('    {' + ', '.join(map(str, row)) + '},' + chr(10) for row in firsts)}}};
-inline constexpr u16 kStepPlaced[{len(flat)}] = {{{', '.join(map(str, flat))}}};
-inline constexpr std::string_view kStepNames[kSteps] = {{{', '.join(f'"{s}"' for s in STEPS)}}};
-
-// Which of a step's features a biome has (BiomeGenerationSettings.features, and what hasFeature
-// answers): a set of indices - in the order of the biome's own preset - by the biome's network id.
+inline constexpr u16 kSortedPlaced[{len(flat)}] = {{{', '.join(map(str, flat))}}};
 """)
-    sets = bitsets.Words("kStepFeatures")
+    sets = bitsets.Words("kSortedWords")
     sets_at = len(out)
     out.append("")
-    out.append(f"inline constexpr base::BitView kBiomeFeatures[{len(t.biome_ids)}][kSteps] = {{\n")
+    out.append(f"inline constexpr base::BitView kSortedOf[{len(t.biome_ids)}][kSteps] = {{\n")
     for name, biome in sorted(t.biome_ids.items(), key=lambda kv: kv[1]):
         of = order["biomes"].get(name)
         rows = []
         for s in range(len(STEPS)):
             bits = 0
             if of is not None and s < len(of["features"]):   # (a preset that uses no late step has no list for it)
-                if sorted(of["features"][s]) != sorted(of["has"][s]):
-                    die(f"gen_features: {name}: hasFeature is not the biome's own list in step {s}: BiomeFilter needs a table of its own")
                 for i in of["features"][s]:
                     bits |= 1 << i
             rows.append(sets.view(bits))

@@ -563,8 +563,27 @@ inline constexpr unsigned char kStateFacts[] = {{
 """
 
 
+def possible_biomes(version: str) -> dict[str, list[str]]:
+    """BiomeSource.possibleBiomes of each preset, in the order of that set: as its source names them, each where it does so first. The
+    extractor went through it (features.json, "biomes"), and of a climate the list itself says the same (climate.json)."""
+    order: dict[str, list[str]] = {name: [] for name in PRESETS}
+    for biome, of in worldgen.load(version, "features")["biomes"].items():
+        order[of["preset"]].append(biome)
+    climate = worldgen.load(version, "climate")
+    for name in PRESETS:
+        if sorted(order[name]) != sorted(climate["biomes"][name]):
+            die(f"gen_worldgen: features.json and climate.json do not have the same biomes of {name}")
+        listed = climate if name == "overworld" else climate["presets"].get(name)
+        if listed and "nodes" in listed:
+            values = listed["nodes"][listed["list"]["#"]]["values"]
+            if list(dict.fromkeys(value[1]["holder"] for value in values)) != order[name]:
+                die(f"gen_worldgen: features.json does not have the biomes of {name} in the order of its climate's list")
+    return order
+
+
 def emit_presets(vanilla, blocks: Blocks, settings: dict, rows: dict, biomes: dict) -> str:
-    """noise_settings/<preset>.json and what else is a preset's own: kPresets, a row a preset.
+    """noise_settings/<preset>.json and what else is a preset's own: kPresets, a row a preset. `biomes[preset]`: in the order its source
+    has them (possible_biomes).
 
     `rows[preset]`: what the other tables say of it - its router's nodes, the root of its material rule, its
     carvers, the root of its biomes' tree (or none), where its blended noise's layers begin."""
@@ -596,15 +615,17 @@ struct Preset {
     u16 first_carver, carvers;  // kCarvers[first_carver ..]: what every biome of it names, in the order a chunk runs them
     u16 blended_layers;   // kBlendedLayers[blended_layers ..]: its old_blended_noise
     base::BitView biomes;  // BiomeSource.possibleBiomes
+    u16 first_biome, biome_count;  // ...and in its order, which is what FeatureSorter goes by: kPresetBiomes[first_biome ..]
 };
 namespace preset {
 """]
     for i, name in enumerate(PRESETS):
         out.append(f"inline constexpr u32 {ident(name)} = {i};\n")
     out.append(f"inline constexpr u32 kCount = {len(PRESETS)};\n}}  // namespace preset\n")
-    sets = bitsets.Words("kPresetBiomes")
+    sets = bitsets.Words("kPresetBiomeSets")
     sets_at = len(out)
     out.append("")
+    ordered: list[str] = []
     out.append(f"inline constexpr Preset kPresets[{len(PRESETS)}] = {{\n")
     biome_ids = {name: i for i, name in enumerate(vanilla.entries("worldgen/biome"))}
     heights = []
@@ -640,9 +661,10 @@ namespace preset {
                    f'     {str(bool(st["legacy_random_source"])).lower()}, {str("aquifers" in st).lower()}, {str(not st["disable_mob_generation"]).lower()}, '
                    f'BiomeSource::{biome_source}, {row["climate_root"] or 0},\n'
                    f'     {r["temperature"]}, {r["vegetation"]}, {r["continents"]}, {r["erosion"]}, {r["depth"]}, {r["ridges"]}, {r["chunkSurfaceLevel"]}, {r["finalDensity"]},\n'
-                   f'     {row["material_root"]}, {row["first_carver"]}, {row["carvers"]}, {row["blended_layers"]}, {sets.view(bits)}}},\n')
+                   f'     {row["material_root"]}, {row["first_carver"]}, {row["carvers"]}, {row["blended_layers"]}, {sets.view(bits)}, {len(ordered)}, {len(biomes[name])}}},\n')
+        ordered += [str(biome_ids[biome]) for biome in biomes[name]]
     out.append("};\n")
-    out[sets_at] = sets.table()
+    out[sets_at] = sets.table() + f"inline constexpr u16 kPresetBiomes[{len(ordered)}] = {{{', '.join(ordered)}}};\n"
     out.append(f"// The tallest dimension a preset makes: what a thread's arrays of a chunk are sized for.\n"
                f"inline constexpr i32 kMaxLevelHeight = {max(heights)};\n")
     return "".join(out)
@@ -718,6 +740,7 @@ class CarverTables:
 
     def __init__(self):
         self.rows: list[str] = []
+        self.named: list[tuple[str, int]] = []  # each carver, and the row that has it
 
     def add(self, vanilla, preset: str, biomes: list[str], settings: dict) -> tuple[int, int]:
         """The carvers of the preset's biomes: (the first of them in the table, how many)."""
@@ -734,6 +757,9 @@ class CarverTables:
         for name in json.loads(next(iter(lists))):
             if not isinstance(name, str):
                 die(f"gen_worldgen: a carver written out in a biome: {name}")
+            if name in dict(self.named):
+                die(f"gen_worldgen: {name} is a carver of two presets: a row says what one of them makes of it")
+            self.named.append((name, len(self.rows)))
             self.rows.append(self.carver(name, json.loads(vanilla.zip.read(f"data/minecraft/worldgen/carver/{name.split(':', 1)[1]}.json"))))
         return first, len(self.rows) - first
 
@@ -795,6 +821,39 @@ class CarverTables:
                     f"{f('horizontal_radius_factor')}, {f('y_scale')}, {shape['width_smoothness']}, "
                     f"{cfloat(f32(shape['vertical_radius_default_factor']))}, {cfloat(f32(shape['vertical_radius_center_factor']))}}},  // {name}\n")
         die(f"gen_worldgen: {name} is a carver of type {kind}: src/worldgen/carver.cpp has no word for it")
+
+
+def emit_biome_carvers(t: CarverTables, vanilla) -> str:
+    """BiomeGenerationSettings.getCarvers of every biome, those too that are of no preset."""
+    names = [name for name, _ in t.named]
+    rows: list[int] = []
+    of: list[tuple[int, int]] = []
+    seen: dict[str, tuple[int, int]] = {}
+    for biome in vanilla.entries("worldgen/biome"):
+        value = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/biome/{biome.split(':', 1)[1]}.json"))["carvers"]
+        value = [value] if isinstance(value, str) else value
+        key = json.dumps(value)
+        if key not in seen:
+            for name in value:
+                if name not in names:
+                    die(f"gen_worldgen: {biome} has the carver {name}, which is in no preset")
+            seen[key] = (len(rows), len(value))
+            rows += [t.named[names.index(name)][1] for name in value]
+        of.append(seen[key])
+    carvers = vanilla.entries("worldgen/carver")
+    if sorted(carvers) != sorted(names):
+        die(f"gen_worldgen: the carvers of the jar are {carvers}, those of its biomes {names}")
+    return f"""// By the number of an entry of minecraft:worldgen/carver: its row of kCarvers.
+inline constexpr u16 kCarverOf[{len(carvers)}] = {{{', '.join(str(t.named[names.index(name)][1]) for name in carvers)}}};
+// The carvers of a biome (BiomeGenerationSettings.getCarvers), by its number: kBiomeCarverRows[first .. first + count), rows of
+// kCarvers in the order a chunk runs them - and is seeded by.
+struct BiomeCarvers {{
+    u32 first;
+    u16 count;
+}};
+inline constexpr u16 kBiomeCarverRows[{max(1, len(rows))}] = {{{', '.join(map(str, rows)) or '0'}}};
+inline constexpr BiomeCarvers kBiomeCarvers[{len(of)}] = {{{', '.join(f'{{{a}, {b}}}' for a, b in of)}}};
+"""
 
 
 def emit_carvers(t: CarverTables) -> str:
@@ -1185,7 +1244,7 @@ inline constexpr BlendedLayer kBlendedLayers[{sum(len(v) for v in blended.values
     out.append(emit_material(material, blocks))
     trees = {name: climate_table(version, vanilla, name) for name in ("overworld", "nether")}
     climate_text, climate_roots = emit_climate(hdr, {name: tree[0] for name, tree in trees.items()})
-    biomes = worldgen.load(version, "climate")["biomes"]
+    biomes = possible_biomes(version)
     for name, (_, used) in trees.items():
         if sorted(used) != sorted(biomes[name]):
             die(f"gen_worldgen: the leaves of {name}'s climate tree are not the biomes its source can give")
@@ -1197,6 +1256,7 @@ inline constexpr BlendedLayer kBlendedLayers[{sum(len(v) for v in blended.values
         rows[name] = {"router": router, "material_root": material_roots[name], "first_carver": first_carver, "carvers": carver_count,
                       "climate_root": climate_roots.get(name), "blended_layers": blended_first[name]}
     out.append(emit_carvers(carvers))
+    out.append(emit_biome_carvers(carvers, vanilla))
     out.append(emit_spawn(settings["overworld"], dict(roots["overworld"])))
     out.append(emit_presets(vanilla, blocks, settings, rows, biomes))
     out.append("\n}  // namespace proto::gen::worldgen\n")
