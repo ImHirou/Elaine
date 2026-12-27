@@ -22,8 +22,9 @@ class WrittenSounds {
   public:
     // The number a table has of the sound that stands in `key`. False is what the record is then where there is none, or where
     // there are more of them than have a number.
-    u16 of(Record& record, std::string_view key) {
-        Record::Sound its = record.sound(key);
+    u16 of(Record& record, std::string_view key) { return of(record, record.sound(key)); }
+    u16 of(Record& record, const Record::Both& at) { return of(record, record.sound_of(at)); }  // ...of an element of a list
+    u16 of(Record& record, const Record::Sound& its) {
         if (!record.good()) return 0;
         if (its.number != Numbers::kNone) return static_cast<u16>(its.number);
         // (ByteBufCodecs.STRING_UTF8: a client is told of no longer one.)

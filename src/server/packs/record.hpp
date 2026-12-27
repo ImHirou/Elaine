@@ -22,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/types.hpp"
@@ -40,6 +41,12 @@ class Record {
     Record(const Reading& r, yyjson_val* json, nbt::Tag tag, std::string& why);
     Record(const Record&) = delete;
     Record& operator=(const Record&) = delete;
+
+    // What stands somewhere, as JSON and as the tag of that.
+    struct Both {
+        yyjson_val* json;
+        nbt::Tag tag;
+    };
 
     bool good() const { return good_; }
     // Whatever else is wrong with it. (False, for `return record.no("...")`.)
@@ -99,6 +106,7 @@ class Record {
         std::optional<float> range;
     };
     Sound sound(std::string_view key);
+    Sound sound_of(const Both& at);  // ...of an element of a list
     // RegistryCodecs.holderSet: "#" and a tag's name, an entry's name, or a list of them. In its order.
     std::vector<u32> entries(std::string_view key, std::string_view registry);
     std::vector<u32> entries_or_none(std::string_view key, std::string_view registry);
@@ -122,15 +130,14 @@ class Record {
     }
     // The elements of a list as they are, for whatever else they may be; nothing where it is no list. (One that is null has no
     // tag, for there is none for that.)
-    struct Both {
-        yyjson_val* json;
-        nbt::Tag tag;
-    };
     std::vector<Both> elements(std::string_view key);
+    // The members of a map whose names are data, in the file's order; nothing where it is no map.
+    std::vector<std::pair<std::string_view, Both>> members(std::string_view key);
     // A field as it stands, for what is read by somebody else's reader - a predicate, a text, a stack: they read tags. Null, or
     // no tag: it is not there.
     yyjson_val* json(std::string_view key) const { return field(key); }
     nbt::Tag tag(std::string_view key) const { return has(key) && tag_.type == nbt::kCompound ? tag_.get(key) : nbt::Tag{}; }
+    nbt::Tag tag() const { return tag_; }  // ...the record itself
 
     // ---- the same of a value that is no field: an element of a list, a member of a map whose names are data
     static bool is_id(yyjson_val* value, std::string& full);  // false: it is no identifier
@@ -146,6 +153,7 @@ class Record {
     }
 
   private:
+    static void written_sound(Record& its, Sound& out);  // SoundEvent.DIRECT_CODEC
     yyjson_val* field(std::string_view key) const;
     yyjson_val* needed(std::string_view key);  // null, and it is said, where it is not there
     template <class F>

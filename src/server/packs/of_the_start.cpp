@@ -8,6 +8,7 @@
 #include "proto/tags.hpp"
 #include "server/items/trade_stock.hpp"
 #include "server/packs/block_transformer.hpp"
+#include "server/packs/enchantment_effects.hpp"
 #include "server/packs/enchantment_provider.hpp"
 #include "server/packs/library.hpp"
 #include "server/packs/read/readers.hpp"
@@ -75,6 +76,8 @@ void follow_tags(const proto::Tags* tags, const Library* last, Library& out) {
                              &read_enchantment_providers);
     out.transformers =
         followed(tags, last ? last->transformers : shared_ptr<const BlockTransformers>(), start.transformers, &read_transformers);
+    if (const shared_ptr<const EnchantmentEffects>& its = last && last->effects ? last->effects : start.effects; its)
+        out.effects = with_tags(its, tags ? *tags : proto::Tags::of_the_jar());
 }
 
 }  // namespace server::packs

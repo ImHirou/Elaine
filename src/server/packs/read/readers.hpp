@@ -30,7 +30,8 @@ void read_songs(const Reading& r, Once& out);           // songs.cpp: jukebox_so
 void read_instruments(const Reading& r, Once& out);     // ...and instrument/
 void read_chat_types(const Reading& r, Once& out);      // words.cpp: chat_type/
 void read_dialogs(const Reading& r, Once& out);         // ...and dialog/
-void read_enchantments(const Reading& r, Once& out);    // enchantments.cpp: enchantment/, but for what one does
+void read_damage_types(const Reading& r, Once& out);    // damage_types.cpp: damage_type/
+void read_enchantments(const Reading& r, Once& out);    // enchantments.cpp: enchantment/ (what one does: enchantment_effects.cpp)
 void read_trial_spawners(const Reading& r, Once& out);  // trial_spawners.cpp: trial_spawner/
 void read_enchantment_providers(const Reading& r, Once& out);  // enchantment_providers.cpp: enchantment_provider/
 void read_transformers(const Reading& r, Once& out);           // transformers.cpp: block_transformer/

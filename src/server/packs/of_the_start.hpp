@@ -21,6 +21,7 @@ struct Stock;  // server/items/trade_stock.hpp
 namespace packs {
 
 struct BlockTransformers;     // server/packs/block_transformer.hpp
+struct EnchantmentEffects;    // server/packs/enchantment_effects.hpp
 struct EnchantmentProviders;  // server/packs/enchantment_provider.hpp
 struct Library;
 
@@ -28,13 +29,16 @@ struct OfTheStart {
     std::shared_ptr<const trades::Stock> trades;
     std::shared_ptr<const EnchantmentProviders> providers;
     std::shared_ptr<const BlockTransformers> transformers;
+    // What enchantments do, all there are, where a pack says anything of one.
+    std::shared_ptr<const EnchantmentEffects> effects;
 };
 const OfTheStart& of_the_start();
 void set_of_the_start(OfTheStart its);  // before there is another thread
 
 // Library::trades, providers and transformers of `out`, with these tags (null: the jar's), behind `last` (null: there is none
 // before it). Where no pack says anything of a kind but one of the tags that the jar's name holds something else, that is all of
-// the jar's, read out of its files.
+// the jar's, read out of its files. And Library::effects - but not that: what the jar's enchantments do are rows, and what a tag
+// says of those is patched where they lie.
 void follow_tags(const proto::Tags* tags, const Library* last, Library& out);
 
 }  // namespace packs

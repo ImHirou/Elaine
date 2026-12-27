@@ -176,12 +176,18 @@ u32 Record::entry_or(std::string_view key, std::string_view registry, u32 otherw
 
 Record::Sound Record::sound(std::string_view key) {
     Sound out;
-    out.number = holder(key, "sound_event", [&](Record& its) {
-        out.name = its.id("sound_id");
-        yyjson_val* const range = its.json("range");  // (lenientOptionalFieldOf: what is no number is none)
-        if (yyjson_is_num(range)) out.range = static_cast<float>(yyjson_get_num(range));
-    });
+    out.number = holder(key, "sound_event", [&](Record& its) { written_sound(its, out); });
     return out;
+}
+Record::Sound Record::sound_of(const Both& at) {
+    Sound out;
+    out.number = holder_of(at, "sound_event", [&](Record& its) { written_sound(its, out); });
+    return out;
+}
+void Record::written_sound(Record& its, Sound& out) {
+    out.name = its.id("sound_id");
+    yyjson_val* const range = its.json("range");  // (lenientOptionalFieldOf: what is no number is none)
+    if (yyjson_is_num(range)) out.range = static_cast<float>(yyjson_get_num(range));
 }
 
 std::vector<u32> Record::entries(std::string_view key, std::string_view registry) {
@@ -227,6 +233,21 @@ std::vector<Record::Both> Record::elements(std::string_view key) {
     yyjson_val* one;
     // (A null is in no tag's list: to_tag passes over it, and so does this.)
     yyjson_arr_foreach(v, i, n, one) out.push_back({one, yyjson_is_null(one) || at >= tags.size() ? nbt::Tag{} : tags[at++]});
+    return out;
+}
+
+std::vector<std::pair<std::string_view, Record::Both>> Record::members(std::string_view key) {
+    std::vector<std::pair<std::string_view, Both>> out;
+    yyjson_val* const v = needed(key);
+    if (!v) return out;
+    if (!yyjson_is_obj(v)) return no("Not a JSON object: " + shown(v)), out;
+    const nbt::Tag map = tag(key);
+    usize i, n;
+    yyjson_val *name, *value;
+    yyjson_obj_foreach(v, i, n, name, value) {
+        const std::string_view called = text_of(name);
+        out.push_back({called, {value, map.type == nbt::kCompound ? map.get(called) : nbt::Tag{}}});
+    }
     return out;
 }
 

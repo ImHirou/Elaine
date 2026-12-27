@@ -196,6 +196,7 @@ bool with_tags(BlockPredicate& p, const proto::Tags& tags) {
     return other;
 }
 }  // namespace
+bool BlockPredicate::with(const proto::Tags& tags) { return with_tags(*this, tags); }
 bool StateProvider::with(const proto::Tags& tags) {
     bool other = blocks.with(tags);
     for (BlockPredicate& p : rules) other |= with_tags(p, tags);

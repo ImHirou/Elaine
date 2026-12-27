@@ -97,8 +97,10 @@ struct OneKept {
 struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
     // `line`: it is paid by the line that asks, together with all else it asks (Budget); else by itself, as a draw of the game's
     // own.
-    Level(Game& game, bool line) : g(game) {
-        if (line && g.loot_work_)
+    Level(Game& game, bool line, LootWork* purse) : g(game) {
+        if (purse)
+            work = purse;
+        else if (line && g.loot_work_)
             work = g.loot_work_;
         else if (!line)
             own.left = kWorkOfTheGame;
@@ -584,8 +586,8 @@ struct Game::Tables::Asked::Source : OneKept<Game::Tables::Asked::Source> {
     worldgen::LegacyRandom seeded{0};
 };
 
-Game::Tables::Asked::Asked(Game& game, Payer payer)
-    : level_(std::make_unique<Level>(game, payer == kTheLine)),
+Game::Tables::Asked::Asked(Game& game, Payer payer, LootWork* purse)
+    : level_(std::make_unique<Level>(game, payer == kTheLine, purse)),
       source_(new Source{{}, game, Source::kLevel, {}}),
       outer_(std::exchange(game.loot_work_, level_->work)),  // (a selector in a text it resolves asks conditions too)
       ctx{*level_,
@@ -668,7 +670,7 @@ bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockP
     nbt::Doc doc;
     if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
     const nbt::Tag is = doc.root().get("is");
-    Level level(g, false);
+    Level level(g, false, nullptr);
     const auto matches = [&](nbt::Tag one) {
         std::string why;
         LootReading r{nullptr, why};
