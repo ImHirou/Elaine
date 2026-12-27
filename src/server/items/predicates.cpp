@@ -113,11 +113,6 @@ constexpr Registry kRegistries[] = {
 #undef NAMES
 #undef ADDED_TO
 
-bool tag_of(std::string_view registry, const std::string& name, std::vector<u16>& out) {
-    if (registry != kStructureKey) return cmd::tag_members(registry, name, out);
-    return worldgen::structure_tag(name, out);  // (no client is told those)
-}
-
 }  // namespace
 
 i32 registry_entry(std::string_view registry, std::string_view name) {
@@ -151,9 +146,17 @@ bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, std::
     if (tag.type == nbt::kString && tag.str().starts_with('#')) {
         std::string name = nbt::to_utf8(tag.str()).substr(1);
         if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
-        if (!tag_of(registry, name, out))
+        const auto is = [&](const TagRead& t) { return t.name == name && t.registry == registry; };
+        if (!cmd::tag_members(registry, name, out)) {
+            const auto had = r.was ? std::ranges::find_if(*r.was, is) : std::vector<TagRead>::const_iterator();
+            if (r.was && had != r.was->end()) {
+                out.insert(out.end(), had->members.begin(), had->members.end());
+                if (r.tags && std::ranges::none_of(*r.tags, is)) r.tags->push_back(*had);
+                return true;
+            }
             return r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
-        if (r.tags && std::ranges::none_of(*r.tags, [&](const TagRead& t) { return t.name == name && t.registry == registry; }))
+        }
+        if (r.tags && std::ranges::none_of(*r.tags, is))
             if (const proto::Tags::Tag* const its = proto::tags().find(registry, name))
                 r.tags->push_back({std::string(registry), name, its->members});
         return true;

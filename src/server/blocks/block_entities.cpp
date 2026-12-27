@@ -574,7 +574,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             // TntBlock.prime: "player.gameMode() == ADVENTURE && !itemStack.canBreakBlockInAdventureMode(...)": it is not lit,
             // and the click is its all the same - where TNT goes off at all.
             if (UNLIKELY(tnt_explodes_ && players_[pi].mode == GameType::kAdventure &&
-                         !Tables::names_block(*this, held, item::component::kCanBreak, pos)))
+                         !Tables::names_block(*this, held, item::component::kCanBreak, pos, pi)))
                 return Used::kSuccess;
             if (!prime_tnt(pos, 80, true, pi)) {
                 system_message(pi, text::Text::translatable("block.minecraft.tnt.disabled"), true);  // sendOverlayMessage
@@ -1591,14 +1591,38 @@ void Game::play_sound(u32 sound, u32 source, double x, double y, double z, float
     sound_to(nullptr, static_cast<u32>(players_.size()), {sound, source, x, y, z, volume, pitch, 0}, but);
 }
 
-// ...one that a component names (item::Sound): of the registry, or written out - which is as far to be heard as it says, where it
-// says so, and whose name everybody is sent.
-void Game::play_sound(const item::Sound& sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
-    if (LIKELY(sound.id != item::Sound::kNone)) return play_sound(sound.id, source, x, y, z, volume, pitch, but);
-    if (!sound || !may_be_loud(1 + static_cast<u32>(sound.name.size()) / kLoudBytes)) return;
+// ...one that a component of `whose` stack names (item::Sound): of the registry, or written out - which is as far to be heard as
+// it says, where it says so, and whose name everybody is sent. A stack says what it likes, 64 sounds at the end of a bite, and a
+// bite may end with every tick: so these are counted in a tick too, there against whose stack it is.
+void Game::play_sound(const item::Sound& sound, u32 whose, u32 source, double x, double y, double z, float volume, float pitch,
+                      u32 but) {
+    const u32 n = static_cast<u32>(players_.size());
+    if (LIKELY(sound.id != item::Sound::kNone)) {
+        if (UNLIKELY(acting_ >= n && whose < n && !count_loud(players_[whose], 1))) return;
+        return play_sound(sound.id, source, x, y, z, volume, pitch, but);  // (which counts it against whose packet this is)
+    }
+    if (!sound) return;
+    const u32 payer = acting_ < n ? acting_ : whose, letters = static_cast<u32>(sound.name.size());
+    if (payer < n && !count_loud(players_[payer], 1 + std::min(letters, entity::Tracker::kHeavyBytes) / kLoudBytes)) return;
     const double range = sound.fixed ? static_cast<double>(sound.range) : 16.0 * std::max(1.0, static_cast<double>(volume));
-    tell_sound(nullptr, static_cast<u32>(players_.size()),
-               cb::SoundByName{sound.name, source, x, y, z, volume, pitch, 0, sound.fixed, sound.range}, range, but);
+    if (UNLIKELY(letters > entity::Tracker::kHeavyBytes) &&
+        !pay_long_name(payer < n ? ents_.slot[payer] : tracker_.purses().ground(chunk_of(x), chunk_of(z), true), letters, x, y, z,
+                       range))
+        return;
+    tell_sound(nullptr, n, cb::SoundByName{sound.name, source, x, y, z, volume, pitch, 0, sound.fixed, sound.range}, range, but);
+}
+
+// The name of a sound may be 32767 letters, and what says it says it as often as it likes: a note block by a clock that needs
+// nobody, a stack with every bite. A long one is paid for, for as many as hear it - or it is not heard. (Those of a resource pack
+// are some thirty letters.)
+bool Game::pay_long_name(u32 purse, usize letters, double x, double y, double z, double range) {
+    u64 hearers = 0;
+    for (usize i = 0; i < players_.size(); ++i) {
+        const double dx = x - ents_.x[i], dy = y - ents_.y[i], dz = z - ents_.z[i];
+        hearers += dx * dx + dy * dy + dz * dz < range * range;
+    }
+    return hearers != 0 &&
+           tracker_.purses().pay(purse, entity::Purses::framing(letters) + entity::Purses::copies(letters, hearers));
 }
 
 // The same broadcast, by the list of who is near: whoever is within the range of such a volume is on it - not of a sound that
@@ -1606,7 +1630,8 @@ void Game::play_sound(const item::Sound& sound, u32 source, double x, double y, 
 // for the moment it is asked in, so this may be called at any time of a loop - of a player's step as its packet is
 // read, `but` that player, as of a mob's in the entities' tick.
 void Game::play_sound_near(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
-    if (UNLIKELY(volume > kNearVolume || written_sound(sound))) return play_sound(sound, source, x, y, z, volume, pitch, but);
+    if (UNLIKELY(volume > kNearVolume || sound_reaches_as_it_says(sound)))
+        return play_sound(sound, source, x, y, z, volume, pitch, but);
     const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;
     sound_to(near.data(), static_cast<u32>(near.size()), {sound, source, x, y, z, volume, pitch, 0}, but);
 }

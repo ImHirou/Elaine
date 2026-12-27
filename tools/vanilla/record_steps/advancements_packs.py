@@ -111,7 +111,7 @@ def gives(p) -> list:
     out = p.steps("apacks_gives")
     a, b = p.a, p.b
     p.console("scoreboard objectives add n dummy")
-    coal = {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:coal", "functions": [{"function": "minecraft:set_count", "count": 5}]}]}]}
+    coal = {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:coal", "modifier": {"type": "minecraft:set_count", "count": 5}}]}]}
     files = {name: {"display": shown(name, background="x:a"), "criteria": NEVER, "rewards": rewards} for name, rewards in {
         "points": {"experience": 30}, "fewer": {"experience": -10}, "stacks": {"loot": ["x:coal", coal]}, "of_the_jars": {"loot": "minecraft:blocks/diamond_block"},
         "recipes": {"recipes": ["minecraft:anvil", "x:nothing", "minecraft:beacon"]}, "runs": {"function": "x:runs"}, "nobodys": {"function": "x:nothing"},
@@ -152,9 +152,18 @@ def gives(p) -> list:
         if name not in ("given", "dirt", "stone", "flint", "clay_ball", "brick"):
             step(name, "advancement grant {0} only x:" + name)
     step("given", "give {0} beacon")
+    # (Who of two that stand in one place takes what lies there is chance on a vanilla server: they tick in the order they were connected in, and
+    # this probe connects both at once. So one steps aside.)
+    p.console(f"execute at {a.name} run tp {a.name} ~8 ~ ~")
+    p.run(3)
     for item in ("dirt", "flint"):
         step(f"one after another: {item}, by a command", f"give {{0}} {item}")
+        # (What a command brought about gives its loot behind that command here, so who is announced first is another - records.md, "Where this
+        # differs": who is, and what else is said, is compared.)
+        out[-1][1]["chat"].sort(key=json.dumps)
         step(f"one after another: {item}, that is picked up", f"execute at {{0}} run summon item ~ ~ ~ {{{{Item:{{{{id:{item}}}}}}}}}")
+    p.console(f"tp {a.name} {b.name}")
+    p.run(3)
     step("through a function", "advancement grant {0} only x:chain", "advancement revoke {0} only x:runs", "advancement grant {0} only x:runs")
     # One that takes itself back, with every tick: of so many ticks.
     put(p, {"advancement/tick": {"criteria": {"a": {"trigger": "minecraft:tick"}}, "rewards": {"function": "x:tick"}},
@@ -193,8 +202,8 @@ def asks(p) -> list:
     cases = {
         "a count": (one("inventory_changed", items=[{"items": "minecraft:coal", "count": {"min": 7}}]), ["give @ coal 6", "give @ stick 20"], ["give @ coal"]),
         "a count of anything": (one("inventory_changed", items=[{"count": {"min": 30, "max": 40}}]), ["give @ coal 6", "give @ stick 20"], ["give @ flint 33"]),
-        "data of its own": (one("inventory_changed", items=[{"predicates": {"minecraft:custom_data": {"k": 1}}}]), ["give @ stick[custom_data={k:2}]"],
-                            ["give @ stick[custom_data={k:1,m:3}]"]),
+        "data of its own": (one("inventory_changed", items=[{"predicates": {"minecraft:custom_data": {"k": 1}}}]), ["give @ stick[custom_data={k:1}]"],
+                            ["give @ stick[custom_data={k:1b,m:3}]"]),      # (1 of a file is a byte)
         "a name": (one("inventory_changed", items=[{"components": {"minecraft:custom_name": "Mine"}}]), ["give @ stick[custom_name=Yours]"], ["give @ stick[custom_name=Mine]"]),
         "how many are full": (one("inventory_changed", slots={"full": {"min": 2}}), ["give @ ender_pearl 16", "give @ stick 63"], ["give @ stick"]),
         "how many are empty": (one("inventory_changed", slots={"empty": {"max": 38}}), ["give @ coal", "give @ stick"], ["give @ flint"]),

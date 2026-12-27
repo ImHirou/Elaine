@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/game.hpp"
+#include "server/entities/enchantment_effects.hpp"
 
 #include <cmath>
 #include <ctime>
@@ -251,7 +252,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       there_(DimensionSet::of_owners(mail.there())),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
-      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished, &Packs::between),
+      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished, &Packs::behind),
       others_(s.seats()),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
@@ -1791,6 +1792,7 @@ void Game::respawn(u32 pi) {
     mv.order = static_cast<u32>(tick_order_.size());  // (a new entity's, behind all there are)
     mv.attr_update = 0;
     mv.boots = mv.quick = 0;  // (its boots are a new one's: Game::show_equipment, with its first tick)
+    if (UNLIKELY(enchants_ != nullptr)) Enchants::forget(*this, ents_.slot[pi]);
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
     p.leg_count = 0, p.heard = 0, p.climbed = 0;

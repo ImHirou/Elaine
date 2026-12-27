@@ -31,6 +31,7 @@
 // A stack two enchantments are put on holds them in the order of a map by the JVM's identities
 // (ItemEnchantments): which is first is nobody's to say, and here it is the smaller id.
 #include "server/items/loot.hpp"
+#include "server/entities/enchantment_effects.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -188,15 +189,21 @@ u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, std::span
     // getAvailableEnchantmentResults: of each that is for the item (isPrimaryItem) - any, for a
     // book - the highest level this cost buys
     const bool book = item == gen::item::kBook;
-    Chosen available[kMostChosen];
+    // (The jar's enchantments fit; of a pack's there may be a thousand.)
+    Chosen few[kMostChosen];
+    std::vector<Chosen> many;
+    if (UNLIKELY(options.size() > kMostChosen)) many.resize(options.size());
+    Chosen* const available = many.empty() ? few : many.data();
     u32 n = 0;
-    for (u32 k = 0; k < options.size() && n < kMostChosen; ++k) {
+    for (u32 k = 0; k < options.size(); ++k) {
         const u16 e = options[k];
         const rows::Enchantment& info = rows::kEnchantments[e];
         const bool primary = in_set(info.supported, item) && (info.primary == rows::kNone || in_set(info.primary, item));
         if (!primary && !book) continue;
         for (i32 lv = info.max_level; lv >= 1; --lv) {
-            if (cost < info.min_base + info.min_per * (lv - 1) || cost > info.max_base + info.max_per * (lv - 1)) continue;
+            if (cost < java_add(info.min_base, java_mul(info.min_per, lv - 1)) ||
+                cost > java_add(info.max_base, java_mul(info.max_per, lv - 1)))
+                continue;
             available[n++] = {e, static_cast<u8>(lv)};
             break;
         }
@@ -908,11 +915,7 @@ bool mends(const ItemStack& stack, const ItemStack& with) {
     return repairs(stack.item(), with.item());
 }
 
-bool never_drops(const ItemStack& stack) {
-    bool never = false;
-    for (const u16 e : rows::kNeverDrops) never |= stack.enchantment_level(e) > 0;
-    return never;
-}
+bool never_drops(const ItemStack& stack) { return item::enchantments_do(stack, proto::gen::combat::kDoesPreventEquipmentDrop); }
 
 }  // namespace loot
 
@@ -1003,6 +1006,7 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const u32 self = ents_.slot[row];  // (what drops are entities: the row is found again after them)
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    const entity::Handle whose = killer == kNone ? 0 : ents_.handle(killer);
     const entity::Cold* const own = ents_.cold(row);
     if (own && UNLIKELY(!own->death_table.empty())) {  // Mob.getLootTable: "this.lootTable.isPresent() ? this.lootTable : ..."
         const LootTable* const its = named_loot_table(library_.get(), own->death_table);
@@ -1038,7 +1042,12 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
         float chance = chances[slot];
         if (chance == 0.0f) continue;         // "if (dropChance != 0.0f)"
         const bool preserve = chance > 1.0f;  // DropChances.isPreserved
-        if (looting != 0.0f) chance = chance + looting;
+        if (beside(gen::combat::kDoesEquipmentDrops)) {
+            if (const u32 by = whose ? ents_.resolve(whose) : kNone; by != kNone && living(by))
+                chance = Enchants::drop_chance(*this, by, source, chance);
+        } else if (looting != 0.0f) {
+            chance = chance + looting;
+        }
         ItemStack stack = now[slot];
         if (stack.empty()) continue;
         if (loot::never_drops(stack) || (!player_killed && !preserve)) continue;
@@ -1156,16 +1165,16 @@ void Game::drop_resources(BlockState state, BlockPos pos, const ItemStack& tool,
     block_drops(state, pos, tool, by_entity, drops_, 0, nullptr, breaker);
     for (ItemStack& stack : drops_) pop_resource(pos, std::move(stack));  // (which drops no block: drops_ is not come back to)
     drops_.clear();
-    spawn_after_break(state, pos, tool);
+    spawn_after_break(state, pos, tool, breaker);
 }
 
 // BlockState.spawnAfterBreak, of the classes that have one: experience (`drop_experience`: not
 // of a block an explosion took that no player set off), or a silverfish.
-void Game::spawn_after_break(BlockState state, BlockPos pos, const ItemStack& tool, bool drop_experience) {
+void Game::spawn_after_break(BlockState state, BlockPos pos, const ItemStack& tool, u32 by, bool drop_experience) {
     const u32 hook = item::mining_hook_of(world::block_of(state));
     if (LIKELY(hook == item::mining_hook::kNone)) return;
     if (hook == item::mining_hook::kExperience) {
-        if (drop_experience) drop_block_experience(state, pos, tool);
+        if (drop_experience) drop_block_experience(state, pos, tool, by);
         return;
     }
     if (hook != item::mining_hook::kInfested) return;

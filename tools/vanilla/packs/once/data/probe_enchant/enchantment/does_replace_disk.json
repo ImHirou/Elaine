@@ -1,0 +1,46 @@
+{
+  "description": "does_replace_disk",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "mainhand"
+  ],
+  "effects": {
+    "minecraft:post_attack": [
+      {
+        "enchanted": "attacker",
+        "affected": "victim",
+        "effect": {
+          "type": "minecraft:replace_disk",
+          "radius": {
+            "type": "minecraft:linear",
+            "base": 2,
+            "per_level_above_first": 1
+          },
+          "height": -1,
+          "offset": [
+            0,
+            -1,
+            0
+          ],
+          "block_state": {
+            "type": "minecraft:simple",
+            "state": {
+              "id": "minecraft:glass"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

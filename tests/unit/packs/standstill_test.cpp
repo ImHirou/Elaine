@@ -6,11 +6,13 @@
 
 #include <atomic>
 #include <memory>
+#include <random>
 #include <thread>
 #include <vector>
 
 #include "base/clock.hpp"
 #include "base/live.hpp"
+#include "proto/live.hpp"
 #include "server/dimensions.hpp"
 #include "server/mail.hpp"
 #include "server/packs/standstill.hpp"
@@ -18,6 +20,11 @@
 namespace {
 
 using namespace server;
+
+constexpr u32 kRunner = owner_of_dimension(kOverworldDimension), kNether = owner_of_dimension(kNetherDimension),
+              kEnd = owner_of_dimension(kEndDimension);
+constexpr u32 kOthers = 1u << kNether | 1u << kEnd;
+constexpr u64 kLong = 20 * base::kNsPerSec;
 
 LIVE_TABLE constinit u32 g_table[1024] = {};
 constexpr u16 kOwn[] = {0, 0, 0};
@@ -32,197 +39,382 @@ u32 read_all() {
         if (v != static_cast<u16>(first)) return ~0u;
     return g_rows.size() == 3 + first % 5 ? first : first == 0 ? 0 : ~0u;
 }
+std::shared_ptr<const base::LiveRows> rows_of(u32 value) {
+    auto rows = std::make_shared<base::LiveRows>();
+    rows->set(g_table, std::vector<u32>(std::size(g_table), value));
+    rows->take(g_rows, std::vector<u16>(3 + value % 5, static_cast<u16>(value)));
+    return rows;
+}
 
+void busy(u64 ns) {
+    for (const u64 until = base::now_ns() + ns; base::now_ns() < until;) __builtin_ia32_pause();
+}
+
+// What a game has of the packs, and what of a server's there is one of.
+struct Library {
+    u32 version = 0;
+    std::shared_ptr<const base::LiveRows> rows;
+};
 struct Server {
     Mail mail{kOwners};
-    base::WorkerPool pool{3, kOwners};
+    base::WorkerPool pool;
+    packs::InForce tables;
     std::atomic<bool> stop{false};
-    std::atomic<u32> torn{0};
-    std::atomic<u64> read{0};
+    std::atomic<u32> torn{0}, two{0}, late{0}, lines{0}, tried{0}, done{0};
+    std::atomic<u64> tasks{0};
+    explicit Server(u32 workers = 3) : pool(workers, kOwners) {}
 };
 
-// A game: a loop that reads the table, has its workers read it, and stands where it is asked to. `turn`: what the game does once
-// a loop beside that.
-template <class Turn>
-void game(Server& all, u32 owner, Turn&& turn) {
-    base::Workers workers(all.pool, owner, &all.mail.bell(owner));
-    FloorEnd floor(all.mail, owner, &workers,
-                   [](void* w, u64 until) { return static_cast<base::Workers*>(w)->poll(until) != 0; });
-    const auto look = [](base::Task& t) {
-        Server& s = *static_cast<Server*>(t.data);
-        if (read_all() == ~0u) s.torn.fetch_add(1, std::memory_order_relaxed);
-        s.read.fetch_add(1, std::memory_order_relaxed);
-    };
-    while (!all.stop.load()) {
-        all.mail.box(owner).looped();
-        for (u32 i = 0; i < 4; ++i) workers.submit({look, nullptr, nullptr, &all});
-        workers.kick();
-        for (u32 i = 0; i < 20; ++i) {
-            base::Task mine;
-            mine.data = &all;
-            look(mine);
-        }
-        turn(floor, workers);
-        const u32 seen = all.mail.bell(owner).seen();
-        floor.wait(seen, base::now_ns() + 100'000, true);
+// A game as Game is one here: its library, lines that reach into the others, and - of one of them - a new library again and
+// again.
+struct Land {
+    Server& all;
+    const u32 owner;
+    base::Workers workers;
+    FloorEnd floor;
+    std::shared_ptr<const Library> library, next;
+    std::mt19937 draw;
+
+    Land(Server& of, u32 who, std::shared_ptr<const Library> first)
+        : all(of),
+          owner(who),
+          workers(of.pool, who, &of.mail.bell(who)),
+          floor(
+              of.mail, who, this,
+              [](void* here, u64 until) {
+                  Land& me = *static_cast<Land*>(here);
+                  return me.workers.in_flight() != 0 && me.workers.ready() && me.workers.poll(until) != 0;
+              },
+              [](void* here) { static_cast<Land*>(here)->take_over(); }),
+          library(std::move(first)),
+          draw(who * 7919) {}
+
+    void take_over() {
+        if (next) library = std::exchange(next, nullptr);
+        if (read_all() != library->version) ++all.late;
     }
-    floor.leave();
-    workers.drain();
-}
+    // What a line finds in every dimension it reaches is one library, and the tables are that library's.
+    void line(u32 reaches) {
+        const u32 mine = library->version;
+        bool one = read_all() == mine;
+        for (u32 i = 0; i < reaches; ++i) {
+            struct Ask {
+                u32 version, tables, further;  // another that is asked from there; nought: none
+            } ask{0, 0, draw() % 6 == 0 ? 1 + static_cast<u32>(draw() % 3) : 0};
+            const u32 to = 1 + draw() % 3;
+            if (to != owner && !floor.reach(to)) continue;
+            floor.call(
+                to,
+                [](void* there, void* what) {
+                    Land& land = *static_cast<Land*>(there);
+                    Ask& a = *static_cast<Ask*>(what);
+                    a.version = land.library->version, a.tables = read_all();
+                    if (a.further == 0 || !land.floor.reach(a.further)) return;
+                    u32 deep = 0;
+                    land.floor.call(
+                        a.further, [](void* t, void* v) { *static_cast<u32*>(v) = static_cast<Land*>(t)->library->version; },
+                        &deep);
+                    if (deep != a.version) a.version = ~0u;
+                },
+                &ask);
+            one &= ask.version == mine && ask.tables == mine && library->version == mine;
+        }
+        floor.let_go();
+        ++all.lines;
+        if (!one) ++all.two;
+    }
+    // What put_in_force does (server/packs/packs.cpp). False: not all have come to stand in time.
+    bool put_in_force(const std::shared_ptr<const Library>& anew, u64 span_ns = kLong) {
+        ++all.tried;
+        {
+            const Standstill stand(floor, kOthers, &workers, span_ns);
+            if (stand.came != Standstill::kAll) return false;
+            all.tables.put(anew->rows);
+            for (const u32 other : {kNether, kEnd}) {
+                EXPECT_TRUE(floor.reach(other));
+                std::shared_ptr<const Library> its = anew;
+                floor.call(
+                    other,
+                    [](void* there, void* what) {
+                        static_cast<Land*>(there)->next = *static_cast<std::shared_ptr<const Library>*>(what);
+                    },
+                    &its);
+            }
+            floor.let_go();
+        }
+        next = anew;
+        take_over();
+        ++all.done;
+        return true;
+    }
+    void have_read(u32 tasks) {
+        while (tasks-- > 0)
+            workers.submit({[](base::Task& t) {
+                                Server& s = *static_cast<Server*>(t.data);
+                                if (read_all() == ~0u) ++s.torn;
+                                ++s.tasks;
+                            },
+                            nullptr, nullptr, &all});
+        workers.kick();
+    }
+};
 
 }  // namespace
 
-TEST(Standstill, NobodyReadsWhatIsChanged) {
+// Three games whose lines want one another at any time, workers that read the tables all the while, and a new library as soon as
+// the last one is in force. No line of any finds two of them, wherever it reaches, nor a table that is another library's.
+TEST(Standstill, NoLineFindsTwoLibraries) {
     Server all;
-    constexpr u32 kRounds = 200;
-    u32 done = 0;
-    std::vector<std::unique_ptr<base::LiveRows>>
-        kept;  // (what is in force, and what was: nobody holds it longer than a loop here)
-    base::LiveTables tables;
-    const u32 runner = owner_of_dimension(kOverworldDimension);
-    u32 others = 0;
+    const auto first = std::make_shared<const Library>();
     std::vector<std::thread> threads;
-    for (u32 d = 0; d < kDimensionCount; ++d) {
-        const u32 owner = owner_of_dimension(d);
-        if (owner == runner) continue;
-        others |= 1u << owner;
-        threads.emplace_back([&all, owner] { game(all, owner, [](FloorEnd&, base::Workers&) {}); });
-    }
-    threads.emplace_back([&] {
-        game(all, runner, [&](FloorEnd& floor, base::Workers& workers) {
-            if (done == kRounds) return all.stop.store(true);
-            const u32 value = done + 1;
-            auto rows = std::make_unique<base::LiveRows>();
-            rows->set(g_table, std::vector<u32>(std::size(g_table), value));
-            rows->take(g_rows, std::vector<u16>(3 + value % 5, static_cast<u16>(value)));
-            struct Change {
-                base::LiveTables& tables;
-                std::span<const base::LivePatch> patches;
-            } change{tables, rows->patches()};
-            const Standstill came = while_all_stand(
-                floor, others, 0, &workers, false,
-                [](void* c) {
-                    Change& to = *static_cast<Change*>(c);
-                    to.tables.undo();
-                    to.tables.apply(to.patches);
-                },
-                &change);
-            floor.let_go();
-            ASSERT_EQ(came, Standstill::kDone);
-            ASSERT_EQ(read_all(), value);
-            kept.push_back(std::move(rows));
-            ++done;
+    for (const u32 owner : {kRunner, kNether, kEnd})
+        threads.emplace_back([&all, owner, first] {
+            Land land(all, owner, first);
+            while (!all.stop.load()) {
+                all.mail.box(owner).looped();
+                if (owner == kRunner) {
+                    const u32 version = land.library->version + 1;
+                    EXPECT_TRUE(land.put_in_force(std::make_shared<const Library>(Library{version, rows_of(version)})));
+                    if (version == 150) all.stop = true;
+                }
+                land.have_read(land.draw() % 8);
+                for (u32 i = land.draw() % 4; i-- > 0;) land.line(land.draw() % 4);
+                if (land.floor.asked()) land.floor.listen();
+                for (u32 i = land.draw() % 3; i-- > 0;) land.line(land.draw() % 4);
+                const u64 due = base::now_ns() + land.draw() % 200'000;
+                while (base::now_ns() < due) land.floor.wait(all.mail.bell(owner).seen(), due, true);
+            }
+            land.floor.leave();
+            land.workers.drain();
         });
-    });
     for (std::thread& t : threads) t.join();
-    EXPECT_EQ(done, kRounds);
+    EXPECT_EQ(all.done.load(), 150u);
+    EXPECT_EQ(all.tried.load(), 150u);  // (each at once: nobody is waited for in vain, whatever lines there are)
+    EXPECT_EQ(all.two.load(), 0u);
+    EXPECT_EQ(all.late.load(), 0u);
     EXPECT_EQ(all.torn.load(), 0u);
-    EXPECT_GT(all.read.load(), kRounds * 20u);
-    tables.undo();
+    EXPECT_GT(all.lines.load(), 300u);
+    EXPECT_GT(all.tasks.load(), 300u);
+    all.tables.put(nullptr);
     EXPECT_EQ(read_all(), 0u);
 }
 
-// One of the games has left its loop: it may be writing its world still, which it reads the tables for. Nothing is changed any
-// more.
-TEST(Standstill, NothingIsChangedWhenTheServerStops) {
-    Server all;
-    const u32 runner = owner_of_dimension(kOverworldDimension), other = owner_of_dimension(kNetherDimension);
-    base::Workers workers(all.pool, runner, &all.mail.bell(runner));
-    FloorEnd mine(all.mail, runner, nullptr, nullptr);
-    std::thread([&] { FloorEnd(all.mail, other, nullptr, nullptr).leave(); }).join();
-    bool changed = false;
-    EXPECT_EQ(while_all_stand(
-                  mine, 1u << other, 0, &workers, false, [](void* c) { *static_cast<bool*>(c) = true; }, &changed),
-              Standstill::kStops);
-    EXPECT_FALSE(changed);
+// A dimension that has several lines a tick that want the overworld - a repeating command block each, in the phase of the block
+// ticks, a run of its own each - is let through with all of them and stands where its tick has ended, or behind its packets: a
+// library is in force the first time that it is tried, whichever way the games are paced. (Review B of the ground, `phases`: a
+// game that was asked where it waited for the floor stood in the middle of such a line every time.)
+TEST(Standstill, LinesInEveryTickKeepNobodyFromStanding) {
+    enum How { kLed, kPaced, kInStep };  // led: every loop begins together, and the one safe place is between two of them
+    for (const How how : {kLed, kPaced, kInStep}) {
+        for (const u32 lines : {1u, 2u, 4u, 20u}) {
+            constexpr u64 kTick = 4'000'000;
+            constexpr u32 kReloads = 5;
+            Server all(1);
+            const auto first = std::make_shared<const Library>();
+            std::atomic<u32> ended{0};
+            const u64 start = base::now_ns() + 2'000'000;
+            std::vector<std::thread> threads;
+            for (const u32 owner : {kRunner, kNether, kEnd})
+                threads.emplace_back([&, owner] {
+                    Land land(all, owner, first);
+                    const auto safe_place = [&] {
+                        if (land.floor.asked() && how != kLed) land.floor.listen();
+                    };
+                    u64 next = start;
+                    for (u32 loop = 0, last = ~0u; loop <= last; ++loop) {
+                        if (how != kPaced) {  // (nobody begins a loop before all have ended the last)
+                            ++ended;
+                            while (ended.load() < 3 * (loop + 1))
+                                land.floor.wait(all.mail.bell(owner).seen(), base::now_ns() + 50'000, true);
+                        }
+                        all.mail.box(owner).looped();
+                        next += kTick;
+                        if (all.stop.load()) last = loop;
+                        busy(owner == kRunner ? 100'000 : 20'000);
+                        if (owner == kRunner && loop % 3 == 2 && !all.stop.load()) {
+                            const u32 version = land.library->version + 1;
+                            EXPECT_TRUE(land.put_in_force(std::make_shared<const Library>(Library{version, rows_of(version)})));
+                            if (version == kReloads) all.stop = true;
+                        }
+                        busy(20'000);
+                        safe_place();
+                        for (u32 i = 0; i < lines && owner == kNether; ++i) {
+                            const u32 mine = land.library->version;
+                            u32 there = ~0u;
+                            if (land.floor.reach(kRunner))
+                                land.floor.call(
+                                    kRunner,
+                                    [](void* t, void* v) { *static_cast<u32*>(v) = static_cast<Land*>(t)->library->version; },
+                                    &there);
+                            else
+                                there = mine;  // (it has left)
+                            if (there != mine || land.library->version != mine) ++all.two;
+                            land.floor.let_go();
+                            busy(5'000);
+                        }
+                        busy(200'000);
+                        safe_place();
+                        if (how == kPaced)
+                            while (base::now_ns() < next) land.floor.wait(all.mail.bell(owner).seen(), next, true);
+                    }
+                    land.floor.leave();
+                    ended += 3 * 1'000'000;  // (nobody waits for one that has left)
+                    land.workers.drain();
+                });
+            for (std::thread& t : threads) t.join();
+            EXPECT_EQ(all.done.load(), kReloads) << how << " " << lines;
+            EXPECT_EQ(all.tried.load(), kReloads) << how << " " << lines;
+            EXPECT_EQ(all.two.load(), 0u) << how << " " << lines;
+        }
+    }
 }
 
-// ...and one that hangs is not waited for for long, where that is known of it: it is tried again in another loop.
-TEST(Standstill, OneThatHangsPutsItOff) {
+// Who does not come in time is named, and nobody stands for them any longer; the next time they may come.
+TEST(Standstill, WhoeverIsInTheMiddleOfSomethingLongIsNamed) {
     Server all;
-    const u32 runner = owner_of_dimension(kOverworldDimension), other = owner_of_dimension(kNetherDimension);
-    base::Workers workers(all.pool, runner, &all.mail.bell(runner));
-    FloorEnd mine(all.mail, runner, nullptr, nullptr);
-    bool changed = false;
-    EXPECT_EQ(while_all_stand(
-                  mine, 1u << other, 1u << other, &workers, false, [](void* c) { *static_cast<bool*>(c) = true; }, &changed),
-              Standstill::kNotNow);
-    mine.let_go();
-    EXPECT_FALSE(changed);
-}
-
-// Where nothing changes that a worker reads, none of them is waited for: one is in the middle of something here.
-TEST(Standstill, TheWorkersGoOnWhereNothingOfTheirsChanges) {
-    Server all;
-    const u32 runner = owner_of_dimension(kOverworldDimension);
-    base::Workers workers(all.pool, runner, &all.mail.bell(runner));
-    FloorEnd mine(all.mail, runner, nullptr, nullptr);
+    base::Workers workers(all.pool, kRunner, &all.mail.bell(kRunner));
+    FloorEnd mine(all.mail, kRunner, nullptr, nullptr);
+    std::atomic<bool> wakes{false}, over{false};
+    std::atomic<u32> stood{0};
+    std::thread end([&] {
+        FloorEnd its(all.mail, kEnd, nullptr, nullptr);
+        while (!over.load()) its.wait(all.mail.bell(kEnd).seen(), base::now_ns() + 200'000, true);
+        its.leave();
+    });
+    std::thread nether([&] {
+        FloorEnd its(all.mail, kNether, &stood, nullptr, [](void* n) { ++*static_cast<std::atomic<u32>*>(n); });
+        while (!wakes.load()) std::this_thread::yield();  // (a tick of seconds)
+        while (!over.load()) its.wait(all.mail.bell(kNether).seen(), base::now_ns() + 200'000, true);
+        its.leave();
+    });
+    {
+        const u64 began = base::now_ns();
+        const Standstill stand(mine, kOthers, &workers, 20 * base::kNsPerMs);
+        EXPECT_EQ(stand.came, Standstill::kLate);
+        EXPECT_EQ(stand.missing, 1u << kNether);
+        EXPECT_GE(base::now_ns() - began, 20 * base::kNsPerMs);
+        EXPECT_FALSE(all.mail.floor().stands_by(kEnd));  // (at once, and not as this goes)
+    }
+    wakes = true;
+    {
+        const Standstill stand(mine, kOthers, &workers, kLong);
+        ASSERT_EQ(stand.came, Standstill::kAll);
+        EXPECT_EQ(stand.missing, 0u);
+        EXPECT_TRUE(all.mail.floor().stands_by(kNether));
+        EXPECT_TRUE(mine.reach(kNether) && mine.reach(kEnd));  // (they do what they are told all the same)
+        mine.let_go();
+        EXPECT_TRUE(all.mail.floor().stands_by(kNether));
+    }
+    // A worker that is at something, and the games have come: nobody stands then either.
     std::atomic<bool> go_on{false};
     workers.submit({[](base::Task& t) {
                         while (!static_cast<std::atomic<bool>*>(t.data)->load()) std::this_thread::yield();
                     },
                     nullptr, nullptr, &go_on});
     workers.kick();
-    bool changed = false;
-    EXPECT_EQ(
-        while_all_stand(mine, 0, 0, nullptr, false, [](void* c) { *static_cast<bool*>(c) = true; }, &changed), Standstill::kDone);
-    EXPECT_TRUE(changed);
+    {
+        const Standstill stand(mine, kOthers, &workers, 20 * base::kNsPerMs);
+        EXPECT_EQ(stand.came, Standstill::kAtIt);
+        EXPECT_EQ(stand.missing, 0u);
+        EXPECT_FALSE(all.mail.floor().stands_by(kEnd));
+    }
+    // ...but where nothing changes that a worker reads, none of them is waited for.
+    EXPECT_EQ(Standstill(mine, kOthers, nullptr, kLong).came, Standstill::kAll);
     go_on = true;
     workers.drain();
+    over = true;
+    end.join(), nether.join();
+    EXPECT_GE(stood.load(), 2u);  // (each time that it stood by it had something to do first)
 }
 
-// One that stands in the middle of a line of its own, which waits for the floor, is let through with it first. (Unless whoever
-// asks has waited for that long enough.)
-TEST(Standstill, WhoeverIsInTheMiddleOfALineIsLetThroughFirst) {
+// One of the games has left its loop: it may be writing its world still, which it reads the tables for. Nothing is changed any
+// more.
+TEST(Standstill, NobodyIsHadToStandWhenTheServerStops) {
     Server all;
-    const u32 runner = owner_of_dimension(kOverworldDimension), other = owner_of_dimension(kNetherDimension),
-              third = owner_of_dimension(kEndDimension);
-    std::atomic<u32> step{0};
-    const auto listens = [&](FloorEnd& its, u32 owner, u32 until) {
-        while (step.load() < until) its.wait(all.mail.bell(owner).seen(), base::now_ns() + 200'000, true);
-    };
+    base::Workers workers(all.pool, kRunner, &all.mail.bell(kRunner));
+    FloorEnd mine(all.mail, kRunner, nullptr, nullptr);
+    std::atomic<bool> over{false};
     std::thread end([&] {
-        FloorEnd its(all.mail, third, nullptr, nullptr);
-        listens(its, third, 9);
+        FloorEnd its(all.mail, kEnd, nullptr, nullptr);
+        while (!over.load()) its.wait(all.mail.bell(kEnd).seen(), base::now_ns() + 200'000, true);
         its.leave();
     });
     std::thread nether([&] {
-        FloorEnd its(all.mail, other, nullptr, nullptr);
-        for (const u32 turn : {1u, 3u}) {
-            listens(its, other, turn);
-            step = turn + 1;
-            EXPECT_TRUE(its.reach(third));  // (the runner has the floor: this waits for it, and stands meanwhile)
-            its.let_go();
-        }
-        step = 9;
+        FloorEnd its(all.mail, kNether, nullptr, nullptr);
+        while (all.mail.floor().all() == 0) std::this_thread::yield();
         its.leave();
     });
-    base::Workers workers(all.pool, runner, &all.mail.bell(runner));
-    FloorEnd mine(all.mail, runner, nullptr, nullptr);
-    const u32 others = 1u << other | 1u << third;
-    u32 changed = 0;
-    const auto change = [](void* c) { ++*static_cast<u32*>(c); };
-    const auto in_a_line = [&](u32 turn) {
-        ASSERT_TRUE(mine.reach(third));
-        step = turn;
-        while (step.load() == turn) std::this_thread::yield();
-        while (!mine.stands_in_a_run(other)) std::this_thread::yield();
-    };
-    in_a_line(1);
-    EXPECT_EQ(while_all_stand(mine, others, 0, &workers, false, change, &changed), Standstill::kInALine);
-    EXPECT_EQ(changed, 0u);
-    mine.let_go();  // (and it has its turn)
-    for (;;) {
-        const Standstill came = while_all_stand(mine, others, 0, &workers, false, change, &changed);
-        mine.let_go();
-        if (came == Standstill::kDone) break;
-        ASSERT_EQ(came, Standstill::kInALine);
-    }
-    EXPECT_EQ(changed, 1u);
-    in_a_line(3);
-    EXPECT_EQ(while_all_stand(mine, others, 0, &workers, true, change, &changed), Standstill::kDone);
-    EXPECT_EQ(changed, 2u);
-    mine.let_go();
+    EXPECT_EQ(Standstill(mine, kOthers, &workers, kLong).came, Standstill::kStops);  // (as it is asked to: whoever waits is told)
     nether.join();
+    EXPECT_FALSE(all.mail.floor().stands_by(kEnd));
+    EXPECT_EQ(Standstill(mine, kOthers, &workers, kLong).came, Standstill::kStops);  // ...and from then on
+    over = true;
     end.join();
+}
+
+// Ten seconds in all since the first time, and the others stand for half of them at the most: a quarter of a second, and all go
+// on for as long; then twice that.
+TEST(Standstill, IsTriedForTenSecondsAndNobodyStandsForLong) {
+    constexpr u64 kMs = base::kNsPerMs;
+    Tries tries;
+    u64 now = 5 * base::kNsPerSec, stood = 0, last = 0;
+    EXPECT_FALSE(tries.over(now + 100 * base::kNsPerSec));  // (nobody has tried)
+    std::vector<u64> spans;
+    while (!tries.over(now)) {
+        if (const u64 span = tries.span(now); span != 0) {
+            spans.push_back(span / kMs);
+            now += span, stood += span;
+            tries.failed(now);
+            last = now;
+        } else {
+            now += 10 * kMs;
+        }
+    }
+    EXPECT_EQ(spans, (std::vector<u64>{250, 500, 1000, 2000, 2500}));
+    EXPECT_EQ(last - 5 * base::kNsPerSec, Tries::kAllNs);
+    EXPECT_EQ(tries.took(now), Tries::kAllNs);
+    EXPECT_LT(stood, Tries::kAllNs * 2 / 3);
+    EXPECT_EQ(tries.span(now), 0u);
+    tries = {};
+    EXPECT_EQ(tries.span(now), 250 * kMs);
+}
+
+// What a reload changes lies on what was made once, and the next one takes the last one back first: a table that it says nothing
+// of is what the start made of it, and not what the last reload did.
+TEST(InForce, ALibrarysTablesLieOnWhatWasMadeOnce) {
+    base::LiveRows once;
+    once.set(g_table[0], 7), once.set(g_table[1], 7), once.set(g_table[2], 7);
+    base::LiveTables start;
+    start.apply(once.patches());
+    const auto said = [] { return std::vector<u32>(g_table, g_table + 4); };
+    {
+        packs::InForce tables;
+        EXPECT_FALSE(tables.changes(nullptr));
+        const auto a = std::make_shared<base::LiveRows>(), b = std::make_shared<base::LiveRows>();
+        a->set(g_table[0], 1), a->set(g_table[3], 1);
+        a->take(g_rows, std::vector<u16>(8, 9));
+        b->set(g_table[1], 2);
+        EXPECT_TRUE(tables.changes(a));
+        tables.put(a);
+        EXPECT_FALSE(tables.changes(a));
+        EXPECT_EQ(said(), (std::vector<u32>{1, 7, 7, 1}));
+        EXPECT_EQ(g_rows.size(), 8u);
+        tables.put(b);
+        EXPECT_EQ(said(), (std::vector<u32>{7, 2, 7, 0}));
+        EXPECT_EQ(g_rows.size(), 3u);
+        tables.put(nullptr);
+        EXPECT_EQ(said(), (std::vector<u32>{7, 7, 7, 0}));
+        tables.put(a);
+    }  // (what is in force goes ahead of what the start made: WorldInfo)
+    EXPECT_EQ(said(), (std::vector<u32>{7, 7, 7, 0}));
+    start.undo();
+    EXPECT_EQ(said(), (std::vector<u32>{0, 0, 0, 0}));
+}
+
+// What the hub's thread reads is none of a reload's to change.
+TEST(InForce, KnowsWhatTheHubReads) {
+    EXPECT_TRUE(proto::gen::read_by_the_hub(proto::reg::registries));
+    EXPECT_TRUE(proto::gen::read_by_the_hub(&proto::reg::registries[proto::reg::kRegistries - 1].count));
+    EXPECT_FALSE(proto::gen::read_by_the_hub(
+        g_table));  // (what lies right behind the registries may be the hub's as well: the linker's to say)
 }

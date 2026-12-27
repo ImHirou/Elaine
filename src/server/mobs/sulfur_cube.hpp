@@ -8,6 +8,7 @@
 
 #include "phys/mth.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "worldgen/random.hpp"
 
 namespace server {
 
@@ -130,6 +131,28 @@ inline float past_quarter(float angle) {
     if (past >= 45.0f) past = past - 90.0f;
     if (past < -45.0f) past = past + 90.0f;
     return past;
+}
+
+// How much whoever touches it is hurt (SulfurCubeArchetype.ContactDamage).
+// FloatProvider.sample(random)
+// (`dice`: its random's nextFloat and nextDouble.)
+template <class Dice>
+float sample(Dice&& dice, const mobs::sulfur_cube::Touch& touch) {
+    const float (&v)[4] = touch.amount;
+    switch (touch.kind) {
+        case mobs::sulfur_cube::kAlways: break;
+        case mobs::sulfur_cube::kUniform: return dice.next_float() * (v[1] - v[0]) + v[0];  // Mth.randomBetween
+        case mobs::sulfur_cube::kClampedNormal: {  // "Mth.clamp(Mth.normal(random, mean, deviation), min, max)"
+            const float drawn = v[0] + static_cast<float>(worldgen::Gaussian{}.draw(dice)) * v[1];
+            return drawn < v[2] ? v[2] : std::min(drawn, v[3]);
+        }
+        case mobs::sulfur_cube::kTrapezoid: {
+            const float range = v[1] - v[0], begins = (range - v[2]) / 2.0f, ends = range - begins;
+            const float first = dice.next_float() * ends;
+            return v[0] + first + dice.next_float() * begins;
+        }
+    }
+    return v[0];
 }
 
 }  // namespace ball

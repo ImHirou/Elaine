@@ -7,6 +7,7 @@
 #include "base/log.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/of_the_start.hpp"
+#include "server/packs/tags.hpp"
 
 namespace server::packs {
 
@@ -31,22 +32,23 @@ void say(const Library& made, u64 ns) {
 }  // namespace
 
 std::shared_ptr<const Library> read_library(const Resources* all, const Compilation& lines, u32 version, u32& broken,
-                                            const Library* last) {
+                                            const Library* last, std::shared_ptr<const proto::Tags> tags) {
     const u64 began = base::now_ns();
     broken = 0;
     auto out = std::make_shared<Library>();
     out->version = version;
-    out->tags = last ? last->tags : tags_as_they_are();  // (the registries are as they were when the server started)
+    const Numbers numbers;  // (the registries are as they were when the server started)
+    out->tags = last ? read_tags(all, numbers, last) : std::move(tags);
     if (all) {
         warn_of_unread(*all, When::kReload);
-        const Numbers numbers;
         Problems problems(*all);
         read_kinds(Reading{*all, numbers, problems, lines, last, out->tags.get()}, *out);
         if (all->may().over()) return nullptr;
         broken = static_cast<u32>(problems.all().size());
         say(*out, base::now_ns() - began);
     }
-    follow_tags(out->tags.get(), last, *out);
+    follow_tags(out->tags.get(), last, *out, all ? &all->may() : nullptr);
+    if (all && all->may().over()) return nullptr;
     if (last) out->parts = parts_of(*last, *out);
     return out;
 }

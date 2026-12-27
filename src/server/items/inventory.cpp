@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/items/inventory.hpp"
+#include "item/combat.hpp"
 
 #include <bit>
 
@@ -305,18 +306,9 @@ bool Menu::may_pickup(i32 slot, const Ctx& cx) const {
     // AnvilMenu.mayPickup: "(player.hasInfiniteMaterials() || player.experienceLevel >= cost) && cost > 0"
     if (kind_of(slot) == SlotKind::kCombined) return (cx.creative || cx.level >= anvil_cost_) && anvil_cost_ > 0;
     if ((kind_of(slot) != SlotKind::kArmor && kind_of(slot) != SlotKind::kGear) || cx.creative) return true;
-    // ArmorSlot: what carries an enchantment with the prevent_armor_change effect stays on. In
-    // the vanilla data that is the curse of binding alone.
-    const ItemStack& s = at(slot);
-    if (!s.has_patch()) return true;
-    const auto found = item::patches().find(s.patch(), item::component::kEnchantments);
-    if (found.state != item::Patches::State::kSet) return true;
-    Reader r(found.value);  // ItemEnchantments: count, then (enchantment, level)
-    for (u32 n = r.varint(); n > 0 && r.ok; --n) {
-        if (r.varint() == reg::enchantment::kBindingCurse) return false;
-        r.varint();
-    }
-    return true;
+    // ArmorSlot: what carries an enchantment with the prevent_armor_change effect stays on. Of the jar's that is the curse of
+    // binding alone.
+    return !item::enchantments_do(at(slot), gen::combat::kDoesPreventArmorChange);
 }
 
 // LivingEntity.onEquipItem, for the two kinds of slot that call it (armour, off hand).
@@ -556,9 +548,12 @@ void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
                 cx.fx.push_back(Effect::station(Effect::kTakeSound, gen::sound::kUiLoomTakeResult));
                 break;
             case Kind::kGrindstone:
-                // (the experience is counted before the two are taken away: "repairSlots.setItem(i, EMPTY)")
-                cx.fx.push_back(Effect::station(Effect::kGrindstoneTaken,
-                                                item::grind_experience(table_[0]) + item::grind_experience(table_[1])));
+                // (the experience is counted before the two are taken away: "repairSlots.setItem(i, EMPTY)"; of both together no
+                // less than nought: getExperienceAmount)
+                cx.fx.push_back(
+                    Effect::station(Effect::kGrindstoneTaken,
+                                    static_cast<u32>(std::max(
+                                        java_add(item::grind_experience(table_[0]), item::grind_experience(table_[1])), 0))));
                 table_[0] = {};
                 station_changed(cx);
                 table_[1] = {};

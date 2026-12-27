@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "item/tool.hpp"
 
-#include <nmmintrin.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -31,39 +29,56 @@ ALWAYS_INLINE bool in_set(u32 set, u32 block) { return (mining::kBlockSets[set][
 const mining::Tool& own_tool(const ItemStack& stack) { return mining::kTools[stack.empty() ? 0 : mining::kToolOf[stack.item()]]; }
 
 // The TOOL that a patch sets, made flat. A list of rules is gone through for a block until one names it, by a tag that is
-// looked for by its name, and whoever digs is asked with every tick: here that is one load. It takes a microsecond or
-// two to make, and six kilobytes: so many are kept as there are places, each found by what the patch says - which is the same of
-// a tool that has worn, though its patch is another with every block.
+// looked for by its name, and whoever digs is asked with every tick: here that is one load. Six kilobytes, and two microseconds
+// to make of a rule or two, a quarter of a millisecond of the 64 KB of them that a client may send: so that is paid for
+// (tool_to_make), and so many are kept as there are places, the one that was asked for longest ago making room. A
+// patch remembers its own (Patches::flat_tool); another that says the same of the tool - each block that wears it makes a new one
+// - finds it by what it says.
 struct Flat {
-    std::vector<u8> value;         // the component it was made of...
-    u64 tags = 0;                  // ...with these tags: their number
+    u64 number = 0;         // of all that were ever made on this thread; the place it is in is part of it
+    u64 asked = 0;          // when it was last, by Flats::asked
+    u64 tags = 0;           // what it was made of: with the tags of this number...
+    u32 hash = 0;           // ...this (Patches::hash_of)...
+    std::vector<u8> value;  // ...component
+    i32 damage_per_block = 0;
     float speed[mining::kBlocks];  // Tool.getMiningSpeed
     u8 correct[mining::kBlocks];   // Tool.isCorrectForDrops
-    i32 damage_per_block = 0;
-    bool destroys_in_creative = false;
 
     void make(std::span<const u8> of);
 };
 void Flat::make(std::span<const u8> of) {
     value.assign(of.begin(), of.end());
-    tags = proto::tags().number();
     constexpr u8 kUnsaid = 2;
     std::fill(std::begin(speed), std::end(speed), 0.0f);  // (a rule's is over nought)
     std::fill(std::begin(correct), std::end(correct), kUnsaid);
     proto::Reader in(of);
+    const std::span<const proto::Tags::Tag> all = proto::tags().of("minecraft:block");
+    std::vector<u8> said(
+        all.size());  // of each tag, whether a rule has said how fast its blocks go (1), and whether they drop (2)
     std::vector<u32> named;
     for (u32 rules = in.varint(); rules > 0 && in.ok; --rules) {
         named.clear();
         std::span<const u32> blocks;
+        u8* before = nullptr;
         if (const u32 n = in.varint(); n == 0) {
-            if (const proto::Tags::Tag* const tag = proto::tags().find("minecraft:block", in.str(~0u))) blocks = tag->members;
+            const std::string_view name = in.str(~0u);
+            const auto at = std::lower_bound(all.begin(), all.end(), name,
+                                             [](const proto::Tags::Tag& t, std::string_view key) { return t.name < key; });
+            if (at != all.end() && at->name == name) blocks = at->members, before = &said[static_cast<usize>(at - all.begin())];
         } else {
             for (u32 i = 1; i < n && in.ok; ++i) named.push_back(in.varint());
             blocks = named;
         }
         const float says_speed = in.u8v() ? in.f32() : 0.0f;
         const u8 says_correct = in.u8v() ? in.u8v() : kUnsaid;
-        // The first rule that has one and names the block: what one before this said stays.
+        // The first rule that has one and names the block: what one before this said stays. So a tag that has been gone through
+        // for both has nothing left to say, however often it is named: a rule takes thirty bytes, and a tag has a thousand
+        // blocks.
+        if (before) {
+            const u8 says = static_cast<u8>((says_speed != 0.0f ? 1 : 0) | (says_correct != kUnsaid ? 2 : 0));
+            if (!(says & ~*before)) continue;
+            *before |= says;
+        }
         for (const u32 b : blocks) {
             if (b >= mining::kBlocks) continue;
             if (speed[b] == 0.0f) speed[b] = says_speed;
@@ -75,22 +90,44 @@ void Flat::make(std::span<const u8> of) {
         if (s == 0.0f) s = otherwise;
     for (u8& c : correct) c = c == 1;
     damage_per_block = static_cast<i32>(in.varint());
-    destroys_in_creative = in.u8v() != 0;
 }
 
-constexpr usize kFlatTools = 64;
-const Flat& flat(std::span<const u8> value) {
-    thread_local std::unique_ptr<Flat> kept[kFlatTools];
-    // (Where it is kept goes by its length and its two ends; that it is the one, by all of it.)
-    u32 h = _mm_crc32_u32(0, static_cast<u32>(value.size()));
-    const usize end = std::min<usize>(value.size(), 32);
-    for (const u8 b : value.first(end)) h = _mm_crc32_u8(h, b);
-    for (const u8 b : value.last(end)) h = _mm_crc32_u8(h, b);
-    std::unique_ptr<Flat>& at = kept[h % kFlatTools];
-    if (LIKELY(at && at->tags == proto::tags().number() && at->value.size() == value.size() &&
-               std::memcmp(at->value.data(), value.data(), value.size()) == 0))
-        return *at;
+constexpr u32 kFlatTools = 64;
+struct Flats {
+    std::unique_ptr<Flat> at[kFlatTools];
+    u64 made = 0, asked = 0;
+};
+thread_local constinit Flats flats;
+
+// The one of this patch, whose TOOL is `value`; null: it has not been made, or not of these tags.
+Flat* kept_flat(PatchId patch, std::span<const u8> value) {
+    u64& known = patches().flat_tool(patch);
+    const u64 tags = proto::tags().number();
+    if (Flat* const f = flats.at[known % kFlatTools].get(); LIKELY(f && f->number == known && f->tags == tags)) {
+        f->asked = ++flats.asked;
+        return f;
+    }
+    const u32 hash = patches().hash_of(value);
+    for (const std::unique_ptr<Flat>& f : flats.at)
+        if (f && f->hash == hash && f->tags == tags && f->value.size() == value.size() &&
+            std::memcmp(f->value.data(), value.data(), value.size()) == 0) {
+            known = f->number;
+            f->asked = ++flats.asked;
+            return f.get();
+        }
+    return nullptr;
+}
+const Flat& flat(PatchId patch, std::span<const u8> value) {
+    if (const Flat* const f = kept_flat(patch, value); LIKELY(f != nullptr)) return *f;
+    u32 place = 0;
+    for (u32 i = 0; i < kFlatTools && flats.at[place]; ++i)
+        if (!flats.at[i] || flats.at[i]->asked < flats.at[place]->asked) place = i;
+    std::unique_ptr<Flat>& at = flats.at[place];
     if (!at) at = std::make_unique<Flat>();
+    at->number = patches().flat_tool(patch) = ++flats.made * kFlatTools + place;
+    at->asked = ++flats.asked;
+    at->tags = proto::tags().number();
+    at->hash = patches().hash_of(value);
     at->make(value);
     return *at;
 }
@@ -103,7 +140,7 @@ struct Asked {
 ALWAYS_INLINE Asked tool_of(const ItemStack& stack) {
     if (UNLIKELY(stack.has_patch())) {
         const Patches::Found f = patches().find(stack.patch(), component::kTool);
-        if (f.state == Patches::State::kSet) return {&flat(f.value), nullptr};
+        if (f.state == Patches::State::kSet) return {&flat(stack.patch(), f.value), nullptr};
         if (f.state == Patches::State::kRemoved) return {nullptr, &mining::kTools[0]};
     }
     return {nullptr, &own_tool(stack)};
@@ -161,8 +198,16 @@ bool prevents_bee_spawns(const ItemStack& tool) {
 }
 
 bool has_tool(const ItemStack& stack) {
-    const Asked tool = tool_of(stack);
-    return tool.patched || tool.own != &mining::kTools[0];
+    if (UNLIKELY(stack.has_patch()))
+        if (const Patches::Found f = patches().find(stack.patch(), component::kTool); f.state != Patches::State::kInherit)
+            return f.state == Patches::State::kSet;
+    return &own_tool(stack) != &mining::kTools[0];
+}
+
+u64 patched_tool_to_make(const ItemStack& stack) {
+    const Patches::Found f = patches().find(stack.patch(), component::kTool);
+    if (f.state != Patches::State::kSet || kept_flat(stack.patch(), f.value)) return 0;
+    return sizeof(Flat) + 16 * f.value.size();
 }
 
 // Tool.getMiningSpeed
@@ -195,8 +240,13 @@ bool can_destroy_block(const ItemStack& stack, bool instabuild) {
     if (stack.empty()) return true;
     for (const u16 never : mining::kNeverDestroys)
         if (stack.item() == never) return false;
-    const Asked tool = tool_of(stack);
-    return !instabuild || (tool.patched ? tool.patched->destroys_in_creative : tool.own->destroys_in_creative);
+    if (!instabuild) return true;
+    if (UNLIKELY(stack.has_patch())) {  // (asked with every block that a creative player clicks: its last byte, and not what it
+                                        // makes of any)
+        const Patches::Found f = patches().find(stack.patch(), component::kTool);
+        if (f.state != Patches::State::kInherit) return f.state == Patches::State::kRemoved || f.value.back() != 0;
+    }
+    return own_tool(stack).destroys_in_creative;
 }
 
 namespace {

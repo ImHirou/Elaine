@@ -1,0 +1,30 @@
+{
+  "description": "does_change_item_damage",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "mainhand"
+  ],
+  "effects": {
+    "minecraft:post_attack": [
+      {
+        "enchanted": "attacker",
+        "affected": "victim",
+        "effect": {
+          "type": "minecraft:change_item_damage",
+          "amount": 4
+        }
+      }
+    ]
+  }
+}

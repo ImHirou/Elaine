@@ -424,7 +424,7 @@ void Game::consume_effects(u32 row, item::ConsumeEffects effects) {
                     mob_teleports_randomly(slot, c.amount, c.trail);
                 break;
             default:  // PlaySoundConsumeEffect: "level.playSound(null, user.blockPosition(), sound, user.getSoundSource(), 1, 1)"
-                play_sound(c.sound, sound_source(row), static_cast<double>(floor_int(ents_.x[row])) + 0.5,
+                play_sound(c.sound, row, sound_source(row), static_cast<double>(floor_int(ents_.x[row])) + 0.5,
                            static_cast<double>(floor_int(ents_.y[row])) + 0.5, static_cast<double>(floor_int(ents_.z[row])) + 0.5,
                            1.0f, 1.0f);
                 break;

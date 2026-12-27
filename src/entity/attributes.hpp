@@ -153,6 +153,11 @@ class Attributes {
     }
     // Bytes of an entity's modifiers as a packet carries them: what the cap of server/entities/attributes.cpp counts.
     u32 weight(u32 slot) const;
+    // ...as each of them counts, and what one entity may have of them, whoever gives it any - a tag, a command, a stack, the
+    // block in a sulfur cube: vanilla has no end to it, and one update_attributes has to fit a frame. (Chosen without a
+    // measurement.)
+    static constexpr u32 weight_of(std::string_view id) { return static_cast<u32>(id.size()) + 24; }
+    static constexpr u32 kMostWeight = 8192;
 
     // ---- AttributeMap, written. Each makes the instance exist (getInstance), and what it leaves
     // dirty is in to_sync() afterwards. Only for attributes the entity has(); and only through

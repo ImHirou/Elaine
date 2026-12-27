@@ -46,6 +46,7 @@
 #include "server/commands/run.hpp"
 #include "server/commands/shown.hpp"
 #include "server/commands/test.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
 #include "server/items/slots.hpp"
@@ -1237,6 +1238,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
 
 // Entity.discard, whatever the entity is.
 void Game::remove_entity(u32 slot, bool leaves, bool killed) {
+    if (UNLIKELY(enchants_ != nullptr)) Enchants::entity_gone(*this, ents_.by_slot(slot));
     if (const auto fn = hooks_of(ents_.type[ents_.by_slot(slot)]).removed; UNLIKELY(fn != nullptr)) fn(*this, slot, leaves);
     // LivingEntity.remove, behind what its class does ahead of "super.remove(reason)": "if (reason == KILLED || reason ==
     // DISCARDED) triggerOnDeathMobEffects(level, reason)" - of one that is discarded no effect does anything -, and what these do

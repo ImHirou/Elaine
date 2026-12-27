@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "base/log.hpp"
+#include "server/packs/numbers.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
@@ -72,7 +73,7 @@ constexpr Kind kKinds[] = {
     once("chicken_sound_variant", &read_voices),
     once("zombie_nautilus_variant", &read_variants),
     once("painting_variant", &read_paintings),
-    once("damage_type"),
+    once("damage_type", &read_damage_types),
     of_the_world("worldgen/multi_noise_biome_source_parameter_list"),
     once("banner_pattern", &read_looks),
     once("enchantment", &read_enchantments),
@@ -92,8 +93,11 @@ constexpr Kind kKinds[] = {
     // ...DIMENSION_REGISTRIES
     of_the_world("dimension"),
 };
-// Of the tags, those that are read here.
-constexpr std::string_view kTagsRead[] = {"tags/function"};
+// Tags are of a registry, and there are of no others: a folder `tags/blocks/`, as it was called once, is nothing. Read are those
+// of functions, and those of every registry of whose entries this server has the names. (What a `/reload` reads - loot tables,
+// recipes - may have tags as well. Nothing in vanilla asks for one, and no client is told of any.)
+constexpr std::string_view kTags = "tags/";
+bool of_tags(std::string_view registry) { return registry == "function" || Numbers::has(registry) || kind_named(registry); }
 
 }  // namespace
 
@@ -106,13 +110,13 @@ bool kind_of(std::string_view path, std::string* folder, When* when, bool* read)
         if (read) *read = is_read;
         return true;
     };
-    if (path.starts_with("tags/")) {
+    if (path.starts_with(kTags)) {
         // (A registry's folder is one word, or two of them behind "worldgen".)
-        usize end = path.find('/', 5);
+        usize end = path.find('/', kTags.size());
         if (path.starts_with("tags/worldgen/")) end = path.find('/', 14);
         if (end == std::string_view::npos || !path.ends_with(kJson)) return false;
         const std::string_view of = path.substr(0, end);
-        return is(of, When::kReload, std::find(std::begin(kTagsRead), std::end(kTagsRead), of) != std::end(kTagsRead));
+        return of_tags(of.substr(kTags.size())) && is(of, When::kReload, true);
     }
     for (const Kind& k : kKinds)
         if (path.size() > k.folder.size() + k.ending.size() && path[k.folder.size()] == '/' && path.starts_with(k.folder) &&
@@ -127,12 +131,12 @@ const Kind* kind_named(std::string_view folder) {
 }
 
 bool lies_there_at_the_start(std::string_view folder) {
-    if (folder.starts_with("tags/")) return std::ranges::find(kTagsRead, folder) != std::end(kTagsRead);
+    if (folder.starts_with(kTags)) return of_tags(folder.substr(kTags.size()));
     const Kind* const k = kind_named(folder);
     return k && k->read();
 }
 bool lies_there_at_a_reload(std::string_view folder) {
-    return lies_there_at_the_start(folder) && (folder.starts_with("tags/") || kind_named(folder)->when == When::kReload);
+    return lies_there_at_the_start(folder) && (folder.starts_with(kTags) || kind_named(folder)->when == When::kReload);
 }
 
 void warn_of_unread(const Resources& all, When when) {

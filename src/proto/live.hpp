@@ -23,4 +23,9 @@ struct ByEntry {
 };
 std::span<const ByEntry> tables_by_entry();
 
+// Whether that lies in one of the tables that a thread reads which does not stand while a `/reload` changes tables: the hub's
+// asks whose clock a dimension has, whether it has weather, and what a biome is called. They are made as the server starts, and
+// for good.
+bool read_by_the_hub(const void* at);
+
 }  // namespace proto::gen

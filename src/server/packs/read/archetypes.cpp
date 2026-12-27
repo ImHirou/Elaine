@@ -10,7 +10,9 @@
 #include <span>
 #include <vector>
 
+#include "entity/attributes.hpp"
 #include "proto/gen/current.hpp"
+#include "server/packs/float_provider.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
@@ -24,9 +26,9 @@ namespace {
 
 namespace cube = proto::gen::mobs::sulfur_cube;
 
-// What touches a cube is hurt by each of its archetypes, and what each gives it comes and goes with the block: so an item is of
-// no more of them than this, and one gives no more attributes. (Of the jar's an item is of one, which gives five.)
-constexpr usize kMostOfOne = 64, kMostGiven = 256;
+// What touches a cube is hurt by each of its archetypes: an item is of no more of them than this. (Of the jar's it is of one.)
+// And what all of them together give it is no more than any entity may have (entity::Attributes::kMostWeight).
+constexpr usize kMostOfOne = 64;
 constexpr usize kMostRows = 0xFFFF;
 
 struct Gift {
@@ -39,43 +41,17 @@ struct Made {
     cube::Archetype row{};
     std::vector<Gift> gifts;
     std::vector<cube::Touch> touches;
+    u32 weight = 0;  // of the gifts, as entity::Attributes counts them
 };
 
-// FloatProviders.codec(0.0f): a number, or one of four by its `type`; the least of it is no less than nought.
+// FloatProviders.codec(0.0f), as a row has it.
 void amount(Record& of, cube::Touch& out) {
-    yyjson_val* const said = of.json("amount");
-    if (!said || !Record::is_record(said)) {
-        out.kind = cube::kAlways, out.amount[0] = of.number("amount");
-    } else {
-        of.within("amount", [&](Record& its) {
-            constexpr std::string_view kTypes[] = {"minecraft:constant", "minecraft:uniform", "minecraft:clamped_normal",
-                                                   "minecraft:trapezoid"};
-            static_assert(cube::kAlways == 0 && cube::kUniform == 1 && cube::kClampedNormal == 2 && cube::kTrapezoid == 3);
-            const std::string type = its.id("type");
-            const auto at = std::ranges::find(kTypes, type);
-            if (!its.good()) return;
-            if (at == std::end(kTypes)) return void(its.no("Unknown registry key in minecraft:float_provider_type: " + type));
-            out.kind = static_cast<cube::Amount>(at - std::begin(kTypes));
-            float (&v)[4] = out.amount;
-            switch (out.kind) {
-                case cube::kAlways: v[0] = its.number("value"); break;
-                case cube::kUniform:
-                    v[0] = its.number("min_inclusive"), v[1] = its.number("max_exclusive");
-                    if (its.good() && !(v[1] > v[0])) its.no("Max must be larger than min");
-                    break;
-                case cube::kClampedNormal:
-                    v[0] = its.number("mean"), v[1] = its.number("deviation"), v[2] = its.number("min"), v[3] = its.number("max");
-                    if (its.good() && !(v[3] >= v[2])) its.no("Max must be larger than min");
-                    break;
-                case cube::kTrapezoid:
-                    v[0] = its.number("min"), v[1] = its.number("max"), v[2] = its.number("plateau");
-                    if (its.good() && !(v[1] >= v[0])) its.no("Max must be larger than min");
-                    if (its.good() && !(v[2] <= v[1] - v[0])) its.no("Plateau can at most be the full span");
-                    break;
-            }
-        });
-    }
-    if (of.good() && out.amount[out.kind == cube::kClampedNormal ? 2 : 0] < 0.0f) of.no("Value provider too low (amount)");
+    using F = FloatProvider;
+    static_assert(cube::kAlways == u8{F::kConstant} && cube::kUniform == u8{F::kUniform} &&
+                  cube::kClampedNormal == u8{F::kClampedNormal} && cube::kTrapezoid == u8{F::kTrapezoid});
+    const FloatProvider said = read_float_provider(of, "amount", 0.0f);
+    out.kind = static_cast<cube::Amount>(said.kind);
+    std::ranges::copy(said.v, out.amount);
 }
 
 Made archetype(Record& of, WrittenSounds& sounds) {
@@ -87,7 +63,9 @@ Made archetype(Record& of, WrittenSounds& sounds) {
         gift.id = its.id("id");
         gift.amount = its.real("amount");
         gift.operation = static_cast<u8>(its.one_of("operation", kOperations));
-        if (out.gifts.size() == kMostGiven) its.no("It gives more attributes than there is room for");
+        out.weight += entity::Attributes::weight_of(gift.id);
+        if (out.weight > entity::Attributes::kMostWeight)
+            its.no("It gives more attribute modifiers than an entity can have here");
         out.gifts.push_back(std::move(gift));
     });
     out.row.buoyant = of.flag_or("buoyant", false);
@@ -142,6 +120,7 @@ void read_archetypes(const Reading& r, Once& out) {
     std::vector<cube::Archetype> rows(all.count() + 1, cube::jar::kArchetypes[0]);
     std::vector<Made> made(all.count());
     std::map<u32, std::vector<u32>> of_item;  // an item, and the numbers of what it is of, in the order they are asked
+    std::map<u32, u32> weights;               // ...and what they give together
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Record its(r, e, why);
         Made one = archetype(its, sounds_of(out));
@@ -150,12 +129,14 @@ void read_archetypes(const Reading& r, Once& out) {
         items.erase(std::ranges::unique(items).begin(), items.end());
         const auto full = [&](u32 item) {
             const auto at = of_item.find(item);
-            return at != of_item.end() && at->second.size() == kMostOfOne;
+            return at != of_item.end() &&
+                   (at->second.size() == kMostOfOne || weights[item] + one.weight > entity::Attributes::kMostWeight);
         };
-        if (its.good() && std::ranges::any_of(items, full)) its.no("An item of it is of more archetypes than there is room for");
+        if (its.good() && std::ranges::any_of(items, full))
+            its.no("An item of it is of more archetypes than there is room for, or they give more than an entity can have here");
         if (!its.good() || !may.keep(items.size() * 2 * sizeof(u32))) return false;
         const u32 number = all.find(e.id);
-        for (const u32 item : items) of_item[item].push_back(number);
+        for (const u32 item : items) of_item[item].push_back(number), weights[item] += one.weight;
         made[number] = std::move(one);
         return true;
     });

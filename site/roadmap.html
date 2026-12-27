@@ -34,6 +34,13 @@
         <p class="lead">Minecraft 26.3. The goal: 500 players on one machine, and a client that cannot tell it from
             vanilla. A link leads to what is done in an area and what is not yet.</p>
         <!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->
+        <div class="card c2 wide">
+            <h3>In progress <small>1</small></h3>
+            <p class="legend bars"><span class="on">done</span><span class="part">in part</span><span class="off">not yet</span></p>
+            <ul class="progress">
+                <li><a href="area.html?a=datapacks">Data packs</a><span class="bar"><i style="width:55.6%"></i><b style="width:14.8%"></b></span><span class="n">15/27</span><span class="p">4 in part</span></li>
+            </ul>
+        </div>
         <div class="grid">
             <div class="card c1">
                 <h3>Done <small>32</small></h3>
@@ -74,9 +81,8 @@
                 </ul>
             </div>
             <div class="card c3">
-                <h3>Later <small>3</small></h3>
+                <h3>Later <small>2</small></h3>
                 <ul>
-                    <li>Data packs <span class="why">Functions, loot tables, predicates, item modifiers and structures are read. Recipes, advancements, tags, world generation and the rest are not yet.</span></li>
                     <li>500 players in online mode <span class="why">Encryption has left the tick threads. A crowd of 500 is still to be measured with it.</span></li>
                     <li>Plugins (WASM)</li>
                 </ul>
@@ -84,12 +90,12 @@
         </div>
         <h2>Recently done</h2>
         <ul class="recent">
-            <li><time datetime="2026-12-27">27 Dec 2026</time><span>Commands</span><span>Every command of a vanilla server is here. The last of them: /test, which runs a data pack's tests; /debug function, which writes down what a function did, line by line; and /perf, which says in ten seconds what a slow server is slow at.</span></li>
-            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Commands</span><span>Vanilla's commands are here but for three: /execute, /function and /return, /data, /loot, /clone, /place, /title, /particle and some thirty more - and all of its game rules.</span></li>
-            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Data packs</span><span>Put a folder or a .zip into the world's datapacks/ and /reload: its functions run - on load, with every tick, or later with /schedule -, its loot tables take the place of the game's, and its structures can be placed.</span></li>
-            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Movement checks</span><span>Who walks through a wall is put back, and who hangs in the air is put out - unless allow-flight in server.properties lets them.</span></li>
-            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Secure chat</span><span>Chat is signed in online mode: clients check who said what. Where enforce-secure-profile is on, who has no chat key cannot speak, as on a vanilla server.</span></li>
-            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Proxy support</span><span>The server runs behind Velocity, BungeeCord and HAProxy: skins, UUIDs and addresses come through.</span></li>
+            <li><time datetime="2026-12-27">27 Dec 2026</time><span><a href="area.html?a=datapacks">Data packs</a></span><span>Data packs bring advancements of their own: new tabs, toasts and rewards - and all the packs that use one to run a function when something happens.</span></li>
+            <li><time datetime="2026-12-27">27 Dec 2026</time><span><a href="area.html?a=datapacks">Data packs</a></span><span>Data packs add, change and take away recipes - crafting, smelting, stonecutting, smithing and brewing -, and after a /reload they are in the recipe book.</span></li>
+            <li><time datetime="2026-12-27">27 Dec 2026</time><span><a href="area.html?a=datapacks">Data packs</a></span><span>Data packs bring animals of other looks and voices, paintings, music discs, goat horns, armor trims, banner patterns and dialogs.</span></li>
+            <li><time datetime="2026-12-27">27 Dec 2026</time><span><a href="area.html?a=datapacks">Data packs</a></span><span>Data packs say what villagers and the wandering trader sell, what a trial spawner makes and what an axe makes of a block.</span></li>
+            <li><time datetime="2026-12-27">27 Dec 2026</time><span>Items</span><span>A stack does what it says of itself, whatever its item is: a stick mines, stabs or keeps off blows, a stone is eaten, worn, burnt in a furnace or saves your life. And in adventure mode can_break and can_place_on count.</span></li>
+            <li><time datetime="2026-12-27">27 Dec 2026</time><span><a href="area.html?a=datapacks">Data packs</a></span><span>A data pack can be taken out of a world again: an item, an animal or a painting that was of it loses that, and nothing else is lost. And a /reload is in force in every dimension at one moment.</span></li>
         </ul>
         <!-- End of what roadmap.py writes. -->
         <h2>Non-goals</h2>

@@ -2,7 +2,7 @@
 
 What it takes that everything a data pack of 26.3 may hold works on this server - and that a server without one stays as fast, as small and as quick to start as it is.
 
-**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), trades and what is like them (P7), and the tables of world generation (W0).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
+**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), what an enchantment does (P5), what a login tells (P6), trades and what is like them (P7), and the tables of world generation (W0).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
 to come: world generation (part 4) and the other packages (part 6).
 
 How to read it. `item/recipes.cpp:299` is a place in our code as it was on 2026-12-26, below `src/` (`mobs/`, `blocks/`, `entities/`, `items/`, `commands/`, `records/`, `save/`, `login/` and `game.*` are in `src/server/`): the lines have moved, the names hold longer. `packs:`, `engine:`, `loot:`, `land:`,
@@ -355,13 +355,13 @@ the rows by the oracle of P5 anyway.
 What a reload replaces, in one go for the whole server (`docs/conventions/data-packs.md`, "The switch").
 
 1. A worker reads: a `Library` whose untouched parts are the old ones, and in it the patches of the tables (`Library::tables`). A mistake: "Reload failed; keeping old data", as in vanilla.
-2. The overworld's game takes it at the top of a loop and has all games stand: the floor (`server/floor.hpp`). A game that hangs is given up after ten seconds, and then nothing has happened yet: the reload fails and says so. One that stands in the
-   middle of a line of its own, which waits for the floor, is let through with that, and all is tried again in the next loop: no line begins by the old and ends by the new.
+2. The overworld's game takes it at the top of a loop and has all games stand by (`server/floor.hpp`, "All of them at once"): in the middle of nothing, so that no line is under way in any dimension, and none begins by the old and ends by the new. One that is at something long is not waited for at one go: all stand for a quarter of a second at the
+   most, go on, and stand for twice as long the next time. When ten seconds have gone by nothing has happened yet: the reload fails and says so.
 3. Where tables change it parks the workers: `WorkerPool::stand()` sets a flag that a worker looks at ahead of a task (one load), and waits until all have said that they stand. The longest task of a running server is an area of 16 chunks being decorated, some 25 ms (4.6 M cycles a chunk); a search (`/locate`) is cut into tasks of five.
    Games stand first, workers second: a standing game goes on taking what workers hand back (rule 2 of the floor), so no worker waits for ever.
 4. What the last reload changed is taken back, and what this one does is put in.
-5. Each game is given the library: a call under the floor is one at a time, and this one is a pointer.
-6. The workers go on, the floor is given back. **The first thing each game does as it goes on, before it ticks or answers again,** is to take over: its thread's pointers, the facts of its chunks (P1), what its players are told (5). So all games work at once, and a command that needs another dimension waits for that one's next safe place, which
+5. Each game is given the library, one after the other: a pointer.
+6. All go on. **The first thing each game does as it goes on, before it ticks or answers again,** is to take over: its thread's pointers, the facts of its chunks (P1), what its players are told (5). So all games work at once, and a command that needs another dimension waits for that one's next safe place, which
    lies behind this. The overworld's tick runs `#minecraft:load`.
 7. The hub hears of it, and only then is it what the server has: which packs are on, what `world.json` says of them, what whoever logs in is told of the tags.
 
@@ -542,9 +542,9 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
                                    └── W5 dimensions   W6 attributes   W7 height
 ```
 
-- **P0 is built**, by one author alone, for it touches everything a little: each package finds a row for its reader, its part of the library, its registries and the oracle's frame. P2, P3, P4 and P7 are built on it.
+- **P0 is built**, by one author alone, for it touches everything a little: each package finds a row for its reader, its part of the library, its registries and the oracle's frame. P2 to P7 are built on it.
 - **W0 is built. P1 is beside it,** then all in the third row, in any order. W5 to W7 when W0 and W4 stand; what those three change has to be read together.
-- What is left by its worth, in packs that are whole behind it: W1 with W2, P5, P6, W3, W4.
+- What is left by its worth, in packs that are whole behind it: W1 with W2, W3, W4.
 
 **Seams** (`src/server/packs/read/` has a file a kind, owned by one package):
 
@@ -628,10 +628,10 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Order inside.* consumable and food, equippable, tool, damage_resistant, use_cooldown; then the rest. Each is a hand-over of its own. *Compared by.* `component_probe`
   (the codecs), `inventory_probe`, `mob_probe` and `swing_probe` with stacks that `/give` makes: no pack is needed.
 
-**P5 Enchantments and damage types** · 2500 · risk middle
+**P5 Enchantments and damage types** · built (`docs/conventions/data-packs.md`, "What an enchantment does"); a pack's tags of either wait for P1
 - *Scope.* Way D: an enchantment of a pack has its effects as read, by the 31 components of `EnchantmentEffectComponents`; a word of bits says which components any such
   enchantment has, and each hook asks its bit ahead of the rows (3.3: where it is set, the evaluator answers for all of them). The hooks are the static functions of `EnchantmentHelper`, some 30 (`modifyDamage`, `doPostAttackEffects`,
-  `runLocationChangedEffects`, ...). Values, conditions, 15 effects on an entity, 16 on a place, `run_function`, attributes; the enchanting table, anvil, loot and trades
+  `runLocationChangedEffects`, ...). Values, conditions, 15 kinds of effect on an entity and with an attribute 16 on a place, `run_function`, attributes; the enchanting table, anvil, loot and trades
   by rows with more room. A replaced one, or one that a filter took, has the bits of what it had set too: its hooks go by the evaluator. Damage types: rows by a base; scaling, effects, death messages (`DeathMessageType`); tags of damage by name in
   predicates.
 - *Owns.* `item/combat.*`, `item/ammo.cpp`, `entity/damage.*`, `packs/read/{enchantments,damage}.cpp`, a new `server/entities/enchantment_effects.*`; `item/tool.cpp`'s
@@ -639,10 +639,10 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Tested by* the oracle twice: the rows; and the general evaluator run over the jar's 43 has to give what the rows give, for every level and hook. *Compared by.* The
   pack `once` with an enchantment for each of the 31 components, used once each on both servers; a damage type with each scaling and message.
 
-**P6 What a login tells** · 1500 · risk low
+**P6 What a login tells** · built (`docs/conventions/data-packs.md`, "What a client is told of, kind by kind")
 - *Scope.* Readers for variants and their sounds (with `SpawnPrioritySelectors`: biome, structure, moon), paintings (size, `#placeable`), songs, instruments, trims,
   banner and pot patterns, archetypes, chat types, dialogs (with `show`), sounds written out by name; each parsed fully (5), used where the server uses it, told to the
-  client. (Paintings and what a wolf is one of are read already, but for where a wolf comes.)
+  client.
 - *Owns.* `entity/variants.hpp`, `entities/hanging.*`, `mobs/mob_{wolf,animals,sulfur_cube}.cpp` where a variant is drawn, `packs/read/` of these kinds. *Reads.*
   `world.entity.variant.*`, `PaintingVariant`, `JukeboxSong`, `Instrument`, `TrimPattern`, `BannerPattern`. *Compared by.* The pack `once`: `registry_data` entry by entry
   (6.4), what is spawned in each biome, a painting put up, a disc played.

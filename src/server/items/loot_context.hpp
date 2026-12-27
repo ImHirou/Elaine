@@ -221,6 +221,8 @@ struct LootContext {
     const float* explosion_radius = nullptr;       // EXPLOSION_RADIUS
     bool priced = false;                           // ADDITIONAL_COST_COMPONENT_ALLOWED
     SlotHolder* container = nullptr;               // CONTAINER
+    i32 enchantment_level = -1;                    // ENCHANTMENT_LEVEL; less than nought: there is none
+    i8 enchantment_active = -1;                    // ENCHANTMENT_ACTIVE: 0 or 1; less: there is none
     float luck = 0.0f;
     // LootParams.addDynamicDrops: what the block that breaks makes itself ("minecraft:sherds"), appended.
     void (*dynamic)(void* user, std::string_view name, std::vector<item::ItemStack>& out) = nullptr;
@@ -246,6 +248,7 @@ struct LootContext {
 // ---------------------------------------------------------------------------- numbers
 
 struct LootCondition;
+struct LevelValue;
 
 // ContextIntProvider and ContextFloatProvider. Which of the two one is, is known where it is read (`whole`).
 struct LootNumber {
@@ -299,8 +302,9 @@ struct LootNumber {
     bool of_target = false;  // ...or somebody's
     LootTarget target = LootTarget::kThis;
     nbt::Path path;  // kStorage
-    // kEnchantmentLevel: LevelBasedValue of no level at all, which is all that any caller here has - a constant, then, and
-    // `of_level`: for who asks whether its context has one (server/packs/read/trades.cpp).
+    // kEnchantmentLevel: `amount`, the one. (`of_level`: it is one, for who asks whether its context has a level:
+    // server/packs/read/held.hpp.)
+    std::vector<LevelValue> by_level;
     bool of_level = false;
 
     // Worked out as it is read, of an int that depends on nothing but draws (`bounded`): what it may come to at the least and at
@@ -385,6 +389,7 @@ struct LootCondition {
     std::vector<LocationFilter> location;
     i32 offset[3] = {0, 0, 0};
     i8 raining = -1, thundering = -1;  // 0 or 1; less: it is not asked
+    bool active = false;               // kEnchantmentActiveCheck
     bool has_period = false;
     i64 period = 0;
 };

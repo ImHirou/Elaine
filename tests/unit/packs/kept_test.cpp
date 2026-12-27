@@ -114,7 +114,7 @@ struct PackLeaves : PackNumbers {
              "a/wolf_variant/first.json", "a/worldgen/biome/first.json", "a/worldgen/structure/first.json"});
         put("b", {"b/enchantment/second.json", "b/banner_pattern/second.json", "b/worldgen/biome/second.json",
                   "b/worldgen/structure/second.json"});
-        run({"a"});  // (which gives a's the lower numbers, for good)
+        run_all({"a"});  // (which gives a's the lower numbers, for good)
     }
 };
 
@@ -129,7 +129,7 @@ TEST_F(PackLeaves, AStackLosesWhatIsGoneAndKeepsTheRest) {
     const Bytes banner = stack(it::kWhiteBanner, {{comp::kBannerPatterns, layers({5, kPatterns, kPatterns + 1, 6})}});
     const Bytes helmet = stack(it::kIronHelmet, {{comp::kTrim, vi(kMaterials + 1) + vi(1)}, kNamed});
     {
-        const auto all = run({"a", "b"});
+        const auto all = run_all({"a", "b"});
         for (const Bytes& s : {sword, banner, helmet}) {
             const Again same = again(s);
             ASSERT_EQ(same.verdict, Verdict::kOk);
@@ -138,7 +138,7 @@ TEST_F(PackLeaves, AStackLosesWhatIsGoneAndKeepsTheRest) {
     }
     {
         // What was behind a's has moved up, and is itself: in the file it keeps its number.
-        const auto second = run({"b"});
+        const auto second = run_all({"b"});
         ASSERT_TRUE(reg::apart);
         Again s = again(sword);
         ASSERT_EQ(s.verdict, Verdict::kOk);
@@ -227,7 +227,7 @@ TEST_F(PackLeaves, SoDoesWhatIsKeptByName) {
     const std::string bare = "{count:1,id:\"minecraft:diamond_sword\"}";
     const std::string had = one("diamond_sword", enchanted(kWithFirst)), has = one("diamond_sword", enchanted(kSharp));
     {
-        const auto all = run({"a", "b"});
+        const auto all = run_all({"a", "b"});
         EXPECT_EQ(of_tag(had), had);
         EXPECT_EQ(of_tag(had, true), had);
         for (const std::string& box : boxed(one("diamond_sword", enchanted(kWithFirst), true))) EXPECT_EQ(of_tag(box), box);
@@ -271,6 +271,52 @@ TEST_F(PackLeaves, SoDoesWhatIsKeptByName) {
 
 // ...and of a set that a component has, a rule of a tool, what eating something does: each is by itself, and what need not be
 // there is not there. (A tag is a name as well, and a pack's goes with it.)
+// The same of what a file of ours says, which has its lists by their counts: one rule, one effect, one reduction is gone, and not
+// the tool, the meal, the shield. What need not be there and names a tag that is gone is not there.
+TEST_F(PackLeaves, AListInAComponentLosesWhatIsGoneAndKeepsTheRest) {
+    const auto none = run({});
+    const auto f32 = [](float v) {
+        Bytes b(4);
+        proto::put_f32(b.data(), v);
+        return b;
+    };
+    const Bytes soft = vi(0) + str("a:soft"), stone = vi(2) + vi(1);
+    const auto loses = [](u32 type, const Bytes& had, const Bytes& has) {
+        const Again s = again(stack(it::kStick, {{type, had}, kNamed}));
+        ASSERT_EQ(s.verdict, Verdict::kOk) << type;
+        EXPECT_EQ(s.written, again(stack(it::kStick, {{type, has}, kNamed})).written) << type;
+        EXPECT_EQ(again(stack(it::kStick, {{type, has}, kNamed})).written.size(), stack(it::kStick, {{type, has}, kNamed}).size())
+            << type;
+        EXPECT_EQ(again(s.written).written, s.written) << type;
+    };
+    const auto rule = [&](const Bytes& blocks, float speed) { return blocks + Bytes{1} + f32(speed) + Bytes{0}; };
+    const Bytes tail = f32(1.0f) + vi(1) + Bytes{1};
+    loses(comp::kTool, vi(3) + rule(soft, 5) + rule(stone, 2) + rule(soft, 7) + tail, vi(1) + rule(stone, 2) + tail);
+    loses(comp::kTool, vi(1) + rule(soft, 5) + tail, vi(0) + tail);
+    const Bytes meal = f32(1.6f) + vi(1) + vi(1) + Bytes{1}, clears = vi(2);
+    loses(comp::kConsumable, meal + vi(2) + (vi(1) + vi(0) + str("a:none")) + clears, meal + vi(1) + clears);
+    loses(comp::kDeathProtection, vi(3) + clears + (vi(1) + vi(0) + str("a:none")) + clears, vi(2) + clears + clears);
+    const auto shield = [&](const Bytes& of, const Bytes& by) {
+        return f32(0) + f32(1) + vi(2) + (f32(90) + of + f32(0) + f32(1)) + (f32(45) + Bytes{0} + f32(1) + f32(0)) + f32(1) +
+               f32(0) + f32(1) + by + Bytes{0, 0};
+    };
+    const Bytes gone = Bytes{1} + vi(0) + str("a:none");
+    loses(comp::kBlocksAttacks, shield(gone, gone), shield({0}, {0}));
+    const auto hat = [](const Bytes& who) { return vi(4) + vi(1) + Bytes{0, 0} + who + Bytes{1, 1, 1, 0, 0} + vi(1); };
+    loses(comp::kEquippable, hat(gone), hat({0}));
+    const auto asks = [&](u32 n, const Bytes& components) {
+        return vi(2) + Bytes{1} + stone + Bytes{0, 0} + vi(n) + components + vi(0) + Bytes{1} + stone + Bytes{0, 0} + vi(0) +
+               vi(0);
+    };
+    // (A block predicate whose blocks are gone is one of any: vanilla's too, of a player's file and a chunk's -
+    // tools/vanilla/gone_probe.py.)
+    const Bytes any = Bytes{0, 0, 0} + vi(0) + vi(0), hard = Bytes{1} + stone + Bytes{0, 0} + vi(0) + vi(0);
+    loses(comp::kCanBreak, vi(1) + (Bytes{1} + soft + Bytes{0, 0} + vi(0) + vi(0)), vi(1) + any);
+    loses(comp::kCanPlaceOn, vi(2) + (Bytes{1} + soft + Bytes{0, 0} + vi(0) + vi(0)) + hard, vi(2) + any + hard);
+    const Bytes damage = vi(comp::kDamage) + vi(3);
+    loses(comp::kCanBreak, asks(2, vi(comp::kInstrument) + vi(kInstruments + 1) + damage), asks(1, damage));
+}
+
 TEST_F(PackLeaves, SoDoesWhatAComponentSaysOfSets) {
     const auto none = run({});
     const std::pair<std::string, std::string> all[] = {
@@ -282,6 +328,9 @@ TEST_F(PackLeaves, SoDoesWhatAComponentSaysOfSets) {
         {"\"minecraft:consumable\":{on_consume_effects:[{effects:\"#a:none\",type:\"minecraft:remove_effects\"},"
          "{type:\"minecraft:clear_all_effects\"}]}",
          "\"minecraft:consumable\":{on_consume_effects:[{type:\"minecraft:clear_all_effects\"}]}"},
+        {"\"minecraft:can_break\":[{blocks:\"#a:soft\"},{blocks:\"minecraft:stone\"}]",
+         "\"minecraft:can_break\":[{},{blocks:\"minecraft:stone\"}]"},
+        {"\"minecraft:can_place_on\":{blocks:\"#a:soft\"}", "\"minecraft:can_place_on\":{}"},
     };
     for (const auto& [had, has] : all) {
         EXPECT_EQ(of_tag(one("stick", had)), one("stick", has));
@@ -391,7 +440,7 @@ TEST_F(PackLeaves, SoDoesAStackInAStack) {
                             {{comp::kContainer, vi(2) + Bytes{1} + inner(it::kBundle, {{comp::kBundleContents, vi(2) + bundle}}) +
                                                     Bytes{1} + inner(it::kStick, had)}});
     {
-        const auto all = run({"a", "b"});
+        const auto all = run_all({"a", "b"});
         ASSERT_EQ(again(box).verdict, Verdict::kOk);
     }
     const auto none = run({});
@@ -435,7 +484,7 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
     constexpr u16 kPlains = reg::worldgen_biome::kPlains, kDesert = reg::worldgen_biome::kDesert;
     Bytes file;
     {
-        const auto all = run({"a", "b"});
+        const auto all = run_all({"a", "b"});
         world::Chunk c;
         c.x = 3, c.z = -7, c.sections_count = 24, c.light_count = 26;
         for (u32 si = 0; si < 24; ++si) c.biome[si] = kPlains;
@@ -459,7 +508,7 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
         EXPECT_EQ(world::boxes_of(same.chunk()).size(), 3u);
     }
     {
-        const auto second = run({"b"});
+        const auto second = run_all({"b"});
         const ReadChunk r(file);
         ASSERT_TRUE(r.ok) << r.err;
         const world::Chunk& c = r.chunk();
@@ -478,7 +527,7 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
         EXPECT_EQ(boxes[1], (world::StructureBox{kStructures, 0, 0x10, 0x10, 3, 4}));
         // Written, b's have the numbers they were given.
         const Bytes written = chunk_bytes(const_cast<world::Chunk&>(c));
-        const auto all = run({"a", "b"});  // (upon the other: what is asked here is what stands in the file)
+        const auto all = run_all({"a", "b"});  // (upon the other: what is asked here is what stands in the file)
         const ReadChunk back(written);
         ASSERT_TRUE(back.ok) << back.err;
         EXPECT_FALSE(back.chunk().dirty);
@@ -574,7 +623,7 @@ TEST(Registries, StructuresAndBiomesAreNumberedAsTheJarsFiles) {
 // What the numbers mean is written down with the world, and read ahead of it; with a mistake in that no file of the world's can
 // be read, and the server does not start.
 TEST_F(PackLeaves, TheWorldKeepsWhatEachNumberIs) {
-    run({"a", "b"});
+    run_all({"a", "b"});
     ASSERT_EQ(kept.of.size(), 7u);  // (of the registries of which a file has numbers)
     const std::string path = dir.path + "/world.json";
     server::Settings s;

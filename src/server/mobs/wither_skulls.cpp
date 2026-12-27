@@ -62,7 +62,7 @@ void Game::wither_skull_hit(u32 slot, entity::Handle victim, const double at[3],
         const u32 now = ents_.resolve(victim);
         if (was_hurt && owned) {
             if (part != kNone || (now != kNone && alive(now))) {
-                if (LIKELY(part == kNone)) post_attack_effects(victim, source, nullptr);
+                post_attack_effects(victim, source, nullptr, 0, part);
             } else if (const u32 mends = ents_.by_slot(by); mends != kNone) {
                 heal(mends, 5.0f);
             }

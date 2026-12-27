@@ -1,0 +1,33 @@
+{
+  "description": "crossbow",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "any"
+  ],
+  "effects": {
+    "minecraft:crossbow_charge_time": {
+      "type": "minecraft:set",
+      "value": 0.25
+    },
+    "minecraft:crossbow_charging_sounds": [
+      {
+        "start": "minecraft:block.bell.use",
+        "end": "minecraft:block.bell.use"
+      },
+      {
+        "mid": "minecraft:block.bell.use"
+      }
+    ]
+  }
+}

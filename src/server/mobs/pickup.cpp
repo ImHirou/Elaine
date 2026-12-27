@@ -118,7 +118,7 @@ bool can_replace(const ItemStack& found, const ItemStack& current, u32 slot, con
     bool better = false;
     if (armor_slot(slot)) {  // compareArmor
         // "EnchantmentHelper.has(currentItemStack, EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE)": the curse of binding
-        if (current.enchantment_level(gen::reg::enchantment::kBindingCurse)) return false;
+        if (item::enchantments_do(current, gen::combat::kDoesPreventArmorChange)) return false;
         if (differs(gen::attribute::kArmor, bases.armor, better)) return better;
         if (differs(gen::attribute::kArmorToughness, bases.toughness, better)) return better;
         return can_replace_equal(found, current);
@@ -228,7 +228,7 @@ void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
         const u32 type = ents_.type[row];
         item::Sound sound = equip_sound(type, slot, stack);
         if (const auto fn = hooks_of(type).equip_sound; UNLIKELY(fn != nullptr)) sound = fn(*this, row, slot, sound);
-        play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+        play_sound(sound, row, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     }
     if (!player || item::humanoid_armor(slot))
         game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);

@@ -10,6 +10,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "base/types.hpp"
@@ -53,6 +54,11 @@ u32 jar_table_of_type(u32 entity_type);    // EntityType.getDefaultLootTable
 // Which of the jar's tables are others with these packs: those a pack has in their place or has taken away, and those that name
 // one of them, or a condition or a number of which that is so, wherever in them. A bit each; empty: none is.
 std::vector<bool> tables_changed_by(const packs::Loot& loot);
+
+// Whether the JSON of one of the jar's own files says one of these names as a whole string ("minecraft:blocks/stone",
+// "#minecraft:planks"): the first of them; "": none.
+using LootNames = std::unordered_set<std::string_view>;
+std::string_view says_one(std::string_view json, const LootNames& names);
 
 // What of these packs' tables, conditions, modifiers, slot sources and numbers names what there is not, or comes back to itself
 // ("Found loot table element validation problem in {}: {}": the second is fatal there, and the packs are not taken). Each in

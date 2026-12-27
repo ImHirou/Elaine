@@ -278,7 +278,8 @@ bool read_requirements(const Element& e, Model& m, std::string& why) {
     std::string unknown, missing;
     for (const nbt::Tag any_of : all.elements()) {
         if (!any_of.collection()) return no("Not a list of lists: requirements");
-        if (any_of.size() == 0) return no("Requirement entry cannot be empty");
+        // (One of nothing is met by nothing: such an advancement is never done. AdvancementRequirements.validate minds it only
+        // where there is no criterion either.)
         std::vector<u32>& mine = m.requirements.emplace_back();
         for (const nbt::Tag t : any_of.elements()) {
             if (t.type != nbt::kString) return no("Not a string: requirements");
@@ -697,8 +698,7 @@ bool put_together(std::vector<Model>&& all, criteria::Maker& maker, Advancements
 
 // (Behind the loot tables and the predicates, which `out` has by now: a condition and a reward may name one.)
 void read_advancements(const Reading& r, Library& out) {
-    // (Tags of packs change what the jar's own ask for: "any of #minecraft:planks".)
-    if (!r.wants(kFolder) && !r.changed_tags) {
+    if (!r.wants(kFolder)) {
         if (r.wants(kRecipes)) ask_for_recipes(r);
         return;
     }

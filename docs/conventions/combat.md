@@ -5,3 +5,6 @@ A hit by hand is `Game::attack` (`server/entities/combat.cpp`), in the order of 
 **A part of a dragon of the end** is hit by a number of its own that no row has (`Game::part_named_by`), and `attack`, `stab_attack` and `item_attack_interaction` are handed which: it is no `LivingEntity`, so no hit of it is critical or shows hearts, and what a weapon does to whom it hits but hurt them, nobody sees. A sweep is about the part, and the dragon is one of those about it (`docs/conventions/end.md`).
 
 **What a blow throws back** (a wind charge, a ghast's fireball) is asked of between what the hit is worth and the hit itself, in `attack` and in `stab_attack` (`Game::deflect_projectile`, `docs/conventions/projectiles.md`): nothing else of a hit is done to it, and the arm is tired by it all the same.
+
+**What a data pack's enchantment does** is asked by `Game::Enchants` (`docs/conventions/data-packs.md`, "What an enchantment does"), of a hook at a time: `Game::beside(component)` is the question ahead of the rows. **A new place where vanilla calls `EnchantmentHelper` calls the function of that name there**, never a function of `item/` that walks rows; and whoever calls `post_attack_effects` says where the weapon is (`at`), for an effect may wear it,
+and which part of a dragon was hit. A shot's weapon is asked as well as a hand's: thorns answer an arrow.

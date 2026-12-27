@@ -22,11 +22,13 @@ class WrittenSounds {
   public:
     // The number a table has of the sound that stands in `key`. False is what the record is then where there is none, or where
     // there are more of them than have a number.
-    u16 of(Record& record, std::string_view key) {
-        Record::Sound its = record.sound(key);
+    u16 of(Record& record, std::string_view key) { return of(record, record.sound(key)); }
+    u16 of(Record& record, const Record::Both& at) { return of(record, record.sound_of(at)); }  // ...of an element of a list
+    u16 of(Record& record, const Record::Sound& its) {
         if (!record.good()) return 0;
         if (its.number != Numbers::kNone) return static_cast<u16>(its.number);
-        // (ByteBufCodecs.STRING_UTF8: a client is told of no longer one.)
+        // (It goes to everybody who hears it, each time: a step's with every step. No resource pack has a file so deep down.
+        // Vanilla takes one as long as a string may be.)
         if (its.name.size() > kMostName) return record.no("The name of a sound is too long: " + its.name.substr(0, 64)), u16{0};
         const auto [at, is_new] = known_.try_emplace({its.name, its.range.has_value(), its.range.value_or(0.0f)},
                                                      proto::kFirstWrittenSound + static_cast<u32>(known_.size()));
@@ -51,7 +53,7 @@ class WrittenSounds {
     }
 
   private:
-    static constexpr usize kMostName = 32767;
+    static constexpr usize kMostName = 256;
     std::map<std::tuple<std::string, bool, float>, u32> known_;  // (a range is no NaN: JSON has none)
 };
 

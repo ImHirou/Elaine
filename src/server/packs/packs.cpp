@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/packs/packs.hpp"
+#include "server/entities/enchantment_effects.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -39,14 +40,19 @@ bool about_packs(std::string_view line) {
     std::string_view word = line.substr(0, line.find(' '));
     if (word == "execute") {  // ("execute ... run <command>": the last, for what is said may have the word in it as well)
         if (has(" function ") || has(" predicate ")) return true;
-        if (const usize run = line.rfind(" run "); run != std::string_view::npos) {
+        const usize run = line.rfind(" run ");
+        if (line.substr(0, run).find('#') != std::string_view::npos) return true;  // (a tag: as below)
+        if (run != std::string_view::npos) {
             line.remove_prefix(run + 5);
             word = line.substr(0, line.find(' '));
         }
     }
     constexpr std::string_view kTheirs[] = {"reload", "datapack",    "function", "schedule", "loot", "recipe",
                                             "place",  "advancement", "compute",  "test",     "debug"};
-    return std::find(std::begin(kTheirs), std::end(kTheirs), word) != std::end(kTheirs) || has("predicate=") ||
+    // (A tag: `#x:mine`. What somebody says may have such a word in it as well, and it is no tag there.)
+    constexpr std::string_view kWords[] = {"say", "me", "msg", "tell", "w", "teammsg", "tm", "ban", "ban-ip", "kick"};
+    const bool names_tags = has("#") && std::find(std::begin(kWords), std::end(kWords), word) == std::end(kWords);
+    return names_tags || std::find(std::begin(kTheirs), std::end(kTheirs), word) != std::end(kTheirs) || has("predicate=") ||
            has("advancements=") || (word == "item" && (has(" modify ") || has(" from "))) || (word == "data" && has(" compute "));
 }
 
@@ -66,6 +72,7 @@ void Game::Packs::begin(Game& g) {
     p.repository = g.info_.packs.repository ? g.info_.packs.repository : std::make_shared<const packs::Repository>();
     if (g.info_.packs.library) g.library_ = g.info_.packs.library;
     finds(g);
+    Enchants::library_changed(g);
     g.frame_recipes();
     g.renumber_advancements(advancement::kOwn);
     took(g);
@@ -104,75 +111,90 @@ void Game::Packs::hear(Game& g, std::unique_ptr<PackWord> word) {
 
 void Game::Packs::see_to_news(Game& g) {
     Packs& p = *g.packs_;
-    if (p.next) take_over(g);
-    if (!p.anew) return;
     std::unique_ptr<PackWord> word = std::move(p.anew);
-    if (!put_in_force(g, *word, ++p.tries > kMostTries))
+    if (!put_in_force(g, *word))
         p.anew = std::move(word);
     else
-        p.tries = 0;
+        p.tries = {};
 }
 
 // MinecraftServer.reloadResources, where the packs are read: "this.resources.close(); this.resources = newResources; ...",
-// between two ticks of its one thread. Here every game stands meanwhile, and every worker if the program's tables change
-// (server/packs/standstill.hpp): so there is one moment behind which everybody reads what the new packs say, and nobody before.
-// Little is done in it. What follows from it in a dimension each game does by itself when it goes on, all of them at once.
+// between two ticks of its one thread. Here every game stands in the middle of nothing meanwhile, and every worker if the
+// program's tables change (server/packs/standstill.hpp): so there is one moment behind which everybody reads what the new packs
+// say, and nobody before, and no line begins with the ones and ends with the others. Little is done in it. What follows from it
+// in a dimension each game does by itself when it goes on, all of them at once.
 //
-// A game that has come to stand in the middle of a line of its own - it wants another dimension, and waits for its turn - is let
-// through with that first: the line would end by other packs than it began with, and what is asked of that game meanwhile find
-// the old. So it is tried again in the next loop. (Two seconds of that is a game that always does: then it is done all the same.)
-bool Game::Packs::put_in_force(Game& g, PackWord& word, bool in_a_line) {
-    Standstill came = Standstill::kStops;
-    const u64 began = base::now_ns();
-    {
-        const InOneGo whole(g);  // (they stand to the end of this)
-        u32 others = 0, hang = 0;
-        for (const u32 d : g.there_) {
-            if (d == g.dimension_) continue;
-            others |= 1u << owner_of_dimension(d);
-            if (g.game_stands(d)) hang |= 1u << owner_of_dimension(d);
+// One that is in the middle of a long tick is not waited for by all the others: it is tried again, and again (Tries), for ten
+// seconds - then what was read is thrown away, and whoever asked for it told so.
+bool Game::Packs::put_in_force(Game& g, PackWord& word) {
+    Packs& p = *g.packs_;
+    const u64 began = base::now_ns(), span = p.tries.span(began);
+    u32 others = 0, late = 0;
+    for (const u32 d : g.there_) {
+        if (d == g.dimension_) continue;
+        const u32 owner = owner_of_dimension(d);
+        others |= 1u << owner;
+        // (It has not looped for longer than it would be waited for: nobody need stand to find that out.)
+        if (UNLIKELY((g.tick_ms_ - g.seen_[owner].moved_ms) * base::kNsPerMs > std::max(span, Tries::kFirstNs)))
+            late |= 1u << owner;
+    }
+    Standstill::Came came = Standstill::kLate;
+    if (late != 0) {
+        p.missing = late;
+    } else if (span != 0) {
+        // (A test's server has the workers stand with every other library whether anything changes for them or not: few of its
+        // packs change a table.)
+        const bool tables =
+            g.info_.in_force->changes(word.library->tables) || (UNLIKELY(g.s_.tick_on_ping) && word.library->version % 2 != 0);
+        std::shared_ptr<const void> forgotten;
+        {
+            const Standstill all(g.floor_, others, tables ? &g.workers_ : nullptr, span);
+            came = all.came, p.missing = all.missing;
+            if (came == Standstill::kAll) {
+                g.info_.in_force->put(word.library->tables);
+                // (StructureTemplateManager.onResourceManagerReload: of these the server has one.)
+                forgotten = g.shared_.templates().set_packs(packs::source_of(word.library->templates));
+                std::shared_ptr<const packs::Library> library = word.library;
+                const InOneGo whole(g);
+                for (const u32 d : g.there_)
+                    if (d != g.dimension_)
+                        g.call_there(
+                            d,
+                            [](void* there, void* what) {
+                                static_cast<Game*>(there)->packs_->next =
+                                    *static_cast<const std::shared_ptr<const packs::Library>*>(what);
+                            },
+                            &library);
+            }
         }
-        struct Change {
-            packs::InForce& tables;
-            const std::shared_ptr<const base::LiveRows>& rows;
-        } change{*g.info_.in_force, word.library->tables};
-        // (A test's server has the workers stand whether anything changes for them or not: few of its packs change a table.)
-        const bool workers = change.tables.changes(change.rows) || UNLIKELY(g.s_.tick_on_ping);
-        came = while_all_stand(
-            g.floor_, others, hang, workers ? &g.workers_ : nullptr, in_a_line,
-            [](void* what) {
-                const Change& c = *static_cast<const Change*>(what);
-                c.tables.put(c.rows);
-            },
-            &change);
-        if (came == Standstill::kDone) {
-            // (StructureTemplateManager.onResourceManagerReload: of these the server has one.)
-            g.shared_.templates().set_packs(packs::source_of(word.library->templates));
-            std::shared_ptr<const packs::Library> library = word.library;
-            for (const u32 d : g.there_)
-                if (d != g.dimension_)
-                    g.call_there(
-                        d,
-                        [](void* there, void* what) {
-                            static_cast<Game*>(there)->packs_->next =
-                                *static_cast<const std::shared_ptr<const packs::Library>*>(what);
-                        },
-                        &library);
+        const u64 now = base::now_ns();
+        if (came == Standstill::kAll) {
+            LOG_DEBUG("The data packs are in force: the other dimensions have stood still for %.2f ms at the most",
+                      static_cast<double>(now - began) / static_cast<double>(base::kNsPerMs));
+            // (What nobody has any more is a worker's to let go of.)
+            g.workers_.submit({[](base::Task& t) { delete static_cast<std::shared_ptr<const void>*>(t.data); }, nullptr, nullptr,
+                               new std::shared_ptr<const void>(std::move(forgotten)), 0, 0, 0, 0});
+            g.workers_.kick();
+        } else if (came != Standstill::kStops) {
+            p.tries.failed(now);
         }
     }
-    if (came == Standstill::kInALine) return false;
-    const bool done = came == Standstill::kDone;
-    const u64 stood_ns = base::now_ns() - began;
-    if (came == Standstill::kNotNow)
-        LOG_ERROR(
-            "Failed to execute reload: a dimension or a worker has not come to rest within %llu seconds. What there was is kept",
-            static_cast<unsigned long long>(FloorEnd::kPatienceNs / base::kNsPerSec));
+    const u64 now = base::now_ns();
+    if ((came == Standstill::kLate || came == Standstill::kAtIt) && !p.tries.over(now)) return false;
+    const bool done = came == Standstill::kAll;
+    if (!done && came != Standstill::kStops) {
+        std::string who;
+        for (const u32 d : g.there_)
+            if (p.missing >> owner_of_dimension(d) & 1) who += (who.empty() ? "" : " and ") + std::string(kDimensions[d].name);
+        LOG_ERROR("Failed to execute reload: in %.1f seconds %s. What there was is kept",
+                  static_cast<double>(p.tries.took(now)) / static_cast<double>(base::kNsPerSec),
+                  who.empty() ? "there was no moment at which no worker was in the middle of something"
+                              : (who + " did not come to the end of a tick").c_str());
+    }
     g.box_.send_as(kHub, MailKind::kPacks, PackTaken{word.library->version, done ? PackTaken::kInForce : PackTaken::kRefused});
     if (done) {
-        LOG_DEBUG("The data packs are in force: the other dimensions have stood still for %.2f ms at the most",
-                  static_cast<double>(stood_ns) / static_cast<double>(base::kNsPerMs));
-        g.packs_->repository = word.repository;
-        g.packs_->next = word.library;
+        p.repository = word.repository;
+        p.next = word.library;
         take_over(g);
     } else {
         word.outcome = PackWord::kFailed;
@@ -183,9 +205,9 @@ bool Game::Packs::put_in_force(Game& g, PackWord& word, bool in_a_line) {
     return true;
 }
 
-void Game::Packs::between(void* game) {
+void Game::Packs::behind(void* game) {
     Game& g = *static_cast<Game*>(game);
-    if (LIKELY(!g.packs_ || !g.packs_->next)) return;
+    if (!g.packs_ || !g.packs_->next) return;  // (whoever had it stand by has not come to it)
     take_over(g);
     g.box_.flush();  // (it may sleep on from here)
 }
@@ -198,6 +220,7 @@ void Game::Packs::take_over(Game& g) {
     const std::shared_ptr<const packs::Library> was = std::exchange(g.library_, std::exchange(p.next, nullptr));
     p.telling |= g.library_->parts != was->parts;
     finds(g);
+    Enchants::library_changed(g);
     g.follow_recipes(was->recipes);
     if (g.library_->advancements != was->advancements)
         g.renumber_advancements(was->advancements ? was->advancements->tables : advancement::kOwn);
@@ -227,11 +250,17 @@ void Game::Packs::tell(Game& g, u32 pi, const packs::Parts& had) {
     if (now.advancements != had.advancements && g.has_.advancements) g.note_advancements(pi);
     if (now.tags != had.tags) {
         // ClientboundUpdateTagsPacket: the same body as in the configuration state, under this state's number.
-        const std::span<const u8> tags = (g.library_->tags ? *g.library_->tags : proto::Tags::of_the_jar()).body();
-        base::ByteBuf body(static_cast<u32>(tags.size() + 8));
-        body.commit(proto::put_varint(body.reserve(5), proto::ids::play::cb::kUpdateTags));
-        body.append(tags.data(), tags.size());
-        proto::frame_raw(g.out(pi), g.s_.compression_threshold, {body.data, body.len});
+        Packs& p = *g.packs_;
+        if (p.tags_framed != now.tags) {
+            const std::span<const u8> tags = (g.library_->tags ? *g.library_->tags : proto::Tags::of_the_jar()).body();
+            base::ByteBuf body(static_cast<u32>(tags.size() + 8));
+            body.commit(proto::put_varint(body.reserve(5), proto::ids::play::cb::kUpdateTags));
+            body.append(tags.data(), tags.size());
+            p.tags_frame.clear();
+            proto::frame_raw(p.tags_frame, g.s_.compression_threshold, {body.data, body.len});
+            p.tags_framed = now.tags;
+        }
+        g.out(pi).append(p.tags_frame.data, p.tags_frame.len);
     }
     if (now.recipes != had.recipes) {
         g.out(pi).append(g.recipes_frame_.data, g.recipes_frame_.len);
@@ -248,6 +277,7 @@ void Game::Packs::tell_some(Game& g) {
         tell(g, pi, std::exchange(told, g.library_->parts));
     }
     g.packs_->telling = false;
+    g.packs_->tags_frame.reset(), g.packs_->tags_framed = 0;
 }
 
 cmd::Source Game::Packs::sender(const Game& g) {

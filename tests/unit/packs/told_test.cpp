@@ -5,6 +5,7 @@
 #include <map>
 
 #include "item/components.hpp"
+#include "item/stations.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/snbt.hpp"
 #include "numbers.hpp"
@@ -104,7 +105,7 @@ const std::string kHaste =
     "{\"description\":{\"text\":\"Haste\",\"color\":\"red\"},\"supported_items\":[\"iron_pickaxe\",\"stone_pickaxe\"],"
     "\"primary_items\":\"iron_pickaxe\",\"exclusive_set\":[\"x:other\",\"sharpness\"],\"weight\":1000,\"max_level\":7,"
     "\"min_cost\":{\"base\":100000,\"per_level_above_first\":-3},\"max_cost\":{\"base\":200000,\"per_level_above_first\":4},"
-    "\"anvil_cost\":300,\"slots\":[\"mainhand\",\"feet\"],\"effects\":{\"minecraft:nonsense\":{}}}";
+    "\"anvil_cost\":300,\"slots\":[\"mainhand\",\"feet\"],\"effects\":{\"minecraft:prevent_equipment_drop\":{}}}";
 const std::string kOther =
     "{\"description\":\"Other\",\"supported_items\":\"#swords\",\"weight\":1,\"max_level\":1,\"min_cost\":{\"base\":1,"
     "\"per_level_above_first\":0},\"max_cost\":{\"base\":1,\"per_level_above_first\":0},\"anvil_cost\":0,\"slots\":[]}";
@@ -147,13 +148,14 @@ TEST_F(PackTold, AClientIsToldWhatIsNew) {
     for (u32 i = 0; i < pictures.size(); ++i) {
         EXPECT_EQ(pictures[i].first, reg::painting_variant::names()[i]);
         if (i == reg::painting_variant::kBomb)
-            EXPECT_EQ(pictures[i].second, "{asset_id:\"bomb\",height:3b,width:3b}");
+            EXPECT_EQ(pictures[i].second, "{asset_id:\"minecraft:bomb\",height:3,width:3}");
         else if (i == reg::painting_variant::kCount)
-            EXPECT_EQ(pictures[i].second, "{asset_id:\"x:wide\",height:2b,title:\"Wide\",width:16b}");
+            EXPECT_EQ(pictures[i].second, "{asset_id:\"x:wide\",height:2,title:\"Wide\",width:16}");
         else
             EXPECT_EQ(pictures[i].second, "");
     }
-    // Less what is the server's own: when a wolf comes, and - for nobody has read it yet - what an enchantment does.
+    // Less what is the server's own: when a wolf comes. (What an enchantment does is the client's too: it asks how far a riptide
+    // throws its player, how fast a crossbow is drawn.)
     EXPECT_EQ(b.registries.at("minecraft:wolf_variant").back().second,
               "{assets:{angry:\"x:c\",tame:\"x:b\",wild:\"x:a\"},baby_assets:{angry:\"x:c\",tame:\"x:b\",wild:\"x:a\"}}");
     const Heard& enchantments = b.registries.at("minecraft:enchantment");
@@ -161,8 +163,25 @@ TEST_F(PackTold, AClientIsToldWhatIsNew) {
     EXPECT_EQ(enchantments[reg::enchantment::kCount].first, "x:haste");
     EXPECT_NE(enchantments[reg::enchantment::kCount].second.find("description:{color:\"red\",text:\"Haste\"}"),
               std::string::npos);
-    EXPECT_EQ(enchantments[reg::enchantment::kCount].second.find("nonsense"), std::string::npos);
+    EXPECT_NE(enchantments[reg::enchantment::kCount].second.find("effects:{\"minecraft:prevent_equipment_drop\":{}}"),
+              std::string::npos)
+        << enchantments[reg::enchantment::kCount].second;
     EXPECT_EQ(b.tags, std::vector<u8>(std::begin(gen::kTagsBlob), std::end(gen::kTagsBlob)));
+}
+
+// A pack that says something else of one of the jar's takes nothing from it that it says as well: a client would find a riptide
+// that throws nobody.
+TEST_F(PackTold, WhatOneOfTheJarsDoesIsToldWithIt) {
+    put("a", {"minecraft/enchantment/riptide.json={\"description\":\"Riptide\",\"supported_items\":\"trident\",\"weight\":1,"
+              "\"max_level\":3,\"min_cost\":{\"base\":17,\"per_level_above_first\":7},\"max_cost\":{\"base\":50,"
+              "\"per_level_above_first\":0},\"anvil_cost\":4,\"slots\":[\"hand\"],\"effects\":{"
+              "\"minecraft:trident_spin_attack_strength\":{\"type\":\"minecraft:add\",\"value\":1.5}}}"});
+    const Burst b = told({"a"});
+    EXPECT_EQ(wrong, Strings{});
+    const auto& [name, what] = b.registries.at("minecraft:enchantment").at(reg::enchantment::kRiptide);
+    EXPECT_EQ(name, "minecraft:riptide");
+    EXPECT_NE(what.find("\"minecraft:trident_spin_attack_strength\":{type:"), std::string::npos) << what;
+    EXPECT_EQ(gen::loot::kEnchantments[reg::enchantment::kRiptide].weight, 1);
 }
 
 // The rows that come of it.
@@ -193,6 +212,30 @@ TEST_F(PackTold, AndTheServerHasTheRows) {
     EXPECT_EQ(gen::combat::kSlots[kHere], 0b101);
     EXPECT_EQ(gen::recipe::kEnchantmentMinCost[kHere][1], -3);
     for (const gen::ByEntry& t : gen::tables_by_entry()) EXPECT_GE(*t.rows, t.needs()) << t.table;
+}
+
+// Codec.INT takes any number for a cost, and Java counts with it as it does: what an int does not hold comes round.
+TEST_F(PackTold, CostsAreCountedAsJavaDoes) {
+    put("a", {"x/enchantment/dear.json={\"description\":\"Dear\",\"supported_items\":\"#swords\",\"weight\":1,\"max_level\":4,"
+              "\"min_cost\":{\"base\":1,\"per_level_above_first\":1000000000},\"max_cost\":{\"base\":100,"
+              "\"per_level_above_first\":0},\"anvil_cost\":0,\"slots\":[]}"});
+    told({"a"});
+    EXPECT_EQ(wrong, Strings{});
+    namespace loot = server::loot;
+    constexpr u16 kDear = static_cast<u16>(reg::enchantment::kCount);
+    const loot::Draws draws{nullptr, [](void*, i32) { return 0; }, [](void*) { return 0.5f; }};
+    loot::Chosen chosen[loot::kMostChosen];
+    // Three thousand million and one, for its fourth level, is less than nought: that is what thirty levels buy.
+    ASSERT_EQ(loot::select_enchantments(draws, gen::item::kDiamondSword, 1, 29, std::span<const u16>(&kDear, 1), chosen), 1u);
+    EXPECT_EQ(chosen[0].enchantment, kDear);
+    EXPECT_EQ(chosen[0].level, 4);
+    item::ItemStack sword(gen::item::kDiamondSword, 1);
+    loot::enchant_stack(sword, kDear, 4);
+    EXPECT_EQ(item::grind_experience(sword), -1'294'967'295);
+    loot::enchant_stack(sword, reg::enchantment::kSharpness, 1);
+    EXPECT_EQ(item::grind_experience(sword), -1'294'967'294);
+    loot::set_enchantment(sword, kDear, 2, false);
+    EXPECT_EQ(item::grind_experience(sword), 1'000'000'002);
 }
 
 // One whose file is wrong has its number, and may be on what a client is shown: it is told of it as of one of the jar's, by its

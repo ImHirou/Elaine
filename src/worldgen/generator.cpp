@@ -568,10 +568,13 @@ bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<wor
     for (const References::Of& of : references.list) {
         if (of.start->structure != st::id::kSwampHut || c.boxes_known) continue;
         world::GenNote note = note_key(*of.start, 0);  // (it is of one piece)
-        note.words[0] = hut_height(c, world_.level_min_y(), pieces_of(*of.start, of.base)->box);
-        if (note.words[0] != kNoFloor) notes.push_back(note);
+        // (Where nothing of it is left it is where it was planned.)
+        const Box& planned = pieces_of(*of.start, of.base)->box;
+        const i32 floor = hut_height(c, world_.level_min_y(), planned);
+        note.words[kNoteFloor] = floor != kNoFloor ? floor : planned.y0;
+        notes.push_back(note);
     }
-    spawn_boxes(references, notes, c.x, c.z, out);
+    spawn_boxes(references, notes, c.x, c.z, out, false);
     if (c.boxes_known) {
         std::erase_if(out, [&](const world::StructureBox& b) {
             return says_what_spawns(b.structure()) || std::any_of(known.begin(), known.end(), [&](const world::StructureBox& k) {

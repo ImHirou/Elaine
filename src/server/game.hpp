@@ -246,6 +246,8 @@ class Game {
     struct Commands;  // the server's own commands (server/commands/commands.cpp)
     struct Slots;     // Entity.getSlot, Container.getSlot (server/items/slots.hpp)
     struct Sculk;     // a charge of sculk as it spreads (server/blocks/sculk.cpp)
+    struct Enchants;  // what the enchantments of data packs do (server/entities/enchantment_effects.hpp)
+    struct Here;      // the level, as a provider of blocks of a data pack asks it (server/items/state_level.hpp)
     struct Criteria;  // the triggers of advancements (server/records/criteria.hpp)
     struct Teams;     // who joins a team and leaves it, and /team (server/records/teams.hpp)
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
@@ -654,7 +656,8 @@ class Game {
     struct RewardOwed {  // (rewards_owed_)
         entity::Handle who;
         u16 advancement;
-        bool announced;  // who has made what is said already: of one that a command brought, whose function comes behind it
+        bool announced;    // who has made what is said already: of one that a command brought, whose function comes behind it
+        u32 call = kNone;  // ...or no reward: a function that an enchantment runs, by its place in Enchants::calls
     };
     struct Crossing final : Parcel {
         Player player;
@@ -690,6 +693,7 @@ class Game {
         // LivingEntity.activeLocationDependentEnchantments and lastPos (Mover::quick, boots_at).
         u8 quick = 0;
         i32 boots_at[3] = {0, 0, 0};
+        std::vector<u64> at_work;  // ...and of data packs' (Enchants::AtWork, each as one number)
         // Entity.portalProcess, which the same ServerPlayer keeps through a change of level: the kind of portal
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
@@ -1013,7 +1017,9 @@ class Game {
     // and seen - and so many more with every tick; beyond that its packets do what they do unheard. An unmodified one is far from
     // it: some eighty when a second of its clicks comes in one loop, five hundred when it cuts the vine that as many hang from
     // (Block.updateOrDestroy, "updateLimit" from 512 down). What a command does is not counted, typed or on a sign that is
-    // clicked - a /fill that destroys is an operator's doing (run_command) -, nor what a tick does later of what it set off.
+    // clicked - a /fill that destroys is an operator's doing (run_command) -, nor what a tick does later of what it set off: but
+    // for the sounds that the components of a stack name, which its user has heard with every bite and every blow on a shield
+    // (play_sound of an item::Sound).
     static constexpr u32 kLoudBurst = 1024, kLoudPerTick = 32;
     static constexpr u32 kLoudBytes = 32;  // what one is taken to be, where something of another size is counted with them
     // What a click on a sign that runs a command is taken to be: whatever that command is. A key that is held down clicks every
@@ -1264,10 +1270,10 @@ class Game {
     i32 repair_player_items(u32 pi, i32 amount);
     // ...and where it comes from: a block that breaks, a mob that dies, what a furnace has cooked.
     void pop_experience(proto::BlockPos pos, i32 amount);
-    void drop_block_experience(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
+    void drop_block_experience(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, u32 by);
     i32 experience_reward(u32 row);
     i32 experience_of_type(u32 row);
-    void drop_experience(u32 row);
+    void drop_experience(u32 row, u32 killer);
     void furnace_used_recipe(Furnace& f, u32 recipe);
     void pop_furnace_experience(Furnace& f, double x, double y, double z, std::vector<RecipeNumber>* recipes = nullptr);
 
@@ -1434,9 +1440,9 @@ class Game {
     bool shot_may_break(u32 slot, proto::BlockPos pos);
     bool shot_may_interact(u32 slot, proto::BlockPos pos);
     void deflect_shot(u32 slot, double power);
-    void deflect_shot(u32 slot, const double (&power)[3]);  // ...an axis its own
-    void shot_knocks(u32 slot, u32 victim, u32 owner);      // AbstractArrow.doKnockback
-    float deflect_turn_ = 0.0f;                             // ...and by how much the last one was turned
+    void deflect_shot(u32 slot, const double (&power)[3]);                                  // ...an axis its own
+    void shot_knocks(u32 slot, u32 victim, u32 owner, const entity::DamageSource& source);  // AbstractArrow.doKnockback
+    float deflect_turn_ = 0.0f;  // ...and by how much the last one was turned
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     bool shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // true: it was deflected
     void shot_fired(u32 slot);
@@ -1487,7 +1493,9 @@ class Game {
     bool release_trident(u32 pi, u32 hand, i32 held_for);
     void tick_trident(u32 slot, u32 row);
     bool trident_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // as shot_hit_entity
-    void trident_hit_block(u32 slot, const world::ClipHit& hit);                   // EnchantmentHelper.onHitBlock: channeling
+    static void within_block(const world::ClipHit& hit, double (&at)[3]);
+    void shot_struck_block(u32 slot, const world::ClipHit& hit);
+    void trident_hit_block(u32 slot, const world::ClipHit& hit);  // EnchantmentHelper.onHitBlock: channeling
     void channeling_strikes(const ItemStack& stack, u32 direct, u32 cause, const double at[3], u32 source, bool silent);
     // ...and whoever one takes along (riptide). weapon_item: LivingEntity.getWeaponItem, of a player.
     bool spinning(u32 pi) const { return (ents_.living_flags[pi] & entity::living_flag::kSpinAttack) != 0; }
@@ -1614,9 +1622,9 @@ class Game {
     void release_using(u32 pi);
     bool release_bow(u32 pi, u32 hand, i32 held_for);
     ItemStack ammo_at(u32 pi, i32 at) const;
-    static i32 drawn_at_once(const ItemStack& weapon, const ItemStack& ammo);
-    u32 draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const;
-    static u32 draw_ammo(const ItemStack& weapon, const ItemStack& ammo, bool free_of_it, std::vector<ItemStack>& drawn);
+    i32 drawn_at_once(const ItemStack& weapon, const ItemStack& ammo, u32 shooter);
+    u32 draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn);
+    u32 draw_ammo(const ItemStack& weapon, const ItemStack& ammo, bool free_of_it, u32 shooter, std::vector<ItemStack>& drawn);
     void shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> projectiles, float power, float uncertainty,
                            bool critical, u32 target);
     void use_crossbow(u32 pi, const ItemStack& held, u32 hand);
@@ -1627,9 +1635,9 @@ class Game {
     // at once take each other's sounds away - as on a vanilla server. (There one pair is all the dimensions'.)
     bool crossbow_start_heard_ = false, crossbow_mid_heard_ = false;
     u32 make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, bool critical);
-    void spawned_of(u32 slot, const ItemStack& stack);
+    void spawned_of(u32 slot, const ItemStack& stack, u32 at = ~0u);  // (`at`: where that is, as Enchants has it; ~0: nowhere)
     bool name_after_stack(u32 row, const ItemStack& stack);
-    void arrow_hurt(u32 slot, entity::Handle victim);
+    void arrow_hurt(u32 slot, entity::Handle target, const entity::DamageSource& source);
     void sync_arrow_grid(u32 slot);
     void pick_up_arrows(u32 pi);
     void tipped_arrow_fades(u32 slot);
@@ -1805,8 +1813,10 @@ class Game {
         u64 born = 0;
         // What the boots it wears do where it goes (server/entities/boots.cpp): whether they do anything, and have yet to be
         // run since they were put on; which rows of gen::combat::kQuickens are at work (a bit each: LivingEntity.
-        // activeLocationDependentEnchantments); and the block it was in as they last were (LivingEntity.lastPos).
-        static constexpr u8 kBootsWorn = 1, kBootsFresh = 2;
+        // activeLocationDependentEnchantments); and the block it was in as they last were (LivingEntity.lastPos). (Where a data
+        // pack has such an enchantment these are of all that it holds and wears, `quick` is the slots that are fresh, a bit
+        // each, and kWalksAlways says that something of it acts with every tick: Enchants.)
+        static constexpr u8 kBootsWorn = 1, kBootsFresh = 2, kWalksAlways = 4;
         u8 boots = 0, quick = 0;
         i32 boots_at[3] = {0, 0, 0};
         // Of a mob at rest that nobody is near: its place in dozing_ (kNone: it is asked what it wants), and the pass over the
@@ -2348,8 +2358,8 @@ class Game {
     bool mob_load_crossbow(u32 row, u32 hand);
     void perform_crossbow_attack(MobTick& t, float power);
     void set_charging_crossbow(u32 row, bool charging);
-    i32 crossbow_charge(u32 row, const ai::Mind& mind) const;  // CrossbowItem.getChargeDuration(getUseItem(), this)
-    bool holds_in_main(u32 row, u32 item) const {              // "getMainHandItem().is(item)"
+    i32 crossbow_charge(u32 row, const ai::Mind& mind);  // CrossbowItem.getChargeDuration(getUseItem(), this)
+    bool holds_in_main(u32 row, u32 item) const {        // "getMainHandItem().is(item)"
         const ItemStack& held = equipment(row, item::equip::kMainhand);
         return !held.empty() && held.item() == item;
     }
@@ -3411,7 +3421,8 @@ class Game {
     void tick_trader_spawner(bool enemies);
     CustomSpawners custom_spawners_;
     // EntityType.spawn(level, pos, reason): one of a type at the foot of a block, turned any way, finished and heard. Its slot.
-    u32 spawn_type(u32 type, proto::BlockPos at, SpawnReason why);
+    // (`exactly`: it is put there behind that, and is there as far as anybody sees: SummonEntityEffect.)
+    u32 spawn_type(u32 type, proto::BlockPos at, SpawnReason why, const double* exactly = nullptr);
     // ---- villages (docs/conventions/villages.md): what the points of interest say (poi_).
     // ServerLevel.sectionsToVillage, isCloseToVillage, isVillage.
     i32 sections_to_village(proto::BlockPos pos) const { return poi_.sections_to_village(world::poi::section_of(pos)); }
@@ -3723,15 +3734,15 @@ class Game {
     i32 safe_for(u32 row) const;
     void keep_safe(u32 row, i32 ticks);
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
-    bool invulnerable_to(u32 row, const DamageSource& source) const;  // ...LivingEntity's, with its class's own
+    bool invulnerable_to(u32 row, const DamageSource& source);  // ...LivingEntity's, with its class's own
     bool scales_with_difficulty(const DamageSource& source) const;
     // "!getGameRules().get(MOB_GRIEFING) && who instanceof Mob": of who is behind a hit (DamageSource.getEntity), or by its row.
     bool spared_by_rule(const DamageSource& source) const;
     bool spared_by_rule(u32 row) const;
     bool spared_by_rules(const DamageSource& source) const;  // Player.isInvulnerableTo: drowning_damage and its like
     void actually_hurt(u32 row, const DamageSource& source, float damage);
-    bool immune_to(u32 row, const DamageSource& source) const;
-    float apply_item_blocking(u32 pi, const DamageSource& source, float damage);
+    bool immune_to(u32 row, const DamageSource& source);
+    float apply_item_blocking(u32 row, const DamageSource& source, float damage);
     void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
     float after_armor(u32 row, const DamageSource& source, float damage);
     float disables_blocking(u32 row) const;
@@ -3745,7 +3756,8 @@ class Game {
     bool may_use_at(u32 pi, proto::BlockPos at, u32 face, const ItemStack& held);
     void end_cooldown(u32 pi, usize at);
     // Consumable.startConsuming, by who may eat it: begun on - or, of what takes no time, had: which is paid for as so many times
-    // the bytes of its components, for there is no end to how often it is done in a tick.
+    // the bytes of its components, for there is no end to how often it is done in a tick. (And what takes a twentieth of a second
+    // is had with every tick, by whoever does not lose it.)
     static constexpr u64 kHadAtOnce = 16;
     Used use_consumable(u32 pi, const ItemStack& held, u32 hand);
     void consume_it(u32 pi, const item::Edible& e, const ItemStack& used, u32 hand);  // Consumable.onConsume
@@ -3887,8 +3899,11 @@ class Game {
     void attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool full, bool stab, float magic);
     void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply,
                                  u32 slot = item::equip::kMainhand, u32 part = kNone);
-    void spin_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source);
-    void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
+    void spin_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, u32 part);
+    u32 weapon_place(u32 pi) const;  // where weapon_item is, as Enchants has it
+    // `at`: where the weapon is, an EquipmentSlot of whoever hit or one of Enchants' own; `part`: which part of a dragon was hit.
+    void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon,
+                             u32 at = item::equip::kMainhand, u32 part = kNone);
     // (`item`: what an ITEM particle is a crumb of - ItemParticleOption. `block`: the state a BLOCK particle is a chip of -
     // BlockParticleOption.)
     // (How many were told.)
@@ -3908,9 +3923,11 @@ class Game {
     bool stab_attack(u32 pi, u32 slot, Touched target, float base, bool deals_damage, bool deals_knockback, bool dismounts);
     void piercing_attack(u32 pi);
     void kinetic_tick(u32 row, const ItemStack& stack, u32 hand, i32 used);
-    void post_piercing_attack(u32 pi);
+    void post_piercing_attack(u32 row);
+    static constexpr double kMostThrown = 100.0;  // blocks a tick
+    void throw_as_it_looks(u32 row, const double (&direction)[3], const double (&scale)[3], float magnitude);
     bool can_smash(u32 row) const;
-    float mace_bonus(u32 row, const ItemStack& weapon, const item::Hit& who) const;
+    float mace_bonus(u32 row, const ItemStack& weapon, const item::Hit& who, u32 victim, const DamageSource& source);
     void mace_hurt_enemy(u32 holder, entity::Handle target);
     // LivingEntity.setIgnoreFallDamageFromCurrentImpulse(true, position), which is applyPostImpulseGraceTime(40) as well.
     void begin_impulse(u32 pi, double x, double y, double z) {
@@ -3934,10 +3951,8 @@ class Game {
     // ---- attributes (server/entities/attributes.cpp). An entity's are entity::Attributes' (ents_.attrs),
     // which anybody reads; whoever writes one writes it here, because more follows from a write
     // than the value: who is told, whose tick reads it, what rests on it.
-    // What a tag, a command or a stack may put on one entity, in bytes of modifiers as a packet carries
-    // them (entity::Attributes::weight): vanilla has no end to it, and one update_attributes
-    // has to fit a frame. (Chosen without a measurement.)
-    static constexpr u32 kMaxModifierBytes = 8192;
+    // What a tag, a command or a stack may put on one entity, in bytes of modifiers as a packet carries them.
+    static constexpr u32 kMaxModifierBytes = entity::Attributes::kMostWeight;
     // `write(attributes, slot)` changes attribute `a` of the entity in `row`; then what follows.
     template <class F>
     void change_attribute(u32 row, u32 a, F&& write) {
@@ -3949,6 +3964,11 @@ class Game {
     void change_worn_modifiers(u32 row, const std::vector<item::Given>& gone, const std::vector<item::Given>& come);
     void attributes_loaded(u32 row);
     void take_kept_attributes(u32 slot, std::span<const u8> kept);  // (server/save/persist.cpp)
+    // ---- what the enchantments of data packs do (server/entities/enchantment_effects.hpp): the components of
+    // EnchantmentEffectComponents that are asked there and not of the jar's rows, a bit each - none, without a pack.
+    u32 beside_ = 0;
+    std::unique_ptr<Enchants> enchants_;
+    bool beside(proto::gen::combat::Does which) const { return UNLIKELY((beside_ >> which & 1) != 0); }
     // ---- what enchanted boots do where their wearer goes (server/entities/boots.cpp)
     void boots_changed(u32 row, const ItemStack& now, bool changed);
     void stop_boots(u32 row);
@@ -4586,7 +4606,8 @@ class Game {
     void copy_block_state(ItemStack& stack, world::BlockState state, u32 property);
     void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false,
                         u32 breaker = kNone);
-    void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool drop_experience = true);
+    void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, u32 by = kNone,
+                           bool drop_experience = true);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
     void pop_resource_from_face(proto::BlockPos pos, u32 face, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone) { tell_level_event(type, pos, data, except); }
@@ -5339,6 +5360,12 @@ class Game {
     i32 compost_layers(const ItemStack& stack, world::BlockState state, proto::BlockPos pos);
     world::BlockState compost(world::BlockState state, proto::BlockPos pos, i32 layers, u32 by);
     world::BlockState take_compost(world::BlockState state, proto::BlockPos pos, u32 by);
+    world::BlockState empty_composter(world::BlockState state, proto::BlockPos pos, u32 by);
+    // ComposterBlock.getContainer, as a hopper, a dropper, a crafter meet it: what it takes through that face, and what is under
+    // it.
+    static bool composter_open(const ContainerView& c, u32 face);
+    void composter_takes(ContainerView& c, ItemStack& stack, u32 face);
+    bool composter_gives(const ContainerView& c, ItemStack& out);
     void tick_clicked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void clicked_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- candles (server/blocks/candles.cpp)
@@ -6268,8 +6295,10 @@ class Game {
     i64 framed_room_ = 0;     // how many bytes of what changed may be told of now; less than none: as many too many were
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
-    void play_sound(const item::Sound& sound, u32 source, double x, double y, double z, float volume, float pitch,
+    void play_sound(const item::Sound& sound, u32 whose, u32 source, double x, double y, double z, float volume, float pitch,
                     u32 but = kNone);
+    // A sound that is sent by its name, of so many letters: is that paid for, for as many as are within `range`?
+    bool pay_long_name(u32 purse, usize letters, double x, double y, double z, double range);
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat
     double random_double() { return static_cast<double>(random() >> 11) * (1.0 / 9007199254740992.0); }  // nextDouble
     u32 random_int(u32 bound) { return static_cast<u32>((random() >> 32) * bound >> 32); }               // nextInt(bound)
@@ -6311,6 +6340,15 @@ class Game {
         // breaks none where mob_griefing is off. (NONE is `keeps_blocks`, TRIGGER is not `breaks`.)
         enum Interaction : u8 { kTnt, kBlock, kMob };
         Interaction interaction = kTnt;
+        // ---- of what a data pack's enchantment sets off (ExplodeEffect)
+        // SimpleExplosionDamageCalculator, of it: no ray gets past what is in `immune`, a bit a block, and nothing else resists
+        // - without a set every block resists as it does.
+        bool of_a_pack = false;
+        const std::vector<u64>* immune = nullptr;
+        const DamageSource* hurts_as = nullptr;                // whose damage it is, whole
+        std::span<const u8> small_made = {}, large_made = {};  // its particles with their options, in place of the numbers above
+        std::span<const proto::cb::ExplosionParticle> rises = {};  // what comes of the blocks, in place of the two of all others
+        u32* reached = nullptr;                                    // told how many places its rays have reached: who pays asks
     };
     static Blast tnt_blast();
     static Blast wind_blast(float knockback, u32 sound);  // a burst of wind (server/entities/wind_charges.cpp)
@@ -6348,7 +6386,7 @@ class Game {
     world::BlockState player_will_destroy(u32 pi, proto::BlockPos pos, world::BlockState state);
     void mine_block(u32 pi, world::BlockState state);
     void hurt_and_break(u32 pi, u32 hand, i32 amount);
-    void wear_stack(ItemStack& stack, i32 amount);
+    void wear_stack(ItemStack& stack, i32 amount, u32 whose = kNone);
     const ItemStack& equipment(u32 row, u32 slot) const;
     void wear(u32 row, u32 slot, i32 amount);
     void wear_to(u32 row, u32 slot, i32 now);
@@ -6362,7 +6400,8 @@ class Game {
     void nearest_looking_directions(u32 pi, u32 out[6]) const;
     void placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const;
     void entities_in(const world::Aabb& box, std::vector<u32>& rows, bool spectators = false) const;
-    bool anybody_in(std::span<const world::Box> boxes, const double origin[3]) const;
+    // (`looked`: how many were looked at for that is added to it.)
+    bool anybody_in(std::span<const world::Box> boxes, const double origin[3], u32* looked = nullptr) const;
     bool obstructed(world::BlockState s, proto::BlockPos pos) const;
     world::BlockState state_for_client(proto::BlockPos pos) const;
     void ack(u32 pi, i32 sequence) { ack_[pi] = std::max(ack_[pi], sequence); }

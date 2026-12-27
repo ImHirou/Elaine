@@ -53,6 +53,9 @@ struct LootReading {
     u32 depth = 0;
     // Where every tag that is named goes, each once; null: nobody asks.
     std::vector<TagRead>* tags = nullptr;
+    // What tags held once that may be there no more, and still hold for who reads this (a HolderSet.Named that is not bound
+    // anew).
+    const std::vector<TagRead>* was = nullptr;
 
     bool no(std::string text) {
         why = std::move(text);

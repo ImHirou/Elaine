@@ -83,10 +83,8 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     printable += id;
     auto asked = std::make_unique<Locating>();
     // getHolders: the structure of that name, or the structures of the tag - if the registry has one.
-    bool known = false;
-    if (tag) {
-        known = worldgen::structure_tag(id, asked->search.wanted);
-    } else if (const u32 structure = worldgen::find_structure(id); structure != ~0u) {
+    bool known = tag && cmd::tag_members("minecraft:worldgen/structure", id, asked->search.wanted);
+    if (const u32 structure = tag ? ~0u : worldgen::find_structure(id); structure != ~0u) {
         asked->search.wanted.push_back(static_cast<u16>(structure));
         known = true;
     }

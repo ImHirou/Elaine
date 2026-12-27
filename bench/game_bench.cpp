@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Benchmarks of what blocks do: recipes, furnaces, an entity against the blocks.
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "bench.hpp"
 #include "item/components.hpp"
 #include "item/recipe_tables.hpp"
 #include "item/recipes.hpp"
+#include "item/tool.hpp"
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 #include "server/blocks/block_entity.hpp"
 #include "server/game_events.hpp"
+#include "world/block.hpp"
 #include "world/collide.hpp"
 #include "world/generator.hpp"
 
@@ -127,8 +132,41 @@ void crowded_benchmarks(u32 rows, const char* name) {
 
 }  // namespace
 
+// A tool whose rules are a stack's own (item/tool.cpp): asked by who digs with it, and gone through first - as every one of 65 in
+// turn is, for no more are kept - with a rule, and with as many as a client may send.
+void tool_benchmarks() {
+    const auto tools = [](u32 rules, u32 n) {
+        std::vector<ItemStack> all;
+        for (u32 i = 0; i < n; ++i) {
+            constexpr std::string_view kTag = "minecraft:blocks_motion";
+            std::vector<u8> b(16 + rules * (kTag.size() + 8));
+            u8* p = proto::put_varint(b.data(), rules);
+            for (u32 r = 0; r < rules; ++r) {
+                *p++ = 0, *p++ = static_cast<u8>(kTag.size());
+                p = std::copy(kTag.begin(), kTag.end(), p);
+                *p++ = 1, p = proto::put_f32(p, r == rules / 2 ? static_cast<float>(i + 1) : 3.0f), *p++ = 0;
+            }
+            p = proto::put_f32(p, 1.0f), *p++ = 1, *p++ = 1;
+            item::PatchBuilder patch(0);
+            patch.set(proto::gen::component::kTool, {b.data(), p});
+            item::PatchId id = 0;
+            if (patch.build(id) == item::Verdict::kOk) all.emplace_back(it::kDiamondPickaxe, 1, id);
+        }
+        return all;
+    };
+    const u32 stone = world::find_block("minecraft:stone");
+    for (const auto& [name, rules, n] : {std::tuple{"tool: a stack's own, asked again", 2113u, 1u},
+                                         {"tool: a rule gone through", 1u, 65u},
+                                         {"tool: 64 KB of rules gone through", 2113u, 65u}}) {
+        const std::vector<ItemStack> all = tools(rules, n);
+        u32 next = 0;
+        bench(name, 1, "M/s", [&] { g_sink = static_cast<u32>(item::mining_speed(all[next = (next + 1) % n], stone)); });
+    }
+}
+
 void game_benchmarks() {
     recipe_benchmarks("");
+    tool_benchmarks();
     crowded_benchmarks(2048, "craft: 2048 recipes that name what lies there");
     crowded_benchmarks(65534, "craft: 65 534 recipes that name what lies there");
     {

@@ -22,6 +22,7 @@
 #include "item/codec.hpp"
 #include "item/tool.hpp"
 #include "server/blocks/mining.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
 #include "server/mobs/class_hooks.hpp"
@@ -64,7 +65,10 @@ bool Game::has_correct_tool(u32 pi, BlockState state) const {
 
 // BlockState.getDestroyProgress(player, level, pos): the share of the block this player takes off it in a tick.
 float Game::destroy_progress(u32 pi, BlockState state) {
-    const Player& p = players_[pi];
+    Player& p = players_[pi];
+    // (What a stack says of blocks is gone through before the first of them, which its holder pays for: until then it takes
+    // nothing off any. Everything else that asks a tool comes behind this one.)
+    if (const u64 cost = item::tool_to_make(p.menu.inv.selected_item()); UNLIKELY(cost != 0) && !admit_copy(p, cost)) return 0.0f;
     const u32 block = world::block_of(state);
     const u32 slot = ents_.slot[pi];
     mining::Miner m;
@@ -133,9 +137,13 @@ void Game::handle_block_break_action(u32 pi, const sb::PlayerAction& a) {
         float progress = 1.0f;
         const BlockState state = state_for_client(pos);
         if (!world::is_air(state)) {
-            // EnchantmentHelper.onHitBlock: of the enchantments' hit_block effects there is
-            // channeling's, which wants a thunderstorm. BlockState.attack: the dragon egg's, the redstone
-            // ore's and the note block's (server/blocks/clicked.cpp).
+            // EnchantmentHelper.onHitBlock(level, player.getMainHandItem(), player, player, MAINHAND, Vec3.atCenterOf(pos),
+            // blockState, ...): of the jar's there is channeling's, which asks for a trident that flies. BlockState.attack: the
+            // dragon egg's, the redstone ore's and the note block's (server/blocks/clicked.cpp).
+            if (beside(gen::combat::kDoesHitBlock)) {
+                const double middle[3] = {pos.x + 0.5, pos.y + 0.5, pos.z + 0.5};
+                Enchants::hit_block(*this, p.menu.inv.selected_item(), item::equip::kMainhand, pi, pi, middle, state);
+            }
             attack_block(pi, state, pos);
             progress = destroy_progress(pi, state);
         }
@@ -313,7 +321,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
             block_drops(state, pos, players_[pi].menu.inv.selected_item(), true, mined_, 0, nullptr, pi);
             for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));
             mined_.clear();
-            spawn_after_break(state, pos, players_[pi].menu.inv.selected_item());
+            spawn_after_break(state, pos, players_[pi].menu.inv.selected_item(), pi);
         }
     }
     if (world::block_info_of(state).kind == block_kind::kCreakingHeart)
@@ -371,14 +379,14 @@ void Game::mine_block(u32 pi, BlockState state) {
 bool Game::action_restricted(u32 pi, BlockPos pos) {
     const Player& p = players_[pi];
     if (LIKELY(p.may_build())) return false;
-    return p.spectator() || !Tables::names_block(*this, p.menu.inv.selected_item(), item::component::kCanBreak, pos);
+    return p.spectator() || !Tables::names_block(*this, p.menu.inv.selected_item(), item::component::kCanBreak, pos, pi);
 }
 
 // "abilities.mayBuild || itemStack.canPlaceOnBlockInAdventureMode(the block at pos.relative(direction.getOpposite()))"
 bool Game::may_use_at(u32 pi, BlockPos at, u32 face, const ItemStack& held) {
     if (LIKELY(players_[pi].may_build())) return true;
     const BlockPos on{at.x - world::kStepX[face], at.y - world::kStepY[face], at.z - world::kStepZ[face]};
-    return Tables::names_block(*this, held, item::component::kCanPlaceOn, on);
+    return Tables::names_block(*this, held, item::component::kCanPlaceOn, on, pi);
 }
 
 // ItemStack.hurtAndBreak(amount, owner, hand), of what a player holds.
@@ -408,7 +416,7 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (the game's own, which nothing else holds)
     // processDurabilityChange: what does not wear, and whose things do not (hasInfiniteMaterials).
     if (!stack.damageable() || (player && players_[row].instabuild())) return;
-    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount > 0) amount = Enchants::wear(*this, stack, amount, row);
     if (amount == 0) return;
     // applyDamage(getDamageValue() + amount): setDamageValue clamps to 0 .. MAX_DAMAGE - which a stack's own may be any -;
     // isBroken at the end of it. (An advancement hears of the number as it is.)
@@ -452,9 +460,9 @@ void Game::wear_to(u32 row, u32 slot, i32 now) {
 
 // ItemStack.hurtAndBreak(amount, level, null, onBreak): a stack that nobody holds - a dispenser's - is `amount`
 // nearer to its end, less what its enchantments let it off, and gone at it.
-void Game::wear_stack(ItemStack& stack, i32 amount) {
+void Game::wear_stack(ItemStack& stack, i32 amount, u32 whose) {
     if (stack.empty() || !stack.damageable()) return;
-    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount > 0) amount = Enchants::wear(*this, stack, amount, whose);
     if (amount == 0) return;
     const i32 most = item::max_damage(stack);
     const i32 now = std::clamp(java_add(item::damage_value(stack), amount), 0, most);
@@ -522,7 +530,7 @@ void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStac
     cause_exhaustion(pi, food::kExhaustionMine);
     for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));
     mined_.clear();
-    spawn_after_break(state, pos, tool);
+    spawn_after_break(state, pos, tool, pi);
     // IceBlock: water where the ice was, if what is under it is something to lie on or a liquid -
     // unless the tool keeps ice whole. (Where water evaporates there is none: not in this dimension.)
     if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce && !item::prevents_ice_melting(tool) &&

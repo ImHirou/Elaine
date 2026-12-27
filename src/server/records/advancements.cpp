@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Advancements (docs/conventions/records.md, "Advancements").
 #include "server/records/advancements.hpp"
+#include "server/entities/enchantment_effects.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -780,15 +781,24 @@ void Game::give_owed_rewards() {
     const bool outermost = rewards_depth_++ == 0;
     for (usize i = first; i < rewards_owed_.size(); ++i) {
         const RewardOwed owed = rewards_owed_[i];
+        const bool call = UNLIKELY(owed.call != kNone);  // (what an enchantment runs is its place's: of whoever is gone, too)
         const u32 pi = ents_.resolve(owed.who);
-        if (pi >= players_.size()) continue;  // (it has left)
+        if (!call && pi >= players_.size()) continue;  // (it has left)
         if (outermost && !in_a_run && i < own && !rewards_waited_) rewards_left_ = std::max(1, max_command_sequence_length_);
         if (UNLIKELY(!in_a_run && rewards_left_ <= 0)) {
-            put_off_reward(owed);
+            if (call)
+                Enchants::too_much(*this);  // (it comes again with the next hit, or not at all)
+            else
+                put_off_reward(owed);
             continue;
         }
         --rewards_left_;
         rewards_first_ = rewards_owed_.size();
+        if (call) {
+            Enchants::run_call(*this, owed.call);
+            rewards_first_ = first;
+            continue;
+        }
         give_reward(pi, owed.advancement);
         if (const u32 now = ents_.resolve(owed.who); now < players_.size() && !owed.announced)
             announce_advancement(now, owed.advancement);
@@ -796,6 +806,7 @@ void Game::give_owed_rewards() {
     }
     rewards_owed_.resize(first);
     --rewards_depth_;
+    if (UNLIKELY(enchants_ != nullptr) && first == 0 && rewards_depth_ == 0) enchants_->calls.clear();
 }
 
 // (In the game of whoever has them: by its numbers.)
@@ -852,6 +863,7 @@ void Game::renumber_advancements(const advancement::Tables& was) {
     // (What waits for this loop's tick; and what is owed yet of what came ahead of the library.)
     for (std::vector<RewardOwed>* const all : {&rewards_late_, &rewards_owed_})
         std::erase_if(*all, [&](RewardOwed& r) {
+            if (r.call != kNone) return false;  // (it has its function by a number that no reload changes)
             const u32 a = number_now(was, r.advancement);
             r.advancement = static_cast<u16>(a);
             return a == advancement::kNone;

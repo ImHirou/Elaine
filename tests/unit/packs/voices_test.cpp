@@ -42,7 +42,7 @@ struct PackVoices : PackNumbers {
     // As read_once has it: every kind there is.
     void read(const Strings& on) {
         tables.undo(), registries.reset(), made.rows = {}, made.sounds.reset(), made.told = {}, wrong.clear();
-        registries = run(on);
+        registries.reset(), registries = run(on);  // (the last are taken back first, or they stay for the next test)
         const Resources files = laid(on);
         const Numbers numbers;
         const Compilation lines;
@@ -176,6 +176,10 @@ TEST_F(PackVoices, ASoundThatIsWrittenOutHasANumber) {
     EXPECT_EQ(proto::sound_range(grown.ambient, 3.0f), 48.0);
     EXPECT_EQ(proto::sound_range(grown.step, 3.0f), 100.5);
     EXPECT_EQ(proto::sound_range(snd::kEntityPigAmbient, 0.4f), 16.0);
+    // (Only one that says it may reach further than how loud it is.)
+    EXPECT_TRUE(proto::sound_reaches_as_it_says(grown.step));
+    EXPECT_FALSE(proto::sound_reaches_as_it_says(grown.ambient));
+    EXPECT_FALSE(proto::sound_reaches_as_it_says(snd::kEntityPigAmbient));
     // ClientboundSoundPacket, ClientboundSoundEntityPacket: a holder of 0, the name, whether there is a range, the range.
     const std::vector<u8> at = bytes(proto::cb::Sound{grown.ambient, 6, 1.0, 2.0, 3.0, 1.0f, 1.0f, 7});
     std::vector<u8> want{0, 7, 'x', ':', 'g', 'r', 'o', 'w', 'l', 0, 6};
@@ -186,10 +190,31 @@ TEST_F(PackVoices, ASoundThatIsWrittenOutHasANumber) {
     ASSERT_EQ(with.size(), want.size() + 8 + 8);
     EXPECT_TRUE(std::equal(want.begin(), want.end(), with.begin()));
     EXPECT_EQ(bytes(proto::cb::Sound{68, 7, 0, 0, 0, 1.0f, 1.0f, 0})[0], 69);
+    // ClientboundExplodePacket: behind the place, the radius, the count, no push and the particle.
+    proto::cb::Explode blast{};
+    blast.particle = 5, blast.sound = grown.step;
+    const std::vector<u8> loud = bytes(blast);
+    want = {5, 0, 5, 'x', ':', 'f', 'a', 'r', 1, 0x42, 0xC9, 0, 0, 0, 0};
+    ASSERT_EQ(loud.size(), 24 + 4 + 4 + 1 + want.size());
+    EXPECT_TRUE(std::equal(want.begin(), want.end(), loud.begin() + 33));
     // A client is told of what stands in the file.
     EXPECT_NE(
         told(reg::cow_sound_variant::kRegistry, reg::cow_sound_variant::kCount).find("ambient_sound:{sound_id:\"x:growl\"}"),
         std::string::npos);
+}
+
+// A written sound's name goes to all who hear it, each time: it has an end.
+TEST_F(PackVoices, ANameHasAnEnd) {
+    const auto cow = [](usize length) {
+        return "{\"ambient_sound\":{\"sound_id\":\"x:" + std::string(length - 2, 'a') +
+               "\"},\"hurt_sound\":\"entity.cow.hurt\",\"death_sound\":\"entity.cow.death\",\"step_sound\":\"entity.cow.step\"}";
+    };
+    put("a", {"x/cow_sound_variant/a.json=" + cow(256), "x/cow_sound_variant/b.json=" + cow(257)});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 1u) << testing::PrintToString(wrong);
+    EXPECT_TRUE(wrong.begin()->first.ends_with("x:b")) << wrong.begin()->first;
+    ASSERT_EQ(proto::written_sounds.size(), 1u);
+    EXPECT_EQ(proto::written_sounds[0].name.size(), 256u);
 }
 
 // What has a voice whose file is wrong sounds like any other of its kind.
@@ -283,13 +308,13 @@ TEST_F(PackVoices, WhatIsOnlyDrawnIsReadWhole) {
               "x/decorated_pot_pattern/a.json={\"asset_id\":\"x:a\"}"});
     read({"a"});
     EXPECT_TRUE(wrong.empty()) << testing::PrintToString(wrong);
-    EXPECT_EQ(told(reg::trim_pattern::kRegistry, reg::trim_pattern::kCount), "{asset_id:\"x:a\",description:\"A\"}");
+    EXPECT_EQ(told(reg::trim_pattern::kRegistry, reg::trim_pattern::kCount), "{asset_id:\"x:a\",decal:0b,description:\"A\"}");
     EXPECT_EQ(told(reg::banner_pattern::kRegistry, reg::banner_pattern::kCount), "{asset_id:\"x:a\",translation_key:\"a\"}");
     put("a",
         {"x/trim_pattern/a.json={\"asset_id\":\"x:a\",\"description\":\"A\",\"decal\":1}",
          "x/trim_pattern/b.json={\"asset_id\":\"x:a\"}", "x/trim_material/a.json={\"asset_name\":\"a\",\"description\":\"A\"}",
-         "x/banner_pattern/a.json={\"asset_id\":\"x:a\"}",
+         "x/trim_material/b.json={\"palette_id\":\"x:a\"}", "x/banner_pattern/a.json={\"asset_id\":\"x:a\"}",
          "x/banner_pattern/b.json={\"asset_id\":\"X\",\"translation_key\":\"a\"}", "x/decorated_pot_pattern/a.json=[]"});
     read({"a"});
-    EXPECT_EQ(wrong.size(), 6u) << testing::PrintToString(wrong);
+    EXPECT_EQ(wrong.size(), 7u) << testing::PrintToString(wrong);
 }

@@ -91,7 +91,8 @@ class Templates {
         virtual void each(const std::function<void(std::string_view id)>& fn) const = 0;
     };
     // onResourceManagerReload: from now on these are the packs - null: there are none -, and what was in memory is forgotten.
-    void set_packs(std::shared_ptr<const Packs> packs);
+    // That is handed back, for whoever asks to let it go where nobody waits: it may be hundreds of megabytes.
+    std::shared_ptr<const void> set_packs(std::shared_ptr<const Packs> packs);
 
     // Whether there is one of that name, whatever is in it: nothing is read.
     bool exists(std::string_view id);

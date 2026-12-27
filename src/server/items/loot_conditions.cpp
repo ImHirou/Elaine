@@ -139,8 +139,7 @@ bool read_condition(LootReading& r, nbt::Tag tag, LootCondition& out) {
     }
     if (type == "enchantment_active_check") {
         out.kind = C::kEnchantmentActiveCheck;
-        bool active;
-        return tag.get("active") ? read_flag(r, tag, "active", false, active) : r.missing("active");
+        return tag.get("active") ? read_flag(r, tag, "active", false, out.active) : r.missing("active");
     }
     if (type == "environment_attribute_check") return r.not_yet("The condition '" + name + "'");
     return r.no("Unknown type of condition '" + name + "'");
@@ -237,7 +236,7 @@ bool holds(const LootCondition& c, LootContext& ctx) {
         }
         case C::kIntValueCheck: return c.range.test(ctx, int_of(c.number, ctx));
         case C::kFloatValueCheck: return c.range.test(ctx, float_of(c.number, ctx));
-        case C::kEnchantmentActiveCheck: return false;  // (ENCHANTMENT_ACTIVE: the enchantments' own contexts have one)
+        case C::kEnchantmentActiveCheck: return ctx.enchantment_active == static_cast<i8>(c.active);
     }
     return false;
 }

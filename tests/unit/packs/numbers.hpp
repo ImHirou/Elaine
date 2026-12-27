@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Packs of files that say nothing but their names, and the registries as they are with some of them on.
+// Packs of files that say nothing but their names, and the registries as they are with some of them on - as the server has them,
+// which is what a reader's test is to ask (docs/conventions/data-packs.md, "A kind of its own").
 #pragma once
 
 #include <gtest/gtest.h>
@@ -7,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -26,7 +28,14 @@ struct PackNumbers : testing::Test {
     TempDir dir;
     KeptNumbers kept;  // the world's
     std::string err;
-    // The registries as they are with some packs, for as long as this is there.
+
+    // (Behind whatever a test had: what it leaves in the registries would be wrong in another test, whichever comes next.)
+    ~PackNumbers() override {
+        for (const reg::Registry& r : std::span(reg::registries, reg::kRegistries))
+            EXPECT_EQ(r.count, r.jar) << r.key << " is not what it was";
+    }
+    // The registries as they are with some packs, for as long as this is there. (One lies upon the other: the first is to be gone
+    // ahead of the second, `registries.reset(), registries = run(on)`, or what it takes back is what the second had put there.)
     struct Run {
         base::LiveRows rows;
         base::LiveTables tables;
@@ -58,11 +67,16 @@ struct PackNumbers : testing::Test {
         }
         return Resources(std::move(on));
     }
-    // (Every registry takes what they bring, whether this server reads its kind or not.)
-    std::unique_ptr<Run> run(const Strings& packs) {
+    // As the server has them: what the packs bring of a kind that nobody reads is not there.
+    std::unique_ptr<Run> run(const Strings& packs) { return run(packs, &takes_entries); }
+    // ...and as if every kind were read: of the numbers themselves, and of what the world's files keep of them.
+    std::unique_ptr<Run> run_all(const Strings& packs) { return run(packs, nullptr); }
+
+  private:
+    std::unique_ptr<Run> run(const Strings& packs, bool (*takes)(std::string_view folder)) {
         auto made = std::make_unique<Run>();
         const Resources all = laid(packs);
-        EXPECT_TRUE(make_numbers(packs.empty() ? nullptr : &all, kept, nullptr, made->rows, err)) << err;
+        EXPECT_TRUE(make_numbers(packs.empty() ? nullptr : &all, kept, takes, made->rows, err)) << err;
         made->tables.apply(made->rows.patches());
         return made;
     }

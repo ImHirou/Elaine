@@ -1,0 +1,6 @@
+{
+  "message_id": "probe_enchant.answer",
+  "scaling": "never",
+  "exhaustion": 2.5,
+  "effects": "thorns"
+}

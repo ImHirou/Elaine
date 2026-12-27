@@ -589,15 +589,16 @@ ItemStack grind(const ItemStack& input, const ItemStack& additional) {
     return merged(input, additional);
 }
 
-u32 grind_experience(const ItemStack& stack) {
+i32 grind_experience(const ItemStack& stack) {
     const Enchantments e = enchantments_of(stack, enchantments_type(stack));
     i32 amount = 0;
     for (u32 id = 0; id < reg::enchantment::count(); ++id) {
         if (!e.level[id] || is_curse(id)) continue;
         // Enchantment.getMinCost: base + perLevelAboveFirst * (level - 1)
-        amount += rc::kEnchantmentMinCost[id][0] + rc::kEnchantmentMinCost[id][1] * (e.level[id] - 1);
+        const auto& [base, per] = rc::kEnchantmentMinCost[id];
+        amount = java_add(amount, java_add(base, java_mul(per, e.level[id] - 1)));
     }
-    return static_cast<u32>(std::max(amount, 0));
+    return amount;
 }
 
 bool smithing_slot_takes(u32 slot, const ItemStack& stack) {

@@ -117,7 +117,8 @@ void Game::play_step(u32 row, phys::Body& b) {
     const u32 wading = wades ? horse_wades(row) : 0;
     const float loud = wades ? 0.3f : stroke ? std::min(how.swim_most, b.swim_volume * how.swim_scale) : how.volume;
     // (A sound that a data pack has written out may say itself how far it is heard: proto/sounds.hpp.)
-    const bool may_be_far = how.set && UNLIKELY(written_sounds.size() != 0);
+    const mobs::SoundSet* const says = how.set && UNLIKELY(written_sounds.size() != 0) ? sound_set(row) : nullptr;
+    const bool may_be_far = says && says->step != mobs::kNoSound && sound_reaches_as_it_says(says->step);
     const bool unheard = (cold && (cold->bits & entity::cold::kSilent)) ||
                          (loud <= kNearVolume && LIKELY(!may_be_far) && players_near(chunk_of(x), chunk_of(z)).players.empty());
     const u32 id = world::block_of(b.step_on);

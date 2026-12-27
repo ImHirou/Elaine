@@ -313,10 +313,10 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         // the tags behind a '#' - all of them for nothing typed, else what is typed behind its own
         // '#' - then the structures.
         if (asked.typed.empty() || asked.typed[0] == '#')
-            for (u32 tag = 0; tag < worldgen::structure_tag_count(); ++tag)
-                if (const std::string_view name = worldgen::structure_tag_name(tag);
-                    cmd::suggests_resource(asked.typed.substr(asked.typed.empty() ? 0 : 1), name))
-                    out.push_back("#" + std::string(name));
+            cmd::each_tag("minecraft:worldgen/structure", [&](std::string_view tag) {
+                if (cmd::suggests_resource(asked.typed.substr(asked.typed.empty() ? 0 : 1), tag))
+                    out.push_back("#" + std::string(tag));
+            });
         for (u32 structure = 0; structure < worldgen::structure_count(); ++structure)
             if (const std::string_view name = worldgen::structure_name(structure); cmd::suggests_resource(asked.typed, name))
                 out.emplace_back(name);

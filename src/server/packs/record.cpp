@@ -3,8 +3,10 @@
 
 #include <yyjson.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 #include "proto/identifier.hpp"
 #include "proto/tags.hpp"
@@ -39,10 +41,50 @@ i32 low_bits(yyjson_val* v) {
 
 }  // namespace
 
+// What `read` makes of a field that need not be there. What is as if it were not there is not written (optionalFieldOf(key,
+// otherwise): "Objects.equals(value, defaultValue) ? Optional.empty() : Optional.of(value)").
+template <class T, class F>
+T Record::unless(std::string_view key, const T& otherwise, F&& read) {
+    base::ByteBuf* const out = std::exchange(out_, nullptr);
+    const T its = read();
+    out_ = out;
+    if (good_ && !(its == otherwise)) read();
+    return its;
+}
+
 i32 Record::int_of(yyjson_val* number) { return low_bits(number); }
 
-Record::Record(const Reading& r, yyjson_val* json, nbt::Tag tag, std::string& why) : r_(r), json_(json), tag_(tag), why_(why) {
+Record::Record(const Reading& r, yyjson_val* json, nbt::Tag tag, std::string& why, base::ByteBuf* out)
+    : r_(r), json_(json), tag_(tag), why_(why), out_(out) {
     if (!yyjson_is_obj(json_)) no("Not a JSON object: " + shown(json_));
+}
+Record::Record(const Reading& r, const Element& e, std::string& why) : Record(r, e.json, e.tag, why, e.said) {
+    if (out_) out_->clear(), nbt::Writer(*out_).root(nbt::kCompound);
+}
+
+bool Record::writes(std::string_view key) {
+    if (LIKELY(!out_) || !good_ || std::ranges::find(written_, key) != written_.end()) return false;
+    written_.emplace_back(key);
+    return true;
+}
+void Record::as_it_stands(std::string_view key) {
+    const nbt::Tag its = LIKELY(!out_) ? nbt::Tag{} : tag_of(key);
+    if (!its || !writes(key)) return;
+    if (std::string why; !same_to_a_client(its, why)) return void(no(why + " (" + std::string(key) + ")"));
+    nbt::Writer(*out_).put_raw(key, its.type, its.bytes());
+}
+void Record::say(std::string_view key, std::span<const u8> tag) {
+    if (writes(key) && !tag.empty()) nbt::Writer(*out_).put_raw(key, static_cast<nbt::Type>(tag[0]), tag.subspan(1));
+}
+base::ByteBuf* Record::begins(std::string_view key) {
+    if (!writes(key)) return nullptr;
+    nbt::Writer(*out_).begin_compound(key);
+    return out_;
+}
+base::ByteBuf* Record::begins(std::string_view key, usize count) {
+    if (!writes(key)) return nullptr;
+    nbt::Writer(*out_).begin_list(key, count ? nbt::kCompound : nbt::kEnd, static_cast<u32>(count));
+    return out_;
 }
 
 bool Record::no(std::string what) {
@@ -62,13 +104,16 @@ i32 Record::whole(std::string_view key, i32 least, i32 most) {
     if (!v) return 0;
     if (!yyjson_is_num(v)) return no("Not a number: " + shown(v)), 0;
     const i32 its = int_of(v);
-    if (its >= least && its <= most) return its;
+    if (its >= least && its <= most) {
+        if (writes(key)) nbt::Writer(*out_).put_int(key, its);
+        return its;
+    }
     no("Value " + std::to_string(its) + " outside of range [" + std::to_string(least) + ":" + std::to_string(most) + "] (" +
        std::string(key) + ")");
     return 0;
 }
 i32 Record::whole_or(std::string_view key, i32 otherwise, i32 least, i32 most) {
-    return has(key) ? whole(key, least, most) : otherwise;
+    return has(key) ? unless(key, otherwise, [&] { return whole(key, least, most); }) : otherwise;
 }
 
 float Record::number(std::string_view key, float least, float most) {
@@ -77,31 +122,36 @@ float Record::number(std::string_view key, float least, float most) {
     if (!yyjson_is_num(v)) return no("Not a number: " + shown(v)), 0.0f;
     const float its = static_cast<float>(yyjson_get_num(v));
     // (Float.compareTo: a nought with a sign is less than one without.)
-    if (its >= least && its <= most && !(its == 0.0f && least == 0.0f && std::signbit(its) && !std::signbit(least))) return its;
+    if (its >= least && its <= most && !(its == 0.0f && least == 0.0f && std::signbit(its) && !std::signbit(least))) {
+        if (writes(key)) nbt::Writer(*out_).put_float(key, its);
+        return its;
+    }
     no("Value " + shown(its) + " outside of range [" + shown(least) + ":" + shown(most) + "] (" + std::string(key) + ")");
     return 0.0f;
 }
 float Record::number_or(std::string_view key, float otherwise, float least, float most) {
-    return has(key) ? number(key, least, most) : otherwise;
+    return has(key) ? unless(key, otherwise, [&] { return number(key, least, most); }) : otherwise;
 }
 
 double Record::real(std::string_view key) {
     yyjson_val* const v = needed(key);
     if (v && !yyjson_is_num(v)) no("Not a number: " + shown(v));
+    if (writes(key)) nbt::Writer(*out_).put_double(key, yyjson_get_num(v));
     return good_ ? yyjson_get_num(v) : 0.0;
 }
 
 Record::Range Record::range(std::string_view key) {
     yyjson_val* const v = needed(key);
     if (!v) return {};
-    if (yyjson_is_num(v)) return {yyjson_get_num(v), yyjson_get_num(v)};
+    if (yyjson_is_num(v)) {
+        const double at = yyjson_get_num(v);
+        if (writes(key)) nbt::Writer(*out_).put_double(key, at);
+        return {at, at};
+    }
     Range out;
     within(key, [&](Record& its) {
         for (const auto& [name, end] : {std::pair{"min", &out.min}, std::pair{"max", &out.max}})
-            if (yyjson_val* const at = its.json(name); at && !yyjson_is_num(at))
-                its.no("Not a number: " + shown(at));
-            else if (at)
-                *end = yyjson_get_num(at);
+            if (its.has(name)) *end = its.real(name);
         if (out.min > out.max) its.no("Swapped bounds in range: " + shown(v));
     });
     return out;
@@ -110,24 +160,34 @@ Record::Range Record::range(std::string_view key) {
 bool Record::flag(std::string_view key) {
     yyjson_val* const v = needed(key);
     if (v && !yyjson_is_bool(v)) no("Not a boolean: " + shown(v));
+    if (writes(key)) nbt::Writer(*out_).put_byte(key, yyjson_get_bool(v));
     return good_ && yyjson_get_bool(v);
 }
-bool Record::flag_or(std::string_view key, bool otherwise) { return has(key) ? flag(key) : otherwise; }
+bool Record::flag_or(std::string_view key, bool otherwise) {
+    return has(key) ? unless(key, otherwise, [&] { return flag(key); }) : otherwise;
+}
+bool Record::flag_always(std::string_view key, bool otherwise) {
+    if (has(key)) return flag(key);
+    if (writes(key)) nbt::Writer(*out_).put_byte(key, otherwise);
+    return otherwise;
+}
 
 std::string Record::text(std::string_view key) {
     yyjson_val* const v = needed(key);
     if (v && !yyjson_is_str(v)) no("Not a string: " + shown(v));
+    if (writes(key)) nbt::Writer(*out_).put_string(key, text_of(v));
     return good_ ? std::string(text_of(v)) : std::string();
 }
 std::string Record::text_or(std::string_view key, std::string_view otherwise) {
-    return has(key) ? text(key) : std::string(otherwise);
+    return has(key) ? unless(key, std::string(otherwise), [&] { return text(key); }) : std::string(otherwise);
 }
 
 std::vector<u8> Record::shown_text(std::string_view key) {
     yyjson_val* const v = needed(key);
     base::ByteBuf out;
-    if (v && text::transcode(tag(key), out) != text::Result::kOk)
+    if (v && text::transcode(tag_of(key), out) != text::Result::kOk)
         no("Not a text component: " + shown(v) + " (" + std::string(key) + ")");
+    say(key, {out.data, out.len});
     return good_ ? std::vector<u8>(out.data, out.data + out.len) : std::vector<u8>();
 }
 std::vector<u8> Record::shown_text_or_none(std::string_view key) { return has(key) ? shown_text(key) : std::vector<u8>(); }
@@ -142,10 +202,11 @@ bool Record::is_record(yyjson_val* value) { return yyjson_is_obj(value); }
 std::string Record::id(std::string_view key) {
     std::string full;
     if (yyjson_val* const v = needed(key); v && !is_id(v, full)) no("Not a valid resource location: " + shown(v));
+    if (writes(key)) nbt::Writer(*out_).put_string(key, full);
     return full;
 }
 std::string Record::id_or(std::string_view key, std::string_view otherwise) {
-    return has(key) ? id(key) : std::string(otherwise);
+    return has(key) ? unless(key, std::string(otherwise), [&] { return id(key); }) : std::string(otherwise);
 }
 
 u32 Record::one_of(std::string_view key, std::span<const std::string_view> names) {
@@ -156,7 +217,7 @@ u32 Record::one_of(std::string_view key, std::span<const std::string_view> names
     return 0;
 }
 u32 Record::one_of_or(std::string_view key, std::span<const std::string_view> names, u32 otherwise) {
-    return has(key) ? one_of(key, names) : otherwise;
+    return has(key) ? unless(key, otherwise, [&] { return one_of(key, names); }) : otherwise;
 }
 
 u32 Record::entry_of(yyjson_val* value, std::string_view registry) {
@@ -168,20 +229,29 @@ u32 Record::entry_of(yyjson_val* value, std::string_view registry) {
 }
 u32 Record::entry(std::string_view key, std::string_view registry) {
     yyjson_val* const v = needed(key);
-    return v ? entry_of(v, registry) : Numbers::kNone;
+    if (!v) return Numbers::kNone;
+    const u32 number = entry_of(v, registry);
+    if (std::string full; is_id(v, full) && writes(key)) nbt::Writer(*out_).put_string(key, full);
+    return number;
 }
 u32 Record::entry_or(std::string_view key, std::string_view registry, u32 otherwise) {
-    return has(key) ? entry(key, registry) : otherwise;
+    return has(key) ? unless(key, otherwise, [&] { return entry(key, registry); }) : otherwise;
 }
 
 Record::Sound Record::sound(std::string_view key) {
     Sound out;
-    out.number = holder(key, "sound_event", [&](Record& its) {
-        out.name = its.id("sound_id");
-        yyjson_val* const range = its.json("range");  // (lenientOptionalFieldOf: what is no number is none)
-        if (yyjson_is_num(range)) out.range = static_cast<float>(yyjson_get_num(range));
-    });
+    out.number = holder(key, "sound_event", [&](Record& its) { written_sound(its, out); });
     return out;
+}
+Record::Sound Record::sound_of(const Both& at) {
+    Sound out;
+    out.number = holder_of(at, "sound_event", [&](Record& its) { written_sound(its, out); });
+    return out;
+}
+void Record::written_sound(Record& its, Sound& out) {
+    out.name = its.id("sound_id");
+    const Both range = its.look("range");  // (lenientOptionalFieldOf: what is no number is none)
+    if (yyjson_is_num(range.json)) out.range = its.number("range");
 }
 
 std::vector<u32> Record::entries(std::string_view key, std::string_view registry) {
@@ -191,11 +261,19 @@ std::vector<u32> Record::entries(std::string_view key, std::string_view registry
     if (yyjson_is_arr(v)) {
         usize i, n;
         yyjson_val* one;
+        std::vector<std::string> names;
         yyjson_arr_foreach(v, i, n, one) {
             const u32 number = entry_of(one, registry);
             if (!good_) return {};
             out.push_back(number);
+            if (std::string full; out_ && is_id(one, full)) names.push_back(std::move(full));
         }
+        // (ExtraCodecs.compactListCodec: a list of one is that one.)
+        if (!writes(key)) return out;
+        nbt::Writer w(*out_);
+        if (names.size() == 1) return w.put_string(key, names[0]), out;
+        w.begin_list(key, names.empty() ? nbt::kEnd : nbt::kString, static_cast<u32>(names.size()));
+        for (const std::string& name : names) w.put_string(name);
         return out;
     }
     if (std::string_view name = text_of(v); yyjson_is_str(v) && name.starts_with('#')) {
@@ -204,16 +282,25 @@ std::vector<u32> Record::entries(std::string_view key, std::string_view registry
         const std::string of = "minecraft:" + std::string(registry), full = std::string(id.ns) + ":" + std::string(id.path);
         const proto::Tags::Tag* const tag = r_.tags().find(of, full);
         if (!tag) return no("Missing tag: '" + full + "' in '" + of + "'"), out;
+        if (writes(key)) nbt::Writer(*out_).put_string(key, "#" + full);
         return tag->members;
     }
     out.push_back(entry_of(v, registry));
+    if (std::string full; is_id(v, full) && writes(key)) nbt::Writer(*out_).put_string(key, full);
     return good_ ? out : std::vector<u32>();
 }
 std::vector<u32> Record::entries_or_none(std::string_view key, std::string_view registry) {
-    return has(key) ? entries(key, registry) : std::vector<u32>();
+    // (HolderSet.direct() is what it is where it is not there: a list of none is not written.)
+    if (yyjson_val* const v = field(key); !v || (yyjson_is_arr(v) && yyjson_arr_size(v) == 0)) return {};
+    return entries(key, registry);
 }
 
 std::vector<Record::Both> Record::elements(std::string_view key) {
+    std::vector<Both> out = list(key);
+    as_it_stands(key);
+    return out;
+}
+std::vector<Record::Both> Record::list(std::string_view key) {
     std::vector<Both> out;
     yyjson_val* const v = needed(key);
     if (!v) return out;
@@ -221,12 +308,27 @@ std::vector<Record::Both> Record::elements(std::string_view key) {
     // (The tag of the same list: an element that is no compound where others are lies in one there, under "" - nbt::Tag undoes
     // that as it is walked.)
     std::vector<nbt::Tag> tags;
-    if (const nbt::Tag list = tag(key))
-        for (const nbt::Tag one : list.elements()) tags.push_back(one);
+    if (const nbt::Tag its = tag_of(key))
+        for (const nbt::Tag one : its.elements()) tags.push_back(one);
     usize i, n, at = 0;
     yyjson_val* one;
     // (A null is in no tag's list: to_tag passes over it, and so does this.)
     yyjson_arr_foreach(v, i, n, one) out.push_back({one, yyjson_is_null(one) || at >= tags.size() ? nbt::Tag{} : tags[at++]});
+    return out;
+}
+
+std::vector<std::pair<std::string_view, Record::Both>> Record::members(std::string_view key) {
+    std::vector<std::pair<std::string_view, Both>> out;
+    yyjson_val* const v = needed(key);
+    if (!v) return out;
+    if (!yyjson_is_obj(v)) return no("Not a JSON object: " + shown(v)), out;
+    const nbt::Tag map = tag(key);
+    usize i, n;
+    yyjson_val *name, *value;
+    yyjson_obj_foreach(v, i, n, name, value) {
+        const std::string_view called = text_of(name);
+        out.push_back({called, {value, map.type == nbt::kCompound ? map.get(called) : nbt::Tag{}}});
+    }
     return out;
 }
 

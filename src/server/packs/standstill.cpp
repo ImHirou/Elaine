@@ -3,23 +3,46 @@
 
 #include <bit>
 
+#include "proto/live.hpp"
+
 namespace server {
 
-Standstill while_all_stand(FloorEnd& floor, u32 others, u32 hangs, base::Workers* workers, bool in_a_line, void (*change)(void*),
-                           void* with) {
-    const auto any = [&](bool (FloorEnd::*of)(u32) const) {
+Standstill::Standstill(FloorEnd& floor, u32 others, base::Workers* workers, u64 span_ns) : floor_(floor) {
+    const auto one_left = [&] {
         for (u32 left = others; left != 0; left &= left - 1)
-            if ((floor.*of)(static_cast<u32>(std::countr_zero(left)))) return true;
+            if (floor.has_left(static_cast<u32>(std::countr_zero(left)))) return true;
         return false;
     };
-    if (any(&FloorEnd::has_left)) return Standstill::kStops;
-    // (One that leaves as it is asked is not among those that stand.)
-    if (floor.reach_all(others, hangs) != others) return any(&FloorEnd::has_left) ? Standstill::kStops : Standstill::kNotNow;
-    if (!in_a_line && any(&FloorEnd::stands_in_a_run)) return Standstill::kInALine;
-    if (workers && !workers->stand(FloorEnd::kPatienceNs)) return Standstill::kNotNow;
-    change(with);
-    if (workers) workers->go_on();
-    return Standstill::kDone;
+    const u64 until = base::now_ns() + span_ns;
+    if (one_left()) return;
+    missing = floor.have_all_stand_by(others, until);
+    if (missing != 0) {  // (nobody stands any more)
+        came = one_left() ? kStops : kLate;
+        return;
+    }
+    const u64 now = base::now_ns();
+    if (workers && !workers->stand(now < until ? until - now : 0)) {
+        floor.let_all_go_on();
+        came = kAtIt;
+        return;
+    }
+    workers_ = workers;
+    came = kAll;
+}
+
+Standstill::~Standstill() {
+    if (came != kAll) return;
+    if (workers_) workers_->go_on();
+    floor_.let_all_go_on();
+}
+
+void packs::InForce::put(std::shared_ptr<const base::LiveRows> rows) {
+    if (!changes(rows)) return;
+    if (rows)
+        for ([[maybe_unused]] const base::LivePatch& p : rows->patches()) DCHECK(!proto::gen::read_by_the_hub(p.at));
+    tables_.undo();
+    rows_ = std::move(rows);  // (whoever has the library before still holds what these were)
+    if (rows_) tables_.apply(rows_->patches());
 }
 
 }  // namespace server

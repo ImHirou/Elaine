@@ -11,13 +11,18 @@
 #include <string>
 #include <vector>
 
+#include "base/live.hpp"
+#include "entity/variant_choice.hpp"
 #include "nbt/nbt.hpp"
+#include "proto/registries.hpp"
 #include "server/mobs/spawning.hpp"
+#include "world/block.hpp"
 #include "world/chunk_io.hpp"
 #include "world/gen_chunk.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/locate.hpp"
 #include "worldgen/spawn_boxes.hpp"
+#include "worldgen/structure.hpp"
 
 #include PROTO_GEN_SPAWNING_HPP
 
@@ -349,6 +354,126 @@ TEST(SpawnBoxesOf, AHutAreWhereItWasPut) {
     std::vector<world::StructureBox> found;
     ASSERT_TRUE(gen.find_structure_boxes(out.chunk, found));
     EXPECT_EQ(found, std::vector<world::StructureBox>{box});
+}
+
+namespace {
+
+// All that a data pack may ask for is asked for, for as long as this is there (structures_asked).
+struct AllAsked {
+    base::LiveRows rows;
+    base::LiveTables tables;
+    AllAsked() {
+        rows.point(structures_asked, std::make_shared<const std::vector<u64>>((structure_count() + 63) / 64, ~u64{0}));
+        tables.apply(rows.patches());
+    }
+};
+// The four by four chunks about the nearest start, the four in their middle decorated: that start's chunk is made[5].
+struct Made {
+    NoiseGenerator gen;
+    Search::Claim at;
+    std::vector<std::unique_ptr<world::GenChunk>> chunks;
+    world::GenChunk* area[16];
+
+    explicit Made(std::string_view name) : gen(20261123, u64{1} << find_structure(name)), at(nearest(gen, name)) {
+        const i32 x0 = at.cx - 1, z0 = at.cz - 1;
+        const Squares squares(gen, x0, z0);
+        for (i32 i = 0; i < 16; ++i) {
+            chunks.push_back(std::make_unique<world::GenChunk>());
+            gen.make_base(x0 + (i & 3), z0 + (i >> 2), squares.around, *chunks.back());
+            area[i] = chunks.back().get();
+        }
+        gen.decorate(area, x0, z0, 1, squares.around);
+    }
+};
+std::string shown(const std::vector<world::StructureBox>& boxes) {
+    std::string out;
+    for (const world::StructureBox& b : boxes)
+        out += "[" + std::to_string(b.x & 15) + ".." + std::to_string(b.x >> 4) + ", " + std::to_string(b.y0) + ".." +
+               std::to_string(b.y1) + ", " + std::to_string(b.z & 15) + ".." + std::to_string(b.z >> 4) + "]";
+    return out;
+}
+struct Stands {
+    std::string_view structure, block;  // what it is made of ends its name so, and nothing over it does
+};
+
+}  // namespace
+
+// Every piece that finds its ground as it is placed takes its box there: where the blocks are that it is made of, and not where
+// it was planned. (In the jar: ScatteredFeaturePiece, TemplateStructurePiece.postProcess, BuriedTreasurePiece.)
+class GroundBoxes : public testing::TestWithParam<Stands> {};
+TEST_P(GroundBoxes, AreWhereThePieceStands) {
+    const AllAsked asked;
+    Made made(GetParam().structure);
+    const u32 structure = find_structure(GetParam().structure);
+    // (The highest of these blocks: a cellar and a way down go below the box, in vanilla too.)
+    u32 boxes = 0, top = 0, in = 0, top_at = 0;
+    for (const u32 i : {5u, 6u, 9u, 10u}) {
+        const world::GenChunk& c = *made.area[i];
+        for (const world::StructureBox& b : c.structure_boxes) boxes += b.structure() == structure && !b.whole();
+        for (u32 at = 0; at < c.sections_count * 4096u; ++at) {
+            const world::Section& s = c.sections[at >> 12];
+            const u16 state = s.uniform() ? s.single : s.get(at & 4095);
+            if (at >> 8 > top && world::block_name(world::block_of(state)).ends_with(GetParam().block))
+                top = at >> 8, top_at = at & 255, in = i;
+        }
+    }
+    ASSERT_NE(top, 0u);
+    const world::GenChunk& c = *made.area[in];
+    const i32 y = static_cast<i32>(top) - 64;
+    EXPECT_TRUE(std::ranges::any_of(
+        c.structure_boxes,
+        [&](const world::StructureBox& b) { return b.structure() == structure && b.contains(top_at & 15, y, top_at >> 4); }))
+        << (top_at & 15) << ", " << y << ", " << (top_at >> 4) << " of a chunk whose boxes are " << shown(c.structure_boxes);
+    EXPECT_GT(boxes, 0u);
+}
+INSTANTIATE_TEST_SUITE_P(OfEveryPieceThatFindsItsGround, GroundBoxes,
+                         testing::Values(Stands{"desert_pyramid", "minecraft:orange_terracotta"},
+                                         Stands{"jungle_pyramid", "minecraft:cobblestone_stairs"},
+                                         Stands{"igloo", "minecraft:snow_block"}, Stands{"shipwreck", "minecraft:chest"},
+                                         Stands{"ocean_ruin_cold", "bricks"}, Stands{"buried_treasure", "minecraft:chest"}),
+                         [](const auto& of) { return std::string(of.param.structure); });
+
+// A chunk that is there already, and knows of none: of a piece that has gone to its ground nobody can say where that was, and so
+// the chunk has no box of it rather than one where it was planned.
+TEST(SpawnBoxesOf, AChunkThatIsThereHasNoneOfWhatNobodyKnows) {
+    const AllAsked asked;
+    const auto chunk = std::make_unique<world::Chunk>();
+    chunk->sections_count = 24;
+    for (const std::string_view name : {"igloo", "buried_treasure", "desert_pyramid"}) {
+        NoiseGenerator gen(20261123, u64{1} << find_structure(name));
+        const Search::Claim at = nearest(gen, name);
+        chunk->x = at.cx, chunk->z = at.cz;
+        std::vector<world::StructureBox> boxes;
+        ASSERT_TRUE(gen.find_structure_boxes(*chunk, boxes));
+        EXPECT_TRUE(boxes.empty()) << name;
+    }
+}
+
+// A mob that a structure is placed with asks in which structure it stands (StructureCheck), where a data pack has it asked: of a
+// piece that has just found its ground, too - the cat of a hut.
+TEST(SpawnBoxesOf, AMobOfAStructureIsInIt) {
+    for (const bool hut : {true, false}) {
+        auto choice = std::make_shared<entity::VariantChoice>();
+        choice->structure_words = (structure_count() + 63) / 64;
+        choice->structures.resize(choice->structure_words);
+        const u32 asks = find_structure(hut ? "swamp_hut" : "igloo");
+        choice->structures[asks >> 6] = u64{1} << (asks & 63);
+        using Selector = entity::VariantChoice::Selector;
+        choice->selectors = {{2, 3, Selector::kStructure, 0, 0.0, 0.0}, {1, 4, Selector::kAlways, 0, 0.0, 0.0}};
+        base::LiveRows rows;
+        rows.point(entity::variant_choice[entity::kCatVariants], std::shared_ptr<const entity::VariantChoice>(choice));
+        base::LiveTables tables;
+        tables.apply(rows.patches());
+        const Made made("swamp_hut");
+        const std::vector<u8>& all = made.area[5]->entities;
+        std::string variant;
+        for (usize at = 0; at < all.size(); at += 4 + load_le<u32>(all.data() + at)) {
+            nbt::Doc doc;
+            ASSERT_EQ(doc.parse({all.data() + at + 4, load_le<u32>(all.data() + at)}), nbt::Error::kNone);
+            if (doc.root().get("id").str() == "minecraft:cat") variant = doc.root().get("variant").str();
+        }
+        EXPECT_EQ(variant, proto::reg::cat_variant::kNames[hut ? 3 : 4]);
+    }
 }
 
 // What a box says that another of its kind says too is kept once, whichever comes first; and a box goes no further than its
