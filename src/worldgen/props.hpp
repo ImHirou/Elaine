@@ -22,7 +22,7 @@ ALWAYS_INLINE bool has(u32 state, Prop p) { return ft::kPropStride[static_cast<u
 
 // getValue, of a state that has the property. (Of one that has not vanilla throws; here it is the property's first value. A tag
 // of a data pack's may say of any block that it is a speleothem: whoever goes by a tag asks `has` ahead of it.)
-inline u32 get(u32 state, Prop p) {
+ALWAYS_INLINE u32 get(u32 state, Prop p) {
     const u32 block = world::block_of(state);
     const u32 stride = ft::kPropStride[static_cast<u32>(p)][block];
     if (UNLIKELY(stride == 0)) return 0;
@@ -39,8 +39,12 @@ inline u16 with(u32 state, Prop p, u32 value) {
     return static_cast<u16>(state + (value - now) * stride);
 }
 
-// A property of true and false.
-inline bool flag(u32 state, Prop p) { return has(state, p) && get(state, p) == 0; }
+// A property of true and false: whether the state has it, and it is true.
+ALWAYS_INLINE bool flag(u32 state, Prop p) {
+    const u32 block = world::block_of(state);
+    const u32 stride = ft::kPropStride[static_cast<u32>(p)][block];
+    return stride != 0 && (state - world::block_info(block).first_state) / stride % 2 == 0;
+}
 inline u16 with_flag(u32 state, Prop p, bool on) { return with(state, p, on ? 0 : 1); }
 
 // Direction.Axis of a direction, as BlockStateProperties.AXIS counts it (x, y, z).

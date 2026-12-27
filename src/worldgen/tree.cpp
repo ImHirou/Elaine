@@ -475,7 +475,7 @@ struct TreeBuilder {
     // tryPlaceLeaf: where a tree may grow and no leaf was put by hand, the foliage's block - with the water that is there.
     bool try_place_leaf(Pos p) {
         const u16 there = block(p);
-        if (prop::has(there, Prop::kPersistent) && prop::flag(there, Prop::kPersistent)) return false;
+        if (prop::flag(there, Prop::kPersistent)) return false;
         if (!in_state_set(ft::kSetTreeGrowsThrough, there)) return false;
         u16 state = d.state_of(ft::kProviders[tree->foliage_provider], random, p);
         if (prop::has(state, Prop::kWaterlogged))
