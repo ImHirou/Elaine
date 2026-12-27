@@ -88,7 +88,7 @@ struct Span {
     __m256 least, most;
 };
 // A number further from nothing than this is not worked with here: a product of two such has no end.
-constexpr float kFar = 1e30f, kWild = 1e29f;
+constexpr float kFar = 1e30f, kWild = 1e29f, kTiny = 1e-30f;
 constexpr float kEndless = std::numeric_limits<float>::infinity();
 ALWAYS_INLINE Span anything() { return {all(-kFar), all(kFar)}; }
 // (A bound without an end would make the next product no number, where it is nought times that.)
@@ -189,9 +189,12 @@ ALWAYS_INLINE Span span_of(const Op op, float f0, float f1, const Span& a, const
             const Span second = op == Op::kLerp ? c : op == Op::kLerpConstFirst ? b : f;
             const Span way = product(a, {_mm256_sub_ps(second.least, first.most), _mm256_sub_ps(second.most, first.least)});
             const Span beyond{_mm256_add_ps(first.least, way.least), _mm256_add_ps(first.most, way.most)};
+            // (At one it is the other as it stands: `beyond` has lost the last places of the smaller of the two.)
             const __m256 between = _mm256_and_ps(_mm256_cmp_ps(a.least, _mm256_setzero_ps(), _CMP_GE_OQ),
                                                  _mm256_cmp_ps(a.most, all(1.0f), _CMP_LE_OQ));
-            const Span some = with_room(chosen(beyond, either(first, second), between));
+            const __m256 at_one =
+                _mm256_and_ps(_mm256_cmp_ps(a.least, all(1.0f), _CMP_LE_OQ), _mm256_cmp_ps(a.most, all(1.0f), _CMP_GE_OQ));
+            const Span some = with_room(chosen(chosen(beyond, either(beyond, second), at_one), either(first, second), between));
             return chosen(chosen(some, first, is_only(a, 0.0f)), second, is_only(a, 1.0f));
         }
         default: return anything();
@@ -330,17 +333,23 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     least_.resize(nodes), most_.resize(nodes);
     tame_.resize(nodes), noisy_.resize(nodes), bent_.resize(nodes);
     step_of_.assign(nodes, kNone), flat_of_.assign(nodes, kNone);
-    height_of_.assign(nodes, 0), floors_.resize(nodes);
+    height_of_.assign(nodes, 0), floors_.resize(nodes), walk_.resize(nodes);
     for (u32 i = 0; i < nodes; ++i) {
         const Node& n = wg::kNodes[i];
         const Bound& its = bounds[i];
-        const bool wild = its.nan || !(its.least >= -kWild && its.most <= kWild);
+        // (Nor is a number next to nothing worked with, whose last place is no small part of it.)
+        const float size = std::max(std::fabs(its.least), std::fabs(its.most));
+        const bool wild = its.nan || !(size <= kWild) || (size < kTiny && size != 0.0f);
         least_[i] = wild ? -kEndless : its.least, most_[i] = wild ? kEndless : its.most;
         // (A node stands behind those it reads.)
-        bool tame = true, noisy = n.op == Op::kNoise || !at_corners(n.op), bent = false;
+        const bool own =
+            n.op == Op::kMin || n.op == Op::kMax || std::fabs(n.f0) < kWild;  // (of those two it is a figure of vanilla's)
+        bool tame = own, noisy = n.op == Op::kNoise || !at_corners(n.op), bent = false;
         i64 floors = n.op == Op::kInterpolated ? n.i1 : 1;
+        u64 walk = 1;
         each_part(program, i, [&](u32 part) {
             if (part >= i) return;
+            walk += walk_[part];
             tame &= least_[part] != -kEndless;
             noisy |= noisy_[part];
             bent |= bent_[part];
@@ -349,6 +358,7 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
         tame_[i] = tame, noisy_[i] = noisy && !is_flat(n) && !is_height(n);
         bent_[i] = bent || (n.op == Op::kContextBound && n.i0 == wg::kContextBeardifier);
         floors_[i] = static_cast<i32>(floors);
+        walk_[i] = is_flat(n) || is_height(n) ? 1 : static_cast<u32>(std::min(walk, u64{1} << 30));
     }
 
     // The cells: of the size that most of the interpolated functions have, of those that a cell here can be of.
@@ -432,7 +442,7 @@ u16 CellPlans::step_of(u32 node) {
         layers.push_back(static_cast<u16>(node));
         return leaf(Leaf::kFlat, node, static_cast<u32>(layers.size() - 1));
     }
-    if (is_height(n)) {
+    if (is_height(n) && !bent_[node]) {
         const u32 table = height_table(node, height_, 1);
         for (const bool most : {false, true})
             for (i32 cell = 0; cell < cells; ++cell) {
@@ -445,9 +455,11 @@ u16 CellPlans::step_of(u32 node) {
         std::vector<bool> seen(std::size(wg::kNodes));
         find_flats(n.a, seen);
         input.push_back(static_cast<u16>(node));
+        looks_.push_back(64 + 4 * static_cast<u32>(std::count(seen.begin(), seen.end(), true)));
         return leaf(Leaf::kInput, node, static_cast<u32>(input.size() - 1));
     }
-    if (!at_corners(n.op) || n.op == Op::kNoise) {
+    // (A slice through what structures add is of the height alone, and of the chunk.)
+    if (!at_corners(n.op) || n.op == Op::kNoise || is_height(n)) {
         if (!rests_on_floors(floors_[node])) return why = "its cells lie across one another", kNone;
         sampled.push_back({static_cast<u16>(node), floors_[node]});
         return leaf(Leaf::kSampled, node, static_cast<u32>(sampled.size() - 1));
@@ -548,6 +560,11 @@ CornerGrid::Batch CornerGrid::batch(i32 chunk_x, i32 chunk_z, u32* places) const
              stride_, nullptr}};
 }
 
+void CornerGrid::forget(u32 input) {
+    looks_ = plans_->looks(input);
+    for (std::vector<u64>& have : remembered_) have.clear();
+}
+
 void CornerGrid::want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need) {
     // A noise is computed for eight corners at a time, so eight are what is asked for.
     const u64 whole = low_bits(corners_);
@@ -557,7 +574,7 @@ void CornerGrid::want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need) {
     u64 any = 0;
     for (i32 c = 0; c < b.columns; ++c) any |= missing[c] = whole_vectors(need[c]) & whole & ~have_[input][places[c]];
     if (any == 0) return;
-    for (std::vector<u64>& have : remembered_) have.clear();
+    forget(input);
     const Scratch::Mark mark = scratch_.mark();
     float* got = scratch_.take(static_cast<u32>(b.columns) * stride_);
     eval(wg::kNodes[plans_->input[input]].a, missing, got, b);
@@ -576,7 +593,7 @@ void CornerGrid::want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need) {
 void CornerGrid::limits(u32 input, i32 chunk_x, i32 chunk_z, const u64* need, float* least, float* most) {
     u32 places[kMostAround * kMostAround];
     Batch b = batch(chunk_x, chunk_z, places);
-    for (std::vector<u64>& have : remembered_) have.clear();
+    forget(input);
     const Scratch::Mark mark = scratch_.mark();
     limit(wg::kNodes[plans_->input[input]].a, need, least, most, b);
     scratch_.release(mark);
@@ -857,6 +874,12 @@ void CornerGrid::limit(u32 node, const u64* need, float* least, float* most, Bat
         });
     };
     const auto wide = [&](u32 of) { return Span{all(plans_->least(of)), all(plans_->most(of))}; };
+    // What a choice goes by is looked into ahead of being worked out, and so is what the choices within it go by: hundreds of
+    // them, each within the next, would come to the square of that. Where it has been enough of it, what it can be anywhere has
+    // to do.
+    const u32 looks = plans_->noisy(node) ? 1 : plans_->walk(node);
+    if (UNLIKELY(looks > looks_)) return each([&](usize) { return wide(node); });
+    looks_ -= looks;
     if (!plans_->noisy(node)) {
         eval(node, need, least, b);
         // (Which may be no number: then it may be anything.)

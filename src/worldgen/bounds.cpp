@@ -31,10 +31,11 @@ constexpr double kMostOfPerlin = 1.04, kMostOfSmeared = 1.54;
 constexpr double kMostScale = 1e270;
 
 Bound joined(const Bound& a, const Bound& b) { return {std::min(a.least, b.least), std::max(a.most, b.most), a.nan || b.nan}; }
-// For what is several operations on the way, each of which rounds.
+// For what is several operations on the way, each of which rounds: by a part of the number, or next to nothing by the least there
+// is.
 Bound with_room(const Bound& a) {
     if (a.endless()) return {-kEndless, kEndless, a.nan};
-    const float room = (std::fabs(a.least) + std::fabs(a.most)) * 1e-5f;
+    const float size = std::fabs(a.least) + std::fabs(a.most), room = size == 0.0f ? 0.0f : size * 1e-5f + 1e-43f;
     return {a.least - room, a.most + room, a.nan};
 }
 Bound sum(const Bound& a, const Bound& b) {
@@ -70,13 +71,15 @@ Bound monotonic(const Bound& a, F&& f) {
     return {std::min(x, y), std::max(x, y), a.nan};
 }
 // `alpha` from the one to the other: between them where it is between nothing and one - and the one or the other, where it is
-// known to be that -, else as far beyond as it says.
+// known to be that -, else as far beyond as it says. (At one it is the other as it stands, and not what is reckoned there, which
+// has lost the last places of the smaller of the two.)
 Bound mixed(const Bound& alpha, const Bound& first, const Bound& second) {
     if (alpha.least == 0.0f && alpha.most == 0.0f && !alpha.nan) return first;
     if (alpha.least == 1.0f && alpha.most == 1.0f && !alpha.nan) return second;
     const Bound across = sum(second, turned(first));
     Bound its = sum(first, product(alpha, across));
     if (alpha.least >= 0.0f && alpha.most <= 1.0f && !its.nan) its = joined(first, second);
+    if (alpha.may_be(1.0f)) its = joined(its, second);
     return with_room(its);
 }
 
@@ -189,8 +192,12 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
         case Op::kLerpConstFirst: return mixed(a, f0, b);
         case Op::kLerpConstSecond: return mixed(a, b, f0);
         case Op::kInterpolated: {
+            // (Up a cell a step is added a block, and rounds each time, the same way for as long as it likes: a cell as high as
+            // the world has thousands of them. And what lies between two corners may run over where neither does.)
             Bound its = with_room(a);
-            its.nan |= a.endless();
+            const float up = static_cast<float>(std::min(n.i1, 4096)) * (std::fabs(a.least) + std::fabs(a.most)) * 1.2e-7f;
+            if (a.least != a.most) its.least -= up, its.most += up;
+            its.nan |= its.endless();
             return its;
         }
         case Op::kCache:
@@ -229,6 +236,11 @@ Bound Bounds::of_curve(u32 row, const Node& n) const {
     for (u32 i = 0; i < curve.points; ++i) {
         const Bound here = value(i);
         const float slope = points[i].derivative, location = points[i].location;
+        // (Reckoned in numbers of twice the length: which says nothing of what runs over on the way.)
+        constexpr float kSteep = 1e30f;
+        if (!(std::fabs(slope) < kSteep && std::fabs(location) < kSteep / std::max(1.0f, std::fabs(slope))) ||
+            !(std::fabs(here.least) < kSteep && std::fabs(here.most) < kSteep))
+            return kAnything;
         const auto line = [&](float to) {
             const Bound way{slope * (to - location), slope * (to - location), false};
             its = joined(its, sum(here, way));
@@ -332,25 +344,76 @@ void Bounds::work_out() {
             }
             default: all_.push_back(bound_of(n, of(n.a), of(n.b), of(n.c)));
         }
-        same_[i] = find_same(i);
-        steady_[i] = find_steady(i);
+    }
+    find_beyond();
+    for (u32 i = 0; i < count; ++i) same_[i] = find_same(i), steady_[i] = find_steady(i);
+}
+
+// A cache knows the last single place it was asked about by a number of 64 bits, of which the height has twelve and either way 26
+// (BlockPos.asLong): asked at y 4096 it says what it has for y 0. No block of a world lies so far out; a slice may, and a search
+// for a surface from above. A cache under one of those is nobody's to count on, whoever else asks it.
+void Bounds::find_beyond() {
+    const u32 count = static_cast<u32>(program_.nodes.size());
+    beyond_.assign(count, false);
+    constexpr i32 kFar = 1 << 25, kLow = -2048, kHigh = 2047;
+    const auto along = [](i32 at) { return at >= -kFar && at < kFar; };
+    const auto up = [](i32 at) { return at >= kLow && at <= kHigh; };
+    std::vector<u32> open;
+    for (u32 i = 0; i < count; ++i) {
+        const Node& n = program_.nodes[i];
+        bool within = true;
+        switch (n.op) {
+            case Op::kSliceX:
+            case Op::kSliceZ: within = along(n.i0); break;
+            case Op::kSliceXz: within = along(n.i0) && along(n.i1); break;
+            case Op::kSliceY: within = up(n.i0); break;
+            case Op::kFindTopSurface:
+                within = up(n.i0) && all_[n.b].plain() && all_[n.b].most <= static_cast<float>(kHigh);
+                break;
+            // (Whose corners lie as far beyond a place as it is large.)
+            case Op::kInterpolated: within = n.i0 <= 1 << 20 && n.i1 <= 1024; break;
+            default: break;
+        }
+        if (!within) open.push_back(n.a);
+    }
+    while (!open.empty()) {
+        const u32 node = open.back();
+        open.pop_back();
+        if (beyond_[node]) continue;
+        beyond_[node] = true;
+        each_part(program_, node, [&](u32 part) { open.push_back(part); });
     }
 }
 
 u8 Bounds::find_steady(u32 node) const {
-    constexpr u8 kVolume = 1, kValue = 2;
     const Node& n = program_.nodes[node];
-    u8 steady = kVolume | kValue;
+    u8 steady = kVolume | kValue | kAlone;
     each_part(program_, node, [&](u32 part) { steady &= steady_[part]; });
+    // (A quick way may give a nought its other sign. That is no matter, but where something is divided by it.)
+    const auto divides = [&](u32 by) { return !all_[by].may_be(0.0f) && !all_[by].nan; };
     switch (n.op) {
-        case Op::kCache: return static_cast<u8>((steady & kVolume) | (same_[n.a] ? kValue : 0));
+        case Op::kReciprocal:
+        case Op::kConstDiv: return divides(n.a) ? steady : 0;
+        case Op::kDiv: return divides(n.b) ? steady : 0;
+        case Op::kPow: return divides(n.a) || (all_[n.b].least >= 0.0f && !all_[n.b].nan) ? steady : 0;
+        case Op::kPowConstExponent: return divides(n.a) || n.d0 >= 0.0 ? steady : 0;
+        case Op::kCache:
+            if (beyond_[node]) return 0;
+            return static_cast<u8>((steady & (kVolume | kAlone)) | (same_[n.a] ? kValue | kAlone : 0));
         case Op::kInterpolated:
             // (Where a volume ends on a corner the cell behind it is not looked at, whose corners would else have come in with a
             // weight of nought: the same, but where one of them is no number or has no end.)
-            if (!all_[n.a].plain()) return 0;
-            return steady_[n.a] == (kVolume | kValue) ? steady : steady & kVolume;  // (a value: of the corners)
+            if (!all_[n.a].plain() || !all_[node].plain()) return 0;
+            return (steady_[n.a] & (kVolume | kValue)) == (kVolume | kValue) ? steady
+                                                                             : steady & kVolume;  // (a value: of the corners)
         case Op::kFindTopSurface:  // (which goes down a column by value, over a volume too)
-            return static_cast<u8>((steady_[n.a] & kValue ? steady_[n.b] & kVolume : 0) | (steady & kValue));
+            return static_cast<u8>((steady_[n.a] & kValue ? steady_[n.b] & kVolume : 0) |
+                                   (steady & kValue ? kValue | kAlone : 0));
+        case Op::kSliceX:
+        case Op::kSliceY:
+        case Op::kSliceZ:
+        case Op::kSliceXz:  // (another block than the one that is asked about)
+            return static_cast<u8>((steady & (kVolume | kValue)) | (steady & kValue ? kAlone : 0));
         default: return steady;
     }
 }
@@ -421,8 +484,8 @@ bool Bounds::find_same(u32 node) const {
         case Op::kSliceY:
         case Op::kSliceZ:
         case Op::kSliceXz:
-        case Op::kBlendDensity:
-        case Op::kCache: return a();
+        case Op::kBlendDensity: return a();
+        case Op::kCache: return a() && !beyond_[node];
     }
     return false;
 }

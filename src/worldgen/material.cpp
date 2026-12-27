@@ -32,6 +32,12 @@ bool has_fluid(u16 state) { return world::flags_of(state) & world::state::kHasFl
 // MaterialSystem.isStone: what the surface is built on and of - neither air nor a fluid.
 bool is_stone(u16 state) { return !is_air(state) && !has_fluid(state); }
 bool is_water(u16 state) { return world::block_of(state) == world::block_of(kWater); }
+// Whether the terrain's own block can give way to it and nobody has to be told: both of the heightmaps count it, and nothing of
+// it flows.
+bool like_stone(u16 state) {
+    constexpr u8 kBoth = wg::kWorldSurfaceWg | wg::kOceanFloorWg;
+    return is_stone(state) && (wg::kHeightmaps[state] & kBoth) == kBoth;
+}
 
 // Mth.map: where `value` lies between two numbers, taken between two others.
 double map(double value, double from_min, double from_max, double to_min, double to_max) {
@@ -116,7 +122,8 @@ struct Rule {
     i32 ceiling = 0, floor = 0;
     bool ceiling_by_depth = false, floor_by_depth = false;
     // Nothing but gradients of height and ore veins: what the depths are made by, in bulk (Depths). And nothing but those and
-    // noises: what can be asked of a block of the depths without the column over it.
+    // noises: what can be asked of a block of the depths without the column over it. (Either way of blocks that are as good as
+    // the stone they are laid in, for whoever lays them there looks no further.)
     bool plain = true, placed = true;
     // A noise it asks for at the block itself (one of them), by its place in Rules::noises; ~0u: none.
     u32 block_noise = ~0u;
@@ -262,13 +269,20 @@ struct Rules {
             if (rules[i].steps == made.steps) return static_cast<u16>(i);
         for (const Step& s : made.steps) {
             const bool gradient = s.op == Step::Op::kIf && s.condition == ConditionOp::kVerticalGradient && !s.inverted &&
-                                  s.otherwise == 2 && (&s)[1].op == Step::Op::kBlock && !is_air((&s)[1].what) &&
-                                  !has_fluid((&s)[1].what);
+                                  s.otherwise == 2 && (&s)[1].op == Step::Op::kBlock && like_stone((&s)[1].what);
             const bool of_gradient = s.op == Step::Op::kBlock && &s != made.steps.data() && (&s)[-1].op == Step::Op::kIf;
-            made.plain &= gradient || of_gradient || s.op == Step::Op::kOreVein || s.op == Step::Op::kEnd;
-            made.placed &= s.op == Step::Op::kIf
-                               ? s.condition == ConditionOp::kVerticalGradient || s.condition == ConditionOp::kNoiseThreshold
-                               : s.op != Step::Op::kBlock || (!is_air(s.what) && !has_fluid(s.what));
+            const bool vein = s.op == Step::Op::kOreVein && like_stone(wg::kOreVeins[s.what].ore) &&
+                              like_stone(wg::kOreVeins[s.what].raw_ore) && like_stone(wg::kOreVeins[s.what].filler);
+            made.plain &= gradient || of_gradient || vein || s.op == Step::Op::kEnd;
+            switch (s.op) {
+                case Step::Op::kIf:
+                    made.placed &= s.condition == ConditionOp::kVerticalGradient || s.condition == ConditionOp::kNoiseThreshold;
+                    break;
+                case Step::Op::kBlock: made.placed &= like_stone(s.what); break;
+                case Step::Op::kOreVein: made.placed &= vein; break;
+                case Step::Op::kBands:
+                case Step::Op::kEnd: break;
+            }
             if (s.op == Step::Op::kIf && s.condition == ConditionOp::kNoiseThreshold && s.flag)
                 made.block_noise = static_cast<u32>(s.i2);
             if (s.op == Step::Op::kIf && s.condition == ConditionOp::kStoneDepth) {
@@ -968,8 +982,11 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     // whether there are others. (A preset has veins or a level the surface is built down to: the overworld, which has both.)
     const bool has_veins = !world.cells().veins.empty();
     i32 plain = -1;
-    // (Nor where a pillar may reach under the noise, to a bottom of the world that lies deeper.)
-    bool others = false, in_bulk = rules.levelled && has_veins && !(pillars && min_y < chunk.volume().min_y);
+    // (Nor where a pillar may reach under the noise, to a bottom of the world that lies deeper, or stand over the top of it: the
+    // veins of the depths are the noise's cells.)
+    const i32 noise_top = chunk.volume().min_y + chunk.volume().size_y;
+    bool others = false,
+         in_bulk = rules.levelled && has_veins && !(pillars && (min_y < chunk.volume().min_y || noise_top <= terrain.max_y()));
     if (in_bulk) {
         grid.present.each([&](u32 biome) {
             const u16 rule = rules.under[biome];

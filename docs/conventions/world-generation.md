@@ -26,7 +26,7 @@ bulk (`material.cpp`), ores by rows - and each of these has the plain way it sta
 ways ask in an order of their own and leave out what cannot matter, which is right of functions that say the same whoever asks them (`Bounds::steady`), of terrain that is stone, sea and air, and of numbers that are not beyond
 all measure - as the jar's worlds are, and nearly all that packs make. Any other is made as vanilla makes it, question by question: `fill_from_every_density`, `build_surface_by_blocks`, an aquifer a chunk. **A `NoiseWorld(seed, preset, true)` is a world's plain
 twin**, and `tests/unit/worldgen_twins.hpp` holds a chunk of the one to that of the other, step by step: of the jar's worlds, of our pack's, and of worlds that nobody wrote (`tests/unit/packs/generation_random_test.cpp`, functions and rules drawn at
-random: `GENERATION_WORLDS=2000` whenever a quick way is changed).
+random: `GENERATION_WORLDS=2000` whenever a quick way is changed), and of those in which a quick way was wrong once (`generation_edges_test.cpp`).
 What holds there: a value is computed by vanilla's operations in vanilla's order or not at all; what is left out is left out by a
 bound that is proved in the comment above it (a noise's most, an interval through operations that keep the order of numbers), never by
 "it is always so", nor by a figure of vanilla's own (the `f0` of a min or a max is six deviations of a noise, and a noise can go beyond it);

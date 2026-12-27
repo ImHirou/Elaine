@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Worlds at the edge of what the quick ways may leave out: each of them once came out with another block than vanilla's, or
+// never. They are made the quick ways and the plain one, which have to come to the same - or they are said to be none for the
+// quick ways.
+#include "../worldgen_twins.hpp"
+#include "generation_worlds.hpp"
+
+#include <chrono>
+#include <cstdio>
+
+using namespace generation_worlds;
+
+namespace {
+
+std::string number(double v) {
+    char text[40];
+    std::snprintf(text, sizeof text, "%.17g", v);
+    return text;
+}
+std::string noise(const std::string& name, double xz = 1, double y = 1) {
+    return R"({"type":"noise","noise":")" + name + R"(","xz_scale":)" + number(xz) + R"(,"y_scale":)" + number(y) + "}";
+}
+std::string of_two(const char* type, const std::string& left, const std::string& right) {
+    return std::string(R"({"type":")") + type + R"(","left":)" + left + R"(,"right":)" + right + "}";
+}
+std::string of_one(const char* type, const std::string& input) {
+    return std::string(R"({"type":")") + type + R"(","input":)" + input + "}";
+}
+std::string clamped(const std::string& input, const char* min, const char* max) {
+    return R"({"type":"clamp","input":)" + input + R"(,"min":)" + min + R"(,"max":)" + max + "}";
+}
+std::string cells(const std::string& input, i32 xz = 4, i32 y = 8) {
+    return R"({"type":"interpolated","cell_size_xz":)" + std::to_string(xz) + R"(,"cell_size_y":)" + std::to_string(y) +
+           R"(,"input":)" + input + "}";
+}
+std::string choice(const std::string& input, const std::string& from, const std::string& to, const std::string& within,
+                   const std::string& without) {
+    return R"({"type":"range_choice","input":)" + input + R"(,"min_inclusive":)" + from + R"(,"max_exclusive":)" + to +
+           R"(,"when_in_range":)" + within + R"(,"when_out_of_range":)" + without + "}";
+}
+std::string slice(const char* axis, i32 at, const std::string& input) {
+    return std::string(R"({"type":"slice","axis":")") + axis + R"(","coordinate":)" + std::to_string(at) + R"(,"input":)" +
+           input + "}";
+}
+std::string slope(i32 from, i32 to, double at_from, double at_to, const char* axis = "y") {
+    return std::string(R"({"type":"gradient","axis":")") + axis + R"(","from_coordinate":)" + std::to_string(from) +
+           R"(,"to_coordinate":)" + std::to_string(to) + R"(,"from_value":)" + number(at_from) + R"(,"to_value":)" +
+           number(at_to) + "}";
+}
+const std::string kBeard = R"({"type":"beardifier"})", kStone = R"({"type":"block","result_state":"stone"})";
+
+struct Settings {
+    std::string density = "-1", level = "0", aquifers, rule = kStone, noise = R"({"min_y":-64,"height":384})";
+    std::string source = kOverworldsBiomes;
+    i32 sea = 63;
+
+    std::string json() const {
+        return R"({"settings":{"noise":)" + noise + R"(,"default_block":"stone","default_fluid":"water","noise_router":{)" +
+               R"("temperature":0,"vegetation":0,"continents":0,"erosion":0,"depth":0,"ridges":0,"chunk_surface_level":)" +
+               level + R"(,"final_density":)" + density + R"(},"material_rule":)" + rule + R"(,"spawn_target":[],"sea_level":)" +
+               std::to_string(sea) + R"(,"disable_mob_generation":false,"legacy_random_source":false)" +
+               (aquifers.empty() ? "" : R"(,"aquifers":)" + aquifers) + R"(},"biome_source":)" + source + "}";
+    }
+};
+std::string aquifers(const std::string& barrier, const std::string& floodedness, const std::string& spread,
+                     const std::string& level) {
+    return R"({"barrier":)" + barrier + R"(,"fluid_level_floodedness":)" + floodedness + R"(,"fluid_level_spread":)" + spread +
+           R"(,"lava":0,"exclusion":-1,"surface_level":)" + level + "}";
+}
+std::string vein(const std::string& filler, const std::string& density = cells(noise("ore_veininess"))) {
+    return R"({"type":"ore_vein","density":)" + density + R"(,"richness":0.5,"filler_gap":)" + noise("ore_gap") +
+           R"(,"ore_block":"iron_ore","raw_ore_block":"raw_iron_block","filler_block":")" + filler + R"(","raw_ore_chance":0.1})";
+}
+std::string in_turn(std::initializer_list<std::string> rules) {
+    std::string all;
+    for (const std::string& rule : rules) all += (all.empty() ? "" : ",") + rule;
+    return R"({"type":"sequence","sequence":[)" + all + "]}";
+}
+std::string where(const std::string& condition, const std::string& block) {
+    return R"({"type":"condition","if_true":)" + condition + R"(,"then_run":{"type":"block","result_state":")" + block + "\"}}";
+}
+const std::string kOverTheLevel = R"({"type":"above_preliminary_surface"})";
+std::string below(i32 from, i32 to) {
+    return R"({"type":"vertical_gradient","random_name":"x:g","true_at_and_below":{"absolute":)" + std::to_string(from) +
+           R"(},"false_at_and_above":{"absolute":)" + std::to_string(to) + "}}";
+}
+
+struct Edge {
+    const char* what;
+    Settings its = {};
+    bool quick = true;  // it may go the quick ways, and comes to the same; else it is said not to
+    bool bent = false;  // with structures about
+    u32 chunks = 4;
+    i32 reach = 1000;
+};
+
+struct GenerationEdges : PackNumbers {
+    void hold(const std::vector<Edge>& edges, i32 min_y = -64, i32 height = 384) {
+        Worlds worlds(*this, {});
+        std::vector<u32> presets;
+        for (const Edge& e : edges) {
+            std::string why;
+            presets.push_back(worlds.add(e.its.json(), min_y, height, why));
+            ASSERT_NE(presets.back(), ~0u) << e.what << ": " << why;
+        }
+        worlds.put();
+        for (usize i = 0; i < edges.size(); ++i) {
+            const Edge& e = edges[i];
+            SCOPED_TRACE(e.what);
+            const worldgen::NoiseWorld world(77, presets[i]), as_vanilla(77, presets[i], true);
+            EXPECT_EQ(world.quick(), e.quick) << world.not_quick();
+            if (!world.quick()) continue;
+            worldgen_twins::Twins twins(world, as_vanilla);
+            std::mt19937 random(9);
+            for (u32 k = 0; k < e.chunks && !HasFailure(); ++k) {
+                const i32 cx = worldgen_twins::between(random, -e.reach, e.reach),
+                          cz = worldgen_twins::between(random, -e.reach, e.reach);
+                twins.expect_same_chunk(random, cx, cz, e.bent);
+                if (HasFailure()) ADD_FAILURE() << "in chunk " << cx << ", " << cz;
+            }
+        }
+    }
+};
+
+}  // namespace
+
+// Under any sea that lies lower than -54 there is lava up to there: what is over the sea and over the ground may hold some.
+TEST_F(GenerationEdges, LavaMayStandOverTheSea) {
+    std::vector<Edge> edges;
+    for (const i32 sea : {-60, -62, -64}) {
+        Edge e{"a sea under -54"};
+        e.its.sea = sea, e.its.level = "-90",
+        e.its.aquifers = aquifers("0", noise("aquifer_fluid_level_floodedness"), "0", "-90");
+        e.chunks = 8;
+        edges.push_back(e);
+    }
+    hold(edges);
+}
+
+// What is laid in the depths in bulk is laid without a look at what it is: of blocks that are no stone nobody lays it so.
+TEST_F(GenerationEdges, AVeinMayBeOfAnything) {
+    std::vector<Edge> edges;
+    for (const char* const filler : {"air", "water", "lava", "tuff"}) {
+        Edge e{filler};
+        e.its.density = cells(of_two("add", noise("cave_cheese"), slope(-64, 100, 1.0, -0.5))), e.its.level = "90";
+        e.its.rule = in_turn({where(kOverTheLevel, "dirt"), where(below(0, 30), "deepslate"), vein(filler)});
+        edges.push_back(e);
+    }
+    // (A cobweb is no floor of the ocean: of a column that is all depths the one heightmap has another height.)
+    for (const bool by_vein : {true, false}) {
+        Edge e{by_vein ? "a vein of cobwebs" : "a gradient of cobwebs"};
+        e.its.density = cells(of_two("add", noise("cave_cheese"), slope(-64, 100, 1.0, -0.5))), e.its.level = "200";
+        e.its.rule = in_turn({where(kOverTheLevel, "dirt"), where(below(0, 120), by_vein ? "deepslate" : "cobweb"),
+                              vein(by_vein ? "cobweb" : "tuff")});
+        edges.push_back(e);
+    }
+    hold(edges);
+}
+
+// A pillar of the eroded badlands stands over the top of the noise, where that ends under the world's: its veins are no cells.
+TEST_F(GenerationEdges, APillarMayStandOverTheNoise) {
+    std::vector<Edge> edges;
+    for (const i32 top : {48, 96}) {
+        Edge e{"pillars"};
+        e.its.noise = R"({"min_y":-64,"height":)" + std::to_string(top + 64) + "}";
+        e.its.source = R"({"type":"fixed","biome":"eroded_badlands"})";
+        e.its.density = cells(of_two("add", noise("cave_cheese"), slope(-64, top + 20, 1.0, -0.8))), e.its.level = "120";
+        e.its.rule = in_turn({where(kOverTheLevel, "terracotta"), vein("tuff")});
+        e.chunks = 24;
+        edges.push_back(e);
+    }
+    hold(edges);
+}
+
+// ...and its blocks are in none of the volumes that the veins were asked for: each is asked about by itself, and what a cache has
+// of it then is what somebody else asked that cache for.
+TEST_F(GenerationEdges, AVeinOfAPillarIsAskedAboutByItself) {
+    put("one", {"x/worldgen/density_function/held.json=" + of_one("cache", cells(noise("ore_veininess")))});
+    Worlds worlds(*this, {"one"});
+    Settings its;
+    its.source = R"({"type":"fixed","biome":"eroded_badlands"})";
+    its.level = "60", its.rule = in_turn({where(kOverTheLevel, "terracotta"), vein("tuff", R"("x:held")")});
+    std::string why;
+    const std::string ground = cells(of_two("add", noise("cave_cheese"), slope(-64, 60, 1.0, -0.8)));
+    its.density = ground;
+    const u32 by_itself = worlds.add(its.json(), -64, 384, why);
+    its.density = of_two("add", ground, of_two("mul", "0.001", R"("x:held")"));
+    const u32 with_the_ground = worlds.add(its.json(), -64, 384, why);
+    ASSERT_NE(with_the_ground, ~0u) << why;
+    worlds.put();
+    EXPECT_EQ(worldgen::NoiseWorld(7, by_itself).not_quick(), "");
+    EXPECT_FALSE(worldgen::NoiseWorld(7, with_the_ground).quick());
+}
+
+// What structures add is a chunk's: no table of the world's heights has it, and no water that chunks share goes by it.
+TEST_F(GenerationEdges, WhatStructuresAddIsAChunksOwn) {
+    const std::string ground = cells(of_two("add", noise("cave_cheese"), slope(-64, 100, 0.3, -0.5)));
+    Edge column{"a column of what they add"};
+    column.its.density = of_two("add", ground, slice("x", 5, slice("z", 5, kBeard)));
+    column.bent = true, column.reach = 0, column.chunks = 8;
+    std::vector<Edge> edges{column};
+    for (u32 which = 0; which < 4; ++which) {
+        Edge e{"aquifers by what they add", {}, false, true};
+        const std::string bent = of_two("mul", "20", kBeard);
+        e.its.density = ground, e.its.level = "90";
+        e.its.aquifers =
+            aquifers(which == 0 ? bent : "0", which == 1 ? bent : "0", which == 2 ? bent : "0", which == 3 ? bent : "90");
+        edges.push_back(e);
+    }
+    hold(edges);
+}
+
+// Numbers that the rules of what a function can come to had wrong.
+TEST_F(GenerationEdges, WhatRoundsIsLeftRoom) {
+    std::vector<Edge> edges;
+    // From one on a lerp is reckoned from the first of the two, and at one it is the other as it stands.
+    Edge lerp{"a lerp from one on"};
+    lerp.its.density = of_two("add", "-0.02",
+                              R"({"type":"lerp","alpha":)" + slope(0, 384, 1, 1.00001) + R"(,"first":1000000,"second":)" +
+                                  of_two("add", "0.03", cells(of_two("mul", "0.001", noise("cave_cheese")))) + "}");
+    edges.push_back(lerp);
+    // A nought by a nought, in a product that vanilla made of the division.
+    for (const char* const by : {"0", "1e-39"}) {
+        Edge e{"divided by next to nothing"};
+        e.its.density = of_two("div", of_two("max", cells(noise("cave_cheese")), "0"), by);
+        edges.push_back(e);
+    }
+    // Numbers of which the least step is no small part.
+    for (const char* const tiny : {"1e-44", "3e-44", "2e-43", "1e-38"}) {
+        Edge e{"next to nothing"};
+        e.its.density = choice(cells(of_two("mul", tiny, clamped(noise("cave_cheese"), "0", "1"))), "0", "1", "1", "-1");
+        edges.push_back(e);
+    }
+    // A curve so steep that it runs over between two of its points, and two corners so far apart.
+    for (const char* const steep : {"2e38", "-3e38", "1e39"}) {
+        Edge e{"steep", {}, false};
+        e.its.density =
+            cells(of_two("add", "2",
+                         clamped(R"({"type":"spline","spline":{"coordinate":)" + clamped(noise("cave_cheese"), "-1", "1") +
+                                     R"(,"points":[{"location":-1,"value":0,"derivative":)" + steep +
+                                     R"(},{"location":1,"value":0.5,"derivative":0}]}})",
+                                 "-1", "1")));
+        edges.push_back(e);
+    }
+    std::string big = of_two("mul", "3", of_one("sign", noise("cave_cheese")));
+    for (i32 i = 0; i < 6; ++i) big = of_two("mul", "1000000", big);
+    Edge far{"beyond the last number between two corners", {}, false};
+    far.its.density = of_two("add", "2", clamped(cells(of_two("mul", "100", big)), "-1", "1"));
+    edges.push_back(far);
+    hold(edges);
+}
+
+// A cell from the bottom of the world to its top: every block of it rounds the same way.
+TEST_F(GenerationEdges, ACellMayBeAsHighAsTheWorld) {
+    const double rise = 384 * 1.5002 * 1.1920928955078125e-7;
+    const std::string flat = of_two("add", slope(0, 9, 0, 0, "x"), slope(0, 9, 0, 0, "z"));
+    Edge e{"one cell"};
+    e.its.noise = R"({"min_y":0,"height":384})";
+    e.its.density =
+        choice(cells(of_two("add", slope(0, 384, 1, 1 + rise), flat), 4, 384), "-1", number(1 + rise + 2.1e-5), "1", "-1");
+    e.chunks = 1;
+    hold({e}, 0, 384);
+}
+
+// Which sign a nought has is no matter, as long as nobody divides by it: such a world goes the plain way.
+TEST_F(GenerationEdges, WhatIsDividedByMayBeNought) {
+    const std::string part = clamped(cells(noise("cave_cheese")), "0", "1");
+    std::vector<Edge> edges;
+    for (const std::string& density : {of_one("reciprocal", of_two("add", of_two("mul", "-1", part), kBeard)),
+                                       of_one("reciprocal", clamped(part, "-1", "-0.0")), of_two("div", "1", part),
+                                       R"({"type":"pow","base":)" + part + R"(,"exponent":-1})"}) {
+        Edge e{"divided by what may be nought", {}, false};
+        e.its.density = density;
+        edges.push_back(e);
+    }
+    hold(edges);
+}
+
+// A cache tells the places it was asked about apart by twelve bits of their height.
+TEST_F(GenerationEdges, ACacheAskedFarOverTheWorldIsNobodysToCountOn) {
+    const std::string held = of_one("cache", of_two("mul", "3", noise("cave_cheese")));
+    Edge e{"asked at nought and at 4096", {}, false};
+    e.its.level = "250", e.its.sea = 0;
+    e.its.aquifers =
+        aquifers(of_two("mul", "3", slice("y", 4096, held)), slice("y", 0, held), noise("aquifer_fluid_level_spread"), "250");
+    hold({e});
+
+    // (And a surface that is looked for in steps of as many: over a volume as at a place.)
+    Settings steps;
+    steps.level = R"({"type":"find_top_surface","density":)" + of_one("cache", slope(0, 4096, 1, -1)) +
+                  R"(,"upper_bound":4096,"lower_bound":-64,"cell_height":4096})";
+    Worlds worlds(*this, {});
+    std::string why;
+    const u32 preset = worlds.add(steps.json(), -64, 384, why);
+    ASSERT_NE(preset, ~0u) << why;
+    worlds.put();
+    const worldgen::NoiseWorld world(7, preset);
+    worldgen::Sampler over(world.noises()), at(world.noises());
+    float levels[4];
+    over.volume(world.preset().chunk_surface_level, levels, worldgen::Volume{2, 1, 2, 0, 0, 0});
+    EXPECT_EQ(levels[0], at.value(world.preset().chunk_surface_level, 0, 0, 0));
+}
+
+// A curve asks for each of its coordinates once at a place, however many it has: over a volume it comes to the same.
+TEST_F(GenerationEdges, ACurveMayHaveManyCoordinates) {
+    for (const i32 many : {8, 9, 63, 64, 130}) {
+        SCOPED_TRACE(many);
+        std::string points;
+        for (i32 i = 0; i < many; ++i)
+            points += (i ? "," : "") + std::string(R"({"location":)") + number(-0.6 + 1.2 * i / many) +
+                      R"(,"derivative":0,"value":{"coordinate":)" + noise("cave_cheese", 1 + 0.01 * i) +
+                      R"(,"points":[{"location":-0.4,"value":)" + number(-0.01 * i) +
+                      R"(,"derivative":0},{"location":0.4,"value":)" + number(0.02 * i) + R"(,"derivative":0.5}]}})";
+        Settings its;
+        its.density = R"({"type":"spline","spline":{"coordinate":)" + noise("cave_layer") + R"(,"points":[)" + points + "]}}";
+        Worlds worlds(*this, {});
+        std::string why;
+        const u32 preset = worlds.add(its.json(), -64, 384, why);
+        ASSERT_NE(preset, ~0u) << why;
+        worlds.put();
+        const worldgen::NoiseWorld world(7, preset);
+        worldgen::Sampler over(world.noises()), at(world.noises());
+        const worldgen::Volume v{6, 6, 6, -40, -60, 90, 7, 11, 5};
+        std::vector<float> all(v.size());
+        over.volume(world.preset().final_density, all.data(), v);
+        for (i32 x = 0; x < v.size_x; ++x)
+            for (i32 y = 0; y < v.size_y; ++y)
+                for (i32 z = 0; z < v.size_z; ++z)
+                    ASSERT_EQ(all[v.index(x, y, z)], at.value(world.preset().final_density, v.min_x + x * v.step_x,
+                                                              v.min_y + y * v.step_y, v.min_z + z * v.step_z))
+                        << x << " " << y << " " << z;
+    }
+}
+
+namespace {
+
+// A chunk's ground, by the one way or the other.
+double seconds_of(const worldgen::NoiseWorld& of) {
+    const auto begin = std::chrono::steady_clock::now();
+    worldgen::Sampler sampler(of.noises());
+    const auto terrain = std::make_unique<worldgen::Terrain>();
+    terrain->begin(of, 3, 4);
+    worldgen::NoiseChunk chunk(of, sampler, 3, 4);
+    fill_from_noise(chunk, *terrain);
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+}
+
+}  // namespace
+
+// Caches one in the other, each read twice by the next: what is found once is not gone through again.
+TEST_F(GenerationEdges, AChainOfCachesIsGoneThroughOnce) {
+    Strings files{"x/worldgen/density_function/d0.json=" + noise("cave_cheese")};
+    for (i32 i = 1; i <= 24; ++i) {
+        const std::string last = "\"x:d" + std::to_string(i - 1) + "\"";
+        files.push_back("x/worldgen/density_function/d" + std::to_string(i) +
+                        ".json=" + of_one("cache", of_two("add", last, of_two("mul", "-0.5", last))));
+    }
+    put("one", files);
+    Worlds worlds(*this, {"one"});
+    Settings its;
+    its.density = cells(of_two("add", slope(-64, 200, 1, -1), "\"x:d24\""));
+    std::string why;
+    const u32 preset = worlds.add(its.json(), -64, 384, why);
+    ASSERT_NE(preset, ~0u) << why;
+    worlds.put();
+    const worldgen::NoiseWorld world(7, preset), as_vanilla(7, preset, true);
+    ASSERT_TRUE(world.quick()) << world.not_quick();
+    // (Gone through anew by each that reads it the first of these takes a minute, where the second takes a twentieth of a
+    // second.)
+    const double plain = seconds_of(as_vanilla);
+    EXPECT_LT(seconds_of(world), 20 * plain + 2);
+}
+
+// Choices one in the other, each by what the one before it comes to: they are not looked into again from each of them.
+TEST_F(GenerationEdges, ChoicesOneInTheOtherAreNotTheSquareOfThem) {
+    Strings files;
+    std::string all = slope(-64, 200, 1, -1);
+    for (i32 i = 0; i < 4; ++i) {
+        std::string last = noise("cave_cheese", 1 + i);
+        for (i32 k = 0; k < 45; ++k) {
+            for (i32 each = 0; each < 20; ++each)
+                last = choice(last, "-0.2", "0.3", noise("cave_layer", 1 + each * 0.1 + k, 1 + i), number(0.1 + each * 0.01));
+            const std::string name = "e" + std::to_string(i) + "_" + std::to_string(k);
+            files.push_back("x/worldgen/density_function/" + name + ".json=" + last);
+            last = "\"x:" + name + "\"";
+        }
+        all = of_two("add", all, cells(last));
+    }
+    put("one", files);
+    Worlds worlds(*this, {"one"});
+    Settings its;
+    its.density = all;
+    std::string why;
+    const u32 preset = worlds.add(its.json(), -64, 384, why);
+    ASSERT_NE(preset, ~0u) << why;
+    worlds.put();
+    const worldgen::NoiseWorld world(7, preset), as_vanilla(7, preset, true);
+    ASSERT_TRUE(world.quick()) << world.not_quick();
+    // (Four times nine hundred: five seconds, where the plain way takes a fifth of one.)
+    const double plain = seconds_of(as_vanilla);
+    EXPECT_LT(seconds_of(world), 10 * plain + 1);
+}

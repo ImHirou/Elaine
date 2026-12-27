@@ -405,9 +405,13 @@ TEST_F(PackNumbers, AWorldOfWhateverFunctionsIsTheSameMadeQuickly) {
 TEST_F(PackNumbers, WhateverFunctionsComeToIsWithinWhatWasSaidOfThem) {
     constexpr u32 kAtOnce = 40;
     // (Of which it was said wrong once: two places further apart than an int is wide; a right side that is no number, where over
-    // a volume the left one stays; more multiples than an int has; a surface that is looked for from below the world. And a curve
-    // within another of the same coordinate, which is none now and then.)
-    static constexpr const char* kOdd[] = {
+    // a volume the left one stays; more multiples than an int has; a surface that is looked for from below the world; what
+    // rounding does from one on, to numbers next to nothing, and to two so far apart that there is none between them; a curve
+    // that runs over on its way. And a curve within another of the same coordinate, which is none now and then.)
+    std::string vast = R"({"type":"sign","input":{"type":"noise","noise":"cave_cheese","xz_scale":1,"y_scale":1}})";
+    for (const char* const by : {"3", "100", "1000000", "1000000", "1000000", "1000000", "1000000", "1000000"})
+        vast = std::string(R"({"type":"mul","left":)") + by + R"(,"right":)" + vast + "}";
+    const std::string kOdd[] = {
         R"({"type":"gradient","axis":"y","from_coordinate":-2147483648,"to_coordinate":2147483647,"from_value":1,"to_value":-1})",
         R"({"type":"max","left":{"type":"noise","noise":"surface","xz_scale":1,"y_scale":1},"right":{"type":"sqrt","input":)"
         R"({"type":"noise","noise":"cave_entrance","xz_scale":1,"y_scale":1}}})",
@@ -417,6 +421,15 @@ TEST_F(PackNumbers, WhateverFunctionsComeToIsWithinWhatWasSaidOfThem) {
         R"({"type":"gradient","axis":"y","from_coordinate":-64,"to_coordinate":320,"from_value":0.9,"to_value":1}})",
         R"({"type":"find_top_surface","density":1,"upper_bound":{"type":"mul","left":-1000000,"right":1000000},"lower_bound":-64,)"
         R"("cell_height":2})",
+        R"({"type":"lerp","alpha":{"type":"gradient","axis":"y","from_coordinate":200,"to_coordinate":320,"from_value":1,)"
+        R"("to_value":1.00001},"first":1000000,"second":{"type":"add","left":0.02,"right":)"
+        R"({"type":"mul","left":0.001,"right":{"type":"noise","noise":"surface","xz_scale":1,"y_scale":1}}}})",
+        R"({"type":"interpolated","cell_size_xz":4,"cell_size_y":8,"input":{"type":"mul","left":7e-45,"right":{"type":"clamp",)"
+        R"("min":0,"max":1,"input":{"type":"sign","input":{"type":"noise","noise":"cave_cheese","xz_scale":0,"y_scale":9}}}}})",
+        R"({"type":"interpolated","cell_size_xz":4,"cell_size_y":8,"input":)" + vast + "}",
+        R"({"type":"spline","spline":{"coordinate":{"type":"clamp","min":-1,"max":1,)"
+        R"("input":{"type":"noise","noise":"cave_cheese","xz_scale":1,"y_scale":1}},)"
+        R"("points":[{"location":-1,"value":0,"derivative":2e38},{"location":1,"value":0.5,"derivative":0}]}})",
         R"({"type":"spline","spline":{"coordinate":"x:none","points":[{"location":-1,"value":0.5,"derivative":1},)"
         R"({"location":0,"derivative":0,"value":{"coordinate":"x:none","points":[{"location":0,"value":1,"derivative":1}]}}]}})"};
     const u32 wanted = asked_for("GENERATION_FUNCTIONS", kAtOnce), seed = asked_for("GENERATION_SEED", 1);
@@ -456,8 +469,9 @@ TEST_F(PackNumbers, WhateverFunctionsComeToIsWithinWhatWasSaidOfThem) {
             reach(reach, world.preset().final_density);
             worldgen::Sampler fresh(world.noises()), used(world.noises()), alone(world.noises(), false);
             const auto bits = [](float v) { return std::isnan(v) ? 0x7FC00000u : std::bit_cast<u32>(v == 0.0f ? 0.0f : v); };
+            const bool odd = std::ranges::find(kOdd, density) != std::end(kOdd);  // (whose places are few)
             for (const u32 node : nodes)
-                for (u32 k = 0; k < 8; ++k) {
+                for (u32 k = 0; k < (odd ? 200 : 8); ++k) {
                     const i32 far = k % 2 ? 29'999'000 : 100;
                     const worldgen::Volume v{in(1, 3),      in(1, 9),      in(1, 3),      in(-far, far), in(-64, 319),
                                              in(-far, far), 1 << in(0, 2), 1 << in(0, 3), 1 << in(0, 2)};
