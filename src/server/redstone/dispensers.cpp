@@ -470,8 +470,16 @@ void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos po
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 id = ref->data;
     if (has_loot_table(id) && !unpack_loot(id)) return;
+    // (Where a grid is held against thousands of a pack's recipes the crafters pay for it out of the dispensers' purse, and one
+    // that finds it empty clicks: Menu::looked.)
+    if (UNLIKELY(crafters_look_long_) && !dispensers_may(0)) return level_event(kEventCraftFail, pos, 0);
     u32 recipe = item::kNoRecipe;
+    const u64 before = item::recipe_steps;
     ItemStack result = item::craft(chests_[id].items, 3, 3, &menu_world_, &recipe);
+    if (const u64 steps = item::recipe_steps - before; UNLIKELY(steps >= Menu::kLongLook)) {
+        crafters_look_long_ = true;
+        dispensed_bytes_ += steps * Menu::kLookStep;
+    }
     // (Where the crafters of a dimension have made more maps of late than there are to be - MapThrottle - one is as a grid
     // that makes nothing: it clicks, and all that lies in it is there for the next time.)
     if (result.empty() || (makes_map(result) && !crafter_maps_.take(tick_, MapThrottle::kWorld)))

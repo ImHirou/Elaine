@@ -307,6 +307,70 @@ def packs_recipes_that_go_leave_a_furnace_burning(srv: Server):
 
 
 @test()
+def packs_recipes_that_go_end_a_brew(srv: Server):
+    """A brewing stand asks with every tick whether it can go on (isBrewable): a recipe that goes while it brews ends it, and what stands in it is
+    what it was; with the recipe back it begins anew."""
+    a = wet_start(srv)
+    stand = (12, -60, 10)
+    _pr_pack(srv.world, "p", {"x:brew": {"type": "brewing", "input": {"item": "honey_bottle"}, "reagent": {"item": "sand"}, "output": "brick"}})
+    _pr_read(a)
+    setblock(a, stand, "brewing_stand{Fuel:5,Items:[{Slot:0b,id:honey_bottle,count:1},{Slot:2b,id:honey_bottle,count:1},{Slot:3b,id:sand,count:2}]}")
+    step_game(a, 11)
+    assert (block_data(srv, stand, "BrewTime"), block_data(srv, stand, "Fuel")) == ("390", "4")
+    _pr_read(a, line='datapack disable "file/p"')
+    step_game(a, 1)
+    assert (block_data(srv, stand, "BrewTime"), block_data(srv, stand, "Fuel")) == ("0", "4")
+    step_game(a, 3)
+    assert (block_data(srv, stand, "BrewTime"), block_data(srv, stand, "Fuel")) == ("0", "4")
+    assert _pr_lies(srv, stand) == {0: ("honey_bottle", 1), 2: ("honey_bottle", 1), 3: ("sand", 2)}, _pr_lies(srv, stand)
+    _pr_read(a, line='datapack enable "file/p"')
+    step_game(a, 401)
+    assert _pr_lies(srv, stand) == {0: ("brick", 1), 2: ("brick", 1), 3: ("sand", 1)}, _pr_lies(srv, stand)
+    assert (block_data(srv, stand, "BrewTime"), block_data(srv, stand, "Fuel")) == ("0", "3")
+
+
+@test()
+def packs_recipes_are_what_a_loot_function_smelts_by(srv: Server):
+    """SmeltItemFunction, of a line and of a table: as many as go in times as many as the recipe makes, a stack at the most, with the components
+    that the recipe says."""
+    a = _packs_op(srv)
+    _pr_pack(srv.world, "p", {"x:melt": _pr_cooked("smelting", "dirt", {"id": "brick", "count": 3, "components": {"minecraft:repair_cost": 4}}, 10),
+                              "x:never": _pr_cooked("smelting", "stick", {"id": "diamond_sword", "count": 2}, 10)})
+    _packs_write(srv.world, "p", {"x/loot_table/t.json": json.dumps({"pools": [{"rolls": 1, "entries": [
+        {"type": "item", "name": "dirt", "modifier": [{"type": "set_count", "count": 5}, {"type": "furnace_smelt"}]}]}]})})
+    _pr_read(a)
+    for slot, item, count in ((36, "kDirt", 2), (37, "kDirt", 64), (38, "kStick", 2)):
+        give(a, slot, I[item], count)
+    settle(a)
+    run_command(a, "item modify entity @s hotbar.* {type:furnace_smelt}")
+    settle(a)
+    brick = lambda n: (I["kBrick"], n, {"kRepairCost": 4})     # noqa: E731
+    had = server_menu(a)[36:39]         # (what it laid there itself and nobody changed its client is not told)
+    assert had == [brick(6), brick(64), plain("kStick", 2)], had
+    said = run_command(a, "loot replace entity @s hotbar.4 loot x:t")["said"]
+    had = server_menu(a)[40]
+    assert had == brick(15), (had, said)
+
+
+@test()
+def packs_recipes_that_an_advancement_would_have_taught(srv: Server):
+    """One of the jar's that a filter takes away while an advancement of the jar's teaches it: the advancement is awarded, and teaches nothing."""
+    a = _packs_op(srv)
+    _pr_pack(srv.world, "p", {})
+    with open(os.path.join(srv.world, "datapacks", "p", "pack.mcmeta"), "w") as f:
+        json.dump({"pack": {"description": "p", **PACKS_META}, "filter": {"block": [{"path": "^recipe/stick\\.json$"}]}}, f)
+    _pr_read(a)
+    run_command(a, "advancement revoke @s everything")
+    run_command(a, "recipe take @s *")
+    settle(a)
+    assert _pr_give(a, "Alice", "stick") == failure(tr("recipe.notFound", "minecraft:stick"))
+    had = set(a.book)
+    assert said_one(a, "advancement grant @s only minecraft:recipes/misc/stick")["translate"] == "commands.advancement.grant.one.to.one.success"
+    settle(a)
+    assert set(a.book) == had and not _pr_makes(a, "kStick", 4), a.book
+
+
+@test()
 def packs_recipes_with_a_mistake_are_not_taken():
     """A recipe that is none fails a reload, and what there was stays; as the server starts it is left out and named, and the rest is there."""
     with _PacksWorld() as w:
