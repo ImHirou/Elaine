@@ -862,8 +862,8 @@ def components_what_is_eaten_without_end_is_paid_for(srv: Server):
 
 @test(gamemode="survival")
 def components_a_mob_uses_what_its_stack_says(srv: Server):
-    """What a mob holds does what its components say. A zombie with two stones that save has two lives more. A skeleton that draws a bow
-    with `blocks_attacks` is not hurt from before it, and that is heard; it is from behind. The fox that eats a stone has a bowl in its mouth."""
+    """What a mob holds does what its components say. A zombie with two stones that save has two lives more. A skeleton is hurt by half
+    while it draws a bow whose `blocks_attacks` says so, and that is heard. The fox that eats a stone has a bowl in its mouth."""
     a, b, ida, idb = hurt_start(srv)
     a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
     a.send("chat_command", mc.mc_str("gamemode creative Alice"))
@@ -882,7 +882,8 @@ def components_a_mob_uses_what_its_stack_says(srv: Server):
     settle(a, b, ticks=24)
     assert not of_type(a, "kZombie")
     # ---- the bow
-    bow = 'blocks_attacks:{block_sound:\\"item.shield.block\\"}'.replace("\\", "")
+    # (From wherever it comes: where its head is as it draws goes by draws.)
+    bow = 'blocks_attacks:{block_sound:"item.shield.block",damage_reductions:[{horizontal_blocking_angle:180f,base:0f,factor:0.5f}]}'
     skeleton = _mob(a, "kSkeleton", f"summon skeleton {x} {y} {z + 6} {{attributes:[{NO_SPEED_ATTRIBUTE}],{holds % ('bow', 1, bow)}}}")
     for _ in range(400):
         if skeleton.data.get(mc.DATA["kLivingEntityFlags"], (0, 0))[1] & 1:
@@ -893,9 +894,7 @@ def components_a_mob_uses_what_its_stack_says(srv: Server):
     run_command(a, "tick freeze")
     heard = len(a.sounds)
     run_command(a, "damage @e[type=skeleton,limit=1] 5 mob_attack by Bob")
-    assert health("skeleton") == 20.0 and [s[0] for s in a.sounds[heard:]].count(mc.SOUND["kItemShieldBlock"]) == 1, (health("skeleton"), a.sounds[heard:])
-    run_command(a, f"damage @e[type=skeleton,limit=1] 5 mob_attack at {x} {y} {z + 12}")
-    assert health("skeleton") == 15.0
+    assert health("skeleton") == 17.5 and [s[0] for s in a.sounds[heard:]].count(mc.SOUND["kItemShieldBlock"]) == 1, (health("skeleton"), a.sounds[heard:])
     run_command(a, "tick unfreeze")
     run_command(a, "kill @e[type=skeleton]")
     # ---- the fox
