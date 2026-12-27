@@ -187,3 +187,39 @@ def components_a_stick_mines(srv: Server):
     hears(4, a, b)
     assert mines("stone", "rules:[],default_mining_speed:1000,can_destroy_blocks_in_creative:false")[0] is False
     assert mines("stone", "rules:[]")[0] is True
+
+
+@test(gamemode="survival")
+def components_what_burns_and_what_does_not(srv: Server):
+    """`damage_resistant` of a stack's own, on the ground and on somebody. Of three stones in a fire the one that resists fire lies there
+    when the others are gone; so does a stone that a command puts in the place of one that burns; netherite that says it resists
+    nothing burns. A stick that resists explosions is left by one. And what Bob wears that resists a kind of damage is not worn by it."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 6, int(SPAWN[1]), int(SPAWN[2])
+    lies = lambda: sorted(e.data[D_ITEM][1][0] for e in of_type(a, "kItem").values())     # noqa: E731
+    run_command(a, f"setblock {x} {y - 1} {z} netherrack")
+
+    def drop_into(*stacks: tuple) -> None:
+        for i, (item, says) in enumerate(stacks):
+            run_command(a, f'summon item {x + 0.5} {y} {z + 0.5} {{Tags:["i{i}"],PickupDelay:32767,Item:{{id:"minecraft:{item}",count:1,components:{{{says}}}}}}}')
+    drop_into(("stone", ""), ("diamond", 'damage_resistant:{types:"#minecraft:is_fire"}'), ("netherite_ingot", '"!damage_resistant":{}'), ("netherite_scrap", ""),
+              ("stick", ""))
+    run_command(a, "item replace entity @e[tag=i4] contents with emerald[damage_resistant={types:[in_fire,on_fire]}]")
+    settle(a)
+    assert lies() == sorted([I["kStone"], I["kDiamond"], I["kNetheriteIngot"], I["kNetheriteScrap"], I["kEmerald"]]), lies()
+    run_command(a, f"setblock {x} {y} {z} fire")
+    settle(a, ticks=60)
+    assert lies() == sorted([I["kDiamond"], I["kNetheriteScrap"], I["kEmerald"]]), lies()
+    run_command(a, f"setblock {x} {y} {z} air")
+    run_command(a, "kill @e[type=item]")
+    drop_into(("stick", 'damage_resistant:{types:"#minecraft:is_explosion"}'), ("stone", ""))
+    settle(a)
+    run_command(a, f"summon tnt {x + 1.5} {y} {z + 0.5} {{fuse:1}}", ticks=8)
+    assert lies() == [I["kStick"]], lies()
+    # ---- on somebody
+    for says, worn in (("cactus", 0), ("fall", 1)):
+        run_command(a, f"item replace entity Bob armor.chest with stick[equippable={{slot:chest}},damage_resistant={{types:{says}}},max_stack_size=1,max_damage=50,damage=0]")
+        run_command(a, "damage Bob 2 minecraft:cactus")
+        settle(a, b, ticks=12)
+        assert b.slots[6][2].get("kDamage", 0) == worn, (says, b.slots[6])

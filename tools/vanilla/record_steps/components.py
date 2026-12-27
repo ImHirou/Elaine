@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt"}
 
 
 class Bench:
@@ -234,6 +234,55 @@ def mined(p) -> list:
     return out
 
 
+def burnt(p) -> list:
+    out: list = []
+    x, y, z = p.at(3, 0, 3)
+    p.console("clear @a")
+
+    def lies(ticks: int) -> list:
+        """What lies there after so many ticks: each by its tag."""
+        p.run(ticks)
+        return [i for i in range(8) if any("Test passed" in str(m) or "conditional.pass" in str(m) for m in p.said(p.a, f"execute if entity @e[type=item,tag=i{i}]"))]
+
+    def drop(*stacks: tuple) -> None:
+        for i, (item, says) in enumerate(stacks):
+            p.console(f'summon item {x + 0.5} {y} {z + 0.5} {{Tags:["i{i}"],PickupDelay:32767,Item:{{id:"minecraft:{item}",count:1,components:{{{says}}}}}}}')
+    fires = (("stone", ""), ("diamond", 'damage_resistant:{types:"#is_fire"}'), ("netherite_ingot", '"!damage_resistant":{}'), ("netherite_scrap", ""),
+             ("stick", 'damage_resistant:{types:"in_fire"}'), ("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("dirt", 'damage_resistant:{types:"#is_explosion"}'),
+             ("nether_star", ""))
+    for name, block in (("fire", "fire"), ("lava", "lava"), ("a campfire", "campfire"), ("a cactus", "cactus")):
+        drop(*fires)
+        p.run(1)
+        if name == "fire":
+            p.console(f"setblock {x} {y - 1} {z} netherrack")
+        p.console(f"setblock {x} {y} {z} {block}")
+        out.append((f"in {name}", {"after ten": lies(10), "after thirty": lies(20), "after eighty": lies(50)}))
+        p.console(f"setblock {x} {y} {z} air")
+        p.console("kill @e[type=item]")
+        p.run(2)
+    drop(*fires)
+    p.run(1)
+    p.console(f"summon tnt {x + 1.5} {y} {z + 0.5} {{fuse:1}}")
+    out.append(("blown up", {"left": lies(4)}))
+    p.console("kill @e[type=item]")
+    drop(("stone", ""))
+    p.run(1)
+    p.console("item replace entity @e[type=item,tag=i0] contents with stick[damage_resistant={types:'#is_fire'}]")
+    p.console(f"setblock {x} {y} {z} lava")
+    out.append(("another in its place, in lava", {"after thirty": lies(30)}))
+    p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=item]")
+    h = Bench(p)
+    for says in ("cactus", "fall", "'#is_fire'"):
+        h.hold(f"stick[equippable={{slot:chest}},damage_resistant={{types:{says}}},max_stack_size=1,max_damage=50,damage=0]", "armor.chest")
+        for kind in ("cactus", "in_fire"):
+            p.run(12)
+            out.append((f"worn, resists {says}, hurt by {kind}", h.facts(lambda k=kind: p.console(f"damage {p.b.name} 2 minecraft:{k}"), 2)))
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

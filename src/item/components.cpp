@@ -1072,6 +1072,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kUseRemainder: return t_template(in, out);  // UseRemainder.STREAM_CODEC: a template and nothing else
         case component::kEquippable: return t_equippable(in, out);
         case component::kTool: return t_tool(in, out);
+        case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);
         case component::kOminousBottleAmplifier: return t_int_range(in, out, 0, 4);  // P intRange(0, 4)
         case component::kMapId: return t_varint(in, out);                            // P INT, N VAR_INT
         case component::kUnbreakable:

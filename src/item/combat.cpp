@@ -7,15 +7,18 @@
 #include <iterator>
 
 #include "item/codec.hpp"
+#include "item/patched.hpp"
 #include "item/tool.hpp"
 #include "nbt/nbt.hpp"
 #include "proto/wire.hpp"
 
+#include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ITEMS_HPP
 
 namespace item {
 
 namespace component = proto::gen::component;
+namespace damage = proto::gen::damage;
 
 namespace {
 
@@ -153,6 +156,24 @@ const combat::Piercing* piercing_of(const ItemStack& stack) {
 const combat::Blocks* blocks_of(const ItemStack& stack) {
     const combat::Item& row = combat_row(stack);
     return row.blocks == combat::kNone || removed(stack, component::kBlocksAttacks) ? nullptr : &combat::kBlocks[row.blocks];
+}
+
+bool resists(const ItemStack& stack, u32 damage_type) {
+    if (UNLIKELY(stack.has_patch())) {
+        const Patches::Found f = patches().find(stack.patch(), component::kDamageResistant);
+        if (f.state == Patches::State::kRemoved) return false;
+        if (f.state == Patches::State::kSet) {
+            proto::Reader in(f.value);
+            return Holders(in, "minecraft:damage_type").has(damage_type);
+        }
+    }
+    // Of an item's own it is a tag, and one of two (gen.py holds every item to them).
+    constexpr u32 kEither = world::item_flag::kFireProof | world::item_flag::kExplosionProof;
+    const u32 flags = stack.empty() ? 0 : stack.info().flags & kEither;
+    if (LIKELY(flags == 0)) return false;
+    const u64 tags = damage::kTypes[damage_type].tags;
+    return ((flags & world::item_flag::kFireProof) && (tags & damage::kTagIsFire)) ||
+           ((flags & world::item_flag::kExplosionProof) && (tags & damage::kTagIsExplosion));
 }
 
 bool can_glide_with(const ItemStack& stack, u32 slot) {

@@ -1214,6 +1214,8 @@ Verdict from(u32 type, Tag t, Out& out) {
             }
             return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
         }
+        case component::kDamageResistant:  // {types: a HolderSet}
+            return t.type == nbt::kCompound ? holders_from(t.get("types"), out, find_in(reg::damage_type::names())) : kBad;
         case component::kTool: {
             const Tag rules = t.get("rules");
             if (t.type != nbt::kCompound || !rules || !rules.collection()) return kBad;
@@ -1744,6 +1746,11 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
+        case component::kDamageResistant:
+            w.begin_compound(name);
+            holders_to(in, w, "types", named_in(reg::damage_type::names()));
+            w.end_compound();
+            break;
         case component::kTool: {
             w.begin_compound(name);
             const u32 rules = in.varint();

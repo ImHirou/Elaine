@@ -17,6 +17,7 @@
 #include "server/mobs/pickup.hpp"
 #include "stack_bytes.hpp"
 
+#include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -530,6 +531,39 @@ TEST(PatchedTool, ManyToolsAreNotMistakenForEachOther) {
             EXPECT_EQ(item::mining_speed(tools[i], stone), static_cast<float>(i + 1));
             EXPECT_EQ(item::mining_speed(tools[i], dirt), static_cast<float>(i + 1000));
         }
+}
+
+// ---------------------------------------------------------------------------- damage_resistant
+
+TEST(PatchedResistance, ByATagByAListAndByNothing) {
+    namespace dmg = proto::gen::damage;
+    const Bytes tagged = vi(0) + str("minecraft:is_fire"), two = vi(3) + vi(dmg::kFall) + vi(dmg::kLava), none = vi(1);
+    for (const Bytes& b : {tagged, two, none}) expect_kept(comp::kDamageResistant, b, b);
+    EXPECT_EQ(kept(comp::kDamageResistant, vi(0) + str("minecraft:is_nothing")).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kDamageResistant, vi(2) + vi(dmg::kCount)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kDamageResistant, {}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kDamageResistant, "{types:\"#is_fire\"}"), "{types:\"#minecraft:is_fire\"}");
+    EXPECT_EQ(through(comp::kDamageResistant, "{types:[fall]}"), "{types:\"minecraft:fall\"}");
+    EXPECT_EQ(through(comp::kDamageResistant, "{types:[]}"), "{types:[]}");
+    for (const char* wrong : {"{}", "{types:hunger}", "{types:\"#is_nothing\"}", "{types:5}", "\"#is_fire\""})
+        EXPECT_EQ(through(comp::kDamageResistant, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kDamageResistant, "{types:\"#is_fire\"}"), 0x61ffe01cu);
+    EXPECT_EQ(hash_of(comp::kDamageResistant, "{types:[fall,lava]}"), 0x69d01cadu);
+
+    const auto resists = [](const ItemStack& s, std::initializer_list<u32> what) {
+        for (const u32 type :
+             {dmg::kFall, dmg::kLava, dmg::kInFire, dmg::kOnFire, dmg::kExplosion, dmg::kPlayerExplosion, dmg::kCactus})
+            EXPECT_EQ(item::resists(s, type), std::find(what.begin(), what.end(), type) != what.end()) << dmg::kTypes[type].name;
+    };
+    resists(ItemStack(it::kStone, 1), {});
+    resists(ItemStack(), {});
+    resists(ItemStack(it::kNetheriteIngot, 1), {dmg::kLava, dmg::kInFire, dmg::kOnFire});
+    resists(ItemStack(it::kNetherStar, 1), {dmg::kExplosion, dmg::kPlayerExplosion});
+    resists(stack("{id:netherite_ingot,components:{damage:1}}"), {dmg::kLava, dmg::kInFire, dmg::kOnFire});
+    resists(stack("{id:netherite_ingot,components:{\"!damage_resistant\":{}}}"), {});
+    resists(stack("{id:netherite_ingot,components:{damage_resistant:{types:[cactus,fall]}}}"), {dmg::kCactus, dmg::kFall});
+    resists(stack("{id:stone,components:{damage_resistant:{types:\"#is_explosion\"}}}"),
+            {dmg::kExplosion, dmg::kPlayerExplosion});
 }
 
 }  // namespace

@@ -1716,6 +1716,7 @@ class Game {
     // (`told`, of this and of what removes an orb, a shot, a cloud, a spawner of items: the scoreboard knows that it is no more
     // (Scores::gone) - or it is not gone for good, and is to know nothing.)
     void remove_item(u32 slot, bool told = false);
+    void set_lying(u32 slot, ItemStack stack);  // ItemEntity.setItem: another stack lies there, whatever burns it or not
     void tick_item(u32 slot, u32 row);
     void rest_item(u32 slot);
     void freeze_item(u32 slot);

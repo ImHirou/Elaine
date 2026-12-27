@@ -252,8 +252,7 @@ bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
     const u32 slot = ents_.slot[row];
     const ItemStack& stack = ents_.item[row];
     if (slot >= item_of_slot_.size() || item_of_slot_[slot] == kNone || spared_by_rule(source)) return false;
-    if (source.is(dmg::kTagIsFire) && stack.resists(world::item_flag::kFireProof)) return false;
-    if (source.is(dmg::kTagIsExplosion) && stack.resists(world::item_flag::kExplosionProof)) return false;
+    if (item::resists(stack, source.type)) return false;
     ents_.flags[row] |= flag::kSyncVelocity;  // markHurt
     wake(slot);
     game_event_of(events::kEntityDamage, row, source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause));
@@ -788,10 +787,7 @@ void Game::hurt_equipment(u32 row, const DamageSource& source, float damage, u32
         const ItemStack& worn = equipment(row, slot);
         if (worn.empty() || worn.equip_slot() == item::kNoEquipSlot || !item::wears_when_hurt(worn) || !worn.damageable())
             continue;
-        // ItemStack.canBeHurtBy: its DAMAGE_RESISTANT names no tag this damage has.
-        if ((source.is(dmg::kTagIsFire) && worn.resists(world::item_flag::kFireProof)) ||
-            (source.is(dmg::kTagIsExplosion) && worn.resists(world::item_flag::kExplosionProof)))
-            continue;
+        if (item::resists(worn, source.type)) continue;  // "itemStack.canBeHurtBy(damageSource)"
         wear(row, slot, by);
     }
 }

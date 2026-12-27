@@ -595,6 +595,14 @@ def acting_cases() -> list[tuple]:
     add("tool: a block there is not", "kTool", tool(varint(2) + varint(60000) + b"\x00\x00"))
     add("tool: a tag there is not", "kTool", tool(varint(0) + utf8("minecraft:no_such_tag") + b"\x00\x00"))
     add("tool: it mends", "kTool", tool(wears=0xFFFFFFFF))
+    # ---- damage_resistant: a set of damage types
+    add("damage resistant: a tag", "kDamageResistant", varint(0) + utf8("minecraft:is_fire"))
+    add("damage resistant: two", "kDamageResistant", varint(3) + varint(mc.DAMAGE_TYPE["minecraft:fall"]) + varint(mc.DAMAGE_TYPE["minecraft:lava"]))
+    add("damage resistant: one", "kDamageResistant", varint(2) + varint(mc.DAMAGE_TYPE["minecraft:fall"]))
+    add("damage resistant: nothing", "kDamageResistant", varint(1))
+    add("damage resistant: what netherite says anyway", "kDamageResistant", varint(0) + utf8("minecraft:is_fire"), "kNetheriteIngot")
+    add("damage resistant: a tag there is not", "kDamageResistant", varint(0) + utf8("minecraft:no_such_tag"))
+    add("damage resistant: a type there is not", "kDamageResistant", varint(2) + varint(4000))
     # ---- equippable: the slot's id, equip sound, asset, overlay, wearers, five flags, shearing sound
     put_on, snip = varint(1 + mc.SOUND["kItemArmorEquipGeneric"]), varint(1 + mc.SOUND["kItemShearsSnip"])
 
