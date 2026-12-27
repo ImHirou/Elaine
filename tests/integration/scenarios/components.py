@@ -453,6 +453,10 @@ def components_a_stick_is_held_up(srv: Server):
     assert takes(f"stick[blocks_attacks={{{half},item_damage:{{threshold:1,base:1,factor:2}},block_sound:{{sound_id:'my:clang'}},bypassed_by:magic}},{worn}]",
                  (4, "generic"), (4, "fall"), (1, "generic"), (4, "magic")) == (True, [2.0, 0.0, 0.5, 4.0], 5 + 9)
     assert [s[0] for s in a.sounds[heard:]].count("my:clang") == 3, a.sounds[heard:]
+    # What breaks by the hit keeps it off, and is not heard to: the hit is told as any other.
+    heard, told = len(a.sounds), len(a.damage_events)
+    assert takes(f"stick[blocks_attacks={{{half},item_damage:{{threshold:0,base:100,factor:0}},block_sound:{{sound_id:'my:clang'}}}},{worn}]", (4, "generic"))[1:] == ([2.0], None)
+    assert "my:clang" not in [s[0] for s in a.sounds[heard:]] and len(a.damage_events) == told + 1, a.sounds[heard:]
     assert takes(f"stick[blocks_attacks={{block_delay_seconds:10,{half}}},{worn}]", (4, "generic")) == (True, [4.0], 0)
     assert takes("shield[!blocks_attacks]", (4, "generic")) == (False, [4.0], 0)
     assert takes(f"apple[blocks_attacks={{{half}}},consumable={{consume_seconds:100}},food={{nutrition:1,saturation:1,can_always_eat:true}}]", (4, "generic")) == (True, [2.0], 0)

@@ -19,7 +19,11 @@ class Bench:
         p.console("clear @a")
         p.console(f"effect clear {p.b.name}")
         p.console(f"gamemode survival {p.b.name}")
-        p.console("gamerule natural_health_regeneration false")     # (a player heals by ticks of its own, one a loop of the server)
+        # (A player heals, and in a peaceful world is fed, by ticks of its own, one a loop of the server: so not at all, and full to begin with.)
+        p.console("gamerule natural_health_regeneration false")
+        p.console(f"effect give {p.b.name} saturation 1 20 true")
+        p.run(3)
+        p.console(f"effect clear {p.b.name}")
         p.b.send("set_carried_item", struct.pack(">h", 0))
         p.sync()
 
@@ -40,8 +44,9 @@ class Bench:
         self.p.b.send("player_action", mc.varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))
 
     def heard(self, client, since: int) -> list:
-        """What a client heard: the sound - by its name - and its source."""
-        return [[self.name_of.get(s[0], s[0]) if isinstance(s[0], int) else s[0], s[1]] for s in client.heard[since:]]
+        """What a client heard: the sound - by its name - and its source. (No footsteps: when one falls goes by how far somebody has walked ever since he came.)"""
+        heard = [[self.name_of.get(s[0], s[0]) if isinstance(s[0], int) else s[0], s[1]] for s in client.heard[since:]]
+        return [s for s in heard if not str(s[0]).endswith(".step")]
 
     def facts(self, do, ticks: int) -> dict:
         """`do`, and what came of it in so many ticks."""
@@ -61,6 +66,7 @@ class Fight(Bench):
 
     def __init__(self, p):
         super().__init__(p)
+        p.console("gamerule mob_drops false")       # (what a pig leaves is drawn, and B stands where it falls)
         self.x, self.y, self.z = p.b.pos
         self.stand()
 
@@ -188,9 +194,7 @@ def worn(p) -> list:
         h.hold(f"stick[equippable={{slot:chest,damage_on_hurt:{says}}},max_stack_size=1,max_damage=50,damage=0]", "armor.chest")
         p.console(f"effect give {b.name} instant_health 1 4")
         p.run(12)
-        facts = wears(lambda: p.console(f"damage {b.name} 9 minecraft:mob_attack"))
-        facts["A hears"] = [s for s in facts["A hears"] if not s[0].endswith(".step")]      # (thrown, it may take a step: no matter of what it wears)
-        out.append((f"hit, damage_on_hurt {says}", facts))
+        out.append((f"hit, damage_on_hurt {says}", wears(lambda: p.console(f"damage {b.name} 9 minecraft:mob_attack"))))
     h.hold("air", "armor.chest")
     for name, what in (("shift-clicked", "stone[equippable={slot:chest}] 3"), ("shift-clicked, for a pig", "stone[equippable={slot:chest,allowed_entities:pig}]")):
         h.hold(what)
@@ -684,4 +688,5 @@ def record(p) -> dict:
     parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
+    p.console("gamerule mob_drops true")
     return out
