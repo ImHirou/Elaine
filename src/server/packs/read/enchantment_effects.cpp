@@ -107,7 +107,7 @@ class EffectReader {
     static constexpr u32 kDeepest = 64;
     // Of one enchantment, all that lies in its effects together: a hit goes through them. (Of the jar's none has more than ten.)
     static constexpr u32 kMostParts = 4096;
-    static constexpr usize kMostOptions = 8192;  // bytes of one particle
+    static constexpr usize kMostOptions = 1024, kMostOfABlast = 8192;  // bytes of one particle, of all that a blast has
 
     // One more within another.
     struct Deeper {
@@ -157,7 +157,7 @@ class EffectReader {
         std::string wrong = "Unknown registry key in minecraft:particle_type: " + name;
         if (number == kNoParticle || read_particle_options(number, tag, out, wrong) != item::Verdict::kOk)
             in.no(std::string(key) + ": " + wrong);
-        // (An item with all its components is one: a blast has sixty-six of them, and is told whole to everybody near.)
+        // (An item with all its components is one, and it is told whole to everybody near.)
         if (out.wire.size() > kMostOptions) in.no(std::string(key) + ": It has more options than there is room for");
         if (!may_.keep(out.wire.size())) in.no("there is more of it than is kept");
         return std::move(out.wire);
@@ -253,6 +253,9 @@ void EffectReader::explosion(Record& in, EntityEffect& out) {
             if (one.good() && (total += weight) > INT32_MAX) one.no("Sum of weights must be <= 2147483647");
         });
     }
+    usize options = e->small_particle.size() + e->large_particle.size();
+    for (const Explosion::Cloud& c : e->clouds) options += c.particle.size();
+    if (options > kMostOfABlast) in.no("Its particles have more options than there is room for");
     e->sound = sounds_.of(in, "sound");
     if (!may_.keep(sizeof *e + e->clouds.size() * sizeof(Explosion::Cloud))) in.no("there is more of it than is kept");
     out.explosion = std::move(e);

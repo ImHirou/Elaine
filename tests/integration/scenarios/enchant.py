@@ -46,6 +46,13 @@ def _enchant_hits(a: Client, target: int) -> None:
     settle(a, ticks=4)
 
 
+def _enchant_so(a: Client, asks: str) -> bool:
+    """`/execute if ...`, answered. (What is not so is said in red: its words are within it.)"""
+    got = said_one(a, "execute if " + asks)
+    assert "translate" in got or got["extra"][0]["translate"] == "commands.execute.conditional.fail", got
+    return "translate" in got
+
+
 def _enchant_health(a: Client, selector: str = "@e[tag=it,limit=1]") -> float:
     return float(_entity_tag(a, selector, "Health").rstrip("f"))
 
@@ -184,7 +191,7 @@ def enchant_a_shot_carries_what_its_bow_says():
             action(a, 6)        # (RELEASE_USE_ITEM)
             collect(a, 24)
         shoot()
-        assert run_command(a, f"execute if block {x + 5} {y + 1} {z} gold_block")["said"][0]["translate"] == "commands.execute.conditional.pass"
+        assert _enchant_so(a, f"block {x + 5} {y + 1} {z} gold_block")
         assert "archer" in _entity_tag(a, "@s", "Tags") and "shot" in _entity_tag(a, "@e[type=arrow,limit=1]", "Tags")
         run_command(a, "kill @e[type=arrow]")
         run_command(a, f"setblock {x + 5} {y + 1} {z} air")
@@ -205,9 +212,10 @@ def enchant_what_it_does_has_an_end():
     blast = {"type": "explode", "radius": 1e9, "block_interaction": "none", "small_particle": {"type": "flame"}, "large_particle": {"type": "flame"}, "sound": "block.bell.use",
              "damage_type": "explosion", "knockback_multiplier": 1e30}
     disk = {"type": "replace_disk", "radius": 2e9, "height": -2e9, "block_state": {"type": "simple", "state": {"id": "stone"}}, "predicate": {"type": "matching_blocks", "blocks": "bedrock"}}
+    aside = {**disk, "offset": [1000, 0, 0]}        # (all of it is farther from where it stands than its radius)
     push = {"type": "apply_impulse", "direction": [1e300, 1e300, 1e9], "coordinate_scale": [1, 1, 1], "magnitude": 1e30}
     none = {"type": "exponent", "base": -1, "power": 0.5}
-    ticks = {"blasts": [blast] * 1000, "disks": [disk] * 50, "throws": [push, {"type": "summon_entity", "entity": "armor_stand"}] * 20, "calls": [{"type": "run_function", "function": "x:calls"}] * 200}
+    ticks = {"blasts": [blast] * 1000, "disks": [disk] * 50 + [aside] * 2000, "throws": [push, {"type": "summon_entity", "entity": "armor_stand"}] * 20, "calls": [{"type": "run_function", "function": "x:calls"}] * 200}
     files = {**{f"x/enchantment/{name}.json": _enchant({"tick": [{"effect": {"type": "all_of", "effects": what}}]}) for name, what in ticks.items()},
              "x/enchantment/none.json": _enchant({what: [{"effect": {"type": "set", "value": none}}] for what in ("damage_protection", "armor_effectiveness", "knockback", "item_damage")}),
              "x/function/calls.mcfunction": ["scoreboard players add n n 1"] * 3000}
@@ -348,6 +356,315 @@ def enchant_a_mob_is_itself_behind_a_blow_that_did_nothing():
         w.stop()
 
 
+def _enchant_one(which: str, effect: dict, **more) -> dict:
+    """An enchantment that has this component and no other: with it the game asks a hook of it, or nothing comes of it."""
+    return _enchant({which: [{"effect": effect, **more}]})
+
+
+def _enchant_add(value: float) -> dict:
+    return {"type": "add", "value": value}
+
+
+def _enchant_set(value: float) -> dict:
+    return {"type": "set", "value": value}
+
+
+@test()
+def enchant_what_is_at_work_goes_with_its_wearer():
+    """Boots that give health on such ground: who goes to another dimension has it no more there, for there is no such ground, and who dies has
+    none of it. A `/reload` that says the ground is another is in force with the next step."""
+    good = {"type": "entity_properties", "entity": "this", "predicate": {"stepping_on": {"block": {"blocks": "#x:good"}}}}
+    walks = {"location_changed": [{"effect": {"type": "attribute", "id": "x:strong", "attribute": "max_health", "amount": 6, "operation": "add_value"}, "requirements": good}]}
+    files = {"x/enchantment/walks.json": _enchant(walks, slots=("feet",)), "x/tags/block/good.json": {"values": ["gold_block"]}}
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+        x, y, z = (int(v) for v in SPAWN)
+        run_command(a, f"setblock {x + 1} {y - 1} {z} gold_block")
+        run_command(a, f"setblock {x + 2} {y - 1} {z} diamond_block")
+
+        def steps(*dx: int) -> list:
+            """Her health at the most, at each of these places."""
+            got = []
+            for at in dx:
+                a.send("move_player_pos", struct.pack(">dddB", x + at + 0.5, y, z + 0.5, 1))
+                settle(a, ticks=6)
+                got.append(said_one(a, "attribute @s max_health get")["with"][-1])
+            return got
+        boots = 'iron_boots[enchantments={"x:walks":1}]'
+        _enchant_holds(a, boots, "armor.feet")
+        assert steps(0, 1, 2, 1) == [20.0, 26.0, 20.0, 26.0]
+        cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 100 8.5")
+        settle(a, ticks=8)
+        assert said_one(a, "attribute @s max_health get")["with"][-1] == 20.0
+        cross_over(a, f"execute in minecraft:overworld run tp @s {x}.5 {y} {z}.5")
+        settle(a, ticks=8)
+        assert steps(0, 1) == [20.0, 26.0]
+        run_command(a, "kill @s")
+        come_back(a)
+        settle(a, ticks=8)
+        assert said_one(a, "attribute @s max_health get")["with"][-1] == 20.0
+        run_command(a, "kill @e[type=!player]")
+        _enchant_holds(a, boots, "armor.feet")
+        assert steps(0, 1) == [20.0, 26.0]
+        _ground_pack(w.path, "p", {**files, "x/tags/block/good.json": {"values": ["diamond_block"]}})
+        _ground_read(a)
+        assert steps(2, 1, 0) == [26.0, 20.0, 20.0]
+        w.stop()
+
+
+@test()
+def enchant_each_hook_of_a_hit():
+    """One component of a pack's each, and none of the others: what keeps damage off, and all of it; what a mace adds for its fall, what throws,
+    what armor is worth, how a sword wears, what is given to whoever wears it. Each beside the same without it."""
+    files = {f"x/enchantment/{which}.json": _enchant_one(which, effect) for which, effect in (
+        ("damage_protection", _enchant_add(25)), ("damage_immunity", {}), ("smash_damage_per_fallen_block", _enchant_add(3)), ("knockback", _enchant_add(3)),
+        ("armor_effectiveness", _enchant_set(0)), ("item_damage", _enchant_add(2)))}
+    files["x/enchantment/attributes.json"] = _enchant({"attributes": [{"id": "x:hard", "attribute": "armor", "amount": 3, "operation": "add_value"}]})
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+        x, y, z = SPAWN
+
+        def wears(*names: str) -> tuple:
+            """What ten points take of her in this, and what armor it is."""
+            run_command(a, "effect give @s instant_health 1 9")
+            _enchant_holds(a, _enchant_with(*names) if names else "stick", "armor.chest")
+            run_command(a, "damage @s 10 generic")
+            return 20.0 - _enchant_health(a, "@s"), said_one(a, "attribute @s armor get")["with"][-1]
+        assert [wears(), wears("damage_protection"), wears("damage_immunity"), wears("attributes")] == [(10.0, 0.0), (2.0, 0.0), (0.0, 0.0), (10.0, 3.0)]
+        run_command(a, "item replace entity @s armor.chest with air")
+
+        def hits(stack: str, armor: float = 0.0, up: float = 0.0) -> tuple:
+            """What it takes of a pig, and how far that is thrown."""
+            pig = _mob(a, "kPig", f'summon pig {x + 1.5} {y} {z} {{Tags:["it"],Health:200f,attributes:[{{id:"minecraft:max_health",base:200d}},{NO_SPEED_ATTRIBUTE},{{id:"minecraft:armor",base:{armor}d}}]}}')
+            _enchant_holds(a, stack)
+            if up:
+                for height, stands in ((up, 0), (0.5, 0)):
+                    a.send("move_player_pos", struct.pack(">dddB", x, y + height, z, stands))
+                    settle(a, ticks=1)
+            _enchant_hits(a, pig.id)
+            a.send("move_player_pos", struct.pack(">dddB", x, y, z, 1))
+            settle(a, ticks=16)
+            got = 200.0 - _enchant_health(a), float(_entity_tag(a, "@e[tag=it,limit=1]", "Pos[0]").rstrip("d")) - x - 1.5
+            run_command(a, "kill @e[tag=it]")
+            settle(a, ticks=24)
+            return got
+        plain, thrown = hits("stick"), hits(_enchant_with("knockback"))
+        assert plain[0] == thrown[0] == 1.0 and thrown[1] > plain[1] + 1.0, (plain, thrown)
+        assert hits("stick", 20.0)[0] < 0.5 and hits(_enchant_with("armor_effectiveness"), 20.0)[0] == 1.0
+        assert (hits("mace", up=2.5)[0], hits(_enchant_with("smash_damage_per_fallen_block", item="mace"), up=2.5)[0]) == (21.0, 30.0)
+        for stack, worn in (("iron_sword", 1), (_enchant_with("item_damage", item="iron_sword"), 3)):
+            hits(stack)
+            assert _entity_tag(a, "@s", 'SelectedItem.components."minecraft:damage"') == str(worn), stack
+        w.stop()
+
+
+@test()
+def enchant_each_hook_of_a_death():
+    """What somebody who kills makes of what is left: a piece that would fall once in a thousand times, and what is worth nothing. Of a player who
+    dies as well as of a mob (LivingEntity.dropExperience)."""
+    files = {"x/enchantment/drops.json": _enchant({"equipment_drops": [{"enchanted": "attacker", "effect": _enchant_set(1)}]}),
+             "x/enchantment/worth.json": _enchant_one("mob_experience", _enchant_set(20))}
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+        x, y, z = SPAWN
+
+        def kills(name: str) -> None:
+            husk = _mob(a, "kHusk", f'summon husk {x + 1.5} {y} {z} {{NoAI:1b,Health:0.1f,DeathLootTable:"minecraft:empty",equipment:{{chest:{{id:"diamond_chestplate"}}}},drop_chances:{{chest:0.0001f}}}}')
+            _enchant_holds(a, _enchant_with(name))
+            _enchant_hits(a, husk.id)
+        kills("drops")
+        assert [e.data[D_ITEM][1][0] for e in of_type(a, "kItem").values()] == [I["kDiamondChestplate"]]
+        run_command(a, "kill @e[type=!player]")
+        settle(a, ticks=24)
+
+        def points() -> int:
+            """What she has picked up."""
+            settle(a, ticks=30)
+            had = [said_one(a, f"experience query @s {what}")["with"][1] for what in ("levels", "points")]
+            for what in ("levels", "points"):
+                run_command(a, f"experience set @s 0 {what}")
+            return had[0]
+        kills("worth")
+        assert points() == 2        # (twenty points: sixteen for two levels)
+        b = w.srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        a.expect("player_info_update")
+        settle(a, b)
+        run_command(a, f"tp Bob {x + 1.5} {y} {z}")
+        run_command(a, "damage Bob 19.5 generic")
+        collect(a, 24)
+        _enchant_hits(a, b.entity_id)
+        assert points() == 2, "Bob has no level, and is worth nothing by himself"
+        w.stop()
+
+
+@test()
+def enchant_each_hook_of_a_shot():
+    """A bow that takes no arrow, one whose arrow goes through two; a crossbow that shoots three, so wide apart; one that is drawn in a quarter
+    of a second, and one that is heard as it is drawn."""
+    files = {f"x/enchantment/{which}.json": _enchant_one(which, effect) for which, effect in (
+        ("ammo_use", _enchant_set(0)), ("projectile_piercing", _enchant_add(2)), ("projectile_count", _enchant_add(2)), ("projectile_spread", _enchant_add(20)))}
+    files["x/enchantment/time.json"] = _enchant({"crossbow_charge_time": _enchant_set(0.25)})
+    files["x/enchantment/sounds.json"] = _enchant({"crossbow_charging_sounds": [{"start": "block.bell.use"}]})
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+
+        def draws(stack: str, ticks: int) -> None:
+            """Five arrows and this in her hand, and the right button for so long."""
+            for line in ("kill @e[type=arrow]", "clear @s", "give @s arrow 5"):
+                run_command(a, line)
+            run_command(a, "item replace entity @s container.0 with air")
+            run_command(a, "item replace entity @s container.9 with arrow 5")
+            _enchant_holds(a, stack)
+            a.send("use_item", varint(0) + varint(1) + struct.pack(">ff", -90.0, 0.0))
+            collect(a, ticks)
+
+        def shoots(*names: str) -> tuple:
+            draws(_enchant_with(*names, item="bow") if names else "bow", 24)
+            action(a, 6)
+            collect(a, 2)
+            (arrow,) = of_type(a, "kArrow").values()
+            return said_one(a, "execute if items entity @s container.9 arrow")["with"][0], _entity_tag(a, "@e[type=arrow,limit=1]", "PierceLevel")
+        assert [shoots(), shoots("ammo_use"), shoots("projectile_piercing")] == [(4, "0b"), (5, "0b"), (4, "2b")]
+
+        def loaded() -> int:
+            said = run_command(a, "data get entity @s SelectedItem.components.minecraft:charged_projectiles")["said"][0]
+            return shown(said["with"][-1]).count("minecraft:arrow") if said.get("translate", "").endswith("query") else 0
+        for names, arrows in ((("projectile_count",), 1), (("projectile_count", "projectile_spread"), 3)):
+            draws(_enchant_with(*names, item="crossbow"), 30)
+            action(a, 6)
+            collect(a, 2)
+            assert loaded() == 3, names
+            a.send("use_item", varint(0) + varint(2) + struct.pack(">ff", -90.0, 0.0))
+            collect(a, 2)
+            turned = {e.faced[0] for e in of_type(a, "kArrow").values()}
+            assert len(turned) == arrows, (names, turned)
+        draws("crossbow", 10)
+        assert loaded() == 0
+        draws(_enchant_with("time", item="crossbow"), 10)
+        assert loaded() == 1
+        for stack, rings in (("crossbow", False), (_enchant_with("sounds", item="crossbow"), True)):
+            a.sounds.clear()
+            draws(stack, 20)
+            assert any(s[0] == mc.SOUND["kBlockBellUse"] for s in a.sounds) == rings, (stack, a.sounds)
+        w.stop()
+
+
+@test()
+def enchant_each_hook_of_a_trident():
+    """A trident that comes back; one that takes its holder along, in water; and what is heard of one that is thrown."""
+    files = {"x/enchantment/back.json": _enchant_one("trident_return_acceleration", _enchant_add(3)),
+             "x/enchantment/spin.json": _enchant({"trident_spin_attack_strength": _enchant_add(2)}), "x/enchantment/sound.json": _enchant({"trident_sound": ["block.bell.use"]})}
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+        x, y, z = (int(v) for v in SPAWN)
+
+        def throws(*names: str) -> tuple:
+            """Whether one flies, whether she has it, and whether a bell is heard."""
+            run_command(a, "kill @e[type=trident]")
+            _enchant_holds(a, _enchant_with(*names, item="trident") if names else "trident")
+            a.sounds.clear(), a.entity_sounds.clear()
+            a.send("use_item", varint(0) + varint(1) + struct.pack(">ff", -90.0, 0.0))
+            collect(a, 14)
+            action(a, 6)
+            collect(a, 2)
+            has = _enchant_so(a, "items entity @s weapon.mainhand trident")
+            return bool(of_type(a, "kTrident")), has, any(s[0] == mc.SOUND["kBlockBellUse"] for s in a.entity_sounds + a.sounds)
+        assert [throws(), throws("sound"), throws("back")] == [(True, False, False), (True, False, True), (True, False, False)]
+        for _ in range(20):
+            collect(a, 10)
+            if not of_type(a, "kTrident"):
+                break
+        assert said_one(a, "execute if items entity @s container.* trident")["with"][0] == 1
+        run_command(a, "clear @s")
+        run_command(a, f"setblock {x} {y} {z} water")
+        assert throws("spin") == (False, True, False)
+        w.stop()
+
+
+@test()
+def enchant_each_hook_of_a_tool():
+    """What an ore is worth to who mines it, how much a point mends, and what is done as a block begins to be broken."""
+    here = {"type": "replace_block", "offset": [0, 1, 0], "block_state": {"type": "simple", "state": {"id": "gold_block"}}}
+    files = {"x/enchantment/ore.json": _enchant_one("block_experience", _enchant_set(100)), "x/enchantment/mends.json": _enchant_one("repair_with_xp", {"type": "multiply", "factor": 5}),
+             "x/enchantment/begins.json": _enchant_one("hit_block", here)}
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+        x, y, z = (int(v) for v in SPAWN)
+        for names, least, most in (((), 0, 1), (("ore",), 7, 7)):       # (three to seven points: a level at the most; a hundred are seven)
+            run_command(a, f"setblock {x + 1} {y} {z} diamond_ore")
+            _enchant_holds(a, _enchant_with(*names, item="diamond_pickaxe") if names else "diamond_pickaxe")
+            for what in (START_DESTROY, STOP_DESTROY):
+                dig(a, (x + 1, y, z), 1, what, face=4)
+                collect(a, 40)
+            assert least <= said_one(a, "experience query @s levels")["with"][1] <= most, names
+            run_command(a, "experience set @s 0 levels")
+            run_command(a, "experience set @s 0 points")
+        run_command(a, 'item replace entity @s weapon.mainhand with iron_sword[damage=100,enchantments={"x:mends":1}]')
+        run_command(a, f"summon experience_orb {x}.5 {y} {z}.5 {{Value:7}}")
+        collect(a, 12)
+        assert _entity_tag(a, "@s", 'SelectedItem.components."minecraft:damage"') == "65"
+        run_command(a, f"setblock {x + 1} {y} {z} stone")
+        _enchant_holds(a, _enchant_with("begins"))
+        dig(a, (x + 1, y, z), 3, START_DESTROY, face=4)
+        collect(a, 2)
+        assert _enchant_so(a, f"block {x + 1} {y + 1} {z} gold_block")
+        w.stop()
+
+
+@test()
+def enchant_each_hook_of_a_rod():
+    """A rod with such luck draws nothing but treasure; and one that takes half a minute off the wait is waited with for ever, for there is none
+    left to begin with (FishingHook: another is drawn with every tick, and less than nothing is no wait)."""
+    files = {"x/enchantment/luck.json": _enchant_one("fishing_luck_bonus", _enchant_add(300)), "x/enchantment/time.json": _enchant_one("fishing_time_reduction", _enchant_add(31))}
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", files)
+        a, b, _, _, (bx, by, bz), press, hook, _ = _angler(w.start(gamemode="survival"))
+        x, y, z = int(bx), int(by), int(bz)
+        said_one(a, f"fill {x + 1} {y - 4} {z - 4} {x + 9} {y - 1} {z + 4} water")
+        fish = {I[k] for k in ("kCod", "kSalmon", "kTropicalFish", "kPufferfish")}
+
+        def bites(name: str) -> bool:
+            run_command(a, "clear Bob")
+            said_one(a, "give Bob " + _enchant_with(name, item="fishing_rod"))
+            settle(a, b)
+            press(pitch=40.0)
+            return _until_by(a, lambda: hook().data.get(mc.HOOK_DATA["kBiting"], (0, False))[1], 760, 5)
+        assert bites("luck")
+        press()
+        got = [e.data[D_ITEM][1][0] for e in of_type(a, "kItem").values()]
+        assert got and not fish & set(got), got
+        run_command(a, "kill @e[type=item]")
+        assert not bites("time")
+        w.stop()
+
+
+@test()
+def enchant_a_piece_wears_once_more_and_no_further():
+    """Boots that wear where their wearer goes: put on, or worn by a step, they are another piece, which runs what they do once more - and that is
+    the end of it (LivingEntity.collectEquipmentChanges). Those that break by it take back all that they gave."""
+    files = {"x/enchantment/wears.json": _enchant({"location_changed": [{"effect": {"type": "change_item_damage", "amount": 1}}], "attributes": [{"id": "x:hard", "attribute": "armor", "amount": 3, "operation": "add_value"}]})}
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+        x, y, z = SPAWN
+        run_command(a, f'summon husk {x + 5} {y} {z} {{NoAI:1b,Tags:["it"],equipment:{{feet:{{id:"iron_boots",components:{{enchantments:{{"x:wears":1}}}}}}}}}}')
+        settle(a, ticks=10)
+        worn = _entity_tag(a, "@e[tag=it,limit=1]", 'equipment.feet.components."minecraft:damage"')
+        settle(a, ticks=60)
+        assert _entity_tag(a, "@e[tag=it,limit=1]", 'equipment.feet.components."minecraft:damage"') == worn and int(worn) <= 2, worn
+
+        def armor() -> float:
+            return said_one(a, "attribute @s armor get")["with"][-1]
+        _enchant_holds(a, 'iron_boots[damage=190,enchantments={"x:wears":1}]', "armor.feet")       # (they last for 195)
+        assert armor() == 5.0
+        for step in range(1, 6):
+            a.send("move_player_pos", struct.pack(">dddB", x + step, y, z, 1))
+            settle(a, ticks=4)
+        assert armor() == 0.0 and not _enchant_so(a, "items entity @s armor.feet *")
+        w.stop()
+
+
 @test()
 def enchant_thorns_answer_an_arrow(srv: Server):
     """Without any pack: whom an arrow hits asks its armor what it does to who has shot it (AbstractArrow.onHitEntity), as of a blade."""
@@ -386,6 +703,6 @@ def enchant_a_piece_that_keeps_where_it_is():
         run_command(a, "kill @s")
         come_back(a)
         settle(a, ticks=8)
-        lies = [said_one(a, f'execute if entity @e[type=item,nbt={{Item:{{id:"minecraft:{what}"}}}}]')["translate"].rsplit(".", 1)[1] for what in ("iron_boots", "iron_helmet")]
-        assert lies == ["pass_count", "fail"], lies
+        lies = [_enchant_so(a, f'entity @e[type=item,nbt={{Item:{{id:"minecraft:{what}"}}}}]') for what in ("iron_boots", "iron_helmet")]
+        assert lies == [True, False], lies
         w.stop()

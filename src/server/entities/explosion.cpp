@@ -186,18 +186,21 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // drawn here; then Util.shuffle. (A HashSet's order, shuffled, is a random order: so is this.)
     float strengths[world::kBlastRays];
     for (float& strength : strengths) strength = random_float();
-    world::blast_positions(world_, x, y, z, radius, strengths, blast_scratch_, blown_,
-                           kind.of_a_pack        ? (kind.immune ? world::BlastRule::kListed : world::BlastRule::kPlain)
-                           : !kind.breaks        ? world::BlastRule::kWind
-                           : kind.spares_rails   ? world::BlastRule::kSparesRails
-                           : kind.spares_portals ? world::BlastRule::kSparesPortals
-                           : kind.blue_skull     ? world::BlastRule::kBlueSkull
-                                                 : world::BlastRule::kPlain,
-                           kind.immune ? std::span<const u64>(*kind.immune) : std::span<const u64>{});
-    if (kind.spares_blocks) blown_.clear();  // (every ray ends where it begins)
-    if (kind.reached) *kind.reached = static_cast<u32>(blown_.size());
+    Blast::Walked walked;
+    blown_.clear();
+    if (LIKELY(!kind.spares_blocks))  // (else every ray ends where it begins)
+        walked.points =
+            world::blast_positions(world_, x, y, z, radius, strengths, blast_scratch_, blown_,
+                                   kind.of_a_pack        ? (kind.immune ? world::BlastRule::kListed : world::BlastRule::kPlain)
+                                   : !kind.breaks        ? world::BlastRule::kWind
+                                   : kind.spares_rails   ? world::BlastRule::kSparesRails
+                                   : kind.spares_portals ? world::BlastRule::kSparesPortals
+                                   : kind.blue_skull     ? world::BlastRule::kBlueSkull
+                                                         : world::BlastRule::kPlain,
+                                   kind.immune ? std::span<const u64>(*kind.immune) : std::span<const u64>{});
     for (usize i = blown_.size(); i > 1; --i) std::swap(blown_[i - 1], blown_[random_int(static_cast<u32>(i))]);
 
+    walked.reached = static_cast<u32>(blown_.size());
     const u64 rays_done = base::now_ns();
 
     // ---- hurtEntities: everything within twice the radius, by how much of it the centre sees.
@@ -263,6 +266,11 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         const double len = std::sqrt(ox * ox + oy * oy + oz * oz);
         if (len >= 1.0e-5) h.dir[0] = ox / len, h.dir[1] = oy / len, h.dir[2] = oz / len;  // Vec3.normalize
         h.exposure = seen_percent(x, y, z, box);
+        if (UNLIKELY(kind.walked != nullptr)) {
+            const auto lines = [](double size) { return static_cast<u64>(std::min(size, 1000.0) * 2.0) + 2; };
+            walked.sight += lines(box.max[0] - box.min[0]) * lines(box.max[1] - box.min[1]) * lines(box.max[2] - box.min[2]) *
+                            (static_cast<u64>(dist * reach) + 4);
+        }
         // "(1 - dist) * exposure * knockbackMultiplier * (1 - knockbackResistance)": a multiplier of
         // one, and what lives resists by its explosion_knockback_resistance.
         const double pow = (1.0 - dist) * static_cast<double>(h.exposure);
@@ -491,6 +499,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             continue;
         }
         if (state == world::kAir || world::is_air(state)) continue;
+        ++walked.broken;
         const world::BlockInfo& info = world::block_info_of(state);
         if (UNLIKELY(info.kind == block_kind::kCreakingHeart)) heart_blown_up(pos, state, blast);  // (before Block's)
         if (info.kind != block_kind::kTnt) {
@@ -553,9 +562,11 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     pkt.play_sound = !silent;  // "source == null || !source.isSilent()"
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, pkt);  // the same for everyone it does not push
+    walked.bytes = scratch_.len;
     for (u32 pi = 0; pi < np; ++pi) {
         const double dx = ents_.x[pi] - x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - z;
         if (dx * dx + dy * dy + dz * dz >= kExplodePacketRange2) continue;
+        ++walked.told;
         if (!knock_[pi].told) {
             out(pi).append(scratch_.data, scratch_.len);
             continue;
@@ -565,6 +576,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         own.kx = knock_[pi].v[0], own.ky = knock_[pi].v[1], own.kz = knock_[pi].v[2];
         send(pi, own);
     }
+    if (kind.walked) *kind.walked = walked;
     const u64 done = base::now_ns();
     LOG_DEBUG("explosion at (%.1f, %.1f, %.1f): %zu blocks in reach; %.3f ms (rays %.3f, entities %.3f, blocks %.3f)", x, y, z,
               blown_.size(), static_cast<double>(done - began) / 1e6, static_cast<double>(rays_done - began) / 1e6,

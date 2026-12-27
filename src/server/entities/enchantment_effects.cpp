@@ -38,13 +38,19 @@ namespace flag = entity::flag;
 namespace {
 
 constexpr i32 kWidestDisk = 64;  // (vanilla: as wide as an int; what is not loaded is no block here, and a view is no wider)
-constexpr float kStrongestBlast = 254.0f;  // (as a charged creeper's, whose radius a byte says: a sulfur cube has the same end)
+// (A TNT's is 4, a wither's 7. The rays of one of 32 take 4 ms on the ground and 7 in the open, those of 64 13 and 28, those of a
+// charged creeper's 254 50 and 90: world::blast_positions, measured 2026-12-27 on a busy machine.)
+constexpr float kStrongestBlast = 32.0f;
 
 // What the effects cost, in the units of LootWork: some fifty nanoseconds.
+constexpr i64 kAsked = 4;  // a context for one effect, beside what its condition walks
 constexpr i64 kGiven = 8, kHurt = 64, kWorn = 64, kPushed = 8, kHeard = 32, kShown = 32, kSet = 64, kSummoned = 1024, kOwed = 64;
-constexpr i64 kReached =
-    4;  // (...and a place that a blast's rays reach: known behind it, and of a wide one most of what it costs)
-constexpr i64 kBlast = 1024, kBlastPerBlock = 1200;  // (a TNT's, of radius 4: some 300 us where there are blocks to break)
+constexpr i64 kBlast = 1024;
+// ...of what a blast has walked, known behind it: a point of a ray (20 to 35 ns), a block that is broken; and how many blocks of
+// a line of sight are one (16 ns each).
+constexpr i64 kPoint = 1, kBroken = 64, kSightAUnit = 3;
+// ...of what is told: so many bytes are one, to one who hears of it, and so many for the packet itself, which is deflated.
+constexpr i64 kBytesAUnit = 16, kBytesPacked = 6, kTold = 4;
 
 }  // namespace
 
@@ -97,7 +103,7 @@ class Game::Enchants::Purse {
 
 void Game::Enchants::count(const Game& g) {
     if (LIKELY(counted == g.tick_)) return;
-    counted = g.tick_, left = kWorkOfATick, commands = std::max(1, g.max_command_sequence_length_);
+    counted = g.tick_, left = kWorkOfATick, commands = std::max<i64>(1, g.max_command_sequence_length_ / kCommandsOfATick);
 }
 
 // (What has cost more than there was is taken off what comes: so what somebody's effects do has its measure over the ticks.)
@@ -106,12 +112,12 @@ Game::Enchants::Share& Game::Enchants::share_of(const Game& g, u32 whose) {
     const entity::Handle who = whose == kNone ? 0 : g.ents_.handle(whose);
     if (slot >= shares.size()) shares.resize(std::max<usize>(slot + 1, g.ents_.slot_count() + 1));
     Share& its = shares[slot];
-    const i64 most = std::max(1, g.max_command_sequence_length_);
+    const i64 most = std::max<i64>(1, g.max_command_sequence_length_ / kCommandsOfATick);
     if (its.who != who || its.counted == ~0ull) its = {who, g.tick_, kMostSaved, most};
     if (LIKELY(its.counted == g.tick_)) return its;
     const i64 since = static_cast<i64>(std::min<u64>(g.tick_ - its.counted, 1 << 16));
     its.left = std::min(kMostSaved, its.left + kShareOfATick * since);
-    its.commands = std::min(most, its.commands + std::max<i64>(1, most / kCommandsShare) * since);
+    its.commands = std::min(most, its.commands + std::max<i64>(1, g.max_command_sequence_length_ / kCommandsShare) * since);
     its.counted = g.tick_;
     return its;
 }
@@ -141,6 +147,9 @@ struct Game::Enchants::Doing {
     double at[3];        // the position
 
     LootWork& work() const { return purse.of(of); }
+    void owe(i64 n) const {
+        if (!of.of_the_jar) purse.owe(n);
+    }
     bool may(i64 n) const { return of.of_the_jar || purse.may(n); }
     u32 row() const { return g.ents_.resolve(who); }
     bool whole() const { return part == kNone; }
@@ -453,6 +462,16 @@ BlockPos moved(BlockPos p, const i32 (&by)[3]) { return {java_add(p.x, by[0]), j
 
 }  // namespace
 
+// How many are told of what is heard this far.
+u32 Game::Enchants::near(const Game& g, const double (&at)[3], double range) {
+    u32 n = 0;
+    for (u32 pi = 0; pi < g.players_.size(); ++pi) {
+        const double x = g.ents_.x[pi] - at[0], y = g.ents_.y[pi] - at[1], z = g.ents_.z[pi] - at[2];
+        n += x * x + y * y + z * z < range * range;
+    }
+    return n;
+}
+
 void Game::Enchants::apply(Doing& d, const EntityEffect& e, bool begins) {
     using E = EntityEffect;
     Game& g = d.g;
@@ -486,7 +505,8 @@ void Game::Enchants::apply(Doing& d, const EntityEffect& e, bool begins) {
                 if (owner != kNone) g.wear(owner, d.item.at, amount);
             } else if (d.item.at == kSpun) {
                 if (owner < g.players_.size()) g.wear_weapon_item(owner, amount);
-            } else if (const u32 shot = d.item.shot ? g.ents_.resolve(d.item.shot) : kNone; shot != kNone) {
+            } else if (const u32 shot = d.item.at != kNowhere && d.item.shot ? g.ents_.resolve(d.item.shot) : kNone;
+                       shot != kNone) {
                 const u32 slot = g.ents_.slot[shot];
                 if (!g.is_shot(slot) || (d.player() != kNone && g.players_[d.player()].instabuild())) return;
                 ItemStack stack = d.item.at == kShotItem ? g.ents_.item[shot] : g.shots_[slot].weapon;
@@ -540,6 +560,7 @@ void Game::Enchants::apply(Doing& d, const EntityEffect& e, bool begins) {
             const packs::Draws draws = g.provider_draws();
             const float volume = e.volume.sample(draws), pitch = e.pitch.sample(draws);
             const u32 source = row != kNone && d.whole() ? g.sound_source(row) : u32{cb::Sound::kSourceNeutral};
+            d.owe(kTold * i64{near(g, d.at, proto::sound_range(e.sounds[at], volume))});
             g.play_sound(e.sounds[at], source, d.at[0], d.at[1], d.at[2], volume, pitch);
             return;
         }
@@ -558,10 +579,13 @@ void Game::Enchants::explode(Doing& d, const packs::Explosion& e) {
     for (u32 a = 0; a < 3; ++a) at[a] = d.at[a] + e.offset[a];  // "position.add(this.offset)"
     const float said = java_most(0.0f, e.radius.at(d.level));   // "Math.max(this.radius.calculate(level), 0.0f)"
     const float radius = said != said ? 0.0f : std::min(said, kStrongestBlast);
-    if (!within(at) || !d.may(kBlast + static_cast<i64>(static_cast<float>(kBlastPerBlock) * radius))) return;
+    if (!within(at) || !d.may(kBlast)) return;
     const u32 row = d.row();
+    // getDamageSource: null, where it hurts nobody. (Then it is a blast's own, of whoever it is attributed to: a fireball that it
+    // throws back is theirs.)
     DamageSource source;
-    if (e.damage_type != packs::Numbers::kNone) {  // getDamageSource
+    const bool hurts = e.damage_type != packs::Numbers::kNone;
+    if (hurts) {
         source.type = e.damage_type;
         if (e.attribute_to_user) {
             if (row != kNone) source.cause = source.direct = g.ents_.slot[row];
@@ -574,7 +598,7 @@ void Game::Enchants::explode(Doing& d, const packs::Explosion& e) {
     for (const packs::Explosion::Cloud& c : e.clouds) rises.push_back({0, c.scaling, c.speed, c.weight, c.particle});
     using X = packs::Explosion;
     Blast blast{thrust(e.knockback.empty() ? 1.0f : e.knockback.front().at(d.level)),
-                e.damage_type != packs::Numbers::kNone,
+                hurts,
                 e.blocks != X::kTrigger,
                 true,
                 false,
@@ -583,16 +607,21 @@ void Game::Enchants::explode(Doing& d, const packs::Explosion& e) {
                 e.sound};
     blast.of_a_pack = true;
     blast.immune = e.has_immune ? &e.immune.bits : nullptr;
-    blast.hurts_as = &source;
+    if (hurts) blast.hurts_as = &source;
+    blast.by_source = !hurts && e.attribute_to_user;
     blast.small_made = e.small_particle, blast.large_made = e.large_particle, blast.rises = rises;
     blast.fire = e.create_fire;
     // Level.ExplosionInteraction. ("this.blockInteraction != NONE": explodesBlocks, without which no ray takes a block along.)
     blast.keeps_blocks = blast.spares_blocks = e.blocks == X::kNone;
     blast.interaction = e.blocks == X::kBlock ? Blast::kBlock : e.blocks == X::kMob ? Blast::kMob : Blast::kTnt;
-    u32 reached = 0;
-    blast.reached = &reached;
+    Blast::Walked walked;
+    blast.walked = &walked;
     g.explode(at[0], at[1], at[2], radius, e.attribute_to_user && row != kNone ? g.ents_.slot[row] : kNone, &blast);
-    d.purse.owe(reached * kReached);
+    const i64 bytes = static_cast<i64>(walked.bytes);
+    // (Its fire is laid on a third of what it reached. Whom it throws is told in a packet of their own.)
+    d.owe(static_cast<i64>(walked.points) * kPoint + walked.reached * (e.create_fire ? kSet / 3 : kPoint) +
+          walked.broken * kBroken + static_cast<i64>(walked.sight) / kSightAUnit + bytes / kBytesPacked +
+          walked.told * (kTold + bytes / kBytesPacked));
 }
 
 // ReplaceBlock.apply, ReplaceDisk.apply: a block, or all that are nearer to the place than `radius`, sideways, in the layers from
@@ -621,14 +650,22 @@ void Game::Enchants::replace(Doing& d, const EntityEffect& e, bool disk) {
     const i32 dist = std::min(std::abs(std::max(wide, -kWidestDisk)), kWidestDisk);
     const double nearer = static_cast<double>(dist) * static_cast<double>(dist);
     const i32 lowest = std::max(java_add(centre.y, std::min(java_sub(high, 1), 0)), g.world_.min_y());
+    const i32 highest = std::min(centre.y, g.world_.max_y());
     for (i32 dz = -dist; dz <= dist; ++dz) {
-        for (i32 y = lowest; y <= std::min(centre.y, g.world_.max_y()); ++y) {
-            for (i32 dx = -dist; dx <= dist; ++dx) {
-                const BlockPos pos{java_add(centre.x, dx), y, java_add(centre.z, dz)};
-                const double ox = static_cast<double>(pos.x) + 0.5 - d.at[0], oz = static_cast<double>(pos.z) + 0.5 - d.at[2];
-                if (ox * ox + oz * oz >= nearer) continue;  // "pos.distToCenterSqr(x, (double) pos.getY() + 0.5, z)"
+        // "pos.distToCenterSqr(x, (double) pos.getY() + 0.5, z)": which of a row are near enough is the same in each layer, and
+        // they stand side by side. (An offset may lead the disk away from what it is measured from, and none is.)
+        if (!d.work().pay(1 + dist / 16)) return;
+        const double oz = static_cast<double>(java_add(centre.z, dz)) + 0.5 - d.at[2];
+        i32 from = dist + 1, to = -dist - 1;
+        for (i32 dx = -dist; dx <= dist; ++dx) {
+            const double ox = static_cast<double>(java_add(centre.x, dx)) + 0.5 - d.at[0];
+            if (ox * ox + oz * oz < nearer) from = std::min(from, dx), to = dx;
+        }
+        if (from > to) continue;
+        for (i32 y = lowest; y <= highest; ++y) {
+            for (i32 dx = from; dx <= to; ++dx) {
                 if (!d.work().pay()) return;
-                one(pos);
+                one({java_add(centre.x, dx), y, java_add(centre.z, dz)});
             }
         }
     }
@@ -685,7 +722,8 @@ void Game::Enchants::particles(Doing& d, const packs::Particles& p) {
     const float speed = p.speed.sample(draws);
     cb::LevelParticles shown{0, false, false, x, y, z, vx, vy, vz, speed, speed, speed, 0};
     shown.made = p.particle;
-    g.send_particles(shown);
+    const i64 bytes = static_cast<i64>(p.particle.size()) + 64;
+    d.owe(bytes / kBytesPacked + i64{g.send_particles(shown)} * (kTold + bytes / kBytesAUnit));
 }
 
 // SummonEntityEffect.apply. EntityType.spawn has it at the foot of the block, and "spawned.snapTo(position)" puts it where the
@@ -729,11 +767,38 @@ void Game::Enchants::ended(Game& g, u32 row, const EntityEffect& e, i32 level, u
 }
 
 // ...of one that was at work.
-void Game::Enchants::end(Game& g, u32 row, const AtWork& a, i32 level) {
+void Game::Enchants::end(Game& g, u32 row, const Working& a, i32 level) {
     const packs::EnchantmentDoes* const does = g.library_->effects->of(a.enchantment);
     if (!does) return;
-    if (const auto& list = does->effects_of(combat::kDoesLocationChanged); a.effect < list.size())
-        ended(g, row, list[a.effect].effect, level, a.slot);
+    const auto& list = does->effects_of(combat::kDoesLocationChanged);
+    a.each([&](u16 effect) {
+        if (effect < list.size()) ended(g, row, list[effect].effect, level, a.slot);
+    });
+}
+
+bool Game::Enchants::Kept::is(const Working& at, u16 effect) {
+    const Working* const its = of(at);
+    return its && effect / 64u < its->bits.size() && (its->bits[effect / 64u] >> (effect % 64) & 1);
+}
+void Game::Enchants::Kept::set(const Working& at, u16 effect, bool on) {
+    Working* its = of(at);
+    if (!its) {
+        if (!on) return;
+        last = all.size();
+        its = &all.emplace_back(at);
+    }
+    if (effect / 64u >= its->bits.size()) its->bits.resize(effect / 64u + 1);
+    its->bits[effect / 64u] &= ~(1ull << (effect % 64));
+    its->bits[effect / 64u] |= u64{on} << (effect % 64);
+}
+// (An enchantment's effects are asked one behind another: it is nearly always the last that was.)
+Game::Enchants::Working* Game::Enchants::Kept::of(const Working& at) {
+    const auto same = [&](const Working& w) { return w.slot == at.slot && w.enchantment == at.enchantment; };
+    if (last < all.size() && same(all[last])) return &all[last];
+    const auto its = std::ranges::find_if(all, same);
+    if (its == all.end()) return nullptr;
+    last = static_cast<usize>(its - all.begin());
+    return &*its;
 }
 
 // ---------------------------------------------------------------------------- functions
@@ -822,6 +887,7 @@ void Game::Enchants::after_hit(Game& g, entity::Handle victim, u32 part, const D
         Purse purse(g, in_use.owner ? g.ents_.resolve(in_use.owner) : kNone);
         for (const auto& [does, level, number] : found_on(all, its, combat::kDoesPostAttack, slot).all) {
             for (const packs::ConditionalEffect& e : does->effects_of(combat::kDoesPostAttack)) {
+                if (!purse.of(*does).pay(kAsked)) break;
                 if (e.enchanted != whose) continue;
                 double stood[3];
                 if (!place(victim, part, stood)) return;
@@ -872,6 +938,7 @@ void Game::Enchants::after_stab(Game& g, u32 user) {
     for (const auto& [does, level, number] :
          found_on(g.library_->effects, weapon, combat::kDoesPostPiercingAttack, equip::kMainhand).all) {
         for (const packs::ConditionalEffect& e : does->effects_of(combat::kDoesPostPiercingAttack)) {
+            if (!purse.of(*does).pay(kAsked)) break;
             const u32 row = g.ents_.resolve(self);
             if (row == kNone) return;
             Doing d{g, purse, *does, level, in_use, self, kNone, {g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]}};
@@ -896,6 +963,7 @@ void Game::Enchants::spawned(Game& g, u32 shot, const ItemStack& of, u32 at) {
     for (const auto& [does, level, number] :
          found_on(g.library_->effects, stack, combat::kDoesProjectileSpawned, packs::kAnySlot).all) {
         for (const packs::ConditionalEffect& e : does->effects_of(combat::kDoesProjectileSpawned)) {
+            if (!purse.of(*does).pay(kAsked)) break;
             const u32 row = g.ents_.resolve(self);
             if (row == kNone) return;
             Doing d{g, purse, *does, level, in_use, self, kNone, {g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]}};
@@ -920,6 +988,7 @@ void Game::Enchants::hit_block(Game& g, const ItemStack& weapon, u32 at, u32 ent
     Purse purse(g, owner);
     for (const auto& [does, level, number] : found_on(g.library_->effects, stack, combat::kDoesHitBlock, packs::kAnySlot).all) {
         for (const packs::ConditionalEffect& e : does->effects_of(combat::kDoesHitBlock)) {
+            if (!purse.of(*does).pay(kAsked)) break;
             const u32 row = g.ents_.resolve(self);
             if (row == kNone) return;
             {
@@ -956,16 +1025,27 @@ void Game::Enchants::worn_changed(Game& g, u32 row, const ItemStack* before, con
         const bool goes_places = item::enchantments_do(is, combat::kDoesLocationChanged);
         places |= goes_places, always |= item::enchantments_do(is, combat::kDoesTick);
         if (item::matches(was, is)) continue;
+        const bool known = slot < its.at_work.size() && its.at_work[slot].who == g.ents_.handle(row);
+        // handleEquipmentChanges: "lastEquipmentItems.put(slot, newItem.copy())" - as worn as what it did as it was put on has
+        // left it, which is so no other stack.
+        if (known && UNLIKELY(!its.at_work[slot].as_left.empty())) {
+            const auto left = std::ranges::find(its.at_work[slot].as_left, static_cast<u8>(s), &std::pair<u8, ItemStack>::first);
+            if (left != its.at_work[slot].as_left.end()) {
+                const bool that = item::matches(left->second, is);
+                its.at_work[slot].as_left.erase(left);
+                if (that) continue;
+            }
+        }
         if (goes_places && !item::broken(is)) fresh |= 1u << s;
-        if (slot >= its.at_work.size() || its.at_work[slot].who != g.ents_.handle(row)) continue;
+        if (!known) continue;
         // Enchantment.stopLocationBasedEffects, of each that the old stack has: with its level there.
-        std::vector<AtWork>& all = its.at_work[slot].all;
+        std::vector<Working>& all = its.at_work[slot].all;
         for (usize i = 0; i < all.size();) {
             if (all[i].slot != s) {
                 ++i;
                 continue;
             }
-            const AtWork a = all[i];
+            const Working a = std::move(all[i]);
             all.erase(all.begin() + static_cast<std::ptrdiff_t>(i));
             end(g, row, a, static_cast<i32>(was.enchantment_level(a.enchantment)));
         }
@@ -992,6 +1072,7 @@ void Game::Enchants::tick(Game& g, u32 row) {
             const InUse in_use{self, s, s, 0};
             for (const auto& [does, level, number] : found_on(g.library_->effects, worn, combat::kDoesTick, s).all) {
                 for (const packs::ConditionalEffect& e : does->effects_of(combat::kDoesTick)) {
+                    if (!purse.of(*does).pay(kAsked)) break;
                     Doing d{g, purse, *does, level, in_use, self, kNone, {g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]}};
                     {
                         Tables::Asked asked(g, Tables::kTheGame, &purse.work);
@@ -1013,7 +1094,17 @@ void Game::Enchants::tick(Game& g, u32 row) {
         if (row < g.players_.size() && g.players_[row].spectator()) return;  // ServerPlayer.onChangedBlock
         return run(g, row);
     }
-    if (UNLIKELY(mv.boots & Mover::kBootsFresh)) run(g, row, mv.quick);
+    if (LIKELY(!(mv.boots & Mover::kBootsFresh))) return;
+    // What has been put on, or has worn. (Of a player: Game::show_equipment, where it is shown behind that.)
+    const u32 fresh = mv.quick;
+    ItemStack was[equip::kCount];
+    for (u32 s = 0; s < equip::kCount; ++s)
+        if (fresh >> s & 1) was[s] = g.equipment(row, s);
+    run(g, row, fresh);
+    if ((row = g.ents_.resolve(self)) == kNone || row < g.players_.size()) return;
+    for (u32 s = 0; s < equip::kCount; ++s)
+        if (const ItemStack& now = g.equipment(row, s); (fresh >> s & 1) && !now.empty() && !item::matches(was[s], now))
+            g.enchants_->at_work[slot].as_left.emplace_back(static_cast<u8>(s), now);
 }
 
 // Enchantment.runLocationChangedEffects, of each enchantment of what is in these slots.
@@ -1032,7 +1123,7 @@ void Game::Enchants::run(Game& g, u32 row, u32 slots) {
         }
     }
     if (slot >= its.at_work.size()) its.at_work.resize(std::max<usize>(slot + 1, g.ents_.slot_count()));
-    if (its.at_work[slot].who != self) its.at_work[slot] = {self, {}};
+    if (its.at_work[slot].who != self) its.at_work[slot] = {self, {}, {}};
     Purse purse(g, row);
     for (u32 s = 0; s < equip::kCount; ++s) {
         if (!(slots >> s & 1) || LIKELY(!g.equipment(row, s).enchanted())) continue;
@@ -1040,9 +1131,9 @@ void Game::Enchants::run(Game& g, u32 row, u32 slots) {
         const InUse in_use{self, s, s, 0};
         for (const auto& [does, level, number] : found_on(g.library_->effects, worn, combat::kDoesLocationChanged, s).all) {
             for (const packs::ConditionalEffect& e : does->effects_of(combat::kDoesLocationChanged)) {
-                const AtWork one{static_cast<u8>(s), number, e.same_as};
-                const auto active = [&] { return std::ranges::find(its.at_work[slot].all, one); };
-                const bool was = active() != its.at_work[slot].all.end();
+                if (!purse.of(*does).pay(kAsked)) break;
+                const Working at{static_cast<u8>(s), number, {}};
+                const bool was = its.at_work[slot].is(at, e.same_as);
                 Doing d{g, purse, *does, level, in_use, self, kNone, {g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]}};
                 bool holds = false;
                 {
@@ -1053,11 +1144,16 @@ void Game::Enchants::run(Game& g, u32 row, u32 slots) {
                 }
                 if (UNLIKELY(d.work().spent)) continue;  // (what is at work stays at work, for want of time to ask)
                 if (holds) {
-                    if (!was) its.at_work[slot].all.push_back(one);
                     apply(d, e.effect, !was);
                     if ((row = g.ents_.resolve(self)) == kNone) return;
+                    if (was) continue;
+                    // (One that could not be done to its end has not begun: it does with the next step.)
+                    if (LIKELY(!d.work().spent))
+                        its.at_work[slot].set(at, e.same_as, true);
+                    else
+                        ended(g, row, e.effect, level, s);
                 } else if (was) {
-                    its.at_work[slot].all.erase(active());
+                    its.at_work[slot].set(at, e.same_as, false);
                     ended(g, row, e.effect, level, s);
                 }
             }
@@ -1070,8 +1166,8 @@ void Game::Enchants::stop(Game& g, u32 row) {
     const u32 slot = g.ents_.slot[row];
     Enchants& its = *g.enchants_;
     if (slot >= its.at_work.size() || its.at_work[slot].who != g.ents_.handle(row)) return;
-    const std::vector<AtWork> all = std::exchange(its.at_work[slot].all, {});
-    for (const AtWork& a : all) end(g, row, a, static_cast<i32>(g.equipment(row, a.slot).enchantment_level(a.enchantment)));
+    const std::vector<Working> all = std::exchange(its.at_work[slot].all, {});
+    for (const Working& a : all) end(g, row, a, static_cast<i32>(g.equipment(row, a.slot).enchantment_level(a.enchantment)));
 }
 
 void Game::Enchants::forget(Game& g, u32 slot) {
@@ -1080,12 +1176,17 @@ void Game::Enchants::forget(Game& g, u32 slot) {
 
 std::vector<Game::Enchants::AtWork> Game::Enchants::leaves(Game& g, u32 slot) {
     Enchants& its = *g.enchants_;
-    return slot < its.at_work.size() ? std::exchange(its.at_work[slot], {}).all : std::vector<AtWork>{};
+    std::vector<AtWork> out;
+    if (slot >= its.at_work.size()) return out;
+    for (const Working& a : std::exchange(its.at_work[slot], {}).all)
+        a.each([&](u16 effect) { out.push_back({a.slot, a.enchantment, effect}); });
+    return out;
 }
-void Game::Enchants::arrives(Game& g, u32 slot, std::vector<AtWork> all) {
+void Game::Enchants::arrives(Game& g, u32 slot, const std::vector<AtWork>& all) {
     Enchants& its = *g.enchants_;
     if (slot >= its.at_work.size()) its.at_work.resize(std::max<usize>(slot + 1, g.ents_.slot_count()));
-    its.at_work[slot] = {g.ents_.handle(g.ents_.by_slot(slot)), std::move(all)};
+    its.at_work[slot] = {g.ents_.handle(g.ents_.by_slot(slot)), {}, {}};
+    for (const AtWork& a : all) its.at_work[slot].set({a.slot, a.enchantment, {}}, a.effect, true);
 }
 
 }  // namespace server

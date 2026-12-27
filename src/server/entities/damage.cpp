@@ -1654,7 +1654,11 @@ void Game::player_dies(u32 pi, const DamageSource& source) {
         // ...and dropExperience: a player always leaves some (isAlwaysExperienceDropper) - seven points a
         // level, a hundred at most, and none while keep_inventory holds (Player.getBaseExperienceReward).
         // What it had stays its own until it comes back as a new player (Game::respawn).
-        if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], death_experience(pi));
+        if (!consumed) {
+            const i32 left = Enchants::mob_experience(
+                *this, source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause), pi, death_experience(pi));
+            award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], left);
+        }
     }
     Scores::death(*this, pi);  // "getScoreboard().forAllObjectives(ObjectiveCriteria.DEATH_COUNT, this, ScoreAccess::increment)"
     // "LivingEntity killer = getKillCredit(); if (killer != null) { awardStat(Stats.ENTITY_KILLED_BY.get(killer.getType()));

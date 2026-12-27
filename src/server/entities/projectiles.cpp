@@ -159,8 +159,13 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
     const entity::Handle by = owner == kNone ? 0 : ents_.handle(owner);
     const Uuid by_uuid = owner == kNone ? Uuid{} : ents_.uuid[owner];
     entity::Store::Moves moved;
-    const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, pitch, moved);
-    ents_.vx[row] = velocity[0], ents_.vy[row] = velocity[1], ents_.vz[row] = velocity[2];
+    // (Entity.setYRot, setXRot, setDeltaMovement: what is no number is not taken.)
+    const u32 row =
+        tracker_.spawn(type, false, uuid, x, y, z, std::isfinite(yaw) ? yaw : 0.0f, std::isfinite(pitch) ? pitch : 0.0f, moved);
+    if (LIKELY(std::isfinite(velocity[0]) && std::isfinite(velocity[1]) && std::isfinite(velocity[2])))
+        ents_.vx[row] = velocity[0], ents_.vy[row] = velocity[1], ents_.vz[row] = velocity[2];
+    else
+        ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
     tracker_.created_with_velocity(row);
     ents_.set_shot_owner(row, by);
     if (arrow_kind(kind)) {
