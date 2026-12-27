@@ -65,15 +65,18 @@ bool Game::fewer_frosted_than(BlockPos pos, u32 limit) const {
     return true;
 }
 
-// FrostedIceBlock.tick. (Level.getMaxLocalRawBrightness: the block's light or the sky's, less what the time of
-// day takes - there is one dimension, and it is not the end.)
+// FrostedIceBlock.tick: "level.dimension() == Level.END ? level.getBrightness(LightLayer.BLOCK, pos) :
+// level.getMaxLocalRawBrightness(pos)" - a block's light or the sky's, less what the time of day takes; in the end, whose sky is
+// as bright at any hour, a block's alone. (By its name: a data pack's dimension of the end's type is not the end.)
 void Game::tick_frosted_ice(BlockState state, BlockPos pos) {
     const auto again = [&](BlockPos at, BlockState s) {
         schedule_tick(at, s, 20 + static_cast<i32>(random_int(21)));
     };  // Mth.nextInt(20, 40)
     const i32 age = static_cast<i32>(state - world::block_info_of(state).first_state);
     if ((random_int(3) == 0 || fewer_frosted_than(pos, 4)) &&
-        static_cast<i32>(raw_brightness(pos)) > 11 - age - static_cast<i32>(world::dampening(state)) &&
+        static_cast<i32>(dimension_ == kEndDimension
+                             ? u32{world_.light().light(world::LightEngine::kBlock, pos.x, pos.y, pos.z)}
+                             : raw_brightness(pos)) > 11 - age - static_cast<i32>(world::dampening(state)) &&
         slightly_melt(state, pos)) {
         for (u32 dir = 0; dir < 6; ++dir) {  // Direction.values()
             const BlockPos at{pos.x + world::kStepX[dir], pos.y + world::kStepY[dir], pos.z + world::kStepZ[dir]};
