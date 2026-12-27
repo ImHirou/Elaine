@@ -83,6 +83,14 @@ struct Element {
     yyjson_val* json;                 // ...and the JSON itself, for whom a whole number and a boolean are two things
     const Resources::Resource& file;  // the one that counts, of all of that name
     bool own;                         // it is the jar's
+    // Where what a client is told of it is written, a tag in the network form: by the Record that reads it, field by field, or by
+    // whoever reads it otherwise (says). Null: nobody is told of it.
+    base::ByteBuf* said = nullptr;
+
+    // It is told as this: the type and the payload of the tag that its codec writes for what was read.
+    void says(std::span<const u8> as) const {
+        if (said) said->clear(), said->append(as.data(), as.size());
+    }
 };
 
 struct Reading {
@@ -115,15 +123,15 @@ struct Reading {
     template <class F>
     void each(std::string_view folder, F&& fn) const {
         Buffers buffers;
+        const bool is_told = tells(folder);
         files.each(folder, ".json", [&](const std::string& id, std::span<const Resources::Resource> stack) {
             const Resources::Resource& top = stack.back();
             std::string why;
             if (read(top, buffers, why)) {
-                const Element element{id, buffers.doc.root(), buffers.json.root(), top, files.own(top)};
-                if (fn(element, why)) {
-                    if (told && !element.own) tell(folder, id, buffers);
-                    return;
-                }
+                buffers.said.clear();
+                const bool own = files.own(top), tells_it = is_told && !own;
+                const Element element{id, buffers.doc.root(), buffers.json.root(), top, own, tells_it ? &buffers.said : nullptr};
+                if (fn(element, why) && (!tells_it || tell(folder, id, buffers, why))) return;
             }
             if (!files.may().over()) problems.wrong(folder, top, id, why);  // (that is said once, of the pack)
         });
@@ -139,12 +147,21 @@ struct Reading {
         Json json;
         base::ByteBuf tag;
         nbt::Doc doc;
+        base::ByteBuf said;  // Element::said
     };
     bool read(const Resources::Resource& file, Buffers& buffers, std::string& why) const;
 
   private:
-    void tell(std::string_view folder, std::string_view id, const Buffers& buffers) const;
+    bool tells(std::string_view folder) const;
+    // False, with `why`: no client can be told of it, and so it is none.
+    bool tell(std::string_view folder, std::string_view id, const Buffers& buffers, std::string& why) const;
 };
+
+// Whether a client makes the same of the numbers in what is told as it stands in a file. (What is a whole number to a codec the
+// server takes out of JSON by its low 32 bits, and a client out of a float or a double as the nearest there is:
+// BigDecimal.intValue, Double.intValue. Of whole numbers below 2^63 the tag has integers, and both take the same bits.) False,
+// with `why`.
+bool same_to_a_client(nbt::Tag tag, std::string& why);
 
 // The tags of every registry as they are with the entries this run has of each: without those of the jar's that name one which a
 // filter has taken ("Couldn't load tag {} as it is missing following references": TagLoader.build), and in the others without

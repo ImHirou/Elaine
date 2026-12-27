@@ -207,6 +207,27 @@ TEST_F(PackCubes, WhatIsNoArchetypeIsNamed) {
     EXPECT_EQ(made_by(it::kStick).touch_count, 1);
 }
 
+// What a cube is given is under the bound of all that give an entity modifiers: of one archetype, and of all that an item is of.
+TEST_F(PackCubes, NoMoreModifiersThanAnEntityHas) {
+    const auto gifts = [](int n, usize length) {
+        std::string out = "[";
+        for (int i = 0; i < n; ++i)
+            out += std::string(i ? "," : "") +
+                   "{\"attribute\":\"scale\",\"amount\":0,\"operation\":\"add_value\",\"id\":\"x:" + std::to_string(i) +
+                   std::string(length, 'a') + "\"}";
+        return out + "]";
+    };
+    put("a", {"x/sulfur_cube_archetype/a.json=" + archetype("\"stick\"", {}, gifts(40, 100)),
+              "x/sulfur_cube_archetype/b.json=" + archetype("[\"stick\",\"dirt\"]", {}, gifts(40, 100)),
+              "x/sulfur_cube_archetype/c.json=" + archetype("\"diamond\"", {}, gifts(1, 32'768)),
+              "x/sulfur_cube_archetype/d.json=" + archetype("\"diamond\"", {}, gifts(300, 10))});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 3u) << testing::PrintToString(wrong);  // (of a and b together a stick would have 10 000)
+    EXPECT_EQ(wrong[0].substr(0, 4), "x:b:");
+    EXPECT_EQ(made_by(it::kStick).given_count, 40);
+    EXPECT_EQ(made_by(it::kDiamond).given_count, 0);
+}
+
 // A cube hurts whoever touches it by each: an item is of no more of them than that may take.
 TEST_F(PackCubes, ThereIsAnEndOfThem) {
     Strings files;

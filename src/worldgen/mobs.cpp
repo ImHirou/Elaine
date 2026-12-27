@@ -44,10 +44,11 @@ struct Place {
     const NoiseWorld& world;
     u32 biome;
     const References* references = nullptr;
+    std::span<const world::GenNote> notes = {};  // ...and where those of their pieces stand that find their ground
     std::span<const world::StructureBox> boxes = {};
 };
 Place place_in(Region& region, Region::Pos at) {
-    return {region.random(), region.world(), region.biome(at.x, at.y, at.z), region.references()};
+    return {region.random(), region.world(), region.biome(at.x, at.y, at.z), region.references(), region.center().notes};
 }
 
 // One mob on its way through finalizeSpawn: what is drawn for it, and the entries of its tag that come of that.
@@ -240,21 +241,21 @@ class Finalizing {
         const u32 n = static_cast<u32>(source_.next_int(static_cast<i32>(reg::to_draw(all))));
         over_.put_string("sound_variant", all.names[reg::drawn(all, n)]);
     }
-    // StructureCheck: "structureManager().getStructureWithPieceAt(pos, requiredStructures).isValid()". (A hut stands where it
-    // found its ground, which its start does not say: its piece does.)
+    // StructureCheck: "structureManager().getStructureWithPieceAt(pos, requiredStructures).isValid()". (A piece says where it
+    // stands before it makes a mob: Placing::stands_at.)
     template <class Asked>
     bool in_piece(Asked&& asked) const {
-        if (by_.in_hut && asked(u32{st::id::kSwampHut})) return true;
         for (const world::StructureBox& b : place_.boxes)
             if (!b.whole && asked(u32{b.structure}) &&
                 b.contains(static_cast<u32>(at_.x) & 15, at_.y, static_cast<u32>(at_.z) & 15))
                 return true;
         if (!place_.references) return false;
         for (const References::Of& of : place_.references->list) {
-            if (of.start->structure == st::id::kSwampHut || !asked(u32{of.start->structure})) continue;
+            if (!asked(u32{of.start->structure})) continue;
             const Piece* const pieces = pieces_of(*of.start, of.base);
+            bool there = false;
             for (u32 i = 0; i < of.start->pieces; ++i)
-                if (pieces[i].box.contains(at_.x, at_.y, at_.z)) return true;
+                if (standing(*of.start, pieces[i], i, place_.notes, there).contains(at_.x, at_.y, at_.z)) return true;
         }
         return false;
     }
@@ -632,7 +633,7 @@ void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& c
                    b.contains(static_cast<u32>(at.x) & 15, at.y, static_cast<u32>(at.z) & 15);
         };
         const SpawnedBy by{.has_bonus = has_bonus(doc.root()), .in_hut = std::any_of(boxes.begin(), boxes.end(), its_hut)};
-        made = finalize({random, world, biome, nullptr, boxes}, type, tag, at, by, out);
+        made = finalize({random, world, biome, nullptr, {}, boxes}, type, tag, at, by, out);
     }
     if (!made) out.append(tag.data(), tag.size());
 }
