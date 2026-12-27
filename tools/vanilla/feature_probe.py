@@ -322,8 +322,7 @@ def record_ours(exe: str, out: str, vanilla_path: str, pack: Path | None = None)
     if theirs.get("kept") is not None:
         names.write_text("".join(f"{name}\n" for name in theirs["kept"]))
         only = ["--only", str(names)]
-    env = dict(os.environ, WORLDGEN_PACK=str(pack)) if pack else None
-    made = subprocess.run([str(tool), str(theirs["seed"]), out, *only], input=asked, text=True, capture_output=True, env=env)
+    made = subprocess.run([str(tool), *(["--pack", str(pack)] if pack else []), str(theirs["seed"]), out, *only], input=asked, text=True, capture_output=True)
     names.unlink(missing_ok=True)
     if made.returncode != 0:
         raise SystemExit(f"feature_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")

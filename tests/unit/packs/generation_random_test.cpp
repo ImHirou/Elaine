@@ -66,6 +66,11 @@ class Maker {
         static constexpr std::string_view kPowers[] = {"2", "0.5", "3", "-1", "1.5"};
         if (deep <= 0 || once_in(6)) return leaf();
         const auto inner = [&] { return function(deep - 1); };
+        if (once_in(30)) {
+            // (Nought by nought, somewhere: a number at one corner of a cell and none at the next.)
+            const std::string both = inner();
+            return record("div", {{"left", both}, {"right", both}});
+        }
         switch (whole(0, 19)) {
             case 0:
             case 1:
@@ -74,7 +79,11 @@ class Maker {
             case 4:
             case 5:
             case 6: return record(one_of(kBinary), {{"left", inner()}, {"right", inner()}});
-            case 7: return record(one_of(kRounded), {{"input", inner()}, {"multiple", once_in(3) ? inner() : "0.25"}});
+            case 7:
+                return record(one_of(kRounded), {{"input", inner()},
+                                                 {"multiple", once_in(3)   ? inner()
+                                                              : once_in(8) ? "0.0000000004"
+                                                                           : "0.25"}});
             case 8:
                 return record("pow", {{"base", once_in(3) ? number(0.1, 3) : inner()},
                                       {"exponent", once_in(3) ? inner() : std::string(one_of(kPowers))}});
@@ -180,6 +189,8 @@ class Maker {
             case 1: return number(-2, 2);
             case 2:
             case 3: {
+                // (Two places may be further apart than an int is wide.)
+                if (once_in(12)) return gradient("y", INT32_MIN, once_in(2) ? INT32_MAX : 60, 1.0, -1.0);
                 const i32 from = whole(-100, 200);
                 return record("gradient", {{"axis", in_quotes(once_in(3) ? one_of(kAxes) : "y")},
                                            {"tiling", in_quotes(one_of(kTilings))},

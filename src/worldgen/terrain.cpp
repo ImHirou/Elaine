@@ -18,8 +18,10 @@ namespace wg = proto::gen::worldgen;
 
 namespace {
 
-Sampler& reset(Sampler& s) {
+// A chunk's context: which has the structures around bound from its first question on.
+Sampler& begun(Sampler& s, const Beard* beard) {
     s.reset();
+    if (beard) s.bind_beard(beard);
     return s;
 }
 
@@ -204,10 +206,9 @@ NoiseChunk::NoiseChunk(const NoiseWorld& world, Sampler& sampler, i32 chunk_x, i
       volume_{16, world.height(), 16, chunk_x * 16, world.min_y(), chunk_z * 16},
       beard_(beard && !beard->empty() ? beard : nullptr),
       area_(area ? *area : area_of_one(world, sampler, chunk_x, chunk_z)),
-      aquifer_(reset(sampler), world, volume_, cells_for(world, volume_, area_.aquifers)) {
+      aquifer_(begun(sampler, beard_), world, volume_, cells_for(world, volume_, area_.aquifers)) {
     DCHECK(chunk_x >= area_.chunk_x && chunk_x < area_.chunk_x + area_.chunks && chunk_z >= area_.chunk_z &&
            chunk_z < area_.chunk_z + area_.chunks);
-    if (beard_) sampler_.bind_beard(beard_);
     if (world.quick()) area_.begin_chunk(world, sampler_, chunk_x, chunk_z, beard_);
 }
 

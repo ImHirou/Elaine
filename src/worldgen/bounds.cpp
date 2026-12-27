@@ -96,10 +96,13 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
         case Op::kGradient:
         case Op::kGradientRepeat:
         case Op::kGradientMirror: {
-            // (It goes one way between two places: clamped to them, or beginning anew behind them.)
-            const auto at = [&](i32 relative) { return n.f0 + static_cast<float>(relative) * n.f1; };
-            const float x = n.op == Op::kGradient ? at(java_sub(n.i1, n.i0)) : at(0);
-            const float y = n.op == Op::kGradient ? at(java_sub(n.i2, n.i0)) : at(n.i1);
+            // (It goes one way between two places: clamped to them, or beginning anew behind them. How far a place lies from the
+            // one it begins at is an int, as Java has it: of two that are further apart than that it may be any.)
+            const auto at = [&](i64 relative) { return n.f0 + static_cast<float>(relative) * n.f1; };
+            i64 from = 0, to = n.i1;
+            if (n.op == Op::kGradient) from = i64{n.i1} - n.i0, to = i64{n.i2} - n.i0;
+            if (from < INT32_MIN || to > INT32_MAX) from = INT32_MIN, to = INT32_MAX;
+            const float x = at(from), y = at(to);
             return {std::min(x, y), std::max(x, y), false};
         }
         case Op::kDistanceToPoint: return {0.0f, 1e20f, false};  // (of three ints, the square of each)
@@ -108,8 +111,9 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
         case Op::kSub: return sum(a, turned(b));
         case Op::kMul: return product(a, b);
         case Op::kDiv: return quotient(a, b);
-        case Op::kMin: return {std::min(a.least, b.least), std::min(a.most, b.most), a.nan || b.nan};
-        case Op::kMax: return {std::max(a.least, b.least), std::max(a.most, b.most), a.nan || b.nan};
+        // (Over a volume the left one stays where the right one is no number: "if (rightValue < left)".)
+        case Op::kMin: return {std::min(a.least, b.least), b.nan ? a.most : std::min(a.most, b.most), a.nan || b.nan};
+        case Op::kMax: return {b.nan ? a.least : std::max(a.least, b.least), std::max(a.most, b.most), a.nan || b.nan};
         case Op::kConstAdd: return sum(a, f0);
         case Op::kConstMul: return product(a, f0);
         case Op::kConstMin: return {std::min(a.least, n.f0), std::min(a.most, n.f0), a.nan || f0.nan};
@@ -162,7 +166,11 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
             const float wide = std::max(std::fabs(b.least), std::fabs(b.most));
             const bool tiny = b.least < 1e-20f && b.most > -1e-20f, far = a.least < -1e15f || a.most > 1e15f;
             if (a.nan || !b.plain() || tiny || far) return kAnything;
-            return with_room({a.least - wide, a.most + wide, false});
+            // (Math.round and Mth.floor stop at the last int: of a number that is more multiples than that comes less.)
+            const float narrow = std::min(std::fabs(b.least), std::fabs(b.most));
+            const bool stops = std::max(std::fabs(a.least), std::fabs(a.most)) / narrow > 2e9f;
+            const Bound its{a.least - wide, a.most + wide, false};
+            return with_room(stops ? joined(its, {0.0f, 0.0f, false}) : its);
         }
         case Op::kPowConstExponent:
         case Op::kPowConstBase: {
@@ -229,7 +237,14 @@ Bound Bounds::of_curve(u32 row, const Node& n) const {
         if (i != 0) {
             const wg::SplinePoint& last = points[i - 1];
             const float across = location - last.location;
-            if (!(across > 0.0f && across < kEndless)) return kAnything;  // (nobody has looked whether they are in order)
+            if (!(across < kEndless)) return kAnything;
+            // (Nobody has looked whether they are in order, and a pack's may have two at one place. The search for where a number
+            // lies ends between a point that it is not below and one that it is: never between two of which the second is no
+            // further than the first.)
+            if (across <= 0.0f) {
+                before = here;
+                continue;
+            }
             // CubicSpline.Multipoint.sample between two of them. What it comes to grows with either's value, whatever the place
             // between: so the most of it is that of the most of both, and the least that of the least.
             const double d1 = static_cast<double>(last.derivative) * static_cast<double>(across),

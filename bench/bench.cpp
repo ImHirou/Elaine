@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Micro-benchmarks: the network hot paths here (what goes out: net_bench.cpp), the world in world_bench.cpp, entities in
 // entity_bench.cpp. Usage: bench [filter-substring]
-// BENCH_PACKS=<a folder or a .zip, one a line>: with those data packs, as a server that starts with them on: what a world of
-// theirs costs is asked by `gen`.
+// --pack <a folder or a .zip>, any number of them: with those data packs, as a server that starts with them on: what a world
+// of theirs costs is asked by `gen`.
 // Numbers are only meaningful from an optimized build (preset `release` or `native`), on a quiet
 // machine; compare before/after on the same machine and report both.
-#include <cstdlib>
 #include <random>
 #include <string>
 #include <vector>
@@ -22,7 +21,7 @@
 #include "proto/packets.hpp"
 #include "proto/varint.hpp"
 
-#include "../tools/vanilla/with_packs.hpp"
+#include "../tools/vanilla/packs_of.hpp"
 
 using namespace benchmark;
 
@@ -73,11 +72,11 @@ struct InboundBench {
 }  // namespace net
 
 int main(int argc, char** argv) {
-    if (argc > 1) g_filter = argv[1];
-    if (const char* packs = std::getenv("BENCH_PACKS"); packs && !with_packs(packs)) return 1;
     // The store of the stacks the benchmarks make: they all run on this thread.
     item::Patches stacks;
     item::ThreadPatches this_threads(stacks);
+    const PacksOf packs(argc, argv);
+    if (argc > 1) g_filter = argv[1];
     std::mt19937 rng(1);
 
     // ---------------------------------------------------------------- varint

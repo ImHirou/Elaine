@@ -10,7 +10,7 @@
 //   bench "gen flight"    players who fly apart, as fast as their chunks come
 //   bench "gen hash"      no speed: a number of all that is in some thousand chunks, to hold a change to the code before it
 //                         (GEN_THREADS=n, GEN_WIDE=chunks a side); run only when it is asked for
-// BENCH_PACKS=<a folder or a .zip, one a line>: the same of the worlds that these data packs make (bench.cpp).
+// --pack <a folder or a .zip>: the same of the worlds that this data pack makes (bench.cpp).
 //
 // Time is the CPU's (CLOCK_THREAD_CPUTIME_ID, or the process's), not the clock's, and where the kernel lets a process count
 // them, cycles and instructions of its user space stand beside it. The instructions are the same on a machine that is busy with

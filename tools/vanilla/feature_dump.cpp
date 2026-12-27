@@ -20,7 +20,6 @@
 // and n of {str name; u32 k; i64 chunk[k]}: what it refers to, by structure, in the order a decoration
 // walks them; u32 n and n of {u32 bytes; the tag}: its entities. (str: u32 length, the bytes.)
 // --pack <folder or archive>, any number of them: the world of a server that has those data packs on.
-// WORLDGEN_PACK=<folder>: with that data pack, read as the server reads it (feature_probe.py pack; with_packs.hpp).
 // feature_dump --ported: every feature of a biome by name, and whether src/worldgen places it.
 //
 // The file, little-endian: "FEATDMP2", i64 seed, u32 chunks, u64 far reads, refused writes, marks
@@ -46,9 +45,9 @@
 #include <vector>
 
 #include "base/buf.hpp"
+#include "item/components.hpp"
 #include "nbt/nbt.hpp"
 #include "packs_of.hpp"
-#include "with_packs.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/region.hpp"
 #include "worldgen/feature.hpp"
@@ -88,6 +87,8 @@ std::string_view path_of(std::string_view id) { return id.starts_with("minecraft
 }  // namespace
 
 int main(int argc, char** argv) {
+    item::Patches stacks;  // (what a pack's loot tables and recipes are made of)
+    const item::ThreadPatches this_threads(stacks);
     const PacksOf packs(argc, argv);
     if (argc == 2 && std::strcmp(argv[1], "--ported") == 0) {
         for (u32 i = 0; i < ft::kNamedPlaced; ++i) {
@@ -109,7 +110,6 @@ int main(int argc, char** argv) {
             argv[0], argv[0]);
         return 2;
     }
-    if (const char* pack = std::getenv("WORLDGEN_PACK"); pack && !with_packs(pack)) return 1;
     const i64 seed = std::strtoll(argv[1], nullptr, 10);
     std::set<std::string> names;  // (none: all of them)
     if (argc == 5) {
