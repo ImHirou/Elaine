@@ -228,6 +228,45 @@ def worlds_a_portal_of_a_packs_dimension_leads_as_vanillas_do():
         a.close()
 
 
+@test(heavy=True)
+def worlds_what_grows_and_stands_on_layers():
+    """FlatLevelSource: a dimension of layers has the structures it names, and what its biome brings where it says so, as a world of terrain has them: a
+    village stands on its grass with people in it, and about it are flowers. It is there again after a restart, and what the file does not name is nowhere.
+    And in a dimension of every state there is a chest is one, with room in it."""
+    B = mc.BLOCK
+    land = _worlds_flat([(1, "bedrock"), (62, "stone"), (1, "grass_block"), (1, "short_grass")], "minecraft:plains", features=True,
+                        structure_overrides=["minecraft:villages"])
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {"x/dimension/land.json": land, "x/dimension/every.json": WORLDS_PACK["x/dimension/every.json"]})
+        a, _ = _worlds_join(w, level_seed=20261123, random_tick_speed=0)
+        assert _structures_told(a, "execute in x:land run locate structure minecraft:stronghold") == \
+            failure(tr("commands.locate.structure.not_found", "minecraft:stronghold"))
+        x, z = _structures_place(_structures_told(a, "execute in x:land run locate structure minecraft:village_plains"))
+        _worlds_goes(a, "x:land", x + 8.5, 40.0, z + 8.5)
+
+        def ground() -> list:
+            return [a.block_at((bx, -1, bz)) for bx in range(x - 16, x + 32) for bz in range(z - 16, z + 32)]
+
+        was = ground()
+        assert {B["kGrassBlock"], B["kDirtPath"]} <= set(was), "no street of a village"
+        above = [a.block_at((bx, 0, bz)) for bx in range(x - 32, x + 48) for bz in range(z - 32, z + 48)]
+        flowers = {B[k] for k in ("kDandelion", "kPoppy", "kAzureBluet", "kOxeyeDaisy", "kCornflower", "kRedTulip", "kOrangeTulip", "kWhiteTulip", "kPinkTulip")}
+        assert above.count(B["kShortGrass"]) > 1000 and flowers & set(above), "the layer that is laid last, and what the plains bring"
+        _worlds_waits(a, lambda: of_type(a, "kVillager"), "somebody lives there")
+        a.close()
+        w.stop()
+
+        a, joined = _worlds_join(w, random_tick_speed=0)
+        assert joined["login"]["dimension"] == "x:land" and ground() == was, joined["login"]
+        state = B["kChest"]
+        px, pz = 2 * (state // 190) + 1, 2 * (state % 190) + 1      # DebugLevelSource.getBlockStateFor
+        _worlds_goes(a, "x:every", px + 0.5, 72.0, pz + 0.5)
+        assert a.block_at((px, 70, pz)) == state
+        has = shown(said_one(a, f"data get block {px} 70 {pz}")["with"][3])
+        assert 'id: "minecraft:chest"' in has and "Items: []" in has, has
+        a.close()
+
+
 def _worlds_taken(srv: Server, c: Client, where: str, x: int, y: int, z: int) -> None:
     """The console takes Alice to a place of a dimension, and she has the chunks about her. (A world of terrain runs meanwhile: what flows and grows
     is heard when it comes.)"""

@@ -183,7 +183,8 @@ struct Area {
     Area(const DimensionRow& row, i64 seed, i32 x0, i32 z0)
         : gen(server::generator_of(row, seed, worldgen::own_structures())), min_y(gen->world().level_min_y()) {
         world::GenChunk* all[16];
-        for (u32 i = 0; i < 16; ++i) chunks[i] = std::make_unique<world::GenChunk>(), all[i] = chunks[i].get();
+        for (u32 i = 0; i < 16; ++i)
+            chunks[i].reset(world::GenChunk::make(gen->world().level_sections())), all[i] = chunks[i].get();
         gen->make_bases(x0, z0, world::GenAround{}, all);
         gen->decorate(all, x0, z0, 1, world::GenAround{});
     }
@@ -315,6 +316,60 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
         }
     }
     EXPECT_GE(villages, 1u);
+}
+
+// Layers may lie in a world of any height there is (DimensionType: 16 to 4064): what grows and stands on them does it wherever
+// they end, and is cut off where the world does.
+TEST_F(PackWorlds, LayersLieInAWorldOfAnyHeight) {
+    const auto type = [](const char* name, i32 min_y, i32 height) {
+        return "x/dimension_type/" + std::string(name) +
+               R"(.json={"ambient_light":0,"coordinate_scale":1,"has_skylight":true,"has_ceiling":false,)"
+               R"("has_ender_dragon_fight":false,"monster_spawn_light_level":0,"monster_spawn_block_light_limit":0,)"
+               R"("infiniburn":"#minecraft:infiniburn_overworld","logical_height":16,"min_y":)" +
+               std::to_string(min_y) + R"(,"height":)" + std::to_string(height) + "}";
+    };
+    const auto of = [](const char* in, u32 stone, const char* more) {
+        return flat(in,
+                    R"({"height":)" + std::to_string(stone) +
+                        R"(,"block":"minecraft:stone"},{"height":1,"block":"minecraft:grass_block"})",
+                    more);
+    };
+    constexpr char kForest[] = R"(,"biome":"minecraft:forest","features":true,"structure_overrides":[])";
+    has("a", {type("high", -2032, 4064), type("low", 0, 16), "x/dimension/a.json=" + of("x:high", 3000, kForest),
+              "x/dimension/b.json=" + of("x:high", 4062, kForest), "x/dimension/c.json=" + of("x:low", 3, kForest),
+              "x/dimension/d.json=" +
+                  of("x:high", 3000, R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:villages"])")});
+    WorldInfo world;
+    ASSERT_TRUE(starts(world)) << err;
+    ASSERT_EQ(server::dimension_count(), 7u);
+    const auto on_top = [&](const Area& a, i32 y) {  // (how much there is that is no air)
+        u32 n = 0;
+        for (i32 x = 16; x < 48; ++x)
+            for (i32 z = 16; z < 48; ++z) {
+                EXPECT_NE(a.at(x, y - 1, z), world::kAir) << x << " " << z;
+                n += a.at(x, y, z) != world::kAir;
+            }
+        return n;
+    };
+    constexpr i32 kTop = -2032 + 3001;
+    const Area high(kDimensions[3], 7, 40, 40), full(kDimensions[4], 7, 40, 40), low(kDimensions[5], 7, 40, 40);
+    EXPECT_EQ(high.gen->spawn_height(), kTop);
+    EXPECT_GT(on_top(high, kTop), 20u);
+    EXPECT_GT(on_top(high, kTop + 5), 20u) << "the crowns of trees";
+    EXPECT_GT(on_top(full, 2031), 0u) << "one block is left over the ground, for what is no higher";
+    EXPECT_GT(on_top(low, 4), 20u);
+
+    const auto villages = server::generator_of(kDimensions[6], 7, worldgen::own_structures());
+    u32 found = 0;
+    for (i32 sx = 0; sx < 4; ++sx) {
+        const std::unique_ptr<world::GenStarts> square(villages->make_starts(sx, 0));
+        for (const worldgen::Start& start : worldgen::Starts(*square)) {
+            EXPECT_LE(start.box.y0, kTop);
+            EXPECT_GT(start.box.y1, kTop);
+            ++found;
+        }
+    }
+    EXPECT_GE(found, 1u);
 }
 
 // WorldDimensions.bake: a file of a pack's is ahead of what the world was made with, of the three as well.
