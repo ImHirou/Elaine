@@ -390,9 +390,21 @@ void WorldRows::rules(Record& in, std::vector<ft::ProcessorRule>& out) {
             if (kind == "append_loot") {
                 const std::string table = gives.id("loot_table");
                 if (gives.good()) row.loot_table = loot_table(gives, table);
-            } else if (kind == "clear" || kind == "append_static") {
-                if (kind == "append_static" && gives.tag("data").type != nbt::kCompound) gives.no("Not a compound tag: data");
-                lacks = "a rule that changes what a block entity holds (" + type + ")";
+            } else if (kind == "clear") {
+                row.gives = ft::Gives::kNothing;
+            } else if (kind == "append_static") {
+                const nbt::Tag data = gives.tag("data");
+                if (data.type != nbt::kCompound) return gives.no("Not a compound tag: data"), void();
+                // (What a block entity says of itself is not a rule's to say: BlockEntity.loadWithComponents does not read it.)
+                base::ByteBuf entries;
+                nbt::Writer w(entries);
+                for (const nbt::Tag e : data.entries())
+                    if (const std::string_view name = e.name(); name != "id" && name != "x" && name != "y" && name != "z")
+                        w.put_raw(name, e.type, e.bytes());
+                if (!r_.files.may().keep(entries.len))
+                    return gives.no("what the rules of all packs put into blocks is more than there may be"), void();
+                const std::span<const char> kept = out_.rows.hold(std::vector<char>(entries.data, entries.data + entries.len));
+                row.gives = ft::Gives::kData, row.data = {kept.data(), kept.size()};
             } else if (kind != "passthrough") {
                 gives.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:rule_block_entity_modifier]: " + type);
             }

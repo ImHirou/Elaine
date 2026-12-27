@@ -161,9 +161,15 @@ def placed_what_has_no_end_is_stopped():
         endless = {"type": "sequence", "features": [{"feature": endless, "placement": many}]}
     column = {"type": "block_column", "direction": "up", "allowed_placement": {"type": "true"}, "prioritize_tip": False,
               "layers": [{"height": 2147483647, "provider": {"id": "hay_block"}}] * 2}
+    # (The dearest there are, a hundred thousand times each: they are paid for as what they are, and not as so many blocks.)
+    often = many + [{"type": "count", "count": 4096}]
+    berg = {"type": "sequence", "features": [{"feature": {"type": "iceberg", "state": {"id": "packed_ice"}}, "placement": often}]}
+    blobs = {"type": "sequence", "features": [{"feature": {"type": "netherrack_replace_blobs", "target": {"id": "dirt"}, "state": {"id": "clay"}, "radius": 12},
+                                               "placement": often}]}
     with _PacksWorld() as w:
-        a = _placed_world(w, {"x/worldgen/feature/endless.json": endless, "x/worldgen/feature/column.json": column})
-        for name in ("endless", "column"):
+        a = _placed_world(w, {"x/worldgen/feature/endless.json": endless, "x/worldgen/feature/column.json": column,
+                              "x/worldgen/feature/berg.json": berg, "x/worldgen/feature/blobs.json": blobs})
+        for name in ("endless", "column", "berg", "blobs"):
             run_command(a, f"place feature x:{name}", ticks=40)
         settle(a, ticks=5)
         assert said_one(a, "seed")["translate"] == "commands.seed.success"

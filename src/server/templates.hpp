@@ -21,6 +21,7 @@
 #include "base/buf.hpp"
 #include "base/types.hpp"
 #include "nbt/nbt.hpp"
+#include "nbt/upgrade/upgrade.hpp"
 #include "worldgen/template.hpp"
 
 namespace server {
@@ -41,6 +42,12 @@ inline constexpr usize kEntities = 65536;
 // here of it is the two names of a block state's entries, which go by the version the file calls itself, before and after. False,
 // with `why`: it is more than template_limits has.
 bool read_template(nbt::Tag root, worldgen::LooseTemplate& out, std::string& why);
+// ...of a file as it lies in a pack: gzipped, of any version (TemplateSource.readStructure). `said`: what of an older one was
+// not understood, and is placed as it stands. It asks nothing of anybody, and any thread may have it done.
+bool read_template_file(std::span<const u8> gzipped, worldgen::LooseTemplate& out, nbt::upgrade::Said& said, std::string& why);
+// ...and that in the log: once a pack (`from`) and kind of thing, of which `told` keeps what was said. Any thread.
+void say_not_understood(const nbt::upgrade::Said& said, std::string_view id, const std::string& from, std::mutex& mutex,
+                        std::set<std::string>& told);
 // StructureTemplate.save, behind the empty name of a file (NbtIo.writeUnnamedTagWithFallback): byte for byte what vanilla writes
 // of it, inflated. Returns what NbtAccounter counts it for: whoever writes a file asks whether it could be read again.
 u64 write_template(const worldgen::LooseTemplate& t, base::ByteBuf& out);

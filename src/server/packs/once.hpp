@@ -22,9 +22,12 @@ namespace server::packs {
 
 struct Environment;   // server/packs/environment.hpp
 class WrittenSounds;  // server/packs/read/sounds.hpp
+class Generators;     // server/packs/read/generation.hpp
+class CarverRows;     // server/packs/read/carvers.hpp
 class FeatureRows;    // server/packs/read/feature_rows.hpp
 class WorldRows;      // server/packs/read/world_rows.hpp
 class SpawnLists;     // server/packs/read/spawns.hpp
+class TemplateRows;   // server/packs/read/template_rows.hpp
 
 struct Once {
     // In the place of the program's own: the registries as they are in this run (proto/registries.hpp), and the rows of whatever
@@ -46,10 +49,19 @@ struct Once {
     std::shared_ptr<const proto::Tags> tags;
     // While it is read: the sounds that packs have written out, whichever kind they stand in; then they are rows as all else.
     std::shared_ptr<WrittenSounds> sounds;
+    // ...and what worlds of noise are made by, for whoever has one that goes by it: likewise.
+    std::shared_ptr<Generators> generators;
+    std::shared_ptr<CarverRows> carvers;  // ...and what digs in them
     // ...and the rows of world generation's features, which its other kinds point into.
     std::shared_ptr<FeatureRows> features;
     std::shared_ptr<WorldRows> world;    // ...and what structures have in common with those: sets of states, heights, processors
     std::shared_ptr<SpawnLists> spawns;  // ...and the lists of what spawns, a biome's and a structure's
+    std::shared_ptr<TemplateRows> templates;  // ...and the structure templates that world generation names
+    // The world's directory, which has templates of its own; "": it is not kept.
+    std::string world_dir;
+    // What the world is made of besides, and no file of a kind says: a line each - a template and what its file is, a structure
+    // that does not start. (A part of `generation`.)
+    std::string made_of;
     // What a client is told of all that beyond its own copy of the game (server/packs/told.hpp): once, as it is configured.
     proto::ToldEntries told;
     // What all that says of world generation, in one word (fingerprint.hpp); "": what the jar says.

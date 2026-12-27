@@ -3,7 +3,10 @@
 // as src/worldgen makes it, a chunk as the last step of vanilla's `terrain` status leaves it -
 // for tools/vanilla/terrain_probe.py, which holds it against what a vanilla server saved.
 //
-// The file, little-endian: "TERRDMP1", i64 seed, u32 chunks; of each
+// WORLDGEN_PACK=<a folder or a .zip a line>: with those data packs, read as the server reads them (terrain_probe.py pack).
+//
+// The file, little-endian: "TERRDMP2", i64 seed, u32 chunks, u32 biomes and the name of each by its number (u32 length, the
+// bytes); of each chunk
 //   i32 x, z
 //   u16 biome[sections * 64]      a cell's, by section and in it y << 4 | z << 2 | x
 //   u8  tied[sections * 64]       1: another biome is exactly as near that cell's climate
@@ -17,6 +20,7 @@
 #include <memory>
 #include <vector>
 
+#include "with_packs.hpp"
 #include "world/region.hpp"
 #include "worldgen/carver.hpp"
 #include "worldgen/climate.hpp"
@@ -44,6 +48,7 @@ int main(int argc, char** argv) {
     std::vector<std::pair<i32, i32>> wanted;
     for (int x, z; std::scanf("%d %d", &x, &z) == 2;) wanted.push_back({x, z});
 
+    if (const char* packs = std::getenv("WORLDGEN_PACK"); packs && !with_packs(packs)) return 1;
     // WORLDGEN_PRESET=nether|end: that dimension's generator (the overworld's without it).
     u32 preset = settings::preset::kOverworld;
     if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == ~0u) {
@@ -59,10 +64,17 @@ int main(int argc, char** argv) {
     const u32 kCells = sections * 64;
     std::vector<u16> own(kCells), again(kCells);
     std::vector<u8> tied(kCells), packed, out;
-    out.insert(out.end(), {'T', 'E', 'R', 'R', 'D', 'M', 'P', '1'});
+    out.insert(out.end(), {'T', 'E', 'R', 'R', 'D', 'M', 'P', '2'});
     put(out, &seed, 1);
     const u32 count = static_cast<u32>(wanted.size());
     put(out, &count, 1);
+    const std::span<const std::string_view> names = proto::reg::registries[proto::reg::worldgen_biome::kRegistry].all();
+    const u32 biomes = static_cast<u32>(names.size());
+    put(out, &biomes, 1);
+    for (const std::string_view name : names) {
+        const u32 length = static_cast<u32>(name.size());
+        put(out, &length, 1), put(out, name.data(), length);
+    }
     for (const auto& [cx, cz] : wanted) {
         // As NoiseGenerator::generate_whole makes a chunk (worldgen/generator.cpp).
         terrain->begin(world, cx, cz);

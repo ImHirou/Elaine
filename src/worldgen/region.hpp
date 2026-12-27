@@ -93,8 +93,7 @@ class Region {
     // `kFeatureWork`: a tenth of a second. The dearest of the jar's is a thirtieth of it (expect_cheap,
     // tests/unit/feature_test.cpp); the dearest that a pack people have is known to place, Terralith's sand beaches where the
     // noise is at its most, a quarter. `kChunkWork`: four tenths; a chunk of the jar's takes one thousandth. `kLiveWork`: what
-    // grows in a level that ticks, and
-    // `/place feature`: forty milliseconds, in which everybody waits.
+    // grows in a level that ticks, and `/place feature`: forty milliseconds, in which everybody waits.
     static constexpr i64 kFeatureWork = i64{1} << 24, kChunkWork = i64{1} << 26, kLiveWork = 6'000'000;
     bool pay(i64 n) {
         left_ -= n;
@@ -166,7 +165,7 @@ class Region {
     const settings::Preset& anchors() const { return UNLIKELY(anchors_.has_value()) ? *anchors_ : world_.preset(); }
     void set_anchors(i32 min_y, i32 depth, i32 sea) {
         anchors_ = world_.preset();
-        anchors_->min_y = min_y, anchors_->height = depth, anchors_->sea_level = sea;
+        anchors_->min_y = min_y, anchors_->height = anchors_->gen_depth = depth, anchors_->sea_level = sea;
     }
     const Counts& counts() const { return counts_; }
     void note_unported_shapes(u64 count) { counts_.unported_shapes += count; }

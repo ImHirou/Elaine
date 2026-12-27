@@ -287,14 +287,14 @@ class TemplateBlob:
                             "src/worldgen/mobs.cpp takes it to say nothing, which is to stand")
                 entities.append((*e["pos"], *e["block"], e["yaw"], e["pitch"], e["block_pos"], e["bonus"], word(e["id"]), len(held), len(e["bytes"])))
                 held += e["bytes"]
-            rows.append((name, *made["size"], len(made["palettes"]), first_palette, first_entity, len(made["entities"]), first_tag))
+            rows.append((name, *made["size"], len(made["palettes"]), first_palette if made["palettes"] else 0, first_entity, len(made["entities"]), first_tag))
         if len(tags) > 65535 or len(names) > 65535 or len(jigsaws) > 65535:
             die("gen_templates: more tags, names or jigsaws than 16 bits count")
         cstr = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
         out = [hdr, f"""
 // The structure templates of the game (tools/mcgen/gen_templates.py), as it holds them
 // once they are loaded: made of worldgen/templates.bin, which `mcgen.py worldgen` writes of the
-// jar's data/minecraft/structure/, and of those files. Included by src/worldgen/template.cpp only.
+// jar's data/minecraft/structure/, and of those files. Included by src/worldgen/template_view.hpp only.
 
 #include <string_view>
 
@@ -304,7 +304,8 @@ namespace proto::gen::worldgen::tpl {{
 
 // A StructureTemplate: its size, its palettes - kPalettes[palette .. palette + palettes), of which
 // one is drawn when it is placed - its entities, and where its tags begin (a block's tag t is
-// kTags[tag + t - 1]).
+// kTags[tag + t - 1]). Without a palette it is none of the program's: `palette` is 0 - there is no such template -, or a data
+// pack has it, in the slot before that one of worldgen::pack_templates.
 struct Template {{
     std::string_view name;
     u8 size_x, size_y, size_z, palettes;
@@ -334,7 +335,7 @@ struct Tag {{
     bool draws, keeps;
     u16 name;
     u32 bytes, len;
-    u16 jigsaw;
+    u32 jigsaw;
 }};
 // A jigsaw block, as the game reads its tag (StructureTemplate.JigsawBlockInfo): its name, the name
 // it looks for and the pool it draws from (kNames), whether what joins it may be turned about it
@@ -690,11 +691,16 @@ struct Processor {
     u16 rules, rule_count;
     i32 number = 0;
 };
+enum class Gives : u8 { kNoMore, kNothing, kData };
 struct ProcessorRule {
     u16 input, location;  // kRules: of the block that would be placed, of the block that is there
     u16 output_state;
     u16 loot_table;  // kLootTables: what AppendLoot gives the block entity (0: nothing)
     u16 position;    // 0: anywhere; or one more than a row of kPositionTests
+    // What else it may do to what the block entity is to read, which no rule of the game does: Clear leaves nothing of it,
+    // AppendStatic merges `data` into it - the entries of a compound, but for those that a block entity says itself.
+    Gives gives = Gives::kNoMore;
+    std::string_view data{};
 };
 // AxisAlignedLinearPosTest: a draw against a chance that goes from min_chance to max_chance as the block is
 // from min_dist to max_dist blocks along the axis (0 x, 1 y, 2 z) from the place its structure refers to. LinearPosTest (3): from

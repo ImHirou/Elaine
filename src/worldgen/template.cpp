@@ -13,37 +13,36 @@
 #include <bit>
 #include <cmath>
 
+#include "base/live.hpp"
 #include "nbt/nbt.hpp"
+#include "nbt/ops.hpp"
 #include "worldgen/mobs.hpp"
 #include "worldgen/names.hpp"
 #include "worldgen/props.hpp"
 #include "worldgen/rules.hpp"
 #include "worldgen/samples.hpp"
 #include "worldgen/shape.hpp"
+#include "worldgen/template_view.hpp"
 
-#include PROTO_GEN_WORLDGEN_TEMPLATES_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 #include PROTO_GEN_WORLDGEN_TURNS_HPP
 
 namespace worldgen {
 
-namespace tpl = proto::gen::worldgen::tpl;
 namespace turns = proto::gen::worldgen::structure;
 
 namespace {
 
 namespace blk = proto::gen::block;
-
-const tpl::Block* blocks_of(const tpl::Palette& palette) {
-    return reinterpret_cast<const tpl::Block*>(tpl::kBlockBytes.data()) + palette.first;
-}
+namespace be_type = proto::gen::block_entity_type;
 
 // StructurePlaceSettings.getRandomPalette: one of the template's palettes, by the settings' source -
 // or one made of the template's place.
-const tpl::Palette& draw_palette(const tpl::Template& t, Pos position, const TemplateSettings& s) {
-    const i32 count = t.palettes;
+const tpl::Palette& draw_palette(const TemplateView& t, Pos position, const TemplateSettings& s) {
+    const i32 count = static_cast<i32>(t.palettes.size());
     const i32 pick =
         s.random ? s.random->next_int(count) : LegacyRandom(position_seed(position.x, position.y, position.z)).next_int(count);
-    return tpl::kPalettes[t.palette + static_cast<u32>(pick)];
+    return t.palettes[static_cast<usize>(pick)];
 }
 
 // StructureTemplate.transform, of a place that is no block's (an entity's).
@@ -163,6 +162,74 @@ void age(FeatureWork::TemplateBlock& b, float mossiness, Random& random) {
 struct Placer {
     Region& region;
     FeatureWork& work;
+    const TemplateView& of;
+    bool merged = false;  // apply_rules: what the block had was added to where it lies (see cap)
+
+    using Block = FeatureWork::TemplateBlock;
+
+    // The entries of what a block carries.
+    std::span<const u8> entries_of(const Block& b) const {
+        if (b.tag == 0) return {};
+        if (b.tag & Block::kMade) return work.template_tags[b.tag & ~Block::kMade];
+        return of.bytes_of(of.tag(b.tag));
+    }
+    // ...as a compound, and of one that a rule gave its loot, that.
+    void whole_tag(const Block& b, base::ByteBuf& out) const {
+        nbt::Writer w(out);
+        w.root(nbt::kCompound);
+        w.put_raw(entries_of(b));
+        if (b.loot != 0) {
+            w.put_string("LootTable", ft::kLootTables[b.loot]);
+            w.put_long("LootTableSeed", b.loot_seed);
+        }
+        w.end_compound();
+    }
+    // The entries of a compound without some, as the tag that a block carries from now on.
+    u32 made_of(std::span<const u8> compound, bool without_loot) {
+        nbt::Doc doc;
+        base::ByteBuf entries;
+        nbt::Writer w(entries);
+        if (doc.parse(compound, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+            for (const nbt::Tag e : doc.root().entries())
+                if (!without_loot || (e.name() != "LootTable" && e.name() != "LootTableSeed"))
+                    w.put_raw(e.name(), e.type, e.bytes());
+        work.template_tags.emplace_back(entries.data, entries.data + entries.len);
+        return static_cast<u32>(work.template_tags.size() - 1) | Block::kMade;
+    }
+
+    // RuleBlockEntityModifier.apply, of what a block carries.
+    void give(Block& b, const ft::ProcessorRule& rule, LegacyRandom& own) {
+        if (rule.loot_table != 0) {  // AppendLoot: a table, and a seed off the same source
+            if (UNLIKELY(b.tag != 0)) {
+                base::ByteBuf had;
+                b.loot = 0;
+                whole_tag(b, had);
+                b.tag = made_of({had.data, had.len}, true);
+            }
+            b.loot = rule.loot_table;
+            b.loot_seed = own.next_long();
+        } else if (rule.gives == ft::Gives::kNothing) {  // Clear
+            b.tag = 0, b.loot = 0;
+        } else if (rule.gives == ft::Gives::kData) {  // AppendStatic
+            merged = b.tagged;                        // "existingTag == null ? tag.copy() : existingTag.merge(tag)"
+            base::ByteBuf had, more, both;
+            whole_tag(b, had);
+            nbt::Writer w(more);
+            w.root(nbt::kCompound);
+            w.put_raw({reinterpret_cast<const u8*>(rule.data.data()), rule.data.size()});
+            w.end_compound();
+            nbt::Doc into, from;
+            if (into.parse({had.data, had.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
+                from.parse({more.data, more.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+                return;
+            nbt::Writer(both).root(nbt::kCompound);
+            nbt::merge(into.root(), from.root(), both);
+            b.tag = made_of({both.data, both.len}, false), b.loot = 0;
+        } else {
+            return;  // Passthrough
+        }
+        b.tagged = true;
+    }
 
     // RuleProcessor.processBlock: the first rule that holds - for the block as it is, and for what is
     // in the world there - says what the block becomes. Its source is one made of the block's place.
@@ -188,11 +255,7 @@ struct Placer {
                 if (drawn > chance) continue;
             }
             b.state = rule.output_state;
-            if (rule.loot_table != 0) {  // AppendLoot: a table, and a seed off the same source
-                b.loot = rule.loot_table;
-                b.loot_seed = own.next_long();
-                b.tagged = true;
-            }
+            give(b, rule, own);
             return;
         }
     }
@@ -247,8 +310,8 @@ struct Placer {
                 case ft::ProcessorOp::kJigsawReplacement: {
                     // JigsawReplacementProcessor: a jigsaw block is the state its tag names - nothing, where
                     // that is a structure void or no state at all - and carries no tag any more.
-                    if (b.tag == 0 || tpl::kTags[b.tag - 1].kind != tpl::TagKind::kJigsaw) break;
-                    const u16 becomes = tpl::kJigsaws[tpl::kTags[b.tag - 1].jigsaw].state;
+                    if (b.tag == 0 || b.tag & Block::kMade || of.tag(b.tag).kind != tpl::TagKind::kJigsaw) break;
+                    const u16 becomes = of.jigsaws[of.tag(b.tag).jigsaw].state;
                     if (becomes == 0xFFFF || world::block_of(becomes) == world::block_of(blk::kStructureVoid)) return false;
                     b.state = becomes;
                     b.tag = 0;
@@ -278,12 +341,16 @@ struct Placer {
         for (i32 i = 0; i < count; ++i) order[static_cast<usize>(i)] = i;
         for (i32 i = count; i > 1; --i)
             std::swap(order[static_cast<usize>(i - 1)], order[static_cast<usize>(random.next_int(i))]);  // Util.toShuffledList
-        const ft::Processor& of = ft::kProcessors[p.rules];
+        const ft::Processor& over = ft::kProcessors[p.rules];
         i32 replaced = 0;
         for (i32 i = 0; i < count && replaced < most; ++i) {
             FeatureWork::TemplateBlock& block = blocks[static_cast<usize>(order[static_cast<usize>(i)])];
             FeatureWork::TemplateBlock altered = block;
-            if (!process(altered, of, s) || altered == block) continue;
+            merged = false;
+            if (!process(altered, over, s)) continue;
+            // (AppendStatic adds to the compound that the block has: both have it from then on, whether that counts or not.)
+            if (merged) block.tag = altered.tag, block.loot = altered.loot, block.loot_seed = altered.loot_seed;
+            if (altered == block) continue;
             block = altered;
             ++replaced;
         }
@@ -307,34 +374,44 @@ struct Placer {
         region.schedule_tick(p.x, p.y, p.z, world::fluid::kWater, true);
     }
 
-    // What the block entity of a template's block saves once it has read the block's tag
-    // (BlockEntity.loadWithComponents, then saveWithFullMetadata). A container draws a seed for its
-    // loot, and keeps it where its tag names a loot table.
-    void write_block_entity(const FeatureWork::TemplateBlock& b, FeatureRandom& random, bool keep_jigsaws) {
+    // What the block entity of a template's block reads (BlockEntity.loadWithComponents), which is what it saves: for the block
+    // it is in the end, whichever the template had there. A container draws a seed for its loot, and keeps it where its tag
+    // names a loot table.
+    void write_block_entity(const Block& b, FeatureRandom& random) {
         if (!region.block_entity(b.pos.x, b.pos.y, b.pos.z)) return;  // (the state has none)
+        const u32 type = world::block_info_of(b.state).block_entity;
+        if (type == be_type::kPiston) return;  // (MovingPistonBlock.newBlockEntity: null)
+        const bool draws = draws_loot(type);
+        const i64 seed = draws ? random.next_long() : 0;
         base::ByteBuf& tag = work.tag;
         tag.len = 0;
         nbt::Writer w(tag);
         w.root(nbt::kCompound);
-        if (b.loot != 0) {
-            // BrushableBlockEntity, with what a rule gave it: a loot table, and its seed unless that is nothing.
-            w.put_string("LootTable", ft::kLootTables[b.loot]);
-            if (b.loot_seed != 0) w.put_long("LootTableSeed", b.loot_seed);
-            end_block_entity(w, "minecraft:brushable_block", b.pos);
-        } else {
-            if (b.tag == 0) return;
-            const tpl::Tag& made = tpl::kTags[b.tag - 1];
-            if (UNLIKELY(keep_jigsaws) && made.kind == tpl::TagKind::kJigsaw) {
-                w.put_raw({&tpl::kBytes[made.bytes], made.len});  // (as its file has it: its id is there)
-                end_block_entity(w, "minecraft:jigsaw", b.pos);
-                region.set_block_entity_tag(b.pos.x, b.pos.y, b.pos.z, {tag.data, tag.len});
-                return;
-            }
-            if (made.kind != tpl::TagKind::kBlockEntity) return;  // (a tag no block entity reads: it stays as it was made)
-            const i64 seed = made.draws ? random.next_long() : 0;
-            w.put_raw({&tpl::kBytes[made.bytes], made.len});
-            if (made.keeps && seed != 0) w.put_long("LootTableSeed", seed);
-            w.put_string("id", tpl::kNames[made.name]);
+        const tpl::Tag* const own = b.tag != 0 && !(b.tag & Block::kMade) ? &of.tag(b.tag) : nullptr;
+        bool keeps = b.loot != 0;
+        if (LIKELY(own && own->draws == draws)) {
+            w.put_raw(entries_of(b));
+            keeps |= own->keeps;
+        } else if (b.tag != 0) {
+            // (Of a tag that was not made for a block entity of this kind: whether it names a table, and what seed it has.)
+            nbt::Doc doc;
+            base::ByteBuf had;
+            nbt::Writer as_was(had);
+            as_was.root(nbt::kCompound);
+            as_was.put_raw(entries_of(b));
+            as_was.end_compound();
+            if (doc.parse({had.data, had.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+                for (const nbt::Tag e : doc.root().entries()) {
+                    keeps |= e.name() == "LootTable" && e.type == nbt::kString;
+                    if (!draws || e.name() != "LootTableSeed") w.put_raw(e.name(), e.type, e.bytes());
+                }
+        }
+        if (b.loot != 0) w.put_string("LootTable", ft::kLootTables[b.loot]);
+        if (const i64 kept = draws ? seed : b.loot != 0 ? b.loot_seed : 0; keeps && kept != 0) w.put_long("LootTableSeed", kept);
+        if (b.tag == 0 || (own && own->kind != tpl::TagKind::kBlockEntity)) {
+            end_block_entity(w, world::block_entity_type_name(type), b.pos);
+        } else {  // (a block entity's own has its components as they were saved, if it said any)
+            w.put_string("id", world::block_entity_type_name(type));
             w.put_int("x", b.pos.x);
             w.put_int("y", b.pos.y);
             w.put_int("z", b.pos.z);
@@ -347,21 +424,20 @@ struct Placer {
     // the tag it is to be made of - its own, where it comes to stand, and how it is turned by then
     // (Entity.rotate, Entity.mirror) - and, where the settings say so, what its finalizeSpawn makes of
     // it, of what it draws from the region's source (worldgen/mobs.hpp).
-    void place_entities(const tpl::Template& t, Pos position, const TemplateSettings& s) {
-        for (u32 i = t.entity; i < t.entity + u32{t.entities}; ++i) {
-            const tpl::Entity& e = tpl::kEntities[i];
+    void place_entities(Pos position, const TemplateSettings& s) {
+        for (const tpl::Entity& e : of.entities) {
             const Pos local = transform(Pos{e.block_x, e.block_y, e.block_z}, s.mirror, s.rotation, s.pivot);
             const Pos block{local.x + position.x, local.y + position.y, local.z + position.z};
             if (s.boxed && !s.box.contains(block.x, block.y, block.z)) continue;
             base::ByteBuf& tag = work.tag;
             tag.len = 0;
             double stands[3];
-            entity_tag({e.x, e.y, e.z}, block, e.yaw, e.pitch, e.block_pos, {&tpl::kBytes[e.bytes], e.len}, position, s.mirror,
-                       s.rotation, s.pivot, tag, stands);
+            entity_tag({e.x, e.y, e.z}, block, e.yaw, e.pitch, e.block_pos, of.bytes_of(e), position, s.mirror, s.rotation,
+                       s.pivot, tag, stands);
             // (Its blockPosition: the block it stands in, which is not the template's block it was saved with.)
             const Pos at{static_cast<i32>(std::floor(stands[0])), static_cast<i32>(std::floor(stands[1])),
                          static_cast<i32>(std::floor(stands[2]))};
-            const u32 type = s.finalize_entities ? world::find_entity_type(tpl::kNames[e.id]) : world::kNoId;
+            const u32 type = s.finalize_entities ? world::find_entity_type(of.names[e.id]) : world::kNoId;
             if (type == world::kNoId) {
                 region.add_entity(at.x, at.z, {tag.data, tag.len});
             } else if (!add_spawned(region, type, {tag.data, tag.len}, at, {.has_bonus = e.spawn_bonus})) {
@@ -372,10 +448,10 @@ struct Placer {
     }
 
     // StructureTemplate.placeInWorld
-    bool place(const tpl::Template& t, Pos position, const TemplateSettings& s, FeatureRandom& random, u32 flags) {
-        if (t.palettes == 0) return false;
-        const tpl::Palette& palette = draw_palette(t, position, s);
-        if ((palette.count == 0 && (s.ignore_entities || t.entities == 0)) || t.size_x < 1 || t.size_y < 1 || t.size_z < 1)
+    bool place(Pos position, const TemplateSettings& s, FeatureRandom& random, u32 flags) {
+        if (of.palettes.empty()) return false;
+        const tpl::Palette& palette = draw_palette(of, position, s);
+        if ((palette.count == 0 && (s.ignore_entities || of.entities.empty())) || of.size.x < 1 || of.size.y < 1 || of.size.z < 1)
             return false;
         // processBlockInfos: every block of the palette through the processors, before one is set -
         // of the blocks in the box only, unless a processor looks at the whole piece.
@@ -383,32 +459,14 @@ struct Placer {
         for (u32 i = 0; i < s.processor_count; ++i) whole |= s.processor(i).op == ft::ProcessorOp::kCapped;
         std::vector<FeatureWork::TemplateBlock>& blocks = work.template_blocks;
         blocks.clear();
-        const tpl::Block* const of = blocks_of(palette);
+        work.template_tags.clear();
         u64 unported = 0;
-        for (u32 i = 0; i < palette.count; ++i) {
-            const tpl::Block& made = of[i];
-            const Pos local = transform(Pos{made.x, made.y, made.z}, s.mirror, s.rotation, s.pivot);
-            FeatureWork::TemplateBlock b{{position.x + local.x, position.y + local.y, position.z + local.z},
-                                         made.state,
-                                         static_cast<u16>(made.tag ? t.tag + made.tag : 0),
-                                         made.tag != 0,
-                                         0,
-                                         0,
-                                         made.y};
-            if (!whole && s.boxed && !s.box.contains(b.pos.x, b.pos.y, b.pos.z)) continue;
-            if (!process(b, s)) continue;
-            // (A block entity's tag goes with the block it was made for: a processor that made another
-            // block of it and left the tag is one this has no word for - but for a chest that lava took,
-            // LavaSubmergedBlockProcessor: the tag is still there, and nothing reads it, as lava has no
-            // block entity.)
-            if (b.tag != 0 && b.loot == 0 && tpl::kTags[b.tag - 1].kind == tpl::TagKind::kBlockEntity &&
-                world::block_of(b.state) != world::block_of(made.state) &&
-                world::block_of(b.state) != world::block_of(blk::kLava)) {
-                trace_unported("a block entity's tag left with the state", b.state);
-                ++unported;
-            }
-            blocks.push_back(b);
-        }
+        of.each_block(palette, [&](Pos at, u16 state, u32 tag) {
+            const Pos local = transform(at, s.mirror, s.rotation, s.pivot);
+            Block b{{position.x + local.x, position.y + local.y, position.z + local.z}, state, tag, tag != 0, 0, 0, at.y};
+            if (!whole && s.boxed && !s.box.contains(b.pos.x, b.pos.y, b.pos.z)) return;
+            if (process(b, s)) blocks.push_back(b);
+        });
         for (u32 i = 0; i < s.processor_count; ++i)
             if (s.processor(i).op == ft::ProcessorOp::kCapped) cap(s.processor(i), position, s);
 
@@ -435,7 +493,7 @@ struct Placer {
                 box.z0 = std::min(box.z0, p.z), box.z1 = std::max(box.z1, p.z);
             }
             placed.push_back(p);
-            if (b.tagged) write_block_entity(b, random, s.keep_jigsaws);
+            if (b.tagged) write_block_entity(b, random);
             if (!s.waterlog) continue;
             // Water stays in what is put into it: a block that holds a source of its own keeps it (and
             // gives none away below), one that can take water takes what was there.
@@ -485,69 +543,108 @@ struct Placer {
             }
         }
         if (unported) region.note_unported_shapes(unported);
-        if (!s.ignore_entities) place_entities(t, position, s);
+        if (!s.ignore_entities) place_entities(position, s);
         return true;
     }
 };
 
 }  // namespace
 
+LIVE_TABLE constinit const PackTemplates* pack_templates = nullptr;
+
+PackTemplates::PackTemplates(u32 slots, u32 pools)
+    : slots_(std::make_unique<std::atomic<const LoadedTemplate*>[]>(slots)),
+      pool_sizes_(std::make_unique<std::atomic<i32>[]>(pools)),
+      count_(slots) {
+    for (u32 i = 0; i < pools; ++i) pool_sizes_[i].store(kUnknown, std::memory_order_relaxed);
+}
+PackTemplates::~PackTemplates() {
+    for (u32 i = 0; i < count_; ++i) delete slots_[i].load(std::memory_order_relaxed);
+}
+const LoadedTemplate& PackTemplates::fill(u32 slot) const {
+    std::unique_ptr<const LoadedTemplate> made = load(slot);
+    const LoadedTemplate* there = nullptr;
+    if (slots_[slot].compare_exchange_strong(there, made.get(), std::memory_order_acq_rel, std::memory_order_acquire))
+        return *made.release();
+    return *there;  // (somebody was first)
+}
+
+namespace {
+TemplateView of_the_tables(const tpl::Template& t) {
+    if (t.palettes == 0) return {};  // (a pool names a template there is no file of)
+    return {.size = {t.size_x, t.size_y, t.size_z},
+            .palettes = {&tpl::kPalettes[t.palette], t.palettes},
+            .entities = {tpl::kEntities.data() + t.entity, t.entities},
+            .blocks = reinterpret_cast<const tpl::Block*>(tpl::kBlockBytes.data()),
+            .tags = tpl::kTags.data() + t.tag,
+            .jigsaws = tpl::kJigsaws.data(),
+            .bytes = tpl::kBytes.data(),
+            .names = tpl::kNames.data()};
+}
+}  // namespace
+
+TemplateView view_of(u32 id) {
+    const tpl::Template& t = tpl::kTemplates[id];
+    return LIKELY(t.palettes != 0 || t.palette == 0) ? of_the_tables(t) : pack_templates->get(t.palette - 1).view;
+}
+TemplateView view_of_the_jars(u32 id) { return of_the_tables(tpl::jar::kTemplates[id]); }
+
 Pos template_size(u32 id) {
     const tpl::Template& t = tpl::kTemplates[id];
+    if (UNLIKELY(t.palettes == 0)) return view_of(id).size;
     return {t.size_x, t.size_y, t.size_z};
 }
 
+// RandomizableContainerBlockEntity's classes, and DecoratedPotBlockEntity.
+bool draws_loot(u32 type) {
+    return type == be_type::kChest || type == be_type::kTrappedChest || type == be_type::kBarrel || type == be_type::kDispenser ||
+           type == be_type::kDropper || type == be_type::kHopper || type == be_type::kShulkerBox || type == be_type::kCrafter ||
+           type == be_type::kDecoratedPot;
+}
+
 std::string_view template_name(u32 id) { return tpl::kTemplates[id].name; }
-u32 template_count() { return std::size(tpl::kTemplates); }
-// (A pool names a template there is no file of: it has a row, and no palette - StructureTemplateManager.get finds none.)
-bool has_template(u32 id) { return tpl::kTemplates[id].palettes != 0; }
+// (Of the jar's alone: what packs have by these names is server/templates.hpp's to know.)
+u32 template_count() { return std::size(tpl::jar::kTemplates); }
+bool has_template(u32 id) { return tpl::jar::kTemplates[id].palettes != 0; }
 u32 find_template(std::string_view name) {
     for (u32 id = 0; id < template_count(); ++id)
-        if (is_named(tpl::kTemplates[id].name, name)) return has_template(id) ? id : ~0u;
+        if (is_named(tpl::jar::kTemplates[id].name, name)) return has_template(id) ? id : ~0u;
     return ~0u;
-}
-u16 template_word(std::string_view word) {
-    for (usize i = 0; i < std::size(tpl::kNames); ++i)
-        if (tpl::kNames[i] == word) return static_cast<u16>(i);
-    return 0xFFFF;
 }
 
 void take_template(u32 id, LooseTemplate& out) {
-    const tpl::Template& t = tpl::kTemplates[id];
+    const TemplateView t = view_of_the_jars(id);
     out = {};
-    out.size = {t.size_x, t.size_y, t.size_z};
+    out.size = t.size;
     std::vector<i32> tag_at;  // by a tag's number in the template
-    out.palettes.resize(t.palettes);
-    for (u32 p = 0; p < t.palettes; ++p) {
-        const tpl::Palette& palette = tpl::kPalettes[t.palette + p];
-        const tpl::Block* const of = blocks_of(palette);
-        out.palettes[p].reserve(palette.count);
-        for (u32 i = 0; i < palette.count; ++i) {
-            LooseTemplate::Block b{{of[i].x, of[i].y, of[i].z}, of[i].state, -1};
-            if (const u32 number = of[i].tag; number != 0) {
+    for (const tpl::Palette& palette : t.palettes) {
+        std::vector<LooseTemplate::Block>& blocks = out.palettes.emplace_back();
+        blocks.reserve(palette.count);
+        t.each_block(palette, [&](Pos at, u16 state, u32 number) {
+            LooseTemplate::Block b{at, state, -1};
+            if (number != 0) {
                 if (tag_at.size() < number) tag_at.resize(number, -1);
                 if (tag_at[number - 1] < 0) {
                     tag_at[number - 1] = static_cast<i32>(out.tags.size());
-                    const tpl::Tag& made = tpl::kTags[t.tag + number - 1];
+                    const tpl::Tag& made = t.tag(number);
                     base::ByteBuf tag;
                     nbt::Writer w(tag);
                     w.root(nbt::kCompound);
-                    w.put_raw({&tpl::kBytes[made.bytes], made.len});
-                    if (made.kind == tpl::TagKind::kBlockEntity) w.put_string("id", tpl::kNames[made.name]);
+                    w.put_raw(t.bytes_of(made));
+                    if (made.kind == tpl::TagKind::kBlockEntity) w.put_string("id", t.names[made.name]);
                     w.end_compound();
                     out.tags.push_back({tag.data, tag.data + tag.len});
                 }
                 b.tag = tag_at[number - 1];
             }
-            out.palettes[p].push_back(b);
-        }
+            blocks.push_back(b);
+        });
     }
-    for (u32 i = t.entity; i < t.entity + u32{t.entities}; ++i) {
-        const tpl::Entity& e = tpl::kEntities[i];
+    for (const tpl::Entity& e : t.entities) {
         base::ByteBuf tag;
         nbt::Writer w(tag);
         w.root(nbt::kCompound);
-        w.put_raw({&tpl::kBytes[e.bytes], e.len});
+        w.put_raw(t.bytes_of(e));
         // (Where it stood as it was saved, the tables do not say: whoever places it says where it is.)
         w.begin_list("Rotation", nbt::kFloat, 2);
         w.put_float(e.yaw);
@@ -561,20 +658,19 @@ void take_template(u32 id, LooseTemplate& out) {
     }
 }
 
-bool template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirror, u32 rotation, Pos pivot, base::ByteBuf& tag,
-                         Pos& block, double at[3]) {
+bool read_template_entity(const LooseTemplate::Entity& e, TemplateEntity& out) {
     nbt::Doc doc;
     if (doc.parse(e.tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound)
         return false;
     // "tag.put("Pos", ...); tag.remove("UUID"); if (tag.contains("block_pos")) tag.store("block_pos", ...)" - and its Rotation,
     // which its load reads and entity.rotate, entity.mirror turn. Who rode it stays behind: "EntityType.create(input, level,
     // request)" ends in entity.load(input), and Passengers is loadEntityRecursive's to read.
-    base::ByteBuf entries;
-    nbt::Writer w(entries);
+    nbt::Writer w(out.entries);
     for (const nbt::Tag t : doc.root().entries())
         if (const std::string_view name = t.name();
             name != "Pos" && name != "UUID" && name != "Rotation" && name != "block_pos" && name != "Passengers")
             w.put_raw(name, t.type, t.bytes());
+    if (const nbt::Tag id = doc.root().get("id"); id.type == nbt::kString) out.id = id.str();
     float turned[2] = {0.0f, 0.0f};
     if (const nbt::Tag as_saved = doc.root().get("Rotation"); as_saved.type == nbt::kList && as_saved.size() >= 2) {
         u32 i = 0;
@@ -585,37 +681,64 @@ bool template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirro
             ++i;
         }
     }
+    out.yaw = turned[0], out.pitch = turned[1];
+    out.hangs = static_cast<bool>(doc.root().get("block_pos"));
+    out.bonus = has_spawn_bonus(doc.root());
+    return true;
+}
+
+bool template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirror, u32 rotation, Pos pivot, base::ByteBuf& tag,
+                         Pos& block, double at[3]) {
+    TemplateEntity its;
+    if (!read_template_entity(e, its)) return false;
     const Pos local = transform(e.block, mirror, rotation, pivot);
     block = {java_add(local.x, position.x), java_add(local.y, position.y), java_add(local.z, position.z)};
     double stands[3];
-    entity_tag({e.x, e.y, e.z}, block, turned[0], turned[1], static_cast<bool>(doc.root().get("block_pos")),
-               {entries.data, entries.len}, position, mirror, rotation, pivot, tag, stands);
+    entity_tag({e.x, e.y, e.z}, block, its.yaw, its.pitch, its.hangs, {its.entries.data, its.entries.len}, position, mirror,
+               rotation, pivot, tag, stands);
     std::copy_n(stands, 3, at);
     return true;
 }
 
 namespace {
 
-// The jigsaws of a template that stands at the origin, turned one way: some three among its hundreds of blocks. A start asks
-// for those of every template of a pool, turned every way, again for each jigsaw it follows - to look through all the blocks for
-// them each time was half of what starting structures cost.
-std::vector<TemplateJigsaw> find_jigsaws(u32 id, u32 rotation) {
-    std::vector<TemplateJigsaw> out;
-    const tpl::Template& t = tpl::kTemplates[id];
-    if (t.palettes == 0) return out;
-    // (A piece of a jigsaw has one palette: gen_jigsaw.py holds every template of a pool to that.)
-    const tpl::Palette& palette = tpl::kPalettes[t.palette];
-    const tpl::Block* const of = blocks_of(palette);
-    for (u32 i = 0; i < palette.count; ++i) {
-        if (of[i].tag == 0) continue;
-        const tpl::Tag& tag = tpl::kTags[t.tag + of[i].tag - 1];
-        if (tag.kind != tpl::TagKind::kJigsaw) continue;
-        const tpl::Jigsaw& j = tpl::kJigsaws[tag.jigsaw];
-        out.push_back({transform(Pos{of[i].x, of[i].y, of[i].z}, kMirrorNone, rotation, Pos{0, 0, 0}),
-                       turned_state(of[i].state, kMirrorNone, rotation), j.name, j.target, j.pool, j.rollable,
-                       j.placement_priority, j.selection_priority});
+// FNV-1a: names that are not the same are told apart by this in all but one of some billions, and then by their letters. (Never
+// nought, which is no name.)
+u32 hash_of(std::string_view name) {
+    u32 h = 0x811c9dc5u;
+    for (const char c : name) h = (h ^ static_cast<u8>(c)) * 0x01000193u;
+    return h != 0 ? h : 1;
+}
+
+// The jigsaws of a palette of a template that stands at the origin, turned one way: some three among its hundreds of blocks. A
+// start asks for those of every template of a pool, turned every way, again for each jigsaw it follows - to look through all the
+// blocks for them each time was half of what starting structures cost.
+struct Jigsaws {
+    std::vector<TemplateJigsaw> all;
+    std::vector<TemplateJigsaw::Words> words;  // (`all` points into it)
+};
+void find_jigsaws(const TemplateView& t, const tpl::Palette& palette, u32 rotation, bool of_the_tables, Jigsaws& out) {
+    std::vector<const tpl::Jigsaw*> rows;
+    t.each_block(palette, [&](Pos at, u16 state, u32 tag) {
+        if (tag == 0 || t.tag(tag).kind != tpl::TagKind::kJigsaw) return;
+        const tpl::Jigsaw& j = t.jigsaws[t.tag(tag).jigsaw];
+        TemplateJigsaw& made = out.all.emplace_back();
+        made.pos = transform(at, kMirrorNone, rotation, Pos{0, 0, 0});
+        made.state = turned_state(state, kMirrorNone, rotation);
+        made.pool = j.pool;
+        if (!of_the_tables) {  // (its words are its own)
+            const auto known = pack_templates->words.find(t.names[j.pool]);
+            made.pool = known != pack_templates->words.end() ? known->second : u16{0xFFFF};
+        }
+        made.placement_priority = j.placement_priority, made.selection_priority = j.selection_priority;
+        made.name = hash_of(t.names[j.name]), made.target = hash_of(t.names[j.target]);
+        rows.push_back(&j);
+    });
+    out.words.reserve(rows.size());
+    for (usize i = 0; i < rows.size(); ++i) {
+        out.words.push_back({t.names[rows[i]->name], t.names[rows[i]->target], rows[i]->rollable});
+        out.all[i].words = &out.words[i];
     }
-    return out;
 }
 
 }  // namespace
@@ -623,24 +746,28 @@ std::vector<TemplateJigsaw> find_jigsaws(u32 id, u32 rotation) {
 void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out) {
     // (A thread's own, a template's when it first comes to it - and of the templates there are: a data pack's come before any
     // thread has asked, but in a test.)
-    struct Found {
-        bool known = false;
-        std::vector<TemplateJigsaw> jigsaws;
-    };
-    thread_local std::vector<Found> found;
+    thread_local std::vector<std::vector<Jigsaws>> found;  // by template and rotation, then by palette
     thread_local const tpl::Template* of = nullptr;
     if (UNLIKELY(of != tpl::kTemplates.data())) {
         of = tpl::kTemplates.data();
         found.clear();
-        found.resize(usize{template_count()} * 4);
+        found.resize(usize{tpl::kTemplates.size()} * 4);
     }
-    Found& f = found[usize{id} * 4 + rotation];
-    if (!f.known) {
-        f.jigsaws = find_jigsaws(id, rotation);
-        f.known = true;
+    std::vector<Jigsaws>& f = found[usize{id} * 4 + rotation];
+    if (UNLIKELY(f.empty())) {
+        const TemplateView t = view_of(id);
+        f.resize(std::max<usize>(t.palettes.size(), 1));
+        for (usize i = 0; i < t.palettes.size(); ++i)
+            find_jigsaws(t, t.palettes[i], rotation, tpl::kTemplates[id].palettes != 0, f[i]);
     }
+    // StructurePlaceSettings.getRandomPalette: by the place they are asked at. (The jar's that are pieces have one each.)
+    usize palette = 0;
+    if (UNLIKELY(f.size() > 1))
+        palette = static_cast<usize>(
+            LegacyRandom(position_seed(position.x, position.y, position.z)).next_int(static_cast<i32>(f.size())));
+    const std::vector<TemplateJigsaw>& its = f[palette].all;
     const usize first = out.size();
-    out.insert(out.end(), f.jigsaws.begin(), f.jigsaws.end());
+    out.insert(out.end(), its.begin(), its.end());
     for (usize i = first; i < out.size(); ++i) {
         Pos& at = out[i].pos;
         at = {position.x + at.x, position.y + at.y, position.z + at.z};
@@ -663,9 +790,9 @@ Pos transform(Pos p, u32 mirror, u32 rotation, Pos pivot) {
 }
 
 Box template_box(u32 id, Pos position, u32 rotation, Pos pivot, u32 mirror) {
-    const tpl::Template& t = tpl::kTemplates[id];
+    const Pos size = template_size(id);
     const Pos a = transform(Pos{0, 0, 0}, mirror, rotation, pivot);
-    const Pos b = transform(Pos{t.size_x - 1, t.size_y - 1, t.size_z - 1}, mirror, rotation, pivot);
+    const Pos b = transform(Pos{size.x - 1, size.y - 1, size.z - 1}, mirror, rotation, pivot);
     return {std::min(a.x, b.x) + position.x, std::min(a.y, b.y) + position.y, std::min(a.z, b.z) + position.z,
             std::max(a.x, b.x) + position.x, std::max(a.y, b.y) + position.y, std::max(a.z, b.z) + position.z};
 }
@@ -685,46 +812,52 @@ u16 turned_state(u16 state, u32 mirror, u32 rotation) {
 }
 
 bool TemplatePlacer::place(u32 id, Pos position, const TemplateSettings& settings, FeatureRandom& random, u32 flags) {
-    Placer placer{region_, work_};
-    return placer.place(tpl::kTemplates[id], position, settings, random, flags);
+    return place(view_of(id), position, settings, random, flags);
+}
+bool TemplatePlacer::place(const TemplateView& of, Pos position, const TemplateSettings& settings, FeatureRandom& random,
+                           u32 flags) {
+    Placer placer{region_, work_, of};
+    return placer.place(position, settings, random, flags);
 }
 
 u32 TemplatePlacer::marker_count(u32 id, Pos position, const TemplateSettings& s) {
-    const tpl::Template& t = tpl::kTemplates[id];
+    const TemplateView t = view_of(id);
     work_.template_marks.clear();
     work_.template_words.clear();
-    if (t.palettes == 0) return 0;
-    const tpl::Palette& palette = draw_palette(t, position, s);
-    const tpl::Block* const of = blocks_of(palette);
-    for (u32 i = 0; i < palette.count; ++i) {
-        if (of[i].tag == 0) continue;
-        const tpl::Tag& tag = tpl::kTags[t.tag + of[i].tag - 1];
-        if (tag.kind != tpl::TagKind::kMarker) continue;
-        const Pos local = transform(Pos{of[i].x, of[i].y, of[i].z}, s.mirror, s.rotation, s.pivot);
+    if (t.palettes.empty()) return 0;
+    t.each_block(draw_palette(t, position, s), [&](Pos from, u16, u32 tag) {
+        if (tag == 0 || t.tag(tag).kind != tpl::TagKind::kMarker) return;
+        const Pos local = transform(from, s.mirror, s.rotation, s.pivot);
         const Pos at{position.x + local.x, position.y + local.y, position.z + local.z};
-        if (s.boxed && !s.box.contains(at.x, at.y, at.z)) continue;
+        if (s.boxed && !s.box.contains(at.x, at.y, at.z)) return;
         work_.template_marks.push_back(at);
-        work_.template_words.push_back(tpl::kNames[tag.name]);
-    }
+        work_.template_words.push_back(t.names[t.tag(tag).name]);
+    });
     return static_cast<u32>(work_.template_marks.size());
 }
 
 void TemplatePlacer::replace_jigsaws(u32 id, Pos position, const TemplateSettings& s) {
-    const tpl::Template& t = tpl::kTemplates[id];
-    if (t.palettes == 0) return;
-    const tpl::Palette& palette = draw_palette(t, position, s);
-    const tpl::Block* const of = blocks_of(palette);
-    for (u32 i = 0; i < palette.count; ++i) {
-        if (of[i].tag == 0) continue;
-        const tpl::Tag& tag = tpl::kTags[t.tag + of[i].tag - 1];
-        if (tag.kind != tpl::TagKind::kJigsaw) continue;
-        const Pos local = transform(Pos{of[i].x, of[i].y, of[i].z}, s.mirror, s.rotation, s.pivot);
+    const TemplateView t = view_of(id);
+    if (t.palettes.empty()) return;
+    t.each_block(draw_palette(t, position, s), [&](Pos from, u16, u32 tag) {
+        if (tag == 0 || t.tag(tag).kind != tpl::TagKind::kJigsaw) return;
+        const Pos local = transform(from, s.mirror, s.rotation, s.pivot);
         const Pos at{position.x + local.x, position.y + local.y, position.z + local.z};
-        if (s.boxed && !s.box.contains(at.x, at.y, at.z)) continue;
+        if (s.boxed && !s.box.contains(at.x, at.y, at.z)) return;
         // (A tag that names no state: air - TemplateStructurePiece.postProcess goes on with what it had.)
-        const u16 becomes = tpl::kJigsaws[tag.jigsaw].state;
+        const u16 becomes = t.jigsaws[t.tag(tag).jigsaw].state;
         region_.set_block(at.x, at.y, at.z, becomes == 0xFFFF ? world::kAir : becomes, 3);
-    }
+    });
+}
+
+// What a template of that number costs a feature that places it (Region::pay): its blocks, each of which goes through these
+// processors. (A pack's own may have a million of them, and be placed as often as a file says.)
+static bool pay_for(Region& region, u32 id, u32 processors, u32 count) {
+    const TemplateView t = view_of(id);
+    i64 blocks = 0, each = 24;  // (a block that is processed, set, and fitted to those beside it)
+    for (const tpl::Palette& palette : t.palettes) blocks = std::max(blocks, i64{palette.count});
+    for (u32 i = processors; i < processors + count; ++i) each += 8 + 8 * i64{ft::kProcessors[i].rule_count};
+    return region.pay(100 + blocks * each + static_cast<i64>(t.entities.size()) * 256);
 }
 
 // TemplateFeature: one of its templates, turned one of four ways - or one of those that its entry names -, with the middle of
@@ -739,6 +872,7 @@ bool Decorator::place_template(const ft::TemplateFeature& feature, FeatureRandom
     if (UNLIKELY(ways && *ways == 0)) return region_.stop(), false;
     const i32 way = random.next_int(ways ? *ways : 4);  // Util.getRandom(entry.rotations()): all four, by ordinal
     const u32 rotation = ways ? ways[1 + way] : static_cast<u32>(way);
+    if (!pay_for(region_, id, feature.processors, feature.processor_count)) return false;
     const Pos size = template_size(id);
     // getRotatedOffset: half the template's size to the west and half to the north, as the template is turned.
     const Pos offset = transform(Pos{-(size.x / 2), 0, -(size.z / 2)}, kMirrorNone, rotation, Pos{0, 0, 0});
@@ -801,6 +935,9 @@ bool Decorator::place_fossil(const ft::Fossil& fossil, FeatureRandom& random, Po
                 empty += world::is_air(state) || block == world::block_of(blk::kLava) || block == world::block_of(blk::kWater);
             }
     if (empty > fossil.max_empty_corners_allowed) return false;
+    if (!pay_for(region, pair.fossil, fossil.fossil_processors, fossil.fossil_processor_count) ||
+        !pay_for(region, pair.overlay, fossil.overlay_processors, fossil.overlay_processor_count))
+        return false;
     TemplatePlacer placer(region, work_);
     settings.no_processors();
     settings.add(ft::ProcessorList{fossil.fossil_processors, fossil.fossil_processor_count});

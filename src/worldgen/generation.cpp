@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/generation.hpp"
 
+#include <algorithm>
+
+#include "worldgen/biomes.hpp"
+
 namespace worldgen {
 
 namespace wg = proto::gen::worldgen;
@@ -9,7 +13,11 @@ Generation::Generation(u32 of)
     : preset(wg::kPresets[of]),
       surface(make_surface_rules(preset)),
       flowers(make_flower_noises()),
-      features(make_feature_order(preset)) {}
+      features(make_feature_order(preset)) {
+    const std::span<const u16> biomes = possible_biomes(preset);
+    if (!biomes.empty()) carvers = carvers_of(biomes[0]);
+    for (const u16 biome : biomes) carvers_alike &= std::ranges::equal(carvers_of(biome), carvers);
+}
 
 const ClimateIndex& Generation::first_climate() const {
     DCHECK(preset.biome_source == wg::BiomeSource::kMultiNoise);

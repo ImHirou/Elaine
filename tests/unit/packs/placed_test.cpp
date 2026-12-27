@@ -23,8 +23,11 @@
 #include "server/packs/once.hpp"
 #include "server/packs/read/feature_rows.hpp"
 #include "server/packs/read/readers.hpp"
+#include "server/packs/read/template_rows.hpp"
 #include "server/packs/tags.hpp"
+#include "server/templates.hpp"
 #include "world/block.hpp"
+#include "world/region.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/region.hpp"
 #include "worldgen/shape.hpp"
@@ -54,6 +57,7 @@ struct InPlace {
     explicit InPlace(Once& once) : made(once) {
         made.features->put(made.rows), made.features.reset();
         made.world->done(), made.world.reset();
+        if (made.templates) made.templates->put(made), made.templates.reset();
         tables.apply(made.rows.patches());
     }
 };
@@ -912,6 +916,47 @@ TEST(PlacedInALevel, EachOfTheJarsIsDone) {
     EXPECT_LT(dearest, worldgen::Region::kLiveWork / 2) << which;
     if (std::getenv("FEATURE_COST"))
         std::fprintf(stderr, "COST in a level: %s, %lld\n", which.c_str(), static_cast<long long>(dearest));
+}
+
+// A template of a pack's, read when it is first placed: turned as its entry says, through what processors the feature has. One
+// that nobody has a file of is of nothing; and one that is placed without end is stopped as all else.
+TEST_F(PackPlaced, ATemplateOfAPack) {
+    worldgen::LooseTemplate two;
+    two.size = {2, 1, 1};
+    two.palettes.push_back({{{0, 0, 0}, static_cast<u16>(blk::kGoldBlock), -1}, {{1, 0, 0}, static_cast<u16>(blk::kStone), -1}});
+    base::ByteBuf raw;
+    server::write_template(two, raw);
+    std::vector<u8> file;
+    world::deflate_gzip({raw.data, raw.len}, file);
+    const auto placing = [](const std::string& id, const std::string& more = {}) {
+        return R"({"type":"template","templates":[{"weight":1,"data":{"id":")" + id + R"("}}])" + more + "}";
+    };
+    const std::string
+        north = R"({"type":"template","templates":[{"weight":1,"data":{"id":"x:two","rotations":["none"]}}])",
+        dirt =
+            R"(,"processors":[{"processor_type":"rule","rules":[{"input_predicate":{"predicate_type":"block_match","block":"stone"},"location_predicate":{"predicate_type":"always_true"},"output_state":"dirt"}]}]})",
+        all = R"({"type":"count","count":4096})";
+    put("a", {"x/structure/two.nbt=" + std::string(file.begin(), file.end()), put_at("plain", north + "}"),
+              put_at("changed", north + dirt), put_at("any", placing("x:two")), put_at("none", placing("x:nobody")),
+              put_at("igloo", placing("igloo/top")), put_at("often", placing("x:two"), all + "," + all)});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 0u) << wrong[0].id << ": " << wrong[0].what;
+    Ground ground;
+    const auto at = [&](const char* name) {
+        ground.again();
+        return ground.place(placed(name));
+    };
+    using Set = Ground::Set;
+    const auto gold = static_cast<BlockState>(blk::kGoldBlock), stone = static_cast<BlockState>(blk::kStone),
+               its_dirt = static_cast<BlockState>(blk::kDirt);
+    EXPECT_EQ(at("x:plain"), (Set{{{3, kFloor, 4}, gold}, {{4, kFloor, 4}, stone}}));
+    EXPECT_EQ(at("x:changed"), (Set{{{3, kFloor, 4}, gold}, {{4, kFloor, 4}, its_dirt}}));
+    EXPECT_EQ(at("x:any").size(), 2u);
+    EXPECT_GT(at("x:igloo").size(), 50u);
+    EXPECT_EQ(at("x:none"), Set{});
+    EXPECT_FALSE(ground.placed_something || ground.spent);
+    at("x:often");
+    EXPECT_TRUE(ground.spent);
 }
 
 // A pack that has nothing of these kinds costs nothing: no row is made anew.

@@ -100,8 +100,11 @@ struct FeatureWork {
     // Structure templates (template.cpp).
     struct TemplateBlock {  // a block of a template once the processors are through with it
         Pos pos;
-        u16 state;    // as the template has it: neither mirrored nor turned yet
-        u16 tag;      // tpl::kTags, and one more - what it carries besides its state - or 0: nothing
+        u16 state;  // as the template has it: neither mirrored nor turned yet
+        // What it carries besides its state: a tag of its template (TemplateView::tag), or, with this bit, one of
+        // `template_tags`; 0: nothing, or a tag that says nothing.
+        static constexpr u32 kMade = 1u << 31;
+        u32 tag;
         bool tagged;  // it has a tag: its own, or one a rule gave it
         u16 loot;     // kLootTables: what a rule gave its block entity (0: nothing)
         i64 loot_seed;
@@ -109,6 +112,7 @@ struct FeatureWork {
         bool operator==(const TemplateBlock&) const = default;
     };
     std::vector<TemplateBlock> template_blocks;
+    std::vector<std::vector<u8>> template_tags;    // the entries of those that rules have made
     std::vector<i32> template_order;               // CappedProcessor: the blocks, shuffled
     std::vector<Pos> template_marks;               // TemplatePlacer::markers: where each lies...
     std::vector<std::string_view> template_words;  // ...and its word

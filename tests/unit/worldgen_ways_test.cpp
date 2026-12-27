@@ -18,6 +18,7 @@
 
 #include "world/block.hpp"
 #include "worldgen/beard.hpp"
+#include "worldgen/bounds.hpp"
 #include "worldgen/carver.hpp"
 #include "worldgen/climate.hpp"
 #include "worldgen/feature.hpp"
@@ -111,12 +112,13 @@ TEST(WorldgenWays, AFunctionOfTheSurfaceIsOneNumberHoweverItIsAsked) {
         const wg::Preset& p = world.preset();
         Sampler by_volume(world.noises()), by_value(world.noises(), false);
         std::vector<u32> nodes = {p.temperature, p.vegetation, p.continents, p.erosion, p.ridges, p.depth};
-        if (p.aquifers) nodes.push_back(wg::root::kAquiferSurfaceLevel);
+        if (p.aquifers) nodes.push_back(p.aquifer.surface_level);
+        const Bounds& bounds = world.noises().bounds();
         for (const u32 node : nodes) {
             if (p.aquifers) {
-                EXPECT_TRUE(same_either_way(node)) << node;
+                EXPECT_TRUE(bounds.same_either_way(node)) << node;
             }
-            if (!same_either_way(node)) continue;
+            if (!bounds.same_either_way(node)) continue;
             for (u32 round = 0; round < 12; ++round) {
                 const i32 step = round % 2 ? 4 : 1;
                 const Volume v{between(random, 1, 6),
@@ -780,13 +782,14 @@ TEST(WorldgenWays, WhatIsCarvedOfAChunkIsTheSameInAnySquare) {
     const auto alone = std::make_unique<CarvingMask>(), beside = std::make_unique<CarvingMask>();
     std::mt19937 random(8);
     CarverArea area;
+    Sampler uncached(world.noises(), false);
     u32 carved = 0;
     for (u32 round = 0; round < 8; ++round) {
         const i32 x0 = between(random, -9000, 9000), z0 = between(random, -9000, 9000);
-        area.begin(world, x0, z0, 4);
+        area.begin(world, uncached, x0, z0, 4);
         for (i32 i = 0; i < 16; ++i) {
             const i32 cx = x0 + (i & 3), cz = z0 + (i >> 2);
-            mark_carved(world, cx, cz, *alone);
+            mark_carved(world, uncached, cx, cz, *alone);
             beside->begin(world);
             area.mark(cx, cz, *beside);
             ASSERT_EQ(alone->bits, beside->bits);

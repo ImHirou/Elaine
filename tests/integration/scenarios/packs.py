@@ -8,7 +8,7 @@ PACKS_BUILT_IN = ["minecart_improvements", "redstone_experiments", "trade_rebala
 
 
 def _packs_write(world: str, name: str, files: dict, says: str = "a pack") -> None:
-    """Files of the pack `name`, by their paths under data/; a list is a function's lines, or a tag's values."""
+    """Files of the pack `name`, by their paths under data/; a list is a function's lines, or a tag's values; bytes are what they are."""
     root = os.path.join(world, "datapacks", name)
     os.makedirs(os.path.join(root, "data"), exist_ok=True)
     with open(os.path.join(root, "pack.mcmeta"), "w") as f:
@@ -16,8 +16,8 @@ def _packs_write(world: str, name: str, files: dict, says: str = "a pack") -> No
     for path, what in files.items():
         at = os.path.join(root, "data", path)
         os.makedirs(os.path.dirname(at), exist_ok=True)
-        with open(at, "w") as f:
-            f.write(_packs_text(path, what))
+        with open(at, "wb") as f:
+            f.write(what if isinstance(what, bytes) else _packs_text(path, what).encode())
 
 
 def _packs_text(path: str, what) -> str:

@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "worldgen/bounds.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+#include <utility>
+
+#include "worldgen/functions.hpp"
+#include "worldgen/jmath.hpp"
+#include "worldgen/noise.hpp"
+
+namespace worldgen {
+
+namespace wg = proto::gen::worldgen;
+using wg::Node;
+using wg::Op;
+
+namespace {
+
+constexpr float kEndless = std::numeric_limits<float>::infinity();
+constexpr Bound kAnything{-kEndless, kEndless, true};
+
+// A layer of Perlin's noise is a mean of what its cell's eight corners say, and a corner no more than the two longer of its three
+// ways to the point: 1.036354 at the most, in the middle of a cell's edge or near it. A smeared noise's point is moved along y
+// after the mean was weighed: 1.535276. (Found by going through a cell; a little more, for the rounding of the sums.)
+constexpr double kMostOfPerlin = 1.04, kMostOfSmeared = 1.54;
+
+// A place is within thirty million blocks, a frequency no more than 2^63: with a scale beyond this a place may have no end.
+constexpr double kMostScale = 1e270;
+
+Bound joined(const Bound& a, const Bound& b) { return {std::min(a.least, b.least), std::max(a.most, b.most), a.nan || b.nan}; }
+// For what is several operations on the way, each of which rounds.
+Bound with_room(const Bound& a) {
+    if (a.endless()) return {-kEndless, kEndless, a.nan};
+    const float room = (std::fabs(a.least) + std::fabs(a.most)) * 1e-5f;
+    return {a.least - room, a.most + room, a.nan};
+}
+Bound sum(const Bound& a, const Bound& b) {
+    const bool lost = (a.most == kEndless && b.least == -kEndless) || (a.least == -kEndless && b.most == kEndless);
+    const float least = a.least + b.least, most = a.most + b.most;
+    return {least != least ? -kEndless : least, most != most ? kEndless : most, a.nan || b.nan || lost};
+}
+Bound turned(const Bound& a) { return {-a.most, -a.least, a.nan}; }
+Bound product(const Bound& a, const Bound& b) {
+    const bool lost = (a.may_be(0.0f) && b.endless()) || (b.may_be(0.0f) && a.endless());
+    float least = kEndless, most = -kEndless;
+    for (const float x : {a.least, a.most})
+        for (const float y : {b.least, b.most}) {
+            const float v = x * y;
+            least = std::min(least, v != v ? 0.0f : v), most = std::max(most, v != v ? 0.0f : v);
+        }
+    return {least, most, a.nan || b.nan || lost};
+}
+Bound quotient(const Bound& a, const Bound& b) {
+    if (b.may_be(0.0f)) return {-kEndless, kEndless, a.nan || b.nan || a.may_be(0.0f) || (a.endless() && b.endless())};
+    float least = kEndless, most = -kEndless;
+    for (const float x : {a.least, a.most})
+        for (const float y : {b.least, b.most}) {
+            const float v = x / y;
+            least = std::min(least, v != v ? 0.0f : v), most = std::max(most, v != v ? 0.0f : v);
+        }
+    return {least, most, a.nan || b.nan || (a.endless() && b.endless())};
+}
+template <class F>
+Bound monotonic(const Bound& a, F&& f) {
+    const float x = f(a.least), y = f(a.most);
+    if (x != x || y != y) return kAnything;
+    return {std::min(x, y), std::max(x, y), a.nan};
+}
+// `alpha` from the one to the other: between them where it is between nothing and one - and the one or the other, where it is
+// known to be that -, else as far beyond as it says.
+Bound mixed(const Bound& alpha, const Bound& first, const Bound& second) {
+    if (alpha.least == 0.0f && alpha.most == 0.0f && !alpha.nan) return first;
+    if (alpha.least == 1.0f && alpha.most == 1.0f && !alpha.nan) return second;
+    const Bound across = sum(second, turned(first));
+    Bound its = sum(first, product(alpha, across));
+    if (alpha.least >= 0.0f && alpha.most <= 1.0f && !its.nan) its = joined(first, second);
+    return with_room(its);
+}
+
+bool power_of_two(double v) {
+    int exponent;
+    return v == 0.0 || (std::frexp(v, &exponent) == 0.5 && std::abs(exponent) < 200);  // (and nothing comes to its end)
+}
+
+}  // namespace
+
+bool Bound::endless() const { return least == -kEndless || most == kEndless; }
+
+Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
+    const Bound f0{n.f0, n.f0, n.f0 != n.f0};
+    switch (n.op) {
+        case Op::kConstant: return f0;
+        case Op::kGradient:
+        case Op::kGradientRepeat:
+        case Op::kGradientMirror: {
+            // (It goes one way between two places: clamped to them, or beginning anew behind them.)
+            const auto at = [&](i32 relative) { return n.f0 + static_cast<float>(relative) * n.f1; };
+            const float x = n.op == Op::kGradient ? at(java_sub(n.i1, n.i0)) : at(0);
+            const float y = n.op == Op::kGradient ? at(java_sub(n.i2, n.i0)) : at(n.i1);
+            return {std::min(x, y), std::max(x, y), false};
+        }
+        case Op::kDistanceToPoint: return {0.0f, 1e20f, false};  // (of three ints, the square of each)
+        case Op::kEndIslands: return {-0.84375f, 0.5625f, false};
+        case Op::kAdd: return sum(a, b);
+        case Op::kSub: return sum(a, turned(b));
+        case Op::kMul: return product(a, b);
+        case Op::kDiv: return quotient(a, b);
+        case Op::kMin: return {std::min(a.least, b.least), std::min(a.most, b.most), a.nan || b.nan};
+        case Op::kMax: return {std::max(a.least, b.least), std::max(a.most, b.most), a.nan || b.nan};
+        case Op::kConstAdd: return sum(a, f0);
+        case Op::kConstMul: return product(a, f0);
+        case Op::kConstMin: return {std::min(a.least, n.f0), std::min(a.most, n.f0), a.nan || f0.nan};
+        case Op::kConstMax: return {std::max(a.least, n.f0), std::max(a.most, n.f0), a.nan || f0.nan};
+        case Op::kConstSub: return sum(f0, turned(a));
+        case Op::kConstDiv: return quotient(f0, a);
+        case Op::kReciprocal: return quotient({1.0f, 1.0f, false}, a);
+        case Op::kNegate: return turned(a);
+        case Op::kAbs: {
+            const float x = std::fabs(a.least), y = std::fabs(a.most);
+            return {a.may_be(0.0f) ? 0.0f : std::min(x, y), std::max(x, y), a.nan};
+        }
+        case Op::kSquare: {
+            const float x = a.least * a.least, y = a.most * a.most;
+            return {a.may_be(0.0f) ? 0.0f : std::min(x, y), std::max(x, y), a.nan};
+        }
+        case Op::kCube: return monotonic(a, [](float v) { return (v * v) * v; });
+        case Op::kSqueeze: {
+            const auto squeezed = [](float v) {
+                const float x = std::clamp(v, -1.0f, 1.0f);
+                return x / 2.0f - (x * x) * x / 24.0f;
+            };
+            const Bound its = monotonic(a, squeezed);
+            return {its.least - 1e-6f, its.most + 1e-6f, its.nan};
+        }
+        case Op::kLeakyRelu: return monotonic(a, [&](float v) { return v > 0.0f ? v : v * n.f0; });
+        case Op::kClamp: return monotonic(a, [&](float v) { return std::min(std::max(v, n.f0), n.f1); });
+        case Op::kSqrt: {
+            Bound its = monotonic({std::max(a.least, 0.0f), std::max(a.most, 0.0f), a.nan}, [](float v) { return std::sqrt(v); });
+            its.nan |= a.least < 0.0f;
+            return its;
+        }
+        case Op::kLog: {
+            Bound its = monotonic({std::max(a.least, 0.0f), std::max(a.most, 0.0f), a.nan},
+                                  [](float v) { return jmath::logf(static_cast<double>(v)); });
+            its.nan |= a.least < 0.0f;
+            return its;
+        }
+        case Op::kSign:
+            return {a.least > 0.0f    ? 1.0f
+                    : a.least == 0.0f ? 0.0f
+                                      : -1.0f,
+                    a.most > 0.0f    ? 1.0f
+                    : a.most == 0.0f ? 0.0f
+                                     : -1.0f,
+                    a.nan};
+        case Op::kRound: return monotonic(a, [&](float v) { return round_to_integer(v, n.axis); });
+        case Op::kRoundTo: {
+            // No further from the number than the multiple is wide - where that is one that can be divided by.
+            const float wide = std::max(std::fabs(b.least), std::fabs(b.most));
+            const bool tiny = b.least < 1e-20f && b.most > -1e-20f, far = a.least < -1e15f || a.most > 1e15f;
+            if (a.nan || !b.plain() || tiny || far) return kAnything;
+            return with_room({a.least - wide, a.most + wide, false});
+        }
+        case Op::kPowConstExponent:
+        case Op::kPowConstBase: {
+            // (Of a number that is no less than nought it goes one way as the other grows.)
+            const bool by = n.op == Op::kPowConstBase;
+            if (by ? !(n.d0 > 0.0) : a.least < 0.0f || (n.d0 < 0.0 && a.may_be(0.0f))) return kAnything;
+            return monotonic(a, [&](float v) {
+                const double x = static_cast<double>(v);
+                return by ? jmath::powf(n.d0, x) : jmath::powf(x, n.d0);
+            });
+        }
+        case Op::kRangeChoice: return joined(b, c);
+        case Op::kRangeChoiceConst: return {std::min(n.f2, n.f3), std::max(n.f2, n.f3), false};
+        case Op::kLerp: return mixed(a, b, c);
+        case Op::kLerpConstFirst: return mixed(a, f0, b);
+        case Op::kLerpConstSecond: return mixed(a, b, f0);
+        case Op::kInterpolated: {
+            Bound its = with_room(a);
+            its.nan |= a.endless();
+            return its;
+        }
+        case Op::kCache:
+        case Op::kBlendDensity:
+        case Op::kSliceX:
+        case Op::kSliceY:
+        case Op::kSliceZ:
+        case Op::kSliceXz: return a;
+        case Op::kContextBound:
+            if (n.i0 == wg::kContextBeardifier) return {-1e6f, 1e6f, false};  // (a few pieces' shares of one or two each)
+            return a;
+        case Op::kFindTopSurface: {
+            // (From the last step below the upper bound down - or from anywhere, where that is no number: Sampler::top_of.)
+            const float lower = static_cast<float>(n.i0);
+            if (!b.plain()) return {lower, 2147483648.0f, false};
+            return {lower, std::max(lower, b.most + 1.0f + std::fabs(b.most) * 1e-5f), false};
+        }
+        default: return kAnything;  // (kPow; and what Bounds knows)
+    }
+}
+
+// CubicSpline.Multipoint.sample: between two points a mean of what they say and no more than a quarter of what their slopes add;
+// beyond the first and the last a straight line, as far as the coordinate goes.
+Bound Bounds::of_curve(u32 row, const Node& n) const {
+    const wg::Spline& curve = program_.splines[row];
+    const Bound input = all_[program_.coordinates[static_cast<u32>(n.i0) + curve.coordinate]];
+    if (!input.plain()) return kAnything;
+    const wg::SplinePoint* const points = &program_.points[curve.first_point];
+    const auto value = [&](u32 i) {
+        return points[i].spline < 0 ? Bound{points[i].value, points[i].value, false}
+                                    : of_curve(static_cast<u32>(points[i].spline), n);
+    };
+    Bound its{kEndless, -kEndless, false}, before{};
+    for (u32 i = 0; i < curve.points; ++i) {
+        const Bound here = value(i);
+        const float slope = points[i].derivative, location = points[i].location;
+        const auto line = [&](float to) {
+            const Bound way{slope * (to - location), slope * (to - location), false};
+            its = joined(its, sum(here, way));
+        };
+        its = joined(its, here);
+        if (i == 0 && input.least < location && slope != 0.0f) line(input.least);
+        if (i + 1u == curve.points && input.most > location && slope != 0.0f) line(input.most);
+        if (i != 0) {
+            const wg::SplinePoint& last = points[i - 1];
+            const float across = location - last.location;
+            if (!(across > 0.0f && across < kEndless)) return kAnything;  // (nobody has looked whether they are in order)
+            // CubicSpline.Multipoint.sample between two of them. What it comes to grows with either's value, whatever the place
+            // between: so the most of it is that of the most of both, and the least that of the least.
+            const double d1 = static_cast<double>(last.derivative) * static_cast<double>(across),
+                         d2 = static_cast<double>(slope) * static_cast<double>(across);
+            const auto end = [&](double y1, double y2, bool most) {
+                const double a = d1 - (y2 - y1), b = -d2 + (y2 - y1);
+                const auto at = [&](double t) { return y1 + t * (y2 - y1) + t * (1.0 - t) * (a + t * (b - a)); };
+                // (Where its slope is nought: 3 (a - b) t^2 + 2 (b - 2 a) t + a + y2 - y1.)
+                double out = most ? std::max(y1, y2) : std::min(y1, y2);
+                const double p = 3.0 * (a - b), q = 2.0 * (b - 2.0 * a), r = a + y2 - y1;
+                const auto look = [&](double t) {
+                    if (t > 0.0 && t < 1.0) out = most ? std::max(out, at(t)) : std::min(out, at(t));
+                };
+                if (const double under = q * q - 4.0 * p * r; p != 0.0 && under >= 0.0)
+                    look((-q + std::sqrt(under)) / (2.0 * p)), look((-q - std::sqrt(under)) / (2.0 * p));
+                if (q != 0.0) look(-r / q);  // (of a line, or all but one)
+                return static_cast<float>(out);
+            };
+            const auto value_of = [](float v) { return static_cast<double>(v); };
+            its = joined(its, {end(value_of(before.least), value_of(here.least), false),
+                               end(value_of(before.most), value_of(here.most), true), here.nan || before.nan});
+        }
+        before = here;
+    }
+    if (its.nan || its.endless()) return kAnything;
+    return with_room(its);
+}
+
+Program Program::in_place() {
+    const auto all = [](const auto& rows) { return std::span(rows.begin(), rows.end()); };
+    return {all(wg::kNodes), all(wg::kSelect), all(wg::kSplineCoordinates), all(wg::kSplines), all(wg::kSplinePoints)};
+}
+
+float Bounds::most_of(std::span<const float> amplitudes, bool smeared) {
+    double most = 0.0;
+    for (const float a : amplitudes) most += std::fabs(static_cast<double>(a)) * (smeared ? kMostOfSmeared : kMostOfPerlin);
+    return static_cast<float>(most);
+}
+
+Bounds::Bounds(const Program& program, std::vector<float> noise_most, std::vector<float> blended_most)
+    : program_(program), noise_most_(std::move(noise_most)), blended_most_(std::move(blended_most)) {
+    work_out();
+}
+
+Bounds::Bounds(const Noises& noises) : program_(Program::in_place()) {
+    std::vector<float> amplitudes;
+    const auto of = [&](const Noise& n) {
+        amplitudes.clear();
+        for (u32 i = 0; i < n.count; ++i) amplitudes.push_back(n.layers[i].amplitude);
+        return most_of(amplitudes, n.smeared);
+    };
+    for (u32 i = 0; i < noises.count(); ++i) noise_most_.push_back(of(noises[i]));
+    for (u32 i = 0; i < 3 * noises.sets(); ++i) blended_most_.push_back(of(noises.sampled(wg::kBlendedNoise + i)));
+    work_out();
+}
+
+void Bounds::work_out() {
+    // (A node comes behind those it reads.)
+    const u32 count = static_cast<u32>(program_.nodes.size());
+    all_.reserve(count);
+    same_.resize(count), steady_.resize(count);
+    for (u32 i = 0; i < count; ++i) {
+        const Node& n = program_.nodes[i];
+        const auto of = [&](u16 part) { return part < i ? all_[part] : kAnything; };
+        const auto noise = [&](float by, bool lost) {
+            const float most = noise_most(n.noise) * by;
+            return most == kEndless ? kAnything : Bound{-most, most, lost};
+        };
+        const bool far = !(std::fabs(n.d0) < kMostScale) || !(std::fabs(n.d1) < kMostScale);
+        switch (n.op) {
+            case Op::kNoise: all_.push_back(noise(1.0f, far)); break;
+            case Op::kShiftB: all_.push_back(noise(4.0f, false)); break;
+            case Op::kShiftedXzNoise: all_.push_back(noise(1.0f, far || !of(n.a).plain() || !of(n.b).plain())); break;
+            case Op::kShiftedXyzNoise:
+                all_.push_back(noise(1.0f, far || !of(n.a).plain() || !of(n.b).plain() || !of(n.c).plain()));
+                break;
+            case Op::kSpline: all_.push_back(of_curve(n.list, n)); break;
+            case Op::kIntervalSelect: {
+                Bound its = of(program_.select[n.list]);
+                for (u32 k = 1; k < n.count; ++k) its = joined(its, of(program_.select[n.list + k]));
+                all_.push_back(its);
+                break;
+            }
+            default: all_.push_back(bound_of(n, of(n.a), of(n.b), of(n.c)));
+        }
+        same_[i] = find_same(i);
+        steady_[i] = find_steady(i);
+    }
+}
+
+u8 Bounds::find_steady(u32 node) const {
+    constexpr u8 kVolume = 1, kValue = 2;
+    const Node& n = program_.nodes[node];
+    u8 steady = kVolume | kValue;
+    each_part(program_, node, [&](u32 part) { steady &= steady_[part]; });
+    switch (n.op) {
+        case Op::kCache: return static_cast<u8>((steady & kVolume) | (same_[n.a] ? kValue : 0));
+        case Op::kInterpolated:
+            return steady_[n.a] == (kVolume | kValue) ? steady : steady & kVolume;  // (a value: of the corners)
+        case Op::kFindTopSurface:  // (which goes down a column by value, over a volume too)
+            return static_cast<u8>((steady_[n.a] & kValue ? steady_[n.b] & kVolume : 0) | (steady & kValue));
+        default: return steady;
+    }
+}
+
+bool Bounds::find_same(u32 node) const {
+    const Node& n = program_.nodes[node];
+    const auto a = [&] { return same_[n.a]; };
+    const auto b = [&] { return same_[n.b]; };
+    const auto c = [&] { return same_[n.c]; };
+    // (What divides may not be a nought: the two ways may give it another sign, and what comes of it another end.)
+    const auto divides = [&](u32 by) { return !all_[by].may_be(0.0f) && !all_[by].nan; };
+    switch (n.op) {
+        case Op::kConstant:
+        case Op::kGradient:
+        case Op::kGradientRepeat:
+        case Op::kGradientMirror:
+        case Op::kDistanceToPoint:
+        case Op::kEndIslands:
+        case Op::kShiftB: return true;
+        case Op::kNoise: return n.noise < wg::kBlendedNoise && power_of_two(n.d0) && power_of_two(n.d1);
+        case Op::kShiftedXzNoise: return a() && b();  // (sampled at points in both ways)
+        case Op::kShiftedXyzNoise: return a() && b() && c();
+        case Op::kSpline:
+            for (u32 i = 0; i < n.count; ++i)
+                if (!same_[program_.coordinates[static_cast<u32>(n.i0) + i]]) return false;
+            return true;
+        case Op::kIntervalSelect:
+            for (u32 k = 0; k < n.count; ++k)
+                if (!same_[program_.select[n.list + k]]) return false;
+            return a();
+        case Op::kMul: return a() && b() && all_[n.b].plain();
+        case Op::kDiv: return a() && b() && divides(n.b);
+        case Op::kMin: return a() && b() && !all_[n.b].nan && all_[n.b].least >= n.f0;
+        case Op::kMax: return a() && b() && !all_[n.b].nan && all_[n.b].most <= n.f0;
+        case Op::kPow: return a() && b() && divides(n.a);
+        case Op::kPowConstExponent: return a() && (n.d0 > 0.0 || divides(n.a));
+        case Op::kConstDiv:
+        case Op::kReciprocal: return a() && divides(n.a);
+        case Op::kAdd:
+        case Op::kSub:
+        case Op::kRoundTo:
+        case Op::kLerpConstFirst:
+        case Op::kLerpConstSecond:
+        case Op::kFindTopSurface: return a() && b();
+        case Op::kRangeChoice:
+        case Op::kLerp: return a() && b() && c();
+        case Op::kContextBound: return n.i0 != wg::kContextBeardifier && a();
+        case Op::kInterpolated: return false;
+        case Op::kConstAdd:
+        case Op::kConstMul:
+        case Op::kConstMin:
+        case Op::kConstMax:
+        case Op::kConstSub:
+        case Op::kAbs:
+        case Op::kCube:
+        case Op::kNegate:
+        case Op::kSquare:
+        case Op::kSqueeze:
+        case Op::kLeakyRelu:
+        case Op::kClamp:
+        case Op::kSqrt:
+        case Op::kLog:
+        case Op::kSign:
+        case Op::kRound:
+        case Op::kPowConstBase:
+        case Op::kRangeChoiceConst:
+        case Op::kSliceX:
+        case Op::kSliceY:
+        case Op::kSliceZ:
+        case Op::kSliceXz:
+        case Op::kBlendDensity:
+        case Op::kCache: return a();
+    }
+    return false;
+}
+
+}  // namespace worldgen

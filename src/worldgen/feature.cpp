@@ -60,13 +60,12 @@ u32 pick_weighted(const ft::Entry* entries, u32 first, u32 count, i32 total, Fea
 
 i32 sample(const ft::Int& p, FeatureRandom& random) { return drawn(p, random); }
 
-// VerticalAnchor.resolveY: WorldGenerationContext.getMinGenY and getGenDepth are the noise's, which lies
-// within the dimension's height.
+// VerticalAnchor.resolveY: from the bottom of what the world generates, its top, or its sea.
 i32 resolve(ft::Anchor anchor, i32 by, const settings::Preset& preset) {
     switch (anchor) {
         case ft::Anchor::kAbsolute: return by;
         case ft::Anchor::kAboveBottom: return preset.min_y + by;
-        case ft::Anchor::kBelowTop: return preset.height - 1 + preset.min_y - by;
+        case ft::Anchor::kBelowTop: return preset.gen_depth - 1 + preset.min_y - by;
         case ft::Anchor::kSeaLevel: return preset.sea_level + by;
     }
     return by;

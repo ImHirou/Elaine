@@ -10,10 +10,12 @@
 // aquifer, top down in each run of them, which makes them air, water or lava - or leaves them.
 // Where grass goes, the dirt under it becomes what the material rule says the top of a column is.
 //
-// Which carvers run is the same for every biome of a preset (generated: kCarvers, a list a preset).
+// Which carvers begin in a chunk is said by the biome of its corner (worldgen/biomes.hpp: carvers_of). Every biome of a preset of
+// the jar's has the same, and then nobody asks which one it is.
 #pragma once
 
 #include <algorithm>
+#include <span>
 #include <vector>
 
 #include "worldgen/climate.hpp"
@@ -23,7 +25,7 @@ namespace worldgen {
 
 // CarvingMask: a bit a block of the chunk, by column (x, then z) and up each from the bottom.
 struct CarvingMask {
-    // Where the world's noise is (WorldGenerationContext.getMinGenY, getGenDepth), less the lowest
+    // What the world generates (WorldGenerationContext.getMinGenY, getGenDepth), less the lowest
     // layer, which is never carved - nor are the seven under the top (protectedBlocksOnTop, of a
     // chunk that is not being upgraded).
     i32 min_y = 0, max_y = 0, column = 0, bits = 0;
@@ -49,8 +51,9 @@ struct CarvingMask {
 // it is in reach. (A chunk that stands alone follows those of 289 chunks; the sixteen of a square share those of 400.)
 class CarverArea {
   public:
-    // The chunks (chunk_x, chunk_z) .. `chunks` a side.
-    void begin(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, i32 chunks);
+    // The chunks (chunk_x, chunk_z) .. `chunks` a side. `uncached`: a context of the world without caches, by which the biomes
+    // are asked for where it matters.
+    void begin(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, i32 chunks);
     // What is dug of one of them, added to its mask.
     void mark(i32 chunk_x, i32 chunk_z, CarvingMask& mask) const;
 
@@ -98,15 +101,32 @@ class CarverArea {
         return xx + zz - remaining * remaining <= rr * rr;
     }
 
+    // The carvers of the biome at a chunk's corner. (Of two that are exactly as near vanilla has the one its thread found last;
+    // here it is the one that a search from nowhere finds, whoever asks.)
+    std::span<const u16> carvers_at(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z);
+
     i32 chunk_x_ = 0, chunk_z_ = 0, chunks_ = 0;
     i32 min_y_ = 0, max_y_ = 0;  // of what can be carved
     std::vector<Dig> digs_;
     std::vector<Tunnel> tunnels_;
     std::vector<double> widths_;
+    // Biomes that were asked for, by where their chunk is: of the four hundred of a square its neighbour has asked for most.
+    struct Source {
+        i32 x = 0, z = 0;
+        i32 biome = -1;
+    };
+    static constexpr i32 kSources = 64;  // a side
+    std::vector<Source> sources_;
+    u64 sources_of_ = 0;  // NoiseWorld::number
 };
 
+// How many caves and canyons the carvers of a biome may have begin in one chunk of it. (Every one within eight chunks is followed
+// for every chunk: a data pack's biome may have no more than kMostDug, biomes_are_whole.)
+u32 most_dug(u32 biome);
+inline constexpr u32 kMostDug = 1024;
+
 // What the carvers that begin in the chunks around (chunk_x, chunk_z) mark in it, by itself.
-void mark_carved(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, CarvingMask& mask);
+void mark_carved(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, CarvingMask& mask);
 
 // NoiseBasedChunkGenerator.applyCarvingMask
 void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const CarvingMask& mask,
@@ -121,7 +141,7 @@ inline void carve(const NoiseWorld& world, NoiseChunk& chunk, const CarverArea& 
 }
 // ...of a chunk by itself.
 inline void carve(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, CarvingMask& mask, Terrain& terrain) {
-    mark_carved(world, terrain.chunk_x, terrain.chunk_z, mask);
+    mark_carved(world, biomes.climate, terrain.chunk_x, terrain.chunk_z, mask);
     if (!mask.empty()) apply_carving_mask(world, chunk, biomes, mask, terrain);
 }
 

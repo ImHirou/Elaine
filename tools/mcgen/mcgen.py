@@ -214,7 +214,8 @@ STEPS = {
     "blockdata": (("extract/Extract.java",), ("extract/blockdata.json",)),
     "gamedata": (("extract/*.java", "!extract/Worldgen*.java", "gamedata.py"),
                  ("gamedata/states.json", "gamedata/blocks.json", "gamedata/entities.json")),
-    "worldgen": (("extract/Worldgen*.java", "extract/GameData.java", "extract/Dump.java", "worldgen.py"),
+    "worldgen": (("extract/Worldgen*.java", "!extract/WorldgenPack*.java", "!extract/WorldgenBlocks.java", "!extract/WorldgenOrder.java",
+                  "extract/GameData.java", "extract/Dump.java", "worldgen.py"),
                  ("worldgen/program.json", "worldgen/climate.json", "worldgen/features.json", "worldgen/math.bin", "worldgen/survive.json",
                   "worldgen/structures.json", "worldgen/beard.bin")),
 }
@@ -629,6 +630,8 @@ def main() -> None:
     gamedata.register(sub)
     import worldgen  # noqa: E402
     worldgen.register(sub)
+    import worldgen_packs  # noqa: E402
+    worldgen_packs.register(sub)
 
     from gen import cmd_generate, cmd_check, cmd_setup  # noqa: E402  (kept separate: it is the part that changes per version)
     p = sub.add_parser("generate", help="emit the tables from the cache, and their lock"); p.set_defaults(fn=cmd_generate)

@@ -143,7 +143,8 @@ class FeatureRows {
     std::map<std::string, u16> provider_of_name_;
     std::vector<u16> placed_of_;  // ft::kPlacedOf
     std::vector<u16> meals_;      // the features of #can_spawn_from_bone_meal, by their rows
-    // What each placed feature that has been read says (put_same), by its row; and the one that has just been.
+    // What each placed feature that has been read says (put_same), by its row - "": it is the same as none -; and the one that
+    // has just been.
     std::unordered_map<u32, std::string> says_;
     std::string said_;
     bool jars_have_said_ = false;
@@ -152,11 +153,5 @@ class FeatureRows {
 
 // Those of this reading, made when they are first asked for.
 FeatureRows& features_of(const Reading& r, Once& out);
-
-// ---- what features ask of structures' readers (templates and processors are theirs)
-// The row of worldgen::tpl::kTemplates that the template of this name has, or will have when it is first placed.
-u32 template_row(const Reading& r, Once& out, Record& in, const std::string& id);
-// StructureProcessorType.LIST_CODEC: a name of worldgen/processor_list, or {processors: [...]}, or a list.
-ft::ProcessorList processors_of(const Reading& r, Once& out, Record& in, std::string_view key);
 
 }  // namespace server::packs

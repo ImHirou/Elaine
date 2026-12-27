@@ -275,6 +275,7 @@ set(MC_GAME_SOURCES
   src/server/blocks/trees.cpp
   src/server/structures.cpp
   src/server/templates.cpp
+  src/server/loaded_template.cpp
   src/server/tests/registry.cpp
   src/server/tests/plan.cpp
   src/server/tests/instance.cpp
@@ -475,8 +476,14 @@ add_library(core STATIC
   src/worldgen/noise.cpp
   src/worldgen/normal_noise.cpp
   src/worldgen/density.cpp
+  src/worldgen/bounds.cpp
+  src/worldgen/cost.cpp
+  src/worldgen/interval.cpp
+  src/worldgen/functions.cpp
+  src/worldgen/compile.cpp
   src/worldgen/cells.cpp
   src/worldgen/climate.cpp
+  src/worldgen/climate_tree.cpp
   src/worldgen/aquifer.cpp
   src/worldgen/terrain.cpp
   src/worldgen/material.cpp

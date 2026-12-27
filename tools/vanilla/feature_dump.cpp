@@ -19,7 +19,8 @@
 // named in a step i32 x, z; u32 n and n of {str name; u32 bytes; the start as NbtIo writes a tag}; u32 n
 // and n of {str name; u32 k; i64 chunk[k]}: what it refers to, by structure, in the order a decoration
 // walks them; u32 n and n of {u32 bytes; the tag}: its entities. (str: u32 length, the bytes.)
-// WORLDGEN_PACK=<folder>: with that data pack, read as the server reads it (feature_probe.py pack).
+// --pack <folder or archive>, any number of them: the world of a server that has those data packs on.
+// WORLDGEN_PACK=<folder>: with that data pack, read as the server reads it (feature_probe.py pack; with_packs.hpp).
 // feature_dump --ported: every feature of a biome by name, and whether src/worldgen places it.
 //
 // The file, little-endian: "FEATDMP2", i64 seed, u32 chunks, u64 far reads, refused writes, marks
@@ -45,20 +46,16 @@
 #include <vector>
 
 #include "base/buf.hpp"
-#include "base/live.hpp"
 #include "nbt/nbt.hpp"
-#include "server/packs/kinds.hpp"
-#include "server/packs/numbers.hpp"
-#include "server/packs/once.hpp"
-#include "server/packs/reading.hpp"
-#include "server/packs/tag_tables.hpp"
-#include "server/packs/tags.hpp"
+#include "packs_of.hpp"
+#include "with_packs.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/region.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/pieces.hpp"
 #include "worldgen/starts.hpp"
+#include "worldgen/structure.hpp"
 
 using namespace worldgen;
 
@@ -85,41 +82,13 @@ void put_ticks(std::vector<u8>& out, const world::GenChunk& c, const std::vector
     }
 }
 
-// The program's tables with what a data pack says of a world, as the server has them from its start on (server/packs/start.cpp:
-// read_once), for as long as this runs. False: the pack is wrong somewhere, which is said.
-bool with_pack(const char* folder) {
-    using namespace server::packs;
-    static base::LiveRows names;
-    static base::LiveTables tables;
-    static Once made;
-    static std::shared_ptr<const base::LiveRows> of_tags;
-    std::vector<Pack> on(2);
-    on[0].id = kVanilla, on[0].source = Pack::kBuiltIn;
-    on[1].id = "file/probe", on[1].path = folder;
-    static const Resources files(std::move(on));
-    KeptNumbers kept;
-    std::string err;
-    if (!make_numbers(&files, kept, &takes_entries, names, err)) return std::fprintf(stderr, "%s\n", err.c_str()), false;
-    tables.apply(names.patches());
-    const Numbers numbers;
-    const Compilation lines;
-    made.tags = read_tags(&files, numbers, nullptr);
-    Problems problems(files);
-    read_kinds(Reading{files, numbers, problems, lines, nullptr, made.tags.get()}, made);
-    for (const Problems::Wrong& w : problems.all())
-        std::fprintf(stderr, "%s %s: %s\n", w.folder.c_str(), w.id.c_str(), w.what.c_str());
-    tables.apply(made.rows.patches());
-    of_tags = tables_of(made.tags.get(), nullptr);
-    if (of_tags) tables.apply(of_tags->patches());
-    return problems.none();
-}
-
 // The probes know what is vanilla's by its path alone.
 std::string_view path_of(std::string_view id) { return id.starts_with("minecraft:") ? id.substr(10) : id; }
 
 }  // namespace
 
 int main(int argc, char** argv) {
+    const PacksOf packs(argc, argv);
     if (argc == 2 && std::strcmp(argv[1], "--ported") == 0) {
         for (u32 i = 0; i < ft::kNamedPlaced; ++i) {
             const std::string_view name = path_of(ft::kPlacedNames[i]);
@@ -140,7 +109,7 @@ int main(int argc, char** argv) {
             argv[0], argv[0]);
         return 2;
     }
-    if (const char* pack = std::getenv("WORLDGEN_PACK"); pack && !with_pack(pack)) return 1;
+    if (const char* pack = std::getenv("WORLDGEN_PACK"); pack && !with_packs(pack)) return 1;
     const i64 seed = std::strtoll(argv[1], nullptr, 10);
     std::set<std::string> names;  // (none: all of them)
     if (argc == 5) {
@@ -171,7 +140,11 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "WORLDGEN_PRESET=%s: no such preset\n", name);
         return 2;
     }
-    NoiseGenerator generator(seed, structures ? ~u64{0} : 0, preset);
+    NoiseGenerator generator(seed,
+                             !structures   ? base::Bits()
+                             : packs.any() ? with_those_of_packs(ported_structures())
+                                           : base::Bits(~u64{0}),
+                             preset);
     std::vector<u8> only;
     if (!names.empty())
         for (const u16 placed : generator.world().generation().features->slots())
