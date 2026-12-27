@@ -17,6 +17,9 @@
 #include "server/items/loot_context.hpp"
 #include "server/items/loot_table.hpp"
 #include "server/items/slot_source.hpp"
+#include "server/packs/attributes.hpp"
+
+#include PROTO_GEN_BIOMES_HPP
 
 namespace server::packs {
 
@@ -33,6 +36,8 @@ class HeldAgainst {
         if (n.kind == N::kNamed) return name(n.whole ? LootRegistry::kInt : LootRegistry::kFloat);
         if (asked && n.of_level) param("minecraft:enchantment_level");
         if (asked && n.kind == N::kScore && n.of_target) target(n.target);
+        if (asked && n.kind == N::kEnvironmentAttribute && proto::gen::environment::kAttributes[n.value].positional)
+            param("minecraft:origin");
         if (asked && n.terms.empty() &&
             (n.kind == N::kAvg || n.kind == N::kMax || n.kind == N::kMin || n.kind == N::kMul || n.kind == N::kAdd ||
              n.kind == N::kLength))
@@ -61,6 +66,9 @@ class HeldAgainst {
                 case C::kDamageSourceProperties: param("minecraft:origin"), param("minecraft:damage_source"); break;
                 case C::kLocationCheck: param("minecraft:origin"); break;
                 case C::kEnchantmentActiveCheck: param("minecraft:enchantment_active"); break;
+                case C::kEnvironmentAttributeCheck:
+                    if (proto::gen::environment::kAttributes[c.attribute->attribute].positional) param("minecraft:origin");
+                    break;
                 default: break;
             }
         for (const LootCondition& t : c.terms) (*this)(t, asked);

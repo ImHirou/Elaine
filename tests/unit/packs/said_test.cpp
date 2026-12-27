@@ -7,6 +7,7 @@
 // every kind that clients are told of and whose files are read.
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 
 #include "nbt/nbt.hpp"
@@ -55,7 +56,8 @@ constexpr std::string_view kKinds[] = {
     "cow_variant",      "cow_sound_variant",     "chicken_variant", "chicken_sound_variant", "zombie_nautilus_variant",
     "painting_variant", "sulfur_cube_archetype", "banner_pattern",  "enchantment",           "jukebox_song",
     "instrument",       "decorated_pot_pattern", "dialog",          "block_transformer",     "test_environment",
-    "test_instance",    "damage_type",           "worldgen/biome"};
+    "test_instance",    "damage_type",           "worldgen/biome",  "world_clock",           "dimension_type"};
+// (Of timelines there is a test of their own below: a clock has a time marker once, so none can be there twice.)
 // What of a biome's file is the server's own: what is no field of Biome.NETWORK_CODEC, and of its attributes those that are not
 // syncable. (All that the jar's biomes have of them.)
 constexpr std::string_view kOfABiome[] = {"carvers",
@@ -65,6 +67,10 @@ constexpr std::string_view kOfABiome[] = {"carvers",
                                           "attributes.minecraft:gameplay/increased_fire_burnout",
                                           "attributes.minecraft:gameplay/snow_golem_melts",
                                           "attributes.minecraft:gameplay/can_pillager_patrol_spawn"};
+
+// ...and of a dimension's type.
+constexpr std::string_view kOfAType[] = {
+    "bed_rule", "straw_bed_rule", "respawn_anchor_works", "nether_portal_spawns_piglin", "can_start_raid", "snow_golem_melts"};
 
 struct PackSaid : PackNumbers {
     std::unique_ptr<Run> registries;
@@ -137,8 +143,54 @@ TEST(PackSaidOracle, OfTheJarsFilesItIsWhatStandsInThem) {
             for (const std::string_view field : kOfABiome)
                 EXPECT_EQ(out.erase(std::string(folder) + "." + std::string(field) + ": not told"), 1u) << field;
         }
+        if (folder == "dimension_type") {
+            for (const std::string_view field : kOfAType)
+                EXPECT_EQ(out.erase("dimension_type.attributes.minecraft:gameplay/" + std::string(field) + ": not told"), 1u)
+                    << field;
+        }
         EXPECT_TRUE(out.empty()) << testing::PrintToString(out);
     }
+}
+
+// The jar's timelines, each put in its own place by a pack: told as they stand, but for the tracks that are the server's.
+TEST_F(PackSaid, ATimelineWithoutTheServersTracks) {
+    const std::set<std::string> kServers = {"bees_stay_in_hive",
+                                            "cat_waking_up_gift_chance",
+                                            "eyeblossom_open",
+                                            "monsters_burn",
+                                            "turtle_egg_hatch_chance",
+                                            "can_pillager_patrol_spawn",
+                                            "surface_slime_spawn_chance",
+                                            "villager_activity",
+                                            "baby_villager_activity"};
+    const Resources jar(laid({}));
+    Strings files;
+    std::map<std::string, std::string> of_the_jar;
+    jar.each("timeline", ".json", [&](const std::string& id, std::span<const Resources::Resource> stack) {
+        of_the_jar[id] = std::string(jar.own_text(stack.back()));
+        files.push_back("minecraft/timeline/" + id.substr(10) + ".json=" + of_the_jar[id]);
+    });
+    ASSERT_EQ(files.size(), reg::timeline::kCount);
+    put("a", files);
+    read({"a"});
+    ASSERT_EQ(wrong, Strings{});
+    std::set<std::string> out;
+    const auto& entries = told.at(reg::timeline::kRegistry);
+    ASSERT_EQ(entries.size(), files.size());
+    for (const proto::ToldEntry& e : entries) {
+        Json json;
+        base::ByteBuf tag;
+        nbt::Doc stands, its;
+        std::string why;
+        ASSERT_TRUE(json.parse(of_the_jar[std::string(reg::timeline::kNames[e.number])], why)) << why;
+        ASSERT_TRUE(to_tag(json.root(), tag, why)) << why;
+        ASSERT_EQ(stands.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kUntrusted), nbt::Error::kNone);
+        ASSERT_EQ(its.parse(e.what, nbt::Form::kNameless, nbt::kUntrusted), nbt::Error::kNone);
+        differ(stands.root(), its.root(), "", out);
+    }
+    for (const std::string& name : kServers) out.erase(".tracks.minecraft:gameplay/" + name + ": not told");
+    out.erase(".tracks: not told");  // (one that has no others)
+    EXPECT_TRUE(out.empty()) << testing::PrintToString(out);
 }
 
 // As somebody types it, and as it is written: names in full, texts as vanilla writes them, a list of one as that one, a constant

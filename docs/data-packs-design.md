@@ -2,7 +2,7 @@
 
 What it takes that everything a data pack of 26.3 may hold works on this server - and that a server without one stays as fast, as small and as quick to start as it is.
 
-**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), what an enchantment does (P5), what a login tells (P6), trades and what is like them (P7), and the tables of world generation (W0).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
+**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), what an enchantment does (P5), what a login tells (P6), trades and what is like them (P7), the tables of world generation (W0), and clocks, timelines and the attributes of a place (W6).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
 to come: world generation (part 4) and the other packages (part 6).
 
 How to read it. `item/recipes.cpp:299` is a place in our code as it was on 2026-12-26, below `src/` (`mobs/`, `blocks/`, `entities/`, `items/`, `commands/`, `records/`, `save/`, `login/` and `game.*` are in `src/server/`): the lines have moved, the names hold longer. `packs:`, `engine:`, `loot:`, `land:`,
@@ -246,7 +246,7 @@ one. It can afford that: its files hold names. Ours hold numbers, and our code h
   in a placed one) has none.
 - `proto/registries.hpp`: a `Registry` a registry - names, count, how many are the jar's -, `constinit` with the jar's. `reg::X::kCount` stays the jar's
   count (for tables of the jar's rows); `reg::X::count()` is how many there are, and replaces it wherever a number from outside is checked. `reg::find(registry, name)`.
-- **Left by the jar's count, on purpose**, for the tables are the jar's and whoever makes them longer writes these lines anyway: clocks and timelines (`server/clock.cpp`, `kClocks`: arrays in games and in `world.json`; W6), what a structure's mobs are drawn from (`worldgen/mobs.cpp`; W3, P6), `worldgen::structure_*` and the byte a chunk's
+- **Left by the jar's count, on purpose**, for the tables are the jar's and whoever makes them longer writes these lines anyway: what a structure's mobs are drawn from (`worldgen/mobs.cpp`; W3, P6), `worldgen::structure_*` and the byte a chunk's
   box has for its structure (W1), dimensions (W5: a player's and a map's file have an index, not a number of `reg::dimension`), biomes as `u64[2]` (W3).
 - A client numbers what it is sent in the order it is sent (`NetworkRegistryLoadTask.load`: `registerElements` in the packet's order), so our order is as good as
   vanilla's. What a player may notice: a pack's enchantment, painting or trim stands last in a list, not between the others.
@@ -511,7 +511,7 @@ content where client and server both have it from the same known pack (`Registry
 - The content is the file's own JSON as a tag (`packs/told.*`), less what only a server reads: a biome's `features`, `carvers` and spawns, a variant's `spawn_conditions`. Vanilla encodes the parsed object by the network codec, which leaves out the same; a client's codec passes over fields it does not know, so what remains is size, not
   correctness. **An entry that a client cannot parse disconnects everybody who joins:** so each kind is parsed by its reader first, whether or not the server has a use for it.
 - One burst of bytes for all who log in (`packs/config_burst.*`), looked at once a login. A reload that changes a tag has a worker make another. A login that had the old tags and joins behind the switch brings their version along (`JoinInfo::tags`), and the game that takes it sends `update_tags` once more.
-- `enabled_features` stays `vanilla`. A client asks nothing about data packs.
+- `enabled_features` is `vanilla`, and `trade_rebalance` where the world was made with it. A client asks nothing about data packs.
 
 **As it joins:** `update_recipes` (property sets and the stonecutter's list), the recipe book, advancements: from the library's parts instead of blobs.
 
@@ -633,7 +633,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 
 **P7 Trades and what is like them** · built (`docs/conventions/trading.md`; `docs/conventions/data-packs.md`, "What is read")
 - `villager_trade`, `trade_set`, `trial_spawner`, `enchantment_provider`, `block_transformer`. *Owns.*
-  `items/trades.*`, `blocks/trial_config.*`, `items/transformers.*`. `trade_rebalance` works then but for its feature flag. *Compared by.* The oracle, and the pack
+  `items/trades.*`, `blocks/trial_config.*`, `items/transformers.*`. `trade_rebalance` works (its feature flag came with W6). *Compared by.* The oracle, and the pack
   `once`: a farmer who sells what the pack says, a trial spawner of the pack's, a hoe of its own transformer.
 
 **W0 Widened** · built (`docs/conventions/world-generation.md`, "What can grow")
@@ -686,13 +686,10 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Compared by.* A probe with a flat, a noise and a void dimension of a pack; every scenario of `dims` and `engine` again with five dimensions; ThreadSanitizer is not in the gate,
   so the hand-over of a player between seven threads is read by somebody else as well.
 
-**W6 Attributes, timelines, clocks** · 900 · risk middle · beside W5
-- *Scope.* The 25 or so of 51 environment attributes that a server reads (`EnvironmentAttributeSystem`: dimension, then biome, then timelines, then weather), a value a
-  dimension where nothing varies, asked by a table otherwise; timelines with their tracks and eases; clocks beyond two; the number and the condition
-  `environment_attribute` that `loot` left out.
-- *Owns.* `server/clock.*`, `server/weather.*`'s levels, a new `server/attributes_of_place.*`. *Reads.* `world.attribute.*`, `world.timeline.*`, `ServerClockManager`.
-  *Watch.* These are read by tick: the jar's answers stay what they are, constants and `clock.cpp`'s functions. *Compared by.* The pack `once` with a timeline of 200
-  ticks that turns five attributes on and off, and a biome that says otherwise.
+**W6 Attributes, timelines, clocks: built** (`docs/conventions/time.md`, "The attributes of a place"; `data-packs.md`, "Clocks, timelines, dimension types").
+- The general way (`server/packs/environment.*`) stands beside the rows and constants that the jar's files come to, behind one test of a pointer where each is asked: without a pack a question costs a load and a branch more than it did. The two are held to one another by a test.
+- It has read `dimension_type/` as well, which was W5's: the attributes begin there. A type's height is still fixed (W7), and no dimension is of a type that a pack adds (W5).
+- With it came what nobody had: numbers with a name that items name (`packs::Loot::own_numbers`), the feature `trade_rebalance`, and respawn anchors that work.
 
 **W7 Height** · 700 · risk middle (speed) · behind W5
 - 4.7. *Owns.* `world/chunk.hpp`, `chunk*.cpp`, `light*.cpp`, `section.cpp`, `gen_chunk.*`. 30 uses of `kMaxSections` in 16 files, the masks, heightmaps of 9 bits
@@ -728,8 +725,8 @@ Some 32 000 lines. The most care: W4 and W5, which are bits and threads. A secon
 
 ### 7.1 Cannot, or should not
 
-- **`minecart_improvements`, `redstone_experiments`:** features of code, not of data. Not built, not switched on. (`trade_rebalance`, 104 files of data, comes nearly free
-  with P7: only the flag is missing.)
+- **`minecart_improvements`, `redstone_experiments`:** features of code, not of data. Not built, not switched on. (`trade_rebalance` is 104 files of data and nothing
+  else: a world may be made with it.)
 - **Types of mods** (folders like `lithostitched`, seen in a few packs): a folder no vanilla knows is passed over, as in vanilla; a file that names a mod's type is wrong.
 - **Vanilla's numbers.** Ours are the jar's and then the packs' (3.2). Nothing a vanilla client does shows the difference but the order in lists.
 - **All of `DataFixerUpper`** (343 fixes): only what templates need (4.5).

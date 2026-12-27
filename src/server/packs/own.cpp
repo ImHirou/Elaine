@@ -80,6 +80,25 @@ OwnPack::OwnPack() {
 
 OwnPack::~OwnPack() = default;
 
+PackFiles::Texts feature_files(std::string_view id) {
+    PackFiles::Texts out;
+    if (id != "trade_rebalance") return out;
+    constexpr std::string_view kOfAFeature = "a pack that lies in the jar's\n";
+    proto::Reader in(proto::gen::kTradeRebalance, sizeof proto::gen::kTradeRebalance);
+    const std::span<const u8> magic = in.bytes(kOfAFeature.size());
+    good(in.ok && std::equal(magic.begin(), magic.end(), kOfAFeature.begin()));
+    const u32 size = in.varint(), packed = in.varint();
+    const std::unique_ptr<char[]> texts = unpacked(in.bytes(packed), size);
+    good(in.ok && in.remaining() == 0);
+    proto::Reader of = reader(texts, size);
+    while (of.ok && of.remaining() > 0) {
+        const std::string_view path = of.str(~0u);
+        out.emplace_back(path, of.str(~0u));
+    }
+    good(of.ok);
+    return out;
+}
+
 u32 OwnPack::kind_of(std::string_view folder) const {
     const auto at = std::find_if(kinds_.begin(), kinds_.end(), [&](const OwnKind& k) { return k.folder == folder; });
     return at != kinds_.end() ? static_cast<u32>(at - kinds_.begin()) : kNone;

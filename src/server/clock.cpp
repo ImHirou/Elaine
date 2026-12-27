@@ -19,12 +19,6 @@ namespace {
 constexpr float kTurtleEggHatchDefault = 0.002f;  // EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE: its default
 constexpr float kSkyLightMost = 15.0f;            // EnvironmentAttributes.SKY_LIGHT_LEVEL: the top of its range
 
-u32 find(const std::string_view* names, u32 count, std::string_view name) {
-    for (u32 i = 0; i < count; ++i)
-        if (names[i] == name) return i;
-    return ~0u;
-}
-
 // Mth.floor(float)
 i32 mth_floor(float v) {
     const i32 i = static_cast<i32>(v);
@@ -68,7 +62,9 @@ struct Bezier {
         }
         if (!solved) {  // solveTBisect
             float t0 = 0.0f, t1 = 1.0f;
-            while (t0 < t1) {
+            // (Vanilla has no end to it where halving comes to nothing any more, which is nowhere: a curve between controls
+            // within [0, 1] is no steeper than its floats are fine.)
+            for (int i = 0; t0 < t1 && i < 64; ++i) {
                 const float error = curve(xa, xb, xc, t) - x;
                 if (std::fabs(error) < 1.0e-5f) break;
                 if (error < 0.0f)
@@ -106,6 +102,8 @@ float sample(const tl::Keyframe* keys, u32 n, i32 period, i64 ticks, const Bezie
 
 }  // namespace
 
+float cubic_bezier(const float (&controls)[4], float x) { return Bezier(controls).apply(x); }
+
 void Clock::tick() {
     if (paused) return;
     partial_tick = partial_tick + rate;
@@ -114,12 +112,12 @@ void Clock::tick() {
     total_ticks = total_ticks + full;
 }
 
-std::string_view clock_name(u32 clock) { return reg::world_clock::kNames[clock]; }
-u32 find_clock(std::string_view name) { return find(reg::world_clock::kNames, reg::world_clock::kCount, name); }
-std::string_view timeline_name(u32 timeline) { return reg::timeline::kNames[timeline]; }
-u32 find_timeline(std::string_view name) { return find(reg::timeline::kNames, reg::timeline::kCount, name); }
+std::string_view clock_name(u32 clock) { return reg::world_clock::names()[clock]; }
+u32 find_clock(std::string_view name) { return reg::find(reg::registries[reg::world_clock::kRegistry], name); }
+std::string_view timeline_name(u32 timeline) { return reg::timeline::names()[timeline]; }
+u32 find_timeline(std::string_view name) { return reg::find(reg::registries[reg::timeline::kRegistry], name); }
 u32 timeline_clock(u32 timeline) { return tl::kTimelines[timeline].clock; }
-u32 timeline_count() { return reg::timeline::kCount; }
+u32 timeline_count() { return reg::timeline::count(); }
 
 i64 timeline_ticks(u32 timeline, i64 total_ticks) {
     const i32 period = tl::kTimelines[timeline].period;
@@ -140,21 +138,30 @@ bool marker_of_clock(u32 index, u32 clock, MarkerRef& out) {
     return true;
 }
 
+namespace {
+
+// (They are in the order of their names, and of one name in that of the clocks: a clock has each once.)
+const tl::Marker* marker_named(u32 clock, std::string_view name) {
+    const auto at =
+        std::lower_bound(tl::kMarkers.begin(), tl::kMarkers.end(), name,
+                         [clock](const tl::Marker& m, std::string_view n) { return m.name != n ? m.name < n : m.clock < clock; });
+    return at != tl::kMarkers.end() && at->name == name && at->clock == clock ? &*at : nullptr;
+}
+
+}  // namespace
+
 Move move_to_marker(Clock& c, u32 clock, std::string_view marker) {
-    for (const tl::Marker& m : tl::kMarkers) {
-        if (m.clock != clock || m.name != marker) continue;
-        if (occurs_at(m, c.total_ticks)) return Move::kNotMoved;
-        c.total_ticks = time_to_move_to(m, c.total_ticks);
-        c.partial_tick = 0;
-        return Move::kMoved;
-    }
-    return Move::kNoMarker;
+    const tl::Marker* const m = marker_named(clock, marker);
+    if (!m) return Move::kNoMarker;
+    if (occurs_at(*m, c.total_ticks)) return Move::kNotMoved;
+    c.total_ticks = time_to_move_to(*m, c.total_ticks);
+    c.partial_tick = 0;
+    return Move::kMoved;
 }
 
 bool at_marker(const Clock& c, u32 clock, std::string_view marker) {
-    for (const tl::Marker& m : tl::kMarkers)
-        if (m.clock == clock && m.name == marker) return occurs_at(m, c.total_ticks);
-    return false;
+    const tl::Marker* const m = marker_named(clock, marker);
+    return m && occurs_at(*m, c.total_ticks);
 }
 
 u32 default_clock(u32 dimension_type) {
@@ -171,13 +178,13 @@ u32 default_clock(u32 dimension_type) {
 // with FloatWithAlpha(4, 0.3125) and (4, 0.52734375)), and the blend counts for as much as there
 // is of each (AttributeType.stateChangeLerp, Mth.lerp) - of thunder getThunderLevel(1), which is
 // the product, of rain what is left of it without that.
-i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level, float thunder_level, bool day) {
+i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level, float thunder_level) {
     static_assert(tl::jar::kTimelines[tl::kSkyLightTimeline].clock == reg::world_clock::kOverworld);
     const dim::Type& type = dim::kTypes[dimension_type];
     float level = type.sky_light_level;
-    if (type.has_day || day)
+    if (type.has_day)
         level = level * sample(tl::kSkyLight, static_cast<u32>(std::size(tl::kSkyLight)),
-                               tl::kTimelines[tl::kSkyLightTimeline].period, overworld_ticks);
+                               tl::jar::kTimelines[tl::kSkyLightTimeline].period, overworld_ticks);
     const auto lerp = [](float alpha, float from, float to) { return from + alpha * (to - from); };
     const float thunder = thunder_level * rain_level, rain = rain_level - thunder;
     if (rain > 0.0f) level = lerp(rain, level, lerp(0.3125f, level, 4.0f));
@@ -189,19 +196,19 @@ i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level, float 
 
 // EnvironmentAttributeSystem.getValue(SUN_ANGLE, pos): the day's track, which sets it (no biome and no weather
 // has a word about it), in degrees; without a day the attribute's default.
-float sun_angle(u32 dimension_type, i64 overworld_ticks, bool day) {
-    if (!dim::kTypes[dimension_type].has_day && !day) return 0.0f;
+float sun_angle(u32 dimension_type, i64 overworld_ticks) {
+    if (!dim::kTypes[dimension_type].has_day) return 0.0f;
     static const Bezier ease(tl::kSunAngleBezier);
-    return sample(tl::kSunAngle, static_cast<u32>(std::size(tl::kSunAngle)), tl::kTimelines[tl::kSkyLightTimeline].period,
+    return sample(tl::kSunAngle, static_cast<u32>(std::size(tl::kSunAngle)), tl::jar::kTimelines[tl::kSkyLightTimeline].period,
                   overworld_ticks, &ease);
 }
 
 // EnvironmentAttributeSystem.getValue(TURTLE_EGG_HATCH_CHANCE, pos): the attribute's default, or what the
 // day's track holds just now if that is more (FloatModifier.MAXIMUM; EasingType.CONSTANT: from a keyframe to
 // the next the value is the keyframe's).
-float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks, bool day) {
-    if (!dim::kTypes[dimension_type].has_day && !day) return kTurtleEggHatchDefault;
-    const i32 period = tl::kTimelines[tl::kSkyLightTimeline].period;
+float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks) {
+    if (!dim::kTypes[dimension_type].has_day) return kTurtleEggHatchDefault;
+    const i32 period = tl::jar::kTimelines[tl::kSkyLightTimeline].period;
     const i64 at = ((overworld_ticks % period) + period) % period;
     const u32 n = static_cast<u32>(std::size(tl::kTurtleEggHatchChance));
     float value = tl::kTurtleEggHatchChance[n - 1].value;  // (before the first keyframe: the last one's, a period back)

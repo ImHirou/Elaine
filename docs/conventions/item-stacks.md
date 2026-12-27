@@ -95,6 +95,8 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
   called - of the jar's or of a pack's. It is worked out where it is used up, by the block it is used in: `Game::Tables::resolved`, which has the
   value for a name that nobody has. An item's own is a row that `mcgen` has worked out. Asked once for each that is lit, put in or burnt - but a
   fuel that comes to no tick at all is asked with every tick there is something to cook, as vanilla's is.
+- **What an item's own numbers with a name come to is a table, until a pack says one of them anew** (`ItemInfo::fuel_ticks`, `kBrewingFuels`, `kCompostChance`, worked out by `mcgen`). `packs::Loot::own_numbers` has whether one of a kind - or a condition it asks - is another; then `said_fuel`,
+  `said_brewing_fuel` and `said_compostable` say of plain coal what its component names, as of a stack that has one of its own (`item::t_own_numbers`, a game's thread's). So **who asks what a stack burns for asks `said_...` first**, and the table where it says no.
 - **Whoever may not build asks the stack** (`Game::action_restricted`, `may_use_at`; `Tables::names_block` for `can_break` and `can_place_on`).
   Its predicates are gone through as they stand in the patch (`item::BlockPredicates`), sixteen kilobytes of them at the most, and only of an
   adventurer whose stack has a patch, who pays for it: nothing is made of one that is of other blocks, and the block entity is written as a tag only

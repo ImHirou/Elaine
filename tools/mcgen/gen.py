@@ -1975,7 +1975,6 @@ inline constexpr unsigned char kFlowFace[kFlowTuples][6] = {
             die(f"unknown sound event {name}")
         return sound_ids[name]
 
-    overworld_attributes = json.loads(vanilla.zip.read("data/minecraft/dimension_type/overworld.json"))["attributes"]
 
     # What a bed is for where it stands is the BedRule of the environment attribute its class names - which is the
     # block's (bed_rule::kStraw), and what that rule says is its dimension's (dimension::Type::bed_rules).
@@ -2405,11 +2404,6 @@ namespace proto::gen {
             if gb["fields"]["baseBlock"] != "minecraft:dirt":
                 die(f"{name}: a path whose base block is not dirt")
             alt = [default_of("minecraft:dirt"), 0, 0]
-        elif own_kind == "kRespawnAnchor":
-            # RespawnAnchorBlock.canSetSpawn: where anchors work a click sets a spawn point; in the overworld it
-            # blows up, and that is all server/blocks/clicked.cpp has.
-            if overworld_attributes.get("minecraft:gameplay/respawn_anchor_works") is not False:
-                die(f"{name}: anchors work in the overworld - server/blocks/clicked.cpp has no such anchor")
         elif own_kind == "kCandle":
             # CandleCakeBlock.byCandle: alt = [the cake with this candle on it, as it is made - not lit].
             cakes = [x["name"] for x in game["blocks"].values() if x["class"][0] == "CandleCakeBlock" and x["fields"]["candleBlock"] == name]
@@ -3021,9 +3015,14 @@ struct Type {
     // says something of is its default, whatever the overworld's clock is at: gen.TIMELINE_ATTRIBUTES names those the server reads
     bool has_day, has_moon;
     // DimensionType.infiniburn: which of gen::fire::kInfiniburn a block has here that a fire on it does not go out on
-    // (FireBlock.tick)
+    // (FireBlock.tick); kOwnInfiniburn: another set, which a data pack has said (packs::Environment::Type::infiniburn)
     unsigned char infiniburn;
+    // DimensionType.hasEnderDragonFight
+    bool dragon_fight;
+    // EnvironmentAttributes.RESPAWN_ANCHOR_WORKS of the dimension: a charged anchor is a place to come back to here, and else blows up
+    bool anchors_work;
 };
+inline constexpr unsigned char kOwnInfiniburn = 255;
 
 """]
     for path in vanilla.zip.namelist():
@@ -3032,6 +3031,8 @@ struct Type {
             die(f"{path}: a biome says how lava flows or whether water stays - Type's two flags are a dimension's")
         if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"piglins_zombify" in vanilla.zip.read(path):
             die(f"{path} says where piglins become zombified: that is the dimension's here (dimension::Type::piglins_zombify)")
+        if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"respawn_anchor_works" in vanilla.zip.read(path):
+            die(f"{path} says where respawn anchors work: that is the dimension's here (dimension::Type::anchors_work)")
         if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"nether_portal_spawns_piglin" in vanilla.zip.read(path):
             die(f"{path} says where portals let piglins out: that is the dimension's here (dimension::Type::nether_portal_spawns_piglins)")
         # (An attribute's value may come from the dimension, a biome or a timeline: a bed's is the dimension's here.)
@@ -3075,6 +3076,9 @@ struct Type {
         piglins = attributes.get("minecraft:gameplay/nether_portal_spawns_piglin", False)
         if not isinstance(piglins, bool):
             die(f"{name}: nether_portal_spawns_piglin is {piglins!r}, not a plain boolean - read EnvironmentAttributes again")
+        anchors = attributes.get("minecraft:gameplay/respawn_anchor_works", False)
+        if not isinstance(anchors, bool):
+            die(f"{name}: respawn_anchor_works is {anchors!r}, not a plain boolean - read EnvironmentAttributes again")
         fixed = j.get("has_fixed_time", False)
         if not isinstance(fixed, bool):
             die(f"{name}: has_fixed_time is {fixed!r}, not a plain boolean - read DimensionType.DIRECT_CODEC again")
@@ -3088,7 +3092,7 @@ struct Type {
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
                    f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}, {{{beds}}}, "
                    f"{str(melts).lower()}, {str(fixed).lower()}, {str(zombify).lower()}, {str(piglins).lower()}, "
-                   f"{cfloat32(ambient)}, {cfloat32(sky_light)}, {', '.join(runs)}, {infiniburn[name.split(':', 1)[1]]}}},  // {name}\n")
+                   f"{cfloat32(ambient)}, {cfloat32(sky_light)}, {', '.join(runs)}, {infiniburn[name.split(':', 1)[1]]}, {str(j['has_ender_dragon_fight']).lower()}, {str(anchors).lower()}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 
@@ -3222,7 +3226,7 @@ struct Keyframe {
             seen.add((clock, marker))
             markers.append(f'    {{"{with_ns(marker)}", {clock}, {ticks}, {period}, {str(shown).lower()}}},\n')
     out.append(f"inline constexpr Timeline kTimelines[{len(rows)}] = {{\n" + "".join(rows) + "};\n\n")
-    out.append(f"inline constexpr Marker kMarkers[{len(markers)}] = {{\n" + "".join(markers) + "};\n\n")
+    out.append(f"inline constexpr Marker kMarkers[{len(markers)}] = {{\n" + "".join(sorted(markers)) + "};\n\n")
 
     # DimensionType.defaultClock: the clock `/time` means in a dimension.
     out.append(f"// DimensionType.defaultClock, by reg::dimension_type.\ninline constexpr int kDefaultClock[{len(dims)}] = {{\n")

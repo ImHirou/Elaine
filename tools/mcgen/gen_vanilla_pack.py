@@ -13,7 +13,11 @@ jar's files and the packs', by one reader (docs/conventions/data-packs.md, "The 
                            (Every string and every file: [varint length][UTF-8].) Of a kind that is no JSON nothing: 0 and 0
 
 The structures are there by their names alone: what they hold is rows of the program (gen_templates.py), and a pack's template
-never needs one of the jar's. The three packs of features (data/minecraft/datapacks/) are not in it.
+never needs one of the jar's. The three packs of features (data/minecraft/datapacks/) are not in it; of the one that is nothing but data
+there is
+
+    trade_rebalance.deflate   MAGIC_OF_A_FEATURE, [varint unpacked][varint packed], and deflated: a file after the other, [path][JSON], the
+                              path from the pack's root on ("data/minecraft/villager_trade/..."), sorted.
 
 How something is deflated is the library's who did it: zlib and zlib-ng differ, and two versions of one may. So what the lock has
 of this file is a hash of what it unpacks to (`unpacked`; gen.said), or no two machines would agree on it.
@@ -30,6 +34,8 @@ FILE = "vanilla_pack.deflate"
 MAGIC = b"the jar's data pack\n"  # (and no byte order mark: gen.CLANG_REFUSES)
 ROOT = "data/minecraft/"
 APART = ROOT + "datapacks/"
+OF_A_FEATURE = "trade_rebalance.deflate"
+MAGIC_OF_A_FEATURE = b"a pack that lies in the jar's\n"
 
 
 def _deflated(data: bytes) -> bytes:
@@ -70,6 +76,23 @@ def tags_named(value, tags: dict[str, set[str]], where: str) -> set[str]:
 
     walk(value)
     return found
+
+
+def of_a_feature(vanilla, varint, mc_str) -> bytes:
+    """trade_rebalance.deflate"""
+    root = APART + "trade_rebalance/"
+    text = bytearray()
+    said = json.loads(vanilla.zip.read(root + "pack.mcmeta"))
+    if set(said) != {"features", "pack"} or said["features"] != {"enabled": ["minecraft:trade_rebalance"]}:
+        die(f"{root}pack.mcmeta says more than which feature it holds: {said}")
+    for name in sorted(n for n in vanilla.zip.namelist() if n.startswith(root + "data/") and not n.endswith("/")):
+        if not name.endswith(".json"):
+            die(f"{name}: a file of a feature's pack that is no JSON")
+        text += mc_str(name[len(root):]) + mc_str(json.dumps(json.loads(vanilla.zip.read(name)), separators=(",", ":"), ensure_ascii=False))
+    if not text:
+        die("the jar has no pack trade_rebalance any more: read ServerPacksSource again")
+    packed = _deflated(bytes(text))
+    return MAGIC_OF_A_FEATURE + varint(len(text)) + varint(len(packed)) + packed
 
 
 def emit(hdr: str, vanilla, varint, mc_str) -> dict:
@@ -134,12 +157,16 @@ def emit(hdr: str, vanilla, varint, mc_str) -> dict:
         names_ += varint(len(of)) + b"".join(map(mc_str, of))
     packed = _deflated(bytes(names_))
     head += varint(len(names_)) + varint(len(packed))
-    return {FILE: bytes(head + packed + pieces), "vanilla_pack.hpp": hdr + f"""
+    return {FILE: bytes(head + packed + pieces), OF_A_FEATURE: of_a_feature(vanilla, varint, mc_str), "vanilla_pack.hpp": hdr + f"""
 // The jar's own data pack, as files (tools/mcgen/gen_vanilla_pack.py has the layout). Include from exactly one .cpp.
 namespace proto::gen {{
 
 inline constexpr unsigned char kVanillaPack[] = {{
 #embed "{FILE}"
+}};
+// ...and the pack in it that holds the feature trade_rebalance.
+inline constexpr unsigned char kTradeRebalance[] = {{
+#embed "{OF_A_FEATURE}"
 }};
 
 }}  // namespace proto::gen
@@ -148,9 +175,10 @@ inline constexpr unsigned char kVanillaPack[] = {{
 
 def unpacked(data: bytes) -> bytes:
     """What the file says, however it was deflated: the same without a length of anything packed."""
-    if not data.startswith(MAGIC):
+    feature = data.startswith(MAGIC_OF_A_FEATURE)
+    if not feature and not data.startswith(MAGIC):
         raise ValueError("it does not begin as it should")
-    at = len(MAGIC)
+    at = len(MAGIC_OF_A_FEATURE if feature else MAGIC)
 
     def number() -> int:
         nonlocal at
@@ -169,7 +197,7 @@ def unpacked(data: bytes) -> bytes:
         at += n
         return data[at - n:at]
 
-    kinds = [(string(), string(), number(), number(), number()) for _ in range(number())]
+    kinds = [(string(), string(), number(), number(), number()) for _ in range(number())] if not feature else []
     lengths = [(number(), number())] + [(whole, packed) for _, _, _, whole, packed in kinds]
     out = b"".join(b"%s %s %d %d\n" % (folder, ending, files, whole) for folder, ending, files, whole, _ in kinds)
     for whole, packed in lengths:

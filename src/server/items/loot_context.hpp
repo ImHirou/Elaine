@@ -27,6 +27,10 @@
 
 namespace server {
 
+namespace packs {
+struct AttributeValue;  // server/packs/environment.hpp
+struct AttributeWord;   // server/packs/attributes.hpp
+}  // namespace packs
 struct SlotHolder;
 struct ItemModifier;
 struct LootTable;
@@ -114,6 +118,9 @@ struct LootLevel {
     virtual u32 biome(proto::BlockPos) { return ~0u; }  // its number in minecraft:worldgen/biome
     virtual bool in_structure(proto::BlockPos, const std::vector<u16>& /*of*/) { return false; }  // getStructureWithPieceAt
     virtual bool smoky(proto::BlockPos) { return false; }
+    // environmentAttributes().getValue(context, attribute): of one that a place has a say in at `origin` - null: the context has
+    // none, and it is the default.
+    virtual packs::AttributeValue environment(u32 attribute, const double* origin);
     virtual i32 light(proto::BlockPos) { return 0; }  // getMaxLocalRawBrightness
     virtual bool sees_sky(proto::BlockPos) { return false; }
     // The block entity at a place: is there one; saveWithFullMetadata, in the network form; collectComponents().get(type); its
@@ -286,10 +293,11 @@ struct LootNumber {
         kSqrt,
         kLength,
         kEnchantmentLevel,
+        kEnvironmentAttribute,
     };
     Kind kind = kConstant;
     bool whole = true;
-    i32 value = 0;      // of an int
+    i32 value = 0;      // of an int; kEnvironmentAttribute: which (proto::gen::environment::kAttributes)
     float part = 0.0f;  // of a float
     // kUniform: min, max. kBinomial: n, p. One or two that are worked on, or all that are gone through. kConditional: on_true,
     // on_false. kDispatcher: a value for each condition, and the default behind them. kScore, kStorage: the fallback. kWeighted:
@@ -368,6 +376,7 @@ struct LootCondition {
         kIntValueCheck,
         kFloatValueCheck,
         kEnchantmentActiveCheck,
+        kEnvironmentAttributeCheck,
     };
     Kind kind = kAlways;
     std::string name;  // kNamed
@@ -392,6 +401,7 @@ struct LootCondition {
     bool active = false;               // kEnchantmentActiveCheck
     bool has_period = false;
     i64 period = 0;
+    std::shared_ptr<const packs::AttributeWord> attribute;  // kEnvironmentAttributeCheck: which, and what it is to be
 };
 bool read_condition(LootReading& r, nbt::Tag tag, LootCondition& out);  // LootItemCondition.CODEC: a name, or one written out
 bool holds(const LootCondition& c, LootContext& ctx);

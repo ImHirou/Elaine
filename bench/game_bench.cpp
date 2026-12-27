@@ -17,10 +17,12 @@
 #include "proto/wire.hpp"
 #include "server/blocks/block_entity.hpp"
 #include "server/game_events.hpp"
+#include "server/packs/environment.hpp"
 #include "world/block.hpp"
 #include "world/collide.hpp"
 #include "world/generator.hpp"
 
+#include PROTO_GEN_BIOMES_HPP
 #include PROTO_GEN_ITEMS_HPP
 
 namespace benchmark {
@@ -278,6 +280,30 @@ void game_benchmarks() {
         bench("game event: 50 sensors about, out of reach", 1e3, "M/s", [&] { thousand(about); });
         bench("game event: in a cube of 10 648 sensors", 1e3, "M/s", [&] { thousand(field); });
         bench("game event: in a cube of 10 648 that are busy", 1e3, "M/s", [&] { thousand(busy); });
+    }
+    {
+        // An attribute of a place in the general way (server/packs/environment.hpp), which a game goes by with a data pack that
+        // has a say: what a tick works out once, and what each who asks behind that in the same tick pays.
+        namespace attribute = proto::gen::environment::attribute;
+        server::Clock clocks[server::kMostClocks];
+        const float rain = 0.5f, thunder = 0.25f;
+        server::packs::Surroundings here(server::packs::environment_of_the_jar(), proto::gen::reg::dimension_type::kOverworld,
+                                         {clocks, &rain, &thunder});
+        bench("environment: the sky's light, a tick each", 1, "M/s", [&] {
+            ++clocks[0].total_ticks, here.next_tick();
+            g_sink = static_cast<u64>(here.number(attribute::kGameplaySkyLightLevel));
+        });
+        bench("environment: do monsters burn, 1000 in a tick", 1e3, "M/s", [&] {
+            ++clocks[0].total_ticks, here.next_tick();
+            u32 burn = 0;
+            for (u32 i = 0; i < 1000; ++i) burn += here.flag(attribute::kGameplayMonstersBurn);
+            g_sink = burn;
+        });
+        bench("environment: do golems melt, in 1000 biomes", 1e3, "M/s", [&] {
+            u32 melt = 0;
+            for (u32 i = 0; i < 1000; ++i) melt += here.flag(attribute::kGameplaySnowGolemMelts, i % 67);
+            g_sink = melt;
+        });
     }
 }
 

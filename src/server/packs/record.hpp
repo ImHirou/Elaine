@@ -184,6 +184,7 @@ class Record {
     void say(std::string_view key, std::span<const u8> tag);
     Both look(std::string_view key) const { return {field(key), tag_of(key)}; }
     nbt::Tag tag() const { return tag_; }  // ...the record itself
+    Both itself() const { return {json_, tag_}; }
 
     // ---- the same of a value that is no field: an element of a list, a member of a map whose names are data
     static bool is_id(yyjson_val* value, std::string& full);  // false: it is no identifier

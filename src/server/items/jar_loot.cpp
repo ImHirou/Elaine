@@ -8,7 +8,10 @@
 #include <memory>
 #include <unordered_set>
 
+#include "item/codec.hpp"
 #include "item/components.hpp"
+#include "item/food.hpp"
+#include "item/patched.hpp"
 #include "proto/gen/current.hpp"
 #include "server/items/loot_table.hpp"
 #include "server/packs/json.hpp"
@@ -235,22 +238,59 @@ std::string_view says_one(std::string_view json, const LootNames& names) {
     return {};
 }
 
+namespace {
+
+// The conditions and numbers of the jar's that say something else with these packs, or are gone, or name one that is.
+LootNames conditions_and_numbers_changed_by(const packs::Loot& loot) {
+    LootNames names;
+    constexpr Kind kOnes[] = {kPredicates, kInts, kFloats};
+    for (const Kind kind : kOnes) each_changed(loot, kind, [&](const Jar::One& o, u32, bool) { names.insert(o.name); });
+    for (bool more = !names.empty(); more;) {
+        more = false;
+        for (const Kind kind : kOnes)
+            for (const Jar::One& o : jar(kind).all)
+                if (!names.contains(o.name) && !says_one(o.text, names).empty()) more = true, names.insert(o.name);
+    }
+    return names;
+}
+
+}  // namespace
+
+u8 own_numbers_changed_by(const packs::Loot& loot) {
+    const LootNames names = conditions_and_numbers_changed_by(loot);
+    if (names.empty()) return 0;
+    // (What each of them says is one number, or two.)
+    constexpr struct {
+        u32 component;
+        item::OwnNumbers of;
+        u32 numbers;
+    } kSaying[] = {{proto::gen::component::kCookingFuel, item::kFuelNumbers, 2},
+                   {proto::gen::component::kBrewingFuel, item::kBrewingNumbers, 2},
+                   {proto::gen::component::kCompostable, item::kCompostNumbers, 1}};
+    u8 out = 0;
+    for (u32 item = 1; item < world::item_count(); ++item)
+        for (const auto& says : kSaying) {
+            if (out & says.of) continue;
+            const item::Patches::Found its = item::effective(item::ItemStack(item, 1), says.component);
+            if (its.state != item::Patches::State::kSet) continue;
+            proto::Reader in(its.value);
+            for (u32 n = 0; n < says.numbers; ++n)
+                if (names.contains(item::read_resolvable(in).name)) out |= says.of;
+        }
+    return out;
+}
+
 std::vector<bool> tables_changed_by(const packs::Loot& loot) {
     // The names that say something else now; and then those of the tables that name one of these, and so on until there are no
     // more.
-    LootNames names;
-    for (const Kind kind : {kPredicates, kInts, kFloats})
-        each_changed(loot, kind, [&](const Jar::One& o, u32, bool) { names.insert(o.name); });
+    LootNames names = conditions_and_numbers_changed_by(loot);
     std::vector<bool> changed(jar_table_count());
     each_changed(loot, kTables, [&](const Jar::One& o, u32 i, bool) { changed[i] = true, names.insert(o.name); });
     if (names.empty()) return {};
+    // (A table says its own name too, as its random sequence.)
+    const Jar& tables = jar(kTables);
     for (bool more = true; more;) {
         more = false;
-        for (const Kind kind : {kPredicates, kInts, kFloats})
-            for (const Jar::One& o : jar(kind).all)
-                if (!names.contains(o.name) && !says_one(o.text, names).empty()) more = true, names.insert(o.name);
-        // (A table says its own name too, as its random sequence.)
-        const Jar& tables = jar(kTables);
         for (u32 t = 0; t < tables.all.size(); ++t)
             if (!changed[t] && !says_one(tables.all[t].text, names).empty())
                 more = changed[t] = true, names.insert(tables.all[t].name);

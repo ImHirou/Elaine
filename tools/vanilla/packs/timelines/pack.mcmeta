@@ -1,0 +1,7 @@
+{
+  "pack": {
+    "description": "Clocks, timelines and what they come to: for `compare.py records_probe -k timelines --pack tools/vanilla/packs/timelines`",
+    "min_format": 121,
+    "max_format": 121
+  }
+}

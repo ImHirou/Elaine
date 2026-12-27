@@ -194,13 +194,22 @@ struct ConfigKeepAlive {
 };
 struct EnabledFeatures {
     static constexpr u32 kId = ids::configuration::cb::kUpdateEnabledFeatures;
-    usize bound() const { return 32; }
+    std::span<const std::string> more;  // beside "minecraft:vanilla": what the world was made with
+    usize bound() const {
+        usize n = 32;
+        for (const std::string& flag : more) n += str_bound(flag);
+        return n;
+    }
     u8* encode(u8* p) const {
-        p = put_varint(p, 1);
-        return put_str(p, "minecraft:vanilla");
+        p = put_varint(p, 1 + static_cast<u32>(more.size()));
+        p = put_str(p, "minecraft:vanilla");
+        for (const std::string& flag : more) p = put_str(p, flag);
+        return p;
     }
 };
-struct SelectKnownPacks {  // we only ever offer the vanilla core pack of our own version
+// We only ever offer the vanilla core pack of our own version. (Vanilla names a pack that holds a feature as well, for what of it
+// need not be told whole. That of trade_rebalance has nothing that a client is told of.)
+struct SelectKnownPacks {
     static constexpr u32 kId = ids::configuration::cb::kSelectKnownPacks;
     usize bound() const { return 64; }
     u8* encode(u8* p) const {

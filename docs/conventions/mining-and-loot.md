@@ -65,7 +65,7 @@ There are two evaluators of loot, and which of them runs is decided in one place
 - **The evaluator of what is written** (`server/items/loot_context.hpp`, `loot_table.hpp`, `item_modifier.hpp`, `predicates.hpp`) runs a tree a codec
   has read: out of a line, out of a data pack - and out of the jar, where a line or a pack names one of its tables
   (`jar_loot.hpp`: the jar's own files are in the program, `packs/own.hpp`, each read when somebody first asks). It has every entry, function,
-  condition and number of 26.3 but those of environment attributes, and draws what vanilla draws, in vanilla's order: `ChestLoot` holds both
+  condition and number of 26.3, and draws what vanilla draws, in vanilla's order: `ChestLoot` holds both
   evaluators to the same golden file. Nothing it has read is a thread's own: a stack's components are bytes (never an `item::PatchId`), a name
   stays a name until it is asked for.
 

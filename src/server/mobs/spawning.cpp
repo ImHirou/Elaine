@@ -12,6 +12,7 @@
 
 #include "base/live.hpp"
 #include "server/mobs/spawn_counts.hpp"
+#include "server/packs/environment.hpp"
 #include "world/block.hpp"
 #include "worldgen/random.hpp"
 
@@ -131,7 +132,14 @@ const sp::List* Game::spawns_at(const world::Chunk& c, u32 category, BlockPos po
         const u32 x = static_cast<u32>(pos.x) & 15, z = static_cast<u32>(pos.z) & 15;
         if (const sp::List* own = structure_spawns(world::boxes_of(c), category, x, pos.y, z, bricks)) return own;
     }
-    return spawns_of(biome, category);
+    return spawns_of(spawn_row(biome), category);
+}
+
+// Where what spawns in a biome stands: at its number - but in a dimension that has a say in it, by its type or its timelines
+// (packs::Environment::Type::spawn_rows).
+u32 Game::spawn_row(u32 biome) const {
+    if (LIKELY(spawn_rows_ == 0)) return biome;
+    return biome < proto::reg::worldgen_biome::count() ? spawn_rows_ + biome : ~0u;
 }
 
 // ---------------------------------------------------------------------------- who counts, and where
@@ -265,6 +273,11 @@ void Game::tick_spawning() {
                                        0};
     static_assert(sp::kMonster == 0 && sp::kCreature == 1 && sp::kAmbient == 2 && sp::kAxolotls == 3 &&
                   sp::kUndergroundWaterCreature == 4 && sp::kWaterCreature == 5 && sp::kWaterAmbient == 6 && sp::kMisc == 7);
+    if (UNLIKELY(places_ != nullptr)) {
+        spawn_rows_ = places_->spawn_rows();
+        if (spawn_rows_)
+            spawn_categories_ |= ((1u << sp::kCategories) - 1) & ~(1u << sp::kMisc);  // (what an hour brings no chunk says)
+    }
     const bool enemies = spawn_enemies_;
     const bool persistent = time_ % 400 < every;
     u32 open = 0;
@@ -364,7 +377,8 @@ double Game::spawn_energy(BlockPos pos, double charge) {
                 continue;
             const BlockPos at{floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])};
             if (!world_.find(at.x >> 4, at.z >> 4)) continue;
-            if (const sp::Cost* cost = cost_of(biome_at(at.x, at.y, at.z), type)) spawn_charges_.push_back({at, cost->charge});
+            if (const sp::Cost* cost = cost_of(spawn_row(biome_at(at.x, at.y, at.z)), type))
+                spawn_charges_.push_back({at, cost->charge});
         }
     }
     return potential_energy_change(spawn_charges_, pos, charge);
@@ -434,7 +448,7 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             if (!spawn_position_ok(type, pos) || !check_spawn_rules(type, SpawnReason::kNatural, pos)) continue;
             if (!spawn_box_free(type, SpawnReason::kNatural, xx, yy, zz)) continue;
             // SpawnState.canSpawn: what one more of it brings to those that are here, in a biome where it costs something.
-            const sp::Cost* cost = cost_of(biome, type);
+            const sp::Cost* cost = cost_of(spawn_row(biome), type);
             if (UNLIKELY(cost != nullptr) && !(spawn_energy(pos, cost->charge) <= cost->budget)) continue;
             // getMobForSpawn, "mob.snapTo(xx, y, zz, random.nextFloat() * 360, 0)", and isValidPositionForMob -
             // what the mob says of its place is asked of its type, and the mob made only where it stays. (Its
@@ -494,9 +508,11 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
     const i32 xo = c.x * 16, zo = c.z * 16;
     // "sourcePos = center.getWorldPosition().atY(worldGenRegion.getMaxY())": the chunk's corner, at the top.
     const u32 biome = biome_at(xo, world_.max_y(), zo);
-    const sp::List* list = spawns_of(biome, sp::kCreature);
+    // (A dimension's own word, under the biome's: addStaticLayers.)
+    const u32 rows = UNLIKELY(places_ != nullptr) ? places_->spawn_rows_as_made() : 0;
+    const sp::List* list = spawns_of(rows + biome, sp::kCreature);
     if (!list || !list->total) return;
-    const u32 chance_biome = noise_biome_at(xo, world_.max_y(), zo);
+    const u32 chance_biome = rows + noise_biome_at(xo, world_.max_y(), zo);
     const float chance = chance_biome < std::size(sp::kCreatureChance) ? sp::kCreatureChance[chance_biome] : 0.1f;
     worldgen::WorldgenRandom<worldgen::LegacyRandom> random{worldgen::LegacyRandom(0)};
     random.set_decoration_seed(info_.seed, xo, zo);

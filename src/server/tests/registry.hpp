@@ -30,7 +30,7 @@ struct TestEnvironment {
     u8 difficulty = 0;                       // kDifficulty: Difficulty's number
     std::string setup, teardown;             // kFunctions: identifiers in full; empty: none
     std::vector<std::pair<u32, i32>> rules;  // kGameRules: rows of kGameRules, and what each is set to
-    u32 timelines = 0;                       // kTimelines: a bit each, by reg::timeline
+    std::vector<u32> timelines;              // kTimelines: by reg::timeline, in their order
     Weather weather = kClear;                // kWeather
     u32 of_all = 1;                          // it and all it is made of: what one comes to has an end (kMostInOne)
     static constexpr u32 kMostInOne = 4096;

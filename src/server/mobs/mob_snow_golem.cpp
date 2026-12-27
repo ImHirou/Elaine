@@ -70,6 +70,7 @@ void Game::snow_golem_throw(MobTick& t, u32 target) {
 // in says otherwise (EnvironmentAttributeReader.getValue: BiomeManager.getNoiseBiomeAtPosition, by Mth.floor of each).
 bool Game::snow_golem_melts(u32 row) const {
     namespace environment = proto::gen::environment;
+    if (UNLIKELY(places_ != nullptr)) return says(of_place::kGameplaySnowGolemMelts, block_position(ents_, row)) != 0;
     const u16 biome = noise_biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
     return environment::says(biome, environment::kAsksSnowGolemMelts, dim_type_.snow_golem_melts);
 }

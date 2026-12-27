@@ -9,8 +9,6 @@
 //
 // What throws in vanilla (ArithmeticException) is false here, and what it says is kept for who shows it: `/compute` does, and to
 // everybody else such a number is nought ("getInt", "getFloat").
-//
-// Not read: `environment_attribute`.
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -22,6 +20,9 @@
 #include "server/commands/command.hpp"
 #include "server/items/jar_loot.hpp"
 #include "server/items/loot_context.hpp"
+#include "server/packs/environment.hpp"
+
+#include PROTO_GEN_BIOMES_HPP
 
 namespace server {
 
@@ -58,6 +59,7 @@ constexpr Name kNames[] = {
     {"cos", N::kCos, Name::kFloats, Name::kOne},
     {"sub", N::kSub, Name::kBoth, Name::kTwo},
     {"enchantment_level", N::kEnchantmentLevel, Name::kFloats},
+    {"environment_attribute", N::kEnvironmentAttribute},
     {"floor", N::kFloor, Name::kFloats, Name::kOne},
     {"from_float", N::kConvert, Name::kInts},
     {"from_int", N::kConvert, Name::kFloats},
@@ -207,8 +209,27 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
             out.of_level = true;
             return read_level_value(r, tag, "amount", out.by_level.emplace_back());
         }
+        case N::kEnvironmentAttribute: {
+            // EnvironmentAttributeValue, of ints and of floats: "attribute.type().toInt() != null". (No attribute is an int.)
+            const std::string name = loot_name(tag.get("attribute"));
+            if (name.empty()) return r.missing("attribute");
+            const u32 its = packs::attribute_named(name);
+            if (its == ~0u)
+                return r.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: " + name);
+            using Kind = proto::gen::environment::Kind;
+            const Kind kind = proto::gen::environment::kAttributes[its].kind;
+            if (kind != Kind::kInteger && (whole || (kind != Kind::kFloat && kind != Kind::kAngleDegrees)))
+                return r.no(name + " cannot be converted to " + (whole ? "an integer" : "a float"));
+            out.value = static_cast<i32>(its);
+            return unbounded(out);
+        }
         default: return false;
     }
+}
+
+// What an attribute is where the context is.
+packs::AttributeValue attribute_of(const LootNumber& n, LootContext& ctx) {
+    return ctx.level.environment(static_cast<u32>(n.value), ctx.has_origin ? ctx.origin : nullptr);
 }
 
 }  // namespace
@@ -240,7 +261,6 @@ bool read_number(LootReading& r, nbt::Tag tag, bool whole, LootNumber& out) {
         out.kind = as.kind;
         return fields_of(r, tag, as, whole, out);
     }
-    if (plain == "environment_attribute") return r.no(not_here("The number '" + name + "'"));
     return r.no("Unknown type of number '" + name + "'");
 }
 
@@ -358,6 +378,7 @@ bool int_unsafe(const LootNumber& n, LootContext& ctx, i32& out, std::string* wh
             --ctx.names;
             return ok;
         }
+        case N::kEnvironmentAttribute: return out = attribute_of(n, ctx).whole, true;
         case N::kUniform:
             if (!term(0, a) || !term(1, b)) return false;
             out = ctx.next_between(a, b);
@@ -468,6 +489,11 @@ bool float_unsafe(const LootNumber& n, LootContext& ctx, float& out, std::string
             if (!term(0, a) || !term(1, b)) return false;
             out = a >= b ? a : ctx.next_float() * (b - a) + a;
             return true;
+        case N::kEnvironmentAttribute: {
+            const packs::AttributeValue its = attribute_of(n, ctx);
+            const bool is_int = proto::gen::environment::kAttributes[n.value].kind == proto::gen::environment::Kind::kInteger;
+            return out = is_int ? static_cast<float>(its.whole) : its.number, true;
+        }
         case N::kEnchantmentLevel: {
             const LevelValue& amount = n.by_level.front();
             if (!ctx.pay(amount.nodes)) return false;

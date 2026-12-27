@@ -95,8 +95,8 @@ raises it): one that is on its way between two games when somebody stops it find
 may name there is one, `minecraft:always_pass`; a pack cannot bring another.
 
 **What an environment changes** is changed the way the command for it changes it - a rule, the difficulty, the weather, a clock: the other dimensions hear of it a loop later -, and put back when
-the batch ends, when the run is stopped, and when it leaves for another dimension. `timeline_attributes`: `Game::day_runs` and `moon_runs` are asked by whatever goes by the day or the moon; a
-new one that does asks them, never `dimension::Type::has_day`.
+the batch ends, when the run is stopped, and when it leaves for another dimension. `timeline_attributes`: `Game::run_timelines` - for as long as they run the attributes of the
+dimension are asked in the general way (`time.md`, "The attributes of a place").
 
 **What differs from vanilla**
 - What a batch of another dimension changes is put back before the next one's structures are set down, not behind that; between two dimensions a run is a loop or two on its way. A test whose block stands in another dimension than the test names
