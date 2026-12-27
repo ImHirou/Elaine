@@ -248,8 +248,8 @@ def packs_ground_a_mistake_in_a_file_takes_nothing_from_anybody():
             make_op(w.srv, c, "Alice")
             assert c.slots[36] == sword, (wrong, c.slots[36])
             assert _entity_tag(c, "@e[type=wolf,limit=1]", "variant") == '"x:blue"'
-            said = said_one(c, "enchant Alice x:haste")
-            assert ("argument.resource.not_found" in json.dumps(said)) == wrong, said
+            said = run_command(c, "enchant Alice x:haste")["said"]  # (what cannot be read is answered twice: why, and where)
+            assert len(said) == 1 + wrong and ("argument.resource.not_found" in json.dumps(said)) == wrong, said
             log = w.srv.read_log()
             assert ("data/x/enchantment/haste.json is left out" in log and "data/x/wolf_variant/blue.json is left out" in log) == wrong, log[-3000:]
 
