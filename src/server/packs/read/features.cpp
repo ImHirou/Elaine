@@ -11,6 +11,7 @@
 
 #include "server/packs/read/feature_tables.hpp"
 #include "server/packs/read/features.hpp"
+#include "server/packs/read/template_rows.hpp"
 #include "world/block.hpp"
 #include "worldgen/props.hpp"
 
@@ -424,7 +425,7 @@ void FeatureRows::Features::read(ft::Feature& f, std::string_view type) {
                 for (const Record::Both& one : in.elements(key)) {
                     std::string id;
                     if (!Record::is_id(one.json, id)) return in.no("Not a valid resource location: " + std::string(key)), all;
-                    all.push_back(static_cast<u16>(template_row(rows.r_, rows.out_, in, id)));
+                    all.push_back(template_rows_of(rows.r_, rows.out_).row(in, id));
                 }
                 if (in.good() && all.empty()) in.no("List must have contents: " + std::string(key));
                 return all;
@@ -437,8 +438,8 @@ void FeatureRows::Features::read(ft::Feature& f, std::string_view type) {
             ft::Fossil o{};
             o.structures = static_cast<u16>(rows.run<ft::FossilTemplates>(in, t.fossil_templates, pairs, "fossils"));
             o.count = static_cast<u16>(pairs.size());
-            const ft::ProcessorList first = processors_of(rows.r_, rows.out_, in, "fossil_processors");
-            const ft::ProcessorList second = processors_of(rows.r_, rows.out_, in, "overlay_processors");
+            const ft::ProcessorList first = rows.world_.processors(in, "fossil_processors");
+            const ft::ProcessorList second = rows.world_.processors(in, "overlay_processors");
             o.fossil_processors = first.first, o.fossil_processor_count = first.count;
             o.overlay_processors = second.first, o.overlay_processor_count = second.count;
             o.max_empty_corners_allowed = in.whole("max_empty_corners_allowed", 0, 7);
@@ -607,7 +608,7 @@ void FeatureRows::Features::templates(ft::Feature& f) {
                     list.front() = static_cast<u8>(list.size() - 1);
                     ways = rows.run<u8>(its, t.template_rotations, list, "rotations of templates");
                 }
-                all.push_back({template_row(rows.r_, rows.out_, its, id) | ways << 16, 0});
+                all.push_back({template_rows_of(rows.r_, rows.out_).row(its, id) | ways << 16, 0});
             });
         },
         true);
@@ -617,7 +618,7 @@ void FeatureRows::Features::templates(ft::Feature& f) {
     made.entries = static_cast<u16>(rows.run<ft::Entry>(in, t.template_entries, all, "templates"));
     made.entry_count = static_cast<u16>(all.size());
     if (in.has("processors")) {
-        const ft::ProcessorList its = processors_of(rows.r_, rows.out_, in, "processors");
+        const ft::ProcessorList its = rows.world_.processors(in, "processors");
         made.processors = its.first, made.processor_count = its.count;
     }
     f.a = row(t.template_features, made, "features");

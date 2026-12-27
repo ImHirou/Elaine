@@ -198,12 +198,17 @@ TEST(Biomes, ABiomeHasAFeatureInWhicheverStep) {
 }
 
 // Two entries that say the same are two in the order, each placed where its biome is around; and to a place of either's biome
-// they are one: "featureSet.contains(feature)", of records. (The jar has four such pairs, and no biome that has both.)
+// they are one: "featureSet.contains(feature)", of records. (The jar has no such pair: nearly all of its placements have a height
+// or a predicate, and those are equal to themselves alone.)
 TEST(Biomes, TwoThatSayTheSameAreOneToABiome) {
-    u16 one = 0, other = 0;
-    for (u16 row = 0; row < ft::kPlacedSame.size(); ++row)
-        if (ft::kPlacedSame[row] != row) one = ft::kPlacedSame[row], other = row;
-    ASSERT_NE(one, other);
+    for (u16 row = 0; row < ft::kPlacedSame.size(); ++row) EXPECT_EQ(ft::kPlacedSame[row], row) << ft::kPlacedNames[row];
+    constexpr u16 one = 2, other = 5;
+    std::vector<u16> same(std::begin(ft::kPlacedSame), std::end(ft::kPlacedSame));
+    same[other] = one;
+    base::LiveRows rows;
+    rows.take(ft::kPlacedSame, std::move(same));
+    base::LiveTables tables;
+    tables.apply(rows.patches());
     const OfBiomes of({{{one, 1}}, {{other}}, {{1}}});
     FeatureOrder order;
     ASSERT_EQ(of.sort(order), "");

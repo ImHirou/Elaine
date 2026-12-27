@@ -585,8 +585,9 @@ bool of_an_igloo(nbt::Tag mob) {
     return trade.type == nbt::kString && trade.str() == "minecraft:cleric";
 }
 
-// Whether Mob.finalizeSpawn's bonus is in the tag already ("hasModifier(RANDOM_SPAWN_BONUS_ID)" of its follow range).
-bool has_bonus(nbt::Tag mob) {
+}  // namespace
+
+bool has_spawn_bonus(nbt::Tag mob) {
     const nbt::Tag list = mob.get("attributes");
     if (list.type != nbt::kList) return false;
     for (const nbt::Tag e : list.elements()) {
@@ -597,8 +598,6 @@ bool has_bonus(nbt::Tag mob) {
     }
     return false;
 }
-
-}  // namespace
 
 bool add_spawned(Region& region, u32 type, std::span<const u8> tag, Region::Pos at, const SpawnedBy& by) {
     base::ByteBuf made;
@@ -637,7 +636,7 @@ void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& c
             return b.structure() == st::id::kSwampHut && !b.whole() &&
                    b.contains(static_cast<u32>(at.x) & 15, at.y, static_cast<u32>(at.z) & 15);
         };
-        const SpawnedBy by{.has_bonus = has_bonus(doc.root()), .in_hut = std::any_of(boxes.begin(), boxes.end(), its_hut)};
+        const SpawnedBy by{.has_bonus = has_spawn_bonus(doc.root()), .in_hut = std::any_of(boxes.begin(), boxes.end(), its_hut)};
         made = finalize({random, world, biome, nullptr, {}, boxes}, type, tag, at, by, out);
     }
     if (!made) out.append(tag.data(), tag.size());
