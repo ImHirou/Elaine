@@ -441,3 +441,26 @@ def components_a_stick_is_held_up(srv: Server):
     assert takes(f"stick[blocks_attacks={{block_delay_seconds:10,{half}}},{worn}]", (4, "generic")) == (True, [4.0], 0)
     assert takes("shield[!blocks_attacks]", (4, "generic")) == (False, [4.0], 0)
     assert takes(f"apple[blocks_attacks={{{half}}},consumable={{consume_seconds:100}},food={{nutrition:1,saturation:1,can_always_eat:true}}]", (4, "generic")) == (True, [2.0], 0)
+
+
+@test(gamemode="survival")
+def components_a_stone_saves(srv: Server):
+    """`death_protection` of a stack's own: whoever has a stone that says so in a hand - the off hand too - does not die of what would kill him,
+    has the effects it says and one stone less; a totem that says it protects from nothing lets him die."""
+    a, b, ida, idb = hurt_start(srv)
+    saves = "stone[death_protection={death_effects:[{type:apply_effects,effects:[{id:speed,duration:200}]}]}]"
+    _bob_gets(a, b, f"{saves} 2")
+    mark = len(a.entity_log)
+    run_command(a, "damage Bob 100")
+    settle(a, b)
+    assert b.health == 1.0 and b.slots[36][1] == 1 and list(b.effects[idb]) == [mc.EFFECT["kSpeed"]], (b.health, b.slots[36], b.effects)
+    assert ("entity_event", idb, 35) in [e[:3] for e in a.entity_log[mark:]]
+    settle(a, b, ticks=24)
+    run_command(a, "item replace entity Bob weapon.mainhand with totem_of_undying[!death_protection]")
+    run_command(a, f"item replace entity Bob weapon.offhand with {saves}")
+    run_command(a, "damage Bob 100")
+    settle(a, b, ticks=24)
+    assert b.health == 1.0 and b.slots[45] is None and b.slots[36][0] == I["kTotemOfUndying"], (b.health, b.slots[36], b.slots[45])
+    run_command(a, "damage Bob 100")
+    settle(a, b)
+    assert b.health == 0.0, b.health

@@ -2519,6 +2519,7 @@ COMPONENT_READERS = {
     # the seconds till it blocks, how long it is down for, the reductions - an angle, of which damage, two numbers -, what that wears, what goes by it, its sounds
     "kBlocksAttacks": lambda r: (r.f32(), r.f32(), [(r.f32(), _optional(r, _holder_set), r.f32(), r.f32()) for _ in range(r.varint())], (r.f32(), r.f32(), r.f32()),
                                  _optional(r, _holder_set), _optional(r, _sound_event), _optional(r, _sound_event)),
+    "kDeathProtection": _consume_effects,
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

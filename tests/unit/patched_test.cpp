@@ -900,4 +900,35 @@ TEST(PatchedShield, WhatItKeepsOff) {
     EXPECT_EQ(b.worn_by(10.0f), INT32_MAX);
 }
 
+// ---------------------------------------------------------------------------- death_protection
+
+TEST(PatchedProtection, WhatItGives) {
+    const Bytes gives = vi(2) + vi(2) + vi(0) + vi(1) + effect(fx::kSpeed, 0, 100) + f32(1.0f), none = vi(0);
+    for (const Bytes& b : {gives, none}) expect_kept(comp::kDeathProtection, b, b);
+    EXPECT_EQ(kept(comp::kDeathProtection, vi(1) + vi(5)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kDeathProtection, vi(3) + vi(2)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kDeathProtection, "{}"), "{}");
+    EXPECT_EQ(through(comp::kDeathProtection, "{death_effects:[]}"), "{}");
+    EXPECT_EQ(through(comp::kDeathProtection, "{death_effects:[{type:clear_all_effects}]}"),
+              "{death_effects:[{type:\"minecraft:clear_all_effects\"}]}");
+    for (const char* wrong : {"{death_effects:5}", "{death_effects:[{type:nothing}]}", "[]"})
+        EXPECT_EQ(through(comp::kDeathProtection, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kDeathProtection, "{death_effects:[{type:clear_all_effects}]}"), 0x41c517abu);
+
+    item::ConsumeEffects effects;
+    item::ConsumeEffect e;
+    std::vector<item::EffectInstance> room;
+    ASSERT_TRUE(item::death_protection(
+        stack("{id:stone,components:{death_protection:{death_effects:[{type:clear_all_effects}]}}}"), effects));
+    ASSERT_TRUE(effects.next(e, room));
+    EXPECT_FALSE(effects.next(e, room));
+    // One that gives nothing protects all the same; one that a patch took it away from does not, whatever its item is.
+    ASSERT_TRUE(item::death_protection(stack("{id:stone,components:{death_protection:{}}}"), effects));
+    EXPECT_TRUE(effects.empty());
+    EXPECT_FALSE(item::death_protection(stack("{id:totem_of_undying,components:{\"!death_protection\":{}}}"), effects));
+    EXPECT_FALSE(item::death_protection(ItemStack(it::kStone, 1), effects));
+    ASSERT_TRUE(item::death_protection(ItemStack(it::kTotemOfUndying, 1), effects));
+    EXPECT_FALSE(effects.empty());
+}
+
 }  // namespace

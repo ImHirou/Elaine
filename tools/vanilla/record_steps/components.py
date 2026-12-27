@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved"}
 
 
 class Bench:
@@ -587,6 +587,34 @@ def blocked(p) -> list:
     return out
 
 
+def saved(p) -> list:
+    out: list = []
+    h = Bench(p)
+    for name, what, where in (
+            ("a stone that gives speed", "stone[death_protection={death_effects:[{type:apply_effects,effects:[{id:speed,duration:2000}]}]}] 2", "weapon.mainhand"),
+            ("one that gives nothing", "stone[death_protection={}]", "weapon.offhand"),
+            ("one that is heard, and clears", "stone[death_protection={death_effects:[{type:clear_all_effects},{type:play_sound,sound:'entity.pig.ambient'}]}]", "weapon.mainhand"),
+            ("one that leaves a bowl", "stone[death_protection={},use_remainder={id:bowl},use_cooldown={seconds:5}]", "weapon.mainhand"),
+            ("a totem that says it is another", "totem_of_undying[death_protection={}]", "weapon.offhand"), ("a totem", "totem_of_undying", "weapon.mainhand")):
+        p.console(f"clear {p.b.name}")
+        h.hold(what, where)
+        p.run(22)
+        out.append((name, h.facts(lambda: p.console(f"damage {p.b.name} 100"), 2)))
+        p.console(f"effect clear {p.b.name}")
+    # A mob that has one in its hand.
+    x, y, z = p.at(2, 0, 2)
+    p.console(f'summon pig {x} {y} {z} {{Tags:[kept],NoAI:1b,Silent:1b,equipment:{{mainhand:{{id:"minecraft:stone",count:2,components:{{death_protection:{{}}}}}}}}}}')
+    for i in range(3):
+        p.run(22)
+        p.console("damage @e[tag=kept,limit=1] 100")
+        p.run(2)
+        out.append((f"a pig, {i + 1}", {"there": p.said(p.a, "data get entity @e[tag=kept,limit=1] Health"), "has": p.said(p.a, "data get entity @e[tag=kept,limit=1] equipment.mainhand.count")}))
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

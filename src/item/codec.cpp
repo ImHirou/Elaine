@@ -1345,6 +1345,8 @@ Verdict from(u32 type, Tag t, Out& out) {
             if (const Verdict v = optional_sound_from(t, "block_sound", out); v != kOk) return v;
             return optional_sound_from(t, "disabled_sound", out);
         }
+        case component::kDeathProtection:
+            return t.type == nbt::kCompound ? consume_effects_from(t.get("death_effects"), out) : kBad;
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -1960,6 +1962,11 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
+        case component::kDeathProtection:
+            w.begin_compound(name);
+            consume_effects_to(in, w, "death_effects");
+            w.end_compound();
+            break;
         case component::kWeapon:
             w.begin_compound(name);
             if (const i32 wear = static_cast<i32>(in.varint()); wear != 1) w.put_int("item_damage_per_attack", wear);

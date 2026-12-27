@@ -632,6 +632,10 @@ def acting_cases() -> list[tuple]:
     add("blocks attacks: nothing kept off", "kBlocksAttacks", blocks())
     add("blocks attacks: an angle of nought", "kBlocksAttacks", blocks(f32(0) + b"\x00" + f32(0) + f32(1)))
     add("blocks attacks: in less than no time", "kBlocksAttacks", blocks(delay=-1))
+    # ---- death_protection: what it gives who would have died
+    add("death protection", "kDeathProtection", varint(2) + varint(2) + varint(4) + varint(3))
+    add("death protection: nothing", "kDeathProtection", varint(0))
+    add("death protection: an effect there is not", "kDeathProtection", varint(1) + varint(9))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))
