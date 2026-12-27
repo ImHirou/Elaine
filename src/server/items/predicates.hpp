@@ -32,6 +32,8 @@ struct DamageSource;
 namespace server {
 
 namespace packs {
+class Allowance;
+struct Loot;
 struct Library;
 }
 struct LootLevel;
@@ -54,6 +56,14 @@ struct LootReading {
     // Null: names are taken as they are (a pack's own files name one another, whichever is read first: loot_problems).
     const packs::Library* known = nullptr;
     std::string& why;
+    // ...and then: what is being made of those files, whose tags are there already, and what may still be spent on them. (Of the
+    // known ones the tags are theirs.) Null: a set of tables, predicates... is written out, or it is none.
+    const packs::Loot* made = nullptr;
+    packs::Allowance* may = nullptr;
+    // So many entries of such tags were read as if they had been written out: a line of a kilobyte can name one of a hundred
+    // thousand a hundred times.
+    static constexpr u32 kMostOfTags = 1u << 16;
+    u32 of_tags = 0;
     // How deep one lies in another: vanilla goes as deep as its stack. (A tag that was typed is bounded before it is read.)
     static constexpr u32 kDeepest = 160;
     u32 depth = 0;

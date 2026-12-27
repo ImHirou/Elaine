@@ -92,7 +92,8 @@ row's nor a pack's is run as the jar has it (a chest whose `LootTable` is a bloc
 **What the packs have of loot** is `packs::Loot`, a part of the `Library`: of each of the six registries that a pack touches *all there is*, by its name - what a pack
 says, or nothing behind the name where it is the jar's still. So what is not in such a list is nowhere (a filter took the jar's away), and of a registry that is not
 `touched` the jar's hold. Nobody asks it by hand: `named_loot_table`, `named_condition`... and `loot_name_there` know both, and who draws asks `drawn_loot_table`, which gives
-one that makes nothing where there is none (`LootTable.EMPTY`).
+one that makes nothing where there is none (`LootTable.EMPTY`). The packs' tags of these are in it as well (`Loot::tags`): who reads a set of them does it by `each_of_set`,
+to which "#x:maps" is the list of what that tag holds (`data-packs.md`, "Tags").
 
 **What it may cost.** Vanilla goes on for as long as a table takes. A line of a few hundred letters says one that takes days, and so do four small
 files that name one another a thousand times each - so all that is done is paid for where it is done, in units of some fifty nanoseconds, out of a

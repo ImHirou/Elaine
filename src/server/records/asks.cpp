@@ -608,7 +608,7 @@ bool Maker::recipes(nbt::Tag in, Asked& out) {
     const nbt::Tag tag = in.get("recipes");
     if (!tag) return r_->missing("recipes");
     std::vector<u32> any;
-    const bool good = each_named(*r_, tag, "minecraft:recipe", [&](nbt::Tag t) {
+    const bool good = each_of_set(*r_, tag, recipe_tags_, "minecraft:recipe", [&](nbt::Tag t) {
         if (t.type == nbt::kCompound) return true;
         std::string id = loot_name(t);
         if (id.empty()) return r_->no("Not a recipe");
@@ -628,7 +628,7 @@ bool Maker::tables(nbt::Tag in, std::vector<Term>& out) {
     const nbt::Tag tag = in.get("loot_tables");
     if (!tag) return r_->missing("loot_tables");
     std::vector<u32> any;
-    const bool good = each_named(*r_, tag, "minecraft:loot_table", [&](nbt::Tag t) {
+    const bool good = each_of_set(*r_, tag, LootRegistry::kTable, [&](nbt::Tag t) {
         if (t.type == nbt::kCompound) return true;
         const std::string id = loot_name(t);
         if (id.empty()) return r_->no("Not a loot table");

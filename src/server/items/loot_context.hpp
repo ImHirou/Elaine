@@ -28,6 +28,7 @@
 namespace server {
 
 namespace packs {
+struct NamedTags;
 struct AttributeValue;  // server/packs/environment.hpp
 struct AttributeWord;   // server/packs/attributes.hpp
 }  // namespace packs
@@ -416,14 +417,29 @@ bool loot_target_named(std::string_view name, LootTarget& out);
 i32 enchantment_level_of(LootLevel& level, u32 who, u32 enchantment);
 
 // RegistryCodecs.holderSet of one of the registries a pack fills: one element or several, each a name or written out - `each`
-// for each. (No pack's tags of these are read here, and the jar has none: "#..." is of nothing.)
+// for each - or "#..." and one of a pack's tags of it (packs::NamedTags), which is read as the list of names that it holds.
+enum class LootRegistry : u8;                             // server/items/jar_loot.hpp
+std::string_view loot_registry_name(LootRegistry which);  // ...
+inline bool names_a_tag(nbt::Tag tag) { return tag.type == nbt::kString && tag.str().starts_with('#'); }
+// The tags of one of these registries that a reading may name; null: none.
+const packs::NamedTags* loot_tags(const LootReading& r, LootRegistry of);
+// What the tag of that name holds. False, with r.why: there is none of `registry`, or it is more than is read.
+bool open_tag(LootReading& r, const packs::NamedTags* tags, std::string_view registry, nbt::Tag name, nbt::Doc& out);
 template <class Each>
-bool each_of_set(LootReading& r, nbt::Tag tag, std::string_view what, Each&& each) {
-    if (tag.type == nbt::kString && tag.str().starts_with('#')) return r.no("Unknown tag of " + std::string(what));
+bool each_of_set(LootReading& r, nbt::Tag tag, const packs::NamedTags* tags, std::string_view registry, Each&& each) {
+    nbt::Doc named;
+    if (UNLIKELY(names_a_tag(tag))) {
+        if (!open_tag(r, tags, registry, tag, named)) return false;
+        tag = named.root();
+    }
     if (!tag.collection()) return each(tag);
     for (const nbt::Tag t : tag.elements())
         if (!each(t)) return false;
     return true;
+}
+template <class Each>
+bool each_of_set(LootReading& r, nbt::Tag tag, LootRegistry of, Each&& each) {
+    return each_of_set(r, tag, loot_tags(r, of), loot_registry_name(of), each);
 }
 
 }  // namespace server

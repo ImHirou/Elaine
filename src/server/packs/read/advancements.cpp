@@ -103,8 +103,9 @@ void ask_for_recipes(const Reading& r) {
     if (n) r.problems.wrong(kFolder, "Unbound values in registry ResourceKey[minecraft:root / minecraft:recipe]: [" + gone + "]");
 }
 
-// What all files of the kind say, in two words: is it what was read the last time? (The jar's are what they are: their names do.)
-void print_of(const Reading& r, u64 (&out)[2]) {
+// What all files of the kind say, and what the tags hold that they may name, in two words: is it what was read the last time?
+// (The jar's are what they are: their names do.)
+void print_of(const Reading& r, const Loot& loot, const NamedTags& recipe_tags, u64 (&out)[2]) {
     u64 a = 0xCBF29CE484222325, b = 0x9E3779B97F4A7C15;
     const auto add = [&](std::string_view s) {
         for (const char c : s) {
@@ -120,6 +121,15 @@ void print_of(const Reading& r, u64 (&out)[2]) {
         if (!r.files.read(stack.back(), bytes, why)) return add("none");
         if (r.files.may().step(bytes.size() / 8)) add(bytes);
     });
+    const auto add_tags = [&](const NamedTags& of) {
+        for (const NamedTags::One& tag : of.all) {
+            if (!r.files.may().step(tag.entries.size() / 8)) return;
+            add(tag.name), add({reinterpret_cast<const char*>(tag.entries.data()), tag.entries.size()});
+        }
+        add("");
+    };
+    for (const NamedTags& of : loot.tags) add_tags(of);  // (a condition may name one of predicates, or of numbers)
+    add_tags(recipe_tags);
     out[0] = a, out[1] = b;
 }
 
@@ -219,7 +229,7 @@ void read_rewards(Record& w, const Library& known, Model& m, Lacks& lacks) {
     if (const nbt::Tag loot = w.tag("loot")) {
         std::string why;
         LootReading r{&known, why};
-        const bool good = criteria::each_named(r, loot, "minecraft:loot_table", [&](nbt::Tag t) {
+        const bool good = each_of_set(r, loot, LootRegistry::kTable, [&](nbt::Tag t) {
             if (m.gift.loot.size() >= kMostTables)
                 return r.no("It gives of more than " + std::to_string(kMostTables) + " tables");
             return read_loot_table(r, t, m.gift.loot.emplace_back());
@@ -698,13 +708,16 @@ bool put_together(std::vector<Model>&& all, criteria::Maker& maker, Advancements
 
 // (Behind the loot tables and the predicates, which `out` has by now: a condition and a reward may name one.)
 void read_advancements(const Reading& r, Library& out) {
+    // (Of advancements nobody can name a tag. What one of those misses is a mistake like any other's.)
+    const NamedTags recipe_tags = read_named_tags(r, kRecipes);
+    read_named_tags(r, kFolder);
     if (!r.wants(kFolder)) {
         if (r.wants(kRecipes)) ask_for_recipes(r);
         return;
     }
     const RecipeNames recipes(r);
     u64 print[2];
-    print_of(r, print);
+    print_of(r, *out.loot, recipe_tags, print);
     if (r.files.may().over()) return;
     // The same files as the last time make the same rows, if what they name is there still: whoever has them keeps them, and
     // nobody is told anything.
@@ -733,7 +746,7 @@ void read_advancements(const Reading& r, Library& out) {
     u32 left = 0, bare = 0, nowhere = 0;
     criteria::Maker maker(
         &out, r.files.may(), [](const void* ctx, std::string_view id) { return static_cast<const RecipeNames*>(ctx)->has(id); },
-        &recipes);
+        &recipes, &recipe_tags);
     std::vector<Model> all;
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Model m;

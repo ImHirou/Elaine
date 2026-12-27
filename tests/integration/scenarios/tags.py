@@ -403,3 +403,52 @@ def tags_that_changed_while_one_was_let_in_are_known_to_it(srv: Server):
     join(b, "Bob")
     b.send("player_loaded")
     let(b, lambda: b.tags["minecraft:item"].get("x:mine") == [I["kStick"]])       # (as soon as the reload is in force)
+
+
+TAGS_CHARTS = {                         # (as `dungeons-and-taverns` has its maps in the chest of an outpost: those that are there, of whichever packs)
+    "x:loot_table/charts/common": {"values": [{"id": "x:charts/village", "required": False}, {"id": "x:charts/elsewhere", "required": False}]},
+    "x:loot_table/charts/rare": {"values": [{"id": "x:charts/elsewhere", "required": False}]},
+}
+
+
+def _tags_chest(**more) -> dict:
+    def one(item: str) -> dict:
+        return {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": item}]}]}
+
+    def of(tag: str, **how) -> dict:
+        return {"type": "minecraft:loot_table", "value": f"#x:charts/{tag}", **how}
+    return {"x/loot_table/charts/village.json": one("minecraft:map"), "x/loot_table/charts/camp.json": one("minecraft:compass"),
+            "x/loot_table/chest.json": {"pools": [{"rolls": 1, "entries": [of("common", expand=True, weight=9)]}, {"rolls": 1, "entries": [of("rare", expand=True)]}]},
+            "x/loot_table/all.json": {"pools": [{"rolls": 1, "entries": [of("common")]}]}, **more}
+
+
+@test()
+def tags_of_loot_tables_are_drawn_from(srv: Server):
+    """A table names tables by a tag of them: each an entry of its own, or all at once. A chest that was put there before a reload is filled by the
+    tag that is in force as somebody opens it. A tag that a table names and no pack has any more fails the reload, and what there was stays."""
+    a = _packs_op(srv)
+    run_command(a, "gamemode creative")
+    _tags_pack(srv.world, "p", TAGS_CHARTS, **_tags_chest())
+    _tags_read(a)
+    assert _loot(a, "loot give @s loot x:chest") == "success.single_with_table 1 map x:chest"
+    assert _loot(a, "loot give @s loot x:all") == "success.single_with_table 1 map x:all"
+    assert _loot(a, "loot give @s loot {pools:[{rolls:1,entries:[{type:loot_table,value:'#x:charts/common'}]}]}") == "success.single 1 map"
+    assert _loot(a, "loot give @s loot {pools:[{rolls:1,entries:[{type:loot_table,value:'#x:charts/none'}]}]}").startswith("! ")
+    for x in (2, 4):
+        run_command(a, f'setblock {x} -60 2 chest{{LootTable:"x:chest"}}')
+
+    def lies_in(x: int) -> list:
+        """What is in that chest: whoever counts it has opened it."""
+        return [i for i in ("map", "compass") if said_one(a, f"execute if items block {x} -60 2 container.* {i}").get("translate") == "commands.execute.conditional.pass_count"]
+
+    assert lies_in(2) == ["map"]
+    more = {**TAGS_CHARTS, "x:loot_table/charts/common": ["x:charts/camp"], "x:loot_table/charts/rare": ["#x:charts/common"]}
+    _tags_pack(srv.world, "p", more, **_tags_chest())
+    _tags_read(a)
+    assert lies_in(2) == ["map"] and lies_in(4) == ["compass"]
+    assert _loot(a, "loot give @s loot x:chest") == "success.multiple_with_table 2 x:chest"
+    # The table names what is not there: nothing of the packs is taken, and all is as it was.
+    _tags_pack(srv.world, "p", {"x:loot_table/charts/rare": []}, **_tags_chest())
+    said = _packs_ask(a, "reload", "datapack list available", answers=3)
+    assert "commands.reload.failure" in json.dumps(said), said
+    assert _loot(a, "loot give @s loot x:all") == "success.single_with_table 1 compass x:all"

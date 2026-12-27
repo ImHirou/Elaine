@@ -80,25 +80,13 @@ struct Lacks {
     std::string file = {};
     bool not_here = false;
 };
-// each_of_set, of a registry whose tags a pack may have and nobody reads yet ("minecraft:loot_table"): "#..." says which it
-// wants.
-template <class Each>
-bool each_named(LootReading& r, nbt::Tag tag, std::string_view registry, Each&& each) {
-    if (tag.type == nbt::kString && tag.str().starts_with('#')) {
-        std::string name = nbt::to_utf8(tag.str().substr(1));
-        if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
-        return r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
-    }
-    return each_of_set(r, tag, registry, each);
-}
-
 class Maker {
   public:
     // `known`: the library that is being made, whose predicates, numbers and tables a condition may name; null: any name is
-    // taken. `recipe`: whether there is one of that name.
+    // taken. `recipe`: whether there is one of that name. `recipe_tags`: the packs' tags of them, for as long as this is there.
     Maker(const packs::Library* known, packs::Allowance& may, bool (*recipe)(const void* ctx, std::string_view id),
-          const void* ctx)
-        : known_(known), may_(may), recipe_(recipe), ctx_(ctx) {}
+          const void* ctx, const packs::NamedTags* recipe_tags = nullptr)
+        : known_(known), may_(may), recipe_(recipe), ctx_(ctx), recipe_tags_(recipe_tags) {}
 
     // Criterion.CODEC: `trigger`, and what stands in `conditions` for that one. False, with `why` - and with what it names that
     // is not known here, if that is why.
@@ -175,6 +163,7 @@ class Maker {
     packs::Allowance& may_;
     bool (*recipe_)(const void*, std::string_view);
     const void* ctx_;
+    const packs::NamedTags* recipe_tags_;
     LootReading* r_ = nullptr;  // while a criterion is read
     nbt::Doc nothing_;          // a compound without entries
     bool no_tool_ = false;      // of the place that is read: with what something was done there is not known
