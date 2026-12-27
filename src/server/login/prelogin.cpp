@@ -5,7 +5,6 @@
 #include "base/log.hpp"
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
-#include "proto/static_data.hpp"
 #include "text/text.hpp"
 
 namespace server {
@@ -82,13 +81,13 @@ bool decode_join(const u8* data, usize n, JoinInfo& out) {
     return r.ok;
 }
 
-Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys)
-    : s_(s), online_(online), door_(door), keys_(keys), session_id_(crypto::random_uuid()) {
+Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys,
+                   base::ByteBuf burst)
+    : s_(s), online_(online), door_(door), keys_(keys), session_id_(crypto::random_uuid()), config_burst_(std::move(burst)) {
     if (s_.online_mode) {
         key_ = std::make_unique<crypto::ServerKey>();
         auth_ = std::make_unique<SessionAuth>(s_.session_server);
     }
-    build_config_burst(config_burst_, s_.compression_threshold);
 }
 
 Prelogin::~Prelogin() = default;

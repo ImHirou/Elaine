@@ -9,7 +9,6 @@
 #include "proto/entity_codec.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/record.hpp"
-#include "text/component.hpp"
 
 #include PROTO_GEN_FOOD_HPP
 
@@ -32,8 +31,7 @@ void read_songs(const Reading& r, Once& out) {
         song.sound("sound_event");  // (a client plays it: that it is one is all that is asked here)
         const float seconds = song.number("length_in_seconds", kAboveNought);
         const i32 signal = song.whole("comparator_output", 0, 15);
-        if (base::ByteBuf text; text::transcode(song.tag("description"), text) != text::Result::kOk)
-            song.no("No key description, or it is no text");
+        song.shown_text("description");
         if (!song.good()) return false;  // left out, or the reload fails: that is not the reader's to say
         // lengthInTicks: "Mth.ceil(this.lengthInSeconds * 20.0f)" - of a float, and what no int holds is the nearest.
         const i32 ticks = proto::java_int(std::ceil(static_cast<double>(seconds * 20.0f)));

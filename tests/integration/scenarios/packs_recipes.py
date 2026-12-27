@@ -147,15 +147,16 @@ def packs_recipes_an_open_stonecutter_keeps_its_list(srv: Server):
 
 @test()
 def packs_recipes_that_are_learnt_as_they_are_loaded(srv: Server):
-    """A pack that teaches everybody its recipes as it is loaded (`minecraft:load`): whoever has been told of them already and whoever waits for its
-    turn hear the same in the same order - the recipes, the book as it was, and then what is new, with its toast."""
+    """A pack that teaches everybody its recipes as it is loaded (`minecraft:load`) tells nobody out of turn: whoever waits to be told of them hears
+    what vanilla's hear, in that order - the recipes, the book as it was, and then what is new, with its toast."""
     a = _packs_op(srv)
-    others = []
+    everybody = [a]
     for name in ("Bob", "Carol", "Dave", "Erin", "Frank"):
-        others.append(srv.client())
-        join(others[-1], name)
-        a.expect("player_info_update")
-    everybody = [a, *others]
+        c = srv.client()
+        join(c, name)
+        for there in everybody:
+            there.expect("player_info_update")
+        everybody.append(c)
     settle(*everybody)
     _pr_give(a, "@a", "stick")
     settle(*everybody)
@@ -166,7 +167,7 @@ def packs_recipes_that_are_learnt_as_they_are_loaded(srv: Server):
                                   "minecraft/tags/function/load.json": ["x:load"]})
     for c in everybody:
         c.order, c.book_packets, c.toasts = [], [], []
-    _pr_read(a, *others)
+    _pr_read(*everybody)
     for c in everybody:
         told = [name for name in c.order if name in PR_TOLD]
         assert told[:3] == ["update_recipes", "recipe_book_settings", "recipe_book_add"], told
@@ -176,6 +177,8 @@ def packs_recipes_that_are_learnt_as_they_are_loaded(srv: Server):
         assert not _pr_makes(c, "kCoal") and not _pr_makes(c, "kStick", 4), c.book
         assert [n for kind, n in c.toasts if kind == "recipe" and n in (one, two)] == [two, one], c.toasts
         assert c.book[one]["highlight"] and c.book[two]["highlight"]
+        # (The function runs ahead of the first telling, so all of them wait: what the five lines come to is one packet behind the book.)
+        assert len(c.book_packets) == 2, c.book_packets
 
 
 @test()

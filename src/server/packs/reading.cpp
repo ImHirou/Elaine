@@ -6,6 +6,7 @@
 
 #include "base/log.hpp"
 #include "proto/gen/current.hpp"
+#include "server/packs/told.hpp"
 
 namespace server::packs {
 
@@ -29,6 +30,8 @@ void Problems::wrong(std::string_view folder, std::string_view what) {
     w.folder = folder, w.what = what;
     LOG_ERROR("Registry loading errors: in registry minecraft:%s: %s", w.folder.c_str(), w.what.c_str());
 }
+
+void Reading::tell(std::string_view folder, std::string_view id, const Buffers& b) const { told->keep(folder, id, b.doc.root()); }
 
 bool Reading::read(const Resources::Resource& file, Buffers& b, std::string& why) const {
     Allowance& may = files.may();

@@ -477,6 +477,7 @@ run::Came Game::Run::tested(const KeptLines::Line& line, const cmd::Source& sour
     Text why;
     i32 count = 0;
     consider(line, line->stages(), {&one, 1}, forked ? nullptr : &why, &count);
+    if (UNLIKELY(put_off)) return {};
     const Answer is = answers_[0];
     const auto no = [&](Text what) {  // (it is a command like any other: said behind its callback)
         if (!forked) fault = std::move(what);

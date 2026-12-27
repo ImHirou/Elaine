@@ -3,14 +3,31 @@
 #pragma once
 
 #include <span>
+#include <string>
+#include <vector>
 
 #include "base/buf.hpp"
+#include "base/types.hpp"
 
 namespace proto {
 
+class Tags;
+
+// What of the registries a client is told of it has not itself: it knows what its own copy of the game says (select_known_packs),
+// so of that the name is enough. Of every entry that data packs have brought, and of each of the jar's that is another now, what
+// it is (RegistrySynchronization.PackedRegistryEntry: `data`): a tag, its type and its payload. By the registry (kRegistry), and
+// in each by the number, the lowest first. Empty: packs have brought nothing.
+struct ToldEntry {
+    u32 number;
+    std::vector<u8> what;
+};
+using ToldEntries = std::vector<std::vector<ToldEntry>>;
+
 // Append the configuration-phase data burst (all registry_data packets, then update_tags) to
-// `out`, framed for `threshold`. Built once; sent to every client with a single memcpy.
-void build_config_burst(base::ByteBuf& out, i32 threshold);
+// `out`, framed for `threshold`: the registries as they are in this run (proto/registries.hpp), with what of them a client has
+// not itself (`brought`), and `tags` - null: the jar's. Built once; sent to every client with a single memcpy. False, with
+// `err`: a registry is more than one packet can hold, or it has an entry that nobody has said a word of.
+bool build_config_burst(base::ByteBuf& out, i32 threshold, const ToldEntries& brought, const Tags* tags, std::string& err);
 
 // That update_tags packet without its id: per registry its tags with the ids of their members, as the jar has them. (Whoever
 // asks what "#logs" is asks proto/tags.hpp.)

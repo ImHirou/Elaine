@@ -465,6 +465,7 @@ def test_a_jigsaw_block_generates_from_its_pool(srv: Server):
     kept = [p for p, s in got.items() if s in JIGSAWS]
     assert len(kept) >= 5 and any(y == -29 for _, y, _ in got), (kept, len(got))
     pools = {block_data(srv, p, "pool") for p in kept}
+    collect(a, ticks=20)  # (what the pieces' own updates still change is none of what the next one makes)
     assert '"minecraft:village/plains/streets"' in pools, pools
     assert press(a, -30, fountain, True, levels=0) == {}      # (no level: not even the first piece)
     # Its own is as it was.

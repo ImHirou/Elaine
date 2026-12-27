@@ -1988,7 +1988,7 @@ class Client:
     def configure(self, view_distance: int = 10, known_packs: list | None = None, chat: int = 0) -> dict:
         """Run the configuration phase. Returns what the server sent. `chat`: ChatVisiblity - 0
         everything, 1 system messages only, 2 nothing."""
-        cfg: dict = {"registries": {}, "tags": None}
+        cfg: dict = {"registries": {}, "values": {}, "tags": None}
         r = self.expect("custom_payload")
         assert r.str() == "minecraft:brand"
         cfg["brand"] = r.str()
@@ -2009,9 +2009,9 @@ class Client:
         while True:
             got, r = self.recv()
             if got == "registry_data":
-                key, entries = read_once(_read_registry, r)
+                key, entries, values = read_once(_read_registry, r)
                 assert key not in cfg["registries"], f"{key} sent twice"
-                cfg["registries"][key] = entries
+                cfg["registries"][key], cfg["values"][key] = entries, values
             elif got == "update_tags":
                 cfg["tags"] = self.tags = read_once(read_tags, r)
             elif got == "finish_configuration":
@@ -2039,14 +2039,20 @@ def read_tags(r) -> dict:
     return tags
 
 
-def _read_registry(r: Reader) -> tuple[str, list]:
-    """registry_data: the registry, and its entries by name - each without its value, which is the client's own (select_known_packs)."""
+def _read_registry(r: Reader) -> tuple[str, list, dict]:
+    """registry_data: the registry, its entries by name, and what they are - of those that the client has not itself (select_known_packs):
+    what a data pack has brought, or has put in the place of one of the jar's."""
     key = r.str()
-    entries = []
+    entries, values = [], {}
     for _ in range(r.varint()):
-        entries.append(r.str())
-        assert not r.bool(), f"{key}: unexpected inline NBT"
-    return key, entries
+        name = r.str()
+        assert name not in entries, f"{key}: {name} twice"
+        entries.append(name)
+        if r.bool():
+            values[name] = r.nbt()
+    unknown = [name for name in entries if name not in values and not name.startswith("minecraft:")]
+    assert not unknown, f"{key}: what {unknown} are nobody has said, and no client has them"
+    return key, entries, values
 
 
 # ----------------------------------------------------------------------------- what is kept of what players did

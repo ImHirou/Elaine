@@ -37,8 +37,8 @@ bool decode_join(const u8* p, usize n, JoinInfo& out);
 class Prelogin final : public net::PreSink {
   public:
     // `door`: who may come in (server/access.hpp), read once a login. `keys`: Mojang's, which say whether the server enforces
-    // that chat is signed.
-    Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys);
+    // that chat is signed. `burst`: what a client is told as it is configured, framed (proto::build_config_burst).
+    Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys, base::ByteBuf burst);
     ~Prelogin();
     // Who is in front of the server and is believed (docs/conventions/proxies.md); nobody, until this is said: before the
     // reactors run.

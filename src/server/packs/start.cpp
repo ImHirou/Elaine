@@ -17,6 +17,7 @@
 #include "server/packs/kinds.hpp"
 #include "server/packs/reader.hpp"
 #include "server/packs/resources.hpp"
+#include "server/packs/told.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "server/tests/registry.hpp"
@@ -357,7 +358,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     const KeptNumbers before = kept;
     for (;;) {
         made.tables.undo();
-        made.numbers = {}, made.rows = {}, made.tests.reset(), made.trades.reset();
+        made.numbers = {}, made.rows = {}, made.tests.reset(), made.trades.reset(), made.told = {};
         trades::open(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
@@ -367,8 +368,12 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         const Compilation no_lines;
         const std::shared_ptr<const proto::Tags> tags = tags_as_they_are();
         Problems problems(*files);
-        read_kinds(Reading{*files, numbers, problems, no_lines, nullptr, tags.get()}, made);
-        if (problems.none() || files->may().over()) break;
+        Told told;
+        read_kinds(Reading{*files, numbers, problems, no_lines, nullptr, tags.get(), false, &told}, made);
+        if (problems.none() || files->may().over()) {
+            if (!told.all(made.told, err)) return false;
+            break;
+        }
         if (!leave_out(*files, problems, err)) return false;
     }
     made.tables.apply(made.rows.patches());

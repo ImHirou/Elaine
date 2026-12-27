@@ -8,6 +8,7 @@
 
 #include "base/live.hpp"
 #include "base/types.hpp"
+#include "proto/static_data.hpp"
 
 namespace server {
 struct TestInstance;
@@ -27,6 +28,8 @@ struct Once {
     std::shared_ptr<std::vector<TestInstance>> tests;
     // What merchants sell, all of it, where a pack says something of trades (server/items/trade_stock.hpp: trades::opened).
     std::shared_ptr<const trades::Stock> trades;
+    // What a client is told of all that beyond its own copy of the game (server/packs/told.hpp): once, as it is configured.
+    proto::ToldEntries told;
     // The world has given numbers to entries that had none (KeptNumbers): its world.json is to say so before a file holds one.
     bool numbered = false;
 };

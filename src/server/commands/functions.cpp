@@ -8,7 +8,6 @@
 #include "base/log.hpp"
 #include "server/commands/lists.hpp"
 #include "server/commands/run.hpp"
-#include "server/packs/packs.hpp"
 
 namespace server {
 
@@ -28,7 +27,7 @@ constexpr std::string_view kTagNames[] = {"END",    "BYTE",   "SHORT", "INT",   
 // FunctionCommand.FunctionCustomExecutor.runGuarded up to where it queues them: FunctionArgument.getFunctionCollection, then what
 // they are given, then the answer. For a condition: getFunctions, and nothing said but what is wrong.
 bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Source& source, bool forked) {
-    g.packs_->typed = nullptr;  // (what comes from here on nobody has typed)
+    if (UNLIKELY(put_off)) return false;
     called_by_line_ = stage == line->stages();
     const KeptLine::Part& part = called_by_line_ ? line->last : line->parts[stage];
     const cmd::Value& name = *part.v[0];
@@ -46,7 +45,7 @@ bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Sou
         }
         called_.push_back(static_cast<u32>(function - library.functions->all.data()));
     }
-    if (!called_by_line_ || part.stage == Stage::kTrace) return true;
+    if (!called_by_line_ || part.stage == Stage::kTrace) return something_is_done(), true;
     if (called_.empty()) {
         if (!forked || UNLIKELY(traced())) wrong(source, tr("commands.function.scheduled.no_functions").arg(name.text), forked);
         return false;
@@ -60,6 +59,7 @@ bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Sou
             return false;
         }
     }
+    something_is_done();
     if (source.silent) return true;
     if (called_.size() == 1) {
         g.command_success(source, tr("commands.function.scheduled.single").arg(library.functions->all[called_[0]].id), true);
