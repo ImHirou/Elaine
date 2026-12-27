@@ -250,7 +250,8 @@ class Server:
         pause = 0.0005      # (what a line typed on the console says is there at once: the line begins a tick)
         while True:
             log = self.read_log()
-            if log.find(text, since) >= 0:
+            at = log.find(text, since)
+            if at >= 0 and log.find("\n", at) >= 0:     # (a line that is still being written says half of what it will)
                 return log
             assert time.time() < deadline, f"{text!r} never came up in the log:\n" + "\n".join(log.splitlines()[-15:])
             if clients:
