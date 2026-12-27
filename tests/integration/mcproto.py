@@ -212,7 +212,7 @@ MINDS = _minds()                                          # ["kArmadillo", "kBla
 
 def load_item_table() -> dict[str, dict]:
     """{'diamond_helmet': {'max_stack': 1, 'equip_sound': 68, 'equip_slot': 5, ...}} from the generated kItems table."""
-    text = (_gen_dir() / "block_tables.hpp").read_text()
+    text = (_gen_dir() / "live_tables.inc").read_text()   # (a data pack may change it)
     body = re.search(r"ItemInfo kItems\[\d+\] = \{\n(.*?)\n\};", text, re.S).group(1)
     out = {}
     for m in re.finditer(r"\{(\d+), (\d+), (\d+), 0x([0-9A-F]+), (\d+), 0x([0-9A-F]+), (\d+), (\d+), (\d+), item_kind::(\w+)\},  // (\w+)",

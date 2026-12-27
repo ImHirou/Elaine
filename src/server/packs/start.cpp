@@ -413,6 +413,7 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
         world.once.numbered = kept != world.kept.numbers;
         world.kept.numbers = std::move(kept);
         o.resources.reset();
+        base::LiveTables::seal();
         return true;
     }
 }
