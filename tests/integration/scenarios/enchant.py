@@ -46,6 +46,13 @@ def _enchant_hits(a: Client, target: int) -> None:
     settle(a, ticks=4)
 
 
+def _enchant_so(a: Client, asks: str) -> bool:
+    """`/execute if ...`, answered. (What is not so is said in red: its words are within it.)"""
+    got = said_one(a, "execute if " + asks)
+    assert "translate" in got or got["extra"][0]["translate"] == "commands.execute.conditional.fail", got
+    return "translate" in got
+
+
 def _enchant_health(a: Client, selector: str = "@e[tag=it,limit=1]") -> float:
     return float(_entity_tag(a, selector, "Health").rstrip("f"))
 
@@ -184,7 +191,7 @@ def enchant_a_shot_carries_what_its_bow_says():
             action(a, 6)        # (RELEASE_USE_ITEM)
             collect(a, 24)
         shoot()
-        assert run_command(a, f"execute if block {x + 5} {y + 1} {z} gold_block")["said"][0]["translate"] == "commands.execute.conditional.pass"
+        assert _enchant_so(a, f"block {x + 5} {y + 1} {z} gold_block")
         assert "archer" in _entity_tag(a, "@s", "Tags") and "shot" in _entity_tag(a, "@e[type=arrow,limit=1]", "Tags")
         run_command(a, "kill @e[type=arrow]")
         run_command(a, f"setblock {x + 5} {y + 1} {z} air")
@@ -562,7 +569,7 @@ def enchant_each_hook_of_a_trident():
             collect(a, 14)
             action(a, 6)
             collect(a, 2)
-            has = said_one(a, "execute if items entity @s weapon.mainhand trident")["translate"].endswith("pass_count")
+            has = _enchant_so(a, "items entity @s weapon.mainhand trident")
             return bool(of_type(a, "kTrident")), has, any(s[0] == mc.SOUND["kBlockBellUse"] for s in a.entity_sounds + a.sounds)
         assert [throws(), throws("sound"), throws("back")] == [(True, False, False), (True, False, True), (True, False, False)]
         for _ in range(20):
@@ -602,7 +609,7 @@ def enchant_each_hook_of_a_tool():
         _enchant_holds(a, _enchant_with("begins"))
         dig(a, (x + 1, y, z), 3, START_DESTROY, face=4)
         collect(a, 2)
-        assert said_one(a, f"execute if block {x + 1} {y + 1} {z} gold_block")["translate"] == "commands.execute.conditional.pass"
+        assert _enchant_so(a, f"block {x + 1} {y + 1} {z} gold_block")
         w.stop()
 
 
@@ -654,7 +661,7 @@ def enchant_a_piece_wears_once_more_and_no_further():
         for step in range(1, 6):
             a.send("move_player_pos", struct.pack(">dddB", x + step, y, z, 1))
             settle(a, ticks=4)
-        assert armor() == 0.0 and said_one(a, "execute if items entity @s armor.feet *")["translate"].endswith("fail")
+        assert armor() == 0.0 and not _enchant_so(a, "items entity @s armor.feet *")
         w.stop()
 
 
@@ -696,6 +703,6 @@ def enchant_a_piece_that_keeps_where_it_is():
         run_command(a, "kill @s")
         come_back(a)
         settle(a, ticks=8)
-        lies = [said_one(a, f'execute if entity @e[type=item,nbt={{Item:{{id:"minecraft:{what}"}}}}]')["translate"].rsplit(".", 1)[1] for what in ("iron_boots", "iron_helmet")]
-        assert lies == ["pass_count", "fail"], lies
+        lies = [_enchant_so(a, f'entity @e[type=item,nbt={{Item:{{id:"minecraft:{what}"}}}}]') for what in ("iron_boots", "iron_helmet")]
+        assert lies == [True, False], lies
         w.stop()
