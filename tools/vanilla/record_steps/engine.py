@@ -28,6 +28,33 @@ def asked(p, out: list, lines, client=None) -> None:
         out.append((name, {"said": p.said(client or p.a, line)}))
 
 
+def in_order(p, line: str) -> dict:
+    """What a line says, and where among the packets of a bar it does: "said" for each message that is not about one of the console's lines."""
+    from records_probe import of_console
+    told, take = [], p.a.take
+
+    def seen(name: str, r) -> bool:
+        kept = len(p.a.chat)
+        taken = take(name, r)
+        if name == "boss_event":
+            told.append(name)
+        told.extend("said" for m in p.a.chat[kept:] if m[0] == "system" and not of_console(m[1]))
+        return taken
+    p.a.take = seen
+    try:
+        return {"said": p.said(p.a, line), "told": told}
+    finally:
+        del p.a.take
+
+
+def spoken(p, line: str) -> dict:
+    """What a line has somebody say who is no player: `/say` is another packet than an answer."""
+    from records_probe import plain
+    mark = len(p.a.chat)
+    said = p.said(p.a, line)
+    return {"said": said, "spoken": plain([m[1] for m in p.a.chat[mark:] if m[0] == "disguised"], p.names)}
+
+
 def fresh(p) -> None:
     p.console("kill @e[type=!player]")
     p.run(25)
@@ -214,11 +241,7 @@ def store(p) -> list:
     p.console("bossbar set probe:bar players @a")
     p.console("bossbar set probe:bar value 50")
     for what in ("run scoreboard players get #none a", "run scoreboard players get #seven a", "if entity @e[tag=nobody]", "run kill @e[tag=nobody]"):
-        p.a.order = []
-        said = p.said(p.a, f"execute store success bossbar probe:bar value {what}")
-        told = [n for n in p.a.order if n in ("boss_event", "system_chat")]
-        p.a.order = None
-        out.append((f"a bar that is shown: {what}", {"said": said, "told": told}))
+        out.append((f"a bar that is shown: {what}", in_order(p, f"execute store success bossbar probe:bar value {what}")))
         p.console("bossbar set probe:bar value 50")
     p.console("bossbar remove probe:bar")
     for what in ("run scoreboard players get #none a", "if entity @e[tag=nobody]", "run kill @e[tag=nobody]", "run scoreboard players get #seven a"):
@@ -373,7 +396,9 @@ def functions(p) -> list:
                        # Who is gone is still who runs the rest: EntitySelector does not ask whether `sender.getEntity()` is in a level yet.
                        "goes_on": ["tag @s add dying", "kill @s", "execute at @s run setblock ~ ~3 ~ glass", "execute if entity @s run say here still", "execute if entity @s[tag=dying,type=marker] run say as it was",
                                    "execute if entity @s[tag=other] run say never", "execute if entity @e[tag=dying] run say never", "execute as @s positioned as @s run setblock ~ ~4 ~ glass", "scoreboard players add @s a 5",
-                                   "execute if score @s a matches 5 run say it has a score", "execute store result score #n a if entity @s", "execute rotated as @s run say turned", "tellraw @a {selector:\"@s\"}"],
+                                   "execute if score @s a matches 5 run say it has a score", "execute store result score #n a if entity @s", "execute rotated as @s run say turned", "tellraw @a {selector:\"@s\"}",
+                                   "tellraw @a {score:{name:\"@s\",objective:\"a\"}}"],
+                       "last_words": ["tag @s add dying", "kill @s", "say it was @s and @e[tag=dying]", "me was @s"],
                        "both_die": ["scoreboard players add #n a 1", "execute at @s run setblock ~ ~3 ~ glass", "kill @e[tag=pair]", "say done"]})
     for n in range(3):
         p.console(f"summon marker {p.w(2 + n, 0, 2)} {{Tags:[three]}}")
@@ -382,11 +407,12 @@ def functions(p) -> list:
                     "function #e:none", "function #e:all", "function e:nothing", "function #e:nothing", "execute as @e[tag=three] run function e:three", "execute as @e[tag=three,limit=1] run function e:kills",
                     "execute positioned %s run function e:at" % p.w(6, 0, 6), "execute positioned %s run function e:stage" % p.w(6, 0, 6), "execute if block %s glass" % p.w(6, 2, 6),
                     "execute if block %s glass" % p.w(6, 7, 6), "execute if function e:one run say no", "execute unless function e:one run say yes"), ("#n",))
-    for n, tag in enumerate(("alone", "pair", "pair")):
+    for n, tag in enumerate(("alone", "pair", "pair", "speaks")):
         p.console(f"summon marker {p.w(8 + n, 0, 2)} {{Tags:[{tag}],Rotation:[{30 * n}f,0f]}}")
     p.run(1)
     called(p, out, ("execute as @e[tag=alone] run function e:goes_on", f"execute if block {p.w(8, 3, 2)} glass", f"execute if block {p.w(8, 4, 2)} glass", "execute as @e[tag=pair] run function e:both_die",
                     f"execute if block {p.w(9, 3, 2)} glass", f"execute if block {p.w(10, 3, 2)} glass"), ("#n",))
+    out.append(("execute as @e[tag=speaks] run function e:last_words", spoken(p, "execute as @e[tag=speaks] run function e:last_words")))
     called(p, out, ("function e:one",), ())
     out.append(("one who is no operator", {"said": p.said(p.b, "function e:one")}))
     out.append(("suggested", {"it": [packs.suggested(p, line) for line in ("/function ", "/function e:t", "/function #", "/function #e:p", "/execute if function e:o")]}))
