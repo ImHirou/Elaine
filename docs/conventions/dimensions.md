@@ -930,7 +930,7 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    end by its exit portal, for the place is another game's to look at; vanilla does not let them leave.
 18. Two dimensions that draw from one random sequence in the same moment draw from two forks of it; one at a time is vanilla's sequence.
 19. Of data packs' dimensions (`data-packs-design.md`, part 1; the user's word of 2026-12-27): there are twenty-eight at the most; one of terrain is
-   384 blocks high at the most, so far (W7); its type is named and not written out in its file, which no client can be
+   384 blocks high at the most, so far; its type is named and not written out in its file, which no client can be
    told; and who was in one whose pack is gone comes to the world's spawn - in vanilla to the spawn's level, at the numbers they had where they were.
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and

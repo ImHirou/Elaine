@@ -26,7 +26,9 @@ python3 tests/integration/run.py build/release/elaine -k join   # one scenario; 
                                                            # time went to - servers starting, used, stopping, the client -
                                                            # and the dearest scenarios (--costs FILE: a line of JSON each);
                                                            # --clock: servers that tick by the clock and not when a scenario
-                                                           # asks them to (`tick-on-ping`, docs/testing.md)
+                                                           # asks them to (`tick-on-ping`, docs/testing.md);
+                                                           # --more-dimensions N: every world has N dimensions more, of a data
+                                                           # pack: what is said of the dimensions holds with any number
 python3 tests/integration/run.py build/release/elaine -k crowd_500 --slow   # 500 bots in sight of each other: tick time, bytes
 build/release/bench [filter]                               # micro-benchmarks (release/native builds only); `bench tracker` = entities,
                                                            # `bench item` / `bench menu` / `bench pickup` = items, `bench nbt` / `bench text`,
@@ -50,7 +52,8 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # (`level-seed`, `level-type` - minecraft:normal, the default as in
                                                            # vanilla, minecraft:flat, minecraft:amplified... or a preset of a data
                                                            # pack's - say what a world that is made new is, `generator-settings` what a
-                                                           # flat one is of (vanilla's JSON),
+                                                           # flat one is of (vanilla's JSON: `{"layers": [{"block": "stone",
+                                                           # "height": 9}], "biome": "desert"}`),
                                                            # `generate-structures` whether it has the structures this server makes,
                                                            # `generate-nether-and-end` - on, as in vanilla - whether its nether and
                                                            # its end have their terrain or are the void)
@@ -67,7 +70,8 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # `/gamerule respawn_radius`)
                                                            # (`generation-cache-mb`: how much of what the generator made beyond
                                                            # what was asked for is kept for the chunks beside it - without
-                                                           # what is out with the workers)
+                                                           # what is out with the workers; a dimension, and three times it at
+                                                           # the most for all, however many a data pack brings)
                                                            # (`worker-threads`: threads that read, write and generate chunks -
                                                            # one of them is kept for what is short, so of two one generates;
                                                            # 0, the default: as many as there are processors for the server,
@@ -93,7 +97,9 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # and its like - docs/config.md; `--options=<path>`: another file)
                                                            # (`function-permission-level`: what a data pack's functions may do, 2 as in vanilla;
                                                            # `initial-enabled-packs`, `initial-disabled-packs`: of a world that is made
-                                                           # new; `--safeMode`: no pack but the server's own - and what
+                                                           # new (`vanilla,trade_rebalance`: a world with that feature; the other
+                                                           # two of the jar's are refused); `--safeMode`: no pack but the
+                                                           # server's own - and what
                                                            # packs have brought into the world is forgotten by all that is
                                                            # read then, for good: copy the world first)
                                                            # (`enable-rcon`, `rcon.port`, `rcon.password`: a console from outside;
@@ -111,6 +117,10 @@ python3 tools/mcgen/mcgen.py setup                         # only the tables: wh
                                                            # worldgen is not done yet, then generate, then compare with the lock
 python3 tools/mcgen/mcgen.py data blocks '^minecraft:oak_stairs$'   # a fact that only exists at runtime (shapes, hooks,
                                                            # fields, attributes, enums, menus): see the mc-reference skill
+python3 tools/mcgen/mcgen.py worldgen_packs                # what vanilla makes of worlds out of data packs, written down for the unit tests
+                                                           # (it runs Mojang's code: ask first)
+python3 tools/vanilla/compare.py records_probe -k tall_ --pack tools/vanilla/packs/tall   # a probe with a data pack in both servers' worlds;
+                                                           # `terrain_probe --pack=<folder or .zip>`: a pack's ground
 python3 tools/mcgen/roadmap.py                             # after porting a block class, adding a command or moving an area: docs/blocks-roadmap.md, site/data.js, site/areas.js, README.md's Roadmap, site/roadmap.html's lists (--check: stale?)
 ```
 

@@ -77,9 +77,10 @@
             configuration for each. So far only our own tests have been that proxy, no real one.</p>
 
         <h2>Do data packs work?</h2>
-        <p>In part. Functions, loot tables, predicates, item modifiers and structures of the packs in the world's
-            <code>datapacks/</code> are read; recipes, advancements, tags and world generation are not yet. The log says what of a
-            pack is not read.</p>
+        <p>Yes, nearly whole: everything that a pack in the world's <code>datapacks/</code> may hold is read, from functions and
+            recipes to enchantments, biomes, terrain and dimensions. Not yet there is terrain higher than 384 blocks, and two of
+            the game's own experiments (minecarts, redstone). The worlds of large packs take longer to be made. If a world cannot
+            be made as a pack says, the server does not start, and the log says which file it was.</p>
 
         <h2>Is there any of Mojang's code in it?</h2>
         <p>No. It is written from scratch. The install script downloads Mojang's server jar under

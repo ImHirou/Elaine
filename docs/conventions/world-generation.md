@@ -192,7 +192,7 @@ one its references are made by: widened by twelve where the terrain gives way to
 the generator is the game's there; what the server has otherwise is something its flight recording does not tell (the eight chunks of
 the run that entered the villages were of this kind). A place can be held to the jar by itself too: `WORLDGEN_WIDE_AT=<seed>:<structure>:<x>:<z>`
 adds a wide site of one's own choosing to the golden script (with `WORLDGEN_SITES=0`, nothing else).
-**Where the nearest structure is** (`/locate structure`, `locate.hpp`, `OverworldGenerator::locate`) is
+**Where the nearest structure is** (`/locate structure`, `locate.hpp`, `NoiseGenerator::locate`) is
 `ChunkGenerator.findNearestMapStructure` as it is written: the sets of the wanted structures in the order the structures name them, the
 rings of the strongholds first (each place nearer than the last that had a start), then the spread sets square ring by square ring -
 of a set the first start in the order a ring is walked, of the sets' the nearest, and the ring in which any set had one is the last. A

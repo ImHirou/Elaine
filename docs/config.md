@@ -29,6 +29,9 @@ was saved there comes back at the world's spawn, with everything they had and wh
 respawn anchor of theirs in that dimension is theirs still, and counts again when the dimension is there. Where the world's own spawn lies in
 such a dimension, the overworld says where it begins until then.
 
+Dimensions that data packs bring have no switch here: they are there for as long as the pack is. One that names `minecraft:the_nether` or
+`minecraft:the_end` says what that dimension is made of, and is left out with it.
+
 ## players
 
 | Option | Default | What it does |
@@ -157,7 +160,8 @@ what went out of sight longest ago is as it was on the disk. The log says so whe
 nothing ticks until somebody comes. Here nothing runs then either: a thread wakes for a line on the console, a login, a question of the server list - and
 the network's once a second. For many small servers on one machine: leave out the dimensions nobody goes to, say `max-players` as it is (what players have is made for so
 many), and give each server few threads - `worker-threads=2` (by default there are as many as the machine has processors).
-`tools/idle_cost.py` measures it.
+`tools/idle_cost.py` measures it. Every dimension that a data pack brings is a thread and some megabyte of memory more, whether anybody is there or not (and some 15 ms of a
+processor a minute, by a first measurement on a busy laptop).
 
 ## proxy
 
