@@ -259,6 +259,10 @@ inline constexpr u32 kClearAllEffects = 2;
 inline constexpr u32 kTeleportRandomly = 3;
 inline constexpr u32 kPlaySound = 4;
 }  // namespace consume_effect
+// CONSUMABLE, DEATH_PROTECTION: so many effects are read of a list, and so many bytes of them - more are no component here. The
+// first kMostConsumeEffects of them do something (item/food.hpp); all are gone through with every bite, and written as a tag for
+// its hash with the first click - one that is a single byte here is forty there.
+inline constexpr u32 kMostListedEffects = 1024, kMostEffectBytes = 64u << 10;
 // BLOCKS_ATTACKS: so many bytes of damage reductions are read, more are no component here. Every hit on whoever holds it up goes
 // through all of them.
 inline constexpr u32 kMostReductionBytes = 8u << 10;

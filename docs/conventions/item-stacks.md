@@ -71,7 +71,11 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
 - **What an accessor hands out lies in the patch** where the patch says it: a sound's name (`item::Sound`), a list of effects
   (`item::ConsumeEffects`). Whoever acts by it holds a copy of the stack for as long, for what it does may be the end of the one in the hand.
 - **A sound may be nobody's**: `item::Sound` is an entry of the registry or a name that is written out, with a range of its own perhaps.
-  `Game::play_sound` takes either; a row's is `Sound::of`.
+  `Game::play_sound` takes either; a row's is `Sound::of`. It asks whose stack says it, for that player pays: a name may be 32 KB long and be heard
+  everywhere, a bite may end with sixty-four of them and be over in a tick. So they are counted (`count_loud`) in a tick too, and a name over
+  `Tracker::kHeavyBytes` goes only if the purse has it (`pay_long_name`).
+- **What is done in a tick is paid for as what a packet does.** A heavy stack that is had over time is asked for as one that is had at once
+  (`admit_copy` in `complete_using` and `use_consumable`): in creative mode it is never used up, and may be had with every tick.
 - **A class goes before the components.** `item::uses_itself` (a bit for each kind whose class has a method `use`: `gen.py`) is asked before any
   component is: a bow with `consumable` is drawn, a snowball thrown. `item::use_duration` is `ItemStack.getUseDuration`, the class's own first.
 - **A tool of a stack's own is made flat** (`tool.cpp`): its rules, sixty-four kilobytes of them at the most, become a speed and a yes or no for

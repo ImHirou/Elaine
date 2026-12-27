@@ -1305,4 +1305,27 @@ TEST(PatchedNoCodec, IsSteppedOverOnTheWayIntoATag) {
     EXPECT_EQ(text, "{v:{components:{\"minecraft:unbreakable\":{}},id:\"minecraft:stone\"}}");
 }
 
+// What is gone through with every bite, and hashed with a click, has a bound where it is read.
+TEST(PatchedConsumable, AListOfEffectsHasAnEnd) {
+    const auto eats = [](u32 n, const Bytes& each) {
+        Bytes b = be32(0.05f) + vi(1) + vi(0) + str("a:b") + Bytes{0, 1} + vi(n);
+        for (u32 i = 0; i < n; ++i) b = std::move(b) + each;
+        return b;
+    };
+    const auto saves = [](u32 n, const Bytes& each) {
+        Bytes b = vi(n);
+        for (u32 i = 0; i < n; ++i) b = std::move(b) + each;
+        return b;
+    };
+    const Bytes clears = vi(2);  // clear_all_effects: a byte
+    EXPECT_EQ(kept(comp::kConsumable, eats(item::kMostListedEffects, clears)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kConsumable, eats(item::kMostListedEffects + 1, clears)).verdict, Verdict::kUnsupported);
+    EXPECT_EQ(kept(comp::kDeathProtection, saves(item::kMostListedEffects, clears)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kDeathProtection, saves(item::kMostListedEffects + 1, clears)).verdict, Verdict::kUnsupported);
+    const Bytes loud = vi(4) + vi(0) + str(std::string(30000, 'a')) + Bytes{0};  // play_sound, written out
+    EXPECT_EQ(kept(comp::kConsumable, eats(2, loud)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kConsumable, eats(3, loud)).verdict, Verdict::kUnsupported);
+    EXPECT_EQ(kept(comp::kDeathProtection, saves(3, loud)).verdict, Verdict::kUnsupported);
+}
+
 }  // namespace

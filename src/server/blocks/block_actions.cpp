@@ -509,7 +509,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // kineticWeapon.makeSound(player); return CONSUME" - for as long as the button is down.
     if (item::Kinetic k; by_components && item::kinetic_of(held, k)) {
         start_using(pi, u.hand, item::use_duration(held));
-        if (k.sound) play_sound(k.sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+        if (k.sound) play_sound(k.sound, pi, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
         return;
     }
     // BowItem.use: drawn - "player.startUsingItem(hand); return CONSUME" - by who has an arrow to shoot, or
@@ -656,7 +656,7 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     }
     // Player.setItemSlot -> LivingEntity.onEquipItem: what went on is heard, by everybody.
     if (!item::same_item_same_components(before, worn) && worn.equip_slot() == slot)
-        play_sound(item::equip_sound(worn), cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f);
+        play_sound(item::equip_sound(worn), pi, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f);
     if (!item::same_item_same_components(before, worn) && item::humanoid_armor(slot))  // (Player.doesEmitEquipEvent)
         game_event_of(events::kEquip, pi);
     return Used::kSuccess;

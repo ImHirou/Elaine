@@ -1013,7 +1013,9 @@ class Game {
     // and seen - and so many more with every tick; beyond that its packets do what they do unheard. An unmodified one is far from
     // it: some eighty when a second of its clicks comes in one loop, five hundred when it cuts the vine that as many hang from
     // (Block.updateOrDestroy, "updateLimit" from 512 down). What a command does is not counted, typed or on a sign that is
-    // clicked - a /fill that destroys is an operator's doing (run_command) -, nor what a tick does later of what it set off.
+    // clicked - a /fill that destroys is an operator's doing (run_command) -, nor what a tick does later of what it set off: but
+    // for the sounds that the components of a stack name, which its user has heard with every bite and every blow on a shield
+    // (play_sound of an item::Sound).
     static constexpr u32 kLoudBurst = 1024, kLoudPerTick = 32;
     static constexpr u32 kLoudBytes = 32;  // what one is taken to be, where something of another size is counted with them
     // What a click on a sign that runs a command is taken to be: whatever that command is. A key that is held down clicks every
@@ -3745,7 +3747,8 @@ class Game {
     bool may_use_at(u32 pi, proto::BlockPos at, u32 face, const ItemStack& held);
     void end_cooldown(u32 pi, usize at);
     // Consumable.startConsuming, by who may eat it: begun on - or, of what takes no time, had: which is paid for as so many times
-    // the bytes of its components, for there is no end to how often it is done in a tick.
+    // the bytes of its components, for there is no end to how often it is done in a tick. (And what takes a twentieth of a second
+    // is had with every tick, by whoever does not lose it.)
     static constexpr u64 kHadAtOnce = 16;
     Used use_consumable(u32 pi, const ItemStack& held, u32 hand);
     void consume_it(u32 pi, const item::Edible& e, const ItemStack& used, u32 hand);  // Consumable.onConsume
@@ -6268,8 +6271,10 @@ class Game {
     i64 framed_room_ = 0;     // how many bytes of what changed may be told of now; less than none: as many too many were
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
-    void play_sound(const item::Sound& sound, u32 source, double x, double y, double z, float volume, float pitch,
+    void play_sound(const item::Sound& sound, u32 whose, u32 source, double x, double y, double z, float volume, float pitch,
                     u32 but = kNone);
+    // A sound that is sent by its name, of so many letters: is that paid for, for as many as are within `range`?
+    bool pay_long_name(u32 purse, usize letters, double x, double y, double z, double range);
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat
     double random_double() { return static_cast<double>(random() >> 11) * (1.0 / 9007199254740992.0); }  // nextDouble
     u32 random_int(u32 bound) { return static_cast<u32>((random() >> 32) * bound >> 32); }               // nextInt(bound)

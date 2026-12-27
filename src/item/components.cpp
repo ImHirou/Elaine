@@ -579,9 +579,13 @@ Verdict t_consume_effect(Reader& in, Out& out) {
 Verdict t_consume_effects(Reader& in, Out& out) {
     u32 n;
     if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
+    if (n > kMostListedEffects) return Verdict::kUnsupported;
+    const u32 at = out.b.len;
     out.varint(n);
-    for (u32 i = 0; i < n; ++i)
+    for (u32 i = 0; i < n; ++i) {
         if (const Verdict v = t_consume_effect(in, out); v != Verdict::kOk) return v;
+        if (out.b.len - at > kMostEffectBytes) return Verdict::kUnsupported;
+    }
     return Verdict::kOk;
 }
 

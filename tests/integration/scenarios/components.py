@@ -794,3 +794,42 @@ def components_a_predicate_names_what_has_no_codec(srv: Server):
     told = plain_text(said_one(a, "data get entity @s Inventory")["with"][-1])
     assert "can_break" in told and "unbreakable" in told and "trade_cost" not in told, told
     assert run_command(a, "time query gametime")["said"], "the server is there"
+
+
+@test()
+def components_what_is_eaten_without_end_is_paid_for(srv: Server):
+    """In creative mode nothing is used up, and what takes a twentieth of a second is had with every tick. A stack whose bite is sixty-four
+    sounds, heard everywhere: Bob hears so many of them, and a few more with every tick, not all. A stack of a hundred thousand letters: Alice has it a dozen
+    times, and then as often as so much may be copied (Game::kCopiedPerTick); what she cannot have she is not told that she has had."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    for c in (a, b):
+        c.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    text = lambda s: varint(len(s)) + s.encode()
+    said = lambda name: varint(0) + text(name) + b"\x01" + struct.pack(">f", 1e30)
+
+    def eats(own: str, name: str, times: int, bites: int) -> tuple:
+        """What Bob hears of such a bite, begun so many times; how often Alice is told that she has had one; and the ticks that took."""
+        value = struct.pack(">f", 0.05) + varint(1) + said(own) + b"\x00" + varint(times) + (varint(4) + said(name)) * times
+        a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, {"kConsumable": value}))
+        settle(a, b)
+        now = lambda: int(said_one(a, "time query gametime")["with"][-1])
+        heard, mark, began = len(b.sounds), len(a.entity_log), now()
+        for seq in range(bites):
+            use(a, seq + 1, 0.0, 0.0)
+            settle(a, b)
+        return [s[0] for s in b.sounds[heard:]].count((name, struct.unpack(">f", struct.pack(">f", 1e30))[0])), _meals(a, a.entity_id, mark), now() - began + 1
+
+    loud = "a:" + "x" * 198
+    heard, had, ticks = eats("a:b", loud, 64, 30)
+    assert had == 30, had
+    weight = 1 + len(loud) // 32
+    assert 1024 // weight - 64 <= heard <= (1024 + 32 * ticks) // weight + 2, (heard, ticks)
+    settle(a, b, ticks=40)
+    long = "a:" + "y" * 29998
+    heard, had, ticks = eats("a:" + "z" * 29998, long, 2, 40)
+    often = 16 * 90000
+    assert (16 << 20) // often <= had <= ((16 << 20) + (128 << 10) * ticks) // often + 2 and heard > 0, (had, heard, ticks)

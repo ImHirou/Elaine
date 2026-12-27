@@ -208,7 +208,7 @@ void Game::use_sound(u32 row, const item::Edible& e, const ItemStack& stack) {
     item::Sound sound = e.sound;
     if (!player)
         if (const auto fn = hooks_of(ents_.type[row]).consumes) sound = item::Sound::of(fn(*this, row, stack));
-    play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], e.drink ? 0.5f : eat_volume,
+    play_sound(sound, row, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], e.drink ? 0.5f : eat_volume,
                e.drink ? drink_pitch : eat_pitch, player ? row : kNone);
 }
 
@@ -279,14 +279,18 @@ void Game::tick_cooldowns(u32 pi) {
 // ServerPlayer.completeUsingItem -> ItemStack.finishUsingItem: its time is up, and its client is told. A spyglass is heard, what
 // is eaten is eaten (Item.finishUsingItem), and nothing comes of anything else; and then what a use leaves.
 void Game::complete_using(u32 pi) {
-    const Player& p = players_[pi];
+    Player& p = players_[pi];
     const u32 hand = p.use.hand;
-    send(pi, cb::EntityEvent{ents_.net_id(pi), kEventUseFinished});
     const ItemStack used = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+    const bool spyglass = !used.empty() && used.info().kind == gen::item_kind::kSpyglass;
+    const item::Edible e = spyglass ? item::Edible{} : item::edible_of(used);
+    // (A heavy one is paid for as in use_consumable. What cannot be is put down: its client takes it for had when it is told so.)
+    if (UNLIKELY(e.consumed() && !admit_copy(p, kHadAtOnce * item::patch_bytes(used)))) return stop_using(pi);
+    send(pi, cb::EntityEvent{ents_.net_id(pi), kEventUseFinished});
     bool eaten = false;
-    if (!used.empty() && used.info().kind == gen::item_kind::kSpyglass) {
+    if (spyglass) {
         spyglass_sound(pi, gen::sound::kItemSpyglassStopUsing);  // SpyglassItem.finishUsingItem: "stopUsing(entity)"
-    } else if (const item::Edible e = item::edible_of(used); e.consumed()) {
+    } else if (e.consumed()) {
         eaten = true;
         consume_it(pi, e, used, hand);
     }
@@ -317,7 +321,7 @@ void Game::consume_it(u32 pi, const item::Edible& e, const ItemStack& used, u32 
         // FoodProperties.onConsume: the bite once more, for everyone, and the burp
         if (e.food && item::patch_sets(used, component::kFood) == of_the_patch) {
             const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
-            play_sound(e.sound, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f + 0.4f * (random_float() - random_float()));
+            play_sound(e.sound, pi, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f + 0.4f * (random_float() - random_float()));
             if (LIKELY(has_.hunger)) food_add(p.food, e.nutrition, e.saturation);
             play_sound(gen::sound::kEntityPlayerBurp, cb::Sound::kSourcePlayers, x, y, z, 0.5f,
                        random_float() * (1.0f - 0.9f) + 0.9f);
@@ -410,7 +414,7 @@ void Game::mob_consumed(u32 slot, const ItemStack& used) {
     namespace component = gen::component;
     const auto listeners = [&](bool of_the_patch) {
         if (e.food && item::patch_sets(used, component::kFood) == of_the_patch)  // the bite once more, for everyone
-            play_sound(e.sound, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+            play_sound(e.sound, row, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
                        1.0f + 0.4f * (random_float() - random_float()));
         if (UNLIKELY(e.potion) && item::patch_sets(used, component::kPotionContents) == of_the_patch) drink_potion(row, used);
         if (UNLIKELY(e.potion) && (row = ents_.by_slot(slot)) == kNone) return;  // (which may have been its end)
