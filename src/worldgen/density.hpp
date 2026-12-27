@@ -29,16 +29,12 @@ class Beard;
 
 // Whether a function is one layer for every y, by what it was compiled to.
 bool uniform_in_y(u32 node);
-// Whether a value of the function at a block is the number a volume has there, bit for bit (but for the sign of a nought).
-// The two ways differ where a scale and a noise's frequency are multiplied first or last - which is the same if the scale is a
-// power of two -, where a function is interpolated, in a min or a max, whose right side a value is not always asked for, and in
-// the order a gradient's dot product is added up in, of which one part in three is nothing. So the functions of the climate and
-// of the surface are one function each, whoever asks, and how.
-bool same_either_way(u32 node);
 
 // Buffers for the volumes a sampler works in, handed out and given back in the order of a stack
 // (SamplerContext.acquireBuffer, closed when the sampler that asked is done): one after the
 // other in blocks that are kept, so that nothing is allocated once a thread has made its first chunk.
+// (A function out of a data pack may ask for a volume larger than a block: it has a block of its own then. How large
+// one can be at all is looked at when the pack is read: worldgen/cost.hpp.)
 class Scratch {
   public:
     struct Mark {
@@ -54,7 +50,11 @@ class Scratch {
   private:
     // A whole chunk's volume is 98304 floats; a function is a dozen of them deep at most.
     static constexpr u32 kBlock = 1u << 20;
-    std::vector<std::unique_ptr<float[]>> blocks_;
+    struct Block {
+        std::unique_ptr<float[]> floats;
+        u32 size;
+    };
+    std::vector<Block> blocks_;
     u32 block_ = 0, used_ = 0;
 };
 
@@ -78,6 +78,7 @@ class Sampler {
     // structures of the chunk this context is for. It must outlive the context's use.
     void bind_beard(const Beard* beard) { beard_ = beard; }
     Scratch& scratch() { return scratch_; }
+    const Noises& noises() const { return noises_; }
 
   private:
     // SamplerContext.CacheCell: the last volume a cached function was sampled over, and the last
@@ -104,7 +105,8 @@ class Sampler {
     const Noises& noises_;
     bool caches_;
     const Beard* beard_ = nullptr;
-    Cell cells_[proto::gen::worldgen::kCacheCells];
+    u32 cell_count_;  // as many as the functions of the noises' preset have (Noises::caches)
+    std::unique_ptr<Cell[]> cells_;
     Scratch scratch_;
 };
 

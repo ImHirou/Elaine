@@ -7,6 +7,7 @@
     terrain_probe.py diff <vanilla.json> <ours.json>
     tools/vanilla/compare.py terrain_probe       # all three
     ... --dimension=the_nether | the_end         # (each of the three steps) that level instead of the overworld
+    ... --pack=DIR | ZIP                         # (the first two; repeatable) a data pack that lies in the world: compare.py's --pack
 
 The unit tests hold every step of the generator to vanilla's own classes, called one by one
 (`mcgen.py worldgen golden`). This holds the whole of it to a vanilla *server*: the chunks a
@@ -32,9 +33,13 @@ carvers and all else stay). It starts the reference server on it (under the rule
 cached jar, Java 25, `--world terrain-probe`: server.properties stays as it is), walks a bot to a
 few places far apart, and stops the server. The world is removed and made anew every time.
 
+With `--pack` the world has those data packs beneath that one, which then is every biome of theirs as well: their ground, their caves
+and where their biomes lie, and nothing that stands on it. (A pack whose dimensions are of another height than the game's is none for
+this probe: it reads what the game's are.)
+
 `ours` asks the generator itself, not a server: build/<preset>/terrain_dump, a few lines over
 src/worldgen that write a chunk as the steps of `terrain` leave it (tools/vanilla/terrain_dump.cpp;
-this builds it if it is not there). It makes every chunk near the places the bot went to; `diff`
+this builds it if it is not there - or TERRAIN_DUMP says where one is). It makes every chunk near the places the bot went to; `diff`
 takes those vanilla saved.
 
 One thing can differ and be no fault: where two biomes are *exactly* as near a climate, vanilla
@@ -54,6 +59,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -77,6 +83,7 @@ BARE = ("terrain", "features", "initialize_light", "light", "spawn")
 MIN_Y, SECTIONS = -64, 24
 # --dimension=the_nether | the_end: that level instead - its name, its generator here (terrain_dump's
 # WORLDGEN_PRESET), and where its sections begin and how many it has (its dimension type).
+PACKS: list[Path] = []      # --pack=...: the lowest first
 DIMENSION = "overworld"
 DIMENSIONS = {"overworld": (None, -64, 24), "the_nether": ("nether", 0, 16), "the_end": ("end", 0, 16)}
 
@@ -91,16 +98,43 @@ def named(tag: dict) -> bytes:
 PACK = "no-features"
 
 
-def write_pack(path: Path) -> int:
-    """A data pack of the jar's own biomes, each without its features. Made of the jar every time,
+def biomes_of_pack(pack: Path, data: int) -> dict:
+    """The files of a data pack that are biomes, by their names: those of its overlays for this version lie over its own (PackMetadataSection,
+    OverlayMetadataSection). Read, and nothing else: a pack is a stranger's."""
+    archive = zipfile.ZipFile(pack) if pack.is_file() else None
+    names = archive.namelist() if archive else [p.relative_to(pack).as_posix() for p in pack.rglob("*") if p.is_file()]
+    read = archive.read if archive else (lambda name: (pack / name).read_bytes())
+
+    def ends(entry: dict) -> tuple[int, int]:
+        major = lambda v: v[0] if isinstance(v, list) else v     # noqa: E731  ([major, minor])
+        if "min_format" in entry:
+            return major(entry["min_format"]), major(entry["max_format"])
+        its = entry["formats"]
+        return (its, its) if isinstance(its, int) else tuple(its) if isinstance(its, list) else (its["min_inclusive"], its["max_inclusive"])
+
+    lie = [""]
+    for entry in json.loads(read("pack.mcmeta")).get("overlays", {}).get("entries", []):
+        least, most = ends(entry)
+        if least <= data <= most:
+            lie.append(entry["directory"] + "/")
+    out = {}
+    for root in lie:
+        for name in names:
+            if name.startswith(root + "data/") and "/worldgen/biome/" in name and name.endswith(".json"):
+                out[name[len(root):]] = json.loads(read(name))
+    return out
+
+
+def write_pack(path: Path, beneath: list[Path] = ()) -> int:
+    """A data pack of the jar's own biomes and of those of the packs beneath it, each without its features. Made of the jar every time,
     inside .cache, and gone with the world."""
-    import zipfile
     jar = zipfile.ZipFile(ROOT / ".cache" / "mc" / mc.META["version"] / "server-inner.jar")
     data = json.loads(jar.read("version.json"))["pack_version"]["data_major"]
     prefix = "data/minecraft/worldgen/biome/"
-    biomes = [n for n in jar.namelist() if n.startswith(prefix) and n.endswith(".json")]
-    for name in biomes:
-        biome = json.loads(jar.read(name))
+    biomes = {n: json.loads(jar.read(n)) for n in jar.namelist() if n.startswith(prefix) and n.endswith(".json")}
+    for pack in beneath:
+        biomes |= biomes_of_pack(pack, data)
+    for name, biome in biomes.items():
         biome["features"] = []
         target = path / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -112,18 +146,19 @@ def write_pack(path: Path) -> int:
 def write_world(path: Path, seed: int, pack=write_pack, pack_name: str = PACK, structures: bool = False, packs: list[Path] = ()) -> None:
     """A world vanilla has not run yet, as LevelStorageSource reads one (26.3: the dimensions and the
     seed are in data/minecraft/world_gen_settings.dat, the rest in level.dat). `pack` writes the data
-    pack the world has beside vanilla's (None: it has none); `structures`: WorldOptions.generateStructures. `packs`: data packs
-    that lie somewhere, each a folder or an archive: they are on beneath that one, in this order."""
+    pack the world has beside vanilla's (None: it has none), `packs` lie under it, each a folder or an archive, in this order; `structures`: WorldOptions.generateStructures."""
     version = mc.META["world_version"]
     (path / "data" / "minecraft").mkdir(parents=True)
     if pack:
         pack(path / "datapacks" / pack_name)
-    for laid in packs:
+    given = []
+    for i, one in enumerate(packs):
+        given.append(f"given-{i}{'.zip' if one.is_file() else ''}")
         (path / "datapacks").mkdir(exist_ok=True)
-        (shutil.copytree if laid.is_dir() else shutil.copy2)(laid, path / "datapacks" / laid.name)
+        (shutil.copytree if one.is_dir() else shutil.copy2)(one, path / "datapacks" / given[-1])
     x, z = STOPS[0][0] * 16 + 8, STOPS[0][1] * 16 + 8
     level = {"Data": {
-        "DataPacks": {"Disabled": [], "Enabled": ["vanilla"] + [f"file/{p.name}" for p in packs] + ([f"file/{pack_name}"] if pack else [])},
+        "DataPacks": {"Disabled": [], "Enabled": ["vanilla"] + [f"file/{one}" for one in given] + ([f"file/{pack_name}"] if pack else [])},
         "DataVersion": version, "GameType": 1, "LastPlayed": mc.Long(int(time.time() * 1000)), "LevelName": path.name,
         "ServerBrands": ["vanilla"], "Time": mc.Long(0),
         "Version": {"Id": version, "Name": mc.META["version"], "Series": "main", "Snapshot": mc.Byte(0)},
@@ -201,6 +236,14 @@ class States:
         return self.ids[(name, tuple(sorted(properties.items())))]
 
 
+class Names(dict):
+    """A number for each name, in the order they are met."""
+
+    def __missing__(self, name: str) -> int:
+        self[name] = len(self)
+        return self[name]
+
+
 def read_chunk(tag: dict, states: States, biome_ids: dict) -> dict | None:
     """What a saved chunk says of itself, in the ids of this version (SerializableChunkData)."""
     status = tag["Status"].removeprefix("minecraft:")
@@ -243,7 +286,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
         shutil.rmtree(world)
     log = Path(tempfile.gettempdir()) / "terrain_probe_vanilla.log"
     try:
-        write_world(world, seed)
+        write_world(world, seed, pack=lambda path: write_pack(path, PACKS), packs=PACKS)
         v = Vanilla(WORLD, log)
         try:
             v.until(r"Done \(")
@@ -268,7 +311,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
         if bad:
             raise SystemExit("vanilla did not take the world as it was written:\n  " + "\n  ".join(bad[:8]))
         states = States()
-        biome_ids = {name: i for i, name in enumerate(mc.load_registry("worldgen_biome"))}
+        biome_ids = Names()
         chunks, statuses = {}, {}
         for region in sorted((world / "dimensions" / "minecraft" / DIMENSION / "region").glob("*.mca")):
             for tag in region_chunks(region):
@@ -276,7 +319,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
                 chunk = read_chunk(tag, states, biome_ids)
                 if chunk:
                     chunks[f"{int(tag['xPos'])},{int(tag['zPos'])}"] = chunk
-        Path(out).write_text(json.dumps({"seed": seed, "chunks": chunks}))
+        Path(out).write_text(json.dumps({"seed": seed, "biomes": list(biome_ids), "chunks": chunks}))
         print(f"vanilla saved {sum(statuses.values())} chunks: " + ", ".join(f"{n} {s.removeprefix('minecraft:')}" for s, n in sorted(statuses.items())))
         print(f"{len(chunks)} with biomes, {sum(1 for c in chunks.values() if c['status'] in BARE)} with terrain nothing has run in -> {out}")
     finally:
@@ -286,28 +329,34 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
 # ----------------------------------------------------------------------------- ours
 
 def record_ours(exe: str, out: str, seed: int) -> None:
-    tool = Path(exe).resolve().parent / plat.exe("terrain_dump")
-    preset = tool.parent.name
-    built = subprocess.run(["cmake", "--build", "--preset", preset, "--target", "terrain_dump"], cwd=ROOT, capture_output=True, text=True)
-    if built.returncode != 0 or not tool.exists():
-        raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
+    tool = Path(os.environ.get("TERRAIN_DUMP") or Path(exe).resolve().parent / plat.exe("terrain_dump"))
+    if "TERRAIN_DUMP" not in os.environ:
+        built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "terrain_dump"], cwd=ROOT, capture_output=True, text=True)
+        if built.returncode != 0 or not tool.exists():
+            raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
     wanted = sorted({(cx + dx, cz + dz) for cx, cz in STOPS for dx in range(-REACH, REACH + 1) for dz in range(-REACH, REACH + 1)})
     asked = "".join(f"{x} {z}\n" for x, z in wanted)
     env = dict(os.environ)
     if DIMENSIONS[DIMENSION][0]:
         env["WORLDGEN_PRESET"] = DIMENSIONS[DIMENSION][0]
+    if PACKS:
+        env["WORLDGEN_PACK"] = "\n".join(str(one) for one in PACKS)
     made = subprocess.run([str(tool), str(seed), out], input=asked, text=True, capture_output=True, env=env)
     if made.returncode != 0:
         raise SystemExit(f"terrain_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")
     print(f"{len(wanted)} chunks of seed {seed} -> {out}")
 
 
-def read_ours(path: str) -> tuple[int, dict]:
+def read_ours(path: str) -> tuple[int, list, dict]:
     """terrain_dump's file: see tools/vanilla/terrain_dump.cpp."""
     data = Path(path).read_bytes()
-    assert data[:8] == b"TERRDMP1", "not a file of terrain_dump"
-    seed, count = struct.unpack_from("<qI", data, 8)
-    at, chunks = 20, {}
+    assert data[:8] == b"TERRDMP2", "not a file of terrain_dump"
+    seed, count, named = struct.unpack_from("<qII", data, 8)
+    at, names, chunks = 24, [], {}
+    for _ in range(named):
+        length = struct.unpack_from("<I", data, at)[0]
+        names.append(data[at + 4:at + 4 + length].decode())
+        at += 4 + length
     for _ in range(count):
         cx, cz = struct.unpack_from("<ii", data, at)
         at += 8
@@ -324,17 +373,17 @@ def read_ours(path: str) -> tuple[int, dict]:
         chunks[f"{cx},{cz}"] = {"biomes": biomes, "tied": tied, "WORLD_SURFACE_WG": list(heights[:256]), "OCEAN_FLOOR_WG": list(heights[256:]),
                                 "marks": marks, "blocks": data[at:at + packed_n]}
         at += packed_n
-    return seed, chunks
+    return seed, names, chunks
 
 
 # ----------------------------------------------------------------------------- diff
 
 def diff(a_path: str, b_path: str) -> int:
     theirs = json.loads(Path(a_path).read_text())
-    seed, ours = read_ours(b_path)
+    seed, our_names, ours = read_ours(b_path)
     if theirs["seed"] != seed:
         raise SystemExit(f"two seeds: {theirs['seed']} and {seed}")
-    names = mc.load_registry("worldgen_biome")
+    names = theirs["biomes"]
     block_names = {}
     path = ROOT / ".cache" / "mc" / mc.META["version"] / "reports" / "blocks.json"
     for name, block in json.loads(path.read_text()).items():
@@ -348,7 +397,7 @@ def diff(a_path: str, b_path: str) -> int:
     failed = 0
     for key in sorted(set(theirs["chunks"]) & set(ours), key=lambda k: tuple(int(v) for v in k.split(","))):
         a, b = theirs["chunks"][key], ours[key]
-        wrong = [i for i in range(SECTIONS * 64) if a["biomes"][i] != b["biomes"][i]]
+        wrong = [i for i in range(SECTIONS * 64) if names[a["biomes"][i]] != our_names[b["biomes"][i]]]
         cells += SECTIONS * 64
         hard = [i for i in wrong if not b["tied"][i]]
         biome_tied += len(wrong) - len(hard)
@@ -357,7 +406,7 @@ def diff(a_path: str, b_path: str) -> int:
             failed += 1
             i = hard[0]
             print(f"chunk {key} ({a['status']}): {len(hard)} biome cells differ, first: section {i // 64 - 4} cell {i % 64}: "
-                  f"vanilla {names[a['biomes'][i]]}, ours {names[b['biomes'][i]]}")
+                  f"vanilla {names[a['biomes'][i]]}, ours {our_names[b['biomes'][i]]}")
         if a["status"] not in BARE:
             continue
         terrain += 1
@@ -391,7 +440,8 @@ def diff(a_path: str, b_path: str) -> int:
 def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("-")]      # (compare.py hands on -v and --only: not this probe's)
     seed = next((int(a.split("=", 1)[1]) for a in sys.argv[1:] if a.startswith("--seed=")), SEED)
-    global DIMENSION, MIN_Y, SECTIONS
+    global DIMENSION, MIN_Y, SECTIONS, PACKS
+    PACKS = [Path(a.split("=", 1)[1]).resolve() for a in sys.argv[1:] if a.startswith("--pack=")]
     DIMENSION = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--dimension=")), DIMENSION)
     if DIMENSION not in DIMENSIONS:
         raise SystemExit(f"--dimension={DIMENSION}: one of {', '.join(DIMENSIONS)}")

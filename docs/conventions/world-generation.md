@@ -3,10 +3,10 @@
 `src/worldgen` is a port of 26.3's generator, and it is right when a chunk is vanilla's for the
 same seed, block for block. Never from memory, and not from what is known of 1.18 - 1.21: 26.x rewrote it. The density
 functions are run from what vanilla *compiled* (`mcgen.py worldgen` dumps the samplers; `gen_worldgen.py` makes the
-program of them), not from the data pack's JSON: a sampler class that is new in the dump is ported in `density.cpp` -
-both `value` and `volume`, which are two methods in vanilla and not the same bits - and entered in `SAMPLERS`. (One that comes to stand
-in the final density or an ore vein's gets its case in `cells.cpp` too - `at_corners`, `eval`, `limit`, `CellPlans::add` -; without it
-`CellPlans::whole` is false, `WorldgenWays` says so, and the preset's chunks are filled the plain way: right, and several times slower.) Keep
+program of them), not from the jar's JSON; what a data pack says is compiled here, and held to that (`data-packs.md`, "Worlds of noise"). A sampler class that is new in the dump is ported in `density.cpp` -
+both `value` and `volume`, which are two methods in vanilla and not the same bits -, entered in `SAMPLERS`, and has a case in `bounds.cpp` (what it can come to; whether the two
+ways say the same), `cost.cpp`, and `compile.cpp` with `interval.cpp` for packs. (One that comes to stand in the final density or an ore vein's gets its case in
+`cells.cpp` too - `at_corners`, `eval`, `limit`, `CellPlans::add` -; without it `CellPlans::whole` is false, `WorldgenWays` says so, and the world's chunks are filled the plain way: right, and several times slower.) Keep
 vanilla's expressions, in float where it has float, and its *order of questions*: a context's caches answer by what
 they were asked before - but for the functions `same_either_way` names -, a biome search by the search before it. A random
 draw is of the source vanilla has at that place (`random.hpp`: separate types, no virtual call). The material rule
@@ -22,11 +22,13 @@ at once: what a call works with is its thread's (`generator.cpp`), and a chunk's
 **Quick, and the same** (`docs/architecture.md`, "A chunk by its cells"): the terrain of a chunk is not made by `Sampler` any more
 but by a quicker way for each of its steps - densities by cells (`cells.*`), climates by an index and once for a square of chunks
 (`BiomeColumns`), aquifers, tunnels and corners likewise (`TerrainArea`, `CarverArea`), the surface by a list a biome and the depths in
-bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it in the code or in the test.
+bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it. **Which way a world goes is said by `NoiseWorld::quick()`**, once and for all of its steps, and `not_quick()` says why not: the quick
+ways ask in an order of their own and leave out what cannot matter, which is right of functions that say the same whoever asks them (`Bounds::steady`), of terrain that is stone, sea and air, and of numbers that are not beyond
+all measure - as the jar's worlds are, and of a pack's those that are built as they are. Any other is made as vanilla makes it, question by question: `fill_from_every_density`, `build_surface_by_blocks`, an aquifer a chunk.
 What holds there: a value is computed by vanilla's operations in vanilla's order or not at all; what is left out is left out by a
 bound that is proved in the comment above it (a noise's most, an interval through operations that keep the order of numbers), never by
 "it is always so", nor by a figure of vanilla's own (the `f0` of a min or a max is six deviations of a noise, and a noise can go beyond it);
-and what several chunks share is a function of the place alone, which is for `same_either_way` to say, not for
+and what several chunks share is a function of the place alone, which is for `Bounds` to say (`steady`: over a volume; `same_either_way`: by value, too), not for
 the eye. A change to one of them, or to what it stands in for, runs `WorldgenWays.*` (`tests/unit/worldgen_ways_test.cpp`) - once also with the
 sanitizers, which the dev build leaves off these files (`MC_SANITIZE_WORLDGEN`, `docs/testing.md`) -, the goldens, and the
 hashes: `bench "gen hash"` before the change and after it, the same lines - finished chunks of ten places and two seeds a dimension, by

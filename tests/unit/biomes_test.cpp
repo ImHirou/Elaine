@@ -3,6 +3,7 @@
 // of the jar's biomes, and to what FeatureSorter makes of lists that no jar has.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <vector>
@@ -114,13 +115,12 @@ TEST(Biomes, AnEntryOfARegistryHasItsRow) {
     }
     for (u32 row = 0; row < std::size(ft::kPlaced); ++row) EXPECT_EQ(taken[row], !ft::kPlacedNames[row].empty()) << row;
     ASSERT_EQ(std::size(wg::kBiomeCarvers), +biome::kCount);
-    // (What a preset's row says of all its biomes is what each of them says.)
+    // (Which it is of all the biomes of a preset that have the same: nobody asks then in which of them a chunk lies.)
     for (const wg::Preset& preset : wg::kPresets)
         for (const u16 b : possible_biomes(preset)) {
-            ASSERT_EQ(carvers_of(b).size(), preset.carvers) << biome::kNames[b];
-            for (u32 i = 0; i < preset.carvers; ++i) EXPECT_EQ(carvers_of(b)[i], preset.first_carver + i) << biome::kNames[b];
+            const std::span<const u16> its = carvers_of(b), first = carvers_of(possible_biomes(preset)[0]);
+            EXPECT_TRUE(std::ranges::equal(its, first)) << biome::kNames[b];
         }
-    EXPECT_TRUE(biomes_of_other_carvers().empty());
 }
 
 // getBoneMealFeatures: of the jar's biomes what the generator found by going through their files.
@@ -198,12 +198,17 @@ TEST(Biomes, ABiomeHasAFeatureInWhicheverStep) {
 }
 
 // Two entries that say the same are two in the order, each placed where its biome is around; and to a place of either's biome
-// they are one: "featureSet.contains(feature)", of records. (The jar has four such pairs, and no biome that has both.)
+// they are one: "featureSet.contains(feature)", of records. (The jar has no such pair: nearly all of its placements have a height
+// or a predicate, and those are equal to themselves alone.)
 TEST(Biomes, TwoThatSayTheSameAreOneToABiome) {
-    u16 one = 0, other = 0;
-    for (u16 row = 0; row < ft::kPlacedSame.size(); ++row)
-        if (ft::kPlacedSame[row] != row) one = ft::kPlacedSame[row], other = row;
-    ASSERT_NE(one, other);
+    for (u16 row = 0; row < ft::kPlacedSame.size(); ++row) EXPECT_EQ(ft::kPlacedSame[row], row) << ft::kPlacedNames[row];
+    constexpr u16 one = 2, other = 5;
+    std::vector<u16> same(std::begin(ft::kPlacedSame), std::end(ft::kPlacedSame));
+    same[other] = one;
+    base::LiveRows rows;
+    rows.take(ft::kPlacedSame, std::move(same));
+    base::LiveTables tables;
+    tables.apply(rows.patches());
     const OfBiomes of({{{one, 1}}, {{other}}, {{1}}});
     FeatureOrder order;
     ASSERT_EQ(of.sort(order), "");

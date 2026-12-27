@@ -129,12 +129,12 @@ StructurePlacements::StructurePlacements(const NoiseWorld& world, base::Bits ena
         if (s.placed == st::Placed::kRings) lay_rings(set);
         at_origin |= s.placed == st::Placed::kOrigin;
     }
-    // NoiseBasedChunkGenerator.getOrigin: where the search for a player's first place ends, of a preset that has points to look
-    // for (the overworld's); of any other the middle.
-    if (UNLIKELY(at_origin) && world.preset_id() == settings::preset::kOverworld) {
+    // NoiseBasedChunkGenerator.getOrigin: where the search for a player's first place ends - of settings that have no points to
+    // look for the middle.
+    if (UNLIKELY(at_origin)) {
         Sampler climate(world.noises());
         i32 x = 0, z = 0;
-        spawn_origin(climate, x, z);
+        spawn_origin(climate, world.preset(), x, z);
         origin_ = {x >> 4, z >> 4};
     }
 }
