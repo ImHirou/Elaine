@@ -269,6 +269,27 @@ TEST_F(PackLeaves, SoDoesWhatIsKeptByName) {
         EXPECT_EQ(of_tag(one("stick", std::string(gone) + "," + rare)), one("stick", rare)) << gone;
 }
 
+// ...and of a set that a component has, a rule of a tool, what eating something does: each is by itself, and what need not be
+// there is not there. (A tag is a name as well, and a pack's goes with it.)
+TEST_F(PackLeaves, SoDoesWhatAComponentSaysOfSets) {
+    const auto none = run({});
+    const std::pair<std::string, std::string> all[] = {
+        {"\"minecraft:tool\":{rules:[{blocks:\"#a:soft\",speed:5.0f},{blocks:\"minecraft:stone\",speed:2.0f}]}",
+         "\"minecraft:tool\":{rules:[{blocks:\"minecraft:stone\",speed:2.0f}]}"},
+        {"\"minecraft:equippable\":{allowed_entities:\"#a:mine\",slot:\"head\"}", "\"minecraft:equippable\":{slot:\"head\"}"},
+        {"\"minecraft:damage_resistant\":{types:[\"a:first\",\"minecraft:fall\",\"minecraft:lava\"]}",
+         "\"minecraft:damage_resistant\":{types:[\"minecraft:fall\",\"minecraft:lava\"]}"},
+        {"\"minecraft:consumable\":{on_consume_effects:[{effects:\"#a:none\",type:\"minecraft:remove_effects\"},"
+         "{type:\"minecraft:clear_all_effects\"}]}",
+         "\"minecraft:consumable\":{on_consume_effects:[{type:\"minecraft:clear_all_effects\"}]}"},
+    };
+    for (const auto& [had, has] : all) {
+        EXPECT_EQ(of_tag(one("stick", had)), one("stick", has));
+        EXPECT_EQ(of_tag(one("stick", had), true), "refused");
+        EXPECT_EQ(of_tag(one("stick", has), true), one("stick", has));
+    }
+}
+
 // A pack that is there with a mistake in it takes nothing from anybody: what its entry is on keeps it, in both forms, until the
 // file is right - and nobody can have it anew.
 TEST_F(PackLeaves, WhatIsWrongIsKept) {
