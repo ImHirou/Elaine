@@ -142,7 +142,8 @@ class FeatureRows {
     std::map<std::string, u16> provider_of_name_;
     std::vector<u16> placed_of_;  // ft::kPlacedOf
     std::vector<u16> meals_;      // the features of #can_spawn_from_bone_meal, by their rows
-    // What each placed feature that has been read says (put_same), by its row; and the one that has just been.
+    // What each placed feature that has been read says (put_same), by its row - "": it is the same as none -; and the one that
+    // has just been.
     std::unordered_map<u32, std::string> says_;
     std::string said_;
     bool jars_have_said_ = false;
