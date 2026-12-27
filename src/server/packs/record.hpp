@@ -18,6 +18,7 @@
 #include <cfloat>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,10 +65,30 @@ class Record {
     // StringRepresentable.fromEnum: the place among `names`.
     u32 one_of(std::string_view key, std::span<const std::string_view> names);
     u32 one_of_or(std::string_view key, std::span<const std::string_view> names, u32 otherwise);
-    // Registry.holderByNameCodec: the number of an entry, by its name ("block", "worldgen/biome": Numbers::of).
+    // RegistryCodecs.holder(registry): the number of an entry, by its name ("block", "worldgen/biome": Numbers::of).
     u32 entry(std::string_view key, std::string_view registry);
     u32 entry_or(std::string_view key, std::string_view registry, u32 otherwise);
-    // RegistryCodecs.homogeneousList: "#" and a tag's name, an entry's name, or a list of them. In its order.
+    // RegistryCodecs.holder(registry, codec): **an entry's name, or one that is written out where it stands** - fn(record) for
+    // that, and it has no number: kNone. Which of the two a field takes is in the codec, and a pack has what is its own either
+    // way.
+    template <class F>
+    u32 holder(std::string_view key, std::string_view registry, F&& written_out) {
+        yyjson_val* const its = needed(key);
+        return its ? holder_of({its, tag(key)}, registry, written_out) : Numbers::kNone;
+    }
+    template <class F>
+    u32 holder_or(std::string_view key, std::string_view registry, u32 otherwise, F&& written_out) {
+        return has(key) ? holder(key, registry, written_out) : otherwise;
+    }
+    // SoundEvent.CODEC, which is one of those: a sound of the program's by its number, or - which is how a pack has a sound of
+    // its own - any by the name that a client's resource pack knows it under, and how far it is heard if that is said.
+    struct Sound {
+        u32 number = Numbers::kNone;  // of sound_event; kNone: `name` it is
+        std::string name;
+        std::optional<float> range;
+    };
+    Sound sound(std::string_view key);
+    // RegistryCodecs.holderSet: "#" and a tag's name, an entry's name, or a list of them. In its order.
     std::vector<u32> entries(std::string_view key, std::string_view registry);
     std::vector<u32> entries_or_none(std::string_view key, std::string_view registry);
 
@@ -88,7 +109,8 @@ class Record {
             inside(one.json, one.tag, fn);
         }
     }
-    // The elements of a list as they are, for whatever else they may be; nothing where it is no list.
+    // The elements of a list as they are, for whatever else they may be; nothing where it is no list. (One that is null has no
+    // tag, for there is none for that.)
     struct Both {
         yyjson_val* json;
         nbt::Tag tag;
@@ -103,6 +125,12 @@ class Record {
     static bool is_id(yyjson_val* value, std::string& full);  // false: it is no identifier
     // An entry's number; Numbers::kNone, and it is said: it is none.
     u32 entry_of(yyjson_val* value, std::string_view registry);
+    template <class F>
+    u32 holder_of(const Both& at, std::string_view registry, F&& written_out) {  // (holder, of an element)
+        if (std::string full; is_id(at.json, full)) return entry_of(at.json, registry);
+        inside(at.json, at.tag, written_out);
+        return Numbers::kNone;
+    }
 
   private:
     yyjson_val* field(std::string_view key) const;

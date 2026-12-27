@@ -4296,7 +4296,7 @@ class Game {
     };
     i32 locate_structure(cmd::Invocation& in, std::string_view id, bool tag);
     i32 locate_poi(cmd::Invocation& in, std::string_view id, bool tag, u32 types);
-    i32 locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const u64 (&wanted)[2]);
+    i32 locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const std::vector<u64>& wanted);
     void send_locating();
     i32 answer_locating(const Locating& l);
     void stop_locating();
@@ -6191,6 +6191,11 @@ class Game {
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat
     double random_double() { return static_cast<double>(random() >> 11) * (1.0 / 9007199254740992.0); }  // nextDouble
     u32 random_int(u32 bound) { return static_cast<u32>((random() >> 32) * bound >> 32); }               // nextInt(bound)
+    // Registry.getRandom of one that data packs add to (reg::cow_sound_variant::kRegistry): an entry that there is.
+    u32 random_entry(u32 registry) {
+        const proto::reg::Registry& all = proto::reg::registries[registry];
+        return proto::reg::drawn(all, random_int(proto::reg::to_draw(all)));
+    }
     // Mth.randomBetweenInclusive(random, least, most), which is UniformInt.sample: "nextInt(most - least + 1) + least".
     i32 random_between(i32 least, i32 most) { return static_cast<i32>(random_int(static_cast<u32>(most - least + 1))) + least; }
 

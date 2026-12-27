@@ -2316,9 +2316,7 @@ struct Game::Commands {
     // ---- /locate biome <biome>
     static i32 locate_biome(Invocation& in) {
         const cmd::Value& asked = *in.value("biome");
-        u64 wanted[2];
-        Land::biomes_named(asked, wanted);
-        return in.game.locate_biome(in, asked.text, asked.flag, wanted);
+        return in.game.locate_biome(in, asked.text, asked.flag, Land::biomes_named(asked));
     }
     // ---- /locate poi <poi>
     static i32 locate_poi(Invocation& in) {

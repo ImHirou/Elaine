@@ -573,7 +573,7 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
             const i32 cost = int_of(f.number, ctx);
             std::vector<u16> all;
             if (f.any)
-                for (u32 e = 0; e < reg::enchantment::count(); ++e) all.push_back(static_cast<u16>(e));
+                reg::each(reg::registries[reg::enchantment::kRegistry], [&](u32 e) { all.push_back(static_cast<u16>(e)); });
             proto::Reader enchantable(value_of(w, component::kEnchantable));
             const u32 value = enchantable.remaining() ? enchantable.varint() : 0;
             loot::Chosen chosen[loot::kMostChosen];
@@ -591,7 +591,7 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
                 if (!check || loot::enchantment_supports(e, item)) fit.push_back(e);
             };
             if (f.any)
-                for (u32 e = 0; e < reg::enchantment::count(); ++e) consider(static_cast<u16>(e));
+                reg::each(reg::registries[reg::enchantment::kRegistry], [&](u32 e) { consider(static_cast<u16>(e)); });
             else
                 for (const u16 e : f.ids) consider(e);
             if (fit.empty()) break;  // Util.getRandomSafe: no draw

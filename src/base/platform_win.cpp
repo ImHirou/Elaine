@@ -143,6 +143,10 @@ bool replace_file(const char* from, const char* to) {
     }
 }
 
+// (The journal of NTFS has the names in the order in which they were given; a folder has no handle that can be flushed without
+// the rights of an administrator.)
+bool sync_folder(const char*) { return true; }
+
 void remove_file(const char* path) { DeleteFileW(wide(path).c_str()); }
 
 std::string file_error() {

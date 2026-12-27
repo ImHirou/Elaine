@@ -16,7 +16,7 @@ constexpr u64 kLaySteps = 100, kLaid = 320;  // a file: some microsecond, and wh
 }  // namespace
 
 Resources::Resources(std::vector<Pack> packs, Jars jars, const std::atomic<bool>* give_up, std::array<u64, 3> most)
-    : packs_(std::move(packs)), open_(packs_.size()), may_(give_up, most) {
+    : packs_(std::move(packs)), open_(packs_.size()), in_part_(packs_.size()), may_(give_up, most) {
     const auto own = std::find_if(packs_.begin(), packs_.end(), [](const Pack& p) { return p.id == kVanilla; });
     if (own != packs_.end()) own_ = static_cast<i32>(own - packs_.begin());
     for (u32 p = 0; p < packs_.size() && !may_.over(); ++p) {
@@ -58,6 +58,7 @@ void Resources::push(u32 number) {
         files->open_folder(pack.path);
     } else if (!files->open_archive(pack.path, may_, why)) {
         LOG_ERROR("Failed to open pack %s: %s", pack.path.c_str(), why.c_str());
+        in_part_[number] = true;
         return;
     }
 
@@ -79,7 +80,7 @@ void Resources::push(u32 number) {
         const std::string under = i == 0 ? "data/" : pack.overlays[i - 1] + "/data/";
         std::vector<PackFile> listed;
         files->list(under, may_, listed, why);
-        if (!why.empty()) LOG_ERROR("%s: %s", pack.id.c_str(), why.c_str());
+        if (!why.empty()) LOG_ERROR("%s: %s", pack.id.c_str(), why.c_str()), in_part_[number] = true;
         why.clear();
         for (PackFile& f : listed) {
             // (What a file is in the end: its name twice more, a node of two maps, a stack of one.)
@@ -111,6 +112,13 @@ void Resources::push(u32 number) {
     open_[number] = std::move(files);
 }
 
+std::vector<Pack> Resources::in_part() const {
+    std::vector<Pack> out;
+    for (usize p = 0; p < packs_.size(); ++p)
+        if (in_part_[p]) out.push_back(packs_[p]);
+    return out;
+}
+
 std::span<const Resources::Resource> Resources::stack(std::string_view space, std::string_view path) const {
     const auto at = files_.find({std::string(path), std::string(space)});
     return at == files_.end() ? std::span<const Resource>() : std::span<const Resource>(at->second);
@@ -118,19 +126,16 @@ std::span<const Resources::Resource> Resources::stack(std::string_view space, st
 
 bool Resources::leave_out(std::string_view space, std::string_view path) {
     const auto at = files_.find({std::string(path), std::string(space)});
-    if (at == files_.end() || own(at->second.back())) return false;
+    if (at == files_.end() || at->second.empty() || own(at->second.back())) return false;
     at->second.pop_back();
-    if (at->second.empty()) files_.erase(at);
     return true;
 }
 
 bool Resources::leave_out(std::string_view folder) {
     const std::string under = std::string(folder) + "/";
     usize left_out = 0;
-    for (auto at = files_.lower_bound(Key{under, {}}); at != files_.end() && at->first.path.starts_with(under);) {
+    for (auto at = files_.lower_bound(Key{under, {}}); at != files_.end() && at->first.path.starts_with(under); ++at)
         left_out += std::erase_if(at->second, [&](const Resource& r) { return !own(r); });
-        at = at->second.empty() ? files_.erase(at) : std::next(at);
-    }
     return left_out != 0;
 }
 

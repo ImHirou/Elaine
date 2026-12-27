@@ -138,6 +138,16 @@ u32 Record::entry_or(std::string_view key, std::string_view registry, u32 otherw
     return has(key) ? entry(key, registry) : otherwise;
 }
 
+Record::Sound Record::sound(std::string_view key) {
+    Sound out;
+    out.number = holder(key, "sound_event", [&](Record& its) {
+        out.name = its.id("sound_id");
+        yyjson_val* const range = its.json("range");  // (lenientOptionalFieldOf: what is no number is none)
+        if (yyjson_is_num(range)) out.range = static_cast<float>(yyjson_get_num(range));
+    });
+    return out;
+}
+
 std::vector<u32> Record::entries(std::string_view key, std::string_view registry) {
     std::vector<u32> out;
     yyjson_val* const v = needed(key);
@@ -177,9 +187,10 @@ std::vector<Record::Both> Record::elements(std::string_view key) {
     std::vector<nbt::Tag> tags;
     if (const nbt::Tag list = tag(key))
         for (const nbt::Tag one : list.elements()) tags.push_back(one);
-    usize i, n;
+    usize i, n, at = 0;
     yyjson_val* one;
-    yyjson_arr_foreach(v, i, n, one) out.push_back({one, i < tags.size() ? tags[i] : nbt::Tag{}});
+    // (A null is in no tag's list: to_tag passes over it, and so does this.)
+    yyjson_arr_foreach(v, i, n, one) out.push_back({one, yyjson_is_null(one) || at >= tags.size() ? nbt::Tag{} : tags[at++]});
     return out;
 }
 

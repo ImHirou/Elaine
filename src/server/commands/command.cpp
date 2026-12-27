@@ -967,9 +967,8 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         }
         case Type::kDamageType: {  // ResourceArgument.parse over minecraft:damage_type
             if (!read_identifier(r, out.text, err)) return false;
-            u32 id = 0;
-            while (id < damage::kCount && damage::kTypes[id].name != out.text) ++id;
-            if (id == damage::kCount) {
+            const u32 id = proto::reg::find(proto::reg::registries[proto::reg::damage_type::kRegistry], out.text);
+            if (id == proto::reg::kGone) {
                 err = error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg("minecraft:damage_type"));
                 return false;
             }
@@ -988,14 +987,13 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             break;
         }
         case Type::kEnchantment: {  // ResourceArgument.parse over minecraft:enchantment
-            namespace enchantment = proto::reg::enchantment;
             if (!read_identifier(r, out.text, err)) return false;
-            const auto at = std::find(std::begin(enchantment::kNames), std::end(enchantment::kNames), out.text);
-            if (at == std::end(enchantment::kNames)) {
+            const u32 id = proto::reg::find(proto::reg::registries[proto::reg::enchantment::kRegistry], out.text);
+            if (id == proto::reg::kGone) {
                 err = error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg("minecraft:enchantment"));
                 return false;
             }
-            out.integer = static_cast<i32>(at - std::begin(enchantment::kNames));
+            out.integer = static_cast<i32>(id);
             break;
         }
         case Type::kIntRange: ok = parse_int_range(line, r.at, out.range, err); break;
@@ -1558,6 +1556,12 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             if (suggests_resource(typed, id)) offer(start, id);
         });
     };
+    const auto entries_of = [&](u32 registry) {  // SharedSuggestionProvider.suggestRegistryElements: those that can be had
+        const proto::reg::Registry& all = proto::reg::registries[registry];
+        proto::reg::each(all, [&](u32 number) {
+            if (suggests_resource(typed, all.names[number])) offer(start, all.names[number]);
+        });
+    };
     std::vector<std::string> asked;
     for (const u32 c : nodes_[parent].children) {
         const Node& n = nodes_[c];
@@ -1615,14 +1619,12 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             for (const entity::attr::Info& info : entity::attr::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
         } else if (n.type == Type::kDamageType) {
-            for (const damage::Type& kind : damage::kTypes)
-                if (suggests_resource(typed, kind.name)) offer(start, kind.name);
+            entries_of(proto::reg::damage_type::kRegistry);
         } else if (n.type == Type::kMobEffect) {
             for (const proto::gen::effect::Info& info : proto::gen::effect::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
         } else if (n.type == Type::kEnchantment) {
-            for (const std::string_view name : proto::reg::enchantment::names())
-                if (!name.empty() && suggests_resource(typed, name)) offer(start, name);
+            entries_of(proto::reg::enchantment::kRegistry);
         } else if (n.type == Type::kObjective || n.type == Type::kTriggerObjective || n.type == Type::kTeam) {
             // ...suggest(Collection<String>): getObjectiveNames, getAllTeams (of the teams a client knows by itself, and does not
             // ask)
@@ -1636,8 +1638,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 each_tag("minecraft:worldgen/biome", [&](std::string_view tag) {
                     if (suggests_resource(typed.substr(typed.empty() ? 0 : 1), tag)) offer(start, "#" + std::string(tag));
                 });
-            for (const std::string_view name : proto::reg::worldgen_biome::names())
-                if (!name.empty() && suggests_resource(typed, name)) offer(start, name);
+            entries_of(proto::reg::worldgen_biome::kRegistry);
         } else if (n.type == Type::kTemplateRotation || n.type == Type::kTemplateMirror) {
             for (const std::string_view name : n.type == Type::kTemplateRotation
                                                    ? std::span<const std::string_view>(kTemplateRotations)

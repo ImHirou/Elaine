@@ -33,16 +33,18 @@ namespace packs {
 
 // Which packs there are and which of them are on, by what the world was kept with - its world.json, or the level.dat of one that
 // is to be imported -, or, where there is no world yet, by `initial-enabled-packs` and `initial-disabled-packs`; and all that
-// those hold. Written into `world.packs` and `world.kept.packs`. Nothing else of the world is read, and it is not locked yet.
-// False, with `err`: one of those files is there and cannot be read. The server does not start: without what it says every pack
-// that was switched off would be on again.
+// those hold. Written into `world.packs` and `world.kept.packs`. Nothing else of the world is read; it is held already
+// (hold_world). False, with `err`: one of those files is there and cannot be read - without what it says every pack that was
+// switched off would be on again -, or a pack that is there cannot be, and has what a world does not go on without: the server
+// does not start.
 bool find_packs(const Settings& s, WorldInfo& world, std::string& err);
 
 // WorldLoader.load, but for what is there already: gives numbers to what the packs add to a registry (`world.kept.numbers`;
 // Once::numbered says that some are new), reads what is read once (`world.once`) and what a `/reload` reads
 // (`world.packs.library`), by the readers of server/packs/kinds.hpp, and lets go of `world.packs.resources`. The world is not
 // opened yet. What is wrong is left out and the log says so - vanilla does not start then -, and so is a pack that is more than
-// is read of any. But of what a world is made of nothing may be wrong: false, with `err`, and the server does not start.
+// is read of any. But of what a world is made of nothing may be wrong, and no such pack may have something of it: false, with
+// `err`, and the server does not start. An entry of a registry that is left out keeps its number, and what has it keeps it.
 // `commands`: Game::fill_commands. On a thread that has a store for stacks.
 bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string& err);
 

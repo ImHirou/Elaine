@@ -90,9 +90,10 @@ int main(int argc, char** argv) {
     s.spare_seats = static_cast<u32>(std::ranges::count_if(ops, [](const server::Op& op) { return op.bypasses_player_limit; }));
 
     // WorldLoader.load (server/packs/start.hpp): which data packs are on is the world's to say, and what a world is made of may
-    // be a pack's - so all they hold comes ahead of the world.
+    // be a pack's - so all they hold comes ahead of the world, which is this server's own from the first look at it.
     server::WorldInfo world;
-    if (!server::packs::find_packs(s, world, err) || !server::packs::read_packs(world, &server::Game::fill_commands, err)) {
+    if (!server::hold_world(s, world, err) || !server::packs::find_packs(s, world, err) ||
+        !server::packs::read_packs(world, &server::Game::fill_commands, err)) {
         LOG_ERROR("%s", err.c_str());
         return 1;
     }

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/packs/reading.hpp"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/log.hpp"
+#include "proto/gen/current.hpp"
 
 namespace server::packs {
 
@@ -40,6 +42,22 @@ bool Reading::read(const Resources::Resource& file, Buffers& b, std::string& why
     if (b.doc.parse({b.tag.data, b.tag.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) return true;
     why = "it is too deep";
     return false;
+}
+
+std::shared_ptr<const proto::Tags> tags_as_they_are() {
+    namespace reg = proto::reg;
+    const std::span<const reg::Registry> registries(reg::registries, reg::kRegistries);
+    if (LIKELY(std::ranges::all_of(registries, [](const reg::Registry& r) { return !r.absent; }))) return nullptr;
+    std::vector<proto::Tags::Registry> all = proto::Tags::of_the_jar().all();
+    for (proto::Tags::Registry& of : all) {
+        const reg::Registry* const r = reg::registry_named(of.key);
+        if (!r || !r->absent) continue;
+        std::erase_if(of.tags, [&](const proto::Tags::Tag& t) {
+            return !std::ranges::all_of(t.members, [&](u32 n) { return reg::carried(*r, n); });
+        });
+        for (proto::Tags::Tag& t : of.tags) std::erase_if(t.members, [&](u32 n) { return !reg::has(*r, n); });
+    }
+    return std::make_shared<const proto::Tags>(std::move(all));
 }
 
 }  // namespace server::packs

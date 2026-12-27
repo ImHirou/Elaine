@@ -46,8 +46,9 @@ struct Out {
     base::ByteBuf& b;
     Known known = Known::kNothing;  // ...of what is being read
     Numbers numbers = Numbers::kOurs;
-    // (kFromFile) What has just been read names something that is there no more. It is read to its end, is nothing, and may have
-    // left some bytes here: whoever reads several goes on without it.
+    // What has just been read names something that is there no more: of a pack that has gone, in a file; one of the jar's that a
+    // filter has taken, from a client, which is told of it all the same. It is read to its end, is nothing, and may have left
+    // some bytes here: whoever reads several goes on without it.
     bool gone = false;
     void u8v(u8 v) {
         *b.reserve(1) = v;
@@ -150,18 +151,20 @@ Verdict t_registry_id(Reader& in, Out& out, u32 size) {
 }
 
 // ...and an entry of a registry that a data pack may add to: `number` as it is to be written, `ahead` more than that. (A holder's
-// is one more.) Of a file what a pack held and is gone is nothing (Out::gone); what never was anything is no file of this world.
+// is one more.) One that is there no more is nothing (Out::gone); what is no number of any is malformed.
 Verdict t_entry(u32 number, Out& out, u32 registry, u32 ahead = 0) {
     const reg::Registry& r = reg::registries[registry];
     u32 its = number;
-    if (LIKELY(out.numbers == Numbers::kOurs)) {
-        if (UNLIKELY(!reg::has(r, number))) return Verdict::kMalformed;
-    } else if (out.numbers == Numbers::kToFile) {
+    if (UNLIKELY(out.numbers == Numbers::kToFile)) {
         its = reg::to_file(r, number);
-    } else if (its = reg::from_file(r, number); UNLIKELY(its == reg::kGone)) {
-        if (!reg::in_a_file(r, number)) return Verdict::kMalformed;
-        out.gone = true;
-        return Verdict::kOk;
+    } else {
+        const bool of_file = out.numbers == Numbers::kFromFile;
+        if (UNLIKELY(of_file)) its = reg::from_file(r, number);
+        if (UNLIKELY(!reg::carried(r, its))) {
+            if (number >= (of_file ? reg::kMostNumbers : r.count)) return Verdict::kMalformed;
+            out.gone = true;
+            return Verdict::kOk;
+        }
     }
     out.varint(its + ahead);
     return Verdict::kOk;
@@ -183,7 +186,7 @@ Verdict t_holder_reference(Reader& in, Out& out, u32 registry) {
 
 // What stands from `behind` on is less than the count at `at` says, for some of it was gone: it is `n`.
 void count_again(Out& out, u32 at, u32 behind, u32 n) {
-    u8 count[proto::kVarIntMaxBytes];
+    u8 count[16];  // (put_varint stores eight bytes, whatever the number's length)
     const u32 len = static_cast<u32>(proto::put_varint(count, n) - count);
     std::memmove(out.b.data + at + len, out.b.data + behind, out.b.len - behind);
     std::memcpy(out.b.data + at, count, len);
@@ -317,10 +320,12 @@ Verdict t_enchantments(Reader& in, Out& out) {
         const u32 number = in.varint();
         const i32 lv = vint(in);
         if (!in.ok || lv < 1 || lv > 255) return Verdict::kMalformed;
-        const u32 id = out.numbers != Numbers::kFromFile ? number : reg::from_file(all, number);
-        // (UnboundedMapCodec keeps the entries that could be read: a stack loses the one it does not know, and has the rest.)
-        if (UNLIKELY(id == reg::kGone) && reg::in_a_file(all, number)) continue;
-        if (!reg::has(all, id)) return Verdict::kMalformed;
+        const bool of_file = out.numbers == Numbers::kFromFile;
+        if (number >= (of_file ? reg::kMostNumbers : all.count)) return Verdict::kMalformed;
+        const u32 id = of_file ? reg::from_file(all, number) : number;
+        // (BaseMapCodec keeps the entries that could be read: a stack loses the one that is there no more, and has the rest. In a
+        // stack of our own one of the jar's that a filter has taken may stand - a constant names it -, and is written as it is.)
+        if (UNLIKELY(!reg::carried(all, id)) && out.numbers != Numbers::kToFile) continue;
         level[id] = static_cast<u8>(lv);
     }
     out.varint(static_cast<u32>(std::count_if(level.begin(), level.end(), [](u8 l) { return l != 0; })));
@@ -483,7 +488,8 @@ Verdict t_holders(Reader& in, Out& out, std::string_view key, u32 size, One&& on
         if (!in.ok || !proto::parse_identifier(s, id)) return Verdict::kMalformed;
         std::string full(id.size(), '\0');
         id.put(reinterpret_cast<u8*>(full.data()));
-        if (!registry_has_tag(key, full)) {
+        // (What a stack of ours names it keeps: a `/reload` may have taken the tag away since.)
+        if (out.known != Known::kAll && !registry_has_tag(key, full)) {
             out.gone = out.numbers == Numbers::kFromFile;
             return out.gone ? Verdict::kOk : Verdict::kMalformed;
         }
@@ -506,7 +512,7 @@ Verdict t_holders(Reader& in, Out& out, std::string_view key, u32 size, One&& on
 // ...of a registry that a data pack may add to, and of one of the program's own.
 Verdict t_holder_set(Reader& in, Out& out, u32 registry) {
     const reg::Registry& r = reg::registries[registry];
-    return t_holders(in, out, r.key, r.count, [&] { return t_registry_entry(in, out, registry); });
+    return t_holders(in, out, r.key, std::max(r.count, r.kept), [&] { return t_registry_entry(in, out, registry); });
 }
 Verdict t_holder_set(Reader& in, Out& out, std::string_view key, u32 size) {
     return t_holders(in, out, key, size, [&] { return t_registry_id(in, out, size); });
@@ -1336,7 +1342,7 @@ Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Kno
     Reader in(value);
     Out to{out, known};
     const Verdict v = transcode(type, in, to);
-    return v == Verdict::kOk && !in.ok ? Verdict::kMalformed : v;
+    return v == Verdict::kOk && (!in.ok || to.gone) ? Verdict::kMalformed : v;
 }
 
 void value_to_file(u32 type, std::span<const u8> value, base::ByteBuf& out) {

@@ -21,6 +21,7 @@
 #include "server/packs/templates.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
+#include "server/tests/registry.hpp"
 #include "world/region.hpp"
 
 using namespace server;
@@ -675,6 +676,96 @@ TEST_F(Packs, APackThatIsTooMuchIsRefusedAndTheOthersAreRead) {
     const std::shared_ptr<const Library> l = read_library(&rest, {}, 1, broken);
     ASSERT_NE(l, nullptr);
     EXPECT_EQ(lines(l, "x:f"), (Strings{"say a"}));
+}
+
+// A pack that is there and is left out whole - it is more than is read of any, or cannot be read at all - may be more than the
+// world can do without: what a world is made of, and what it has given a number to. The server does not start then. One that
+// somebody has taken out is gone, as in vanilla.
+TEST_F(Packs, AWorldDoesNotGoOnWithoutWhatIsThereAndCannotBeRead) {
+    Settings s;
+    s.level_name = dir.path;
+    std::string err;
+    const auto world_of = [&](const std::string& enabled, const std::string& registries = "{}") {
+        std::ofstream(dir.path + "/world.json") << "{\"data_packs\":{\"enabled\":[\"vanilla\"" << enabled
+                                                << "],\"disabled\":[]},\"registries\":" << registries << "}";
+    };
+    const auto starts = [&] {
+        WorldInfo world;
+        err.clear();
+        return find_packs(s, world, err) && read_packs(world, nullptr, err);
+    };
+    const std::string biome = "p/data/x/worldgen/biome/marsh.json", sharp = "p/data/x/enchantment/sharp.json",
+                      in_overlay = "p/later/data/x/dimension/moon.json";
+    const auto gone = [&](const std::string& path) { fs::remove(place.folder + "/" + path); };
+
+    // More than is read: sixteen mebibytes of one table are all that is kept of any.
+    put("p/pack.mcmeta", kMeta);
+    put("p/data/x/loot_table/large.json", std::string(PackFiles::kMostFile, ' '));
+    world_of(",\"file/p\"");
+    EXPECT_TRUE(starts()) << err;
+    put(biome, "{}");
+    EXPECT_FALSE(starts());
+    EXPECT_NE(err.find("data/x/worldgen/biome/marsh.json"), std::string::npos) << err;
+    EXPECT_NE(err.find("copy the world first"), std::string::npos) << err;
+    s.safe_mode = true;
+    EXPECT_TRUE(starts()) << err;
+    s.safe_mode = false;
+    gone(biome);
+    put(in_overlay, "{}");
+    EXPECT_FALSE(starts());
+    EXPECT_NE(err.find("later/data/x/dimension/moon.json"), std::string::npos) << err;
+    gone(in_overlay);
+    put(sharp, "{}");
+    EXPECT_TRUE(starts()) << err;  // (it is nothing to this world)
+    world_of(",\"file/p\"", "{\"minecraft:enchantment\":{\"jar\":" + std::to_string(proto::reg::enchantment::kCount) +
+                                ",\"names\":[\"x:sharp\"]}}");
+    EXPECT_FALSE(starts());
+    EXPECT_NE(err.find("x:sharp"), std::string::npos) << err;
+    gone("p/data/x/loot_table/large.json");
+    EXPECT_TRUE(starts()) << err;
+
+    // No pack.mcmeta that can be read: by the names of its files it is looked through all the same.
+    put("p/pack.mcmeta", "{");
+    EXPECT_FALSE(starts());
+    EXPECT_NE(err.find("x:sharp"), std::string::npos) << err;
+    gone(sharp);
+    put("p/data/x/function/f.mcfunction", "say hi");
+    EXPECT_TRUE(starts()) << err;
+    fs::remove_all(place.folder + "/p");
+    EXPECT_TRUE(starts()) << err;
+
+    // An archive that is none: nobody can say what it holds. One that the world never had on is left out, as in vanilla.
+    put("a.zip", "no archive");
+    EXPECT_TRUE(starts()) << err;
+    world_of(",\"file/a.zip\"");
+    EXPECT_FALSE(starts());
+    EXPECT_NE(err.find("cannot be told"), std::string::npos) << err;
+    fs::remove(place.folder + "/a.zip");
+    EXPECT_TRUE(starts()) << err;
+}
+
+// What is read once and is wrong is left out as the server starts, with all that names it - and has its number, for what the
+// world has of it stays.
+TEST_F(Packs, WhatIsWrongOfWhatIsReadOnceIsThereAndIsNothing) {
+    namespace reg = proto::reg;
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/test_environment/good.json", "{\"type\":\"weather\",\"weather\":\"rain\"}");
+    put("a/data/x/test_environment/wrong.json", "{\"type\":\"weather\",\"weather\":\"frogs\"}");
+    put("a/data/x/test_environment/names_it.json", "{\"type\":\"all_of\",\"definitions\":[\"x:wrong\"]}");
+    Settings s;
+    s.level_name = dir.path;
+    std::string err;
+    WorldInfo world;
+    const std::vector<TestInstance> before(all_tests().begin(), all_tests().end());
+    ASSERT_TRUE(find_packs(s, world, err) && read_packs(world, nullptr, err)) << err;
+    set_tests(before);  // (which are the program's)
+    const reg::Registry& all = reg::registries[reg::test_environment::kRegistry];
+    EXPECT_EQ(all.count, all.jar + 3);
+    EXPECT_NE(reg::find(all, "x:good"), reg::kGone);
+    for (const char* wrong : {"x:wrong", "x:names_it"}) {
+        EXPECT_EQ(reg::find(all, wrong), reg::kGone) << wrong;
+        EXPECT_NE(reg::find_carried(all, wrong), reg::kGone) << wrong;
+    }
 }
 
 // A pack of a person's size is a small part of what there is: five thousand functions of twenty lines, tags of thousands.

@@ -36,6 +36,7 @@
 #include <cmath>
 #include <iterator>
 
+#include "base/few.hpp"
 #include "item/codec.hpp"
 #include "item/components.hpp"
 #include "item/recipes.hpp"
@@ -83,11 +84,11 @@ void set_varint(ItemStack& s, u32 type, u32 v) {
     set_component(s, type, {value, static_cast<usize>(put_varint(value, v) - value)});
 }
 
-// ItemEnchantments, as a component's value holds it: (enchantment, level) by enchantment.
+// ItemEnchantments, as a component's value holds it: (enchantment, level) by enchantment - every one there is, at the most.
 struct Enchantments {
-    static constexpr u32 kMost = 64;  // (a map of every enchantment there is, at most)
-    u16 id[kMost];
-    u8 level[kMost];
+    const u32 most = proto::reg::enchantment::count();
+    base::Few<u16, 64> id{most};
+    base::Few<u8, 64> level{most};
     u32 n = 0;
 
     explicit Enchantments(std::span<const u8> value) {
@@ -95,7 +96,7 @@ struct Enchantments {
         const u8* const end = p + value.size();
         u32 count = 0;
         p += get_varint_slow(p, end, count);
-        for (u32 i = 0; i < count && n < kMost; ++i) {
+        for (u32 i = 0; i < count && n < most; ++i) {
             u32 e = 0, lv = 0;
             p += get_varint_slow(p, end, e);
             p += get_varint_slow(p, end, lv);
@@ -114,13 +115,14 @@ struct Enchantments {
         const bool there = at < n && id[at] == e;
         if (lv <= 0) {
             if (!there) return;
-            std::copy(id + at + 1, id + n, id + at), std::copy(level + at + 1, level + n, level + at);
+            std::copy(&id[at] + 1, &id[0] + n, &id[at]), std::copy(&level[at] + 1, &level[0] + n, &level[at]);
             --n;
             return;
         }
         if (!there) {
-            if (n == kMost) return;
-            std::copy_backward(id + at, id + n, id + n + 1), std::copy_backward(level + at, level + n, level + n + 1);
+            if (n == most) return;
+            std::copy_backward(&id[0] + at, &id[0] + n, &id[0] + n + 1);
+            std::copy_backward(&level[0] + at, &level[0] + n, &level[0] + n + 1);
             ++n;
             id[at] = static_cast<u16>(e);
         }
@@ -139,10 +141,11 @@ void update_enchantments(ItemStack& s, Change&& change) {
     if (found.state != item::Patches::State::kSet) return;
     Enchantments all(found.value);
     change(all);
-    u8 value[8 + Enchantments::kMost * 4 + 16];
-    u8* p = put_varint(value, all.n);
+    base::Few<u8, 64 * 5 + 24> value(usize{all.n} * 5 +
+                                     24);  // (a number of three bytes, a level of two; put_varint stores eight)
+    u8* p = put_varint(value.data(), all.n);
     for (u32 i = 0; i < all.n; ++i) p = put_varint(put_varint(p, all.id[i]), all.level[i]);
-    set_component(s, type, {value, static_cast<usize>(p - value)});
+    set_component(s, type, {value.data(), static_cast<usize>(p - value.data())});
 }
 // ItemStack.enchant: ItemEnchantments.Mutable.upgrade - the higher of the level it has and this one.
 void enchant(ItemStack& s, u32 enchantment, i32 level) {
@@ -438,10 +441,10 @@ struct Run {
                 case rows::func::kEnchantRandomly: {  // EnchantRandomlyFunction
                     const rows::List& options = rows::kLists[f.a];
                     const bool book = d.item == gen::item::kBook;
-                    const bool check = !book && f.add;  // "shouldCheckCompatibility": Enchantment.canEnchant
-                    u16 fits[Enchantments::kMost];
+                    const bool check = !book && f.add;          // "shouldCheckCompatibility": Enchantment.canEnchant
+                    u16 fits[proto::reg::enchantment::kCount];  // (the options are a row's of the jar's)
                     u32 many = 0;
-                    for (u32 k = 0; k < options.n && many < Enchantments::kMost; ++k) {
+                    for (u32 k = 0; k < options.n && many < std::size(fits); ++k) {
                         const u16 e = rows::kRefs[options.first + k];
                         if (!check || (d.item != 0 && in_set(rows::kEnchantments[e].supported, d.item))) fits[many++] = e;
                     }

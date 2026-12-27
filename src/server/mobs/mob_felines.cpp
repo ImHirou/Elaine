@@ -246,7 +246,7 @@ struct ClassCode<Feline> {
         const bool bright = static_cast<double>(g.moon_brightness()) >= cats::kBrightMoon;
         const cats::Kinds& of = cats::kKinds[in_black_place(g, at)][bright];
         g.set_variant(row, of.ids[g.random_int(of.count)]);
-        g.set_sound_variant(row, g.random_int(static_cast<u32>(std::size(cats::kSounds))));
+        g.set_sound_variant(row, g.random_entry(reg::cat_sound_variant::kRegistry));
     }
     // StructureCheck: "structureManager().getStructureWithPieceAt(pos, requiredStructures).isValid()"
     static bool in_black_place(const Game& g, BlockPos at) {

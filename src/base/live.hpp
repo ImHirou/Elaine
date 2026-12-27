@@ -9,7 +9,8 @@
 //
 // **They are changed at two moments**: as the server starts, before there is another thread, and at a `/reload`, while every game
 // and every worker stands. Whoever reads one at any other time needs no lock and asks nobody. And they
-// are changed by nobody but LiveTables: all of them lie in pages of their own, which cannot be written while it does not write.
+// are changed by nobody but LiveTables. (They lie side by side, in a section of their own. Nothing keeps another from writing
+// there yet; tools/ci/checks.sh sees who does.)
 #pragma once
 
 #include <array>

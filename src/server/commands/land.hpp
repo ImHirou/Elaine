@@ -51,7 +51,8 @@ struct Game::Land {
     static bool chunks_there(Game& g, i32 x0, i32 z0, i32 x1, i32 z1);
     static void open_chunks(Game& g, i32 x0, i32 z0, i32 x1, i32 z1);
     // The biomes that an argument of the type biome_or_tag names, a bit each.
-    static void biomes_named(const cmd::Value& v, u64 (&out)[2]);
+    // (A bit for each biome there is, those of data packs among them.)
+    static std::vector<u64> biomes_named(const cmd::Value& v);
     // BlockPredicateArgument's predicate, asked of a block of that game's: the block, and - if a tag was given - a block entity
     // that saves as at least that (NbtUtils.compareNbt).
     static bool matches(Game& g, const cmd::BlockArg& filter, proto::BlockPos at, world::BlockState state);
