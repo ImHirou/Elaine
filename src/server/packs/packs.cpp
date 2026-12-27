@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "base/log.hpp"
+#include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/identifier.hpp"
 #include "proto/tags.hpp"
@@ -25,10 +26,24 @@ std::vector<u32> held_by(const packs::Library& library, std::string_view tag) {
     return t ? t->functions : std::vector<u32>();
 }
 
-// A line that asks for packs, or for what they hold: it is nothing until they are read.
+// A line that asks for packs, or names something they hold - a function, a table, a predicate, a modifier, a number, a structure,
+// a test -, wherever in it that stands: it is nothing until they are read. In vanilla no line is, whoever typed it and whatever
+// it says: `/reload` stands still until they are there ("this.managedBlock(result::isDone)", MinecraftServer.reloadResources),
+// and what players send and what is typed on the console is read between two ticks.
 bool about_packs(std::string_view line) {
-    const std::string_view word = line.substr(0, line.find(' '));
-    return word == "reload" || word == "datapack" || word == "function" || word == "schedule";
+    const auto has = [&](std::string_view what) { return line.find(what) != std::string_view::npos; };
+    std::string_view word = line.substr(0, line.find(' '));
+    if (word == "execute") {  // ("execute ... run <command>": the last, for what is said may have the word in it as well)
+        if (has(" function ") || has(" predicate ")) return true;
+        if (const usize run = line.rfind(" run "); run != std::string_view::npos) {
+            line.remove_prefix(run + 5);
+            word = line.substr(0, line.find(' '));
+        }
+    }
+    constexpr std::string_view kTheirs[] = {"reload", "datapack", "function", "schedule", "loot",
+                                            "recipe", "place",    "compute",  "test",     "debug"};
+    return std::find(std::begin(kTheirs), std::end(kTheirs), word) != std::end(kTheirs) || has("predicate=") ||
+           (word == "item" && (has(" modify ") || has(" from "))) || (word == "data" && has(" compute "));
 }
 
 // Whoever types: a player, or the console - which is neither a command block nor what runs the functions of a pack.
@@ -47,11 +62,16 @@ void Game::Packs::begin(Game& g) {
     p.repository = g.info_.packs.repository ? g.info_.packs.repository : std::make_shared<const packs::Repository>();
     if (g.info_.packs.library) g.library_ = g.info_.packs.library;
     finds(g);
+    g.frame_recipes();
     took(g);
 }
 
-// Whoever asks for a tag by its name - a predicate, a component, an argument - knows no game: it finds them as this thread's.
-void Game::Packs::finds(const Game& g) { proto::t_tags = g.library_->tags.get(); }
+// Whoever asks for a tag by its name - a predicate, a component, an argument - knows no game, nor does what crafts and cooks:
+// they find them as this thread's.
+void Game::Packs::finds(const Game& g) {
+    proto::t_tags = g.library_->tags.get();
+    item::use_recipes(g.library_->recipes.get());
+}
 
 // ServerFunctionManager.replaceLibrary: "postReload(library)".
 void Game::Packs::took(Game& g) {
@@ -70,8 +90,9 @@ void Game::Packs::hear(Game& g, const PackWord& word) {
     if (word.repository) p.repository = word.repository;
     if (word.library) {
         p.telling |= word.library->parts != g.library_->parts;
-        g.library_ = word.library;
+        const std::shared_ptr<const packs::Library> was = std::exchange(g.library_, word.library);
         finds(g);
+        g.follow_recipes(was->recipes);
         g.packs_changed();
         const PackTaken taken{word.library->version};
         g.box_.send_as(kHub, MailKind::kPacks, taken);
@@ -207,6 +228,10 @@ bool Game::Packs::waits(Game& g, const cmd::Source& source, std::string_view lin
         return true;
     };
     if (LIKELY(p.asked.empty() && p.lines.empty())) return reads();
+    // What comes by RCON is a task (DedicatedServer.runCommand: "executeBlocking"), and those vanilla does while it stands still
+    // for a reload (BlockableEventLoop.managedBlock: "if (!this.pollTask()) this.waitForTasks()"): with the packs there were. Of
+    // the connection that has asked for one there is nothing: it has one line at a time.
+    if (source.told == cmd::Source::kRemote) return reads();
     if (line.substr(0, line.find(' ')) == "stop") return false;
     const auto mine = [&](const auto& one) { return same_source(one.source, source); };
     u64 until = kNever;

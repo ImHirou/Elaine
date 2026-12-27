@@ -507,6 +507,7 @@ add_library(core STATIC
   src/item/stack.cpp
   src/item/using.cpp
   src/item/recipes.cpp
+  src/item/recipe_tables.cpp
   src/item/tool.cpp
   src/item/food.cpp
   src/item/equippable.cpp
@@ -569,6 +570,7 @@ add_library(core STATIC
   src/server/remote_console.cpp
   src/server/access.cpp
   src/server/names.cpp
+  src/server/profile.cpp
   src/server/profiles.cpp
   src/server/commands/access.cpp
   src/server/hub.cpp

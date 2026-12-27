@@ -150,12 +150,12 @@ TEST(Nautiluses, WhatItsFoodIsWorth) {
           Case{it::kPufferfish, 1, true}, Case{it::kTropicalFish, 1, true}, Case{it::kCodBucket, 2, false},
           Case{it::kSalmonBucket, 2, false}, Case{it::kTropicalFishBucket, 1, false}, Case{it::kPufferfishBucket, 1, false}}) {
         const item::ItemStack stack(c.item, 1);
-        u32 nutrition = 77;
+        i32 nutrition = 77;
         EXPECT_TRUE(item::food_of(stack, nutrition)) << c.item;
-        EXPECT_EQ(nutrition, c.nutrition) << c.item;
+        EXPECT_EQ(nutrition, i32(c.nutrition)) << c.item;
         EXPECT_EQ(item::edible_of(stack).consumed(), c.consumed) << c.item;
     }
-    u32 nutrition = 77;
+    i32 nutrition = 77;
     // No food: what has none (an axolotl in its bucket, a potion, which is drunk), and what a stack says it has not.
     for (const u32 item : {it::kStone, it::kAxolotlBucket, it::kWaterBucket, it::kPotion, it::kMilkBucket})
         EXPECT_FALSE(item::food_of(item::ItemStack(item, 1), nutrition)) << item;
@@ -167,7 +167,7 @@ TEST(Nautiluses, WhatItsFoodIsWorth) {
         ASSERT_EQ(none.build(id), item::Verdict::kOk);
         EXPECT_FALSE(item::food_of(item::ItemStack(item, 1, id), nutrition)) << item;
     }
-    EXPECT_EQ(nutrition, 77u);
+    EXPECT_EQ(nutrition, 77);
 }
 
 // initFightActivity: "ActivityData.create(Activity.FIGHT, .., ImmutableSet.of(Pair.of(ATTACK_TARGET, VALUE_PRESENT),

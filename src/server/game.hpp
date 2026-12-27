@@ -116,6 +116,7 @@ struct Bases;
 }  // namespace pickup
 struct KeptLine;  // (server/commands/kept_lines.hpp)
 struct LineSelector;
+struct ProfilingState;  // server/commands/perf.hpp
 
 // StringUtil.isAllowedChatCharacter for every character of a line: no control characters, no
 // section sign (server/chat.cpp).
@@ -260,6 +261,7 @@ class Game {
     std::unique_ptr<Run> run_;
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     struct Packs;       // the data packs, what runs by itself of them, /datapack, /reload, /schedule (server/packs/packs.hpp)
+    struct Profiling;   // `/perf`, `/debug start`, and what the loop is timed by for them (server/commands/perf.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -3561,6 +3563,12 @@ class Game {
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
     BookFrames book_frames_;        // what several players are told of their books, made once
+    // The library has other recipes than `was`: whatever this game has of their numbers - its players' books, what made the
+    // result that lies in a menu - goes along, and what is told of them is made anew. ...and of one who comes from a game that
+    // had them.
+    void follow_recipes(const std::shared_ptr<const item::Recipes>& was);
+    void follow_recipes(Player& p);
+    void frame_recipes();  // recipes_frame_
     // Whatever makes something by a recipe asks may_make before and says recipe_used behind (RecipeCraftingHolder); a menu does
     // by way of its MenuWorld, and of Effect::kRecipeUsed.
     bool may_make(u32 pi, RecipeNumber recipe) const;
@@ -4125,27 +4133,35 @@ class Game {
         struct Asked {
             void (*work)(Game&, T&);
             T* what;
-            LootWork* pays;  // (what is asked over there is asked by the line that is run here, out of its purse: Tables::Line)
-        } asked{work, &what, loot_work_};
-        return call_there(
+            LootWork* pays;  // (what is asked over there is asked by the line that is run here, and paid by it: Run::Purse)
+            std::vector<Begun> begun;
+        } asked{work, &what, loot_work_, {}};
+        const bool done = call_there(
             dimension,
             [](void* there, void* at) {
-                const Asked& a = *static_cast<const Asked*>(at);
-                const ForAnother doing(*static_cast<Game*>(there), a.pays);
+                Asked& a = *static_cast<Asked*>(at);
+                const ForAnother doing(*static_cast<Game*>(there), a.pays, a.begun);
                 a.work(*static_cast<Game*>(there), *a.what);
             },
             &asked);
+        if (UNLIKELY(!asked.begun.empty())) begin_here(std::move(asked.begun));
+        return done;
     }
     bool call_there(u32 dimension, FloorEnd::Work work, void* what);
-    // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of.
+    // The functions and lines that another game has begun while it did something for this one: a part of the run that is under
+    // way here (Commands.executeCommandInContext), or, where none is, run now.
+    void begin_here(std::vector<Begun>&& begun);
+    // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of, and no part
+    // of a run of its own, which may be waiting in the middle.
     struct ForAnother {
-        ForAnother(Game& g, LootWork* pays);
+        ForAnother(Game& g, LootWork* pays, std::vector<Begun>& begun);
         ~ForAnother();
         Game& g_;
         const u32 acting_;
         const entity::Handle pays_;
         const void* const waited_;  // Tables::carrying_out
         LootWork* const work_;
+        std::vector<Begun>* const begun_;  // Run::begun
     };
 
     // ---- a line, and what of it is another dimension's (server/commands/errands.cpp; server/commands/errand.hpp says how)
@@ -4202,6 +4218,11 @@ class Game {
     void say_too_late();  // ...and what comes when that has been: a line is not done, and an answer is said
     void not_done(const cmd::Source& source, std::string_view line);
     std::shared_ptr<void> assorted_;  // Assorted::Waits; null: no line waits for chunks or a profile
+    // Null: nothing is recorded, or nothing that this game has a part in. (By a shared_ptr, which wants to know what it is where
+    // one is made, and nowhere else.)
+    std::shared_ptr<ProfilingState> profiling_;
+    u32 profiling_word_ = 0;  // Recorder::word, as it was last looked at
+    u32 profiling_out_ = 0;   // archives that a worker is writing
     // ---- who runs a line, and who is told (cmd::Source)
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
@@ -4260,6 +4281,10 @@ class Game {
     void command_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
                       const text::Text* target);
     void to_its_ear(const cmd::Source& source, const text::Text& message);
+    // The source a line keeps that is answered when this has long returned: whoever puts one by keeps this. It is the same one,
+    // unless a trace hears it (`/debug function`), which is over by then: who asked for that is told. `at_once`: vanilla has the
+    // answer before the command returns, so the trace says that here it has not.
+    cmd::Source for_later(const cmd::Source& source, bool at_once);
     // ---- /locate (server/commands/locate.cpp): a search for a structure is a worker's, and answered when it is back.
     struct Locating;
     struct LocatingList {
@@ -6459,8 +6484,12 @@ class Game {
     };
     Seen seen_[kOwners];
     std::vector<cmd::ConsoleLine> console_lines_;  // the lines of the console and by RCON of this loop's mail, until they are run
-    Unheard unheard_;                              // the settings this game changed and the hub has not passed back yet
-    Roster others_;                                // the roster's rows of the players that are in other games
+    // How many settings this game has changed and told the hub, and how many changes of each game it has heard of (by owner, its
+    // own among them): TestsWord::changed.
+    u32 sets_said_ = 0;
+    std::array<u32, kDimensionCount + 1> sets_heard_{};
+    Unheard unheard_;  // the settings this game changed and the hub has not passed back yet
+    Roster others_;    // the roster's rows of the players that are in other games
     // The teams as this game sees them (follow_teams), and who has joined or left one since they were counted. Whether any of
     // them holds its own or others off, whether any lets its own not be hurt: what a push and a hit ask first.
     TeamsSeen teams_;

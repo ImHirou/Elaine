@@ -215,6 +215,7 @@ i32 Game::Assorted::spread(Invocation& in) {
     if (step == Spread::kFailed) return in.fail(s->failed());
     s->until_ms = g.tick_ms_ + kWaitsMs;
     s->waited = true, s->forked = in.forked;
+    s->source = g.for_later(in.source, true);
     w.spreads.push_back(std::move(s));
     in.failed = true;  // (what it comes to nobody knows yet: counted as none, as every line that waits)
     return 0;

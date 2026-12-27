@@ -168,7 +168,8 @@ A run belongs to one game, the one it began in. A source in it may be anywhere:
 - **A callback** (`run::Told`, `Run::Write`) is a value, not a closure: what it writes and where, carried out in the game that has the target. It is counted by
   the run's thread and used again, its strings with it: **`Write::clear` lets go of what is dear and keeps the memory**.
 - **What a command begins** - a line, a function - comes behind it, in the same run (`Commands.executeCommandInContext`). Begun by another game that did
-  something for this one's run, it comes back with the deed (`Begun`).
+  something for this one's run, it comes back with the answer, whatever was asked (`Game::have`, `Begun`): that game may be waiting in the middle of a run of its own, and it is no part of
+  that. (`/test stop` from another dimension: the function that a test's environment has for its end.)
 - **What vanilla's own code throws** where nobody expects it - `store` into a score that is read-only - ends all of the run, and who began it is told
   `command.failed` (`Run::broke`).
 
@@ -183,7 +184,7 @@ asks for by name is brought over (`DataAccess::members`): a storage may be megab
 **A new part of `/execute`**: a `cmd::Stage`, its node in `execute_tree.cpp`, a case of `Run::modify` - or, of a condition, of `consider` and `here` - and its steps in
 `tools/vanilla/record_steps/engine.py`. A condition says three things, yes, no and wrong: neither `if` nor `unless` lets a source go on of which it is wrong.
 **A command that takes the rest of its line into its own hands** (`CustomCommandExecutor`): `Registry::end` and a `run::End`. Who follows a run line by line
-(`/debug function`) is a `run::Tracer`, which `Queue::trace` takes.
+(`/debug function`: `commands.md`, "/debug and /perf") is a `run::Tracer`, which `Queue::trace` takes.
 
 ### What a command came to
 
@@ -205,8 +206,29 @@ A handler that called `Invocation::fail` failed, whatever it returns.
 
 A pack that ticks runs thousands of lines a tick, twenty times a second: this is a hot path, not a person typing. So: a line that was read once is run
 without reading a character again and without making a string; a source that forks is copied, not built; what nobody is told is not put into words (a
-silent source, a forked error); a queue keeps its memory. Vanilla on this machine is the measure (a bench of ours beside a sprint of vanilla's), by the line:
-`scoreboard players add`, `execute as @e[tag=x] at @s if block ~ ~-1 ~ stone run ...`, a function of a hundred lines.
+silent source, a forked error); a queue keeps its memory. Vanilla on the same machine is the measure: `compare.py records_probe -k engine_speed -v` has a function run a
+hundred thousand lines of a kind on either server, and reads the time of the thread that ran them. What the queue and the reader cost by themselves is `bench "run: "`,
+`"macro: "`, `"kept lines"`.
+
+Nanoseconds a line, 2026-12-27, a laptop that built two other things beside it (so the two of a row are to be compared, and not the rows with another day's):
+
+| A line | Vanilla | Here |
+|---|---|---|
+| `scoreboard players add #n a 1` | 785 | 319 |
+| ...`@s` | 516 | 476 |
+| `execute if score ... run scoreboard players add ...` | 908 | 601 |
+| `execute store result score ... run scoreboard players get ...` | 858 | 670 |
+| `execute as @e[tag=many] at @s if block ~ ~-1 ~ stone run scoreboard players add ...`, for each of a hundred | 949 | 515 |
+| `execute at @s if entity @e[tag=many,distance=..2] run ...` | 3,786 | 1,753 |
+| `execute as @e[tag=one] run ...`, among a hundred | 6,319 | 4,626 |
+| `tp @s ~ ~ ~` | 3,706 | 709 |
+| `tag @s add x`, `tag @s remove x` | 481 | 560 |
+| `function` of one line | 816 | 837 |
+| ...a macro with the words it had before | 1,154 | 1,183 |
+| ...a macro with others each time | 4,816 | 5,891 |
+
+**Where vanilla is ahead is work that is left.** By `perf`: a macro that is filled in with new words is read as a line that somebody types, whose values are seven hundred bytes each and are moved about; and what any macro is
+given is read anew with each call (`Run::arguments_of`). `tag` goes a handler's whole way; it made three texts that stayed empty, a seventh of its time, and makes none since (`Assorted::Tally`; not in this table).
 
 ## Where this differs from vanilla
 
@@ -223,5 +245,5 @@ silent source, a forked error); a queue keeps its memory. Vanilla on this machin
   counts it. So does what asks of one more than is remembered: its data, whom it belongs to, what a predicate says of it.
 - A name in a macro that holds a sign beyond ASCII which is no letter (`$(a–b)`) is a name here; in vanilla the function is not there (`macros.cpp`).
 - What a pack's loot tables, predicates and modifiers cost one line has an end (`mining-and-loot.md`), and so has what a run may hold (above).
-- A line that is held for chunks, for Mojang or for the places of maps has come to nought where somebody asks (`execute store`), and what stands behind it
-  goes on without it.
+- A line that is held for chunks or for Mojang has come to nought where somebody asks (`execute store`), and what stands behind it goes on without it. (One whose maps lead
+  somewhere is not held then: `mining-and-loot.md`, "Maps".)

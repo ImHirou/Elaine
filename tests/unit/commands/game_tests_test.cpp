@@ -32,7 +32,17 @@ TEST(GameTests, APatternTakesNames) {
     EXPECT_TRUE(test_matches("my:aab", "my:*ab"));
     EXPECT_FALSE(test_matches("my:aab", "my:"));
     EXPECT_TRUE(test_matches("my:aab", "my:***"));
-    // (Many stars over a long name end all the same.)
+    // commons-io's own: behind a star a "?" takes one character, and is the star's end.
+    EXPECT_FALSE(test_matches("my:abc", "my:*?"));
+    EXPECT_FALSE(test_matches("my:abc", "my:*?c"));
+    EXPECT_TRUE(test_matches("my:a", "my:*?"));
+    EXPECT_FALSE(test_matches("minecraft:always_pass", "*?pass"));
+    EXPECT_TRUE(test_matches("my:abab", "my:*ab"));  // (the first is not the last: it is looked for again)
+    EXPECT_TRUE(test_matches("my:abcabd", "my:*ab?"));
+    // (Many stars, and many words, over a long name end all the same.)
+    std::string words;
+    for (u32 i = 0; i < 100; ++i) words += "a*";
+    EXPECT_FALSE(test_matches("my:" + std::string(2000, 'a'), "my:" + words + "b"));
     EXPECT_FALSE(test_matches("my:" + std::string(2000, 'a'), "my:" + std::string(200, '*') + "b"));
 }
 
@@ -40,12 +50,13 @@ TEST(GameTests, APatternTakesNames) {
 // another that says the same.
 TEST(GameTests, TestsOfOneEnvironmentRunTogether) {
     TestInstance named, rain, rain_too, sun;
-    const auto weather = [](TestInstance& t, TestEnvironment::Weather w) {
+    BatchNumbers numbers;
+    const auto weather = [&](TestInstance& t, TestEnvironment::Weather w) {
         const auto e = std::make_shared<TestEnvironment>();
         e->kind = TestEnvironment::kWeather, e->weather = w;
-        t.environment = kUnregistered, t.with = e, t.batch = t.environment + written_out(*e);
+        t.environment = kUnregistered, t.with = e, t.batch = numbers.of(t.environment, *e);
     };
-    named.environment = named.batch = "my:day";
+    named.environment = "my:day", named.batch = numbers.of(named.environment, *named.with);
     weather(rain, TestEnvironment::kRain), weather(rain_too, TestEnvironment::kRain), weather(sun, TestEnvironment::kClear);
     std::vector<PlannedTest> plans;
     const auto add = [&](const TestInstance& t, u8 dimension, u32 times) {

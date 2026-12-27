@@ -253,16 +253,13 @@ ItemStack bottle_of(u32 item, u8 potion) {
 // awkward 3, strength 34) - and of the bottle another kind of bottle, by gunpowder and dragon's breath.
 TEST(Recipes, Brewing) {
     constexpr u8 kWater = 0, kAwkward = 3, kStrength = 34;
-    item::Brewed made;
+    ItemStack made;
     ASSERT_TRUE(item::brewing(bottle_of(it::kPotion, kWater), ItemStack(it::kNetherWart, 1), made));
-    EXPECT_EQ(made.item, it::kPotion);
-    EXPECT_EQ(made.potion, kAwkward);
+    EXPECT_TRUE(item::matches(made, bottle_of(it::kPotion, kAwkward)));
     ASSERT_TRUE(item::brewing(bottle_of(it::kLingeringPotion, kAwkward), ItemStack(it::kBlazePowder, 3), made));
-    EXPECT_EQ(made.item, it::kLingeringPotion);
-    EXPECT_EQ(made.potion, kStrength);
+    EXPECT_TRUE(item::matches(made, bottle_of(it::kLingeringPotion, kStrength)));
     ASSERT_TRUE(item::brewing(bottle_of(it::kPotion, kStrength), ItemStack(it::kGunpowder, 1), made));
-    EXPECT_EQ(made.item, it::kSplashPotion);
-    EXPECT_EQ(made.potion, kStrength);
+    EXPECT_TRUE(item::matches(made, bottle_of(it::kSplashPotion, kStrength)));
     // What no recipe names: an awkward potion and nether wart, a bottle without a potion, a reagent that is none,
     // nothing.
     EXPECT_FALSE(item::brewing(bottle_of(it::kPotion, kAwkward), ItemStack(it::kNetherWart, 1), made));
@@ -270,7 +267,7 @@ TEST(Recipes, Brewing) {
     EXPECT_FALSE(item::brewing(ItemStack(it::kGlassBottle, 1), ItemStack(it::kNetherWart, 1), made));
     // (Stone is a reagent in 26.x: it makes the mundane potion of water.)
     ASSERT_TRUE(item::brewing(bottle_of(it::kPotion, kWater), ItemStack(it::kStone, 1), made));
-    EXPECT_EQ(made.potion, 1u);
+    EXPECT_TRUE(item::matches(made, bottle_of(it::kPotion, 1)));
     EXPECT_FALSE(item::brewing(bottle_of(it::kPotion, kWater), ItemStack(it::kDirt, 1), made));
     EXPECT_FALSE(item::brewing(bottle_of(it::kPotion, kWater), ItemStack(), made));
     // The slots of its menu: what a bottle's place takes, what is a reagent, what is fuel and for how many brews.

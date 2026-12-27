@@ -164,6 +164,8 @@ class Server:
                 "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
                 "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
+        # (`own_folder`: it runs in the directory of its lists, for what it writes where it stands: debug/, of `/debug` and `/perf`.)
+        self.folder = self.own_lists if args.pop("own_folder", False) else None
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
         opts.update(args.pop("options", {}))
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
@@ -178,8 +180,8 @@ class Server:
         # would pass, and what was said would go with its log. (It means nothing to a build without them.)
         env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ}
         # stdin is the server's console: a pipe, so that a test can type on it.
-        self.proc = subprocess.Popen([exe] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
-                                     stdin=subprocess.PIPE, env=env)
+        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
+                                     stdin=subprocess.PIPE, env=env, cwd=self.folder)
         deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
         while True:
             if self.proc.poll() is not None:
@@ -9300,12 +9302,14 @@ def game_master_blocks(srv: Server):
     a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(1) + data_of("minecraft:nothing"))
     collect(a)
     assert a.test_statuses[-1] == ({"translate": "test_instance.description.no_test", "color": "red"}, None), a.test_statuses[-1]
-    # ...set, it keeps what it was set to; run, it says that nothing runs one here yet.
+    # ...set, it keeps what it was set to; run, its test is run and passes.
     a.mark_chat_read()
     a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(6) + data_of("minecraft:always_pass"))
     collect(a)
     said = a.recv_pending_chat()
-    assert said == [{"text": "Tests are not run by this server yet", "color": "red"}], said
+    assert said[0] == {"translate": "test_instance_block.starting", "with": ["minecraft:always_pass"]}, said
+    told = [line["with"][1]["translate"] for line in said if line.get("translate") == "chat.type.admin"]
+    assert told == ["commands.test.batch.starting", "commands.test.summary", "commands.test.summary.all_required_passed"], said
     got = data((2, -60, 6))
     assert 'test: "minecraft:always_pass"' in got and "size: [I; 1, 1, 1]" in got, got
 
@@ -10942,7 +10946,7 @@ def command_tree_and_operators(srv: Server):
                             "gamerule", "give", "help", "item", "kick", "kill", "list", "locate", "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "place",
                             "playsound", "posteffect", "random", "recipe", "reload", "return", "ride", "rotate", "save-all", "save-off", "save-on", "say", "schedule",
                             "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop", "stopsound",
-                            "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "title", "tm", "tp", "transfer",
+                            "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "test", "tick", "time", "title", "tm", "tp", "transfer",
                             "trigger", "version", "w", "waypoint", "weather", "whitelist", "worldborder", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.

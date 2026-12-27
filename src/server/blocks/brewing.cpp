@@ -2,8 +2,7 @@
 // The brewing stand. Ports of (26.3), each function naming the method it follows:
 //   BrewingStandBlock (useWithoutItem: server/blocks/block_entities.cpp), BrewingStandBlockEntity (serverTick, isBrewable,
 //   doBrew, getPotionBits, canPlaceItem, getSlotsForFace, canTakeItemThroughFace), BrewingStandMenu and its slots
-//   (server/items/inventory.cpp), BrewingRecipe, PotionIngredient, BrewingFuel (item/recipes.cpp: brewing is recipes since 26.1,
-//   a table the generator makes of data/minecraft/recipe/brewing)
+//   (server/items/inventory.cpp), BrewingRecipe, PotionIngredient, BrewingFuel (item/recipes.cpp: brewing is recipes since 26.1)
 //
 // Three bottles, a reagent over them and fuel beside it. A fuel is good for twenty brews; while the reagent
 // makes something of one of the bottles the stand brews for four hundred ticks, then every bottle the reagent
@@ -42,15 +41,10 @@ constexpr u32 kEventBrewed = 1035;              // LevelEvent.SOUND_BREWING_STAN
 bool brewable(const Chest& c) {
     const ItemStack& reagent = c.items[kReagentSlot];
     if (!item::brewing_reagent(reagent)) return false;
-    item::Brewed made;
     for (u32 slot = 0; slot < 3; ++slot)
-        if (item::brewing(c.items[slot], reagent, made)) return true;
+        if (item::brews(c.items[slot], reagent)) return true;
     return false;
 }
-
-// ItemStackTemplate.create, of a recipe's output: one of the item, with the potion - no colour, no effects of
-// its own, no name (PotionContents.STREAM_CODEC).
-ItemStack brewed(item::Brewed made) { return item::potion_stack(made.item, made.potion); }
 
 }  // namespace
 
@@ -121,8 +115,8 @@ void Game::brew(u32 chest) {
     const BlockPos pos{c.x, c.y, c.z};
     ItemStack& reagent = c.items[kReagentSlot];
     for (u32 slot = 0; slot < 3; ++slot) {
-        item::Brewed made;
-        if (item::brewing(c.items[slot], reagent, made)) c.items[slot] = brewed(made);
+        ItemStack made;
+        if (item::brewing(c.items[slot], reagent, made)) c.items[slot] = std::move(made);
     }
     const u32 left = item::crafting_remainder(reagent.item());
     reagent.shrink(1);

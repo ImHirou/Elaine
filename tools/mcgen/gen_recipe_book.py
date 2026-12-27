@@ -116,19 +116,8 @@ class Displays:
         return _varint(len(items) + 1) + b"".join(_varint(self.r.item_ids[i]) for i in items)
 
     def stack(self, item: int, count: int, comps: dict | None, where: str) -> bytes:
-        """ItemStackTemplate.STREAM_CODEC: the item, the count, DataComponentPatch.STREAM_CODEC - whose values, unlike the
-        delimited form's (gen_game.Recipes.patch), have no length in front."""
-        out = _varint(item) + _varint(count)
-        if not comps:
-            return out + b"\0\0"
-        value = b""
-        for name in sorted(comps):
-            if name != "minecraft:suspicious_stew_effects":
-                die(f"{where}: a recipe result with component {name}, which mcgen does not encode")
-            value += _varint(self.r.comp_ids[name]) + _varint(len(comps[name]))
-            for e in comps[name]:
-                value += _varint(self.r.effect_ids[e["id"]]) + _varint(e.get("duration", 160))
-        return out + _varint(len(comps)) + b"\0" + value
+        """ItemStackTemplate.STREAM_CODEC: the item, the count, DataComponentPatch.STREAM_CODEC."""
+        return _varint(item) + _varint(count) + (self.r.patch(comps, where) if comps else b"\0\0")
 
     # ---- SlotDisplay
     def slot(self, kind: str, body: bytes = b"") -> bytes:
@@ -270,7 +259,7 @@ def emit(hdr: str, version: str, recipes, static_regs: dict) -> dict:
     if len(displays) >= 0xFFFF or max(size for _, size, *_ in displays) >= 0xFFFF:
         die("a display's number or its size does not fit kDisplays")
     o = [hdr, "\n// The recipes of the data pack by their numbers, and what a recipe book shows of each (tools/mcgen/gen_recipe_book.py;\n"
-         "// docs/conventions/records.md). Include from exactly one .cpp (server/records/recipe_book.cpp).\n"
+         "// docs/conventions/records.md). The program's own, as recipes.hpp's are: item/recipe_tables.hpp includes both.\n"
          "namespace proto::gen::recipe_book {\n\n"
          "enum Table : unsigned char { kCrafting, kCooking, kStonecutting, kSmithing, kBrewing };  // of recipes.hpp\n"
          "enum Flag : unsigned char {\n"
@@ -278,11 +267,12 @@ def emit(hdr: str, version: str, recipes, static_regs: dict) -> dict:
          "    kNotify = 2,   // Recipe.showNotification: a client says that it was unlocked\n};\n"
          "struct Recipe {\n    const char* id;\n    unsigned char table, flags;\n    unsigned short displays;  // how many a book shows...\n"
          "    unsigned short row;       // of its table; kBrewing: 0xFFFF\n"
-         "    unsigned short display;   // ...from this one on\n};\n"
+         "    unsigned display;         // ...from this one on\n};\n"
          f"inline constexpr unsigned kCount = {len(out)};\n"
          "inline constexpr Recipe kRecipes[kCount] = {\n", *out,
          "};\n\n// RecipeDisplayId.index -> its RecipeDisplayEntry in kBytes, and within that the RecipeDisplay alone (what a ghost is).\n"
-         "struct Display {\n    unsigned at;\n    unsigned short size;\n    unsigned short shown_at, shown_size;\n    unsigned short recipe;  // whose it is\n};\n"
+         "struct Display {\n    unsigned at;\n    unsigned short size;\n    unsigned short shown_at, shown_size;\n    unsigned short recipe;  // whose it is\n"
+         "    bool operator==(const Display&) const = default;\n};\n"
          f"inline constexpr unsigned kDisplayCount = {len(displays)};\n"
          "inline constexpr Display kDisplays[kDisplayCount] = {\n"]
     o += [f"    {{{', '.join(map(str, row))}}},\n" for row in displays]

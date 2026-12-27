@@ -93,6 +93,8 @@ class Templates {
     // onResourceManagerReload: from now on these are the packs - null: there are none -, and what was in memory is forgotten.
     void set_packs(std::shared_ptr<const Packs> packs);
 
+    // Whether there is one of that name, whatever is in it: nothing is read.
+    bool exists(std::string_view id);
     // Whether `get` would read a file, and one that takes a tick more than it has for that: of more than kLong bytes as it lies
     // there. Who can wait has a worker `get` it first (Game::Packs::reads_first).
     bool takes_long(std::string_view id);

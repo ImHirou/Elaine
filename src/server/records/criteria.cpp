@@ -352,8 +352,10 @@ void Game::Criteria::look(Game& g, u32 pi, bool own) {
 }
 
 void Game::Criteria::recipe_unlocked(Game& g, u32 pi, RecipeNumber recipe) {
-    if (!heard(g, pi, trigger::kRecipeUnlocked) || recipe >= std::size(table::kOfRecipe)) return;
-    const u16 c = table::kOfRecipe[recipe];
+    // (The criteria are the jar's, and know a recipe by its place among the jar's.)
+    const RecipeNumber place = place_in_the_jar(recipe);
+    if (!heard(g, pi, trigger::kRecipeUnlocked) || place >= std::size(table::kOfRecipe)) return;
+    const u16 c = table::kOfRecipe[place];
     if (c != table::kNone && World{g, pi}.listening(c)) g.award_criterion(pi, c);
 }
 
@@ -556,8 +558,8 @@ void Game::Criteria::lightning_strike(Game& g, u32 pi, u32 bolt, std::span<const
 namespace {
 
 // RecipeCraftedTrigger: the recipe, and each of `ingredients` takes one of the stacks that went into it.
-auto made(RecipeNumber recipe, std::span<const ItemStack> from) {
-    return [recipe, from](const auto&, Terms terms) {
+auto made(RecipeNumber by, std::span<const ItemStack> from) {
+    return [recipe = place_in_the_jar(by), from](const auto&, Terms terms) {
         const u32 cond = cond_of(terms, field::kRecipe);
         return cond != criteria::kNobody && table::kConds[cond].a == recipe &&
                criteria::each_takes_one(terms, field::kIngredient, from.size(),

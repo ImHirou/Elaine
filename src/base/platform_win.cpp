@@ -59,7 +59,8 @@ File open_file(const char* path, u32 mode) {
     DWORD access = 0;
     if (mode & kOpenRead) access |= GENERIC_READ;
     if (mode & kOpenWrite) access |= GENERIC_WRITE;
-    const DWORD how = (mode & kOpenCreate)     ? ((mode & kOpenTruncate) ? CREATE_ALWAYS : OPEN_ALWAYS)
+    const DWORD how = (mode & kOpenNew)        ? CREATE_NEW
+                      : (mode & kOpenCreate)   ? ((mode & kOpenTruncate) ? CREATE_ALWAYS : OPEN_ALWAYS)
                       : (mode & kOpenTruncate) ? TRUNCATE_EXISTING
                                                : OPEN_EXISTING;
     // Shared in every way, as a file is on Linux: another handle may read it, write it, and
@@ -154,6 +155,7 @@ std::string file_error() {
 }
 
 bool file_missing() { return t_error == ERROR_FILE_NOT_FOUND || t_error == ERROR_PATH_NOT_FOUND; }
+bool file_taken() { return t_error == ERROR_FILE_EXISTS; }
 
 // ---------------------------------------------------------------------------- threads
 
@@ -168,6 +170,21 @@ void set_thread_background() { SetThreadPriority(GetCurrentThread(), THREAD_PRIO
 u32 usable_processors() { return std::max(std::thread::hardware_concurrency(), 1u); }
 
 u32 process_id() { return GetCurrentProcessId(); }
+
+// (Not asked: which thread is whose is the C++ library's to know here, and nobody has measured on Windows.)
+std::vector<ThreadTime> thread_times() { return {}; }
+std::vector<std::pair<std::string, std::string>> system_report() {
+    std::vector<std::pair<std::string, std::string>> out;
+    out.emplace_back("Operating System", "Windows (amd64)");
+    out.emplace_back("CPUs", std::to_string(usable_processors()));
+    MEMORYSTATUSEX memory{};
+    memory.dwLength = sizeof memory;
+    if (GlobalMemoryStatusEx(&memory)) {
+        out.emplace_back("Physical memory (MiB)", std::to_string(memory.ullTotalPhys >> 20));
+        out.emplace_back("Physical memory available (MiB)", std::to_string(memory.ullAvailPhys >> 20));
+    }
+    return out;
+}
 void give_memory_back() {}  // (the process's heap gives back by itself what it gives back)
 
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {

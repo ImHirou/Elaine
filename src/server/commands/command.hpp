@@ -267,6 +267,7 @@ enum class Stage : u8 {
     kReturn,
     kReturnFail,
     kFunction,
+    kTrace,  // `debug function`
 };
 enum class Relation : u8 { kOwner, kLeasher, kTarget, kAttacker, kVehicle, kController, kOrigin, kPassengers };
 enum class Number : u8 { kInt, kFloat, kShort, kLong, kDouble, kByte };
@@ -423,6 +424,7 @@ struct Source {
         kPlayer,   // ServerPlayer.commandSource: of `ear`
         kBlock,    // BaseCommandBlock.CloseableCommandBlockSource: of the block below, into whose LastOutput it goes
         kCart,     // ...of the cart with a command block `ear`
+        kTrace,    // DebugCommand.Tracer: the file of the trace `ear` of the run that the game of the dimension `home` is at
     };
     Ear told = kConsole;
     // The console is told what a player typed who has gone since (Game::Gate::still_may): the operators read of it as of any
@@ -434,10 +436,11 @@ struct Source {
     // A console that is told what its line came to, and the log is not. It is handed on when the last copy of this source has
     // gone (server/commands/listener.hpp): none is kept for longer than its line may still say something.
     std::shared_ptr<Listener> listener;
+    std::shared_ptr<const Source> asker;  // kTrace: who asked for it, and is told what comes when it is over (Game::for_later)
     // The command block that runs it, whether or not it keeps what it is told: its Gadget, and where that is.
     u32 block = kNone;
     i32 block_x = 0, block_y = 0, block_z = 0;
-    u8 home = 0;  // ...in which dimension
+    u8 home = 0;  // ...in which dimension (kBlock, kTrace)
 
     // ---- who it is: getEntity
     u64 entity = 0;  // an entity::Handle; 0: nobody
@@ -592,7 +595,11 @@ struct Invocation {
     // The entity the command is about is its source's, which is in another dimension: nothing was done here, and the command is
     // run there (Game::carry_out).
     bool away = false;
+    // Nothing was done yet, and what it wanted to know is known by now (Tables::wait_for_maps): it is to be run once more.
+    bool again = false;
     Fault fault = std::nullopt;  // what fail() was given, for who runs the line to say
+    // Somebody follows the run (`/debug function`), and reads what is wrong of a source that is silent, too.
+    bool traced = false;
 
   private:
     const Step* find(std::string_view name) const {

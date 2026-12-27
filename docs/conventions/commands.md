@@ -113,9 +113,9 @@ near. What is the same for all of them is encoded once (`Shown::send_same`).
 - What is wrong with a particle or a dialog is said in words of our own behind vanilla's key; DataFixerUpper's are not ours to repeat.
 - Compared by `records_probe.py -k show_` (`tools/vanilla/record_steps/show.py`).
 
-The website lists which of vanilla's commands exist (`site/commands.html`, from `site/data.js`): after adding one, run
-`python3 tools/mcgen/roadmap.py`, which reads the first word of every `r.add(...)` and `r.alias(...)` in
-`commands.cpp` and of what `execute_tree.cpp` enters - `tools/ci/checks.sh` fails on a list that is stale.
+Every command of a dedicated server is here, and `tools/mcgen/roadmap.py` stops where one of vanilla's is not registered: it reads the first
+word of every `r.add(...)`, `r.alias(...)`, `r.redirect(...)` and `r.end(...)` in `server/commands/*.cpp`, which is why that is a word written
+out. Those that no such server has, with the reason, are its `NOT_A_SERVERS` (`/jfr`, `/publish`, `/unpublish`).
 
 What a source is told is `Game::command_success` / `command_failure`, which follow
 `CommandSourceStack.sendSuccess` / `sendFailure` and the game rules they ask (`send_command_feedback`,
@@ -258,3 +258,42 @@ there, and a new command that names a place asks it there:
 - `/save-off` is `Game::autosave_`: whatever writes a level's own files on a schedule asks `writes_level()` (`save_time`, `tend_chunks`, `save_fight`), and a new such file must too. The maps are the
   server's and are written as ever, and so are players: no file of theirs waits for a chunk then (`vehicle_let_go`).
 Held to vanilla by `records_probe.py -k land` (`record_steps/land.py`); what a line does to who looks on, over a restart, in two dimensions: `tests/integration/scenarios/land.py`.
+
+## /debug and /perf
+
+What a server's owner sends when something is slow, or does not do what its pack says. The words, the results and the refusals are vanilla's
+(`DebugCommand`, `PerfCommand`); what is measured is this server.
+
+**`/debug function`** (`server/commands/debug.cpp`) takes its line into its own hands (`run::End::kTrace`): the functions are called as `/function` calls
+them, with `run::Tracer` following the run until all of it is over - what stands behind the line in the function that has it, too. The file,
+`debug/debug-trace-<when>.txt` where the server runs, is DebugCommand.Tracer's to the letter (`trace_file.hpp`, which has nothing of the server in it), the odd
+things with it: an error has no end of its line.
+- What a line says goes to its source, and that is the file: `cmd::Source::kTrace`, told in the game that has the run (`home`), whichever does the command.
+  Who asks what the command came to (`execute store`) is told of each of its lines, for the source keeps its callback; of the function as a whole nobody is told.
+  It is heard whatever the game rules say, informs no operator, and the functions it calls stay as loud as it is (`alwaysAccepts`; `Run::inner`).
+- What is wrong is told to the tracer by `Run::wrong` and `say_wrong`, of a silent source too (`Invocation::traced`) - and never what is wrong with a stage or a command of a line that
+  has forked: brigadier keeps that to itself (`ContextChain`). Whoever leaves an error unsaid because nobody hears it asks `Run::traced()` first; `quick.cpp` is passed by while one is followed.
+
+- **What is answered later.** Vanilla has done a command when it returns. So a line that is followed is one whose result somebody takes (`Invocation::wanted`): its searches are done at once (`/locate`, the maps of a loot table), and
+  `/datapack list` says what is known without a look at the folder. A line that has to wait - for Mojang, for chunks (`/spreadplayers`), for the disk (`/save-all`, `/datapack create`) - says that in
+  the file ("[L]"), and who asked for the trace is told what came of it. **Whoever puts a source by for later keeps `Game::for_later` of it**, and says there whether vanilla would have had the answer at once.
+- **A file is one run's**: where the name is taken it has a number behind it (vanilla's second trace of a second takes the place of the first; two dimensions here may be at one each at the same time). It ends at
+  64 MiB with a line that says so: each error of a line that has forked lies a step deeper than the one before, as in vanilla, and ten thousand of those are 200 MB of blanks. The function itself runs on.
+
+**`/debug start`, `stop`** say how many ticks there were in how long, and write nothing: since 26.x `TimeProfiler` keeps no more. **`/perf start`, `stop`** (`server/commands/perf.cpp`)
+record for ten seconds, or until they are told to stop, into `debug/profiling/<when>-<world>-<version>.zip`.
+- **The overworld's game leads** (`Game::Profiling`): a tick of the server is a loop of its. A recording begins and ends as one of them does (`MinecraftServer.runServer`), and the other
+  games follow with their next loops. When it is over each hands over what it has, whole (`profile::Recorder::hand`); the loop it is at as that happens is a part
+  of it, however long that takes, for the slow one is the one that is asked for. One that has not come in ten seconds is named in the report, with how long it has been at that loop.
+  A worker makes the archive.
+- **A phase of the loop** is a value of `profile::Phase` and an `over(Phase::kX)` in `Game::run` where it ends: whoever puts something new into the loop puts it in front of the right one. While nothing is
+  recorded that is a test of a pointer each, and a look at one word a loop.
+- What the reactors, the workers and the hub did is what the system says of their threads (`base::thread_times`: how long each ran, and how long it was ready and no processor was free), asked as it begins and as it ends.
+- The files: `server/profiling.txt` is to be read (a table for each dimension: mean, the ninety-fifth of a hundred, the worst; its five slowest loops and what they did; what it holds), `profiling.json` is the same for a
+  program, `metrics/ticking-<dimension>.csv` has every loop, `system.txt` and `gamerules.txt` the rest. **Nothing in them says who plays**, where anybody stands, or what `server.properties` has: somebody sends this to somebody.
+  **But the world's seed is in `system.txt`**, and the names of its packs, as in vanilla's; and the archive is called by all that `level-name` says, a path too.
+- Not in it, and in vanilla's: the JVM (heap, threads' stacks, class path, native modules), its profiler's tree of methods, `deviations/`, lists of all chunks and entities, `server.properties.txt`, `stats.txt`, the load of each processor;
+  of `system.txt` the packs that are not on, the feature flags, the lifecycle of the world's generation, suppressed exceptions, the server's id.
+- Who asks by RCON is told that it has begun; that it is over and where the file lies the log says (an answer by RCON goes out with the last copy of its source: ten seconds later).
+
+Scenarios `trace_*`; units `TraceFile.*`, `RunTrace.*`, `Profile.*`, `Recorder.*`; against vanilla `records_probe.py -k trace` (`record_steps/trace.py`: the files of traces, line for line).

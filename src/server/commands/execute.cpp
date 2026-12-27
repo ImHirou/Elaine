@@ -292,7 +292,7 @@ bool Game::Run::modify(const KeptLines::Line& line, u32 stage, std::vector<Runne
     const bool goes_on = stage_of(line, stage, who, original, forked, most);
     if (LIKELY(!queue.purse().spent)) return goes_on;
     // (Some have not been asked, and nobody is done anything to for having been among the first: the line is over.)
-    if (overspent()) g.command_failure(original.source, Text::literal(Tables::kTooMuch));
+    if (overspent()) wrong(original.source, Text::literal(Tables::kTooMuch), false);
     return false;
 }
 bool Game::Run::stage_of(const KeptLines::Line& line, u32 stage, std::vector<Runner>& who, const Runner& original, bool forked,

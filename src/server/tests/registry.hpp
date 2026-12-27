@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,7 @@ struct TestEnvironment {
     enum Kind : u8 { kAllOf, kClockTime, kDifficulty, kFunctions, kGameRules, kTimelines, kWeather };
     enum Weather : u8 { kClear, kRain, kThunder };  // TestEnvironmentDefinition.Weather.Type
     Kind kind = kAllOf;
+    std::string name;  // "my:night"; empty: it is written out where it is named (Holder.Direct)
     std::vector<std::shared_ptr<const TestEnvironment>> all;  // kAllOf: `definitions`, in their order
     u32 clock = 0;                                            // kClockTime: by reg::world_clock
     i32 time = 0;
@@ -33,15 +35,15 @@ struct TestEnvironment {
     u32 of_all = 1;                          // it and all it is made of: what one comes to has an end (kMostInOne)
     static constexpr u32 kMostInOne = 4096;
 };
-// All it says, in words of ours: two that are written out where they are named are one if these are (Holder.Direct, a record of a
-// record).
+// All it says, in words of ours, those that have a name by that: two that are written out where they are named are one if these
+// are (a record of a record; of a Holder.Reference it is the reference).
 std::string written_out(const TestEnvironment& e);
 
 struct TestInstance {
     std::string id;
     std::string function;     // FunctionGameTestInstance.function; empty: a BlockBasedTestInstance
     std::string environment;  // TestData.environment, what it is called (Holder.getRegisteredName)
-    std::string batch;  // ...and which it is: tests of one go together (GameTestBatchFactory.BatchKey, beside the dimension)
+    u32 batch = 0;  // ...and which it is: tests of one go together (GameTestBatchFactory.BatchKey, beside the dimension)
     std::string dimension, structure;
     i32 max_ticks = 1, setup_ticks = 0;
     bool required = true;
@@ -57,9 +59,18 @@ inline constexpr std::string_view kUnregistered = "[unregistered]";  // Holder.D
 // By an identifier in full; null: there is none. What these return stays where it is for as long as the server runs.
 const TestInstance* find_test(std::string_view id);
 std::span<const TestInstance> all_tests();  // in the registry's order: by the path, then the namespace
-// ResourceSelectorArgument.matches: "FilenameUtils.wildcardMatch(id.toString(), pattern)" - `*` is any number of characters, `?`
-// one -, the pattern being minecraft's where it names no namespace.
+// ResourceSelectorArgument.matches: "FilenameUtils.wildcardMatch(id.toString(), pattern)" of commons-io 2.20.0 - `*` is any
+// number of characters, `?` one, and behind a star it ends that -, the pattern being minecraft's where it names no namespace.
 bool test_matches(std::string_view id, std::string_view pattern);
+
+// Numbers for environments, each its own: by its name, or by written_out where it has none.
+class BatchNumbers {
+  public:
+    u32 of(std::string_view name, const TestEnvironment& e);
+
+  private:
+    std::unordered_map<std::string, u32> all_;
+};
 
 // Those of the packs as well: before the world is opened, by the thread that opens it, and never again (a test aside).
 void set_tests(std::vector<TestInstance> all);

@@ -633,8 +633,8 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
         case M::kSetComponents: set_components(f, w); break;
         case M::kSmelt: {
             const item::Smelting made = item::smelting(w.one.item());
-            if (made.result == 0 || made.count == 0) break;
-            const ItemStack result(made.result, 1);
+            const ItemStack result = item::cooked(made).with_count(1);
+            if (result.empty()) break;
             const i64 n = static_cast<i64>(f.flag ? w.count : 1) * made.count;
             w.one = result;
             w.count = static_cast<i32>(std::min<i64>(n, result.max_stack()));

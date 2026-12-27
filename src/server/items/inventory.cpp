@@ -504,6 +504,16 @@ void Menu::own_grid_changed(const Ctx& cx) {
 //
 // A furnace's result hands out the experience its recipes have earned (FurnaceResultSlot.onTake
 // and onQuickCraft: checkTakeAchievements) - whatever was taken, and however little of it.
+void Menu::follow_recipes(const Renumbering& to) {
+    used_[0] = to.row(item::RecipeTable::kCrafting, used_[0]);
+    switch (kind_) {
+        case Kind::kCrafting: used_[1] = to.row(item::RecipeTable::kCrafting, used_[1]); break;
+        case Kind::kStonecutter: used_[1] = to.row(item::RecipeTable::kStonecutting, used_[1]); break;
+        case Kind::kSmithing: used_[1] = to.row(item::RecipeTable::kSmithing, used_[1]); break;
+        default: break;
+    }
+}
+
 void Menu::award_used(item::RecipeTable table, std::span<const ItemStack> items, const Ctx& cx) {
     const u32 row = std::exchange(used_[kind_ != Kind::kInventory], item::kNoRecipe);
     if (row == item::kNoRecipe) return;
