@@ -321,7 +321,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
             block_drops(state, pos, players_[pi].menu.inv.selected_item(), true, mined_, 0, nullptr, pi);
             for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));
             mined_.clear();
-            spawn_after_break(state, pos, players_[pi].menu.inv.selected_item());
+            spawn_after_break(state, pos, players_[pi].menu.inv.selected_item(), pi);
         }
     }
     if (world::block_info_of(state).kind == block_kind::kCreakingHeart)
@@ -416,7 +416,7 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (the game's own, which nothing else holds)
     // processDurabilityChange: what does not wear, and whose things do not (hasInfiniteMaterials).
     if (!stack.damageable() || (player && players_[row].instabuild())) return;
-    if (amount > 0) amount = Enchants::wear(*this, stack, amount);
+    if (amount > 0) amount = Enchants::wear(*this, stack, amount, row);
     if (amount == 0) return;
     // applyDamage(getDamageValue() + amount): setDamageValue clamps to 0 .. MAX_DAMAGE - which a stack's own may be any -;
     // isBroken at the end of it. (An advancement hears of the number as it is.)
@@ -460,9 +460,9 @@ void Game::wear_to(u32 row, u32 slot, i32 now) {
 
 // ItemStack.hurtAndBreak(amount, level, null, onBreak): a stack that nobody holds - a dispenser's - is `amount`
 // nearer to its end, less what its enchantments let it off, and gone at it.
-void Game::wear_stack(ItemStack& stack, i32 amount) {
+void Game::wear_stack(ItemStack& stack, i32 amount, u32 whose) {
     if (stack.empty() || !stack.damageable()) return;
-    if (amount > 0) amount = Enchants::wear(*this, stack, amount);
+    if (amount > 0) amount = Enchants::wear(*this, stack, amount, whose);
     if (amount == 0) return;
     const i32 most = item::max_damage(stack);
     const i32 now = std::clamp(java_add(item::damage_value(stack), amount), 0, most);
@@ -530,7 +530,7 @@ void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStac
     cause_exhaustion(pi, food::kExhaustionMine);
     for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));
     mined_.clear();
-    spawn_after_break(state, pos, tool);
+    spawn_after_break(state, pos, tool, pi);
     // IceBlock: water where the ice was, if what is under it is something to lie on or a liquid -
     // unless the tool keeps ice whole. (Where water evaporates there is none: not in this dimension.)
     if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce && !item::prevents_ice_melting(tool) &&

@@ -1446,7 +1446,11 @@ bool Game::hurt_target(MobTick& t, u32 target) {
     const bool was_hurt = hurt(target, source, damage);
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return was_hurt;
     target = ents_.resolve(victim);
-    if (!was_hurt) return post_piercing_attack(t.row), false;
+    if (!was_hurt) {
+        post_piercing_attack(t.row);
+        t.row = ents_.by_slot(slot);  // (what a lunge of a data pack's does may move it, or leave nothing of it)
+        return false;
+    }
     // causeExtraKnockback(target, getKnockback(target, source), ...)
     const float base_thrown = static_cast<float>(ents_.attrs.value(slot, attr::kAttackKnockback));
     const float thrown = Enchants::knockback(*this, weapon, who, target, source, base_thrown) / 2.0f;

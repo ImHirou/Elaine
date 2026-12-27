@@ -171,7 +171,8 @@ struct ChargingSounds {  // CrossbowItem.ChargingSounds: combat::kNoSound, of on
 };
 
 struct EnchantmentDoes {
-    u32 has = 0;  // does_bit, of each component it has - with nothing in it, too
+    bool of_the_jar = false;  // as the jar has it: no pack's, and nobody pays for what it does (Game::Enchants::Purse)
+    u32 has = 0;              // does_bit, of each component it has - with nothing in it, too
     std::vector<std::pair<Does, std::vector<ConditionalValue>>> values;
     std::vector<std::pair<Does, std::vector<ConditionalEffect>>> effects;
     std::vector<GivenAttribute> attributes;

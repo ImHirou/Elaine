@@ -7,10 +7,12 @@
 // the jar's own, and then all of them are asked here, in the order the stack has them, and no row is. The functions below that
 // begin with that question are what the game calls; without a pack they are the rows.
 //
-// **All of it is paid for** (Purse): what is asked, by what is walked, and what is done, by what it costs - a tick of a dimension
-// has kWorkOfATick for all its enchantments, one hook no more than kWorkOfAHook of that. What is behind the end is not done, and
-// the log says so once a minute. A function is not run where an effect says so, for it may do anything: it is owed, and run at
-// the next place where a command may (Game::give_owed_rewards).
+// **What a pack's do is paid for** (Purse) by whoever has the stack: what is asked, by what is walked, and what is done, by what
+// it costs. Somebody has a share of each tick and saves some of it, and a dimension has an end for all; what is behind it is not
+// done, and the log says so once a minute. The jar's own ask nothing of it. A function is not run where an effect says so, for it
+// may do anything: it is owed, and run at the next place where a command may (Game::give_owed_rewards).
+//
+// **Behind each of these that runs effects a row is asked for anew**, and nothing that points into a table is held across it.
 #pragma once
 
 #include <string>
@@ -65,35 +67,35 @@ struct Game::Enchants {
         return LIKELY(!g.beside(combat::kDoesMobExperience)) ? amount : of_mob_experience(g, killer, killed, amount);
     }
 
-    static i32 wear(Game& g, const ItemStack& stack, i32 amount) {  // processDurabilityChange
+    static i32 wear(Game& g, const ItemStack& stack, i32 amount, u32 whose) {  // processDurabilityChange
         return LIKELY(!g.beside(combat::kDoesItemDamage)) || !stack.enchanted()
                    ? item::wear_after_enchantments(stack, amount, &Game::random_float_of, &g)
-                   : whole(of_item(g, combat::kDoesItemDamage, stack, stack, static_cast<float>(amount)));
+                   : whole(of_item(g, combat::kDoesItemDamage, stack, stack, whose, static_cast<float>(amount)));
     }
-    static i32 block_experience(Game& g, const ItemStack& tool, i32 amount) {
+    static i32 block_experience(Game& g, const ItemStack& tool, i32 amount, u32 whose) {
         return LIKELY(!g.beside(combat::kDoesBlockExperience)) || !tool.enchanted()
                    ? item::block_experience(tool, amount)
-                   : points(of_item(g, combat::kDoesBlockExperience, tool, tool, static_cast<float>(amount)));
+                   : points(of_item(g, combat::kDoesBlockExperience, tool, tool, whose, static_cast<float>(amount)));
     }
-    static i32 durability_from_xp(Game& g, const ItemStack& stack, i32 amount) {  // modifyDurabilityToRepairFromXp
+    static i32 durability_from_xp(Game& g, const ItemStack& stack, i32 amount, u32 whose) {  // modifyDurabilityToRepairFromXp
         return LIKELY(!g.beside(combat::kDoesRepairWithXp))
                    ? item::durability_from_xp(stack, amount)
-                   : std::max(0, whole(of_item(g, combat::kDoesRepairWithXp, stack, stack, static_cast<float>(amount))));
+                   : std::max(0, whole(of_item(g, combat::kDoesRepairWithXp, stack, stack, whose, static_cast<float>(amount))));
     }
     // getRandomItemWith, of REPAIR_WITH_XP: how many enchantments of the stack in this slot have it, and are for the slot.
     static u32 repairs_with_xp(const Game& g, const ItemStack& stack, u32 slot) {
         return LIKELY(!g.beside(combat::kDoesRepairWithXp)) ? item::repairs_with_xp(stack, slot)
                                                             : item::enchantments_that(stack, combat::kDoesRepairWithXp, slot);
     }
-    static i32 ammo_use(Game& g, const ItemStack& weapon, const ItemStack& ammo, i32 count) {
+    static i32 ammo_use(Game& g, const ItemStack& weapon, const ItemStack& ammo, i32 count, u32 whose) {
         return LIKELY(!g.beside(combat::kDoesAmmoUse)) || !weapon.enchanted()
                    ? item::ammo_use(weapon, ammo, count)
-                   : whole(of_item(g, combat::kDoesAmmoUse, weapon, ammo, static_cast<float>(count)));
+                   : whole(of_item(g, combat::kDoesAmmoUse, weapon, ammo, whose, static_cast<float>(count)));
     }
-    static i32 piercing(Game& g, const ItemStack& weapon, const ItemStack& ammo) {  // getPiercingCount
+    static i32 piercing(Game& g, const ItemStack& weapon, const ItemStack& ammo, u32 whose) {  // getPiercingCount
         return LIKELY(!g.beside(combat::kDoesProjectilePiercing))
                    ? item::piercing_count(weapon)
-                   : std::max(0, whole(of_item(g, combat::kDoesProjectilePiercing, weapon, ammo, 0.0f)));
+                   : std::max(0, whole(of_item(g, combat::kDoesProjectilePiercing, weapon, ammo, whose, 0.0f)));
     }
     static i32 projectiles(Game& g, const ItemStack& weapon, u32 shooter, i32 count) {  // processProjectileCount
         if (LIKELY(!g.beside(combat::kDoesProjectileCount))) return item::projectile_count(weapon, count);
@@ -111,12 +113,12 @@ struct Game::Enchants {
                    ? item::trident_loyalty(stack)
                    : std::clamp(whole(of_entity(g, combat::kDoesTridentReturnAcceleration, stack, trident, 0.0f)), 0, 127);
     }
-    static float spin_strength(Game& g, const ItemStack& trident) {  // getTridentSpinAttackStrength
+    static float spin_strength(Game& g, const ItemStack& trident, u32 whose) {  // getTridentSpinAttackStrength
         return LIKELY(!g.beside(combat::kDoesTridentSpinAttackStrength))
                    ? item::trident_spin_strength(trident)
-                   : thrust(plain(g, combat::kDoesTridentSpinAttackStrength, trident, 0.0f));
+                   : thrust(plain(g, combat::kDoesTridentSpinAttackStrength, trident, whose, 0.0f));
     }
-    static i32 crossbow_charge_ticks(Game& g, const ItemStack& crossbow);
+    static i32 crossbow_charge_ticks(Game& g, const ItemStack& crossbow, u32 user);
     static item::ChargingSounds charging_sounds(const Game& g, const ItemStack& crossbow);
     static u32 trident_sound(const Game& g, const ItemStack& trident);
     static i32 fishing_lure_ticks(Game& g, const ItemStack& rod, u32 fisher);
@@ -166,6 +168,7 @@ struct Game::Enchants {
     struct Call {
         u32 function;  // EnchantmentEffects::functions
         entity::Handle who;
+        entity::Handle whose;  // who pays for it (share_of); 0: nobody
         double at[3];
         float yaw, pitch;
     };
@@ -179,14 +182,23 @@ struct Game::Enchants {
         std::vector<AtWork> all;
     };
     std::vector<Kept> at_work;
-    std::vector<Call> calls;          // those that are owed; let go of when none is
-    std::vector<u32> functions;       // of each function that an effect names, its place in the library; kNone: there is none
-    u64 counted = ~0ull;              // the loop that is counted
-    i64 left = 0;                     // ...what may be asked and done in it yet
-    i64 commands = 0;                 // ...and how many commands functions may run
-    void count(const Game& g);        // it is another loop: there is as much again
-    static void too_much(Game& g);    // the log says that some of it is not done, once a minute
-    u64 said_ms = 0, missing_ms = 0;  // when the log may say so again
+    std::vector<Call> calls;     // those that are owed; let go of when none is
+    std::vector<u32> functions;  // of each function that an effect names, its place in the library; kNone: there is none
+    // What whoever has such stacks may ask and do yet, a player or a mob, by entity slot and one (0: nobody's, a dispenser's).
+    struct Share {
+        entity::Handle who = 0;
+        u64 counted = ~0ull;  // the loop it is counted in
+        i64 left = 0;
+        i64 commands = 0;
+    };
+    std::vector<Share> shares;
+    Share& share_of(const Game& g, u32 whose);  // ...as it is in this loop; good until another is asked for
+    u64 counted = ~0ull;                        // the loop that is counted, for all of them
+    i64 left = 0;                               // ...what may be asked and done in it yet
+    i64 commands = 0;                           // ...and how many commands functions may run
+    void count(const Game& g);                  // it is another loop: there is as much again
+    static void too_much(Game& g);              // the log says that some of it is not done, once a minute
+    u64 said_ms = 0, missing_ms = 0;            // when the log may say so again
     struct Gone {
         entity::Handle who = 0;
         double at[3] = {0, 0, 0};
@@ -194,8 +206,10 @@ struct Game::Enchants {
         bool living = false;
     } gone;
 
-    static constexpr i64 kWorkOfATick = 1 << 19;  // of fifty nanoseconds each: half a tick
-    static constexpr i64 kWorkOfAHook = 1 << 16;
+    // In units of fifty nanoseconds, or what is taken for that: a dimension's in a tick; somebody's in a tick, and as much as
+    // they save up of it, which is what one hook has at the most; and of the jar's own in a hook, of which none asks that much.
+    static constexpr i64 kWorkOfATick = 1 << 18, kShareOfATick = 1 << 13, kMostSaved = 1 << 16, kWorkOfTheJars = 1 << 20;
+    static constexpr i64 kCommandsShare = 8;      // of max_command_sequence_length: somebody's functions in a tick
     static constexpr i32 kMostShots = 1024;       // ChargedProjectiles.MAX_SIZE
     static constexpr i32 kMostPoints = 1 << 20;   // of experience, of one block or mob: some four hundred orbs
     static constexpr usize kMostCalls = 4096;     // owed at a time
@@ -207,9 +221,10 @@ struct Game::Enchants {
     struct InUse;
     struct Doing;
     static float of_damage(Game& g, Does which, const ItemStack& stack, u32 victim, const DamageSource& source, float value);
-    static float of_item(Game& g, Does which, const ItemStack& stack, const ItemStack& asked, float value);
+    static float of_item(Game& g, Does which, const ItemStack& stack, const ItemStack& asked, u32 whose, float value);
     static float of_entity(Game& g, Does which, const ItemStack& stack, u32 who, float value);
-    static float plain(Game& g, Does which, const ItemStack& stack, float value);  // modifyUnfilteredValue
+    static float plain(Game& g, Does which, const ItemStack& stack, u32 whose, float value);  // modifyUnfilteredValue
+    static u32 payer(Game& g, u32 row);
     static i32 of_mob_experience(Game& g, u32 killer, u32 killed, i32 amount);
     static i32 whole(float v) { return proto::java_int(static_cast<double>(v)); }  // MutableFloat.intValue
     static i32 points(float v) { return std::min(whole(v), kMostPoints); }

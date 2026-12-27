@@ -241,6 +241,113 @@ def enchant_what_it_does_has_an_end():
         w.stop()
 
 
+def _enchant_with(*names: str, item: str = "stick", **jars: int) -> str:
+    """An item that has these of the pack's, and these of the jar's by their levels."""
+    all_ = {**{f"x:{name}": 1 for name in names}, **jars}
+    return f'{item}[enchantments={{{",".join(json.dumps(k) + ":" + str(v) for k, v in all_.items())}}}]'
+
+
+def _enchant_wears(slot: str, *names: str, item: str = "stick") -> str:
+    """...as what a mob is summoned with."""
+    return f'equipment:{{{slot}:{{id:"{item}",components:{{enchantments:{{{",".join(json.dumps("x:" + name) + ":1" for name in names)}}}}}}}}}'
+
+
+@test()
+def enchant_the_jars_own_go_on_where_a_packs_end():
+    """Somebody's boots do more with every tick than anybody's may. What the jar says of their protection holds all the same, though the pack has
+    one of that kind as well; and somebody else's weapon has all that the pack says of it."""
+    pigs = {"type": "entity_properties", "entity": "this", "predicate": {"entity_type": "minecraft:pig"}}
+    disk = {"type": "replace_disk", "radius": 60, "height": 1, "block_state": {"type": "simple", "state": {"id": "stone"}}, "predicate": {"type": "matching_blocks", "blocks": "bedrock"}}
+    files = {"x/enchantment/heavy.json": _enchant({"tick": [{"effect": {"type": "all_of", "effects": [disk] * 40}}]}),
+             "x/enchantment/keeps.json": _enchant({"damage_protection": [{"effect": {"type": "add", "value": 0}}]}),
+             "x/enchantment/bites.json": _enchant({"damage": [{"effect": {"type": "add", "value": 2}, "requirements": pigs}]})}
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+        b = w.srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        a.expect("player_info_update")
+        settle(a, b)
+
+        def lost() -> float:
+            run_command(a, "effect give Bob instant_health 1 9")
+            settle(a, b, ticks=24)
+            assert _entity_tag(a, "Bob", "Health") == "20.0f"
+            run_command(a, "damage Bob 10 generic")
+            return 20.0 - float(_entity_tag(a, "Bob", "Health").rstrip("f"))
+        run_command(a, "item replace entity Bob armor.feet with " + _enchant_with("keeps", protection=4))
+        assert abs(lost() - 8.4) < 1e-4, "sixteen of a hundred less"
+        run_command(a, "item replace entity Bob armor.feet with " + _enchant_with("keeps", "heavy", protection=4))
+        settle(a, b, ticks=20)
+        assert "takes more than there is for it in a tick" in w.srv.read_log()
+        for _ in range(3):
+            assert abs(lost() - 8.4) < 1e-4, "Bob's boots have nothing left for themselves, and protection is none of theirs"
+        pig = _enchant_pig(a)
+        _enchant_holds(a, _enchant_with("bites"))
+        before = _enchant_health(a)
+        _enchant_hits(a, pig.id)
+        assert before - _enchant_health(a) == 3.0, "what Bob wears takes nothing from Alice"
+        w.stop()
+
+
+@test()
+def enchant_a_dragon_hits_with_the_weapon_it_had():
+    """Whom a dragon hits answers with half a hundred skeletons: where every mob's things lie is another place behind that. What the
+    dragon's own stick does to who was hit is done all the same."""
+    files = {"x/enchantment/calls.json": _enchant(_enchant_after({"type": "all_of", "effects": [{"type": "summon_entity", "entity": "skeleton"}] * 60}, "victim", "victim")),
+             "x/enchantment/marks.json": _enchant(_enchant_after({"type": "apply_mob_effect", "to_apply": "glowing", "min_duration": 60, "max_duration": 60, "min_amplifier": 0, "max_amplifier": 0}))}
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files)
+        x, y, z = SPAWN
+        run_command(a, "tick freeze")
+        run_command(a, "difficulty normal")
+        run_command(a, "tp @s ~ ~ ~20")
+        _dragon(a, x, y + 19, z + 6.5, _enchant_wears("mainhand", "marks"))
+        step_game(a, 1)
+        run_command(a, f'summon husk {x + 1} {y + 19} {z + 1.5} {{Tags:["it"],NoGravity:1b,Silent:1b,Health:20f,{_enchant_wears("chest", "calls")}}}')
+        step_game(a, 1)
+        assert said_one(a, "execute if entity @e[type=skeleton]")["with"][0] >= 40
+        assert _entity_tag(a, "@e[tag=it,limit=1]", "active_effects[0].id") == '"minecraft:glowing"'
+        w.stop()
+
+
+@test()
+def enchant_a_mob_is_itself_behind_a_blow_that_did_nothing():
+    """A bear hits who cannot be hurt, and its stick blows up what lies about and puts somebody else there: the bear is not where it was among
+    the entities. It is the bear that is on all fours again behind its blow, and nobody else."""
+    blast = {"type": "explode", "radius": 1, "block_interaction": "none", "small_particle": {"type": "flame"}, "large_particle": {"type": "flame"}, "sound": "block.bell.use",
+             "damage_type": "explosion", "knockback_multiplier": 0}
+    glows = {"type": "entity_properties", "entity": "this", "predicate": {"effects": {"minecraft:glowing": {}}}}
+    files = {"x/enchantment/clears.json": _enchant({"post_piercing_attack": [{"requirements": glows, "effect": {"type": "all_of", "effects": [blast, {"type": "summon_entity", "entity": "armor_stand"}]}}]}),
+             "x/enchantment/safe.json": _enchant({"damage_immunity": [{"effect": {}}]})}
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+        x, y, z = SPAWN
+        run_command(a, "tick freeze")
+        run_command(a, "difficulty normal")
+        run_command(a, "item replace entity @s armor.chest with " + _enchant_with("safe"))
+        step_game(a, 24)        # (a MeleeAttackGoal looks for the first time then)
+        run_command(a, f'summon item {x + 2} {y} {z} {{Item:{{id:"stick"}},PickupDelay:32767}}')
+        bear = _mob(a, "kPolarBear", f'summon polar_bear {x + 1.5} {y} {z} {{{NO_SPEED},{_hurt_by("Alice")},Tags:["it"],{_enchant_wears("mainhand", "clears")}}}')
+
+        def standing() -> bool:
+            return a.entities[bear.id].data.get(mc.POLAR_BEAR_DATA["kStanding"]) == (mc.SERIALIZER["kBoolean"], True)
+        for _ in range(40):
+            step_game(a, 1)
+            if standing():
+                break
+        assert standing()           # (ten ticks before its second blow)
+        run_command(a, "effect give @e[tag=it] glowing 60")
+        for _ in range(12):
+            assert standing()
+            step_game(a, 1)
+            if of_type(a, "kArmorStand"):
+                break
+        assert not of_type(a, "kItem") and len(of_type(a, "kArmorStand")) == 1 and a.health == 20.0, (a.entities, a.health)
+        assert not standing(), "somebody else was put on all fours"
+        w.stop()
+
+
 @test()
 def enchant_thorns_answer_an_arrow(srv: Server):
     """Without any pack: whom an arrow hits asks its armor what it does to who has shot it (AbstractArrow.onHitEntity), as of a blade."""

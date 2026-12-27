@@ -449,7 +449,7 @@ i32 Game::repair_player_items(u32 pi, i32 amount) {
         if (LIKELY(n == 0)) return amount;
         const u32 slot = slots[random_int(n)];  // Util.getRandomSafe
         const ItemStack& stack = equipment(pi, slot);
-        const i32 to_repair = Enchants::durability_from_xp(*this, stack, amount);
+        const i32 to_repair = Enchants::durability_from_xp(*this, stack, amount, pi);
         const i32 damage = item::damage_value(stack);
         const i32 repair = std::min(to_repair, damage);
         set_damage(pi, slot, damage - repair);
@@ -471,7 +471,7 @@ void Game::pop_experience(BlockPos pos, i32 amount) {
 // BlockState.spawnAfterBreak of the classes that drop experience (gen_experience.XP_BLOCKS):
 // Block.tryDropExperience - a number drawn from the block's range, and what the tool's
 // enchantments make of it (silk touch: nothing) - or, of a spawner, a sum of its own.
-void Game::drop_block_experience(world::BlockState state, BlockPos pos, const ItemStack& tool) {
+void Game::drop_block_experience(world::BlockState state, BlockPos pos, const ItemStack& tool, u32 by) {
     const u32 block = world::block_of(state);
     const gx::Block* found = nullptr;
     for (const gx::Block& b : gx::kBlocks)
@@ -485,7 +485,7 @@ void Game::drop_block_experience(world::BlockState state, BlockPos pos, const It
     const i32 sample = found->min == found->max
                            ? found->min
                            : found->min + static_cast<i32>(random_int(static_cast<u32>(found->max - found->min + 1)));
-    const i32 experience = Enchants::block_experience(*this, tool, sample);  // EnchantmentHelper.processBlockExperience
+    const i32 experience = Enchants::block_experience(*this, tool, sample, by);  // EnchantmentHelper.processBlockExperience
     if (experience > 0) pop_experience(pos, experience);
 }
 

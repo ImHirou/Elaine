@@ -469,10 +469,11 @@ bool EffectReader::component(Record& all, Record::Both at, Does which, Enchantme
 
 }  // namespace
 
-std::shared_ptr<const EnchantmentDoes> read_enchantment_effects(const Reading& r, Record& its, Once& out,
+std::shared_ptr<const EnchantmentDoes> read_enchantment_effects(const Reading& r, Record& its, bool own, Once& out,
                                                                 std::vector<std::string>& functions, std::string& why) {
     if (!its.has("effects")) return nullptr;
     auto made = std::make_shared<EnchantmentDoes>();
+    made->of_the_jar = own;
     EffectReader reader(r, out, functions, why);
     if (!r.files.may().keep(sizeof *made)) its.no("there is more of it than is kept");
     // (Asked for whole ahead of its parts: so a client is told of it as it stands.)

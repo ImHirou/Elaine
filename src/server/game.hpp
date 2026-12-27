@@ -1270,7 +1270,7 @@ class Game {
     i32 repair_player_items(u32 pi, i32 amount);
     // ...and where it comes from: a block that breaks, a mob that dies, what a furnace has cooked.
     void pop_experience(proto::BlockPos pos, i32 amount);
-    void drop_block_experience(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
+    void drop_block_experience(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, u32 by);
     i32 experience_reward(u32 row);
     i32 experience_of_type(u32 row);
     void drop_experience(u32 row, u32 killer);
@@ -4606,7 +4606,8 @@ class Game {
     void copy_block_state(ItemStack& stack, world::BlockState state, u32 property);
     void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false,
                         u32 breaker = kNone);
-    void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool drop_experience = true);
+    void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, u32 by = kNone,
+                           bool drop_experience = true);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
     void pop_resource_from_face(proto::BlockPos pos, u32 face, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone) { tell_level_event(type, pos, data, except); }
@@ -6379,7 +6380,7 @@ class Game {
     world::BlockState player_will_destroy(u32 pi, proto::BlockPos pos, world::BlockState state);
     void mine_block(u32 pi, world::BlockState state);
     void hurt_and_break(u32 pi, u32 hand, i32 amount);
-    void wear_stack(ItemStack& stack, i32 amount);
+    void wear_stack(ItemStack& stack, i32 amount, u32 whose = kNone);
     const ItemStack& equipment(u32 row, u32 slot) const;
     void wear(u32 row, u32 slot, i32 amount);
     void wear_to(u32 row, u32 slot, i32 now);

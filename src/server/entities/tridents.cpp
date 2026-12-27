@@ -67,7 +67,7 @@ bool of_types(u32 set, u32 type) { return ((combat::kTypeSets[set][type >> 6] >>
 // nowhere, is not (FAIL).
 Game::Used Game::use_trident(u32 pi, const ItemStack& held, u32 hand) {
     if (item::next_damage_breaks(held)) return Used::kFail;
-    if (Enchants::spin_strength(*this, held) > 0.0f && !in_water_or_rain(pi)) return Used::kFail;
+    if (Enchants::spin_strength(*this, held, pi) > 0.0f && !in_water_or_rain(pi)) return Used::kFail;
     start_using(pi, hand, kWeaponUse);
     return Used::kConsume;
 }
@@ -80,7 +80,7 @@ bool Game::release_trident(u32 pi, u32 hand, i32 held_for) {
     Player& p = players_[pi];
     Inventory& inv = p.menu.inv;
     const u32 at = hand == 0 ? static_cast<u32>(inv.selected) : static_cast<u32>(inv::kOffhand);
-    const float strength = Enchants::spin_strength(*this, inv.items[at]);
+    const float strength = Enchants::spin_strength(*this, inv.items[at], pi);
     if (strength > 0.0f && (!in_water_or_rain(pi) || is_passenger(pi))) return false;
     if (item::next_damage_breaks(inv.items[at])) return false;
     const bool thrown = !(strength > 0.0f);  // ("if (riptideStrength == 0.0f) ... else if (riptideStrength > 0.0f)")
@@ -90,7 +90,7 @@ bool Game::release_trident(u32 pi, u32 hand, i32 held_for) {
     award_stat(pi, stat::used(inv.items[at].item()));
     if (const ItemStack& stack = inv.items[at]; stack.damageable() && !p.instabuild()) {
         // hurtWithoutBreaking
-        if (const i32 worn = Enchants::wear(*this, stack, 1); worn != 0) {
+        if (const i32 worn = Enchants::wear(*this, stack, 1, pi); worn != 0) {
             const i32 now = std::min(java_add(item::damage_value(stack), worn), item::max_damage(stack) - 1);
             Criteria::item_durability_changed(*this, pi, stack, now);
             wear_to(pi, hand == 0 ? equip::kMainhand : equip::kOffhand, now);
@@ -158,7 +158,7 @@ void Game::wear_weapon_item(u32 pi, i32 amount) {
     if (p.spin.at == inv::kOffhand) return wear(pi, equip::kOffhand, amount);
     ItemStack& stack = inv.items[p.spin.at];
     if (weapon_item(pi).empty() || !stack.damageable() || p.instabuild()) return;
-    if (amount > 0) amount = Enchants::wear(*this, stack, amount);
+    if (amount > 0) amount = Enchants::wear(*this, stack, amount, pi);
     if (amount == 0) return;
     const i32 now = java_add(item::damage_value(stack), amount), most = item::max_damage(stack);
     Criteria::item_durability_changed(*this, pi, stack, now);

@@ -497,7 +497,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             // BlockBehaviour.onExplosionHit: spawnAfterBreak, then getDrops - for no tool, and with
             // what set the explosion off as the entity that broke the block. ("doDropExperienceHack =
             // explosion.getIndirectSourceEntity() instanceof Player": not asked here, so an ore gives none.)
-            spawn_after_break(state, pos, ItemStack(), false);
+            spawn_after_break(state, pos, ItemStack(), kNone, false);
             if (info.kind == block_kind::kBeehive)
                 hive_broken_by(pos, state, source);  // BeehiveBlock.getDrops (server/blocks/hives.cpp)
             drops_.clear();

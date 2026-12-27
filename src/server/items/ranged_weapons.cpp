@@ -85,7 +85,7 @@ u32 Game::draw_ammo(const ItemStack& weapon, const ItemStack& ammo, bool free_of
     u32 used = 0;
     ItemStack free;  // "copy.set(DataComponents.INTANGIBLE_PROJECTILE, Unit.INSTANCE)", made when it is first asked for
     for (i32 i = 0; i < n; ++i) {
-        const i32 use = i > 0 || free_of_it ? 0 : Enchants::ammo_use(*this, weapon, ammo, 1);
+        const i32 use = i > 0 || free_of_it ? 0 : Enchants::ammo_use(*this, weapon, ammo, 1, shooter);
         if (use > static_cast<i32>(ammo.count())) continue;
         if (use > 0) {
             used = static_cast<u32>(use);
@@ -180,7 +180,7 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
         if (!wears) continue;
         // ItemStack.hurtAndBreak(getDurabilityUse(projectile)): three for a rocket, one for an arrow (Game::wear, but for its
         // end)
-        const i32 amount = Enchants::wear(*this, fired, rocket ? 3 : 1);
+        const i32 amount = Enchants::wear(*this, fired, rocket ? 3 : 1, row);
         if (amount == 0) continue;
         // applyDamage: "CriteriaTriggers.ITEM_DURABILITY_CHANGED.trigger(player, this, newDamage)", a use at a time
         if (player && UNLIKELY(Criteria::heard(*this, row, trigger::kItemDurabilityChanged)))
@@ -209,7 +209,7 @@ void Game::release_using(u32 pi) {
                 case item_kind::kBow: used = release_bow(pi, hand, held_for); break;
                 case item_kind::kTrident: used = release_trident(pi, hand, held_for); break;  // (server/entities/tridents.cpp)
                 case item_kind::kCrossbow:  // ("getPowerForTime(...) >= 1.0f && isCharged(itemStack)")
-                    used = item::charged(stack) && held_for >= Enchants::crossbow_charge_ticks(*this, stack);
+                    used = item::charged(stack) && held_for >= Enchants::crossbow_charge_ticks(*this, stack, pi);
                     break;
                 case item_kind::kSpyglass:
                     used = true;
@@ -281,7 +281,7 @@ void Game::crossbow_tick(u32 row, u32 hand, i32 used) {
     const ItemStack& stack = equipment(row, slot_of(hand));
     // (Quick charge past its fourth level leaves no time to load at all: 0.0f / 0.0f in the first tick, which is no number and
     // passes none of these, and more than any in the next.)
-    const float percent = static_cast<float>(used) / static_cast<float>(Enchants::crossbow_charge_ticks(*this, stack));
+    const float percent = static_cast<float>(used) / static_cast<float>(Enchants::crossbow_charge_ticks(*this, stack, row));
     if (percent < 0.2f) crossbow_start_heard_ = crossbow_mid_heard_ = false;
     const item::ChargingSounds sounds = Enchants::charging_sounds(*this, stack);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];

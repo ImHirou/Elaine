@@ -203,7 +203,7 @@ void Game::set_charging_crossbow(u32 row, bool charging) {
 // ItemStack.EMPTY's.
 i32 Game::crossbow_charge(u32 row, const ai::Mind& m) {
     if (m.use_item == 0) return item::crossbow_charge_ticks(ItemStack{});
-    return Enchants::crossbow_charge_ticks(*this, equipment(row, slot_of((ents_.living_flags[row] & kOffHand) ? 1 : 0)));
+    return Enchants::crossbow_charge_ticks(*this, equipment(row, slot_of((ents_.living_flags[row] & kOffHand) ? 1 : 0)), row);
 }
 
 // Mob.canUseNonMeleeWeapon: "return false". (AbstractSkeleton's says yes of a bow: only a Brain's behaviours ask, and it has

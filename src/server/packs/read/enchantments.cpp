@@ -115,7 +115,7 @@ void read_enchantments(const Reading& r, Once& out) {
         const u16 bits = slots(its);
         if (its.good() && supported == kNoSet) its.no("there are more sets of items than there is room for");
         if (!its.good()) return false;
-        const std::shared_ptr<const EnchantmentDoes> what = read_enchantment_effects(r, its, out, effects->functions, why);
+        const std::shared_ptr<const EnchantmentDoes> what = read_enchantment_effects(r, its, e.own, out, effects->functions, why);
         if (!its.good()) return false;
         const u32 number = all.find(e.id);
         rows[number] = {static_cast<u16>(weight),

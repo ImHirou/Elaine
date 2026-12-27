@@ -18,8 +18,8 @@ struct Once;
 inline constexpr usize kMostClouds = 64;
 
 // `effects` of the enchantment `its`: null where it has none, or where the record is no good any more. The functions that it
-// runs go into `functions`, each once.
-std::shared_ptr<const EnchantmentDoes> read_enchantment_effects(const Reading& r, Record& its, Once& out,
+// runs go into `functions`, each once. `own`: it is the jar's file.
+std::shared_ptr<const EnchantmentDoes> read_enchantment_effects(const Reading& r, Record& its, bool own, Once& out,
                                                                 std::vector<std::string>& functions, std::string& why);
 
 }  // namespace server::packs

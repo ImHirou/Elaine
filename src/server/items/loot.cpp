@@ -1165,16 +1165,16 @@ void Game::drop_resources(BlockState state, BlockPos pos, const ItemStack& tool,
     block_drops(state, pos, tool, by_entity, drops_, 0, nullptr, breaker);
     for (ItemStack& stack : drops_) pop_resource(pos, std::move(stack));  // (which drops no block: drops_ is not come back to)
     drops_.clear();
-    spawn_after_break(state, pos, tool);
+    spawn_after_break(state, pos, tool, breaker);
 }
 
 // BlockState.spawnAfterBreak, of the classes that have one: experience (`drop_experience`: not
 // of a block an explosion took that no player set off), or a silverfish.
-void Game::spawn_after_break(BlockState state, BlockPos pos, const ItemStack& tool, bool drop_experience) {
+void Game::spawn_after_break(BlockState state, BlockPos pos, const ItemStack& tool, u32 by, bool drop_experience) {
     const u32 hook = item::mining_hook_of(world::block_of(state));
     if (LIKELY(hook == item::mining_hook::kNone)) return;
     if (hook == item::mining_hook::kExperience) {
-        if (drop_experience) drop_block_experience(state, pos, tool);
+        if (drop_experience) drop_block_experience(state, pos, tool, by);
         return;
     }
     if (hook != item::mining_hook::kInfested) return;

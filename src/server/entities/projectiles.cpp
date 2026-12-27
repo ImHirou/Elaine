@@ -346,7 +346,7 @@ u32 Game::make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, boo
     s.pickup = pickup;
     s.weapon = item::fired_from(weapon, 1);
     if (UNLIKELY(weapon.enchanted()))
-        if (const i32 pierces = Enchants::piercing(*this, weapon, ents_.item[row]); pierces > 0)
+        if (const i32 pierces = Enchants::piercing(*this, weapon, ents_.item[row], shot_owner(slot)); pierces > 0)
             ents_.set_arrow_pierce(row, static_cast<i8>(pierces));
     ents_.set_arrow_flag(row, shot::kCritical, critical);
     if (type == entity_type::kArrow) ents_.set_arrow_color(row, item::potion_color(ents_.item[row]));
