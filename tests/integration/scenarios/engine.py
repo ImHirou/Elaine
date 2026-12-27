@@ -445,9 +445,11 @@ def engine_execute_goes_where_its_sources_are(srv: Server):
 # ----------------------------------------------------------------------------- functions: a pack on the disk (scenarios/packs.py has how)
 
 def _engine_functions(srv: Server, files: dict) -> Client:
-    """Alice, an operator, on a server with these functions, by their names in `e:` (one that begins with '#' is a tag), an objective `n`, and three markers."""
+    """Alice, an operator, on a server with these functions, by their names in `e:` (one that begins with '#' is a tag, one that ends in `.json` a file of `data/e/` as it
+    stands), an objective `n`, and three markers."""
     a = _packs_op(srv)
-    _packs_write(srv.world, "engine", {(f"e/tags/function/{name[1:]}.json" if name[0] == "#" else f"e/function/{name}.mcfunction"): lines for name, lines in files.items()})
+    _packs_write(srv.world, "engine", {(f"e/tags/function/{name[1:]}.json" if name[0] == "#" else f"e/{name}" if name.endswith(".json") else f"e/function/{name}.mcfunction"): lines
+                                       for name, lines in files.items()})
     _packs_ask(a, "reload", "datapack list available", answers=2)
     run_command(a, "scoreboard objectives add n dummy")
     for n in range(3):
@@ -605,6 +607,45 @@ def engine_who_is_gone_is_still_who_runs_the_rest(srv: Server):
     run_command(a, 'summon marker 2 -60 2 {Tags:["three"]}')
     assert _engine_calls(a, "execute as @e[tag=three] run function e:reaps", "#n")[1] == 3
     assert said_one(a, "execute if entity @e[tag=three]") == failure(tr(ENGINE_FAIL))
+
+
+@test()
+def engine_a_line_has_one_purse_for_all_it_asks(srv: Server):
+    """What a line may ask of the packs' conditions is one thing for all of its stages, its command and its sources (server/items/loot_context.hpp: LootWork). A predicate that costs more
+    than half of it is asked once: of a second source it is not, nor by the command behind the stage that has asked it. Nothing is done for whom it was not asked, and that is said once.
+    The next line has as much again, in a function as well, and one that a function comes into the middle of goes on with what it had left."""
+    draws = {"type": "minecraft:int_value_check", "value": {"type": "minecraft:binomial", "n": 60000, "p": 0.5}, "test": {"min": 0}}
+    dear, mine = "if predicate e:dear ", "scoreboard players add @s[predicate=e:dear] n 1"
+    a = _engine_functions(srv, {"predicate/dear.json": json.dumps({"type": "minecraft:all_of", "terms": [draws] * 5}),
+                                "twice": [f"execute {dear}run {ENGINE_ADDS}1"] * 2 + ["return 1"], "each": ["execute as @e[tag=three] run " + mine]})
+
+    def asked(line: str) -> tuple:
+        """How often it was refused, what else was said, the score of `#n`, and how many of the three have one."""
+        said, n = _engine_calls(a, line, "#n")
+        refused = [m for m in said if "That is more to draw than one command may here" in str(m)]
+        have = said_one(a, "execute if entity @e[tag=three,scores={n=1}]")
+        run_command(a, "scoreboard players reset @e[tag=three] n")
+        return len(refused), len(said) - len(refused), n, have["with"][0] if "with" in have else 0
+
+    one, three = "execute as @e[tag=n0] ", "execute as @e[tag=three] "
+    for line, expected in (
+            (one + dear + "run " + ENGINE_ADDS + "1", (0, 1, 1, 0)),
+            (one + "run " + mine, (0, 1, None, 1)),
+            # ---- of all its sources: in a stage, by a command, where a condition is all there is
+            (three + dear + "run " + ENGINE_ADDS + "1", (1, 0, None, 0)),
+            (three + "unless predicate e:dear run " + ENGINE_ADDS + "1", (1, 0, None, 0)),
+            (three + "run " + mine, (1, 1, None, 1)),
+            (three + "unless predicate e:dear", (1, 0, None, 0)),
+            # ---- of a stage and what stands behind it
+            (one + dear + "run " + mine, (1, 0, None, 0)),
+            (one + dear + dear + "run " + ENGINE_ADDS + "1", (1, 0, None, 0)),
+            # ---- each line of a function has its own, and takes nothing of the one it stands in
+            (one + "run function e:twice", (0, 2, 2, 0)),       # ("Running function", and what it returned)
+            (one + "if function e:twice " + dear + "run " + ENGINE_ADDS + "10", (0, 1, 12, 0)),
+            (one + dear + "if function e:twice " + dear + "run " + ENGINE_ADDS + "10", (1, 0, 2, 0)),
+            ("function e:each", (0, 1, None, 1))):
+        got = asked(line)
+        assert got == expected, (line, got)
 
 
 @test()

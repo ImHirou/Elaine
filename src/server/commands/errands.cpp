@@ -48,13 +48,19 @@ bool Game::call_there(u32 dimension, FloorEnd::Work work, void* what) {
 }
 
 // (Behind it the others are told how many entities this game has now: a line that is asked for `@e` goes by it - Game::asks.)
-Game::ForAnother::ForAnother(Game& g) : g_(g), acting_(g.acting_), pays_(g.pays_), waited_(Tables::carrying_out(g, nullptr)) {
+Game::ForAnother::ForAnother(Game& g, LootWork* pays)
+    : g_(g),
+      acting_(g.acting_),
+      pays_(g.pays_),
+      waited_(Tables::carrying_out(g, nullptr)),
+      work_(std::exchange(g.loot_work_, pays)) {
     g.acting_ = kNone;
     g.set_payer(0);
 }
 Game::ForAnother::~ForAnother() {
     g_.box_.holds(g_.ents_.size());
     Tables::carrying_out(g_, waited_);
+    g_.loot_work_ = work_;
     const u32 row = pays_ ? g_.ents_.resolve(pays_) : kNone;
     g_.acting_ = acting_ == kNone ? kNone : row;  // (another row perhaps, or none)
     g_.set_payer(row == kNone ? 0 : pays_);
@@ -409,6 +415,7 @@ Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool fo
     u32 acting = bit(level);
     if (UNLIKELY(ask != 0 || ((level != dimension_ || !waits) && !selectors.empty()))) {
         if (UNLIKELY(!name_everywhere(at, selectors, ask, named))) return other_packs();
+        if (UNLIKELY(Tables::come_to_an_end(*this))) return {};
         deed.named = &named;
         u32 about = 0;
         for (usize i = 0; i < selectors.size(); ++i) {
@@ -453,6 +460,7 @@ Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool fo
         if (UNLIKELY(deed.away)) {
             if (!deed.named && !selectors.empty()) {
                 if (!name_everywhere(at, selectors, ask, named)) return other_packs();
+                if (Tables::come_to_an_end(*this)) return {};
                 deed.named = &named;
             }
             deed.away = false;

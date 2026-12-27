@@ -35,6 +35,10 @@ struct Idle {
         using Line = server::KeptLines::Line;
         using Body = server::KeptLines::Body;
         using Write = Idle::Write;
+        struct Purse {  // (as large as the server's: Game::Run::Purse)
+            i64 left = 1 << 18;
+            bool spent = false, told = false;
+        };
     };
     using Queue = server::run::Queue<Types, Idle>;
     using Runner = server::run::Runner<Types>;

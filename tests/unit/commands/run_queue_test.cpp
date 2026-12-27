@@ -293,6 +293,26 @@ TEST(RunQueue, AChainOfCallbacksHasNoEnd) {
     EXPECT_TRUE(rig.queue.holds_nothing());
 }
 
+// What a line may spend is one thing for all of its stages and sources. A line that comes between - of a function it calls, of a
+// command that runs one - has its own, and takes nothing of it.
+TEST(RunQueue, ALineHasOnePurse) {
+    Rig rig;
+    EXPECT_EQ(rig.of("as 3 | pay 1 | pay 2"), (Log{"pay 1 each (7 left)", "a1: pay 2 (5 left)", "told = 1", "a2: pay 2 (3 left)",
+                                                   "told = 1", "a3: pay 2 (1 left)", "told = 1"}));
+    rig.function("f", {"pay 3", "pay 4", "return 1"});
+    EXPECT_EQ(rig.of("as 2 | pay 1, nest call f"),
+              (Log{"a1: pay 1, nest call f (9 left)", "told = 1", "a1': pay 3 (nobody asks) (7 left)",
+                   "a1': pay 4 (nobody asks) (6 left)", "a2: pay 1, nest call f (8 left)", "told = 1",
+                   "a2': pay 3 (nobody asks) (7 left)", "a2': pay 4 (nobody asks) (6 left)"}));
+    EXPECT_EQ(rig.of("pay 1 | if f:f | pay 2"), (Log{"pay 1 each (9 left)", "a: pay 3 (nobody asks) (7 left)",
+                                                     "a: pay 4 (nobody asks) (6 left)", "a: pay 2 (7 left)", "told = 1"}));
+    // (...and one whose first source is run where the line stands, in the middle of a function that goes on behind it.)
+    rig.function("g", {"as 2 | pay 1, nest pay 5", "pay 6"});
+    EXPECT_EQ(rig.of("call g"), (Log{"a1: pay 1, nest pay 5 (nobody asks) (9 left)", "a1': pay 5 (nobody asks) (5 left)",
+                                     "a2: pay 1, nest pay 5 (nobody asks) (8 left)", "a2': pay 5 (nobody asks) (5 left)",
+                                     "a: pay 6 (nobody asks) (4 left)"}));
+}
+
 // The host may say that all of it is to end - the server stops -, wherever a run is: nobody is told anything more.
 TEST(RunQueue, ARunCanBeStopped) {
     Rig rig;
