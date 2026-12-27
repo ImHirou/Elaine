@@ -17,6 +17,7 @@
 #include "item/codec.hpp"
 #include "numbers.hpp"
 #include "oracle.hpp"
+#include "server/packs/kinds.hpp"
 #include "server/packs/library.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/records/advancement_set.hpp"
@@ -400,8 +401,9 @@ TEST(PackAdvancements, ARowSaysWhatThePredicateSays) {
         std::string why;
         Allowance may;
         criteria::Maker maker(nullptr, may, nullptr, nullptr);
+        criteria::Lacks lacks;
         std::vector<criteria::Asked> asked(1);
-        ASSERT_TRUE(maker.read(doc.root(), asked[0], why)) << text << ": " << why;
+        ASSERT_TRUE(maker.read(doc.root(), asked[0], lacks, why)) << text << ": " << why;
         LootCondition as_read;
         ASSERT_TRUE(read_loot_condition(doc.root().get("conditions").get("player"), as_read, why)) << why;
         const u32 hashes[] = {1};
@@ -498,8 +500,9 @@ TEST(PackAdvancements, ARowSaysOfAStackWhatThePredicateSays) {
         ASSERT_TRUE(read_item_filter(r, doc.root().get("conditions").get("item"), as_read)) << why;
         Allowance may;
         criteria::Maker maker(nullptr, may, nullptr, nullptr);
+        criteria::Lacks lacks;
         std::vector<criteria::Asked> asked(1);
-        ASSERT_TRUE(maker.read(doc.root(), asked[0], why)) << why;
+        ASSERT_TRUE(maker.read(doc.root(), asked[0], lacks, why)) << why;
         const u32 hashes[] = {1};
         const u16 ranks[] = {0};
         criteria::Made made;
@@ -881,6 +884,36 @@ TEST_F(PackAdvancement, WhatIsWrongWithOne) {
             << wrong[i].substr(0, 300) << "\nwanted: " << kWrong[i].second;
     }
     EXPECT_EQ(set->tables.count, gen::kCount + 1);
+}
+
+// What a pack has of a kind that nobody here reads yet is no mistake of who names it: such an advancement is left out, and the
+// others are there. Of a name that nobody has it is one.
+TEST_F(PackAdvancement, OneThatNamesWhatIsNotReadYet) {
+    if (kind_named("trim_pattern")->read() || kind_named("worldgen/biome")->read()) GTEST_SKIP() << "they are read now";
+    const auto in = [](const char* biome) {
+        return asks("location",
+                    "{\"player\":{\"type\":\"entity_properties\",\"entity\":\"this\",\"predicate\":{\"location\":{\"biomes\":\"" +
+                        std::string(biome) + "\"}}}}");
+    };
+    const std::shared_ptr<const Set> set = of({
+        "x/worldgen/biome/mine.json",
+        "x/trim_pattern/mine.json",
+        file("x:in_it", in("x:mine")),
+        file("x:in_none", in("x:nobodys")),
+        file("x:good", kNever),
+        file("x:worn",
+             "\"display\":{\"icon\":{\"id\":\"iron_helmet\",\"count\":1,\"components\":{\"trim\":{\"pattern\":\"x:mine\","
+             "\"material\":"
+             "\"iron\"}}},\"title\":\"\",\"description\":\"\",\"background\":\"x:a\"}," +
+                 std::string(kNever)),
+    });
+    ASSERT_TRUE(set);
+    ASSERT_EQ(wrong.size(), 1u);
+    EXPECT_NE(wrong[0].find("x:nobodys"), std::string::npos) << wrong[0];
+    const Now now(set.get());
+    EXPECT_EQ(advancement::find("x:in_it"), advancement::kNone);
+    EXPECT_NE(advancement::find("x:good"), advancement::kNone);
+    EXPECT_NE(advancement::find("x:worn"), advancement::kNone);  // (its helmet is shown as it is made)
 }
 
 // What none of them says by itself: more than there are numbers for, more than a client is told at once.

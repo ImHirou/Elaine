@@ -592,7 +592,7 @@ bool Maker::recipes(nbt::Tag in, Asked& out) {
     const nbt::Tag tag = in.get("recipes");
     if (!tag) return r_->missing("recipes");
     std::vector<u32> any;
-    const bool good = each_of_set(*r_, tag, "recipes", [&](nbt::Tag t) {
+    const bool good = each_named(*r_, tag, "minecraft:recipe", [&](nbt::Tag t) {
         if (t.type == nbt::kCompound) return true;
         std::string id = loot_name(t);
         if (id.empty()) return r_->no("Not a recipe");
@@ -612,7 +612,7 @@ bool Maker::tables(nbt::Tag in, std::vector<Term>& out) {
     const nbt::Tag tag = in.get("loot_tables");
     if (!tag) return r_->missing("loot_tables");
     std::vector<u32> any;
-    const bool good = each_of_set(*r_, tag, "loot tables", [&](nbt::Tag t) {
+    const bool good = each_named(*r_, tag, "minecraft:loot_table", [&](nbt::Tag t) {
         if (t.type == nbt::kCompound) return true;
         const std::string id = loot_name(t);
         if (id.empty()) return r_->no("Not a loot table");
@@ -702,13 +702,13 @@ bool Maker::fields(nbt::Tag in, std::string_view trigger, Asked& out) {
             return entity(in, "lightning", f::kLightning, t) && entity(in, "bystander", f::kEntity, t);
         if (is({"recipe_crafted", "crafter_recipe_crafted"}))
             return recipes(in, out) && items(in, "ingredients", f::kIngredient, t);
-        return r_->no("The trigger '" + std::string(trigger) + "' is not read by this server yet");
+        return r_->not_yet("The trigger '" + std::string(trigger) + "'");
     };
     if (trigger == "impossible") return true;
     return entity(in, "player", f::kPlayer, t) && its_own();
 }
 
-bool Maker::read(nbt::Tag criterion, Asked& out, std::string& why) {
+bool Maker::read(nbt::Tag criterion, Asked& out, Lacks& lacks, std::string& why) {
     LootReading r{known_, why};
     r_ = &r;
     if (criterion.type != nbt::kCompound) return r.no("Not a criterion");
@@ -722,7 +722,10 @@ bool Maker::read(nbt::Tag criterion, Asked& out, std::string& why) {
     if (!nothing_.root() && nothing_.parse(kNothing, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
     const nbt::Tag conditions = criterion.get("conditions");
     if (conditions && conditions.type != nbt::kCompound) return r.no("Not a map: conditions");
-    if (!fields(conditions ? conditions : nothing_.root(), plain, out)) return false;
+    if (!fields(conditions ? conditions : nothing_.root(), plain, out)) {
+        lacks = {std::move(r.unknown), r.not_here};
+        return false;
+    }
     if (full_) return r.no("What all advancements ask is more than this server has room for");
     std::stable_sort(out.terms.begin(), out.terms.end(), [&](const Term& a, const Term& b) {
         return std::pair(cost(a.cond), a.field == field::kPlayer) < std::pair(cost(b.cond), b.field == field::kPlayer);

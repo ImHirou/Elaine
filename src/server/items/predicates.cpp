@@ -132,7 +132,9 @@ bool read_entry(LootReading& r, nbt::Tag in, std::string_view key, std::string_v
     const std::string name = loot_name(tag);
     const i32 id = registry_entry(registry, name);
     if (id < 0)
-        return r.no("Unknown " + std::string(key) + " '" + (tag.type == nbt::kString ? nbt::to_utf8(tag.str()) : name) + "'");
+        return r.no_such(
+            registry, name, false,
+            "Unknown " + std::string(key) + " '" + (tag.type == nbt::kString ? nbt::to_utf8(tag.str()) : name) + "'");
     out = static_cast<u32>(id);
     return true;
 }
@@ -141,14 +143,15 @@ bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, std::
     const auto one = [&](nbt::Tag t) {
         const std::string name = loot_name(t);
         const i32 id = registry_entry(registry, name);
-        if (id < 0) return r.no("Unknown entry '" + name + "' of " + std::string(registry));
+        if (id < 0) return r.no_such(registry, name, false, "Unknown entry '" + name + "' of " + std::string(registry));
         out.push_back(static_cast<u16>(id));
         return true;
     };
     if (tag.type == nbt::kString && tag.str().starts_with('#')) {
         std::string name = nbt::to_utf8(tag.str()).substr(1);
         if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
-        return tag_of(registry, name, out) || r.no("Unknown tag '#" + name + "' of " + std::string(registry));
+        return tag_of(registry, name, out) ||
+               r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
     }
     if (tag.type == nbt::kString) return one(tag);
     if (!tag.collection()) return r.no("Not a list of names of " + std::string(registry));
@@ -200,7 +203,7 @@ bool read_component(LootReading& r, std::string_view name, nbt::Tag value, u32& 
     if (type == item::kNoComponent || item::transient(type)) return r.no("Unknown component '" + std::string(name) + "'");
     base::ByteBuf read;
     const item::Verdict v = item::has_codec(type) ? item::value_from_nbt(type, value, read) : item::Verdict::kUnsupported;
-    if (v == item::Verdict::kUnsupported) return r.no("The component '" + std::string(name) + "' is not read by this server yet");
+    if (v == item::Verdict::kUnsupported) return r.not_yet("The component '" + std::string(name) + "'");
     if (v != item::Verdict::kOk) return r.no("Not a value of the component '" + std::string(name) + "'");
     out.assign(read.data, read.data + read.len);
     return true;

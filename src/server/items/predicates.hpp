@@ -51,6 +51,21 @@ struct LootReading {
         return false;
     }
     bool missing(std::string_view key) { return no("No key " + std::string(key)); }
+    // What is wrong is that nobody here knows an entry or a tag of that name, or a kind of thing at all: the file under data/
+    // that would say what it is ("x/tags/block/mine.json"; "": there is none that would). For whoever leaves alone what names
+    // something that a pack has and this server does not read yet (server/packs/read/advancements.cpp).
+    std::string unknown = {};
+    bool not_here = false;
+    bool no_such(std::string_view registry, std::string_view name, bool tag, std::string text) {
+        const usize colon = name.find(':');
+        unknown.assign(name.substr(0, colon)).append(tag ? "/tags/" : "/");
+        unknown.append(registry.substr(registry.find(':') + 1)).append("/").append(name.substr(colon + 1)).append(".json");
+        return no(std::move(text));
+    }
+    bool not_yet(std::string what) {
+        not_here = true;
+        return no(std::move(what) + " is not read by this server yet");
+    }
     struct Deeper {
         explicit Deeper(LootReading& r) : in(r), ok(++r.depth <= kDeepest) {
             if (!ok) in.no("It is nested deeper than this server reads");

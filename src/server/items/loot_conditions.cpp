@@ -142,7 +142,7 @@ bool read_condition(LootReading& r, nbt::Tag tag, LootCondition& out) {
         bool active;
         return tag.get("active") ? read_flag(r, tag, "active", false, active) : r.missing("active");
     }
-    if (type == "environment_attribute_check") return r.no("The condition '" + name + "' is not read by this server yet");
+    if (type == "environment_attribute_check") return r.not_yet("The condition '" + name + "'");
     return r.no("Unknown type of condition '" + name + "'");
 }
 

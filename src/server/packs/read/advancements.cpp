@@ -35,6 +35,7 @@ namespace server::packs {
 namespace {
 
 namespace gen = advancement::gen;
+using criteria::Lacks;
 constexpr std::string_view kFolder = "advancement", kRecipes = "recipe";
 constexpr u32 kNone = advancement::kNone;
 constexpr std::string_view kFrames[] = {"task", "challenge", "goal"};  // AdvancementType, by id
@@ -147,16 +148,20 @@ bool read_text(Record& d, std::string_view key, std::vector<u8>& out) {
     return true;
 }
 
-// ItemStackTemplate.CODEC. (Of one with a component that this server cannot read yet the item is shown without any: that is not
-// the pack's mistake.)
-bool read_icon(Record& d, std::string_view id, std::vector<u8>& out) {
+// Whether the packs have anything of a kind that nobody here reads yet: what names it is no mistake of theirs.
+bool has_unread(const Resources& files) {
+    return std::ranges::any_of(kinds(), [&](const Kind& k) { return !k.read() && files.touched(k.folder); });
+}
+
+// ItemStackTemplate.CODEC. (Of one with a component that this server cannot read yet, or that may name what it does not, the item
+// is shown without any: that is not the pack's mistake.)
+bool read_icon(const Reading& r, Record& d, std::string_view id, std::vector<u8>& out) {
     const nbt::Tag tag = d.tag("icon");
     if (!tag) return d.no("No key icon");
     base::ByteBuf wire;
     item::Verdict v = item::template_from_nbt(tag, wire);
-    if (v == item::Verdict::kUnsupported && tag.type == nbt::kCompound) {
-        LOG_WARN("The icon of the advancement %.*s has a component that this server does not read yet: it is shown without",
-                 static_cast<int>(id.size()), id.data());
+    if (v != item::Verdict::kOk && tag.type == nbt::kCompound && tag.get("components") &&
+        (v == item::Verdict::kUnsupported || has_unread(r.files))) {
         base::ByteBuf plain;
         nbt::Writer w(plain);
         w.root(nbt::kCompound);
@@ -167,15 +172,19 @@ bool read_icon(Record& d, std::string_view id, std::vector<u8>& out) {
         wire.clear();
         if (doc.parse({plain.data, plain.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
             v = item::template_from_nbt(doc.root(), wire);
+        if (v == item::Verdict::kOk)
+            LOG_WARN("The icon of the advancement %.*s has a component that this server does not read yet: it is shown without",
+                     static_cast<int>(id.size()), id.data());
     }
     if (v != item::Verdict::kOk) return d.no("Not an item: icon");
     out.assign(wire.data, wire.data + wire.len);
     return true;
 }
 
-void read_display(Record& d, Model& m) {
+void read_display(const Reading& r, Record& d, Model& m) {
     m.shown = true;
-    if (!read_icon(d, m.id, m.icon) || !read_text(d, "title", m.texts.title) || !read_text(d, "description", m.texts.description))
+    if (!read_icon(r, d, m.id, m.icon) || !read_text(d, "title", m.texts.title) ||
+        !read_text(d, "description", m.texts.description))
         return;
     m.background = d.id_or("background", "");
     m.flags = static_cast<u8>(d.one_of_or("frame", kFrames, 0));
@@ -185,17 +194,20 @@ void read_display(Record& d, Model& m) {
     m.wire_flags = (m.background.empty() ? 0 : kBackground) | (toast ? kShowToast : 0) | (hidden ? kHiddenFlag : 0);
 }
 
-void read_rewards(Record& w, const Library& known, Model& m) {
+void read_rewards(Record& w, const Library& known, Model& m, Lacks& lacks) {
     m.experience = w.whole_or("experience", 0);
     if (const nbt::Tag loot = w.tag("loot")) {
         std::string why;
         LootReading r{&known, why};
-        const bool good = each_of_set(r, loot, "loot tables", [&](nbt::Tag t) {
+        const bool good = criteria::each_named(r, loot, "minecraft:loot_table", [&](nbt::Tag t) {
             if (m.gift.loot.size() >= kMostTables)
                 return r.no("It gives of more than " + std::to_string(kMostTables) + " tables");
             return read_loot_table(r, t, m.gift.loot.emplace_back());
         });
-        if (!good) w.no("loot: " + why);
+        if (!good) {
+            lacks = {std::move(r.unknown), r.not_here};
+            w.no("loot: " + why);
+        }
     }
     if (w.has("recipes"))
         for (const Record::Both& one : w.elements("recipes")) {
@@ -206,7 +218,7 @@ void read_rewards(Record& w, const Library& known, Model& m) {
     m.gift.function = w.id_or("function", "");
 }
 
-bool read_criteria(const Element& e, criteria::Maker& maker, Model& m, std::string& why) {
+bool read_criteria(const Element& e, criteria::Maker& maker, Model& m, Lacks& lacks, std::string& why) {
     const nbt::Tag all = e.tag.get("criteria");
     const auto no = [&](std::string what) {
         why = std::move(what);
@@ -220,7 +232,7 @@ bool read_criteria(const Element& e, criteria::Maker& maker, Model& m, std::stri
         if (!kept.kept(t)) continue;
         std::string name = nbt::to_utf8(t.name());
         if (name.size() > advancement::kMostOfAName) return no("The name of a criterion is longer than a client reads");
-        if (!maker.read(t, m.asked.emplace_back(), why)) return no("criteria." + name + ": " + why);
+        if (!maker.read(t, m.asked.emplace_back(), lacks, why)) return no("criteria." + name + ": " + why);
         m.names.push_back(std::move(name));
     }
     return true;
@@ -269,14 +281,15 @@ bool read_requirements(const Element& e, Model& m, std::string& why) {
               "]. Unknown: [" + unknown + "]");
 }
 
-bool read_one(const Reading& r, const Element& e, const Library& known, criteria::Maker& maker, Model& m, std::string& why) {
+bool read_one(const Reading& r, const Element& e, const Library& known, criteria::Maker& maker, Model& m, Lacks& lacks,
+              std::string& why) {
     Record a(r, e, why);
     m.id = e.id;
     m.parent = a.id_or("parent", "");
     m.telemetry = a.flag_or("sends_telemetry_event", false);
-    a.within_if_there("display", [&](Record& d) { read_display(d, m); });
-    a.within_if_there("rewards", [&](Record& w) { read_rewards(w, known, m); });
-    if (!a.good() || !read_criteria(e, maker, m, why) || !read_requirements(e, m, why)) return false;
+    a.within_if_there("display", [&](Record& d) { read_display(r, d, m); });
+    a.within_if_there("rewards", [&](Record& w) { read_rewards(w, known, m, lacks); });
+    if (!a.good() || !read_criteria(e, maker, m, lacks, why) || !read_requirements(e, m, why)) return false;
     // Advancement.validate
     if (m.parent.empty() && m.shown && m.background.empty()) return a.no("Visible advancement roots must have background");
     if (!m.parent.empty() && !m.background.empty()) return a.no("Only advancement roots can have background");
@@ -674,13 +687,30 @@ void read_advancements(const Reading& r, Library& out) {
     }
     auto made = std::make_shared<Advancements>();
     std::copy(std::begin(print), std::end(print), made->print);
+    // What names an entry or a tag that a pack brings and nobody reads yet is no mistake of the pack's, and no reload fails of
+    // it: it is left out, and the log says so. (There is less of this with each kind that gets a reader, and in the end none.)
+    const auto not_read_yet = [&](const Lacks& lacks) {
+        const std::string_view file = lacks.file;
+        const usize space = file.find('/');
+        if (lacks.not_here || space == std::string_view::npos) return lacks.not_here;
+        bool read = false;
+        const std::string_view path = file.substr(space + 1);
+        return kind_of(path, nullptr, nullptr, &read) && !read && !r.files.stack(file.substr(0, space), path).empty();
+    };
+    u32 left = 0;
+    constexpr u32 kNamed = 20;  // (how many of them the log names)
     criteria::Maker maker(
         &out, r.files.may(), [](const void* ctx, std::string_view id) { return static_cast<const RecipeNames*>(ctx)->has(id); },
         &recipes);
     std::vector<Model> all;
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Model m;
-        if (!read_one(r, e, out, maker, m, why)) return false;
+        Lacks lacks;
+        if (!read_one(r, e, out, maker, m, lacks, why)) {
+            if (!not_read_yet(lacks)) return false;
+            if (++left <= kNamed) LOG_WARN("The advancement %s is left out: %s", m.id.c_str(), why.c_str());
+            return true;
+        }
         if (const std::vector<u32> never = maker.structures_not_kept(); !never.empty() && !e.own)
             LOG_WARN(
                 "The advancement %s asks whether somebody is in %s: this server keeps nothing of where that is yet, and says no",
@@ -688,6 +718,7 @@ void read_advancements(const Reading& r, Library& out) {
         all.push_back(std::move(m));
         return true;
     });
+    if (left) LOG_WARN("%u advancements of data packs name what this server does not read yet, and are left out", left);
     if (r.files.may().over()) return;
     for (const Model& m : all) {
         for (const LootTable& t : m.gift.loot)

@@ -192,7 +192,8 @@ at any depth, in every namespace.
 - **A structure is listed and not opened** (`Library::templates`): it is read when somebody first asks for it, out of its file as that is then, whatever version wrote it (`game-tests.md`, "By name"). So one
   that is broken fails no reload, and an archive with structures stays open for as long as the library that has them. World generation places the jar's still.
 - **An advancement** may name a predicate, a loot table, a recipe that it asks for: those have to be there. A parent, a function it runs and a recipe it gives need not
-  (`records.md`, "Of data packs"). An icon with a component that this server does not read yet is shown without any, and the log says so.
+  (`records.md`, "Of data packs"). An icon with a component that this server does not read yet is shown without any, and the log says so. One that names what
+  a pack brings and nobody reads yet - its own tag, a biome of its own - is left out, with a line in the log, and is no mistake: nothing fails of it.
 - **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does. So does a filter that
   takes away what one of the jar's own still names.
 - **A line of a function may name what the same packs hold** (`loot spawn ~ ~ ~ loot my:table`): the registry the lines are read by has the library that is being made (`cmd::Registry::names_of`), never a game's - which is

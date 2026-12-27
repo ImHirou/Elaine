@@ -21,6 +21,7 @@
 
 #include "base/types.hpp"
 #include "nbt/nbt.hpp"
+#include "nbt/snbt.hpp"
 #include "server/items/loot_context.hpp"
 #include "server/items/predicates.hpp"
 #include "server/records/conditions.hpp"
@@ -71,6 +72,24 @@ struct Asked {
     std::vector<std::string> recipes;  // recipe_unlocked: of which it asks, each once
 };
 
+// Why something was none that may well be one: it names what nobody here knows, and `file` would say what it is, or it is of a
+// kind that is not read here yet (LootReading::unknown, not_here).
+struct Lacks {
+    std::string file = {};
+    bool not_here = false;
+};
+// each_of_set, of a registry whose tags a pack may have and nobody reads yet ("minecraft:loot_table"): "#..." says which it
+// wants.
+template <class Each>
+bool each_named(LootReading& r, nbt::Tag tag, std::string_view registry, Each&& each) {
+    if (tag.type == nbt::kString && tag.str().starts_with('#')) {
+        std::string name = nbt::to_utf8(tag.str().substr(1));
+        if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
+        return r.no_such(registry, name, true, "Unknown tag '#" + name + "' of " + std::string(registry));
+    }
+    return each_of_set(r, tag, registry, each);
+}
+
 class Maker {
   public:
     // `known`: the library that is being made, whose predicates, numbers and tables a condition may name; null: any name is
@@ -79,8 +98,9 @@ class Maker {
           const void* ctx)
         : known_(known), may_(may), recipe_(recipe), ctx_(ctx) {}
 
-    // Criterion.CODEC: `trigger`, and what stands in `conditions` for that one. False, with `why`.
-    bool read(nbt::Tag criterion, Asked& out, std::string& why);
+    // Criterion.CODEC: `trigger`, and what stands in `conditions` for that one. False, with `why` - and with what it names that
+    // is not known here, if that is why.
+    bool read(nbt::Tag criterion, Asked& out, Lacks& lacks, std::string& why);
 
     // All that were read, by the numbers they have: rows, and the ways each is found by. `hashes`: of each criterion
     // PlayerAdvancements$TriggerInstanceKey.hashCode, `ranks` its advancement's place among all by id - between them the order in
