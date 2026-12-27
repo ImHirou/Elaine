@@ -366,6 +366,16 @@ class ChunkVeins {
         }
     }
 
+    // Tells whoever asks for a block by itself where nothing of one can be.
+    void say_where(SurfaceLevels& levels) const {
+        levels.veins_from = INT32_MAX, levels.veins_to = INT32_MIN;
+        for (const Vein& of : of_) {
+            if (of.low >= of.high) continue;
+            levels.veins_from = std::min(levels.veins_from, min_y_ + of.low);
+            levels.veins_to = std::max(levels.veins_to, min_y_ + of.high);
+        }
+    }
+
     // The pieces of the chunk's columns; and a vein's cells in a column of one of them, in which its density can be above
     // nothing. (`which`: its row of kOreVeins.)
     usize slabs() const { return slabs_.size(); }
@@ -512,6 +522,7 @@ struct Context {
     CarverBiomes* carver_biomes;
     const SurfaceLevels* levels = nullptr;  // of the chunk the block is in, where they are known
     const Sampled* sampled = nullptr;       // (the plain way's)
+    bool no_veins = false;                  // where the block is there can be nothing of one
     i32 x = 0, y = 0, z = 0;
     i32 gradient_x = 0, gradient_z = 0, surface_depth = 0;
     i32 water_height = kNoWater, stone_below = 0, stone_above = 0;
@@ -663,7 +674,8 @@ struct Context {
                             [&] { return sampled->richness(sampler, which, x, y, z); });
         }
         // MaterialRuleContext.getDensitiesInChunk of a context that is asked about one block (top_material): a volume of it.
-        // (Asked for if it comes to that: of these functions nobody minds.)
+        // (Asked for if it comes to that, and where there can be any: of these functions nobody minds.)
+        if (LIKELY(no_veins)) return kNothing;
         const wg::OreVein& v = wg::kOreVeins[which];
         const Volume here{1, 1, 1, x, y, z};
         float density;
@@ -1044,7 +1056,7 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
         expected_to = std::max(terrain.min_y + (terrain.highest_filled_section() + 1) * 16, expected_from + 1);
     std::optional<ChunkVeins> veins;
     const bool beside = has_veins && (min_y < expected_from || expected_to <= terrain.max_y());
-    if (has_veins) veins.emplace(chunk, expected_from, expected_to, beside);
+    if (has_veins) veins.emplace(chunk, expected_from, expected_to, beside), veins->say_where(levels);
     const auto expected = [&](i32 y) { return y >= expected_from && y < expected_to; };
     const bool surely_of_the_depths = further.of_the_depths && !beside;
     ColumnNoises columns(world.noises(), min_x, min_z);
@@ -1199,6 +1211,8 @@ bool top_material(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biom
     const i32 depth = levels.known ? levels.depth[(x & 15) + (z & 15) * 16] : surface_depth(world, x, z);
     context.update_xz(x, z, gradient_x(terrain, x & 15, z & 15), gradient_z(terrain, x & 15, z & 15), depth);
     context.levels = &levels;
+    const Volume& noise = chunk.volume();
+    context.no_veins = y >= noise.min_y && y < noise.min_y + noise.size_y && (y < levels.veins_from || y >= levels.veins_to);
     context.update_y(1, 1, under_fluid ? y + 1 : kNoWater, y, -1);
     const u32 state = context.apply(rules.rules[rules.whole]);
     if (state == kNothing) return false;

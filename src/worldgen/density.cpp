@@ -527,8 +527,9 @@ namespace {
 
 }  // namespace
 
-void apply(const Node& node, float* out, const float* b, u32 count) {
-    const Node n = node;  // (whose numbers `out` cannot lie over: so a loop is one of vectors)
+void apply(const Node& n, float* out, const float* b, u32 count) {
+    // (Its numbers by themselves: `out` cannot lie over those, so a loop is one of vectors.)
+    const float f0 = n.f0, f1 = n.f1;
     switch (n.op) {
         case Op::kAdd:
             for (u32 i = 0; i < count; ++i) out[i] = out[i] + b[i];
@@ -551,24 +552,24 @@ void apply(const Node& node, float* out, const float* b, u32 count) {
                 if (b[i] > out[i]) out[i] = b[i];
             break;
         case Op::kConstAdd:
-            for (u32 i = 0; i < count; ++i) out[i] = out[i] + n.f0;
+            for (u32 i = 0; i < count; ++i) out[i] = out[i] + f0;
             break;
         case Op::kConstMul:
-            for (u32 i = 0; i < count; ++i) out[i] = out[i] * n.f0;
+            for (u32 i = 0; i < count; ++i) out[i] = out[i] * f0;
             break;
         case Op::kConstMin:
             for (u32 i = 0; i < count; ++i)
-                if (n.f0 < out[i]) out[i] = n.f0;
+                if (f0 < out[i]) out[i] = f0;
             break;
         case Op::kConstMax:
             for (u32 i = 0; i < count; ++i)
-                if (n.f0 > out[i]) out[i] = n.f0;
+                if (f0 > out[i]) out[i] = f0;
             break;
         case Op::kConstSub:
-            for (u32 i = 0; i < count; ++i) out[i] = n.f0 - out[i];
+            for (u32 i = 0; i < count; ++i) out[i] = f0 - out[i];
             break;
         case Op::kConstDiv:
-            for (u32 i = 0; i < count; ++i) out[i] = n.f0 / out[i];
+            for (u32 i = 0; i < count; ++i) out[i] = f0 / out[i];
             break;
         case Op::kAbs:
             for (u32 i = 0; i < count; ++i) out[i] = std::fabs(out[i]);
@@ -586,7 +587,7 @@ void apply(const Node& node, float* out, const float* b, u32 count) {
             for (u32 i = 0; i < count; ++i) out[i] = squeeze(out[i]);
             break;
         case Op::kLeakyRelu:
-            for (u32 i = 0; i < count; ++i) out[i] = leaky(out[i], n.f0);
+            for (u32 i = 0; i < count; ++i) out[i] = leaky(out[i], f0);
             break;
         case Op::kSqrt:
             for (u32 i = 0; i < count; ++i) out[i] = std::sqrt(out[i]);
@@ -610,11 +611,13 @@ void apply(const Node& node, float* out, const float* b, u32 count) {
             for (u32 i = 0; i < count; ++i) out[i] = jmath::powf(static_cast<double>(out[i]), n.d0);
             break;
         case Op::kClamp:
-            for (u32 i = 0; i < count; ++i) out[i] = clamp(out[i], n.f0, n.f1);
+            for (u32 i = 0; i < count; ++i) out[i] = clamp(out[i], f0, f1);
             break;
-        case Op::kRangeChoiceConst:
-            for (u32 i = 0; i < count; ++i) out[i] = (out[i] >= n.f0 && out[i] < n.f1) ? n.f2 : n.f3;
+        case Op::kRangeChoiceConst: {
+            const float within = n.f2, without = n.f3;
+            for (u32 i = 0; i < count; ++i) out[i] = (out[i] >= f0 && out[i] < f1) ? within : without;
             break;
+        }
         case Op::kRoundTo:
             for (u32 i = 0; i < count; ++i) out[i] = round_to(n, out[i], b[i]);
             break;
