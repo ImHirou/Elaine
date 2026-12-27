@@ -54,7 +54,7 @@ struct References;  // worldgen/starts.hpp
 // What a thread decorates with, kept from one Region to the next: nothing is allocated for the
 // second area a thread works on.
 struct RegionWork {
-    static constexpr u32 kChunks = 16;  // an area of 4 x 4
+    static constexpr u32 kChunks = 16;                                // an area of 4 x 4
     static constexpr u32 kSections = kChunks * world::kMostSections;  // of chunks as tall as there are
 
     // The blocks of so many sections, spread out: of an area of ordinary chunks to begin with (3 MB), of a taller world's once
