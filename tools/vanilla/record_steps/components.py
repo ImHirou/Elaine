@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning", "components_brewed", "components_allowed", "components_transformed"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden", "components_swung", "components_composted", "components_burning", "components_brewed", "components_allowed", "components_transformed", "components_mobs"}
 
 
 class Bench:
@@ -96,7 +96,9 @@ class Fight(Bench):
         out = self.facts(do, ticks)
         out["its health"] = p.said(p.a, "data get entity @e[tag=prey,limit=1] Health")
         out["hurt by"] = [e[1] for e in p.a.damage_events[hits:]]
-        out["A sees"] = [e[2] for e in p.a.entity_log[arms:] if e[0] == "swing_animation" and e[1] == p.b.entity_id]
+        # (Vanilla sends the same swing twice where an arm begins it twice in a tick - a block that is placed, a hit behind a use; here it is told once: Game::swing.)
+        seen = [e[2] for e in p.a.entity_log[arms:] if e[0] == "swing_animation" and e[1] == p.b.entity_id]
+        out["A sees"] = [how for i, how in enumerate(seen) if i == 0 or how != seen[i - 1]]
         return out
 
 
@@ -881,8 +883,78 @@ def transformed(p) -> list:
     return out
 
 
+def of_mobs(p) -> list:
+    """What a mob uses keeps off what a player's would; and what else goes by the stack, wherever that is."""
+    out: list = []
+    h = Bench(p)
+    x, y, z = [int(v) for v in p.b.pos]
+    p.console("time set midnight")
+    p.console("difficulty easy")
+    p.console(f"effect give {p.b.name} resistance infinite 4 true")      # (its arrows)
+    USES = mc.DATA["kLivingEntityFlags"]
+    for name, what in (("a bow that blocks", "blocks_attacks:{block_sound:\"entity.pig.ambient\"}"), ("a bow", ""),
+                       ("one that takes half, from anywhere", "blocks_attacks:{damage_reductions:[{horizontal_blocking_angle:180f,base:0f,factor:0.5f}],item_damage:{threshold:0f,base:9f,factor:1f}}"),
+                       ("one that is up in an hour", "blocks_attacks:{block_delay_seconds:3600f}")):
+        for whence, how in (("from before", f"by {p.b.name}"), ("from behind", f"at {x} {y} {z + 12}"), ("with an axe", None)):
+            p.console("kill @e[tag=uses]")
+            h.hold("iron_axe" if how is None else "air")
+            p.console(f'summon skeleton {x} {y} {z + 3} {{Tags:[uses],Silent:1b,PersistenceRequired:1b,attributes:[{{id:"movement_speed",base:0d}}],equipment:{{mainhand:{{id:"minecraft:bow",count:1,components:{{{what}}}}}}}}}')
+            p.run(30)
+            eid = max(e for e, it in p.a.entities.items() if it.type == mc.ENTITY_TYPE["kSkeleton"])
+            uses = lambda: bool(p.a.entities[eid].data.get(USES, (0, 0))[1] & 1)
+            for _ in range(400):
+                if uses():
+                    break
+                p.run(1)
+            since = len(p.a.heard)
+            if how is None:
+                p.b.send_together(("attack", mc.varint(eid)), ("punch",))
+            else:
+                p.console(f"damage @e[tag=uses,limit=1] 5 minecraft:mob_attack {how}")
+            p.run(1)
+            out.append((f"{name}, {whence}", {"health": p.said(p.a, "data get entity @e[tag=uses,limit=1] Health"), "A hears": h.heard(p.a, since), "uses": uses(),
+                                              "worn": p.said(p.a, "data get entity @e[tag=uses,limit=1] equipment.mainhand")}))
+    p.console("kill @e[type=!player]")
+    p.console(f"effect clear {p.b.name}")
+    # A turtle's shell gives breath where it says it is worn.
+    for where, slot in (("head", "head"), ("feet", "feet"), ("feet", "head"), ("chest", "chest")):
+        p.console(f"clear {p.b.name}")
+        p.run(2)
+        out.append((f"a turtle's shell for the {slot} on the {where}", h.facts(lambda w=where, s=slot: h.hold(f"turtle_helmet[equippable={{slot:{s}}}]", f"armor.{w}"), 3)))
+        p.console(f"effect clear {p.b.name}")
+    # The hand whose last one was put down, and what is left of one that was.
+    x, y, z = p.at(1, 0, 2)
+    arms = lambda since: [e[2] for e in p.a.entity_log[since:] if e[0] == "swing_animation" and e[1] == p.b.entity_id]
+    p.console(f"clear {p.b.name}")
+    p.console(f"setblock {x + 1} {y} {z} lever[face=floor]")
+    h.hold("torch[interact_animation={type:stab,duration:20}]")
+    p.run(30)
+    for name, at in (("the last torch is put down", (x, y - 1, z)), ("a lever, with that hand", (x + 1, y, z))):
+        since = len(p.a.entity_log)
+        h.use_on(at)
+        p.run(25)
+        out.append((name, {"A sees": arms(since), "has": [[i, s] for i, s in enumerate(p.b.slots) if s]}))
+    for name, what in (("a stone that leaves a bowl", "stone[use_remainder={id:bowl}] 2"), ("the last of them", "stone[use_remainder={id:bowl}]")):
+        p.console(f"setblock {x} {y} {z} air")
+        p.console(f"clear {p.b.name}")
+        h.hold(what)
+        out.append((f"{name} is put down", h.facts(lambda: h.use_on((x, y - 1, z)), 3)))
+    p.console(f"clear {p.b.name}")
+    p.console(f"fill {x} {y} {z} {x + 1} {y} {z} air")
+    p.console(f"summon pig {x} {y} {z} {{Tags:[fed],NoAI:1b,Silent:1b}}")
+    h.hold("carrot[use_remainder={id:bowl}] 2")
+    p.run(3)
+    pig = max(e for e, it in p.b.entities.items() if it.type == mc.ENTITY_TYPE["kPig"])
+    for i in range(2):
+        out.append((f"a pig is fed, {i + 1}", h.facts(lambda: p.b.send("interact", mc.interact(pig)), 3)))
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed, "components_allowed": allowed, "components_transformed": transformed}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed, "components_allowed": allowed, "components_transformed": transformed, "components_mobs": of_mobs}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")
