@@ -1,0 +1,13 @@
+{
+  "asset_id": "probe_login:entity/it",
+  "baby_asset_id": "probe_login:entity/it_baby",
+  "spawn_conditions": [
+    {
+      "priority": 4,
+      "condition": {
+        "type": "minecraft:moon_brightness",
+        "range": 0.5
+      }
+    }
+  ]
+}

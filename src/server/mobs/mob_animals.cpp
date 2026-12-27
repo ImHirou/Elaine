@@ -33,6 +33,7 @@
 #include "server/mobs/goals.hpp"
 #include "server/records/teams.hpp"
 
+#include "entity/variant_choice.hpp"
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
 #include "server/items/loot.hpp"
@@ -96,6 +97,23 @@ void Game::set_sound_variant(u32 row, u32 id) {
     ents_.dirty[row] |= 1u << v.sound_data;
 }
 
+// VariantUtils.selectVariantToSpawn(SpawnContext.create(level, at), its registry), where a data pack has a say in which variants
+// there are and where they come. kNothing: none comes there.
+u32 Game::choose_variant(const entity::VariantChoice& of, BlockPos at) {
+    const auto in_piece = [&](auto&& asked) {
+        // StructureCheck: "structureManager().getStructureWithPieceAt(pos, requiredStructures).isValid()"
+        const world::Chunk* const c = world_.find(at.x >> 4, at.z >> 4);
+        if (!c) return false;
+        const auto boxes = world::boxes_of(*c);
+        return std::any_of(boxes.begin(), boxes.end(), [&](const world::StructureBox& b) {
+            return !b.whole && asked(u32{b.structure}) &&
+                   b.contains(static_cast<u32>(at.x) & 15, at.y, static_cast<u32>(at.z) & 15);
+        });
+    };
+    return of.pick({biome_at(at.x, at.y, at.z), static_cast<double>(moon_brightness())}, in_piece,
+                   [this](u32 bound) { return random_int(bound); });
+}
+
 void Game::set_wool(u32 row, u8 wool) {
     const entity::Cold* had = ents_.cold(row);
     if ((had ? had->wool : 0) == wool) return;
@@ -118,20 +136,29 @@ void Game::loot_who(u32 row, loot::Who& who) const {
         who.raider = static_cast<i8>((has_raid(row) ? 1 : 0) | (is_captain(row) ? 2 : 0));
     // (Of a frog a table asks by another count than its registry's ids: loot::Who.)
     if (UNLIKELY(ents_.type[row] == entity_type::kFrog))
-        who.frog_variant = who.variant == reg::frog_variant::kWarm ? 1 : who.variant == reg::frog_variant::kCold ? 2 : 0;
+        who.frog_variant = who.variant == reg::frog_variant::kTemperate ? 0
+                           : who.variant == reg::frog_variant::kWarm    ? 1
+                           : who.variant == reg::frog_variant::kCold
+                               ? 2
+                               : 3;  // (a data pack's, which no table of the jar's asks for)
     if (UNLIKELY(CubeCode::is_cube(ents_.type[row]))) who.slime_size = CubeCode::size(*this, row);
 }
 
 // AbstractCow.getSoundSet, Pig's, Chicken's: the sounds of the sound variant it has - of a young one where
 // the variant has others for it. None: its class names its sounds itself.
 const mobs::SoundSet* Game::sound_set(u32 row) const {
+    static constexpr const base::Rows<mobs::SoundSet>* kTables[] = {&mobs::kCowSounds, &mobs::kPigSounds, &mobs::kChickenSounds,
+                                                                    &mobs::kWolfSounds};
+    static_assert(mobs::kSoundsCow == 2 && mobs::kSoundsPig == 3 && mobs::kSoundsChicken == 4 && mobs::kSoundsWolf == 5);
     const mobs::Mob* mob = mob_of(ents_.type[row]);
-    if (!mob || mob->sound_count == 0) return nullptr;
+    if (!mob || mob->sounds == mobs::kSoundsNone) return nullptr;
+    if (UNLIKELY(mob->sounds == mobs::kSoundsClassicCow)) return &mobs::jar::kCowSounds[mob->sound_default];
     const entity::Cold* c = ents_.cold(row);
-    u32 variant = mob->sound_default;
-    if (c && c->sound && mob->sound_count > 1) variant = std::min<u32>(c->sound - 1u, mob->sound_count - 1u);
-    const u32 per = mob->young_sounds ? 2 : 1;
-    return &mobs::kSoundSets[mob->sounds + variant * per + (mob->young_sounds && c && c->age < 0 ? 1 : 0)];
+    const u32 variant = c && c->sound ? c->sound - 1u : mob->sound_default;
+    const u32 at = mob->young_sounds ? variant * 2 + (c && c->age < 0 ? 1 : 0) : variant;
+    const base::Rows<mobs::SoundSet>& all = *kTables[mob->sounds - mobs::kSoundsCow];
+    DCHECK(at < all.size());
+    return &all[at];
 }
 
 // SheepColorSpawnRules.getSheepColor, by the level's random (a structure's sheep have theirs of the chunk's: worldgen/mobs.cpp).
@@ -156,14 +183,27 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     // (PROBABILITY_OF_SPAWNING_AS_BABY).
     if ((mob->classes & mobs::kClassHoglin) && random_float() < 0.2f) set_age(row, baby_start_age(ents_.type[row]));
     if (mob->classes & mobs::kClassSheep) set_wool(row, random_sheep_color(climate));  // (one just made: it has its wool)
+    // (`else`: what the jar's own conditions come to, one variant a biome; where a data pack has a say it is asked instead.)
+    const auto drawn = [&](entity::VariantsOf kind, u32 otherwise) {
+        if (const entity::VariantChoice* const of = entity::variant_choice[kind]; UNLIKELY(of != nullptr)) {
+            const u32 variant = choose_variant(*of, {floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])});
+            if (variant != entity::VariantChoice::kNothing) set_variant(row, variant);  // "ifPresent(this::setVariant)"
+            return;
+        }
+        random_int(1);  // Util.getRandomSafe(selected, random)
+        set_variant(row, otherwise);
+    };
     if (mob->classes & mobs::kClassFrog) {  // Frog's: of biomes of its own - and what its brain begins with (initMemories)
-        random_int(1);                      // (as below)
-        set_variant(row, biome < std::size(mobs::kFrogVariantOf) ? mobs::kFrogVariantOf[biome] : reg::frog_variant::kTemperate);
+        drawn(entity::kFrogVariants,
+              biome < std::size(mobs::kFrogVariantOf) ? mobs::kFrogVariantOf[biome] : reg::frog_variant::kTemperate);
         frog_memories(row);  // (server/mobs/mob_frog.cpp)
     } else if (mob->variants != mobs::kVariantsNone) {
-        random_int(1);  // Util.getRandomSafe(selected, random)
-        set_variant(row, mobs::kVariantOf[climate]);
-        const u32 type = ents_.type[row];  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
+        const u32 type = ents_.type[row];
+        drawn(type == entity_type::kPig       ? entity::kPigVariants
+              : type == entity_type::kChicken ? entity::kChickenVariants
+                                              : entity::kCowVariants,
+              mobs::kVariantOf[climate]);
+        // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
         set_sound_variant(row, random_entry(type == entity_type::kPig       ? reg::pig_sound_variant::kRegistry
                                             : type == entity_type::kChicken ? reg::chicken_sound_variant::kRegistry
                                                                             : reg::cow_sound_variant::kRegistry));

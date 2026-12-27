@@ -358,7 +358,8 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     const KeptNumbers before = kept;
     for (;;) {
         made.tables.undo();
-        made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.told = {};
+        made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.sounds.reset(),
+        made.told = {};
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
@@ -413,6 +414,7 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
         world.once.numbered = kept != world.kept.numbers;
         world.kept.numbers = std::move(kept);
         o.resources.reset();
+        world.in_force->put(o.library->tables);
         base::LiveTables::seal();
         return true;
     }

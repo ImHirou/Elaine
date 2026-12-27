@@ -38,6 +38,7 @@
 #include "server/packs/numbers.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/repository.hpp"
+#include "server/packs/standstill.hpp"
 #include "server/packs/timers.hpp"
 #include "server/settings.hpp"
 #include "world/border.hpp"
@@ -133,7 +134,7 @@ struct WorldState final : Parcel {
     std::vector<i64> forced;
 };
 
-// What the server was started with. Nothing here changes once the threads run: what does change of a
+// What the server was started with. Nothing here changes once the threads run, but `in_force`: what does change of a
 // world - its spawn, what it keeps - is copied out of it by whoever owns that.
 struct WorldInfo {
     std::string dir;         // empty: nothing is kept
@@ -169,6 +170,9 @@ struct WorldInfo {
     WorldKept kept;         // what it kept when it was last saved
     packs::Opened packs;    // the data packs that are on, and what they hold (server/packs/start.hpp)
     packs::Once once;       // ...and what the server's tables are with what is read of them once, before the world is opened
+    // ...and what they are, upon that, with what a `/reload` reads: put there by the thread that opens the world, and from then
+    // on by the overworld's game while everybody stands.
+    const std::unique_ptr<packs::InForce> in_force = std::make_unique<packs::InForce>();
     using Sequence = RandomSequence;
     using MapStart = server::MapStart;
     base::File lock_fd = base::kNoFile;          // session.lock: the world's, alone or with others that only read it

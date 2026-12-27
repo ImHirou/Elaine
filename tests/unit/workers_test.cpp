@@ -164,4 +164,83 @@ TEST(Workers, RingsTheOwnersBell) {
     EXPECT_EQ(c.done, 1u);
 }
 
+// Somebody changes what every task reads, without a lock: while he does no task is in the middle of it, whoever's it is. (Under
+// ThreadSanitizer this is the proof; without it a task that sees two values at once is.)
+struct Table {
+    u32 is[256] = {};
+    std::atomic<u32> torn{0};
+    std::atomic<u64> read{0};
+};
+void read_all(base::Task& t) {
+    Table& table = *static_cast<Table*>(t.data);
+    for (const u32 v : table.is)
+        if (v != table.is[0]) table.torn.fetch_add(1, std::memory_order_relaxed);
+    table.read.fetch_add(1, std::memory_order_relaxed);
+}
+TEST(Workers, StandWhileWhatTheyReadIsChanged) {
+    base::WorkerPool pool(3, 2);
+    base::Workers mine(pool, 0);
+    Table table;
+    std::atomic<bool> stop{false};
+    std::thread other([&] {  // (another owner, whose tasks never end)
+        base::Workers its(pool, 1);
+        while (!stop.load()) {
+            for (u32 i = 0; i < 50; ++i) its.submit({&read_all, nullptr, nullptr, &table});
+            its.kick();
+            its.poll();
+        }
+        its.drain();
+    });
+    for (u32 round = 1; round <= 300; ++round) {
+        for (u32 i = 0; i < 20; ++i) mine.submit({&read_all, nullptr, nullptr, &table});
+        mine.kick();
+        ASSERT_TRUE(mine.stand(20 * base::kNsPerSec));
+        const u64 read = table.read.load();
+        for (u32& v : table.is) v = round;
+        EXPECT_EQ(table.read.load(), read);
+        mine.go_on();
+        if (round % 3 == 0) mine.poll();
+    }
+    stop.store(true);
+    other.join();
+    mine.drain();
+    EXPECT_EQ(table.torn.load(), 0u);
+    EXPECT_GT(table.read.load(), 300u * 20);
+}
+
+// One that does not come to the end of its task is waited for no longer than one says, and all go on. One that sleeps stands.
+TEST(Workers, AreNotWaitedForForEver) {
+    base::WorkerPool pool(2, 1);
+    base::Workers w(pool, 0);
+    EXPECT_TRUE(w.stand(20 * base::kNsPerSec));
+    w.go_on();
+    Gate gate;
+    w.submit({&held, nullptr, &gate});
+    w.kick();
+    EXPECT_FALSE(w.stand(20 * base::kNsPerMs));
+    Count c;
+    w.submit({&work, &done, &c});
+    w.kick();
+    gate.open.store(true, std::memory_order_release);
+    w.drain();
+    EXPECT_EQ(c.done, 1u);
+    EXPECT_TRUE(w.stand(20 * base::kNsPerSec));
+    w.go_on();
+}
+
+// A worker that has finished more than anybody has taken back stands at a full ring: whoever has all of them stand takes it off
+// its hands, and the `done`s come with the next poll().
+TEST(Workers, StandThoughNobodyTakesBackWhatIsDone) {
+    base::WorkerPool pool(1, 1);
+    base::Workers w(pool, 0);
+    Count c;
+    for (u32 i = 0; i < 9000; ++i) w.submit({&work, &done, &c});
+    w.kick();
+    ASSERT_TRUE(w.stand(20 * base::kNsPerSec));
+    EXPECT_EQ(c.done, 0u);
+    w.go_on();
+    w.drain();
+    EXPECT_EQ(c.done, 9000u);
+}
+
 }  // namespace

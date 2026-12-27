@@ -21,16 +21,22 @@ using namespace proto;
 
 // InstrumentItem.use: of a stack that has an INSTRUMENT, held up for as long as that one sounds, heard by whoever is within
 // its range - but for its holder, whose client plays it itself - and not to be used again before it is over. (CONSUME: no arm
-// swings. FAIL without one. No instrument of the jar's wears what it is played on: gen_food.py holds them to that.)
-void Game::play_instrument(u32 pi, const ItemStack& held, u32 hand) {
+// swings. FAIL without one.)
+void Game::play_instrument(u32 pi, const ItemStack& in_hand, u32 hand) {
     item::Instrument instrument;
-    if (!item::instrument_of(held, instrument)) return;
+    if (!item::instrument_of(in_hand, instrument)) return;
+    const ItemStack held = in_hand;  // (as it was: it may break)
     const u32 item = held.item();
-    start_using(pi, hand, static_cast<i32>(instrument.ticks));
+    // (One that is over at once is held up until it is let go of: "if (--useItemRemaining == 0 ..) completeUsingItem()", which
+    // of nought is never.)
+    start_using(pi, hand, instrument.ticks > 0 ? instrument.ticks : INT32_MAX);
     // play: "level.playSound(player, player, soundEvent, SoundSource.RECORDS, instrument.range() / 16.0f, 1.0f)"
     entity_sound(ents_.slot[pi], instrument.sound, cb::Sound::kSourceRecords, instrument.range / 16.0f, 1.0f, pi);
     game_event_of(events::kInstrumentPlay, pi);  // "level.gameEvent(INSTRUMENT_PLAY, player.position(), Context.of(player))"
-    if (instrument.ticks > 0) add_cooldown(pi, held, static_cast<i32>(instrument.ticks));
+    // "if (durabilityDamage > 0) itemStack.hurtAndBreak(durabilityDamage, player, hand.asEquipmentSlot())" (none of the jar's
+    // does)
+    if (UNLIKELY(instrument.wear > 0)) hurt_and_break(pi, hand, instrument.wear);
+    if (instrument.ticks > 0) add_cooldown(pi, held, instrument.ticks);
     award_stat(pi, stat::used(item));
 }
 

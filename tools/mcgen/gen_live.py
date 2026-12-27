@@ -33,6 +33,10 @@ BASES: dict[str, tuple[str, int, int]] = {
     "food::kJukeboxSongs": ("jukebox_song", 1, 0),
     "loot::kEnchantments": ("enchantment", 1, 0),
     "mobs::cats::kSounds": ("cat_sound_variant", 1, 0),
+    "mobs::kChickenSounds": ("chicken_sound_variant", 2, 0),
+    "mobs::kCowSounds": ("cow_sound_variant", 1, 0),
+    "mobs::kPigSounds": ("pig_sound_variant", 2, 0),
+    "mobs::kWolfSounds": ("wolf_sound_variant", 2, 0),
     "mobs::ghasts::kClouds": ("dimension_type", 1, 0),
     "mobs::sulfur_cube::kArchetypes": ("sulfur_cube_archetype", 1, 1),
     "mobs::wolf::kVoices": ("wolf_sound_variant", 2, 0),
@@ -44,7 +48,7 @@ BASES: dict[str, tuple[str, int, int]] = {
     "timeline::kTimelines": ("timeline", 1, 0),
 }
 
-LONGER = {"loot::kItemSets", "loot::kSetItems"}
+LONGER = {"loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches"}
 
 # By the table's name behind proto::gen: those of which some value is a tag's to say (the generators' tagged()). (A list of what a tag holds -
 # `kHoglinRepellents`, asked with base::among - is none of these: it would have to become longer. Who has the packs' tags count for it makes

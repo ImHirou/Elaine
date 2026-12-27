@@ -527,7 +527,8 @@ def small_stopwatches_run_on():
         assert _small(a, "stopwatch create b:other") == "stopwatch.create.success b:other"
         assert suggestions(a, "/stopwatch query ra")[2] == ["minecraft:race"] and suggestions(a, "/stopwatch remove ")[2] == ["b:other", "minecraft:race"]
         first = ran(a)
-        until(a, lambda got: ran(a) > first + 0.05)
+        time.sleep(0.1)  # (it goes by the clock, and ticks that are asked for come faster than that)
+        assert ran(a) > first + 0.05
         assert _small(a, "stopwatch query race 1000").startswith("stopwatch.query minecraft:race ")
         assert _small(a, "stopwatch remove b:other") == "stopwatch.remove.success b:other"
         for what in ("restart", "remove", "query"):

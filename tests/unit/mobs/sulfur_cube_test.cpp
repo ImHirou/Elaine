@@ -55,7 +55,8 @@ struct Gift {
 };
 std::map<u32, Gift> gifts(const tables::Archetype& a) {
     std::map<u32, Gift> out;
-    for (const tables::Given& g : std::span(tables::kGiven + a.given, a.given_count)) out[g.attribute] = {g.amount, g.operation};
+    for (const tables::Given& g : std::span(tables::kGiven.data() + a.given, a.given_count))
+        out[g.attribute] = {g.amount, g.operation};
     return out;
 }
 
@@ -94,7 +95,7 @@ TEST(SulfurCube, SwallowsWhatIsOfAnArchetype) {
     std::vector<unsigned short> items;
     for (const tables::Swallowed& s : tables::kSwallowed) {
         items.push_back(s.item);
-        EXPECT_TRUE(s.archetype > 0 && s.archetype < std::size(tables::kArchetypes)) << s.item;
+        EXPECT_TRUE(s.swallowed && s.archetype > 0 && s.archetype < std::size(tables::kArchetypes)) << s.item;
     }
     EXPECT_TRUE(std::is_sorted(items.begin(), items.end()));
     EXPECT_TRUE(std::equal(items.begin(), items.end(), std::begin(proto::gen::kSulfurCubeSwallowable),
@@ -108,7 +109,7 @@ TEST(SulfurCube, ItsBlockSaysWhatItIs) {
                             &stone = made_by(it::kStone), &wool = made_by(it::kWhiteWool);
     EXPECT_EQ(&none, &tables::kArchetypes[0]);
     EXPECT_EQ(none.given_count, 0);
-    EXPECT_FALSE(none.buoyant || none.fuse || none.touch_amount != 0.0f);
+    EXPECT_FALSE(none.buoyant || none.fuse || none.touch_count);
     EXPECT_EQ(none.horizontal_power, 0.33f);
     EXPECT_EQ(none.vertical_power, 0.06f);
     EXPECT_EQ(none.hit_sound, snd::kEntitySulfurCubeRegularHit);
@@ -125,12 +126,15 @@ TEST(SulfurCube, ItsBlockSaysWhatItIs) {
     EXPECT_EQ(tnt.hit_sound, snd::kEntitySulfurCubeExplosiveHit);
     EXPECT_EQ(tnt.push_sound_cooldown, 0.7f);
 
-    EXPECT_EQ(magma.touch_type, dmg::kSulfurCubeHot);
-    EXPECT_EQ(magma.touch_amount, 1.0f);
-    EXPECT_FALSE(magma.by_the_cube);
+    ASSERT_EQ(magma.touch_count, 1);
+    const tables::Touch& touch = tables::kTouches[magma.touch];
+    EXPECT_EQ(touch.type, dmg::kSulfurCubeHot);
+    EXPECT_EQ(touch.kind, tables::kAlways);
+    EXPECT_EQ(touch.amount[0], 1.0f);
+    EXPECT_FALSE(touch.by_the_cube);
     EXPECT_EQ(magma.fuse, 0);
     u32 hot = 0, explosive = 0;
-    for (const tables::Archetype& a : tables::kArchetypes) hot += a.touch_amount != 0.0f, explosive += a.fuse != 0;
+    for (const tables::Archetype& a : tables::kArchetypes) hot += a.touch_count != 0, explosive += a.fuse != 0;
     EXPECT_EQ(hot, 1u);
     EXPECT_EQ(explosive, 1u);
 

@@ -599,6 +599,26 @@ def engine_what_a_command_begins_elsewhere_is_of_the_same_run():
 
 
 @test()
+def engine_a_reward_from_another_dimension_is_of_the_same_run(srv: Server):
+    """AdvancementRewards.grant in the middle of a run (Commands.executeCommandInContext): the function that an advancement gives comes behind the command that granted it and ahead of the next line. Bob is in the
+    nether, whose game grants his and gives his reward: that comes back into the run of who asked, is run for him where he is, and is done when the line is answered."""
+    a, b = _engine_start(srv)
+    _packs_write(srv.world, "engine", {
+        "e/function/grants.mcfunction": ["scoreboard players set #n n 5", "advancement grant @a only e:reward", ENGINE_ADDS + "1", "advancement revoke @a only e:reward", "return 7"],
+        "e/function/rewarded.mcfunction": ["execute at @s run setblock ~ ~4 ~ glass", "scoreboard players operation #seen n += #n n", "scoreboard players add #times n 1",
+                                           "execute if dimension the_nether run scoreboard players add #there n 1"],
+        "e/advancement/reward.json": json.dumps({"criteria": {"it": {"trigger": "minecraft:impossible"}}, "rewards": {"function": "e:rewarded"}})})
+    _packs_ask(a, "reload", "datapack list available", answers=2)
+    run_command(a, "scoreboard objectives add n dummy"), run_command(a, "tp @s 8.5 -60 8.5")
+    for turn in (1, 2, 3):
+        got = _engine_at_once(a, "function e:grants", *(f"scoreboard players get {who} n" for who in ("#n", "#times", "#seen", "#there")), "execute if block 8 -56 8 glass",
+                              ENGINE_THERE + "execute if block 8 74 8 glass")
+        assert got[:2] == [tr("commands.function.scheduled.single", "e:grants"), tr("commands.function.result", "e:grants", 7)], got
+        assert [m["with"][1] for m in got[2:6]] == [6, 2 * turn, 10 * turn, turn], (turn, got)      # (each of the two saw five: the next line had not been run)
+        assert got[6:] == [tr(ENGINE_PASS)] * 2, (turn, got)
+
+
+@test()
 def engine_a_typed_line_waits_for_who_is_on_the_way(srv: Server):
     """Whoever is online is in PlayerList and in a level at every moment in vanilla. Here who goes through a portal is in no dimension until its other side is made, which is a worker's. A line that is typed
     and names them waits for that, with what the same one types behind it: each is answered in the order they were typed, with what it did, and never that there is no such player. (Two lines in each of the

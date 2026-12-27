@@ -1,0 +1,10 @@
+{
+  "sound_event": {
+    "sound_id": "probe_login:song"
+  },
+  "description": {
+    "text": "Short"
+  },
+  "length_in_seconds": 1.51,
+  "comparator_output": 6
+}

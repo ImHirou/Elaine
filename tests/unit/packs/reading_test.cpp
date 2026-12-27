@@ -809,11 +809,11 @@ struct Desk {
         r->description = {8, 0, 4, 'm', 'i', 'n', 'e'};  // ("mine", a string's tag)
         keeper->ask(game, std::move(r));
     }
-    void pass(u32 loops = kAll, u32 there = kAll) {
+    void pass(u32 there = kAll) {
         io.poll();
-        keeper->tend(loops, there);
+        keeper->tend(there);
         io.poll();
-        keeper->tend(loops, there);
+        keeper->tend(there);
         mail.box(kHub).flush();
     }
     std::vector<std::unique_ptr<PackWord>> read(u32 game) {
@@ -829,51 +829,121 @@ constexpr u32 kOver = owner_of_dimension(kOverworldDimension);
 
 }  // namespace
 
-TEST_F(Packs, ANewLibraryIsTheRunnersWhenEveryOtherHasIt) {
+// What a worker has made of the packs is nothing until the game that runs functions says that it is in force for all: what is on,
+// and what the world keeps of that, is said behind it. And what was before it is held until the last has let go of it.
+TEST_F(Packs, ALibraryIsWhatItIsWhenItIsInForce) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/function/f.mcfunction", "say a");
+    auto all = std::make_shared<Repository>(look());
+    configure(*all, {}, false);
+    std::shared_ptr<const Library> first = read({"file/a"});
+    const std::weak_ptr<const Library> old = first;
+    Desk desk({all, nullptr, std::move(first), place, 2, nullptr}, all->config());
+    put("b/pack.mcmeta", kMeta);
+    put("b/data/x/function/f.mcfunction", "say b");
+    desk.ask(2, PackRequest::kReload, 7);
+    desk.pass();
+    {
+        const auto got = desk.read(kOver);
+        ASSERT_EQ(got.size(), 1u);
+        ASSERT_TRUE(got[0]->library && got[0]->repository);
+        EXPECT_EQ(got[0]->library->version, 2u);
+        EXPECT_EQ(lines(got[0]->library, "x:f"), (Strings{"say b"}));
+        EXPECT_EQ(got[0]->repository->selected, (Strings{"vanilla", "file/a", "file/b"}));
+        EXPECT_EQ(got[0]->answers, 0u);
+    }
+    desk.ask(3, PackRequest::kDisable, 4, "file/a");  // (it waits for this one)
+    desk.pass();
+    for (const u32 game : {2u, 3u, kOver}) EXPECT_TRUE(desk.read(game).empty()) << game;
+    EXPECT_EQ(desk.keeper->config().enabled, (Strings{"vanilla", "file/a"}));
+    desk.keeper->taken(3, {2, PackTaken::kLetGo});        // (heard ahead of the one that has put it in force)
+    desk.keeper->taken(2, {2, PackTaken::kInForce});      // (which is another's to say,
+    desk.keeper->taken(kOver, {3, PackTaken::kInForce});  // and of that one)
+    desk.pass();
+    EXPECT_EQ(desk.keeper->config().enabled, (Strings{"vanilla", "file/a"}));
+    desk.keeper->taken(kOver, {2, PackTaken::kInForce});
+    desk.pass();
+    EXPECT_EQ(desk.keeper->config().enabled, (Strings{"vanilla", "file/a", "file/b"}));
+    for (const u32 game : {2u, 3u}) {
+        const auto got = desk.read(game);
+        ASSERT_EQ(got.size(), 1u) << game;
+        ASSERT_TRUE(got[0]->repository && !got[0]->library);
+        EXPECT_EQ(got[0]->repository->selected, (Strings{"vanilla", "file/a", "file/b"}));
+        EXPECT_EQ(got[0]->answers, game == 2 ? 7u : 0u);
+        EXPECT_EQ(got[0]->outcome, PackWord::kDone);
+    }
+    // The next one that was asked for is read behind it, and is the third.
+    {
+        const auto got = desk.read(kOver);
+        ASSERT_EQ(got.size(), 1u);
+        EXPECT_EQ(got[0]->library->version, 3u);
+        EXPECT_EQ(got[0]->repository->selected, (Strings{"vanilla", "file/b"}));
+    }
+    EXPECT_FALSE(old.expired());
+    desk.keeper->taken(kOver, {2, PackTaken::kLetGo});
+    desk.pass();
+    EXPECT_FALSE(old.expired());
+    desk.pass(Desk::kAll & ~(1u << 2));  // (one that has stopped is not waited for)
+    EXPECT_TRUE(old.expired());
+}
+
+// One that was put in force as the server was told to stop is what the world is kept with, though nobody is told of it any more.
+TEST_F(Packs, WhatIsInForceIsKeptThoughTheServerStops) {
+    put("a/pack.mcmeta", kMeta);
+    auto all = std::make_shared<Repository>(look());
+    configure(*all, {}, false);
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    desk.ask(2, PackRequest::kDisable, 1, "file/a");
+    desk.pass();
+    ASSERT_EQ(desk.read(kOver).size(), 1u);
+    desk.keeper->stop();
+    desk.keeper->taken(kOver, {2, PackTaken::kInForce});
+    desk.pass();
+    EXPECT_TRUE(desk.read(2).empty());
+    EXPECT_EQ(desk.keeper->config().enabled, (Strings{"vanilla"}));
+    desk.keeper->finish();
+    EXPECT_EQ(desk.keeper->config().enabled, (Strings{"vanilla"}));
+}
+
+// The other games do not stand, or the workers: what was read is thrown away, whoever asked is told, and all is as it was.
+TEST_F(Packs, ALibraryThatCannotBePutInForceIsNone) {
     put("a/pack.mcmeta", kMeta);
     put("a/data/x/function/f.mcfunction", "say a");
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
     Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
-    put("b/pack.mcmeta", kMeta);
-    put("b/data/x/function/f.mcfunction", "say b");
-    desk.ask(2, PackRequest::kReload, 7);
+    desk.ask(2, PackRequest::kDisable, 1, "file/a");
+    desk.ask(kOver, PackRequest::kReload, 5);
     desk.pass();
-    EXPECT_TRUE(desk.read(kOver).empty());
-    for (const u32 game : {2u, 3u}) {
+    ASSERT_EQ(desk.read(kOver).size(), 1u);
+    desk.keeper->taken(kOver, {2, PackTaken::kRefused});
+    desk.pass();
+    {
+        const auto got = desk.read(2);
+        ASSERT_EQ(got.size(), 1u);
+        EXPECT_EQ(got[0]->answers, 1u);
+        EXPECT_EQ(got[0]->outcome, PackWord::kFailed);
+        EXPECT_FALSE(got[0]->repository || got[0]->library);
+    }
+    EXPECT_TRUE(desk.read(3).empty());
+    EXPECT_EQ(desk.keeper->config().enabled, (Strings{"vanilla", "file/a"}));
+    // Whoever puts one in force and has asked for it knows what came of it. What was looked at is told all the same.
+    {
+        const auto got = desk.read(kOver);
+        ASSERT_EQ(got.size(), 1u);
+        EXPECT_EQ(got[0]->answers, 5u);
+        EXPECT_TRUE(got[0]->library->function("x:f"));
+    }
+    put("c/pack.mcmeta", kMeta);
+    desk.keeper->taken(kOver, {2, PackTaken::kRefused});
+    desk.pass();
+    for (const u32 game : {2u, 3u, kOver}) {
         const auto got = desk.read(game);
         ASSERT_EQ(got.size(), 1u) << game;
-        ASSERT_TRUE(got[0]->library && got[0]->repository);
-        EXPECT_EQ(got[0]->library->version, 2u);
-        EXPECT_EQ(lines(got[0]->library, "x:f"), (Strings{"say b"}));
-        EXPECT_EQ(got[0]->repository->selected, (Strings{"vanilla", "file/a", "file/b"}));
-        EXPECT_EQ(got[0]->answers, game == 2 ? 7u : 0u);
-        EXPECT_EQ(got[0]->outcome, PackWord::kDone);
+        ASSERT_TRUE(got[0]->repository && !got[0]->library);
+        EXPECT_EQ(got[0]->repository->selected, (Strings{"vanilla", "file/a"}));
+        EXPECT_EQ(got[0]->answers, 0u);
     }
-    desk.keeper->taken(2, 2);
-    desk.pass();
-    EXPECT_TRUE(desk.read(kOver).empty());  // the third has not said so yet
-    desk.keeper->taken(3, 1);               // (of another version)
-    desk.pass();
-    EXPECT_TRUE(desk.read(kOver).empty());
-    desk.keeper->taken(3, 2);
-    desk.pass();
-    const auto got = desk.read(kOver);
-    ASSERT_EQ(got.size(), 1u);
-    EXPECT_EQ(got[0]->library->version, 2u);
-    EXPECT_EQ(desk.keeper->config().enabled, (Strings{"vanilla", "file/a", "file/b"}));
-    // A game that stands is not waited for.
-    desk.ask(kOver, PackRequest::kDisable, 1, "file/a");
-    desk.pass();
-    EXPECT_TRUE(desk.read(kOver).empty());
-    desk.keeper->taken(2, 3);
-    desk.pass(Desk::kAll & ~(1u << 3));
-    const auto last = desk.read(kOver);
-    ASSERT_EQ(last.size(), 1u);
-    EXPECT_EQ(last[0]->answers, 1u);
-    EXPECT_EQ(last[0]->repository->selected, (Strings{"vanilla", "file/b"}));
-    EXPECT_EQ(desk.keeper->config().disabled,
-              (Strings{"file/a", "minecart_improvements", "redstone_experiments", "trade_rebalance"}));
 }
 
 TEST_F(Packs, WhereOneCannotBeReadWhatThereWasStays) {
@@ -899,9 +969,9 @@ TEST_F(Packs, WithoutAPackThereIsNothing) {
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
     Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
-    desk.ask(2, PackRequest::kDisable, 1, "file/a");
+    desk.ask(kOver, PackRequest::kDisable, 1, "file/a");
     desk.pass();
-    const auto got = desk.read(2);
+    const auto got = desk.read(kOver);
     ASSERT_EQ(got.size(), 1u);
     EXPECT_EQ(got[0]->outcome, PackWord::kDone);
     ASSERT_TRUE(got[0]->library);
@@ -987,14 +1057,13 @@ TEST_F(Packs, WhoeverWaitsIsToldBehindWhatWasAskedBefore) {
     desk.ask(3, PackRequest::kWait, 1);
     desk.ask(3, PackRequest::kLook, 2);
     desk.pass();
-    ASSERT_EQ(desk.read(3).size(), 1u);  // the library, and no answer yet: not every game has it
-    desk.keeper->taken(2, 2);
-    desk.keeper->taken(3, 2);
+    ASSERT_TRUE(desk.read(3).empty());  // no answer yet: the library is not in force
+    desk.keeper->taken(kOver, {2, PackTaken::kInForce});
     desk.pass();
     const auto got = desk.read(3);
-    ASSERT_GE(got.size(), 1u);
-    EXPECT_EQ(got[0]->answers, 1u);
-    EXPECT_EQ(got[0]->library, nullptr);
+    ASSERT_GE(got.size(), 2u);
+    EXPECT_EQ(got[0]->answers, 0u);  // (what is on)
+    EXPECT_EQ(got[1]->answers, 1u);
     desk.pass();
     desk.ask(2, PackRequest::kWait, 9);  // ...at once, where there is nothing before it
     desk.pass();
@@ -1022,7 +1091,7 @@ TEST_F(Packs, AStopWaitsForNoReading) {
                    }},
                   all->config(), threads);
         desk.ask(2, PackRequest::kReload, 1);
-        desk.keeper->tend(Desk::kAll, Desk::kAll);
+        desk.keeper->tend(Desk::kAll);
         desk.io.kick();
         while (lines_read == 0) std::this_thread::yield();  // it is at the first of four million lines
         // (What a game has to write meanwhile is not behind it.)
@@ -1034,7 +1103,7 @@ TEST_F(Packs, AStopWaitsForNoReading) {
         desk.keeper->stop();
         desk.keeper->finish();
         desk.pass();
-        EXPECT_TRUE(desk.read(2).empty());
+        EXPECT_TRUE(desk.read(2).empty() && desk.read(kOver).empty());
         EXPECT_EQ(desk.keeper->config().enabled, all->config().enabled);
         desk.io.drain();
     }

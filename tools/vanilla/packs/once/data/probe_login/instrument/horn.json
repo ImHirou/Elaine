@@ -1,0 +1,12 @@
+{
+  "sound_event": {
+    "sound_id": "probe_login:horn",
+    "range": 64.0
+  },
+  "use_duration": 1.25,
+  "range": 80.0,
+  "durability_damage": 2,
+  "description": {
+    "text": "Horn"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "items": [
+    "minecraft:diamond_block"
+  ],
+  "attribute_modifiers": [],
+  "knockback_modifiers": {
+    "horizontal_power": 0.75,
+    "vertical_power": 0.25
+  },
+  "sound_settings": {
+    "hit_sound": "minecraft:block.anvil.land",
+    "push_sound": {
+      "sound_id": "probe_login:push"
+    },
+    "push_sound_impulse_threshold": 0.25,
+    "push_sound_cooldown": 0.5
+  },
+  "contact_damage": {
+    "damage_type": "minecraft:magic",
+    "attribute_to_source": false,
+    "amount": {
+      "type": "minecraft:uniform",
+      "min_inclusive": 1.0,
+      "max_exclusive": 2.0
+    }
+  }
+}

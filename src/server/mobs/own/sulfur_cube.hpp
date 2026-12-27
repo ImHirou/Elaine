@@ -12,7 +12,7 @@ struct SulfurCubeOwn {        // SulfurCube
     // explosionData, knockbackModifier, soundSettings, floatsInLiquids, contactDamages: what the block in it makes of it, which
     // is a row of gen::mobs::sulfur_cube::kArchetypes. Its tick looks what block that is behind its fuse
     // (collectEquipmentChanges): `next` is what it goes by from then on.
-    u8 archetype, next;
+    u16 archetype, next;
     // What the MoveControl of one with a block in it was told last (ai::Mind::move_op): nothing asks that until it is out.
     u8 wanted;
 };

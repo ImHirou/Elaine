@@ -14,7 +14,9 @@
 #include "proto/static_data.hpp"
 #include "proto/tags.hpp"
 #include "server/items/loot.hpp"
+#include "server/packs/config_burst.hpp"
 #include "server/packs/kinds.hpp"
+#include "server/packs/library.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/told.hpp"
@@ -229,7 +231,38 @@ TEST_F(PackTold, NothingIsToldByHalf) {
     EXPECT_NE(err.find("painting_variant"), std::string::npos) << err;
 }
 
-// ---------------------------------------------------------------------------- the oracle of the three
+// A reload that has changed a tag has other bytes for whoever logs in from then on: the registries as they are in this run, and
+// the tags as they are now.
+TEST_F(PackTold, WhoeverComesBehindAReloadIsToldItsTags) {
+    put("a", {"x/painting_variant/wide.json={\"width\":16,\"height\":2,\"asset_id\":\"x:wide\"}"});
+    told({"a"});
+    ConfigBurst login;
+    EXPECT_FALSE(login.look());
+    login.open(made.told, 256);
+    Library library;
+    const std::shared_ptr<const ConfigBurst::Told> first = login.made(library, err);
+    ASSERT_TRUE(first) << err;
+    EXPECT_FALSE(login.look());  // (nobody is told of what is only made)
+    login.set(first);
+    EXPECT_EQ(login.look(), first);
+    EXPECT_EQ(first->tags, library.parts.tags);
+    library.parts.tags = 7;
+    library.tags = std::make_shared<const proto::Tags>(
+        std::vector<proto::Tags::Registry>{{"minecraft:item", {{"x:mine", {5, 3}}, {"x:none", {}}}}});
+    login.open(made.told, -1);
+    const std::shared_ptr<const ConfigBurst::Told> second = login.made(library, err), plain = login.made(Library(), err);
+    ASSERT_TRUE(second && plain) << err;
+    EXPECT_EQ(second->tags, 7u);
+    const Burst was = heard(plain->frames), is = heard(second->frames);
+    EXPECT_EQ(was.registries, is.registries);
+    std::vector<u8> tags{gen::kTagsBlob[0], 1, 14};  // (the packet's number, one registry)
+    const auto text = [&](std::string_view s) { tags.insert(tags.end(), s.begin(), s.end()); };
+    text("minecraft:item"), tags.insert(tags.end(), {2, 6}), text("x:mine"), tags.insert(tags.end(), {2, 5, 3, 6});
+    text("x:none"), tags.push_back(0);
+    EXPECT_EQ(is.tags, tags);
+}
+
+// ---------------------------------------------------------------------------- the oracle of pictures and enchantments
 
 TEST(PackPaintings, OfTheJarsFilesAreTheProgramsRows) {
     oracle::Jar jar;
@@ -246,12 +279,6 @@ TEST(PackPaintings, OfTheSameFilesInAPackAreTheSameButForWhatATagSays) {
     for (gen::painting::Variant& v : own) v.placeable = false;
     EXPECT_TRUE(
         oracle::same_rows(oracle::of_the_pack(made.rows.made_for(gen::painting::kVariants)), own, reg::painting_variant::kNames));
-}
-
-TEST(PackWolves, TheJarsAreRead) {
-    oracle::Twice twice({"wolf_variant"});
-    Once made;
-    read_wolves(twice.reading(), made);  // (it fails where one of them is wrong)
 }
 
 TEST(PackEnchantments, OfTheJarsFilesAreTheProgramsRows) {

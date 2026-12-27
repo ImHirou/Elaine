@@ -3,8 +3,9 @@
 // docs/conventions/data-packs.md.
 //
 // What there is and what is on is the hub's (server/packs/keeper.hpp), and what the packs hold is every game's one Library
-// (Game::library_): a game asks for a change, and takes over what comes of it at the top of a loop. One of the games, the
-// overworld's, runs what runs by itself: `minecraft:load`, `minecraft:tick`, what `/schedule` has put off.
+// (Game::library_): a game asks for a change, a worker reads, and the overworld's game puts what comes of it in force at the top
+// of a loop, for all of them while all stand (put_in_force). Each takes it over as the first thing it does then. The overworld's
+// also runs what runs by itself: `minecraft:load`, `minecraft:tick`, what `/schedule` has put off.
 //
 // **Whoever changes the packs reads the answer before its next line**: vanilla stands still while it reads them, here the others
 // go on - but the lines that are typed behind a `/reload` by the same source, and every line about packs by whomever, wait for it
@@ -26,10 +27,17 @@ namespace server {
 
 struct Game::Packs {
     // ---- what the loop calls
-    static void begin(Game& g);                       // as the game is made: what the server was started with
-    static void hear(Game& g, const PackWord& word);  // the hub's word
-    static void tick(Game& g);                        // ServerFunctionManager.tick; asked while Game::functions_tick_ is set
-    static void tick_timers(Game& g);                 // ServerLevel.tickTime: what was put off to now
+    static void begin(Game& g);                                 // as the game is made: what the server was started with
+    static void hear(Game& g, std::unique_ptr<PackWord> word);  // the hub's word
+    // There is something to be put in force, or to be taken over: asked at the top of a loop, behind its mail, before anything
+    // is done in it.
+    bool news() const { return anew || next; }
+    static void see_to_news(Game& g);
+    // FloorEnd::Between: this game is to stand still, in the middle of nothing, or has - perhaps while another put something in
+    // force.
+    static void between(void* game);
+    static void tick(Game& g);         // ServerFunctionManager.tick; asked while Game::functions_tick_ is set
+    static void tick_timers(Game& g);  // ServerLevel.tickTime: what was put off to now
     // A line that somebody typed: it waits for what was asked of the packs before it, and is run when that is here. (Of a source
     // that is no player and not the console: never.) Its whole order is run_lines'.
     static bool waits(Game& g, const cmd::Source& source, std::string_view line);
@@ -84,6 +92,9 @@ struct Game::Packs {
     };
 
     std::shared_ptr<const packs::Repository> repository;  // never null
+    std::unique_ptr<PackWord> anew;                       // brings a library, which this game is to put in force
+    u32 tries = 0;                                        // ...in how many loops it has tried to
+    std::shared_ptr<const packs::Library> next;           // is in force, and this game has not taken it over yet
     std::vector<Asked> asked;
     std::deque<Line> lines;
     u32 ids = 0;
@@ -99,12 +110,17 @@ struct Game::Packs {
     static constexpr u64 kMostWaitMs = 2000;                          // of a line that is not about packs
     static constexpr u64 kMostOnTheWayMs = 10'000;                    // ...of one that names somebody who is on the way
     static constexpr u32 kToldALoop = 2;                              // players
+    static constexpr u32 kMostTries = 40;                             // loops that a library waits for others' lines
 
     // The hub has as much of this game's to do as it is given: what is asked now is not done, and the source told so. (A function
     // that ticks may be `/reload`.)
     static bool busy(cmd::Invocation& in);
     static void ask(cmd::Invocation& in, std::unique_ptr<PackRequest> request, Asked asked);
+    static void answer(Game& g, const PackWord& word);
     static void answer(Game& g, const Asked& asked, const PackWord& word);
+    // False: not in this loop.
+    static bool put_in_force(Game& g, PackWord& word, bool in_a_line);
+    static void take_over(Game& g);
     static void took(Game& g);
     static void finds(const Game& g);  // what of the library this game's thread finds by itself, wherever it runs
     // `/place template` of one that takes long to read, as somebody typed it: a worker reads it, and the line - which is not done

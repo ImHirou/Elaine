@@ -6,6 +6,7 @@
 #include <atomic>
 #include <random>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "base/clock.hpp"
@@ -221,6 +222,66 @@ TEST(Floor, SeveralAreAskedAtOnce) {
     over = true;
     second.join();
     EXPECT_GE(stood, FloorEnd::kMomentNs / 2);  // (it stood for as long, but for how late it came)
+}
+
+// What is left to a game that stands it sees to before anything else: as it goes on, and before it answers whoever asks for it
+// next - but not where it stands in the middle of a run of its own, which waits for the floor (FloorEnd::Between).
+TEST(Floor, WhatIsLeftToOneThatStandsIsSeenToFirst) {
+    struct There {
+        u32 left = 0, seen_to = 0;
+    };
+    const auto see_to = [](void* g) {
+        There& there = *static_cast<There*>(g);
+        there.seen_to += std::exchange(there.left, 0u);
+    };
+    const auto leave = [](void* g, void*) { ++static_cast<There*>(g)->left; };
+    const auto look = [](void* g, void* what) { *static_cast<There*>(what) = *static_cast<const There*>(g); };
+    Mail mail(kGames + 1);
+    std::atomic<u32> step{0};
+    std::thread third([&] {
+        FloorEnd its(mail, 3, nullptr, nullptr);
+        while (step.load() < 9) its.wait(mail.bell(3).seen(), base::now_ns() + 200'000, true);
+        its.leave();
+    });
+    std::thread second([&] {
+        There there;
+        FloorEnd its(mail, 2, &there, nullptr, see_to);
+        while (step.load() < 1) its.wait(mail.bell(2).seen(), base::now_ns() + 200'000, true);
+        step = 2;
+        EXPECT_TRUE(its.reach(3));  // (the first has the floor, and leaves something here while this waits for it)
+        EXPECT_EQ(there.left, 1u);
+        EXPECT_EQ(there.seen_to, 1u);
+        its.let_go();
+        while (step.load() < 9) its.wait(mail.bell(2).seen(), base::now_ns() + 200'000, true);
+        its.leave();
+    });
+    FloorEnd end(mail, 1, nullptr, nullptr);
+    There there;
+    ASSERT_TRUE(end.reach(2));
+    end.call(2, leave, nullptr);
+    end.call(2, look, &there);
+    EXPECT_EQ(there.left, 1u);  // (for as long as it stands)
+    end.let_go();
+    ASSERT_TRUE(end.reach(2));
+    end.call(2, look, &there);
+    EXPECT_EQ(there.left, 0u);
+    EXPECT_EQ(there.seen_to, 1u);
+    step = 1;
+    end.let_go();
+    ASSERT_TRUE(end.reach(3));
+    while (step.load() == 1) std::this_thread::yield();
+    sleep_for_us(2000);
+    ASSERT_TRUE(end.reach(2));
+    end.call(2, leave, nullptr);
+    end.let_go();
+    while (!end.reach(2)) sleep_for_us(100);
+    end.call(2, look, &there);
+    EXPECT_EQ(there.left, 0u);
+    EXPECT_EQ(there.seen_to, 2u);
+    step = 9;
+    end.let_go();
+    second.join();
+    third.join();
 }
 
 // The words by themselves: the floor goes round, and of two that change one word at once the first is.

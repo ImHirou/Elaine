@@ -1,0 +1,62 @@
+{
+  "adult_sounds": {
+    "ambient_sound": {
+      "sound_id": "probe_login:ambient"
+    },
+    "hurt_sound": {
+      "sound_id": "probe_login:hurt",
+      "range": 40.0
+    },
+    "death_sound": {
+      "sound_id": "probe_login:death"
+    },
+    "stray_ambient_sound": {
+      "sound_id": "probe_login:stray_ambient"
+    },
+    "hiss_sound": {
+      "sound_id": "probe_login:hiss"
+    },
+    "eat_sound": {
+      "sound_id": "probe_login:eat"
+    },
+    "beg_for_food_sound": {
+      "sound_id": "probe_login:beg_for_food"
+    },
+    "purr_sound": {
+      "sound_id": "probe_login:purr"
+    },
+    "purreow_sound": {
+      "sound_id": "probe_login:purreow"
+    }
+  },
+  "baby_sounds": {
+    "ambient_sound": {
+      "sound_id": "probe_login:ambient"
+    },
+    "hurt_sound": {
+      "sound_id": "probe_login:hurt",
+      "range": 40.0
+    },
+    "death_sound": {
+      "sound_id": "probe_login:death"
+    },
+    "stray_ambient_sound": {
+      "sound_id": "probe_login:stray_ambient"
+    },
+    "hiss_sound": {
+      "sound_id": "probe_login:hiss"
+    },
+    "eat_sound": {
+      "sound_id": "probe_login:eat"
+    },
+    "beg_for_food_sound": {
+      "sound_id": "probe_login:beg_for_food"
+    },
+    "purr_sound": {
+      "sound_id": "probe_login:purr"
+    },
+    "purreow_sound": {
+      "sound_id": "probe_login:purreow"
+    }
+  }
+}

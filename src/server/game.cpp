@@ -246,7 +246,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       there_(DimensionSet::of_owners(mail.there())),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
-      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished),
+      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished, &Packs::between),
       others_(s.seats()),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
@@ -429,6 +429,7 @@ void Game::run() {
         follow_teams();   // (who is of which team, as any dimension has written it: records/teams.cpp)
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
+        if (UNLIKELY(packs_->news())) Packs::see_to_news(*this);
         over(Phase::kMail);
         reading_ = true;
         {
@@ -797,8 +798,9 @@ void Game::read_mail() {
                               save_all_ = true;
                           else
                               look_at_the_date();  // (it may be another day by now)
+                          break;
                       case MailKind::kPacks:
-                          if (parcel) Packs::hear(*this, static_cast<const PackWord&>(*parcel));
+                          if (parcel) Packs::hear(*this, std::unique_ptr<PackWord>(static_cast<PackWord*>(parcel.release())));
                           break;
                       case MailKind::kStop: hub_stop_ = true; break;
                       case MailKind::kLast: hub_last_ = true; break;
@@ -880,7 +882,7 @@ bool Game::unsettled() {
            (save_now_ && writes_level()) || saving() || !console_lines_.empty() || !held_.empty() || !owed_words_.empty() ||
            !notes_in_.empty() || !arrivals_.empty() || !came_across_.empty() || !locals_.empty() || !gateway_searches_.empty() ||
            !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr || !packs_->lines.empty() ||
-           Tables::lines_ready(*this) || TestRunner::unsettled(*this) || shared_.recorder().waits();
+           packs_->news() || Tables::lines_ready(*this) || TestRunner::unsettled(*this) || shared_.recorder().waits();
 }
 
 // The server stops - `/stop` was run here, which the hub is told now, or the hub has said so. This game has
@@ -1563,7 +1565,9 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     send_permission_level(pi);  // its permission level, and the commands it may use
     send_recipe_book(pi);
     if (UNLIKELY(!has_.advancements)) send_no_advancements(pi);
-    p.packs_told = library_->parts;  // (the tags it was told as it was configured)
+    p.packs_told = library_->parts;  // (but for the tags, which it was told as it was configured, perhaps before a reload)
+    p.packs_told.tags = j.tags;
+    if (UNLIKELY(p.packs_told != library_->parts)) packs_->telling = true;
     send_scoreboard(pi);
     // "Steve joined the game", to those who are here: vanilla says it before the newcomer is
     // one of the players it speaks to.

@@ -33,6 +33,7 @@
 #include "base/log.hpp"
 #include "base/platform.hpp"
 #include "crypto/auth.hpp"
+#include "entity/variants.hpp"
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
 #include "server/commands/access.hpp"
@@ -1225,6 +1226,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
         attr_pending_.push_back(ents_.handle(row));  // it lives, and nothing here ticks it: refresh_pending_attributes
     }
+    if (const entity::Variants kinds = entity::variants_of(type); UNLIKELY(kinds.made_as() | kinds.sounds_as()))
+        ents_.make_cold(row).variant = kinds.made_as(), ents_.make_cold(row).sound = kinds.sounds_as();
     if (UNLIKELY(entity::is_horse(type))) horse_made(slot);               // server/mobs/mob_horse.cpp
     if (UNLIKELY(type == entity_type::kZombieVillager)) draw_trade(row);  // (ZombieVillager.defineSynchedData)
     if (UNLIKELY(type == entity_type::kPufferfish))
