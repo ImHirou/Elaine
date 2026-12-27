@@ -22652,6 +22652,9 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = (), ride
                 accept_teleport(c, own)
                 out["own"] = own
                 continue
+            if name == "keep_alive":    # (fifteen seconds of a busy machine)
+                c.send("keep_alive", r.take(8))
+                continue
             if name in ("light_update", "block_update", "section_blocks_update"):
                 continue                # (what goes on about it where it is now: a chunk beside its own is lit)
             assert name in ("player_info_update", "player_info_remove"), f"unexpected {name} behind a change of dimension"

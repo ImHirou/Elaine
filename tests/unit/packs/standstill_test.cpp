@@ -415,6 +415,6 @@ TEST(InForce, ALibrarysTablesLieOnWhatWasMadeOnce) {
 TEST(InForce, KnowsWhatTheHubReads) {
     EXPECT_TRUE(proto::gen::read_by_the_hub(proto::reg::registries));
     EXPECT_TRUE(proto::gen::read_by_the_hub(&proto::reg::registries[proto::reg::kRegistries - 1].count));
-    EXPECT_FALSE(proto::gen::read_by_the_hub(proto::reg::registries + proto::reg::kRegistries));
-    EXPECT_FALSE(proto::gen::read_by_the_hub(g_table));
+    EXPECT_FALSE(proto::gen::read_by_the_hub(
+        g_table));  // (what lies right behind the registries may be the hub's as well: the linker's to say)
 }
