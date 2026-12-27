@@ -655,12 +655,11 @@ def engine_what_is_wrong_is_said_behind_its_callback(srv: Server):
     a = _packs_op(srv)
     for line in ("scoreboard objectives add n dummy", "scoreboard objectives add h health", 'bossbar add e:bar "bar"', "bossbar set e:bar value 50", "bossbar set e:bar players @s"):
         run_command(a, line)
-    order = []
-    a.send_together(("chat_command", mc.mc_str("execute store success bossbar e:bar value run scoreboard players get #none n")), ("ping_request", struct.pack(">q", 0xE2617F)))
-    while (got := a.recv())[0] != "pong_response" or not order:
-        if got[0] in ("boss_event", "system_chat"):
-            order.append(got[0])
-    assert order == ["boss_event", "system_chat"], order
+    a.order = []
+    (said,) = run_command(a, "execute store success bossbar e:bar value run scoreboard players get #none n")["said"]
+    told, a.order = [name for name in a.order if name in ("boss_event", "system_chat")], None
+    assert said == failure(tr("commands.scoreboard.players.get.null", "n", "#none")), said
+    assert told == ["boss_event", "system_chat"], told
     (said,) = run_command(a, "execute store result score @s h run scoreboard players get #none n")["said"]
     assert "command.failed" in str(said) and "commands.scoreboard.players.get.null" not in str(said), said
 
