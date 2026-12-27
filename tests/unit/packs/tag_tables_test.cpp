@@ -376,7 +376,7 @@ TEST(PackTagTables, WhatIsMadeAnewOfAChunkIsWhatAllOfItWouldBe) {
             world::count_random_ticks(*c), world::fill_section_masks(*c);
             EXPECT_EQ(made, facts()) << "round " << round << ", reload " << reload;
         }
-        for (world::Section& s : c->sections) s.release(alloc);
+        for (u32 si = 0; si < world::kMaxSections; ++si) c->sections[si].release(alloc);
     }
 }
 

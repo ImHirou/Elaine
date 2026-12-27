@@ -87,7 +87,7 @@ void VillagerMind::walk_to(T& t, BlockPos at, float speed, i32 close_enough) {
 bool VillagerMind::no_blocks_above(T& t, BlockPos at) {
     if (!t.g.sees_sky(at)) return false;
     const world::Chunk* const c = t.g.world_.find(at.x >> 4, at.z >> 4);
-    const u32 top = c ? c->motion_blocking.get((static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4) : 0;
+    const u32 top = c ? c->motion_blocking_at((static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4) : 0;
     return static_cast<double>(t.g.world_.min_y() + static_cast<i32>(top)) <= t.self.y;
 }
 

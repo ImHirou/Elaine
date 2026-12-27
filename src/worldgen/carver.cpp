@@ -349,7 +349,7 @@ ALWAYS_INLINE void carve_columns(CarvingMask& mask, i32 chunk_min_x, i32 chunk_m
 void CarverArea::mark(i32 chunk_x, i32 chunk_z, CarvingMask& mask) const {
     const i32 min_x = chunk_x * 16, min_z = chunk_z * 16;
     const double center_x = static_cast<double>(min_x + 8), center_z = static_cast<double>(min_z + 8);
-    constexpr i32 kMost = (settings::kMaxLevelHeight + 3) & ~3;
+    constexpr i32 kMost = static_cast<i32>(world::kMostSections) * 16;
     alignas(32) double squares[kMost], floors[kMost];
     for (u32 i = 0; i < tunnels_.size();) {
         const Tunnel& t = tunnels_[i];

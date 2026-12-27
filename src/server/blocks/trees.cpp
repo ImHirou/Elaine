@@ -50,7 +50,7 @@ namespace ft = proto::gen::worldgen::feature;
 struct LiveFeatures {
     worldgen::RegionWork region;
     worldgen::FeatureWork work;
-    world::GenChunk chunks[9];
+    std::unique_ptr<world::GenChunk> chunks[9];  // (of the dimension's height: made at the first)
     // RandomState's seeds, of a dimension whose chunks no generator of noise makes (a flat one): a Region is
     // one of a world - its height, its sea. Nothing a tree does asks it for more.
     std::unique_ptr<worldgen::NoiseWorld> own_world;
@@ -133,23 +133,25 @@ bool Game::live_begin(BlockPos around, bool whole, bool brings) {
     if (!noise_generator_ && !lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dim_.preset);
     world::GenChunk* chunks[9];
     for (u32 i = 0; i < 9; ++i) {
-        world::GenChunk& g = lf.chunks[i];
+        if (UNLIKELY(!lf.chunks[i])) lf.chunks[i].reset(world::GenChunk::make(sections));
+        world::GenChunk& g = *lf.chunks[i];
         const world::Chunk& c = *live[i];
         g.x = c.x, g.z = c.z;
         g.sections_count = static_cast<u8>(sections);
+        const u16* const biomes = c.biome_row();
         for (u32 si = 0; si < sections; ++si) {
             g.sections[si] = c.sections[si];
             // The biome of every cell, as the chunk has it (a flower of bone meal is its biome's).
             const world::BiomeSection* cells = c.biomes && c.biomes[si].count ? &c.biomes[si] : nullptr;
             for (u32 cell = 0; cell < 64; ++cell)
-                g.cells[si * 64 + cell] = cells ? cells->palette[cells->index[cell]] : c.biome[si];
+                g.cells[si * 64 + cell] = cells ? cells->palette[cells->index[cell]] : biomes[si];
         }
         // The heightmaps a live chunk keeps (the floor of the sea is not one of them: nothing but `whole` asks).
         for (u32 column = 0; column < 256; ++column) {
-            g.height[world::heightmap::kWorldSurface][column] = static_cast<i16>(c.world_surface.get(column));
-            g.height[world::heightmap::kMotionBlocking][column] = static_cast<i16>(c.motion_blocking.get(column));
+            g.height[world::heightmap::kWorldSurface][column] = static_cast<i16>(c.world_surface_at(column));
+            g.height[world::heightmap::kMotionBlocking][column] = static_cast<i16>(c.motion_blocking_at(column));
             g.height[world::heightmap::kMotionBlockingNoLeaves][column] =
-                static_cast<i16>(c.motion_blocking_no_leaves.get(column));
+                static_cast<i16>(c.motion_blocking_no_leaves_at(column));
         }
         // (The two a chunk is made by a live one has no more: "Heightmap.primeHeightmaps" makes them of the blocks as they are.
         // Vanilla makes them once and lets them be, whatever is built there until the chunk is read again.)
@@ -227,8 +229,8 @@ void Game::live_end() {
     worldgen::Region& region = *lf.at;
     // The sections are the world's again before the world changes.
     region.discard();
-    for (world::GenChunk& g : lf.chunks)
-        for (u32 si = 0; si < g.sections_count; ++si) g.sections[si] = world::Section{};
+    for (const std::unique_ptr<world::GenChunk>& g : lf.chunks)
+        for (u32 si = 0; si < g->sections_count; ++si) g->sections[si] = world::Section{};
     static constexpr u32 kKnown = kUpdateNeighbors | kUpdateClients | kUpdateUnseen | kUpdateKnownShape | kUpdateSuppressDrops |
                                   kUpdateMoveByPiston | kUpdateSkipContainer | kUpdateSkipOnPlace;
     for (usize i = 0; i * 4 + 4 <= lf.trace.size(); ++i) {
@@ -280,7 +282,8 @@ void Game::live_end() {
     }
     lf.at.reset();
     if (UNLIKELY(lf.whole)) live_rest();
-    for (world::GenChunk& g : lf.chunks) {
+    for (const std::unique_ptr<world::GenChunk>& lent : lf.chunks) {
+        world::GenChunk& g = *lent;
         g.marks.clear(), g.block_ticks.clear(), g.fluid_ticks.clear(), g.block_entities.clear();
         g.tags.clear(), g.notes.clear(), g.entities.clear();
         g.entity_count = 0;
@@ -307,7 +310,8 @@ void Game::live_end() {
 // per position and type") -, who came with it, and what its pieces will want to know in the next chunk.
 void Game::live_rest() {
     LiveFeatures& lf = *live_features_;
-    for (world::GenChunk& g : lf.chunks) {
+    for (const std::unique_ptr<world::GenChunk>& lent : lf.chunks) {
+        world::GenChunk& g = *lent;
         const auto place = [&](const world::SavedTick& t) {
             return BlockPos{g.x * 16 + t.x, world_.min_y() + static_cast<i32>(t.y), g.z * 16 + t.z};
         };

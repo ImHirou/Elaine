@@ -7,8 +7,13 @@ namespace world {
 
 namespace {
 
-constexpr u8 kVersion = 1;
-constexpr u32 kEmpty = ~0u;  // no `what` is this: a type has 15 bits at most
+constexpr u8 kLowVersion = 1, kHighVersion = 2;  // nine bits of height, and twelve
+constexpr u32 kLowShift = 17, kShift = LevelTicks::kTypeShift;
+
+// `what` as version 1 has it, and back.
+constexpr u32 low_form(u32 what) { return what >> kShift << kLowShift | (what & ((1u << kLowShift) - 1)); }
+constexpr u32 from_low_form(u32 what) { return what >> kLowShift << kShift | (what & ((1u << kLowShift) - 1)); }
+constexpr u32 kEmpty = ~0u;  // no `what` is this: a type is never all of its twelve bits
 constexpr u32 kRecordBytes = 9;
 
 // ScheduledTick.DRAIN_ORDER, as "a comes after b": what std::push_heap wants for a min-heap.
@@ -333,15 +338,15 @@ void LevelTicks::release(Chunk& c) {
     c.*slot_ = nullptr;
 }
 
-void LevelTicks::write(const ChunkTicks* t, i64 now, base::ByteBuf& out) {
+void LevelTicks::write(const ChunkTicks* t, i64 now, base::ByteBuf& out, bool high) {
     const u32 total = t ? t->n + t->saved_n : 0;
     if (!total) return;
     u8* p = out.reserve(5 + static_cast<usize>(total) * kRecordBytes);
-    *p++ = kVersion;
+    *p++ = high ? kHighVersion : kLowVersion;
     store_le<u32>(p, total);
     p += 4;
     const auto put = [&](u32 what, i64 delay, u64 order) {
-        store_le<u32>(p, what);
+        store_le<u32>(p, high ? what : low_form(what));
         store_le<i32>(p + 4, static_cast<i32>(std::clamp<i64>(delay, INT32_MIN, INT32_MAX)));
         p[8] = static_cast<u8>(static_cast<i8>(static_cast<i32>(order >> 61) + kTickPriorityMin));
         p += kRecordBytes;
@@ -357,15 +362,15 @@ void LevelTicks::write(const ChunkTicks* t, i64 now, base::ByteBuf& out) {
     out.commit(p);
 }
 
-void write_saved_ticks(std::span<const SavedTick> ticks, base::ByteBuf& out) {
+void write_saved_ticks(std::span<const SavedTick> ticks, base::ByteBuf& out, bool high) {
     if (ticks.empty()) return;
     u8* p = out.reserve(5 + ticks.size() * kRecordBytes);
-    *p++ = kVersion;
+    *p++ = high ? kHighVersion : kLowVersion;
     store_le<u32>(p, static_cast<u32>(ticks.size()));
     p += 4;
     for (const SavedTick& t : ticks) {
-        store_le<u32>(
-            p, t.type << 17 | t.y << 8 | static_cast<u32>(t.z & 15) << 4 | static_cast<u32>(t.x & 15));  // LevelTicks::pack
+        const u32 at = t.y << 8 | static_cast<u32>(t.z & 15) << 4 | static_cast<u32>(t.x & 15);
+        store_le<u32>(p, t.type << (high ? kShift : kLowShift) | at);
         store_le<i32>(p + 4, t.delay);
         p[8] = static_cast<u8>(t.priority);
         p += kRecordBytes;
@@ -375,30 +380,56 @@ void write_saved_ticks(std::span<const SavedTick> ticks, base::ByteBuf& out) {
 
 bool ticks_valid(std::span<const u8> bytes, u32 types, u32 height) {
     if (bytes.empty()) return true;
-    if (bytes.size() < 5 || bytes[0] != kVersion) return false;
+    if (bytes.size() < 5 || (bytes[0] != kLowVersion && bytes[0] != kHighVersion)) return false;
+    const u32 shift = bytes[0] == kLowVersion ? kLowShift : kShift, high = (1u << (shift - 8)) - 1;
     const u32 count = load_le<u32>(bytes.data() + 1);
     if (bytes.size() != 5 + static_cast<usize>(count) * kRecordBytes) return false;
     for (u32 i = 0; i < count; ++i) {
         const u8* r = bytes.data() + 5 + static_cast<usize>(i) * kRecordBytes;
         const u32 what = load_le<u32>(r);
         const i32 priority = static_cast<i8>(r[8]);
-        if ((what >> 17) >= types || ((what >> 8) & 511) >= height || priority < kTickPriorityMin || priority > kTickPriorityMax)
+        if ((what >> shift) >= types || ((what >> 8) & high) >= height || priority < kTickPriorityMin ||
+            priority > kTickPriorityMax)
             return false;
     }
     return true;
+}
+
+void move_saved_ticks(std::span<const u8> bytes, i32 up, u32 new_height, base::ByteBuf& out) {
+    if (bytes.size() <= 5) return;
+    const u32 count = load_le<u32>(bytes.data() + 1);
+    const bool low = bytes[0] == kLowVersion;
+    u8* const first = out.reserve(bytes.size());
+    u8* p = first + 5;
+    u32 kept = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const u8* r = bytes.data() + 5 + static_cast<usize>(i) * kRecordBytes;
+        const u32 what = low ? from_low_form(load_le<u32>(r)) : load_le<u32>(r);
+        const i32 y = static_cast<i32>(what >> 8 & LevelTicks::kHeightMask) + up;
+        if (y < 0 || y >= static_cast<i32>(new_height)) continue;
+        store_le<u32>(p, (what & ~(LevelTicks::kHeightMask << 8)) | static_cast<u32>(y) << 8);
+        std::memcpy(p + 4, r + 4, kRecordBytes - 4);
+        p += kRecordBytes;
+        ++kept;
+    }
+    if (kept == 0) return;
+    *first = kHighVersion;
+    store_le<u32>(first + 1, kept);
+    out.commit(p);
 }
 
 void LevelTicks::read(Chunk& c, std::span<const u8> bytes) {
     DCHECK(ticks_valid(bytes, types_, height_));
     if (bytes.size() <= 5) return;
     const u32 count = load_le<u32>(bytes.data() + 1);
+    const bool low = bytes[0] == kLowVersion;
     ChunkTicks& t = container(c);
     DCHECK(!t.saved_n && !t.n);
     t.saved = static_cast<ScheduledTick*>(std::malloc(sizeof(ScheduledTick) * count));
     if (UNLIKELY(!t.saved)) std::abort();
     for (u32 i = 0; i < count; ++i) {
         const u8* r = bytes.data() + 5 + static_cast<usize>(i) * kRecordBytes;
-        const u32 what = load_le<u32>(r);
+        const u32 what = low ? from_low_form(load_le<u32>(r)) : load_le<u32>(r);
         if (!set_add(t, what)) continue;  // (bytes that name a position twice: the first one counts)
         const i32 delay = load_le<i32>(r + 4);
         t.saved[t.saved_n++] = {delay, order_of(static_cast<i8>(r[8]), 0), what, 0};

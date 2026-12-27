@@ -86,7 +86,7 @@ void Game::raiders_in(const world::Aabb& area, F&& f) {
 // here the bottom of the world.
 BlockPos Game::on_the_ground(BlockPos p) const {
     const world::Chunk* c = world_.find(p.x >> 4, p.z >> 4);
-    const u32 top = c ? c->motion_blocking_no_leaves.get((static_cast<u32>(p.x) & 15) | (static_cast<u32>(p.z) & 15) << 4) : 0;
+    const u32 top = c ? c->motion_blocking_no_leaves_at((static_cast<u32>(p.x) & 15) | (static_cast<u32>(p.z) & 15) << 4) : 0;
     return {p.x, world_.min_y() + static_cast<i32>(top), p.z};
 }
 

@@ -18,8 +18,8 @@ FlatGenerator::FlatGenerator(i32 min_y, u32 sections, std::vector<Layer> layers,
 }
 
 void FlatGenerator::generate(Chunk& c, SectionAllocator& a) {
+    fill_biome(c, biome_);
     for (u32 si = 0; si < c.sections_count; ++si) {
-        c.biome[si] = biome_;
         Section& s = c.sections[si];
         const auto at = [&](u32 ly) {
             const usize y = static_cast<usize>(si) * 16 + ly;
@@ -52,7 +52,7 @@ BlockState DebugGenerator::state_at(i32 x, i32 z) {
 }
 
 void DebugGenerator::generate(Chunk& c, SectionAllocator& a) {
-    for (u32 si = 0; si < c.sections_count; ++si) c.biome[si] = biome_;
+    fill_biome(c, biome_);
     // (Of a dimension that does not reach so far there is nothing: "level.setBlock" outside of it does nothing.)
     for (const i32 y : {kBarriers, kHeight}) {
         const i32 at = y - min_y_;

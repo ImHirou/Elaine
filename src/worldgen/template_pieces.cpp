@@ -563,7 +563,7 @@ bool start_nether_fossil(StartContext& ctx, u32 structure, StartRandom& random) 
     i32 y = UNLIKELY(height.height != 0) ? drawn(ft::kHeights[height.height - 1u], random, preset)
             : low <= high                ? low + random.next_int(high - low + 1)
                                          : low;
-    u16 column[Terrain::kMaxSections * 16];
+    u16 column[world::kMostSections * 16];
     base_column(ctx, x, z, column);
     // NoiseColumn.getBlock: air outside of it.
     const auto at = [&](i32 block_y) -> u16 {
@@ -767,7 +767,7 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
         case Placement::kPartlyBuried: y = surface - span + between(2, 8); break;
         default: break;
     }
-    static thread_local u16 columns[4][settings::kMaxLevelHeight];  // (a NoiseColumn: the generator's own height)
+    static thread_local u16 columns[4][world::kMostSections * 16];  // (a NoiseColumn: the generator's own height)
     base_column(ctx, box.x0, box.z0, columns[0]);
     base_column(ctx, box.x1, box.z0, columns[1]);
     base_column(ctx, box.x0, box.z1, columns[2]);

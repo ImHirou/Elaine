@@ -599,9 +599,9 @@ bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<wor
 
 bool NoiseGenerator::generate_whole(world::LoadedChunk& out) {
     DCHECK(out.chunk.sections_count == world_.level_sections());
-    world::GenChunk made;
-    make_base(out.chunk.x, out.chunk.z, world::GenAround{}, made);
-    world::finish_chunk(made, out);
+    const std::unique_ptr<world::GenChunk> made(world::GenChunk::make(world_.level_sections()));
+    make_base(out.chunk.x, out.chunk.z, world::GenAround{}, *made);
+    world::finish_chunk(*made, out);
     return true;
 }
 

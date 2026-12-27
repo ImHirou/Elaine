@@ -51,7 +51,9 @@ class Cells {
             const i32 s0 = std::max((y - 1 - min_y_) >> 4, 0),
                       s1 = std::min((y + 1 - min_y_) >> 4, static_cast<i32>(sections_) - 1);
             if (!c || s0 > s1) return false;
-            return ((c->danger_sections | c->fluid_sections) & ((2u << s1) - (1u << s0))) != 0;
+            // (Of a tall chunk the first has both, section 32 told as the first again: Tall::danger_at. A shift takes its count
+            // modulo 32 as it is.)
+            return ((c->danger_sections | c->fluid_sections) & ((2u << (s1 & 31)) - (1u << (s0 & 31)))) != 0;
         }
         return (w_.holds(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1) & world::Dimension::kDanger) != 0;
     }

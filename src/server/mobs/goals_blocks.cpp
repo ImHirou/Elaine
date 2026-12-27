@@ -77,11 +77,13 @@ bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const Bloc
     const i32 reach = std::min(goal.range, kMostRange) - 1;
     const i32 cx0 = (mob.x - reach) >> 4, cz0 = (mob.z - reach) >> 4;
     const i32 cx1 = (mob.x + reach) >> 4, cz1 = (mob.z + reach) >> 4;
-    // The sections that may hold one, by chunk - of those there are.
+    // The sections that may hold one, by chunk, from the lowest it reaches - of those there are.
     const i32 low = std::max(mob.y - 1 - std::max(levels, -goal.level_start), w.min_y());
     const i32 high = std::min(mob.y - 1 + levels, w.max_y());
     if (low > high) return false;
     const u32 s0 = static_cast<u32>(low - w.min_y()) >> 4, s1 = static_cast<u32>(high - w.min_y()) >> 4;
+    DCHECK(s1 - s0 < 32);
+    const i32 lowest = w.min_y() + static_cast<i32>(s0) * 16;
     const world::Chunk* chunks[kColumns][kColumns];
     u32 holds[kColumns][kColumns], any = 0;
     for (i32 cz = cz0; cz <= cz1; ++cz) {
@@ -89,7 +91,7 @@ bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const Bloc
             const world::Chunk* c = chunks[cz - cz0][cx - cx0] = w.find(cx, cz);
             u32 mask = 0;
             for (u32 section = s0; c && section <= s1; ++section)
-                if (may_hold(c->sections[section], goal.wanted)) mask |= 1u << section;
+                if (may_hold(c->sections[section], goal.wanted)) mask |= 1u << (section - s0);
             holds[cz - cz0][cx - cx0] = mask;
             any |= mask;
         }
@@ -99,7 +101,7 @@ bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const Bloc
     for (i32 level = goal.level_start; level <= levels; level = next(level)) {
         const i32 y = mob.y + level - 1;
         if (y < low || y > high) continue;
-        const u32 section = static_cast<u32>(y - w.min_y()) >> 4;
+        const u32 section = static_cast<u32>(y - lowest) >> 4;
         if (!(any >> section & 1)) continue;
         for (i32 r = 0; r <= reach; ++r) {
             for (i32 dx = 0; dx <= r; dx = next(dx)) {
@@ -107,7 +109,7 @@ bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const Bloc
                     const BlockPos pos{mob.x + dx, y, mob.z + dz};
                     const i32 column = (pos.x >> 4) - cx0, line = (pos.z >> 4) - cz0;
                     if (!(holds[line][column] >> section & 1)) continue;
-                    if (!goal.wanted(chunks[line][column]->sections[section].get(
+                    if (!goal.wanted(chunks[line][column]->sections[s0 + section].get(
                             static_cast<u32>(pos.x & 15), static_cast<u32>(y & 15), static_cast<u32>(pos.z & 15))))
                         continue;
                     if (!t.self.within_home(pos)) continue;  // "mob.isWithinHome(pos) && isValidTarget(level, pos)"

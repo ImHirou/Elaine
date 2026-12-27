@@ -17,6 +17,10 @@
 // the fixed point. What of that is the chunk's own a worker has made with its blocks (world/light_alone.hpp); here it is
 // taken up, and flows into the chunks around and theirs into it.
 //
+// Everything below the entry points is written over the way a chunk is laid out (`S`, world/chunk_ways.hpp): the same steps
+// over 26 sections of light or 256. Which way it is, is asked where a chunk comes, is lit or goes, once a tick (run_updates),
+// and of a light that is asked for by the test that says "not in this world" (quick_).
+//
 // Tick thread only. Order of use for a new chunk: fill_sky_sources -> init_chunk -> (all eight
 // neighbours initialised too) -> light_chunk. For a block change: update_section_status (if the
 // section's emptiness flipped), update_sky_sources, check_block, then run_updates once per tick.
@@ -26,6 +30,7 @@
 
 #include "world/chunk.hpp"
 #include "world/chunk_map.hpp"
+#include "world/chunk_ways.hpp"
 
 namespace world {
 
@@ -43,12 +48,15 @@ class LightEngine {
     void release_chunk(Chunk& c);     // free the chunk's light arrays (chunk is being destroyed)
     void unload_chunk(Chunk& c);      // ThreadedLevelLightEngine.updateChunkStatus, then release_chunk
     // LevelLightEngine.queueSectionData, before init_chunk: a layer that was saved with the chunk.
-    void queue_layer(Chunk& c, Kind k, u32 li, const LightLayer& loaded);
+    template <class S = Ordinary>
+    void queue_layer(typename S::Chunk& c, Kind k, u32 li, const LightLayer& loaded);
 
     // ---- block changes (LevelChunk.setBlockState calls these in this order)
     // `retain`: the section is "empty" because its chunk leaves the world (see unload_chunk).
-    void update_section_status(Chunk& c, u32 section_index, bool empty, bool retain = false);
-    bool update_sky_sources(Chunk& c, u32 lx, i32 y, u32 lz);  // ChunkSkyLightSources.update
+    template <class S>
+    void update_section_status(typename S::Chunk& c, u32 section_index, bool empty, bool retain = false);
+    template <class S>
+    bool update_sky_sources(typename S::Chunk& c, u32 lx, i32 y, u32 lz);  // ChunkSkyLightSources.update
     void check_block(i32 x, i32 y, i32 z);
     // LevelLightEngine.runLightUpdates: block engine, then sky engine. Returns queue entries processed.
     u32 run_updates();
@@ -90,9 +98,14 @@ class LightEngine {
         u32 li;
     };
 
+    // (What the engine is given are the chunks of one dimension: all go the same way.)
     ALWAYS_INLINE Chunk* chunk_at(i32 cx, i32 cz) const { return chunks_.find(cx, cz); }
+    template <class S>
+    ALWAYS_INLINE typename S::Chunk* chunk_at(i32 cx, i32 cz) const {
+        return static_cast<typename S::Chunk*>(chunks_.find(cx, cz));
+    }
     ALWAYS_INLINE u32 light_index(i32 y) const { return static_cast<u32>((y >> 4) - min_light_section_); }
-    ALWAYS_INLINE static LightLayer* layers(Chunk* c, Kind k) { return k == kSky ? c->sky : c->block; }
+    ALWAYS_INLINE static auto* layers(auto* c, Kind k) { return k == kSky ? c->sky : c->block; }
     ALWAYS_INLINE static u32 nibble(i32 x, i32 y, i32 z) {
         return (static_cast<u32>(y & 15) << 8) | (static_cast<u32>(z & 15) << 4) | static_cast<u32>(x & 15);
     }
@@ -102,18 +115,44 @@ class LightEngine {
         return c->sections[si].get(Section::index(static_cast<u32>(x & 15), static_cast<u32>(y & 15), static_cast<u32>(z & 15)));
     }
     BlockState state_at(i32 x, i32 y, i32 z) const;
+    template <class S>
     bool storing(Kind k, i32 cx, i32 sy, i32 cz) const;
-    void set_level(Kind k, Chunk* c, u32 li, i32 x, i32 y, i32 z, u32 level);
-    void mark(Kind k, Chunk* c, u32 li);
-    void mark_block_and_around(Kind k, Chunk* c, i32 x, i32 y, i32 z);
+    template <class S>
+    void set_level(Kind k, typename S::Chunk* c, u32 li, i32 x, i32 y, i32 z, u32 level);
+    template <class S>
+    void mark(Kind k, typename S::Chunk* c, u32 li);
+    template <class S>
+    void mark_block_and_around(Kind k, typename S::Chunk* c, i32 x, i32 y, i32 z);
+    template <class S>
     void mark_section_and_neighbours(Kind k, i32 cx, i32 sy, i32 cz);
-    void list(Chunk* c);
+    template <class S>
+    void list(typename S::Chunk* c);
+
+    template <class S>
+    void init(typename S::Chunk& c);
+    template <class S>
+    void light_whole(typename S::Chunk& c);
+    template <class S>
+    void release(typename S::Chunk& c);
+    template <class S>
+    void unload(typename S::Chunk& c);
+    template <class S>
+    u32 run_all();
+    template <class S>
+    i32 lowest_source(const typename S::Chunk& c, u32 lx, u32 lz) const;
+    template <class S>
+    u32 light_in(Kind k, i32 x, i32 y, i32 z) const;
+    COLD u32 light_beyond(Kind k, i32 x, i32 y, i32 z) const;
 
     // LayerLightSectionStorage
-    void put_section_state(Chunk& c, u32 li, u8 state, bool retain = false);
-    void initialize_section(Chunk& c, u32 li);
+    template <class S>
+    void put_section_state(typename S::Chunk& c, u32 li, u8 state, bool retain = false);
+    template <class S>
+    void initialize_section(typename S::Chunk& c, u32 li);
+    template <class S>
     void process_removals(Kind k);
-    LightLayer create_sky_layer(Chunk& c, u32 li);
+    template <class S>
+    LightLayer create_sky_layer(typename S::Chunk& c, u32 li);
     i32 sky_top(const Chunk& c) const { return c.sky_top == Chunk::kNoSkyTop ? sky_lowest_ : c.sky_top; }
     bool sky_above_data(const Chunk& c, i32 sy) const {  // SkyLightSectionStorage.isAboveData
         const i32 top = sky_top(c);
@@ -122,37 +161,62 @@ class LightEngine {
     bool sky_data_at_or_below(i32 sy) const { return sy >= sky_lowest_; }
 
     // Two chunks side by side whose light was made before they met (Chunk::lit_alone).
-    void meet(Chunk& a, Chunk& b, u32 d);
+    template <class S>
+    void meet(typename S::Chunk& a, typename S::Chunk& b, u32 d);
 
     // LightEngine
+    template <class S>
     u32 run(Kind k);
+    template <class S>
     void block_check_node(const Node& n);
+    template <class S>
     void block_propagate_increase(const Node& n, u32 from_level);
+    template <class S>
     void block_propagate_decrease(const Node& n);
-    void block_propagate_sources(Chunk& c);
+    template <class S>
+    void block_propagate_sources(typename S::Chunk& c);
 
     // SkyLightEngine
+    template <class S>
     void sky_check_node(const Node& n);
+    template <class S>
     void sky_update_sources_in_column(i32 x, i32 z, i32 lowest_source);
+    template <class S>
     void sky_remove_sources_below(i32 x, i32 z, i32 lowest_source, i32 world_bottom);
+    template <class S>
     void sky_add_sources_above(i32 x, i32 z, i32 lowest_source, i32 world_bottom);
+    template <class S>
     void sky_propagate_increase(const Node& n, u32 from_level);
+    template <class S>
     void sky_propagate_decrease(const Node& n);
+    template <class S>
     u32 sky_empty_sections_below(const Node& n) const;
+    template <class S>
     void sky_propagate_from_empty_sections(i32 x, i32 y, i32 z, u32 dir, u32 level, bool increase, u32 empty_below);
-    void sky_propagate_sources(Chunk& c);
+    template <class S>
+    void sky_propagate_sources(typename S::Chunk& c);
+    template <class S>
     i32 lowest_source_at(i32 x, i32 z, i32 fallback) const;
 
     // ChunkSkyLightSources
-    i32 raw_source(const Chunk& c, u32 i) const { return static_cast<i32>(c.sky_sources.get(i)) + source_base_; }
+    template <class S>
+    i32 raw_source(const typename S::Chunk& c, u32 i) const {
+        return static_cast<i32>(c.sky_sources.get(i)) + source_base_;
+    }
     i32 find_lowest_source_below(const Chunk& c, u32 lx, i32 start_y, u32 lz, BlockState start_state) const;
-    bool update_source_edge(Chunk& c, u32 i, i32 old_edge, u32 lx, u32 lz, i32 top_y, BlockState top, BlockState bottom);
+    template <class S>
+    bool update_source_edge(typename S::Chunk& c, u32 i, i32 old_edge, u32 lx, u32 lz, i32 top_y, BlockState top,
+                            BlockState bottom);
 
     ChunkMap& chunks_;
     BlockPool pool_{LightLayer::kBytes};
     i32 min_y_, min_section_, min_light_section_;
     u32 sections_, light_sections_;
     bool has_sky_;
+    // What light() asks: of an ordinary dimension how many light sections it has, and 1 where it has a sky; a tall one has
+    // none, and a sky of -1 (light_beyond).
+    i8 quick_sky_;
+    u32 quick_;
     i32 source_base_;             // ChunkSkyLightSources.minY = level min y - 1
     i32 sky_lowest_ = INT32_MAX;  // SkyDataLayerStorageMap.currentLowestY
     Layout layout_;

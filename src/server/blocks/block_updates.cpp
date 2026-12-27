@@ -845,27 +845,28 @@ void Game::run_random_ticks() {
     // A copy: a tick changes blocks, a changed block changes which chunks are in the list.
     random_scratch_.assign(world_.random_chunks().begin(), world_.random_chunks().end());
     const i32 min_y = world_.min_y();
-    for (world::Chunk* c : random_scratch_) {
-        u32 sections = world::kCheckDormantSections ? c->ticking_sections : c->active_sections;
-        for (; sections; sections &= sections - 1) {
-            const u32 si = static_cast<u32>(std::countr_zero(sections));
-            const bool asleep = world::kCheckDormantSections && !((c->active_sections >> si) & 1);
-            for (u32 i = 0, n = asleep ? std::min(speed, kMostAsleep) : speed; i < n; ++i) {
-                // Level.getBlockRandomPos
-                random_value_ = random_value_ * 3u + 1013904223u;
-                const u32 v = random_value_ >> 2;
-                const u32 lx = v & 15, lz = (v >> 8) & 15, ly = (v >> 16) & 15;
-                const BlockState state = c->sections[si].get(world::Section::index(lx, ly, lz));
-                if (LIKELY(!(st::kRandom[state] & st::kRandomTick))) continue;
-                const bool dormant = !((c->active_sections >> si) & 1);
-                if (dormant && !world::kCheckDormantSections) break;  // (a tick before this one put it to rest)
-                expect_no_change_ = dormant;
-                random_tick(state, {c->x * 16 + static_cast<i32>(lx), min_y + static_cast<i32>(si * 16 + ly),
-                                    c->z * 16 + static_cast<i32>(lz)});
-                expect_no_change_ = false;
-            }
+    world::with_way(world_.sections(), [&]<class S>(S) {
+        for (world::Chunk* listed : random_scratch_) {
+            typename S::Chunk* const c = &S::of(*listed);
+            S::each(world::kCheckDormantSections ? c->ticking_sections : c->active_sections, [&](u32 si) {
+                const bool asleep = world::kCheckDormantSections && !S::has(c->active_sections, si);
+                for (u32 i = 0, n = asleep ? std::min(speed, kMostAsleep) : speed; i < n; ++i) {
+                    // Level.getBlockRandomPos
+                    random_value_ = random_value_ * 3u + 1013904223u;
+                    const u32 v = random_value_ >> 2;
+                    const u32 lx = v & 15, lz = (v >> 8) & 15, ly = (v >> 16) & 15;
+                    const BlockState state = c->sections[si].get(world::Section::index(lx, ly, lz));
+                    if (LIKELY(!(st::kRandom[state] & st::kRandomTick))) continue;
+                    const bool dormant = !S::has(c->active_sections, si);
+                    if (dormant && !world::kCheckDormantSections) break;  // (a tick before this one put it to rest)
+                    expect_no_change_ = dormant;
+                    random_tick(state, {c->x * 16 + static_cast<i32>(lx), min_y + static_cast<i32>(si * 16 + ly),
+                                        c->z * 16 + static_cast<i32>(lz)});
+                    expect_no_change_ = false;
+                }
+            });
         }
-    }
+    });
 }
 
 // BlockBehaviour.randomTick, for the classes whose random tick is ported (state::kRandomTick).
