@@ -122,7 +122,7 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     }
     locating_.waiting.push_back(std::move(asked));
     if (!locating_.out) send_locating();
-    return 1;  // (how far off it is nobody knows yet, and nobody asks: Invocation::wanted)
+    return 1;  // (how far off it is nobody knows yet, and nobody asks: Invocation::wanted, traced)
 }
 
 // LocateCommand.locateBiome. `wanted`: a biome, or those of a tag, a bit each; `id`: as it was asked for.

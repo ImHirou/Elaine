@@ -59,7 +59,8 @@ File open_file(const char* path, u32 mode) {
     DWORD access = 0;
     if (mode & kOpenRead) access |= GENERIC_READ;
     if (mode & kOpenWrite) access |= GENERIC_WRITE;
-    const DWORD how = (mode & kOpenCreate)     ? ((mode & kOpenTruncate) ? CREATE_ALWAYS : OPEN_ALWAYS)
+    const DWORD how = (mode & kOpenNew)        ? CREATE_NEW
+                      : (mode & kOpenCreate)   ? ((mode & kOpenTruncate) ? CREATE_ALWAYS : OPEN_ALWAYS)
                       : (mode & kOpenTruncate) ? TRUNCATE_EXISTING
                                                : OPEN_EXISTING;
     // Shared in every way, as a file is on Linux: another handle may read it, write it, and
@@ -154,6 +155,7 @@ std::string file_error() {
 }
 
 bool file_missing() { return t_error == ERROR_FILE_NOT_FOUND || t_error == ERROR_PATH_NOT_FOUND; }
+bool file_taken() { return t_error == ERROR_FILE_EXISTS; }
 
 // ---------------------------------------------------------------------------- threads
 

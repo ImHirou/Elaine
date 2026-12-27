@@ -80,7 +80,7 @@ void Game::Packs::ask(Invocation& in, std::unique_ptr<PackRequest> request, Aske
     Packs& p = *g.packs_;
     request->id = asked.id = ++p.ids;
     asked.what = request->what;
-    asked.source = in.source;
+    asked.source = g.for_later(in.source, asked.what == PackRequest::kLook || asked.what == PackRequest::kCreate);
     asked.since_ms = g.tick_ms_;
     p.asked.push_back(std::move(asked));
     g.box_.send(kHub, MailKind::kPacks, {}, std::move(request));
@@ -134,6 +134,8 @@ i32 Game::Packs::list(Invocation& in) {
     const i32 result = count_of(*in.game.packs_->repository, asked.shown);
     // (Nobody is shown anything of it: a function that asks with every tick has no worker open every pack for that.)
     if (in.source.silent) return result;
+    // (Who follows the run reads what is known, and not later what a worker finds in the folder.)
+    if (UNLIKELY(in.traced)) return show_list(in.game, in.source, asked.shown), result;
     if (busy(in)) return 0;
     auto look = std::make_unique<PackRequest>();
     look->what = PackRequest::kLook;

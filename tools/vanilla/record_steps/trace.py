@@ -10,7 +10,7 @@ from record_steps import packs
 from record_steps.engine import fresh, packed
 
 PARTS = {"trace_function", "trace_clock"}
-NAME = re.compile(r"debug-trace-[-\d_.]+\.txt")
+NAME = re.compile(r"debug-trace-[-\d_.]+(?: \(\d+\))?\.txt")
 NUMBER = re.compile(r"\d+\.\d\d")
 
 
@@ -56,7 +56,7 @@ def functions(p) -> list:
     out = p.steps("trace_function")
     p.console("scoreboard objectives add a dummy")
     packed(p, {
-        "says": ["say one", "tellraw @s \"two\"", "time query day", "scoreboard players set #n a 5", "scoreboard players add #n a 1", "scoreboard players get #none a"],
+        "says": ["say one", "tellraw @s \"two\"", "gamerule keep_inventory", "scoreboard players set #n a 5", "scoreboard players add #n a 1", "scoreboard players get #none a"],
         "wrong": ["kill @e[tag=nobody]", "give @s diamond_sword 101", "setblock 29999999 0 0 stone", "function e:nothing", "scoreboard players set #n nothing 1", "say on"],
         "forks": ["execute as @e[tag=three] run scoreboard players add #n a 1", "execute as @e[tag=three] run kill @e[tag=nobody]", "execute as @e[tag=nobody] run say no", "execute as @e[tag=three] in minecraft:nowhere run say no",
                   "execute as @e[tag=three] run function e:nothing", "execute as @e[tag=three] run function e:five", "execute in minecraft:nowhere run say no", "execute if entity @e[tag=three]", "execute unless entity @e[tag=three]",
@@ -66,15 +66,16 @@ def functions(p) -> list:
         "if": ["execute if function e:five run say yes", "execute if function e:fails run say no", "execute unless function e:fails run say yes", "execute if function e:nothing run say no"],
         "store": ["execute store result score #n a run scoreboard players get #n a", "execute store success score #n a run kill @e[tag=nobody]", "execute store result score #n a run function e:five"],
         "macro": ["say plain", "$say $(x)"], "with": ["function e:macro {x:\"filled\"}", "function e:macro {y:1}", "function e:macro"], "empty": [], "comments": ["# nothing", "", "say \\", "  together"],
-        "tags": ["tag @s add traced", "tag @s add traced", "tag @s remove traced"], "me": ["me waves", "msg @s hello", "teammsg hello"], "#both": ["e:five", "e:says"], "#mixed": ["e:macro", "e:five", "e:empty"], "#none": []})
+        "places": ["locate structure village_plains", "locate biome plains", "locate biome #is_ocean", "execute as @s run locate biome desert"],
+        "tags": ["tag @s add traced", "tag @s add traced", "tag @s remove traced"], "me": ["me waves", "msg @s hello", "teammsg hello"], "#both": ["e:five", "e:says"], "#mixed": ["e:macro", "e:five", "e:empty"], "#none": [], "none": []})
     for n in range(3):
         p.console(f"summon marker {p.w(2 + n, 0, 2)} {{Tags:[three]}}")
     p.run(1)
-    for what in ("says", "wrong", "forks", "runs", "runs_function", "runs_wrong", "calls", "if", "store", "macro", "with", "empty", "comments", "tags", "me", "#both", "#mixed", "#none", "nothing", "#nothing"):
+    for what in ("says", "wrong", "forks", "runs", "runs_function", "runs_wrong", "calls", "if", "store", "macro", "with", "empty", "comments", "places", "tags", "me", "#both", "#mixed", "#none", "nothing", "#nothing"):
         what = f"#e:{what[1:]}" if what[0] == "#" else f"e:{what}"
         out.append((what, traced(p, f"debug function {what}")))
     for line in ("return run debug function e:five", "execute as @e[tag=three] run debug function e:five", "execute as @e[tag=three,limit=1] run debug function e:says", "execute as @e[tag=nobody] run debug function e:five",
-                 "execute store result score #n a run debug function e:five", "scoreboard players get #n a", "execute if function e:five run debug function e:five", "debug function", "debug function e:five {}"):
+                 "scoreboard players set #n a 77", "execute store result score #n a run debug function e:five", "scoreboard players get #n a", "execute store result score #n a run debug function e:none", "execute store success score #n a run debug function e:calls", "execute if function e:five run debug function e:five", "debug function", "debug function e:five {}"):
         out.append((line, traced(p, line)))
     out.append(("one who is no operator", {"said": p.said(p.b, "debug function e:five")}))
     out.append(("suggested", {"it": [packs.suggested(p, line) for line in ("/debug ", "/debug function e:f", "/debug function #e:", "/perf ")]}))

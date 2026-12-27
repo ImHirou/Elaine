@@ -47,15 +47,16 @@ bool Game::Run::traces(const KeptLines::Line& line, const cmd::Source& source, b
     if (traced()) return no("commands.debug.function.noRecursion");
     if (!functions(line, line->stages(), source, forked)) return false;
     write.kind = Write::kTraces;
-    write.words = "debug-trace-" + profile::file_time(base::unix_ms() / 1000) + ".txt";
     write.says = std::make_unique<Write::Says>(source);
     std::error_code ec;
     std::filesystem::create_directories(kFolder, ec);
-    const std::string path = std::string(kFolder) + "/" + write.words;
-    const base::File file = base::open_file(path.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate);
+    // (Vanilla's second trace of a second takes the place of the first. Here two dimensions may be at one each at the same time,
+    // and a file is one run's: the name has a number behind it then, as FileUtil.findAvailableName would put it there.)
+    const base::File file =
+        profile::new_file(kFolder, "debug-trace-" + profile::file_time(base::unix_ms() / 1000), ".txt", write.words);
     if (file < 0) {
         // (An error, and yet what is said behind it is said: "Traced 0 command(s) from 0 functions".)
-        LOG_WARN("Tracing failed: %s: %s", path.c_str(), base::file_error().c_str());
+        LOG_WARN("Tracing failed: %s/%s: %s", kFolder, write.words.c_str(), base::file_error().c_str());
         g.command_failure(source, tr("commands.debug.function.traceFailed"));
         called_.clear();
         return true;
@@ -67,6 +68,7 @@ bool Game::Run::traces(const KeptLines::Line& line, const cmd::Source& source, b
 
 // "source.withSource(tracer).withMaximumPermission(LevelBasedPermissionSet.GAMEMASTER)"
 cmd::Source Game::Run::followed(cmd::Source source) const {
+    source.asker = std::make_shared<const cmd::Source>(source);
     source.told = cmd::Source::kTrace;
     source.ear = trace_;
     source.home = static_cast<u8>(g.dimension_);
@@ -87,9 +89,30 @@ KeptLines::Body Game::Run::traced(u32 i, const cmd::Source& source, Write& write
     return body;
 }
 
-// (Whoever is told something later - a line that waited - was followed by a trace that is over, and is told nothing.)
+// (Whoever puts a line by keeps another source: for_later. The trace of this one may be over all the same: then nobody hears.)
 void Game::Run::to_the_trace(const cmd::Source& source, const Text& message) {
     if (traced() && source.ear == trace_) static_cast<Tracer*>(queue.tracer())->lines.said(message.plain());
+}
+void Game::Run::answered_later(const cmd::Source& source) {
+    if (traced() && source.ear == trace_) static_cast<Tracer*>(queue.tracer())->lines.later();
+}
+
+cmd::Source Game::for_later(const cmd::Source& source, bool at_once) {
+    if (LIKELY(source.told != cmd::Source::kTrace)) return source;
+    if (at_once) {
+        if (told_in(source) != dimension_)
+            tell_elsewhere({source, Said::kLater, false, {}});
+        else
+            run_->answered_later(source);
+    }
+    if (!source.asker) return source;
+    const cmd::Source& who = *source.asker;
+    cmd::Source later = source;
+    later.asker.reset();
+    later.told = who.told, later.was_player = who.was_player, later.silent = who.silent;
+    later.ear = who.ear, later.ear_uuid = who.ear_uuid, later.listener = who.listener;
+    later.home = who.home;
+    return later;
 }
 
 }  // namespace server

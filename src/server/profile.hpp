@@ -69,6 +69,8 @@ struct Loop {
 struct Dimension {
     std::string name;
     u64 ns_per_tick = 0;  // the pace that was asked for
+    // The loop it was at as the recording began: how long that took in all, if it is no part of `loops`; 0: there was none.
+    u64 under_way = 0;
     std::vector<Loop> loops;
     // Of a sprint there may be a hundred thousand: those over kMostLoops are counted and no more.
     u64 loops_over = 0;
@@ -90,7 +92,14 @@ struct Report {
     u64 ns = 0;
     u32 ticks = 0;  // of the overworld: whose loop is the server's to vanilla
     std::vector<Dimension> dimensions;
-    std::vector<std::string> silent;  // dimensions that did not hand over what they had: they stood
+    // A dimension that has not handed over what it had: how long it had been at one loop when this was written - or, of one that
+    // has begun none since before the recording did, for how long at the least.
+    struct Stood {
+        std::string name;
+        u64 ns = 0;
+        bool since_before = false;
+    };
+    std::vector<Stood> stood;
     std::vector<Thread> threads;
     std::vector<std::pair<std::string, std::string>> system;      // SystemReport: a line each
     std::vector<std::pair<std::string, std::string>> game_rules;  // dumpGameRules
@@ -120,8 +129,12 @@ std::vector<u8> zip_of(std::span<const Entry> files, i64 at);
 
 // Util.getFilenameFormattedDateTime: "yyyy-MM-dd_HH.mm.ss", at the time of day where the server is.
 std::string file_time(i64 seconds);
-// FileUtil.findAvailableName: `name` made fit for a file's, with " (1)" behind it if there is one already, and so on.
-std::string available_name(const std::string& dir, std::string name, std::string_view ending);
+// FileUtil.sanitizeName, and as long as a file's name may be with `ending` and a number.
+std::string fit_name(std::string name, std::string_view ending);
+// FileUtil.findAvailableName, of a name that is fit: a file in `dir` that is made here and now, and so nobody else's - with "
+// (1)" behind its name if there is one already, and so on. `is`: what it is called. kNoFile: it cannot be made
+// (base::file_error).
+base::File new_file(const std::string& dir, const std::string& name, std::string_view ending, std::string& is);
 
 // ---------------------------------------------------------------------------- while it is recorded
 
@@ -190,21 +203,32 @@ class Recorder {
     };
     std::optional<Over> over(u64 now, u32 games);
     void hand(u32 round, u32 dimension, Dimension&& what);
+    // Any game that is recorded, as each of its loops begins.
+    static constexpr u32 kMostDimensions = 8;
+    void loop_began(u32 dimension, u64 at) { loop_began_[dimension].store(at, std::memory_order_relaxed); }
     struct Whole {
         cmd::Source source;
         std::vector<Dimension> dimensions;  // in the order of theirs
-        u32 missing = 0;
+        struct Missing {
+            u32 dimension = 0;
+            u64 ns = 0;  // Report::Stood
+            bool since_before = false;
+        };
+        std::vector<Missing> missing;
     };
-    // All of an ended one, once every game has handed over its own, or two seconds later: one that stands is not waited for.
+    // All of an ended one, once every game has handed over its own - with the loop it was at as it ended, which may be the
+    // longest of all: that is waited for ten seconds, as long as a run of commands waits for a game (FloorEnd). Nobody stands for
+    // it.
     std::optional<Whole> take(u64 now);
 
   private:
     void changed();  // (with the mutex held)
-    static constexpr u64 kPatience = 2 * base::kNsPerSec;
+    static constexpr u64 kPatience = 10 * base::kNsPerSec;
 
     std::atomic<u32> word_{0};
     std::atomic<bool> waits_{false};
     std::atomic<u32> ticks_{0};
+    std::atomic<u64> loop_began_[kMostDimensions] = {};  // 0: none since the recording began
     mutable std::mutex mutex_;
     bool clock_asked_ = false, clock_ = false;
     u64 clock_began_ = 0;
@@ -216,7 +240,7 @@ class Recorder {
     struct Gathered {
         u32 round = 0;
         cmd::Source source;
-        u64 until = 0;
+        u64 began = 0, until = 0;
         u32 waits_for = 0;
         std::vector<std::pair<u32, Dimension>> of;
     };

@@ -36,7 +36,7 @@ i32 Game::Land::save_all(Invocation& in) {
     if (!g.keeps_world()) return in.fail(Text::literal("This server does not write its world"));
     in.success(tr("commands.save.saving"), false);
     const SaveWord ask{++g.saves_.ids, static_cast<u8>(g.owner_), static_cast<u8>(in.has("flush")), 1};
-    g.saves_.asked.push_back({ask.id, in.source});
+    g.saves_.asked.push_back({ask.id, g.for_later(in.source, true)});
     g.box_.send_as(kHub, MailKind::kSaveAll, ask);
     return 1;
 }

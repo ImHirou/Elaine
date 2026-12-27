@@ -4281,6 +4281,10 @@ class Game {
     void command_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
                       const text::Text* target);
     void to_its_ear(const cmd::Source& source, const text::Text& message);
+    // The source a line keeps that is answered when this has long returned: whoever puts one by keeps this. It is the same one,
+    // unless a trace hears it (`/debug function`), which is over by then: who asked for that is told. `at_once`: vanilla has the
+    // answer before the command returns, so the trace says that here it has not.
+    cmd::Source for_later(const cmd::Source& source, bool at_once);
     // ---- /locate (server/commands/locate.cpp): a search for a structure is a worker's, and answered when it is back.
     struct Locating;
     struct LocatingList {

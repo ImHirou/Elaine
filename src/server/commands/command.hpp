@@ -436,6 +436,7 @@ struct Source {
     // A console that is told what its line came to, and the log is not. It is handed on when the last copy of this source has
     // gone (server/commands/listener.hpp): none is kept for longer than its line may still say something.
     std::shared_ptr<Listener> listener;
+    std::shared_ptr<const Source> asker;  // kTrace: who asked for it, and is told what comes when it is over (Game::for_later)
     // The command block that runs it, whether or not it keeps what it is told: its Gadget, and where that is.
     u32 block = kNone;
     i32 block_x = 0, block_y = 0, block_z = 0;
