@@ -25,6 +25,7 @@
 #include "server/items/loot.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/packs/enchantment_provider.hpp"
 #include "server/records/criteria.hpp"
 #include "text/text.hpp"
 
@@ -363,15 +364,16 @@ void Game::apply_raid_buffs(u32 slot, const Raid& r, i32 wave) {
     if (type != entity_type::kVindicator && type != entity_type::kPillager) return;
     const bool enchanted = random_float() <= raid_enchant_odds(r.omen_level);
     const i32 normal = raids::kGroups[2], easy = raids::kGroups[1];
+    const float special = special_multiplier({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])});
     if (type == entity_type::kVindicator) {
         ItemStack axe(gen::item::kIronAxe, 1);
-        if (enchanted) loot::enchant_stack(axe, gen::reg::enchantment::kSharpness, wave > normal ? 2 : 1);
+        if (enchanted) enchant_by(wave > normal ? packs::kVindicatorPostWave5 : packs::kVindicator, axe, special);
         set_mob_item(row, equip::kMainhand, std::move(axe));
         return;
     }
     if (!enchanted || wave <= easy) return;
     ItemStack crossbow(gen::item::kCrossbow, 1);
-    loot::enchant_stack(crossbow, gen::reg::enchantment::kQuickCharge, wave > normal ? 2 : 1);
+    enchant_by(wave > normal ? packs::kPillagerPostWave5 : packs::kPillagerPostWave3, crossbow, special);
     set_mob_item(row, equip::kMainhand, std::move(crossbow));
 }
 

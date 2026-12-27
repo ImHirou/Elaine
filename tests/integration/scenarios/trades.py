@@ -168,3 +168,147 @@ def trades_of_a_pack_may_be_maps():
                  for i in range(2) for axis in "xz"}
         assert len(spots) > 2, spots
         assert not _trader_is(a, VILLAGER_ONE, "Offers.Recipes[2]") and not _trader_is(a, VILLAGER_ONE, "DueTrades")
+
+
+# ---- what is read once beside trades: transformers, trial spawners, what a mob's equipment is enchanted by
+
+
+def _trades_transform(provider, **more) -> dict:
+    return {"block_state_provider": provider, **more}
+
+
+@test()
+def trades_an_axe_makes_what_a_pack_says():
+    """What an axe makes of a block is a pack's to say (BlockTransformer): the first transform whose face it is and whose provider has a state for
+    that block; who stands by hears its sound and sees its particles, it drops what its table says, and the axe wears by what it says - or
+    not at all. What the jar's axe does is gone with its file; the hoe is the jar's still. A stick that names a transformer of the pack's own
+    is one, and is used up by it, unless that says it is not. A tag that a rule asks for is the last reload's."""
+    on = lambda predicate, then: {"type": "rule_based", "rules": [{"if_true": predicate, "then": then}]}       # noqa: E731
+    is_block = lambda what: {"type": "matching_blocks", "blocks": what}                                        # noqa: E731
+    lying = {"id": "oak_log", "properties": {"axis": "x"}}
+    files = {
+        "minecraft/block_transformer/axe.json": json.dumps([
+            _trades_transform(on(is_block("dirt"), lying), sound="block.anvil.land", particle="wax_on", item_damage_per_use=3, loot="x:chips",
+                              drop_strategy="clicked_face", disallowed_faces=["north"]),
+            _trades_transform(on(is_block("dirt"), {"id": "clay"})),
+            _trades_transform(on({"type": "matching_block_tag", "tag": "x:soft"}, {"id": "gold_block"}))]),
+        "x/block_transformer/turns.json": json.dumps([
+            _trades_transform(on(is_block("sand"), {"id": "glass"})),
+            _trades_transform(on(is_block("glass"), {"id": "sand"}), consume_on_use=False)]),
+        "x/tags/block/soft.json": {"values": ["sand"]},
+        "x/loot_table/chips.json": {"pools": [{"rolls": 1, "entries": [{"type": "item", "name": "stick", "functions": [{"function": "set_count", "count": 2}]}]}]}}
+    B, S = mc.BLOCK, mc.SOUND
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "tools", files)
+        a, put, hit, hold = block_start(srv := w.start())
+        b = srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        settle(a, b)
+        run_command(a, "tick freeze")
+        run_command(a, 'give @s stick[block_transformer="x:turns"] 2')
+        hold(1, "kIronAxe", 1)
+        hold(2, "kIronHoe", 1)
+        change_mode(a, "gamemode survival")
+        hold(1)
+        at = (8, -60, 10)
+
+        def of(block: str, face: int = 1) -> int:
+            put(at, block)
+            return hit(at, face)[at]
+
+        worn = lambda: _entity_tag(a, "@s", 'SelectedItem.components."minecraft:damage"')       # noqa: E731
+        collect(b)
+        sounds, events = len(b.sounds), len(b.level_events)
+        assert of("dirt") == B["kOakLog"] - 1, "(it stands by itself, and here it lies)"
+        collect(b)
+        assert [s[0] for s in b.sounds[sounds:]] == [S["kBlockAnvilLand"]] and [e[:2] for e in b.level_events[events:]] == [(3003, at)], \
+            (b.sounds[sounds:], b.level_events[events:])
+        assert worn() == "3"
+        step_game(a, 1)
+        (chips,) = of_type(a, "kItem").values()
+        assert chips.data[mc.ITEM_DATA["kItem"]][1] == plain("kStick", 2), chips.data
+        # (Out of the face that was clicked: Block.popResourceFromFace.)
+        assert chips.spawned[0][1] > at[1] + 0.9, chips.spawned
+        run_command(a, "kill @e[type=item]")
+        assert of("dirt", 2) == B["kClay"] and worn() == "3", "a face the first is not for"
+        assert of("oak_log") == B["kOakLog"], "the jar's axe strips it"
+        assert of("sand") == B["kGoldBlock"] and of("gravel") == B["kGravel"]
+        hold(2)
+        assert of("dirt") == B["kFarmland"] and worn() == "1"
+        hold(0)
+        assert of("sand") == B["kGlass"] and _entity_tag(a, "@s", "SelectedItem.count") == "1"
+        assert hit(at)[at] == B["kSand"] and _entity_tag(a, "@s", "SelectedItem.count") == "1"
+        # Another tag, and another transformer: the one is of this reload, the other of the next start.
+        _ground_pack(w.path, "tools", {**files, "x/tags/block/soft.json": {"values": ["gravel"]}, "minecraft/block_transformer/axe.json": "[]"})
+        _ground_read(a)
+        hold(1)
+        assert of("gravel") == B["kGoldBlock"] and of("sand") == B["kSand"] and of("dirt", 2) == B["kClay"]
+
+
+@test()
+def trades_a_trial_goes_by_a_packs_config():
+    """A trial spawner that names a config of a pack's own makes what that says, as many, as fast, and is saved by the name; one of the jar's
+    names stands for what the pack has under it. Without the pack its name is nobody's, and the spawner has nothing to make."""
+    files = {"x/trial_spawner/one.json": {
+        "total_mobs": 1, "simultaneous_mobs": 1, "ticks_between_spawn": 5,
+        "spawn_potentials": [{"weight": 1, "data": {"entity": {"id": "pig", "NoAI": True, "Pos": [11.5, -60.0, 13.5], "CustomName": "of a pack"}}}],
+        "loot_tables_to_eject": [{"weight": 1, "data": "x:prize"}]},
+        "x/loot_table/prize.json": {"pools": [{"rolls": 1, "entries": [{"type": "item", "name": "clay_ball"}]}]}}
+    files["minecraft/trial_spawner/trial_chamber/breeze/normal.json"] = files["x/trial_spawner/one.json"]
+    at, other = (8, -60, 13), (5, -60, 13)
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "trials", files)
+        a, put, _, _ = trial_start(srv := w.start())
+        put(at, 'trial_spawner{normal_config:"x:one",target_cooldown_length:200}')
+        trial_until(a, at, TRIAL["active"], 22)
+        step_game(a, 40)
+        (pig,) = of_type(a, "kPig").values()
+        assert tuple(pig.spawned[0]) == (11.5, -60.0, 13.5) and srv_entity(srv, "pig", "CustomName") == '"of a pack"', pig.spawned
+        assert block_data(srv, at, "normal_config") == '"x:one"'
+        step_game(a, 20)
+        run_command(a, "kill @e[type=pig]")
+        step_game(a, 1)
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 65)
+        prizes = [e.data[mc.ITEM_DATA["kItem"]][1] for e in of_type(a, "kItem").values()]
+        assert prizes == [plain("kClayBall")], prizes
+        put(at, 'trial_spawner{normal_config:"minecraft:trial_chamber/breeze/normal"}')
+        trial_until(a, at, TRIAL["active"], 22)
+        step_game(a, 40)
+        assert len(of_type(a, "kPig")) == 1
+        run_command(a, "kill @e[type=pig]")
+        put(other, 'trial_spawner{normal_config:"x:one"}')
+        w.stop()
+        shutil.rmtree(os.path.join(w.path, "datapacks", "trials"))
+        a, put, _, _ = trial_start(w.start())
+        put(at, 'trial_spawner{normal_config:"x:one"}')
+        step_game(a, 90)
+        assert not of_type(a, "kPig")
+
+
+@test()
+def trades_what_enchants_a_mobs_things_is_a_packs_to_say():
+    """What an enderman carries it drops as an axe with silk touch would have it, for the provider that enchants that axe says so
+    (EnchantmentProvider): with a pack that says fortune, or with a filter that takes the provider away, grass is dirt."""
+    provider = "enchantment_provider/enderman_loot_drop"
+
+    def drops(world) -> str:
+        a = wet_start(world.start())
+        x, y, z = SPAWN
+        run_command(a, f'summon enderman {x + 3} {y} {z} {{NoAI:1b,carriedBlockState:"minecraft:grass_block"}}')
+        step_game(a, 1)
+        run_command(a, "kill @e[type=enderman]")
+        step_game(a, 2)
+        found = [e.data[mc.ITEM_DATA["kItem"]][1][0] for e in of_type(a, "kItem").values()]
+        world.stop()
+        (block,) = [name for name in ("kGrassBlock", "kDirt") if I[name] in found]
+        return block
+
+    for files, taken, block in (
+            ({}, None, "kGrassBlock"),
+            ({f"minecraft/{provider}.json": {"type": "single", "enchantment": "fortune", "level": 1}}, None, "kDirt"),
+            ({}, [f"^{provider}"], "kDirt")):
+        with _PacksWorld() as w:
+            _ground_pack(w.path, "mobs", files, taken)
+            assert drops(w) == block, (files, taken)

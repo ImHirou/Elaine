@@ -1,0 +1,36 @@
+[
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "matching_blocks",
+            "blocks": "sand"
+          },
+          "then": {
+            "id": "glass"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "matching_blocks",
+            "blocks": "glass"
+          },
+          "then": {
+            "id": "sand"
+          }
+        }
+      ]
+    },
+    "consume_on_use": false,
+    "item_damage_per_use": 1
+  }
+]

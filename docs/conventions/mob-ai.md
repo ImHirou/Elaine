@@ -704,7 +704,7 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **What a mob is made holding and wearing** is one path, `server/mobs/equipment.cpp`: `Game::populate_equipment`
   (`populateDefaultEquipmentSlots` - Mob's armour, then what the class adds or puts in its place: a zombie's weapon, a
   skeleton's bow, a wither skeleton's sword, a zombified piglin's gold), `Game::enchant_spawn_equipment`
-  (`populateDefaultEquipmentEnchantments`, of the provider `mob_spawn_equipment`, read from the jar by
+  (`populateDefaultEquipmentEnchantments`, of the provider `mob_spawn_equipment` - **every provider is asked by `Game::enchant_by`**, which has the packs' where there are any -, read from the jar by
   `gen_mining.emit_enchantments`) and `Game::halloween_head`, each a branch by the class the mind is of (or its hook `equip`), called from
   `finalize_monster` in the order its class's `finalizeSpawn` has them. A class that overrides one of them gets its
   branch there, and the draw order is the class's to the draw. What it drops is each slot's

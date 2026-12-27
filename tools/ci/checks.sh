@@ -49,7 +49,8 @@ allowed = {  # file: variables
     "src/main.cpp": {"g_stop"},                        # an atomic, shared on purpose: the stop request
     "src/proto/frame.cpp": {"deflate_level"},          # set once before any thread: the option network.compression_level
     "src/proto/registries.cpp": {"said"},              # an atomic, shared on purpose: said once, by whichever thread finds it
-    "src/server/items/trade_stock.cpp": {"stock"},     # set once before any thread: what merchants sell by the data packs
+    "src/server/blocks/trial_config.cpp": {"configs"},  # set once before any thread: the trial spawners' configs of the data packs
+    "src/server/packs/of_the_start.cpp": {"start"},    # the same: what the data packs say of what is read once and names tags
     "src/server/tests/registry.cpp": {"all"},          # set once before any thread: the tests of the data packs
     # set once, by the first item::Patches (a thread-safe static)
     "src/text/component.cpp": {"item_components", "dialogs", "compilers"},

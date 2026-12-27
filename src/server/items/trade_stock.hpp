@@ -69,10 +69,6 @@ bool read_trade(nbt::Tag tag, StockedTrade& out, std::string& why);
 // (MappedRegistry.prepareTagReload binds those there are, and a HolderSet.Named keeps what it had).
 std::shared_ptr<const Stock> with_tags(std::shared_ptr<const Stock> stock, const proto::Tags& tags);
 
-// What was read as the server started; null: no pack says anything of trades. Set before there is another thread.
-void open(std::shared_ptr<const Stock> stock);
-const std::shared_ptr<const Stock>& opened();
-
 // AbstractVillager.addOffersFromTradeSet, of the set of that number: onto the end of `out`. `ctx` has its source, an ORIGIN and
 // THIS_ENTITY, and says that it is `priced`. What is behind the end of its LootWork is not offered.
 void add_offers(const Stock& stock, u32 set, LootContext& ctx, item::Offers& out);
