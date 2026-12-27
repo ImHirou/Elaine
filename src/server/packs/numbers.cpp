@@ -249,15 +249,23 @@ std::vector<std::string_view> Numbers::registries() {
     return all;
 }
 
+Numbers::Numbers() = default;
+Numbers::~Numbers() = default;
+
 const Numbers::Of& Numbers::of(std::string_view registry) const {
     std::unique_ptr<const Of>& its = made_[std::string(registry)];
     if (its) return *its;
     auto made = std::make_unique<Of>();
     const reg::Registry* const r = reg::registry_named(registry);
-    if (r)
+    if (r && r->names) {
         made->names_.assign(r->all().begin(), r->all().end());
-    else if (const OfTheProgram* const own = of_the_program(registry))
+    } else if (r) {
+        // (No client is told of it, and no pack was on as the server started - one may be since: the names are the jar's files'.)
+        if (!jar_) jar_ = std::make_unique<const OwnPack>();
+        if (const u32 kind = jar_->kind_of(registry); kind != OwnPack::kNone) made->names_ = jar_->kinds()[kind].names;
+    } else if (const OfTheProgram* const own = of_the_program(registry)) {
         own->names(made->names_);
+    }
     for (u32 i = 0; i < made->names_.size(); ++i) {
         if (made->names_[i].empty()) continue;
         if (!r || reg::has(*r, i))
