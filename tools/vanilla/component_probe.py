@@ -640,6 +640,11 @@ def acting_cases() -> list[tuple]:
     add("repairable: a tag", "kRepairable", varint(0) + utf8("minecraft:planks"))
     add("repairable: two", "kRepairable", varint(3) + varint(mc.ITEM["kStick"]) + varint(mc.ITEM["kDirt"]))
     add("repairable: an item there is not", "kRepairable", varint(2) + varint(60000))
+    # ---- mob_visibility: whose eyes, and how much of their range
+    add("mob visibility", "kMobVisibility", varint(2) + varint(mc.ENTITY_TYPE["kZombie"]) + f32(0.25))
+    add("mob visibility: a tag", "kMobVisibility", varint(0) + utf8("minecraft:skeletons") + f32(10.0))
+    add("mob visibility: too far", "kMobVisibility", varint(1) + f32(11.0))
+    add("mob visibility: a type there is not", "kMobVisibility", varint(2) + varint(4000) + f32(1.0))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

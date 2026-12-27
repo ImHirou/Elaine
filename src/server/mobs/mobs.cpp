@@ -889,17 +889,10 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
         if (cover < 0.1f) cover = 0.1f;
         percent = percent * (0.7 * static_cast<double>(cover));
     }
-    // A head that is worn halves it to the mob it is the head of (the stack's MOB_VISIBILITY, in the slot its
-    // EQUIPPABLE names: a skull to a skeleton, a zombie's head, a creeper's, a piglin's - and a carved pumpkin to
-    // an enderman, which is not asked here).
-    if (const ItemStack& head = equipment(target, item::equip::kHead); UNLIKELY(!head.empty())) {
-        const u32 worn = head.item();
-        if ((worn == gen::item::kSkeletonSkull && by_type == entity_type::kSkeleton) ||
-            (worn == gen::item::kZombieHead && by_type == entity_type::kZombie) ||
-            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper) ||
-            (worn == gen::item::kPiglinHead && (by_type == entity_type::kPiglin || by_type == entity_type::kPiglinBrute)))
-            percent = percent * 0.5;
-    }
+    // ...times what each stack says that lies where it is worn (MOB_VISIBILITY): a head halves it to the mob it is the head of.
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot)
+        if (const ItemStack& worn = equipment(target, slot); UNLIKELY(!worn.empty()))
+            percent = percent * item::seen_over(worn, slot, by_type);
     return std::clamp(percent, 0.0, 10.0);
 }
 

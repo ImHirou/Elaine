@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block", "components_saved", "components_mended", "components_hidden"}
 
 
 class Bench:
@@ -684,8 +684,34 @@ def mended(p) -> list:
     return out
 
 
+def hidden(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = [int(v) for v in p.b.pos]
+    p.console("time set midnight")
+    p.console("difficulty easy")
+    for where, what in (("armor.head", "stick[equippable={slot:head},mob_visibility={targeting_entity_types:zombie,visibility:0.25}]"), ("armor.head", "zombie_head"),
+                        ("armor.head", "zombie_head[!mob_visibility]"), ("armor.head", "air"), ("armor.feet", "stick[equippable={slot:feet},mob_visibility={targeting_entity_types:'#zombies',visibility:0.25}]"),
+                        ("weapon.mainhand", "stick[equippable={slot:head},mob_visibility={targeting_entity_types:zombie,visibility:0}]"),
+                        ("armor.head", "stick[equippable={slot:head},mob_visibility={targeting_entity_types:skeleton,visibility:0}]")):
+        # (A zombie looks for somebody over thirty-five blocks: over a quarter of them, over half of them.)
+        for off in (6, 12, 20):
+            p.console("kill @e[tag=eyes]")
+            p.console(f"clear {p.b.name}")
+            h.hold(what, where)
+            p.console(f'summon zombie {x} {y} {z + off} {{Tags:[eyes],Silent:1b,PersistenceRequired:1b,attributes:[{{id:"movement_speed",base:0d}}]}}')
+            p.run(60)
+            zombie = max(eid for eid, e in p.a.entities.items() if e.type == mc.ENTITY_TYPE["kZombie"])
+            data = p.a.entities[zombie].data
+            out.append((f"{what} in {where}, {off} blocks", {"after him": bool(data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4)}))
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden}
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")

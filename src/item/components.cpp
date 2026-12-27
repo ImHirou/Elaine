@@ -698,6 +698,12 @@ Verdict t_blocks_attacks(Reader& in, Out& out) {
     return Verdict::kOk;
 }
 
+// MobVisibility.STREAM_CODEC: whose eyes it is about, and over how much of their range they see (P floatRange(0, 10)).
+Verdict t_mob_visibility(Reader& in, Out& out) {
+    if (const Verdict v = t_holder_set(in, out, "minecraft:entity_type", entity_type::kCount); v != Verdict::kOk) return v;
+    return t_float_range(in, out, 0.0f, 10.0f);
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1164,6 +1170,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kBlocksAttacks: return t_blocks_attacks(in, out);
         case component::kDeathProtection: return t_consume_effects(in, out);  // DeathProtection.STREAM_CODEC
         case component::kRepairable: return t_holder_set(in, out, "minecraft:item", proto::gen::item::kCount);
+        case component::kMobVisibility: return t_mob_visibility(in, out);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

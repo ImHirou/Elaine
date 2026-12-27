@@ -1414,6 +1414,16 @@ Verdict from(u32 type, Tag t, Out& out) {
             return t.type == nbt::kCompound ? consume_effects_from(t.get("death_effects"), out) : kBad;
         case component::kRepairable:  // {items: a HolderSet}
             return t.type == nbt::kCompound ? holders_from(t.get("items"), out, "minecraft:item", world::find_item) : kBad;
+        case component::kMobVisibility: {
+            float seen;
+            if (t.type != nbt::kCompound || !as_float(t.get("visibility"), seen)) return kBad;
+            if (const Verdict v =
+                    holders_from(t.get("targeting_entity_types"), out, "minecraft:entity_type", world::find_entity_type);
+                v != kOk)
+                return v;
+            out.be32(std::bit_cast<u32>(seen));
+            return kOk;
+        }
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -2033,6 +2043,12 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         case component::kRepairable:
             w.begin_compound(name);
             holders_to(in, w, "items", world::item_name);
+            w.end_compound();
+            break;
+        case component::kMobVisibility:
+            w.begin_compound(name);
+            holders_to(in, w, "targeting_entity_types", world::entity_type_name);
+            w.put_float("visibility", in.f32());
             w.end_compound();
             break;
         case component::kWeapon:

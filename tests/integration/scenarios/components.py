@@ -513,3 +513,28 @@ def components_a_stick_is_mended(srv: Server):
     assert mended("iron_sword[damage=249]", "iron_ingot") == 249 - 3 * 62
     assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "iron_ingot") is None
     assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "coarse_dirt") == 249 - 3 * 62
+
+
+@test(gamemode="survival")
+def components_a_hat_hides_from_zombies(srv: Server):
+    """`mob_visibility` of a stack's own, on the head: a zombie eight blocks off does not come for whoever wears a stick that hides him from
+    zombies, and does for one that hides him from skeletons - or that he has in his hand and not on his head."""
+    a, b, ida, idb = hurt_start(srv)
+    run_command(a, "gamemode creative Alice")
+    run_command(a, "time set midnight")
+    run_command(a, "difficulty easy")
+
+    def comes(slot: str, of: str) -> bool:
+        """Does it raise its arms for Bob within three seconds?"""
+        run_command(a, "clear Bob")
+        run_command(a, f"item replace entity Bob {slot} with stick[equippable={{slot:head}},mob_visibility={{targeting_entity_types:{of},visibility:0}}]")
+        zombie = _mob(a, "kZombie", f"summon zombie {SPAWN[0] + 2} {SPAWN[1]} {SPAWN[2] + 8} {{attributes:[{NO_SPEED_ATTRIBUTE}]}}")
+        up = False
+        for _ in range(60):
+            settle(a, b, ticks=1)
+            up = up or bool(zombie.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4)
+        run_command(a, "kill @e[type=zombie]")
+        settle(a, b, ticks=22)
+        return up
+    assert not comes("armor.head", "zombie")
+    assert comes("armor.head", "skeleton") and comes("weapon.mainhand", "zombie")

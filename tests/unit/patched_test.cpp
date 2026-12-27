@@ -1011,4 +1011,51 @@ TEST(PatchedPartly, WhatIsWrongTakesNothingElseWithIt) {
     EXPECT_EQ(read("nothing_there", comp::kDamageType), "nothing");
 }
 
+// ---------------------------------------------------------------------------- mob_visibility
+
+TEST(PatchedVisibility, WhoSeesItsWearerFromHowFar) {
+    namespace type = proto::gen::entity_type;
+    const Bytes one = vi(2) + vi(type::kZombie) + f32(0.25f), tagged = vi(0) + str("minecraft:skeletons") + f32(10.0f),
+                none = vi(1) + f32(0.0f);
+    for (const Bytes& b : {one, tagged, none}) expect_kept(comp::kMobVisibility, b, b);
+    for (const float wrong : {-0.1f, 10.5f, kNaN})
+        EXPECT_EQ(kept(comp::kMobVisibility, vi(1) + f32(wrong)).verdict, Verdict::kMalformed) << wrong;
+    EXPECT_EQ(kept(comp::kMobVisibility, vi(2) + vi(type::kCount) + f32(1.0f)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kMobVisibility, vi(1)).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kMobVisibility, "{targeting_entity_types:[zombie],visibility:0.5f}"),
+              "{targeting_entity_types:\"minecraft:zombie\",visibility:0.5f}");
+    for (const char* wrong : {"{}", "{visibility:1}", "{targeting_entity_types:zombie}",
+                              "{targeting_entity_types:nobody,visibility:1}", "{targeting_entity_types:zombie,visibility:11}"})
+        EXPECT_EQ(through(comp::kMobVisibility, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kMobVisibility, "{targeting_entity_types:\"#skeletons\",visibility:0f}"), 0xf6f2e7b1u);
+
+    namespace eq = item::equip;
+    const ItemStack hat = stack(
+        "{id:stick,components:{equippable:{slot:feet},mob_visibility:{targeting_entity_types:[zombie,husk],visibility:0.25f}}}");
+    EXPECT_EQ(item::seen_over(hat, eq::kFeet, type::kHusk), 0.25);
+    EXPECT_EQ(item::seen_over(hat, eq::kFeet, type::kSkeleton), 1.0);
+    EXPECT_EQ(item::seen_over(hat, eq::kMainhand, type::kHusk), 1.0) << "it lies in another slot than it is worn in";
+    EXPECT_EQ(item::seen_over(stack("{id:stick,components:{mob_visibility:{targeting_entity_types:zombie,visibility:0.25f}}}"),
+                              eq::kMainhand, type::kZombie),
+              1.0)
+        << "it is worn nowhere";
+    // The jar's four heads, and what a patch makes of one.
+    const struct {
+        u32 item, seen_less_by;
+    } heads[] = {{it::kSkeletonSkull, type::kSkeleton},
+                 {it::kZombieHead, type::kZombie},
+                 {it::kCreeperHead, type::kCreeper},
+                 {it::kPiglinHead, type::kPiglin},
+                 {it::kPiglinHead, type::kPiglinBrute}};
+    for (const auto& h : heads) {
+        EXPECT_EQ(item::seen_over(ItemStack(h.item, 1), eq::kHead, h.seen_less_by), 0.5);
+        EXPECT_EQ(item::seen_over(ItemStack(h.item, 1), eq::kHead, type::kPig), 1.0);
+        EXPECT_EQ(item::seen_over(ItemStack(h.item, 1), eq::kMainhand, h.seen_less_by), 1.0);
+    }
+    EXPECT_EQ(item::seen_over(stack("{id:zombie_head,components:{rarity:epic}}"), eq::kHead, type::kZombie), 0.5);
+    EXPECT_EQ(item::seen_over(stack("{id:zombie_head,components:{\"!mob_visibility\":{}}}"), eq::kHead, type::kZombie), 1.0);
+    EXPECT_EQ(item::seen_over(stack("{id:zombie_head,components:{equippable:{slot:chest}}}"), eq::kChest, type::kZombie), 0.5);
+    EXPECT_EQ(item::seen_over(ItemStack(it::kCarvedPumpkin, 1), eq::kHead, type::kEnderman), 1.0);
+}
+
 }  // namespace
