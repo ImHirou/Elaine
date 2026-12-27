@@ -959,6 +959,41 @@ TEST_F(PackPlaced, ATemplateOfAPack) {
     EXPECT_TRUE(ground.spent);
 }
 
+// A rule that goes by the distance measures it from where the template is placed (placeInWorld's second place): of a pillar the
+// foot alone is changed, wherever it stands.
+TEST_F(PackPlaced, ADistanceIsFromWhereItIsPlaced) {
+    worldgen::LooseTemplate pillar;
+    pillar.size = {1, 3, 1};
+    pillar.palettes.emplace_back();
+    for (i32 y = 0; y < 3; ++y) pillar.palettes[0].push_back({{0, y, 0}, static_cast<u16>(blk::kDiamondBlock), -1});
+    base::ByteBuf raw;
+    server::write_template(pillar, raw);
+    std::vector<u8> file;
+    world::deflate_gzip({raw.data, raw.len}, file);
+    const std::string foot =
+        R"([{"processor_type":"rule","rules":[{"input_predicate":{"predicate_type":"block_match","block":"diamond_block"},)"
+        R"("location_predicate":{"predicate_type":"always_true"},"position_predicate":{"predicate_type":"axis_aligned_linear_pos",)"
+        R"("axis":"y","min_dist":0,"max_dist":1,"min_chance":1,"max_chance":0},"output_state":"gold_block"}]}])";
+    put("a", {"x/structure/pillar.nbt=" + std::string(file.begin(), file.end()),
+              put_at("template",
+                     R"({"type":"template","templates":[{"weight":1,"data":{"id":"x:pillar"}}],"processors":)" + foot + "}"),
+              put_at("fossil", R"({"type":"fossil","fossil_structures":["x:pillar"],"overlay_structures":["x:nobody"],)"
+                               R"("fossil_processors":)" +
+                                   foot + R"(,"overlay_processors":[],"max_empty_corners_allowed":7})")});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 0u) << wrong[0].id << ": " << wrong[0].what;
+    Ground ground;
+    for (const char* name : {"x:template", "x:fossil"}) {
+        ground.again();
+        const Ground::Set set = ground.place(placed(name));
+        ASSERT_EQ(set.size(), 3u) << name;
+        const i32 low = set.begin()->first[1];
+        for (const auto& [at, state] : set)
+            EXPECT_EQ(world::block_of(state), world::block_of(at[1] == low ? blk::kGoldBlock : blk::kDiamondBlock))
+                << name << at[1];
+    }
+}
+
 // A pack that has nothing of these kinds costs nothing: no row is made anew.
 TEST_F(PackPlaced, WhatNoPackTouchesIsNotMade) {
     put("a", {"x/jukebox_song/a.json={}"});
