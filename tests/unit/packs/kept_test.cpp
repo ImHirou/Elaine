@@ -308,6 +308,11 @@ TEST_F(PackLeaves, AListInAComponentLosesWhatIsGoneAndKeepsTheRest) {
         return vi(2) + Bytes{1} + stone + Bytes{0, 0} + vi(n) + components + vi(0) + Bytes{1} + stone + Bytes{0, 0} + vi(0) +
                vi(0);
     };
+    // (A block predicate whose blocks are gone is one of any: vanilla's too, of a player's file and a chunk's -
+    // tools/vanilla/gone_probe.py.)
+    const Bytes any = Bytes{0, 0, 0} + vi(0) + vi(0), hard = Bytes{1} + stone + Bytes{0, 0} + vi(0) + vi(0);
+    loses(comp::kCanBreak, vi(1) + (Bytes{1} + soft + Bytes{0, 0} + vi(0) + vi(0)), vi(1) + any);
+    loses(comp::kCanPlaceOn, vi(2) + (Bytes{1} + soft + Bytes{0, 0} + vi(0) + vi(0)) + hard, vi(2) + any + hard);
     const Bytes damage = vi(comp::kDamage) + vi(3);
     loses(comp::kCanBreak, asks(2, vi(comp::kInstrument) + vi(kInstruments + 1) + damage), asks(1, damage));
 }
@@ -323,6 +328,9 @@ TEST_F(PackLeaves, SoDoesWhatAComponentSaysOfSets) {
         {"\"minecraft:consumable\":{on_consume_effects:[{effects:\"#a:none\",type:\"minecraft:remove_effects\"},"
          "{type:\"minecraft:clear_all_effects\"}]}",
          "\"minecraft:consumable\":{on_consume_effects:[{type:\"minecraft:clear_all_effects\"}]}"},
+        {"\"minecraft:can_break\":[{blocks:\"#a:soft\"},{blocks:\"minecraft:stone\"}]",
+         "\"minecraft:can_break\":[{},{blocks:\"minecraft:stone\"}]"},
+        {"\"minecraft:can_place_on\":{blocks:\"#a:soft\"}", "\"minecraft:can_place_on\":{}"},
     };
     for (const auto& [had, has] : all) {
         EXPECT_EQ(of_tag(one("stick", had)), one("stick", has));
