@@ -123,9 +123,9 @@ class Patches {
     // that points at one (Game::tick_compass).
     u32 trackers() const { return trackers_; }
 
-    // The results of the recipes that carry components (item/recipes.cpp), interned in this store
-    // the first time a recipe's result is made here, and held as long as it is: an id is this
-    // store's alone. Released before ~Patches asks that nothing be held.
+    // The components of the recipes' results (item/recipes.cpp), each interned in this store the first time a result with it is
+    // made here - 0 until then -, and held for as long as the thread goes by those recipes: an id is this store's alone.
+    // Released before ~Patches asks that nothing be held.
     std::vector<PatchId>& recipe_results() { return recipe_results_; }
 
     // What a patch is put together from: per component type nothing, a value, or its removal.

@@ -619,7 +619,14 @@ bool RecipeReader::custom(Record& in, Draft& d, u8 kind) {
     d.special = true;
     rc::Crafting& c = d.crafting;
     c.kind = kind;
-    if (kind == rc::kRepairItem) return c.count = 1, true;  // MapCodec.unit(INSTANCE)
+    if (kind == rc::kRepairItem) {
+        // MapCodec.unit(INSTANCE): every file of its kind is one and the same recipe, and a registry has a thing once
+        // (MappedRegistry.register: "Adding duplicate value '...' to registry").
+        if (std::ranges::any_of(out_->crafting_rows, [](const rc::Crafting& r) { return r.kind == rc::kRepairItem; }))
+            return in.no(
+                "Adding duplicate value to registry: there is a crafting_special_repairitem already, and all of them are one");
+        return c.count = 1, true;
+    }
     const Asked* asked[4] = {};
     u32 n = 0;
     for (const std::string_view field : std::ranges::find(kFields, kind, &std::decay_t<decltype(kFields[0])>::kind)->fields) {

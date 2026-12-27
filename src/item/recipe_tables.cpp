@@ -81,9 +81,8 @@ RecipeIndex::ByItem by_item(const Recipes& of, u32 rows, F&& each, u32 on_all = 
 }
 
 // RepairItemRecipe takes two of any item that wears (MAX_DAMAGE may come with a patch), so it is on every item's list, where its
-// place in the order is kept. All of its kind are one (RepairItemRecipe.INSTANCE): the first is found before any other, and
-// the rest are on no list.
-u32 first_repair(const Recipes& of) {
+// place in the order is kept. There is one at the most (RepairItemRecipe.INSTANCE, which a registry takes once).
+u32 repair_of(const Recipes& of) {
     for (u32 i = 0; i < of.crafting.size(); ++i)
         if (of.crafting[i].kind == rc::kRepairItem) return i;
     return kNoRecipe;
@@ -102,10 +101,8 @@ const Recipes& Recipes::the_jars() { return kOwn; }
 
 RecipeIndex::RecipeIndex(const Recipes& of) {
     const u32 items = world::item_count();
-    // A repair_item behind the first names nothing (first_repair).
     crafting = by_item(
-        of, static_cast<u32>(of.crafting.size()), [&](u32 row, auto&& f) { ingredients_of(of.crafting[row], f); },
-        first_repair(of));
+        of, static_cast<u32>(of.crafting.size()), [&](u32 row, auto&& f) { ingredients_of(of.crafting[row], f); }, repair_of(of));
     stonecutting =
         by_item(of, static_cast<u32>(of.stonecutting.size()), [&](u32 row, auto&& f) { f(of.stonecutting[row].ingredient); });
     brewing = by_item(of, static_cast<u32>(of.brewing.size()), [&](u32 row, auto&& f) { f(of.brewing[row].reagent); });

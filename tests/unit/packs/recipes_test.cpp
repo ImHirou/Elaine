@@ -7,6 +7,7 @@
 // has the jar's own).
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -508,6 +509,9 @@ TEST_F(PackRecipes, AMistakeIsNamedAndTheRestIsThere) {
         {"smithing_trim", R"("template":"dirt","base":"dirt","addition":"dirt","pattern":"none")", "minecraft:none"},
         {"brewing", R"("input":{"item":"dirt","potion_contents":{"potions":"none"}},"reagent":{"item":"dirt"},"output":"stick")",
          "minecraft:none"},
+        // (Vanilla has one object for all of its kind, which its registry takes once: the jar's repair_item stands ahead of
+        // this.)
+        {"crafting_special_repairitem", R"("more":1)", "duplicate value"},
         {"brewing", R"("input":"dirt","reagent":{"item":"dirt"},"output":"stick")", "Not a JSON object"},
     };
     Strings files = {recipe("good", "crafting_shapeless", dirt + "\"stick\""), "x/recipe/untyped.json={}",
@@ -525,6 +529,29 @@ TEST_F(PackRecipes, AMistakeIsNamedAndTheRestIsThere) {
         EXPECT_NE(at->what.find(kWrong[i].what), std::string::npos) << kWrong[i].rest << ": " << at->what;
         EXPECT_EQ(at->folder, "recipe");
     }
+}
+
+// ...and what looks like one is none: each of these a vanilla server takes (asked of 26.3, 2026-12-27; so was each of the
+// mistakes).
+TEST_F(PackRecipes, WhatLooksWrongAndIsTaken) {
+    go_by(
+        {recipe("more", "crafting_shapeless", R"("ingredients":["dirt"],"result":"stick","more":3)"),
+         recipe("twice", "crafting_shapeless", R"("ingredients":[["mud","mud"]],"result":"stick")"),
+         recipe("half", "crafting_shapeless", R"("ingredients":["clay"],"result":{"id":"stick","count":2.5})"),
+         recipe("shapes", "crafting_special_firework_star",
+                R"("shapes":{},"trail":"apple","twinkle":"bone","fuel":"sand","dye":"#dyes","result":"brick")"),
+         recipe("time", "smelting", R"("ingredient":"dirt","cookingtime":7.9,"experience":1e39,"result":"stick")"),
+         recipe(
+             "potion", "brewing",
+             R"("input":{"item":"honey_bottle"},"reagent":{"item":"potion","potion_contents":{"potions":[]}},"output":"stick")")});
+    EXPECT_EQ(crafted({one(it::kDirt)}).item(), it::kStick);
+    EXPECT_EQ(crafted({one(it::kMud)}).item(), it::kStick);
+    EXPECT_EQ(crafted({one(it::kClay)}).count(), 2u);
+    EXPECT_EQ(value_of(crafted({one(it::kSand), one(it::kRedDye)}), comp::kFireworkExplosion).at(0), 0);
+    EXPECT_TRUE(crafted({one(it::kSand), one(it::kRedDye), one(it::kFlint)}).empty());
+    EXPECT_EQ(item::smelting(it::kDirt).ticks, 7);
+    EXPECT_TRUE(std::isinf(item::smelting(it::kDirt).experience));
+    EXPECT_FALSE(item::brews(one(it::kHoneyBottle), with(it::kPotion, 1, comp::kPotionContents, {1, 5, 0, 0, 0})));
 }
 
 // What is right and what this server lacks is left out, and is no reason for a reload to fail.

@@ -19,7 +19,7 @@
 #define PROTO_GEN_ITEMS_HPP "proto/gen/v777/items.hpp"                      // item and data component ids by name
 #define PROTO_GEN_DIMENSION_TYPES_HPP "proto/gen/v777/dimension_types.hpp"  // height / skylight per dimension type
 #define PROTO_GEN_ENTITIES_HPP "proto/gen/v777/entities.hpp"                // entity types, entity-data ids, poses
-#define PROTO_GEN_RECIPES_HPP "proto/gen/v777/recipes.hpp"        // crafting and smelting recipes (item/recipes.cpp only)
+#define PROTO_GEN_RECIPES_HPP "proto/gen/v777/recipes.hpp"        // what is made of what: item/recipe_tables.hpp
 #define PROTO_GEN_STATIC_IDS_HPP "proto/gen/v777/static_ids.hpp"  // menus, block entity types, sounds, particles
 #define PROTO_GEN_COMMAND_DATA_HPP \
     "proto/gen/v777/command_data.hpp"                             // names for commands: properties, items (world/block.cpp only)
@@ -58,7 +58,7 @@
     "proto/gen/v777/poi.hpp"  // points of interest: their types, and which a block state is (through world/poi.hpp)
 #define PROTO_GEN_STATS_HPP "proto/gen/v777/stats.hpp"  // the statistics there are (through server/records/stats.hpp)
 #define PROTO_GEN_RECIPE_BOOK_HPP \
-    "proto/gen/v777/recipe_book.hpp"  // the recipes by their numbers, and what a book shows (server/records/recipe_book.cpp only)
+    "proto/gen/v777/recipe_book.hpp"  // the recipes by their numbers, and what a book shows: item/recipe_tables.hpp
 #define PROTO_GEN_TRIGGERS_HPP \
     "proto/gen/v777/triggers.hpp"  // the triggers of advancements (through server/records/advancements.hpp)
 #define PROTO_GEN_ADVANCEMENTS_HPP \

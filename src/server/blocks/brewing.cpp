@@ -2,8 +2,7 @@
 // The brewing stand. Ports of (26.3), each function naming the method it follows:
 //   BrewingStandBlock (useWithoutItem: server/blocks/block_entities.cpp), BrewingStandBlockEntity (serverTick, isBrewable,
 //   doBrew, getPotionBits, canPlaceItem, getSlotsForFace, canTakeItemThroughFace), BrewingStandMenu and its slots
-//   (server/items/inventory.cpp), BrewingRecipe, PotionIngredient, BrewingFuel (item/recipes.cpp: brewing is recipes since 26.1,
-//   a table the generator makes of data/minecraft/recipe/brewing)
+//   (server/items/inventory.cpp), BrewingRecipe, PotionIngredient, BrewingFuel (item/recipes.cpp: brewing is recipes since 26.1)
 //
 // Three bottles, a reagent over them and fuel beside it. A fuel is good for twenty brews; while the reagent
 // makes something of one of the bottles the stand brews for four hundred ticks, then every bottle the reagent
