@@ -487,25 +487,25 @@ TEST_F(PackStructures, RulesChangeWhatABlockCarries) {
     EXPECT_EQ(placed(*three, "x:clear"), (Strings{"{components:{}," + barrel + at(0), "{components:{}," + barrel + at(1),
                                                   "{components:{}," + barrel + at(2), drawn[3]}));
     // AppendStatic: into what is there, compound within compound; what a block entity says of itself is not the rule's to say.
-    EXPECT_EQ(placed(*three, "x:adds"),
-              (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] + "L," + barrel +
-                           "note:{a:1b,b:2}," + at(0),
-                       "{" + barrel + "note:{a:1b}," + at(1), "{" + barrel + "note:{a:1b}," + at(2), drawn[3]}));
+    EXPECT_EQ(placed(*three, "x:adds"), (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] +
+                                                     "L,components:{}," + barrel + "note:{a:1b,b:2}," + at(0),
+                                                 "{components:{}," + barrel + "note:{a:1b}," + at(1),
+                                                 "{components:{}," + barrel + "note:{a:1b}," + at(2), drawn[3]}));
     // ...into a block that carried nothing. A container is given a seed as it is placed, whatever the rule says; sand keeps its.
     // (A whole number of a JSON file is as small a tag as holds it: JsonOps.)
     const auto plain = row_of({{blk::kStone, nullptr}, {blk::kDirt, nullptr}});
-    EXPECT_EQ(placed(*plain, "x:makes"),
-              (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] + "L," + barrel + at(0),
-                       "{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:7b," + sand + at(1), drawn[1]}));
+    EXPECT_EQ(
+        placed(*plain, "x:makes"),
+        (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] + "L,components:{}," + barrel + at(0),
+                 "{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:7b,components:{}," + sand + at(1), drawn[1]}));
     // AppendLoot, over a table that is there, and where nothing is.
     const auto mixed =
         row_of({{blk::kBarrel, R"({LootTable:"minecraft:chests/igloo_chest",note:{b:2}})"}, {blk::kStone, nullptr}});
-    EXPECT_EQ(
-        placed(*mixed, "x:loot"),
-        (Strings{
-            "{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + drawn[0] + "L," + barrel + "note:{b:2}," + at(0),
-            "{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + own(1) + "L,components:{}," + sand + at(1),
-            drawn[1]}));
+    EXPECT_EQ(placed(*mixed, "x:loot"), (Strings{"{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + drawn[0] +
+                                                     "L,components:{}," + barrel + "note:{b:2}," + at(0),
+                                                 "{LootTable:\"minecraft:chests/simple_dungeon\",LootTableSeed:" + own(1) +
+                                                     "L,components:{}," + sand + at(1),
+                                                 drawn[1]}));
     // One of three at the most: of those that carried nothing, one. But what carries a tag has the rule's added to the compound
     // it carries, which is no other then than it was (CappedProcessor compares it with itself): it is none of those that count.
     const auto count = [&](const worldgen::LoadedTemplate& t) {
@@ -941,6 +941,33 @@ TEST_F(PackStructures, HaveTheirNamesAheadOfTheirRows) {
     EXPECT_EQ(server::registry_entry("minecraft:worldgen/structure", "minecraft:igloo"),
               static_cast<i32>(worldgen::find_structure("minecraft:igloo")));
     EXPECT_EQ(server::registry_entry("minecraft:worldgen/structure", "x:c"), -1);
+}
+
+// ...and without a pack a name of the game's is found in every registry that a condition may name, as most servers are: some of
+// those have no names of their own then, for nobody has counted them.
+TEST(PackStructuresOracle, WithoutAPackEveryNameIsFound) {
+    for (const auto& [registry, name] : std::initializer_list<std::pair<std::string_view, std::string_view>>{
+             {"minecraft:item", "minecraft:stick"},
+             {"minecraft:block", "minecraft:stone"},
+             {"minecraft:entity_type", "minecraft:pig"},
+             {"minecraft:worldgen/biome", "minecraft:plains"},
+             {"minecraft:worldgen/structure", "minecraft:igloo"},
+             {"minecraft:fluid", "minecraft:water"},
+             {"minecraft:enchantment", "minecraft:sharpness"},
+             {"minecraft:potion", "minecraft:swiftness"},
+             {"minecraft:mob_effect", "minecraft:speed"},
+             {"minecraft:instrument", "minecraft:ponder_goat_horn"},
+             {"minecraft:damage_type", "minecraft:lava"},
+             {"minecraft:jukebox_song", "minecraft:cat"},
+             {"minecraft:trim_material", "minecraft:gold"},
+             {"minecraft:trim_pattern", "minecraft:sentry"},
+             {"minecraft:villager_type", "minecraft:plains"},
+             {"minecraft:world_clock", "minecraft:overworld"},
+             {"minecraft:map_decoration_type", "minecraft:red_x"},
+             {"minecraft:attribute", "minecraft:scale"}}) {
+        EXPECT_GE(server::registry_entry(registry, name), 0) << registry;
+        EXPECT_EQ(server::registry_entry(registry, "x:none"), -1) << registry;
+    }
 }
 
 // What a world keeps of its structures are the game's own that this server makes: not a pack's, which is there or is not at each
