@@ -3,7 +3,7 @@
 // (26.3), each for what is no player:
 //   LivingEntity.startUsingItem, stopUsingItem, releaseUsingItem     ->  mob_start_using(), mob_stop_using(), mob_release_using()
 //   LivingEntity.updatingUsingItem, updateUsingItem,
-//   ItemStack.onUseTick, Item.getUseDuration                         ->  mob_use_tick(), use_duration()
+//   ItemStack.onUseTick                                              ->  mob_use_tick() (Item.getUseDuration: item/using.hpp)
 //   LivingEntity.completeUsingItem, Consumable.onConsume,
 //   ItemStack.applyAfterUseComponentSideEffects                      ->  mob_finish_using() (and mob_consumed(), eating.cpp)
 //   Monster.getProjectile, CrossbowItem.tryLoadProjectiles           ->  mob_load_crossbow()
@@ -24,6 +24,7 @@
 #include "item/ammo.hpp"
 #include "item/combat.hpp"
 #include "item/food.hpp"
+#include "item/using.hpp"
 #include "phys/mth.hpp"
 #include "server/mobs/class_hooks.hpp"
 
@@ -53,13 +54,6 @@ namespace {
 u32 slot_of(u32 hand) { return hand == 0 ? equip::kMainhand : equip::kOffhand; }
 bool is(const ItemStack& stack, u32 kind) { return !stack.empty() && stack.info().kind == kind; }
 
-// Item.getUseDuration: what is eaten or drunk takes its time, and what shoots, is held up or held out an hour of ticks.
-i32 use_duration(const ItemStack& stack, i32 weapon) {
-    if (is(stack, item_kind::kBow) || is(stack, item_kind::kCrossbow) || is(stack, item_kind::kTrident)) return weapon;
-    if (const item::Edible e = item::edible_of(stack); e.consumed()) return static_cast<i32>(e.ticks);
-    return item::blocks_of(stack) || item::kinetic_of(stack) ? weapon : 0;
-}
-
 }  // namespace
 
 // ---------------------------------------------------------------------------- using it
@@ -70,7 +64,7 @@ void Game::mob_start_using(u32 row, ai::Mind& m, u32 hand) {
     const ItemStack& stack = equipment(row, at);
     if (stack.empty() || mob_uses(row)) return;
     m.use_item = static_cast<u16>(stack.item());
-    m.use_remaining = use_duration(stack, kWeaponUse);
+    m.use_remaining = item::use_duration(stack);
     m.use_ticks = 0;
     show_used(row, at);  // updatePlayersWithNewEquipment
     ents_.set_living_flags(row, static_cast<u8>((ents_.living_flags[row] & ~kOffHand) | kUsingItem | (hand == 0 ? 0 : kOffHand)));
@@ -114,18 +108,18 @@ bool Game::mob_use_tick(u32& row, ai::Mind& m) {
         mob_stop_using(row, m);
         return true;
     }
+    // Consumable.shouldEmitParticlesAndSounds: "used > (int) (consumeTicks * 0.21875f) && remaining % 4 == 0"
+    if (m.use_remaining % 4 == 0)
+        if (const item::Edible e = item::edible_of(stack);
+            e.consumed() && m.use_ticks > static_cast<i32>(static_cast<float>(e.ticks) * 0.21875f))
+            use_sound(row, e, stack);
     const bool crossbow = is(stack, item_kind::kCrossbow);
-    if (crossbow) {
-        crossbow_tick(row, hand, m.use_ticks);
-    } else if (item::kinetic_of(stack)) {
+    if (item::kinetic_of(stack)) {
         kinetic_tick(row, stack, hand, m.use_ticks);  // KineticWeapon.damageEntities
         if (UNLIKELY((row = ents_.by_slot(slot)) == kNone)) return false;
         if (UNLIKELY(!mob_uses(row))) return true;  // (it died of whom it touched)
-    } else if (!is(stack, item_kind::kBow) && !is(stack, item_kind::kTrident)) {
-        // Consumable.shouldEmitParticlesAndSounds: "used > (int) (consumeTicks * 0.21875f) && remaining % 4 == 0"
-        if (const item::Edible e = item::edible_of(stack);
-            e.consumed() && m.use_ticks > static_cast<i32>(static_cast<float>(e.ticks) * 0.21875f) && m.use_remaining % 4 == 0)
-            use_sound(row, e, stack);
+    } else if (crossbow) {
+        crossbow_tick(row, hand, m.use_ticks);
     }
     ++m.use_ticks;
     if (--m.use_remaining == 0 && !crossbow) mob_finish_using(row, m);  // "!useItem.useOnRelease()": completeUsingItem
@@ -141,13 +135,10 @@ void Game::mob_finish_using(u32& row, ai::Mind& m) {
     if (!e.consumed()) return mob_stop_using(row, m);
     use_sound(row, e, used);
     // "stack.consume(1, user)" - taken here, before what follows, for a draught may be the end of its drinker and what that holds
-    // falls then (as a player's: Game::finish_using). UseRemainder.convertIntoRemainder: what is left of the last of it is in the
+    // falls then (as a player's: Game::consume_it). UseRemainder.convertIntoRemainder: what is left of the last of it is in the
     // hand; of one that has more the rest is lost (LivingEntity.handleExtraItemsCreatedOnUse: nothing).
     const bool last = used.count() == 1;
-    set_mob_item(row, at,
-                 !last                               ? used.with_count(used.count() - 1)
-                 : e.remainder != item::kNoRemainder ? ItemStack(e.remainder, 1)
-                                                     : ItemStack{});
+    set_mob_item(row, at, !last ? used.with_count(used.count() - 1) : item::remainder_of(used));
     const auto there = [&] { return (row = ents_.by_slot(slot)) != kNone; };
     if (!there()) return;
     mob_consumed(slot, used);  // (server/items/eating.cpp)

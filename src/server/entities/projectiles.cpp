@@ -279,8 +279,8 @@ u32 Game::shoot_towards(u32 type, const double at[3], const double towards[3], I
 }
 
 // SnowballItem / EggItem / EnderpearlItem.use: heard by everybody about, thrown the way its holder looks at a
-// block and a half a tick, one less in the hand - and of a pearl, a second before the next (its use_cooldown:
-// ItemStack.applyAfterUseComponentSideEffects). SplashPotionItem / LingeringPotionItem / ExperienceBottleItem.use: the
+// block and a half a tick, one less in the hand - and of a pearl, a second before the next (its use_cooldown: Game::after_use,
+// of whoever asked for this). SplashPotionItem / LingeringPotionItem / ExperienceBottleItem.use: the
 // same, but twenty degrees over that way ("-20.0f") and slower.
 Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
     if (UNLIKELY(ents_.full())) return Used::kFail;
@@ -308,7 +308,6 @@ Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
     spawned_of(shoot_from(how.type, pi, held.with_count(1), how.y_offset, how.power, 1.0f), held);
     award_stat(pi, stat::used(item));
     consume(pi, hand);
-    if (const u32 ticks = item::use_cooldown(item)) add_cooldown(pi, item, ticks);
     return Used::kSuccess;
 }
 

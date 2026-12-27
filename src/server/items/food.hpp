@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 
 #include "base/types.hpp"
 #include "server/game_mode.hpp"
@@ -29,8 +30,12 @@ inline constexpr float kExhaustionJump = 0.05f, kExhaustionSprintJump = 0.2f, kE
 
 // FoodData.add: "foodLevel = Mth.clamp(food + foodLevel, 0, 20); saturationLevel =
 // Mth.clamp(saturation + saturationLevel, 0.0f, (float) foodLevel)".
+// (A stack may say any of both: what feeds by two thousand million is a sum that wraps, and leaves nothing. A saturation that is
+// no number would stay with the player for good - Mth.clamp hands a NaN on -, in every packet and in its file: here it is
+// nought.)
 inline void food_add(Food& f, i32 nutrition, float saturation) {
-    f.level = std::clamp(nutrition + f.level, 0, 20);
+    f.level = std::clamp(java_add(nutrition, f.level), 0, 20);
+    if (UNLIKELY(std::isnan(saturation))) saturation = 0.0f;
     f.saturation = std::clamp(saturation + f.saturation, 0.0f, static_cast<float>(f.level));
 }
 

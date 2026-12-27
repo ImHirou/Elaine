@@ -2454,7 +2454,7 @@ def creative_inventory(srv: Server):
     # A component it does not read yet: the stack is refused, and the slot is sent back as it is
     # here - the client shows the stack already. (Vanilla would have taken it.)
     before = len(c.menu_log)
-    boxed = {"kTool": varint(0)}   # what an item does: a behaviour component
+    boxed = {"kBlockTransformer": varint(0)}   # what an item does to blocks
     c.send("set_creative_mode_slot", struct.pack(">h", 42) + mc.item_stack(I["kStone"], 1, boxed))
     c.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, boxed))
     # ...and so is a text with a part it does not read (a shadow's colour in four parts), or lore longer than a stack carries here.
@@ -11402,9 +11402,9 @@ def command_teleport_give_summon(srv: Server):
         failure(tr("arguments.item.component.malformed", "minecraft:damage", "Not a valid value of this component")), here(line, 23)]
     line = "give @s diamond[damage=1,damage=2]"
     assert run_command(a, line)["said"] == [failure(tr("arguments.item.component.repeated", "minecraft:damage"))]
-    line = "give @s diamond[food={}]"
+    line = "give @s diamond[block_transformer=axe]"
     assert run_command(a, line)["said"] == [
-        failure("Items with the component minecraft:food are not supported by this server yet"), here(line, 16)]
+        failure("Items with the component minecraft:block_transformer are not supported by this server yet"), here(line, 16)]
     assert run_command(a, "give @s diamond_sword[max_stack_size=16]")["said"] == [
         failure(tr("arguments.item.malformed", "Item cannot be both damageable and stackable"))]
     assert run_command(a, "give Nobody stone")["said"] == [failure(tr("argument.entity.notfound.player"))]

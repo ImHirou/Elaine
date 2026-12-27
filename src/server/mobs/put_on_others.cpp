@@ -82,7 +82,8 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     // sit, as it is not turned with it ("getAttachments().getAverage(PASSENGER)", "spawnAtLocation(level, itemStackToShear,
     // offset)"); "PLAYER_SHEARED_EQUIPMENT.trigger(player, itemStackToShear, this)"; and it is heard last.
     const ItemStack taken = equipment(row, where);
-    const u32 slot = ents_.slot[row], sound = item::shearing_sound(taken);
+    const item::Sound sound = item::shearing_sound(taken);
+    const u32 slot = ents_.slot[row];
     hurt_and_break(pi, hand, 1);
     double at[3];
     if (entity::is_camel(type)) {

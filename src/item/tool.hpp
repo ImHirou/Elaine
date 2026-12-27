@@ -3,9 +3,8 @@
 // whether it drops only to the right tool, and the stack's TOOL component - the rules of
 // net.minecraft.world.item.component.Tool, as tables of the items' own components.
 //
-// A stack's tool is its item's: a patch may take the component away (`!tool`), and one that sets
-// another is no stack here (item/components.cpp refuses it) - so there is nothing to read of a
-// patch but whether it removed the component.
+// An item's own tool is a row of them. One that a patch sets is made flat - a speed and a yes or no for every block there is -
+// the first time somebody asks it, and kept beside the few that were asked last (tool.cpp).
 #pragma once
 
 #include <string>
@@ -50,7 +49,7 @@ bool correct_for_drops(const ItemStack& stack, u32 block);
 bool can_destroy_block(const ItemStack& stack, bool instabuild);
 // Item.mineBlock and ShearsItem.mineBlock: what breaking this block wears off the stack
 // (hurtAndBreak's amount); 0: nothing.
-u32 mining_wear(const ItemStack& stack, u32 block);
+i32 mining_wear(const ItemStack& stack, u32 block);
 
 // ItemStack.getMaxDamage / getDamageValue / isBroken.
 i32 max_damage(const ItemStack& stack);

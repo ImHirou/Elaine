@@ -30,6 +30,7 @@
 #include "entity/store.hpp"
 #include "entity/tracker.hpp"
 #include "item/combat.hpp"
+#include "item/equippable.hpp"
 #include "item/food.hpp"
 #include "net/reactor.hpp"
 #include "phys/physics.hpp"
@@ -517,13 +518,17 @@ class Game {
             float damage = 0;
             u8 at = 0;
         } spin;
-        // ItemCooldowns: the items it may not use yet, and for how many more of its own counts of them (a group is its
-        // item here). What is left and not a tick to end at: the count comes at the end of the player's tick, so what
-        // it finishes within one is counted a first time in the same.
+        // ItemCooldowns: the groups of items it may not use yet (item::cooldown_group: an item, or a name), and for how many more
+        // of its own counts of them. What is left and not a tick to end at: the count comes at the end of the player's tick, so
+        // what it finishes within one is counted a first time in the same.
         struct Cooldown {
             u16 item;
-            u32 left;
+            i32 left;           // none of one that is over with the next count, and keeps nothing from being used
+            std::string group;  // ...its name, where it is no item's
         };
+        // A stack says what its group is called and how long that waits, up to three years: whoever makes them up has so many,
+        // and one more ends the one that is over soonest.
+        static constexpr usize kMostCooldowns = 64;
         std::vector<Cooldown> cooldowns;
         // Player.fishing: the hook it has out (Game::hook_of), 0 for none. One of another dimension, and one that left with its
         // chunk, are nobody here, and it has them out all the same (Game::let_go_of_hook).
@@ -1456,7 +1461,7 @@ class Game {
     void fly_into_wall(u32 pi, float damage);
     // ---- a trident (server/entities/tridents.cpp): held up, thrown - or whoever holds it flies -, stuck, come back.
     Used use_trident(u32 pi, const ItemStack& held, u32 hand);
-    void release_trident(u32 pi, u32 hand, i32 held_for);
+    bool release_trident(u32 pi, u32 hand, i32 held_for);
     void tick_trident(u32 slot, u32 row);
     bool trident_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // as shot_hit_entity
     void trident_hit_block(u32 slot, const world::ClipHit& hit);                   // EnchantmentHelper.onHitBlock: channeling
@@ -1584,7 +1589,7 @@ class Game {
     static constexpr i32 kWeaponUse = 72000;                   // BowItem.getUseDuration, CrossbowItem.getUseDuration
     i32 find_arrows(u32 pi, const ItemStack& weapon) const;
     void release_using(u32 pi);
-    void release_bow(u32 pi, u32 hand, i32 held_for);
+    bool release_bow(u32 pi, u32 hand, i32 held_for);
     ItemStack ammo_at(u32 pi, i32 at) const;
     static i32 drawn_at_once(const ItemStack& weapon, const ItemStack& ammo);
     u32 draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const;
@@ -1717,6 +1722,7 @@ class Game {
     // (`told`, of this and of what removes an orb, a shot, a cloud, a spawner of items: the scoreboard knows that it is no more
     // (Scores::gone) - or it is not gone for good, and is to know nothing.)
     void remove_item(u32 slot, bool told = false);
+    void set_lying(u32 slot, ItemStack stack);  // ItemEntity.setItem: another stack lies there, whatever burns it or not
     void tick_item(u32 slot, u32 row);
     void rest_item(u32 slot);
     void freeze_item(u32 slot);
@@ -1851,7 +1857,9 @@ class Game {
     // all there are. A volume over kNearVolume carries further than that list goes: of one it is play_sound.
     void play_sound_near(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
     static constexpr float kNearVolume = 2.0f;  // (SoundEvent.getRange: heard thirty-two blocks off)
-    void sound_to(const u32* rows, u32 n, proto::cb::Sound sound, u32 but);
+    void sound_to(const u32* rows, u32 n, const proto::cb::Sound& sound, u32 but);
+    template <class Packet>
+    void tell_sound(const u32* rows, u32 n, Packet sound, double range, u32 but);  // (block_entities.cpp's alone)
     i32 fire_of(u32 row) const;
     void stop_ticking(u32 slot);
     void tick_entities();
@@ -3667,9 +3675,15 @@ class Game {
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
-    void add_cooldown(u32 pi, u32 item, u32 ticks);
-    bool use_consumable(u32 pi, const ItemStack& held, u32 hand);
-    void start_using(u32 pi, u32 hand, u32 ticks);
+    void add_cooldown(u32 pi, const ItemStack& stack, i32 ticks);
+    void end_cooldown(u32 pi, usize at);
+    // Consumable.startConsuming, by who may eat it: begun on - or, of what takes no time, had: which is paid for as so many times
+    // the bytes of its components, for there is no end to how often it is done in a tick.
+    static constexpr u64 kHadAtOnce = 16;
+    Used use_consumable(u32 pi, const ItemStack& held, u32 hand);
+    void consume_it(u32 pi, const item::Edible& e, const ItemStack& used, u32 hand);  // Consumable.onConsume
+    void after_use(u32 pi, const ItemStack& before, u32 hand);  // ItemStack.applyAfterUseComponentSideEffects
+    void start_using(u32 pi, u32 hand, i32 ticks);
     void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
@@ -3677,13 +3691,12 @@ class Game {
     void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
-    void finish_using(u32 pi, const item::Edible& e);
     void complete_using(u32 pi);
-    void teleport_randomly(u32 pi, float diameter);
+    void teleport_randomly(u32 pi, float diameter, bool trail);
     // ItemStack.finishUsingItem(level, this), of what a mob has in a slot: eaten or drunk, and what is left of it in its place.
     void mob_consumes(u32 slot, u32 equip_slot);
     void mob_consumed(u32 slot, const ItemStack& used);  // Consumable.onConsume, of a mob
-    bool mob_teleports_randomly(u32 slot, float diameter);
+    bool mob_teleports_randomly(u32 slot, float diameter, bool trail);
     bool lands_at(double& x, double& y, double& z, float width, float height);
     void teleport_trail(u32 type, proto::BlockPos origin, proto::BlockPos target);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
@@ -3942,7 +3955,7 @@ class Game {
     void tell_post_effects();
     bool post_effects_changed_ = false;
     void set_absorption(u32 row, float absorption);
-    void consume_effects(u32 row, std::span<const proto::gen::food::Consumed> effects);
+    void consume_effects(u32 row, item::ConsumeEffects effects);
     void drink_potion(u32 pi, const ItemStack& stack);
     bool death_protection(u32 row, const DamageSource& source);
     void on_mob_hurt(u32 row);
@@ -4658,7 +4671,7 @@ class Game {
     Used use_brush(u32 pi, u32 hand);
     void brush_tick(u32 pi, u32 hand, i32 remaining);
     // ---- bundles (server/items/bundles.cpp; in a menu: Menu::bundle_click)
-    static constexpr u32 kBundleTicks = 200;  // BundleItem.getUseDuration
+    static constexpr i32 kBundleTicks = 200;  // BundleItem.getUseDuration
     void on_bundle_item_selected(u32 pi, const proto::sb::BundleItemSelected& b);
     void bundle_sound(u32 pi, u32 sound);
     void bundle_tick(u32 pi, u32 hand, i32 remaining);
@@ -4667,7 +4680,7 @@ class Game {
     void open_book(u32 pi, u32 hand);
     void on_edit_book(u32 pi, const proto::sb::EditBook& e);
     // ---- what is held up and only seen and heard: a horn, a spyglass (server/items/held_up.cpp)
-    static constexpr u32 kSpyglassTicks = 1200;  // SpyglassItem.USE_DURATION
+    static constexpr i32 kSpyglassTicks = 1200;  // SpyglassItem.USE_DURATION
     void play_instrument(u32 pi, const ItemStack& held, u32 hand);
     void raise_spyglass(u32 pi, u32 hand);
     void spyglass_sound(u32 pi, u32 sound);
@@ -6155,6 +6168,8 @@ class Game {
     i64 framed_room_ = 0;     // how many bytes of what changed may be told of now; less than none: as many too many were
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
+    void play_sound(const item::Sound& sound, u32 source, double x, double y, double z, float volume, float pitch,
+                    u32 but = kNone);
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat
     double random_double() { return static_cast<double>(random() >> 11) * (1.0 / 9007199254740992.0); }  // nextDouble
     u32 random_int(u32 bound) { return static_cast<u32>((random() >> 32) * bound >> 32); }               // nextInt(bound)

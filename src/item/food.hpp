@@ -1,23 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What eating asks of a stack: its `consumable` component and the components that come into its
-// use - `food`, `use_remainder`, `use_cooldown` - as tables of the items' own components
-// (tools/mcgen/gen_food.py).
-//
-// As with a tool (item/tool.hpp): a patch may take a component away (`!food`), and one that sets
-// another is no stack here (item/components.cpp refuses it) - so there is nothing to read of a
-// patch but whether it removed the component.
+// use - `food`, `use_remainder`, `use_cooldown`. Of an item's own they are tables (tools/mcgen/gen_food.py);
+// a stack whose patch says something of one is read for all of them (patched_edible, item/patched.hpp).
 //
 // The effects a consumable gives are of two kinds. Its own ConsumeEffects (on_consume_effects: a
-// golden apple's, milk's) are rows of the item's, like the rest. What it gives by a component that
-// hears of its being consumed - a potion's contents, a stew's effects, an ominous bottle's
-// strength - is the STACK's: those components are read off its patch here, and are nothing where
-// it has none (the items' own are empty: the generator sees to it).
+// golden apple's, milk's) are rows of the item's, like the rest, or stand in the patch. What it gives by a
+// component that hears of its being consumed - a potion's contents, a stew's effects, an ominous bottle's
+// strength: whatever the item is - is the STACK's: those components are read off its patch here, and are nothing
+// where it has none (the items' own are empty: the generator sees to it).
 #pragma once
 
 #include <span>
 #include <vector>
 
 #include "base/types.hpp"
+#include "item/patched.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -25,32 +22,63 @@
 
 namespace item {
 
-// Consumable, FoodProperties, UseRemainder and UseCooldown of a stack, as it is used.
-struct Edible {
-    u32 ticks = 0;         // Consumable.consumeTicks; 0: the stack is not consumed (and nothing else here means anything)
-    u32 sound = 0;         // Consumable.sound
-    bool drink = false;    // Consumable.animation == DRINK
-    bool food = false;     // it has a food component
-    bool always = false;   // FoodProperties.canAlwaysEat
-    u32 nutrition = 0;     // FoodProperties.nutrition
-    float saturation = 0;  // FoodProperties.saturation
-    u32 remainder = 0;     // UseRemainder.convertInto, an item; kNoRemainder: none
-    u32 cooldown = 0;      // UseCooldown.ticks; 0: none
-    float teleport = 0;    // TeleportRandomlyConsumeEffect.diameter; 0: it does not
-    // What hears of its being consumed besides the food (ConsumableListener), by what the stack holds:
-    bool potion = false, stew = false, ominous = false;
-    // Consumable.onConsumeEffects, in their order.
-    std::span<const proto::gen::food::Consumed> effects;
-    bool consumed() const { return ticks != 0; }
-};
 // A MobEffectInstance as data has it (flags: 1 ambient, 2 visible, 4 show icon).
 using EffectInstance = proto::gen::effect::Instance;
-inline constexpr u32 kNoRemainder = ~0u;
+
+// How many effects of its own a stack gives, mixes its colour of, and is a stew of: the first so many. There are forty kinds, and
+// a second of a kind does something only where it is stronger or lasts longer.
+inline constexpr u32 kMostGiven = 256;
+// ...and how many ConsumeEffects of a patch's list are done, and how many of those are leaps: each looks down sixteen columns.
+inline constexpr u32 kMostConsumeEffects = 64, kMostLeaps = 4;
+
+// A ConsumeEffect, as Game::consume_effects does it.
+struct ConsumeEffect {
+    u32 kind = 0;                           // consume_effect::kApplyEffects...
+    float amount = 1.0f;                    // kApplyEffects: the chance that they are given; kTeleportRandomly: how far
+    bool trail = true;                      // TeleportRandomlyConsumeEffect.directionalParticles
+    u64 removes = 0;                        // kRemoveEffects: a bit an effect
+    Sound sound;                            // kPlaySound
+    std::span<const EffectInstance> given;  // kApplyEffects: good until the next one is asked for
+};
+// A list of them in its order (Consumable.onConsumeEffects, DeathProtection.deathEffects): rows, where it is an item's own, or as
+// it stands in a patch - which whoever goes through it holds on to, for an effect may be the end of the stack.
+class ConsumeEffects {
+  public:
+    ConsumeEffects() = default;
+    explicit ConsumeEffects(std::span<const proto::gen::food::Consumed> rows) : rows_(rows) {}
+    explicit ConsumeEffects(proto::Reader in);  // from its count on
+    bool empty() const { return rows_.empty() && left_ == 0; }
+    // The next of them. `room`: where the effects that a patch gives are put.
+    bool next(ConsumeEffect& out, std::vector<EffectInstance>& room);
+
+  private:
+    std::span<const proto::gen::food::Consumed> rows_;
+    std::span<const u8> value_;
+    u32 left_ = 0, instances_ = kMostGiven, leaps_ = kMostLeaps;
+};
+
+// Consumable and FoodProperties of a stack, as it is used.
+struct Edible {
+    bool consumable = false;  // it is consumed: without this nothing else here means anything
+    i32 ticks = 0;            // Consumable.consumeTicks; 0: it is gone as soon as it is used
+    Sound sound;              // Consumable.sound: of a patch's, good for as long as somebody has the stack
+    bool drink = false;       // Consumable.animation == DRINK
+    bool food = false;        // it has a food component
+    bool always = false;      // FoodProperties.canAlwaysEat
+    i32 nutrition = 0;        // FoodProperties.nutrition: none, or more
+    float saturation = 0;     // FoodProperties.saturation: any
+    // What hears of its being consumed besides the food (ConsumableListener), by what the stack holds:
+    bool potion = false, stew = false, ominous = false;
+    ConsumeEffects effects;  // Consumable.onConsumeEffects
+    bool consumed() const { return consumable; }
+};
 
 Edible edible_of(const ItemStack& stack);
 // "stack.get(DataComponents.FOOD)", of what need not be eaten: true, `nutrition` is its FoodProperties' - of a fish in a bucket,
 // which is food and no consumable, as well.
-bool food_of(const ItemStack& stack, u32& nutrition);
+bool food_of(const ItemStack& stack, i32& nutrition);
+// UseRemainder.convertInto.create(): what is left of one of these; none where it has no USE_REMAINDER.
+ItemStack remainder_of(const ItemStack& stack);
 
 // Whether the stack's own patch sets the component - which is what decides when it hears of the
 // stack's being consumed: ItemStack.getAllOfType walks the patch's components first, then the
@@ -61,9 +89,6 @@ bool patch_sets(const ItemStack& stack, u32 component);
 // (No more of its own than kMostGiven: a stack may list a hundred thousand of them, and each is given to everybody it reaches -
 // which vanilla does.)
 void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
-// How many effects of its own a stack gives, mixes its colour of, and is a stew of: the first so many. There are forty kinds, and
-// a second of a kind does something only where it is stronger or lasts longer.
-inline constexpr u32 kMostGiven = 256;
 float potion_duration_scale(const ItemStack& stack);
 // PotionContents.withEffectAdded(effect), of the stack's potion_contents - PotionContents.EMPTY where it has none:
 // the stack with the effect behind its custom ones (Arrow.addEffect: what a stray's, a bogged's and a parched's
@@ -95,15 +120,20 @@ void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
 ItemStack suspicious_stew(std::span<const u8> value);
 // OminousBottleAmplifier.value.
 u32 ominous_amplifier(const ItemStack& stack);
-// UseCooldown.ticks() of an item that is not consumed (a pearl): the ticks before the next use of one after a use
-// that did something; 0: it has none. (A stack that says otherwise is refused where stacks are read.)
-inline u32 use_cooldown(u32 item) {
-    for (u32 i = 0; i < proto::gen::food::kUseCooldownCount; ++i)
-        if (proto::gen::food::kUseCooldowns[i].item == item) return proto::gen::food::kUseCooldowns[i].ticks;
-    return 0;
-}
+// UseCooldown.ticks() - "(int) (seconds * 20.0f)" -: how long it is before the next of these is used, after one was. kNoCooldown:
+// it has no USE_COOLDOWN (one of nought is one: it is told of, and over with the next tick).
+inline constexpr i32 kNoCooldown = -1;
+i32 use_cooldown(const ItemStack& stack);
+// ItemCooldowns.getCooldownGroup: what cannot be used for as long. As a rule the item (`name` is empty); the name of a group
+// where a patch says one that is no item's. (It lies in the patch.)
+struct CooldownGroup {
+    u32 item = 0;
+    std::string_view name;
+    std::string_view id() const { return name.empty() ? world::item_name(item) : name; }
+};
+CooldownGroup cooldown_group(const ItemStack& stack);
 // DeathProtection.deathEffects of a stack that has the component, in their order; false: it has none.
-bool death_protection(const ItemStack& stack, std::span<const proto::gen::food::Consumed>& effects);
+bool death_protection(const ItemStack& stack, ConsumeEffects& effects);
 inline std::span<const EffectInstance> instances_of(const proto::gen::food::Consumed& c) {
     return {proto::gen::food::kConsumeInstances + c.first, c.count};
 }

@@ -193,6 +193,8 @@ void count_again(Out& out, u32 at, u32 behind, u32 n) {
 // keeps the elements that could be read, and the component is what they are.)
 template <class One>
 Verdict t_list_of_entries(Out& out, u32 n, u32 ahead, One&& one) {
+    const bool gone_already =
+        std::exchange(out.gone, false);  // (something ahead of the list, in a component that has more than it)
     const u32 at = out.b.len;
     out.varint(n + ahead);
     const u32 behind = out.b.len;
@@ -204,6 +206,7 @@ Verdict t_list_of_entries(Out& out, u32 n, u32 ahead, One&& one) {
         if (UNLIKELY(std::exchange(out.gone, false))) out.b.len = from;
     }
     if (UNLIKELY(there != n)) count_again(out, at, behind, there + ahead);
+    out.gone = gone_already;
     return Verdict::kOk;
 }
 
@@ -461,11 +464,17 @@ Verdict t_custom_model_data(Reader& in, Out& out) {
 
 bool registry_has_tag(std::string_view registry, std::string_view tag) { return proto::tags().find(registry, tag) != nullptr; }
 
+bool tag_holds(std::string_view registry, std::string_view tag, u32 id) {
+    const proto::Tags::Tag* const t = proto::tags().find(registry, tag);
+    return t && std::find(t->members.begin(), t->members.end(), id) != t->members.end();
+}
+
 namespace {
 
-// ByteBufCodecs.holderSet: 0 and the name of a tag (which the registry must have), or the number
-// of entries + 1 and their ids.
-Verdict t_holder_set(Reader& in, Out& out, u32 registry) {
+// ByteBufCodecs.holderSet: 0 and the name of a tag (which the registry `key` must have), or the number
+// of entries + 1 and their ids - each by one(), of `size` there are.
+template <class One>
+Verdict t_holders(Reader& in, Out& out, std::string_view key, u32 size, One&& one) {
     const i32 count = vint(in) - 1;
     if (!in.ok) return Verdict::kMalformed;
     if (count == -1) {
@@ -474,7 +483,7 @@ Verdict t_holder_set(Reader& in, Out& out, u32 registry) {
         if (!in.ok || !proto::parse_identifier(s, id)) return Verdict::kMalformed;
         std::string full(id.size(), '\0');
         id.put(reinterpret_cast<u8*>(full.data()));
-        if (!registry_has_tag(reg::registries[registry].key, full)) {
+        if (!registry_has_tag(key, full)) {
             out.gone = out.numbers == Numbers::kFromFile;
             return out.gone ? Verdict::kOk : Verdict::kMalformed;
         }
@@ -484,12 +493,23 @@ Verdict t_holder_set(Reader& in, Out& out, u32 registry) {
         return Verdict::kOk;
     }
     if (count < 0 || static_cast<u32>(count) > in.remaining()) return Verdict::kMalformed;
-    if (count ==
-        1) {  // (written by vanilla as the one it is, and no list: with that gone the set is - ExtraCodecs.compactListCodec)
+    // (More of them than there are is some of them twice, which vanilla keeps as they came, and nothing sane sends. Whoever asks
+    // such a set goes through it.)
+    if (static_cast<u32>(count) > size) return Verdict::kUnsupported;
+    // (One is written by vanilla as the one it is, and no list: with that gone the set is - ExtraCodecs.compactListCodec)
+    if (count == 1) {
         out.varint(2);
-        return t_registry_entry(in, out, registry);
+        return one();
     }
-    return t_list_of_entries(out, static_cast<u32>(count), 1, [&] { return t_registry_entry(in, out, registry); });
+    return t_list_of_entries(out, static_cast<u32>(count), 1, one);
+}
+// ...of a registry that a data pack may add to, and of one of the program's own.
+Verdict t_holder_set(Reader& in, Out& out, u32 registry) {
+    const reg::Registry& r = reg::registries[registry];
+    return t_holders(in, out, r.key, r.count, [&] { return t_registry_entry(in, out, registry); });
+}
+Verdict t_holder_set(Reader& in, Out& out, std::string_view key, u32 size) {
+    return t_holders(in, out, key, size, [&] { return t_registry_id(in, out, size); });
 }
 
 // LodestoneTracker.STREAM_CODEC: an optional GlobalPos - the dimension's key, which is any
@@ -516,6 +536,113 @@ Verdict t_sound_event(Reader& in, Out& out) {
     out.u8v(range);
     if (range) out.be32(in.be32());
     return Verdict::kOk;
+}
+
+// ExtraCodecs.POSITIVE_FLOAT: over nought, and the largest there is at the most (by Float.compareTo: no NaN).
+Verdict t_positive_float(Reader& in, Out& out) {
+    const u32 bits = in.be32();
+    const float f = std::bit_cast<float>(bits);
+    if (!in.ok || !(f > 0.0f) || f > FLT_MAX) return Verdict::kMalformed;
+    out.be32(bits);
+    return Verdict::kOk;
+}
+
+// ConsumeEffect.STREAM_CODEC: which it is (ByteBufCodecs.registry: Registry.byIdOrThrow) and what that one has.
+Verdict t_consume_effect(Reader& in, Out& out) {
+    const u32 type = in.varint();
+    if (!in.ok) return Verdict::kMalformed;
+    out.varint(type);
+    switch (type) {
+        case consume_effect::kApplyEffects: {  // the effects, and the chance of them: P Codec.floatRange(0, 1)
+            u32 n;
+            if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
+            out.varint(n);
+            for (u32 i = 0; i < n; ++i)
+                if (const Verdict v = t_effect(in, out); v != Verdict::kOk) return v;
+            return t_float_range(in, out, 0.0f, 1.0f);
+        }
+        case consume_effect::kRemoveEffects: return t_holder_set(in, out, "minecraft:mob_effect", sreg::kMobEffectCount);
+        case consume_effect::kClearAllEffects: return Verdict::kOk;
+        case consume_effect::kTeleportRandomly: {  // how far (P POSITIVE_FLOAT), and whether its trail says which way
+            const Verdict v = t_positive_float(in, out);
+            return v == Verdict::kOk ? t_bool(in, out) : v;
+        }
+        case consume_effect::kPlaySound: return t_sound_event(in, out);
+        default: return Verdict::kMalformed;
+    }
+}
+Verdict t_consume_effects(Reader& in, Out& out) {
+    u32 n;
+    if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
+    out.varint(n);
+    for (u32 i = 0; i < n; ++i)
+        if (const Verdict v = t_consume_effect(in, out); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
+// Consumable.STREAM_CODEC: the seconds it takes (P NON_NEGATIVE_FLOAT), how it is held, what it sounds like, whether it
+// crumbles, and what it gives.
+Verdict t_consumable(Reader& in, Out& out) {
+    if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
+    t_enum(in, out, kUseAnimations);
+    if (const Verdict v = t_sound_event(in, out); v != Verdict::kOk) return v;
+    t_bool(in, out);
+    return t_consume_effects(in, out);
+}
+
+// FoodProperties.DIRECT_STREAM_CODEC: nutrition (P NON_NEGATIVE_INT), saturation (P FLOAT: any), whether it can always be eaten.
+Verdict t_food(Reader& in, Out& out) {
+    if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+    t_int(in, out);
+    return t_bool(in, out);
+}
+
+// An optional value (ByteBufCodecs.optional): a flag, and the value where it is set.
+template <class Value>
+Verdict t_optional(Reader& in, Out& out, Value&& value) {
+    const bool there = in.u8v() != 0;
+    if (!in.ok) return Verdict::kMalformed;
+    out.u8v(there);
+    return there ? value() : Verdict::kOk;
+}
+
+// Equippable.STREAM_CODEC: the slot by its id (EquipmentSlot.BY_ID: ZERO), the sound of putting it on, how it looks (a
+// ResourceKey) and what is before its wearer's eyes, whom it is made for; dispensable, swappable, damageOnHurt, equipOnInteract,
+// canBeSheared; the sound of shearing it off.
+Verdict t_equippable(Reader& in, Out& out) {
+    t_enum(in, out, proto::gen::equipment_slot::kCount);
+    if (const Verdict v = t_sound_event(in, out); v != Verdict::kOk) return v;
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_optional(in, out, [&] { return t_identifier(in, out); }); v != Verdict::kOk) return v;
+    const auto wearers = [&] { return t_holder_set(in, out, "minecraft:entity_type", entity_type::kCount); };
+    if (const Verdict v = t_optional(in, out, wearers); v != Verdict::kOk) return v;
+    for (u32 i = 0; i < 5; ++i) t_bool(in, out);
+    return t_sound_event(in, out);
+}
+
+// UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
+Verdict t_use_cooldown(Reader& in, Out& out) {
+    if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
+    return t_optional(in, out, [&] { return t_identifier(in, out); });
+}
+
+// Tool.STREAM_CODEC: the rules - Tool.Rule: the blocks it is for, perhaps a speed (P POSITIVE_FLOAT), perhaps whether they
+// drop -, the speed of what no rule names (P FLOAT: any), what a block wears it by (P NON_NEGATIVE_INT), and whether who has
+// everything breaks blocks with it.
+Verdict t_tool(Reader& in, Out& out) {
+    u32 rules;
+    if (!read_count(in, INT32_MAX, rules)) return Verdict::kMalformed;
+    const u32 at = out.b.len;
+    out.varint(rules);
+    for (u32 i = 0; i < rules; ++i) {
+        if (const Verdict v = t_holder_set(in, out, "minecraft:block", world::state::kBlockCount); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional(in, out, [&] { return t_positive_float(in, out); }); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional(in, out, [&] { return t_bool(in, out); }); v != Verdict::kOk) return v;
+        if (out.b.len - at > kMostToolBytes) return Verdict::kUnsupported;
+    }
+    t_int(in, out);
+    if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+    return t_bool(in, out);
 }
 
 // ByteBufCodecs.GAME_PROFILE_PROPERTIES: at most 16 properties - a name (64), a value (32767),
@@ -924,10 +1051,8 @@ Verdict t_sign_text(Reader& in, Out& out) {
 
 // The components this server can vouch for, each by the codecs DataComponents registers for it
 // (26.3): `P` the persistent Codec (value ranges), `N` the network StreamCodec (layout).
-// Everything else - stacks inside stacks (containers, bundles, charged projectiles), the
-// behaviour components (food, tool, equippable, ...), and what has only a
-// Codec and so travels as the tag it makes (map_decorations, lock, recipes, ...; custom_data
-// is the one of those that is read) - is kUnsupported until it is read too.
+// What has only a Codec travels as the tag that makes (custom_data, map_decorations, lock, recipes, ...). What has no case here
+// is kUnsupported until it has one.
 Verdict transcode(u32 type, Reader& in, Out& out) {
     switch (type) {
         case component::kAttributeModifiers: return t_attribute_modifiers(in, out);
@@ -942,12 +1067,19 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kWrittenBookContent: return t_written_book(in, out);
         case component::kSignTextFront:
         case component::kSignTextBack: return t_sign_text(in, out);
-        case component::kMaxStackSize: return t_int_range(in, out, 1, 99);           // P intRange(1, 99), N VAR_INT
-        case component::kMaxDamage: return t_int_range(in, out, 1, INT32_MAX);       // P POSITIVE_INT
-        case component::kDamage: return t_int_range(in, out, 0, INT32_MAX);          // P NON_NEGATIVE_INT
-        case component::kRepairCost: return t_int_range(in, out, 0, INT32_MAX);      // P NON_NEGATIVE_INT
-        case component::kEnchantable: return t_int_range(in, out, 1, INT32_MAX);     // N VAR_INT; "value > 0" or it throws
-        case component::kVillagerFood: return t_int_range(in, out, 1, INT32_MAX);    // P POSITIVE_INT, N VAR_INT
+        case component::kMaxStackSize: return t_int_range(in, out, 1, 99);         // P intRange(1, 99), N VAR_INT
+        case component::kMaxDamage: return t_int_range(in, out, 1, INT32_MAX);     // P POSITIVE_INT
+        case component::kDamage: return t_int_range(in, out, 0, INT32_MAX);        // P NON_NEGATIVE_INT
+        case component::kRepairCost: return t_int_range(in, out, 0, INT32_MAX);    // P NON_NEGATIVE_INT
+        case component::kEnchantable: return t_int_range(in, out, 1, INT32_MAX);   // N VAR_INT; "value > 0" or it throws
+        case component::kVillagerFood: return t_int_range(in, out, 1, INT32_MAX);  // P POSITIVE_INT, N VAR_INT
+        case component::kFood: return t_food(in, out);
+        case component::kConsumable: return t_consumable(in, out);
+        case component::kUseRemainder: return t_template(in, out);  // UseRemainder.STREAM_CODEC: a template and nothing else
+        case component::kEquippable: return t_equippable(in, out);
+        case component::kTool: return t_tool(in, out);
+        case component::kUseCooldown: return t_use_cooldown(in, out);
+        case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);
         case component::kOminousBottleAmplifier: return t_int_range(in, out, 0, 4);  // P intRange(0, 4)
         case component::kMapId: return t_varint(in, out);                            // P INT, N VAR_INT
         case component::kUnbreakable:
@@ -1246,8 +1378,7 @@ bool PatchBuilder::empty() const {
 }
 Verdict PatchBuilder::build(PatchId& out) { return patches().assemble(slots_, {values_.data, values_.len}, out); }
 
-Patches::Found Patches::find(PatchId id, u32 type) const {
-    const Patch& p = *slots_[id];
+Patches::Found Patches::find_said(const Patch& p, u32 type) {
     for (const Entry& e : std::span<const Entry>(p.index(), p.entries)) {
         if (e.type != type) continue;
         return e.removed ? Found{State::kRemoved, {}} : Found{State::kSet, {p.wire() + e.off, e.len}};
@@ -1288,6 +1419,7 @@ PatchId Patches::intern(std::span<const Entry> index, std::span<const u8> wire) 
     if (UNLIKELY(!p)) std::abort();
     *p = {1, hash, static_cast<u32>(wire.size()), static_cast<u32>(index.size())};
     std::copy(index.begin(), index.end(), p->index());
+    for (const Entry& e : index) p->says[e.type >> 6] |= 1ull << (e.type & 63);
     p->tracks = std::any_of(index.begin(), index.end(), [](const Entry& e) { return e.type == component::kLodestoneTracker; });
     trackers_ += p->tracks;
     copy_bytes(p->wire(), wire.data(), wire.size());

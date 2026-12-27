@@ -1956,6 +1956,8 @@ def ported_item(game_item: dict) -> str:
     """ItemInfo::kind of an item: its own class's in PORTED_ITEMS, the hook set checked; else kPlain."""
     cls = game_item["class"][0]
     if cls not in PORTED_ITEMS:
+        if "use" in game_item["hooks"]:
+            die(f"{game_item['name']}: {cls} has a `use` of its own and is not in PORTED_ITEMS: it would be used by its components")
         return "kPlain"
     kind, hooks = PORTED_ITEMS[cls]
     if set(game_item["hooks"]) != hooks:
