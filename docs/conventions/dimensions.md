@@ -1024,12 +1024,14 @@ end) - and which timelines run in it. **The day and the moon run in the
 overworld alone** (`has_day`, `has_moon`): in the nether and the end whatever they say something of is its attribute's
 default, whatever the overworld's clock is at - eleven levels are missing of the sky's light in the nether and none in
 the end, the sun stands at noon, no undead burns, a turtle's egg hatches rarely, an eyeblossom stays as it is, the moon
-is full. So who reads the overworld's clock for something that vanilla reads as an environment attribute asks the
+is full. Respawn anchors work in the nether alone (`anchors_work`). So who reads the overworld's clock for something that vanilla reads as an environment attribute asks the
 type first, as `server/clock.cpp` does; `gen.TIMELINE_ATTRIBUTES` lists the attributes, and the generator stops when a
 biome or another timeline sets one. (How dark a monster wants it is by the type too: `spawning::kMonsterLight`.)
 
-**What a game still takes for the overworld's**: nothing that is known of. A respawn anchor's rule
-(`respawn_anchor_works`) is read by nobody yet: read it from the generated type when it is needed.
+**With a data pack** all of these may be otherwise, and by the biome and the hour: whoever asks for one asks `Game::places_`
+first (`time.md`, "The attributes of a place").
+
+**What a game still takes for the overworld's**: nothing that is known of.
 
 What the count is bound by:
 

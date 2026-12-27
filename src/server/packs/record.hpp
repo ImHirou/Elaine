@@ -65,7 +65,15 @@ class Record {
     // Whatever else is wrong with it. (False, for `return record.no("...")`.)
     bool no(std::string what);
 
+    // What was wrong is the name of an entry, or of a tag, that a registry has not of which packs add to: no codec's mistake, but
+    // one that vanilla finds when it has read all of them ("Unbound values in registry {}"), and that nothing passes over - as
+    // some lists do over an element that is none (Codec.promotePartial).
+    bool unbound() const { return unbound_; }
+    void names_nothing() { unbound_ = true; }  // (whoever has read a part of this with a Record of its own hands that on)
+
     bool has(std::string_view key) const { return field(key) != nullptr; }
+    // A client is told of this field under another name than it has in the file: of a map whose keys are identifiers, in full.
+    void spelled(std::string_view key, std::string_view as) { spelled_ = {key, as}; }
 
     // Codec.INT, Codec.intRange(least, most)
     i32 whole(std::string_view key, i32 least = INT32_MIN, i32 most = INT32_MAX);
@@ -109,7 +117,7 @@ class Record {
         if (!its) return Numbers::kNone;
         if (std::string full; is_id(its, full)) {
             const u32 number = entry_of(its, registry);
-            if (writes(key)) nbt::Writer(*out_).put_string(key, full);
+            if (writes(key)) nbt::Writer(*out_).put_string(called(key), full);
             return number;
         }
         inside(its, tag_of(key), written_out, begins(key));
@@ -152,6 +160,19 @@ class Record {
             inside(one.json, one.tag, fn, out);
         }
     }
+    // ExtraCodecs.compactListCodec of records: a list of them, or one alone - as which a list of one is written.
+    template <class F>
+    void each_or_one(std::string_view key, F&& fn) {
+        yyjson_val* const its = needed(key);
+        if (!its) return;
+        if (is_record(its)) return inside(its, tag_of(key), fn, begins(key));
+        const std::vector<Both> all = list(key);
+        base::ByteBuf* const out = all.size() == 1 ? begins(key) : begins(key, all.size());
+        for (const Both& one : all) {
+            if (!good_) return;
+            inside(one.json, one.tag, fn, out);
+        }
+    }
     // The elements of a list as they are, for whatever else they may be; nothing where it is no list. (One that is null has no
     // tag, for there is none for that.)
     std::vector<Both> elements(std::string_view key);
@@ -166,6 +187,7 @@ class Record {
     void say(std::string_view key, std::span<const u8> tag);
     Both look(std::string_view key) const { return {field(key), tag_of(key)}; }
     nbt::Tag tag() const { return tag_; }  // ...the record itself
+    Both itself() const { return {json_, tag_}; }
 
     // ---- the same of a value that is no field: an element of a list, a member of a map whose names are data
     static bool is_id(yyjson_val* value, std::string& full);  // false: it is no identifier
@@ -201,21 +223,23 @@ class Record {
     // A compound of that name, or a list of so many of them, is open: where its entries go. Null: nothing is written.
     base::ByteBuf* begins(std::string_view key);
     base::ByteBuf* begins(std::string_view key, usize count);
+    std::string_view called(std::string_view key) const { return LIKELY(key != spelled_.first) ? key : spelled_.second; }
     yyjson_val* needed(std::string_view key);  // null, and it is said, where it is not there
     template <class F>
     void inside(yyjson_val* json, nbt::Tag tag, F&& fn, base::ByteBuf* out) {
         Record its(r_, json, tag, why_, out);
         if (its.good_) fn(its);
-        good_ = its.good_;
+        good_ = its.good_, unbound_ |= its.unbound_;
     }
 
     const Reading& r_;
     yyjson_val* json_;
     nbt::Tag tag_;
     std::string& why_;
-    bool good_ = true;
+    bool good_ = true, unbound_ = false;
     base::ByteBuf* out_ = nullptr;  // null: nobody is told of it
     std::vector<std::string> written_;
+    std::pair<std::string_view, std::string_view> spelled_;
 };
 
 }  // namespace server::packs

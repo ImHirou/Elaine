@@ -448,6 +448,16 @@ bool is_cart_fuel(u32 item) { return base::among(gf::kFurnaceMinecartFuel, item)
 
 bool is_lectern_book(u32 item) { return base::among(gf::kLecternBooks, item); }
 
+constinit thread_local u8 t_own_numbers = 0;
+
+bool says_numbers(const ItemStack& stack, u32 component, OwnNumbers which, std::span<const u8>& value) {
+    const bool own = UNLIKELY((t_own_numbers & which) != 0);
+    if (LIKELY(!stack.has_patch() && !own) || stack.empty()) return false;
+    const Patches::Found f = own ? effective(stack, component) : patches().find(stack.patch(), component);
+    value = f.value;
+    return f.state == Patches::State::kSet;
+}
+
 u32 brewing_fuel(const ItemStack& stack) {
     if (stack.empty()) return 0;
     if (UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), component::kBrewingFuel).state != Patches::State::kInherit)
@@ -458,10 +468,9 @@ u32 brewing_fuel(const ItemStack& stack) {
 }
 
 bool said_brewing_fuel(const ItemStack& stack, Resolvable& uses, Resolvable& speed) {
-    if (LIKELY(!stack.has_patch())) return false;
-    const Patches::Found f = patches().find(stack.patch(), component::kBrewingFuel);
-    if (f.state != Patches::State::kSet) return false;
-    proto::Reader in(f.value);
+    std::span<const u8> value;
+    if (!says_numbers(stack, component::kBrewingFuel, kBrewingNumbers, value)) return false;
+    proto::Reader in(value);
     uses = read_resolvable(in);
     speed = read_resolvable(in);
     return true;
@@ -473,10 +482,9 @@ bool is_brewing_fuel(const ItemStack& stack) {
 }
 
 bool said_compostable(const ItemStack& stack, Resolvable& layers) {
-    if (LIKELY(!stack.has_patch())) return false;
-    const Patches::Found f = patches().find(stack.patch(), component::kCompostable);
-    if (f.state != Patches::State::kSet) return false;
-    proto::Reader in(f.value);
+    std::span<const u8> value;
+    if (!says_numbers(stack, component::kCompostable, kCompostNumbers, value)) return false;
+    proto::Reader in(value);
     layers = read_resolvable(in);
     return true;
 }

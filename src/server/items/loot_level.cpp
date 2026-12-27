@@ -25,6 +25,7 @@
 #include "server/items/slots.hpp"
 #include "server/items/trade_stock.hpp"
 #include "server/mobs/cubes.hpp"
+#include "server/packs/environment.hpp"
 #include "server/records/advancements.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/recipe_book.hpp"
@@ -158,6 +159,17 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
         });
     }
     bool smoky(BlockPos p) override { return g.smoky(p); }
+    packs::AttributeValue environment(u32 attribute, const double* origin) override {
+        namespace environment = gen::environment;
+        if (!work->pay(4)) return {};
+        packs::Surroundings& here = g.surroundings();
+        if (!environment::kAttributes[attribute].positional) return here.value(attribute);
+        if (!origin) return packs::default_value(attribute);
+        if (!here.by_biome(attribute)) return here.value(attribute);
+        const BlockPos at{floor_int(origin[0]), floor_int(origin[1]), floor_int(origin[2])};
+        const bool whole = attribute == environment::attribute::kGameplayNaturalMobSpawns;  // isFullResolutionBiomes
+        return here.value(attribute, whole ? g.biome_at(at.x, at.y, at.z) : g.noise_biome_at(at.x, at.y, at.z));
+    }
     i32 light(BlockPos p) override { return static_cast<i32>(g.raw_brightness(p)); }
     bool sees_sky(BlockPos p) override { return g.sees_sky(p); }
 

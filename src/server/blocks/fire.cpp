@@ -27,11 +27,14 @@
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
 
+#include PROTO_GEN_BIOMES_HPP
+
 namespace server {
 
 using namespace proto;
 using world::BlockState;
 namespace block_kind = proto::gen::block_kind;
+namespace environment = proto::gen::environment;
 namespace props = proto::gen::props;
 namespace st = world::state;
 
@@ -169,7 +172,9 @@ void Game::tick_fire(BlockState state, BlockPos pos) {
     if (!fire_survives(state, pos)) remove_block(pos);
     const BlockPos below{pos.x, pos.y - 1, pos.z};
     const bool infiniburn =  // "belowState.is(level.dimensionType().infiniburn())"
-        (fire_flags(state_for_client(below)) & gen::fire::kInfiniburn[dim_type_.infiniburn]) != 0;
+        LIKELY(dim_type_.infiniburn != gen::dimension::kOwnInfiniburn)
+            ? (fire_flags(state_for_client(below)) & gen::fire::kInfiniburn[dim_type_.infiniburn]) != 0
+            : burns_for_ever(state_for_client(below));
     const u32 age = fire_age(state);
     if (!infiniburn && raining() && fire_near_rain(pos) &&
         random_float() < 0.2f + static_cast<float>(static_cast<i32>(age)) * 0.03f) {
@@ -190,9 +195,10 @@ void Game::tick_fire(BlockState state, BlockPos pos) {
         }
     }
     // EnvironmentAttributes.INCREASED_FIRE_BURNOUT, the biome's, of the cell of four blocks the fire is in.
-    bool increased_burnout = false;
-    const u16 biome = noise_biome_at(pos.x, pos.y, pos.z);
-    for (const u16 b : gen::fire::kBurnoutBiomes) increased_burnout |= b == biome;
+    const bool increased_burnout =
+        UNLIKELY(places_ != nullptr)
+            ? says(of_place::kGameplayIncreasedFireBurnout, pos) != 0
+            : environment::says(noise_biome_at(pos.x, pos.y, pos.z), environment::kAsksIncreasedFireBurnout, false);
     const u32 extra = increased_burnout ? 50 : 0;
     fire_check_burn_out({pos.x + 1, pos.y, pos.z}, 300 - extra, age);
     fire_check_burn_out({pos.x - 1, pos.y, pos.z}, 300 - extra, age);

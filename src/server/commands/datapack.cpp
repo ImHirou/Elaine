@@ -34,7 +34,7 @@ Text format_list(std::vector<Text> each) {
 
 // `/datapack list available`: "!selectedPacks.contains(p) && p.getRequestedFeatures().isSubsetOf(enabledFeatures)"
 bool available(const packs::Repository& all, const Pack& p) {
-    return !all.on(p.id) && packs::missing_features(p.features).empty();
+    return !all.on(p.id) && packs::missing_features(p.features, all.features).empty();
 }
 
 enum Shown : u8 { kEnabled = 1, kAvailable = 2 };
@@ -153,8 +153,8 @@ bool Game::Packs::pack_named(Invocation& in, std::string_view argument, bool ena
     const bool on = all.on(id);
     if (enabling && on) return no("commands.datapack.enable.failed");
     if (!enabling && !on) return no("commands.datapack.disable.failed");
-    // (One that holds a feature is never on here: "commands.datapack.disable.failed.feature" has nobody to be said to.)
-    if (const std::string missing = packs::missing_features(p->features); !missing.empty())
+    if (!enabling && p->of_a_feature()) return no("commands.datapack.disable.failed.feature");
+    if (const std::string missing = packs::missing_features(p->features, all.features); !missing.empty())
         return in.fail(tr("commands.datapack.enable.failed.no_flags").arg(id).arg(missing)) != 0;
     out = id;
     return true;

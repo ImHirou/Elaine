@@ -15,9 +15,11 @@
 #include <vector>
 
 #include "base/log.hpp"
+#include "server/packs/attributes.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/pools.hpp"
 #include "server/packs/read/readers.hpp"
+#include "server/packs/read/spawns.hpp"
 #include "server/packs/read/world_rows.hpp"
 #include "world/block.hpp"
 
@@ -89,9 +91,6 @@ bool pieces_ask_another(const Reading& r) {
            std::ranges::any_of(kAskedBlocks, [&](const Asked& a) { return is_another(r, kBlocks, a.tag); });
 }
 
-// How many of a kind come at a time, at the most: vanilla has no end of it, and goes on for as long.
-constexpr i32 kMostAtATime = 1000;
-
 std::string_view plain(std::string_view id) { return id.starts_with("minecraft:") ? id.substr(10) : std::string_view(); }
 
 inline auto says(const st::OceanRuin& r) { return std::tie(r.cold, r.large_probability, r.cluster_probability); }
@@ -102,7 +101,6 @@ inline auto says(const st::PortalSetup& r) {
                     r.replace_with_blackstone, r.weight);
 }
 inline auto says(const st::Entry& r) { return std::tie(r.structure, r.weight); }
-inline auto says(const sp::Entry& r) { return std::tie(r.type, r.min, r.max, r.weight); }
 
 // (Whether two rows say the same: append_rows.)
 constexpr auto kSame = [](const auto& a, const auto& b) {
@@ -132,8 +130,7 @@ class Structures {
           heights_(of_the_program(st::kFossilHeights)),
           portals_(of_the_program(st::kPortals)),
           setups_(of_the_program(st::kPortalSetups)),
-          entries_(of_the_program(st::kEntries)),
-          spawns_(of_the_program(sp::kEntries)) {
+          entries_(of_the_program(st::kEntries)) {
         for (const auto& row : sp::kOverrides) std::copy(std::begin(row), std::end(row), overrides_.emplace_back().begin());
     }
 
@@ -179,7 +176,6 @@ class Structures {
         out_.rows.take(st::kPortals, std::move(portals_));
         out_.rows.take(st::kPortalSetups, std::move(setups_));
         out_.rows.take(st::kEntries, std::move(entries_));
-        out_.rows.take(sp::kEntries, std::move(spawns_));
         out_.rows.take(sp::kOverrides, std::move(overrides_));
     }
 
@@ -314,6 +310,7 @@ class Structures {
     // Codec.simpleMap(MobCategory.CODEC, StructureSpawnOverride.CODEC, ...)
     void spawn_overrides(Record& in, u32 n) {
         std::array<sp::Override, sp::kCategories> row{};
+        std::array<std::vector<MobSpawns::Spawner>, sp::kCategories> lists;
         bool any = false;
         u8 kinds = 0;
         if (!in.has("spawn_overrides")) return void(in.no("No key spawn_overrides"));
@@ -325,7 +322,7 @@ class Structures {
                     const bool full = its.one_of("bounding_box", kBoxes) == 1;
                     kinds |= full ? st::kSpawnWhole : st::kSpawnPieces;
                     row[c].box = full ? sp::kWholeBox : sp::kPieceBox;
-                    row[c].list = spawners(its);
+                    lists[c] = spawners(its);
                 });
             }
         });
@@ -334,43 +331,41 @@ class Structures {
         if (n == sp::kFortress) boxes_[n] |= st::kSpawnWhole;  // (NaturalSpawner.isInNetherFortressBounds asks that one's)
         const u16 was = override_of_[n];
         if (!any) return void(override_of_[n] = sp::kNoOverride);
-        const auto same = [&](const std::array<sp::Override, sp::kCategories>& other) {
-            return std::equal(row.begin(), row.end(), other.begin(), [&](const sp::Override& a, const sp::Override& b) {
-                // (By what stands in the lists, wherever they lie.)
-                return a.box == b.box && a.list.count == b.list.count &&
-                       std::equal(spawns_.begin() + a.list.first, spawns_.begin() + a.list.first + a.list.count,
-                                  spawns_.begin() + b.list.first, kSame);
-            });
+        const auto is_so = [&](const std::array<sp::Override, sp::kCategories>& its) {
+            for (u32 c = 0; c < sp::kCategories; ++c)
+                if (its[c].box != row[c].box || !says_that(its[c].list, lists[c])) return false;
+            return true;
         };
-        if (was != sp::kNoOverride && same(overrides_[was])) return;
+        // (Its own row, which is the jar's as long as only its one file has been read.)
+        if (was != sp::kNoOverride && is_so(overrides_[was])) return;
         if (overrides_.size() >= sp::kNoOverride || !r_.files.may().keep(sizeof row))
             return void(in.no("there are more structures with mobs of their own than there may be of all packs"));
+        for (u32 c = 0; c < sp::kCategories; ++c)
+            if (!lists[c].empty()) row[c].list = spawn_lists_of(out_).of(lists[c], r_.files.may());
         override_of_[n] = static_cast<u16>(overrides_.size());
         overrides_.push_back(row);
     }
 
-    // WeightedList.codec(MobSpawnSettings.SpawnerData.CODEC), whose fields stand beside the weight.
-    sp::List spawners(Record& in) {
-        std::vector<sp::Entry> all;
-        i64 total = 0;
-        in.each("spawns", [&](Record& its) {
-            sp::Entry made{};
-            made.type = static_cast<u16>(its.entry("type", "entity_type"));
-            made.weight = its.whole("weight", 0);
-            std::string why;
-            IntProvider count;
-            if (!read_int_provider(r_, its, "count", why, count)) return void(its.no(why));
-            if (count.kind != IntProvider::kConstant && count.kind != IntProvider::kUniform)
-                return void(its.no("this server knows how many come at a time as a number, or as one drawn evenly between two"));
-            if (count.min < 0 || count.max > kMostAtATime)
-                return void(its.no("so many at a time are more than this server makes: " + std::to_string(count.max)));
-            made.min = static_cast<u16>(count.min), made.max = static_cast<u16>(count.max);
-            total += made.weight;
-            if (total > INT32_MAX) its.no("Sum of weights must be <= 2147483647");
-            all.push_back(made);
+    // WeightedList.codec(MobSpawnSettings.SpawnerData.CODEC). (A biome's is read with promotePartial, and goes without what is
+    // wrong in it. A structure's is not: the structure is none.)
+    std::vector<MobSpawns::Spawner> spawners(Record& in) {
+        std::vector<MobSpawns::Spawner> all;
+        std::string why, first;
+        if (!in.has("spawns")) return in.no("No key spawns"), all;
+        const bool good = read_spawners(r_, in.look("spawns"), why, all, [&](const std::string& what) {
+            if (first.empty()) first = what;
         });
-        if (!in.good()) return {};
-        return {append(in, spawns_, std::span<const sp::Entry>(all)), static_cast<u16>(all.size()), static_cast<u32>(total)};
+        if (!first.empty() || !good) in.no("spawns: " + (first.empty() ? why : first));
+        return all;
+    }
+    // Whether a list of the program's says that. (A row of one says how many come by itself: gen_spawning.py.)
+    static bool says_that(const sp::List& list, const std::vector<MobSpawns::Spawner>& all) {
+        return std::equal(sp::kEntries.data() + list.first, sp::kEntries.data() + list.first + list.count, all.begin(), all.end(),
+                          [](const sp::Entry& e, const MobSpawns::Spawner& s) {
+                              const auto kind = e.min == e.max ? IntProvider::kConstant : IntProvider::kUniform;
+                              return e.type == s.type && e.weight == s.weight && s.count.kind == kind && s.count.min == e.min &&
+                                     s.count.max == e.max;
+                          });
     }
 
     // ChunkGenerator.applyBiomeDecoration: "structuresRegistry.stream().collect(groupingBy(structure ->
@@ -486,7 +481,6 @@ class Structures {
     std::vector<st::Portal> portals_;
     std::vector<st::PortalSetup> setups_;
     std::vector<st::Entry> entries_;
-    std::vector<sp::Entry> spawns_;
     std::vector<std::array<sp::Override, sp::kCategories>> overrides_;
 };
 

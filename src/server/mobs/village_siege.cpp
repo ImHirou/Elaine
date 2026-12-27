@@ -29,7 +29,8 @@ void Game::tick_village_siege(bool enemies) {
         return;
     }
     const u32 clock = default_clock(dim_.type);
-    if (clock < kClocks && at_marker(clocks_[clock], clock, "minecraft:roll_village_siege")) s.tonight = random_int(10) == 0;
+    if (clock < clock_count() && at_marker(clocks_[clock], clock, "minecraft:roll_village_siege"))
+        s.tonight = random_int(10) == 0;
     if (LIKELY(!s.tonight)) return;
     if (!s.set_up) {
         if (!set_up_siege()) return;

@@ -2678,20 +2678,10 @@ inline constexpr unsigned char kFloor[] = {
            for n in data.names if n.startswith("data/minecraft/dimension_type/")):
         die("a dimension type says gameplay/monsters_burn of itself: Game::monsters_burn asks the day alone")
 
-    # EnvironmentAttributes.SNOW_GOLEM_MELTS (SnowGolem.aiStep): false where nothing says otherwise; a dimension type
-    # says it of itself (dimension::Type::snow_golem_melts, gen.py), a biome overrides that - asked of the biome of the
-    # cell of four blocks the golem is in (no interpolator: getNoiseBiomeAtPosition). Every biome that says it says
-    # yes; no timeline says anything.
-    melts_key = "minecraft:gameplay/snow_golem_melts"
-    melt_biomes = []
-    for i, biome in enumerate(biome_names):
-        said = json.loads(data.zip.read(f"data/minecraft/worldgen/biome/{biome.split(':', 1)[1]}.json")).get("attributes", {})
-        if melts_key in said and said[melts_key] is not True:
-            die(f"biome {biome}: gameplay/snow_golem_melts is {said[melts_key]!r} - Game::snow_golem_melts knows biomes that say yes")
-        if said.get(melts_key):
-            melt_biomes.append(i)
-    if not melt_biomes or any(melts_key.encode() in data.zip.read(n) for n in data.names if n.startswith("data/minecraft/timeline/")):
-        die("gameplay/snow_golem_melts: no biome says it, or a timeline does - read EnvironmentAttributeSystem again")
+    # EnvironmentAttributes.SNOW_GOLEM_MELTS (SnowGolem.aiStep): false where nothing says otherwise; a dimension type says it of itself
+    # (dimension::Type::snow_golem_melts, gen.py), and then a biome (environment::kSays, gen_biomes.py).
+    if any(b"minecraft:gameplay/snow_golem_melts" in data.zip.read(n) for n in data.names if n.startswith("data/minecraft/timeline/")):
+        die("gameplay/snow_golem_melts: a timeline says something of it - read EnvironmentAttributeSystem again")
 
     named_selectors = list(dict.fromkeys(list(SELECTORS.values())[SELECTORS_HERE:]))
 
@@ -3183,9 +3173,6 @@ inline constexpr unsigned short kTamables[] = {""" + ", ".join(str(t) for t in t
 // EnvironmentAttributes.MONSTERS_BURN, of the timeline `day`: the sun burns what Mob.burnUndead asks about from
 // kBurnFrom of a day of 24000 ticks, round its end, until kBurnUntil.
 inline constexpr int kBurnFrom = """ + str(burn_from) + """, kBurnUntil = """ + str(burn_until) + """;
-// EnvironmentAttributes.SNOW_GOLEM_MELTS of a biome: where it says yes, by worldgen/biome's id (the dimension's own
-// is dimension::Type::snow_golem_melts, which a biome overrides; none says no).
-inline constexpr unsigned short kSnowGolemMeltsBiomes[] = {""" + ", ".join(str(b) for b in melt_biomes) + """};
 // Which registry a type's model variant is of (Cow.DATA_VARIANT_ID ...): the three hold a cold, a temperate and a
 // warm one, under the same ids - what a biome gives an animal that spawns in it is climate_of
 // (VariantUtils.selectVariantToSpawn over their spawn_conditions; SheepColorSpawnRules asks the same two tags).

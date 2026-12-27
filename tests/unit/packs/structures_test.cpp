@@ -16,6 +16,7 @@
 #include "server/packs/kinds.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
+#include "server/packs/read/spawns.hpp"
 #include "server/packs/tags.hpp"
 #include "world/block.hpp"
 #include "world/gen_chunk.hpp"
@@ -125,7 +126,7 @@ TEST(PackStructuresOracle, OfTheJarsFilesNothingIsNew) {
     SAME_ROWS(st::kPortalSetups);
     SAME_ROWS(st::kSpawnBoxes);
     SAME_ROWS(sp::kOverrideOf);
-    SAME_ROWS(sp::kEntries);
+    EXPECT_FALSE(made.spawns);  // (nothing comes that comes nowhere else)
     EXPECT_EQ(made.rows.made_for(sp::kOverrides).size(), std::size(sp::jar::kOverrides));
     SAME_ROWS(jg::kPools);
     SAME_ROWS(jg::kElements);
@@ -224,12 +225,13 @@ struct PackStructures : PackNumbers {
             all.push_back("x/worldgen/" + f.substr(0, says) + ".json" + f.substr(says));
         }
         put("p", all);
-        tables.undo(), registries.reset(), made.rows = {}, wrong.clear();
+        tables.undo(), registries.reset(), made.rows = {}, made.spawns.reset(), wrong.clear();
         registries = run({"p"});
         const packs::Resources laid_over = laid({"p"});
         const packs::Numbers numbers;
         packs::Problems problems(laid_over);
         packs::read_structures(packs::Reading{laid_over, numbers, problems, {}}, made);
+        if (made.spawns) made.spawns->put(made.rows);  // (as read_kinds does)
         for (const packs::Problems::Wrong& w : problems.all()) wrong.push_back(w.id + ": " + w.what);
         tables.apply(made.rows.patches());
     }
@@ -424,7 +426,9 @@ TEST_F(PackStructures, WhatAStructureMaySayOfItself) {
                  R"({"type":"weighted_list","distribution":[{"weight":2,"data":{"absolute":7}},)"
                  R"({"weight":3,"data":{"type":"uniform","min_inclusive":{"absolute":1},"max_inclusive":{"absolute":4}}}]})"),
          R"(structure/hut={"type":"swamp_hut","biomes":["swamp","desert"],"step":"strongholds","spawn_overrides":{"creature":)"
-         R"({"bounding_box":"full","spawns":[{"type":"cat","weight":70000,"count":{"type":"uniform","min_inclusive":1,"max_inclusive":3}}]}}})",
+         R"({"bounding_box":"full","spawns":[{"type":"cat","weight":70000,"count":{"type":"uniform","min_inclusive":1,"max_inclusive":3}},)"
+         R"({"type":"pig","weight":1,"count":{"type":"clamped","source":{"type":"uniform","min_inclusive":1,"max_inclusive":9},)"
+         R"("min_inclusive":2,"max_inclusive":4}}]}}})",
          R"(structure/bone={"type":"nether_fossil","biomes":[],"step":"strongholds","spawn_overrides":{},"height":{"relative_to_sea_level":-4}})"});
     EXPECT_EQ(wrong, Strings{});
     const jg::Structure& wide = jigsaw("x:wide");
@@ -461,6 +465,12 @@ TEST_F(PackStructures, WhatAStructureMaySayOfItself) {
     ASSERT_EQ(cats.list.count, 1);
     EXPECT_EQ(cats.list.total, 70000u);
     EXPECT_EQ(sp::kEntries[cats.list.first].max, 3);
+    EXPECT_EQ(sp::kEntries[cats.list.first].count, 0);
+    // (A count that no row says by itself is kept beside the rows, as a biome's is.)
+    ASSERT_EQ(cats.list.count, 2u);
+    ASSERT_NE(sp::kEntries[cats.list.first + 1].count, 0);
+    ASSERT_NE(server::spawn_counts, nullptr);
+    EXPECT_EQ((*server::spawn_counts)[sp::kEntries[cats.list.first + 1].count - 1u].kind, packs::IntProvider::kClamped);
     EXPECT_EQ(sp::kOverrides[sp::kOverrideOf[n]][sp::kMonster].box, sp::kNoBox);
     EXPECT_TRUE(st::kSpawnBoxes[n] & st::kSpawnWhole);
     const st::FossilHeight& bone = st::kFossilHeights[structure("x:bone").param];
@@ -573,6 +583,10 @@ TEST_F(PackStructures, WhatVanillaRefusesIsRefused) {
     refused("structure/q=" + jigsaw_file("", "\"x:p\"", R"({"absolute":1,"below_top":2})"), "Both alternatives");
     refused("structure/q=" + jigsaw_file(R"(,"pool_aliases":[{"type":"random","alias":"x:a","targets":[]}])"), "non-zero weight");
     refused(R"(structure/q={"type":"igloo","biomes":"plains","step":"surface_structures"})", "spawn_overrides");
+    // (One wrong entry, which a biome would go without.)
+    refused(R"(structure/q={"type":"igloo","biomes":"plains","step":"surface_structures","spawn_overrides":{"monster":)"
+            R"({"bounding_box":"piece","spawns":[{"type":"cow","weight":1,"count":1},{"type":"x:none","weight":1,"count":1}]}}})",
+            "x:none");
     refused("structure_set/q=" + igloo + R"("placement":{"type":"random_spread","spacing":3,"separation":3,"salt":5}})",
             "larger than separation");
     refused("structure_set/q=" + igloo + R"("placement":{"type":"random_spread","spacing":9,"separation":3}})", "salt");

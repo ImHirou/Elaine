@@ -8,6 +8,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/buf.hpp"
 #include "base/types.hpp"
@@ -24,8 +26,12 @@ class ConfigBurst {
         u32 tags = 1;          // Parts::tags of the library whose tags they have
     };
 
-    // `brought`: Once::told, which is there for as long as this. `threshold`: network-compression-threshold. Ahead of all else.
-    void open(const proto::ToldEntries& brought, i32 threshold) { brought_ = &brought, threshold_ = threshold; }
+    // `brought`: Once::told, which is there for as long as this. `threshold`: network-compression-threshold. `features`: the
+    // world's (Config::features), for good. Ahead of all else.
+    void open(const proto::ToldEntries& brought, i32 threshold, std::vector<std::string> features) {
+        brought_ = &brought, threshold_ = threshold, features_ = std::move(features);
+    }
+    const std::vector<std::string>& features() const { return features_; }
     // The one with the tags of that library: on any thread, and nobody is told it yet. Null, with `err`: it cannot be told.
     std::shared_ptr<const Told> made(const Library& library, std::string& err) const;
 
@@ -41,6 +47,7 @@ class ConfigBurst {
   private:
     const proto::ToldEntries* brought_ = nullptr;
     i32 threshold_ = -1;
+    std::vector<std::string> features_;
     mutable std::mutex mutex_;  // a login, and a reload that has changed a tag: cold both
     std::shared_ptr<const Told> now_;
 };

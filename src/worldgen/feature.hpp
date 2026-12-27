@@ -26,6 +26,7 @@
 
 #include "base/buf.hpp"
 #include "nbt/nbt.hpp"
+#include "worldgen/biomes.hpp"
 #include "worldgen/end_spikes.hpp"
 #include "worldgen/java_hash.hpp"
 #include "worldgen/noise.hpp"
@@ -138,7 +139,7 @@ class Decorator {
         u32 step, index;
     };
 
-    Decorator(Region& region, FeatureWork& work) : region_(region), work_(work) {}
+    Decorator(Region& region, FeatureWork& work) : region_(region), work_(work), order_(*region.world().generation().features) {}
 
     // ChunkGenerator.applyBiomeDecoration for the chunk the region has begun.
     void decorate();
@@ -151,7 +152,7 @@ class Decorator {
     enum class Carried : u8 { kGone, kOn, kMany };
     Carried carry(const ft::Modifier& modifier, FeatureRandom& random, Pos& at, const Top* top);
 
-    // For stands and tests. only: per feature of a biome - a place in kStepPlaced - whether it is
+    // For stands and tests. only: per feature of a biome - its FeatureOrder::slot - whether it is
     // placed at all (nothing: every one that is ported). record: where the features of the
     // biomes would be placed is written down there instead of placing them, ported or not - as
     // long as their placements are.
@@ -240,6 +241,7 @@ class Decorator {
 
     Region& region_;
     FeatureWork& work_;
+    const FeatureOrder& order_;
     const References* starts_ = nullptr;
     std::span<const u8> only_;
     std::vector<Pos>* record_ = nullptr;

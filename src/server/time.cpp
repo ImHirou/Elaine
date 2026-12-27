@@ -20,6 +20,7 @@
 #include "server/commands/land.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
+#include "server/packs/environment.hpp"
 #include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 #include "server/tests/registry.hpp"
@@ -45,7 +46,8 @@ cb::SetTime::Clock Game::clock_state(u32 clock) const {
 // it on, and no clock. (Level.updateSkyBrightness follows in ServerLevel.tick, behind the weather.)
 void Game::tick_clocks(bool runs) {
     if (runs && advance_time_)
-        for (Clock& c : clocks_) c.tick();
+        for (u32 i = 0, n = clock_count(); i < n; ++i) clocks_[i].tick();
+    attributes_changed();
     if ((tick_ + 1) % kSyncEvery != 0 || paused_) return;
     if (!players_.empty()) broadcast(cb::SetTime{static_cast<i64>(time_), {}});
     sync_clocks();
@@ -55,7 +57,7 @@ void Game::tick_clocks(bool runs) {
 // (clock_owner: the first dimension whose default it is) says how it stands, for a game that fell
 // behind - or ran ahead - to set its copy right by (docs/conventions/dimensions.md, "Who owns what").
 void Game::sync_clocks() {
-    for (u32 clock = 0; clock < kClocks; ++clock) {
+    for (u32 clock = 0; clock < clock_count(); ++clock) {
         if (clock_owner(clock, there_) != dimension_) continue;
         const Clock& c = clocks_[clock];
         box_.send_as(kHub, MailKind::kClockSync,
@@ -72,7 +74,7 @@ void Game::hear_clocks(std::span<const u8> record) {
     ClockSync sync;
     if (record.size() != sizeof sync) return;
     std::memcpy(&sync, record.data(), sizeof sync);
-    if (sync.clock >= kClocks || sync.changes != clock_changes_[sync.clock]) return;
+    if (sync.clock >= clock_count() || sync.changes != clock_changes_[sync.clock]) return;
     if (unheard_.on_the_way(Setting::kClock, 0, sync.clock)) return;
     Clock& mine = clocks_[sync.clock];
     const i64 apart = sync.state.total_ticks - mine.total_ticks;
@@ -80,19 +82,23 @@ void Game::hear_clocks(std::span<const u8> record) {
         (sync.state.paused != 0) == mine.paused)
         return;
     mine = {sync.state.total_ticks, sync.state.partial_tick, sync.state.rate, sync.state.paused != 0};
+    attributes_changed();
     update_sky_brightness();
 }
 
 void Game::update_sky_brightness() {
-    sky_darken_ =
-        sky_darken(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks, rain_level_, thunder_level_, day_runs());
+    // (Level.updateSkyBrightness: "(int) (15.0f - environmentAttributes().getDimensionValue(SKY_LIGHT_LEVEL))")
+    sky_darken_ = UNLIKELY(places_ != nullptr)
+                      ? java_int(15.0f - places_->number(of_place::kGameplaySkyLightLevel))
+                      : sky_darken(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks, rain_level_, thunder_level_);
 }
 
 // createFullSyncPacket, for someone who joins.
 void Game::send_clocks(u32 pi) {
-    cb::SetTime::Clock all[kClocks];
-    for (u32 i = 0; i < kClocks; ++i) all[i] = clock_state(i);
-    send(pi, cb::SetTime{static_cast<i64>(time_), all});
+    cb::SetTime::Clock all[kMostClocks];
+    const u32 n = clock_count();
+    for (u32 i = 0; i < n; ++i) all[i] = clock_state(i);
+    send(pi, cb::SetTime{static_cast<i64>(time_), {all, n}});
 }
 
 // modifyClock: everyone is told of the clock that was changed, at once; what is computed from
@@ -102,6 +108,7 @@ void Game::send_clocks(u32 pi) {
 void Game::clock_changed(u32 clock) {
     const cb::SetTime::Clock one = clock_state(clock);
     broadcast(cb::SetTime{static_cast<i64>(time_), {&one, 1}});
+    attributes_changed();
     update_sky_brightness();
     const Clock& c = clocks_[clock];
     const ClockWord word{c.total_ticks, c.partial_tick, c.rate, c.paused, {}};
@@ -117,7 +124,7 @@ void Game::save_time() {
     auto state = std::make_unique<WorldState>();
     state->dimension = dimension_;
     state->game_time = static_cast<i64>(time_);
-    for (u32 i = 0; i < kClocks; ++i) state->clocks[i] = clocks_[i];
+    for (u32 i = 0; i < clock_count(); ++i) state->clocks[i] = clocks_[i];
     state->weather = weather_;
     state->border = world_.border().settings();
     state->forced = forced_.all();
@@ -402,7 +409,7 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
                 out.emplace_back(m.name);
     } else if (asked.type == cmd::Type::kTimeline) {
         for (u32 t = 0; t < timeline_count(); ++t)
-            if (timeline_clock(t) == clock && cmd::suggests_resource(asked.typed, timeline_name(t)))
+            if (reg::timeline::has(t) && timeline_clock(t) == clock && cmd::suggests_resource(asked.typed, timeline_name(t)))
                 out.emplace_back(timeline_name(t));
     }
 }

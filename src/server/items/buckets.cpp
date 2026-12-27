@@ -157,7 +157,7 @@ bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit*
         game_event(events::kFluidPlace, pos, pi);
         return true;
     };
-    if (world_.water_evaporates() && content == fluid::kWater) {
+    if (water_evaporates(pos) && content == fluid::kWater) {
         // Where water does not last it is gone with a hiss (and smoke, which nothing here makes).
         play_sound(gen::sound::kBlockFireExtinguish, cb::Sound::kSourceBlocks, x, y, z, 0.5f,
                    2.6f + (random_float() - random_float()) * 0.8f, pi);

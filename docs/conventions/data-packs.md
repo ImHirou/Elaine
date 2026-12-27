@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **tests and their environments (`game-tests.md`), functions and
-their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**; then **recipes**, **advancements**, **what merchants sell** (`trading.md`, "Trades of packs") what a client is told of but biomes, dimension types and clocks, and **enchantments with what they do** ("What an enchantment does"). Tags of every registry are read, and all that the game asks goes by them ("Tags"). What is left is world generation; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**; then **recipes**, **advancements**, **what merchants sell** (`trading.md`, "Trades of packs") what a client is told of, **enchantments with what they do** ("What an enchantment does"), **clocks, timelines and dimension types** (below), and of world generation **biomes** ("Biomes"). Tags of every registry are read, and all that the game asks goes by them ("Tags"). What is left is the rest of world generation; until then the log names it, pack by pack ("A kind of its own").
 Why it is built as it is, what was counted for it, and what the others will take: `docs/data-packs-design.md`.
 
 ## Where things are
@@ -76,7 +76,7 @@ Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs 
 
 - **Once**: `RegistryDataLoader.WORLD_REGISTRIES` and `DIMENSION_REGISTRIES` - what a world is made of and what a client is told of as it logs in: biomes and what makes them,
   dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. What the readers make of it is `WorldInfo`'s to keep, for as long as the server runs (`WorldInfo::once`).
-  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`); trades and their sets (`read/trades.cpp`, `trading.md`), trial spawners' configs (`read/trial_spawners.cpp`, `spawning.md`), what enchants a mob's things (`read/enchantment_providers.cpp`, `mob-ai.md`), what an item makes of a block (`read/transformers.cpp`, `item-stacks.md`); all that a client is told of but biomes, dimension types, clocks and timelines ("What a client is told of, kind by kind"); enchantments, with what they do ("What an enchantment does"), and damage types.
+  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`); trades and their sets (`read/trades.cpp`, `trading.md`), trial spawners' configs (`read/trial_spawners.cpp`, `spawning.md`), what enchants a mob's things (`read/enchantment_providers.cpp`, `mob-ai.md`), what an item makes of a block (`read/transformers.cpp`, `item-stacks.md`); all that a client is told of ("What a client is told of, kind by kind"); clocks, timelines and dimension types ("Clocks, timelines, dimension types"); biomes ("Biomes"); enchantments, with what they do ("What an enchantment does"), and damage types.
   **What a file of these names it finds among what is read once and what the program has**: a predicate, an item modifier, a number, a loot table of a file is not there yet ("Registry does not exist"), and may stand in it written out alone.
 - **With the start and with every `/reload`**: `ReloadableServerRegistries.RELOADABLE_REGISTRIES` (loot tables, predicates, item modifiers, number providers, slot sources, advancements, recipes), the functions, the
   tags of every registry, the templates. The place is `read_library`; what it makes is the `Library`.
@@ -270,7 +270,9 @@ What a data pack may change in place - the tables of both kinds above, and the r
 ## What is read
 
 `function/*.mcfunction`, `tags/**/*.json` of functions and of every registry of whose entries this server has the names, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `recipe/*.json`, `advancement/*.json`, `structure/*.nbt`, at any depth, in every
-namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`), `trial_spawner/*.json`, `enchantment_provider/*.json`, `block_transformer/*.json`, `enchantment/*.json`, `damage_type/*.json`, and what "What a client is told of, kind by kind" is about: the variants and voices of animals, `sulfur_cube_archetype/`, `painting_variant/`, `jukebox_song/`, `instrument/`, `trim_pattern/`, `trim_material/`, `banner_pattern/`, `decorated_pot_pattern/`, `chat_type/`, `dialog/`. `kinds.cpp` has the list that counts.
+namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`), `trial_spawner/*.json`, `enchantment_provider/*.json`, `block_transformer/*.json`, `enchantment/*.json`, `damage_type/*.json`, `worldgen/biome/*.json` ("Biomes"), and what "What a client is told of, kind by kind" is about: the variants and voices of animals, `sulfur_cube_archetype/`, `painting_variant/`, `jukebox_song/`, `instrument/`, `trim_pattern/`, `trim_material/`, `banner_pattern/`, `decorated_pot_pattern/`, `chat_type/`, `dialog/`. `kinds.cpp` has the list that counts.
+
+Of world generation: `worldgen/biome/*.json`, `dimension_type/*.json`; and `world_clock/*.json`, `timeline/*.json`.
 
 **What several kinds have in them is read in one place**: a number that is drawn (`IntProvider`: `int_provider.hpp`; a loot table's, which asks its context as well, is `LootNumber`), a set of a registry's entries (`NamedSet`), a list by weights (`read_weighted`), a block state that is
 provided and a question about blocks (`StateProvider`, `BlockPredicate`: `state_provider.hpp`), a noise by its parameters and a seed (`worldgen/normal_noise.hpp`). They know no game: what they ask is a `StateLevel`. **It has so much work to give** (`pay`: a unit is some fifty nanoseconds), and whoever answers a question or adds a kind pays for what it goes through - a layer of a noise, everybody who might be in the way -, not for having been asked. When that is spent, or where vanilla ends in an exception (`throws`: a number its property cannot be, a list of which nothing is possible, a number between ends that no int counts: `Draws::threw`), it is `over`, and nothing is made. **No number of a file is trusted to stay one**: a float that is multiplied may be infinite and what a noise makes of that is NaN, so an index out of it goes through `java_int` or is the first, as in Java. It has two pairs of heights: the level's, for what lies in the world, and what its generator fills (`gen_min_y`, `gen_height`), for a `VerticalAnchor`. All kinds there are of each are
@@ -297,9 +299,10 @@ there, though the jar's own files in these folders use four; features will ask t
 - JSON becomes the tag that `JsonOps` over `NbtOps` makes of it, and is read by what reads the same thing typed as SNBT: `read_loot_table`, `read_loot_condition`,
   `read_item_modifier`, `read_slot_source`, `read_loot_number` (`mining-and-loot.md`).
 
-**Packs with a feature.** `minecart_improvements`, `redstone_experiments` and `trade_rebalance` are there as in vanilla and cannot be switched on: "required flags are not enabled in this world",
-which is what vanilla says in a world that was not made with them. None is made with them here, for none of the three is built; a world of vanilla's that has one goes on
-without, and the log says so. `vanilla` cannot be switched off: what it holds is in the program.
+**Packs with a feature.** `minecart_improvements`, `redstone_experiments` and `trade_rebalance` are there as in vanilla. A world has the features it was made with (`Config::features`; `data_packs.features` of `world.json`, `enabled_features` of a `level.dat`), for good: those
+that the packs of `initial-enabled-packs` ask for as it is made. The pack that holds one is on then and cannot be switched off; in any other world it cannot be switched on ("required flags are not enabled in this world"). **`trade_rebalance` is nothing but files**, which lie in the program (`trade_rebalance.deflate`,
+`packs::feature_files`) and are read like any pack's; nothing in the code asks for the flag, and a client is told of it (`update_enabled_features`). The other two are features of code that are not built: no world is made with them here, one of vanilla's that has them goes on without, and the log says so
+(`kFeaturesThereAre`, metadata.hpp). `vanilla` cannot be switched off: what it holds is in the program.
 
 ## Recipes
 
@@ -354,6 +357,23 @@ takes is counted (`item::recipe_steps`): where it is more than any of the jar's 
 
 Compared by `compare.py records_probe -k enchant_ --pack tools/vanilla/packs/once`: each component and each kind of effect; scenarios `enchant_*`.
 
+## Biomes
+
+(`Biome`, `BiomeGenerationSettings`, `MobSpawnSettings`, `EnvironmentAttributeMap`, `FeatureSorter` of the jar; `read/biomes.cpp`, `attributes.*`, `src/worldgen/biomes.*`.)
+
+A biome is a row in each table by its number: its climate, its features by step and its carvers (`worldgen/biomes.hpp`, for whoever generates), what bone meal grows in it, what spawns there and what that costs (`spawning.md`), and what it says of the attributes that are a yes or a no and that the game asks by place
+(`proto::gen::environment::says`: whether a fire burns out sooner, a golem melts, a patrol comes). Which biome stands where is its source's to say, and is not read yet: one that a pack adds stands where `/fillbiome` puts it, or is a flat world's; one of the jar's that it says anew is that everywhere.
+
+- **A mistake in one keeps the server from starting**, with the file, the pack and vanilla's words. **What vanilla passes over is passed over**, with a line in the log ("Spawn data: ", "Features: ", "Carver: "): an entry of what spawns that is none - a mob of a mod's -, a feature or a carver that is written out and is none, a whole step that is no list (those behind it move up). A name that there is nothing of is none of
+  these: `Record::unbound` tells the one from the other.
+- **The features of a generator's biomes have one order** (`worldgen::FeatureOrder`), and where two biomes have two features the other way round there is none: the start says "Feature order cycle found, involved sources: [...]" (`biomes_are_whole`, asked when all rows are in place, of the overworld's, the nether's and the end's biomes whether or not this world has those; vanilla asks of the generators a world has). It misses a biome that a source names and a filter took as well. Of one that no source has nobody asks.
+- **An attribute is read by the codec of its type** (`read_attributes`), whether a server asks it or not: a value, or `{modifier, argument}` with what the type's library has. `proto::gen::environment::kAttributes` says of each what it is, between which ends, who is told of it, whether a biome may speak of it. **Of what the game does not ask by place yet - beds, piglins, slimes, a villager's day - a biome's
+  word is held to its codec and has no effect.** Who has the game ask another enters it in `ASKED` (`tools/mcgen/gen_biomes.py`) if it is a yes or a no, and asks `says(biome, which, the dimension's own word)`: a modifier goes over that.
+- **A biome names features and carvers, and their readers say which row that is** (`read/world.hpp`): by a name, or for one that is written out where it is named, which is a row of its own each time. (Those of a pack's own are none until their readers are there: a biome that names one keeps the server from starting.)
+- **A world keeps one word of what packs say of generation** (`fingerprint.hpp`; `generation` in `world.json`): a hash over the names and the bytes of the files of those kinds and over the tags they go by. A start that finds another one says in the log that new chunks may not meet the old ones.
+
+*Compared by*: `PackBiomes*`, `Biomes.*` (the two oracles: the program's rows out of the jar's files, and vanilla's own order of the jar's features), `PackSaidOracle`; scenarios `biomes_*`; `compare.py records_probe -k biomes_ --pack tools/vanilla/packs/once`.
+
 ## What a client is told of, kind by kind
 
 (Read from the jar, held to the generated tables, and compared with a vanilla server entry by entry: `records_probe -k login_`, below.)
@@ -373,6 +393,17 @@ What an animal is one of and sounds like, what a block makes of a sulfur cube, p
   What it gives the cube's attributes goes the way of what is worn (`change_worn_modifiers`), under the bound that all have who give an entity any (`entity::Attributes::kMostWeight`): an archetype over it is a mistake, and so is the one with which an item comes to be. (Of `scale`: a client shows the cube so large, and to the server it is as large as ever, as with a stack that gives it.)
 - One of these whose file is wrong: an animal looks like the first of the jar's and sounds like the classic one; a song is over at once, a horn is silent; a chat type reads as a player's word does; an archetype is of no item; a dialog is none that anybody can name.
 - Chat types: the seven that code names are used, whatever a pack says of them; one that a pack adds nobody speaks by, in vanilla either.
+
+## Clocks, timelines, dimension types
+
+`world_clock/`, `timeline/`, `dimension_type/` (`read/timelines.cpp`): how time is counted, what goes by it, and what a dimension is. Read once, whole, with every field the codecs have; what the game makes of the attributes they and the biomes speak of is `time.md`, "The attributes of a place" (`Once::environment`).
+
+- **A timeline runs where a dimension's type names it**, by itself or by a tag (`#in_overworld`), by the tags of the start: a level's attributes are put together once. Its time markers are its clock's: `/time set` moves to them, one of a name a clock.
+- **A type may be replaced, and what it says is what holds**: its attributes and timelines, `infiniburn` (a set of its own is asked by its tag as that is now: `Game::burns_for_ever`), how dark a monster wants it (any `IntProvider`), its scale, its clock, how high a portal may be built, whether the dragon is fought - in the end alone; no other dimension has a dragon here.
+  **Not how high it is**: one of the three dimensions with another `min_y` or `height` is refused, and the server does not start, until W7 is there (`docs/data-packs-design.md`). A type that a pack adds has any height its codec takes; no dimension is of it yet (W5).
+- With a mistake in a type the server does not start (`of_the_world`); a clock or a timeline that is wrong is left out, does nothing, and is told to clients without its tracks and markers. A pack's marker that the jar's timeline has for the same clock, and that comes ahead of it by its file's name, makes the jar's the wrong one: no start, as in vanilla.
+- A client is told a timeline without the tracks that are the server's alone, and so a type's attributes (`isSyncable`).
+- Limits: 256 clocks; 4096 time markers; 1024 tracks that run in one dimension; 256 things that its timelines say by turns of what spawns.
 
 ## A reload, in its order
 
@@ -459,6 +490,7 @@ and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.
 What stands in a pack is somebody else's number, so each has an end. **All packs of one reading together** (`Allowance`, `allowance.hpp`): 512 MiB read, as it lies there and as it is unpacked; 256 MiB of memory kept of
 them; 2000 million steps of work, which are some twenty seconds of one processor. Five thousand functions of twenty lines with tags of thousands of entries are a fortieth of the steps, a fifteenth of the memory and next to nothing of the bytes.
 Of one kind: 4096 conditions of an animal's variants, all of which are asked as one spawns; 64 archetypes that one item is of, and 8192 bytes of attribute modifiers that they give together; 65 534 sounds with those of the registry, a written one's name of 256 bytes.
+Of a biome: 255 steps of features, and of all biomes together features enough for 64 MiB of sets; no more than 1024 of a mob come at a time, and a new chunk's herds have 4096 places tried in it, whatever its chance ("animals until a draw says no": of a chance of 0.9999999 vanilla tries ten million groups).
 Whoever writes a reader says to it what each thing costs *before* doing it, in every loop that a pack decides the length of, and stops where it is refused.
 
 **A pack that goes over one is refused**: the one that took the most of what ran out, and the log says what that was. A reload fails then, and all stays as it was; at the start the packs are read again without it - with
@@ -489,6 +521,7 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - A trade whose template makes no stack is not offered, and what one set draws has an end (`trading.md`, "Trades of packs").
 - What a pack's transformers ask of the blocks about them has an end, for all clicks of a game's tick together (`item-stacks.md`): behind it a click makes nothing of its block. Vanilla asks a `volume_match` in a `volume_match` in a `volume_match` 46 million million times.
 - A state of a pack's own `worldgen/block_state_provider/` cannot be named yet: the file that names it is wrong, and the log says why. The jar's eight can. Where vanilla ends in an exception - a `randomized_int` whose number the property has not, a `dual_noise` of a `slow_scale` so great that a place is no number any more - a click makes nothing; there whoever clicked is thrown out of the game.
+- A dimension of another height than the jar's keeps the server from starting ("Clocks, timelines, dimension types").
 - A registry's entries stand in another order: the jar's, then what packs add, by when the world first saw it; in vanilla all by their names. A player sees it in lists (an enchantment book, a painting, a trim of a pack stands last), a
   client in the packet; and where vanilla takes the first there is (`Registry.getAny`: a painting without a variant) it may be another.
 - One of the jar's own entries that a filter takes away is told to a client all the same ("Numbers").

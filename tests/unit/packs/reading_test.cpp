@@ -563,6 +563,50 @@ TEST_F(Packs, WhatTheJarHasOfItsOwnLiesWhereItsPackDoes) {
 
 // ---------------------------------------------------------------------------- the start
 
+// A world that is being made has the features that its packs ask for, of those there are here; any other the ones it was made
+// with, and the packs that hold them are on whatever the world says of them.
+TEST_F(Packs, AWorldHasTheFeaturesItWasMadeWith) {
+    put("asks/pack.mcmeta",
+        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},"
+        "\"features\":{\"enabled\":[\"trade_rebalance\"]}}");
+    Repository all = look();
+    const std::string flag = "minecraft:trade_rebalance";
+    configure(all, {{"vanilla", "trade_rebalance", "minecart_improvements"}, {}}, false, true);
+    EXPECT_EQ(all.selected, (Strings{"vanilla", "trade_rebalance", "file/asks"}));
+    EXPECT_EQ(all.features, Strings{flag});
+    const Config made = all.config();
+    configure(all, made, false);
+    EXPECT_EQ(all.config(), made);
+    // The pack alone, where nobody has the feature on: vanilla takes it for a world that is made.
+    configure(all, {{"vanilla"}, {"trade_rebalance"}}, false, true);
+    EXPECT_EQ(all.selected, (Strings{"vanilla", "file/asks"}));
+    EXPECT_EQ(all.features, Strings{flag});
+    // One that is made without has no way to it, and one that has it none away from it: it is held by the pack of a world, or
+    // else by the feature's own.
+    configure(all, {{"vanilla", "trade_rebalance", "file/asks"}, {}}, false);
+    EXPECT_EQ(all.selected, Strings{"vanilla"});
+    EXPECT_TRUE(all.features.empty());
+    configure(all,
+              {{"vanilla"}, {"file/asks", "trade_rebalance"}, {"minecraft:vanilla", flag, "minecraft:minecart_improvements"}},
+              false);
+    EXPECT_EQ(all.selected, (Strings{"vanilla", "trade_rebalance"}));
+    EXPECT_EQ(all.features, Strings{flag});
+    configure(all, {{"vanilla"}, {}, {flag}}, true);  // --safeMode
+    EXPECT_EQ(all.selected, (Strings{"vanilla", "trade_rebalance"}));
+
+    EXPECT_FALSE(only_own(all.those(all.selected)));
+    const Resources files(all.those(all.selected));
+    EXPECT_TRUE(files.touched("villager_trade"));
+    EXPECT_FALSE(files.touched("recipe"));
+    std::string text, why;
+    const auto stack = files.stack("minecraft", "tags/villager_trade/armorer/level_3.json");
+    ASSERT_EQ(stack.size(), 2u);
+    ASSERT_TRUE(files.read(stack.back(), text, why)) << why;
+    EXPECT_EQ(text,
+              "{\"replace\":true,\"values\":[\"minecraft:armorer/3/lava_bucket_emerald\",\"minecraft:armorer/3/emerald_shield\","
+              "\"minecraft:armorer/3/emerald_bell\"]}");
+}
+
 // Which are on is known before the world is opened: from its world.json, from the level.dat of one that is vanilla's, or, where
 // there is no world, from the settings - and what they hold is there then.
 TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
@@ -846,7 +890,7 @@ TEST_F(Packs, ALibraryIsWhatItIsWhenItIsInForce) {
     configure(*all, {}, false);
     std::shared_ptr<const Library> first = read({"file/a"});
     const std::weak_ptr<const Library> old = first;
-    Desk desk({all, nullptr, std::move(first), place, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, std::move(first), place, false, 2, nullptr}, all->config());
     put("b/pack.mcmeta", kMeta);
     put("b/data/x/function/f.mcfunction", "say b");
     desk.ask(2, PackRequest::kReload, 7);
@@ -900,7 +944,7 @@ TEST_F(Packs, WhatIsInForceIsKeptThoughTheServerStops) {
     put("a/pack.mcmeta", kMeta);
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
     desk.ask(2, PackRequest::kDisable, 1, "file/a");
     desk.pass();
     ASSERT_EQ(desk.read(kOver).size(), 1u);
@@ -919,7 +963,7 @@ TEST_F(Packs, ALibraryThatCannotBePutInForceIsNone) {
     put("a/data/x/function/f.mcfunction", "say a");
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
     desk.ask(2, PackRequest::kDisable, 1, "file/a");
     desk.ask(kOver, PackRequest::kReload, 5);
     desk.pass();
@@ -959,7 +1003,7 @@ TEST_F(Packs, WhereOneCannotBeReadWhatThereWasStays) {
     put("a/data/x/function/f.mcfunction", "say a");
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
     put("a/data/x/predicate/p.json", "{");
     desk.ask(kOver, PackRequest::kReload, 1);
     desk.pass();
@@ -976,7 +1020,7 @@ TEST_F(Packs, WithoutAPackThereIsNothing) {
     put("a/data/x/function/f.mcfunction", "say a");
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
     desk.ask(kOver, PackRequest::kDisable, 1, "file/a");
     desk.pass();
     const auto got = desk.read(kOver);
@@ -1021,7 +1065,7 @@ TEST_F(Packs, NothingIsMadeInAWorldThatIsOnlyRead) {
     EXPECT_FALSE(fs::exists(place.folder));
     put("a/pack.mcmeta", kMeta);
     EXPECT_NE(look().pack("file/a"), nullptr);
-    Desk desk({nullptr, nullptr, nullptr, place, 2, nullptr});
+    Desk desk({nullptr, nullptr, nullptr, place, false, 2, nullptr});
     desk.ask(2, PackRequest::kCreate, 1, "mine");
     desk.pass();
     const auto got = desk.read(2);
@@ -1032,7 +1076,7 @@ TEST_F(Packs, NothingIsMadeInAWorldThatIsOnlyRead) {
 
 TEST_F(Packs, LookingAndMakingOne) {
     look();  // (which makes the folder they lie in, as the start of a server does)
-    Desk desk({nullptr, nullptr, nullptr, place, 2, nullptr});
+    Desk desk({nullptr, nullptr, nullptr, place, false, 2, nullptr});
     desk.ask(2, PackRequest::kCreate, 1, "mine");
     desk.pass();
     auto got = desk.read(2);
@@ -1060,7 +1104,7 @@ TEST_F(Packs, WhoeverWaitsIsToldBehindWhatWasAskedBefore) {
     put("a/pack.mcmeta", kMeta);
     auto all = std::make_shared<Repository>(look());
     configure(*all, {}, false);
-    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    Desk desk({all, nullptr, read({"file/a"}), place, false, 2, nullptr}, all->config());
     desk.ask(2, PackRequest::kReload, 1);
     desk.ask(3, PackRequest::kWait, 1);
     desk.ask(3, PackRequest::kLook, 2);
@@ -1092,7 +1136,7 @@ TEST_F(Packs, AStopWaitsForNoReading) {
         lines_read = 0;
         auto all = std::make_shared<Repository>(look());
         configure(*all, {}, false);
-        Desk desk({all, nullptr, std::make_shared<const Library>(), place, 2,
+        Desk desk({all, nullptr, std::make_shared<const Library>(), place, false, 2,
                    [](cmd::Registry& r) {
                        r.add("say <message:message>", cmd::kGamemasters, [](cmd::Invocation&) { return 1; });
                        lines_read = 1;

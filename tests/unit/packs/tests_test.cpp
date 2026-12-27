@@ -105,7 +105,7 @@ TEST_F(PackTests, EveryKindOfEnvironmentIsRead) {
     using Rules = std::vector<std::pair<u32, i32>>;
     EXPECT_EQ(e->rules, (Rules{{rule("random_tick_speed"), 100}, {rule("mob_griefing"), 0}}));
     ASSERT_TRUE(e = environment("{\"type\":\"timeline_attributes\",\"timelines\":[\"day\",\"minecraft:moon\"]}"));
-    EXPECT_EQ(e->timelines, 0b101u);
+    EXPECT_EQ(e->timelines, (std::vector<u32>{proto::reg::timeline::kDay, proto::reg::timeline::kMoon}));
     ASSERT_TRUE(e = environment("{\"type\":\"weather\",\"weather\":\"thunder\"}"));
     EXPECT_EQ(e->weather, TestEnvironment::kThunder);
     // One that names another, whose file comes behind it, and has one of its own.

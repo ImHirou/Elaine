@@ -139,9 +139,13 @@ bool ClassCode<Piglin>::holds_loved(const Game& g, u32 who) {
 bool ClassCode<Piglin>::off_hand_free(const Game& g, u32 row) { return !loved(g.equipment(row, eq::kOffhand)); }
 
 // AbstractPiglin.isConverting: "!isImmuneToZombification() && !isNoAi() && level().environmentAttributes().getValue(
-// EnvironmentAttributes.PIGLINS_ZOMBIFY, position())" - which is its dimension's alone (Game::hoglin_converting).
+// EnvironmentAttributes.PIGLINS_ZOMBIFY, position())" - which is its dimension's alone, but where a pack says otherwise
+// (Game::hoglin_converting).
 bool ClassCode<Piglin>::converting(const Game& g, u32 row) {
-    return g.dim_type_.piglins_zombify && !g.no_ai(row) && !g.ents_.shown(row, ed::abstract_piglin::kImmuneToZombification);
+    if (UNLIKELY(g.places_ != nullptr) ? !g.says(of_place::kGameplayPiglinsZombify, block_position(g.ents_, row))
+                                       : !g.dim_type_.piglins_zombify)
+        return false;
+    return !g.no_ai(row) && !g.ents_.shown(row, ed::abstract_piglin::kImmuneToZombification);
 }
 
 // hoglinsOutnumberPiglins: the grown ones it sees of both, and itself.

@@ -1,0 +1,17 @@
+{
+  "clock": "probe_timelines:mine",
+  "tracks": {
+    "gameplay/fast_lava": {
+      "keyframes": [
+        {
+          "ticks": 10,
+          "value": false
+        },
+        {
+          "ticks": 300,
+          "value": true
+        }
+      ]
+    }
+  }
+}

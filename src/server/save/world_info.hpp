@@ -107,6 +107,7 @@ struct WorldKept {
     world::BorderSettings borders[kDimensionCount];  // WorldBorder: a dimension's own
     packs::Config packs;                             // DataPackConfig: which data packs are on
     packs::KeptNumbers numbers;                      // ...and which number each entry has that they ever added to a registry
+    std::string generation;                          // ...and what they said of world generation (packs/fingerprint.hpp)
     std::vector<ScheduledFunction> scheduled;        // TimerQueue: what `/schedule` has put off
     std::vector<i64> forced[kDimensionCount];        // TicketStorage, of TicketType.FORCED: ForcedChunks::all, a dimension's own
 
@@ -128,7 +129,7 @@ inline void keep_forced(std::vector<i64>& to, i64 x, i64 z) {
 struct WorldState final : Parcel {
     u32 dimension = 0;
     i64 game_time = 0;
-    Clock clocks[kClocks];
+    Clock clocks[kMostClocks];  // clock_count() of them
     Weather weather;
     TraderVisits trader;
     world::BorderSettings border;

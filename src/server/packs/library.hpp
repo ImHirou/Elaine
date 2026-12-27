@@ -103,6 +103,9 @@ struct Loot {
     // Which of the jar's loot tables are others with these: tables_changed_by (server/items/jar_loot.hpp), asked by whoever makes
     // this, when all above is in it. Empty: none is.
     std::vector<bool> tables_changed;
+    // ...and of which kinds of numbers that items name - what they burn for, brew with, are worth as compost - one is another
+    // (own_numbers_changed_by; item::OwnNumbers).
+    u8 own_numbers = 0;
 
     static const std::shared_ptr<const Loot>& none();  // no pack has any
 };

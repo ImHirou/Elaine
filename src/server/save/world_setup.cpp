@@ -157,7 +157,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             if (yyjson_is_int(t)) out.kept.other_time[d] = std::max<i64>(0, yyjson_get_sint(t));
         }
         yyjson_val* clocks = yyjson_obj_get(time, "clocks");
-        for (u32 i = 0; i < kClocks; ++i) {
+        for (u32 i = 0; i < clock_count(); ++i) {
             yyjson_val* c = yyjson_obj_getn(clocks, clock_name(i).data(), clock_name(i).size());
             if (!yyjson_is_obj(c)) continue;
             Clock read;
@@ -373,7 +373,7 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         yyjson_mut_obj_add(games, yyjson_mut_strncpy(doc, name.data(), name.size()), yyjson_mut_sint(doc, kept.game_time(d)));
     }
     yyjson_mut_val* clocks = yyjson_mut_obj_add_obj(doc, time, "clocks");
-    for (u32 i = 0; i < kClocks; ++i) {
+    for (u32 i = 0; i < clock_count(); ++i) {
         const Clock& c = now.clocks[i];
         yyjson_mut_val* clock = yyjson_mut_obj(doc);
         yyjson_mut_obj_add_sint(doc, clock, "total_ticks", c.total_ticks);
@@ -471,10 +471,15 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
             yyjson_mut_obj_add(registries, text_value(of.registry), registry);
         }
     }
+    if (!kept.generation.empty()) yyjson_mut_obj_add_val(doc, root, "generation", text_value(kept.generation));
     yyjson_mut_val* packs = yyjson_mut_obj_add_obj(doc, root, "data_packs");
     for (const auto& [key, ids] : {std::pair{"enabled", &kept.packs.enabled}, std::pair{"disabled", &kept.packs.disabled}}) {
         yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, key);
         for (const std::string& id : *ids) yyjson_mut_arr_append(list, text_value(id));
+    }
+    if (!kept.packs.features.empty()) {
+        yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, "features");
+        for (const std::string& flag : kept.packs.features) yyjson_mut_arr_append(list, text_value(flag));
     }
     if (!kept.scheduled.empty()) {
         yyjson_mut_val* events = yyjson_mut_obj_add_arr(doc, root, "scheduled_events");
@@ -609,7 +614,7 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
                  out.imported ? ", imported from vanilla" : "");
         if (!seeded) out.seed = random_seed();  // a world from before worlds had seeds: it has this one from now on
         // (A world of terrain from before such worlds had a spawn gets one when the game begins: Game::find_spawn.)
-        if ((seeded && !out.once.numbered) || !out.writes) return true;
+        if ((seeded && !out.once.numbered && !out.once.generation_is_new) || !out.writes) return true;
         return write_meta(meta, out, err);
     }
     // A world that is made here has the seed the settings name; one that vanilla made has its own.

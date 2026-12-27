@@ -870,7 +870,7 @@ void Hub::on_bar(u32 from, std::span<const u8> record) {
 void Hub::on_world(const WorldState& state) {
     if (state.dimension >= kDimensionCount) return;
     kept_.set_game_time(state.dimension, state.game_time);
-    for (u32 clock = 0; clock < kClocks; ++clock)
+    for (u32 clock = 0; clock < clock_count(); ++clock)
         if (clock_owner(clock, DimensionSet::of_owners(box_.there())) == state.dimension)
             kept_.time.clocks[clock] = state.clocks[clock];
     if (can_have_weather(state.dimension)) kept_.time.weather = state.weather;

@@ -64,7 +64,7 @@ TEST(Dimensions, AClockIsTheGamesWhoseDefaultItIs) {
     EXPECT_EQ(clock_owner(find_clock("minecraft:overworld")), 0u);
     EXPECT_EQ(clock_owner(find_clock("minecraft:the_end")), 2u);
     EXPECT_EQ(default_clock(kDimensions[1].type), ~0u);
-    for (u32 clock = 0; clock < kClocks; ++clock) EXPECT_NE(clock_owner(clock), 1u);
+    for (u32 clock = 0; clock < clock_count(); ++clock) EXPECT_NE(clock_owner(clock), 1u);
 }
 
 // ---------------------------------------------------------------------------- server::Shared

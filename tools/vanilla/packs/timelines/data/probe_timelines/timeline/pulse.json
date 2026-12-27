@@ -1,0 +1,261 @@
+{
+  "clock": "probe_timelines:mine",
+  "period_ticks": 200,
+  "time_markers": {
+    "probe_timelines:half": 100,
+    "noon": {
+      "ticks": 50,
+      "show_in_commands": true
+    },
+    "day": {
+      "ticks": 7
+    }
+  },
+  "tracks": {
+    "gameplay/monsters_burn": {
+      "modifier": "xor",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": true
+        },
+        {
+          "ticks": 100,
+          "value": false
+        }
+      ]
+    },
+    "gameplay/bees_stay_in_hive": {
+      "modifier": "nand",
+      "keyframes": [
+        {
+          "ticks": 20,
+          "value": true
+        },
+        {
+          "ticks": 120,
+          "value": false
+        }
+      ]
+    },
+    "gameplay/creaking_active": {
+      "modifier": "xnor",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": true
+        },
+        {
+          "ticks": 60,
+          "value": false
+        },
+        {
+          "ticks": 60,
+          "value": true
+        }
+      ]
+    },
+    "gameplay/can_start_raid": {
+      "modifier": "nor",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": true
+        },
+        {
+          "ticks": 100,
+          "value": false
+        }
+      ]
+    },
+    "gameplay/snow_golem_melts": {
+      "keyframes": [
+        {
+          "ticks": 30,
+          "value": true
+        },
+        {
+          "ticks": 130,
+          "value": false
+        }
+      ]
+    },
+    "gameplay/eyeblossom_open": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": "default"
+        },
+        {
+          "ticks": 50,
+          "value": true
+        },
+        {
+          "ticks": 100,
+          "value": false
+        }
+      ]
+    },
+    "gameplay/villager_activity": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": "work"
+        },
+        {
+          "ticks": 100,
+          "value": "rest"
+        }
+      ]
+    },
+    "gameplay/bed_rule": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": {
+            "can_sleep": "always",
+            "can_set_spawn": "never"
+          }
+        },
+        {
+          "ticks": 100,
+          "value": {
+            "can_sleep": "never",
+            "can_set_spawn": "when_dark",
+            "destroy_on_leave": true,
+            "error_message": "Not now"
+          }
+        }
+      ]
+    },
+    "gameplay/sky_light_level": {
+      "modifier": "alpha_blend",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": {
+            "value": 2,
+            "alpha": 0.25
+          }
+        },
+        {
+          "ticks": 100,
+          "value": 9
+        }
+      ]
+    },
+    "visual/star_brightness": {
+      "modifier": "subtract",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 0.125
+        },
+        {
+          "ticks": 100,
+          "value": -0.75
+        }
+      ]
+    },
+    "visual/sky_light_factor": {
+      "modifier": "minimum",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 0.75
+        },
+        {
+          "ticks": 100,
+          "value": 0.1
+        }
+      ]
+    },
+    "audio/music_volume": {
+      "modifier": "multiply",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": 0.5
+        },
+        {
+          "ticks": 100,
+          "value": 0.75
+        }
+      ]
+    },
+    "visual/moon_phase": {
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": "new_moon"
+        },
+        {
+          "ticks": 100,
+          "value": "first_quarter"
+        }
+      ]
+    },
+    "visual/fog_color": {
+      "modifier": "add",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": "#102030"
+        },
+        {
+          "ticks": 100,
+          "value": [
+            0.5,
+            0.25,
+            0
+          ]
+        }
+      ]
+    },
+    "visual/sky_color": {
+      "modifier": "blend_to_gray",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": {
+            "brightness": 0.5,
+            "factor": 0.25
+          }
+        },
+        {
+          "ticks": 100,
+          "value": {
+            "brightness": 1,
+            "factor": 1
+          }
+        }
+      ]
+    },
+    "visual/cloud_color": {
+      "modifier": "alpha_blend",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": "#80ff0000"
+        },
+        {
+          "ticks": 100,
+          "value": "#ff00ff00"
+        }
+      ]
+    },
+    "visual/water_fog_color": {
+      "modifier": "subtract",
+      "keyframes": [
+        {
+          "ticks": 0,
+          "value": "#000010"
+        },
+        {
+          "ticks": 100,
+          "value": "#010101"
+        }
+      ]
+    }
+  }
+}

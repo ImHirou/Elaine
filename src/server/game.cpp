@@ -20,6 +20,7 @@
 #include "server/items/loot_level.hpp"
 #include "server/locator.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/packs/environment.hpp"
 #include "server/packs/packs.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
@@ -284,6 +285,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     access_ = shared.door().look()->access;
     ask_who_sees();
     rate_.set_rate(s.tick_rate);
+    environment_ = world.once.environment;
+    if (UNLIKELY(environment_ && environment_->beyond_the_rows)) surroundings();
     world_.set_moving_shapes(&Game::moving_shape_of, this);  // (what a piston is moving, a shulker box's lid)
     world_.random_ticks_go_further(s.simulation_distance > s.view_distance);
     default_mode_ = s.gamemode;
@@ -314,7 +317,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     // Each game counts its own ticks; all begin where the world was saved (a dimension that has
     // none of its own yet: at the overworld's).
     time_ = static_cast<u64>(world.kept.game_time(dimension));
-    for (u32 i = 0; i < kClocks; ++i) clocks_[i] = world.kept.time.clocks[i];
+    for (u32 i = 0; i < clock_count(); ++i) clocks_[i] = world.kept.time.clocks[i];
     // ServerLevel.prepareWeather: a world that was left in the rain begins in all of it - where
     // there is weather.
     weather_ = world.kept.time.weather;
@@ -333,7 +336,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     load_raids();  // (before any chunk is: a raider's tag names the raid it is of)
     // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
     // it: over the void there is no arena, and nothing to win (docs/conventions/end.md).
-    if (dimension == kEndDimension && world.nether_and_end) begin_fight();
+    if (dimension == kEndDimension && world.nether_and_end && dim_type_.dragon_fight) begin_fight();
     load_bars(world.kept.bars);
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
@@ -1733,7 +1736,7 @@ void Game::respawn(u32 pi) {
         if (in != dimension_) return send_on(in, Arrival::kRespawn);
         if (!respawn_chunks_ready(players_[pi].respawn.pos)) return wait_to_respawn(pi);
         // (PlayerList.respawn: "if (!missingRespawnBlock) copyRespawnPosition" - a place that is none is forgotten.)
-        placed = find_respawn_place(players_[pi].respawn, place, place_yaw, place_pitch);
+        placed = find_respawn_place(players_[pi].respawn, !players_[pi].respawn_whole, place, place_yaw, place_pitch);
         if (!placed) {
             missing_respawn_block = true;
             players_[pi].respawn = {};
@@ -1912,6 +1915,13 @@ void Game::respawn(u32 pi) {
     // restartClientLoadTimerAfterRespawn: it waits no more, and nothing hurts it until its client has its level.
     p.dead = false;
     p.loaded_at_tick = tick_ + kClientLoadTimeoutTicks;
+    // "if (!keepAllPlayerData && respawnConfig != null)": the block of its own place is an anchor, and its client hears that it
+    // is used.
+    if (const Player::Respawn& r = p.respawn;
+        !whole && r.set && r.dimension == dimension_ &&
+        world::block_info_of(world_.block(r.pos.x, r.pos.y, r.pos.z)).kind == proto::gen::block_kind::kRespawnAnchor)
+        send(pi, cb::Sound{proto::gen::sound::kBlockRespawnAnchorDeplete, cb::Sound::kSourceBlocks, static_cast<double>(r.pos.x),
+                           static_cast<double>(r.pos.y), static_cast<double>(r.pos.z), 1.0f, 1.0f, random()});
     // handleClientCommand, behind it, of one whose credits are over: "CHANGED_DIMENSION.trigger(player, Level.END,
     // Level.OVERWORLD)" - whatever dimension it stands in now.
     if (whole) Criteria::changed_dimension(*this, pi, kEndDimension, kOverworldDimension);
@@ -2358,18 +2368,19 @@ void Game::hear_setting(std::span<const u8> record) {
     if (h.from < sets_heard_.size()) ++sets_heard_[h.from];
     // (Every change of a clock is counted, this game's own too: what its owner says of it later is
     // weighed by how many it had heard - ClockSync.)
-    if (h.setting == Setting::kClock && h.key_lo < kClocks) ++clock_changes_[h.key_lo];
+    if (h.setting == Setting::kClock && h.key_lo < clock_count()) ++clock_changes_[h.key_lo];
     if (!unheard_.heard(h.setting, h.key_hi, h.key_lo, h.from == owner_)) return;
     const std::span<const u8> value = record.subspan(sizeof h);
     switch (h.setting) {
         case Setting::kClock: {  // ServerClockManager.modifyClock, in another game: everyone is told of the clock
             ClockWord word;
-            if (value.size() != sizeof word || h.key_lo >= kClocks) break;
+            if (value.size() != sizeof word || h.key_lo >= clock_count()) break;
             std::memcpy(&word, value.data(), sizeof word);
             const u32 clock = static_cast<u32>(h.key_lo);
             clocks_[clock] = {word.total_ticks, word.partial_tick, word.rate, word.paused != 0};
             const cb::SetTime::Clock one = clock_state(clock);
             broadcast(cb::SetTime{static_cast<i64>(time_), {&one, 1}});
+            attributes_changed();
             update_sky_brightness();
             break;
         }

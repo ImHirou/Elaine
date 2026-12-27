@@ -82,7 +82,7 @@ Furnace::Ticked Furnace::tick(SaysFuel says) {
                     // (0 and 1 for what has no COOKING_FUEL: a bucket waiting for a wet sponge).
                     const bool fast = item::fast_cooking(type);
                     i32 burns = 0;
-                    if (LIKELY(!fuel.has_patch() || !says.of) || !says.of(says.game, *this, burns, speed)) {
+                    if (!says.of || LIKELY(!says.of(says.game, *this, burns, speed))) {
                         burns = static_cast<i32>(item::fuel_ticks(fuel, fast));
                         speed = burns > 0 && fast ? proto::gen::kFastCookingSpeed : 1.0f;
                     }
