@@ -3699,7 +3699,6 @@ class Game {
     void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
-    static bool used_unheard(const ItemStack& stack);                // UseEffects.interactVibrations: no
     void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);

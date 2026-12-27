@@ -166,13 +166,9 @@ void Game::show_used(u32 row, u32 slot) {
     tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
 }
 
-// "has(USE_EFFECTS) && !get(USE_EFFECTS).interactVibrations()": of its item - no stack has the component of its own here
-// (item/codec.cpp reads none).
-bool Game::used_unheard(const ItemStack& stack) { return events::in(events::kUsedUnheard, stack.item()); }
-
 // ItemStack.causeUseVibration: "useEffects != null && useEffects.interactVibrations()" - a spear's is not heard.
 void Game::use_vibration(u32 row, const ItemStack& stack, u32 event) {
-    if (LIKELY(!listeners_.any()) || used_unheard(stack)) return;  // (nor air, which has no components)
+    if (LIKELY(!listeners_.any()) || !item::use_effects_of(stack).vibrates) return;  // (nor air, which has no components)
     game_event_of(event, row);
 }
 

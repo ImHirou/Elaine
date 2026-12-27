@@ -281,6 +281,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
             ("a stone that saves", "kStone", {"kDeathProtection": varint(1) + varint(2)}, {"kDeathProtection": {"death_effects": [{"type": "minecraft:clear_all_effects"}]}}),
             ("a stone that wood mends", "kStone", {"kRepairable": varint(0) + utf8("minecraft:planks")}, {"kRepairable": {"items": "#minecraft:planks"}}),
             ("a stone nobody sees", "kStone", {"kMobVisibility": varint(0) + utf8("minecraft:skeletons") + f32(0)}, {"kMobVisibility": {"targeting_entity_types": "#minecraft:skeletons", "visibility": mc.Float(0.0)}}),
+            ("a stone to use in silence", "kStone", {"kUseEffects": b"\x00\x00" + f32(0.2)}, {"kUseEffects": {"interact_vibrations": False}}),
             ("a stick that mines", "kStick", {
                 "kTool": varint(2) + varint(0) + utf8("minecraft:mineable/pickaxe") + b"\x01" + f32(8.0) + b"\x01\x01" + varint(2) + varint(1) + b"\x00\x01\x00" + f32(2.0) + varint(3) + b"\x00"},
              {"kTool": {"rules": [{"blocks": "#minecraft:mineable/pickaxe", "speed": mc.Float(8.0), "correct_for_drops": True},

@@ -1424,6 +1424,18 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.be32(std::bit_cast<u32>(seen));
             return kOk;
         }
+        case component::kUseEffects: {  // (UseEffects.DEFAULT)
+            bool sprint, heard;
+            float speed;
+            if (t.type != nbt::kCompound || !optional(t, "can_sprint", sprint, false, as_bool) ||
+                !optional(t, "interact_vibrations", heard, true, as_bool) ||
+                !optional(t, "speed_multiplier", speed, 0.2f, as_float))
+                return kBad;
+            out.u8v(sprint);
+            out.u8v(heard);
+            out.be32(std::bit_cast<u32>(speed));
+            return kOk;
+        }
         case component::kWeapon: {
             i32 wear;
             float seconds;
@@ -2049,6 +2061,13 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.begin_compound(name);
             holders_to(in, w, "targeting_entity_types", world::entity_type_name);
             w.put_float("visibility", in.f32());
+            w.end_compound();
+            break;
+        case component::kUseEffects:
+            w.begin_compound(name);
+            if (in.u8v()) w.put_byte("can_sprint", 1);
+            if (!in.u8v()) w.put_byte("interact_vibrations", 0);
+            put_unless(w, "speed_multiplier", in.f32(), 0.2f);
             w.end_compound();
             break;
         case component::kWeapon:

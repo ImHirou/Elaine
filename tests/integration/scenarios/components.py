@@ -538,3 +538,26 @@ def components_a_hat_hides_from_zombies(srv: Server):
         return up
     assert not comes("armor.head", "zombie")
     assert comes("armor.head", "skeleton") and comes("weapon.mainhand", "zombie")
+
+
+@test()
+def components_a_quiet_apple(srv: Server):
+    """`use_effects` of a stack's own: who begins to eat an apple is heard by what listens - not with one that says it is quiet, nor with one that
+    has no such component; a spear that says nothing is quiet, and one that says so is not."""
+    a, put, hit, hold, told = ears_start(srv)
+    run_command(a, "gamemode survival @s")
+    EVENT = "ItemInteractStart"
+
+    def heard(what: str) -> bool:
+        a.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        run_command(a, f"item replace entity @s hotbar.0 with {what}")
+        a.send("set_carried_item", struct.pack(">h", 0))
+        settle(a)
+        told()
+        hit.seq += 1
+        use(a, hit.seq, 0.0, -90.0)
+        step_game(a, 2)
+        return EVENT in [event[0] for event in told()]
+    apple = "apple[food={nutrition:1,saturation:1,can_always_eat:true}%s]"
+    assert heard(apple % "") and not heard(apple % ",use_effects={interact_vibrations:false}") and not heard(apple % ",!use_effects")
+    assert not heard("iron_spear") and heard("iron_spear[use_effects={}]")

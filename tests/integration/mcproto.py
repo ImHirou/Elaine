@@ -2634,6 +2634,7 @@ COMPONENT_READERS = {
     "kDeathProtection": _consume_effects,
     "kRepairable": _holder_set,
     "kMobVisibility": lambda r: (_holder_set(r), r.f32()),
+    "kUseEffects": lambda r: (r.bool(), r.bool(), r.f32()),             # whether its user sprints, is heard, and how fast it goes
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

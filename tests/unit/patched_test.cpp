@@ -1058,4 +1058,33 @@ TEST(PatchedVisibility, WhoSeesItsWearerFromHowFar) {
     EXPECT_EQ(item::seen_over(ItemStack(it::kCarvedPumpkin, 1), eq::kHead, type::kEnderman), 1.0);
 }
 
+// ---------------------------------------------------------------------------- use_effects
+
+TEST(PatchedUse, IsHeardOrNot) {
+    const Bytes loud = Bytes{1, 1} + f32(1.0f), quiet = Bytes{0, 0} + f32(0.0f);
+    for (const Bytes& b : {loud, quiet}) expect_kept(comp::kUseEffects, b, b);
+    for (const float wrong : {-0.1f, 1.1f, kNaN})
+        EXPECT_EQ(kept(comp::kUseEffects, Bytes{0, 1} + f32(wrong)).verdict, Verdict::kMalformed) << wrong;
+    EXPECT_EQ(kept(comp::kUseEffects, {0, 1}).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kUseEffects, "{}"), "{}");
+    EXPECT_EQ(through(comp::kUseEffects, "{can_sprint:0b,interact_vibrations:1b,speed_multiplier:0.2f}"), "{}");
+    EXPECT_EQ(through(comp::kUseEffects, "{can_sprint:1b,interact_vibrations:0b,speed_multiplier:1}"),
+              "{can_sprint:1b,interact_vibrations:0b,speed_multiplier:1.0f}");
+    for (const char* wrong : {"{speed_multiplier:2}", "{can_sprint:x}", "1"})
+        EXPECT_EQ(through(comp::kUseEffects, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kUseEffects, "{interact_vibrations:0b}"), 0xae658404u);
+
+    const auto of = [](const ItemStack& s) {
+        const item::UseEffects u = item::use_effects_of(s);
+        return std::pair(u.is, u.vibrates);
+    };
+    EXPECT_EQ(of(ItemStack(it::kApple, 1)), std::pair(true, true));
+    EXPECT_EQ(of(ItemStack(it::kIronSpear, 1)), std::pair(true, false));
+    EXPECT_EQ(of(ItemStack()), std::pair(false, false));
+    EXPECT_EQ(of(stack("{id:apple,components:{use_effects:{interact_vibrations:0b}}}")), std::pair(true, false));
+    EXPECT_EQ(of(stack("{id:iron_spear,components:{use_effects:{}}}")), std::pair(true, true));
+    EXPECT_EQ(of(stack("{id:iron_spear,components:{damage:1}}")), std::pair(true, false));
+    EXPECT_EQ(of(stack("{id:apple,components:{\"!use_effects\":{}}}")), std::pair(false, false));
+}
+
 }  // namespace

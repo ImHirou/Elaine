@@ -18,5 +18,11 @@ bool uses_itself(const ItemStack& stack);
 // as it takes to consume it, an hour of what blocks and what is held out, and nought of anything else - whose use is over as it
 // is done (ItemStack.use: "isInstantlyUsed").
 i32 use_duration(const ItemStack& stack);
+// USE_EFFECTS, of what the server asks: whether there is one, and whether a use is heard by what listens (interactVibrations).
+// (Who sprints while he uses something, and how fast he goes, is his client's.)
+struct UseEffects {
+    bool is = false, vibrates = false;
+};
+UseEffects use_effects_of(const ItemStack& stack);
 
 }  // namespace item

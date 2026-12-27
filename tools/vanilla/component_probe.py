@@ -645,6 +645,10 @@ def acting_cases() -> list[tuple]:
     add("mob visibility: a tag", "kMobVisibility", varint(0) + utf8("minecraft:skeletons") + f32(10.0))
     add("mob visibility: too far", "kMobVisibility", varint(1) + f32(11.0))
     add("mob visibility: a type there is not", "kMobVisibility", varint(2) + varint(4000) + f32(1.0))
+    # ---- use_effects: a sprint, whether it is heard, a speed
+    add("use effects", "kUseEffects", b"\x01\x00" + f32(1.0))
+    add("use effects: what a stick says anyway", "kUseEffects", b"\x00\x01" + f32(0.2))
+    add("use effects: too fast", "kUseEffects", b"\x00\x01" + f32(1.5))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

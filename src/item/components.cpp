@@ -704,6 +704,13 @@ Verdict t_mob_visibility(Reader& in, Out& out) {
     return t_float_range(in, out, 0.0f, 10.0f);
 }
 
+// UseEffects.STREAM_CODEC: whether who uses it can sprint, whether that is heard, and how fast he goes (P floatRange(0, 1)).
+Verdict t_use_effects(Reader& in, Out& out) {
+    t_bool(in, out);
+    t_bool(in, out);
+    return t_float_range(in, out, 0.0f, 1.0f);
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1171,6 +1178,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kDeathProtection: return t_consume_effects(in, out);  // DeathProtection.STREAM_CODEC
         case component::kRepairable: return t_holder_set(in, out, "minecraft:item", proto::gen::item::kCount);
         case component::kMobVisibility: return t_mob_visibility(in, out);
+        case component::kUseEffects: return t_use_effects(in, out);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);
