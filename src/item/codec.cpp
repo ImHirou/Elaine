@@ -41,6 +41,10 @@ constexpr std::string_view kFireworkShapes[] = {"small_ball", "large_ball", "sta
 // The value in the wire form, as it is put together from a tag.
 struct Out {
     base::ByteBuf& b;
+    // What cannot be read takes nothing else with it, at any depth (DataResult's partial value, which a saved tag is read with:
+    // TagValueInput.read): an element is not in its list, an entry not in its map, and a field that a record may do without is
+    // not there. Else the whole is wrong.
+    bool partial = false;
     void u8v(u8 v) {
         *b.reserve(1) = v;
         ++b.len;
@@ -99,6 +103,17 @@ bool as_entry(Tag t, Names names, u32& id) {
     id = static_cast<u32>(it - names.begin());
     return true;
 }
+// ...and of one that data packs add to: what can be had - or, in what is kept, what something may carry
+// (proto/registries.hpp): a mob's sword does not lose the enchantment in whose file there is a mistake today.
+bool as_entry(std::string_view name, u32 registry, const Out& out, u32& id) {
+    const reg::Registry& r = reg::registries[registry];
+    id = out.partial ? reg::find_carried(r, name) : reg::find(r, name);
+    return id != reg::kGone;
+}
+bool as_entry(Tag t, u32 registry, const Out& out, u32& id) {
+    std::string name;
+    return as_identifier(t, name) && as_entry(name, registry, out, id);
+}
 // StringRepresentable.fromEnum: the name, exactly.
 bool as_enum(Tag t, Names names, u32& id) {
     std::string name;
@@ -115,6 +130,27 @@ bool optional(Tag record, std::string_view key, T& v, T fallback, Read read) {
     v = fallback;
     const Tag field = record.get(key);
     return !field || read(field, v);
+}
+
+// What a list holds - ListCodec, and BaseMapCodec of a map's entries -, behind how many there are and `ahead` more: `one` puts
+// one of them into the Out it is handed.
+template <class Tags, class One>
+Verdict all_of(Tags&& tags, Out& out, One&& one, u32 ahead = 0) {
+    base::ByteBuf read;
+    Out to{read, out.partial};
+    u32 n = 0;
+    for (const Tag t : tags) {
+        const u32 at = read.len;
+        if (const Verdict v = one(t, to); v == kOk)
+            ++n;
+        else if (v == kBad && out.partial)
+            read.len = at;
+        else
+            return v;
+    }
+    out.varint(n + ahead);
+    out.bytes({read.data, read.len});
+    return kOk;
 }
 
 // ComponentSerialization.CODEC over a tag: the tag vanilla writes for it.
@@ -193,24 +229,24 @@ void put_ints(nbt::Writer& w, std::string_view name, std::span<const i32> v) {
 // ---------------------------------------------------------------------------- one entry of a registry, one constant of an enum
 
 // The components that are a Holder by name (RegistryCodecs.holder(registry): the entry's name
-// in a tag, its id in a packet).
-Names registry_names(u32 type) {
+// in a tag, its id in a packet), of a registry that data packs add to: which. (A villager's type is of none.)
+constexpr u32 kNoRegistry = ~0u;
+u32 registry_of(u32 type) {
     switch (type) {
-        case component::kVillagerVariant: return sreg::kVillagerTypeNames;
-        case component::kWolfVariant: return reg::wolf_variant::names();
-        case component::kWolfSoundVariant: return reg::wolf_sound_variant::names();
-        case component::kPigVariant: return reg::pig_variant::names();
-        case component::kPigSoundVariant: return reg::pig_sound_variant::names();
-        case component::kCowVariant: return reg::cow_variant::names();
-        case component::kCowSoundVariant: return reg::cow_sound_variant::names();
-        case component::kChickenVariant: return reg::chicken_variant::names();
-        case component::kChickenSoundVariant: return reg::chicken_sound_variant::names();
-        case component::kZombieNautilusVariant: return reg::zombie_nautilus_variant::names();
-        case component::kFrogVariant: return reg::frog_variant::names();
-        case component::kCatVariant: return reg::cat_variant::names();
-        case component::kCatSoundVariant: return reg::cat_sound_variant::names();
-        case component::kProvidesPotteryPattern: return reg::decorated_pot_pattern::names();
-        default: return {};
+        case component::kWolfVariant: return reg::wolf_variant::kRegistry;
+        case component::kWolfSoundVariant: return reg::wolf_sound_variant::kRegistry;
+        case component::kPigVariant: return reg::pig_variant::kRegistry;
+        case component::kPigSoundVariant: return reg::pig_sound_variant::kRegistry;
+        case component::kCowVariant: return reg::cow_variant::kRegistry;
+        case component::kCowSoundVariant: return reg::cow_sound_variant::kRegistry;
+        case component::kChickenVariant: return reg::chicken_variant::kRegistry;
+        case component::kChickenSoundVariant: return reg::chicken_sound_variant::kRegistry;
+        case component::kZombieNautilusVariant: return reg::zombie_nautilus_variant::kRegistry;
+        case component::kFrogVariant: return reg::frog_variant::kRegistry;
+        case component::kCatVariant: return reg::cat_variant::kRegistry;
+        case component::kCatSoundVariant: return reg::cat_sound_variant::kRegistry;
+        case component::kProvidesPotteryPattern: return reg::decorated_pot_pattern::kRegistry;
+        default: return kNoRegistry;
     }
 }
 // ...and those that are an enum (StringRepresentable.fromEnum: its name in a tag, its own id in a packet).
@@ -237,7 +273,12 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name);
 // DataComponentPatch.CODEC into the form a patch has inside a component: counts, the values
 // behind their types without a length, the types that are taken away.
 Verdict patch_wire_from(Tag components, Out& out) {
-    if (components.type != nbt::kCompound) return kBad;
+    if (components.type != nbt::kCompound) {
+        if (!out.partial) return kBad;
+        out.varint(0);
+        out.varint(0);
+        return kOk;
+    }
     if (patch_depth == kMaxPatchDepth && components.size() != 0) return kNotRead;  // (as t_patch of components.cpp)
     const InPatch deeper;
     Patches::Slot slot[component::kCount] = {};
@@ -248,13 +289,18 @@ Verdict patch_wire_from(Tag components, Out& out) {
         const std::string key = nbt::to_utf8(e.name());
         const bool removed = key.starts_with('!');
         const u32 type = find_component(std::string_view(key).substr(removed));
-        if (type == kNoComponent || transient(type)) return kBad;
+        if (type == kNoComponent || transient(type)) {
+            if (out.partial) continue;
+            return kBad;
+        }
         if (removed) {
             slot[type] = {2, 0, 0};
             continue;
         }
         const u32 at = values.len;
-        if (const Verdict v = value_from_nbt(type, e, values); v != kOk) return v;
+        const Verdict v = value_from_nbt(type, e, values, out.partial);
+        if (v == kBad && out.partial) continue;
+        if (v != kOk) return v;
         slot[type] = {1, at, values.len - at};
     }
     u32 set = 0, gone = 0;
@@ -310,7 +356,11 @@ Verdict template_from(Tag t, Out& out) {
     if (t.type != nbt::kCompound || !as_identifier(t.get("id"), name)) return kBad;
     const u32 item = world::find_item(name);
     i32 count;
-    if (item == world::kNoId || item == 0 || !optional(t, "count", count, 1, as_int) || count < 1 || count > 99) return kBad;
+    if (item == world::kNoId || item == 0) return kBad;
+    if (!optional(t, "count", count, 1, as_int) || count < 1 || count > 99) {
+        if (!out.partial) return kBad;
+        count = 1;
+    }
     out.varint(item);
     out.varint(static_cast<u32>(count));
     if (const Tag components = t.get("components")) return patch_wire_from(components, out);
@@ -798,9 +848,9 @@ void explosion_to(Reader& in, nbt::Writer& w) {
 }
 
 Verdict from(u32 type, Tag t, Out& out) {
-    if (const Names names = registry_names(type); !names.empty()) {
+    if (const u32 registry = registry_of(type); registry != kNoRegistry || type == component::kVillagerVariant) {
         u32 id;
-        if (!as_entry(t, names, id)) return kBad;
+        if (registry != kNoRegistry ? !as_entry(t, registry, out, id) : !as_entry(t, sreg::kVillagerTypeNames, id)) return kBad;
         out.varint(id);
         return kOk;
     }
@@ -1031,21 +1081,18 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kEnchantments:
         case component::kStoredEnchantments: {  // a map of enchantment -> level
             if (t.type != nbt::kCompound) return kBad;
-            out.varint(t.size());
-            for (const Tag e : t.entries()) {
+            return all_of(t.entries(), out, [](Tag e, Out& to) {
                 proto::Identifier id;
                 const std::string key = nbt::to_utf8(e.name());
                 i32 level;
-                if (!proto::parse_identifier(key, id) || !as_int(e, level)) return kBad;
-                std::string full(id.ns);
-                full += ':';
-                full += id.path;
-                const u32 enchantment = reg::find(reg::registries[reg::enchantment::kRegistry], full);
-                if (enchantment == reg::kGone) return kBad;
-                out.varint(enchantment);
-                out.varint(static_cast<u32>(level));
-            }
-            return kOk;
+                u32 enchantment;
+                if (!proto::parse_identifier(key, id) || !as_int(e, level) || level < 1 || level > 255) return kBad;
+                const std::string full = std::string(id.ns).append(":").append(id.path);
+                if (!as_entry(full, reg::enchantment::kRegistry, to, enchantment)) return kBad;
+                to.varint(enchantment);
+                to.varint(static_cast<u32>(level));
+                return kOk;
+            });
         }
         case component::kTooltipDisplay: {
             if (t.type != nbt::kCompound) return kBad;
@@ -1127,27 +1174,26 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kPaintingVariant: {  // a Holder: the entry's name - or the entry itself, which is not read
             if (t.type == nbt::kCompound) return kNotRead;
             u32 id;
-            const Names names = type == component::kInstrument        ? Names(reg::instrument::names())
-                                : type == component::kJukeboxPlayable ? Names(reg::jukebox_song::names())
-                                                                      : Names(reg::painting_variant::names());
-            if (!as_entry(t, names, id)) return kBad;
+            const u32 registry = type == component::kInstrument        ? reg::instrument::kRegistry
+                                 : type == component::kJukeboxPlayable ? reg::jukebox_song::kRegistry
+                                                                       : reg::painting_variant::kRegistry;
+            if (!as_entry(t, registry, out, id)) return kBad;
             out.varint(id + 1);
             return kOk;
         }
         case component::kBannerPatterns: {
             if (!t.collection()) return kBad;
-            out.varint(t.size());
-            for (const Tag layer : t.elements()) {
+            return all_of(t.elements(), out, [](Tag layer, Out& to) {
                 if (layer.type != nbt::kCompound) return kBad;
                 const Tag pattern = layer.get("pattern");
                 if (pattern.type == nbt::kCompound) return kNotRead;
                 u32 id, colour;
-                if (!as_entry(pattern, reg::banner_pattern::names(), id) || !as_enum(layer.get("color"), kDyes, colour))
+                if (!as_entry(pattern, reg::banner_pattern::kRegistry, to, id) || !as_enum(layer.get("color"), kDyes, colour))
                     return kBad;
-                out.varint(id + 1);
-                out.varint(colour);
-            }
-            return kOk;
+                to.varint(id + 1);
+                to.varint(colour);
+                return kOk;
+            });
         }
         case component::kBlockState: {  // a map of property -> value, both strings
             if (t.type != nbt::kCompound) return kBad;
@@ -1162,17 +1208,20 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         // ---- stacks in stacks
         case component::kContainer: {  // a list of {slot, item}, at most 256, slots 0..255
-            if (!t.collection() || t.size() > 256) return kBad;
+            if (!t.collection() || (t.size() > 256 && !out.partial)) return kBad;
             std::pair<u32, u32> at[256] = {};  // where a slot's template is, and how long
             base::ByteBuf templates;
-            Out to_templates{templates};
-            u32 slots = 0;
+            Out to_templates{templates, out.partial};
+            u32 slots = 0, read = 0;
             for (const Tag e : t.elements()) {
-                i32 slot;
-                if (e.type != nbt::kCompound || !as_int(e.get("slot"), slot) || slot < 0 || slot > 255 || !e.get("item"))
-                    return kBad;
+                i32 slot = 0;
+                const bool one =
+                    e.type == nbt::kCompound && as_int(e.get("slot"), slot) && slot >= 0 && slot <= 255 && e.get("item");
                 const u32 start = templates.len;
-                if (const Verdict v = template_from(e.get("item"), to_templates); v != kOk) return v;
+                const Verdict v = one ? template_from(e.get("item"), to_templates) : kBad;
+                if (v == kBad && out.partial) continue;
+                if (v != kOk) return v;
+                if (++read > 256) break;  // (ListCodec: of a list that is too long the first that there may be)
                 at[slot] = {start, templates.len - start};
                 slots = std::max(slots, static_cast<u32>(slot) + 1);
             }
@@ -1186,19 +1235,19 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kBundleContents:
         case component::kChargedProjectiles: {  // a list of templates (charged: at most 1024)
             if (!t.collection() || (type == component::kChargedProjectiles && t.size() > 1024)) return kBad;
-            out.varint(t.size());
-            for (const Tag e : t.elements())
-                if (const Verdict v = template_from(e, out); v != kOk) return v;
-            return kOk;
+            return all_of(t.elements(), out, [](Tag e, Out& to) { return template_from(e, to); });
         }
         case component::kSulfurCubeContent: return template_from(t, out);
         case component::kPotDecorations: {  // back, left, right, front: each a template, or left out
             if (t.type != nbt::kCompound) return kBad;
             for (const std::string_view side : {"back", "left", "right", "front"}) {
                 const Tag item = t.get(side);
+                const u32 at = out.b.len;
                 out.u8v(static_cast<bool>(item));
                 if (!item) continue;
-                if (const Verdict v = template_from(item, out); v != kOk) return v;
+                const Verdict v = template_from(item, out);
+                if (v != kOk && (v != kBad || !out.partial)) return v;
+                if (v != kOk) out.b.len = at, out.u8v(0);
             }
             return kOk;
         }
@@ -1258,7 +1307,8 @@ Verdict from(u32 type, Tag t, Out& out) {
             const Tag material = t.get("material"), pattern = t.get("pattern");
             if (material.type == nbt::kCompound || pattern.type == nbt::kCompound) return kNotRead;
             u32 m, p;
-            if (!as_entry(material, reg::trim_material::names(), m) || !as_entry(pattern, reg::trim_pattern::names(), p))
+            if (!as_entry(material, reg::trim_material::kRegistry, out, m) ||
+                !as_entry(pattern, reg::trim_pattern::kRegistry, out, p))
                 return kBad;
             out.varint(m + 1);
             out.varint(p + 1);
@@ -1267,7 +1317,7 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kProvidesTrimMaterial: {
             if (t.type == nbt::kCompound) return kNotRead;
             u32 id;
-            if (!as_entry(t, reg::trim_material::names(), id)) return kBad;
+            if (!as_entry(t, reg::trim_material::kRegistry, out, id)) return kBad;
             out.varint(id + 1);
             return kOk;
         }
@@ -1281,20 +1331,18 @@ Verdict from(u32 type, Tag t, Out& out) {
                 out.str(std::string(id.ns).append(":").append(id.path));  // (that the tag exists: check_value)
                 return kOk;
             }
-            u32 id;
-            if (t.type == nbt::kString) {
-                if (!as_entry(t, reg::banner_pattern::names(), id)) return kBad;
-                out.varint(2);
-                out.varint(id);
+            const auto one = [](Tag e, Out& to) {
+                u32 id;
+                if (!as_entry(e, reg::banner_pattern::kRegistry, to, id)) return kBad;
+                to.varint(id);
                 return kOk;
+            };
+            if (t.type == nbt::kString) {
+                out.varint(2);
+                return one(t, out);
             }
             if (!t.collection()) return kBad;
-            out.varint(t.size() + 1);
-            for (const Tag e : t.elements()) {
-                if (!as_entry(e, reg::banner_pattern::names(), id)) return kBad;
-                out.varint(id);
-            }
-            return kOk;
+            return all_of(t.elements(), out, one, 1);
         }
         case component::kLodestoneTracker: {  // target: {dimension, pos} or left out; tracked: true if left out
             if (t.type != nbt::kCompound) return kBad;
@@ -1358,8 +1406,9 @@ Verdict from(u32 type, Tag t, Out& out) {
 }
 
 void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
-    if (const Names names = registry_names(type); !names.empty()) {
-        w.put_string(name, names[in.varint()]);
+    if (const u32 registry = registry_of(type); registry != kNoRegistry || type == component::kVillagerVariant) {
+        const u32 id = in.varint();
+        w.put_string(name, registry != kNoRegistry ? reg::registries[registry].names[id] : sreg::kVillagerTypeNames[id]);
         return;
     }
     if (const std::span<const variant::Named> values = enum_values(type); !values.empty()) {
@@ -1801,10 +1850,10 @@ bool has_codec(u32 type) {
     return type < component::kCount && known[type];
 }
 
-Verdict value_from_nbt(u32 type, Tag value, base::ByteBuf& out) {
+Verdict value_from_nbt(u32 type, Tag value, base::ByteBuf& out, bool partial) {
     if (!value) return kBad;
     base::ByteBuf raw;
-    Out to_raw{raw};
+    Out to_raw{raw, partial};
     if (const Verdict v = from(type, value, to_raw); v != kOk) return v;
     return check_value(type, {raw.data, raw.len}, out, Known::kTexts);
 }
@@ -2067,7 +2116,7 @@ Verdict patch_from_nbt(Tag components, PatchId& out, bool partial) {
             continue;
         }
         value.clear();
-        const Verdict v = value_from_nbt(type, e, value);
+        const Verdict v = value_from_nbt(type, e, value, partial);
         if (v == kBad && partial) continue;
         if (v == kBad) return v;
         if (v == kNotRead) verdict = v;

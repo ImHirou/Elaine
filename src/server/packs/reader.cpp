@@ -35,11 +35,12 @@ std::shared_ptr<const Library> read_library(const Resources* all, const Compilat
     broken = 0;
     auto out = std::make_shared<Library>();
     out->version = version;
+    out->tags = last ? last->tags : tags_as_they_are();  // (the registries are as they were when the server started)
     if (all) {
         warn_of_unread(*all, When::kReload);
         const Numbers numbers;
         Problems problems(*all);
-        read_kinds(Reading{*all, numbers, problems, lines, last}, *out);
+        read_kinds(Reading{*all, numbers, problems, lines, last, out->tags.get()}, *out);
         if (all->may().over()) return nullptr;
         broken = static_cast<u32>(problems.all().size());
         say(*out, base::now_ns() - began);

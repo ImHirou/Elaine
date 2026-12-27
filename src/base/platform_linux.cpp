@@ -73,6 +73,15 @@ bool lock_file(File f, bool shared) {
 }
 
 bool replace_file(const char* from, const char* to) { return std::rename(from, to) == 0; }
+bool sync_folder(const char* path) {
+    const int fd = ::open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool ok = ::fsync(fd) == 0 || errno == EINVAL;  // (a file system that knows of no such thing)
+    const int why = errno;
+    ::close(fd);
+    errno = why;
+    return ok;
+}
 
 void remove_file(const char* path) { ::unlink(path); }
 

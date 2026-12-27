@@ -960,7 +960,7 @@ bool predicate_matches(nbt::Tag lock, const ItemStack& held) {
                 held.empty() || type == item::kNoComponent ? item::Patches::Found{} : item::effective(held, type);
             if (has.state != item::Patches::State::kSet) return false;
             expected.clear();
-            if (item::value_from_nbt(type, e, expected) != item::Verdict::kOk || has.value.size() != expected.len ||
+            if (item::value_from_nbt(type, e, expected, true) != item::Verdict::kOk || has.value.size() != expected.len ||
                 std::memcmp(has.value.data(), expected.data, expected.len) != 0)
                 return false;
         }

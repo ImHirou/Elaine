@@ -59,6 +59,9 @@ class Resources {
 
     // Where that is over, and not because the server stops: whose it is, the pack that is refused (may().why() says what for).
     const Pack& refused() const { return packs_[may_.whose()]; }
+    // The packs of which something could not be looked at - an archive that is none, a folder that nobody may read -, as the log
+    // says: what of them is here is not all they hold.
+    std::vector<Pack> in_part() const;
 
     // FileToIdConverter(folder, ending).listMatchingResourceStacks: fn(id, stack) of every identifier that has a file there, at
     // any depth - "x:foo/bar" of data/x/<folder>/foo/bar<ending> -, in the order of the files' own identifiers
@@ -68,6 +71,14 @@ class Resources {
     // at its end: "worldgen/biome", "tags/block".
     template <class F>
     void each(std::string_view folder, std::string_view ending, F&& fn) const {
+        each_name(folder, ending, [&](std::string id, std::span<const Resource> stack) {
+            if (LIKELY(!stack.empty())) fn(std::move(id), stack);
+        });
+    }
+    // ...and, in the same order, those names too that have no file any more, for what stood in it was wrong (leave_out): of them
+    // the stack is empty.
+    template <class F>
+    void each_name(std::string_view folder, std::string_view ending, F&& fn) const {
         const std::string under = std::string(folder) + "/";
         for (auto at = files_.lower_bound(Key{under, {}}); at != files_.end() && !may_.over(); ++at) {
             const std::string_view path = at->first.path;
@@ -82,7 +93,7 @@ class Resources {
     template <class F>
     void each_file(F&& fn) const {
         for (const auto& [key, stack] : files_)
-            fn(std::string_view(key.space), std::string_view(key.path), std::span<const Resource>(stack));
+            if (!stack.empty()) fn(std::string_view(key.space), std::string_view(key.path), std::span<const Resource>(stack));
     }
     // ResourceManager.getResourceStack of one file. Empty: there is none.
     std::span<const Resource> stack(std::string_view space, std::string_view path) const;
@@ -97,7 +108,7 @@ class Resources {
     }
 
     // What a pack has of one name on top of the others is none, for there is a mistake in it: what lies beneath it counts, or
-    // nothing is there. (As the server starts: server/packs/start.cpp.) False: it is the jar's.
+    // nothing is there but the name. (As the server starts: server/packs/start.cpp.) False: it is the jar's.
     bool leave_out(std::string_view space, std::string_view path);
     // ...and all that the packs have in a folder: it is as the jar has it. False: they have nothing there.
     bool leave_out(std::string_view folder);
@@ -127,7 +138,8 @@ class Resources {
     std::vector<Pack> packs_;
     i32 own_ = -1;                                  // the place of `vanilla`; -1: it is not among them (a test)
     std::vector<std::shared_ptr<PackFiles>> open_;  // by pack; null: nothing of it can be read, and nothing of it is in files_
-    std::map<Key, std::vector<Resource>> files_;
+    std::map<Key, std::vector<Resource>> files_;    // (none of a name: what there was is left out)
+    std::vector<bool> in_part_;                     // by pack
     mutable Allowance may_;
 };
 

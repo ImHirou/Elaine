@@ -57,5 +57,13 @@ class Tags {
 // This thread's: null is the jar's. Whoever sets it keeps the tags for as long as the thread may ask.
 extern constinit thread_local const Tags* t_tags;
 inline const Tags& tags() { return LIKELY(!t_tags) ? Tags::of_the_jar() : *t_tags; }
+// `tags` - null: the jar's - for as long as this is there: whoever reads packs goes by the tags of those.
+struct ThreadTags {
+    explicit ThreadTags(const Tags* tags) : was(t_tags) { t_tags = tags; }
+    ~ThreadTags() { t_tags = was; }
+    ThreadTags(const ThreadTags&) = delete;
+    ThreadTags& operator=(const ThreadTags&) = delete;
+    const Tags* was;
+};
 
 }  // namespace proto

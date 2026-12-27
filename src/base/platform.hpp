@@ -55,6 +55,8 @@ bool sync_file(File f);  // what was written is on the disk (fdatasync)
 bool lock_file(File f, bool shared = false);
 // `from` takes the place of `to`, which may be there: a reader sees one or the other, whole.
 bool replace_file(const char* from, const char* to);
+// ...and which of them it is after the power has failed: what was done to a folder's names is on the disk. (Windows: nothing.)
+bool sync_folder(const char* path);
 void remove_file(const char* path);
 // Of the call of this thread that failed last.
 std::string file_error();

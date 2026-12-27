@@ -64,7 +64,7 @@ void Game::brushable_freed(u32 gadget) {
 ItemStack Game::brushable_item(u32 keep) const {
     nbt::Doc doc;
     ItemStack stack;
-    if (const nbt::Tag held = kept_entry(keep, "item", doc); held.type == nbt::kCompound) item::stack_from_nbt(held, stack);
+    if (const nbt::Tag held = kept_entry(keep, "item", doc); held.type == nbt::kCompound) item::stack_from_nbt(held, stack, true);
     return stack;
 }
 

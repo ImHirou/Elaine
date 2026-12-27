@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which number everything has that packs bring (server/packs/numbers.hpp, proto/registries.hpp): the jar's entries keep theirs,
 // what packs add comes behind them, and in the world's files each keeps for good what it was given.
+#include <algorithm>
+
 #include "numbers.hpp"
+#include "proto/tags.hpp"
+#include "server/packs/reading.hpp"
 
 using namespace pack_numbers;
 
@@ -37,7 +41,6 @@ TEST(Registries, AreTheJarsWithoutAPack) {
     EXPECT_EQ(reg::find(r, ""), reg::kGone);
     EXPECT_EQ(reg::from_file(r, 3), 3u);
     EXPECT_EQ(reg::from_file(r, kJars), reg::kGone);
-    EXPECT_FALSE(reg::in_a_file(r, kJars));
     EXPECT_EQ(reg::to_file(r, 3), 3u);
     EXPECT_EQ(reg::registry_named("worldgen/biome"), &reg::registries[reg::worldgen_biome::kRegistry]);
     EXPECT_EQ(reg::registry_named("minecraft:block"), nullptr);
@@ -99,8 +102,6 @@ TEST_F(PackNumbers, InAFileEachKeepsWhatItWasGiven) {
         EXPECT_EQ(reg::to_file(enchantments(), kJars), kJars + 2);
         EXPECT_EQ(reg::to_file(enchantments(), 5), 5u);
         EXPECT_EQ(in_file(5), 5u);
-        EXPECT_TRUE(reg::in_a_file(enchantments(), kJars + 2));
-        EXPECT_FALSE(reg::in_a_file(enchantments(), kJars + 3));  // (which nobody was ever given: the file is broken)
     }
     {
         const auto with = run({"c", "b"});  // and what is new has none that was another's
@@ -118,7 +119,6 @@ TEST_F(PackNumbers, InAFileEachKeepsWhatItWasGiven) {
         const auto without = run({});  // no pack at all: everything of theirs is gone, and known to be
         EXPECT_EQ(reg::enchantment::count(), kJars);
         EXPECT_EQ(in_file(kJars + 1), reg::kGone);
-        EXPECT_TRUE(reg::in_a_file(enchantments(), kJars + 3));
     }
     ASSERT_EQ(kept.of.size(), 1u);
     EXPECT_EQ(kept.of[0].names, (Strings{"a:a", "a:z", "b:m", "c:a"}));
@@ -139,6 +139,133 @@ TEST_F(PackNumbers, OneOfTheJarsMayBeTakenAway) {
     EXPECT_EQ(reg::from_file(enchantments(), 0), 0u);
     EXPECT_EQ(reg::from_file(enchantments(), kJars), kJars);
     EXPECT_EQ(Numbers().find("enchantment", "minecraft:sharpness"), Numbers::kNone);
+}
+
+// What a pack has and is wrong is there: it has its number, here and in a file, and its name - and is not to be had. (The server
+// leaves the file out as it starts: Resources::leave_out.)
+TEST_F(PackNumbers, WhatIsWrongKeepsItsNumber) {
+    put("a", {"x/enchantment/a.json", "x/enchantment/b.json", "x/enchantment/c.json", "minecraft/enchantment/smite.json"},
+        "^enchantment/smite");
+    run({"a"});
+    const KeptNumbers before = kept;
+    Resources all = laid({"a"});
+    using Name = std::pair<const char*, const char*>;
+    for (const auto& [space, path] : {Name{"x", "enchantment/a.json"}, Name{"minecraft", "enchantment/smite.json"}}) {
+        ASSERT_TRUE(all.leave_out(space, path)) << path;
+        EXPECT_FALSE(all.leave_out(space, path)) << path;  // (it is none any more)
+    }
+    EXPECT_TRUE(all.stack("x", "enchantment/a.json").empty());
+    EXPECT_TRUE(all.touched("enchantment"));
+    Run made;
+    ASSERT_TRUE(make_numbers(&all, kept, nullptr, made.rows, err)) << err;
+    made.tables.apply(made.rows.patches());
+    EXPECT_EQ(kept, before);
+
+    const reg::Registry& r = enchantments();
+    constexpr u32 kSmite =
+        reg::enchantment::kSmite;  // (one of the jar's is as good: a filter has taken it, and the pack has its own)
+    EXPECT_EQ(added(), (Strings{"x:a", "x:b", "x:c"}));
+    EXPECT_EQ(r.names[kSmite], "minecraft:smite");
+    for (const u32 number : {kJars, kSmite}) {
+        EXPECT_FALSE(reg::has(r, number));
+        EXPECT_TRUE(reg::carried(r, number));
+        EXPECT_EQ(reg::find(r, r.names[number]), reg::kGone);
+        EXPECT_EQ(reg::find_carried(r, r.names[number]), number);
+        EXPECT_EQ(reg::from_file(r, number), number);
+        EXPECT_EQ(reg::to_file(r, number), number);
+        const Numbers names;
+        const Numbers::Of& of = names.of("enchantment");
+        EXPECT_EQ(of.find(r.names[number]), Numbers::kNone);
+        EXPECT_TRUE(of.wrong(r.names[number]));
+        EXPECT_EQ(of.name(number), r.names[number]);
+        EXPECT_EQ(of.count(), kJars + 3);
+    }
+    EXPECT_FALSE(Numbers().of("enchantment").wrong("x:b"));
+    EXPECT_FALSE(Numbers().of("enchantment").wrong("x:none"));
+    // ...nor is it drawn, or gone over.
+    EXPECT_EQ(reg::to_draw(r), kJars + 3 - 2);
+    std::vector<u32> drawn, each;
+    for (u32 n = 0; n < reg::to_draw(r); ++n) drawn.push_back(reg::drawn(r, n));
+    reg::each(r, [&](u32 number) { each.push_back(number); });
+    EXPECT_EQ(drawn, each);
+    EXPECT_EQ(each.size(), kJars + 1);
+    EXPECT_EQ(std::ranges::count(each, kSmite) + std::ranges::count(each, kJars), 0);
+}
+
+// The tags of the jar's that name what is there no more are none, as vanilla has it; those with one that is wrong go without it.
+TEST_F(PackNumbers, TagsAreThoseOfWhatThereIs) {
+    constexpr std::string_view kEnchantments = "minecraft:enchantment", kDamage = "minecraft:exclusive_set/damage",
+                               kBoots = "minecraft:exclusive_set/boots";
+    const auto& jars = proto::Tags::of_the_jar();
+    ASSERT_NE(std::ranges::count(jars.find(kEnchantments, kDamage)->members, reg::enchantment::kSmite), 0);
+    ASSERT_EQ(std::ranges::count(jars.find(kEnchantments, kBoots)->members, reg::enchantment::kSmite), 0);
+    EXPECT_EQ(tags_as_they_are(), nullptr);
+    put("a", {"x/enchantment/a.json"}, "^enchantment/smite");
+    {
+        const auto with = run({"a"});
+        const auto tags = tags_as_they_are();
+        ASSERT_TRUE(tags);
+        EXPECT_EQ(tags->find(kEnchantments, kDamage), nullptr);
+        ASSERT_TRUE(tags->find(kEnchantments, kBoots));
+        EXPECT_EQ(tags->find(kEnchantments, kBoots)->members, jars.find(kEnchantments, kBoots)->members);
+        EXPECT_EQ(tags->of("minecraft:block").size(), jars.of("minecraft:block").size());
+        // Whoever reads a pack goes by them, whatever asks: `proto::tags()` is the thread's.
+        EXPECT_EQ(&proto::tags(), &jars);
+        {
+            const proto::ThreadTags reading(tags.get());
+            EXPECT_EQ(&proto::tags(), tags.get());
+        }
+        EXPECT_EQ(&proto::tags(), &jars);
+    }
+    put("a", {"minecraft/enchantment/smite.json"}, "^enchantment/smite");
+    Resources all = laid({"a"});
+    ASSERT_TRUE(all.leave_out("minecraft", "enchantment/smite.json"));
+    Run made;
+    ASSERT_TRUE(make_numbers(&all, kept, nullptr, made.rows, err)) << err;
+    made.tables.apply(made.rows.patches());
+    const auto tags = tags_as_they_are();
+    ASSERT_TRUE(tags && tags->find(kEnchantments, kDamage));
+    EXPECT_EQ(tags->find(kEnchantments, kDamage)->members.size(), jars.find(kEnchantments, kDamage)->members.size() - 1);
+}
+
+// How many there may be at once is one thing - what a wolf is one of is a byte of it -, and how many a file tells apart another:
+// a world in which three hundred have come and gone goes on.
+TEST_F(PackNumbers, HowManyThereMayBeIsAskedOfThisRunAndOfTheFiles) {
+    const auto of = [](std::string_view key, u32 jar, u32 n) {
+        KeptNumbers::Of out{std::string(key), jar, {}};
+        for (u32 i = 0; i < n; ++i) out.names.push_back("old:n" + std::to_string(i));
+        return out;
+    };
+    const auto refuses = [&](const Strings& packs) {
+        const Resources all = laid(packs);
+        base::LiveRows rows;
+        err.clear();
+        return !make_numbers(&all, kept, nullptr, rows, err);
+    };
+    put("wolf", {"x/wolf_variant/new.json"});
+    kept.of = {of("minecraft:wolf_variant", reg::wolf_variant::kCount, 300)};
+    {
+        const auto with = run({"wolf"});
+        const reg::Registry& wolves = reg::registries[reg::wolf_variant::kRegistry];
+        EXPECT_EQ(wolves.count, reg::wolf_variant::kCount + 1);
+        EXPECT_EQ(reg::to_file(wolves, reg::wolf_variant::kCount), reg::wolf_variant::kCount + 300);
+    }
+    Strings many;
+    for (u32 i = 0; i < 0xff - reg::wolf_variant::kCount; ++i) many.push_back("x/wolf_variant/n" + std::to_string(i) + ".json");
+    put("many", many);
+    EXPECT_TRUE(refuses({"many"}));
+    EXPECT_NE(err.find("wolf_variant"), std::string::npos) << err;
+    many.pop_back();
+    put("many", many);
+    EXPECT_FALSE(refuses({"many"})) << err;
+    // A structure is a byte in a chunk's file, which knows all there ever were.
+    constexpr u32 kStructures = reg::worldgen_structure::kCount;
+    put("house", {"x/worldgen/structure/new.json"});
+    kept.of = {of("minecraft:worldgen/structure", kStructures, 0xff - kStructures - 1)};
+    EXPECT_FALSE(refuses({"house"})) << err;
+    kept.of = {of("minecraft:worldgen/structure", kStructures, 0xff - kStructures)};
+    EXPECT_TRUE(refuses({"house"}));
+    EXPECT_NE(err.find("worldgen/structure"), std::string::npos) << err;
 }
 
 // Of a registry whose kind nobody reads what a pack has is as if it were not there.

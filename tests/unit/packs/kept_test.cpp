@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "base/buf.hpp"
+#include "item/codec.hpp"
 #include "item/components.hpp"
 #include "item/stack.hpp"
 #include "nbt/snbt.hpp"
@@ -163,56 +164,164 @@ TEST_F(PackLeaves, AStackLosesWhatIsGoneAndKeepsTheRest) {
     s = again(stack(it::kDiamondSword, {{comp::kEnchantments, levels({{kEnchantments, 1}})}}));
     ASSERT_EQ(s.verdict, Verdict::kOk);
     EXPECT_EQ(s.written, stack(it::kDiamondSword, {}));
-    // And what nobody was ever given a number of is in no file of this world.
+    // And so is what the world gave no number to, for its world.json may be older than the file: that costs an enchantment, and
+    // no inventory. What is no number of any registry is no stack.
     for (const Value& v : Values{{comp::kEnchantments, levels({{kEnchantments + 2, 1}})},
-                                 {comp::kBannerPatterns, layers({kPatterns + 2})},
                                  {comp::kInstrument, vi(kInstruments + 2)},
                                  {comp::kWolfVariant, vi(kWolves + 1)}})
+        EXPECT_EQ(again(stack(it::kStick, {v, kNamed})).written, stack(it::kStick, {kNamed})) << v.type;
+    EXPECT_EQ(again(stack(it::kStick, {{comp::kBannerPatterns, layers({4, kPatterns + 2})}})).written,
+              stack(it::kStick, {{comp::kBannerPatterns, layers({4})}}));
+    for (const Value& v : Values{{comp::kEnchantments, levels({{0x10000, 1}})},
+                                 {comp::kBannerPatterns, layers({0x10000})},
+                                 {comp::kInstrument, vi(0x10001)},
+                                 {comp::kWolfVariant, vi(0x10000)}})
         EXPECT_EQ(again(stack(it::kStick, {v})).verdict, Verdict::kMalformed) << v.type;
 }
 
-TEST_F(PackLeaves, WhatIsOneThingIsGoneAsOne) {
-    const auto none = run({});
-    const Values gone{
-        {comp::kInstrument, vi(kInstruments + 1)},
-        {comp::kWolfVariant, vi(kWolves)},
-        {comp::kProvidesTrimMaterial, vi(kMaterials + 1)},
-        {comp::kTrim, vi(kMaterials + 1) + vi(1)},
-        // A tag that a pack had, and a text with a stack in it that has the pack's enchantment: these are named where they stand.
-        {comp::kProvidesBannerPatterns, vi(0) + str("a:mine")},
-        {comp::kProvidesBannerPatterns, vi(2) + vi(kPatterns)},  // (a set of one is that one)
-    };
-    for (const Value& v : gone) {
-        const Again s = again(stack(it::kStick, {v, kNamed}));
-        ASSERT_EQ(s.verdict, Verdict::kOk) << v.type;
-        EXPECT_EQ(s.written, stack(it::kStick, {kNamed})) << v.type;
-    }
-    // Of a list of patterns those are left that are there.
-    const Again some = again(stack(it::kStick, {{comp::kProvidesBannerPatterns, vi(4) + vi(3) + vi(kPatterns) + vi(9)}}));
-    EXPECT_EQ(some.written, stack(it::kStick, {{comp::kProvidesBannerPatterns, vi(3) + vi(3) + vi(9)}}));
+namespace {
+
+// What a saved tag holds, as a stack and as that stack's tag again. `typed`: as somebody types it, or a data pack says it.
+std::string of_tag(const std::string& snbt, bool typed = false) {
+    base::ByteBuf tag, back;
+    nbt::SnbtError why;
+    EXPECT_TRUE(nbt::read_snbt_fully(snbt, tag, why)) << snbt;
+    nbt::Doc doc;
+    EXPECT_EQ(doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    ItemStack s;
+    if (item::stack_from_nbt(doc.root(), s, !typed) != Verdict::kOk) return "refused";
+    nbt::Writer w(back);
+    w.root(nbt::kCompound);
+    item::stack_to_nbt(s, w);
+    w.end_compound();
+    EXPECT_EQ(doc.parse({back.data, back.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    std::string out;
+    nbt::print_snbt(doc.root(), out);
+    return out;
+}
+// A stack's tag: one of an item with components, each as it is written. `within`: another's component - then a count of one is
+// not said (ItemStackTemplate.CODEC).
+std::string one(const std::string& item, const std::string& components, bool within = false) {
+    return "{components:{" + components + "}," + (within ? "" : "count:1,") + "id:\"minecraft:" + item + "\"}";
+}
+std::string enchanted(const std::string& levels) { return "\"minecraft:enchantments\":{" + levels + "}"; }
+constexpr const char *kSharp = "\"minecraft:sharpness\":5", *kWithFirst = "\"a:first\":1,\"minecraft:sharpness\":5";
+
+// A stack in everything a stack may lie in, one in another: `sword` in a box, in a bundle, in a crossbow, on a pot, in a cube.
+Strings boxed(const std::string& sword) {
+    const std::string stones = "{count:64,id:\"minecraft:diamond\"}";
+    const std::string holds = "\"minecraft:container\":[{item:" + stones + ",slot:0},{item:" + sword + ",slot:4}]";
+    return {one("shulker_box", holds),
+            one("bundle", "\"minecraft:bundle_contents\":[" + one("shulker_box", holds, true) + "," + sword + "," + stones + "]"),
+            one("crossbow", "\"minecraft:charged_projectiles\":[" + sword + "]"),
+            one("decorated_pot", "\"minecraft:pot_decorations\":{back:" + sword + ",front:" + stones + "}"),
+            one("sulfur_cube_bucket", "\"minecraft:sulfur_cube_content\":" + sword)};
 }
 
-// A stack in a stack has its components without a length each: what is gone is read to its end, and the next one is found.
-TEST_F(PackLeaves, SoDoesAStackInAStack) {
-    const Values had{
-        {comp::kInstrument, vi(kInstruments + 1)}, kNamed, {comp::kEnchantments, levels({{kEnchantments, 1}, {kUnbreaking, 2}})}};
-    const Bytes bundle = inner(it::kStick, had) + inner(it::kStone, {});
-    const Bytes box = stack(it::kShulkerBox,
-                            {{comp::kContainer, vi(2) + Bytes{1} + inner(it::kBundle, {{comp::kBundleContents, vi(2) + bundle}}) +
-                                                    Bytes{1} + inner(it::kStick, had)}});
+}  // namespace
+
+// The other form a stack is kept in, by names - what a mob wears, a frame shows, a cart carries, an offer sells -, says the
+// same: **what is gone takes nothing else with it**, at any depth. What somebody types is right or it is not.
+TEST_F(PackLeaves, SoDoesWhatIsKeptByName) {
+    const std::string bare = "{count:1,id:\"minecraft:diamond_sword\"}";
+    const std::string had = one("diamond_sword", enchanted(kWithFirst)), has = one("diamond_sword", enchanted(kSharp));
     {
         const auto all = run({"a", "b"});
-        ASSERT_EQ(again(box).verdict, Verdict::kOk);
+        EXPECT_EQ(of_tag(had), had);
+        EXPECT_EQ(of_tag(had, true), had);
+        for (const std::string& box : boxed(one("diamond_sword", enchanted(kWithFirst), true))) EXPECT_EQ(of_tag(box), box);
     }
     const auto none = run({});
-    const Again s = again(box);
-    ASSERT_EQ(s.verdict, Verdict::kOk);
-    const Bytes stick = inner(it::kStick, {kNamed, {comp::kEnchantments, levels({{kUnbreaking, 2}})}});
-    EXPECT_EQ(s.written,
-              stack(it::kShulkerBox,
-                    {{comp::kContainer, vi(2) + Bytes{1} +
-                                            inner(it::kBundle, {{comp::kBundleContents, vi(2) + stick + inner(it::kStone, {})}}) +
-                                            Bytes{1} + stick}}));
+    EXPECT_EQ(of_tag(had), has);
+    EXPECT_EQ(of_tag(had, true), "refused");
+    EXPECT_EQ(of_tag(one("diamond_sword", enchanted("\"a:first\":1"))), bare);
+    EXPECT_EQ(of_tag(one("diamond_sword", enchanted("\"minecraft:smite\":256,\"minecraft:sharpness\":5"))), has);
+    const Strings before = boxed(one("diamond_sword", enchanted(kWithFirst), true)),
+                  after = boxed(one("diamond_sword", enchanted(kSharp), true));
+    for (usize i = 0; i < before.size(); ++i) {
+        EXPECT_EQ(of_tag(before[i]), after[i]);
+        EXPECT_EQ(of_tag(before[i], true), "refused");
+    }
+    // A stack that is none is out of the list it was in, and the others are where they were.
+    const std::string sword = "{id:\"minecraft:diamond_sword\"}";
+    EXPECT_EQ(of_tag(one("shulker_box",
+                         "\"minecraft:container\":[{item:{id:\"a:sword\"},slot:0},{item:" + sword + ",slot:4},{slot:5}]")),
+              one("shulker_box", "\"minecraft:container\":[{item:" + sword + ",slot:4}]"));
+    EXPECT_EQ(of_tag(one("bundle", "\"minecraft:bundle_contents\":[{id:\"a:sword\"}," + sword + "]")),
+              one("bundle", "\"minecraft:bundle_contents\":[" + sword + "]"));
+    EXPECT_EQ(of_tag(one("decorated_pot", "\"minecraft:pot_decorations\":{back:{id:\"a:sword\"},left:" + sword + "}")),
+              one("decorated_pot", "\"minecraft:pot_decorations\":{left:" + sword + "}"));
+    // Of a banner's layers and of a set of patterns each is by itself; what is one thing goes as one, and the stack keeps the
+    // rest.
+    EXPECT_EQ(of_tag(one("white_banner",
+                         "\"minecraft:banner_patterns\":[{color:\"red\",pattern:\"a:first\"},"
+                         "{color:\"blue\",pattern:\"minecraft:creeper\"}]")),
+              one("white_banner", "\"minecraft:banner_patterns\":[{color:\"blue\",pattern:\"minecraft:creeper\"}]"));
+    EXPECT_EQ(
+        of_tag(one("stick", "\"minecraft:provides_banner_patterns\":[\"minecraft:bricks\",\"a:first\",\"minecraft:creeper\"]")),
+        one("stick", "\"minecraft:provides_banner_patterns\":[\"minecraft:bricks\",\"minecraft:creeper\"]"));
+    const std::string rare = "\"minecraft:rarity\":\"epic\"";
+    for (const char* gone :
+         {"\"minecraft:trim\":{material:\"a:first\",pattern:\"minecraft:coast\"}", "\"minecraft:instrument\":\"a:first\"",
+          "\"minecraft:wolf/variant\":\"a:first\"", "\"minecraft:provides_banner_patterns\":\"#a:mine\"",
+          "\"minecraft:provides_banner_patterns\":\"a:first\""})
+        EXPECT_EQ(of_tag(one("stick", std::string(gone) + "," + rare)), one("stick", rare)) << gone;
+}
+
+// A pack that is there with a mistake in it takes nothing from anybody: what its entry is on keeps it, in both forms, until the
+// file is right - and nobody can have it anew.
+TEST_F(PackLeaves, WhatIsWrongIsKept) {
+    Resources all = laid({"a", "b"});
+    for (const char* path : {"enchantment", "banner_pattern", "trim_material", "instrument", "wolf_variant"})
+        ASSERT_TRUE(all.leave_out("a", std::string(path) + "/first.json")) << path;
+    Run made;
+    ASSERT_TRUE(make_numbers(&all, kept, nullptr, made.rows, err)) << err;
+    made.tables.apply(made.rows.patches());
+    ASSERT_FALSE(reg::enchantment::has(kEnchantments));
+    for (const Bytes& s : {stack(it::kDiamondSword, {{comp::kEnchantments, levels({{kSharpness, 3}, {kEnchantments, 2}})}}),
+                           stack(it::kWhiteBanner, {{comp::kBannerPatterns, layers({5, kPatterns, 6})}}),
+                           stack(it::kIronHelmet, {{comp::kTrim, vi(kMaterials + 1) + vi(1)}}),
+                           stack(it::kStick, {{comp::kInstrument, vi(kInstruments + 1)}}),
+                           stack(it::kStick, {{comp::kWolfVariant, vi(kWolves)}})}) {
+        EXPECT_EQ(again(s).written, s);
+        EXPECT_EQ(from_a_client(s), Verdict::kOk);  // (who has it in his hand may put it down)
+    }
+    const std::string had = one("diamond_sword", enchanted(kWithFirst));
+    EXPECT_EQ(of_tag(had), had);
+    for (const std::string& box : boxed(one("diamond_sword", enchanted(kWithFirst), true))) EXPECT_EQ(of_tag(box), box);
+    EXPECT_EQ(of_tag(had, true), "refused");
+}
+
+// A client is told of what a filter has taken, for the numbers behind it stay: a creative player's own list of enchanted books
+// has it. The book comes without it, and nobody is thrown out for the click.
+TEST_F(PackLeaves, AClientMayNameWhatAFilterTook) {
+    put("f", {"x/enchantment/a.json"}, "^enchantment/sharpness|^banner_pattern/creeper|^instrument/ponder_goat_horn");
+    const auto with = run({"f"});
+    const auto sent = [](const Bytes& bytes) {
+        proto::Reader r(bytes.data(), bytes.size());
+        ItemStack s;
+        EXPECT_EQ(item::read_untrusted(r, s), Verdict::kOk);
+        base::ByteBuf b;
+        item::write_untrusted(b, s);
+        return Bytes(b.data, b.data + b.len);
+    };
+    EXPECT_EQ(sent(stack(it::kEnchantedBook, {{comp::kStoredEnchantments, levels({{kSharpness, 5}, {kUnbreaking, 3}})}})),
+              stack(it::kEnchantedBook, {{comp::kStoredEnchantments, levels({{kUnbreaking, 3}})}}));
+    EXPECT_EQ(sent(stack(it::kWhiteBanner, {{comp::kBannerPatterns, layers({reg::banner_pattern::kCreeper, 6})}})),
+              stack(it::kWhiteBanner, {{comp::kBannerPatterns, layers({6})}}));
+    EXPECT_EQ(sent(stack(it::kStick, {{comp::kInstrument, vi(reg::instrument::kPonderGoatHorn + 1)}, kNamed})),
+              stack(it::kStick, {kNamed}));
+    // One that the program itself has put on a stack - it knows them as constants - is written as it is, and gone the next time.
+    // (The numbers in a file are others than here for a's sake.)
+    ASSERT_TRUE(reg::apart);
+    item::PatchId id = 0;
+    item::PatchBuilder patch;
+    const Bytes both = levels({{kSharpness, 5}, {kUnbreaking, 3}});
+    patch.set(comp::kEnchantments, both);
+    ASSERT_EQ(patch.build(id), Verdict::kOk);
+    base::ByteBuf b;
+    item::write_kept(b, ItemStack(it::kDiamondSword, 1, id));
+    EXPECT_EQ(Bytes(b.data, b.data + b.len), stack(it::kDiamondSword, {{comp::kEnchantments, both}}));
 }
 
 // ---------------------------------------------------------------------------- chunks
@@ -296,16 +405,18 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
         EXPECT_EQ(back.chunk().biome[1], kBiomes + 1);
         EXPECT_EQ(world::boxes_of(back.chunk())[1].structure, kStructures + 1);
     }
-    // A number that nobody was given is in no file of this world.
+    // A number that the world gave to nothing - its world.json is older than the chunk - is plains as well: a chunk is worth more
+    // than a biome of it.
     const auto none = run({});
-    Bytes broken = file;
-    ReadChunk first(file);
-    ASSERT_TRUE(first.ok);
+    Bytes newer = file;
     const Bytes low{static_cast<u8>(kBiomes), 0, 0}, high{static_cast<u8>(kBiomes + 2), 0, 0};
-    const auto at = std::search(broken.begin(), broken.end(), low.begin(), low.end());
-    ASSERT_NE(at, broken.end());
+    const auto at = std::search(newer.begin(), newer.end(), low.begin(), low.end());
+    ASSERT_NE(at, newer.end());
     std::copy(high.begin(), high.end(), at);
-    EXPECT_FALSE(ReadChunk(broken).ok);
+    const ReadChunk r(newer);
+    ASSERT_TRUE(r.ok) << r.err;
+    EXPECT_EQ(r.chunk().biome[0], kPlains);
+    EXPECT_TRUE(r.chunk().dirty);
 }
 
 // A structure's number in a chunk is its place among worldgen's rows and in the registry: one and the same.
@@ -351,13 +462,24 @@ TEST_F(PackLeaves, TheWorldKeepsWhatEachNumberIs) {
         EXPECT_FALSE(world.once.numbered);
         // No pack is on, and what they left is known to be gone.
         EXPECT_EQ(reg::enchantment::count(), kEnchantments);
-        EXPECT_TRUE(reg::in_a_file(reg::registries[reg::enchantment::kRegistry], kEnchantments + 1));
-        EXPECT_EQ(server::world_json(world, {}, world.kept).find("\"b:second\"") == std::string::npos, false);
+        EXPECT_EQ(reg::registries[reg::enchantment::kRegistry].kept, kEnchantments + 2);
+        const std::string json = server::world_json(world, {}, world.kept);
+        EXPECT_NE(json.find("\"b:second\""), std::string::npos);
+        EXPECT_NE(json.find("\"format\": 2,"), std::string::npos)
+            << json;  // (which a server that knows of no numbers does not open)
     }
-    EXPECT_FALSE(reg::in_a_file(reg::registries[reg::enchantment::kRegistry], kEnchantments));  // (the program is itself again)
+    EXPECT_EQ(reg::registries[reg::enchantment::kRegistry].kept, kEnchantments);  // (the program is itself again)
     {
-        server::WorldInfo world;  // (a world that never had a pack says nothing of it)
-        EXPECT_EQ(server::world_json(world, {}, world.kept).find("registries"), std::string::npos);
+        server::WorldInfo world;  // (a world that never had a pack says nothing of it, and is what it was)
+        const std::string json = server::world_json(world, {}, world.kept);
+        EXPECT_EQ(json.find("registries"), std::string::npos);
+        EXPECT_NE(json.find("\"format\": 1,"), std::string::npos) << json;
+    }
+    {
+        std::ofstream(path) << "{\"format\":2,\"data_packs\":{\"enabled\":[],\"disabled\":[]}}";
+        server::WorldInfo world;  // (somebody has taken them out of it)
+        EXPECT_FALSE(opened(world));
+        EXPECT_NE(err.find("registries"), std::string::npos) << err;
     }
     for (const char* text : {"[]", "{\"minecraft:enchantment\":[]}", "{\"minecraft:enchantment\":{\"names\":[]}}",
                              "{\"minecraft:enchantment\":{\"jar\":43}}", "{\"minecraft:enchantment\":{\"jar\":43,\"names\":[1]}}",

@@ -159,6 +159,7 @@ namespace {
 // (The kinds a reader has stand in the table one behind the other, or not: it is called with the first.)
 template <class Fn, class Out>
 void call(Fn Kind::* which, const Reading& r, Out& out) {
+    const proto::ThreadTags of_these_packs(r.changed_tags);  // (a predicate, a component, a line ask the thread's)
     for (const Kind* k = kKinds; k != std::end(kKinds); ++k)
         if (k->*which && std::none_of(kKinds, k, [&](const Kind& ahead) { return ahead.*which == k->*which; }) &&
             !r.files.may().over())

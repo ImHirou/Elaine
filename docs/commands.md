@@ -88,7 +88,9 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # and its like - docs/config.md; `--options=<path>`: another file)
                                                            # (`function-permission-level`: what a data pack's functions may do, 2 as in vanilla;
                                                            # `initial-enabled-packs`, `initial-disabled-packs`: of a world that is made
-                                                           # new; `--safeMode`: no pack but the server's own)
+                                                           # new; `--safeMode`: no pack but the server's own - and what
+                                                           # packs have brought into the world is forgotten by all that is
+                                                           # read then, for good: copy the world first)
                                                            # (`enable-rcon`, `rcon.port`, `rcon.password`: a console from outside;
                                                            # `enable-query`, `query.port`: docs/conventions/remote-console.md)
                                                            # its stdin is the console: `op <name>` there makes the first operator
