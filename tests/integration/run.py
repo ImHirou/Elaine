@@ -167,7 +167,7 @@ class Server:
                 "session-server": "http://127.0.0.1:9",                         # nor what a skin is,
                 "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
                 "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
-        start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
+        start_timeout = float(args.pop("start_timeout", 30))  # (one that ends is noticed at once: this is for a machine that has much to do)
         # (`own_folder`: it runs in the directory of its lists, for what it writes where it stands: debug/, of `/debug` and `/perf`.)
         self.folder = self.own_lists if args.pop("own_folder", False) else None
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)

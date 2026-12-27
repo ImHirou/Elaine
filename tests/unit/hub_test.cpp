@@ -851,6 +851,8 @@ struct Client {
         usize got = 0;
         while (got < n) {
             const ssize_t r = ::recv(fd, out.data() + got, n - got, 0);
+            // (One that has a time to wait ends so when its process was stopped and goes on, handler or none: signal(7).)
+            if (r < 0 && errno == EINTR) continue;
             if (r <= 0) break;
             got += static_cast<usize>(r);
         }
