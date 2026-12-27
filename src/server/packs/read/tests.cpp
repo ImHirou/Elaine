@@ -102,8 +102,8 @@ struct Environments {
                 for (const Record::Both& one : in.elements("timelines")) {
                     std::string id;
                     const u32 timeline = Record::is_id(one.json, id) ? find_timeline(id) : ~0u;
-                    if (timeline < 32)
-                        out.timelines |= 1u << timeline;
+                    if (timeline != ~0u && out.timelines.size() < TestEnvironment::kMostInOne)
+                        out.timelines.push_back(timeline);
                     else
                         in.no("there is no timeline " + id);
                 }

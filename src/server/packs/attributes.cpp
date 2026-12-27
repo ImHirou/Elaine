@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <bit>
+#include <cfloat>
 #include <cmath>
+#include <cstdio>
 #include <iterator>
 #include <optional>
 #include <utility>
@@ -15,6 +17,7 @@
 #include "server/packs/json.hpp"
 #include "server/save/particle_tags.hpp"
 
+#include PROTO_GEN_BLOCK_INFO_HPP
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -24,6 +27,7 @@ namespace {
 
 namespace env = proto::gen::environment;
 namespace sp = proto::gen::spawning;
+namespace bed = proto::gen::bed_rule;
 using Kind = env::Kind;
 using Op = AttributeOp;
 using LeftOut = std::function<void(const std::string&)>;
@@ -100,7 +104,7 @@ std::vector<u8> hex_tag(u32 argb, usize digits) {
 
 // STRING_RGB_COLOR and STRING_ARGB_COLOR, and as vectors (STRING_RGB_VEC3_COLOR, STRING_ARGB_VEC4_COLOR): `floats` - an attribute
 // is kept as floats, and what is told of it is made of them again.
-u32 colour(Record& in, std::string_view key, bool alpha, bool floats) {
+u32 colour(Record& in, std::string_view key, bool alpha, bool floats, float (*out)[4] = nullptr) {
     const usize digits = alpha ? 8 : 6;
     yyjson_val* const v = in.look(key).json;
     u32 argb = 0;
@@ -119,9 +123,13 @@ u32 colour(Record& in, std::string_view key, bool alpha, bool floats) {
         }
         argb = channel(of[3]) << 24 | channel(of[0]) << 16 | channel(of[1]) << 8 | channel(of[2]);
         floats = false;
+        if (out) std::ranges::copy(of, *out);
     } else {
         return in.no("Not a color: " + std::string(key)), 0;
     }
+    if (floats && out)  // vector3fFromRGB24, vector4fFromARGB32
+        (*out)[0] = channel_of(argb, 16), (*out)[1] = channel_of(argb, 8), (*out)[2] = channel_of(argb, 0),
+        (*out)[3] = channel_of(argb, 24);
     if (floats)
         argb = channel(channel_of(argb, 24)) << 24 | channel(channel_of(argb, 16)) << 16 | channel(channel_of(argb, 8)) << 8 |
                channel(channel_of(argb, 0));
@@ -182,6 +190,29 @@ MobSpawns mob_spawns(const Reading& r, Record& in, const LeftOut& left_out) {  /
     return out;
 }
 
+// The field `key`, which `read` reads, and as what a client would be told of it: two that say the same are the same.
+template <class F>
+void keep(const Reading& r, Record& in, std::string_view key, AttributeWord& out, F&& read) {
+    read(in);
+    if (!in.good()) return;
+    base::ByteBuf said;
+    nbt::Writer(said).root(nbt::kCompound);
+    std::string why;
+    {
+        const Record::Both whole = in.itself();
+        Record again(r, whole.json, whole.tag, why, &said);
+        read(again);
+    }
+    nbt::Doc doc;
+    if (doc.parse({said.data, said.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+    auto thing = std::make_shared<AttributeThing>(out.thing ? *out.thing : AttributeThing{});
+    if (const nbt::Tag its = doc.root().get(key)) {
+        thing->said.push_back(static_cast<u8>(its.type));
+        thing->said.insert(thing->said.end(), its.bytes().begin(), its.bytes().end());
+    }
+    out.thing = std::move(thing);
+}
+
 // AttributeType.valueCodec, and what range the attribute has (EnvironmentAttribute.valueCodec).
 void value(const Reading& r, Record& in, std::string_view key, const env::Attribute& of, AttributeWord& out,
            const LeftOut& left_out) {
@@ -207,8 +238,8 @@ void value(const Reading& r, Record& in, std::string_view key, const env::Attrib
             break;
         }
         case Kind::kInteger: out.whole = in.whole(key); break;
-        case Kind::kRgbColor: out.whole = static_cast<i32>(colour(in, key, false, true)); break;
-        case Kind::kArgbColor: out.whole = static_cast<i32>(colour(in, key, true, true)); break;
+        case Kind::kRgbColor: colour(in, key, false, true, &out.colour); break;
+        case Kind::kArgbColor: colour(in, key, true, true, &out.colour); break;
         case Kind::kMoonPhase: out.whole = static_cast<i32>(in.one_of(key, kMoonPhases)); break;
         case Kind::kActivity: {
             const std::string name = in.id(key);
@@ -223,32 +254,47 @@ void value(const Reading& r, Record& in, std::string_view key, const env::Attrib
             break;
         }
         case Kind::kBedRule:
-            in.within(key, [](Record& rule) {
-                rule.one_of("can_sleep", kBedRules), rule.one_of("can_set_spawn", kBedRules);
-                rule.flag_or("destroy_on_use", false), rule.flag_or("destroy_on_leave", false);
-                rule.shown_text_or_none("error_message");
+            in.within(key, [&](Record& rule) {
+                const u32 sleep = rule.one_of("can_sleep", kBedRules), spawn = rule.one_of("can_set_spawn", kBedRules);
+                const bool used = rule.flag_or("destroy_on_use", false), left = rule.flag_or("destroy_on_leave", false);
+                keep(r, rule, "error_message", out, [](Record& its) { its.shown_text_or_none("error_message"); });
+                out.whole =
+                    static_cast<i32>(sleep | spawn << bed::kSpawnShift | (used ? bed::kDestroyOnUse : 0u) |
+                                     (left ? bed::kDestroyOnLeave : 0u) | (rule.has("error_message") ? bed::kErrorMessage : 0u));
             });
             break;
-        case Kind::kParticle: particle(in, key); break;
-        case Kind::kAmbientParticles:
-            in.each(key, [](Record& one) { particle(one, "particle"), one.number("probability", 0.0f, 1.0f); });
+        case Kind::kParticle: keep(r, in, key, out, [&](Record& its) { particle(its, key); }); break;
+        case Kind::kAmbientParticles: {
+            auto all = std::make_shared<AttributeThing>();
+            in.each(key, [&](Record& one) {
+                AttributeWord its;
+                keep(r, one, "particle", its, [](Record& of_it) { particle(of_it, "particle"); });
+                const float probability = one.number("probability", 0.0f, 1.0f);
+                if (one.good()) all->particles.push_back({its.thing->said, probability});
+            });
+            out.thing = std::move(all);
             break;
+        }
         case Kind::kBackgroundMusic:
-            in.within(key, [](Record& its) {
-                for (const std::string_view when : {"default", "creative", "underwater"}) its.within_if_there(when, music);
+            keep(r, in, key, out, [&](Record& of_it) {
+                of_it.within(key, [](Record& its) {
+                    for (const std::string_view when : {"default", "creative", "underwater"}) its.within_if_there(when, music);
+                });
             });
             break;
         case Kind::kAmbientSounds:
-            in.within(key, [](Record& its) {
-                if (its.has("loop")) its.sound("loop");
-                its.within_if_there("mood", [](Record& mood) {
-                    mood.sound("sound");
-                    mood.whole("tick_delay"), mood.whole("block_search_extent"), mood.real("offset");
+            keep(r, in, key, out, [&](Record& of_it) {
+                of_it.within(key, [](Record& its) {
+                    if (its.has("loop")) its.sound("loop");
+                    its.within_if_there("mood", [](Record& mood) {
+                        mood.sound("sound");
+                        mood.whole("tick_delay"), mood.whole("block_search_extent"), mood.real("offset");
+                    });
+                    // (An empty list is what it is where it is not there.)
+                    yyjson_val* const more = its.look("additions").json;
+                    if (more && !(yyjson_is_arr(more) && yyjson_arr_size(more) == 0))
+                        its.each_or_one("additions", [](Record& one) { one.sound("sound"), one.real("tick_chance"); });
                 });
-                // (An empty list is what it is where it is not there.)
-                yyjson_val* const more = its.look("additions").json;
-                if (more && !(yyjson_is_arr(more) && yyjson_arr_size(more) == 0))
-                    its.each_or_one("additions", [](Record& one) { one.sound("sound"), one.real("tick_chance"); });
             });
             break;
         case Kind::kMobSpawnSettings:
@@ -283,11 +329,13 @@ void argument(const Reading& r, Record& in, std::string_view key, const env::Att
     if (of.kind == Kind::kBoolean) return void(out.whole = in.flag(key));
     if (of.kind == Kind::kInteger) return void(out.whole = in.whole(key));
     if (colour_of && out.op == Op::kBlendToGray)
-        return in.within(key, [](Record& its) { its.number("brightness", 0.0f, 1.0f), its.number("factor", 0.0f, 1.0f); });
+        return in.within(key, [&](Record& its) {
+            out.number = its.number("brightness", 0.0f, 1.0f), out.alpha = its.number("factor", 0.0f, 1.0f);
+        });
     if (colour_of) {
         // ArgbModifier: ALPHA_BLEND of either, MULTIPLY of what has an alpha; RgbModifier: all else
         const bool alpha = out.op == Op::kAlphaBlend || (out.op == Op::kMultiply && of.kind == Kind::kArgbColor);
-        out.whole = static_cast<i32>(colour(in, key, alpha, true));
+        colour(in, key, alpha, true, &out.colour);
         return;
     }
     value(r, in, key, of, out, left_out);  // ListModifier, MobSpawnSettingsModifier: "attribute.valueCodec()"
@@ -321,18 +369,18 @@ bool word(const Reading& r, const Record::Both& map, std::string_view key, const
     std::string first, second;
     if (read(map, key, first, [&](Record& in) { value(r, in, key, of, out, hears); })) return tell();
     heard.clear();
-    out = {out.attribute, Op::kOverride, 0.0f, 1.0f, 0, nullptr};
+    out = {.attribute = out.attribute};
     yyjson_val* const its = member(map.json, key);
     if (Record::is_record(its)) {
         std::string_view name = text_of(member(its, "modifier"));
-        out.op = static_cast<Op>(std::ranges::find(kOps, name) - std::begin(kOps));
+        const bool is_op = attribute_op(out.attribute, name, out.op);
         const nbt::Tag inside = map.tag.type == nbt::kCompound ? map.tag.get(key) : nbt::Tag{};
         if (!yyjson_is_str(member(its, "modifier"))) {
             second = "Input does not contain a key [modifier]";
         } else if (name == kOps[0]) {
             if (read({its, inside}, "argument", second, [&](Record& in) { value(r, in, "argument", of, out, hears); }))
                 return tell();
-        } else if (name.empty() || static_cast<usize>(out.op) >= std::size(kOps) || !(library(of.kind) & bit(out.op))) {
+        } else if (!is_op) {
             second = "Unknown element id: " + std::string(name);
         } else if (read(map, key, second, [&](Record& in) {
                        in.within(key, [&](Record& full) {
@@ -350,6 +398,122 @@ bool word(const Reading& r, const Record::Both& map, std::string_view key, const
 }
 
 }  // namespace
+
+void read_attribute_value(const Reading& r, Record& in, std::string_view key, AttributeWord& word, const LeftOut& left_out) {
+    value(r, in, key, env::kAttributes[word.attribute], word, left_out);
+}
+void read_attribute_argument(const Reading& r, Record& in, std::string_view key, AttributeWord& word, const LeftOut& left_out) {
+    const env::Attribute& of = env::kAttributes[word.attribute];
+    if (word.op == Op::kOverride) return value(r, in, key, of, word, left_out);
+    argument(r, in, key, of, word, left_out);
+}
+bool attribute_op(u32 attribute, std::string_view name, AttributeOp& out) {
+    const auto at = std::ranges::find(kOps, name);
+    if (at == std::end(kOps)) return false;
+    out = static_cast<Op>(at - std::begin(kOps));
+    return out == Op::kOverride || (library(env::kAttributes[attribute].kind) & bit(out)) != 0;
+}
+std::string in_full(std::string_view name) {
+    proto::Identifier id;
+    return proto::parse_identifier(name, id) ? std::string(id.ns) + ":" + std::string(id.path) : std::string(name);
+}
+u32 attribute_named(std::string_view name) {
+    proto::Identifier id;
+    if (!proto::parse_identifier(name, id)) return ~0u;
+    const auto at = std::ranges::find_if(env::kAttributes, [&](const env::Attribute& a) {
+        return a.name.size() == id.ns.size() + 1 + id.path.size() && a.name.starts_with(id.ns) && a.name.ends_with(id.path);
+    });
+    return at != std::end(env::kAttributes) ? static_cast<u32>(at - std::begin(env::kAttributes)) : ~0u;
+}
+
+namespace {
+
+// A tag as JSON, in which a yes or a no is no number: what these fields are is known.
+void write_json(nbt::Tag tag, std::string_view key, std::string& out) {
+    const auto text = [&out](std::string_view of) {
+        out += '"';
+        for (const char c : of) {
+            if (c == '"' || c == '\\') out += '\\';
+            if (static_cast<u8>(c) >= 0x20) {
+                out += c;
+            } else {
+                char hex[8];
+                std::snprintf(hex, sizeof hex, "\\u%04x", static_cast<unsigned>(static_cast<u8>(c)));
+                out += hex;
+            }
+        }
+        out += '"';
+    };
+    if (tag.type == nbt::kString) return text(nbt::to_utf8(tag.str()));
+    if (tag.numeric()) {
+        for (const std::string_view flag : {"destroy_on_use", "destroy_on_leave", "replace_current_music"})
+            if (key == flag) return void(out += static_cast<u8>(tag.as_int()) != 0 ? "true" : "false");
+        char number[40];
+        if (tag.type == nbt::kFloat || tag.type == nbt::kDouble)
+            std::snprintf(number, sizeof number, "%.17g", std::isfinite(tag.as_double()) ? tag.as_double() : 1e300);
+        else
+            std::snprintf(number, sizeof number, "%lld", static_cast<long long>(tag.as_long()));
+        out += number;
+        return;
+    }
+    bool first = true;
+    const auto comma = [&] { out += first ? "" : ",", first = false; };
+    if (tag.type == nbt::kCompound) {
+        out += '{';
+        const nbt::ByName kept(tag);
+        for (const nbt::Tag e : tag.entries()) {
+            if (!kept.kept(e)) continue;
+            const std::string name = nbt::to_utf8(e.name());
+            comma(), text(name), out += ':', write_json(e, name, out);
+        }
+        out += '}';
+        return;
+    }
+    out += '[';
+    for (const nbt::Tag e : tag.elements()) comma(), write_json(e, key, out);
+    out += ']';
+}
+
+}  // namespace
+
+bool read_attribute_tag(u32 attribute, nbt::Tag tag, AttributeWord& out, std::string& why) {
+    const env::Attribute& of = env::kAttributes[attribute];
+    out = {.attribute = attribute};
+    if (of.kind == Kind::kBoolean || (of.kind == Kind::kTriState && tag.numeric())) {  // DynamicOps.getBooleanValue
+        if (!tag.numeric()) return why = "Not a boolean: value", false;
+        const bool its = static_cast<u8>(tag.as_int()) != 0;
+        out.whole = of.kind == Kind::kBoolean ? its : !its;
+        return true;
+    }
+    if (of.kind == Kind::kFloat || of.kind == Kind::kAngleDegrees) {
+        if (!tag.numeric()) return why = "Not a number: value", false;
+        out.number = tag.as_float();
+        // (AttributeRange.validate: one that is no number goes through it)
+        if ((out.number < of.least && of.least != -FLT_MAX) || (out.number > of.most && of.most != FLT_MAX))
+            return why = "Value is out of the range of " + std::string(of.name), false;
+        return true;
+    }
+    std::string text = "{\"value\":";
+    write_json(tag, "value", text);
+    text += '}';
+    Json json;
+    base::ByteBuf bytes;
+    nbt::Doc doc;
+    if (!json.parse(text, why)) return false;
+    nbt::Writer w(bytes);
+    w.root(nbt::kCompound), w.put_raw("value", tag.type, tag.bytes()), w.end_compound();
+    if (doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+        return why = "It lies too deep", false;
+    // (A reading of nothing: its names are those of this run.)
+    const Resources none(PackFiles::Texts{});
+    const Numbers numbers;
+    const Compilation no_lines;
+    Problems problems(none);
+    const Reading r{none, numbers, problems, no_lines};
+    Record in(r, json.root(), doc.root(), why);
+    value(r, in, "value", of, out, [](const std::string&) {});
+    return in.good();
+}
 
 bool AttributeWord::of_flag(bool subject) const {
     const bool its = whole != 0;
@@ -425,13 +589,13 @@ AttributeMap read_attributes(const Reading& r, Record& in, std::string_view key,
     std::string not_positional;
     yyjson_obj_foreach(map.json, i, n, name, its) {
         if (yyjson_is_null(its)) continue;  // (to_tag passes over it, and so does Record)
-        proto::Identifier id;
-        std::string full(text_of(name));
-        if (proto::parse_identifier(full, id)) full = std::string(id.ns) + ":" + std::string(id.path);
-        const auto at = std::ranges::find(env::kAttributes, full, &env::Attribute::name);
-        if (at == std::end(env::kAttributes))
-            return in.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: " + full), out;
-        const u32 number = static_cast<u32>(at - std::begin(env::kAttributes));
+        const u32 number = attribute_named(text_of(name));
+        if (number == ~0u)
+            return in.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: " +
+                         in_full(text_of(name))),
+                   out;
+        const env::Attribute* const at = &env::kAttributes[number];
+        const std::string full(at->name);
         if (out.find(number)) return in.no("Duplicate entry for key: '" + full + "'"), out;
         AttributeWord& word_of = out.all.emplace_back();
         word_of.attribute = number;

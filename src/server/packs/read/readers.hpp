@@ -35,6 +35,8 @@ void read_enchantments(const Reading& r, Once& out);    // enchantments.cpp: enc
 void read_trial_spawners(const Reading& r, Once& out);  // trial_spawners.cpp: trial_spawner/
 void read_enchantment_providers(const Reading& r, Once& out);  // enchantment_providers.cpp: enchantment_provider/
 void read_transformers(const Reading& r, Once& out);           // transformers.cpp: block_transformer/
+void read_environment(const Reading& r, Once& out);  // timelines.cpp: world_clock/, timeline/, dimension_type/ (environment.hpp)
+void lay_spawns(const Reading& r, Once& out);        // ...and what that makes of what spawns, behind all others
 void read_biomes(const Reading& r, Once& out);  // biomes.cpp: worldgen/biome/ (behind all that a biome names: world.hpp)
 
 // ---- ...and what of that is a part of the Library, for it goes by the tags (server/packs/of_the_start.hpp): all there is of a

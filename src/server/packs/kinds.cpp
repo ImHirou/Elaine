@@ -40,7 +40,7 @@ constexpr Kind kKinds[] = {
     {"structure", ".nbt", When::kReload, &read_templates},  // (listed: each is read when it is first asked for)
     {"function", ".mcfunction", When::kReload, &read_functions},
     // RegistryDataLoader.WORLD_REGISTRIES, in its order
-    of_the_world("dimension_type"),
+    of_the_world("dimension_type", &read_environment),
     once("chat_type", &read_chat_types),
     of_the_world("worldgen/carver"),
     of_the_world("worldgen/feature"),
@@ -84,8 +84,8 @@ constexpr Kind kKinds[] = {
     once("test_environment", &read_tests),
     once("test_instance", &read_tests),
     once("dialog", &read_dialogs),
-    once("world_clock"),
-    once("timeline"),
+    once("world_clock", &read_environment),
+    once("timeline", &read_environment),
     once("villager_trade", &read_trades),
     once("trade_set", &read_trades),
     once("decorated_pot_pattern", &read_looks),
@@ -178,6 +178,7 @@ void call(Fn Kind::* which, const Reading& r, Out& out) {
 void read_kinds(const Reading& r, Library& out) { call(&Kind::reload, r, out); }
 void read_kinds(const Reading& r, Once& out) {
     call(&Kind::once, r, out);
+    if (!r.files.may().over()) lay_spawns(r, out);
     if (out.sounds) out.sounds->put(out.rows);
     if (out.spawns) out.spawns->put(out.rows);
 }

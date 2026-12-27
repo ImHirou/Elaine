@@ -364,7 +364,7 @@ bool Behaviors::stroll_to_poi_list_trigger(T& t, const Row& row, void* state) {
 // level.getGameTime(), body.position())".
 bool Behaviors::schedule_trigger(T& t, const Row&, void*) {
     ai::update_activity_from_schedule(*t.brain, *t.def, t.env.game_time,
-                                      [&] { return t.g.scheduled_activity(t.def->type->schedule); });
+                                      [&] { return t.g.scheduled_activity(t.def->type->schedule, block_position(t.self)); });
     return true;
 }
 

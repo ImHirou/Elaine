@@ -102,3 +102,181 @@ def timelines_a_world_may_be_made_with_the_trades_of_a_feature():
         assert told["features"] == ["minecraft:vanilla"] and not sold(a) <= kinds
         assert run_command(a, "datapack enable trade_rebalance")["said"][0] == failure(
             tr("commands.datapack.enable.failed.no_flags", "trade_rebalance", "minecraft:trade_rebalance"))
+
+
+def _timelines_says(c: Client, attribute: str, value: str) -> bool:
+    """`environment_attribute_check`, asked where the client's player stands."""
+    return _tags_holds(c, f'predicate {{type:environment_attribute_check,attribute:"{attribute}",value:{value}}}')
+
+
+def _timelines_number(c: Client, attribute: str, value: float) -> bool:
+    """...and a number `environment_attribute`, held against one."""
+    return _tags_holds(c, f'predicate {{type:float_value_check,value:{{type:environment_attribute,attribute:"{attribute}"}},test:{value}f}}')
+
+
+@test()
+def timelines_what_a_place_is_like_can_be_asked(srv: Server):
+    """`environment_attribute_check` and the number `environment_attribute`, without a pack: at noon and in the middle of the night the light of the
+    sky, whether monsters burn, what a villager is about, the moon by its day, a colour with what the hour makes of it; whether bees stay in as
+    soon as it rains. What is not to be had is refused by its name."""
+    a = wet_start(srv)
+    run_command(a, "weather clear 1000000")
+    run_command(a, "time set 6000")
+    assert _timelines_says(a, "gameplay/monsters_burn", "true") and not _timelines_says(a, "gameplay/monsters_burn", "false")
+    assert _timelines_number(a, "gameplay/sky_light_level", 15) and _timelines_says(a, "gameplay/villager_activity", "work")
+    assert _timelines_says(a, "visual/fog_color", '"#c0d8ff"') and _timelines_says(a, "visual/moon_phase", "full_moon")
+    assert _timelines_says(a, "gameplay/bees_stay_in_hive", "false")
+    assert _timelines_says(a, "gameplay/bed_rule", '{can_sleep:when_dark,can_set_spawn:always,error_message:{translate:"block.minecraft.bed.no_sleep"}}')
+    assert not _timelines_says(a, "gameplay/bed_rule", "{can_sleep:when_dark,can_set_spawn:always}")
+    run_command(a, "time set 42000")
+    assert _timelines_says(a, "gameplay/monsters_burn", "false") and _timelines_number(a, "gameplay/sky_light_level", 4.0000002)
+    assert _timelines_says(a, "gameplay/villager_activity", "rest") and _timelines_says(a, "visual/moon_phase", "waning_gibbous")
+    assert not _timelines_says(a, "visual/fog_color", '"#c0d8ff"')
+    run_command(a, "time set 6000")
+    run_command(a, "weather rain 1000000")
+    step_game(a, 5)
+    assert _timelines_says(a, "gameplay/bees_stay_in_hive", "true")
+    for its, why in (('{type:environment_attribute_check,attribute:"gameplay/none",value:1b}',
+                      "Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: minecraft:gameplay/none"),
+                     ('{type:float_value_check,value:{type:environment_attribute,attribute:"gameplay/monsters_burn"},test:1}',
+                      "minecraft:gameplay/monsters_burn cannot be converted to a float")):
+        said = run_command(a, f"execute if predicate {its}")["said"]
+        assert said[0] == failure(tr("argument.resource_or_id.failed_to_parse", why)), said
+
+
+TIMELINES_PULSE = {
+    "x/world_clock/mine.json": {},
+    "x/timeline/pulse.json": {
+        "clock": "x:mine", "period_ticks": 200, "time_markers": {"x:half": 100, "noon": {"ticks": 50, "show_in_commands": True}},
+        "tracks": {
+            "gameplay/sky_light_level": {"keyframes": [{"ticks": 0, "value": 0}, {"ticks": 100, "value": 15}], "ease": "constant"},
+            "gameplay/monsters_burn": {"keyframes": [{"ticks": 0, "value": True}, {"ticks": 100, "value": False}], "modifier": "xor"},
+            "gameplay/fast_lava": {"keyframes": [{"ticks": 0, "value": True}, {"ticks": 100, "value": False}]}}},
+    "minecraft/tags/timeline/in_overworld.json": {"values": ["x:pulse"]}}
+
+
+@test()
+def timelines_a_clock_of_a_packs_own_runs_and_is_kept():
+    """A pack brings a clock, a timeline by it, and lets that run in the overworld (`#in_overworld`): a client is told of both - of the timeline
+    without the tracks that are the server's business - and of what the clock is at as it joins; `/time of x:mine` sets it, moves it to its
+    marker, asks for its timeline and stops it, and everybody hears; what the attributes of the overworld are goes by it, and in the nether
+    nothing does. With the next start it is at what it was; with the pack gone it is gone."""
+    files = {path: json.dumps(what) for path, what in TIMELINES_PULSE.items()}
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", files)
+        a, told = _timelines_join(w.start())
+        assert told["registries"]["minecraft:world_clock"][-1] == "x:mine" and told["registries"]["minecraft:timeline"][-1] == "x:pulse"
+        its = told["values"]["minecraft:timeline"]["x:pulse"]
+        assert set(its["tracks"]) == {"minecraft:gameplay/sky_light_level", "minecraft:gameplay/fast_lava"}, its
+        assert its["time_markers"] == {"x:half": 100, "minecraft:noon": {"ticks": 50, "show_in_commands": 1}} and its["period_ticks"] == 200, its
+        assert set(a.clocks) == {0, 1, 2}, a.clocks
+        assert said_one(a, "time of x:mine set 150") == tr("commands.time.set.absolute", "x:mine", 150)
+        assert a.clocks[2][:2] == (150, 0.0)
+        assert said_one(a, "time of x:mine query x:pulse")["with"][-1] in (150, "150")
+        run_command(a, "time set 6000")
+        assert _timelines_number(a, "gameplay/sky_light_level", 15) and _timelines_says(a, "gameplay/monsters_burn", "true")
+        said = said_one(a, "time of x:mine set noon")
+        assert said["translate"] == "commands.time.set.time_marker" and a.clocks[2][0] == 250, (said, a.clocks)
+        assert _timelines_number(a, "gameplay/sky_light_level", 0) and _timelines_says(a, "gameplay/monsters_burn", "false")
+        assert _timelines_says(a, "gameplay/fast_lava", "true")
+        nether = 'execute in the_nether if predicate {type:environment_attribute_check,attribute:"visual/moon_phase",value:"full_moon"}'
+        assert said_one(a, nether)["translate"] == "commands.execute.conditional.pass"
+        # The sky is dark to whoever asks: a detector of daylight has nothing to say at noon.
+        run_command(a, "setblock 3 -58 3 daylight_detector")
+        step_game(a, 21)
+        assert _tags_holds(a, "block 3 -58 3 daylight_detector[power=0]")
+        run_command(a, "time of x:mine set 100")
+        step_game(a, 21)
+        assert _tags_holds(a, "block 3 -58 3 daylight_detector[power=15]")
+        assert said_one(a, "time of x:mine pause")["translate"] == "commands.time.pause" and a.clocks[2][2] == 0.0
+        at = a.clocks[2][0]
+        w.stop()
+        a, told = _timelines_join(w.start())
+        assert a.clocks[2] == (at, 0.0, 0.0), a.clocks
+        w.stop()
+        shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
+        a, told = _timelines_join(w.start())
+        assert set(a.clocks) == {0, 1} and "x:pulse" not in told["registries"]["minecraft:timeline"]
+        assert run_command(a, "time of x:mine pause")["said"][0]["color"] == "red"
+        with open(os.path.join(w.path, "world.json")) as f:
+            assert set(json.load(f)["time"]["clocks"]) == {"minecraft:overworld", "minecraft:the_end"}
+
+
+def _timelines_overworld(**attributes) -> str:
+    """dimension_type/overworld.json: the jar's, but for some attributes ("gameplay_bed_rule": gameplay/bed_rule)."""
+    return json.dumps({
+        "ambient_light": 0.0, "coordinate_scale": 1.0, "default_clock": "overworld", "has_ceiling": False, "has_ender_dragon_fight": False,
+        "has_skylight": True, "height": 384, "infiniburn": "#infiniburn_overworld", "logical_height": 384, "min_y": -64,
+        "monster_spawn_block_light_limit": 0, "monster_spawn_light_level": {"type": "uniform", "max_inclusive": 7, "min_inclusive": 0},
+        "timelines": "#in_overworld", "attributes": {name.replace("_", "/", 1): what for name, what in attributes.items()}})
+
+
+@test()
+def timelines_a_dimension_is_what_its_type_says():
+    """`dimension_type/overworld.json` of a pack: a bed is not slept in and says what the pack has it say, a wet sponge is dry at once,
+    and an anchor that is charged is a place to come back to: a click says so once, who dies stands beside it, it has a charge less, and
+    is heard to be used - and with none left it is no such place any more."""
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", {"minecraft/dimension_type/overworld.json": _timelines_overworld(
+            gameplay_bed_rule={"can_sleep": "never", "can_set_spawn": "never", "error_message": "Not here"},
+            gameplay_water_evaporates=True, gameplay_respawn_anchor_works=True)})
+        srv = w.start(gamemode="survival")
+        a, b, ida, idb = hurt_start(srv)
+        x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2])
+        seq = iter(range(1, 100))
+        a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+        run_command(a, "time set 18000")
+        run_command(a, f"setblock {x} {y} {z + 2} red_bed[facing=south]")
+        run_command(a, f"setblock {x} {y} {z + 3} red_bed[facing=south,part=head]")
+        mark = len(b.chat)
+        click(b, (x, y, z + 2), 1, seq=next(seq))
+        settle(a, b)
+        assert [m[1] for m in b.chat[mark:]] == ["Not here"], b.chat[mark:]
+        run_command(a, f"setblock {x + 1} {y} {z + 1} wet_sponge")
+        assert _tags_holds(a, f"block {x + 1} {y} {z + 1} sponge")
+        # ---- the anchor
+        anchor = (x, y, z - 2)
+        run_command(a, "setblock {} {} {} respawn_anchor[charges=1]".format(*anchor))
+        _bob_gets(a, b, "stick", 1)
+        mark, heard = len(b.chat), len(b.sounds)
+        for _ in range(2):
+            click(b, anchor, 1, seq=next(seq))
+            settle(a, b)
+        assert [m[1] for m in b.chat[mark:]] == [tr("block.minecraft.set_spawn")], b.chat[mark:]
+        assert [s[0] for s in b.sounds[heard:]] == [mc.SOUND["kBlockRespawnAnchorSetSpawn"]], b.sounds[heard:]
+        for charged in (True, False):
+            run_command(a, "kill Bob")
+            settle(b)
+            heard = len(b.sounds)
+            back = come_back(b)["teleport"]["pos"]
+            settle(a, b)
+            beside = back == (anchor[0] + 0.5, float(anchor[1]), anchor[2] - 0.5)
+            assert beside is charged, (back, charged)
+            assert ((mc.SOUND["kBlockRespawnAnchorDeplete"], 4, tuple(map(float, anchor))) in [s[:3] for s in b.sounds[heard:]]) is charged, b.sounds[heard:]
+            assert _tags_holds(a, "block {} {} {} respawn_anchor[charges=0]".format(*anchor))
+
+
+@test(gamemode="survival")
+def timelines_an_anchor_works_in_the_nether(srv: Server):
+    """A respawn anchor in the nether is charged and clicked: it does not blow up, and is where its player comes back to."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 4.5 0 0")
+    a.send("player_loaded")
+    settle(a)
+    run_command(a, "fill 0 69 0 16 69 16 minecraft:obsidian")
+    run_command(a, "setblock 8 70 7 respawn_anchor[charges=2]")
+    booms, chat = len(a.explosions), len(a.chat)
+    click(a, (8, 70, 7), 1, seq=1)
+    collect(a)
+    assert len(a.explosions) == booms and [m[1] for m in a.chat[chat:]] == [tr("block.minecraft.set_spawn")], a.chat[chat:]
+    a.mark_chat_read()
+    run_command(a, "kill @s")
+    back = come_back(a)["teleport"]["pos"]
+    assert back == (8.5, 70.0, 6.5) and a.dimension == "minecraft:the_nether", (back, a.dimension)
+    a.send("player_loaded")
+    settle(a)
+    assert _tags_holds(a, "block 8 70 7 respawn_anchor[charges=1]")

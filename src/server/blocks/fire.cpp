@@ -172,7 +172,9 @@ void Game::tick_fire(BlockState state, BlockPos pos) {
     if (!fire_survives(state, pos)) remove_block(pos);
     const BlockPos below{pos.x, pos.y - 1, pos.z};
     const bool infiniburn =  // "belowState.is(level.dimensionType().infiniburn())"
-        (fire_flags(state_for_client(below)) & gen::fire::kInfiniburn[dim_type_.infiniburn]) != 0;
+        LIKELY(dim_type_.infiniburn != gen::dimension::kOwnInfiniburn)
+            ? (fire_flags(state_for_client(below)) & gen::fire::kInfiniburn[dim_type_.infiniburn]) != 0
+            : burns_for_ever(state_for_client(below));
     const u32 age = fire_age(state);
     if (!infiniburn && raining() && fire_near_rain(pos) &&
         random_float() < 0.2f + static_cast<float>(static_cast<i32>(age)) * 0.03f) {
@@ -194,7 +196,9 @@ void Game::tick_fire(BlockState state, BlockPos pos) {
     }
     // EnvironmentAttributes.INCREASED_FIRE_BURNOUT, the biome's, of the cell of four blocks the fire is in.
     const bool increased_burnout =
-        environment::says(noise_biome_at(pos.x, pos.y, pos.z), environment::kAsksIncreasedFireBurnout, false);
+        UNLIKELY(places_ != nullptr)
+            ? says(of_place::kGameplayIncreasedFireBurnout, pos) != 0
+            : environment::says(noise_biome_at(pos.x, pos.y, pos.z), environment::kAsksIncreasedFireBurnout, false);
     const u32 extra = increased_burnout ? 50 : 0;
     fire_check_burn_out({pos.x + 1, pos.y, pos.z}, 300 - extra, age);
     fire_check_burn_out({pos.x - 1, pos.y, pos.z}, 300 - extra, age);

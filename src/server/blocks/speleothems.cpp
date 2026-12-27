@@ -286,7 +286,7 @@ u32 Game::stalactite_fluid(BlockPos pos, BlockPos* source) const {
     at.y += 1;
     if (source) *source = at;
     const BlockState above = state_for_client(at);
-    if (world::block_of(above) == world::block_of(static_cast<BlockState>(gen::block::kMud)) && !world_.water_evaporates())
+    if (world::block_of(above) == world::block_of(static_cast<BlockState>(gen::block::kMud)) && !water_evaporates(at))
         return world::fluid::kWater;
     const u32 type = world::fluid_type(world::fluid_of(above));
     return type == world::fluid::kWater || type == world::fluid::kLava ? type : world::fluid::kEmpty;  // canFillCauldron

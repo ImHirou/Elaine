@@ -381,7 +381,7 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
                 if (!respawn_chunks_ready(who.respawn->pos)) return Found::kWaits;
                 double place[3];
                 float yaw = 0, pitch = 0;
-                if (find_respawn_place(*who.respawn, place, yaw, pitch)) {
+                if (find_respawn_place(*who.respawn, false, place, yaw, pitch)) {
                     if (shut(dimension_)) return Found::kBounces;
                     out.x = place[0], out.y = place[1], out.z = place[2];
                     out.yaw = out.told_yaw = yaw, out.pitch = out.told_pitch = pitch;
