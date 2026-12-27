@@ -634,7 +634,8 @@ TEST_F(PackBiomes, TheWordOfGenerationIsOfFilesAndOfTags) {
         return fingerprint({files, numbers, problems, lines, nullptr, tags.get()});
     };
     put("none", {"x/recipe/a.json", "x/tags/block/mine.json={\"values\":[\"stone\"]}",
-                 "minecraft/tags/item/planks.json={\"values\":[\"stick\"]}"});
+                 "minecraft/tags/item/planks.json={\"values\":[\"stick\"]}",
+                 "minecraft/tags/timeline/in_overworld.json={\"replace\":true,\"values\":[]}"});
     EXPECT_EQ(word({"none"}), "");
     put("stone", {"minecraft/tags/block/base_stone_overworld.json={\"values\":[\"obsidian\"]}"});
     put("glass", {"minecraft/tags/block/base_stone_overworld.json={\"values\":[\"glass\"]}"});

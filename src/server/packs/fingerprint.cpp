@@ -78,8 +78,10 @@ std::string fingerprint(const Reading& r) {
     for (const std::string_view registry : Numbers::registries()) registries.push_back("minecraft:" + std::string(registry));
     for (const Kind& kind : kinds()) {
         if (!kind.refuses) continue;
-        for (const std::string_view name : r.changed_tags_of(kind.folder))
-            for (const std::string& registry : registries) tag(registry, name);
+        // (Not a dimension type's: which timelines run in one, and what burns there for ever, moves no block that is generated.)
+        if (kind.folder.starts_with("worldgen/"))
+            for (const std::string_view name : r.changed_tags_of(kind.folder))
+                for (const std::string& registry : registries) tag(registry, name);
         if (!kind.read() || !r.files.touched(kind.folder)) continue;
         any = true;
         hash.add(kind.folder);
