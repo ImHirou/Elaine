@@ -9,6 +9,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "entity/variant_choice.hpp"
@@ -78,6 +79,34 @@ TEST(PackTagTables, OfTheJarsTagsAreTheProgramsTables) {
     EXPECT_EQ(tables_of(nullptr, nullptr), nullptr);
     // ...and a pack that says the same changes nothing.
     EXPECT_EQ(tables_of(changed([](auto&) {}).get(), nullptr), nullptr);
+}
+
+// Whoever asks may have nothing: no item in its hand, no block, no type (0xFFFFFFFF). That is in no set, and so is what lies
+// behind the last entry of the registry - of each of the eight there are.
+TEST(PackTagTables, WhatIsNoEntryIsInNoSet) {
+    const auto none = []<class Set>(std::type_identity<Set>, u32 sets, u32 entries, const char* registry) {
+        for (u32 row = 0; row < sets; ++row)
+            for (const u32 id :
+                 {entries, entries + 1, entries + 63, entries + 64, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFC0u, 0xFFFFFFFFu}) {
+                EXPECT_FALSE(tag::has(Set{static_cast<unsigned short>(row)}, id)) << registry << ", set " << row << ": " << id;
+                EXPECT_FALSE(base::among(Set{static_cast<unsigned short>(row)}, id)) << registry << ", set " << row << ": " << id;
+            }
+    };
+    none(std::type_identity<tag::Block>(), tag::block::kCount, tag::block::kEntries, "block");
+    none(std::type_identity<tag::Item>(), tag::item::kCount, tag::item::kEntries, "item");
+    none(std::type_identity<tag::EntityType>(), tag::entity_type::kCount, tag::entity_type::kEntries, "entity_type");
+    none(std::type_identity<tag::Fluid>(), tag::fluid::kCount, tag::fluid::kEntries, "fluid");
+    none(std::type_identity<tag::PoiType>(), tag::point_of_interest_type::kCount, tag::point_of_interest_type::kEntries, "poi");
+    none(std::type_identity<tag::Biome>(), tag::biome::kCount, tag::biome::kRows.entries, "biome");
+    none(std::type_identity<tag::Structure>(), tag::structure::kCount, tag::structure::kRows.entries, "structure");
+    none(std::type_identity<tag::Enchantment>(), tag::enchantment::kCount, tag::enchantment::kRows.entries, "enchantment");
+    // The numbers are the registries': the last entry of each may be asked for.
+    EXPECT_EQ(tag::item::kEntries, world::item_count());
+    EXPECT_EQ(tag::block::kEntries, world::state::kBlockCount);
+    EXPECT_EQ(tag::entity_type::kEntries, gen::entity_type::kCount);
+    // ...and so of what a mob eats, be it a tag, one item or nothing.
+    for (const gen::mobs::Mob& mob : gen::mobs::kMobs) EXPECT_FALSE(gen::mobs::wants(mob.food, 0xFFFFFFFFu));
+    EXPECT_FALSE(gen::mobs::wants(gen::mobs::kNoItems, 0xFFFFFFFFu));
 }
 
 TEST(PackTagTables, OfOtherTagsAreAnother) {
@@ -160,22 +189,25 @@ TEST(PackTagTables, WhateverTheTagsHoldIsWhatTheTablesSay) {
     EXPECT_TRUE(std::ranges::equal(state_flags, world::state::kFlags));
 }
 
-// What is read once and names a tag keeps what that held: a dimension's infiniburn (DimensionType.CODEC: a HolderSet).
-TEST(PackTagTables, ATagThatIsGoneIsKeptByWhoHoldsIt) {
+// What is read once and names a tag asks it, all of what stands in these tables does ("state.is(infiniburn)": HolderSet.contains,
+// which is `holder.is(key)`): what the tag held before it went is nothing to them.
+TEST(PackTagTables, ATagThatIsGoneHasNobodyInIt) {
     const Tags::Registry blocks{std::string(kBlock), {{"minecraft:infiniburn_nether", {block(blk::kStone)}}}};
     std::vector<Tags::Registry> all = Tags::of_the_jar().all();
     std::erase_if(of(all, kBlock), [](const Tags::Tag& t) { return t.name == "minecraft:infiniburn_nether"; });
     const auto bare = std::make_shared<const Tags>(all), held = std::make_shared<const Tags>(all, std::vector{blocks});
     EXPECT_EQ(held->find(kBlock, "minecraft:infiniburn_nether"), nullptr);
-    ASSERT_TRUE(held->find_held(kBlock, "minecraft:infiniburn_nether"));
+    ASSERT_TRUE(held->find(kBlock, "minecraft:infiniburn_nether", Tags::Use::kWalked));
     const auto with_none = tables_of(bare.get(), nullptr), with_stone = tables_of(held.get(), nullptr);
     ASSERT_TRUE(with_none && with_stone);
     EXPECT_NE(with_none->patches().size(), 0u);
-    EXPECT_NE(with_stone->patches().size(), with_none->patches().size());
+    EXPECT_EQ(with_stone->patches().size(), with_none->patches().size());
+    const With with(held);
+    EXPECT_EQ(not_as(*bare), Names{});  // (the same as if nothing had ever been in it)
 }
 
 // An enchantment of a pack's that goes on what a tag of a pack's holds names a set of its own (read/enchantments.cpp), which has
-// what the tag has now; where that is gone, what it had.
+// what the tag has now; where that is gone, nothing (Enchantment.canEnchant: supportedItems.contains).
 TEST(PackTagTables, ASetOfAPacksOwnTagHasWhatTheTagHas) {
     namespace loot = gen::loot;
     static constexpr loot::ItemSet kSets[] = {{0, 1}, {1, 2}};
@@ -208,7 +240,10 @@ TEST(PackTagTables, ASetOfAPacksOwnTagHasWhatTheTagHas) {
     EXPECT_EQ(tables_of(start.tags.get(), nullptr), nullptr);
     std::vector<Tags::Registry> all = Tags::of_the_jar().all();
     const std::vector<Tags::Registry> gone{{std::string(kItem), {{"x:tools", {gen::item::kStick}}}}};
-    EXPECT_EQ(tables_of(std::make_shared<const Tags>(all, gone).get(), nullptr), nullptr);
+    const With with(std::make_shared<const Tags>(all, gone));
+    ASSERT_EQ(loot::kItemSets.size(), 2u);
+    EXPECT_EQ(has(0), std::vector<u32>{});
+    EXPECT_EQ(has(1), (std::vector<u32>{gen::item::kStick, gen::item::kBone}));
 }
 
 // A chunk that was read before a reload has what it keeps of its blocks by the tables of before: it is made again where one of
@@ -275,4 +310,14 @@ TEST(PackTagTables, WhatIsReadOnceGoesByThem) {
     EXPECT_FALSE(of_a_stick());
     EXPECT_FALSE(entity::variant_choice[entity::kCowVariants]);
     EXPECT_TRUE(painting::kVariants[0].placeable);
+    // With the tag gone no biome is one of the cold ("requiredBiomes.contains(biome)"), whatever it held.
+    std::vector<Tags::Registry> all = Tags::of_the_jar().all(), gone;
+    std::erase_if(of(all, "minecraft:worldgen/biome"), [&](const Tags::Tag& t) {
+        if (t.name != "minecraft:spawns_cold_variant_farm_animals") return false;
+        gone.push_back({"minecraft:worldgen/biome", {t}});
+        return true;
+    });
+    ASSERT_EQ(gone.size(), 1u);
+    const With with(std::make_shared<const Tags>(all, gone));
+    EXPECT_EQ(coat(reg::worldgen_biome::kSnowyPlains), reg::cow_variant::kTemperate);
 }

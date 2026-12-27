@@ -10,6 +10,8 @@
 // holds is read by one thread and asked by all.
 #pragma once
 
+#include "proto/tags.hpp"
+
 #include <span>
 #include <string>
 #include <string_view>
@@ -39,6 +41,10 @@ struct LootWork;
 struct TagRead {
     std::string registry, name;  // both in full: "minecraft:item", "minecraft:planks"
     std::vector<u32> members;
+    bool there = true;  // ...or it was gone already, and these are what it had last
+
+    // Whether that is no more what these have.
+    bool is_another_in(const proto::Tags& now) const;
 };
 
 // What reads one of these, or anything else of a loot table (loot_context.hpp has the rest of the readers). False from any of
@@ -53,9 +59,9 @@ struct LootReading {
     u32 depth = 0;
     // Where every tag that is named goes, each once; null: nobody asks.
     std::vector<TagRead>* tags = nullptr;
-    // What tags held once that may be there no more, and still hold for who reads this (a HolderSet.Named that is not bound
-    // anew).
-    const std::vector<TagRead>* was = nullptr;
+    // It was read before, and is read again for a tag that it names is another: that there is none of a name any more is no
+    // mistake then (proto::Tags::Use).
+    bool again = false;
 
     bool no(std::string text) {
         why = std::move(text);
@@ -101,7 +107,8 @@ i32 registry_entry(std::string_view registry, std::string_view name);
 bool read_entry(LootReading& r, nbt::Tag in, std::string_view key, std::string_view registry, u32& out);
 // RegistryCodecs.holderSet: "#" and a tag's name, an entry's name, or a list of them - in its order, each as often as it is
 // there.
-bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, std::vector<u16>& out);
+// `use`: what whoever reads it does with the set, as vanilla does.
+bool read_entries(LootReading& r, nbt::Tag tag, std::string_view registry, proto::Tags::Use use, std::vector<u16>& out);
 // Codec.BOOL.optionalFieldOf(key, or_else)
 bool read_flag(LootReading& r, nbt::Tag in, std::string_view key, bool or_else, bool& out);
 // ...optionalFieldOf(key): 0 or 1, and less where it is not said.

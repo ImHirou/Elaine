@@ -235,7 +235,8 @@ void EffectReader::explosion(Record& in, EntityEffect& out) {
     e->attribute_to_user = in.flag_or("attribute_to_user", false);
     e->damage_type = in.entry_or("damage_type", "damage_type", Numbers::kNone);
     if (in.has("knockback_multiplier")) e->knockback.push_back(level(in, "knockback_multiplier"));
-    if (in.has("immune_blocks")) e->has_immune = true, e->immune = read_set(r_, in, "immune_blocks", "block");
+    if (in.has("immune_blocks"))
+        e->has_immune = true, e->immune = read_set(r_, in, "immune_blocks", "block", proto::Tags::Use::kAsked);
     if (in.has("offset")) place(in, "offset", e->offset);
     e->radius = level(in, "radius");
     e->create_fire = in.flag_or("create_fire", false);
@@ -324,7 +325,7 @@ void EffectReader::effect(Record& in, bool of_place, EntityEffect& out) {
     switch (out.kind) {
         case E::kAllOf: in.each("effects", [&](Record& one) { effect(one, of_place, out.terms.emplace_back()); }); break;
         case E::kApplyMobEffect:
-            out.set = read_set(r_, in, "to_apply", "mob_effect");
+            out.set = read_set(r_, in, "to_apply", "mob_effect", proto::Tags::Use::kWalked);
             values({"min_duration", "max_duration", "min_amplifier", "max_amplifier"});
             break;
         case E::kAttribute:
@@ -384,7 +385,7 @@ void EffectReader::effect(Record& in, bool of_place, EntityEffect& out) {
         }
         case E::kSpawnParticles: particles(in, out); break;
         case E::kSummonEntity:
-            out.set = read_set(r_, in, "entity", "entity_type");
+            out.set = read_set(r_, in, "entity", "entity_type", proto::Tags::Use::kWalked);
             out.join_team = in.flag_or("join_team", false);
             break;
     }

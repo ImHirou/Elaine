@@ -1049,7 +1049,7 @@ bool read_map(LootReading& r, nbt::Tag in, ItemModifier& out) {
     out.map.radius = std::min(radius ? radius.as_int() : 50, worldgen::Search::kMaxRadius);
     const i32 mansion = registry_entry("minecraft:map_decoration_type", "minecraft:mansion");
     out.map.decoration = static_cast<u32>(std::max(mansion, 0));
-    return read_entries(r, to, "minecraft:worldgen/structure", out.map.structures) &&
+    return read_entries(r, to, "minecraft:worldgen/structure", proto::Tags::Use::kWalked, out.map.structures) &&
            (!in.get("decoration") || read_entry(r, in, "decoration", "minecraft:map_decoration_type", out.map.decoration)) &&
            read_flag(r, in, "skip_existing_chunks", true, out.map.skip);
 }
@@ -1109,7 +1109,7 @@ bool fields_of(LootReading& r, nbt::Tag in, std::string_view type, const std::st
         const nbt::Tag tag = in.get("options");
         out.any = !tag;
         if (!tag) return optional || r.missing("options");
-        return read_entries(r, tag, registry, out.ids);
+        return read_entries(r, tag, registry, proto::Tags::Use::kWalked, out.ids);
     };
     const auto number = [&](std::string_view key, bool whole) { return read_number(r, in, key, whole, out.number); };
     const auto flag = [&](std::string_view key, bool or_else) { return read_flag(r, in, key, or_else, out.flag); };

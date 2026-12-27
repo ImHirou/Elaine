@@ -37,7 +37,8 @@ bool kept(std::string_view folder) {
     });
 }
 
-// These tags, and those that are gone with what they held: whoever holds a set by such a name still has it.
+// These tags, and those that are gone with nothing in them: a file that was right as the server started may name one, and is
+// asked for it alone (BiomeCheck, StructureCheck, `stack.is(archetype.items())`: proto::Tags::Use::kAsked).
 std::shared_ptr<const proto::Tags> with_the_gone(const proto::Tags& tags) {
     const std::vector<std::string_view> registries = Numbers::registries();
     if (std::ranges::all_of(registries, [&](std::string_view r) { return tags.gone_of("minecraft:" + std::string(r)).empty(); }))
@@ -49,7 +50,7 @@ std::shared_ptr<const proto::Tags> with_the_gone(const proto::Tags& tags) {
         if (gone.empty()) continue;
         auto its = std::ranges::find(all, key, &proto::Tags::Registry::key);
         if (its == all.end()) its = all.insert(all.end(), {key, {}});
-        its->tags.insert(its->tags.end(), gone.begin(), gone.end());
+        for (const proto::Tags::Tag& t : gone) its->tags.push_back({t.name, {}});
     }
     return std::make_shared<const proto::Tags>(std::move(all));
 }

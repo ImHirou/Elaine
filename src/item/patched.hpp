@@ -12,6 +12,7 @@
 
 #include "base/types.hpp"
 #include "item/components.hpp"
+#include "proto/tags.hpp"
 
 namespace item {
 
@@ -53,7 +54,17 @@ class Holders {
   public:
     Holders() = default;  // of nothing
     Holders(proto::Reader& in, std::string_view registry);
+    // The two ways to go by one (proto::Tags::Use): is it in there - and fn(entry) for each that is, or last was.
     bool has(u32 id) const;
+    template <class Fn>
+    void each(Fn&& fn) const {
+        if (!tag_.empty()) {
+            if (const proto::Tags::Tag* const its = proto::tags().find(registry_, tag_, proto::Tags::Use::kWalked))
+                for (const u32 id : its->members) fn(id);
+            return;
+        }
+        for (proto::Reader in(ids_); in.remaining() > 0;) fn(in.varint());
+    }
 
   private:
     std::string_view registry_, tag_;

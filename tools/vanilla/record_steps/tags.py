@@ -114,11 +114,12 @@ def asked(p) -> list:
         p.console(f"fill {p.w(0, 0, 4)} {p.w(24, 9, 12)} air")
         p.run(2)
         found = {}
-        for n, plant in enumerate(("wheat", "nether_wart", "sugar_cane", "cactus", "dandelion", "bamboo")):
+        # (...on what always holds it for a moment: it is the stone that is to be asked.)
+        for n, (plant, ground) in enumerate({"wheat": "farmland", "nether_wart": "soul_sand", "sugar_cane": "dirt", "cactus": "sand", "dandelion": "dirt",
+                                             "bamboo": "dirt"}.items()):
             x = 3 * n
-            set_up(((x, 0, 5), "stone"), ((x, 0, 6), "water" if plant == "sugar_cane" else "stone"), ((x, 1, 5), plant), ((x, 1, 6), "glass" if plant != "cactus" else "air"),
+            set_up(((x, 0, 5), ground), ((x, 0, 6), "water" if plant == "sugar_cane" else "stone"), ((x, 1, 5), plant), ((x, 1, 6), "glass" if plant != "cactus" else "air"),
                    ((x, 2, 5), "air"), ((x + 1, 0, 5), "stone"))
-            p.console(f"setblock {p.w(x, 0, 5)} dirt")       # (what is under it is another for a moment)
             p.console(f"setblock {p.w(x, 0, 5)} stone")
             p.run(3)
             found[plant] = holds(f"block {p.w(x, 1, 5)} {plant}")
@@ -145,7 +146,7 @@ def asked(p) -> list:
         set_up(((3, 0, 11), "stone"), ((4, 0, 11), "stone"), ((3, 1, 11), "rail"), ((4, 1, 11), "rail"))
         found["a rail joins a rail"] = holds(f"block {p.w(4, 1, 11)} rail[shape=east_west]")
         # What falls hurts by itself if it is an anvil.
-        p.console(f"summon falling_block {p.w(22, 5, 5)} {{BlockState:{{Name:\"minecraft:stone\"}},NoGravity:1b,Time:1}}")
+        p.console(f"summon falling_block {p.w(22, 5, 5)} {{BlockState:{{id:stone}},NoGravity:1b,Time:1}}")
         found["a stone that falls"] = p.said(a, "data get entity @e[type=falling_block,limit=1] HurtEntities")
         p.console("kill @e[type=falling_block]")
         p.console(f"fill {p.w(0, 0, 4)} {p.w(24, 9, 12)} air")
@@ -176,6 +177,8 @@ def asked(p) -> list:
         p.run(1)
         found["a pig that is healed"] = p.said(a, "data get entity @e[tag=ill,limit=1] Health")
         found["one that nothing hurts"] = (packs.told(p, "damage @e[tag=safe,limit=1] 3 generic"), p.said(a, "data get entity @e[tag=safe,limit=1] Health"))
+        p.console(f"tp {b.name} {p.w(12, 0, 7)}")
+        p.run(1)
         cow = next(e for e in b.entities if b.entities[e].type == mc.ENTITY_TYPE["kCow"])
         for item in ("wheat", "stick"):
             p.console("data merge entity @e[tag=cow,limit=1] {InLove:0}")
@@ -186,7 +189,6 @@ def asked(p) -> list:
             found[f"a cow and a {item}"] = p.said(a, "data get entity @e[tag=cow,limit=1] InLove")
         # Smite is for #undead: of a sword that has it, on a cow.
         p.console(f"item replace entity {b.name} weapon.mainhand with diamond_sword[enchantments={{smite:5}}]")
-        p.console(f"tp {b.name} {p.w(12, 0, 7)}")
         p.console("data merge entity @e[tag=cow,limit=1] {Health:10f}")
         p.console("attribute @e[tag=cow,limit=1] max_health base set 200")
         p.console("data merge entity @e[tag=cow,limit=1] {Health:200f}")
@@ -202,8 +204,10 @@ def asked(p) -> list:
 
     def stacks() -> dict:
         found = {}
-        for item, enchantment in (("stick", "sharpness"), ("diamond_sword", "sharpness"), ("diamond_sword[enchantments={sharpness:1}]", "smite"),
-                                  ("diamond_sword[enchantments={sharpness:1}]", "unbreaking"), ("diamond_sword[enchantments={smite:1}]", "sharpness")):
+        # (What goes with what is asked of a stick as well: with the pack it is what takes them, and a sword is not.)
+        for item, enchantment in (("stick", "sharpness"), ("diamond_sword", "sharpness"), ("stick[enchantments={smite:1}]", "sharpness"),
+                                  ("stick[enchantments={unbreaking:1}]", "sharpness"), ("diamond_sword[enchantments={smite:1}]", "sharpness"),
+                                  ("diamond_sword[enchantments={sharpness:1}]", "unbreaking")):
             p.console(f"item replace entity {a.name} weapon.mainhand with {item}")
             found[f"{enchantment} on {item}"] = packs.told(p, f"enchant @s {enchantment}")
         p.console(f"clear {a.name}")

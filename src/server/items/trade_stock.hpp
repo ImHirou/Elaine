@@ -66,14 +66,14 @@ struct Stock {
 
 // VillagerTrade.CODEC, but for its `validate`, which is the packs' reader's to ask (server/packs/read/trades.cpp). By the tags of
 // this thread - or, of a tag that is there no more, by what `was` says that it held. False, with `why`.
-bool read_trade(nbt::Tag tag, StockedTrade& out, std::string& why, const std::vector<TagRead>* was = nullptr);
+bool read_trade(nbt::Tag tag, StockedTrade& out, std::string& why, bool again = false);
 
 // What a member of a tag takes that a trade names: here (TagRead), and among what it draws from.
 inline constexpr usize kOfAMember = sizeof(u32) * 2;
 
-// The same with these tags: itself, where none that it names holds anything else. A tag that is there no more is as it was
-// (MappedRegistry.prepareTagReload binds those there are, and a HolderSet.Named keeps what it had). `may`: what is kept of them
-// is counted there; it says so if that is too much, and then this is none to be used.
+// The same with these tags: itself, where none that it names holds anything else. Of a tag that is there no more
+// a set draws what was in it last, and who asks for it has nobody (proto::Tags::Use). `may`: what is kept of them is counted
+// there; it says so if that is too much, and then this is none to be used.
 std::shared_ptr<const Stock> with_tags(std::shared_ptr<const Stock> stock, const proto::Tags& tags, packs::Allowance* may);
 
 // AbstractVillager.addOffersFromTradeSet, of the set of that number: onto the end of `out`. `ctx` has its source, an ORIGIN and

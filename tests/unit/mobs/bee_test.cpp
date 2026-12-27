@@ -85,12 +85,13 @@ TEST(Bee, FlowersAndCrops) {
     EXPECT_TRUE(has(bee::kGrowables, block(gen::block::kWheat)));
     EXPECT_TRUE(has(bee::kGrowables, block(gen::block::kCaveVinesPlant)));
     EXPECT_FALSE(has(bee::kGrowables, block(gen::block::kNetherWart)));
-    ASSERT_EQ(std::size(bee::kFlowerEffects), 2u);
+    // (A shut eyeblossom has it from its class, and is no food as the jar has the tag: Bee.mobInteract asks that first.)
+    ASSERT_EQ(std::size(bee::kFlowerEffects), 3u);
     for (const bee::FlowerEffect& f : bee::kFlowerEffects) {
-        const bool rose = f.item == gen::item::kWitherRose;
-        EXPECT_TRUE(rose || f.item == gen::item::kOpenEyeblossom) << f.item;
+        const bool rose = f.item == gen::item::kWitherRose, shut = f.item == gen::item::kClosedEyeblossom;
+        EXPECT_TRUE(rose || shut || f.item == gen::item::kOpenEyeblossom) << f.item;
         EXPECT_EQ(f.ticks, rose ? 40 : 25);
-        EXPECT_TRUE(is_food(bee_row(), f.item));
+        EXPECT_EQ(is_food(bee_row(), f.item), !shut);
     }
     EXPECT_LT(bee::kStayFrom, bee::kStayUntil);
 }

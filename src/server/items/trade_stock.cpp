@@ -73,9 +73,9 @@ bool read_gives(LootReading& r, nbt::Tag tag, StockedTrade& out) {
 
 }  // namespace
 
-bool read_trade(nbt::Tag tag, StockedTrade& out, std::string& why, const std::vector<TagRead>* was) {
+bool read_trade(nbt::Tag tag, StockedTrade& out, std::string& why, bool again) {
     LootReading r{nullptr, why};
-    r.tags = &out.tags, r.was = was;
+    r.tags = &out.tags, r.again = again;
     if (tag.type != nbt::kCompound) return r.no("Not a trade");
     const nbt::Tag merchant = tag.get("merchant_predicate"), modifier = tag.get("given_item_modifier"),
                    doubles = tag.get("double_trade_price_enchantments");
@@ -85,7 +85,7 @@ bool read_trade(nbt::Tag tag, StockedTrade& out, std::string& why, const std::ve
         !number_or(r, tag, "xp", 1, out.xp) || !part_or_none(r, tag, "reputation_discount", out.discount) ||
         (merchant && !read_condition(r, merchant, out.merchant.emplace_back())) ||
         (modifier && !read_item_modifier(r, modifier, out.modifier.emplace_back())) ||
-        (doubles && !read_entries(r, doubles, "minecraft:enchantment", out.doubles)))
+        (doubles && !read_entries(r, doubles, "minecraft:enchantment", proto::Tags::Use::kAsked, out.doubles)))
         return false;
     if (!out.tags.empty()) {  // (read again where one of them is another)
         const std::span<const u8> payload = tag.bytes();
@@ -106,16 +106,12 @@ std::shared_ptr<const Stock> with_tags(std::shared_ptr<const Stock> stock, const
     const proto::ThreadTags of_these(&tags);
     for (usize i = 0; i < stock->trades.size(); ++i) {
         const StockedTrade* const t = stock->trades[i].get();
-        if (!t || std::ranges::none_of(t->tags, [&](const TagRead& was) {
-                const proto::Tags::Tag* const now = tags.find(was.registry, was.name);
-                return now && now->members != was.members;
-            }))
-            continue;
+        if (!t || std::ranges::none_of(t->tags, [&](const TagRead& read) { return read.is_another_in(tags); })) continue;
         nbt::Doc doc;
         std::string why;
         auto again = std::make_shared<StockedTrade>();
         if (doc.parse(t->said, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
-            !read_trade(doc.root(), *again, why, &t->tags))
+            !read_trade(doc.root(), *again, why, true))
             continue;
         usize kept = sizeof *again + again->said.size() + again->gives_patch.size();
         for (const TagRead& read : again->tags) kept += sizeof read + read.members.size() * kOfAMember;
@@ -124,7 +120,8 @@ std::shared_ptr<const Stock> with_tags(std::shared_ptr<const Stock> stock, const
     }
     for (usize i = 0; i < stock->sets.size(); ++i) {
         const Stock::Set& s = stock->sets[i];
-        const proto::Tags::Tag* const now = s.tag.empty() ? nullptr : tags.find("minecraft:villager_trade", s.tag);
+        const proto::Tags::Tag* const now =
+            s.tag.empty() ? nullptr : tags.find("minecraft:villager_trade", s.tag, proto::Tags::Use::kWalked);
         if (!now || std::ranges::equal(now->members, s.trades)) continue;
         if (may && !may->keep(now->members.size() * sizeof(u16))) return stock;
         changed().sets[i].trades.assign(now->members.begin(), now->members.end());

@@ -498,7 +498,8 @@ TEST_F(PackTrade, AFilterTakesASetAway) {
 // ---------------------------------------------------------------------------- tags
 
 // What the tags of another reload hold: a set draws from what is in its tag now, an enchantment is of those that are, and what
-// names nothing that is another is the same object. A tag that is gone holds what it held.
+// names nothing that is another is the same object. Of a tag that is gone the set draws what it had last, for it goes through it;
+// and no enchantment is one of those that a price is doubled for, which is asked (proto::Tags::Use).
 TEST_F(PackTrade, AReloadBringsOtherTags) {
     put("a", {"x/villager_trade/a.json=" + trade(kOneEmerald, "\"apple\""),
               "x/villager_trade/b.json=" + trade(kOneEmerald, "\"apple\"", ",\"double_trade_price_enchantments\":\"#treasure\""),
@@ -511,19 +512,23 @@ TEST_F(PackTrade, AReloadBringsOtherTags) {
 
     const u32 a = number("x:a"), b = number("x:b"), s = set("x:s");
     const auto other = [&](const std::vector<u32>* treasure, const std::vector<u32>* farmer) {
-        std::vector<proto::Tags::Registry> all = jar.all();
+        std::vector<proto::Tags::Registry> all = jar.all(), gone;
         for (proto::Tags::Registry& r : all)
             for (usize i = 0; i < r.tags.size(); ++i) {
                 const bool one = r.key == "minecraft:enchantment" && r.tags[i].name == "minecraft:treasure";
                 const bool two = r.key == "minecraft:villager_trade" && r.tags[i].name == "minecraft:farmer/level_1";
                 if (!one && !two) continue;
                 const std::vector<u32>* const now = one ? treasure : farmer;
-                if (now)
+                if (now) {
                     r.tags[i].members = *now;
-                else
+                } else {
+                    gone.push_back({r.key,
+                                    {{r.tags[i].name, one ? std::vector<u32>{reg::enchantment::kSharpness}
+                                                          : std::vector<u32>{number("x:a"), number("x:b")}}}});
                     r.tags.erase(r.tags.begin() + static_cast<std::ptrdiff_t>(i--));
+                }
             }
-        return std::make_unique<proto::Tags>(std::move(all));
+        return std::make_unique<proto::Tags>(std::move(all), std::move(gone));
     };
     const std::vector<u32> treasure{reg::enchantment::kSharpness}, farmer{a, b};
     const auto tags = other(&treasure, &farmer);
@@ -535,14 +540,17 @@ TEST_F(PackTrade, AReloadBringsOtherTags) {
     EXPECT_EQ(now->sets[s].trades, (std::vector<u16>{static_cast<u16>(a), static_cast<u16>(b)}));
     EXPECT_EQ(trades::with_tags(now, *tags, nullptr), now);
     const auto gone = other(nullptr, nullptr);
-    EXPECT_EQ(trades::with_tags(now, *gone, nullptr), now);
+    const Stock left = trades::with_tags(now, *gone, nullptr);
+    EXPECT_TRUE(left->trades[b]->doubles.empty());
+    EXPECT_EQ(left->sets[s].trades, now->sets[s].trades);
+    EXPECT_EQ(trades::with_tags(left, *gone, nullptr), left);
     const Stock back = trades::with_tags(now, jar, nullptr);
     EXPECT_EQ(back->trades[b]->doubles, stock->trades[b]->doubles);
     EXPECT_EQ(back->sets[s].trades, stock->sets[s].trades);
 }
 
 // Each set is bound by itself: of a trade that names two tags, of which one is another and one is gone, the one is followed and
-// the other holds what it held.
+// the other, which is drawn from, has what it had last.
 TEST_F(PackTrade, OfTwoTagsOneIsAnotherAndOneIsGone) {
     put("a",
         {"x/villager_trade/a.json=" +
@@ -560,7 +568,8 @@ TEST_F(PackTrade, OfTwoTagsOneIsAnotherAndOneIsGone) {
         for (proto::Tags::Tag& t : r.tags)
             if (t.name == "minecraft:treasure") t.members = {reg::enchantment::kSharpness};
     }
-    const proto::Tags tags(std::move(all));
+    const proto::Tags::Tag* const curse = proto::Tags::of_the_jar().find("minecraft:enchantment", "minecraft:curse");
+    const proto::Tags tags(std::move(all), {{"minecraft:enchantment", {*curse}}});
     const Stock now = trades::with_tags(stock, tags, nullptr);
     ASSERT_NE(now->trades[a], stock->trades[a]);
     EXPECT_EQ(now->trades[a]->doubles, (std::vector<u16>{reg::enchantment::kSharpness}));

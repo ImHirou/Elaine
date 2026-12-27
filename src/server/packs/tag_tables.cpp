@@ -55,26 +55,12 @@ class Asked {
   public:
     explicit Asked(const Tags& tags) : tags_(tags) {}
 
-    const Members& of(std::string_view registry, std::string_view name) { return of(registry, name, is_held(registry, name)); }
-    // ...of a set that something has which was read once - a rule of a tool, an effect of an enchantment -, and which is so a
-    // HolderSet.Named in vanilla: it keeps what it had where the tag has gone. (Whoever asks "is it in that tag" has none then.)
-    const Members& held(std::string_view registry, std::string_view name) { return of(registry, name, true); }
-
-  private:
-    // Of the sets that stand by their tag (tag::item::kSets): what a dimension burns for ever on, what an enchantment goes on and
-    // does not go with, what an item is mended with, whom gear is made for.
-    static bool is_held(std::string_view registry, std::string_view name) {
-        name.remove_prefix(std::string_view("minecraft:").size());
-        if (registry == "minecraft:block") return name.starts_with("infiniburn_");
-        if (registry == "minecraft:item")
-            return name.starts_with("enchantable/") || name.starts_with("repairs_") || name.ends_with("_tool_materials");
-        if (registry == "minecraft:entity_type") return name.starts_with("can_wear_") || name.starts_with("can_equip_");
-        return registry == "minecraft:enchantment" && name.starts_with("exclusive_set/");
-    }
-    const Members& of(std::string_view registry, std::string_view name, bool held) {
-        const auto [at, fresh] = made_.try_emplace({registry, name, held});
+    // (All that is made here is asked, whether by the tag or by a set that was read once - a tool's rule, what an enchantment
+    // goes on: Tags::Use::kAsked. What is gone through goes by a name: proto::tags().)
+    const Members& of(std::string_view registry, std::string_view name) {
+        const auto [at, fresh] = made_.try_emplace({registry, name});
         if (!fresh) return at->second;
-        const Tags::Tag* const tag = held ? tags_.find_held(registry, name) : tags_.find(registry, name);
+        const Tags::Tag* const tag = tags_.find(registry, name, Tags::Use::kAsked);
         std::vector<u64>& words = at->second.words;
         for (const u32 n : tag ? std::span<const u32>(tag->members) : std::span<const u32>()) {
             if (words.size() <= n >> 6) words.resize((n >> 6) + 1);
@@ -85,8 +71,9 @@ class Asked {
         return at->second;
     }
 
+  private:
     const Tags& tags_;
-    std::map<std::tuple<std::string_view, std::string_view, bool>, Members> made_;
+    std::map<std::pair<std::string_view, std::string_view>, Members> made_;
 };
 
 // ---------------------------------------------------------------------------- columns
@@ -260,8 +247,8 @@ void sets(Asked& jars, Asked& now, base::LiveRows& out) {
         out.set(*s.rows, gen::tag::Rows{out.hold(std::move(rows)).data(), words, entries});
     }
     for (const tt::Copy& c : tt::kCopies) {
-        const Members& its = now.held(c.registry, c.tag);
-        if (its == jars.held(c.registry, c.tag)) continue;
+        const Members& its = now.of(c.registry, c.tag);
+        if (its == jars.of(c.registry, c.tag)) continue;
         put_words(c.first, its, c.words, out);
     }
 }
@@ -274,7 +261,7 @@ void named_sets(const Tags& tags, base::LiveRows& out) {
     std::vector<unsigned short> items(start.set_items.begin(), start.set_items.end());
     bool any = false;
     for (const SetOfTag& s : start.sets) {
-        const Tags::Tag* const its = tags.find_held(s.registry, s.tag);
+        const Tags::Tag* const its = tags.find(s.registry, s.tag, Tags::Use::kAsked);
         std::vector<unsigned short> now;
         if (its) now.assign(its->members.begin(), its->members.end());
         std::ranges::sort(now);
@@ -355,7 +342,7 @@ std::vector<std::string> not_as(const Tags& tags) {
             if (!same(at, asked.of(s.registry, s.names[row]), words)) out.push_back("#" + std::string(s.names[row]));
         }
     for (const tt::Copy& c : tt::kCopies)
-        if (!same(c.first, asked.held(c.registry, c.tag), c.words)) out.push_back("a copy of #" + std::string(c.tag));
+        if (!same(c.first, asked.of(c.registry, c.tag), c.words)) out.push_back("a copy of #" + std::string(c.tag));
     for (u32 bit = 0; bit < std::size(gen::damage::kTagNames); ++bit) {
         const Members& its = asked.of("minecraft:damage_type", gen::damage::kTagNames[bit]);
         for (u32 i = 0; i < std::size(gen::damage::kTypes); ++i)
