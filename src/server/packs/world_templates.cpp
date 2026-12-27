@@ -33,6 +33,12 @@ u64 hash_of(std::string_view bytes) {
     return h;
 }
 
+// RFC 1952: the last four bytes of a gzipped file are its length unpacked. (One that unpacks to another is refused as it is
+// read.)
+u64 length_unpacked(std::string_view gzipped) {
+    return gzipped.size() < 18 ? 0 : load_le<u32>(reinterpret_cast<const u8*>(gzipped.data()) + gzipped.size() - 4);
+}
+
 bool bytes_of(const TemplateFile& f, std::string& out, std::string& why) {
     if (!f.files) return out = f.bytes, true;
     Allowance may;  // (of this file alone: PackFiles::read bounds one)
@@ -114,13 +120,14 @@ std::unique_ptr<const worldgen::LoadedTemplate> WorldTemplates::load(u32 slot) c
         why = "it was there when the server started, and now: " + why;
     } else if (hash_of(bytes) != f.hash) {
         why = "it is another file than when the server started. Start the server anew";
-    } else if (loaded_.load(std::memory_order_relaxed) > kMostLoaded) {
+    } else if (loaded_.load(std::memory_order_relaxed) > kMostLoaded ||
+               unpacked_.fetch_add(length_unpacked(bytes), std::memory_order_relaxed) > kMostUnpacked) {
         if (!said_.exchange(true, std::memory_order_relaxed))
             LOG_ERROR(
-                "The structures of the data packs take more than the %llu MiB there are for them: %s from %s, and what comes "
-                "after it, "
+                "The structures of the data packs come to more than there is room and time for: %s from %s, and what comes after "
+                "it, "
                 "is not placed",
-                static_cast<unsigned long long>(kMostLoaded >> 20), plain_text(f.id).c_str(), f.from.c_str());
+                plain_text(f.id).c_str(), f.from.c_str());
         return none();
     } else {
         worldgen::LooseTemplate loose;

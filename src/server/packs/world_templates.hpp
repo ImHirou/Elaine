@@ -53,16 +53,17 @@ class WorldTemplates final : public worldgen::PackTemplates {
         : PackTemplates(static_cast<u32>(files.size()), pools), files_(std::move(files)) {}
     std::span<const TemplateFile> files() const { return files_; }
 
-    // Of all that are read together, unpacked and as rows: a stranger's files may say of themselves what they like. Beyond it a
-    // template is one without a block, and the log says so.
-    static constexpr u64 kMostLoaded = u64{4} << 30;
+    // Of all that are read together, as rows and as they are unpacked for it: a stranger's files may say of themselves what they
+    // like. Beyond it a template is one without a block, and the log says so. (All of the largest pack looked at is 80 MiB of
+    // rows, and 390 unpacked.)
+    static constexpr u64 kMostLoaded = u64{4} << 30, kMostUnpacked = u64{32} << 30;
 
   protected:
     std::unique_ptr<const worldgen::LoadedTemplate> load(u32 slot) const override;
 
   private:
     std::vector<TemplateFile> files_;
-    mutable std::atomic<u64> loaded_{0};
+    mutable std::atomic<u64> loaded_{0}, unpacked_{0};
     mutable std::atomic<bool> said_{false};
     mutable std::mutex telling_;  // what of older files was not understood (say_not_understood)
     mutable std::set<std::string> told_;

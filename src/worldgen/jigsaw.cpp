@@ -54,6 +54,10 @@ constexpr u16 kNoPool = 0xFFFF;  // a word that is no pool's, a row there is non
 // So many pieces a start at the most: as many as a Start counts. (Vanilla has no end but a pool's own. Of the packs looked at one
 // has starts of twenty thousand.)
 constexpr usize kMostPieces = 0xFFFF;
+// ...and so much work: a jigsaw that is looked at, a box that another is held against. A pool may have thousands of elements none
+// of which ever fits, and each is tried four ways against all that stands. (The dearest start of those packs is a hundredth of
+// it.)
+constexpr u64 kMostSteps = 4'000'000'000;
 
 u32 front(u16 jigsaw_state) { return jg::kFront[jigsaw_state - jg::kJigsawFirst]; }
 u32 top(u16 jigsaw_state) { return jg::kTop[jigsaw_state - jg::kJigsawFirst]; }
@@ -165,6 +169,9 @@ struct Placer {
     std::vector<TemplateJigsaw> source_jigsaws, target_jigsaws;
     std::vector<u16> targets;
 
+    u64 steps = 0;  // kMostSteps
+    bool spent() const { return pieces.size() == kMostPieces || steps > kMostSteps; }
+
     // PoolAliasLookup: the names that stand for another pool in this start - a word, the pool's row.
     std::vector<std::pair<u16, u16>> aliases;
 
@@ -242,7 +249,7 @@ struct Placer {
     // JigsawPlacement.Placer.tryPlacingChildren: for every jigsaw of the piece, the first element of
     // its pool - then of the pool's fallback - that, turned some way, has a jigsaw to match and room.
     void try_placing_children(u32 source_index, u32 context_room, i32 depth) {
-        if (UNLIKELY(pieces.size() == kMostPieces)) return;
+        if (UNLIKELY(spent())) return;
         const u32 source_element = pieces[source_index].element;
         const Pos source_at = pieces[source_index].at;
         const u32 source_rotation = pieces[source_index].rotation;
@@ -254,7 +261,7 @@ struct Placer {
         const std::vector<TemplateJigsaw> jigsaws =
             source_jigsaws;  // (the list is the thread's: what is placed below fills it anew)
         for (const TemplateJigsaw& sj : jigsaws) {
-            if (UNLIKELY(pieces.size() == kMostPieces)) return;
+            if (UNLIKELY(spent())) return;
             const u32 direction = front(sj.state);
             const Pos target_jigsaw_at{sj.pos.x + world::kStepX[direction], sj.pos.y + world::kStepY[direction],
                                        sj.pos.z + world::kStepZ[direction]};
@@ -280,6 +287,7 @@ struct Placer {
             for (usize ti = 0; ti < elements.size() && !placed; ++ti) {
                 const u32 target_element = elements[ti];
                 if (jg::kElements[target_element].type == ElementType::kEmpty) break;
+                if (UNLIKELY(spent())) return;
                 const bool target_rigid = jg::kElements[target_element].rigid;
                 // Rotation.getShuffled
                 std::vector<u32> rotations{kRotationNone, kClockwise90, kClockwise180, kCounterclockwise90};
@@ -287,6 +295,7 @@ struct Placer {
                 for (usize ri = 0; ri < 4 && !placed; ++ri) {
                     const u32 target_rotation = rotations[ri];
                     element_jigsaws(target_element, Pos{0, 0, 0}, target_rotation, random, target_jigsaws);
+                    steps += 1 + target_jigsaws.size();
                     const Box hack_box = element_box(target_element, Pos{0, 0, 0}, target_rotation);
                     // The "expansion hack": a low piece is taken for as tall as the tallest piece that could be set into it.
                     i32 expand_to = 0;
@@ -325,6 +334,7 @@ struct Placer {
                             const i32 new_size = std::max(expand_to + 1, target_box.y1 - target_box.y0);
                             target_box.y1 = std::max(target_box.y1, target_box.y0 + new_size);
                         }
+                        steps += rooms[room].taken.size();
                         if (!rooms[room].has(target_box)) continue;
                         rooms[room].taken.push_back(target_box);
                         const i32 target_ground_delta =
@@ -436,16 +446,18 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     const i32 height = UNLIKELY(j.height != 0)       ? drawn(ft::kHeights[j.height - 1u], random, ctx.world.preset())
                        : j.start_low == j.start_high ? j.start_low
                                                      : random.next_int(j.start_high - j.start_low + 1) + j.start_low;
-    Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, {}};
+    Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, 0, {}};
     const bool named = j.start_jigsaw != 0xFFFF;
     const std::string_view start_name = named ? Placer::tpl_name(j.start_jigsaw) : std::string_view();
     if (!add_pieces(ctx, random, j, named ? &start_name : nullptr, ctx.placements.biomes(structure),
                     {ctx.cx * 16, height, ctx.cz * 16}, placer))
         return false;
     if (ctx.point_only) return true;
-    if (static std::atomic<bool> said; UNLIKELY(placer.pieces.size() == kMostPieces) && !said.exchange(true))
-        LOG_WARN("The structure %.*s in the chunk %d, %d has more than %zu pieces, and ends there (this is said once)",
-                 static_cast<int>(s.name.size()), s.name.data(), ctx.cx, ctx.cz, kMostPieces);
+    if (static std::atomic<bool> said; UNLIKELY(placer.spent()) && !said.exchange(true))
+        LOG_WARN(
+            "The structure %.*s in the chunk %d, %d comes to more than there is of one, and ends after %zu pieces (this is said "
+            "once)",
+            static_cast<int>(s.name.size()), s.name.data(), ctx.cx, ctx.cz, placer.pieces.size());
 
     std::vector<Piece> pieces(placer.pieces.size());
     std::vector<Junction> junctions;
@@ -554,7 +566,7 @@ bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 m
     ask.waterlog = true;
     StartRandom random{LegacyRandom(0)};
     random.set_large_feature_seed(in.world.seed(), ctx.cx, ctx.cz);  // Structure.GenerationContext.makeRandom
-    Placer placer{ctx, random, ask, {}, {}, {}, {}, {}, {}, {}};
+    Placer placer{ctx, random, ask, {}, {}, {}, {}, {}, {}, 0, {}};
     if (!add_pieces(ctx, random, ask, &target, {}, at, placer)) return false;  // "Optional.of(target)"
     if (max_depth <= 0) return true;  // "pieces.add(centerPiece); if (maxDepth > 0) { ... }": not even the first is built
     for (const Made& made : placer.pieces) out.push_back({made.element, made.at, made.rotation, made.box});
