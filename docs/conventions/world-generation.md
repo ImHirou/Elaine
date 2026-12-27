@@ -3,10 +3,10 @@
 `src/worldgen` is a port of 26.3's generator, and it is right when a chunk is vanilla's for the
 same seed, block for block. Never from memory, and not from what is known of 1.18 - 1.21: 26.x rewrote it. The density
 functions are run from what vanilla *compiled* (`mcgen.py worldgen` dumps the samplers; `gen_worldgen.py` makes the
-program of them), not from the jar's JSON; what a data pack says is compiled here, and held to that ("Worlds out of data packs", below). A sampler class that is new in the dump is ported in `density.cpp` -
+program of them), not from the jar's JSON; what a data pack says is compiled here, and held to that (`data-packs.md`, "Worlds of noise"). A sampler class that is new in the dump is ported in `density.cpp` -
 both `value` and `volume`, which are two methods in vanilla and not the same bits -, entered in `SAMPLERS`, and has a case in `bounds.cpp` (what it can come to; whether the two
-ways say the same), `cost.cpp`, and `compile.cpp` with `interval.cpp` for packs. (In `cells.cpp` it needs none: what `CellPlans::at_corners` and the steps of a plan have no way for is sampled as vanilla does it, of the cells that are looked at
-closely. It gets one - `unary`, `span_of` - when `bench "gen stages"` over a preset that has it says so.) Keep
+ways say the same), `cost.cpp`, and `compile.cpp` with `interval.cpp` for packs. (One that comes to stand in the final density or an ore vein's gets its case in
+`cells.cpp` too - `at_corners`, `eval`, `limit`, `CellPlans::add` -; without it `CellPlans::whole` is false, `WorldgenWays` says so, and the world's chunks are filled the plain way: right, and several times slower.) Keep
 vanilla's expressions, in float where it has float, and its *order of questions*: a context's caches answer by what
 they were asked before - but for the functions `same_either_way` names -, a biome search by the search before it. A random
 draw is of the source vanilla has at that place (`random.hpp`: separate types, no virtual call). The material rule
@@ -24,8 +24,7 @@ but by a quicker way for each of its steps - densities by cells (`cells.*`), cli
 (`BiomeColumns`), aquifers, tunnels and corners likewise (`TerrainArea`, `CarverArea`), the surface by a list a biome and the depths in
 bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it. **Which way a world goes is said by `NoiseWorld::quick()`**, once and for all of its steps, and `not_quick()` says why not: the quick
 ways ask in an order of their own and leave out what cannot matter, which is right of functions that say the same whoever asks them (`Bounds::steady`), of terrain that is stone, sea and air, and of numbers that are not beyond
-all measure - as the jar's worlds and most of a pack's are. Any other is made as vanilla makes it, question by question: `fill_from_every_density`, `build_surface_by_blocks`, an aquifer a chunk. A `NoiseWorld(seed, preset, true)` is a world's plain
-twin, and `tests/unit/worldgen_twins.hpp` holds a chunk of the one to that of the other, step by step.
+all measure - as the jar's worlds are, and of a pack's those that are built as they are. Any other is made as vanilla makes it, question by question: `fill_from_every_density`, `build_surface_by_blocks`, an aquifer a chunk.
 What holds there: a value is computed by vanilla's operations in vanilla's order or not at all; what is left out is left out by a
 bound that is proved in the comment above it (a noise's most, an interval through operations that keep the order of numbers), never by
 "it is always so", nor by a figure of vanilla's own (the `f0` of a min or a max is six deviations of a noise, and a noise can go beyond it);
