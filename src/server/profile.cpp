@@ -308,10 +308,12 @@ std::vector<Entry> files_of(const Report& r) {
     out.push_back({"server/profiling.txt", text_of(r)});
     out.push_back({"server/profiling.json", json_of(r)});
     out.push_back({"server/gamerules.txt", lines_of(r.game_rules, "=")});
+    // ("ticking-the_nether.csv", and "ticking-x/arena.csv" of x:arena: two may be called the same but for the namespace.)
     for (const Dimension& d : r.dimensions) {
-        const usize colon = d.name.find(':');
-        out.push_back(
-            {"server/metrics/ticking-" + d.name.substr(colon == std::string::npos ? 0 : colon + 1) + ".csv", loops_of(d)});
+        constexpr std::string_view kOwn = "minecraft:";
+        std::string name = d.name.substr(d.name.starts_with(kOwn) ? kOwn.size() : 0);
+        std::ranges::replace(name, ':', '/');
+        out.push_back({"server/metrics/ticking-" + name + ".csv", loops_of(d)});
     }
     return out;
 }
