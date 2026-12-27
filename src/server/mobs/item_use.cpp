@@ -17,8 +17,10 @@
 // it is used is where a player's is: Game::crossbow_tick (server/items/ranged_weapons.cpp), kinetic_tick (server/entities/
 // combat.cpp), use_sound (server/items/eating.cpp).
 //
-// What is NOT here: a shield (LivingEntity.isBlocking: no goal of any mob holds one up), and what a player's use of an item does
-// besides - a brush, a spyglass, a bundle, a horn: no mob uses one.
+// What it uses keeps hits off where its components say so (BLOCKS_ATTACKS): Game::apply_item_blocking
+// (server/entities/damage.cpp). No goal of any mob holds a shield up for that.
+//
+// What is NOT here: what a player's use of an item does besides - a brush, a spyglass, a bundle, a horn: no mob uses one.
 #include <algorithm>
 
 #include "item/ammo.hpp"

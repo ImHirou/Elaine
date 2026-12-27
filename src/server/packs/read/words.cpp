@@ -38,9 +38,11 @@ chat::Decoration decoration(Record& of, std::string& key, std::string& style) {
     }
     if (of.has("style")) {  // Style.Serializer.CODEC; Style.EMPTY
         base::ByteBuf made;
-        if (const nbt::Tag said = of.tag("style"); !said || text::transcode_style(said, made) != text::Result::kOk)
+        if (const nbt::Tag said = of.look("style").tag; !said || text::transcode_style(said, made) != text::Result::kOk)
             return of.no("Not a style, or one that this server does not read"), out;
-        if (made.len > 2) style.assign(reinterpret_cast<const char*>(made.data), made.len);  // (an empty compound: none)
+        if (made.len <= 2) made.clear();  // (an empty compound is Style.EMPTY, as if there were none)
+        of.say("style", {made.data, made.len});
+        style.assign(reinterpret_cast<const char*>(made.data), made.len);
     }
     return out;
 }
@@ -77,7 +79,7 @@ void read_dialogs(const Reading& r, Once&) {
     base::ByteBuf made;
     r.each("dialog", [&](const Element& e, std::string& why) {
         made.clear();
-        if (item::inline_dialog_from_nbt(e.tag, made, &why) == text::Result::kOk) return true;
+        if (item::inline_dialog_from_nbt(e.tag, made, &why) == text::Result::kOk) return e.says({made.data, made.len}), true;
         if (why.empty()) why = "Not a dialog, or one that this server does not read";
         return false;
     });

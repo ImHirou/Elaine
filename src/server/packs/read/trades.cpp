@@ -43,7 +43,8 @@ class Held {
         if (asked && n.of_level) param("minecraft:enchantment_level");
         if (asked && n.kind == N::kScore && n.of_target) target(n.target);
         if (asked && n.terms.empty() &&
-            (n.kind == N::kAvg || n.kind == N::kMax || n.kind == N::kMin || n.kind == N::kMul || n.kind == N::kAdd))
+            (n.kind == N::kAvg || n.kind == N::kMax || n.kind == N::kMin || n.kind == N::kMul || n.kind == N::kAdd ||
+             n.kind == N::kLength))
             no("Must have at least 1 element: inputs");
         for (const LootNumber& t : n.terms) (*this)(t, asked);
         for (const LootCondition& c : n.conditions) (*this)(c, asked);
@@ -211,7 +212,7 @@ std::shared_ptr<const trades::Stock> read_stock(const Reading& r, bool jars) {
         Held held(why);
         held(*trade);
         usize kept = trade->said.size() + trade->gives_patch.size();
-        for (const TagRead& t : trade->tags) kept += sizeof t + t.members.size() * sizeof(u32) * 2;  // (and among its options)
+        for (const TagRead& t : trade->tags) kept += sizeof t + t.members.size() * trades::kOfAMember;
         if (!held.good() || !may.keep(kept)) return false;
         place(kTrades, e.id, made->trades, next_trade) = std::move(trade);
         return true;

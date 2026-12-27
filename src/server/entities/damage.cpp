@@ -529,10 +529,10 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     // applyItemBlocking: what it holds up takes of the hit what it can.
     ItemStack held_up;
     float kept_off = 0.0f;
-    if (player && UNLIKELY(players_[row].use.remaining > 0)) {
-        held_up = equipment(row, players_[row].use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand);
+    if (UNLIKELY(player ? players_[row].use.remaining > 0 : mob_uses(row))) {
+        const u32 hand = ents_.living_flags[row] & entity::living_flag::kOffHand ? item::equip::kOffhand : item::equip::kMainhand;
+        held_up = equipment(row, hand);
         if (item::blocks_attacks(held_up)) {
-            const u32 hand = players_[row].use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand;
             kept_off = apply_item_blocking(row, source, damage);
             // ("itemInUse" is the stack itself, and one that broke by it is nothing any more: then the hit is told, and no block
             // is heard.)
@@ -569,7 +569,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
             // BlocksAttacks.onBlocked: the hit on the shield is heard, at a pitch that is drawn - and
             // that is told in the place of the hit.
             if (shield.block_sound)
-                play_sound(shield.block_sound, cb::Sound::kSourcePlayers, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                play_sound(shield.block_sound, row, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
                            0.8f + random_float() * 0.4f);
         } else {
             // ServerLevel.broadcastDamageEvent
@@ -672,21 +672,24 @@ void Game::hurt_by_player(u32 row, const DamageSource& source) {
     v.by_player_time = who.some ? entity::kPlayerMemory : 0;
 }
 
-// LivingEntity.applyItemBlocking, of a player (nothing else uses an item): how much of a hit what
-// it holds up takes. A stack with BLOCKS_ATTACKS that has been up for its delay blocks what does
+// LivingEntity.applyItemBlocking: how much of a hit what it holds up takes - a player's shield, and whatever a mob uses that says
+// so: the bow that a skeleton draws. A stack with BLOCKS_ATTACKS that has been up for its delay blocks what does
 // not get by it (bypassed_by) and comes from before its holder - within the angle of each of its
 // reductions, measured on the ground from where the head looks to where the hit came from - and
 // wears for it. A blow by something alive that is not kept off whole throws the holder (blockedByItem),
-// and a weapon that disables blocking - an axe - puts the shield down for its seconds (BlocksAttacks.disable).
-float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage) {
+// and a weapon that disables blocking - an axe - puts a player's shield down for its seconds (BlocksAttacks.disable). A mob's
+// does not wear, nor is it put down (hurtBlockingItem: "user instanceof Player"; Player.blockUsingItem).
+float Game::apply_item_blocking(u32 row, const DamageSource& source, float damage) {
     if (!(damage > 0.0f)) return 0.0f;
-    Player& p = players_[pi];
-    const u32 slot = p.use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand;
-    const ItemStack held = equipment(pi, slot);  // (a copy: what follows may be the end of the one in the hand)
+    const bool player = row < players_.size();
+    const ai::Mind* const mind = player ? nullptr : mind_of(ents_.slot[row]);
+    if (player ? players_[row].use.remaining <= 0 : !mind || !mob_uses(row)) return 0.0f;  // isUsingItem
+    const u32 slot = ents_.living_flags[row] & entity::living_flag::kOffHand ? item::equip::kOffhand : item::equip::kMainhand;
+    const ItemStack held = equipment(row, slot);  // (a copy: what follows may be the end of the one in the hand)
+    const i32 left = player ? players_[row].use.remaining : mind->use_remaining;
     item::Blocks b;
     // getItemBlockingWith: "getUseDuration() - useItemRemaining >= blocksAttacks.blockDelayTicks()"
-    if (!item::blocks_of(held, b) ||
-        item::use_duration(held) - p.use.remaining < proto::java_round(b.block_delay_seconds * 20.0f))
+    if (!item::blocks_of(held, b) || item::use_duration(held) - left < proto::java_round(b.block_delay_seconds * 20.0f))
         return 0.0f;
     if (b.bypassed(source.type)) return 0.0f;
     // "source.getDirectEntity() instanceof AbstractArrow arrow && arrow.getPierceLevel() > 0": no shield stops that one.
@@ -700,10 +703,10 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         const double sx = source.has_position ? source.pos[0] : ents_.x[direct],
                      sz = source.has_position ? source.pos[2] : ents_.z[direct];
         // "calculateViewVector(0.0f, getYHeadRot())", and "new Vec3(to.x, 0.0, to.z).normalize()"
-        const float real_y = -ents_.head_yaw[pi] * 0.017453292f;
+        const float real_y = -ents_.head_yaw[row] * 0.017453292f;
         const double vx = static_cast<double>(phys::mth_sin(static_cast<double>(real_y)) * phys::mth_cos(0.0)),
                      vz = static_cast<double>(phys::mth_cos(static_cast<double>(real_y)) * phys::mth_cos(0.0));
-        double tx = sx - ents_.x[pi], tz = sz - ents_.z[pi];
+        double tx = sx - ents_.x[row], tz = sz - ents_.z[row];
         const double length = std::sqrt(tx * tx + tz * tz);
         if (length < 1.0E-5)
             tx = tz = 0.0;
@@ -714,32 +717,34 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
     const float kept_off = b.keeps_off(source.type, damage, angle);
     // hurtBlockingItem: counted as used, whatever it kept off; then ItemDamageFunction.apply - nothing for less than its
     // threshold.
-    award_stat(pi, stat::used(held.item()));
-    if (const i32 by = b.worn_by(kept_off); by > 0) wear(pi, slot, by);
+    if (player) {
+        award_stat(row, stat::used(held.item()));
+        if (const i32 by = b.worn_by(kept_off); by > 0) wear(row, slot, by);
+    }
     if (kept_off > 0.0f && !source.is(dmg::kTagIsProjectile) && direct != kNone && living(direct)) {
         // LivingEntity.blockedByItem: "defender.knockback(0.5, defender.getX() - getX(), defender.getZ() - getZ())"
         // (Zoglin.blockedByItem is its own: "if (!isBaby()) HoglinBase.throwTarget(this, defender)".)
         const bool fully = kept_off >= damage;
         if (const auto fn = hooks_of(ents_.type[direct]).blocked_by_item; UNLIKELY(fn != nullptr)) {
-            fn(*this, direct, pi, source, damage, fully);
+            fn(*this, direct, row, source, damage, fully);
         } else if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
-            if (!baby_zombie(direct)) hoglin_throw(direct, pi);
+            if (!baby_zombie(direct)) hoglin_throw(direct, row);
         } else if (UNLIKELY(ents_.type[direct] == entity_type::kHoglin)) {  // Hoglin.blockedByItem: "if (isAdult()) ..."
-            if (age_of(direct) >= 0) hoglin_throw(direct, pi);
+            if (age_of(direct) >= 0) hoglin_throw(direct, row);
         } else if (!fully) {
-            knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct], {&source, damage});
+            knockback(row, 0.5, ents_.x[row] - ents_.x[direct], ents_.z[row] - ents_.z[direct], {&source, damage});
         }
         // Player.blockUsingItem: what the attacker's weapon says of blocking.
-        const float seconds = disables_blocking(direct);
+        const float seconds = player ? disables_blocking(direct) : 0.0f;
         const float cooldown = seconds * b.disable_cooldown_scale;
         if (seconds > 0.0f && cooldown > 0.0f) {
             const i32 ticks = proto::java_round(cooldown * 20.0f);
-            if (ticks > 0 && !equipment(pi, slot).empty()) {
+            if (ticks > 0 && !equipment(row, slot).empty()) {
                 // ItemCooldowns.addCooldown, LivingEntity.stopUsingItem, and the sound of it
-                add_cooldown(pi, equipment(pi, slot), ticks);
-                stop_using(pi);
+                add_cooldown(row, equipment(row, slot), ticks);
+                stop_using(row);
                 if (b.disabled_sound)
-                    play_sound(b.disabled_sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.8f,
+                    play_sound(b.disabled_sound, row, cb::Sound::kSourcePlayers, ents_.x[row], ents_.y[row], ents_.z[row], 0.8f,
                                0.8f + random_float() * 0.4f);
             }
         }

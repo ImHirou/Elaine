@@ -848,8 +848,8 @@ void Game::piercing_attack(u32 pi) {
     players_[pi].attack_reset = players_[pi].ticks;  // onAttack
     post_piercing_attack(pi);
     const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
-    if (hit_something && stab.hit_sound) play_sound(stab.hit_sound, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f);
-    if (stab.sound) play_sound(stab.sound, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f, pi);
+    if (hit_something && stab.hit_sound) play_sound(stab.hit_sound, pi, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f);
+    if (stab.sound) play_sound(stab.sound, pi, cb::Sound::kSourcePlayers, x, y, z, 1.0f, 1.0f, pi);
     // ServerPlayer.swingAndResetAttackStrength: "if (swing(hand, animation, false)) resetAttackStrengthTicker()"
     swing_for_use(pi, cb::SwingAnimation::kMainHand, how, false);
 }

@@ -28,6 +28,7 @@ struct BlockTransformers {
     using One = std::vector<BlockTransform>;
     std::vector<std::shared_ptr<const One>> all;  // by their numbers; null: there is none to be had, and it transforms nothing
 };
-std::shared_ptr<const BlockTransformers> with_tags(std::shared_ptr<const BlockTransformers> of, const proto::Tags& tags);
+std::shared_ptr<const BlockTransformers> with_tags(std::shared_ptr<const BlockTransformers> of, const proto::Tags& tags,
+                                                   Allowance* may);
 
 }  // namespace server::packs

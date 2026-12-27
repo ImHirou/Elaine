@@ -140,7 +140,7 @@ void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows, bool spec
 // of the boxes at `origin` is? That is what lives - one that is dying as well, an armor stand -, a boat, a minecart, an end
 // crystal, primed TNT and a block that fell of itself; no item, no orb, nothing that flies or hangs on a wall, and no
 // spectator (getEntities: NO_SPECTATORS). Nobody is excepted: a player is in the way of the block it places itself.
-bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3]) const {
+bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3], u32* looked) const {
     if (boxes.empty()) return false;
     // "getEntities(source, shape.bounds())": the cells to look in.
     double lo[2], hi[2], top = boxes[0].max[1], bottom = boxes[0].min[1];
@@ -168,10 +168,12 @@ bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3])
     };
     const u32 np = static_cast<u32>(players_.size());
     bool found = false;
+    u32 seen = static_cast<u32>(tnt_.size() + falling_slots_.size());
     const auto in_grid = [&](const PushGrid& grid, float half_width) {
         const double reach = static_cast<double>(half_width);
         grid.for_each(push_cell_of(lo[0] - reach), push_cell_of(lo[1] - reach), push_cell_of(hi[0] + reach),
                       push_cell_of(hi[1] + reach), [&](u32 slot) {
+                          ++seen;
                           const u32 row = ents_.by_slot(slot);
                           if (row < np ? players_[row].spectator() : !entity_type::kInfo[ents_.type[row]].blocks_building) return;
                           found = found || in_the_way(row);
@@ -181,6 +183,7 @@ bool Game::anybody_in(std::span<const world::Box> boxes, const double origin[3])
     if (still_grid_.size() != 0) in_grid(still_grid_, still_half_width_);
     for (const u32 slot : tnt_) found = found || in_the_way(ents_.by_slot(slot));
     for (const u32 slot : falling_slots_) found = found || (falling_[slot].blocks_building && in_the_way(ents_.by_slot(slot)));
+    if (looked) *looked += seen;
     return found;
 }
 
@@ -330,7 +333,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // tool wears (hurtAndBreak: the axe) - but for a creative player. Nothing of a stack on its
         // cooldown: "if (itemStack.isEmpty() || player.getCooldowns().isOnCooldown(itemStack)) return PASS".
         if (used == Used::kPass && !unknown && !held.empty() && !on_cooldown(p, held) &&
-            (LIKELY(p.may_build()) || (!p.spectator() && Tables::names_block(*this, held, item::component::kCanPlaceOn, pos)))) {
+            (LIKELY(p.may_build()) ||
+             (!p.spectator() && Tables::names_block(*this, held, item::component::kCanPlaceOn, pos, pi)))) {
             if (held.info().kind == gen::item_kind::kSpawnEgg) {
                 used = use_spawn_egg(pi, u, held);
                 if (used != Used::kPass) consume(pi, u.hand);
@@ -509,7 +513,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // kineticWeapon.makeSound(player); return CONSUME" - for as long as the button is down.
     if (item::Kinetic k; by_components && item::kinetic_of(held, k)) {
         start_using(pi, u.hand, item::use_duration(held));
-        if (k.sound) play_sound(k.sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+        if (k.sound) play_sound(k.sound, pi, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
         return;
     }
     // BowItem.use: drawn - "player.startUsingItem(hand); return CONSUME" - by who has an arrow to shoot, or
@@ -656,7 +660,7 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     }
     // Player.setItemSlot -> LivingEntity.onEquipItem: what went on is heard, by everybody.
     if (!item::same_item_same_components(before, worn) && worn.equip_slot() == slot)
-        play_sound(item::equip_sound(worn), cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f);
+        play_sound(item::equip_sound(worn), pi, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f);
     if (!item::same_item_same_components(before, worn) && item::humanoid_armor(slot))  // (Player.doesEmitEquipEvent)
         game_event_of(events::kEquip, pi);
     return Used::kSuccess;

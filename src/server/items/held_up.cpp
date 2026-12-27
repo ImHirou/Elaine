@@ -25,8 +25,7 @@ using namespace proto;
 void Game::play_instrument(u32 pi, const ItemStack& in_hand, u32 hand) {
     item::Instrument instrument;
     if (!item::instrument_of(in_hand, instrument)) return;
-    const ItemStack held = in_hand;  // (as it was: it may break)
-    const u32 item = held.item();
+    const u32 item = in_hand.item();
     // (One that is over at once is held up until it is let go of: "if (--useItemRemaining == 0 ..) completeUsingItem()", which
     // of nought is never.)
     start_using(pi, hand, instrument.ticks > 0 ? instrument.ticks : INT32_MAX);
@@ -36,7 +35,9 @@ void Game::play_instrument(u32 pi, const ItemStack& in_hand, u32 hand) {
     // "if (durabilityDamage > 0) itemStack.hurtAndBreak(durabilityDamage, player, hand.asEquipmentSlot())" (none of the jar's
     // does)
     if (UNLIKELY(instrument.wear > 0)) hurt_and_break(pi, hand, instrument.wear);
-    if (instrument.ticks > 0) add_cooldown(pi, held, instrument.ticks);
+    // ("addCooldown(itemStack, ..)", of what that has left of it: of one that is broken it is air that is not to be used again.)
+    const Inventory& inv = players_[pi].menu.inv;
+    if (instrument.ticks > 0) add_cooldown(pi, hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand], instrument.ticks);
     award_stat(pi, stat::used(item));
 }
 

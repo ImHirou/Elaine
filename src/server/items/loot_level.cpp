@@ -18,6 +18,7 @@
 #include "entity/variants.hpp"
 #include "item/bundle.hpp"
 #include "item/codec.hpp"
+#include "item/using.hpp"
 #include "server/commands/data_access.hpp"
 #include "server/dimensions.hpp"
 #include "server/entities/fishing.hpp"
@@ -579,7 +580,8 @@ bool Game::Tables::Level::component_of(u32 who, u32 type, base::ByteBuf& value) 
 struct Game::Tables::Asked::Source : OneKept<Game::Tables::Asked::Source> {
     Game& g;
     enum By : u8 { kLevel, kSequence, kSeed } by = kLevel;
-    Shared::Taken taken;  // kSequence: as it was when it was taken out
+    Shared::Taken taken;            // kSequence: as it was when it was taken out
+    Shared::Taken* lent = nullptr;  // ...by somebody who draws more than once and puts it back
     worldgen::XoroshiroRandom sequence{1, 1};
     worldgen::LegacyRandom seeded{0};
 };
@@ -614,6 +616,10 @@ Game::Tables::Asked::Asked(Game& game, Payer payer)
 Game::Tables::Asked::~Asked() {
     level_->g.loot_work_ = outer_;
     if (source_->by != Source::kSequence) return;
+    if (source_->lent) {
+        if (!put_off_) source_->lent->its.lo = source_->sequence.lo, source_->lent->its.hi = source_->sequence.hi;
+        return;
+    }
     // (What a line that waits for its maps has drawn is drawn again when it is run again.)
     if (!put_off_) source_->taken.its.lo = source_->sequence.lo, source_->taken.its.hi = source_->sequence.hi;
     Shared::Held(source_->g.shared_).put_back(source_->taken);
@@ -628,6 +634,11 @@ void Game::Tables::Asked::draws_of(const std::string& sequence, i64 seed) {
         source_->taken = Shared::Held(source_->g.shared_).take_out(sequence);
         source_->sequence = worldgen::XoroshiroRandom(source_->taken.its.lo, source_->taken.its.hi);
     }
+}
+
+void Game::Tables::Asked::draws_lent(Shared::Taken& from) {
+    source_->by = Source::kSequence, source_->lent = &from;
+    source_->sequence = worldgen::XoroshiroRandom(from.its.lo, from.its.hi);
 }
 
 // ---- a line's work
@@ -656,30 +667,40 @@ void Game::Tables::Asked::given(const loot::Params& all) {
     ctx.tool = all.tool, ctx.luck = all.luck;
 }
 void Game::Tables::Asked::gone(BlockPos pos, world::BlockState left) { level_->gone = pos, level_->left = left; }
-bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockPos pos) {
+bool Game::Tables::names_block(Game& g, const ItemStack& stack, u32 type, BlockPos pos, u32 pi) {
     if (LIKELY(!stack.has_patch())) return false;
     const item::Patches::Found f = item::patches().find(stack.patch(), type);
     if (f.state != item::Patches::State::kSet) return false;
-    base::ByteBuf tag;
-    nbt::Writer w(tag);
-    w.root(nbt::kCompound);
-    item::value_to_nbt(type, f.value, w, "is");
-    w.end_compound();
-    nbt::Doc doc;
-    if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
-    const nbt::Tag is = doc.root().get("is");
-    Level level(g, false);
-    const auto matches = [&](nbt::Tag one) {
-        std::string why;
-        LootReading r{nullptr, why};
+    // (Sixteen kilobytes of them take some fifty microseconds, and a click is seventeen bytes.)
+    if (pi != kNone && !g.admit_copy(g.players_[pi], 4 * f.value.size())) return false;
+    const world::BlockState state = g.world_.block(pos.x, pos.y, pos.z);
+    std::optional<Level> level;
+    item::BlockPredicates all(f.value);
+    bool paid = pi == kNone;
+    for (item::BlockPredicates::One one; all.next(one);) {
+        if (!one.any_block && !one.blocks.has(world::block_of(state))) continue;
         BlockFilter filter;
-        if (!read_block_filter(r, one, filter)) return false;
-        filter.components = {};  // (BlockPredicate.matches(BlockInWorld), which this is asked by, looks at none)
-        return filter.matches(level, pos);
-    };
-    if (is.type == nbt::kCompound) return matches(is);
-    for (const nbt::Tag one : is.elements())
-        if (matches(one)) return true;
+        proto::Reader in(one.state);
+        for (u32 i = 0; i < one.properties; ++i) {
+            StateFilter::Each& e = filter.state.each.emplace_back();
+            e.name = in.str(~0u);
+            if ((e.exact = in.u8v() != 0)) {
+                e.value = in.str(~0u);
+                continue;
+            }
+            if ((e.has_min = in.u8v() != 0)) e.min = in.str(~0u);
+            if ((e.has_max = in.u8v() != 0)) e.max = in.str(~0u);
+        }
+        if (!filter.state.matches(state)) continue;
+        if (!one.nbt.empty()) {  // (the block entity is written as a tag for it, once for all of them)
+            const world::BlockEntityRef* const be = g.world_.block_entity(pos.x, pos.y, pos.z);
+            if (!paid && be && !g.admit_copy(g.players_[pi], g.kept_bytes(*be, world::block_info_of(state).kind))) return false;
+            paid = true;
+            filter.has_nbt = true, filter.nbt.assign(one.nbt.begin(), one.nbt.end());
+        }
+        if (!level) level.emplace(g, false);
+        if (filter.matches(*level, pos)) return true;
+    }
     return false;
 }
 
@@ -964,6 +985,16 @@ bool Game::Tables::sell(Game& g, u32 row, const trades::Stock& stock, u32 set, i
     const std::vector<MapPlace> known = places ? std::move(places->all) : std::vector<MapPlace>();
     const bool leads = g.noise_generator_ && g.noise_generator_->has_starts() && !g.locating_.stopped;
     std::optional<MapPlace> missing;
+    // The sequence is taken out once for all of it: a merchant of the same set in another dimension that drew in between would
+    // have the second draw come to other offers than the first.
+    struct Lent {
+        Shared& shared;
+        std::optional<Shared::Taken> its;
+        ~Lent() {
+            if (its) Shared::Held(shared).put_back(*its);
+        }
+    } lent{g.shared_, {}};
+    if (!of->sequence.empty()) lent.its = Shared::Held(g.shared_).take_out(of->sequence);
     // "new LootParams.Builder(level).withParameter(ORIGIN, position()).withParameter(THIS_ENTITY, this)
     // .withParameter(ADDITIONAL_COST_COMPONENT_ALLOWED, Unit.INSTANCE)", and "create(tradeSet.randomSequence())"
     const auto draw = [&](bool dry) {
@@ -972,7 +1003,7 @@ bool Game::Tables::sell(Game& g, u32 row, const trades::Stock& stock, u32 set, i
         asked.who(LootTarget::kThis, row);
         asked.ctx.priced = true;
         asked.level_->places = &known, asked.level_->sale = {dry, leads};
-        asked.draws_of(of->sequence, of->sequence.empty() ? seed : 0);
+        lent.its ? asked.draws_lent(*lent.its) : asked.draws_of(of->sequence, seed);
         out.clear();
         trades::add_offers(stock, set, asked.ctx, out);
         if (!asked.level_->wanted.empty()) missing = std::move(asked.level_->wanted.front());

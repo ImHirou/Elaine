@@ -23,10 +23,14 @@ void NamedSet::of(std::vector<u16> all) {
         bits[n >> 6] |= u64{1} << (n & 63);
     }
 }
-bool NamedSet::with(const proto::Tags& tags) {
-    const proto::Tags::Tag* const now = tag.empty() ? nullptr : tags.find(registry, tag);
-    if (!now || std::equal(now->members.begin(), now->members.end(), members.begin(), members.end())) return false;
-    of({now->members.begin(), now->members.end()});
+bool NamedSet::with(const proto::Tags& tags, Allowance* may) {
+    if (tag.empty()) return false;
+    const proto::Tags::Tag* const now = tags.find(registry, tag);
+    if (!now && !by_tag) return false;
+    std::vector<u16> all;
+    if (now) all.assign(now->members.begin(), now->members.end());
+    if (all == members || (may && !may->keep(all.size() * 3))) return false;
+    of(std::move(all));
     return true;
 }
 
@@ -47,33 +51,37 @@ NamedSet read_set(const Reading& r, Record& in, std::string_view key, std::strin
 
 // ---------------------------------------------------------------------------- by weights
 
-usize draw_weighted(const std::vector<i32>& weights, const Draws& draws) {
-    i64 total = 0;
-    for (const i32 w : weights) total += w;
-    i32 at = draws.next_int(draws.user, static_cast<i32>(total));
-    for (usize i = 0; i < weights.size(); ++i)
-        if ((at -= weights[i]) < 0) return i;
-    return 0;
+std::vector<i32> summed(std::vector<i32> weights) {
+    i32 sum = 0;  // (read_weighted has looked: an int holds it)
+    for (i32& w : weights) w = sum = java_add(sum, w);
+    return weights;
+}
+usize draw_weighted(const std::vector<i32>& sums, const Draws& draws) {
+    const i32 at = draws.below(sums.empty() ? 0 : sums.back());
+    if (draws.threw) return 0;
+    return static_cast<usize>(std::ranges::upper_bound(sums, at) - sums.begin());  // (one of no weight is never it)
 }
 
 // ---------------------------------------------------------------------------- a number
 
 i32 IntProvider::sample(const Draws& d) const {
-    const auto drawn = [&](i32 bound) { return bound > 0 ? d.next_int(d.user, bound) : 0; };
     switch (kind) {
         case kConstant: return min;
         case kUniform: return d.between(min, max);
-        case kBiasedToBottom: return java_add(min, drawn(drawn(java_add(java_sub(max, min), 1)) + 1));
-        case kVeryBiasedToBottom: return java_add(min, drawn(drawn(drawn(java_add(java_sub(max, min), 1)) + 1) + 1));
+        case kBiasedToBottom: return java_add(min, d.below(d.below(java_add(java_sub(max, min), 1)) + 1));
+        case kVeryBiasedToBottom: return java_add(min, d.below(d.below(d.below(java_add(java_sub(max, min), 1)) + 1) + 1));
         case kClamped: return std::min(std::max(terms.front().sample(d), min), max);
         case kWeightedList: return terms[draw_weighted(weights, d)].sample(d);
         case kClampedNormal: {  // "(int) Mth.clamp(Mth.normal(random, mean, deviation), min, max)", of floats
             const float v = mean + static_cast<float>(d.next_gaussian(d.user)) * deviation;
             const float least = static_cast<float>(min), most = static_cast<float>(max);
-            return proto::java_int(static_cast<double>(v < least ? least : std::fmin(v, most)));
+            return proto::java_int(static_cast<double>(v < least ? least : v > most ? most : v));  // (Math.min: a NaN stays one)
         }
         case kTrapezoid: {
-            if (plateau == 0 && max == java_sub(0, min)) return drawn(java_add(max, 1)) - drawn(java_add(max, 1));
+            if (plateau == 0 && max == java_sub(0, min)) {
+                const i32 up = d.below(java_add(max, 1)), down = d.below(java_add(max, 1));  // (in this order)
+                return up - down;
+            }
             const i32 range = java_sub(max, min);
             if (plateau == range) return d.between(min, max);
             const i32 start = java_sub(range, plateau) / 2, end = java_sub(range, start);
@@ -105,9 +113,9 @@ bool read_int_provider(const Reading& r, Record& in, Record::Both at, std::strin
         switch (out.kind) {
             case P::kConstant: out.min = out.max = its.whole("value"); break;
             case P::kWeightedList:
-                out.weights = read_weighted(its, "distribution", [&](Record& one, Record::Both data) {
+                out.weights = summed(read_weighted(its, "distribution", [&](Record& one, Record::Both data) {
                     read_int_provider(r, one, data, why, out.terms.emplace_back(), deep + 1);
-                });
+                }));
                 break;
             case P::kTrapezoid: out.min = its.whole("min"), out.max = its.whole("max"), out.plateau = its.whole("plateau"); break;
             case P::kClampedNormal: out.mean = its.number("mean"), out.deviation = its.number("deviation"); [[fallthrough]];

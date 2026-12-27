@@ -192,7 +192,7 @@ namespace {
 // BuriedTreasurePieces.BuriedTreasurePiece.postProcess: down from the sea's floor to the first
 // block that lies on stone or sandstone; the chest goes there, with sand wherever water or air is
 // beside it - or what the chest stands on, where there is nothing under that side either.
-void place_buried_treasure(Placing& p) {
+void place_buried_treasure(Placing& p, const world::GenNote& key) {
     Region& region = p.region;
     const i32 x = p.box.x0, z = p.box.z0;
     for (i32 y = region.height(hm::kOceanFloorWg, x, z); y > region.min_y(); --y) {
@@ -208,6 +208,7 @@ void place_buried_treasure(Placing& p) {
             const bool hollow_under = open(region.block(rx, ry - 1, rz));
             region.set_block(rx, ry, rz, hollow_under && d != kUp ? below : soft, 3);
         }
+        p.stands_at(key, p.box, y);
         create_chest(p, x, y, z, st::loot::kBuriedTreasure);
         return;
     }
@@ -217,11 +218,7 @@ void place_buried_treasure(Placing& p) {
 void place_swamp_hut(Placing& p, const Piece& piece, const world::GenNote& key) {
     i32 height_position = piece.own[kHeightPosition];
     if (!p.update_average_ground_height(height_position, 0)) return;
-    // (Its box is there from now on, and whoever spawns mobs goes by it: worldgen/spawn_boxes.cpp. It stands in one chunk.)
-    world::GenNote note = key;
-    note.seq = 1;
-    note.words[0] = p.box.y0;
-    p.region.put_note(note, p.region.center_x(), p.region.center_z(), p.region.center_x(), p.region.center_z());
+    p.stands_at(key, piece.box, p.box.y0);
     p.generate_box(1, 1, 1, 5, 1, 7, ps::kSprucePlanks);
     p.generate_box(1, 4, 2, 5, 4, 7, ps::kSprucePlanks);
     p.generate_box(2, 1, 0, 4, 1, 0, ps::kSprucePlanks);
@@ -263,9 +260,10 @@ void place_swamp_hut(Placing& p, const Piece& piece, const world::GenNote& key) 
 
 // JungleTemplePiece.postProcess. (It stands in one chunk: that its chests and traps are set, it
 // need not remember.)
-void place_jungle_temple(Placing& p, const Piece& piece) {
+void place_jungle_temple(Placing& p, const Piece& piece, const world::GenNote& key) {
     i32 height_position = piece.own[kHeightPosition];
     if (!p.update_average_ground_height(height_position, 0)) return;
+    p.stands_at(key, piece.box, p.box.y0);
     const i32 width = piece.own[kWidth], depth = piece.own[kDepth];
     // JungleTemplePiece.MossStoneSelector
     const auto moss = [&](bool) { return p.random.next_float() < 0.4f ? ps::kCobblestone : ps::kMossyCobblestone; };
@@ -410,8 +408,9 @@ void place_jungle_temple(Placing& p, const Piece& piece) {
 }
 
 // What a desert pyramid knows once it was placed in a chunk, for the next of its four: the height
-// it found, and where its box has come to stand (GenNote::words).
-enum : u32 { kNoteHeight, kNoteFloor };
+// it found, and where its box has come to stand (GenNote::words; kNoteFloor).
+constexpr u32 kNoteHeight = 0;
+static_assert(kNoteFloor == 1);
 
 // DesertPyramidPiece.postProcess, and DesertPyramidStructure.afterPlace behind it: the sand of the
 // cellar, some of it suspicious.
@@ -746,9 +745,9 @@ void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const
         Placing p(region, work, random, piece);
         if (!piece.box.intersects(p.chunk)) continue;
         switch (static_cast<PieceType>(piece.type)) {
-            case PieceType::kBuriedTreasurePiece: place_buried_treasure(p); break;
+            case PieceType::kBuriedTreasurePiece: place_buried_treasure(p, note_key(*of.start, i)); break;
             case PieceType::kSwamplandHut: place_swamp_hut(p, piece, note_key(*of.start, i)); break;
-            case PieceType::kJunglePyramidPiece: place_jungle_temple(p, piece); break;
+            case PieceType::kJunglePyramidPiece: place_jungle_temple(p, piece, note_key(*of.start, i)); break;
             case PieceType::kDesertPyramidPiece: place_desert_pyramid(p, piece, note_key(*of.start, i)); break;
             case PieceType::kMineShaftRoom:
             case PieceType::kMineShaftCorridor:

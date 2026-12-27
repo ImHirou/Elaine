@@ -18,6 +18,7 @@
 #include "server/blocks/trial_config.hpp"
 #include "server/items/loot.hpp"
 #include "server/mobs/equipment.hpp"
+#include "server/packs/allowance.hpp"
 #include "server/packs/block_transformer.hpp"
 #include "server/packs/enchantment_provider.hpp"
 #include "server/packs/library.hpp"
@@ -25,6 +26,7 @@
 #include "server/packs/read/readers.hpp"
 #include "worldgen/normal_noise.hpp"
 #include "worldgen/random.hpp"
+#include "worldgen/structure.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_LOOT_HPP
@@ -53,7 +55,7 @@ struct Around final : StateLevel {
     std::map<std::tuple<i32, i32, i32>, BlockState> blocks;
     bool grows = true, free = true;
     u32 biome_here = 3;
-    Around() { min_y = -64, height = 384, sea_level = 63, left = 1 << 20; }
+    Around() { min_y = gen_min_y = -64, height = gen_height = 384, sea_level = 63, left = 1 << 20; }
     BlockState state(BlockPos p) override {
         const auto at = blocks.find({p.x, p.y, p.z});
         return at == blocks.end() ? world::kAir : at->second;
@@ -71,7 +73,7 @@ struct Provided : PackNumbers {
 
     // Everything of these three kinds that the packs say.
     void read(const Strings& on) {
-        registries = run(on);
+        registries.reset(), registries = run(on);  // (the last are taken back first, or they stay for the next test)
         const Resources files = laid(on);
         const Numbers numbers;
         Problems problems(files);
@@ -98,6 +100,7 @@ struct Provided : PackNumbers {
     // What the only transform of `id` makes of a block at (0, 0, 0).
     i32 makes(std::string_view id, Around& place, i64 seed = 1) const {
         Random random(seed);
+        place.over = false;  // (another click)
         return transform_of(id).provider.optional_state(place, draws_of(random), {0, 0, 0});
     }
 };
@@ -521,7 +524,7 @@ TEST_F(Provided, EveryKindOfBlockStateProvider) {
     EXPECT_EQ(makes("x:copy", place), first_of("minecraft:stripped_oak_log") + 1);
     EXPECT_EQ(makes("x:none", place), -1);
     EXPECT_EQ(makes("x:int_none", place), stone);
-    EXPECT_EQ(makes("x:int_far", place), first_of("minecraft:wheat")) << "(vanilla ends there)";
+    EXPECT_EQ(makes("x:int_far", place), -1) << "(vanilla throws)";
     EXPECT_EQ(makes("x:turned", place), wood + 1);
     EXPECT_EQ(makes("x:turned_flat", place), first_of("minecraft:furnace")) << "it faces no way up";
     EXPECT_EQ(makes("x:rules", place), clay) << "what has no state is passed over, and then it is the fallback's";
@@ -634,8 +637,8 @@ TEST_F(Provided, TheirTagsAreOfTheLastReload) {
     read({"a"});
     EXPECT_TRUE(wrong.empty()) << wrong[0].what;
     const proto::Tags& jar = proto::Tags::of_the_jar();
-    EXPECT_EQ(with_tags(made.start.transformers, jar), made.start.transformers);
-    EXPECT_EQ(with_tags(made.start.providers, jar), made.start.providers);
+    EXPECT_EQ(with_tags(made.start.transformers, jar, nullptr), made.start.transformers);
+    EXPECT_EQ(with_tags(made.start.providers, jar, nullptr), made.start.providers);
     std::vector<proto::Tags::Registry> all = jar.all();
     for (proto::Tags::Registry& r : all)
         for (proto::Tags::Tag& t : r.tags) {
@@ -644,7 +647,8 @@ TEST_F(Provided, TheirTagsAreOfTheLastReload) {
         }
     const proto::Tags other(std::move(all));
     const OfTheStart before = made.start;
-    made.start.transformers = with_tags(before.transformers, other), made.start.providers = with_tags(before.providers, other);
+    made.start.transformers = with_tags(before.transformers, other, nullptr),
+    made.start.providers = with_tags(before.providers, other, nullptr);
     ASSERT_NE(made.start.transformers, before.transformers);
     ASSERT_NE(made.start.providers, before.providers);
     const u32 b = reg::find(reg::registries[reg::block_transformer::kRegistry], "x:b");
@@ -666,7 +670,7 @@ TEST(PackProviders, TheJarsGoByOtherTagsToo) {
                 t.members = {world::block_of(blk::kStone)};
     const proto::Tags tags(std::move(all));
     Library library;
-    follow_tags(&tags, nullptr, library);
+    follow_tags(&tags, nullptr, library, nullptr);
     EXPECT_EQ(library.trades, nullptr);
     EXPECT_EQ(library.providers, nullptr);
     ASSERT_NE(library.transformers, nullptr);
@@ -677,4 +681,296 @@ TEST(PackProviders, TheJarsGoByOtherTagsToo) {
         place, draws_of(random), {0, 0, 0});
     ASSERT_GE(into, 0);
     EXPECT_EQ(world::block_name(world::block_of(static_cast<BlockState>(into))), "minecraft:farmland");
+}
+
+// ---------------------------------------------------------------------------- extremes
+
+// A noise says a place's state by every number that its codec takes. What vanilla makes of no number is the measure: "(int) NaN"
+// is nought, the first of a list - and of an empty list it is an exception, where nothing is made.
+TEST_F(Provided, NoNumberOfAPacksComesToAnythingButAState) {
+    const std::string most = "3.4028234e38", least = "1.4e-45";
+    struct Noise {
+        std::string name, says;
+    };
+    std::vector<Noise> noises = {
+        {"plain", R"({"base_octave":0})"},
+        {"high", R"({"base_octave":32,"octave_count":32,"base_amplitude":1000000,"normalize":false})"},
+        {"low", R"({"base_octave":-32,"octave_count":32,"base_amplitude":0.00001})"},
+        {"legacy", R"({"base_octave":0,"octave_count":32,"base_amplitude":1000000,"normalize":"legacy"})"},
+        {"nothing", R"({"base_octave":0,"octave_count":2,"amplitude_modifiers":[0,0],"normalize":"legacy"})"},
+        {"hardly", R"({"base_octave":0,"octave_count":2,"amplitude_modifiers":[1e-300,4.9e-324]})"}};
+    std::string loud =
+        R"({"base_octave":32,"octave_count":32,"base_amplitude":1000000,"normalize":"legacy","amplitude_modifiers":[)";
+    for (u32 i = 0; i < 32; ++i) loud += i ? ",1000000" : "1000000";
+    noises.push_back({"loud", loud + "]}"});
+    Strings files;
+    std::vector<std::string> names;
+    const std::string some = R"("states":["dirt","stone","sand","clay"])";
+    for (const Noise& n : noises)
+        for (const std::string& scale : {most, least, std::string("1e38")}) {
+            const std::string name = n.name + std::to_string(names.size()),
+                              of = R"(,"seed":-9223372036854775808,"scale":)" + scale + R"(,"noise":)" + n.says;
+            files.push_back(transform("n" + name, R"({"type":"noise",)" + some + of + "}"));
+            files.push_back(transform(
+                "t" + name,
+                R"({"type":"noise_threshold","threshold":-1,"high_chance":0,"default_state":"clay","low_states":["dirt"],"high_states":["stone"])" +
+                    of + "}"));
+            files.push_back(transform("d" + name, R"({"type":"dual_noise","variety":[1,64],"slow_scale":)" + scale +
+                                                      R"(,"slow_noise":)" + n.says + "," + some + of + "}"));
+            names.push_back(name);
+        }
+    put("a", files);
+    read({"a"});
+    ASSERT_TRUE(wrong.empty()) << wrong[0].id << ": " << wrong[0].what;
+    const std::vector<i32> may = {first_of("minecraft:dirt"), first_of("minecraft:stone"), first_of("minecraft:sand"),
+                                  first_of("minecraft:clay")};
+    usize thrown = 0;
+    for (const std::string& name : names)
+        for (const char kind : {'n', 't', 'd'})
+            for (const i32 x : {0, 1, 3, 4, -4, 29'999'999, -30'000'000, INT32_MAX, INT32_MIN})
+                for (const i32 y : {0, -64, 319}) {
+                    Around place;
+                    Random random(1);
+                    const i32 made_of = transform_of(std::string("x:") + kind + name)
+                                            .provider.optional_state(place, draws_of(random), {x, y, java_sub(0, x)});
+                    if (made_of >= 0) {
+                        EXPECT_TRUE(std::ranges::find(may, made_of) != may.end()) << kind << name << " " << x << ": " << made_of;
+                        EXPECT_FALSE(place.over);
+                        continue;
+                    }
+                    // Of a slow scale that is multiplied as a float alone.
+                    EXPECT_EQ(kind, 'd') << name << " " << x;
+                    EXPECT_TRUE(place.over && place.left > 0) << "it is an exception, and no want of work";
+                    ++thrown;
+                }
+    EXPECT_GT(thrown, 0u);
+}
+
+// By hand, of a noise that is no number at some of the places it asks: the first four blocks from the middle of the world are
+// numbers yet (3 * 1e38), the fifth is not.
+TEST_F(Provided, ADualNoiseOfASlowScaleBeyondNumbers) {
+    put("a",
+        {transform(
+            "d",
+            R"({"type":"dual_noise","variety":2,"slow_scale":1e38,"slow_noise":{"base_octave":0},"seed":1,"scale":1,"noise":{"base_octave":0},"states":["dirt","stone"]})")});
+    read({"a"});
+    ASSERT_TRUE(wrong.empty()) << wrong[0].what;
+    const StateProvider& p = transform_of("x:d").provider;
+    Random random(1);
+    for (i32 x = -8; x <= 8; ++x) {
+        Around place;
+        EXPECT_EQ(p.optional_state(place, draws_of(random), {x, 0, 0}) >= 0, x > -4 && x < 4) << x;
+    }
+}
+
+TEST_F(Provided, NumbersBetweenEndsThatNoIntCounts) {
+    const auto level = [](const std::string& of) { return R"({"type":"single","enchantment":"looting","level":)" + of + "}"; };
+    const std::string low = "-2147483648", high = "2147483647", all = R"("min_inclusive":-2147483648,"max_inclusive":2147483647)";
+    const Strings throws = {
+        R"({"type":"uniform",)" + all + "}", R"({"type":"biased_to_bottom",)" + all + "}",
+        R"({"type":"very_biased_to_bottom",)" + all + "}", R"({"type":"trapezoid","min":0,"max":5,"plateau":-2147483648})",
+        R"({"type":"clamped","source":{"type":"uniform",)" + all + R"(},"min_inclusive":1,"max_inclusive":2})"};
+    const Strings fine = {low,
+                          high,
+                          R"({"type":"clamped_normal","mean":3.4e38,"deviation":3.4e38,)" + all + "}",
+                          R"({"type":"clamped_normal","mean":-3.4e38,"deviation":-3.4e38,)" + all + "}",
+                          R"({"type":"weighted_list","distribution":[{"data":1,"weight":2147483647},{"data":2,"weight":0}]})",
+                          R"({"type":"uniform","min_inclusive":-2147483648,"max_inclusive":-2147483648})"};
+    Strings files;
+    for (usize i = 0; i < throws.size(); ++i)
+        files.push_back("x/enchantment_provider/t" + std::to_string(i) + ".json=" + level(throws[i]));
+    for (usize i = 0; i < fine.size(); ++i)
+        files.push_back("x/enchantment_provider/f" + std::to_string(i) + ".json=" + level(fine[i]));
+    put("a", files);
+    read({"a"});
+    ASSERT_TRUE(wrong.empty()) << wrong[0].id << ": " << wrong[0].what;
+    const auto provider = [&](const std::string& name) -> const EnchantmentProvider& {
+        return *made.start.providers->all.at(reg::find(reg::registries[reg::enchantment_provider::kRegistry], name));
+    };
+    for (i64 seed = 0; seed < 50; ++seed) {
+        Random random(seed);
+        for (usize i = 0; i < throws.size(); ++i) {
+            const Draws draws = draws_of(random);
+            provider("x:t" + std::to_string(i)).number.sample(draws);
+            EXPECT_TRUE(draws.threw) << throws[i];
+            ItemStack axe(it::kIronAxe, 1);
+            provider("x:t" + std::to_string(i)).enchant(axe, draws_of(random), 1.0f);
+            EXPECT_EQ(axe.enchantment_level(reg::enchantment::kLooting), 0u) << throws[i];
+        }
+        for (usize i = 0; i < fine.size(); ++i) {
+            const Draws draws = draws_of(random);
+            const i32 n = provider("x:f" + std::to_string(i)).number.sample(draws);
+            EXPECT_FALSE(draws.threw) << fine[i];
+            if (i == 4) {
+                EXPECT_EQ(n, 1);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- what it costs, and where it is asked
+
+TEST_F(Provided, WhatIsAskedIsPaidByWhatItGoesThrough) {
+    put("a",
+        {transform("noise",
+                   R"({"type":"noise","states":["dirt"],"seed":1,"scale":1,"noise":{"base_octave":0,"octave_count":32}})"),
+         transform(
+             "dual",
+             R"({"type":"dual_noise","variety":64,"slow_scale":1,"slow_noise":{"base_octave":0,"octave_count":32},"states":["dirt"],"seed":1,"scale":1,"noise":{"base_octave":0,"octave_count":32}})"),
+         transform("one", R"({"id":"dirt"})")});
+    read({"a"});
+    const auto paid = [&](std::string_view id) {
+        Around place;
+        const i64 before = place.left;
+        EXPECT_GE(makes(id, place), 0);
+        return before - place.left;
+    };
+    EXPECT_EQ(paid("x:one"), 1);
+    EXPECT_GE(paid("x:noise"), 32);
+    EXPECT_GE(paid("x:dual"), 64 * 32);
+    Around place;
+    place.left = 100;
+    EXPECT_EQ(makes("x:dual", place), -1);
+    EXPECT_TRUE(place.over && place.left == 0);
+}
+
+// WorldGenerationContext.of: a height is counted from what the generator fills, whether a place is in the world by the level.
+TEST_F(Provided, HeightsAreTheGenerators) {
+    const auto asks = [](const std::string& name, const std::string& predicate) {
+        return transform(name, R"({"type":"rule_based","rules":[{"if_true":)" + predicate + R"(,"then":{"id":"clay"}}]})");
+    };
+    put("a", {asks("top", R"({"type":"height_range","min_inclusive":{"below_top":0},"max_inclusive":{"absolute":2031}})"),
+              asks("bottom", R"({"type":"height_range","min_inclusive":{"above_bottom":0},"max_inclusive":{"above_bottom":3}})"),
+              asks("in", R"({"type":"inside_world_bounds"})")});
+    read({"a"});
+    ASSERT_TRUE(wrong.empty()) << wrong[0].what;
+    const auto from_to = [&](std::string_view id, i32 min_y, i32 height, i32 gen_min_y, i32 gen_height) {
+        std::pair<i32, i32> out{INT32_MAX, INT32_MIN};
+        for (i32 y = -100; y < 400; ++y) {
+            Around place;
+            place.min_y = min_y, place.height = height, place.gen_min_y = gen_min_y, place.gen_height = gen_height;
+            Random random(1);
+            if (transform_of(id).provider.optional_state(place, draws_of(random), {0, y, 0}) >= 0)
+                out = {std::min(out.first, y), std::max(out.second, y)};
+        }
+        return out;
+    };
+    using Ends = std::pair<i32, i32>;
+    EXPECT_EQ(from_to("x:top", 0, 256, 0, 128).first, 127);  // the nether, the end
+    EXPECT_EQ(from_to("x:bottom", 0, 256, 0, 128), (Ends{0, 3}));
+    EXPECT_EQ(from_to("x:in", 0, 256, 0, 128), (Ends{0, 255}));
+    EXPECT_EQ(from_to("x:top", -64, 384, 0, 384).first, 383);  // a flat world: beyond its own top
+    EXPECT_EQ(from_to("x:bottom", -64, 384, 0, 384), (Ends{0, 3}));
+    EXPECT_EQ(from_to("x:in", -64, 384, 0, 384), (Ends{-64, 319}));
+}
+
+// ---------------------------------------------------------------------------- Codec.xor
+
+TEST_F(Provided, WhatIsEitherOfTwoAndNotBoth) {
+    const auto height = [](const std::string& anchor) {
+        return R"({"type":"rule_based","rules":[{"if_true":{"type":"height_range","min_inclusive":)" + anchor +
+               R"(,"max_inclusive":{"absolute":0}},"then":{"id":"clay"}}]})";
+    };
+    put("a", {transform("a", R"({"id":"dirt","type":"foo"})"), transform("b", R"({"id":"dirt","type":"simple"})"),
+              transform("c", R"({"id":"x:none","type":"simple","state":"stone"})"),
+              transform("d", height(R"({"absolute":0,"below_top":99999})")),
+              transform("e", height(R"({"absolute":0,"above_bottom":1,"below_top":1})")),
+              transform("w0", R"({"id":"dirt","type":"simple","state":"stone"})"),
+              transform("w1", R"({"id":"x:none","type":"foo"})"), transform("w2", height(R"({"above_bottom":1,"below_top":1})")),
+              transform("w3", height(R"({"absolute":99999})")), transform("w4", height("{}"))});
+    read({"a"});
+    EXPECT_EQ(wrong.size(), 5u);
+    for (u32 i = 0; i < 5; ++i) EXPECT_NE(why("x:w" + std::to_string(i)), "") << i;
+    Around place;
+    EXPECT_EQ(makes("x:a", place), first_of("minecraft:dirt"));
+    EXPECT_EQ(makes("x:b", place), first_of("minecraft:dirt"));
+    EXPECT_EQ(makes("x:c", place), blk::kStone);
+    EXPECT_EQ(makes("x:d", place), first_of("minecraft:clay"));
+    EXPECT_EQ(makes("x:e", place), first_of("minecraft:clay"));
+}
+
+// ---------------------------------------------------------------------------- more of tags
+
+// "state.is(this.tag)" asks the tag there is, and there may be none any more; a HolderSet has what it had.
+TEST_F(Provided, ATagThatIsGoneHoldsNothingWhereItIsAskedItself) {
+    const auto asks = [](const std::string& name, const std::string& predicate) {
+        return transform(name, R"({"type":"rule_based","rules":[{"if_true":)" + predicate + R"(,"then":{"id":"clay"}}]})");
+    };
+    put("a", {asks("tag", R"({"type":"matching_block_tag","tag":"planks"})"),
+              asks("set", R"({"type":"matching_blocks","blocks":"#planks"})")});
+    read({"a"});
+    ASSERT_TRUE(wrong.empty()) << wrong[0].what;
+    std::vector<proto::Tags::Registry> all = proto::Tags::of_the_jar().all();
+    for (proto::Tags::Registry& r : all)
+        std::erase_if(r.tags, [&](const proto::Tags::Tag& t) { return t.name == "minecraft:planks"; });
+    const proto::Tags without(std::move(all));
+    Around place;
+    place.blocks[{0, 0, 0}] = first_of("minecraft:oak_planks");
+    EXPECT_TRUE(makes("x:tag", place) >= 0 && makes("x:set", place) >= 0);
+    made.start.transformers = with_tags(made.start.transformers, without, nullptr);
+    EXPECT_EQ(makes("x:tag", place), -1);
+    EXPECT_GE(makes("x:set", place), 0);
+    made.start.transformers = with_tags(made.start.transformers, proto::Tags::of_the_jar(), nullptr);
+    EXPECT_GE(makes("x:tag", place), 0);
+}
+
+// What a tag comes to hold is counted, for as many as name it.
+TEST_F(Provided, WhatTagsHoldIsCounted) {
+    Strings files;
+    for (u32 i = 0; i < 40; ++i)
+        files.push_back(transform(
+            "t" + std::to_string(i),
+            R"({"type":"rule_based","rules":[{"if_true":{"type":"matching_block_tag","tag":"planks"},"then":{"id":"clay"}}]})"));
+    put("a", files);
+    read({"a"});
+    std::vector<proto::Tags::Registry> all = proto::Tags::of_the_jar().all();
+    for (proto::Tags::Registry& r : all)
+        for (proto::Tags::Tag& t : r.tags)
+            if (r.key == "minecraft:block" && t.name == "minecraft:planks") {
+                t.members.clear();
+                for (u32 b = 0; b < 1000; ++b) t.members.push_back(static_cast<u16>(b));
+            }
+    const proto::Tags wide(std::move(all));
+    Allowance plenty, few(nullptr, {Allowance::kMost[0], 20'000, Allowance::kMost[2]});
+    with_tags(made.start.transformers, wide, &plenty);
+    EXPECT_FALSE(plenty.over());
+    EXPECT_GE(plenty.taken(Allowance::kKept), 40u * 1000 * 2);
+    with_tags(made.start.transformers, wide, &few);
+    EXPECT_TRUE(few.over());
+}
+
+// ---------------------------------------------------------------------------- more enchantments than the jar has
+
+// WeightedRandom goes by all that fit: with a hundred of a pack's behind the jar's the last is drawn as often as the first.
+TEST_F(Provided, OfAHundredEnchantmentsNoneIsPassedOver) {
+    std::vector<u16> all;
+    for (u32 k = 0; k < 3; ++k)
+        for (u16 e = 0; e < proto::gen::reg::enchantment::kCount; ++e) all.push_back(e);
+    ASSERT_GT(all.size(), 100u);
+    std::map<u32, u32> last;
+    for (i64 seed = 0; seed < 4000; ++seed) {
+        Random random(seed);
+        // (Which of the three it was no draw says; so the last third alone has one that the first two have not.)
+        std::vector<u16> options(all.size() - 1, reg::enchantment::kMending);
+        options.push_back(reg::enchantment::kSharpness);
+        const Draws d = draws_of(random);
+        server::loot::Chosen chosen[server::loot::kMostChosen];
+        const u32 n = server::loot::select_enchantments({d.user, d.next_int, d.next_float}, it::kBook, 1, 30, options, chosen);
+        ASSERT_GT(n, 0u);
+        for (u32 i = 0; i < n; ++i) ++last[chosen[i].enchantment];
+    }
+    EXPECT_GT(last[reg::enchantment::kSharpness], 0u) << "it stands behind the sixty-fourth";
+}
+
+// The structure tags a map asks for are among those of packs, by the same numbers as the program's own.
+TEST(PackProviders, StructureTagsAreTheTablesOfTheGenerator) {
+    ASSERT_GT(worldgen::structure_tag_count(), 10u);
+    for (u32 i = 0; i < worldgen::structure_tag_count(); ++i) {
+        const std::string name(worldgen::structure_tag_name(i));
+        std::vector<u16> own;
+        ASSERT_TRUE(worldgen::structure_tag(name, own));
+        const proto::Tags::Tag* const its = proto::Tags::of_the_jar().find("minecraft:worldgen/structure", "minecraft:" + name);
+        ASSERT_NE(its, nullptr) << name;
+        EXPECT_TRUE(std::ranges::equal(its->members, own)) << name;
+    }
 }

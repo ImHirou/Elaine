@@ -49,8 +49,8 @@ ItemStack loom_result(const ItemStack& banner, const ItemStack& dye, u32 pattern
 bool grindable(const ItemStack& stack);
 // computeResult: one stack without what is no curse, or the two of one item repaired into one.
 ItemStack grind(const ItemStack& input, const ItemStack& additional);
-// getExperienceFromItem: the least cost of every enchantment that is no curse, summed.
-u32 grind_experience(const ItemStack& stack);
+// getExperienceFromItem: the least cost of every enchantment that is no curse, summed - below nought where a pack says so.
+i32 grind_experience(const ItemStack& stack);
 
 // ---- the smithing table
 // RecipePropertySet.SMITHING_TEMPLATE / _BASE / _ADDITION .test: what slot 0, 1, 2 takes.

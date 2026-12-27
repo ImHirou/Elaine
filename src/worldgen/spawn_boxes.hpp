@@ -32,10 +32,11 @@ Box box_around(u32 structure, std::span<const Box> pieces);
 void add_spawn_boxes(u32 structure, std::span<const Box> pieces, const Box& whole, i32 cx, i32 cz,
                      std::vector<world::StructureBox>& out);
 
-// ...of all the starts a chunk refers to, into `out`. `notes`: the chunk's once it is decorated - a hut stands where it found
-// its ground, and its box with it (StructurePiece.updateAverageGroundHeight).
+// ...of all the starts a chunk refers to, into `out`. `notes`: the chunk's once it is decorated - a hut, a pyramid, an igloo
+// stand where they found their ground, and their boxes with them (standing). `made`: it has just been decorated; else it was
+// there, and they say what could be found out of it.
 void spawn_boxes(const References& starts, std::span<const world::GenNote> notes, i32 cx, i32 cz,
-                 std::vector<world::StructureBox>& out);
+                 std::vector<world::StructureBox>& out, bool made = true);
 
 // The height of the box of a hut that stands in the chunk, by what is left of its floor: what its note said when the chunk
 // was made. kNoFloor: there is none any more. `box`: as the hut started.

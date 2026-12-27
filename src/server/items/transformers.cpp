@@ -119,14 +119,14 @@ Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack
             made.drop_at_face ? pop_resource_from_face(pos, u.direction, std::move(stack)) : pop_resource(pos, std::move(stack));
     }
     // "if (itemInHand.isStackable()) itemInHand.consume(consumeOnUse ? 1 : 0, player); else itemInHand.hurtAndBreak(
-    // itemDamagePerUse, player, ...)" - ahead of the block. (`held` may be gone behind this.)
+    // itemDamagePerUse, player, ...)" - ahead of the block.
     if (held.max_stack() > 1 && !(held.damageable() && item::damage_value(held) > 0)) {
         if (made.consume) consume(pi, u.hand);
     } else if (made.item_damage > 0) {
         hurt_and_break(pi, u.hand, made.item_damage);
     }
     set_block(pos, now);
-    play_sound(made.sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
+    play_sound(made.sound, pi, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
     if (made.level_event) level_event(made.level_event, pos, 0, pi);
     game_event(events::kBlockChange, pos, pi, now);
     BlockPos other;
@@ -155,19 +155,34 @@ bool Game::transform_by_rows(u32 transformer, BlockState old, BlockPos pos, u32 
 // ...and all there are, where a data pack says something of them: "transformData.blockStateProvider.value().getOptionalState(
 // level, level.getRandom(), pos)", of each whose face it is, and the first that has a state.
 bool Game::transform_by_packs(const packs::BlockTransformers& all, u32 transformer, BlockPos pos, u32 face, Transformed& out) {
+    // What these cost above a look at a block (StateLevel::left). Whether a place is free is asked of everybody near it, and of
+    // all the lit TNT and the falling blocks of the dimension.
+    // (Measured 2026-12-27, a click a tick on a busy machine: 21 ns for each that is looked at, 300 for a biome and for a place
+    // that nobody is near, 120 for whether a cactus lives. Paid as one question each, a thousand TNT made it
+    // ticks of 340 ms; so they are 4.5.)
+    static constexpr i64 kSurvives = 4, kBiome = 8, kUnobstructed = 8;
+    static constexpr u32 kLookedAUnit = 2;
     struct Here final : packs::StateLevel {
         explicit Here(Game& game) : g(game) {
             min_y = g.world_.min_y(), height = static_cast<i32>(g.world_.sections() * 16), sea_level = g.sea_level_;
+            // WorldGenerationContext(generator, level): "Math.max(level.getMinY(), generator.getMinY())", "Math.min(
+            // level.getHeight(), generator.getGenDepth())" - of a flat world 0 and 384, wherever its layers begin.
+            const auto& noise = worldgen::settings::kPresets[g.dim_.preset];
+            const bool flat = g.generator_.is_flat();
+            gen_min_y = std::max(min_y, flat ? 0 : noise.min_y), gen_height = std::min(height, flat ? 384 : noise.height);
         }
-        BlockState state(BlockPos p) override { return g.world_.block(p.x, p.y, p.z); }
-        bool survives(BlockState s, BlockPos p) override { return g.can_survive(s, p); }
+        // (Level.getBlockState: above and below the world there is VOID_AIR.)
+        BlockState state(BlockPos p) override { return g.state_for_client(p); }
+        bool survives(BlockState s, BlockPos p) override { return pay(kSurvives) && g.can_survive(s, p); }
         bool sturdy(BlockPos p, u32 dir) override { return g.face_sturdy_at(p, dir); }
-        u32 biome(BlockPos p) override { return g.biome_at(p.x, p.y, p.z); }
+        u32 biome(BlockPos p) override { return pay(kBiome) ? g.biome_at(p.x, p.y, p.z) : ~0u; }
         bool unobstructed(BlockPos p) override {
             const world::Box cell{{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)},
                                   {p.x + 1.0, p.y + 1.0, p.z + 1.0}};
             constexpr double kWhereItIs[3] = {0.0, 0.0, 0.0};
-            return !g.anybody_in({&cell, 1}, kWhereItIs);
+            u32 looked = 0;
+            const bool free = !g.anybody_in({&cell, 1}, kWhereItIs, &looked);
+            return pay(kUnobstructed + looked / kLookedAUnit) && free;
         }
         Game& g;
     };
@@ -183,7 +198,7 @@ bool Game::transform_by_packs(const packs::BlockTransformers& all, u32 transform
     for (const packs::BlockTransform& t : *all.all[transformer]) {
         if (t.disallowed >> face & 1) continue;
         const i32 into = t.provider.optional_state(here, draws, pos);
-        if (here.left <= 0) break;
+        if (here.over || draws.threw) break;
         if (into < 0) continue;
         out.into = static_cast<BlockState>(into);
         out.sound.id = t.sound.number, out.sound.name = t.sound.name;

@@ -62,7 +62,7 @@ struct PackCubes : PackNumbers {
 
     void read(const Strings& on) {
         tables.undo(), registries.reset(), made.rows = {}, made.sounds.reset(), wrong.clear();
-        registries = run(on);
+        registries.reset(), registries = run(on);  // (the last are taken back first, or they stay for the next test)
         const Resources files = laid(on);
         const Numbers numbers;
         Problems problems(files);
@@ -205,6 +205,44 @@ TEST_F(PackCubes, WhatIsNoArchetypeIsNamed) {
     read({"a"});
     EXPECT_EQ(wrong.size(), files.size()) << testing::PrintToString(wrong);
     EXPECT_EQ(made_by(it::kStick).touch_count, 1);
+}
+
+// How much a touch hurts, of the kinds that no file of the jar's has: each field is where ball::sample looks for it.
+TEST_F(PackCubes, EachAmountIsWhereItIsDrawnFrom) {
+    const std::string normal = "{\"type\":\"clamped_normal\",\"mean\":1,\"deviation\":2,\"min\":3,\"max\":4}",
+                      trapezoid = "{\"type\":\"trapezoid\",\"min\":1,\"max\":5,\"plateau\":2}";
+    put("a", {"x/sulfur_cube_archetype/a.json=" + archetype("\"stick\"", touch(normal)),
+              "x/sulfur_cube_archetype/b.json=" + archetype("\"stick\"", touch(trapezoid))});
+    read({"a"});
+    EXPECT_TRUE(wrong.empty()) << testing::PrintToString(wrong);
+    const cube::Archetype& stick = made_by(it::kStick);
+    ASSERT_EQ(stick.touch_count, 2);
+    const cube::Touch &one = cube::kTouches[stick.touch], &other = cube::kTouches[stick.touch + 1];
+    EXPECT_EQ(one.kind, cube::kClampedNormal);
+    EXPECT_TRUE(one.amount[0] == 1.0f && one.amount[1] == 2.0f && one.amount[2] == 3.0f && one.amount[3] == 4.0f);
+    EXPECT_EQ(other.kind, cube::kTrapezoid);
+    EXPECT_TRUE(other.amount[0] == 1.0f && other.amount[1] == 5.0f && other.amount[2] == 2.0f);
+}
+
+// What a cube is given is under the bound of all that give an entity modifiers: of one archetype, and of all that an item is of.
+TEST_F(PackCubes, NoMoreModifiersThanAnEntityHas) {
+    const auto gifts = [](int n, usize length) {
+        std::string out = "[";
+        for (int i = 0; i < n; ++i)
+            out += std::string(i ? "," : "") +
+                   "{\"attribute\":\"scale\",\"amount\":0,\"operation\":\"add_value\",\"id\":\"x:" + std::to_string(i) +
+                   std::string(length, 'a') + "\"}";
+        return out + "]";
+    };
+    put("a", {"x/sulfur_cube_archetype/a.json=" + archetype("\"stick\"", {}, gifts(40, 100)),
+              "x/sulfur_cube_archetype/b.json=" + archetype("[\"stick\",\"dirt\"]", {}, gifts(40, 100)),
+              "x/sulfur_cube_archetype/c.json=" + archetype("\"diamond\"", {}, gifts(1, 32'768)),
+              "x/sulfur_cube_archetype/d.json=" + archetype("\"diamond\"", {}, gifts(300, 10))});
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 3u) << testing::PrintToString(wrong);  // (of a and b together a stick would have 10 000)
+    EXPECT_EQ(wrong[0].substr(0, 4), "x:b:");
+    EXPECT_EQ(made_by(it::kStick).given_count, 40);
+    EXPECT_EQ(made_by(it::kDiamond).given_count, 0);
 }
 
 // A cube hurts whoever touches it by each: an item is of no more of them than that may take.

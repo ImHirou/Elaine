@@ -64,7 +64,10 @@ bool Game::has_correct_tool(u32 pi, BlockState state) const {
 
 // BlockState.getDestroyProgress(player, level, pos): the share of the block this player takes off it in a tick.
 float Game::destroy_progress(u32 pi, BlockState state) {
-    const Player& p = players_[pi];
+    Player& p = players_[pi];
+    // (What a stack says of blocks is gone through before the first of them, which its holder pays for: until then it takes
+    // nothing off any. Everything else that asks a tool comes behind this one.)
+    if (const u64 cost = item::tool_to_make(p.menu.inv.selected_item()); UNLIKELY(cost != 0) && !admit_copy(p, cost)) return 0.0f;
     const u32 block = world::block_of(state);
     const u32 slot = ents_.slot[pi];
     mining::Miner m;
@@ -371,14 +374,14 @@ void Game::mine_block(u32 pi, BlockState state) {
 bool Game::action_restricted(u32 pi, BlockPos pos) {
     const Player& p = players_[pi];
     if (LIKELY(p.may_build())) return false;
-    return p.spectator() || !Tables::names_block(*this, p.menu.inv.selected_item(), item::component::kCanBreak, pos);
+    return p.spectator() || !Tables::names_block(*this, p.menu.inv.selected_item(), item::component::kCanBreak, pos, pi);
 }
 
 // "abilities.mayBuild || itemStack.canPlaceOnBlockInAdventureMode(the block at pos.relative(direction.getOpposite()))"
 bool Game::may_use_at(u32 pi, BlockPos at, u32 face, const ItemStack& held) {
     if (LIKELY(players_[pi].may_build())) return true;
     const BlockPos on{at.x - world::kStepX[face], at.y - world::kStepY[face], at.z - world::kStepZ[face]};
-    return Tables::names_block(*this, held, item::component::kCanPlaceOn, on);
+    return Tables::names_block(*this, held, item::component::kCanPlaceOn, on, pi);
 }
 
 // ItemStack.hurtAndBreak(amount, owner, hand), of what a player holds.

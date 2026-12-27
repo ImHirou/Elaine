@@ -24,7 +24,7 @@ generator has a table for - it stops at the first that is not - or in `UNPORTED_
 would take; `world::block_transform` reads the table, `Game::transform_block` runs it. Where a data pack says something of `block_transformer/`,
 or changes a tag that the jar's name, all of them are trees (`packs::BlockTransformers`, `Library::transformers`) and the table is not asked: `transform_by_rows` and
 `transform_by_packs` each fill a `Transformed`, and what comes of that is one piece of code. What the trees of all clicks of a tick may ask together
-is `transform_left_`. A stack is used up, or worn, ahead of the block, as in vanilla: what the block sets off finds it so.
+is `transform_left_` (some three milliseconds). A stack is used up, or worn, ahead of the block, as in vanilla: what the block sets off finds it so.
 
 A use that copies what a stack holds into something that keeps it - a block entity, a mob - asks `Game::may_use`
 before it does, and does nothing where that says no: a stack may be a megabyte, and a click is twenty bytes
@@ -71,13 +71,21 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
 - **What an accessor hands out lies in the patch** where the patch says it: a sound's name (`item::Sound`), a list of effects
   (`item::ConsumeEffects`). Whoever acts by it holds a copy of the stack for as long, for what it does may be the end of the one in the hand.
 - **A sound may be nobody's**: `item::Sound` is an entry of the registry or a name that is written out, with a range of its own perhaps.
-  `Game::play_sound` takes either; a row's is `Sound::of`.
+  `Game::play_sound` takes either; a row's is `Sound::of`. It asks whose stack says it, for that player pays: a name may be 32 KB long and be heard
+  everywhere, a bite may end with sixty-four of them and be over in a tick. So they are counted (`count_loud`) in a tick too, and a name over
+  `Tracker::kHeavyBytes` goes only if the purse has it (`pay_long_name`).
+- **What is done in a tick is paid for as what a packet does.** A heavy stack that is had over time is asked for as one that is had at once
+  (`admit_copy` in `complete_using` and `use_consumable`): in creative mode it is never used up, and may be had with every tick.
 - **A class goes before the components.** `item::uses_itself` (a bit for each kind whose class has a method `use`: `gen.py`) is asked before any
   component is: a bow with `consumable` is drawn, a snowball thrown. `item::use_duration` is `ItemStack.getUseDuration`, the class's own first.
-- **A tool of a stack's own is made flat** (`tool.cpp`): its rules, sixty-four kilobytes of them at the most, become a speed and a yes or no for
-  every block the first time it mines, and the few made last are kept by thread. A block is asked every tick it is mined; the rules never are. What
-  keeps something worked out of a set of blocks says which tags it was worked out by (`proto::tags().number()`), for tags are read anew.
-- **A cooldown belongs to a group** (`item::cooldown_group`): the item, or the name a stack gives. A player waits for sixty-four of them at the
+- **A tool of a stack's own is made flat once** (`tool.cpp`): its rules, sixty-four kilobytes of them at the most, become a speed and a yes or no for
+  every block the first time it mines. The patch remembers where that is (`Patches::flat_tool`), one that says the same - the tool a block later - finds
+  it by a hash that no client can aim at (`Patches::hash_of`), and of sixty-four by thread the one not asked for longest goes. A block is
+  asked every tick it is mined; the rules never are. Making it is up to a quarter of a millisecond, so whoever digs pays (`tool_to_make`, asked in
+  `Game::destroy_progress` alone: everything else that asks a tool comes behind it). What keeps something worked out of a set of blocks says which
+  tags it was worked out by (`proto::tags().number()`), for tags are read anew.
+- **A cooldown belongs to a group** (`item::cooldown_group`): the item, or the name a stack gives - of 256 letters at the most, for it is sent with
+  every use. A player waits for sixty-four of them at the
   most, since whoever writes stacks makes up as many names as there are. Nobody adds one but `Game::add_cooldown`.
 - **What a stack resists is asked by the type of the damage** (`item::resists`), not by a tag of it: a patch may name a single type. An item that lies
   about is asked once whether it burns, so another stack is put in its place by `Game::set_lying`.
@@ -85,13 +93,19 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
   hit no block is heard. Where an accessor is asked of a copy, whoever holds the copy looks whether the one in the hand is still there.
 - **A number may be a name** (`item::Resolvable`: fuels, compost): a number, or what a `context_int_provider` or a `context_float_provider` is
   called - of the jar's or of a pack's. It is worked out where it is used up, by the block it is used in: `Game::Tables::resolved`, which has the
-  value for a name that nobody has. An item's own is a row that `mcgen` has worked out. Asked once for each that is lit, put in or burnt, never by
-  the tick.
+  value for a name that nobody has. An item's own is a row that `mcgen` has worked out. Asked once for each that is lit, put in or burnt - but a
+  fuel that comes to no tick at all is asked with every tick there is something to cook, as vanilla's is.
 - **Whoever may not build asks the stack** (`Game::action_restricted`, `may_use_at`; `Tables::names_block` for `can_break` and `can_place_on`).
-  Its predicates are read anew each time, sixteen kilobytes of them at the most, and only of an adventurer whose stack has a patch. A test of a
-  component in one (`predicates`) is not read: the stack is refused.
+  Its predicates are gone through as they stand in the patch (`item::BlockPredicates`), sixteen kilobytes of them at the most, and only of an
+  adventurer whose stack has a patch, who pays for it: nothing is made of one that is of other blocks, and the block entity is written as a tag only
+  for one that asks for `nbt`. A test of a component in one (`predicates`) is not read: the stack is refused.
 - **A tag that is kept is read in part** (`Out::partial` in `codec.cpp`): lists through `all_of`, what need not be there through `maybe`, so
-  that what is wrong or gone takes nothing else with it.
+  that what is wrong or gone takes nothing else with it. **The bytes that a file of ours has are read so too** (`Out::gone` in `components.cpp`):
+  lists through `t_list_of_entries`, what need not be there through `t_optional`. A list written by hand loses the whole component for one entry.
+- **What would throw in vanilla's own encoder is malformed where it is read**: a map collected from a list (`Collectors.toMap`) with a name twice. A
+  client that is sent such a stack hashes it by the same Codec with its next click.
+- **A mob's stack says as much as a player's.** What it uses keeps hits off (`Game::apply_item_blocking`), is eaten, leaves what it leaves; only what the
+  jar asks of a `Player` - the shield's wear, its cooldown, a use that is counted - is not done of a mob.
 - Another component: its decoder and its tag form (above), its accessor, the places in the game that vanilla reads it in - all of them: the
   classes that name `DataComponents.X` - and its cases in `patched_test.cpp`, `component_probe.py` (`acting_cases`), `inventory_probe.py`
   (`hashed`), `record_steps/components.py` and `scenarios/components.py`.
