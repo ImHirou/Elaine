@@ -152,9 +152,18 @@ def gives(p) -> list:
         if name not in ("given", "dirt", "stone", "flint", "clay_ball", "brick"):
             step(name, "advancement grant {0} only x:" + name)
     step("given", "give {0} beacon")
+    # (Who of two that stand in one place takes what lies there is chance on a vanilla server: they tick in the order they were connected in, and
+    # this probe connects both at once. So one steps aside.)
+    p.console(f"execute at {a.name} run tp {a.name} ~8 ~ ~")
+    p.run(3)
     for item in ("dirt", "flint"):
         step(f"one after another: {item}, by a command", f"give {{0}} {item}")
+        # (What a command brought about gives its loot behind that command here, so who is announced first is another - records.md, "Where this
+        # differs": who is, and what else is said, is compared.)
+        out[-1][1]["chat"].sort(key=json.dumps)
         step(f"one after another: {item}, that is picked up", f"execute at {{0}} run summon item ~ ~ ~ {{{{Item:{{{{id:{item}}}}}}}}}")
+    p.console(f"tp {a.name} {b.name}")
+    p.run(3)
     step("through a function", "advancement grant {0} only x:chain", "advancement revoke {0} only x:runs", "advancement grant {0} only x:runs")
     # One that takes itself back, with every tick: of so many ticks.
     put(p, {"advancement/tick": {"criteria": {"a": {"trigger": "minecraft:tick"}}, "rewards": {"function": "x:tick"}},
