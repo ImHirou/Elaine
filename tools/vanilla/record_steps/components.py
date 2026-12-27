@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge", "components_block"}
 
 
 class Bench:
@@ -525,6 +525,68 @@ def charged(p) -> list:
     return out
 
 
+def blocked(p) -> list:
+    out: list = []
+    h = Bench(p)
+    b = p.b
+    worn = "max_stack_size=1,max_damage=60,damage=0"
+    all_round = "damage_reductions:[{horizontal_blocking_angle:180,base:0,factor:0.5}]"
+    for name, what in (
+            ("nothing said", f"stick[blocks_attacks={{}},{worn}]"), ("half, from anywhere", f"stick[blocks_attacks={{{all_round}}},{worn}]"),
+            ("two for anything, a half of falls", f"stick[blocks_attacks={{damage_reductions:[{{horizontal_blocking_angle:180,base:2,factor:0}},{{type:fall,horizontal_blocking_angle:180,base:0,factor:0.5}}]}},{worn}]"),
+            ("less than nothing", f"stick[blocks_attacks={{damage_reductions:[{{horizontal_blocking_angle:180,base:-3,factor:1}}]}},{worn}]"),
+            ("none at all", f"stick[blocks_attacks={{damage_reductions:[]}},{worn}]"),
+            ("how it wears", f"stick[blocks_attacks={{{all_round},item_damage:{{threshold:2.5,base:1.5,factor:3}}}},{worn}]"),
+            ("to its end", f"stick[blocks_attacks={{{all_round},item_damage:{{threshold:0,base:3e38,factor:1}},block_sound:'entity.pig.ambient'}},{worn}]"),
+            ("what goes by it", f"stick[blocks_attacks={{{all_round},bypassed_by:'#is_fire'}},{worn}]"),
+            ("heard", f"stick[blocks_attacks={{{all_round},block_sound:{{sound_id:'probe:clang',range:20}}}},{worn}]"),
+            ("up in two seconds", f"stick[blocks_attacks={{{all_round},block_delay_seconds:2}},{worn}]"), ("a shield that is none", "shield[!blocks_attacks]"),
+            ("an apple", f"apple[blocks_attacks={{{all_round}}},consumable={{consume_seconds:1000}},food={{nutrition:1,saturation:1,can_always_eat:true}}]"),
+            ("a shield", "shield")):
+        for kind in ("generic", "fall", "in_fire"):
+            h.let_go()
+            h.hold(what)
+            p.console(f"effect give {b.name} instant_health 1 10 true")
+            p.run(12)
+            h.use()
+            p.run(12)
+            out.append((f"{name}: {kind}", h.facts(lambda k=kind: p.console(f"damage {b.name} 5 minecraft:{k}"), 2)))
+            p.run(12)
+    # Up in how many ticks: the first of twelve in which it takes anything.
+    for seconds in ("0.024", "0.025", "0.1", "0.26"):
+        h.let_go()
+        h.hold(f"stick[blocks_attacks={{{all_round},block_delay_seconds:{seconds}}}]")
+        p.run(2)
+        h.use()
+        lost = []
+        for _ in range(8):
+            p.console(f"effect give {b.name} instant_health 1 10 true")
+            p.sync()
+            was = b.health
+            p.console(f"damage {b.name} 2 minecraft:out_of_world")
+            p.sync()
+            lost.append(round(was - b.health, 2))
+            p.run(1)
+        out.append((f"in {seconds} seconds", {"lost": lost}))
+    h.let_go()
+    # Put down by an axe, for twice as long, for half as long, and not at all; heard as it says.
+    p.console(f"gamemode survival {p.a.name}")
+    for scale, sound in ((2, ""), (0.5, ",disabled_sound:{sound_id:'probe:down'}"), (0, "")):
+        h.hold(f"stick[blocks_attacks={{{all_round},disable_cooldown_scale:{scale}{sound}}}]")
+        p.console(f"item replace entity {p.a.name} weapon.mainhand with iron_axe")
+        p.console(f"effect give {b.name} instant_health 1 10 true")
+        p.run(30)
+        h.use()
+        p.run(12)
+        out.append((f"put down, times {scale}", h.facts(lambda: p.a.send_together(("attack", mc.varint(b.entity_id)), ("punch",)), 3)))
+        h.let_go()
+        p.run(210)
+    p.console(f"gamemode creative {p.a.name}")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

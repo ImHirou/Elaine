@@ -71,8 +71,30 @@ struct Kinetic {
 };
 bool kinetic_of(const ItemStack& stack, Kinetic& out);
 bool is_kinetic(const ItemStack& stack);
-// BLOCKS_ATTACKS: null without the component.
-const combat::Blocks* blocks_of(const ItemStack& stack);
+// ItemStack.get(BLOCKS_ATTACKS), and whether there is one: it is held up. What a patch says of its reductions lies in it: whoever
+// goes by one holds the stack for as long.
+class Blocks {
+  public:
+    float block_delay_seconds = 0.0f, disable_cooldown_scale = 1.0f;
+    Sound block_sound, disabled_sound;
+    // "bypassedBy.map(set -> set.contains(source.typeHolder())).orElse(false)", of a damage type
+    bool bypassed(u32 damage_type) const;
+    // resolveBlockedDamage: what of the damage it keeps off that comes from so far to the side - an angle in radians.
+    float keeps_off(u32 damage_type, float damage, double angle) const;
+    // ItemDamageFunction.apply: what keeping off so much wears it by.
+    i32 worn_by(float damage) const;
+
+  private:
+    friend bool blocks_of(const ItemStack& stack, Blocks& out);
+    float threshold_ = 1.0f, base_ = 0.0f, factor_ = 1.0f;
+    const combat::Blocks* row_ = nullptr;  // an item's own: its reductions and what goes by it are there; else
+    std::span<const u8> reductions_;       // as their StreamCodec wrote them, behind their number
+    u32 count_ = 0;
+    bool some_bypass_ = false;
+    Holders bypass_;
+};
+bool blocks_of(const ItemStack& stack, Blocks& out);
+bool blocks_attacks(const ItemStack& stack);
 // ItemStack.canBeHurtBy(source), the other way round: DAMAGE_RESISTANT names the type of this damage (an id of
 // minecraft:damage_type) - what is of netherite does not burn, and a nether star is not blown up. Asked of what an item on the
 // ground meets, and of what is worn by whoever is hit.

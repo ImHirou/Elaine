@@ -406,3 +406,38 @@ def components_a_stick_is_held_out(srv: Server):
     assert "my:hum" in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
     assert comes_on(1) == (True, 0.0)
     assert comes_on(2) == (False, 0.0)
+
+
+@test(gamemode="survival")
+def components_a_stick_is_held_up(srv: Server):
+    """`blocks_attacks` of a stack's own. A stick that says so is held up; of what comes from anywhere it takes half, and no fall; it is heard as it
+    says, and worn as it says. What goes by it does; one that takes ten seconds to be up takes nothing yet; a shield that is none is not
+    held up. An apple that says so keeps off while it is eaten."""
+    a, b, ida, idb = hurt_start(srv)
+    FLAGS, BYTE = mc.DATA["kLivingEntityFlags"], mc.SERIALIZER["kByte"]
+    half = "damage_reductions:[{horizontal_blocking_angle:180,base:0,factor:0.5},{type:fall,horizontal_blocking_angle:180,base:0,factor:0.5}]"
+    seq = iter(range(1, 100))
+
+    def takes(what: str, *hits: tuple) -> tuple:
+        """He holds it up, and is hit: is it up, what each took of him, how worn it is."""
+        b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        _bob_gets(a, b, what)
+        run_command(a, "effect give Bob instant_health 1 10 true")
+        use(b, next(seq), 0.0, 0.0)
+        collect(b)
+        settle(a, b, ticks=24)
+        lost = []
+        for amount, kind in hits:
+            was = b.health
+            run_command(a, f"damage Bob {amount} minecraft:{kind}")
+            settle(a, b, ticks=24)
+            lost.append(round(was - b.health, 3))
+        return a.entities[idb].data[FLAGS] == (BYTE, 1), lost, b.slots[36] and b.slots[36][2].get("kDamage", 0)
+    worn = "max_stack_size=1,max_damage=50,damage=0"
+    heard = len(a.sounds)
+    assert takes(f"stick[blocks_attacks={{{half},item_damage:{{threshold:1,base:1,factor:2}},block_sound:{{sound_id:'my:clang'}},bypassed_by:magic}},{worn}]",
+                 (4, "generic"), (4, "fall"), (1, "generic"), (4, "magic")) == (True, [2.0, 0.0, 0.5, 4.0], 5 + 9)
+    assert [s[0] for s in a.sounds[heard:]].count("my:clang") == 3, a.sounds[heard:]
+    assert takes(f"stick[blocks_attacks={{block_delay_seconds:10,{half}}},{worn}]", (4, "generic")) == (True, [4.0], 0)
+    assert takes("shield[!blocks_attacks]", (4, "generic")) == (False, [4.0], 0)
+    assert takes(f"apple[blocks_attacks={{{half}}},consumable={{consume_seconds:100}},food={{nutrition:1,saturation:1,can_always_eat:true}}]", (4, "generic")) == (True, [2.0], 0)

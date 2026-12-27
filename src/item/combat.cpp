@@ -9,6 +9,7 @@
 #include "item/codec.hpp"
 #include "item/tool.hpp"
 #include "nbt/nbt.hpp"
+#include "proto/entity_codec.hpp"
 #include "proto/wire.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -29,10 +30,10 @@ ALWAYS_INLINE bool said(const ItemStack& stack, u32 type, Patches::Found& f) {
     return f.state != Patches::State::kInherit;
 }
 
-// Whether a patch took the component away: all a patch can say of those this file reads off the item alone.
-ALWAYS_INLINE bool removed(const ItemStack& stack, u32 type) {
-    return UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), type).state == Patches::State::kRemoved;
-}
+constexpr std::string_view kDamageTypes = "minecraft:damage_type";
+
+// Mth.clamp(float, float, float): "value < min ? min : Math.min(value, max)" - of no number, none.
+float clamp(float v, float lo, float hi) { return v < lo ? lo : std::min(v, hi); }
 
 // A requirement of the shape "the entity `who` is of a type in this set" (EntityTypePredicate).
 bool asks(const combat::Value& v, const Hit& hit) {
@@ -218,9 +219,75 @@ bool piercing_of(const ItemStack& stack, Piercing& out) {
     return true;
 }
 
-const combat::Blocks* blocks_of(const ItemStack& stack) {
+bool blocks_attacks(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kBlocksAttacks, f)) return f.state == Patches::State::kSet;
+    return combat_row(stack).blocks != combat::kNone;
+}
+
+bool blocks_of(const ItemStack& stack, Blocks& out) {
+    if (Patches::Found f; said(stack, component::kBlocksAttacks, f)) {
+        if (f.state == Patches::State::kRemoved) return false;
+        proto::Reader in(f.value);
+        out.row_ = nullptr;
+        out.block_delay_seconds = in.f32();
+        out.disable_cooldown_scale = in.f32();
+        out.count_ = in.varint();
+        const u8* const from = in.p;
+        for (u32 i = 0; i < out.count_ && in.ok; ++i) {
+            in.f32();
+            bool typed;
+            read_optional_holders(in, kDamageTypes, typed);
+            in.bytes(8);
+        }
+        out.reductions_ = {from, static_cast<usize>(in.p - from)};
+        out.threshold_ = in.f32(), out.base_ = in.f32(), out.factor_ = in.f32();
+        out.bypass_ = read_optional_holders(in, kDamageTypes, out.some_bypass_);
+        out.block_sound = read_optional_sound(in);
+        out.disabled_sound = read_optional_sound(in);
+        return true;
+    }
     const combat::Item& row = combat_row(stack);
-    return row.blocks == combat::kNone || removed(stack, component::kBlocksAttacks) ? nullptr : &combat::kBlocks[row.blocks];
+    if (row.blocks == combat::kNone) return false;
+    const combat::Blocks& b = combat::kBlocks[row.blocks];
+    out.row_ = &b;
+    out.block_delay_seconds = b.block_delay_seconds, out.disable_cooldown_scale = b.disable_cooldown_scale;
+    out.block_sound = Sound::of_row(b.block_sound), out.disabled_sound = Sound::of_row(b.disabled_sound);
+    out.threshold_ = b.wear_threshold, out.base_ = b.wear_base, out.factor_ = b.wear_factor;
+    return true;
+}
+
+bool Blocks::bypassed(u32 damage_type) const {
+    if (row_) return (damage::kTypes[damage_type].tags & row_->bypassed_by) != 0;
+    return some_bypass_ && bypass_.has(damage_type);
+}
+
+float Blocks::keeps_off(u32 damage_type, float damage, double angle) const {
+    float kept = 0.0f;
+    // DamageReduction.resolve
+    const auto one = [&](float side, bool of_it, float base, float factor) {
+        if (angle > static_cast<double>(0.017453292f * side) || !of_it) return;
+        kept = kept + clamp(base + factor * damage, 0.0f, damage);
+    };
+    if (row_) {  // (a row's are of any damage: gen_combat.py)
+        for (u32 i = 0; i < row_->reductions; ++i) {
+            const combat::Reduction& r = combat::kReductions[row_->first_reduction + i];
+            one(r.horizontal_blocking_angle, true, r.base, r.factor);
+        }
+    } else {
+        proto::Reader in(reductions_);
+        for (u32 i = 0; i < count_ && in.ok; ++i) {
+            const float side = in.f32();
+            bool typed;
+            const Holders of = read_optional_holders(in, kDamageTypes, typed);
+            const float base = in.f32(), factor = in.f32();
+            one(side, !typed || of.has(damage_type), base, factor);
+        }
+    }
+    return clamp(kept, 0.0f, damage);
+}
+
+i32 Blocks::worn_by(float damage) const {
+    return damage >= threshold_ ? proto::floor_int(static_cast<double>(base_ + factor_ * damage)) : 0;
 }
 
 bool resists(const ItemStack& stack, u32 damage_type) {

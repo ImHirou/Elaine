@@ -2516,6 +2516,9 @@ COMPONENT_READERS = {
     # the ticks before the same one is touched again and before anybody is, three conditions, held forward, worth of a speed, its sounds
     "kKineticWeapon": lambda r: (r.varint(), r.varint(), _optional(r, _condition), _optional(r, _condition), _optional(r, _condition), r.f32(), r.f32(),
                                  _optional(r, _sound_event), _optional(r, _sound_event)),
+    # the seconds till it blocks, how long it is down for, the reductions - an angle, of which damage, two numbers -, what that wears, what goes by it, its sounds
+    "kBlocksAttacks": lambda r: (r.f32(), r.f32(), [(r.f32(), _optional(r, _holder_set), r.f32(), r.f32()) for _ in range(r.varint())], (r.f32(), r.f32(), r.f32()),
+                                 _optional(r, _holder_set), _optional(r, _sound_event), _optional(r, _sound_event)),
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

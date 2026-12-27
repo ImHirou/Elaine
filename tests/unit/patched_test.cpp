@@ -808,4 +808,96 @@ TEST(PatchedCharge, WhenItTouchesAndWhatItDoes) {
     EXPECT_EQ(item::use_duration(none), 0);
 }
 
+// ---------------------------------------------------------------------------- blocks_attacks
+
+TEST(PatchedShield, WhatItKeepsOff) {
+    namespace dmg = proto::gen::damage;
+    const auto reduction = [](float angle, const Bytes& type, float base, float factor) {
+        return f32(angle) + type + f32(base) + f32(factor);
+    };
+    const Bytes head = f32(0.0f) + f32(1.0f), any = {0}, wear = f32(1.0f) + f32(0.0f) + f32(1.0f), none = {0, 0, 0};
+    const Bytes full = f32(0.5f) + f32(2.0f) + vi(2) +
+                       reduction(180.0f, Bytes{1} + vi(0) + str("minecraft:is_fire"), -1.0f, 0.5f) +
+                       reduction(45.0f, Bytes{1} + vi(2) + vi(dmg::kFall), 2.0f, kInf) + f32(3.0f) + f32(-1.0f) + f32(2.0f) +
+                       Bytes{1} + vi(3) + vi(dmg::kMagic) + vi(dmg::kCactus) + Bytes{1} + vi(0) + str("my:clang") + Bytes{0} +
+                       Bytes{1} + vi(sound::kEntityPigAmbient + 1);
+    const Bytes bare = head + vi(1) + reduction(90.0f, any, 0.0f, 1.0f) + wear + none, nothing = head + vi(0) + wear + none;
+    for (const Bytes& b : {full, bare, nothing}) expect_kept(comp::kBlocksAttacks, b, b);
+    for (const float wrong : {-1.0f, kNaN, kInf}) {
+        EXPECT_EQ(kept(comp::kBlocksAttacks, f32(wrong) + f32(1.0f) + vi(0) + wear + none).verdict, Verdict::kMalformed) << wrong;
+        EXPECT_EQ(kept(comp::kBlocksAttacks, f32(0.0f) + f32(wrong) + vi(0) + wear + none).verdict, Verdict::kMalformed) << wrong;
+        EXPECT_EQ(kept(comp::kBlocksAttacks, head + vi(1) + reduction(wrong, any, 0.0f, 1.0f) + wear + none).verdict,
+                  Verdict::kMalformed)
+            << wrong;
+        EXPECT_EQ(kept(comp::kBlocksAttacks, head + vi(0) + f32(wrong) + f32(0.0f) + f32(1.0f) + none).verdict,
+                  Verdict::kMalformed)
+            << wrong;
+    }
+    EXPECT_EQ(kept(comp::kBlocksAttacks, head + vi(1) + reduction(0.0f, any, 0.0f, 1.0f) + wear + none).verdict,
+              Verdict::kMalformed);
+    EXPECT_EQ(
+        kept(comp::kBlocksAttacks, head + vi(1) + reduction(90.0f, Bytes{1} + vi(2) + vi(dmg::kCount), 0.0f, 1.0f) + wear + none)
+            .verdict,
+        Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kBlocksAttacks, head + vi(5) + reduction(90.0f, any, 0.0f, 1.0f)).verdict, Verdict::kMalformed);
+    // Every hit goes through them all: so many are kept, more are refused (kMostReductionBytes).
+    const auto many = [&](u32 n) {
+        Bytes b = head + vi(n);
+        for (u32 i = 0; i < n; ++i) b = b + reduction(90.0f, any, 0.0f, 0.0f);
+        return b + wear + none;
+    };
+    EXPECT_EQ(kept(comp::kBlocksAttacks, many(600)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kBlocksAttacks, many(700)).verdict, Verdict::kUnsupported);
+
+    EXPECT_EQ(through(comp::kBlocksAttacks, "{}"), "{}");
+    EXPECT_EQ(through(comp::kBlocksAttacks,
+                      "{damage_reductions:[{horizontal_blocking_angle:90f,base:0,factor:1}],item_damage:{threshold:1,base:0,"
+                      "factor:1},block_delay_seconds:0}"),
+              "{}");
+    EXPECT_EQ(through(comp::kBlocksAttacks, "{damage_reductions:[]}"), "{damage_reductions:[]}");
+    EXPECT_EQ(through(comp::kBlocksAttacks,
+                      "{block_delay_seconds:0.5f,damage_reductions:[{type:\"#is_fire\",base:-1,factor:0.5f}],item_damage:{"
+                      "threshold:3,base:-1,factor:2},bypassed_by:[magic],"
+                      "block_sound:{sound_id:\"my:clang\"},disabled_sound:\"entity.pig.ambient\",disable_cooldown_scale:2}"),
+              "{block_delay_seconds:0.5f,block_sound:{sound_id:\"my:clang\"},bypassed_by:\"minecraft:magic\",damage_reductions:[{"
+              "base:-1.0f,factor:0.5f,type:\"#minecraft:is_fire\"}],"
+              "disable_cooldown_scale:2.0f,disabled_sound:\"minecraft:entity.pig.ambient\",item_damage:{base:-1.0f,factor:2.0f,"
+              "threshold:3.0f}}");
+    for (const char* wrong :
+         {"{damage_reductions:[{base:1}]}", "{damage_reductions:[{base:1,factor:1,horizontal_blocking_angle:0}]}",
+          "{damage_reductions:5}", "{item_damage:{base:1,factor:1}}", "{bypassed_by:hunger}", "{block_delay_seconds:-1}",
+          "{block_sound:\"no.such\"}", "7"})
+        EXPECT_EQ(through(comp::kBlocksAttacks, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kBlocksAttacks, "{}"), 0xc574b4c8u);
+    EXPECT_EQ(hash_of(comp::kBlocksAttacks, "{damage_reductions:[{type:fall,base:2f,factor:0f}],bypassed_by:\"#is_fire\"}"),
+              0x55e5bea9u);
+
+    item::Blocks b;
+    const ItemStack stick = stack(
+        "{id:stick,components:{blocks_attacks:{block_delay_seconds:0.5f,damage_reductions:[{type:\"#is_fire\",base:-1,factor:0."
+        "5f},{horizontal_blocking_angle:180,base:1,factor:0}],"
+        "item_damage:{threshold:3,base:-1,factor:2},bypassed_by:[magic],block_sound:{sound_id:\"my:clang\"}}}}");
+    ASSERT_TRUE(item::blocks_attacks(stick) && item::blocks_of(stick, b));
+    EXPECT_EQ(item::use_duration(stick), item::kHeldUp);
+    EXPECT_TRUE(b.block_delay_seconds == 0.5f && b.disable_cooldown_scale == 1.0f && b.block_sound.name == "my:clang" &&
+                !b.disabled_sound);
+    EXPECT_TRUE(b.bypassed(dmg::kMagic) && !b.bypassed(dmg::kLava));
+    // (10 / 2 - 1) + 1 of fire from before it; the one alone from behind, and of anything else; never more than there is, nor
+    // less than none.
+    EXPECT_EQ(b.keeps_off(dmg::kLava, 10.0f, 0.5), 5.0f);
+    EXPECT_EQ(b.keeps_off(dmg::kLava, 10.0f, 3.0), 1.0f);
+    EXPECT_EQ(b.keeps_off(dmg::kFall, 10.0f, 0.5), 1.0f);
+    EXPECT_EQ(b.keeps_off(dmg::kLava, 0.5f, 0.5), 0.5f);
+    EXPECT_EQ(b.worn_by(2.9f), 0);
+    EXPECT_EQ(b.worn_by(5.0f), 9);
+    ASSERT_TRUE(item::blocks_of(ItemStack(it::kShield, 1), b));  // an item's own, into the same
+    EXPECT_EQ(b.keeps_off(dmg::kFall, 10.0f, 0.5), 10.0f);
+    EXPECT_TRUE(b.bypassed(dmg::kLava) && !b.bypassed(dmg::kMobAttack));
+    const ItemStack bared = stack("{id:shield,components:{\"!blocks_attacks\":{}}}"),
+                    huge = stack("{id:stick,components:{blocks_attacks:{item_damage:{threshold:0,base:3e38f,factor:3e38f}}}}");
+    EXPECT_FALSE(item::blocks_attacks(bared) || item::blocks_of(bared, b));
+    ASSERT_TRUE(item::blocks_of(huge, b));
+    EXPECT_EQ(b.worn_by(10.0f), INT32_MAX);
+}
+
 }  // namespace

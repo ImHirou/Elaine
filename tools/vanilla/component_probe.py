@@ -623,6 +623,15 @@ def acting_cases() -> list[tuple]:
         + b"\x01" + varint(0) + utf8("probe:hum") + b"\x00\x00")
     add("kinetic weapon: nothing said", "kKineticWeapon", varint(10) + varint(0) + b"\x00\x00\x00" + f32(0) + f32(1) + b"\x00\x00")
     add("kinetic weapon: a time below nought", "kKineticWeapon", varint(0xFFFFFFFF) + varint(0) + b"\x00\x00\x00" + f32(0) + f32(1) + b"\x00\x00")
+    # ---- blocks_attacks: two numbers, reductions, the wear, what goes by it, two sounds
+    def blocks(*reductions: bytes, delay: float = 0.0, scale: float = 1.0, wear: tuple = (1, 0, 1), rest: bytes = b"\x00\x00\x00") -> bytes:
+        return f32(delay) + f32(scale) + varint(len(reductions)) + b"".join(reductions) + b"".join(f32(v) for v in wear) + rest
+    add("blocks attacks", "kBlocksAttacks", blocks(f32(180) + b"\x01" + varint(0) + utf8("minecraft:is_fire") + f32(-1) + f32(0.5), f32(45) + b"\x00" + f32(2) + f32(float("inf")), delay=0.5, scale=2,
+                                                   wear=(3, -1, 2), rest=b"\x01" + varint(2) + varint(mc.DAMAGE_TYPE["minecraft:magic"]) + b"\x01" + varint(0) + utf8("probe:clang") + b"\x00\x00"))
+    add("blocks attacks: nothing said", "kBlocksAttacks", blocks(f32(90) + b"\x00" + f32(0) + f32(1)))
+    add("blocks attacks: nothing kept off", "kBlocksAttacks", blocks())
+    add("blocks attacks: an angle of nought", "kBlocksAttacks", blocks(f32(0) + b"\x00" + f32(0) + f32(1)))
+    add("blocks attacks: in less than no time", "kBlocksAttacks", blocks(delay=-1))
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

@@ -665,6 +665,34 @@ Verdict t_kinetic_weapon(Reader& in, Out& out) {
     return Verdict::kOk;
 }
 
+// BlocksAttacks.STREAM_CODEC: the seconds until it blocks and how long it is down for, times what the weapon says (P
+// NON_NEGATIVE_FLOAT); the reductions - BlocksAttacks.DamageReduction: how far to the side (P POSITIVE_FLOAT), perhaps of which
+// damage, what it takes off and which part (P FLOAT: any) -; what blocking wears it by (ItemDamageFunction: from which damage on,
+// P NON_NEGATIVE_FLOAT, and two of any); perhaps what goes by it; how it sounds, and when it is put down.
+Verdict t_blocks_attacks(Reader& in, Out& out) {
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
+    const auto damages = [&] { return t_holder_set(in, out, reg::damage_type::kRegistry); };
+    u32 reductions;
+    if (!read_count(in, INT32_MAX, reductions)) return Verdict::kMalformed;
+    const u32 at = out.b.len;
+    out.varint(reductions);
+    for (u32 i = 0; i < reductions; ++i) {
+        if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional(in, out, damages); v != Verdict::kOk) return v;
+        t_int(in, out);
+        if (const Verdict v = t_int(in, out); v != Verdict::kOk) return v;
+        if (out.b.len - at > kMostReductionBytes) return Verdict::kUnsupported;
+    }
+    if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
+    t_int(in, out);
+    t_int(in, out);
+    if (const Verdict v = t_optional(in, out, damages); v != Verdict::kOk) return v;
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1128,6 +1156,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kAttackRange: return t_attack_range(in, out);
         case component::kPiercingWeapon: return t_piercing_weapon(in, out);
         case component::kKineticWeapon: return t_kinetic_weapon(in, out);
+        case component::kBlocksAttacks: return t_blocks_attacks(in, out);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

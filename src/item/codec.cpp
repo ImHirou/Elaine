@@ -1009,6 +1009,17 @@ void put_unless(nbt::Writer& w, std::string_view name, float v, float otherwise)
 
 constexpr std::string_view kConditions[] = {"dismount_conditions", "knockback_conditions", "damage_conditions"};
 
+// BlocksAttacks.CODEC: what the reductions and the wear are where nothing is said of them, as their StreamCodecs write it - one,
+// of ninety degrees, of any damage, that takes it all; (1, 0, 1).
+constexpr u8 kTakesAll[] = {1, 0x42, 0xB4, 0, 0, 0, 0, 0, 0, 0, 0x3F, 0x80, 0, 0},
+             kWearsByAll[] = {0x3F, 0x80, 0, 0, 0, 0, 0, 0, 0x3F, 0x80, 0, 0};
+// Whether that is what comes next, which is then behind.
+bool as_ever(Reader& in, std::span<const u8> otherwise) {
+    if (in.remaining() < otherwise.size() || std::memcmp(in.p, otherwise.data(), otherwise.size()) != 0) return false;
+    in.bytes(otherwise.size());
+    return true;
+}
+
 // AttackRange.CODEC, in the order of its StreamCodec: what each of the six is called, and what it is where nothing is said.
 constexpr struct {
     std::string_view name;
@@ -1292,6 +1303,47 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.be32(std::bit_cast<u32>(worth));
             if (const Verdict v = optional_sound_from(t, "sound", out); v != kOk) return v;
             return optional_sound_from(t, "hit_sound", out);
+        }
+        case component::kBlocksAttacks: {
+            const auto damages = [&](Tag set) {
+                out.u8v(static_cast<bool>(set));
+                return set ? holders_from(set, out, find_in(reg::damage_type::names())) : kOk;
+            };
+            float delay, scale;
+            if (t.type != nbt::kCompound || !optional(t, "block_delay_seconds", delay, 0.0f, as_float) ||
+                !optional(t, "disable_cooldown_scale", scale, 1.0f, as_float))
+                return kBad;
+            out.be32(std::bit_cast<u32>(delay));
+            out.be32(std::bit_cast<u32>(scale));
+            if (const Tag all = t.get("damage_reductions"); !all) {
+                out.bytes(kTakesAll);
+            } else {
+                if (!all.collection()) return kBad;
+                out.varint(all.size());
+                for (const Tag one : all.elements()) {
+                    float angle, base, factor;
+                    if (one.type != nbt::kCompound || !optional(one, "horizontal_blocking_angle", angle, 90.0f, as_float) ||
+                        !as_float(one.get("base"), base) || !as_float(one.get("factor"), factor))
+                        return kBad;
+                    out.be32(std::bit_cast<u32>(angle));
+                    if (const Verdict v = damages(one.get("type")); v != kOk) return v;
+                    out.be32(std::bit_cast<u32>(base));
+                    out.be32(std::bit_cast<u32>(factor));
+                }
+            }
+            if (const Tag wear = t.get("item_damage"); !wear) {
+                out.bytes(kWearsByAll);
+            } else {
+                if (wear.type != nbt::kCompound) return kBad;
+                for (const char* const name : {"threshold", "base", "factor"}) {
+                    float v;
+                    if (!as_float(wear.get(name), v)) return kBad;
+                    out.be32(std::bit_cast<u32>(v));
+                }
+            }
+            if (const Verdict v = damages(t.get("bypassed_by")); v != kOk) return v;
+            if (const Verdict v = optional_sound_from(t, "block_sound", out); v != kOk) return v;
+            return optional_sound_from(t, "disabled_sound", out);
         }
         case component::kWeapon: {
             i32 wear;
@@ -1879,6 +1931,35 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             optional_sound_to(in, w, "hit_sound");
             w.end_compound();
             break;
+        case component::kBlocksAttacks: {
+            const auto damages = [&](std::string_view key) {
+                if (in.u8v()) holders_to(in, w, key, named_in(reg::damage_type::names()));
+            };
+            w.begin_compound(name);
+            put_unless(w, "block_delay_seconds", in.f32(), 0.0f);
+            put_unless(w, "disable_cooldown_scale", in.f32(), 1.0f);
+            if (!as_ever(in, kTakesAll)) {
+                const u32 n = in.varint();
+                w.begin_list("damage_reductions", n ? nbt::kCompound : nbt::kEnd, n);
+                for (u32 i = 0; i < n; ++i) {
+                    put_unless(w, "horizontal_blocking_angle", in.f32(), 90.0f);
+                    damages("type");
+                    w.put_float("base", in.f32());
+                    w.put_float("factor", in.f32());
+                    w.end_compound();
+                }
+            }
+            if (!as_ever(in, kWearsByAll)) {
+                w.begin_compound("item_damage");
+                for (const char* const of : {"threshold", "base", "factor"}) w.put_float(of, in.f32());
+                w.end_compound();
+            }
+            damages("bypassed_by");
+            optional_sound_to(in, w, "block_sound");
+            optional_sound_to(in, w, "disabled_sound");
+            w.end_compound();
+            break;
+        }
         case component::kWeapon:
             w.begin_compound(name);
             if (const i32 wear = static_cast<i32>(in.varint()); wear != 1) w.put_int("item_damage_per_attack", wear);

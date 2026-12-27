@@ -499,7 +499,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         return;
     }
     // ...what blocks is held up (BLOCKS_ATTACKS: a shield) - "player.startUsingItem(hand); return CONSUME" -
-    if (by_components && item::blocks_of(held)) {
+    if (by_components && item::blocks_attacks(held)) {
         start_using(pi, u.hand, item::use_duration(held));
         return;
     }

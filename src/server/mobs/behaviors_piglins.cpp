@@ -159,7 +159,7 @@ bool ClassCode<Piglin>::start_admiring(T& t, const Row& row, void*) {
 // StopHoldingItemIfNoLongerAdmiring: with something in its off hand - and no shield.
 bool ClassCode<Piglin>::stop_holding(T& t, const Row&, void*) {
     const ItemStack& held = t.g.equipment(t.row, eq::kOffhand);
-    if (LIKELY(held.empty()) || item::blocks_of(held)) return false;
+    if (LIKELY(held.empty()) || item::blocks_attacks(held)) return false;
     stop_holding_off_hand(t, true);
     return true;
 }

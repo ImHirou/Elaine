@@ -158,9 +158,17 @@ TEST(Combat, WhatAStackIsAsAWeapon) {
     ASSERT_TRUE(item::is_kinetic(ItemStack(it::kIronSpear, 1)) && item::kinetic_of(ItemStack(it::kIronSpear, 1), held_out));
     EXPECT_EQ(held_out.delay_ticks, 12);
     EXPECT_FALSE(item::is_kinetic(ItemStack(it::kIronSword, 1)) || item::kinetic_of(ItemStack(it::kIronSword, 1), held_out));
-    ASSERT_NE(item::blocks_of(ItemStack(it::kShield, 1)), nullptr);
-    EXPECT_EQ(item::blocks_of(ItemStack(it::kShield, 1))->block_delay_seconds, 0.25f);
-    EXPECT_EQ(item::blocks_of(ItemStack(it::kShield, 1))->bypassed_by, dmg::kTagBypassesShield);
+    item::Blocks shield;
+    ASSERT_TRUE(item::blocks_attacks(ItemStack(it::kShield, 1)) && item::blocks_of(ItemStack(it::kShield, 1), shield));
+    EXPECT_EQ(shield.block_delay_seconds, 0.25f);
+    for (u32 type = 0; type < dmg::kCount; ++type)
+        EXPECT_EQ(shield.bypassed(type), (dmg::kTypes[type].tags & dmg::kTagBypassesShield) != 0) << dmg::kTypes[type].name;
+    // All of what comes from before it, to a right angle; it wears by one more, from three points on.
+    EXPECT_EQ(shield.keeps_off(dmg::kMobAttack, 7.5f, 1.5), 7.5f);
+    EXPECT_EQ(shield.keeps_off(dmg::kMobAttack, 7.5f, 1.6), 0.0f);
+    EXPECT_EQ(shield.worn_by(2.9f), 0);
+    EXPECT_EQ(shield.worn_by(3.9f), 4);
+    EXPECT_FALSE(item::blocks_attacks(ItemStack(it::kIronSword, 1)) || item::blocks_of(ItemStack(it::kIronSword, 1), shield));
 }
 
 // CombatRules, and LivingEntity.doHurtEquipment's share.
