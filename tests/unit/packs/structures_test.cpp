@@ -481,10 +481,11 @@ TEST_F(PackStructures, RulesChangeWhatABlockCarries) {
                            "note:{a:1b,b:2}," + at(0),
                        "{" + barrel + "note:{a:1b}," + at(1), "{" + barrel + "note:{a:1b}," + at(2), drawn[3]}));
     // ...into a block that carried nothing. A container is given a seed as it is placed, whatever the rule says; sand keeps its.
+    // (A whole number of a JSON file is as small a tag as holds it: JsonOps.)
     const auto plain = row_of({{blk::kStone, nullptr}, {blk::kDirt, nullptr}});
     EXPECT_EQ(placed(*plain, "x:makes"),
               (Strings{"{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:" + drawn[0] + "L," + barrel + at(0),
-                       "{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:7L," + sand + at(1), drawn[1]}));
+                       "{LootTable:\"minecraft:chests/igloo_chest\",LootTableSeed:7b," + sand + at(1), drawn[1]}));
     // AppendLoot, over a table that is there, and where nothing is.
     const auto mixed =
         row_of({{blk::kBarrel, R"({LootTable:"minecraft:chests/igloo_chest",note:{b:2}})"}, {blk::kStone, nullptr}});

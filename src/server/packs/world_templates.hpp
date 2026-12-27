@@ -32,13 +32,16 @@ struct TemplateFile {
 
     bool there = false;  // it could be read then
     u64 hash = 0;        // of what lies there: gzipped
-    u64 unpacks_to = 0;  // ...and by its own word how long that is unpacked
 };
 
 // So many threads at the most: a start is no time to have all the cores of a machine.
 inline constexpr u32 kTemplateReaders = 4;
 
-// Fills in the last three of each. One that cannot be read is said in the log.
+// So much of all of them together, as they lie there. (The largest pack looked at has 34 MiB. An archive may say of a thousand
+// names that they are the same sixteen megabytes.)
+inline constexpr u64 kMostLookedThrough = u64{1} << 30;
+
+// Fills in the last two of each. One that cannot be read is said in the log.
 void look_through(std::span<TemplateFile> files, u32 threads = kTemplateReaders);
 // The pools that the jigsaws of each name, by names, each once: every file is read whole for it. (Asked only where a pool names
 // what this server does not place: Pools::lacks_from.)

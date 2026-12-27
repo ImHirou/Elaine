@@ -111,7 +111,6 @@ TEST_F(WorldTemplatesOfAPack, HaveANumberEach) {
     for (u32 i = 0; i < 3; ++i) EXPECT_EQ(one->files()[i].hash, many->files()[i].hash);
     EXPECT_EQ(one->files()[0].hash, one->files()[1].hash);
     EXPECT_NE(one->files()[0].hash, one->files()[2].hash);
-    EXPECT_GT(one->files()[0].unpacks_to, 0u);
 }
 
 }  // namespace

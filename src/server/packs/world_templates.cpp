@@ -63,7 +63,20 @@ std::string plain_text(std::string text) {
 }  // namespace
 
 void look_through(std::span<TemplateFile> files, u32 threads) {
-    side_by_side(files.size(), threads, [&](usize i) {
+    // (Which are too many goes by their order, whoever reads how fast.)
+    u64 all = 0;
+    usize many = 0;
+    for (; many < files.size(); ++many)
+        if ((all += files[many].files ? files[many].files->length(files[many].file) : files[many].bytes.size()) >
+            kMostLookedThrough)
+            break;
+    if (many < files.size())
+        LOG_ERROR(
+            "The structures of the data packs are more than the %llu MiB that are read of them: %s from %s, and %zu others, are "
+            "not placed",
+            static_cast<unsigned long long>(kMostLookedThrough >> 20), plain_text(files[many].id).c_str(),
+            files[many].from.c_str(), files.size() - many - 1);
+    side_by_side(many, threads, [&](usize i) {
         TemplateFile& f = files[i];
         std::string bytes, why;
         f.there = bytes_of(f, bytes, why);
@@ -72,9 +85,6 @@ void look_through(std::span<TemplateFile> files, u32 threads) {
             return;
         }
         f.hash = hash_of(bytes);
-        // (RFC 1952: the last four bytes of a gzipped file are its length unpacked. What unpacks to another is refused as it is
-        // read.)
-        if (bytes.size() >= 18) f.unpacks_to = load_le<u32>(reinterpret_cast<const u8*>(bytes.data()) + bytes.size() - 4);
     });
 }
 

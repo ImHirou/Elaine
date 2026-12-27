@@ -74,6 +74,16 @@ std::string snbt(nbt::Tag tag) {
     return out;
 }
 
+// ...of what is one value however it is written: a number by its size, a text of nothing as a compound or as a string (a sign's
+// lines).
+std::string plain(nbt::Tag tag) {
+    if (tag.numeric()) return std::to_string(tag.as_double());
+    std::string out = snbt(tag);
+    constexpr std::string_view kNothing = "{text:\"\"}";
+    for (usize at; (at = out.find(kNothing)) != std::string::npos;) out.replace(at, kNothing.size(), "\"\"");
+    return out;
+}
+
 // What a file says of a block entity is what the game wrote when it was saved; the jar's rows are what this version saves once it
 // has read that. A field may be there that was not, with what it is where nothing is said; none may have changed.
 void same_entries(std::span<const u8> made, std::span<const u8> jar, const std::string& where, std::map<std::string, u32>& more) {
@@ -87,7 +97,7 @@ void same_entries(std::span<const u8> made, std::span<const u8> jar, const std::
         const nbt::Tag has = mine.root().get(e.name());
         if (!has)
             ++more["the jar's rows alone: " + std::string(e.name()) + " " + snbt(e)];
-        else if (!nbt::equal(e, has) && !(e.numeric() && has.numeric() && e.as_double() == has.as_double()))  // (0s and 0)
+        else if (!nbt::equal(e, has) && plain(e) != plain(has))
             ++more["not the same: " + std::string(e.name()) + " " + snbt(e) + " | " + snbt(has)];
     }
     for (const nbt::Tag e : mine.root().entries())
