@@ -963,9 +963,8 @@ def a_world_of_terrain_comes_back():
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         # The world says which structures it was made with (generate-structures: the ones the server
-        # made then), and has those ever after. A structure this server does not make cannot be left
-        # out of a world that has it - the chunks to come would end where the ones that are there
-        # begin - so such a world is not taken.
+        # made then), and has those ever after. A name that this server knows nothing of - of a pack
+        # that is gone, of a later version - is passed over: a world is not bound to its packs.
         with open(os.path.join(world, "world.json")) as f:
             meta = json.load(f)
         had = meta["generator"]["structures"]
@@ -974,11 +973,11 @@ def a_world_of_terrain_comes_back():
         meta["generator"]["structures"] = had + ["minecraft:sky_castle"]
         with open(os.path.join(world, "world.json"), "w") as f:
             json.dump(meta, f)
-        try:
-            Server(EXE, world=world).stop()
-            raise AssertionError("a world with a structure the server does not make was taken")
-        except RuntimeError as e:
-            assert "the world has the structure minecraft:sky_castle, which this server does not make" in str(e), e
+        srv = Server(EXE, world=world)
+        assert srv.stop() == 0, srv.read_log()
+        srv = None
+        with open(os.path.join(world, "world.json")) as f:
+            assert json.load(f)["generator"]["structures"] == had
     finally:
         if srv:
             srv.stop()
