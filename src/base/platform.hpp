@@ -15,6 +15,8 @@
 #include <atomic>
 #include <ctime>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/types.hpp"
 
@@ -73,6 +75,16 @@ u32 process_id();
 // What this process has freed and its allocator keeps goes back to the system. Takes milliseconds: for a server that nobody is
 // on.
 void give_memory_back();
+// What each thread of this process has had so far: how long it was on a processor, and how long it was ready to run and none was
+// free. For a report (server/profile.hpp): it reads a file or two a thread. Nothing where the system does not say (Windows).
+struct ThreadTime {
+    u32 id = 0;
+    std::string name;
+    u64 ran_ns = 0, wanted_ns = 0;
+};
+std::vector<ThreadTime> thread_times();
+// The machine and this process on it, a line each, under the words of vanilla's SystemReport.
+std::vector<std::pair<std::string, std::string>> system_report();
 // Sleep until `word` is not `expected` any more and somebody says so, or `timeout_ns` have
 // passed; may return early. (std::atomic's own wait has no time limit.)
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns);

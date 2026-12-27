@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -37,6 +38,7 @@ using run::Way;
 //   throw         what no line is meant to come to: the run is over
 //   return 5, return fail
 //   call f g      `function`, of a tag that holds these
+//   trace f g     `debug function`, of the same
 //   nest line; nest call f     something that runs a line, or a function, from inside a command: with `;` for its " | "
 //   pay 2; pay 2, nest line    so much of what the line has, and what is left of it - and then that
 struct Line {
@@ -79,6 +81,8 @@ struct Line {
             last = End::kReturn, number = std::stoi(rest.substr(7));
         else if (rest.starts_with("call "))
             last = End::kFunction;
+        else if (rest.starts_with("trace "))
+            last = End::kTrace;
     }
 };
 
@@ -226,6 +230,21 @@ struct Rig {
         return nullptr;
     }
     Source inner(const Source& s) const { return {s.name, true}; }
+    // ---- `debug function`: who follows is made by `follows`, once a run.
+    std::function<std::unique_ptr<run::Tracer>()> follows;
+    bool traces(const Line* l, const Source& by, bool forked, bool returns, Types::Write& write) {
+        if (returns || queue.tracer()) {
+            if (queue.tracer()) queue.tracer()->on_error("no");
+            if (!forked) log.push_back(by.name + (returns ? " is told: not behind return run" : " is told: followed already"));
+            return false;
+        }
+        if (!functions(l, l->stages(), by, forked)) return false;
+        queue.trace(follows());
+        write = {&log, by.name + " is told of what was followed"};
+        return true;
+    }
+    const Body* traced(u32 i, const Source& by, Types::Write&) { return function(i, by, false); }
+    Source followed(const Source& s) const { return {s.name + "*", s.silent}; }
     bool hears(const Source& s) const { return !s.silent; }
     void report(Types::Write& write, const Source& s, const Body* f) { write = {&log, s.name + " is told of " + f->called}; }
     void write(Types::Write& w, bool success, i32 result) {

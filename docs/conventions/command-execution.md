@@ -183,7 +183,7 @@ asks for by name is brought over (`DataAccess::members`): a storage may be megab
 **A new part of `/execute`**: a `cmd::Stage`, its node in `execute_tree.cpp`, a case of `Run::modify` - or, of a condition, of `consider` and `here` - and its steps in
 `tools/vanilla/record_steps/engine.py`. A condition says three things, yes, no and wrong: neither `if` nor `unless` lets a source go on of which it is wrong.
 **A command that takes the rest of its line into its own hands** (`CustomCommandExecutor`): `Registry::end` and a `run::End`. Who follows a run line by line
-(`/debug function`) is a `run::Tracer`, which `Queue::trace` takes.
+(`/debug function`: `commands.md`, "/debug and /perf") is a `run::Tracer`, which `Queue::trace` takes.
 
 ### What a command came to
 

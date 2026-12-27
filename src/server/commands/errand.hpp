@@ -76,7 +76,7 @@ struct LineName {
 struct LineThere {
     LineName name;
     const cmd::Source* source = nullptr;
-    bool forked = false, wanted = false;  // (Invocation's)
+    bool forked = false, wanted = false, traced = false;  // (Invocation's)
 };
 
 // A line or a function that something begins while a command runs: it comes behind that command and in front of what waits
