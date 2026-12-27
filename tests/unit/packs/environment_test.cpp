@@ -61,7 +61,8 @@ struct Read {
 
     Read(PackNumbers& packs, const Strings& on) : registries(packs.run(on)), files(packs.laid(on)) {
         const Numbers numbers;
-        read_environment(Reading{files, numbers, problems, {}}, made);
+        const Reading reading{files, numbers, problems, {}};
+        read_environment(reading, made), read_dimensions(reading, made);  // (who asks whether a dimension can be of its type)
         tables.apply(made.rows.patches());
     }
     std::string first() const { return problems.none() ? "" : problems.all()[0].what; }
@@ -473,7 +474,7 @@ TEST_F(PackNumbers, OneWeatherForAllThatHaveAny) {
         const Read of(*this, {"sky", "roof"});
         ASSERT_EQ(of.first(), "");
         EXPECT_EQ(server::weather_owner(), server::kNetherDimension);
-        EXPECT_EQ(server::weather_owner(server::DimensionSet(1)), server::kDimensionCount);
+        EXPECT_EQ(server::weather_owner(server::DimensionSet(1)), server::kNoDimension);
     }
     EXPECT_EQ(server::weathers(), 1u);
 }
@@ -541,7 +542,7 @@ TEST_F(PackNumbers, WhatIsWrongOfAnEnvironment) {
          "Failed to get element x:none from registry minecraft:timeline"},
         {"minecraft/dimension_type/overworld_caves.json=" + type_of("", "576"), ""},  // (no dimension's)
         {"minecraft/dimension_type/overworld.json=" + type_of("", "576"),
-         "A dimension that lies from -64 to 512: this server has it from -64 to 320 alone, so far"},
+         "minecraft:overworld: A dimension that lies from -64 to 512: this server has it from -64 to 320 alone, so far"},
     };
     for (const auto& [file, why] : kWrong) {
         put("a", {file});
@@ -550,7 +551,8 @@ TEST_F(PackNumbers, WhatIsWrongOfAnEnvironment) {
     }
     put("b", {"x/timeline/a.json={\"clock\":\"overworld\"}"}, "^dimension_type/the_end");
     EXPECT_EQ(Read(*this, {"b"}).first(),
-              "Unbound values in registry ResourceKey[minecraft:root / minecraft:dimension_type]: [minecraft:the_end]");
+              "minecraft:the_end: Unbound values in registry ResourceKey[minecraft:root / minecraft:dimension_type]: "
+              "[minecraft:the_end]");
 }
 
 // ---------------------------------------------------------------------------- a value out of a tag

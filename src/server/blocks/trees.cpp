@@ -344,7 +344,7 @@ worldgen::PlaceWorld Game::place_world() {
     if (!live_features_) live_features_.reset(new LiveFeatures());
     LiveFeatures& lf = *live_features_;
     if (!lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dim_.preset);
-    if (made_by_world_ && info_.flat) lf.ground.layers = flat_generator_.column();
+    if (generator_.is_flat()) lf.ground.layers = flat_generator_.column();
     lf.ground.sea = sea_level_;
     return {*lf.own_world, &lf.ground, own_biome()};
 }

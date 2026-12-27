@@ -204,7 +204,7 @@ class Recorder {
     std::optional<Over> over(u64 now, u32 games);
     void hand(u32 round, u32 dimension, Dimension&& what);
     // Any game that is recorded, as each of its loops begins.
-    static constexpr u32 kMostDimensions = 8;
+    static constexpr u32 kMostDimensions = 31;  // (server/dimensions.hpp's)
     void loop_began(u32 dimension, u64 at) { loop_began_[dimension].store(at, std::memory_order_relaxed); }
     struct Whole {
         cmd::Source source;

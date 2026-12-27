@@ -109,7 +109,7 @@ struct TestRun {
     usize at = 0;                    // the batch that is under way
     std::vector<PlannedTest> again;  // scheduledForRerun
     std::vector<Report> reports;
-    Grid grids[kDimensionCount];
+    std::vector<Grid> grids = std::vector<Grid>(dimension_count());
     std::vector<RunningTest> now;  // the tests of the batch
     usize open = 0;                // ...that are not done yet
     std::optional<TestActivation> environment;

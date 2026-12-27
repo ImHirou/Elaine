@@ -198,7 +198,7 @@ void Game::Run::related(cmd::Relation how, std::span<const Runner> who, std::vec
     if (LIKELY(away.empty())) return;
     // (All that are missing are looked for at once, in every dimension that holds anybody: one that has gone for good is in
     // none.)
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (const u32 d : g.there_) {
         if (std::all_of(away.begin(), away.end(), [](const Away& a) { return a.found; })) break;
         if (d == g.dimension_ ? true : g.floor_.is_there(owner_of_dimension(d)) && g.box_.held_by(owner_of_dimension(d)) > 0)
             g.have(d, &find_there, away);
@@ -375,7 +375,7 @@ bool Game::Run::stage_of(const KeptLines::Line& line, u32 stage, std::vector<Run
             // DimensionArgument.getDimension: "Unknown dimension '%s'", when the line runs.
             const std::string& name = part.v[0]->text;
             const u32 to = g.there_.named(name);
-            if (to == kDimensionCount) {
+            if (to == kNoDimension) {
                 no(who[0].source, tr("argument.dimension.invalid").arg(name));
                 who.clear();
                 break;

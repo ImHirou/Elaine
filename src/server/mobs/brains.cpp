@@ -975,7 +975,7 @@ bool Game::has_brain_tag(u32 row) const {
 
 namespace {
 
-// GlobalPos.CODEC, of a dimension there is here: anything else is no place a mob will be asked about. (An
+// GlobalPos.CODEC, of a dimension this world has, or has had: anything else is no place a mob will be asked about. (An
 // Identifier with no namespace is of minecraft.)
 bool place_of(nbt::Tag tag, ai::Place& out) {
     if (tag.type != nbt::kCompound || !three_ints(tag.get("pos"), out.pos)) return false;
@@ -984,7 +984,7 @@ bool place_of(nbt::Tag tag, ai::Place& out) {
     std::string name{in.str()};
     if (name.find(':') == std::string::npos) name.insert(0, "minecraft:");
     out.dimension = dimension_named(name);
-    return out.dimension != kDimensionCount;
+    return out.dimension != kNoDimension;
 }
 
 }  // namespace

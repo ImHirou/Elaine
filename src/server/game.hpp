@@ -6602,7 +6602,9 @@ class Game {
     std::vector<HubWord> owed_;
     // Entities that left for another dimension in this loop, by the owner they go to (mail_crossers), and
     // those that came and whose place is not known yet (place_crossers).
-    std::unique_ptr<Crossers> crossing_[kOwners];
+    std::unique_ptr<Crossers> crossing_[kMostOwners];
+    u32 crossing_to_ = 0;  // ...a bit for each of those there are
+    Crossers* crossers_to(u32 dimension, u8 version);
     struct CameAcross {
         Crossers::One one;
         u8 version = 0;
@@ -6640,12 +6642,12 @@ class Game {
         u32 loops = 0;
         u64 moved_ms = 0;
     };
-    Seen seen_[kOwners];
+    Seen seen_[kMostOwners];
     std::vector<cmd::ConsoleLine> console_lines_;  // the lines of the console and by RCON of this loop's mail, until they are run
     // How many settings this game has changed and told the hub, and how many changes of each game it has heard of (by owner, its
     // own among them): TestsWord::changed.
     u32 sets_said_ = 0;
-    std::array<u32, kDimensionCount + 1> sets_heard_{};
+    std::array<u32, kMostOwners> sets_heard_{};
     Unheard unheard_;  // the settings this game changed and the hub has not passed back yet
     Roster others_;    // the roster's rows of the players that are in other games
     // The teams as this game sees them (follow_teams), and who has joined or left one since they were counted. Whether any of
@@ -6663,6 +6665,7 @@ class Game {
     bool made_by_world_;                   // its chunks are made by the world's own generator (DimensionRow::kWorld)
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
+    world::DebugGenerator debug_generator_;
     std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;  // this dimension's terrain, of a world that has it
     std::unique_ptr<LiveFeatures, LiveFeaturesFree>
         live_features_;  // what a tree grows with, once one has (server/blocks/trees.cpp)

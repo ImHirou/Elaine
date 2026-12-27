@@ -24,6 +24,9 @@
 //     next reads, whichever thread was faster: a frozen server is one sequence of loops, on every run.
 //     The count of loops is the hub's and is never reset; a game that paces itself keeps the number
 //     it was last told and reads everything.
+//   * The rings between the hub and a game are there from the start. One from a game to a game is made
+//     when it is first sent on: that is a call of the floor or its answer (server/floor.hpp) and nothing
+//     else, and of thirty games most never call one another.
 //
 // Nothing outside this file knows that a ring joins two owners directly: a sender names the owner.
 #pragma once
@@ -127,6 +130,8 @@ class Mail {
     // The bytes of one record in a ring at most: more than these are on the heap (Whole), and cost the ring 24. A ring
     // of a megabyte holds 250 of the longest there are, and forty thousand of any length.
     static constexpr u32 kMaxBytes = 4u << 10;
+    // A ring from a game to a game: of calls there is one at a time in it, some forty bytes.
+    static constexpr u32 kCallRing = 64u << 10;
 
     // `there`: which of the owners there are, a bit each (DimensionSet::owners) - the hub always is. One that is not has no
     // rings: nobody may mail it, and it says nothing.
@@ -197,8 +202,9 @@ class Mail {
         // sent nothing.
         template <class F>
         u32 read(u32 from, u32 before, F&& fn) {
-            if (UNLIKELY(!mail_->has(from))) return 0;
-            base::SpscBytes& ring = mail_->ring(from, owner_);
+            base::SpscBytes* const its = mail_->ring(from, owner_);
+            if (UNLIKELY(!its)) return 0;
+            base::SpscBytes& ring = *its;
             const u8* rec;
             u32 n, count = 0;
             while (ring.front(rec, n)) {
@@ -294,7 +300,13 @@ class Mail {
     struct Count {
         CACHE_ALIGNED std::atomic<u32> value{0};
     };
-    base::SpscBytes& ring(u32 from, u32 to) { return *rings_[from * owners_ + to]; }
+    // Null: one of the two is not there, or - of two games - nothing has been sent on it yet. (Acquire, against make_ring: who
+    // sees it sees it whole.)
+    base::SpscBytes* ring(u32 from, u32 to) const { return rings_[from * owners_ + to].load(std::memory_order_acquire); }
+    // By the thread that sends as `from`, and no other: so nobody makes one twice. (What is written into it is seen by its reader
+    // as ever: it is published, and the bell is rung behind that - and who has read the count of the bell before does not sleep
+    // on it.)
+    base::SpscBytes& make_ring(u32 from, u32 to, u32 bytes);
 
     u32 owners_, there_;
     std::unique_ptr<base::Bell[]> bells_;
@@ -302,7 +314,8 @@ class Mail {
     std::unique_ptr<Count[]> begun_;
     std::unique_ptr<Count[]> looped_;
     std::unique_ptr<Count[]> held_;
-    std::vector<std::unique_ptr<base::SpscBytes>> rings_;  // [from * owners + to]; none to itself, nor of one that is not there
+    std::unique_ptr<std::atomic<base::SpscBytes*>[]>
+        rings_;  // [from * owners + to]; none to itself, nor of one that is not there
     std::vector<Box> boxes_;
     AskedTicks asked_ticks_;
 };
