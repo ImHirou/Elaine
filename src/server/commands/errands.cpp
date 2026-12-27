@@ -499,13 +499,18 @@ cmd::Invocation Game::invocation(const KeptLine& line, const std::vector<LineSel
 
 // The handler, here: on those of whom the command is about that are.
 void Game::act(const KeptLine& line, const std::vector<LineSelector>& selectors, DeedThere& deed) {
-    cmd::Invocation in = invocation(line, selectors, deed);
     const entity::Handle was = std::exchange(running_as_, deed.at.source->entity);
-    const i32 result = line.run(in);
+    for (bool twice = false;; twice = true) {
+        cmd::Invocation in = invocation(line, selectors, deed);
+        const i32 result = line.run(in);
+        if (UNLIKELY(in.again)) continue;
+        deed.away = in.away && !in.failed;
+        if (!in.failed && !in.away) deed.came = {true, result};
+        if (UNLIKELY(in.fault.has_value())) deed.fault = std::move(in.fault);
+        if (UNLIKELY(twice)) Tables::forget_at_once(*this);
+        break;
+    }
     running_as_ = was;
-    deed.away = in.away && !in.failed;
-    if (!in.failed && !in.away) deed.came = {true, result};
-    if (UNLIKELY(in.fault.has_value())) deed.fault = std::move(in.fault);
 }
 void Game::do_there(Game& g, DeedThere& deed) {
     const KeptLines::Line line = g.run_->lines.find(deed.at.name);
@@ -524,9 +529,14 @@ void Game::stacks_there(Game& g, StacksThere& ask) {
     DeedThere deed;
     deed.at = ask.at;
     deed.named = ask.named;
-    cmd::Invocation in = g.invocation(*line, line->selectors, deed);
-    ask.found = g.line_stacks(in, ask.stacks);
-    ask.fault = std::move(in.fault);
+    for (bool twice = false;; twice = true) {  // (as Game::act does)
+        cmd::Invocation in = g.invocation(*line, line->selectors, deed);
+        ask.found = g.line_stacks(in, ask.stacks);
+        if (UNLIKELY(in.again)) continue;
+        ask.fault = std::move(in.fault);
+        if (UNLIKELY(twice)) Tables::forget_at_once(g);
+        break;
+    }
 }
 
 // What several games did of one line, said as one: of one by its name - as the game that has it wrote it -, of more by their

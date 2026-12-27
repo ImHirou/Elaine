@@ -127,7 +127,8 @@ with two in the same moment vanilla has an order here that it has not on several
 
 **Maps** (`exploration_map`). Where one leads is a worker's search, as for the rows. A line that makes one, and a container that a pack's table
 fills, are put off until the answers are back and then carried out again from the beginning (`Tables::wait_for_maps`, `wait_for_chest`; the table's
-sequence is not moved on by what was only tried) - no more than sixteen maps each and sixty-four that wait. The places are looked for one after
+sequence is not moved on by what was only tried) - no more than sixteen maps each and sixty-four that wait. **A line whose result somebody takes** (`Invocation::wanted`: `execute store`, `return run`, a command block's count)
+does not wait: its maps are looked for here and now, as in vanilla and as `/locate` does it, and the handler is run again with their places (`Invocation::again`, `Game::act`). The places are looked for one after
 the other: with `skip_existing_chunks` what one map leads to is passed over by the next. A container asks the `MapThrottle`, as for the rows, and opens for who clicked
 it. Anywhere else a map is as where there is no such place: what it was - which the jar's tables, with a filter behind every map, throw away -, and the sequence goes on.
 

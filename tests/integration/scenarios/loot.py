@@ -413,6 +413,36 @@ def loot_gives_a_map_when_its_place_is_found(srv: Server):
     assert len({s[2]["kMapId"] for s in maps}) == 5, maps
 
 
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
+def loot_finds_a_map_at_once_where_somebody_asks(srv: Server):
+    """Where somebody takes what comes of the line - `execute store`, a function's `return run` - its maps are looked for here and now, as vanilla looks for all of them: the answer is how many stacks
+    there were, the line behind it knows it, and each map leads to a place of its own. So does /locate, which finds nothing for nobody."""
+    srv.console("tick freeze")
+    srv.wait_log("The game is frozen")
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    srv.console("op Alice")
+    srv.wait_log("Made Alice a server operator")
+    one = "{type:item,name:map,modifier:{type:exploration_map,destination:\"#minecraft:on_treasure_maps\"}}"
+    loot = lambda rolls: f"loot give @s loot {{pools:[{{rolls:{rolls},entries:[{one}]}}]}}"  # noqa: E731
+    _packs_write(srv.world, "asks", {"e/function/gives.mcfunction": ["return run " + loot(1)], "e/function/stores.mcfunction": ["execute store result score #in n run " + loot(1)]})
+    mark = len(a.chat)
+    for line in ("reload", "scoreboard objectives add n dummy"):       # (the second waits for the packs that the first asks for)
+        a.send("chat_command", mc.mc_str(line))
+    pass_ticks((a,), lambda _: any(m.get("translate") == "commands.scoreboard.objectives.add.success" for m in a.said(mark)), 3000)
+    get = lambda who: f"scoreboard players get {who} n"  # noqa: E731
+    got = _engine_at_once(a, "execute store result score #maps n run " + loot(2), get("#maps"), "execute store result score #back n run function e:gives", get("#back"), "function e:stores", get("#in"))
+    assert [_loot_words(m).split()[0] for m in got[:1]] == ["success.multiple"], got
+    assert [m["with"][1] for m in got if m.get("translate") == "commands.scoreboard.players.get.success"] == [2, 1, 1], got
+    got = _engine_at_once(a, "execute store success score #none n run locate structure minecraft:end_city", get("#none"))
+    assert got[0] == failure(tr("commands.locate.structure.not_found", "minecraft:end_city")) and got[1]["with"][1] == 0, got
+    pass_ticks((a,), lambda _: len([s for s in a.slots[36:45] if s]) >= 4)
+    maps = [s for s in a.slots[36:45] if s]
+    places = {(s[2]["kMapDecorations"]["+"]["x"], s[2]["kMapDecorations"]["+"]["z"]) for s in maps}
+    assert len(maps) == len(places) == 4 and len({s[2]["kMapId"] for s in maps}) == 4, maps
+
+
 @test()
 def clear_goes_by_what_an_item_is_made_of(srv: Server):
     """/clear with an item predicate: components, their predicates, how many lie in a stack - and what is wrong with one."""

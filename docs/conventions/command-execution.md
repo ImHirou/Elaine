@@ -244,5 +244,5 @@ is given is read anew with each (`Run::arguments_of`); one that is filled in wit
   counts it. So does what asks of one more than is remembered: its data, whom it belongs to, what a predicate says of it.
 - A name in a macro that holds a sign beyond ASCII which is no letter (`$(a–b)`) is a name here; in vanilla the function is not there (`macros.cpp`).
 - What a pack's loot tables, predicates and modifiers cost one line has an end (`mining-and-loot.md`), and so has what a run may hold (above).
-- A line that is held for chunks, for Mojang or for the places of maps has come to nought where somebody asks (`execute store`), and what stands behind it
-  goes on without it.
+- A line that is held for chunks or for Mojang has come to nought where somebody asks (`execute store`), and what stands behind it goes on without it. (One whose maps lead
+  somewhere is not held then: `mining-and-loot.md`, "Maps".)
