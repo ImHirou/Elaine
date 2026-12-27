@@ -64,7 +64,7 @@ void Game::brushable_freed(u32 gadget) {
 ItemStack Game::brushable_item(u32 keep) const {
     nbt::Doc doc;
     ItemStack stack;
-    if (const nbt::Tag held = kept_entry(keep, "item", doc); held.type == nbt::kCompound) item::stack_from_nbt(held, stack);
+    if (const nbt::Tag held = kept_entry(keep, "item", doc); held.type == nbt::kCompound) item::stack_from_nbt(held, stack, true);
     return stack;
 }
 
@@ -248,7 +248,7 @@ bool Game::brush_hit(u32 pi, world::ClipHit& hit) {
 // it looks at: no arm swings.
 Game::Used Game::use_brush(u32 pi, u32 hand) {
     world::ClipHit hit;
-    if (brush_hit(pi, hit)) start_using(pi, hand, static_cast<u32>(kUseTicks));
+    if (brush_hit(pi, hit)) start_using(pi, hand, kUseTicks);
     return Used::kConsume;
 }
 

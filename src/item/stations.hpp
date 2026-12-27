@@ -7,8 +7,8 @@
 //   LoomMenu (isDyeItem, isPatternItem, getSelectablePatterns, setupResultSlot)
 //   GrindstoneMenu (computeResult, mergeItems, mergeEnchantsFrom, removeNonCursesFrom, getExperienceFromItem)
 //   SmithingMenu.createResult, SmithingRecipe.matches, SmithingTransformRecipe / SmithingTrimRecipe.assemble
-// The recipes and the tags they ask are the generated tables' (gen_game.py, Recipes); the code is in
-// item/recipes.cpp, the one file that includes them.
+// The recipes are this thread's (item/recipe_tables.hpp), the tags they ask the generated tables' (gen_game.py, Recipes); the
+// code is in item/recipes.cpp.
 //
 // A thread with a patch store only (what they make holds patches of its item::patches()).
 #pragma once
@@ -20,14 +20,16 @@
 namespace item {
 
 // ---- the stonecutter
+// `of`: by which recipes, where they are not this thread's - a menu goes on by those its client has listed (Menu::cuts_by_).
+struct Recipes;
 // SingleInputSet.acceptsInput: some stonecutting recipe takes the stack.
-bool stonecut_accepts(const ItemStack& stack);
+bool stonecut_accepts(const ItemStack& stack, const Recipes* of = nullptr);
 // selectByInput(stack).size(): how many recipes take it - the buttons a client shows for it.
-u32 stonecut_count(const ItemStack& stack);
+u32 stonecut_count(const ItemStack& stack, const Recipes* of = nullptr);
 // The result of the `index`-th of them (StonecutterRecipe.assemble); nothing for an index there is none of.
-ItemStack stonecut(const ItemStack& stack, u32 index);
-// ...and which recipe that is, as a row of the jar's (RecipeTable::kStonecutting); kNoRecipe for none.
-u32 stonecut_recipe(const ItemStack& stack, u32 index);
+ItemStack stonecut(const ItemStack& stack, u32 index, const Recipes* of = nullptr);
+// ...and which recipe that is, as a row of its table (RecipeTable::kStonecutting); kNoRecipe for none.
+u32 stonecut_recipe(const ItemStack& stack, u32 index, const Recipes* of = nullptr);
 
 // ---- the loom
 inline constexpr u32 kMaxLoomPatterns = 64;    // (of an item that lists its patterns one by one: the rest is not offered)

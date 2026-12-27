@@ -136,7 +136,7 @@ void Game::bundle_sound(u32 pi, u32 sound) {
 // at the most (getUseDuration).
 void Game::bundle_tick(u32 pi, u32 hand, i32 remaining) {
     constexpr i32 kAfterFirst = 10, kBetween = 2;  // TICKS_AFTER_FIRST_THROW, TICKS_BETWEEN_THROWS
-    constexpr i32 kAll = static_cast<i32>(kBundleTicks);
+    constexpr i32 kAll = kBundleTicks;
     if (remaining != kAll && (remaining >= kAll - kAfterFirst || remaining % kBetween != 0)) return;
     Player& p = players_[pi];
     ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];

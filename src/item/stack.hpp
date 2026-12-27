@@ -113,14 +113,6 @@ class ItemStack {
         return has(component::kMaxDamage, world::item_flag::kHasMaxDamage) &&
                has(component::kDamage, world::item_flag::kHasDamage) && !has(component::kUnbreakable, 0);
     }
-    // ItemStack.canBeHurtBy, the other way round, for what an item on the ground meets: an
-    // explosion (item_flag::kExplosionProof), fire and lava (kFireProof). DAMAGE_RESISTANT names
-    // a tag of damage types - the item's own, as long as no patch has taken it away. (One that
-    // a patch gives to an item which has none is not read: such a stack burns like any other.)
-    bool resists(u32 flag) const {
-        if (LIKELY(!(info().flags & flag))) return false;
-        return !patch_ || patches().find(patch_, component::kDamageResistant).state != Patches::State::kRemoved;
-    }
     // ItemStack.validateComponents: what can be worn down is one to a stack.
     bool damageable_and_stackable() const {
         const bool wears = patch_ ? has(component::kMaxDamage, world::item_flag::kHasMaxDamage)
@@ -158,16 +150,18 @@ class ItemStack {
         }
         return 0;
     }
-    // The slot of its EQUIPPABLE component, kNoEquipSlot without one. (A patch cannot set the
-    // component yet - it is not among those the server reads - only remove it.)
+    // The slot of its EQUIPPABLE component, kNoEquipSlot without one. (The rest of that component: item/equippable.hpp.)
     u32 equip_slot() const {
         if (empty()) return kNoEquipSlot;
-        if (UNLIKELY(patch_) && patches().find(patch_, component::kEquippable).state == Patches::State::kRemoved)
-            return kNoEquipSlot;
+        if (UNLIKELY(patch_)) {
+            const auto f = patches().find(patch_, component::kEquippable);
+            if (f.state == Patches::State::kSet) return equip::kById[f.value[0]];  // the value starts with the slot's id
+            if (f.state == Patches::State::kRemoved) return kNoEquipSlot;
+        }
         return info().equip_slot;
     }
-    // Equippable.canBeEquippedBy(a player), for a stack that has an equip slot.
-    bool players_may_wear() const { return !(info().flags & world::item_flag::kEquipRestricted); }
+    // Equippable.canBeEquippedBy(a player), for a stack that has an equip slot. (item/equippable.cpp)
+    bool players_may_wear() const;
     // getAttackAnimation: ATTACK_ANIMATION, or SwingAnimation.DEFAULT without one - how the arm
     // of whoever punches with this in hand swings. (As with EQUIPPABLE, a patch can only remove it.)
     proto::Swing attack_swing() const {

@@ -452,9 +452,10 @@ void Game::Criteria::look(Game& g, u32 pi, bool own) {
 
 void Game::Criteria::recipe_unlocked(Game& g, u32 pi, RecipeNumber recipe) {
     if (!heard(g, pi, trigger::kRecipeUnlocked)) return;
+    // (The jar's criteria know a recipe by its place among the jar's, a pack's by its name.)
     const World w{g, pi};
     Met met;
-    for (const u16 c : criteria::of_recipe(recipe, recipe_id(recipe)))
+    for (const u16 c : criteria::of_recipe(place_in_the_jar(recipe), recipe_id(recipe)))
         if (w.listening(c) && (LIKELY(!criteria::rows().criteria[c].asks) || w.of_player(criteria::terms_of(c)))) met.add(c);
     World::award(g, pi, met);
 }
@@ -703,15 +704,15 @@ void Game::Criteria::lightning_strike(Game& g, u32 pi, u32 bolt, std::span<const
 namespace {
 
 // RecipeCraftedTrigger: the recipe, and each of `ingredients` takes one of the stacks that went into it. (The jar's name a recipe
-// by its number, a pack's by what it is called.)
+// by its place among the jar's, a pack's by what it is called.)
 auto made(RecipeNumber recipe, std::span<const ItemStack> from) {
-    return [recipe, from](const auto& w, Terms terms) {
+    return [recipe, place = place_in_the_jar(recipe), from](const auto& w, Terms terms) {
         const u32 cond = cond_of(terms, field::kRecipe);
         return cond != criteria::kNobody &&
                criteria::asked(cond,
                                [&](const table::Cond& c) {
                                    return c.kind == criteria::cond::kNamed ? criteria::rows().names[c.a] == recipe_id(recipe)
-                                                                           : c.a == recipe;
+                                                                           : c.a == place;
                                }) &&
                criteria::each_takes_one(terms, field::kIngredient, from.size(),
                                         [&](u32 which, usize i) { return criteria::of_stack(which, from[i], w.work()); });

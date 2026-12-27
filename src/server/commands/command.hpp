@@ -46,6 +46,8 @@
 // put into words (Invocation::heard). A game's thread only.
 #pragma once
 
+#include <algorithm>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -208,6 +210,9 @@ enum class Type : u8 {
     kFloatRange,  // float_range: "0..5.2", "-5.4" (RangeArgument.Floats): `range`
     kSwizzle,     // swizzle: some of x, y and z, each once (SwizzleArgument): a bit each in `integer`
     kHeightmap,   // heightmap: one of kHeightmaps, its place among them in `integer` (HeightmapTypeArgument)
+    // ---- /test. tests: those of minecraft:test_instance that a pattern takes, `*` and `?` in it (ResourceSelectorArgument): the
+    // pattern in `text`, for which there is one test at the least. The server suggests their names.
+    kTests,
 };
 inline constexpr std::string_view kTemplateRotations[] = {"none", "clockwise_90", "180", "counterclockwise_90"};
 inline constexpr std::string_view kTemplateMirrors[] = {"none", "left_right", "front_back"};
@@ -262,6 +267,7 @@ enum class Stage : u8 {
     kReturn,
     kReturnFail,
     kFunction,
+    kTrace,  // `debug function`
 };
 enum class Relation : u8 { kOwner, kLeasher, kTarget, kAttacker, kVehicle, kController, kOrigin, kPassengers };
 enum class Number : u8 { kInt, kFloat, kShort, kLong, kDouble, kByte };
@@ -418,6 +424,7 @@ struct Source {
         kPlayer,   // ServerPlayer.commandSource: of `ear`
         kBlock,    // BaseCommandBlock.CloseableCommandBlockSource: of the block below, into whose LastOutput it goes
         kCart,     // ...of the cart with a command block `ear`
+        kTrace,    // DebugCommand.Tracer: the file of the trace `ear` of the run that the game of the dimension `home` is at
     };
     Ear told = kConsole;
     // The console is told what a player typed who has gone since (Game::Gate::still_may): the operators read of it as of any
@@ -429,10 +436,11 @@ struct Source {
     // A console that is told what its line came to, and the log is not. It is handed on when the last copy of this source has
     // gone (server/commands/listener.hpp): none is kept for longer than its line may still say something.
     std::shared_ptr<Listener> listener;
+    std::shared_ptr<const Source> asker;  // kTrace: who asked for it, and is told what comes when it is over (Game::for_later)
     // The command block that runs it, whether or not it keeps what it is told: its Gadget, and where that is.
     u32 block = kNone;
     i32 block_x = 0, block_y = 0, block_z = 0;
-    u8 home = 0;  // ...in which dimension
+    u8 home = 0;  // ...in which dimension (kBlock, kTrace)
 
     // ---- who it is: getEntity
     u64 entity = 0;  // an entity::Handle; 0: nobody
@@ -587,7 +595,11 @@ struct Invocation {
     // The entity the command is about is its source's, which is in another dimension: nothing was done here, and the command is
     // run there (Game::carry_out).
     bool away = false;
+    // Nothing was done yet, and what it wanted to know is known by now (Tables::wait_for_maps): it is to be run once more.
+    bool again = false;
     Fault fault = std::nullopt;  // what fail() was given, for who runs the line to say
+    // Somebody follows the run (`/debug function`), and reads what is wrong of a source that is silent, too.
+    bool traced = false;
 
   private:
     const Step* find(std::string_view name) const {
@@ -624,6 +636,7 @@ class Registry {
     bool add(std::string_view syntax, Level level, Handler run, void* user, std::string& err);
     // The same for the server's own commands: a line that cannot be is a bug.
     void add(std::string_view syntax, Level level, Handler run, void* user = nullptr);
+    void expect(u32 nodes) { nodes_.reserve(nodes); }  // (about how many there will be: a word or an argument each)
     // `name` becomes another word for the command `target` (a node that redirects: "tp").
     bool alias(std::string_view name, std::string_view target, Level level);
     // The line `path` - written as add() takes it, without alternatives - goes on at `target`: a command's name,
@@ -708,7 +721,19 @@ class Registry {
         u32 redirect = kNone;
         Onward onward;
         std::vector<u32> children;
+        // Of each of those the first eight letters of its name: the root has a hundred, and whoever reads a line looks for one
+        // word among them (parse_nodes).
+        std::vector<u64> heads;
     };
+    static u64 head_of(std::string_view name) {
+        u64 head = 0;
+        if (!name.empty()) std::memcpy(&head, name.data(), std::min(name.size(), sizeof head));
+        return head;
+    }
+    void enter_child(u32 parent, u32 id) {
+        nodes_[parent].children.push_back(id);
+        nodes_[parent].heads.push_back(head_of(nodes_[id].name));
+    }
     struct Reading;
 
     u32 child(u32 parent, const Node& like, std::string& err);

@@ -163,7 +163,10 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     } else if (mob->variants != mobs::kVariantsNone) {
         random_int(1);  // Util.getRandomSafe(selected, random)
         set_variant(row, mobs::kVariantOf[climate]);
-        set_sound_variant(row, random_int(mob->sound_count));  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
+        const u32 type = ents_.type[row];  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
+        set_sound_variant(row, random_entry(type == entity_type::kPig       ? reg::pig_sound_variant::kRegistry
+                                            : type == entity_type::kChicken ? reg::chicken_sound_variant::kRegistry
+                                                                            : reg::cow_sound_variant::kRegistry));
     }
     if (mob->classes & mobs::kClassGoat) finalize_goat(row);  // (server/mobs/mob_goat.cpp)
     // AgeableMob.finalizeSpawn, behind its class's: of the animals that spawn together (AgeableMobGroupData),

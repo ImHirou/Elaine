@@ -4,8 +4,10 @@ nanoseconds one of them took. Every row differs, for each is a time - so this is
 
     tools/vanilla/compare.py records_probe -k engine_speed -v
 
-A virtual machine is fast when it is warm: each is run until it gets no faster, and the best is what is written. On a machine that does
-something else as well both are slower; what is compared is the two of one run."""
+A virtual machine is fast when it is warm: each is run until it gets no faster, and the best is what is written. The time is that of the thread
+which runs the lines, as the system counts it (/proc/.../schedstat): what else the machine does is not in it - but for the caches it takes and
+the clock it slows, so what is compared is the two of one run. Without a /proc it is the time that went by."""
+import os
 import time
 
 import mcproto as mc
@@ -32,15 +34,38 @@ KINDS = {           # what: (its lines, how many lines' worth one of them is)
 }
 
 
-def took(p, function: str, lines: int) -> float:
+def clock_of(port: int):
+    """How long the thread that runs the lines has run, in nanoseconds: of the server that listens on that port."""
+    def text(path: str) -> str:
+        with open(path) as f:
+            return f.read()
+    try:
+        sockets = {f"socket:[{f[9]}]" for table in ("tcp", "tcp6") for f in map(str.split, text(f"/proc/net/{table}").splitlines()[1:])
+                   if f[3] == "0A" and int(f[1].rsplit(":", 1)[1], 16) == port}
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                if not any(os.readlink(f"/proc/{pid}/fd/{fd}") in sockets for fd in os.listdir(f"/proc/{pid}/fd")):
+                    continue
+            except OSError:         # (somebody else's, or gone)
+                continue
+            for task in os.listdir(f"/proc/{pid}/task"):
+                if text(f"/proc/{pid}/task/{task}/comm").strip() in ("Server thread", "tick-overworld"):
+                    return lambda: int(text(f"/proc/{pid}/task/{task}/schedstat").split()[0])
+    except OSError:
+        pass
+    print("!! no thread of the server's is found: what is written is the time that went by")
+    return time.perf_counter_ns
+
+
+def took(p, clock, function: str, lines: int) -> float:
     """Nanoseconds a line: the run is over when the server answers a ping behind it."""
     p.console("scoreboard players set #n a 0")
     p.sync()
     client = p.a
-    begun = time.perf_counter()
+    begun = clock()
     client.send("chat_command", mc.mc_str(f"execute as @e[tag=one] at @s run function e:{function}"))
     p.sync()
-    return (time.perf_counter() - begun) * 1e9 / lines
+    return (clock() - begun) / lines
 
 
 def speed(p) -> list:
@@ -59,12 +84,13 @@ def speed(p) -> list:
     p.console(f"summon marker {p.w(6, 1, 14)} {{Tags:[one]}}")
     p.console("gamerule minecraft:max_command_sequence_length 100000000")
     p.run(1)
+    clock = clock_of(p.port)
     for i, (name, (lines, worth)) in enumerate(KINDS.items()):
         rounds = max(1, 100_000 // (len(lines) * worth))
         best, times = float("inf"), []
         for _ in range(12):
             p.console(f"scoreboard players set #left a {rounds - 1}")
-            times.append(took(p, f"k{i}", rounds * len(lines) * worth))
+            times.append(took(p, clock, f"k{i}", rounds * len(lines) * worth))
             if len(times) > 4 and min(times[-3:]) > best * 0.97:
                 break
             best = min(best, times[-1])

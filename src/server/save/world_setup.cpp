@@ -21,8 +21,6 @@ namespace server {
 
 namespace {
 
-constexpr i64 kFormat = 1;  // of world.json and of the chunk bytes (world/chunk_io.hpp)
-
 // WorldOptions.randomSeed(): any 64 bits.
 i64 random_seed() {
     std::random_device device;
@@ -68,8 +66,9 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
     const i64 format = yyjson_get_sint(yyjson_obj_get(root, "format"));
     const i64 version = yyjson_get_sint(yyjson_obj_get(root, "data_version"));
     bool ok = true;
-    if (format != kFormat) {
-        err = path + ": a world of format " + std::to_string(format) + ", this server reads " + std::to_string(kFormat);
+    if (format != kWorldFormat && format != kWorldFormatWithNumbers) {
+        err = path + ": a world of format " + std::to_string(format) + ", this server reads " + std::to_string(kWorldFormat) +
+              " and " + std::to_string(kWorldFormatWithNumbers);
         ok = false;
     } else if (version != proto::gen::kWorldVersion) {
         // Chunks hold this version's ids of block states, biomes and items.
@@ -303,14 +302,24 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
 }
 
 bool write_meta(const std::string& path, const WorldInfo& info, std::string& err) {
-    // Written beside it and moved into place: a world.json is whole or not there.
     const std::string tmp = temporary_name(path), json = world_json(info, info.spawn, info.kept);
-    FILE* f = std::fopen(tmp.c_str(), "wb");
-    bool ok = f && std::fwrite(json.data(), 1, json.size(), f) == json.size();
-    if (f) ok = std::fclose(f) == 0 && ok;
-    if (ok) ok = base::replace_file(tmp.c_str(), path.c_str());
-    if (!ok) err = "cannot write " + path;
-    return ok;
+    if (json.empty()) {  // (a string in it that is no text: the file that is there is better than none)
+        err = "cannot write " + path + ": something in it cannot be written as text";
+        return false;
+    }
+    // Written beside it and moved into place: a world.json is whole or not there. And it is on the disk before the world is: what
+    // it says of numbers is what those in every other file mean, and no file is to have one that this has not.
+    const base::File f = base::open_file(tmp.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate);
+    std::string why;
+    if (f < 0 || !base::pwrite_all(f, reinterpret_cast<const u8*>(json.data()), json.size(), 0) || !base::sync_file(f))
+        why = base::file_error();
+    if (f >= 0) base::close_file(f);
+    if (why.empty() && (!base::replace_file(tmp.c_str(), path.c_str()) || !base::sync_folder(info.dir.c_str())))
+        why = base::file_error();
+    if (why.empty()) return true;
+    err = "cannot write " + path + ": " + why;
+    base::remove_file(tmp.c_str());
+    return false;
 }
 
 }  // namespace
@@ -320,7 +329,7 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
     yyjson_mut_val* root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
-    yyjson_mut_obj_add_int(doc, root, "format", kFormat);
+    yyjson_mut_obj_add_int(doc, root, "format", kept.numbers.of.empty() ? kWorldFormat : kWorldFormatWithNumbers);
     yyjson_mut_obj_add_int(doc, root, "data_version", proto::gen::kWorldVersion);
     yyjson_mut_obj_add_strcpy(doc, root, "version", std::string(proto::gen::kVersionName).c_str());
     yyjson_mut_obj_add_sint(doc, root, "seed", info.seed);
@@ -515,14 +524,10 @@ bool hold(const std::string& path, bool shared, base::File& lock, std::string& w
     return false;
 }
 
-bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
-    out.biome = static_cast<u16>(proto::reg::worldgen_biome::kPlains);
-    if (s.level_name.empty()) {
-        if (!worldgen::parse_seed(s.level_seed, out.seed)) out.seed = random_seed();
-        if (!new_generator(s, out, err)) return false;
-        LOG_INFO("level-name is empty: the world is not kept");
-        return true;
-    }
+}  // namespace
+
+bool hold_world(const Settings& s, WorldInfo& out, std::string& err) {
+    if (s.level_name.empty() || !out.dir.empty()) return true;  // (not kept; or held already)
     out.dir = s.level_name;
     out.writes = s.options.saving.world;
     std::error_code ec;
@@ -563,6 +568,22 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
             return false;
         }
     }
+    return true;
+}
+
+namespace {
+
+bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
+    out.biome = static_cast<u16>(proto::reg::worldgen_biome::kPlains);
+    if (s.level_name.empty()) {
+        if (!worldgen::parse_seed(s.level_seed, out.seed)) out.seed = random_seed();
+        if (!new_generator(s, out, err)) return false;
+        LOG_INFO("level-name is empty: the world is not kept");
+        return true;
+    }
+    if (!hold_world(s, out, err)) return false;
+    const std::string meta = out.dir + "/world.json";
+    std::error_code ec;
     // (A world that is only read cannot give numbers, and what a player has would be kept by ones that mean something else the
     // next time.)
     if (out.once.numbered && !out.writes && !out.player_dir.empty()) {

@@ -1532,10 +1532,19 @@ bool Game::sees_sky(BlockPos pos) const {
 // the clock they share with the overworld says.
 bool Game::bright_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && sky_darken_ < 4; }
 
+bool Game::day_runs() const {
+    return type_of(kDimensions[dimension_]).has_day ||
+           (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kDay & 1));
+}
+bool Game::moon_runs() const {
+    return type_of(kDimensions[dimension_]).has_moon ||
+           (UNLIKELY(test_timelines_ != 0) && (test_timelines_ >> reg::timeline::kMoon & 1));
+}
+
 // EnvironmentAttributes.MONSTERS_BURN: not by itself, and where there is a day while its timeline says so
 // (gen::mobs::kBurnFrom) - never in the end, under whose sky it is as bright as on any day.
 bool Game::monsters_burn() const {
-    if (!type_of(kDimensions[dimension_]).has_day) return false;
+    if (!day_runs()) return false;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= mobs::kBurnFrom || day < mobs::kBurnUntil;
 }
@@ -1544,7 +1553,7 @@ bool Game::monsters_burn() const {
 // that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
 float Game::moon_brightness() const {
     static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
-    if (!type_of(kDimensions[dimension_]).has_moon) return kMoon[0];
+    if (!moon_runs()) return kMoon[0];
     const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
     return kMoon[((total % 192000) + 192000) % 192000 / 24000];
 }

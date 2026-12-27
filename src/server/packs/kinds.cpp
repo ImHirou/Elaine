@@ -32,7 +32,7 @@ constexpr Kind kKinds[] = {
     {"item_modifier", kJson, When::kReload, &read_loot},
     {"slot_source", kJson, When::kReload, &read_loot},
     {"advancement", kJson, When::kReload, &read_advancements},
-    {"recipe", kJson, When::kReload},
+    {"recipe", kJson, When::kReload, &read_recipes},
     {"structure", ".nbt", When::kReload, &read_templates},  // (listed: each is read when it is first asked for)
     {"function", ".mcfunction", When::kReload, &read_functions},
     // RegistryDataLoader.WORLD_REGISTRIES, in its order
@@ -77,8 +77,8 @@ constexpr Kind kKinds[] = {
     once("enchantment_provider"),
     once("jukebox_song"),
     once("instrument"),
-    once("test_environment"),
-    once("test_instance"),
+    once("test_environment", &read_tests),
+    once("test_instance", &read_tests),
     once("dialog"),
     once("world_clock"),
     once("timeline"),
@@ -159,6 +159,7 @@ namespace {
 // (The kinds a reader has stand in the table one behind the other, or not: it is called with the first.)
 template <class Fn, class Out>
 void call(Fn Kind::* which, const Reading& r, Out& out) {
+    const proto::ThreadTags of_these_packs(r.changed_tags);  // (a predicate, a component, a line ask the thread's)
     for (const Kind* k = kKinds; k != std::end(kKinds); ++k)
         if (k->*which && std::none_of(kKinds, k, [&](const Kind& ahead) { return ahead.*which == k->*which; }) &&
             !r.files.may().over())

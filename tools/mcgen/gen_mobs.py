@@ -2642,7 +2642,7 @@ inline constexpr unsigned char kFloor[] = {
         if equippable is None:
             continue
         if not equippable.get("dispensable", True):
-            die(f"{name}: a dispenser puts it on nobody (EQUIPPABLE.dispensable) - Game::dispense_equipment asks no item for that")
+            die(f"{name}: a dispenser puts it on nobody (EQUIPPABLE.dispensable) - item::dispensable says yes of every item's own")
         allowed = equippable.get("allowed_entities")
         if allowed is None:
             continue

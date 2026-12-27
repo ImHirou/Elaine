@@ -628,6 +628,8 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     const u32 pi = seat_player(std::move(c.player), t.seat, exact ? a.x : data.x, exact ? a.y : data.y, exact ? a.z : data.z,
                                exact ? a.yaw : data.yaw, exact ? a.pitch : data.pitch, c.view, c.chat_visibility, exact);
     Player& p = players_[pi];
+    if (UNLIKELY(p.records.recipes.of() != library_->recipes))
+        follow_recipes(p);  // (one game takes a `/reload` over after the other)
     const u32 seat = t.seat;
     // (Of a game that had another library than this one: a `/reload` was under way.)
     if (UNLIKELY(&p.records.advancements.of() != &advancement::tables()) && p.records.advancements.renumber())

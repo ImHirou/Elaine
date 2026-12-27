@@ -141,6 +141,71 @@ def _apacks_said_all(c: Client, line: str) -> list:
 
 
 @test()
+def advancements_pack_and_the_recipes_of_packs(srv: Server):
+    """An advancement gives a recipe that the same pack has, one listens for it, and one for its being made. With the packs' recipes among them
+    the jar's have other numbers: what the jar's advancements teach and listen for is the same as ever, in the pack's set too. Recipes that come
+    by a /reload that brings no other advancement are there for who gives them by name. A filter over a recipe that one of the jar's asks for
+    fails the reload."""
+    a = _packs_op(srv)
+    run_command(a, "gamerule minecraft:show_advancement_messages false")
+
+    def of_recipe(trigger: str, *recipes: str) -> dict:
+        return {"criteria": {"a": {"trigger": f"minecraft:{trigger}", "conditions": {"recipes": list(recipes)}}}}
+    mine = {"aaa": _pr_shapeless("emerald", "dirt"), "mine": _pr_shapeless("bedrock", "bone", "bone")}
+    _apacks_put(a, srv, {
+        "teaches": {"criteria": APACKS_NEVER, "rewards": {"recipes": ["x:mine", "x:later"]}},
+        "learnt": of_recipe("recipe_unlocked", "x:mine"), "either": of_recipe("recipe_unlocked", "x:aaa", "minecraft:torch"),
+        "crafted": of_recipe("recipe_crafted", "x:aaa"), "sticks": of_recipe("recipe_crafted", "minecraft:stick"),
+    }, recipe=mine)
+    run_command(a, "advancement revoke @s everything")
+    run_command(a, "recipe take @s *")
+    _packs_hear(a, ticks=3)
+
+    def made() -> list:
+        return [n for n in ("learnt", "either", "crafted", "sticks") if _apacks_made(a, n)]
+    assert made() == [] and "kBedrock" not in _asks_makes(a)
+    _apacks_said(a, "advancement grant @s only x:teaches")
+    _packs_hear(a, ticks=2)
+    assert "kBedrock" in _asks_makes(a) and made() == ["learnt"], (made(), _asks_makes(a))
+    torch = "minecraft:recipes/decorations/torch"
+    assert not a.advancement_done(torch)
+    _pr_give(a, "Alice", "torch")
+    _packs_hear(a, ticks=2)
+    assert a.advancement_done(torch) and made() == ["learnt", "either"], made()
+    # Made in her grid: dirt is an emerald, by the pack; two planks are sticks, by the jar.
+    for slot, item, result, then in (([1], "kDirt", "kEmerald", ["learnt", "either", "crafted"]),
+                                     ([1, 3], "kOakPlanks", "kStick", ["learnt", "either", "crafted", "sticks"])):
+        for at in slot:
+            give(a, at, I[item])
+        _packs_hear(a, ticks=2)
+        assert a.slots[0] and a.slots[0][0] == I[result], a.slots[:5]
+        menu_click(a, 0, 0, QUICK_MOVE)
+        _packs_hear(a, ticks=2)
+        assert made() == then, made()
+
+    # Another recipe and the same advancements: nobody is told of those again, and one that gives it by its name finds it.
+    _apacks_said(a, "advancement revoke @s only x:teaches")
+    told = sum(p["reset"] for p in a.advancement_packets)
+    _packs_write(srv.world, "mine", {"x/recipe/later.json": json.dumps(_pr_shapeless("barrier", "bone"))})
+    _pr_read(a)
+    _packs_hear(a, ticks=5)
+    assert sum(p["reset"] for p in a.advancement_packets) == told and "kBarrier" not in _asks_makes(a)
+    _apacks_said(a, "advancement grant @s only x:teaches")
+    _packs_hear(a, ticks=2)
+    assert "kBarrier" in _asks_makes(a), _asks_makes(a)
+
+    root = os.path.join(srv.world, "datapacks", "takes")
+    os.makedirs(os.path.join(root, "data"))
+    with open(os.path.join(root, "pack.mcmeta"), "w") as f:
+        json.dump({"pack": {"description": "d", **PACKS_META}, "filter": {"block": [{"path": r"^recipe/stick\.json"}]}}, f)
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("reload"))
+    _packs_until(lambda: "commands.reload.failure" in str(a.said(mark)), "the reload failed", a)
+    assert "Unknown recipe 'minecraft:stick'" in srv.read_log()
+    assert _apacks_said(a, "recipe give @s stick")["translate"].startswith("commands.recipe.give")
+
+
+@test()
 def advancements_pack_one_that_takes_itself_back(srv: Server):
     """`tick` with a function that takes the advancement back: it is run once in every tick of every player, and nobody is told of an
     advancement or shown a toast. `location` with one is run every twentieth."""

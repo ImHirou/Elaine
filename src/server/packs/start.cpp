@@ -17,6 +17,7 @@
 #include "server/packs/resources.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
+#include "server/tests/registry.hpp"
 #include "world/region.hpp"
 
 namespace server::packs {
@@ -93,6 +94,11 @@ bool numbers_of(yyjson_val* said, KeptNumbers& out) {
     return std::ranges::adjacent_find(out.of, {}, &KeptNumbers::Of::registry) == out.of.end();
 }
 
+// How a start is helped that comes to nothing, behind what is wrong.
+constexpr std::string_view kWaysOut =
+    "Mend it, or take the pack out of the world's datapacks/. (--safeMode starts with no pack but the server's own - and what "
+    "packs have brought into the world is forgotten by all that is read then, for good: copy the world first)";
+
 // world.json's `data_packs`, and the numbers it has given. One from before there were any has none: DataPackConfig.DEFAULT, to
 // which every pack is new.
 bool of_world_json(const std::string& path, std::string_view bytes, Config& out, KeptNumbers& numbers, std::string& why) {
@@ -107,6 +113,11 @@ bool of_world_json(const std::string& path, std::string_view bytes, Config& out,
               ": what it says of the registries is not what this server writes (\"registries\": {\"minecraft:enchantment\": " +
               "{\"jar\": 43, \"names\": [\"x:y\"]}}). It is what the numbers of data packs' entries in the world's files mean: "
               "put back what was there";
+        return false;
+    }
+    if (yyjson_get_sint(member(json.root(), "format")) == kWorldFormatWithNumbers && numbers.of.empty()) {
+        why = path + " is of the format of a world whose data packs' entries have numbers (" +
+              std::to_string(kWorldFormatWithNumbers) + "), and does not say which (\"registries\"): put back what was there";
         return false;
     }
     yyjson_val* const said = section_of(json.root(), "data_packs");
@@ -165,31 +176,107 @@ bool of_level_dat(const std::string& path, std::string_view file, Config& out, s
     return true;
 }
 
-// The same packs but for the one that is more than is read of any. `time`: how many of them there were with it - from the third
-// on none is left but the program's own, for a start is not held up for longer than that.
-std::vector<Pack> without_refused(const Resources& all, u32 time) {
-    std::vector<Pack> packs = all.packs();
+// What there is in a pack that a world does not go on without, by the names of its files alone, and whichever of its overlays
+// are on: what a world is made of (Kind::refuses), for what is generated without it is there for good - or what the world has
+// given a number, for that is not gone, and would be forgotten. "": nothing. Where not all of the pack can be seen, that is said.
+std::string of_the_world(const Pack& pack, const KeptNumbers& numbers) {
+    PackFiles files;
+    Allowance may;
+    std::vector<PackFile> listed;
+    std::string why;
+    if (!pack.archive) files.open_folder(pack.path);
+    if (!pack.archive || files.open_archive(pack.path, may, why)) files.list("", may, listed, why);
+    for (const PackFile& f : listed) {
+        std::string_view path = f.path;
+        const auto within = [&](std::string_view* part) {  // (its first part taken off)
+            const usize slash = path.find('/');
+            if (slash == std::string_view::npos) return false;
+            if (part) *part = path.substr(0, slash);
+            path.remove_prefix(slash + 1);
+            return true;
+        };
+        std::string_view space;
+        if ((!path.starts_with("data/") && !within(nullptr)) || !path.starts_with("data/") || !within(nullptr) || !within(&space))
+            continue;
+        std::string folder;
+        if (!kind_of(path, &folder)) continue;
+        const Kind* const kind = kind_named(folder);
+        if (!kind) continue;  // (tags)
+        if (kind->refuses) return "it has " + f.path + ": what a world is made of is there for good";
+        const std::string id = std::string(space) + ":" +
+                               std::string(path.substr(folder.size() + 1, path.size() - folder.size() - 1 - kind->ending.size()));
+        const auto its = std::ranges::find(numbers.of, "minecraft:" + folder, &KeptNumbers::Of::registry);
+        if (its != numbers.of.end() && std::ranges::find(its->names, id) != its->names.end())
+            return "it has " + id + " of minecraft:" + folder + ", which the world would forget";
+    }
+    return why.empty() ? std::string() : "what it has of the world cannot be told (" + why + ")";
+}
+
+// Whether the server goes on without these packs, each of which is there and is left out whole, as the log says: not where one
+// has something of the world's (of_the_world). False, with `err`.
+bool goes_without(const std::vector<Pack>& packs, const KeptNumbers& numbers, std::string& err) {
+    for (const Pack& p : packs) {
+        const std::string its = p.path.empty() ? std::string() : of_the_world(p, numbers);
+        if (its.empty()) continue;
+        err = "Failed to load the data packs: " + p.id + " cannot be read, and " + its + ", so the server does not start. " +
+              std::string(kWaysOut);
+        return false;
+    }
+    return true;
+}
+
+// `packs` come to be the same packs but for the one that is more than is read of any. `time`: how many of them there were with
+// it - from the third on none is left but the program's own, for a start is not held up for longer than that. False, with `err`:
+// goes_without.
+bool without_refused(const Resources& all, u32 time, const KeptNumbers& numbers, std::vector<Pack>& packs, std::string& err) {
     const std::string refused = all.refused().id;
     LOG_ERROR("The data pack %s is not read, for %s", refused.c_str(), all.may().why().c_str());
     if (time > 2) LOG_ERROR("No data pack is read: three of them are more than is read of any");
-    std::erase_if(packs, [&](const Pack& p) { return p.id == refused || (time > 2 && !p.path.empty()); });
-    return packs;
+    std::vector<Pack> left, out;
+    for (const Pack& p : all.packs()) (p.id == refused || (time > 2 && !p.path.empty()) ? out : left).push_back(p);
+    packs = std::move(left);
+    return goes_without(out, numbers, err);
 }
 
-// The packs laid over one another, those left out that are refused. Null: there is none left but the program's own.
-std::shared_ptr<Resources> laid(std::vector<Pack> packs, u32& refused) {
-    while (!only_own(packs)) {
+// The packs laid over one another, those left out that are refused. `out` null: there is none left but the program's own. False,
+// with `err`: goes_without.
+bool lay(std::vector<Pack> packs, u32& refused, const KeptNumbers& numbers, std::shared_ptr<Resources>& out, std::string& err) {
+    for (out = nullptr; !only_own(packs);) {
         auto all = std::make_shared<Resources>(std::move(packs), &lies_there_at_the_start);
-        if (LIKELY(!all->may().over())) return all;
-        packs = without_refused(*all, ++refused);
+        if (LIKELY(!all->may().over())) {
+            if (!goes_without(all->in_part(), numbers, err)) return false;
+            out = std::move(all);
+            return true;
+        }
+        if (!without_refused(*all, ++refused, numbers, packs, err)) return false;
     }
-    return nullptr;
+    return true;
+}
+
+// The packs that the world has on and that lie there, and are not on: discover and configure have said why. (One that lies there
+// no more is gone, as in vanilla.)
+std::vector<Pack> there_and_not_on(const Config& kept, const Repository& all, const std::string& folder) {
+    std::vector<Pack> out;
+    for (const std::string& id : kept.enabled) {
+        constexpr std::string_view kOfTheWorld = "file/";
+        if (all.on(id) || !id.starts_with(kOfTheWorld) || folder.empty()) continue;
+        const std::string name = id.substr(kOfTheWorld.size());  // (a level.dat may be anybody's: what is no name leads nowhere)
+        if (name.empty() || name == "." || name == ".." || name.find_first_of("/\\") != std::string::npos) continue;
+        const fs::path at = fs::path(folder) / name;
+        std::error_code ec;
+        if (!fs::exists(fs::symlink_status(at, ec))) continue;
+        Pack& pack = out.emplace_back();
+        pack.id = id, pack.path = at.string(), pack.archive = fs::is_regular_file(at, ec);
+    }
+    return out;
 }
 
 // What is wrong of what is read once. Of a kind that a world is made of nothing may be: the server does not start, for what is
 // generated is there for good. All else is left out, a file or - where it is of no one file, or the jar's own - all that the
 // packs have of the kind; and what is left is read again. (Another may have named what is left out: that is wrong then, and goes
 // the next time. It comes to an end, for each time there is less; where there cannot be, the server does not start either.)
+//
+// What is left out is not gone: its name is there and has its number (numbers.hpp), and what has it keeps it.
 bool leave_out(Resources& all, const Problems& problems, std::string& err) {
     const auto its = [&](const Problems::Wrong& w) {  // (its place in the pack, or the kind)
         return w.path.empty() ? "minecraft:" + w.folder : "data/" + w.space + "/" + w.path;
@@ -197,8 +284,7 @@ bool leave_out(Resources& all, const Problems& problems, std::string& err) {
     const auto refuse = [&](const Problems::Wrong& w, std::string_view why) {
         const std::span<const Resources::Resource> stack = all.stack(w.space, w.path);
         err = "Failed to load the data packs: " + its(w) + (stack.empty() ? "" : " of " + all.pack_of(stack.back()).id) + ": " +
-              w.what + ". " + std::string(why) + "the server does not start. Mend it, take the pack out of the world's " +
-              "datapacks/, or start once with --safeMode, which leaves all packs but the server's own aside";
+              w.what + ". " + std::string(why) + "the server does not start. " + std::string(kWaysOut);
         return false;
     };
     for (const Problems::Wrong& w : problems.all())
@@ -211,7 +297,9 @@ bool leave_out(Resources& all, const Problems& problems, std::string& err) {
         const bool file = !w.path.empty() && all.leave_out(w.space, w.path);
         if (!file && !all.leave_out(w.folder)) continue;
         less = true;
-        LOG_WARN("%s is left out%s", its(w).c_str(), file ? "" : ": all that the data packs have of the kind");
+        const bool another = file && !all.stack(w.space, w.path).empty();
+        LOG_WARN("%s is left out%s. %s", its(w).c_str(), file ? "" : ": all that the data packs have of the kind",
+                 another ? "What lies beneath it counts" : "What the world has of it stays, and does nothing until it is mended");
     }
     return less || refuse(problems.all()[0], "No data pack says that, and without it ");
 }
@@ -243,12 +331,17 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
     }
     o.level = static_cast<u8>(s.function_permission_level);
     if (s.safe_mode) LOG_WARN("Safe mode active, only vanilla datapack will be loaded");
+    if (s.safe_mode && !world.kept.numbers.of.empty())
+        LOG_WARN(
+            "What data packs have brought into this world - enchantments, variants, biomes - is forgotten by every player, "
+            "mob and chunk that is read now, for good: if that is not what you want, stop the server and copy the world first");
     auto all = std::make_shared<Repository>();
     all->available = discover(o.place);
     configure(*all, kept, s.safe_mode);
     world.kept.packs = s.safe_mode ? Config{} : all->config();
+    if (!s.safe_mode && !goes_without(there_and_not_on(kept, *all, o.place.folder), world.kept.numbers, err)) return false;
     u32 refused = 0;
-    o.resources = laid(all->those(all->selected), refused);
+    if (!lay(all->those(all->selected), refused, world.kept.numbers, o.resources, err)) return false;
     o.repository = std::move(all);
     return true;
 }
@@ -262,19 +355,21 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     const KeptNumbers before = kept;
     for (;;) {
         made.tables.undo();
-        made.numbers = {}, made.rows = {};
+        made.numbers = {}, made.rows = {}, made.tests.reset();
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
         made.tables.apply(made.numbers.patches());
         if (!files) return true;
         const Numbers numbers;
         const Compilation no_lines;
+        const std::shared_ptr<const proto::Tags> tags = tags_as_they_are();
         Problems problems(*files);
-        read_kinds(Reading{*files, numbers, problems, no_lines}, made);
+        read_kinds(Reading{*files, numbers, problems, no_lines, nullptr, tags.get()}, made);
         if (problems.none() || files->may().over()) break;
         if (!leave_out(*files, problems, err)) return false;
     }
     made.tables.apply(made.rows.patches());
+    if (made.tests) set_tests(std::move(*made.tests));
     return true;
 }
 
@@ -290,7 +385,10 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
         u32 broken = 0;
         o.library = read_library(o.resources.get(), {o.level, commands}, 1, broken);
         if (UNLIKELY(!o.library)) {  // (all that was made of that pack goes with it: its numbers, its rows)
-            o.resources = laid(without_refused(*o.resources, ++refused), refused);
+            std::vector<Pack> left;
+            if (!without_refused(*o.resources, ++refused, world.kept.numbers, left, err) ||
+                !lay(std::move(left), refused, world.kept.numbers, o.resources, err))
+                return false;
             continue;
         }
         if (broken) LOG_WARN("%u of what the data packs hold cannot be read, and is left out (above)", broken);

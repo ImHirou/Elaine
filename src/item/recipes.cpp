@@ -4,10 +4,13 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "base/buf.hpp"
+#include "base/few.hpp"
 #include "item/codec.hpp"
+#include "item/recipe_tables.hpp"
 #include "item/stations.hpp"
 #include "item/tool.hpp"
 #include "proto/static_data.hpp"
@@ -15,87 +18,78 @@
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
-#include PROTO_GEN_RECIPES_HPP
 
 namespace item {
 
 namespace rc = proto::gen::recipe;
 
-// Ingredient.test: is `item` one of the ingredient's items? The lists are sorted and short
-// (one item for most, a few dozen for #planks or #logs).
-bool accepts(u32 ingredient, u32 item) {
-    const u16* lo = rc::kIngredientItems + rc::kIngredientFirst[ingredient];
-    const u16* hi = rc::kIngredientItems + rc::kIngredientFirst[ingredient + 1];
-    if (hi - lo == 1) return *lo == item;
-    return std::binary_search(lo, hi, static_cast<u16>(item));
-}
+bool accepts(u32 ingredient, u32 item) { return recipes().takes(ingredient, item); }
 
 namespace {
 
-// Everything derived from the generated tables, once for the process: data that is never
-// changed, read by every thread. (The results' patches are each store's: result_patch.)
-struct Index {
-    // Per item: the crafting recipes that name it in some ingredient, ascending - the order
-    // RecipeManager tries them in. recipes[first[item] .. first[item + 1]).
-    std::vector<u32> first;
-    std::vector<u16> recipes;
-    std::vector<u16> cook[rc::kCookers];  // per cooker, per item: its recipe + 1, 0 = none
+// ...of the program's own: what a menu asks of a tag that is an ingredient of its table (#loom_dyes).
+bool own_takes(u32 ingredient, u32 item) { return Recipes::the_jars().takes(ingredient, item); }
 
-    Index() {
-        const u32 items = world::item_count();
-        std::vector<std::vector<u16>> by_item(items);
-        const auto name = [&](u32 recipe, u32 ingredient) {
-            for (u32 k = rc::kIngredientFirst[ingredient]; k < rc::kIngredientFirst[ingredient + 1]; ++k) {
-                auto& list = by_item[rc::kIngredientItems[k]];
-                if (list.empty() || list.back() != recipe) list.push_back(static_cast<u16>(recipe));
-            }
-        };
-        for (u32 i = 0; i < rc::kCraftingCount; ++i) {
-            const rc::Crafting& c = rc::kCrafting[i];
-            // RepairItemRecipe takes two of any item that wears (MAX_DAMAGE may come with a patch): it is on every
-            // item's list, where its place in id order is kept.
-            if (c.kind == rc::kRepairItem) {
-                for (auto& list : by_item) list.push_back(static_cast<u16>(i));
-                continue;
-            }
-            for (const u16 ing : c.ing)  // (mcgen fills what a recipe does not use with kNoIngredient)
-                if (ing != rc::kNoIngredient) name(i, ing);
-        }
-        first.assign(items + 1, 0);
-        for (u32 item = 0; item < items; ++item) {
-            first[item] = static_cast<u32>(recipes.size());
-            recipes.insert(recipes.end(), by_item[item].begin(), by_item[item].end());
-        }
-        first[items] = static_cast<u32>(recipes.size());
-        // The first cooking recipe of each type, in id order, that takes the item.
-        for (auto& table : cook) table.assign(items, 0);
-        for (u32 i = rc::kCookingCount; i-- > 0;) {
-            const u32 ing = rc::kCooking[i].ingredient;
-            for (u32 k = rc::kIngredientFirst[ing]; k < rc::kIngredientFirst[ing + 1]; ++k)
-                cook[rc::kCooking[i].type][rc::kIngredientItems[k]] = static_cast<u16>(i + 1);
-        }
-    }
-};
-
-const Index& index() {
-    static const Index idx;
-    return idx;
+// The components that recipe `patch` - 1 of a table puts on what it makes, as a patch of this thread's store: made when it is
+// first wanted and held until the thread has other recipes (Patches::recipe_results). 0: it has none.
+PatchId result_patch(const Recipes& t, u32 patch) {
+    if (!patch) return 0;
+    std::vector<PatchId>& held = patches().recipe_results();
+    if (UNLIKELY(held.empty())) held.resize(t.patch_first.size() - 1);
+    PatchId& its = held[patch - 1];
+    // (Whoever made the table has read it once: it cannot fail.)
+    if (UNLIKELY(!its) && nested_patch(t.patch(patch - 1), its) != Verdict::kOk) std::abort();
+    return its;
 }
 
-// rc::kPatchBytes[i] as a patch of this thread's store, a reference the store holds for as long as it
-// lives (Patches::recipe_results). Result components go through the same decoders as a client's
-// (which is also what checks the generator's encoding of them).
-PatchId result_patch(u32 i) {
-    std::vector<PatchId>& held = patches().recipe_results();
-    if (UNLIKELY(held.empty())) {
-        for (u32 k = 0; k < rc::kPatchCount; ++k) {
-            proto::Reader r(rc::kPatchBytes + rc::kPatchFirst[k], rc::kPatchFirst[k + 1] - rc::kPatchFirst[k]);
-            PatchId id = 0;
-            if (patches().read_untrusted(r, id) != Verdict::kOk || !r.done() || !id) std::abort();
-            held.push_back(id);
-        }
+// ItemStack.validateStrict: what ItemStackTemplate.create and apply hand over is a stack, or nothing.
+ItemStack valid(ItemStack s) {
+    u32 held, most;
+    if (UNLIKELY(s.count() > s.max_stack())) return {};
+    if (UNLIKELY(s.has_patch()) && (s.damageable_and_stackable() || !contained_sizes_fit(s, held, most))) return {};
+    return s;
+}
+
+// ItemStackTemplate.create: whether it makes a stack at all does not hang on what it is made of, and is known by now - a count
+// of nought says that it makes none.
+ItemStack created(const Recipes& t, u32 item, u32 count, u32 patch) {
+    if (LIKELY(!patch) || count == 0) return ItemStack(item, count);
+    if (UNLIKELY(&t != &recipes())) {  // (others than this thread's, whose patches nobody holds)
+        PatchId anew = 0;
+        if (nested_patch(t.patch(patch - 1), anew) != Verdict::kOk) std::abort();  // (as below)
+        return ItemStack(item, count, anew);
     }
-    return held[i];
+    const PatchId its = result_patch(t, patch);
+    patches().retain(its);
+    return ItemStack(item, count, its);
+}
+
+// The entries of a patch over those of another (PatchedDataComponentMap.applyPatch).
+void lay_over(PatchBuilder& onto, PatchId patch) {
+    const std::span<const u8> wire = patches().wire(patch);
+    for (const Patches::Entry& e : patches().entries(patch)) {
+        if (e.removed)
+            onto.remove(e.type);
+        else
+            onto.set(e.type, wire.subspan(e.off, e.len));
+    }
+}
+
+// ItemStackTemplate.apply(count, additionalPatch): "new ItemStack(this.item, count, additionalPatch)", over which the template
+// lays its own components, and which has to be a stack. What equals the item's own is no part of a patch
+// (PatchedDataComponentMap.fromPatch). `given`: the caller's, who keeps it.
+ItemStack applied(const Recipes& t, u32 item, u32 count, u32 patch, PatchId given) {
+    if (count > kMaxCount) return {};  // (more than a stack of anything may be: a transmute adds to its count)
+    if (LIKELY(!patch)) {
+        if (!given) return valid(ItemStack(item, count));
+        patches().retain(given);
+        return valid(ItemStack(item, count, sanitized(item, given)));
+    }
+    PatchBuilder both(given);
+    lay_over(both, result_patch(t, patch));
+    PatchId made = 0;
+    if (both.build(made) != Verdict::kOk) return {};
+    return valid(ItemStack(item, count, sanitized(item, made)));
 }
 
 // CraftingInput: the grid's cells inside the bounding box of what is in it.
@@ -105,7 +99,7 @@ struct Input {
     u32 size() const { return width * height; }
 };
 
-bool matches_shaped(const rc::Crafting& c, const Input& in) {
+bool matches_shaped(const Recipes& t, const rc::Crafting& c, const Input& in) {
     if (in.width != c.a || in.height != c.b) return false;
     u32 wanted = 0;
     for (u32 k = 0; k < in.size(); ++k) wanted += c.ing[k] != rc::kNoIngredient;
@@ -116,7 +110,7 @@ bool matches_shaped(const rc::Crafting& c, const Input& in) {
             for (u32 x = 0; x < c.a; ++x) {
                 const u32 ing = c.ing[(flip ? c.a - x - 1 : x) + y * c.a];
                 const ItemStack& s = *in.cell[x + y * c.a];
-                if (ing == rc::kNoIngredient ? !s.empty() : !accepts(ing, s.item())) return false;
+                if (ing == rc::kNoIngredient ? !s.empty() : s.empty() || !t.takes(ing, s.item())) return false;
             }
         }
         return true;
@@ -126,9 +120,9 @@ bool matches_shaped(const rc::Crafting& c, const Input& in) {
 
 // StackedItemContents.canCraft: every ingredient needs a cell of its own. A matching in a graph
 // of at most 9 x 9, by augmenting paths.
-bool matches_shapeless(const rc::Crafting& c, const Input& in) {
+bool matches_shapeless(const Recipes& t, const rc::Crafting& c, const Input& in) {
     if (in.count != c.a) return false;
-    if (in.size() == 1 && c.a == 1) return accepts(c.ing[0], in.cell[0]->item());
+    if (in.size() == 1 && c.a == 1) return t.takes(c.ing[0], in.cell[0]->item());
     u32 items[9], n = 0;
     for (u32 k = 0; k < in.size(); ++k)
         if (!in.cell[k]->empty()) items[n++] = in.cell[k]->item();
@@ -146,7 +140,7 @@ bool matches_shapeless(const rc::Crafting& c, const Input& in) {
         while (head < tail && free_cell < 0) {
             const i32 ing = queue[head++];
             for (u32 cell = 0; cell < n; ++cell) {
-                if (from_cell[cell] >= 0 || !accepts(c.ing[ing], items[cell])) continue;
+                if (from_cell[cell] >= 0 || !t.takes(c.ing[ing], items[cell])) continue;
                 from_cell[cell] = ing;
                 if (ing_of[cell] < 0) {
                     free_cell = static_cast<i32>(cell);
@@ -167,7 +161,7 @@ bool matches_shapeless(const rc::Crafting& c, const Input& in) {
 }
 
 // TransmuteRecipe.matches / assemble. `out` receives the result when it matches.
-bool transmute(const rc::Crafting& c, const Input& in, ItemStack* out) {
+bool transmute(const Recipes& t, const rc::Crafting& c, const Input& in, ItemStack& out) {
     const u32 lo = c.a, hi = c.b;
     if (in.count < lo + 1 || in.count > hi + 1) return false;
     const ItemStack* found = nullptr;
@@ -175,30 +169,27 @@ bool transmute(const rc::Crafting& c, const Input& in, ItemStack* out) {
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
         if (s.empty()) continue;
-        if (accepts(c.ing[0], s.item())) {
+        if (t.takes(c.ing[0], s.item())) {
             if (found) return false;
             found = &s;
-        } else if (accepts(c.ing[1], s.item())) {
+        } else if (t.takes(c.ing[1], s.item())) {
             if (++material > hi) return false;
         } else {
             return false;
         }
     }
     if (!found || material < lo || material > hi) return false;
-    // createWithOriginalComponents: the result's item (the input's own when the recipe names
-    // none) with the input's component patch.
+    // createWithOriginalComponents: the result's item (the input's own when the recipe names none) with the input's component
+    // patch, and what the recipe says of components over it.
     const auto make = [&](u32 extra) {
-        const u32 item = c.result ? c.result : found->item();
-        if (!found->has_patch()) return ItemStack(item, c.count + extra);
-        patches().retain(found->patch());
-        return ItemStack(item, c.count + extra, found->patch());
+        return applied(t, c.result ? c.result : found->item(), c.count + extra, c.patch, found->patch());
     };
     const u32 size = c.extra ? material + c.count : c.count;
     if (size == 1) {  // a recipe that would hand back what went in is no recipe
         const ItemStack same = make(0);
         if (same.empty() || same_item_same_components(*found, same)) return false;
     }
-    if (out) *out = make(c.extra ? material : 0);
+    out = make(c.extra ? material : 0);
     return true;
 }
 
@@ -209,13 +200,17 @@ static_assert(static_cast<u32>(Cooker::kSmelting) == rc::kSmelting && static_cas
               rc::kCookers == 4);
 
 Smelting cooking(Cooker type, u32 item) {
-    const u16 at = index().cook[static_cast<u32>(type)][item];
+    const u16 at = recipe_index().cook[static_cast<u32>(type)][item];
     if (!at) return {};
-    const rc::Cooking& s = rc::kCooking[at - 1];
-    return {s.result, s.count, s.ticks, s.experience, static_cast<u16>(at - 1)};
+    const rc::Cooking& s = recipes().cooking[at - 1];
+    return {s.result, s.patch, static_cast<u16>(at - 1), s.count, s.ticks, s.experience};
 }
+ItemStack cooked(const Smelting& by) { return created(recipes(), by.result, by.count, by.patch); }
 
-std::string_view cooking_name(u32 recipe) { return rc::kCookingNames[recipe]; }
+std::string_view cooking_name(u32 recipe) {
+    const Recipes& t = recipes();
+    return t.all[t.numbers[static_cast<u32>(RecipeTable::kCooking)][recipe]].id;
+}
 
 namespace {
 
@@ -226,36 +221,72 @@ bool listed(const unsigned short (&items)[N], u32 item) {
 
 }  // namespace
 
-bool brewing(const ItemStack& bottle, const ItemStack& reagent, Brewed& out) {
-    if (bottle.empty() || reagent.empty()) return false;
-    // PotionContents.STREAM_CODEC: an optional potion first.
-    const Patches::Found contents = effective(bottle, component::kPotionContents);
-    if (contents.state != Patches::State::kSet) return false;
-    proto::Reader r(contents.value);
-    if (r.u8v() == 0) return false;
-    const u32 potion = r.varint();
-    if (!r.ok) return false;
-    const auto key = [](const rc::Brewing& b) {
-        return static_cast<u64>(b.reagent) << 32 | static_cast<u64>(b.input) << 16 | b.input_potion;
+namespace {
+
+// The first brewing recipe that takes the two: BrewingRecipe.matches, PotionIngredient.test, PotionsPredicate.matches. Null:
+// none does.
+const rc::Brewing* brewing_recipe(const Recipes& t, const ItemStack& bottle, const ItemStack& reagent) {
+    if (bottle.empty() || reagent.empty()) return nullptr;
+    // PotionContents.STREAM_CODEC: an optional potion first. A bit of the 64 for it, 0 for none.
+    struct Contents {
+        bool there = false;
+        u64 potion = 0;
     };
-    const u64 want = static_cast<u64>(reagent.item()) << 32 | static_cast<u64>(bottle.item()) << 16 | potion;
-    const rc::Brewing* at = std::lower_bound(std::begin(rc::kBrewing), std::end(rc::kBrewing), want,
-                                             [&](const rc::Brewing& b, u64 k) { return key(b) < k; });
-    if (at == std::end(rc::kBrewing) || key(*at) != want) return false;
-    out = {at->output, at->output_potion};
+    const auto contents_of = [](const ItemStack& s) -> Contents {
+        const Patches::Found contents = effective(s, component::kPotionContents);
+        if (contents.state != Patches::State::kSet) return {};
+        proto::Reader r(contents.value);
+        if (r.u8v() == 0) return {true, 0};
+        const u32 potion = r.varint();
+        return {true, r.ok && potion < 64 ? 1ull << potion : 0};
+    };
+    const Contents of_input = contents_of(bottle);
+    Contents of_reagent;
+    bool looked = false;
+    for (const u16 row : recipe_index().brewing.rows(reagent.item())) {
+        const rc::Brewing& b = t.brewing[row];
+        if (!t.takes(b.input, bottle.item())) continue;
+        if ((b.asks & rc::kOfInput) && !of_input.there) continue;
+        if ((b.asks & rc::kInputPotion) && !(of_input.potion & b.input_potions)) continue;
+        if (b.asks & (rc::kOfReagent | rc::kReagentPotion)) {
+            if (!std::exchange(looked, true)) of_reagent = contents_of(reagent);
+            if (!of_reagent.there || ((b.asks & rc::kReagentPotion) && !(of_reagent.potion & b.reagent_potions))) continue;
+        }
+        const auto holds = [&](u16 test, const ItemStack& s) {
+            return LIKELY(!test) || t.tests[test - 1].holds(t.tests[test - 1].what.get(), s);
+        };
+        if (holds(b.input_test, bottle) && holds(b.reagent_test, reagent)) return &b;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+bool brews(const ItemStack& bottle, const ItemStack& reagent) { return brewing_recipe(recipes(), bottle, reagent) != nullptr; }
+
+bool brewing(const ItemStack& bottle, const ItemStack& reagent, ItemStack& out) {
+    const Recipes& t = recipes();
+    const rc::Brewing* const b = brewing_recipe(t, bottle, reagent);
+    if (!b) return false;
+    out = created(t, b->result, b->count, b->patch);
     return true;
 }
 
-bool brewing_reagent(const ItemStack& stack) { return !stack.empty() && listed(rc::kBrewingReagents, stack.item()); }
-
-bool potion_input(const ItemStack& stack) {
-    return !stack.empty() && (listed(rc::kBrewingInputs, stack.item()) || listed(rc::kPotionInputs, stack.item()));
+bool brewing_reagent(const ItemStack& stack) {
+    return !stack.empty() && RecipeIndex::has(recipe_index().brewing_reagents, stack.item());
 }
 
-float cooking_experience(std::string_view name) {
-    for (u32 i = 0; i < rc::kCookingCount; ++i)
-        if (name == rc::kCookingNames[i]) return rc::kCooking[i].experience;
-    return -1.0f;
+bool potion_input(const ItemStack& stack) {
+    return !stack.empty() &&
+           (RecipeIndex::has(recipe_index().brewing_inputs, stack.item()) || listed(rc::kPotionInputs, stack.item()));
+}
+
+bool cooking_experience(std::string_view name, float& out) {
+    const Recipes& t = recipes();
+    const u32 n = recipe_names(t).find(t, name);
+    if (n == kNoRecipe || t.all[n].table != proto::gen::recipe_book::kCooking) return false;
+    out = t.cooking[t.all[n].row].experience;
+    return true;
 }
 
 u32 fuel_ticks(const ItemStack& s, bool fast) {
@@ -296,7 +327,7 @@ ItemStack rebuilt(u32 item, u32 count, PatchBuilder& patch) {
 
 // ItemEnchantments: levels by enchantment (in a patch: the count, then (enchantment, level) by enchantment).
 struct Enchantments {
-    std::vector<u8> level = std::vector<u8>(reg::enchantment::count());
+    base::Few<u8, 128> level{reg::enchantment::count()};
     bool present = false;  // the stack has the component at all
     u32 size() const {
         return static_cast<u32>(std::count_if(std::begin(level), std::end(level), [](u8 l) { return l != 0; }));
@@ -416,28 +447,24 @@ bool has_component(const ItemStack& s, u32 type) {
 
 }  // namespace
 
-bool stonecut_accepts(const ItemStack& stack) { return stonecut_count(stack) != 0; }
+bool stonecut_accepts(const ItemStack& stack, const Recipes* of) { return stonecut_count(stack, of) != 0; }
 
-u32 stonecut_count(const ItemStack& stack) {
-    if (stack.empty()) return 0;
-    u32 n = 0;
-    for (const rc::Stonecutting& r : rc::kStonecutting) n += accepts(r.ingredient, stack.item());
-    return n;
+u32 stonecut_count(const ItemStack& stack, const Recipes* of) {
+    return stack.empty() ? 0 : static_cast<u32>(recipe_index(of ? *of : recipes()).stonecutting.rows(stack.item()).size());
 }
 
-u32 stonecut_recipe(const ItemStack& stack, u32 index) {
+u32 stonecut_recipe(const ItemStack& stack, u32 index, const Recipes* of) {
     if (stack.empty()) return kNoRecipe;
-    for (const rc::Stonecutting& r : rc::kStonecutting) {
-        if (!accepts(r.ingredient, stack.item())) continue;
-        if (index-- == 0) return static_cast<u32>(&r - rc::kStonecutting);
-    }
-    return kNoRecipe;
+    const std::span<const u16> rows = recipe_index(of ? *of : recipes()).stonecutting.rows(stack.item());
+    return index < rows.size() ? rows[index] : kNoRecipe;
 }
 
-ItemStack stonecut(const ItemStack& stack, u32 index) {
-    const u32 recipe = stonecut_recipe(stack, index);
+ItemStack stonecut(const ItemStack& stack, u32 index, const Recipes* of) {
+    const u32 recipe = stonecut_recipe(stack, index, of);
     if (recipe == kNoRecipe) return {};
-    return ItemStack(rc::kStonecutting[recipe].result, rc::kStonecutting[recipe].count);
+    const Recipes& t = of ? *of : recipes();
+    const rc::Stonecutting& r = t.stonecutting[recipe];
+    return created(t, r.result, r.count, r.patch);
 }
 
 bool is_banner(const ItemStack& stack) {
@@ -447,11 +474,12 @@ bool is_banner(const ItemStack& stack) {
 }
 
 bool is_loom_dye(const ItemStack& stack) {
-    return !stack.empty() && accepts(rc::kLoomDyes, stack.item()) && has_component(stack, component::kDye);
+    return !stack.empty() && own_takes(rc::kLoomDyes, stack.item()) && has_component(stack, component::kDye);
 }
 
 bool is_loom_pattern(const ItemStack& stack) {
-    return !stack.empty() && accepts(rc::kLoomPatterns, stack.item()) && has_component(stack, component::kProvidesBannerPatterns);
+    return !stack.empty() && own_takes(rc::kLoomPatterns, stack.item()) &&
+           has_component(stack, component::kProvidesBannerPatterns);
 }
 
 u32 loom_patterns(const ItemStack& pattern_item, u16 out[kMaxLoomPatterns]) {
@@ -533,23 +561,21 @@ u32 grind_experience(const ItemStack& stack) {
 }
 
 bool smithing_slot_takes(u32 slot, const ItemStack& stack) {
-    return !stack.empty() && accepts(rc::kSmithingSlots[slot], stack.item());
+    return !stack.empty() && RecipeIndex::has(recipe_index().smithing[slot], stack.item());
 }
 
 ItemStack smith(const ItemStack& tmpl, const ItemStack& base, const ItemStack& addition, u32* recipe) {
     if (recipe) *recipe = kNoRecipe;
     // Ingredient.testOptionalIngredient: an ingredient the recipe has none of wants its slot empty.
-    const auto takes = [](u16 ingredient, const ItemStack& s) {
-        return ingredient == rc::kNoIngredient ? s.empty() : !s.empty() && accepts(ingredient, s.item());
+    const Recipes& t = recipes();
+    const auto takes = [&](u16 ingredient, const ItemStack& s) {
+        return ingredient == rc::kNoIngredient ? s.empty() : !s.empty() && t.takes(ingredient, s.item());
     };
-    for (const rc::Smithing& r : rc::kSmithing) {
+    for (const rc::Smithing& r : t.smithing) {
         if (!takes(r.tmpl, tmpl) || !takes(r.base, base) || !takes(r.addition, addition)) continue;
-        if (recipe) *recipe = static_cast<u32>(&r - rc::kSmithing);
-        if (r.kind == rc::kSmithTransform) {  // TransmuteRecipe.createWithOriginalComponents: the base's patch on the result
-            if (!base.has_patch()) return ItemStack(r.result, r.count);
-            patches().retain(base.patch());
-            return ItemStack(r.result, r.count, base.patch());
-        }
+        if (recipe) *recipe = static_cast<u32>(&r - t.smithing.data());
+        if (r.kind == rc::kSmithTransform)  // TransmuteRecipe.createWithOriginalComponents: the base's patch on the result
+            return applied(t, r.result, r.count, r.patch, base.patch());
         // SmithingTrimRecipe.applyTrim: an ArmorTrim of what the addition provides and the recipe's pattern (both as
         // holders: id + 1) - unless that is the trim the base has.
         const Patches::Found material = effective(addition, component::kProvidesTrimMaterial);
@@ -570,7 +596,7 @@ ItemStack smith(const ItemStack& tmpl, const ItemStack& base, const ItemStack& a
     return {};
 }
 
-bool is_extendable_map(const ItemStack& stack) { return !stack.empty() && accepts(rc::kExtendableMaps, stack.item()); }
+bool is_extendable_map(const ItemStack& stack) { return !stack.empty() && own_takes(rc::kExtendableMaps, stack.item()); }
 
 // ---------------------------------------------------------------------------- the recipes that work out what they make
 // The CustomRecipes, DyeRecipe and ImbueRecipe: rows of kCrafting whose kind comes after kTransmute. Each is its
@@ -579,10 +605,30 @@ bool is_extendable_map(const ItemStack& stack) { return !stack.empty() && accept
 
 namespace {
 
-// Ingredient.test: an empty stack is no ingredient's.
-bool takes(u16 ingredient, const ItemStack& s) {
-    return ingredient != rc::kNoIngredient && !s.empty() && accepts(ingredient, s.item());
-}
+// A recipe among its tables and the grid it is held against, with what all of these ask.
+struct Work {
+    const Recipes& t;
+    const rc::Crafting& c;
+    const Input& in;
+    // Ingredient.test, of the recipe's n-th: an empty stack is no ingredient's.
+    bool takes(u32 n, const ItemStack& s) const {
+        return c.ing[n] != rc::kNoIngredient && !s.empty() && t.takes(c.ing[n], s.item());
+    }
+    // TransmuteRecipe.createWithOriginalComponents(result, input, extra); and result.apply(components), result.create()
+    ItemStack from(const ItemStack& input, u32 extra = 0) const {
+        return applied(t, c.result ? c.result : input.item(), c.count + extra, c.patch, input.patch());
+    }
+    ItemStack with(u32 type, const base::ByteBuf& value) const {
+        PatchBuilder patch;
+        patch.set(type, {value.data, value.len});
+        PatchId id = 0;
+        if (patch.build(id) != Verdict::kOk) return {};
+        ItemStack made = applied(t, c.result, c.count, c.patch, id);
+        if (id) patches().release(id);
+        return made;
+    }
+    ItemStack create() const { return created(t, c.result, c.count, c.patch); }
+};
 
 bool has(const ItemStack& s, u32 type) { return !s.empty() && has_component(s, type); }
 
@@ -601,17 +647,9 @@ u32 banner_color(u32 item) {
     return at != std::end(rc::kBannerColors) && at->item == item ? at->color : 16u;
 }
 
-// TransmuteRecipe.createWithOriginalComponents(template, input, extra): the template's item and count with the
-// input's patch (over the template's own components, which no recipe of these kinds has: mcgen checks). What equals
-// the item's own is no part of a patch (PatchedDataComponentMap.fromPatch).
-ItemStack with_components_of(u32 item, u32 count, const ItemStack& input) {
-    if (!input.has_patch()) return ItemStack(item, count);
-    patches().retain(input.patch());
-    return ItemStack(item, count, item == input.item() ? input.patch() : sanitized(item, input.patch()));
-}
-
 // ItemStack.set(type, value) - a value in its StreamCodec's form; none (nullptr): set(type, null), which takes it away.
 ItemStack with(const ItemStack& stack, u32 type, const base::ByteBuf* value) {
+    if (stack.empty()) return {};
     PatchBuilder patch(stack.patch());
     if (value)
         patch.set(type, {value->data, value->len});
@@ -669,46 +707,49 @@ ItemStack dyed(const ItemStack& made, const ItemStack& target, std::span<const u
 }
 
 // DyeRecipe: one target and dyes (that have a DYE); the target's colour mixed with the dyes'.
-bool dye(const rc::Crafting& c, const Input& in, ItemStack& out) {
+bool dye(const Work& w, ItemStack& out) {
+    const Input& in = w.in;
     if (in.count < 2) return false;
     const ItemStack* target = nullptr;
     u32 dyes[9], n = 0;
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
         if (s.empty()) continue;
-        if (takes(c.ing[0], s)) {
+        if (w.takes(0, s)) {
             if (target) return false;
             target = &s;
-        } else if (takes(c.ing[1], s) && has(s, component::kDye)) {
+        } else if (w.takes(1, s) && has(s, component::kDye)) {
             dyes[n++] = dye_color(s);
         } else {
             return false;
         }
     }
     if (!target || !n) return false;
-    const ItemStack made = with_components_of(c.result, c.count, *target);
+    const ItemStack made = w.from(*target);
     u8 colors[9];
     for (u32 i = 0; i < n; ++i) colors[i] = static_cast<u8>(dyes[i]);
-    out = dyed(made, *target, {colors, n});
+    out = made.empty() ? ItemStack() : dyed(made, *target, {colors, n});
     return true;
 }
 
 // ImbueRecipe: the source amid eight of the material, the grid full; the result holds what the source holds.
-bool imbue(const rc::Crafting& c, const Input& in, ItemStack& out) {
+bool imbue(const Work& w, ItemStack& out) {
+    const Input& in = w.in;
     if (in.width != 3 || in.height != 3 || in.count != 9) return false;
     for (u32 k = 0; k < 9; ++k)
-        if (!takes(k == 4 ? c.ing[0] : c.ing[1], *in.cell[k])) return false;
+        if (!w.takes(k == 4 ? 0 : 1, *in.cell[k])) return false;
     // result.create(), then set(POTION_CONTENTS, source.get(POTION_CONTENTS))
     const Patches::Found p = effective(*in.cell[4], component::kPotionContents);
     base::ByteBuf value;
     if (p.state == State::kSet) value.append(p.value.data(), p.value.size());
-    out = with(ItemStack(c.result, c.count), component::kPotionContents, p.state == State::kSet ? &value : nullptr);
+    out = with(w.create(), component::kPotionContents, p.state == State::kSet ? &value : nullptr);
     return true;
 }
 
 // BannerDuplicateRecipe: two banners of the recipe's, of one colour - one with patterns (six at the most), one with
 // none; the copy is of the first. (The first stays in the grid: remaining.)
-bool banner_copy(const rc::Crafting& c, const Input& in, ItemStack& out) {
+bool banner_copy(const Work& w, ItemStack& out) {
+    const Input& in = w.in;
     if (in.count != 2) return false;
     u32 color = 16;
     const ItemStack* source = nullptr;
@@ -717,7 +758,7 @@ bool banner_copy(const rc::Crafting& c, const Input& in, ItemStack& out) {
         const ItemStack& s = *in.cell[k];
         if (s.empty()) continue;
         const u32 col = banner_color(s.item());
-        if (!takes(c.ing[0], s) || col == 16) return false;
+        if (!w.takes(0, s) || col == 16) return false;
         if (color == 16)
             color = col;
         else if (color != col)
@@ -733,7 +774,7 @@ bool banner_copy(const rc::Crafting& c, const Input& in, ItemStack& out) {
         }
     }
     if (!source || !target) return false;
-    out = with_components_of(c.result, c.count, *source);
+    out = w.from(*source);
     return true;
 }
 
@@ -758,7 +799,9 @@ bool book_generation(std::span<const u8> v, usize& from, usize& to, u32& generat
 
 // BookCloningRecipe: a written book of a generation that may be copied, and books to copy it into: as many copies,
 // a generation further from the original (WrittenBookContent.craftCopy). (The original stays in the grid: remaining.)
-bool book_copy(const rc::Crafting& c, const Input& in, ItemStack& out) {
+bool book_copy(const Work& w, ItemStack& out) {
+    const Input& in = w.in;
+    const rc::Crafting& c = w.c;
     if (in.count < 2) return false;
     const ItemStack* source = nullptr;
     u32 copies = 0;
@@ -767,13 +810,13 @@ bool book_copy(const rc::Crafting& c, const Input& in, ItemStack& out) {
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
         if (s.empty()) continue;
-        if (takes(c.ing[0], s)) {
+        if (w.takes(0, s)) {
             const Patches::Found f = effective(s, component::kWrittenBookContent);
             if (f.state != State::kSet || !book_generation(f.value, from, to, generation) || generation < c.a || generation > c.b)
                 return false;
             if (source) return false;
             source = &s;
-        } else if (takes(c.ing[1], s)) {
+        } else if (w.takes(1, s)) {
             ++copies;
         } else {
             return false;
@@ -785,24 +828,25 @@ bool book_copy(const rc::Crafting& c, const Input& in, ItemStack& out) {
     value.append(f.value.data(), from);
     put_varint(value, generation + 1);
     value.append(f.value.data() + to, f.value.size() - to);
-    out = with(with_components_of(c.result, c.count + copies - 1, *source), component::kWrittenBookContent, &value);
+    out = with(w.from(*source, copies - 1), component::kWrittenBookContent, &value);
     return true;
 }
 
 // FireworkRocketRecipe: paper, one to three gunpowder, stars; a flight as long as the gunpowder, the stars' explosions.
-bool rocket(const rc::Crafting& c, const Input& in, ItemStack& out) {
+bool rocket(const Work& w, ItemStack& out) {
+    const Input& in = w.in;
     if (in.count < 2) return false;
     bool shell = false;
     u32 fuel = 0;
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
         if (s.empty()) continue;
-        if (takes(c.ing[0], s)) {
+        if (w.takes(0, s)) {
             if (shell) return false;
             shell = true;
-        } else if (takes(c.ing[1], s)) {
+        } else if (w.takes(1, s)) {
             if (++fuel > 3) return false;
-        } else if (!takes(c.ing[2], s)) {
+        } else if (!w.takes(2, s)) {
             return false;
         }
     }
@@ -813,9 +857,9 @@ bool rocket(const rc::Crafting& c, const Input& in, ItemStack& out) {
     base::ByteBuf list;
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
-        if (takes(c.ing[1], s)) {
+        if (w.takes(1, s)) {
             ++flight;
-        } else if (takes(c.ing[2], s)) {
+        } else if (w.takes(2, s)) {
             const Patches::Found f = effective(s, component::kFireworkExplosion);
             if (f.state != State::kSet) continue;
             list.append(f.value.data(), f.value.size());
@@ -826,33 +870,34 @@ bool rocket(const rc::Crafting& c, const Input& in, ItemStack& out) {
     put_varint(value, flight);
     put_varint(value, explosions);
     if (list.len) value.append(list.data, list.len);  // (an empty ByteBuf has no memory to copy from)
-    out = with(ItemStack(c.result, c.count), component::kFireworks, &value);
+    out = w.with(component::kFireworks, value);
     return true;
 }
 
 // FireworkStarRecipe: gunpowder and dyes, and one of a shape, a trail, a twinkle at the most. ing: the five shapes by
 // FireworkExplosion.Shape id, trail, twinkle, fuel, dye.
-bool star(const rc::Crafting& c, const Input& in, ItemStack& out) {
+bool star(const Work& w, ItemStack& out) {
+    const Input& in = w.in;
     if (in.count < 2) return false;
     const auto shape_of = [&](const ItemStack& s) {
         for (u32 i = 0; i < 5; ++i)
-            if (takes(c.ing[i], s)) return static_cast<i32>(i);  // (mcgen: no item is of two shapes)
+            if (w.takes(i, s)) return static_cast<i32>(i);  // (mcgen: no item is of two shapes)
         return -1;
     };
     bool fuel = false, dyed = false, shaped = false, trail = false, twinkle = false;
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
         if (s.empty()) continue;
-        if (takes(c.ing[6], s)) {
+        if (w.takes(6, s)) {
             if (twinkle) return false;
             twinkle = true;
-        } else if (takes(c.ing[5], s)) {
+        } else if (w.takes(5, s)) {
             if (trail) return false;
             trail = true;
-        } else if (takes(c.ing[7], s)) {
+        } else if (w.takes(7, s)) {
             if (fuel) return false;
             fuel = true;
-        } else if (takes(c.ing[8], s) && has(s, component::kDye)) {
+        } else if (w.takes(8, s) && has(s, component::kDye)) {
             dyed = true;
         } else if (shape_of(s) >= 0) {
             if (shaped) return false;
@@ -869,7 +914,7 @@ bool star(const rc::Crafting& c, const Input& in, ItemStack& out) {
         if (s.empty()) continue;
         if (const i32 found = shape_of(s); found >= 0)
             shape = static_cast<u32>(found);
-        else if (!takes(c.ing[6], s) && !takes(c.ing[5], s) && takes(c.ing[8], s))
+        else if (!w.takes(6, s) && !w.takes(5, s) && w.takes(8, s))
             colors[n++] = rc::kDyeFirework[dye_color(s)];
     }
     // FireworkExplosion.STREAM_CODEC: shape, colours, fade colours, trail, twinkle
@@ -880,20 +925,21 @@ bool star(const rc::Crafting& c, const Input& in, ItemStack& out) {
     put_varint(value, 0);
     u8 flags[2] = {trail, twinkle};
     value.append(flags, 2);
-    out = with(ItemStack(c.result, c.count), component::kFireworkExplosion, &value);
+    out = with(w.create(), component::kFireworkExplosion, &value);
     return true;
 }
 
 // FireworkStarFadeRecipe: a star and dyes; the star's explosion fades to the dyes' colours.
-bool star_fade(const rc::Crafting& c, const Input& in, ItemStack& out) {
+bool star_fade(const Work& w, ItemStack& out) {
+    const Input& in = w.in;
     if (in.count < 2) return false;
     bool dyed = false, target = false;
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
         if (s.empty()) continue;
-        if (takes(c.ing[1], s) && has(s, component::kDye)) {
+        if (w.takes(1, s) && has(s, component::kDye)) {
             dyed = true;
-        } else if (takes(c.ing[0], s)) {
+        } else if (w.takes(0, s)) {
             if (target) return false;
             target = true;
         } else {
@@ -905,12 +951,15 @@ bool star_fade(const rc::Crafting& c, const Input& in, ItemStack& out) {
     const ItemStack* star = nullptr;
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
-        if (takes(c.ing[1], s))
+        if (w.takes(1, s))
             colors[n++] = rc::kDyeFirework[dye_color(s)];
-        else if (takes(c.ing[0], s))
+        else if (w.takes(0, s))
             star = &s;
     }
-    const ItemStack made = with_components_of(c.result, c.count, *star);
+    // (assemble asks of a dye less than what matched did: of a pack, one item may be the star there and a dye here)
+    if (!star) return out = {}, true;
+    const ItemStack made = w.from(*star);
+    if (made.empty()) return out = {}, true;
     // update(FIREWORK_EXPLOSION, FireworkExplosion.DEFAULT, colours, withFadeColors): its shape, colours, trail and
     // twinkle - a small ball of none of them where it has none - with these fade colours
     static constexpr u8 kDefault[5] = {0, 0, 0, 0, 0};
@@ -932,8 +981,9 @@ bool star_fade(const rc::Crafting& c, const Input& in, ItemStack& out) {
 
 // MapExtendingRecipe: a map amid eight paper, of a map the server has data of that is not as large as a map gets; the
 // same map, marked to be made larger when it is taken (MapItem.onCraftedPostProcess).
-bool map_extend(const rc::Crafting& c, const Input& in, const CraftWorld* world, ItemStack& out) {
-    if (!matches_shaped(c, in)) return false;
+bool map_extend(const Work& w, const CraftWorld* world, ItemStack& out) {
+    const Input& in = w.in;
+    if (!matches_shaped(w.t, w.c, in)) return false;
     // findFilledMap: the first stack, in the grid's order, that has a MAP_ID
     const ItemStack* map = nullptr;
     for (u32 k = 0; k < in.size() && !map; ++k)
@@ -942,7 +992,7 @@ bool map_extend(const rc::Crafting& c, const Input& in, const CraftWorld* world,
     bool locked = false;
     if (!map || !world || !world->map_facts || !world->map_facts(world->game, *map, scale, locked) || scale >= 4) return false;
     static constexpr u8 kScale[1] = {1};  // MapPostProcessing.SCALE
-    out = with(with_components_of(c.result ? c.result : map->item(), c.count, *map), component::kMapPostProcessing, kScale);
+    out = with(w.from(*map), component::kMapPostProcessing, kScale);
     return true;
 }
 
@@ -983,16 +1033,17 @@ bool repair(const Input& in, ItemStack& out) {
 }
 
 // ShieldDecorationRecipe: a banner and a shield without patterns; the shield with the banner's patterns and colour.
-bool shield(const rc::Crafting& c, const Input& in, ItemStack& out) {
+bool shield(const Work& w, ItemStack& out) {
+    const Input& in = w.in;
     if (in.count != 2) return false;
     const ItemStack *banner = nullptr, *target = nullptr;
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
         if (s.empty()) continue;
-        if (takes(c.ing[0], s) && banner_color(s.item()) < 16) {
+        if (w.takes(0, s) && banner_color(s.item()) < 16) {
             if (banner) return false;
             banner = &s;
-        } else if (takes(c.ing[1], s)) {
+        } else if (w.takes(1, s)) {
             if (target || banner_layers(s) != 0) return false;
             target = &s;
         } else {
@@ -1004,19 +1055,19 @@ bool shield(const rc::Crafting& c, const Input& in, ItemStack& out) {
     base::ByteBuf layers, color;
     if (patterns.state == State::kSet) layers.append(patterns.value.data(), patterns.value.size());
     put_varint(color, banner_color(banner->item()));
-    const ItemStack made = with(with_components_of(c.result, c.count, *target), component::kBannerPatterns,
-                                patterns.state == State::kSet ? &layers : nullptr);
+    const ItemStack made = with(w.from(*target), component::kBannerPatterns, patterns.state == State::kSet ? &layers : nullptr);
     out = with(made, component::kBaseColor, &color);
     return true;
 }
 
 // DecoratedPotRecipe: four in a diamond, the grid three by three; each is the side of the pot it lies towards - as a
 // template of one, with its components.
-bool pot(const rc::Crafting& c, const Input& in, ItemStack& out) {
+bool pot(const Work& w, ItemStack& out) {
+    const Input& in = w.in;
     if (in.width != 3 || in.height != 3 || in.count != 4) return false;
     static constexpr u8 kSide[4] = {1, 3, 5, 7};  // back (1, 0), left (0, 1), right (2, 1), front (1, 2)
     for (u32 i = 0; i < 4; ++i)
-        if (!takes(c.ing[i], *in.cell[kSide[i]])) return false;
+        if (!w.takes(i, *in.cell[kSide[i]])) return false;
     // PotDecorations.STREAM_CODEC: four optional ItemStackTemplates - item, count, DataComponentPatch.STREAM_CODEC
     base::ByteBuf value;
     for (const u8 side : kSide) {
@@ -1032,23 +1083,23 @@ bool pot(const rc::Crafting& c, const Input& in, ItemStack& out) {
             value.append(kNoPatch, 2);
         }
     }
-    out = with(ItemStack(c.result, c.count), component::kPotDecorations, &value);
+    out = w.with(component::kPotDecorations, value);
     return true;
 }
 
-bool special(const rc::Crafting& c, const Input& in, const CraftWorld* world, ItemStack& out) {
-    switch (c.kind) {
-        case rc::kDye: return dye(c, in, out);
-        case rc::kImbue: return imbue(c, in, out);
-        case rc::kBannerDuplicate: return banner_copy(c, in, out);
-        case rc::kBookCloning: return book_copy(c, in, out);
-        case rc::kFireworkRocket: return rocket(c, in, out);
-        case rc::kFireworkStar: return star(c, in, out);
-        case rc::kFireworkStarFade: return star_fade(c, in, out);
-        case rc::kMapExtending: return map_extend(c, in, world, out);
-        case rc::kRepairItem: return repair(in, out);
-        case rc::kShieldDecoration: return shield(c, in, out);
-        case rc::kDecoratedPot: return pot(c, in, out);
+bool special(const Work& w, const CraftWorld* world, ItemStack& out) {
+    switch (w.c.kind) {
+        case rc::kDye: return dye(w, out);
+        case rc::kImbue: return imbue(w, out);
+        case rc::kBannerDuplicate: return banner_copy(w, out);
+        case rc::kBookCloning: return book_copy(w, out);
+        case rc::kFireworkRocket: return rocket(w, out);
+        case rc::kFireworkStar: return star(w, out);
+        case rc::kFireworkStarFade: return star_fade(w, out);
+        case rc::kMapExtending: return map_extend(w, world, out);
+        case rc::kRepairItem: return repair(w.in, out);
+        case rc::kShieldDecoration: return shield(w, out);
+        case rc::kDecoratedPot: return pot(w, out);
         default: return false;
     }
 }
@@ -1073,26 +1124,20 @@ bool input_of(const ItemStack* grid, u32 width, u32 height, Input& in) {
     return true;
 }
 
-// Recipe.matches and assemble of one recipe: false, or what it makes of the grid.
-bool make(u32 r, const Input& in, const CraftWorld* world, ItemStack& out) {
-    const rc::Crafting& c = rc::kCrafting[r];
+// Recipe.matches and assemble of one recipe: false, or what it makes of the grid - which may be nothing.
+bool make(const Recipes& t, u32 r, const Input& in, const CraftWorld* world, ItemStack& out) {
+    const rc::Crafting& c = t.crafting[r];
     switch (c.kind) {
         case rc::kShaped:
-            if (!matches_shaped(c, in)) return false;
+            if (!matches_shaped(t, c, in)) return false;
             break;
         case rc::kShapeless:
-            if (!matches_shapeless(c, in)) return false;
+            if (!matches_shapeless(t, c, in)) return false;
             break;
-        case rc::kTransmute: return transmute(c, in, &out);
-        default: return special(c, in, world, out);
+        case rc::kTransmute: return transmute(t, c, in, out);
+        default: return special({t, c, in}, world, out);
     }
-    if (!c.patch) {
-        out = ItemStack(c.result, c.count);
-        return true;
-    }
-    const PatchId patch = result_patch(c.patch - 1);
-    patches().retain(patch);
-    out = ItemStack(c.result, c.count, patch);
+    out = created(t, c.result, c.count, c.patch);
     return true;
 }
 
@@ -1107,23 +1152,24 @@ ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* 
     Input in;
     if (!input_of(grid, width, height, in)) return {};  // RecipeMap.getRecipesFor: an empty input matches nothing
     ItemStack out;
-    if (UNLIKELY(hint < rc::kCraftingCount) && make(hint, in, world, out)) {
+    const Recipes& t = recipes();
+    if (UNLIKELY(hint < t.crafting.size()) && make(t, hint, in, world, out)) {
         if (recipe) *recipe = hint;
         return out;
     }
     // Any recipe that matches names every item of the grid (or, as repair_item, all items): walk the shortest list.
-    const ItemStack* fewest = nullptr;
-    const Index& idx = index();
-    u32 fewest_n = ~0u;
+    const RecipeIndex::ByItem& named = recipe_index().crafting;
+    std::span<const u16> fewest;
+    bool first = true;
     for (u32 k = 0; k < in.size(); ++k) {
         const ItemStack& s = *in.cell[k];
         if (s.empty()) continue;
-        const u32 n = idx.first[s.item() + 1] - idx.first[s.item()];
-        if (n < fewest_n) fewest_n = n, fewest = &s;
+        if (const std::span<const u16> rows = named.rows(s.item()); std::exchange(first, false) || rows.size() < fewest.size())
+            fewest = rows;
     }
-    for (u32 k = idx.first[fewest->item()]; k < idx.first[fewest->item() + 1]; ++k) {
-        if (!make(idx.recipes[k], in, world, out)) continue;
-        if (recipe) *recipe = idx.recipes[k];
+    for (const u16 row : fewest) {
+        if (!make(t, row, in, world, out)) continue;
+        if (recipe) *recipe = row;
         return out;
     }
     return {};
@@ -1132,24 +1178,28 @@ ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* 
 bool crafts(u32 recipe, const ItemStack* grid, u32 width, u32 height, const CraftWorld* world) {
     Input in;
     ItemStack out;
-    return recipe < rc::kCraftingCount && input_of(grid, width, height, in) && make(recipe, in, world, out);
+    const Recipes& t = recipes();
+    return recipe < t.crafting.size() && input_of(grid, width, height, in) && make(t, recipe, in, world, out);
 }
 
 // PlacementInfo.create (of a list: an ingredient a slot) and createFromOptionals (a slot may be without one), of what each
 // class's createPlacementInfo hands them.
 Placement placement_of(RecipeTable table, u32 row) {
+    const Recipes& t = recipes();
     Placement p;
+    bool impossible = false;  // "if (ingredient.isEmpty()) return NOT_PLACEABLE": a tag may hold nothing
     const auto slot = [&](u16 ingredient) {
         if (ingredient == rc::kNoIngredient) {
             p.slots[p.slot_count++] = Placement::kEmptySlot;
             return;
         }
+        impossible |= t.items_of(ingredient).empty();
         p.slots[p.slot_count++] = static_cast<i8>(p.count);
         p.ingredients[p.count++] = ingredient;
     };
     switch (table) {
         case RecipeTable::kCrafting: {
-            const rc::Crafting& c = rc::kCrafting[row];
+            const rc::Crafting& c = t.crafting[row];
             switch (c.kind) {
                 case rc::kShaped:
                     p.width = c.a, p.height = c.b;
@@ -1173,23 +1223,23 @@ Placement placement_of(RecipeTable table, u32 row) {
             }
             break;
         }
-        case RecipeTable::kCooking: slot(rc::kCooking[row].ingredient); break;
-        case RecipeTable::kStonecutting: slot(rc::kStonecutting[row].ingredient); break;
+        case RecipeTable::kCooking: slot(t.cooking[row].ingredient); break;
+        case RecipeTable::kStonecutting: slot(t.stonecutting[row].ingredient); break;
         case RecipeTable::kSmithing:
-            for (const u16 ingredient : {rc::kSmithing[row].tmpl, rc::kSmithing[row].base, rc::kSmithing[row].addition})
-                slot(ingredient);
+            for (const u16 ingredient : {t.smithing[row].tmpl, t.smithing[row].base, t.smithing[row].addition}) slot(ingredient);
             break;
     }
-    return p;
+    return impossible ? Placement{} : p;
 }
 
 void remaining(const ItemStack* grid, u32 width, u32 height, u32 recipe, ItemStack* out) {
     const u32 n = width * height;
-    if (recipe >= rc::kCraftingCount) {  // ResultSlot.copyAllInputItems
+    const Recipes& t = recipes();
+    if (recipe >= t.crafting.size()) {  // ResultSlot.copyAllInputItems
         std::copy_n(grid, n, out);
         return;
     }
-    const u8 kind = rc::kCrafting[recipe].kind;
+    const u8 kind = t.crafting[recipe].kind;
     std::fill_n(out, n, ItemStack());
     for (u32 k = 0; k < n; ++k) {
         const ItemStack& s = grid[k];

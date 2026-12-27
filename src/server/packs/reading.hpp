@@ -18,6 +18,7 @@
 // likes it asks files.may() (server/packs/allowance.hpp).
 #pragma once
 
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -90,11 +91,22 @@ struct Reading {
     Problems& problems;
     const Compilation& lines;
     const Library* last = nullptr;              // what a reload comes after: a part that says what it said is handed on as it is
-    const proto::Tags* changed_tags = nullptr;  // null: they are the jar's
+    const proto::Tags* changed_tags = nullptr;  // null: they are the jar's (tags_as_they_are). While this is read they are the
+                                                // thread's as well: whoever is asked by a name here goes by them (read_kinds)
     bool whole = false;  // read what the jar has though no pack touches it: the oracle (tests/unit/packs/oracle.hpp)
 
     bool wants(std::string_view folder) const { return whole || files.touched(folder); }
     const proto::Tags& tags() const { return changed_tags ? *changed_tags : proto::Tags::of_the_jar(); }  // of every registry
+
+    // **The rows a reader begins with**, by the numbers of the registry that has this folder: of the jar's entries the program's
+    // own, for constants name them and a filter may have taken one - whose row stays -, and behind them for each that packs add
+    // `none`, what one is that does nothing: so is one whose file is wrong, which has its number all the same.
+    template <class T>
+    std::vector<T> rows(std::string_view folder, std::span<const T> of_the_jar, const T& none = {}) const {
+        std::vector<T> out(of_the_jar.begin(), of_the_jar.end());
+        out.resize(numbers.of(folder).count(), none);
+        return out;
+    }
 
     // fn(element, why) for each entry of a registry, in vanilla's order. What it says is false is a problem, `why` it: it is
     // entered (Problems::wrong), and the next one comes. So is a file that cannot be had, is no JSON, or lies too deep.
@@ -121,6 +133,11 @@ struct Reading {
     };
     bool read(const Resources::Resource& file, Buffers& buffers, std::string& why) const;
 };
+
+// The tags of every registry as they are with the entries this run has of each: without those of the jar's that name one which a
+// filter has taken ("Couldn't load tag {} as it is missing following references": TagLoader.build), and in the others without
+// one whose file is wrong. Null: they are the jar's, all of them.
+std::shared_ptr<const proto::Tags> tags_as_they_are();
 
 }  // namespace packs
 }  // namespace server

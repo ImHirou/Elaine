@@ -30,6 +30,7 @@
 #include "entity/store.hpp"
 #include "entity/tracker.hpp"
 #include "item/combat.hpp"
+#include "item/equippable.hpp"
 #include "item/food.hpp"
 #include "net/reactor.hpp"
 #include "phys/physics.hpp"
@@ -115,6 +116,7 @@ struct Bases;
 }  // namespace pickup
 struct KeptLine;  // (server/commands/kept_lines.hpp)
 struct LineSelector;
+struct ProfilingState;  // server/commands/perf.hpp
 
 // StringUtil.isAllowedChatCharacter for every character of a line: no control characters, no
 // section sign (server/chat.cpp).
@@ -194,6 +196,7 @@ inline bool in_search(double x, double y, double z, const world::Aabb& box) {
 
 // What a feature of world generation is placed with in the live world (server/blocks/trees.cpp).
 struct LiveFeatures;
+struct TestRun;    // (server/tests/runner.hpp)
 struct LiveWork;   // (server/live_features.hpp)
 struct LiveNotes;  // ...
 struct LiveFeaturesFree {
@@ -249,6 +252,8 @@ class Game {
     struct Shown;       // what a command puts on a client's screen (server/commands/shown.hpp)
     struct Land;        // the commands that change or hold the land (server/commands/land.hpp)
     struct Structures;  // a structure template in the live world (server/structures.hpp)
+    struct Testing;     // /test (server/commands/test.hpp)
+    struct TestRunner;  // what runs tests (server/tests/runner.hpp)
     struct TestBlocks;  // a test instance block, and the room its test has (server/tests/instance.hpp)
     struct Locator;     // the locator bar, and /waypoint (server/locator.hpp)
     struct Run;         // the lines it has read, and the run of commands that is under way (server/commands/run.hpp)
@@ -256,6 +261,7 @@ class Game {
     std::unique_ptr<Run> run_;
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     struct Packs;       // the data packs, what runs by itself of them, /datapack, /reload, /schedule (server/packs/packs.hpp)
+    struct Profiling;   // `/perf`, `/debug start`, and what the loop is timed by for them (server/commands/perf.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -512,13 +518,17 @@ class Game {
             float damage = 0;
             u8 at = 0;
         } spin;
-        // ItemCooldowns: the items it may not use yet, and for how many more of its own counts of them (a group is its
-        // item here). What is left and not a tick to end at: the count comes at the end of the player's tick, so what
-        // it finishes within one is counted a first time in the same.
+        // ItemCooldowns: the groups of items it may not use yet (item::cooldown_group: an item, or a name), and for how many more
+        // of its own counts of them. What is left and not a tick to end at: the count comes at the end of the player's tick, so
+        // what it finishes within one is counted a first time in the same.
         struct Cooldown {
             u16 item;
-            u32 left;
+            i32 left;           // none of one that is over with the next count, and keeps nothing from being used
+            std::string group;  // ...its name, where it is no item's
         };
+        // A stack says what its group is called and how long that waits, up to three years: whoever makes them up has so many,
+        // and one more ends the one that is over soonest.
+        static constexpr usize kMostCooldowns = 64;
         std::vector<Cooldown> cooldowns;
         // Player.fishing: the hook it has out (Game::hook_of), 0 for none. One of another dimension, and one that left with its
         // chunk, are nobody here, and it has them out all the same (Game::let_go_of_hook).
@@ -1185,8 +1195,13 @@ class Game {
     Menu::Ctx menu_ctx(u32 pi) {
         const Player& p = players_[pi];
         menu_world_.player = pi;
-        return {p.instabuild(), effects_,     containers(p),
-                p.xp.level,     &menu_world_, p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u};
+        return {p.instabuild(),
+                effects_,
+                containers(p),
+                p.xp.level,
+                &menu_world_,
+                p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u,
+                &p.records.recipes.client_of()};
     }
     // Something changed, or may have, in a player's inventory.
     void touch_inventory(u32 pi) { dirty_[pi] |= kMenuDirty | kEquipDirty; }
@@ -1452,7 +1467,7 @@ class Game {
     void fly_into_wall(u32 pi, float damage);
     // ---- a trident (server/entities/tridents.cpp): held up, thrown - or whoever holds it flies -, stuck, come back.
     Used use_trident(u32 pi, const ItemStack& held, u32 hand);
-    void release_trident(u32 pi, u32 hand, i32 held_for);
+    bool release_trident(u32 pi, u32 hand, i32 held_for);
     void tick_trident(u32 slot, u32 row);
     bool trident_hit_entity(u32 slot, entity::Handle target, const double at[3]);  // as shot_hit_entity
     void trident_hit_block(u32 slot, const world::ClipHit& hit);                   // EnchantmentHelper.onHitBlock: channeling
@@ -1580,7 +1595,7 @@ class Game {
     static constexpr i32 kWeaponUse = 72000;                   // BowItem.getUseDuration, CrossbowItem.getUseDuration
     i32 find_arrows(u32 pi, const ItemStack& weapon) const;
     void release_using(u32 pi);
-    void release_bow(u32 pi, u32 hand, i32 held_for);
+    bool release_bow(u32 pi, u32 hand, i32 held_for);
     ItemStack ammo_at(u32 pi, i32 at) const;
     static i32 drawn_at_once(const ItemStack& weapon, const ItemStack& ammo);
     u32 draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const;
@@ -1713,6 +1728,7 @@ class Game {
     // (`told`, of this and of what removes an orb, a shot, a cloud, a spawner of items: the scoreboard knows that it is no more
     // (Scores::gone) - or it is not gone for good, and is to know nothing.)
     void remove_item(u32 slot, bool told = false);
+    void set_lying(u32 slot, ItemStack stack);  // ItemEntity.setItem: another stack lies there, whatever burns it or not
     void tick_item(u32 slot, u32 row);
     void rest_item(u32 slot);
     void freeze_item(u32 slot);
@@ -1847,7 +1863,9 @@ class Game {
     // all there are. A volume over kNearVolume carries further than that list goes: of one it is play_sound.
     void play_sound_near(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
     static constexpr float kNearVolume = 2.0f;  // (SoundEvent.getRange: heard thirty-two blocks off)
-    void sound_to(const u32* rows, u32 n, proto::cb::Sound sound, u32 but);
+    void sound_to(const u32* rows, u32 n, const proto::cb::Sound& sound, u32 but);
+    template <class Packet>
+    void tell_sound(const u32* rows, u32 n, Packet sound, double range, u32 but);  // (block_entities.cpp's alone)
     i32 fire_of(u32 row) const;
     void stop_ticking(u32 slot);
     void tick_entities();
@@ -2227,6 +2245,9 @@ class Game {
     bool bright_outside() const;
     bool dark_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && !bright_outside(); }  // isDarkOutside
     bool monsters_burn() const;
+    // Whether the timelines `day` and `moon` run here: by the dimension's type, or because a test's environment says so.
+    bool day_runs() const;
+    bool moon_runs() const;
     float moon_brightness() const;
     float effective_difficulty(proto::BlockPos pos) const;
     float special_multiplier(proto::BlockPos pos) const;
@@ -3563,8 +3584,15 @@ class Game {
     // ServerPlayer.awardRecipes, resetRecipes: how many of them were new, were known (server/records/recipe_book.cpp).
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
+    void tell_learnt(u32 pi, std::span<const RecipeNumber> learnt);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
     BookFrames book_frames_;        // what several players are told of their books, made once
+    // The library has other recipes than `was`: whatever this game has of their numbers - its players' books, what made the
+    // result that lies in a menu - goes along, and what is told of them is made anew. ...and of one who comes from a game that
+    // had them.
+    void follow_recipes(const std::shared_ptr<const item::Recipes>& was);
+    void follow_recipes(Player& p);
+    void frame_recipes();  // recipes_frame_
     // Whatever makes something by a recipe asks may_make before and says recipe_used behind (RecipeCraftingHolder); a menu does
     // by way of its MenuWorld, and of Effect::kRecipeUsed.
     bool may_make(u32 pi, RecipeNumber recipe) const;
@@ -3677,9 +3705,15 @@ class Game {
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
-    void add_cooldown(u32 pi, u32 item, u32 ticks);
-    bool use_consumable(u32 pi, const ItemStack& held, u32 hand);
-    void start_using(u32 pi, u32 hand, u32 ticks);
+    void add_cooldown(u32 pi, const ItemStack& stack, i32 ticks);
+    void end_cooldown(u32 pi, usize at);
+    // Consumable.startConsuming, by who may eat it: begun on - or, of what takes no time, had: which is paid for as so many times
+    // the bytes of its components, for there is no end to how often it is done in a tick.
+    static constexpr u64 kHadAtOnce = 16;
+    Used use_consumable(u32 pi, const ItemStack& held, u32 hand);
+    void consume_it(u32 pi, const item::Edible& e, const ItemStack& used, u32 hand);  // Consumable.onConsume
+    void after_use(u32 pi, const ItemStack& before, u32 hand);  // ItemStack.applyAfterUseComponentSideEffects
+    void start_using(u32 pi, u32 hand, i32 ticks);
     void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
@@ -3687,13 +3721,12 @@ class Game {
     void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
-    void finish_using(u32 pi, const item::Edible& e);
     void complete_using(u32 pi);
-    void teleport_randomly(u32 pi, float diameter);
+    void teleport_randomly(u32 pi, float diameter, bool trail);
     // ItemStack.finishUsingItem(level, this), of what a mob has in a slot: eaten or drunk, and what is left of it in its place.
     void mob_consumes(u32 slot, u32 equip_slot);
     void mob_consumed(u32 slot, const ItemStack& used);  // Consumable.onConsume, of a mob
-    bool mob_teleports_randomly(u32 slot, float diameter);
+    bool mob_teleports_randomly(u32 slot, float diameter, bool trail);
     bool lands_at(double& x, double& y, double& z, float width, float height);
     void teleport_trail(u32 type, proto::BlockPos origin, proto::BlockPos target);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
@@ -3952,7 +3985,7 @@ class Game {
     void tell_post_effects();
     bool post_effects_changed_ = false;
     void set_absorption(u32 row, float absorption);
-    void consume_effects(u32 row, std::span<const proto::gen::food::Consumed> effects);
+    void consume_effects(u32 row, item::ConsumeEffects effects);
     void drink_potion(u32 pi, const ItemStack& stack);
     bool death_protection(u32 row, const DamageSource& source);
     void on_mob_hurt(u32 row);
@@ -4124,27 +4157,35 @@ class Game {
         struct Asked {
             void (*work)(Game&, T&);
             T* what;
-            LootWork* pays;  // (what is asked over there is asked by the line that is run here, out of its purse: Tables::Line)
-        } asked{work, &what, loot_work_};
-        return call_there(
+            LootWork* pays;  // (what is asked over there is asked by the line that is run here, and paid by it: Run::Purse)
+            std::vector<Begun> begun;
+        } asked{work, &what, loot_work_, {}};
+        const bool done = call_there(
             dimension,
             [](void* there, void* at) {
-                const Asked& a = *static_cast<const Asked*>(at);
-                const ForAnother doing(*static_cast<Game*>(there), a.pays);
+                Asked& a = *static_cast<Asked*>(at);
+                const ForAnother doing(*static_cast<Game*>(there), a.pays, a.begun);
                 a.work(*static_cast<Game*>(there), *a.what);
             },
             &asked);
+        if (UNLIKELY(!asked.begun.empty())) begin_here(std::move(asked.begun));
+        return done;
     }
     bool call_there(u32 dimension, FloorEnd::Work work, void* what);
-    // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of.
+    // The functions and lines that another game has begun while it did something for this one: a part of the run that is under
+    // way here (Commands.executeCommandInContext), or, where none is, run now.
+    void begin_here(std::vector<Begun>&& begun);
+    // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of, and no part
+    // of a run of its own, which may be waiting in the middle.
     struct ForAnother {
-        ForAnother(Game& g, LootWork* pays);
+        ForAnother(Game& g, LootWork* pays, std::vector<Begun>& begun);
         ~ForAnother();
         Game& g_;
         const u32 acting_;
         const entity::Handle pays_;
         const void* const waited_;  // Tables::carrying_out
         LootWork* const work_;
+        std::vector<Begun>* const begun_;  // Run::begun
     };
 
     // ---- a line, and what of it is another dimension's (server/commands/errands.cpp; server/commands/errand.hpp says how)
@@ -4201,6 +4242,11 @@ class Game {
     void say_too_late();  // ...and what comes when that has been: a line is not done, and an answer is said
     void not_done(const cmd::Source& source, std::string_view line);
     std::shared_ptr<void> assorted_;  // Assorted::Waits; null: no line waits for chunks or a profile
+    // Null: nothing is recorded, or nothing that this game has a part in. (By a shared_ptr, which wants to know what it is where
+    // one is made, and nowhere else.)
+    std::shared_ptr<ProfilingState> profiling_;
+    u32 profiling_word_ = 0;  // Recorder::word, as it was last looked at
+    u32 profiling_out_ = 0;   // archives that a worker is writing
     // ---- who runs a line, and who is told (cmd::Source)
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
@@ -4259,6 +4305,10 @@ class Game {
     void command_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
                       const text::Text* target);
     void to_its_ear(const cmd::Source& source, const text::Text& message);
+    // The source a line keeps that is answered when this has long returned: whoever puts one by keeps this. It is the same one,
+    // unless a trace hears it (`/debug function`), which is over by then: who asked for that is told. `at_once`: vanilla has the
+    // answer before the command returns, so the trace says that here it has not.
+    cmd::Source for_later(const cmd::Source& source, bool at_once);
     // ---- /locate (server/commands/locate.cpp): a search for a structure is a worker's, and answered when it is back.
     struct Locating;
     struct LocatingList {
@@ -4270,7 +4320,7 @@ class Game {
     };
     i32 locate_structure(cmd::Invocation& in, std::string_view id, bool tag);
     i32 locate_poi(cmd::Invocation& in, std::string_view id, bool tag, u32 types);
-    i32 locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const u64 (&wanted)[2]);
+    i32 locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const std::vector<u64>& wanted);
     void send_locating();
     i32 answer_locating(const Locating& l);
     void stop_locating();
@@ -4663,7 +4713,7 @@ class Game {
     Used use_brush(u32 pi, u32 hand);
     void brush_tick(u32 pi, u32 hand, i32 remaining);
     // ---- bundles (server/items/bundles.cpp; in a menu: Menu::bundle_click)
-    static constexpr u32 kBundleTicks = 200;  // BundleItem.getUseDuration
+    static constexpr i32 kBundleTicks = 200;  // BundleItem.getUseDuration
     void on_bundle_item_selected(u32 pi, const proto::sb::BundleItemSelected& b);
     void bundle_sound(u32 pi, u32 sound);
     void bundle_tick(u32 pi, u32 hand, i32 remaining);
@@ -4672,7 +4722,7 @@ class Game {
     void open_book(u32 pi, u32 hand);
     void on_edit_book(u32 pi, const proto::sb::EditBook& e);
     // ---- what is held up and only seen and heard: a horn, a spyglass (server/items/held_up.cpp)
-    static constexpr u32 kSpyglassTicks = 1200;  // SpyglassItem.USE_DURATION
+    static constexpr i32 kSpyglassTicks = 1200;  // SpyglassItem.USE_DURATION
     void play_instrument(u32 pi, const ItemStack& held, u32 hand);
     void raise_spyglass(u32 pi, u32 hand);
     void spyglass_sound(u32 pi, u32 sound);
@@ -5725,8 +5775,10 @@ class Game {
     void on_set_structure_block(u32 pi, const proto::sb::SetStructureBlock& p);
     bool structure_corners(proto::BlockPos self, std::string_view name, i32 offset[3], i32 size[3]);
     void on_test_instance_action(u32 pi, const proto::sb::TestInstanceBlockAction& p);
-    u32 structures_out_ = 0;  // templates that a worker is writing (Structures::to_disk), or reading (Packs::reads_first)
-    struct SignalLoads {      // structures that signals have had loaded in this tick (Structures::may_load_by_signal)
+    std::shared_ptr<TestRun> tests_;  // the run of tests that is in this dimension just now (TestRunner); null: none is
+    u32 test_timelines_ = 0;          // by reg::timeline: those that a test's environment has let run here (day_runs)
+    u32 structures_out_ = 0;          // templates that a worker is writing (Structures::to_disk), or reading (Packs::reads_first)
+    struct SignalLoads {              // structures that signals have had loaded in this tick (Structures::may_load_by_signal)
         u64 tick = 0;
         u32 count = 0;
         std::vector<proto::BlockPos> said;  // where they were too many once: each is in the log once
@@ -6158,9 +6210,16 @@ class Game {
     i64 framed_room_ = 0;     // how many bytes of what changed may be told of now; less than none: as many too many were
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
+    void play_sound(const item::Sound& sound, u32 source, double x, double y, double z, float volume, float pitch,
+                    u32 but = kNone);
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat
     double random_double() { return static_cast<double>(random() >> 11) * (1.0 / 9007199254740992.0); }  // nextDouble
     u32 random_int(u32 bound) { return static_cast<u32>((random() >> 32) * bound >> 32); }               // nextInt(bound)
+    // Registry.getRandom of one that data packs add to (reg::cow_sound_variant::kRegistry): an entry that there is.
+    u32 random_entry(u32 registry) {
+        const proto::reg::Registry& all = proto::reg::registries[registry];
+        return proto::reg::drawn(all, random_int(proto::reg::to_draw(all)));
+    }
     // Mth.randomBetweenInclusive(random, least, most), which is UniformInt.sample: "nextInt(most - least + 1) + least".
     i32 random_between(i32 least, i32 most) { return static_cast<i32>(random_int(static_cast<u32>(most - least + 1))) + least; }
 
@@ -6454,8 +6513,12 @@ class Game {
     };
     Seen seen_[kOwners];
     std::vector<cmd::ConsoleLine> console_lines_;  // the lines of the console and by RCON of this loop's mail, until they are run
-    Unheard unheard_;                              // the settings this game changed and the hub has not passed back yet
-    Roster others_;                                // the roster's rows of the players that are in other games
+    // How many settings this game has changed and told the hub, and how many changes of each game it has heard of (by owner, its
+    // own among them): TestsWord::changed.
+    u32 sets_said_ = 0;
+    std::array<u32, kDimensionCount + 1> sets_heard_{};
+    Unheard unheard_;  // the settings this game changed and the hub has not passed back yet
+    Roster others_;    // the roster's rows of the players that are in other games
     // The teams as this game sees them (follow_teams), and who has joined or left one since they were counted. Whether any of
     // them holds its own or others off, whether any lets its own not be hurt: what a push and a hit ask first.
     TeamsSeen teams_;

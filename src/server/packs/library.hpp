@@ -119,8 +119,8 @@ struct Library {
     std::shared_ptr<const Functions> functions = Functions::none();  // never null
     std::shared_ptr<const Loot> loot = Loot::none();                 // never null
     // ---- null: the program's own hold
-    std::shared_ptr<const proto::Tags> tags;  // by name (proto/tags.hpp)
-    std::shared_ptr<const item::Recipes> recipes;
+    std::shared_ptr<const proto::Tags> tags;       // by name (proto/tags.hpp)
+    std::shared_ptr<const item::Recipes> recipes;  // item/recipe_tables.hpp
     std::shared_ptr<const Advancements> advancements;
     std::shared_ptr<const Templates> templates;
     // What the program's own tables come to say with these tags: the rows, and the patches that lead there. (Nobody makes any

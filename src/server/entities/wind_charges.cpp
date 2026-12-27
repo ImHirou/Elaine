@@ -66,7 +66,7 @@ u32 Game::make_wind_charge(const phys::Motion& m, const float rot[2], const Item
 }
 
 // WindChargeItem.use: from its thrower's eyes, the way that one looks, at a block and a half a tick - and heard behind it, by
-// everybody about; one less in the hand, and half a second before the next (its use_cooldown).
+// everybody about; one less in the hand (and half a second before the next: its use_cooldown, Game::after_use).
 Game::Used Game::use_wind_charge(u32 pi, const ItemStack& held, u32 hand) {
     if (UNLIKELY(ents_.full())) return Used::kFail;
     // "new WindCharge(player, level, player.position().x(), player.getEyePosition().y(), player.position().z())"
@@ -79,10 +79,8 @@ Game::Used Game::use_wind_charge(u32 pi, const ItemStack& held, u32 hand) {
     make_wind_charge(m, rot, held, pi);
     play_sound(gen::sound::kEntityWindChargeThrow, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.5f,
                0.4f / (random_float() * 0.4f + 0.8f));
-    const u32 item = held.item();
-    award_stat(pi, stat::used(item));
+    award_stat(pi, stat::used(held.item()));
     consume(pi, hand);
-    if (const u32 ticks = item::use_cooldown(item)) add_cooldown(pi, item, ticks);
     return Used::kSuccess;
 }
 

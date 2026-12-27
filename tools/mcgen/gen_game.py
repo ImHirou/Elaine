@@ -1956,6 +1956,8 @@ def ported_item(game_item: dict) -> str:
     """ItemInfo::kind of an item: its own class's in PORTED_ITEMS, the hook set checked; else kPlain."""
     cls = game_item["class"][0]
     if cls not in PORTED_ITEMS:
+        if "use" in game_item["hooks"]:
+            die(f"{game_item['name']}: {cls} has a `use` of its own and is not in PORTED_ITEMS: it would be used by its components")
         return "kPlain"
     kind, hooks = PORTED_ITEMS[cls]
     if set(game_item["hooks"]) != hooks:
@@ -2147,9 +2149,10 @@ class Recipes:
         return self.item_ids[r["id"]], count, patch
 
     def patch(self, comps: dict, where: str) -> bytes:
-        """A result's components as DataComponentPatch.DELIMITED_STREAM_CODEC writes them - the
-        form a client sends, so that the server reads its own recipes through the same decoders
-        (item::Patches::read_untrusted) as everything else that becomes a stack."""
+        """A result's components as DataComponentPatch.STREAM_CODEC writes them: how many are set, how many are taken away,
+        and each - the form in which a stack's patch lies in a packet, and in a display of the recipe book. (That the
+        encoding is right the packs' reader says, which makes the same of the same files by the server's own codecs:
+        tests/unit/packs/recipes_test.cpp.)"""
         added = bytearray()
         for name in sorted(comps):
             if name == "minecraft:suspicious_stew_effects":
@@ -2158,9 +2161,12 @@ class Recipes:
                 value = bytearray(_varint(len(comps[name])))
                 for e in comps[name]:
                     value += _varint(self.effect_ids[e["id"]]) + _varint(e.get("duration", 160))
+            elif name == "minecraft:potion_contents" and set(comps[name]) == {"potion"}:
+                # PotionContents.STREAM_CODEC: the potion if it has one, a colour, effects of its own, a name
+                value = b"\1" + _varint(self.potion_ids[comps[name]["potion"]]) + b"\0\0\0"
             else:
                 die(f"{where}: a recipe result with component {name}, which mcgen does not encode")
-            added += _varint(self.comp_ids[name]) + _varint(len(value)) + value
+            added += _varint(self.comp_ids[name]) + value
         return bytes(_varint(len(comps)) + _varint(0) + added)
 
     def special(self, name: str, kind: str, r: dict, where: str) -> tuple:
@@ -2245,7 +2251,7 @@ class Recipes:
         cooking = []    # (name, type, ingredient, result, count, ticks, experience)
         stonecutting = []  # (name, ingredient, the ingredient as the recipe writes it, result, count)
         smithing = []      # (name, kind, template, base, addition, result item or trim pattern, count)
-        brewing = {}    # (reagent, input, its potion) -> (output, its potion, name): the first by name, as everywhere
+        brewing = []    # (name, input, reagent, the input's potions as bits, result, count, patch)
         skipped: dict[str, int] = {}
         sets: dict[str, set[int]] = {k: set() for k in (
             "smithing_base", "smithing_template", "smithing_addition", "furnace_input", "blast_furnace_input",
@@ -2343,23 +2349,17 @@ class Recipes:
                 if kind == "minecraft:brewing":
                     sets["brewing_input"].update(self.ingredient_items(r["input"]["item"], where))
                     sets["brewing_reagent"].update(self.ingredient_items(r["reagent"]["item"], where))
-                    # BrewingRecipe: `input` and `reagent` are PotionIngredients - an item, and for the input the one
-                    # potion its contents must be (PotionsPredicate.potions) - and `output` an ItemStackTemplate
-                    # whose one component is the potion it holds. Every recipe of the jar is of that shape, and
-                    # server/blocks/brewing.cpp knows no other.
-                    inp, reagent, output = r["input"], r["reagent"], r["output"]
+                    # BrewingRecipe: `input` and `reagent` are PotionIngredients - an ingredient, and for the input the
+                    # one potion its contents must be (PotionsPredicate.potions) - and `output` an ItemStackTemplate.
+                    # (What else such a predicate may ask the packs' reader reads: server/packs/read/recipes.cpp.)
+                    inp, reagent = r["input"], r["reagent"]
                     if (set(r) != {"type", "input", "reagent", "output"} or set(inp) != {"item", "potion_contents"} or
                             set(inp["potion_contents"]) != {"potions"} or not isinstance(inp["potion_contents"]["potions"], str) or
-                            inp["potion_contents"]["potions"].startswith("#") or set(reagent) != {"item"} or
-                            set(output) != {"id", "components"} or set(output["components"]) != {"minecraft:potion_contents"} or
-                            set(output["components"]["minecraft:potion_contents"]) != {"potion"}):
-                        die(f"{where}: a brewing recipe that is more than a bottle of one potion, a reagent and a bottle of another")
-                    ins, reagents = self.ingredient_items(inp["item"], where), self.ingredient_items(reagent["item"], where)
-                    if len(ins) != 1 or len(reagents) != 1:
-                        die(f"{where}: a brewing recipe of several items")
-                    key = (reagents[0], ins[0], self.potion_ids[inp["potion_contents"]["potions"]])
-                    made = (self.item_ids[output["id"]], self.potion_ids[output["components"]["minecraft:potion_contents"]["potion"]])
-                    brewing.setdefault(key, made + (name,))
+                            inp["potion_contents"]["potions"].startswith("#") or set(reagent) != {"item"}):
+                        die(f"{where}: a brewing recipe that is more than a bottle of one potion and a reagent")
+                    ings = [self.ingredient(inp["item"], where), self.ingredient(reagent["item"], where)]
+                    brewing.append((name, *ings, 1 << self.potion_ids[inp["potion_contents"]["potions"]],
+                                    *self.result(r["output"], where)))
                     continue
                 skipped[kind] = skipped.get(kind, 0) + 1
         if not crafting or {c[1] for c in cooking} != set(COOKING.values()):
@@ -2371,10 +2371,10 @@ class Recipes:
                 die(f"the item tag #{tag} is gone: read PotionIngredient.isPotionInput again")
         if not stonecutting or {s[1] for s in smithing} != {"kSmithTransform", "kSmithTrim"}:
             die("no stonecutting recipes in the jar, or none of one of the smithing kinds: the recipe directory moved")
-        # The three sets a smithing table's slots take (SmithingMenu.createInputSlotDefinitions), as ingredients.
-        slots = {k: self.ingredient_set(sets[k]) for k in ("smithing_template", "smithing_base", "smithing_addition")}
+        if len(self.potion_ids) > 64:
+            die("more than 64 potions: Brewing::input_potions has a bit for each")
         return {"crafting": crafting, "cooking": cooking, "skipped": skipped, "sets": sets, "stonecutting": stonecutting,
-                "smithing": smithing, "smithing_slots": slots, "brewing": brewing}
+                "smithing": smithing, "brewing": brewing}
 
     def ingredient_set(self, items) -> int:
         """A set of items as an ingredient of its own (or the one that already lists them)."""
@@ -2438,9 +2438,10 @@ class Recipes:
         o = [header, """
 // Recipes of the vanilla data pack (data/minecraft/recipe), reduced to what the server matches:
 // an ingredient is a sorted list of item ids, a result an item, a count and - rarely - components.
-// kCrafting and kCooking are in the order RecipeManager looks recipes up in (by id): the first
-// match - of its type, for a cooking recipe - wins.
-// Include from exactly one .cpp (item/recipes.cpp).
+// Every table is in the order RecipeManager looks recipes up in (by id): the first match - of its type, for a cooking
+// recipe - wins.
+// These are the program's own. A world whose data packs say something of recipes has others of the same shape
+// (item/recipe_tables.hpp, which is what includes this; server/packs/read/recipes.cpp makes them).
 namespace proto::gen::recipe {
 
 inline constexpr unsigned short kNoIngredient = 0xFFFF;  // an empty cell of a shaped pattern, a field a recipe has not
@@ -2462,17 +2463,19 @@ struct Crafting {
     // target, dye. shield decoration: banner, target. decorated pot: back, left, right, front. Then kNoIngredient.
     unsigned short ing[9];
     unsigned short result;     // item id; transmute and map extending: 0 = the input's own item
-    unsigned char count;
-    unsigned char patch;       // the result's components: index into kPatchFirst + 1, 0 = none
+    unsigned short patch;      // the result's components: index into kPatchFirst + 1, 0 = none
+    unsigned char count;       // 0: what it makes is no stack (ItemStackTemplate.create), though it matches
+    bool operator==(const Crafting&) const = default;
 };
 // RecipeType of an AbstractCookingRecipe: what a furnace, a smoker and a blast furnace cook.
 enum Cooker : unsigned char { kSmelting, kSmoking, kBlasting, kCampfire, kCookers };
 struct Cooking {
-    unsigned short ingredient, result;
-    unsigned short ticks;      // cookingtime
+    unsigned short ingredient, result, patch;
     unsigned char count;
     unsigned char type;        // a Cooker
+    int ticks;                 // cookingtime
     float experience;
+    bool operator==(const Cooking&) const = default;
 };
 
 """]
@@ -2481,21 +2484,19 @@ struct Cooking {
             first.append(first[-1] + len(items))
         o.append(f"// Ingredient i accepts the items kIngredientItems[kIngredientFirst[i] .. kIngredientFirst[i + 1]), ascending.\n"
                  f"inline constexpr unsigned kIngredientCount = {len(ings)};\n"
-                 f"inline constexpr unsigned short kIngredientFirst[{len(first)}] = {{\n    ")
+                 f"inline constexpr unsigned kIngredientFirst[{len(first)}] = {{\n    ")
         o.append(", ".join(str(x) for x in first))
         o.append(f"\n}};\ninline constexpr unsigned short kIngredientItems[{first[-1]}] = {{\n    ")
         o.append(", ".join(str(i) for items in ings for i in items))
         o.append("\n};\n\n")
-        if len(self.patches) > 254:
-            die("too many distinct result patches for Crafting::patch")
         patches = sorted(self.patches, key=self.patches.get)
         pfirst = [0]
         for p in patches:
             pfirst.append(pfirst[-1] + len(p))
-        o.append("// Result components, each as DataComponentPatch.DELIMITED_STREAM_CODEC writes a patch (the\n"
-                 "// form item::Patches::read_untrusted reads): kPatchBytes[kPatchFirst[i] .. kPatchFirst[i + 1]).\n"
+        o.append("// Result components, each as DataComponentPatch.STREAM_CODEC writes a patch (the form\n"
+                 "// item::nested_patch reads): kPatchBytes[kPatchFirst[i] .. kPatchFirst[i + 1]).\n"
                  f"inline constexpr unsigned kPatchCount = {len(patches)};\n"
-                 f"inline constexpr unsigned short kPatchFirst[{len(pfirst)}] = {{" + ", ".join(str(x) for x in pfirst) + "};\n"
+                 f"inline constexpr unsigned kPatchFirst[{len(pfirst)}] = {{" + ", ".join(str(x) for x in pfirst) + "};\n"
                  f"inline constexpr unsigned char kPatchBytes[{max(pfirst[-1], 1)}] = {{\n    ")
         o.append(", ".join(str(x) for p in patches for x in p) or "0")
         o.append("\n};\n\n")
@@ -2503,60 +2504,53 @@ struct Cooking {
                  f"inline constexpr Crafting kCrafting[kCraftingCount] = {{\n")
         for name, kind, a, bb, extra, ing, item, count, patch in b["crafting"]:
             cells = ", ".join("kNoIngredient" if i == 0xFFFF else str(i) for i in ing + [0xFFFF] * (9 - len(ing)))
-            o.append(f"    {{{kind}, {a}, {bb}, {extra}, {{{cells}}}, {item}, {count}, {patch}}},  // {name}\n")
+            o.append(f"    {{{kind}, {a}, {bb}, {extra}, {{{cells}}}, {item}, {patch}, {count}}},  // {name}\n")
         o.append(f"}};\n\ninline constexpr unsigned kCookingCount = {len(b['cooking'])};\n"
                  f"inline constexpr Cooking kCooking[kCookingCount] = {{\n")
         for name, kind, ing, item, count, ticks, xp in b["cooking"]:
-            o.append(f"    {{{ing}, {item}, {ticks}, {count}, {kind}, {_cfloat32(xp)}}},  // {name}\n")
-        o.append("};\n// ...and what each is called: the key a furnace keeps the recipes it has used by (RecipesUsed).\n"
-                 "inline constexpr const char* kCookingNames[kCookingCount] = {\n")
-        for name, *_ in b["cooking"]:
-            o.append(f'    "{name if ":" in name else "minecraft:" + name}",\n')
+            o.append(f"    {{{ing}, {item}, 0, {count}, {kind}, {ticks}, {_cfloat32(xp)}}},  // {name}\n")
         o.append("};\n\n")
         # ---- brewing
-        rows = sorted(b["brewing"].items())
-        if any(v >= 0x10000 for key, made in rows for v in key + made[:2]):
-            die("a brewing recipe does not fit its row")
-        o.append("// BrewingRecipe (data/minecraft/recipe/brewing): the reagent makes of a bottle that holds one potion - an\n"
-                 "// item, and the potion its potion_contents names (minecraft:potion) - a bottle that holds another\n"
-                 "// (ItemStackTemplate.create: a new stack, with that potion and nothing else). Ascending by reagent, input\n"
-                 "// and its potion: a search finds the one recipe that matches.\n"
-                 "struct Brewing {\n    unsigned short reagent, input, input_potion, output, output_potion;\n};\n"
-                 f"inline constexpr unsigned kBrewingCount = {len(rows)};\n"
+        o.append("// BrewingRecipe (data/minecraft/recipe/brewing): of a bottle and a reagent, each an ingredient and - PotionIngredient's\n"
+                 "// potion_contents, a PotionsPredicate - what its POTION_CONTENTS are asked, what is made (ItemStackTemplate.create).\n"
+                 "enum Asks : unsigned char {\n"
+                 "    kOfInput = 1, kOfReagent = 2,                 // it is asked at all: one without contents is none\n"
+                 "    kInputPotion = 4, kReagentPotion = 8,         // ...its potion is one of those below\n"
+                 "};\n"
+                 "struct Brewing {\n    unsigned short input, reagent, result, patch;\n    unsigned char count;\n"
+                 "    unsigned char asks;           // of Asks\n"
+                 "    unsigned short input_test, reagent_test;  // what no bit says (`effects`): item::Recipes::tests, and one; 0: nothing\n"
+                 "    unsigned long long input_potions, reagent_potions;  // a bit a potion (minecraft:potion)\n"
+                 "    bool operator==(const Brewing&) const = default;\n};\n"
+                 f"inline constexpr unsigned kBrewingCount = {len(b['brewing'])};\n"
                  f"inline constexpr Brewing kBrewing[kBrewingCount] = {{\n")
-        for (reagent, inp, potion), (out, out_potion, name) in rows:
-            o.append(f"    {{{reagent}, {inp}, {potion}, {out}, {out_potion}}},  // {name}\n")
+        for name, inp, reagent, potions, item, count, patch in b["brewing"]:
+            o.append(f"    {{{inp}, {reagent}, {item}, {patch}, {count}, kOfInput | kInputPotion, 0, 0, {potions:#x}, 0}},  // {name}\n")
         o.append("};\n")
         tagged = self.item_tags.get("brewing_potion_inputs", self.item_tags.get("minecraft:brewing_potion_inputs"))
-        for const, what, items in (
-                ("kBrewingReagents", "RecipePropertySet.BREWING_REAGENTS: the reagent of some brewing recipe", b["sets"]["brewing_reagent"]),
-                ("kBrewingInputs", "RecipePropertySet.BREWING_INPUTS: the input of some brewing recipe", b["sets"]["brewing_input"]),
-                ("kPotionInputs", "#brewing_potion_inputs: what else goes into a brewing stand's bottle slots", tagged)):
-            o.append(f"// {what}; ascending.\ninline constexpr unsigned short {const}[{len(items)}] = {{"
-                     f"{', '.join(map(str, sorted(items)))}}};\n")
-        o.append("\n")
+        o.append("// #brewing_potion_inputs: what goes into a brewing stand's bottle slots beside the input of some recipe; ascending.\n"
+                 f"inline constexpr unsigned short kPotionInputs[{len(tagged)}] = {{{', '.join(map(str, sorted(tagged)))}}};\n\n")
         o.append("// StonecutterRecipe, in the order RecipeManager.finalizeRecipeLoading lists them (by id): the recipes of an\n"
                  "// input are the rows whose ingredient takes it, and a client's button names one by its place among those.\n"
-                 "struct Stonecutting {\n    unsigned short ingredient, result;\n    unsigned char count;\n};\n"
+                 "struct Stonecutting {\n    unsigned short ingredient, result, patch;\n    unsigned char count;\n"
+                 "    bool operator==(const Stonecutting&) const = default;\n};\n"
                  f"inline constexpr unsigned kStonecuttingCount = {len(b['stonecutting'])};\n"
                  "inline constexpr Stonecutting kStonecutting[kStonecuttingCount] = {\n")
         for name, ing, _, item, count in b["stonecutting"]:
-            o.append(f"    {{{ing}, {item}, {count}}},  // {name}\n")
+            o.append(f"    {{{ing}, {item}, 0, {count}}},  // {name}\n")
         o.append("};\n\n"
                  "// SmithingTransformRecipe and SmithingTrimRecipe, in the order RecipeManager looks them up in: the first\n"
                  "// whose three ingredients take the three stacks wins. An ingredient that is kNoIngredient wants its slot empty.\n"
                  "enum SmithKind : unsigned char { kSmithTransform, kSmithTrim };\n"
                  "struct Smithing {\n    unsigned char kind, count;\n    unsigned short tmpl, base, addition;\n"
-                 "    unsigned short result;  // transform: the item. trim: the pattern (minecraft:trim_pattern)\n};\n"
+                 "    unsigned short result;  // transform: the item. trim: the pattern (minecraft:trim_pattern)\n    unsigned short patch;\n"
+                 "    bool operator==(const Smithing&) const = default;\n};\n"
                  f"inline constexpr unsigned kSmithingCount = {len(b['smithing'])};\n"
                  "inline constexpr Smithing kSmithing[kSmithingCount] = {\n")
         for name, kind, tmpl, base, addition, result, count in b["smithing"]:
             cells = ", ".join("kNoIngredient" if i == 0xFFFF else str(i) for i in (tmpl, base, addition))
-            o.append(f"    {{{kind}, {count}, {cells}, {result}}},  // {name}\n")
-        slots = b["smithing_slots"]
-        o.append("};\n// RecipePropertySet.SMITHING_TEMPLATE / SMITHING_BASE / SMITHING_ADDITION, as ingredients: what each slot takes.\n"
-                 f"inline constexpr unsigned short kSmithingSlots[3] = {{{slots['smithing_template']}, {slots['smithing_base']}, "
-                 f"{slots['smithing_addition']}}};\n\n")
+            o.append(f"    {{{kind}, {count}, {cells}, {result}, 0}},  // {name}\n")
+        o.append("};\n\n")
         o.append(stations)
         o.append(self.dye_tables())
         o.append("}  // namespace proto::gen::recipe\n")
@@ -2611,7 +2605,9 @@ def emit_static_ids(header: str, static_regs: dict) -> str:
     for ns, reg, names in (("menu", "menu", None), ("block_entity_type", "block_entity_type", None),
                            ("sound", "sound_event", None), ("particle", "particle_type", None),
                            ("debug_subscription", "debug_subscription", None), ("game_event", "game_event", None),
-                           ("villager_type", "villager_type", None), ("villager_profession", "villager_profession", None)):
+                           ("villager_type", "villager_type", None), ("villager_profession", "villager_profession", None),
+                           ("recipe_display", "recipe_display", None), ("slot_display", "slot_display", None),
+                           ("recipe_book_category", "recipe_book_category", None)):
         table = ids(reg)
         o.append(f"\nnamespace {ns} {{  // minecraft:{reg}\n")
         for name in sorted(table, key=table.get) if names is None else names:

@@ -40,8 +40,8 @@ i32 Game::Land::fillbiome(Invocation& in) {
     BlockPos a, b;
     if (!loaded_block(in, "from", a) || !loaded_block(in, "to", b)) return 0;
     const u16 to_fill = static_cast<u16>(in.value("biome")->integer);
-    u64 filter[2] = {~u64{0}, ~u64{0}};
-    if (const cmd::Value* named = in.value("filter")) biomes_named(*named, filter);
+    const cmd::Value* const named = in.value("filter");
+    const std::vector<u64> filter = named ? biomes_named(*named) : std::vector<u64>((world::biome_count() + 63) / 64, ~u64{0});
     a = {quantize(a.x), quantize(a.y), quantize(a.z)};
     b = {quantize(b.x), quantize(b.y), quantize(b.z)};
     const BlockPos lo{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};

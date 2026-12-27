@@ -148,8 +148,11 @@ struct Game::Tables {
         std::vector<u8> watery;
     };
     // The line of `in` is held until the places its maps lead to are known, and is then run again. False: nothing is looked for -
-    // no map is wanted, they are too many, or this world has no structures -, and it is to be carried out as it is.
+    // no map is wanted, they are too many, or this world has no structures -, and it is to be carried out as it is. Where
+    // somebody takes what comes of the line (Invocation::wanted) they are looked for here and now, as vanilla does, and the
+    // handler is run again by who has called it (Invocation::again: Game::act) - who then says that it is over.
     static bool wait_for_maps(cmd::Invocation& in, Asked& asked);
+    static void forget_at_once(Game& g);
     // ...the same of the container at `pos`: Game::unpack_loot is asked again.
     static bool wait_for_chest(Game& g, proto::BlockPos pos, Asked& asked, u32 by);
     static bool chest_waits(Game& g, proto::BlockPos pos);
@@ -200,6 +203,8 @@ struct Game::Tables {
     struct Waiting;
     static bool wait(Game& g, std::unique_ptr<Waiting> what, Asked& asked);
     static void look_for_next(Game& g, Waiting& what);
+    static worldgen::Search search_of(Game& g, const MapPlace& p);
+    static void leads_to(Game& g, MapPlace& p, const worldgen::Search& search);
     static void found(Game& g, entity::Handle which, const worldgen::Search& search);
 };
 

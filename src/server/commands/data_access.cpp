@@ -516,7 +516,7 @@ bool Game::DataAccess::set_entity(Game& g, u32 slot, nbt::Tag tag, Text& why) {
     bool stack_set = false;  // "entityData.set(DATA_ITEM, stack)": another object each time, and told each time
     if (type == entity_type::kItem) {
         const u32 k = g.item_of_slot_[slot];
-        g.ents_.set_item(row, std::move(read.item));
+        g.set_lying(slot, std::move(read.item));
         read.item = {};
         // (As of now, where a new one is of its first tick: set_item_state.)
         const auto born = g.item_born_[k];

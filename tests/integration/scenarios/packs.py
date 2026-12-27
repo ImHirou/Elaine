@@ -196,7 +196,7 @@ def packs_reload_reads_them_anew_and_a_line_behind_it_knows_them(srv: Server):
 
 @test()
 def packs_reload_tells_nobody_what_he_has(srv: Server):
-    """Vanilla tells every client all its tags, recipes and advancements with every reload. None of that comes from a pack here yet, so it is what each
+    """Vanilla tells every client all its tags, recipes and advancements with every reload. Of a pack that says nothing of them they are what each
     has: nothing of it is sent - and a client has all of it still."""
     a = _packs_op(srv)
     b = srv.client()
@@ -262,6 +262,47 @@ def packs_two_dimensions_ask_at_once(srv: Server):
         said = own[c]()
         assert said[:2] == [tr("commands.reload.success"), _packs_list("enabled", PACKS_VANILLA, *links)], said
         assert said[2]["translate"] == "commands.schedule.created.function", said
+
+
+@test()
+def packs_a_line_that_names_what_they_hold_waits_whoever_typed_it():
+    """MinecraftServer.reloadResources stands still until the packs are there, and packets are read between two ticks: whatever anybody types behind a `/reload` is done with the new ones. Here a
+    line of somebody else's waits for them if it names something of theirs, wherever in it that stands, and is done at once if it does not. What comes by RCON is a task, which vanilla does while it
+    stands still: with the packs there were."""
+    srv, port = _rcon_server()
+    try:
+        a, b = _packs_op(srv), srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        _packs_hear(a, b, ticks=4)
+        make_op(srv, b, "Bob")
+        _packs_write(srv.world, "p", {"a/function/which.mcfunction": ['tellraw @a "old"']})
+        _packs_ask(a, "reload", "datapack list available", answers=2)
+        rcon = _RconClient(port).login()
+        _packs_hear(a, b, ticks=4)
+        since, mark = len(srv.read_log()), len(b.chat)
+        _packs_long(srv, "long", 300_000)
+        _packs_write(srv.world, "p", {"a/function/which.mcfunction": ['tellraw @a "new"'], "a/predicate/sure.json": '{"type":"minecraft:random_chance","chance":2.0}'})
+        a.send("chat_command", mc.mc_str("reload"))
+        _packs_until(_packs_begun(srv, since), "the packs were being read", a, b)
+        for line in ("execute as @s run function a:which", "execute if predicate a:sure run difficulty", "time query gametime"):
+            b.send("chat_command", mc.mc_str(line))
+        answer = rcon.run("function a:which")
+        meanwhile = "Loaded " not in srv.read_log()[since:]
+        # (What is said to him, and not what operators read of the others: five things, however it goes.)
+        heard = lambda: [m for m in b.said(mark) if not (isinstance(m, dict) and m.get("translate") == "chat.type.admin")]
+        _packs_until(lambda: len(heard()) >= 5, "Bob was answered", a, b)
+        said = [m.get("translate") if isinstance(m, dict) else m for m in heard()]
+        assert "Running function a:which" in answer, answer
+        # (By the time RCON is answered the packs may have been read, on a machine that is quick: then it was the new one.)
+        assert "commands.difficulty.query" in said and "new" in said, (meanwhile, said)
+        assert not meanwhile or (said.count("old"), said.count("new")) == (1, 1), said
+        assert said.index("commands.function.scheduled.single") < said.index("commands.difficulty.query"), said
+        if meanwhile:
+            assert said.index("commands.time.query.gametime") < said.index("commands.function.scheduled.single"), said
+            assert said.index("old") < said.index("commands.function.scheduled.single") < said.index("new"), said
+    finally:
+        srv.stop()
 
 
 @test()
@@ -591,16 +632,16 @@ def packs_that_ask_with_every_tick_hold_nobody_up():
 
 @test()
 def packs_that_hold_what_is_not_read_are_named():
-    """A kind that this server does not read yet is counted in the log, those a world is made of before the world is opened; what it does read
+    """A kind that this server does not read yet is counted in the log, before the world is opened; what it does read
     of such a pack is there."""
     with _PacksWorld() as w:
-        _packs_write(w.path, "p", {"x/recipe/a.json": "{}", "x/recipe/deep/b.json": "{}", "x/tags/block/c.json": [], "x/worldgen/biome/d.json": "{}",
+        _packs_write(w.path, "p", {"x/tags/item/a.json": [], "x/tags/item/deep/b.json": [], "x/tags/block/c.json": [], "x/worldgen/biome/d.json": "{}",
                                    "x/anything/e.json": "{}", "x/function/f.mcfunction": []})
         a = _packs_op(w.start())
         log = w.srv.read_log()
         says = "The data pack file/p holds what this server does not read yet: "
-        once, anew = says + "1 of worldgen/biome\n", says + "2 of recipe, 1 of tags/block\n"
-        assert once in log and anew in log and log.index(once) < log.index(": a new flat world") < log.index(anew), log
+        once, anew = says + "1 of worldgen/biome\n", says + "1 of tags/block, 2 of tags/item\n"
+        assert once in log and anew in log and max(log.index(once), log.index(anew)) < log.index(": a new flat world"), log
         assert said_one(a, "schedule function x:f 1000")["translate"] == "commands.schedule.created.function"
 
 

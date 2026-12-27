@@ -1373,8 +1373,8 @@ struct ChangeDifficulty {
     u8* encode(u8* p) const { return put_u8(put_varint(p, difficulty), locked); }
 };
 
-// cooldown (ClientboundCooldownPacket): the items of a cooldown group - an item's id, unless its
-// use_cooldown names another - are not to be used for so many ticks.
+// cooldown (ClientboundCooldownPacket): what is of this cooldown group - as a rule an item's id, else what a stack's use_cooldown
+// calls it - is not to be used for so many ticks; nought ends it.
 struct Cooldown {
     static constexpr u32 kId = ids::play::cb::kCooldown;
     std::string_view group;
@@ -1832,9 +1832,9 @@ struct TrackedWaypoint {
     }
 };
 
-// A sound that is named, not looked up (Holder.direct of SoundEvent.createVariableRangeEvent:
-// what /playsound sends, whatever the name): holder id 0, then the event itself - its
-// identifier and no fixed range.
+// A sound that is named, not looked up (Holder.direct of a SoundEvent: createVariableRangeEvent is what
+// /playsound sends, whatever the name; a component may write one out): holder id 0, then the event itself -
+// its identifier, and its range where it has one of its own.
 struct SoundByName {
     static constexpr u32 kId = ids::play::cb::kSound;
     std::string_view sound;  // "minecraft:block.note_block.harp"
@@ -1842,9 +1842,12 @@ struct SoundByName {
     double x, y, z;
     float volume, pitch;
     u64 seed;
-    usize bound() const { return 1 + str_bound(sound) + 1 + 5 + 12 + 8 + 8; }
+    bool fixed = false;  // SoundEvent.fixedRange: `range`
+    float range = 0.0f;
+    usize bound() const { return 1 + str_bound(sound) + 5 + 5 + 12 + 8 + 8; }
     u8* encode(u8* p) const {
-        p = put_bool(put_str(put_varint(p, 0), sound), false);
+        p = put_bool(put_str(put_varint(p, 0), sound), fixed);
+        if (fixed) p = put_f32(p, range);
         p = put_varint(p, source);
         p = put_be32(p, static_cast<u32>(java_int(x * 8.0)));
         p = put_be32(p, static_cast<u32>(java_int(y * 8.0)));
@@ -2283,6 +2286,18 @@ struct TestInstanceBlockStatus {
         if (has_size)
             for (const i32 v : size) p = put_varint(p, static_cast<u32>(v));
         return p;
+    }
+};
+
+// ClientboundGameTestHighlightPosPacket (STREAM_CODEC: two of BlockPos.STREAM_CODEC, a long each): a block that is shown in its
+// colour for a while (handleGameTestHighlightPos), with where it is in its test's structure.
+struct GameTestHighlightPos {
+    static constexpr u32 kId = ids::play::cb::kGameTestHighlightPos;
+    BlockPos absolute{}, relative{};
+    usize bound() const { return 16; }
+    u8* encode(u8* p) const {
+        p = put_be64(p, pack_block_pos(absolute.x, absolute.y, absolute.z));
+        return put_be64(p, pack_block_pos(relative.x, relative.y, relative.z));
     }
 };
 

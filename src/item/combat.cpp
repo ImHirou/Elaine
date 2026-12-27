@@ -7,15 +7,18 @@
 #include <iterator>
 
 #include "item/codec.hpp"
+#include "item/patched.hpp"
 #include "item/tool.hpp"
 #include "nbt/nbt.hpp"
 #include "proto/wire.hpp"
 
+#include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ITEMS_HPP
 
 namespace item {
 
 namespace component = proto::gen::component;
+namespace damage = proto::gen::damage;
 
 namespace {
 
@@ -155,15 +158,23 @@ const combat::Blocks* blocks_of(const ItemStack& stack) {
     return row.blocks == combat::kNone || removed(stack, component::kBlocksAttacks) ? nullptr : &combat::kBlocks[row.blocks];
 }
 
-bool swappable(const ItemStack& stack) { return !(combat_row(stack).flags & combat::kNotSwappable); }
-bool wears_when_hurt(const ItemStack& stack) { return (combat_row(stack).flags & combat::kWearsWhenHurt) != 0; }
-bool put_on_others(const ItemStack& stack) {
-    return (combat_row(stack).flags & combat::kPutOnOthers) && stack.equip_slot() != kNoEquipSlot;
+bool resists(const ItemStack& stack, u32 damage_type) {
+    if (UNLIKELY(stack.has_patch())) {
+        const Patches::Found f = patches().find(stack.patch(), component::kDamageResistant);
+        if (f.state == Patches::State::kRemoved) return false;
+        if (f.state == Patches::State::kSet) {
+            proto::Reader in(f.value);
+            return Holders(in, "minecraft:damage_type").has(damage_type);
+        }
+    }
+    // Of an item's own it is a tag, and one of two (gen.py holds every item to them).
+    constexpr u32 kEither = world::item_flag::kFireProof | world::item_flag::kExplosionProof;
+    const u32 flags = stack.empty() ? 0 : stack.info().flags & kEither;
+    if (LIKELY(flags == 0)) return false;
+    const u64 tags = damage::kTypes[damage_type].tags;
+    return ((flags & world::item_flag::kFireProof) && (tags & damage::kTagIsFire)) ||
+           ((flags & world::item_flag::kExplosionProof) && (tags & damage::kTagIsExplosion));
 }
-bool shorn_off(const ItemStack& stack) {
-    return (combat_row(stack).flags & combat::kShornOff) && stack.equip_slot() != kNoEquipSlot;
-}
-u32 shearing_sound(const ItemStack& stack) { return combat_row(stack).shearing_sound; }
 
 bool can_glide_with(const ItemStack& stack, u32 slot) {
     if (LIKELY(stack.empty())) return false;

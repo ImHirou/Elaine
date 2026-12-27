@@ -4,6 +4,15 @@
 // generator makes of it; then that a predicate folded into rows says what the evaluator says of the predicate it was; then packs
 // written out by hand: every trigger with every field it has, the trees, what is wrong and how that is said, and what a player's
 // file keeps of all of it. What a codec takes and what a trigger asks is read from the 26.3 jar.
+//
+// What no file of the jar's says, so that no oracle sees it, and the test that has a pack for it:
+//   a trigger, or a field of one, that none of them names       EveryTriggerHasAllItsFields
+//   `slots`, a count, a component: a stack beside its item      WhatOneIsFoundBy, ARowSaysOfAStackWhatThePredicateSays
+//   a predicate that no row can say; one by its name            ARowSaysWhatThePredicateSays, TheSameFilesAreTheSameAdvancements
+//   loot, a function, several recipes; one that there is not    WhatOneGives
+//   more than 64 criteria, and lists of them                    AnAdvancementOfAHundredCriteria
+//   a parent that there is not, or that comes back to itself    WhoStandsInNoTreeIsThereAllTheSame
+//   a recipe that a filter has taken                            AFilterOverARecipeThatOneAsksFor
 #include <algorithm>
 #include <bit>
 #include <map>
@@ -280,6 +289,100 @@ TEST(PackAdvancements, OfTheJarsCriteriaEachIsFoundAsInTheProgram) {
     for (const auto& [way, all] : own) EXPECT_EQ(mine.at(way), all) << way;
     EXPECT_EQ(set_said(criteria::rows().entered), entered);
     EXPECT_TRUE(criteria::rows().of_any_item.empty());
+}
+
+namespace {
+
+// All there is to an advancement but where it is drawn, in words and by names.
+Strings all_there_is(u32 a) {
+    const advancement::Tables& t = advancement::tables();
+    const gen::Row& row = t.rows[a];
+    const advancement::Range criteria = advancement::criteria(a);
+    const u32 parent = advancement::parent(a);
+    Strings out{"below " + std::string(parent == advancement::kNone ? "none" : advancement::id(parent)),
+                "flags " + std::to_string(row.flags), "points " + std::to_string(advancement::reward(a).experience),
+                std::to_string(advancement::wire(a).size()) + " bytes"};
+    if (row.gives != gen::kNone)
+        out.push_back("gives " + (t.packs ? t.packs->gifts[row.gives].recipes.at(0) : std::string(recipe_id(row.gives))));
+    for (u32 i = row.requirements; i < t.rows[a + 1].requirements; ++i)
+        out.push_back("one of " + std::to_string(t.requirements[i]));
+    for (u32 c = criteria.first; c < criteria.first + criteria.count; ++c)
+        out.push_back(std::string(advancement::criterion_name(c)) + ", trigger " + std::to_string(advancement::trigger_of(c)) +
+                      ": " + all_said(c));
+    return out;
+}
+
+}  // namespace
+
+// The jar's files once more as a pack's, under a name of the pack's: x:story/mine_stone beside minecraft:story/mine_stone. Each
+// says of itself what its twin says, stands below the jar's - for that is what its file names -, and is asked for when it is.
+TEST(PackAdvancements, OfTheSameFilesInAPackItMakesTheSameRows) {
+    oracle::Twice twice({"advancement"});
+    Library made;
+    read_advancements(twice.reading(), made);
+    ASSERT_TRUE(made.advancements);
+    Strings ids;
+    std::vector<Strings> own;
+    for (u32 a = 0; a < gen::kCount; ++a) ids.emplace_back(advancement::id(a)), own.push_back(all_there_is(a));
+    std::vector<std::vector<u8>> bytes;
+    for (u32 a = 0; a < gen::kCount; ++a) {
+        const auto of = advancement::wire(a);
+        bytes.emplace_back(of.begin(), of.end());
+    }
+
+    const Now now(made.advancements.get());
+    ASSERT_EQ(advancement::tables().count, 2 * gen::kCount);
+    ASSERT_EQ(advancement::tables().criteria, 2 * gen::kCriteria);
+    std::vector<u16> twin(advancement::tables().criteria);  // of each criterion the one it is the same as
+    u32 differ = 0, moved = 0;
+    for (u32 a = 0; a < gen::kCount; ++a) {
+        const u32 jars = advancement::find(ids[a]), packs = advancement::find("x" + ids[a].substr(ids[a].find(':')));
+        ASSERT_TRUE(jars != advancement::kNone && packs != advancement::kNone) << ids[a];
+        for (const u32 one : {jars, packs}) {
+            const Strings mine = all_there_is(one);
+            if (mine != own[a] && ++differ <= 20)
+                ADD_FAILURE() << advancement::id(one) << ": " << testing::PrintToString(mine) << ", and in the program "
+                              << testing::PrintToString(own[a]);
+        }
+        const advancement::Range from = advancement::criteria(jars), to = advancement::criteria(packs);
+        ASSERT_EQ(from.count, to.count);
+        for (u32 i = 0; i < to.count; ++i) {
+            twin[from.first + i] = static_cast<u16>(from.first + i), twin[to.first + i] = static_cast<u16>(from.first + i);
+            EXPECT_NE(made.advancements->jar_of[from.first + i], advancement::kNone);
+            EXPECT_EQ(made.advancements->jar_of[to.first + i], advancement::kNone);  // (a player's file has it by its names)
+        }
+        // (The bytes: a twin's are the jar's but for the eight that say where it is drawn, and for the order of what the two
+        // icons with the raiders' banner have.)
+        const auto of = advancement::wire(packs);
+        ASSERT_EQ(of.size(), bytes[a].size()) << ids[a];
+        usize first = 0, last = of.size();
+        while (first < last && of[first] == bytes[a][first]) ++first;
+        while (last > first && of[last - 1] == bytes[a][last - 1]) --last;
+        moved += last - first > 8;
+    }
+    EXPECT_EQ(differ, 0u);
+    EXPECT_LE(moved, 2u);
+
+    // By every way that leads to one of the jar's its twin is found as well, and by no other.
+    const auto both = [&](std::span<const u16> of, const std::string& way) {
+        std::vector<u16> jars, packs;
+        for (const u16 c : of) (twin[c] == c ? jars : packs).push_back(twin[c]);
+        std::sort(jars.begin(), jars.end()), std::sort(packs.begin(), packs.end());
+        EXPECT_EQ(jars, packs) << way;
+        return jars.size();
+    };
+    usize found = 0;
+    for (u32 t = 0; t < trigger::kCount; ++t) both(criteria::of_trigger(t), "trigger " + std::to_string(t));
+    for (u32 i = 0; i + 1 < std::size(table::kItemFirst); ++i) {
+        const usize n = both(criteria::of_item(i), "item " + std::to_string(i));
+        EXPECT_EQ(n, table::kItemFirst[i + 1] - table::kItemFirst[i]) << i;
+        found += n;
+    }
+    for (u32 b = 0; b + 1 < std::size(table::kBiomeFirst); ++b)
+        found += both(criteria::of_biome(b), "biome " + std::to_string(b));
+    for (u32 r = 0; r < std::size(table::kOfRecipe); ++r)
+        found += both(criteria::of_recipe(r, recipe_id(static_cast<RecipeNumber>(r))), "recipe " + std::to_string(r));
+    EXPECT_GT(found, 3000u);
 }
 
 // ---------------------------------------------------------------------------- rows and the evaluator
@@ -805,6 +908,40 @@ TEST_F(PackAdvancement, ATreeMayBeDeep) {
     EXPECT_EQ(r.f32(), 0.0f);
 }
 
+// A gift of every kind, which only a pack's has: what must be there - a table - is asked for as it is read, and what need not be
+// - a recipe, the function - is kept by its name. Two that give nothing have none.
+TEST_F(PackAdvancement, WhatOneGives) {
+    const auto gives = [](const std::string& what) { return std::string(kNever) + ",\"rewards\":{" + what + "}"; };
+    const std::shared_ptr<const Set> set = of({
+        "x/loot_table/t.json={\"pools\":[]}",
+        file("x:all", gives("\"experience\":-7,\"loot\":[\"x:t\",{\"pools\":[]}],\"recipes\":[\"stick\",\"x:nobodys\"],"
+                            "\"function\":\"x:none/such\"")),
+        file("x:function", gives("\"function\":\"f\"")),
+        file("x:points", gives("\"experience\":3")),
+        file("x:empty", gives("")),
+    });
+    ASSERT_TRUE(set);
+    EXPECT_EQ(wrong, Strings{});
+    const Now now(set.get());
+    const auto gift = [&](const char* id) -> const Set::Gift* {
+        const u16 at = set->rows[advancement::find(id)].gives;
+        return at == gen::kNone ? nullptr : &set->gifts[at];
+    };
+    const Set::Gift* const all = gift("x:all");
+    ASSERT_TRUE(all);
+    ASSERT_EQ(all->loot.size(), 2u);
+    EXPECT_EQ(all->loot[0].name, "x:t");
+    EXPECT_EQ(all->loot[1].name, "");
+    EXPECT_EQ(all->recipes, (Strings{"minecraft:stick", "x:nobodys"}));
+    EXPECT_EQ(all->function, "x:none/such");
+    EXPECT_EQ(advancement::reward(advancement::find("x:all")).experience, -7);
+    ASSERT_TRUE(gift("x:function"));
+    EXPECT_EQ(gift("x:function")->function, "minecraft:f");
+    EXPECT_FALSE(gift("x:points"));
+    EXPECT_EQ(advancement::reward(advancement::find("x:points")).experience, 3);
+    EXPECT_FALSE(gift("x:empty"));
+}
+
 // More criteria than a word has bits, and lists of them.
 TEST_F(PackAdvancement, AnAdvancementOfAHundredCriteria) {
     std::string criteria, first, rest;
@@ -884,6 +1021,36 @@ TEST_F(PackAdvancement, WhatIsWrongWithOne) {
             << wrong[i].substr(0, 300) << "\nwanted: " << kWrong[i].second;
     }
     EXPECT_EQ(set->tables.count, gen::kCount + 1);
+}
+
+// One of the jar's recipes is taken by a filter, and an advancement of the jar's holds it: "Unbound values in registry", and no
+// reload. That is asked of packs too that touch no advancement; and is none if the advancement goes with it.
+TEST_F(PackAdvancement, AFilterOverARecipeThatOneAsksFor) {
+    put("a", {}, "^recipe/torch\\\\.json");
+    EXPECT_FALSE(read({"a"})->advancements);
+    ASSERT_EQ(wrong.size(), 1u);
+    EXPECT_NE(wrong[0].find("Unbound values in registry ResourceKey[minecraft:root / minecraft:recipe]: [minecraft:torch]"),
+              std::string::npos)
+        << wrong[0];
+    // (...all of them, and the log is no book.)
+    put("b", {}, "^recipe/");
+    EXPECT_FALSE(read({"b"})->advancements);
+    ASSERT_EQ(wrong.size(), 1u);
+    EXPECT_NE(wrong[0].find(" more]"), std::string::npos) << wrong[0];
+    EXPECT_LT(wrong[0].size(), 2000u);
+    // A pack that has recipes of its own and takes none.
+    put("c", {"x/recipe/mine.json={\"type\":\"crafting_shapeless\",\"ingredients\":[\"stick\"],\"result\":{\"id\":\"stone\"}}"});
+    EXPECT_FALSE(read({"c"})->advancements);
+    EXPECT_EQ(wrong, Strings{});
+    // One that has an advancement as well: whoever names the recipe says so itself.
+    put("d", {file("x:good", kNever), file("x:mine", asks("recipe_unlocked", "{\"recipes\":\"x:mine\"}"))},
+        "^recipe/torch\\\\.json");
+    EXPECT_TRUE(read({"c", "d"})->advancements);
+    ASSERT_EQ(wrong.size(), 1u);
+    EXPECT_EQ(wrong[0], "minecraft:recipes/decorations/torch: Unknown recipe 'minecraft:torch'");
+    put("e", {}, "^(advancement/recipes/decorations|recipe)/torch\\\\.json");
+    EXPECT_TRUE(read({"e"})->advancements);
+    EXPECT_EQ(wrong, Strings{});
 }
 
 // What a pack has of a kind that nobody here reads yet is no mistake of who names it: such an advancement is left out, and the

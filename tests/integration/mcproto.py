@@ -18,10 +18,13 @@ import itertools
 import math
 import os
 import re
+import select
 import socket
 import struct
 import sys
+import threading
 import time
+import weakref
 import zlib
 from pathlib import Path
 
@@ -723,6 +726,98 @@ FARTHEST = 10.0
 BLOCK_PACKETS = {"block_update", "section_blocks_update"}
 
 
+class Room:
+    """The clients of this process on one server, and how its time goes. A server that is run for tests alone ticks when it is asked
+    to (tick-on-ping), and what asks for a tick is the number in a `pong`, which by itself means nothing to a server, vanilla's or
+    ours (server/asked_ticks.hpp). One goes out behind whatever holds a ping, in the same write: that a ping is there (PING) and, where
+    one client is all there are, that all is said that the tick is to read (WORD). Where there are more, each may have something to
+    say in the same tick, and so it is whoever waits next, for anything, that says the word. And who waits while no ping is on its
+    way waits for something that takes its ticks: those are asked for one after another (TIME). So one tick goes by from a ping to
+    its answer, however busy the machine is, and none while a scenario thinks.
+
+    What was said on one connection may be read behind what was said later on another. So whoever said something puts a pong behind it
+    before anybody says the word, and the word has the number of all there are in its round: it is none until all have come.
+
+    Where several threads have clients of their own, nobody can say that all is said: nobody asks, and the clock has the time."""
+    _all: "dict[tuple, Room]" = {}
+    PING, WORD, TIME = 1, 2, 4
+
+    def __init__(self):
+        self.clients = weakref.WeakSet()    # (one that a scenario lets go of has hung up)
+        self.unsaid = False                 # a ping has gone out since a tick was last asked for
+        self.round, self.said = 0, 0        # ...the number of the round, and how many pongs it has
+        self.thread, self.threads = None, False
+
+    @staticmethod
+    def of(server: tuple) -> "Room":
+        room = Room._all.setdefault(server, Room())
+        if not room.clients:                # (whoever was here may have gone in the middle of a round, and the server with them)
+            room.unsaid, room.said, room.round, room.thread, room.threads = False, 0, room.round + 1 & 0xFFFF, None, False
+        me = threading.get_ident()
+        room.threads |= room.thread not in (None, me)
+        room.thread = me
+        return room
+
+    def asks(self, c: "Client") -> bool:
+        return c.asks_ticks and c.state == "play" and not self.threads
+
+    def quiet(self) -> bool:
+        """No ping is on its way, nor its answer."""
+        return not any(c.unanswered for c in self.clients)
+
+    def pong(self, c: "Client", what: int) -> bytes:
+        """What `c` puts behind all that it has said: one more of this round, which a word or a wait for time ends."""
+        self.said += 1
+        number = self.round << 16 | what
+        if what & (Room.WORD | Room.TIME):
+            number |= self.said << 3
+            self.round, self.said = self.round + 1 & 0xFFFF, 0
+        return c.frame("pong", struct.pack(">I", number))
+
+    def ask(self, c: "Client", what: int, behind: bytes = b"") -> None:
+        """`c` says that, behind what it says in the same write; and if it is the last word, all the others have said theirs."""
+        if what & (Room.WORD | Room.TIME):
+            for o in self.clients:
+                if o.talked and o is not c and self.asks(o):
+                    try:
+                        o.send_raw(self.pong(o, 0))
+                        o.talked = False
+                    except OSError:             # (it was put out: what it said last nobody reads)
+                        self.said -= 1
+        c.send_raw(behind + self.pong(c, what))
+        c.talked = False
+
+    def pinged(self, c: "Client", times: int, data: bytes) -> None:
+        """`c` sends `data`, in which it pings so often."""
+        c.unanswered += times
+        if not self.asks(c):
+            return c.send_raw(data)
+        self.unsaid = len(self.clients) > 1
+        self.ask(c, Room.PING if self.unsaid else Room.PING | Room.WORD, data)
+
+    def about_to_wait(self, c: "Client") -> None:
+        """`c` has nothing to read; returns when there is something, or its answer is on the way."""
+        if self.unsaid:
+            self.unsaid = False
+            self.ask(c, Room.WORD)
+        elif self.quiet():
+            patience = c.sock.gettimeout()
+            end = time.monotonic() + (1e9 if patience is None else patience)
+            pause = 0.001
+            while not select.select([c.sock], [], [], max(0.0, min(pause, end - time.monotonic())))[0]:
+                if time.monotonic() >= end:
+                    raise socket.timeout("timed out")
+                self.ask(c, Room.TIME)
+                pause = 0.005
+
+    def let_a_tick_pass(self) -> bool:
+        """For who waits for what no client is told - a line of the log. False: nobody is there to ask for one."""
+        c = next((c for c in self.clients if self.asks(c)), None)
+        if c and self.quiet():
+            self.ask(c, Room.TIME)
+        return c is not None
+
+
 class Client:
     # What the clients of this process say, counted over all of them; and of each server, how far in that its ticks are over: an
     # answer to a ping goes out as the tick ends that read it, and what anybody had said before that ping was read by then. (Of
@@ -730,6 +825,7 @@ class Client:
     # and proves nothing.)
     _count = itertools.count(1)
     _over: dict[tuple, int] = {}
+    asks_ticks = False      # whether the server ticks when it is asked to (Room); run.py's Server.client says so
 
     # The timeout is how long a server may say nothing before a scenario gives up on it, not how long
     # a step takes: beside thirty other servers and the unit tests a build with sanitizers has stood
@@ -762,6 +858,10 @@ class Client:
         self._begins: list[tuple] = []
         self._moves = 0
         self._server = (host, port)
+        self._room = Room.of(self._server)
+        self._room.clients.add(self)
+        self.unanswered = 0                    # of its pings
+        self.talked = False                    # it has said something that no pong stands behind (Room.ask)
         self._asked: list[int] = []            # when it sent the pings that are not answered yet
         # Whoever says that it is on the ground, where the server's player came down on nothing, is told once more what
         # is under the four corners of its box (ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks, every two
@@ -841,6 +941,7 @@ class Client:
         self.waypoints: dict[str, dict] = {}
         self.waypoint_log: list[tuple] = []
         self.block_events: list[tuple] = []    # ((x, y, z), b0, b1, block id)
+        self.highlights: list[tuple] = []      # game_test_highlight_pos: (the block, its place in its test's structure)
         self.test_statuses: list[tuple] = []   # test_instance_block_status: (component, (x, y, z) or None)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
         # The cracks on the blocks others are mining (LevelRenderer.destroyBlockProgress): one
@@ -967,10 +1068,12 @@ class Client:
         self._chat_read = 0                    # recv_pending_chat(): how far self.chat has been handed out
 
     def close(self) -> None:
+        self._room.clients.discard(self)
         self.sock.close()
 
     # -- raw frames
     def send_raw(self, data: bytes) -> None:
+        self.talked = True
         self.sock.sendall(self.enc.update(data) if self.enc else data)
 
     def frame(self, name: str, payload: bytes = b"") -> bytes:
@@ -989,7 +1092,11 @@ class Client:
         return data + self.frame("client_tick_end") if self.ends_ticks and name in PLACES else data
 
     def send(self, name: str, payload: bytes = b"") -> None:
-        self.send_raw(self._said(name, payload))
+        data = self._said(name, payload)
+        if name == "ping_request":
+            self._room.pinged(self, 1, data)
+        else:
+            self.send_raw(data)
 
     def _note_feet(self, name: str, payload: bytes) -> None:
         """What this client says of where it is, for _told_again() - and whether a server will believe it. A step that none
@@ -1084,11 +1191,18 @@ class Client:
     def send_together(self, *packets: tuple) -> None:
         """Several packets, (name, payload) or (name,), in one write: a server reads them in one
         tick, which separate writes only do nearly always."""
-        self.send_raw(b"".join(self._said(*p) for p in packets))
+        data = b"".join(self._said(*p) for p in packets)
+        if pings := sum(p[0] == "ping_request" for p in packets):
+            self._room.pinged(self, pings, data)
+        else:
+            self.send_raw(data)
 
     def _fill(self) -> None:
+        if self._room.asks(self):
+            self._room.about_to_wait(self)
         chunk = self.sock.recv(65536)
         if not chunk:
+            self._room.clients.discard(self)
             raise ConnectionError("connection closed by server")
         self.buf += self.dec.update(bytes(chunk)) if self.dec else chunk
 
@@ -1539,7 +1653,6 @@ class Client:
         scenario's is kept for recv(), in order. A server that has answered so many pings, one after another, and for so long,
         without sending it does not mean to (vanilla answers a ping where it is read, beside its ticks: a hundred of them say nothing
         of one); nor does one that answers none for as long as this client waits for anything (its timeout)."""
-        import time
         for i, (got, r) in enumerate(self._backlog):
             if got == name:
                 del self._backlog[i]
@@ -1650,7 +1763,6 @@ class Client:
         what is its own - and keep the rest for recv(), in order; a keep-alive is answered. For a
         scenario that waits for something that is not a packet (a line of the server's log, at the
         end of a long sprint): a client that reads nothing for thirty seconds is timed out."""
-        import time
         seen = []
         end = time.time() + seconds
         old = self.sock.gettimeout()
@@ -1673,7 +1785,6 @@ class Client:
     def pump(self, seconds: float = 0.0) -> int:
         """Apply every entity packet that is already here or arrives within `seconds`; answer
         keep-alives; drop the rest. For clients that only watch. Returns the packets read."""
-        import time
         n = 0
         end = time.time() + seconds
         old = self.sock.gettimeout()
@@ -1771,6 +1882,8 @@ class Client:
         pid = r.varint()
         name = NAMES[self.state].get(pid)
         assert name is not None, f"unknown {self.state} packet id {pid:#x}"
+        if name == "pong_response" and self.unanswered:
+            self.unanswered -= 1
         if self.order is not None and self.state == "play" and name != "waypoint":     # (a bar's come as a tick ends: waypoint_log)
             self.order.append(name)
         return name, r
@@ -2377,7 +2490,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "update_tags",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
-                 "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open", "merchant_offers"}
+                 "block_destruction", "test_instance_block_status", "game_test_highlight_pos", "debug/event", "mount_screen_open", "merchant_offers"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -2461,6 +2574,26 @@ def _sound_event(r: Reader):
     return v - 1 if v else (r.str(), r.f32() if r.bool() else None)
 
 
+def _optional(r: Reader, value):
+    """ByteBufCodecs.optional: a flag, and the value where it is set."""
+    return value(r) if r.bool() else None
+
+
+def _consume_effects(r: Reader) -> list:
+    """ConsumeEffect.STREAM_CODEC, a list of them: each its type and what that one has."""
+    out = []
+    for _ in range(r.varint()):
+        kind = CONSUME_EFFECTS[r.varint()]
+        out.append((kind, *{"apply_effects": lambda: ([(r.varint(), _effect_details(r)) for _ in range(r.varint())], r.f32()),
+                            "remove_effects": lambda: (_holder_set(r),), "clear_all_effects": lambda: (),
+                            "teleport_randomly": lambda: (r.f32(), r.bool()), "play_sound": lambda: (_sound_event(r),)}[kind]()))
+    return out
+
+
+# ConsumeEffect.Type, by its id
+CONSUME_EFFECTS = ("apply_effects", "remove_effects", "clear_all_effects", "teleport_randomly", "play_sound")
+
+
 def _profile(r: Reader) -> tuple:
     """ResolvableProfile.STREAM_CODEC: a whole profile or a part of one (a flag says which), then a PlayerSkin.Patch."""
     def properties():
@@ -2478,6 +2611,17 @@ COMPONENT_READERS = {
     "kMaxStackSize": Reader.varint, "kMaxDamage": Reader.varint, "kDamage": Reader.varint, "kRepairCost": Reader.varint,
     "kOminousBottleAmplifier": Reader.varint, "kMapId": Reader.svarint, "kRarity": Reader.varint,
     "kVillagerFood": Reader.varint,         # (its nutrition)
+    "kFood": lambda r: (r.varint(), r.f32(), r.bool()),       # nutrition, saturation, whether it can always be eaten
+    # seconds, ItemUseAnimation, sound, crumbs, what it gives
+    "kConsumable": lambda r: (r.f32(), r.varint(), _sound_event(r), r.bool(), _consume_effects(r)),
+    "kUseRemainder": _template,
+    # the rules - blocks, a speed, whether they drop -, the speed of the rest, what a block wears it by, whether it breaks any in creative mode
+    "kTool": lambda r: ([(_holder_set(r), _optional(r, Reader.f32), _optional(r, Reader.bool)) for _ in range(r.varint())], r.f32(), r.varint(), r.bool()),
+    "kDamageResistant": _holder_set,
+    "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
+    # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off
+    "kEquippable": lambda r: (r.varint(), _sound_event(r), _optional(r, Reader.str), _optional(r, Reader.str), _optional(r, _holder_set),
+                              tuple(r.bool() for _ in range(5)), _sound_event(r)),
     "kUnbreakable": _UNIT, "kGlider": _UNIT, "kWaxed": _UNIT,
     "kEnchantmentGlintOverride": Reader.bool, "kMinimumAttackCharge": Reader.f32, "kPotionDurationScale": Reader.f32,
     "kDyedColor": Reader.i32,
@@ -2706,6 +2850,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "test_instance_block_status":   # ComponentSerialization.STREAM_CODEC, optional Vec3i (three VarInts)
         status = r.nbt()
         self.test_statuses.append((status, (r.varint(), r.varint(), r.varint()) if r.bool() else None))
+    elif name == "game_test_highlight_pos":      # ClientboundGameTestHighlightPosPacket: two BlockPos
+        self.highlights.append((unpack_block_pos(r.u64()), unpack_block_pos(r.u64())))
     elif name == "level_event":   # ClientboundLevelEventPacket: int type, BlockPos, int data, boolean globalEvent
         kind = r.i32()
         self.level_events.append((kind, unpack_block_pos(r.u64()), r.i32(), r.bool()))
@@ -2776,12 +2922,13 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         r.done()
     elif name == "sound":
         # Holder<SoundEvent>: a registry id + 1, or 0 and the event itself (its name, and a
-        # range if it has a fixed one) - then the sound is listed by its name.
+        # range if it has a fixed one) - then the sound is listed by its name, or by (name, range).
         holder = r.varint()
         sound = holder - 1
         if holder == 0:
             sound = r.str()
-            assert not r.bool(), "a sound event with a fixed range"
+            if r.bool():
+                sound = (sound, r.f32())
         heard = (sound, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32())
         (self.ambient_sounds if sound in AMBIENT_SOUNDS else self.step_sounds if sound in STEP_SOUNDS else self.sounds).append(heard)
         self.heard.append(heard)

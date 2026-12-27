@@ -15,6 +15,8 @@
 #include <atomic>
 #include <ctime>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/types.hpp"
 
@@ -39,6 +41,7 @@ enum OpenMode : u32 {
     kOpenWrite = 2,
     kOpenCreate = 4,    // make it if it is not there
     kOpenTruncate = 8,  // empty it
+    kOpenNew = 32,      // with kOpenCreate: it is made by this very call, or cannot be opened (file_taken)
     kOpenPrivate = 16,  // if it is made, nobody but its owner may read it (Windows: whoever may in its directory)
 };
 // kNoFile when it cannot be opened; file_error() and file_missing() then speak of this call.
@@ -55,10 +58,13 @@ bool sync_file(File f);  // what was written is on the disk (fdatasync)
 bool lock_file(File f, bool shared = false);
 // `from` takes the place of `to`, which may be there: a reader sees one or the other, whole.
 bool replace_file(const char* from, const char* to);
+// ...and which of them it is after the power has failed: what was done to a folder's names is on the disk. (Windows: nothing.)
+bool sync_folder(const char* path);
 void remove_file(const char* path);
 // Of the call of this thread that failed last.
 std::string file_error();
 bool file_missing();
+bool file_taken();  // ...kOpenNew: there is one of that name
 
 // ---- threads ---------------------------------------------------------------------------------
 void set_thread_name(const char* name);  // of the calling thread; fifteen characters at most
@@ -73,6 +79,16 @@ u32 process_id();
 // What this process has freed and its allocator keeps goes back to the system. Takes milliseconds: for a server that nobody is
 // on.
 void give_memory_back();
+// What each thread of this process has had so far: how long it was on a processor, and how long it was ready to run and none was
+// free. For a report (server/profile.hpp): it reads a file or two a thread. Nothing where the system does not say (Windows).
+struct ThreadTime {
+    u32 id = 0;
+    std::string name;
+    u64 ran_ns = 0, wanted_ns = 0;
+};
+std::vector<ThreadTime> thread_times();
+// The machine and this process on it, a line each, under the words of vanilla's SystemReport.
+std::vector<std::pair<std::string, std::string>> system_report();
 // Sleep until `word` is not `expected` any more and somebody says so, or `timeout_ns` have
 // passed; may return early. (std::atomic's own wait has no time limit.)
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns);
@@ -99,11 +115,14 @@ class Stdin {
     // the terminal), or stop() was called. After that it is not called again.
     isize read(char* buf, usize n);
     void stop();  // any thread; the read that is waiting returns
+    // Any thread: nothing has been typed that was not read yet, and whoever read something has come for more. (Windows: true,
+    // whatever there is.)
+    bool at_rest() const;
 
   private:
     bool ok_ = false;
     std::atomic<isize> handle_{-1};  // Linux: the eventfd that wakes the poll; Windows: the reading thread
-    std::atomic<u32> state_{0};      // Windows: 1 = asked to stop, 2 = the reader is out
+    std::atomic<u32> state_{0};      // Windows: 1 = asked to stop, 2 = the reader is out; Linux: 1 = the reader has what it read
 };
 
 // ---- stopping --------------------------------------------------------------------------------

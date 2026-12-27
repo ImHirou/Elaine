@@ -36,6 +36,7 @@ The whole of them; AGENTS.md has the gate.
 - No server a scenario starts asks Mojang for anything: `run.py` gives each a `profile-server` and a `services-server` that refuse, and says `--white-list=false`.
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
+  and runs in a directory of its own where the scenario says so (`@test(own_folder=True)`, `srv.folder`: for what a server writes where it stands) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario
   asks for terrain (`@test(level_type="minecraft:normal")`), and so do the probes that start ours (`compare.py`,
   `block_probe.py`) -
@@ -61,11 +62,20 @@ The whole of them; AGENTS.md has the gate.
   but in its `ambient_sounds`: a scenario that lists the sounds it expects is not asked to expect those. Nor is what is
   heard of it as it goes: steps and strokes in water are in `step_sounds`. (`heard` has all three lists as one, in the
   order they came, for a scenario that asks what was heard before what.)
-  Its server ticks five times as fast as vanilla's (`tick-rate=100`, `TICK_RATE` in run.py): a scenario counts
-  ticks, not seconds, so that is a fifth of the waiting. One that measures ticks or times something by the clock
-  asks for vanilla's rate (`@test(tick_rate=20)`: the crowds, `heavy_stacks`), and a window in seconds is a number
-  of ticks times `srv.tick`. What a worker does takes its own time, not ticks: a scenario waits for it (the chunks
-  of a view: `sync_chunks`), never a number of ticks. Nor is who is seen a sign that its chunk is there: in one that is
+  **Its server ticks when it is asked to** (`tick-on-ping`, a setting for these tests alone; `Hub::when_asked`): a scenario counts
+  ticks, not seconds, and waits for each with a ping - so the next tick begins as soon as the ping is there and nothing is under
+  way any more: no worker has anything in hand, no line of the console is on its way, every game has ended its loop and has what
+  the others mailed it. From a ping to its answer goes one tick, however busy the machine is; several clients that ping before one
+  of them waits (`settle(a, b)`) mean the same one. Who waits while no ping is out - for a packet, for a line of the log
+  (`wait_log`) - lets one tick go by after another. While a scenario thinks, none does; if it says nothing for 0.4 s - it sleeps,
+  or waits for something without asking - the clock has the time again. While a worker is at something there are twenty ticks a
+  second, and so a scenario still waits for what a worker does (the chunks of a view: `sync_chunks`), never a number of ticks for
+  it. What asks is a `pong`, which `mcproto.Room` sends behind a ping: a scenario that writes its frames to a socket itself asks
+  for nothing, and has the clock. (The server's last line counts what its loops began for: a tick too many was the clock's, or
+  somebody's.) One that measures ticks or times something by the clock asks for the clock and says how fast
+  (`@test(tick_rate=20)`: the crowds, `heavy_stacks`; without it `TICK_RATE`, a hundred a second, is what the server says of
+  itself), or for the clock alone (`@test(tick_on_ping="false")`); a window in seconds is a number of ticks times `srv.tick`.
+  `run.py --clock` gives it to all of them: a scenario that fails with it too is not about this. Nor is who is seen a sign that its chunk is there: in one that is
   loaded and cannot be sent yet it is shown at once, taken away as the chunk is about to be sent, and shown again behind it (vanilla's:
   `PlayerChunkSender.isPending`) - the chunk is waited for, which ticks once it has been sent, and then who stands in it. A server of a world of terrain that is new is waited for until it
   says where the world begins (`Server` in run.py does): its first chunks are made before the game runs.
@@ -90,10 +100,11 @@ The whole of them; AGENTS.md has the gate.
   (`settle()`, `wait_log()`), not for an amount of time - and what one dimension's game says to the players of
   another is an event too (`pass_ticks`: it is there a loop or two later, through the hub, never in a counted tick). So is what
   a line of the console does (`srv.console` goes through the hub: what follows waits for its answer in the log, or for what it
-  changes, or for `srv.typed()`: all that was typed is done), and one round of `settle(a, b)` is answered in two ticks as often as in one: what `b` was told `a` may not have
-  read yet. How long something took is counted in round trips from above alone - none is less than a tick, and one may be ten
-  where the cores are busy -, and what is asked while something lasts is asked in a game that stands still, or, of a player
-  (whose ticks go on in it), at twenty ticks a second (`a_player_eats`). A player
+  changes, or for `srv.typed()`: all that was typed is done). Where a scenario has the clock (`tick_rate`) one round of `settle(a, b)` is
+  answered in two ticks as often as in one - what `b` was told `a` may not have read yet -, how long something took is counted in
+  round trips from above alone - none is less than a tick, and one may be ten where the cores are busy -, and what is asked while
+  something lasts is asked in a game that stands still, or, of a player (whose ticks go on in it), at twenty ticks a second
+  (`a_player_eats`). A player
   that goes to another dimension is waited for the same way (`cross_over()` sends the line, `crossed()` reads up to the `respawn`
   and the answer behind it; `Client.order`, set to a list, keeps the names of the play packets in the order they came, which is
   how a scenario holds a burst to the order of the vanilla method it was read from). One that measures the server's ticks with every core

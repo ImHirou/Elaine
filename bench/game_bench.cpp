@@ -2,9 +2,12 @@
 // Benchmarks of what blocks do: recipes, furnaces, an entity against the blocks.
 #include <bit>
 #include <cmath>
+#include <string>
 #include <vector>
 
 #include "bench.hpp"
+#include "item/components.hpp"
+#include "item/recipe_tables.hpp"
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
@@ -20,7 +23,14 @@ namespace benchmark {
 namespace it = proto::gen::item;
 using item::ItemStack;
 
-void game_benchmarks() {
+namespace {
+
+// What is made of what: by the program's own recipes, and once more by the same as a world has them whose data packs say
+// something of recipes (item/recipe_tables.hpp), which is one load more for each table that is asked. `by`: which of the two.
+void recipe_benchmarks(const std::string& by) {
+    const auto bench = [&](const char* name, double per, const char* unit, auto&& f) {
+        benchmark::bench((name + by).c_str(), per, unit, f);
+    };
     {
         // A crafting grid is matched on every change of it: a click. The chest is the long
         // case - planks are named by more recipes than anything else - and nine of them in a
@@ -38,6 +48,17 @@ void game_benchmarks() {
         bench("craft: flint and steel (shapeless)", 1, "M/s", [&] { g_sink = item::craft(odd, 3, 3).item(); });
         bench("craft: 9 planks, no recipe", 1, "M/s", [&] { g_sink = item::craft(full, 3, 3).item(); });
         bench("smelting: the recipe of an item", 1, "M/s", [&] { g_sink = item::smelting(it::kIronOre).result; });
+    }
+    {
+        // A brewing stand asks with every tick whether its reagent makes something of a bottle: here of the third.
+        item::PatchBuilder patch(0);
+        static constexpr u8 kWater[] = {1, 0, 0, 0, 0};
+        patch.set(proto::gen::component::kPotionContents, kWater);
+        item::PatchId water = 0;
+        patch.build(water);
+        const ItemStack bottle(it::kPotion, 1, water), wart(it::kNetherWart, 1), glass(it::kGlassBottle, 1);
+        bench("brewing: what a reagent makes of three bottles", 1, "M/s",
+              [&] { g_sink = item::brews(glass, wart) || item::brews(glass, wart) || item::brews(bottle, wart); });
     }
     {
         // Furnaces tick every tick, all of them. Idle ones - nearly all, in a world that has
@@ -67,6 +88,21 @@ void game_benchmarks() {
                 if (!f.idle()) lit += f.tick().lit;
             g_sink = lit;
         });
+    }
+}
+
+}  // namespace
+
+void game_benchmarks() {
+    recipe_benchmarks("");
+    {
+        item::Recipes packs = item::Recipes::the_jars();
+        const item::RecipeIndex index(packs);
+        const item::RecipeNames names(packs);
+        packs.index = &index, packs.names = &names;
+        item::use_recipes(&packs);
+        recipe_benchmarks(", with data packs");
+        item::use_recipes(nullptr);
     }
     {
         // What moving one entity costs: a box the size of a primed TNT against a flat world -

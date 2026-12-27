@@ -162,7 +162,7 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
         kind == block_kind::kFurnace;
     const u32 keep = kept_of(*ref, kind);
     nbt::Doc doc;
-    const auto read = [&](nbt::Tag t) { return t && item::value_from_nbt(type, t, out) == item::Verdict::kOk; };
+    const auto read = [&](nbt::Tag t) { return t && item::value_from_nbt(type, t, out, true) == item::Verdict::kOk; };
     if (decor_kind(kind)) {
         for (const DecorEntry& e : decor_entries(banner_kind(kind))) {
             if (e.component != type) continue;

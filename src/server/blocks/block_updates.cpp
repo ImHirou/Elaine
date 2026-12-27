@@ -902,6 +902,9 @@ void Game::tick_block(BlockState state, BlockPos pos) {
 // is picked ticks if it is such a block. world::Dimension knows which sections have anything to
 // do (random_chunks(), Chunk::active_sections); the rest are passed by.
 void Game::run_random_ticks() {
+    // (With DCHECKs: how many cells a tick of a section that has nothing to do are looked at, to see that it has not. As many as
+    // are picked, in a world that somebody plays in; a scenario that picks four thousand looks at each of them often enough so.)
+    constexpr u32 kMostAsleep = 512;
     const u32 speed = static_cast<u32>(random_tick_speed_);
     if (!speed || world_.random_chunks().empty()) return;
     // A copy: a tick changes blocks, a changed block changes which chunks are in the list.
@@ -911,7 +914,8 @@ void Game::run_random_ticks() {
         u32 sections = world::kCheckDormantSections ? c->ticking_sections : c->active_sections;
         for (; sections; sections &= sections - 1) {
             const u32 si = static_cast<u32>(std::countr_zero(sections));
-            for (u32 i = 0; i < speed; ++i) {
+            const bool asleep = world::kCheckDormantSections && !((c->active_sections >> si) & 1);
+            for (u32 i = 0, n = asleep ? std::min(speed, kMostAsleep) : speed; i < n; ++i) {
                 // Level.getBlockRandomPos
                 random_value_ = random_value_ * 3u + 1013904223u;
                 const u32 v = random_value_ >> 2;

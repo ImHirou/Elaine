@@ -126,7 +126,7 @@ struct ClassCode<Witch> {
         } else if (const u32 potion = wants(g, row, m); UNLIKELY(potion != kNoPotion)) {
             const ItemStack stack = item::potion_stack(gen::item::kPotion, potion);
             g.equip_in_world(row, item::equip::kMainhand, stack);
-            o.using_time = static_cast<i32>(item::edible_of(stack).ticks);  // getUseDuration
+            o.using_time = item::edible_of(stack).ticks;  // getUseDuration
             set_drinking(g, row, true);
             heard(g, row, gen::sound::kEntityWitchDrink);
             hold_still(g, row, true);

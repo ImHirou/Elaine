@@ -8,22 +8,21 @@
 //   ServerGamePacketListenerImpl.handlePlaceRecipe / handleRecipeBookSeenRecipePacket / handleRecipeBookChangeSettingsPacket
 //   KnowledgeBookItem.use
 // What a recipe that is laid into a grid does to the menu is place_recipe.cpp's; the displays and their numbers are
-// tools/mcgen/gen_recipe_book.py's.
+// tools/mcgen/gen_recipe_book.py's, or of a world whose packs say something of recipes server/packs/read/recipes.cpp's.
 #include "server/records/recipe_book.hpp"
 
 #include <algorithm>
-#include <array>
+#include <utility>
 #include <vector>
 
 #include "base/log.hpp"
 #include "item/codec.hpp"
+#include "item/recipe_tables.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/snbt.hpp"
 #include "proto/frame.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
-
-#include PROTO_GEN_RECIPE_BOOK_HPP
 
 namespace server {
 
@@ -32,108 +31,191 @@ namespace rb = proto::gen::recipe_book;
 
 // ---------------------------------------------------------------------------- the recipes by their numbers
 
-RecipeNumber recipe_number(item::RecipeTable table, u32 row) {
-    const auto of = [&](std::span<const unsigned short> numbers) {
-        return row < numbers.size() ? RecipeNumber{numbers[row]} : kNoRecipe;
-    };
-    switch (table) {
-        case item::RecipeTable::kCrafting: return of(rb::kCraftingNumbers);
-        case item::RecipeTable::kCooking: return of(rb::kCookingNumbers);
-        case item::RecipeTable::kStonecutting: return of(rb::kStonecuttingNumbers);
-        case item::RecipeTable::kSmithing: return of(rb::kSmithingNumbers);
-    }
-    return kNoRecipe;
-}
-static_assert(rb::kCrafting == static_cast<u32>(item::RecipeTable::kCrafting) &&
-              rb::kCooking == static_cast<u32>(item::RecipeTable::kCooking) &&
-              rb::kStonecutting == static_cast<u32>(item::RecipeTable::kStonecutting) &&
-              rb::kSmithing == static_cast<u32>(item::RecipeTable::kSmithing));
+static_assert(kNoRecipe == item::Recipes::kMostRows + 1 && static_cast<RecipeNumber>(item::kNoRecipe) == kNoRecipe);
 
-u32 recipe_count() { return rb::kCount; }
-std::string_view recipe_id(RecipeNumber recipe) { return rb::kRecipes[recipe].id; }
+RecipeNumber recipe_number(item::RecipeTable table, u32 row) {
+    const std::span<const u16> of = item::recipes().numbers[static_cast<u32>(table)];
+    return row < of.size() ? of[row] : kNoRecipe;
+}
+
+u32 recipe_count() { return static_cast<u32>(item::recipes().all.size()); }
+std::string_view recipe_id(RecipeNumber recipe) { return item::recipes().all[recipe].id; }
+
+RecipeNumber recipe_of_the_jar(u32 place) {
+    const item::Recipes& t = item::recipes();
+    if (place >= rb::kCount) return kNoRecipe;
+    return LIKELY(t.of_the_jar.empty()) ? static_cast<RecipeNumber>(place) : t.of_the_jar[place];
+}
+RecipeNumber place_in_the_jar(RecipeNumber recipe) {
+    const std::span<const u16> places = item::recipes().in_the_jar;
+    if (LIKELY(places.empty())) return recipe < rb::kCount ? recipe : kNoRecipe;
+    return recipe < places.size() ? places[recipe] : kNoRecipe;
+}
 
 RecipeNumber find_recipe(std::string_view id) {
-    const rb::Recipe* at = std::lower_bound(std::begin(rb::kRecipes), std::end(rb::kRecipes), id,
-                                            [](const rb::Recipe& r, std::string_view want) { return r.id < want; });
-    return at != std::end(rb::kRecipes) && at->id == id ? static_cast<RecipeNumber>(at - rb::kRecipes) : kNoRecipe;
+    const item::Recipes& t = item::recipes();
+    return static_cast<RecipeNumber>(item::recipe_names(t).find(t, id));
 }
 
-bool recipe_special(RecipeNumber recipe) { return (rb::kRecipes[recipe].flags & rb::kSpecial) != 0; }
+bool recipe_special(RecipeNumber recipe) { return (item::recipes().all[recipe].flags & rb::kSpecial) != 0; }
 
 RecipeNumber recipe_of_display(u32 display) {
-    return display < rb::kDisplayCount ? RecipeNumber{rb::kDisplays[display].recipe} : kNoRecipe;
+    const std::span<const rb::Display> all = item::recipes().displays;
+    return display < all.size() ? RecipeNumber{all[display].recipe} : kNoRecipe;
 }
 
 namespace {
 
-constexpr u32 kLearnable = [] {
-    u32 n = 0;
-    for (const rb::Recipe& r : rb::kRecipes) n += !(r.flags & rb::kSpecial);
-    return n;
-}();
-constexpr auto kLearnableRecipes = [] {
-    std::array<RecipeNumber, kLearnable> all{};
-    u32 n = 0;
-    for (u32 i = 0; i < rb::kCount; ++i)
-        if (!(rb::kRecipes[i].flags & rb::kSpecial)) all[n++] = static_cast<RecipeNumber>(i);
-    return all;
-}();
-
 // What a packet says of a recipe that comes into a book, in bytes (its displays lie one behind the other, each with a flag).
-u32 bytes_of(const rb::Recipe& r) {
+u32 bytes_of(const item::Recipes& t, RecipeNumber recipe) {
+    const rb::Recipe& r = t.all[recipe];
     if (r.displays == 0) return 0;
-    const rb::Display& last = rb::kDisplays[r.display + r.displays - 1];
-    return last.at + last.size - rb::kDisplays[r.display].at + r.displays;
+    const rb::Display& last = t.displays[r.display + r.displays - 1];
+    return last.at + last.size - t.displays[r.display].at + r.displays;
 }
 
 // The bytes of a display's RecipeDisplayEntry, and of its RecipeDisplay alone.
-std::span<const u8> entry_of(u32 display) {
-    const rb::Display& d = rb::kDisplays[display];
-    return {rb::kBytes + d.at, d.size};
+std::span<const u8> entry_of(const item::Recipes& t, u32 display) {
+    const rb::Display& d = t.displays[display];
+    return t.display_bytes.subspan(d.at, d.size);
 }
 std::span<const u8> display_bytes(u32 display) {
-    const rb::Display& d = rb::kDisplays[display];
-    return {rb::kBytes + d.at + d.shown_at, d.shown_size};
+    const item::Recipes& t = item::recipes();
+    const rb::Display& d = t.displays[display];
+    return t.display_bytes.subspan(d.at + d.shown_at, d.shown_size);
 }
 
-constexpr u8 kBookVersion = 1;
+constexpr u8 kBookVersion = 2, kBookOfBits = 1;
 constexpr u32 kKeptWords = (rb::kCount + 63) / 64;
+constexpr usize kKeyBytes = 8;
 
 }  // namespace
 
-std::span<const RecipeNumber> learnable_recipes() { return kLearnableRecipes; }
+std::span<const RecipeNumber> learnable_recipes() { return item::recipe_names(item::recipes()).learnable; }
+
+// ---------------------------------------------------------------------------- whose numbers a book has
+
+using item::tables_of;
+
+Renumbering::Renumbering(std::shared_ptr<const item::Recipes> of, std::shared_ptr<const item::Recipes> by)
+    : from(std::move(of)), to(std::move(by)) {
+    const item::RecipeNames& was = item::recipe_names(tables_of(from));
+    const item::RecipeNames& is = item::recipe_names(tables_of(to));
+    number.reserve(was.keys.size());
+    for (const u64 key : was.keys) number.push_back(static_cast<RecipeNumber>(is.find(key)));
+}
+
+u32 Renumbering::row(item::RecipeTable table, u32 old) const {
+    const std::span<const u16> was = tables_of(from).numbers[static_cast<u32>(table)];
+    if (old >= was.size()) return item::kNoRecipe;
+    const RecipeNumber now = number[was[old]];
+    if (now == kNoRecipe) return item::kNoRecipe;
+    const rb::Recipe& r = tables_of(to).all[now];
+    return r.table == static_cast<u32>(table) ? r.row : item::kNoRecipe;  // (a pack may make another kind of it)
+}
+
+const item::Recipes& RecipeBook::mine() const { return tables_of(of_); }
+
+void RecipeBook::enter(u64 key, bool highlighted) {
+    const u32 n = item::recipe_names(mine()).find(key);
+    if (n == item::kNoRecipe) {
+        gone_.push_back({key, highlighted});
+        return;
+    }
+    known_.put(static_cast<RecipeNumber>(n));
+    if (highlighted) highlight_.put(static_cast<RecipeNumber>(n));
+}
+
+void RecipeBook::follow(const Renumbering& to) {
+    if (LIKELY(of_ == to.to)) return;
+    DCHECK(of_ == to.from);
+    const item::RecipeNames& was = item::recipe_names(mine());
+    const RecipeSet known = std::exchange(known_, {}), highlight = std::exchange(highlight_, {});
+    const std::vector<Gone> gone = std::exchange(gone_, {});
+    of_ = to.to;
+    for (RecipeNumber& n : owed_) n = to.number[n];
+    std::erase(owed_, kNoRecipe);
+    for (const Gone& g : gone) enter(g.key, g.highlighted);
+    known.each([&](RecipeNumber old) {
+        const RecipeNumber now = to.number[old];
+        if (now == kNoRecipe) {
+            gone_.push_back({was.keys[old], highlight.has(old)});
+            return;
+        }
+        known_.put(now);
+        if (highlight.has(old)) highlight_.put(now);
+    });
+}
+
+u32 RecipeBook::display_of_client(u32 display) const {
+    const item::Recipes& theirs = tables_of(client_of_);
+    if (display >= theirs.displays.size()) return kNoDisplay;
+    if (LIKELY(!client_waits())) return display;
+    const u32 was = theirs.displays[display].recipe, which = display - theirs.all[was].display;
+    const u32 now = item::recipe_names(mine()).find(item::recipe_names(theirs).keys[was]);
+    if (now == item::kNoRecipe || which >= mine().all[now].displays) return kNoDisplay;
+    return mine().all[now].display + which;
+}
 
 // ---------------------------------------------------------------------------- on disk
 
-// The version, the settings, how many recipes there are (the numbers are this data version's), then a bit a recipe: known,
-// and highlighted. Of a player that has none and has set nothing: nothing.
+// The version, the settings, how many recipes it knows and how many of them are highlighted, then the key of each: those that are
+// highlighted first. Of a player that knows none and has set nothing: nothing.
 void RecipeBook::save(base::ByteBuf& out) const {
-    static_assert(rb::kCount <= RecipeSet::kWords * 64 && rb::kCount < kNoRecipe);
-    if (settings_ == 0 && known_ == RecipeSet{}) return;
-    u8* p = out.reserve(4 + 16 * kKeptWords);
-    p = put_be16(put_u8(put_u8(p, kBookVersion), settings_), rb::kCount);
-    for (const u64* set : {known_.words, highlight_.words})
-        for (u32 w = 0; w < kKeptWords; ++w) p = put_be64(p, set[w]);
+    if (settings_ == 0 && known_.none() && gone_.empty()) return;
+    const item::RecipeNames& names = item::recipe_names(mine());
+    u32 known = static_cast<u32>(gone_.size()), highlighted = 0;
+    known_.each([&](RecipeNumber) { ++known; });
+    highlight_.each([&](RecipeNumber) { ++highlighted; });
+    for (const Gone& g : gone_) highlighted += g.highlighted;
+    u8* p = out.reserve(2 + 8 + known * kKeyBytes);
+    p = put_be32(put_be32(put_u8(put_u8(p, kBookVersion), settings_), known), highlighted);
+    for (const bool first : {true, false}) {
+        known_.each([&](RecipeNumber n) {
+            if (highlight_.has(n) == first) p = put_be64(p, names.keys[n]);
+        });
+        for (const Gone& g : gone_)
+            if (g.highlighted == first) p = put_be64(p, g.key);
+    }
     out.commit(p);
 }
 
 bool RecipeBook::load(std::span<const u8> bytes) {
-    *this = {};
+    known_ = {}, highlight_ = {}, gone_ = {}, settings_ = 0;
     if (bytes.empty()) return true;
     Reader r(bytes);
-    if (r.u8v() != kBookVersion) return false;
-    const u8 settings = r.u8v();
-    if (r.be16() != rb::kCount) return false;  // (another version's recipes: which is which nobody knows)
+    const u8 version = r.u8v();
     RecipeBook got;
-    got.settings_ = settings;
-    for (u64* set : {got.known_.words, got.highlight_.words})
-        for (u32 w = 0; w < kKeptWords; ++w) set[w] = r.be64();
-    if (!r.done()) return false;
-    if constexpr (rb::kCount % 64 != 0) {
-        const u64 beyond = ~0ull << rb::kCount % 64;
-        if ((got.known_.words[kKeptWords - 1] | got.highlight_.words[kKeptWords - 1]) & beyond) return false;
+    got.of_ = of_, got.client_of_ = client_of_;
+    got.settings_ = r.u8v();
+    if (version == kBookOfBits) {
+        // Until 2026-12-27 a bit for each of the jar's recipes, known and highlighted, behind how many the jar had - another
+        // number is another version's, and which is which nobody knows.
+        if (r.be16() != rb::kCount || r.remaining() != 2 * kKeptWords * sizeof(u64)) return false;
+        u64 sets[2][kKeptWords];
+        for (auto& set : sets)
+            for (u64& word : set) word = r.be64();
+        const item::RecipeNames& jar = item::recipe_names(item::Recipes::the_jars());
+        for (u32 n = 0; n < kKeptWords * 64; ++n) {
+            if (!(sets[0][n / 64] >> n % 64 & 1)) {
+                if (sets[1][n / 64] >> n % 64 & 1) return false;
+                continue;
+            }
+            if (n >= rb::kCount) return false;
+            got.enter(jar.keys[n], sets[1][n / 64] >> n % 64 & 1);
+        }
+    } else if (version == kBookVersion) {
+        const u32 known = r.be32(), highlighted = r.be32();
+        if (!r.ok || highlighted > known || r.remaining() != u64{known} * kKeyBytes) return false;
+        for (u32 i = 0; i < known; ++i) got.enter(r.be64(), i < highlighted);
+    } else {
+        return false;
     }
-    *this = got;
+    if (!r.done()) return false;
+    // loadUntrusted: "Tried to load unrecognized recipe: {} removed now."
+    if (!got.gone_.empty()) LOG_WARN("%zu recipes that a player knew are no longer any: they are left out", got.gone_.size());
+    got.gone_.clear();
+    *this = std::move(got);
     return true;
 }
 
@@ -141,17 +223,33 @@ bool RecipeBook::load(std::span<const u8> bytes) {
 
 namespace {
 
-void add_entries(std::vector<cb::RecipeBookAdd::Entry>& entries, RecipeNumber recipe, u8 flags) {
-    const rb::Recipe& r = rb::kRecipes[recipe];
-    for (u32 d = 0; d < r.displays; ++d) entries.push_back({entry_of(r.display + d), flags});
+void add_entries(const item::Recipes& t, std::vector<cb::RecipeBookAdd::Entry>& entries, RecipeNumber recipe, u8 flags) {
+    const rb::Recipe& r = t.all[recipe];
+    for (u32 d = 0; d < r.displays; ++d) entries.push_back({entry_of(t, r.display + d), flags});
 }
-void add_displays(std::vector<u32>& displays, RecipeNumber recipe) {
-    const rb::Recipe& r = rb::kRecipes[recipe];
+void add_displays(const item::Recipes& t, std::vector<u32>& displays, RecipeNumber recipe) {
+    const rb::Recipe& r = t.all[recipe];
     for (u32 d = 0; d < r.displays; ++d) displays.push_back(r.display + d);
 }
 // addRecipes: as new, with a toast where the recipe asks for one.
-u8 flags_of_new(RecipeNumber recipe) {
-    return cb::RecipeBookAdd::kHighlight | (rb::kRecipes[recipe].flags & rb::kNotify ? cb::RecipeBookAdd::kNotification : 0);
+u8 flags_of_new(const item::Recipes& t, RecipeNumber recipe) {
+    return cb::RecipeBookAdd::kHighlight | (t.all[recipe].flags & rb::kNotify ? cb::RecipeBookAdd::kNotification : 0);
+}
+
+// What one packet has of a book at the most. (A frame has two megabytes, and the packs of a world may bring more recipes than
+// that: the jar's come to 97 KB.) The rest follows in others: what an `add` says comes to what is there, and only the first takes
+// the place of it.
+constexpr usize kMostOfAPacket = 1u << 20;
+template <class F>
+void in_packets(std::span<const cb::RecipeBookAdd::Entry> entries, bool replace, F&& f) {
+    for (usize first = 0;;) {
+        usize end = first, bytes = 0;
+        while (end < entries.size() && (end == first || bytes + entries[end].display.size() + 1 <= kMostOfAPacket))
+            bytes += entries[end++].display.size() + 1;
+        f(cb::RecipeBookAdd{entries.subspan(first, end - first), replace});
+        if ((first = end) == entries.size()) return;
+        replace = false;
+    }
 }
 
 template <class P>
@@ -165,8 +263,10 @@ void lay_body(base::ByteBuf& body, const P& packet) {
 
 void BookFrames::write(base::ByteBuf& out, i32 threshold, What what, const RecipeSet& recipes, const RecipeSet& as_new) {
     u64 hash = static_cast<u64>(what) + 1;
-    for (const RecipeSet* set : {&recipes, &as_new})
-        for (const u64 word : set->words) hash = (hash ^ word) * 0x9E3779B97F4A7C15ull, hash ^= hash >> 32;
+    for (const RecipeSet* set : {&recipes, &as_new}) {
+        for (const u64 word : set->words()) hash = (hash ^ word) * 0x9E3779B97F4A7C15ull, hash ^= hash >> 32;
+        hash ^= set->words().size();
+    }
     ++clock_;
     Kept* kept = nullptr;
     for (Kept& k : kept_)
@@ -174,20 +274,9 @@ void BookFrames::write(base::ByteBuf& out, i32 threshold, What what, const Recip
     if (kept) kept->wanted = clock_;
     if (kept && kept->frame.len != 0) return out.append(kept->frame.data, kept->frame.len);
 
-    if (what == What::kLess) {
-        std::vector<u32> displays;
-        recipes.each([&](RecipeNumber recipe) { add_displays(displays, recipe); });
-        lay_body(body_, cb::RecipeBookRemove{displays});
-    } else {
-        std::vector<cb::RecipeBookAdd::Entry> entries;
-        recipes.each([&](RecipeNumber recipe) {
-            const u8 flags = what == What::kMore ? flags_of_new(recipe) : as_new.has(recipe) ? cb::RecipeBookAdd::kHighlight : 0;
-            add_entries(entries, recipe, flags);
-        });
-        lay_body(body_, cb::RecipeBookAdd{entries, what == What::kAll});
-    }
-    const std::span<const u8> body{body_.data, body_.len};
-    if (!kept) {
+    const item::Recipes& t = item::recipes();
+    const bool first = !kept;
+    if (first) {
         if (kept_.size() < kMost) {
             kept = &kept_.emplace_back();
         } else {
@@ -197,12 +286,39 @@ void BookFrames::write(base::ByteBuf& out, i32 threshold, What what, const Recip
         kept->what = what, kept->threshold = threshold, kept->hash = hash;
         kept->recipes = recipes, kept->as_new = as_new;
         kept->wanted = clock_;
-        if (body.size() > kLong) return frame_raw_stored(out, threshold, body);
     }
-    ++deflated;
-    [[maybe_unused]] const bool framed = frame_raw(kept->frame, threshold, body);
-    DCHECK(framed);  // (all there is comes to 97 KB)
-    out.append(kept->frame.data, kept->frame.len);
+    // A packet for whoever wants it now - stored, of a long one that nobody has wanted before -, and into what is kept.
+    bool all = true;
+    const auto say = [&](const auto& packet) {
+        lay_body(body_, packet);
+        const std::span<const u8> body{body_.data, body_.len};
+        if (first && (body.size() > kLong || !all)) {
+            all = false;
+            return frame_raw_stored(out, threshold, body);
+        }
+        const u32 from = kept->frame.len;
+        [[maybe_unused]] const bool framed = frame_raw(kept->frame, threshold, body);
+        DCHECK(framed);  // (kMostOfAPacket; and so many displays as there may be are less in numbers)
+        out.append(kept->frame.data + from, kept->frame.len - from);
+    };
+    if (what == What::kLess) {
+        std::vector<u32> displays;
+        recipes.each([&](RecipeNumber recipe) { add_displays(t, displays, recipe); });
+        say(cb::RecipeBookRemove{displays});
+    } else {
+        std::vector<cb::RecipeBookAdd::Entry> entries;
+        recipes.each([&](RecipeNumber recipe) {
+            const u8 flags = what == What::kMore  ? flags_of_new(t, recipe)
+                             : as_new.has(recipe) ? cb::RecipeBookAdd::kHighlight
+                                                  : 0;
+            add_entries(t, entries, recipe, flags);
+        });
+        in_packets(entries, what == What::kAll, say);
+    }
+    if (all)
+        ++deflated;
+    else
+        kept->frame.clear();
 }
 
 // ---------------------------------------------------------------------------- known, and no longer
@@ -213,31 +329,40 @@ void BookFrames::write(base::ByteBuf& out, i32 threshold, What what, const Recip
 i32 Game::award_recipes(u32 pi, std::span<const RecipeNumber> recipes) {
     if (UNLIKELY(!has_.recipe_book)) return 0;  // (nobody learns any, so nobody knows one: reset_recipes, on_place_recipe)
     std::vector<RecipeNumber> added;            // (none for whoever knows them: whatever is crafted asks)
+    const item::Recipes& t = item::recipes();
     for (const RecipeNumber recipe : recipes) {
-        if (recipe >= rb::kCount || players_[pi].records.recipes.knows(recipe) || recipe_special(recipe)) continue;
+        if (recipe >= t.all.size() || players_[pi].records.recipes.knows(recipe) || recipe_special(recipe)) continue;
         players_[pi].records.recipes.add(recipe);
-        if (rb::kRecipes[recipe].displays != 0) added.push_back(recipe);
+        if (t.all[recipe].displays != 0) added.push_back(recipe);
         Criteria::recipe_unlocked(*this, pi, recipe);
     }
     if (LIKELY(added.empty())) return 0;
+    u32 displays = 0;
+    for (const RecipeNumber recipe : added) displays += t.all[recipe].displays;
+    // Whoever waits to be told that the recipes are others is told of these behind that: a pack that teaches everybody as it
+    // is loaded tells nobody out of turn (Packs::tell_some).
+    if (RecipeBook& book = players_[pi].records.recipes; UNLIKELY(book.client_waits()))
+        book.owe(added);
+    else
+        tell_learnt(pi, added);
+    return static_cast<i32>(displays);
+}
+
+// ClientboundRecipeBookAddPacket: as new, and with a toast where the recipe asks for one.
+void Game::tell_learnt(u32 pi, std::span<const RecipeNumber> learnt) {
+    const item::Recipes& t = item::recipes();
     // (A long one goes by its set, in the order of the numbers: what is given in another order is written as it was given.)
     RecipeSet set;
     usize bytes = 0;
-    u32 displays = 0;
-    for (const RecipeNumber recipe : added) {
+    for (const RecipeNumber recipe : learnt) {
         set.put(recipe);
-        bytes += bytes_of(rb::kRecipes[recipe]);
-        displays += rb::kRecipes[recipe].displays;
+        bytes += bytes_of(t, recipe);
     }
-    if (bytes >= BookFrames::kWorth && std::ranges::is_sorted(added)) {
-        book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kMore, set);
-        return static_cast<i32>(displays);
-    }
+    if (bytes >= BookFrames::kWorth && std::ranges::is_sorted(learnt))
+        return book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kMore, set);
     std::vector<cb::RecipeBookAdd::Entry> entries;
-    entries.reserve(displays);
-    for (const RecipeNumber recipe : added) add_entries(entries, recipe, flags_of_new(recipe));
-    send(pi, cb::RecipeBookAdd{entries, false});
-    return static_cast<i32>(displays);
+    for (const RecipeNumber recipe : learnt) add_entries(t, entries, recipe, flags_of_new(t, recipe));
+    in_packets(entries, false, [&](const cb::RecipeBookAdd& packet) { send(pi, packet); });
 }
 
 // ServerRecipeBook.removeRecipes: how many displays went out of its book.
@@ -249,9 +374,13 @@ i32 Game::reset_recipes(u32 pi, std::span<const RecipeNumber> recipes) {
         if (!book.knows(recipe)) continue;
         book.remove(recipe);
         set.put(recipe);
-        add_displays(removed, recipe);
+        add_displays(item::recipes(), removed, recipe);
     }
     if (removed.empty()) return 0;
+    if (UNLIKELY(book.client_waits())) {  // (its book comes without these)
+        book.forgive(set);
+        return static_cast<i32>(removed.size());
+    }
     if (removed.size() * 2 >= BookFrames::kWorth && std::ranges::is_sorted(removed))
         book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kLess, set);
     else
@@ -260,17 +389,45 @@ i32 Game::reset_recipes(u32 pi, std::span<const RecipeNumber> recipes) {
 }
 
 // ServerRecipeBook.sendInitialRecipeBook: how its books were left, and all it knows, in the place of whatever the client has.
+// What it has learnt since the recipes are others comes behind that, as it would have if it had been told at once.
 void Game::send_recipe_book(u32 pi) {
-    const RecipeBook& book = players_[pi].records.recipes;
+    RecipeBook& book = players_[pi].records.recipes;
+    const item::Recipes& t = item::recipes();
+    DCHECK(book.of() == library_->recipes);
+    const std::vector<RecipeNumber> owed = book.client_told();
+    RecipeSet known = book.known(), as_new = book.highlights();
+    for (const RecipeNumber recipe : owed) known.drop(recipe), as_new.drop(recipe);
     send(pi, cb::RecipeBookSettings{book.settings()});
     usize bytes = 0;
-    book.each_known([&](RecipeNumber recipe) { bytes += bytes_of(rb::kRecipes[recipe]); });
-    if (bytes >= BookFrames::kWorth)
-        return book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kAll, book.known(), book.highlights());
-    std::vector<cb::RecipeBookAdd::Entry> entries;
-    book.each_known(
-        [&](RecipeNumber recipe) { add_entries(entries, recipe, book.highlighted(recipe) ? cb::RecipeBookAdd::kHighlight : 0); });
-    send(pi, cb::RecipeBookAdd{entries, true});
+    known.each([&](RecipeNumber recipe) { bytes += bytes_of(t, recipe); });
+    if (bytes >= BookFrames::kWorth) {
+        book_frames_.write(out(pi), players_[pi].threshold, BookFrames::What::kAll, known, as_new);
+    } else {
+        std::vector<cb::RecipeBookAdd::Entry> entries;
+        known.each([&](RecipeNumber recipe) {
+            add_entries(t, entries, recipe, as_new.has(recipe) ? cb::RecipeBookAdd::kHighlight : 0);
+        });
+        send(pi, cb::RecipeBookAdd{entries, true});
+    }
+    if (UNLIKELY(!owed.empty())) tell_learnt(pi, owed);
+}
+
+// ---------------------------------------------------------------------------- the recipes are others
+
+void Game::follow_recipes(const std::shared_ptr<const item::Recipes>& was) {
+    if (LIKELY(library_->recipes == was)) return;
+    frame_recipes();
+    book_frames_.forget();
+    const Renumbering to(was, library_->recipes);
+    for (Player& p : players_) {
+        p.records.recipes.follow(to);
+        p.menu.follow_recipes(to);
+    }
+}
+void Game::follow_recipes(Player& p) {
+    const Renumbering to(p.records.recipes.of(), library_->recipes);
+    p.records.recipes.follow(to);
+    p.menu.follow_recipes(to);
 }
 
 // ---------------------------------------------------------------------------- what is made by a recipe
@@ -309,11 +466,14 @@ void Game::on_place_recipe(u32 pi, const sb::PlaceRecipe& c) {
     acted(pi);
     Player& p = players_[pi];
     if (p.spectator() || c.container_id != p.menu.container_id() || !menu_still_valid(pi)) return;
-    const RecipeNumber recipe = recipe_of_display(c.recipe);
+    // (A click that was on its way as its client was told of a `/reload` may mean another recipe than it says, as in vanilla:
+    // only what it knows is laid.)
+    const u32 display = p.records.recipes.display_of_client(c.recipe);
+    const RecipeNumber recipe = recipe_of_display(display);
     if (recipe == kNoRecipe || !p.records.recipes.knows(recipe) || !p.menu.has_book()) return;
     // (More of them than a client may have done: nothing is, and it is shown its menu. - Menu::kPlacing)
     if (!count_copy(p, 0)) return owe_menu(pi);
-    const rb::Recipe& r = rb::kRecipes[recipe];
+    const rb::Recipe& r = item::recipes().all[recipe];
     const bool ghost = p.menu.place_recipe(static_cast<item::RecipeTable>(r.table), r.row, c.use_max_items, menu_ctx(pi));
     apply_effects(pi);
     if (p.menu.kind() == Menu::Kind::kFurnace) {  // (as on_container_click)
@@ -321,12 +481,13 @@ void Game::on_place_recipe(u32 pi, const sb::PlaceRecipe& c) {
         container_changed(p.open_pos);
     }
     touch_inventory(pi);  // (what lies where now its client is told with the next broadcastChanges)
-    if (ghost) send(pi, cb::PlaceGhostRecipe{p.menu.container_id(), display_bytes(c.recipe)});
+    if (ghost) send(pi, cb::PlaceGhostRecipe{p.menu.container_id(), display_bytes(display)});
 }
 
 // handleRecipeBookSeenRecipePacket: it has looked at one that was shown as new.
 void Game::on_recipe_seen(u32 pi, const sb::RecipeBookSeenRecipe& c) {
-    if (const RecipeNumber recipe = recipe_of_display(c.recipe); recipe != kNoRecipe) players_[pi].records.recipes.seen(recipe);
+    RecipeBook& book = players_[pi].records.recipes;
+    if (const RecipeNumber recipe = recipe_of_display(book.display_of_client(c.recipe)); recipe != kNoRecipe) book.seen(recipe);
 }
 
 // handleRecipeBookChangeSettingsPacket

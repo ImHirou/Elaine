@@ -41,8 +41,10 @@
 #include "server/commands/data_access.hpp"
 #include "server/commands/execute_tree.hpp"
 #include "server/commands/land.hpp"
+#include "server/commands/perf.hpp"
 #include "server/commands/run.hpp"
 #include "server/commands/shown.hpp"
+#include "server/commands/test.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
 #include "server/items/slots.hpp"
@@ -116,7 +118,7 @@ i32 cmd::Invocation::fail(const text::Text& message) {  // CommandSourceStack.ha
     const Text& says = UNLIKELY(spent) ? kTooMuch : message;
     if (UNLIKELY(part != nullptr)) {
         if (!part->has_fault) part->has_fault = true, part->fault = says;
-    } else if (!forked && !source.silent) {
+    } else if (!forked && (!source.silent || UNLIKELY(traced))) {
         if (UNLIKELY(fault.has_value())) game.command_failure(source, *fault);  // (it has said two)
         fault = says;
     }
@@ -191,7 +193,8 @@ u32 Game::told_in(const cmd::Source& source) {
             return away ? away->dimension : dimension_;
         }
         case cmd::Source::kCart: return entity::handle_dimension(source.ear);
-        case cmd::Source::kBlock: return source.home;
+        case cmd::Source::kBlock:
+        case cmd::Source::kTrace: return source.home;
         default: return dimension_;
     }
 }
@@ -223,18 +226,21 @@ void Game::system_message(u32 pi, const Text& message, bool overlay) {
 bool Game::command_heard(const cmd::Source& source, bool broadcast) const {
     if (source.silent || source.told == cmd::Source::kNobody) return false;
     // (The consoles, here and outside, are told whatever the rule is.)
-    return broadcast || send_command_feedback_ || source.told == cmd::Source::kConsole || source.told == cmd::Source::kRemote;
+    // (...and so is a trace, "acceptsSuccess() { return true; }", which informs nobody else.)
+    return broadcast || send_command_feedback_ || source.told == cmd::Source::kConsole || source.told == cmd::Source::kRemote ||
+           source.told == cmd::Source::kTrace;
 }
 void Game::command_success(const cmd::Source& source, const Text& message, bool broadcast) {
     using cmd::Source;
     if (source.silent || source.told == Source::kNobody) return;
     if (UNLIKELY(told_in(source) != dimension_)) return tell_elsewhere({source, Said::kSuccess, broadcast, message});
+    if (UNLIKELY(source.told == Source::kTrace)) return run_->to_the_trace(source, message);
     const bool block = source.told == Source::kBlock || source.told == Source::kCart;
     u32 heard = kNone;  // the row of the player that is told
     if (block) {
         if (send_command_feedback_) command_block_said(source, message);
     } else if (source.told == Source::kRemote) {
-        source.listener->hear(message);
+        if (source.listener) source.listener->hear(message);  // (none: it has had its answer - TestRunner::begin)
     } else if (source.told == Source::kConsole) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (heard = told_row(source); heard != kNone && send_command_feedback_) {
@@ -285,12 +291,15 @@ void Game::to_its_ear(const cmd::Source& source, const Text& message) {
     switch (source.told) {
         case cmd::Source::kNobody: break;
         case cmd::Source::kConsole: LOG_INFO("%s", message.plain().c_str()); break;
-        case cmd::Source::kRemote: source.listener->hear(message); break;
+        case cmd::Source::kRemote:
+            if (source.listener) source.listener->hear(message);
+            break;
         case cmd::Source::kPlayer:
             if (const u32 row = told_row(source); row != kNone) system_message(row, message);
             break;
         case cmd::Source::kBlock:
         case cmd::Source::kCart: command_block_said(source, message); break;
+        case cmd::Source::kTrace: run_->to_the_trace(source, message); break;
     }
 }
 
@@ -2307,9 +2316,7 @@ struct Game::Commands {
     // ---- /locate biome <biome>
     static i32 locate_biome(Invocation& in) {
         const cmd::Value& asked = *in.value("biome");
-        u64 wanted[2];
-        Land::biomes_named(asked, wanted);
-        return in.game.locate_biome(in, asked.text, asked.flag, wanted);
+        return in.game.locate_biome(in, asked.text, asked.flag, Land::biomes_named(asked));
     }
     // ---- /locate poi <poi>
     static i32 locate_poi(Invocation& in) {
@@ -3514,22 +3521,26 @@ struct Game::Commands {
 
     // ---- /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch (server/commands/assorted.hpp)
     static i32 tallied(Invocation& in, Assorted::Tally& t) {
+        if (!t.words) {  // (as feedback has it: that nothing was changed is a failure all the same)
+            in.failed = t.count == 0;
+            return static_cast<i32>(t.count);
+        }
         const auto multiple = [&](u32 n) {
-            Text all = t.multiple;
+            Text all = t.words->multiple;
             all.fill(static_cast<i32>(n));
             return all;
         };
-        return feedback(in, t.count, std::move(t.single), multiple, &t.failed);
+        return feedback(in, t.count, std::move(t.words->single), multiple, &t.words->failed);
     }
     static i32 tag(Invocation& in) {
         std::vector<u32> slots;
-        Assorted::Tally t;
+        Assorted::Tally t(in);
         if (!entities(in, "targets", slots)) return 0;
         return Assorted::change_tags(in, slots, t) ? tallied(in, t) : 0;
     }
     static i32 enchant(Invocation& in) {
         std::vector<u32> slots;
-        Assorted::Tally t;
+        Assorted::Tally t(in);
         if (!entities(in, "targets", slots)) return 0;
         return Assorted::enchant(in, slots, given(in, "targets", slots, nullptr), t) ? tallied(in, t) : 0;
     }
@@ -3613,7 +3624,14 @@ bool Game::line_stacks(cmd::Invocation& in, std::vector<u8>& out) {
 // the classes in net.minecraft.server.commands (tools/vanilla/command_probe.py compares the
 // tree with reports/commands.json).
 void Game::init_commands() {
-    fill_commands(commands_);
+    // (Every game has a tree of its own, which it may change, and begins with the same: its thousand lines are read once.)
+    static const cmd::Registry all = [] {
+        cmd::Registry r;
+        r.expect(2000);
+        fill_commands(r);
+        return r;
+    }();
+    commands_ = all;
     commands_.names_of(&library_);
     commands_sent_ = commands_.version();
 }
@@ -3704,6 +3722,9 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("datapack disable <name:string=@packs_on>", cmd::kGamemasters, &Packs::disable);
     r.add("datapack list [(available|enabled)]", cmd::kGamemasters, &Packs::list);
     r.add("datapack @4create <id:string> <description:component>", cmd::kGamemasters, &Packs::create);
+    r.add("debug start", cmd::kAdmins, &Profiling::debug_start);
+    r.add("debug stop", cmd::kAdmins, &Profiling::debug_stop);
+    r.end("debug function <name:function>", cmd::kAdmins, cmd::Stage::kTrace);
     r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
     r.add("dialog show <targets:players> <dialog:dialog>", cmd::kGamemasters, &C::show);
     r.add("dialog clear <targets:players>", cmd::kGamemasters, &C::show);
@@ -3908,6 +3929,7 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("teleport <targets:entities> <destination:entity>", cmd::kGamemasters, &C::teleport_cmd);
     r.alias("tp", "teleport", cmd::kGamemasters);
     r.add("tellraw <targets:players> <message:component>", cmd::kGamemasters, &C::tellraw);
+    Testing::enter(r);  // TestCommand
     // TickCommand: what it suggests for a rate and a time is its own (`.suggests`), not the types'.
     r.add("tick query", cmd::kAdmins, &C::tick_query);
     r.add("tick rate <rate:float(1,10000)=20>", cmd::kAdmins, &C::tick_rate);
@@ -3963,6 +3985,8 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("op <targets:profile=@no_operators>", cmd::kAdmins, &C::op);
     r.add("pardon <targets:profile=@banned>", cmd::kAdmins, &Gate::pardon);
     r.add("pardon-ip <target:word=@banned_addresses>", cmd::kAdmins, &Gate::pardon_ip);
+    r.add("perf start", cmd::kOwners, &Profiling::perf_start);
+    r.add("perf stop", cmd::kOwners, &Profiling::perf_stop);
     r.add("save-all [flush]", cmd::kOwners, &Land::save_all);
     r.add("save-off", cmd::kOwners, &Land::save_off);
     r.add("save-on", cmd::kOwners, &Land::save_on);

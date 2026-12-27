@@ -50,7 +50,6 @@ enum : u32 { kUpdateData, kSaveArea, kLoadArea, kScanArea };           // Struct
 constexpr std::string_view kTestModes[4] = {"start", "log", "fail", "accept"};
 constexpr std::string_view kJoints[2] = {"rollable", "aligned"};
 constexpr i32 kScanRange = 80;  // StructureBlockEntity.SCAN_CORNER_BLOCKS_RANGE
-constexpr u32 kTestPowered = 1, kTestTriggered = 2;
 
 template <usize N>
 i32 index_of(const std::string_view (&names)[N], std::string_view s) {
@@ -714,7 +713,11 @@ void Game::on_test_instance_action(u32 pi, const sb::TestInstanceBlockAction& p)
     std::copy_n(p.size, 3, d.size);
     d.rotation = p.rotation, d.ignore_entities = p.ignore_entities, d.status = p.status;
     TestBlocks::set(*this, p.pos, d);
-    const TestBlocks::Say say = [&](const text::Text& what) { system_message(pi, what, false); };
+    // (By its handle: a run in another dimension is stopped from here, and rows may move while that is waited for.)
+    const entity::Handle who = ents_.handle(pi);
+    const TestBlocks::Say say = [&](const text::Text& what) {
+        if (const u32 row = ents_.resolve(who); row < players_.size()) system_message(row, what, false);
+    };
     switch (p.action) {
         case kReset: TestBlocks::reset(*this, p.pos, say); break;
         case kSaveTest: TestBlocks::save(*this, p.pos, say); break;

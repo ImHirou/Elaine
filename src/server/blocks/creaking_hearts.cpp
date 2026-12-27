@@ -99,7 +99,7 @@ void center_of(const world::Aabb& box, double out[3]) {
 // EnvironmentAttributes.CREAKING_ACTIVE: not by itself, and where there is a day while its timeline says so - in the nether
 // and in the end never.
 bool Game::creaking_active() const {
-    if (!type_of(kDimensions[dimension_]).has_day) return false;
+    if (!day_runs()) return false;
     const i64 day = clocks_[gen::reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= logs::kActiveFrom && day < logs::kActiveUntil;
 }

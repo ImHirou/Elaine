@@ -29,7 +29,7 @@ Text tr(std::string_view key) { return Text::translatable(key); }
 // `description` is this key for each of them.)
 Text full_name(u32 which, i32 level) {
     std::string key = "enchantment.";
-    key += enchantment::kNames[which];
+    key += enchantment::names()[which];
     std::replace(key.begin(), key.end(), ':', '.');
     const auto& curses = proto::gen::recipe::kCurses;  // EnchantmentTags.CURSE
     const bool curse = std::find(std::begin(curses), std::end(curses), which) != std::end(curses);
@@ -42,7 +42,7 @@ Text full_name(u32 which, i32 level) {
 // EnchantmentHelper.isEnchantmentCompatible(getEnchantmentsForCrafting(item).keySet(), enchantment). (Those that an enchanted
 // book stores are not looked at: no enchantment is for one, which was asked before this.)
 bool goes_with(const ItemStack& stack, u32 which) {
-    for (u32 has = 0; has < enchantment::kCount; ++has)
+    for (u32 has = 0; has < enchantment::count(); ++has)
         if (stack.enchantment_level(has) > 0 && !loot::enchantments_compatible(has, which)) return false;
     return true;
 }
@@ -79,12 +79,13 @@ bool Game::Assorted::enchant(Invocation& in, const std::vector<u32>& slots, u32 
             if (one) return in.fail(Text::literal("That is more than somebody can carry on this server"));
             continue;
         }
-        if (++out.count == 1)
-            out.single =
+        if (++out.count == 1 && out.words)
+            out.words->single =
                 tr("commands.enchant.success.single").arg(full_name(which, level)).arg(g.display_name(g.ents_.by_slot(slot)));
     }
-    out.multiple = tr("commands.enchant.success.multiple").arg(full_name(which, level)).arg(Text::kHole);
-    out.failed = tr("commands.enchant.failed");
+    if (!out.words) return true;
+    out.words->multiple = tr("commands.enchant.success.multiple").arg(full_name(which, level)).arg(Text::kHole);
+    out.words->failed = tr("commands.enchant.failed");
     return true;
 }
 

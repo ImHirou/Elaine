@@ -11,6 +11,7 @@
 #include "item/ammo.hpp"
 #include "item/combat.hpp"
 #include "item/components.hpp"
+#include "item/equippable.hpp"
 #include "item/stack.hpp"
 #include "server/entities/combat.hpp"
 
@@ -203,9 +204,9 @@ TEST(Combat, WhatIsPutOnOthersAndShornOff) {
         EXPECT_EQ(item::put_on_others(stack), c.put_on) << c.item;
         EXPECT_EQ(item::shorn_off(stack), c.shorn) << c.item;
         if (c.shorn)
-            EXPECT_EQ(proto::gen::static_registry::kSoundEventNames[item::shearing_sound(stack)], c.sound) << c.item;
+            EXPECT_EQ(proto::gen::static_registry::kSoundEventNames[item::shearing_sound(stack).id], c.sound) << c.item;
         else
-            EXPECT_EQ(item::shearing_sound(stack), proto::gen::combat::kNoSound) << c.item;
+            EXPECT_FALSE(item::shearing_sound(stack)) << c.item;
         if (!c.shorn) continue;
         // One whose patch takes EQUIPPABLE away is worn by nobody.
         item::PatchBuilder b;

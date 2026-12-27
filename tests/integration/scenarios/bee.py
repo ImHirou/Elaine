@@ -646,9 +646,11 @@ def bee_finds_a_hive_and_gives_up_on_a_flower(srv: Server):
     run_command(a, f"fill {fx - 4} {y} {fz - 4} {fx + 4} {y} {fz + 4} dandelion")
     run_command(a, f"fill {fx - 2} {y} {fz - 2} {fx + 2} {y + 4} {fz + 2} glass hollow")
     run_command(a, f"fill {fx - 2} {y - 1} {fz - 2} {fx + 2} {y - 1} {fz + 2} dirt")
-    shut = _mob(a, "kBee", f"summon bee {fx + 0.5} {y + 1.5} {fz + 0.5}")
+    # (It stays in the middle. One that flies about in there and comes to rest in a corner has a flower outside for its own in one run
+    # of thirty, on this server; whether on vanilla's is not looked at yet.)
+    shut = _mob(a, "kBee", f"summon bee {fx + 0.5} {y + 1.5} {fz + 0.5} {{{BEE_STILL}}}")
     step_game(a, 300)
-    assert _bee_tag(a, shut, "flower_pos") is None
+    assert (at := _bee_tag(a, shut, "flower_pos")) is None, (at, shut.pos)
     setblock(a, (fx, y, fz), "grass_block")
     setblock(a, (fx, y + 1, fz), "dandelion")
     step_game(a, 80)

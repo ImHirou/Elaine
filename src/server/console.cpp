@@ -71,6 +71,13 @@ void Console::run() {
     }
 }
 
+bool Console::at_rest() {
+    if (!running_) return true;
+    const u8* payload;
+    u32 n;
+    return in_.at_rest() && !lines_.front(payload, n);  // (in this order: a line is in the ring before its thread comes for more)
+}
+
 bool Console::next(std::string& line) {
     const u8* payload;
     u32 n;

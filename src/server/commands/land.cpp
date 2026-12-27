@@ -64,10 +64,10 @@ void Game::Land::open_chunks(Game& g, i32 x0, i32 z0, i32 x1, i32 z1) {
         for (i32 cx = x0 >> 4; cx <= x1 >> 4; ++cx) g.world_.ticking(cx, cz);
 }
 
-void Game::Land::biomes_named(const cmd::Value& v, u64 (&out)[2]) {
-    out[0] = out[1] = 0;
+std::vector<u64> Game::Land::biomes_named(const cmd::Value& v) {
+    std::vector<u64> out((world::biome_count() + 63) / 64);
     const auto add = [&](u32 biome) {
-        if (biome < 128) out[biome >> 6] |= u64{1} << (biome & 63);
+        if (biome < world::biome_count()) out[biome >> 6] |= u64{1} << (biome & 63);
     };
     if (v.flag) {
         std::vector<u16> members;
@@ -76,6 +76,7 @@ void Game::Land::biomes_named(const cmd::Value& v, u64 (&out)[2]) {
     } else {
         add(world::find_biome(v.text));
     }
+    return out;
 }
 
 // The other half of in_game: that dimension's game does it on its own thread, while this one waits. The floor stays this one's

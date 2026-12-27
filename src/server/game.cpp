@@ -13,6 +13,7 @@
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "server/commands/assorted.hpp"
+#include "server/commands/perf.hpp"
 #include "server/commands/run.hpp"
 #include "server/custom_click.hpp"
 #include "server/items/loot_level.hpp"
@@ -24,6 +25,7 @@
 #include "server/records/teams.hpp"
 #include "server/save/persist.hpp"
 #include "server/structures.hpp"
+#include "server/tests/runner.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
 
@@ -345,12 +347,21 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     for (auto& r : reactors_) slot_to_player_.emplace_back(r->max_conns(), kNone);
     touched_.assign(reactors_.size(), 0);
     carry_.resize(reactors_.size());
-    // The same for every client: the recipe property sets (mcgen), framed once.
-    frame_raw(recipes_frame_, s.compression_threshold, {gen::kUpdateRecipesBlob, sizeof gen::kUpdateRecipesBlob});
     init_titles();
     init_commands();
     run_ = std::make_unique<Run>(*this);
     Packs::begin(*this);
+}
+
+// update_recipes - the property sets and what a stonecutter cuts -: the same for every client, framed once for each lot of
+// recipes.
+void Game::frame_recipes() {
+    const std::span<const u8> told = item::recipes_told();
+    recipes_frame_.clear();
+    [[maybe_unused]] const bool framed =
+        frame_raw(recipes_frame_, s_.compression_threshold,
+                  told.empty() ? std::span<const u8>{gen::kUpdateRecipesBlob, sizeof gen::kUpdateRecipesBlob} : told);
+    DCHECK(framed);  // (the packs' reader takes no more of it than a frame holds)
 }
 
 Game::~Game() {
@@ -383,6 +394,11 @@ void Game::run() {
     // end: where there is none, it finds nothing.)
     if (there_.has(kEndDimension)) find_strongholds();
     u64 next = base::now_ns();
+    // (What is recorded of a loop - `/perf` - is how long each of its phases took: the time is asked where one ends.)
+    using profile::Phase;
+    const auto over = [this](Phase phase) {
+        if (UNLIKELY(profiling_ != nullptr)) profiling_->end(phase);
+    };
     u64 busy_ns = 0, worst_ns = 0, track_ns = 0, move_ns = 0, flush_ns = 0, block_ns = 0, sent_bytes = 0;
     while (!stop_requested_) {
         box_.looped();  // (a count anybody may read: a game that stands does not count on)
@@ -390,8 +406,9 @@ void Game::run() {
         // MinecraftServer.runServer: a tick of a sprint is not waited for - and the first loop
         // after the last of them is where the sprint ends, before anything of that tick.
         const bool sprinting = rate_.sprinting() && check_should_sprint_this_tick();
-        if (sprinting) next = base::now_ns();
+        if (sprinting || UNLIKELY(s_.tick_on_ping)) next = base::now_ns();
         next += sprinting ? 0 : rate_.ns_per_tick;
+        if (UNLIKELY(profiling_ != nullptr || shared_.recorder().word() != profiling_word_)) Profiling::loop_begins(*this);
         const u64 t0 = base::now_ns();
         // Same order as MinecraftServer.processPacketsAndTick, tickServer and tickChildren: what the
         // hub mailed (who arrives, what the console and the other games say), packets, then - if the
@@ -411,6 +428,7 @@ void Game::run() {
         follow_teams();   // (who is of which team, as any dimension has written it: records/teams.cpp)
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
+        over(Phase::kMail);
         reading_ = true;
         {
             // (Where a line of these needs another dimension, that one stands until the last of them is done: ten wait for it
@@ -435,8 +453,10 @@ void Game::run() {
         // before what its own tick does).
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
         if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
-        if (owes_rewards()) give_owed_rewards();      // (of who has arrived, and what came of that)
-        listen();                                     // (behind this loop's own commands, with everybody here who has come)
+        over(Phase::kPackets);
+        if (owes_rewards()) give_owed_rewards();  // (of who has arrived, and what came of that)
+        listen();                                 // (behind this loop's own commands, with everybody here who has come)
+        over(Phase::kOthers);
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
         if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
         if (UNLIKELY(!world_.to_post_process().empty())) post_process_chunks();
@@ -446,16 +466,22 @@ void Game::run() {
         // for; a player is no frozen entity (isEntityFrozen), nor is what one rides (tick_steered_frozen).
         // (...and one that nobody is on - Hub::watch_empty - leaves out as much, and its own ticks: a loop of it is there for
         // what somebody typed.)
-        if (LIKELY(!paused_)) rate_.tick();
+        if (LIKELY(!paused_)) {
+            rate_.tick();
+            if (UNLIKELY(profiling_ != nullptr) && profiling_->clock) shared_.recorder().tick();
+        }
+        over(Phase::kFresh);
         const bool runs = rate_.runs_normally() && !paused_;
         // MinecraftServer.tickChildren begins with "getFunctions().tick()": what the packs' `load` and `tick` name.
         if (UNLIKELY(functions_tick_) && runs) Packs::tick(*this);
+        over(Phase::kFunctions);
         tick_clocks(runs);                // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
         tend_world_spawn();               // ...then updateEffectiveRespawnData, and the level
         if (LIKELY(runs)) tick_border();  // ServerLevel.tick begins with it: getWorldBorder().tick()
         if (LIKELY(runs)) tick_weather();                        // ...then advanceWeatherCycle
         if (UNLIKELY(sleep_.sleeping > 0)) tick_sleep_status();  // ...then a night that is slept through - frozen or not
         update_sky_brightness();                                 // ...then Level.updateSkyBrightness
+        over(Phase::kTime);
         const u64 t_blocks = base::now_ns();
         if (LIKELY(runs)) {
             // ServerLevel.tick: tickTime - what packets scheduled was scheduled by the tick before -
@@ -469,20 +495,26 @@ void Game::run() {
             run_block_ticks();
             // (By the option world.fluids nothing flows: what asked for its tick waits for it, in its chunk's file too.)
             if (LIKELY(has_.fluids)) run_fluid_ticks();
+            over(Phase::kBlockTicks);
             tick_raids();                                     // ("if (runs) raids.tick(this)", ahead of the chunks')
             if (UNLIKELY(!tickets_.empty())) tend_tickets();  // (ServerChunkCache.tick: "purge")
-            tick_thunder();        // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
-            tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
+            tick_thunder();   // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
+            tick_spawning();  // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
+            over(Phase::kSpawning);
             tick_precipitation();  // (ServerLevel.tickChunk: "iceandsnow", then the random ticks)
             run_random_ticks();
+            over(Phase::kRandomTicks);
             if (spawn_mobs_) tick_custom_spawners(spawn_enemies_);  // (tickChunks ends with it)
+            over(Phase::kSpawning);
         }
         block_ns += base::now_ns() - t_blocks;
         broadcast_changes();
         settle_debts();  // ...and behind them what is owed: of block entities, and what entities show
+        over(Phase::kChanges);
         if (UNLIKELY(!saves_.waiting.empty())) begin_saves();
         tend_chunks();  // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
         if (UNLIKELY(!saves_.running.empty())) tend_saves();
+        over(Phase::kKeeping);
         const u64 t1 = base::now_ns();
         prepare_tracker();
         update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
@@ -491,8 +523,10 @@ void Game::run() {
         if (UNLIKELY(!entity_sounds_.empty())) send_entity_sounds();  // (of what the tracker has just shown)
         if (UNLIKELY(!new_entity_events_.empty())) send_new_entity_events();
         track_ns += base::now_ns() - t1;
+        over(Phase::kTracker);
         if (LIKELY(runs)) run_block_events();  // ...block events after the chunks and the tracker, before the entities
         handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)
+        over(Phase::kBlockEvents);
         const u64 t_entities = base::now_ns();
         if (LIKELY(runs)) {
             if (UNLIKELY(fight_ != nullptr)) tick_fight();  // ServerLevel.tick: dragonFight.tick(), ahead of the entities
@@ -508,6 +542,7 @@ void Game::run() {
             tick_steered_frozen();
         }
         move_ns += base::now_ns() - t_entities;
+        over(Phase::kEntities);
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
         // What the entities' ticks and the players' own have earned and a data pack gives by a function: ahead of what is told,
@@ -517,6 +552,7 @@ void Game::run() {
         // from where it falls and what it rides through are asked in sync_menus, each player's behind its menu.
         if (UNLIKELY(!advancements_changed_.empty())) tell_advancements();
         if (UNLIKELY(post_effects_changed_)) tell_post_effects();  // "if (postEffectsDirty) sendPostEffects()", the last of it
+        over(Phase::kPlayers);
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
@@ -538,6 +574,7 @@ void Game::run() {
             if (UNLIKELY(!moving_order_.empty())) tick_moving_pistons();
             if (UNLIKELY(!sign_editors_.open.empty())) tick_signs();
         }
+        over(Phase::kBlockEntities);
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
         if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
@@ -548,12 +585,17 @@ void Game::run() {
         if (UNLIKELY(++latencies_told_ > 600)) tell_latencies();
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
+        over(Phase::kPlayers);
         run_console();
+        over(Phase::kCommands);
         listen();
+        over(Phase::kOthers);
         run_held();  // (the lines that waited for Mojang: server/commands/errands.cpp)
         if (UNLIKELY(Tables::lines_ready(*this))) Tables::run_lines(*this);  // (...and for the places of their maps)
+        if (UNLIKELY(tests_ != nullptr)) TestRunner::tick(*this, runs);  // ("gameTests": behind the players, ahead of the chunks)
         say_owed();
         if (UNLIKELY(assorted_ != nullptr)) Assorted::tend(*this);
+        over(Phase::kCommands);
         if (UNLIKELY(!notes_in_.empty())) run_notes();
         if (UNLIKELY(!loot_waits_.empty())) begin_waiting_loot();
         if (UNLIKELY(!copies_.empty())) tend_copies();
@@ -573,6 +615,7 @@ void Game::run() {
         }
         tell_scoreboard();  // what this loop counted, and what the other dimensions wrote of it since the last
         Locator::tick(*this);
+        over(Phase::kHouse);
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();
@@ -581,11 +624,15 @@ void Game::run() {
         tracker_.purses().next_tick();
         send_chunks();  // MinecraftServer.tickChildren ends with "send chunks"
         workers_.kick();
+        over(Phase::kChunksSent);
         const u64 t2 = base::now_ns();
-        sent_bytes += flush();
+        const u64 sent = flush();
+        sent_bytes += sent;
         // ...and when the reactor has said so, the hub is handed the rest of each (the reactors were woken by
         // the flush: as a rule no wait at all).
         if (UNLIKELY(!departed_.empty())) finish_departures();
+        over(Phase::kFlush);
+        if (UNLIKELY(profiling_ != nullptr)) Profiling::loop_ends(*this, sent);
         const u64 t3 = base::now_ns();
         flush_ns += t3 - t2;
         const u64 took = t3 - t0;
@@ -629,7 +676,9 @@ void Game::run() {
             else if (now - next > base::kNsPerSec)
                 next = now;  // fell more than a second behind: do not try to replay the backlog
         }
-        led_ = (rate_.frozen || rate_.sprinting() || paused_) && !stop_requested_;
+        if (UNLIKELY(s_.tick_on_ping && !sprinting))
+            due = now + rate_.ns_per_tick;  // (as long after this one: none is made up for)
+        led_ = (rate_.frozen || rate_.sprinting() || paused_ || s_.tick_on_ping) && !stop_requested_;
         if (UNLIKELY(led_)) {
             await_begin(due);
             if (UNLIKELY(paused_)) next = base::now_ns();  // (that was no tick that took long: nothing is made up for)
@@ -646,6 +695,7 @@ void Game::run() {
     stop_locating();
     stop_strongholds();
     Structures::finish(*this);
+    Profiling::stop(*this);
     save_world();
     // The hub has it all - who left with what, what world.json keeps - and is told that nothing
     // more comes: it writes the files, and the server ends when they are written.
@@ -768,9 +818,12 @@ void Game::rest(u64 until_ns) {
 
 // FloorEnd::Meanwhile. A worker stands where a game has not taken what it finished, so whoever stands still takes it.
 bool Game::take_finished(void* game, u64 until_ns) {
-    base::Workers& workers = static_cast<Game*>(game)->workers_;
+    Game& g = *static_cast<Game*>(game);
+    base::Workers& workers = g.workers_;
     if (LIKELY(workers.in_flight() == 0 || !workers.ready())) return false;
     workers.poll(until_ns);
+    if (UNLIKELY(g.s_.tick_on_ping) && workers.in_flight() == 0)
+        g.box_.ring_hub();  // (it may wait for just that: Hub::when_asked)
     return true;
 }
 
@@ -824,7 +877,7 @@ bool Game::unsettled() {
            (save_now_ && writes_level()) || saving() || !console_lines_.empty() || !held_.empty() || !owed_words_.empty() ||
            !notes_in_.empty() || !arrivals_.empty() || !came_across_.empty() || !locals_.empty() || !gateway_searches_.empty() ||
            !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr || !packs_->lines.empty() ||
-           Tables::lines_ready(*this);
+           Tables::lines_ready(*this) || TestRunner::unsettled(*this) || shared_.recorder().waits();
 }
 
 // The server stops - `/stop` was run here, which the hub is told now, or the hub has said so. This game has
@@ -1328,6 +1381,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     const u32 ri = t.conn.reactor, seat = t.seat;
     Player made;
     if (UNLIKELY(!has_.advancements)) made.records.advancements = Advancements::none();
+    made.records.recipes.begin(library_->recipes);
     made.reactor = ri;
     made.slot = t.conn.slot;
     made.gen = t.conn.gen;
@@ -1407,6 +1461,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             p.records.stats.set(stat::gen::kTimeSinceRest, saved->since_rest);
         if (LIKELY(has_.advancements)) keep(p.records.advancements, saved->advancements, "advancements");
         if (LIKELY(has_.recipe_book)) keep(p.records.recipes, saved->recipes, "known recipes");
+        if (UNLIKELY(p.records.recipes.of() != library_->recipes)) p.records.recipes.begin(library_->recipes);  // (begun anew)
         if (UNLIKELY(!has_.statistics || !has_.advancements || !has_.recipe_book || !has_.hunger)) {
             p.records.kept = std::make_unique<Records::Kept>();
             Records::Kept& as_read = *p.records.kept;
@@ -2275,6 +2330,7 @@ void Game::tell_hub(Setting setting, std::span<const u8> value, Uuid key) {
     h.key_hi = key.hi, h.key_lo = key.lo;
     say(MailKind::kSet, {reinterpret_cast<const u8*>(&h), sizeof h}, value);
     unheard_.changed(setting, key.hi, key.lo);
+    ++sets_said_;
 }
 
 // The hub's word of a setting: what another game changed is changed here, and this game's players
@@ -2283,6 +2339,7 @@ void Game::hear_setting(std::span<const u8> record) {
     SetHeader h;
     if (record.size() < sizeof h) return;
     std::memcpy(&h, record.data(), sizeof h);
+    if (h.from < sets_heard_.size()) ++sets_heard_[h.from];
     // (Every change of a clock is counted, this game's own too: what its owner says of it later is
     // weighed by how many it had heard - ClockSync.)
     if (h.setting == Setting::kClock && h.key_lo < kClocks) ++clock_changes_[h.key_lo];

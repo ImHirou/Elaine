@@ -574,6 +574,29 @@ def engine_a_function_reaches_every_dimension(srv: Server):
 
 
 @test()
+def engine_what_a_command_begins_elsewhere_is_of_the_same_run():
+    """Commands.executeCommandInContext: a function that a command begins is a part of the run that is under way. It comes behind the command, when that has told whoever asked what it came to, and before the
+    next line. Here it is another dimension's game that begins it: `/test stop`, in a function that is run in the nether, ends a test of the overworld, whose environment has a function for its end. That game
+    may be in the middle of a run of its own, too, which waits for the floor: a command block of the overworld reaches into the nether with every tick."""
+    with _PacksWorld() as w:
+        _test_pack(w.path)
+        _packs_write(w.path, "tests", {
+            "my/function/down.mcfunction": ["scoreboard players add down n 1", "scoreboard players operation #seen n = #r n", "execute if dimension overworld run scoreboard players add #there n 1"],
+            "my/function/stops.mcfunction": ["scoreboard players set #r n 7", "execute store result score #r n run test stop", "scoreboard players add #r n 10"],
+            "my/function/reaches.mcfunction": [ENGINE_THERE + "setblock 3 90 3 stone", ENGINE_THERE + "setblock 3 90 3 air"] * 20})
+        srv = w.start()
+        a = _packs_op(srv)
+        run_command(a, "scoreboard objectives add n dummy"), run_command(a, "gamerule minecraft:command_block_output false")
+        cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+        for turn in range(1, 7):
+            if turn == 4:
+                said_one(a, 'execute in minecraft:overworld run setblock 4 -60 12 repeating_command_block{auto:1b,Command:"function my:reaches"}')
+            _test_says(a, "execute in minecraft:overworld run test run my:slow", "commands.test.batch.starting")
+            got = _engine_at_once(a, "function my:stops", *(f"scoreboard players get {who} n" for who in ("#r", "down", "#seen", "#there")))
+            assert [m["with"][1] for m in got[-4:]] == [11, turn, 1, turn], (turn, got)
+
+
+@test()
 def engine_a_function_that_never_ends_is_ended(srv: Server):
     """max_command_sequence_length: so many commands, stages and calls, and all of the run is over with nobody told; the server goes on."""
     a = _engine_functions(srv, {"ever": [ENGINE_ADDS + "1", "function e:ever"], "grows": ["execute as @e[tag=three] run function e:grows", ENGINE_ADDS + "1"], "ten": [ENGINE_ADDS + "1"] * 10})

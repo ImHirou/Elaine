@@ -246,7 +246,7 @@ struct ClassCode<Feline> {
         const bool bright = static_cast<double>(g.moon_brightness()) >= cats::kBrightMoon;
         const cats::Kinds& of = cats::kKinds[in_black_place(g, at)][bright];
         g.set_variant(row, of.ids[g.random_int(of.count)]);
-        g.set_sound_variant(row, g.random_int(static_cast<u32>(std::size(cats::kSounds))));
+        g.set_sound_variant(row, g.random_entry(reg::cat_sound_variant::kRegistry));
     }
     // StructureCheck: "structureManager().getStructureWithPieceAt(pos, requiredStructures).isValid()"
     static bool in_black_place(const Game& g, BlockPos at) {
@@ -446,7 +446,7 @@ struct ClassCode<Feline> {
         ai::nav_stop(t.way().nav, t.env.pool);
     }
     static float gift_chance(const Game& g) {
-        if (!type_of(kDimensions[g.dimension_]).has_day) return 0.0f;
+        if (!g.day_runs()) return 0.0f;
         const i64 day = ((g.clocks_[reg::world_clock::kOverworld].total_ticks % 24000) + 24000) % 24000;
         return day >= cats::kGiftFrom || day < cats::kGiftUntil ? cats::kGiftChance : 0.0f;
     }

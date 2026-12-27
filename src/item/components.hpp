@@ -101,7 +101,10 @@ class Patches {
     // The patch as DataComponentPatch.STREAM_CODEC writes it: counts, added entries, removed types.
     std::span<const u8> wire(PatchId id) const { return {slots_[id]->wire(), slots_[id]->wire_len}; }
     std::span<const Entry> entries(PatchId id) const { return {slots_[id]->index(), slots_[id]->entries}; }
-    Found find(PatchId id, u32 type) const;
+    Found find(PatchId id, u32 type) const {
+        const Patch& p = *slots_[id];
+        return LIKELY(!(p.says[type >> 6] >> (type & 63) & 1)) ? Found{} : find_said(p, type);
+    }
 
     // Where value_hash keeps its answer: a patch never changes, and a click asks again and again.
     void keep_hash(PatchId id, u32 entry, u32 hash) {
@@ -123,9 +126,9 @@ class Patches {
     // that points at one (Game::tick_compass).
     u32 trackers() const { return trackers_; }
 
-    // The results of the recipes that carry components (item/recipes.cpp), interned in this store
-    // the first time a recipe's result is made here, and held as long as it is: an id is this
-    // store's alone. Released before ~Patches asks that nothing be held.
+    // The components of the recipes' results (item/recipes.cpp), each interned in this store the first time a result with it is
+    // made here - 0 until then -, and held for as long as the thread goes by those recipes: an id is this store's alone.
+    // Released before ~Patches asks that nothing be held.
     std::vector<PatchId>& recipe_results() { return recipe_results_; }
 
     // What a patch is put together from: per component type nothing, a value, or its removal.
@@ -145,12 +148,15 @@ class Patches {
         u32 entries;
         bool looked_at = false;  // first_look
         bool tracks = false;     // has a lodestone_tracker (trackers)
+        u64 says[2] = {};        // a bit for each type there is an entry of: what a worn sword is asked for is seldom one
         const Entry* index() const { return reinterpret_cast<const Entry*>(this + 1); }
         Entry* index() { return reinterpret_cast<Entry*>(this + 1); }
         const u8* wire() const { return reinterpret_cast<const u8*>(index() + entries); }
         u8* wire() { return reinterpret_cast<u8*>(index() + entries); }
     };
 
+    static_assert(component::kCount <= 128);  // Patch::says
+    static Found find_said(const Patch& p, u32 type);
     PatchId intern(std::span<const Entry> index, std::span<const u8> wire);
     u32 hash_of(std::span<const u8> wire) const;
     void drop(PatchId id);
@@ -242,6 +248,23 @@ struct StacksAtMost {
 // Registry.get(TagKey): does the registry ("minecraft:item") have this tag ("minecraft:logs")?
 // The tags are those every client is told (update_tags).
 bool registry_has_tag(std::string_view registry, std::string_view tag);
+// Holder.is(TagKey), by names: is the entry `id` of the registry in this tag of it? (No: there is no such tag, or no such entry.)
+bool tag_holds(std::string_view registry, std::string_view tag, u32 id);
+
+// ConsumeEffect.Type, by its id in minecraft:consume_effect_type.
+namespace consume_effect {
+inline constexpr u32 kApplyEffects = 0;
+inline constexpr u32 kRemoveEffects = 1;
+inline constexpr u32 kClearAllEffects = 2;
+inline constexpr u32 kTeleportRandomly = 3;
+inline constexpr u32 kPlaySound = 4;
+}  // namespace consume_effect
+// The most bytes that the rules of a tool may take in a stack that is kept: whoever digs with one has them compared with every
+// tick (item/tool.cpp). Twenty rules that name every block one by one are within it.
+inline constexpr u32 kMostToolBytes = 64u << 10;
+// ItemUseAnimation, by its id: how a client holds what it uses.
+inline constexpr u32 kUseAnimations = 12;
+inline constexpr u32 kAnimationEat = 1, kAnimationDrink = 2;
 
 // A stack inside a component (ItemStackTemplate), where it lies in the component's value.
 struct Contained {

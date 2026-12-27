@@ -187,7 +187,7 @@ KeptLines::Line KeptLines::keep(std::string_view words, u8 level, bool share, cm
         for (const auto& [what, quick] : kQuick)
             if (l.steps[2].name == what) l.quick = quick;
     }
-    l.of_server = l.quick != KeptLine::Quick::kNo || root == "stopwatch";
+    l.of_server = l.quick != KeptLine::Quick::kNo || root == "stopwatch" || root == "debug" || root == "perf";
     return made;
 }
 

@@ -2094,6 +2094,11 @@ namespace block_flag {
                 "namespace item_kind {\n")
     for i, kind in enumerate(gen_game.ITEM_KINDS):
         info.append(f"inline constexpr unsigned char {kind} = {i};\n")
+    use = sum(1 << gen_game.ITEM_KINDS.index(kind) for kind in {kind for kind, hooks in gen_game.PORTED_ITEMS.values() if "use" in hooks})
+    if use & 1 or len(gen_game.ITEM_KINDS) > 64:
+        die("an item whose class has a `use` of its own and no kind of its own: item::uses_itself asks the kind")
+    info.append("// A bit for each kind whose class has a `use` of its own: Item.use, which goes by the stack's components, is not asked of one.\n"
+                f"inline constexpr unsigned long long kUseTheirOwn = 0x{use:X}ull;\n")
     info.append("}  // namespace item_kind\n\n// BlockInfo::kind: block classes the server has a port of.\nnamespace block_kind {\n")
     for i, kind in enumerate(gen_game.BLOCK_KINDS):
         info.append(f"inline constexpr unsigned char {kind} = {i};\n")
@@ -2684,6 +2689,9 @@ namespace proto::gen {
         test = json.loads(vanilla.zip.read(path))
         if test.get("type") != "minecraft:function" or not isinstance(test.get("environment"), str):
             die(f"{path}: a test instance of type {test.get('type')} - teach gen.py how it describes itself (GameTestInstance)")
+        around = json.loads(vanilla.zip.read(f"data/minecraft/test_environment/{test['environment'].split(':')[-1]}.json"))
+        if around != {"type": "minecraft:all_of", "definitions": []}:
+            die(f"{path}: its environment is {around}: server/tests/registry.cpp knows of the jar's tests that they ask for nothing")
         known = {"type", "function", "environment", "dimension", "structure", "max_ticks", "setup_ticks", "required", "rotation", "manual_only",
                  "max_attempts", "required_successes", "sky_access", "padding"}
         if set(test) - known:
@@ -3930,15 +3938,24 @@ inline constexpr Value kValues[] = {
         "    " + " ".join(f"{{{a}, {b}, {c}}}," for a, b, c in rows_of[i:i + 12]) + "\n" for i in range(0, len(rows_of), 12)) + "};\n}  // namespace proto::gen::shown\n")
 
     # EquipmentSlot: NAME = new EquipmentSlot("NAME", ordinal, type, index, [count limit,] id, "name")
-    slots = re.findall(r"^\s+\w+ = new EquipmentSlot\(\"\w+\", (\d+), EquipmentSlot\$Type\.(\w+), .*\"(\w+)\"\);$",
+    slots = re.findall(r"^\s+\w+ = new EquipmentSlot\(\"\w+\", (\d+), EquipmentSlot\$Type\.(\w+), .*?(\d+), \"(\w+)\"\);$",
                        pseudo_of(version, ["net.minecraft.world.entity.EquipmentSlot"], r"static \{\}"), re.M)
+    slot_ids = [int(i) for _, _, i, _ in slots]
+    slots = [(o, kind, name) for o, kind, _, name in slots]
+    if sorted(slot_ids) != list(range(len(slots))):
+        die(f"the ids of EquipmentSlot are {slot_ids}: BY_ID is no table of them any more")
     if [name for _, _, name in slots] != EQUIPMENT_SLOTS or [int(o) for o, _, _ in slots] != list(range(len(slots))):
         die(f"EquipmentSlot changed: {slots} - update EQUIPMENT_SLOTS and everything that indexes by slot")
     out.append("\n// net.minecraft.world.entity.EquipmentSlot ordinals: the slot byte of set_equipment, and the\n"
                "// index of everything kept per equipment slot.\nnamespace proto::gen::equipment_slot {\n")
     for ordinal, kind, name in slots:
         out.append(f"inline constexpr unsigned {ident(name)} = {ordinal};  // {kind}\n")
-    out.append(f"inline constexpr unsigned kCount = {len(slots)};\n}}  // namespace proto::gen::equipment_slot\n")
+    out.append(f"inline constexpr unsigned kCount = {len(slots)};\n"
+               "// EquipmentSlot.getId(), by its ordinal, and BY_ID the other way: what a component names a slot by. And its name in a tag.\n"
+               f"inline constexpr unsigned char kIds[kCount] = {{{', '.join(map(str, slot_ids))}}};\n"
+               f"inline constexpr unsigned char kById[kCount] = {{{', '.join(str(slot_ids.index(i)) for i in range(len(slots)))}}};\n"
+               f"inline constexpr std::string_view kNames[kCount] = {{{', '.join(f'{chr(34)}{name}{chr(34)}' for _, _, name in slots)}}};\n"
+               "}  // namespace proto::gen::equipment_slot\n")
 
     swing_types, swing_default_type, swing_default_ticks = swing_animations(version)
     out.append("\n// How an arm swing is described (swing_animation, an item's attack_animation component):\n"

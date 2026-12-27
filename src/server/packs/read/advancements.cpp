@@ -18,6 +18,7 @@
 
 #include "base/log.hpp"
 #include "item/codec.hpp"
+#include "item/recipe_tables.hpp"
 #include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
 #include "proto/wire.hpp"
@@ -46,6 +47,7 @@ constexpr u32 kBackground = 1, kShowToast = 2, kHiddenFlag = 4;        // Displa
 constexpr u64 kMostToTell = (8u << 20) - (64u << 10);
 // How many loot tables one reward may draw from: each is a draw of the game's own, and may cost a millisecond or two (LootWork).
 constexpr usize kMostTables = 32;
+constexpr u32 kNamed = 20;  // how many the log names of what is wrong in the same way
 
 // One file, as it was read.
 struct Model {
@@ -64,22 +66,41 @@ struct Model {
     std::vector<std::vector<u32>> requirements;  // of each list, its criteria by their places among those
 };
 
-// The recipes there are, by name: those of the packs' files, and the jar's - which lie among them once somebody reads that kind.
+// The recipes there are, by name: the jar's lie among the packs', less those that a filter takes. (What is wrong with one of them
+// is their reader's to say, which comes behind this one.)
 class RecipeNames {
   public:
-    explicit RecipeNames(const Reading& r) : jars_(!lies_there_at_a_reload(kRecipes)) {
+    explicit RecipeNames(const Reading& r) {
         r.files.each(kRecipes, ".json",
                      [&](std::string id, std::span<const Resources::Resource>) { all_.push_back(std::move(id)); });
         std::sort(all_.begin(), all_.end());
     }
-    bool has(std::string_view id) const {
-        return std::binary_search(all_.begin(), all_.end(), id) || (jars_ && find_recipe(id) != kNoRecipe);
-    }
+    bool has(std::string_view id) const { return std::binary_search(all_.begin(), all_.end(), id); }
 
   private:
-    bool jars_;
     std::vector<std::string> all_;
 };
+
+// Of packs that touch recipes and no advancement: one of the jar's may ask for a recipe that a filter has taken, and holds it
+// (Recipe.LIST_CODEC), so that the registry of recipes cannot be closed. (Else each says so itself as it is read. What one
+// gives goes by a key, and need not be there.)
+void ask_for_recipes(const Reading& r) {
+    namespace table = criteria::table;
+    const RecipeNames there(r);
+    const item::Recipes& jar = item::Recipes::the_jars();
+    std::vector<bool> held(jar.all.size());
+    for (usize place = 0; place < std::size(table::kOfRecipe); ++place) held[place] = table::kOfRecipe[place] != table::kNone;
+    for (const table::Cond& c : table::kConds)
+        if (c.kind == criteria::cond::kRecipe) held[c.a] = true;
+    std::string gone;
+    u32 n = 0;
+    for (usize place = 0; place < held.size(); ++place) {
+        if (!held[place] || there.has(jar.all[place].id)) continue;
+        if (++n <= kNamed) (gone += gone.empty() ? "" : ", ") += jar.all[place].id;
+    }
+    if (n > kNamed) gone += ", and " + std::to_string(n - kNamed) + " more";
+    if (n) r.problems.wrong(kFolder, "Unbound values in registry ResourceKey[minecraft:root / minecraft:recipe]: [" + gone + "]");
+}
 
 // What all files of the kind say, in two words: is it what was read the last time? (The jar's are what they are: their names do.)
 void print_of(const Reading& r, u64 (&out)[2]) {
@@ -669,7 +690,10 @@ bool put_together(std::vector<Model>&& all, criteria::Maker& maker, Advancements
 
 // (Behind the loot tables and the predicates, which `out` has by now: a condition and a reward may name one.)
 void read_advancements(const Reading& r, Library& out) {
-    if (!r.wants(kFolder)) return;
+    if (!r.wants(kFolder)) {
+        if (r.wants(kRecipes)) ask_for_recipes(r);
+        return;
+    }
     const RecipeNames recipes(r);
     u64 print[2];
     print_of(r, print);
@@ -698,7 +722,6 @@ void read_advancements(const Reading& r, Library& out) {
         return kind_of(path, nullptr, nullptr, &read) && !read && !r.files.stack(file.substr(0, space), path).empty();
     };
     u32 left = 0;
-    constexpr u32 kNamed = 20;  // (how many of them the log names)
     criteria::Maker maker(
         &out, r.files.may(), [](const void* ctx, std::string_view id) { return static_cast<const RecipeNames*>(ctx)->has(id); },
         &recipes);

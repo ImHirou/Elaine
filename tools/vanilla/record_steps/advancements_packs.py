@@ -358,17 +358,31 @@ def wrong(p) -> list:
         "a recipe to give there is not": {"criteria": NEVER, "rewards": {"recipes": ["x:none"]}}, "points in words": {"criteria": NEVER, "rewards": {"experience": "many"}},
         "a parent there is not": {"parent": "x:none", "criteria": NEVER}, "its own parent": {"parent": "x:it", "criteria": NEVER},
     }
-    good = {"x/good.json": {"criteria": NEVER}}
-    for name, what in files.items():
-        shutil.rmtree(packs_folder() / "wrong", ignore_errors=True)
-        write("wrong", {"data/x/advancement/good.json": good["x/good.json"]})
-        anew(p)
-        write("wrong", {"data/x/advancement/it.json": what})
+    good = {"data/x/advancement/good.json": {"criteria": NEVER}}
+
+    def read(name: str, who: str, *of: str) -> None:
+        """A reload, what it says, and which there are then: granted to nobody, only named."""
         mark = len(p.a.chat)
         told(p, "reload")
         told(p, "datapack list available")
         said = [m for m in p.a.said(mark) if "datapack.list" not in json.dumps(m) and not (m.get("translate") == "chat.type.admin" and "Server" in json.dumps(m))]
-        out.append((name, {"said": said, "there": [told(p, f"advancement revoke {p.b.name} only x:{n}") for n in ("good", "it")]}))
+        out.append((name, {"said": said, "there": [told(p, f"advancement revoke {who} only {n}") for n in of]}))
+    for name, what in files.items():
+        shutil.rmtree(packs_folder() / "wrong", ignore_errors=True)
+        write("wrong", good)
+        anew(p)
+        write("wrong", {"data/x/advancement/it.json": what})
+        read(name, p.b.name, "x:good", "x:it")
+    # A filter that takes one of the jar's recipes: one of the jar's advancements asks for it (of the pack that takes both nothing is wrong).
+    shutil.rmtree(packs_folder() / "wrong", ignore_errors=True)
+    write("wrong", good)
+    anew(p)
+    torch, its = r"^recipe/torch\.json", r"^advancement/recipes/decorations/torch\.json"
+    for name, paths in (("a filter over a recipe that is asked for", [torch]), ("...and over who asks", [torch, its])):
+        write("wrong_filter", {}, {"pack": {"description": "d", **META}, "filter": {"block": [{"path": path} for path in paths]}})
+        read(name, p.b.name, "x:good", "minecraft:recipes/decorations/torch")
+    off(p, "wrong_filter")
+    shutil.rmtree(packs_folder() / "wrong_filter", ignore_errors=True)
     off(p, "wrong")
     shutil.rmtree(packs_folder() / "wrong", ignore_errors=True)
     anew(p)

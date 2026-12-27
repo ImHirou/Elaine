@@ -20,7 +20,7 @@
 //
 // Numberings, all vanilla's:
 //   inventory index   Inventory's own: 0..8 hotbar, 9..35 the rest, 36..39 feet/legs/chest/head,
-//                     40 off hand (41 body, 42 saddle: no player can fill them). Used by
+//                     40 off hand, 41 body, 42 saddle (of a stack that says it is worn there). Used by
 //                     set_player_inventory and by "swap with hotbar key N" clicks.
 //   menu slot         by menu, used by every container packet:
 //     own (46)        0 crafting result, 1..4 crafting grid, 5..8 head/chest/legs/feet,
@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -53,6 +54,7 @@
 #include <vector>
 
 #include "base/buf.hpp"
+#include "item/equippable.hpp"
 #include "item/recipes.hpp"
 #include "item/stack.hpp"
 #include "item/stations.hpp"
@@ -128,12 +130,17 @@ struct Effect {
     // kEquipSound, kTakeSound, kBundleSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels.
     // kLevelEvent: which. kGrindstoneTaken: what was ground off cost. kEquipped: what is there now can be worn. kCrafted: an item
     u16 value = 0;
-    ItemStack stack;  // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment
+    // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment; kEquipSound: whose sound it is, or none
+    ItemStack stack;
 
     static Effect drop(ItemStack s, bool thrown_from_hand, bool client_predicted) {
         return {kDrop, thrown_from_hand, client_predicted, 0, 0, std::move(s)};
     }
-    static Effect equip_sound(u32 sound_event) { return {kEquipSound, false, false, 0, static_cast<u16>(sound_event), {}}; }
+    // (Of a sound that nobody has registered - a patch's - the stack goes along: 65535, and it is asked then.)
+    static Effect equip_sound(const ItemStack& now) {
+        const u32 id = item::equip_sound(now).id;
+        return {kEquipSound, false, false, 0, static_cast<u16>(id), id == item::Sound::kNone ? now : ItemStack{}};
+    }
     static Effect inventory_slot(u32 index, ItemStack now) {
         return {kInventorySlot, false, false, static_cast<u8>(index), 0, std::move(now)};
     }
@@ -253,6 +260,9 @@ class Menu {
         i32 level = 0;  // Player.experienceLevel: what an anvil's result may cost
         const MenuWorld* w = nullptr;
         u32 shelves = 0;  // of an open EnchantmentMenu: the bookshelves around its table (Game::enchanting_shelves)
+        // The recipes its client goes by (RecipeBook::client_of): what it lists for the input of a stonecutter. Null: this
+        // thread's.
+        const std::shared_ptr<const item::Recipes>* recipes = nullptr;
     };
 
     Inventory inv;
@@ -368,6 +378,9 @@ class Menu {
     // inventory, once more or (`all`: useMaxItems) as often as there is enough for; what lay there goes back first. True: there
     // is not enough (PLACE_GHOST_RECIPE).
     bool place_recipe(item::RecipeTable table, u32 row, bool all, const Ctx& cx);
+    // The recipes are others: what made the results that lie here is known by the row it has now - what lies there stays as it is
+    // until the grid changes, and says when it is taken what it was made by, as vanilla's holder of a recipe does.
+    void follow_recipes(const Renumbering& to);
 
     // AnvilMenu.setItemName, of the anvil that is open: the name its result is to have (what the client's text
     // field says; nothing: the item's own). False: one that is too long, or the name it had already.
@@ -592,11 +605,15 @@ class Menu {
     // A station's one DataSlot: the recipe chosen at a stonecutter, the pattern at a loom (-1: none), whether a
     // smithing table's three make nothing (hasRecipeError). A DataSlot begins at 0.
     i32 data_ = 0;
-    i32 enchant_[10] = {};                       // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
-    u32 remove_count_ = 0;                       // ...removeCount of a result slot, between Slot.remove and onTake
-    i32 trade_hint_ = 0;                         // MerchantContainer.selectionHint
-    i32 trade_active_ = -1;                      // ...activeOffer: which of the merchant's, -1: none
-    u16 station_item_ = 0;                       // StonecutterMenu.input: the item its recipes were listed for
+    i32 enchant_[10] = {};   // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
+    u32 remove_count_ = 0;   // ...removeCount of a result slot, between Slot.remove and onTake
+    i32 trade_hint_ = 0;     // MerchantContainer.selectionHint
+    i32 trade_active_ = -1;  // ...activeOffer: which of the merchant's, -1: none
+    u16 station_item_ = 0;   // StonecutterMenu.input: the item its recipes were listed for
+    // ...recipesForInput: those of that item by these, which hold until another item lies there. A `/reload` in between changes
+    // neither this list nor the client's (StonecutterMenu.setupRecipeList is all that sets it, on both sides), so that a button
+    // means what its picture shows. Null: the program's own.
+    std::shared_ptr<const item::Recipes> cuts_by_;
     u16 patterns_[item::kMaxLoomPatterns] = {};  // LoomMenu.selectablePatterns
     u8 pattern_count_ = 0;
     // ResultContainer.recipeUsed, of the player's own menu and of the one that is open: which recipe made what is in its result

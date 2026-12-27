@@ -153,7 +153,7 @@ src/server/   one namespace (`server`) in twelve directories and what is left be
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, own/ and class_hooks.* - "The families of mobs", below -, ageable.cpp,
               equipment.*, pickup.*, item_use.cpp, tame.cpp, merchants.*, villages.cpp, raids.*, reinforcements.cpp, interact.cpp, spawning.*,
               spawn_rules.cpp, custom_spawners.*, spawner_*.cpp, structure_mobs.cpp), records/ (what is kept of what players did - "The records", below); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
-              chat.*, chat_session.*, floor.*, waypoints.*, locator.*, structures.*, templates.*, options.*, remote_console.*, profiles.*, boss_bars.*, custom_bars.*, riding.cpp (on, off, sit, steer: docs/conventions/riding.md), portals.cpp, game_events.* (what is told to who listens, and who that is) and vibrations.cpp (what a sensor and a shrieker hear, and how it gets to them) - docs/conventions/game-events.md, the clocks and the weather, hub.*, mail.*, travel.*, access.* and names.* (who may come in, and whose a name is), settings and the small headers).
+              chat.*, chat_session.*, floor.*, waypoints.*, locator.*, structures.*, templates.*, options.*, remote_console.*, profiles.*, profile.* (what `/perf` records and writes), boss_bars.*, custom_bars.*, riding.cpp (on, off, sit, steer: docs/conventions/riding.md), portals.cpp, game_events.* (what is told to who listens, and who that is) and vibrations.cpp (what a sensor and a shrieker hear, and how it gets to them) - docs/conventions/game-events.md, the clocks and the weather, hub.*, mail.*, travel.*, access.* and names.* (who may come in, and whose a name is), settings and the small headers).
               A new file goes into the directory of its kind, and into the list of CMakeLists.txt (one of mobs/, records/, commands/ and packs/ is found without). No directory here is named as
               one of src/ is (items/, not item/): an include in quotes is looked for beside the file first.
               prelogin.* (handshake/status/login/config), session_auth.* (Mojang auth; the request itself: session_http.hpp, session_auth_curl.cpp / _winhttp.cpp), forwarding.* (the server behind a proxy: what Velocity, BungeeCord, BungeeGuard and HAProxy say of a
@@ -282,7 +282,8 @@ src/server/   one namespace (`server`) in twelve directories and what is left be
               hub.* (the hub: what a server has one of, on the main thread - who is online and each one's seat, a join
               and the files of who joins, world.json, ops.json and the other lists of who may come in, what the server is set to, the console, when a game that
               stands begins a loop, stopping), mail.* (how the hub and the games talk: a ring each way, records stamped
-              with the loop they were sent in, parcels), travel.hpp (what crosses with a connection from one owner to
+              with the loop they were sent in, parcels), asked_ticks.hpp (what asks a
+              test's server for its next tick: `tick-on-ping`, docs/testing.md), travel.hpp (what crosses with a connection from one owner to
               the next: a Traveller, how it arrives, the Strays it sent on the way, what the new owner keeps until the
               player is here), portal_blocks.cpp (the portals as blocks: `PortalShape` and the nether portal a fire lights, the eye of ender in its frame and the end portal of twelve, the end gateway's block entity - what is in one goes to `set_inside_portal`), tag_values.hpp (a value of a tag read as vanilla's `ValueInput` reads it, or its default; so many ints of an array or a list: `ints_of`, `three_ints`, `uuid_of`), note.hpp (a word between two games that is no command's: a pearl's pull of its owner, a death, who carries a map and what is on it), errand.hpp and errands.cpp (a command that reaches into another dimension: the line as mail - `Errand` - whom its selectors name in each game, which games run it and which one says what was done; `Game::run_line`, `asks`, `choose`, `put_off`), portals.cpp (through a portal: `Entity.setAsInsidePortal` and `handlePortal`, an entity as mail between two games, the place a traveller is put at - `find_place` - with `PortalForcer`'s search and its new portal, the portal index and `portals.bin`, the portal's ticket, the end's platform and the credits, a gateway's exit), travel.cpp (a player from one dimension to another: marked, taken out of its game at
               the loop's end, mailed when the reactor has said that its connection is the other game's, made a player
@@ -337,7 +338,8 @@ src/server/commands/  **The commands** (docs/conventions/commands.md): command.*
               land.* (what the commands of the land share), clone.cpp, fillbiome.cpp, forceload.cpp, place.cpp, saving.cpp; shown.hpp,
               title.cpp, posteffect.cpp, dialog.cpp, particle.cpp (what a command puts on a client's screen); assorted.*, tag.cpp,
               enchant.cpp, random.cpp, spreadplayers.cpp, spread.hpp (the spread by itself), fetchprofile.cpp, stopwatch.cpp, stopwatches.*;
-              lists.hpp (ComponentUtils.formatList); datapack.cpp (`/datapack`, `/reload`), schedule.cpp
+              debug.cpp and trace_file.hpp (`/debug function`: who follows a run, and the file), perf.* (`/perf`, `/debug start`: what a game's
+              loop is timed by); lists.hpp (ComponentUtils.formatList); datapack.cpp (`/datapack`, `/reload`), schedule.cpp
 src/server/packs/  **The data packs** (docs/conventions/data-packs.md, which has a table of these files too): repository.* (which packs there are and which
               are on), metadata.* (`pack.mcmeta`), files.* (the files of a pack: a folder, an archive, the program's own), own.* (the pack `vanilla`),
               resources.* (all of them laid over one another), kinds.* (the folders vanilla reads, when, and whether this server does), pattern.*
@@ -518,11 +520,11 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               beside it); roadmap.html's lists and README.md's Roadmap are written by tools/mcgen/roadmap.py from
               the lists of site_areas.py, between two marker lines; faq.html and design.html are written by hand;
               index.html has the numbers tools/vanilla/site_numbers.py took, written in by hand with their date;
-              commands.html is a list drawn by app.js from data.js, which tools/mcgen/roadmap.py generates (every
-              vanilla command, done or not) and checks.sh holds to it; area.html is the
+              area.html is the
               page of an area in progress (area.html?a=<id>), drawn by area.js from areas.js, which roadmap.py
               writes from tools/mcgen/site_areas.py, where it is written by hand from docs/status.md (none has one now)
 install.sh    a fresh clone to a built server (install.ps1: the same on Windows);  tools/check.py  build + test, quietly;  tools/ci/checks.sh  what CI checks without building;  .github/  CI, templates
+cmake/who_includes.py  which files reach a header, for the precompiled ones (CMakeLists.txt, MC_PCH)
 cmake/mingw-w64.cmake + tools/cross/sysroot.py  a Windows build made on Linux (the windows-cross preset), and check_exe.py, which looks into
               what it made: docs/conventions/platforms.md
 tests/integration/plat.py, tools/vanilla/host.py  where the tools' two systems differ (stopping a server, a console without a FIFO)

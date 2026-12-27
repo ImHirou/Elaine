@@ -77,12 +77,13 @@ u32 default_clock(u32 dimension_type);
 // clock, under this much rain and thunder (Level.rainLevel, thunderLevel: none but where there is weather).
 // In the overworld under a clear sky 0 by day and 11 in the middle of the night; a noon of full rain is 3,
 // of a thunderstorm 5. In the end always 0, in the nether always 11.
-i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level = 0.0f, float thunder_level = 0.0f);
+// `day`, here and below: the day runs there whatever its type says (Game::day_runs).
+i32 sky_darken(u32 dimension_type, i64 overworld_ticks, float rain_level = 0.0f, float thunder_level = 0.0f, bool day = false);
 // EnvironmentAttributes.SUN_ANGLE, in degrees: 0 at noon, on round the day (a daylight detector reads the hour
 // off it) - and always where there is no day.
-float sun_angle(u32 dimension_type, i64 overworld_ticks);
+float sun_angle(u32 dimension_type, i64 overworld_ticks, bool day = false);
 // EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE: how likely a random tick is to crack a turtle's egg at this time
 // of the overworld's clock - certain for a while before dawn, rare by day, and rare always where there is no day.
-float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks);
+float turtle_egg_hatch_chance(u32 dimension_type, i64 overworld_ticks, bool day = false);
 
 }  // namespace server

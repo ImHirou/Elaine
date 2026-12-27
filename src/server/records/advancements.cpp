@@ -673,7 +673,7 @@ void Game::reward_advancement(u32 pi, u32 advancement) {
             give_reward(pi, advancement);
         }
     } else if (reward.recipe != advancement::kNone) {
-        const RecipeNumber recipe = static_cast<RecipeNumber>(reward.recipe);
+        const RecipeNumber recipe = recipe_of_the_jar(reward.recipe);  // (kNoRecipe is none to award: byKey(...).ifPresent)
         award_recipes(pi, {&recipe, 1});
     }
     announce_advancement(pi, advancement);
