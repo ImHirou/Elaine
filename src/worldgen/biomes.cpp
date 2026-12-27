@@ -104,7 +104,10 @@ bool sorted(const Nodes& nodes, const std::vector<u8>& without, std::vector<u32>
 // A biome's name, the jar's or a pack's.
 std::string named(u32 biome) {
     const std::span<const std::string_view> names = proto::reg::registries[proto::reg::worldgen_biome::kRegistry].all();
-    return biome < names.size() ? std::string(names[biome]) : "biome " + std::to_string(biome);
+    if (biome < names.size() && !names[biome].empty()) return std::string(names[biome]);
+    // (One of the jar's that a pack's filter has taken has no name there any more: it is what is missed.)
+    if (biome < proto::reg::worldgen_biome::kCount) return std::string(proto::reg::worldgen_biome::kNames[biome]);
+    return "biome " + std::to_string(biome);
 }
 
 // "tryReducingError": which biomes it takes for the circle. One after the other is left out, for good where there is a circle

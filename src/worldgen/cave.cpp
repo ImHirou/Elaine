@@ -115,10 +115,7 @@ Column scan_column(Region& region, Pos at, i32 search_range, Inside&& inside, Ed
 }
 
 // MultifaceBlock: a block that lies on the faces of its neighbours - lichen, a sculk vein.
-bool has_face(u16 state, u32 direction) {
-    const Prop side = prop::side_of(direction);
-    return prop::has(state, side) && prop::flag(state, side);
-}
+bool has_face(u16 state, u32 direction) { return prop::flag(state, prop::side_of(direction)); }
 bool has_any_face(u16 state) {
     for (u32 d = 0; d < 6; ++d)
         if (has_face(state, d)) return true;

@@ -45,18 +45,16 @@ int main(int argc, char** argv) {
     if (s.debug) base::set_log_level(base::LogLevel::Debug);
     proto::set_deflate_level(s.options.network.compression_level);
 
-    // Who owns what of the server (docs/conventions/dimensions.md): the hub - this thread - and a
-    // game for each dimension that the options leave, on a thread of its own. Everything there is one of for each owner is
-    // made for those and no other (server/dimensions.hpp).
-    using server::kOwners;
-    const server::DimensionSet there = server::dimensions_of(s.options);
-    // What goes round in a ring is what its players do, and in time it is written from end to end: a server for two dozen has
-    // less of it than one for hundreds. (Four kilobytes a player; what a loop sends beyond that waits - server/mail.hpp.)
-    const u32 mail_bytes = std::clamp(std::bit_ceil(s.max_players) * 4096u, 256u << 10, 1u << 20);
-    server::Mail mail(kOwners, mail_bytes, there.owners());
-    if (s.tick_on_ping) LOG_INFO("tick-on-ping is set: a test's server, whose players make its time go");
-    // Whoever asks the server to stop wakes the hub, which does the stopping.
-    base::on_stop_request(g_stop, [](void* bell) { static_cast<base::Bell*>(bell)->ring(); }, &mail.bell(server::kHub));
+    // Whoever asks the server to stop wakes the hub, which does the stopping - once there is one: a stop that is asked for while
+    // the packs are read is found when it begins.
+    std::atomic<base::Bell*> hub_bell{nullptr};
+    base::on_stop_request(
+        g_stop,
+        [](void* at) {
+            if (base::Bell* const bell = static_cast<std::atomic<base::Bell*>*>(at)->load(std::memory_order_acquire))
+                bell->ring();
+        },
+        &hub_bell);
 
     // The store of this thread's stacks: this thread opens the world, which may be importing it.
     // Made before anything that may hold a stack, so that it is let go after the last of them.
@@ -64,17 +62,6 @@ int main(int argc, char** argv) {
     item::ThreadPatches this_threads(stacks);
     item::load_defaults();
 
-    // The world before the sockets: opening it may mean importing it, and nobody should be
-    // waiting in a login for that. As many workers as there are processors for the server, sixteen at
-    // most: all but one of them make the world, and give way to a tick where there is no processor
-    // left for it (base/workers.hpp). One pool for every owner, each with a port of its own: what the
-    // workers finish for an owner rings its bell, which it sleeps on for its mail too.
-    const u32 processors = base::usable_processors();
-    base::WorkerPool pool(s.worker_threads ? s.worker_threads : std::clamp<u32>(processors, 2, 16), kOwners, "work",
-                          there.owners());
-    std::unique_ptr<base::Workers> workers[kOwners];
-    for (u32 owner = 0; owner < kOwners; ++owner)
-        if (there.owners() >> owner & 1) workers[owner] = std::make_unique<base::Workers>(pool, owner, &mail.bell(owner));
     // Who is in front of the server, and who may come in, before anything that takes long: a list of bans that cannot be read is
     // no server, and no more is one that would take anybody's word for who he is.
     server::Proxy proxy;
@@ -92,13 +79,38 @@ int main(int argc, char** argv) {
     s.spare_seats = static_cast<u32>(std::ranges::count_if(ops, [](const server::Op& op) { return op.bypasses_player_limit; }));
 
     // WorldLoader.load (server/packs/start.hpp): which data packs are on is the world's to say, and what a world is made of may
-    // be a pack's - so all they hold comes ahead of the world, which is this server's own from the first look at it.
+    // be a pack's - so all they hold comes ahead of the world, which is this server's own from the first look at it. And which
+    // dimensions there are may be a pack's too: nothing there is one of for each of them is made before this.
     server::WorldInfo world;
     if (!server::hold_world(s, world, err) || !server::packs::find_packs(s, world, err) ||
         !server::packs::read_packs(world, &server::Game::fill_commands, err)) {
         LOG_ERROR("%s", err.c_str());
         return 1;
     }
+
+    // Who owns what of the server (docs/conventions/dimensions.md): the hub - this thread - and a
+    // game for each dimension that the options leave, on a thread of its own. Everything there is one of for each owner is
+    // made for those and no other (server/dimensions.hpp).
+    const u32 owners = server::owner_count();
+    const server::DimensionSet there = server::dimensions_of(s.options);
+    // What goes round in a ring is what its players do, and in time it is written from end to end: a server for two dozen has
+    // less of it than one for hundreds. (Four kilobytes a player; what a loop sends beyond that waits - server/mail.hpp.)
+    const u32 mail_bytes = std::clamp(std::bit_ceil(s.max_players) * 4096u, 256u << 10, 1u << 20);
+    server::Mail mail(owners, mail_bytes, there.owners());
+    if (s.tick_on_ping) LOG_INFO("tick-on-ping is set: a test's server, whose players make its time go");
+    hub_bell.store(&mail.bell(server::kHub), std::memory_order_release);
+
+    // The world before the sockets: opening it may mean importing it, and nobody should be
+    // waiting in a login for that. As many workers as there are processors for the server, sixteen at
+    // most: all but one of them make the world, and give way to a tick where there is no processor
+    // left for it (base/workers.hpp). One pool for every owner, each with a port of its own: what the
+    // workers finish for an owner rings its bell, which it sleeps on for its mail too.
+    const u32 processors = base::usable_processors();
+    base::WorkerPool pool(s.worker_threads ? s.worker_threads : std::clamp<u32>(processors, 2, 16), owners, "work",
+                          there.owners());
+    std::vector<std::unique_ptr<base::Workers>> workers(owners);
+    for (u32 owner = 0; owner < owners; ++owner)
+        if (there.owners() >> owner & 1) workers[owner] = std::make_unique<base::Workers>(pool, owner, &mail.bell(owner));
     if (!server::open_world(s, *workers[server::kHub], world, err)) {
         LOG_ERROR("%s", err.c_str());
         return 1;
@@ -136,7 +148,7 @@ int main(int argc, char** argv) {
         rc.port = s.port;
         rc.max_conns = s.seats() + 256;  // head-room for status pings and logins in progress
         rc.prelogin_timeout_ns = static_cast<u64>(s.login_timeout) * 1'000'000'000ull;
-        rc.owners = kOwners;
+        rc.owners = owners;
         rc.there = there.owners();
         // (Two kilobytes each, filled in turn: as many as four for each player, of whom each has one in use for a moment.)
         rc.recv_bufs = std::clamp(std::bit_ceil(s.max_players * 4), 256u, 2048u);

@@ -33,6 +33,7 @@ bool new_generator(const Settings& s, WorldInfo& out, std::string& err) {
     const std::string type = s.level_type.find(':') == std::string::npos ? "minecraft:" + s.level_type : s.level_type;
     // (WorldPresets: every preset has the nether and the end of a normal world beside its overworld.)
     out.nether_and_end = s.generate_nether_and_end;
+    out.generate_structures = s.generate_structures;
     const base::Bits structures = s.generate_structures ? worldgen::own_structures() : base::Bits();
     if (type == "minecraft:flat") {  // (as WorldInfo begins; the structures are its nether's and its end's)
         if (out.nether_and_end) out.structures = structures;
@@ -87,6 +88,8 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         out.noise = type && std::string_view(type) == "noise";
         out.sea_level = static_cast<i32>(yyjson_get_sint(yyjson_obj_get(gen, "sea_level")));
         out.nether_and_end = yyjson_get_bool(yyjson_obj_get(gen, "nether_and_end"));  // (absent: a world from before them)
+        if (yyjson_val* any = yyjson_obj_get(gen, "generate_structures"); yyjson_is_bool(any))
+            out.generate_structures = yyjson_get_bool(any);
         if (const char* biome = yyjson_get_str(yyjson_obj_get(gen, "biome"))) {
             if (const u32 id = world::find_biome(biome); id != world::kNoId) out.biome = static_cast<u16>(id);
         }
@@ -143,7 +146,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             // The dimension it is in: absent in a world from before there was more than one.
             if (yyjson_val* in = yyjson_obj_get(root, "spawn_dimension"); yyjson_is_str(in)) {
                 const u32 d = dimension_named({yyjson_get_str(in), yyjson_get_len(in)});
-                if (d < kDimensionCount) out.spawn.dimension = static_cast<u8>(d);
+                if (d != kNoDimension) out.spawn.dimension = static_cast<u8>(d);
             }
         }
         out.imported = yyjson_get_bool(yyjson_obj_get(root, "imported"));
@@ -154,10 +157,10 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         // ...and of the other dimensions' games, each its own count: absent - in a world from
         // before they ticked by themselves - one begins at the overworld's.
         yyjson_val* games = yyjson_obj_get(time, "games");
-        for (u32 d = 0; d < kDimensionCount; ++d) {
+        for (u32 d = 0; d < kDimensions.size(); ++d) {
             if (d == kOverworldDimension) continue;
             yyjson_val* t = yyjson_obj_getn(games, kDimensions[d].name.data(), kDimensions[d].name.size());
-            if (yyjson_is_int(t)) out.kept.other_time[d] = std::max<i64>(0, yyjson_get_sint(t));
+            if (yyjson_is_int(t)) out.kept.of(d).game_time = std::max<i64>(0, yyjson_get_sint(t));
         }
         yyjson_val* clocks = yyjson_obj_get(time, "clocks");
         for (u32 i = 0; i < clock_count(); ++i) {
@@ -198,10 +201,10 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         // The world borders, by the names of WorldBorder.Settings' codec: one that is as it is made is not there. What a number
         // may be, Border::restore knows.
         yyjson_val* borders = yyjson_obj_get(root, "world_border");
-        for (u32 d = 0; d < kDimensionCount; ++d) {
+        for (u32 d = 0; d < kDimensions.size(); ++d) {
             yyjson_val* b = yyjson_obj_getn(borders, kDimensions[d].name.data(), kDimensions[d].name.size());
             if (!yyjson_is_obj(b)) continue;
-            world::BorderSettings& to = out.kept.borders[d];
+            world::BorderSettings& to = out.kept.of(d).border;
             const auto number = [&](const char* key, double& v) {
                 if (yyjson_val* n = yyjson_obj_get(b, key); yyjson_is_num(n)) v = yyjson_get_num(n);
             };
@@ -216,15 +219,25 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             number("size", to.size), number("lerp_target", to.lerp_target);
             to.lerp_time = whole("lerp_time", INT64_MAX, 0);
         }
+        // Where the chunks of a data pack's dimension begin, and how high they are: [min_y, height], by its name.
+        yyjson_val* heights = yyjson_obj_get(root, "heights");
+        for (u32 d = 0; d < kDimensions.size(); ++d) {
+            yyjson_val* const its = yyjson_obj_getn(heights, kDimensions[d].name.data(), kDimensions[d].name.size());
+            yyjson_val *from = yyjson_arr_get(its, 0), *height = yyjson_arr_get(its, 1);
+            if (yyjson_is_int(from) && yyjson_is_int(height))
+                out.kept.of(d).min_y = static_cast<i32>(yyjson_get_sint(from)),
+                out.kept.of(d).height = static_cast<i32>(yyjson_get_sint(height));
+        }
         // The chunks that are forced: by the dimension's name, each as [x, z]. (One beyond where a player may be is none.)
         yyjson_val* forced = yyjson_obj_get(root, "forced_chunks");
-        for (u32 d = 0; d < kDimensionCount; ++d) {
+        for (u32 d = 0; d < kDimensions.size(); ++d) {
             usize at, count;
             yyjson_val* chunk;
             yyjson_arr_foreach(yyjson_obj_getn(forced, kDimensions[d].name.data(), kDimensions[d].name.size()), at, count,
                                chunk) {
                 yyjson_val *x = yyjson_arr_get(chunk, 0), *z = yyjson_arr_get(chunk, 1);
-                if (yyjson_is_int(x) && yyjson_is_int(z)) keep_forced(out.kept.forced[d], yyjson_get_sint(x), yyjson_get_sint(z));
+                if (yyjson_is_int(x) && yyjson_is_int(z))
+                    keep_forced(out.kept.of(d).forced, yyjson_get_sint(x), yyjson_get_sint(z));
             }
         }
     }
@@ -341,6 +354,8 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_obj_add_strcpy(doc, gen, "biome", std::string(world::biome_name(info.biome)).c_str());
     yyjson_mut_obj_add_int(doc, gen, "sea_level", info.sea_level);
     if (info.nether_and_end) yyjson_mut_obj_add_bool(doc, gen, "nether_and_end", true);
+    if (!info.generate_structures && !info.noise && !info.nether_and_end)
+        yyjson_mut_obj_add_bool(doc, gen, "generate_structures", false);
     if (info.noise || info.nether_and_end) {
         yyjson_mut_val* structures = yyjson_mut_obj_add_arr(doc, gen, "structures");
         for (u32 i = 0; i < worldgen::structure_count(); ++i)
@@ -368,10 +383,10 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_val* time = yyjson_mut_obj_add_obj(doc, root, "time");
     yyjson_mut_obj_add_sint(doc, time, "game", now.game_time);
     yyjson_mut_val* games = yyjson_mut_obj_add_obj(doc, time, "games");
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (u32 d = 0; d < kDimensions.size(); ++d) {
         // (Of one that has none of its own yet - it has never been run, or not since it had - nothing: it begins at the
         // overworld's.)
-        if (d == kOverworldDimension || kept.other_time[d] < 0) continue;
+        if (d == kOverworldDimension || kept.of(d).game_time < 0) continue;
         const std::string_view name = kDimensions[d].name;
         yyjson_mut_obj_add(games, yyjson_mut_strncpy(doc, name.data(), name.size()), yyjson_mut_sint(doc, kept.game_time(d)));
     }
@@ -395,8 +410,8 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_obj_add_int(doc, trader, "spawn_delay", kept.trader.spawn_delay);
     yyjson_mut_obj_add_int(doc, trader, "spawn_chance", kept.trader.spawn_chance);
     yyjson_mut_val* borders = nullptr;
-    for (u32 d = 0; d < kDimensionCount; ++d) {
-        const world::BorderSettings& b = kept.borders[d];
+    for (u32 d = 0; d < kDimensions.size(); ++d) {
+        const world::BorderSettings& b = kept.of(d).border;
         if (b == world::Border().settings() || b == world::BorderSettings()) continue;
         if (!borders) borders = yyjson_mut_obj_add_obj(doc, root, "world_border");
         yyjson_mut_val* border = yyjson_mut_obj(doc);
@@ -412,12 +427,22 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         const std::string_view name = kDimensions[d].name;
         yyjson_mut_obj_add(borders, yyjson_mut_strncpy(doc, name.data(), name.size()), border);
     }
+    yyjson_mut_val* heights = nullptr;
+    for (u32 d = 0; d < kDimensions.size(); ++d) {
+        if (kept.of(d).height == 0) continue;
+        if (!heights) heights = yyjson_mut_obj_add_obj(doc, root, "heights");
+        yyjson_mut_val* its = yyjson_mut_arr(doc);
+        yyjson_mut_arr_add_int(doc, its, kept.of(d).min_y);
+        yyjson_mut_arr_add_int(doc, its, kept.of(d).height);
+        const std::string_view name = kDimensions[d].name;
+        yyjson_mut_obj_add(heights, yyjson_mut_strncpy(doc, name.data(), name.size()), its);
+    }
     yyjson_mut_val* forced = nullptr;
-    for (u32 d = 0; d < kDimensionCount; ++d) {
-        if (kept.forced[d].empty()) continue;
+    for (u32 d = 0; d < kDimensions.size(); ++d) {
+        if (kept.of(d).forced.empty()) continue;
         if (!forced) forced = yyjson_mut_obj_add_obj(doc, root, "forced_chunks");
         yyjson_mut_val* chunks = yyjson_mut_arr(doc);
-        for (const i64 key : kept.forced[d]) {
+        for (const i64 key : kept.of(d).forced) {
             yyjson_mut_val* chunk = yyjson_mut_arr_add_arr(doc, chunks);
             yyjson_mut_arr_add_int(doc, chunk, ForcedChunks::x_of(key));
             yyjson_mut_arr_add_int(doc, chunk, ForcedChunks::z_of(key));
@@ -511,6 +536,14 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     return out;
 }
 
+base::Bits WorldInfo::structures_of(const DimensionRow& row) const {
+    // (A world of no terrain has no list: of what is new to it a data pack's dimension has all there are.)
+    const bool of_a_pack = row.generator != DimensionRow::kWorld && row.generator != DimensionRow::kOwn;
+    if (of_a_pack && !noise && !nether_and_end)
+        return generate_structures ? worldgen::with_those_of_packs(worldgen::own_structures()) : base::Bits();
+    return worldgen::with_those_of_packs(structures);
+}
+
 WorldInfo::~WorldInfo() {
     for (const base::File lock : {lock_fd, players_lock_fd})
         if (lock >= 0) base::close_file(lock);
@@ -581,6 +614,32 @@ bool hold_world(const Settings& s, WorldInfo& out, std::string& err) {
 
 namespace {
 
+// The chunks of a data pack's dimension are as high as they were when the first of them was made, whatever its type says by now:
+// no file of them says how high that is, and one that is of another height is made anew. (docs/data-packs-design.md, W7: until a
+// chunk can be read into another height.) False, with `err`.
+bool heights_hold(WorldInfo& out, std::string& err) {
+    for (u32 d = static_cast<u32>(std::size(kOwnDimensions)); d < dimension_count(); ++d) {
+        const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
+        KeptDimension& was = out.kept.of(d);
+        if (LIKELY(was.min_y == type.min_y && was.height == type.height)) continue;
+        std::error_code ec;
+        if (was.height == 0 || std::filesystem::is_empty(out.chunk_dir(d), ec) || ec) {  // (no chunk of it was ever kept)
+            was.min_y = type.min_y, was.height = type.height;
+            continue;
+        }
+        const auto from_to = [](i32 min_y, i32 height) {
+            return "from " + std::to_string(min_y) + " to " + std::to_string(i64{min_y} + height);
+        };
+        err =
+            "the chunks of " + std::string(kDimensions[d].name) + " in this world lie " + from_to(was.min_y, was.height) +
+            ", and its dimension type says " + from_to(type.min_y, type.height) +
+            " now: this server cannot read them into another height yet. Put back the data pack as it was, or give the dimension "
+            "another name";
+        return false;
+    }
+    return true;
+}
+
 bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
     out.biome = static_cast<u16>(proto::reg::worldgen_biome::kPlains);
     if (s.level_name.empty()) {
@@ -609,7 +668,7 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
 
     if (std::filesystem::exists(meta, ec)) {
         bool seeded = false;
-        if (!read_meta(meta, out, seeded, err)) return false;
+        if (!read_meta(meta, out, seeded, err) || !heights_hold(out, err)) return false;
         LOG_INFO("world %s: %s generator%s", out.dir.c_str(),
                  out.flat    ? "flat"
                  : out.noise ? "noise"
@@ -628,9 +687,9 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
                   " is a vanilla world: it has to be taken over once, by a server that may write it (saving.world)";
             return false;
         }
-        if (!import_world(out.dir, workers, out, err)) return false;
+        if (!import_world(out.dir, workers, out, err) || !heights_hold(out, err)) return false;
     } else {
-        if (!new_generator(s, out, err)) return false;
+        if (!new_generator(s, out, err) || !heights_hold(out, err)) return false;
         LOG_INFO("world %s: a new %s world", out.dir.c_str(), out.flat ? "flat" : "noise");
         if (!out.writes) return true;
     }
@@ -646,8 +705,8 @@ bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::
     if (out.spawn.has && !dimensions_of(s.options).has(out.spawn.dimension)) {
         const std::string_view in = kDimensions[out.spawn.dimension].name;
         LOG_WARN(
-            "the world's spawn is in %.*s, which this server leaves out: whoever is new, or has no place of its own to come back "
-            "to, appears where the overworld begins",
+            "the world's spawn is in %.*s, which this server does not have: whoever is new, or has no place of its own to come "
+            "back to, appears where the overworld begins",
             static_cast<int>(in.size()), in.data());
         out.spawn_elsewhere = std::exchange(out.spawn, {});
     }

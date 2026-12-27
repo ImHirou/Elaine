@@ -17,6 +17,7 @@
 #include "server/packs/followed.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
+#include "server/packs/read/dimensions.hpp"
 #include "server/packs/read/template_rows.hpp"
 #include "server/packs/reader.hpp"
 #include "server/packs/resources.hpp"
@@ -364,6 +365,19 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
 
 namespace {
 
+// The table of dimensions (server/dimensions.hpp): those there are, as they were read, and behind them the names of all that data
+// packs have brought into this world and that are there no more. False, with `err`.
+bool lay_dimensions_of(const KeptNumbers& kept, Once& made, std::string& err) {
+    const auto its = std::ranges::find(kept.of, proto::reg::dimension::kKey, &KeptNumbers::Of::registry);
+    const std::span<const std::string> names =
+        its != kept.of.end() ? std::span<const std::string>(its->names) : std::span<const std::string>();
+    if (LIKELY(!made.dimensions && names.empty())) return true;
+    const std::span<const DimensionRow> rows = dimensions_of(made);
+    if (lay_dimensions({rows.begin(), rows.end()}, names, made.rows, err)) return true;
+    err = "Failed to load the data packs: " + err + ". The server does not start. " + std::string(kWaysOut);
+    return false;
+}
+
 // What is read once (RegistryDataLoader), behind the numbers of all: they are there before the first reader runs. `kept`: the
 // world's, and what they come to be. `files`: null: no pack is on - what the world had of packs is known to be gone. False, with
 // `err`: the server does not start. (Where files->may() is over it is not all there is.)
@@ -373,15 +387,15 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         made.tables.undo();
         made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.environment.reset(),
         made.sounds.reset(), made.spawns.reset(), made.features.reset(), made.world.reset(), made.templates.reset(),
-        made.made_of.clear(), made.told = {}, made.tags.reset(), made.generation.clear();
+        made.made_of.clear(), made.told = {}, made.tags.reset(), made.generation.clear(), made.dimensions.reset();
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
         made.tables.apply(made.numbers.patches());
-        if (!files) {  // (the world may have templates of its own all the same)
+        if (!files) {  // (the world may have templates of its own all the same, and dimensions that packs of before have brought)
             TemplateRows(nullptr, made.world_dir).put(made);
-            if (made.made_of.empty()) return true;
-            made.generation = fingerprint(nullptr, made.made_of);
+            if (!made.made_of.empty()) made.generation = fingerprint(nullptr, made.made_of);
+            if (!lay_dimensions_of(kept, made, err)) return false;
             made.tables.apply(made.rows.patches());
             return true;
         }
@@ -400,6 +414,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         }
         if (!leave_out(*files, problems, err)) return false;
     }
+    if (!files->may().over() && !lay_dimensions_of(kept, made, err)) return false;  // (over: it is read again)
     made.tables.apply(made.rows.patches());
     // (No pack's fault: who made the kind readable has forgotten one of the tables that go by its numbers.)
     for (const proto::gen::ByEntry& t : proto::gen::tables_by_entry()) {

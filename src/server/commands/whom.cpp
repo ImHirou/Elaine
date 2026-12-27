@@ -251,44 +251,49 @@ void Game::Run::put_together(const cmd::Selector& sel, const cmd::Source& s, std
 // source had of one game at the most.
 usize Game::Run::lot_of(const cmd::Selector& sel, std::span<const Runner> who, u32 first, bool whole, usize most,
                         std::vector<Whom>& out) {
-    WhomThere there[kDimensionCount];
+    struct Theirs {
+        WhomThere there;
+        usize asked = 0, answers = 0;  // how many of its answers have been taken, and of whom they name
+    };
+    std::vector<Theirs> all(dimension_count());
     u32 any = 0, hang = 0;
     for (u32 k = 0; k < who.size(); ++k) {
         const u32 ask = g.asks(sel, who[k].source, false, false);
         any |= ask;
-        for (u32 d = 0; d < kDimensionCount; ++d)
-            if (ask & bit(d)) there[d].of.push_back(k);
+        for (u32 left = ask; left != 0; left &= left - 1) all[static_cast<u32>(std::countr_zero(left))].there.of.push_back(k);
     }
-    for (u32 d = 0; d < kDimensionCount; ++d)
+    for (const u32 d : g.there_)
         if ((any & bit(d)) && g.game_stands(d)) hang |= bit(owner_of_dimension(d));
     if (std::popcount(any) > 1) g.floor_.reach_all(any << owner_of_dimension(0), hang);
     // (The others first: this game may have waited for the floor when they have answered, and has whoever is here as they are
     // then.)
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (const u32 d : g.there_) {
         if (!(any & bit(d))) continue;
-        there[d].sel = &sel, there[d].who = who;
-        there[d].whole = whole, there[d].goes_on = last, there[d].most = most;
-        g.have(d, &whom_there, there[d]);
+        WhomThere& there = all[d].there;
+        there.sel = &sel, there.who = who;
+        there.whole = whole, there.goes_on = last, there.most = most;
+        g.have(d, &whom_there, there);
     }
-    usize largest = 0, asked[kDimensionCount] = {}, answers[kDimensionCount] = {};
+    usize largest = 0;
+    std::vector<Piece> pieces(all.size());
     std::vector<Whom> mine;
     for (u32 k = 0; k < who.size() && out.size() <= most && !enough(g, last); ++k) {
         mine.clear();
-        const u32 all = names_here(g, sel, who[k].source, k, whole, slots_, mine);
+        const u32 here = names_here(g, sel, who[k].source, k, whole, slots_, mine);
         largest = std::max(largest, mine.size());
-        Piece pieces[kDimensionCount] = {};
-        for (u32 d = 0; d < kDimensionCount; ++d) {  // MinecraftServer.getAllLevels
-            WhomThere& its = there[d];
+        for (u32 d = 0; d < all.size(); ++d) {  // MinecraftServer.getAllLevels
+            Theirs& its = all[d];
+            pieces[d] = {};
             if (d == g.dimension_) {
-                pieces[d] = {mine.data(), static_cast<u32>(mine.size()), all};
-            } else if (asked[d] < its.of.size() && its.of[asked[d]] == k) {
-                if (asked[d] < its.each.size()) {
-                    const WhomThere::Each& e = its.each[asked[d]];
-                    pieces[d] = {its.found.data() + answers[d], e.n, e.all};
-                    answers[d] += e.n;
+                pieces[d] = {mine.data(), static_cast<u32>(mine.size()), here};
+            } else if (its.asked < its.there.of.size() && its.there.of[its.asked] == k) {
+                if (its.asked < its.there.each.size()) {
+                    const WhomThere::Each& e = its.there.each[its.asked];
+                    pieces[d] = {its.there.found.data() + its.answers, e.n, e.all};
+                    its.answers += e.n;
                     largest = std::max(largest, static_cast<usize>(e.n));
                 }
-                ++asked[d];
+                ++its.asked;
             }
         }
         put_together(sel, who[k].source, pieces, whole, first + k, out);
@@ -323,7 +328,7 @@ void Game::Run::whom_anywhere(const cmd::Selector& sel, std::span<const Runner> 
         return;
     }
     usize largest = g.ents_.size();
-    for (u32 d = 0; d < kDimensionCount; ++d)
+    for (const u32 d : g.there_)
         if (d != g.dimension_) largest = std::max<usize>(largest, g.box_.held_by(owner_of_dimension(d)));
     for (usize first = 0; first < who.size() && out.size() <= most && !enough(g, last);) {
         const usize lot = std::clamp<usize>(kAnswersAtOnce / (largest + 1), 1, kSourcesAtOnce);
@@ -367,7 +372,7 @@ void Game::Run::anybody(const cmd::Selector& sel, std::span<const Runner> who) {
         if (is) continue;
         if (const u32 where = g.asks(sel, s, false, false)) left.push_back({k, where});
     }
-    for (u32 d = 0; d < kDimensionCount && UNLIKELY(!left.empty()); ++d) {
+    for (u32 d = 0; d < dimension_count() && UNLIKELY(!left.empty()); ++d) {
         ask.of.clear();
         for (const auto& [k, where] : left)
             if ((where & bit(d)) && answers_[k] == Answer::kNo) ask.of.push_back(k);

@@ -149,3 +149,13 @@ def structures_with_a_mistake_in_a_file_stop_the_start():
             assert "Spacing has to be larger than separation" in said, said
         else:
             raise AssertionError("it started")
+
+
+@test()
+def a_structure_is_known_by_its_name_without_a_pack(srv: Server):
+    """A condition that a command writes out names a structure of the jar's on a server that has no packs: it is asked, and says no in a
+    flat world; one that there is none of is an error, as anywhere."""
+    a = _packs_op(srv)
+    asks = 'execute if predicate {{type:location_check,predicate:{{structures:"{}"}}}}'
+    assert said_one(a, asks.format("minecraft:fortress")) == failure(tr("commands.execute.conditional.fail"))
+    assert said_one(a, asks.format("minecraft:sky_castle")) != failure(tr("commands.execute.conditional.fail"))

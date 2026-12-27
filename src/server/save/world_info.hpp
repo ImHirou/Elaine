@@ -8,8 +8,8 @@
 //                                      version it was saved by, its seed, its generator, its spawn -
 //                                      and what time it is and how far its random sequences have
 //                                      been drawn: written again with every autosave
-//     chunks/minecraft/<dimension>/    region files of this server's own format (world/region.hpp):
-//                                      overworld, the_nether, the_end (server/dimensions.hpp)
+//     chunks/<namespace>/<dimension>/  region files of this server's own format (world/region.hpp): minecraft/overworld,
+//                                      the_nether, the_end, and those of its data packs (server/dimensions.hpp)
 //     datapacks/                       its data packs, as vanilla has them (server/packs/repository.hpp)
 //     playerstate/<uuid>.bin           what is kept of a player (server/save/player_data.hpp), and a session.lock of their
 //                                      own: a world that is only read may have many servers, its players one
@@ -22,6 +22,7 @@
 // memory.
 #pragma once
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -88,35 +89,56 @@ struct MapStart {
     i32 cx = 0, cz = 0;
 };
 
+// ...and of one dimension: what is its own.
+struct KeptDimension {
+    // The game time of its game, which counts for itself (docs/conventions/dimensions.md, "Time"); below 0: the file says none,
+    // and it begins at the overworld's. (Of the overworld it is WorldTime's.)
+    i64 game_time = -1;
+    world::BorderSettings border;  // WorldBorder
+    std::vector<i64> forced;       // TicketStorage, of TicketType.FORCED: ForcedChunks::all
+    // Of one that a data pack has brought: where its chunks begin and how high they are, as they lie in its files, which do not
+    // say so themselves. 0: it has none yet. (The three have the heights they always had: packs::Stems.)
+    i32 min_y = 0, height = 0;
+};
+
 // What world.json keeps of a world that runs: what time it is - each game's count of ticks, the
 // clocks, the weather - how far the random sequences have been drawn, the number of the map that
 // was made last (MapIndex.lastMapId; -1 before there was one) and where maps have led.
 struct WorldKept {
     WorldTime time;  // (its game_time is the overworld's)
-    // ...and the game time of every other dimension's game, which counts for itself
-    // (docs/conventions/dimensions.md, "Time"); below 0: the file says none, and it begins at the overworld's.
-    i64 other_time[kDimensionCount] = {-1, -1, -1};
     std::vector<RandomSequence> sequences;
     SequenceSeeds sequence_seeds;
     std::vector<KeptStopwatch> stopwatches;  // Stopwatches: those of /stopwatch
     i32 last_map = -1;
     std::vector<MapStart> map_starts;
-    CustomBars bars;                                 // CustomBossEvents: the bars of /bossbar
-    TraderVisits trader;                             // WanderingTraderData: when the next trader may come
-    KeptRules rules;                                 // GameRuleMap: the game rules somebody has set
-    world::BorderSettings borders[kDimensionCount];  // WorldBorder: a dimension's own
-    packs::Config packs;                             // DataPackConfig: which data packs are on
-    packs::KeptNumbers numbers;                      // ...and which number each entry has that they ever added to a registry
-    std::string generation;                          // ...and what they said of world generation (packs/fingerprint.hpp)
-    std::vector<ScheduledFunction> scheduled;        // TimerQueue: what `/schedule` has put off
-    std::vector<i64> forced[kDimensionCount];        // TicketStorage, of TicketType.FORCED: ForcedChunks::all, a dimension's own
+    CustomBars bars;                           // CustomBossEvents: the bars of /bossbar
+    TraderVisits trader;                       // WanderingTraderData: when the next trader may come
+    KeptRules rules;                           // GameRuleMap: the game rules somebody has set
+    packs::Config packs;                       // DataPackConfig: which data packs are on
+    packs::KeptNumbers numbers;                // ...and which number each entry has that they ever added to a registry
+    std::string generation;                    // ...and what they said of world generation (packs/fingerprint.hpp)
+    std::vector<ScheduledFunction> scheduled;  // TimerQueue: what `/schedule` has put off
 
-    i64 game_time(u32 dimension) const {
-        return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];
+    // ...and of each dimension, by its index: of those too that no game is of - one that the server leaves out, one whose data
+    // pack is gone -, of which it stays what it was.
+    const KeptDimension& of(u32 dimension) const {
+        static const KeptDimension kAsMade;
+        return dimension < dimensions.size() ? dimensions[dimension] : kAsMade;
     }
-    void set_game_time(u32 dimension, i64 t) { (dimension == kOverworldDimension ? time.game_time : other_time[dimension]) = t; }
+    KeptDimension& of(u32 dimension) {
+        if (dimension >= dimensions.size()) dimensions.resize(std::max<usize>(dimension + 1, kDimensions.size()));
+        return dimensions[dimension];
+    }
+    i64 game_time(u32 dimension) const {
+        return dimension == kOverworldDimension || of(dimension).game_time < 0 ? time.game_time : of(dimension).game_time;
+    }
+    void set_game_time(u32 dimension, i64 t) {
+        (dimension == kOverworldDimension ? time.game_time : of(dimension).game_time) = t;
+    }
+
+  private:
+    std::vector<KeptDimension> dimensions;
 };
-static_assert(kDimensionCount == 3, "WorldKept::other_time's initializer");
 // One more forced chunk, as a file names it: nothing, where no block of it may be (ForceLoadCommand: "< -30000000, >= 30000000").
 inline void keep_forced(std::vector<i64>& to, i64 x, i64 z) {
     constexpr i64 kFarthest = 30'000'000 / 16;
@@ -163,6 +185,9 @@ struct WorldInfo {
     // structure that came to the server later would end at the edge of what was there before it.
     // None in a world from before there were any.
     base::Bits structures;
+    // Whether it was to have any (WorldOptions.generateStructures), of a world that had no use for that list when it was made: a
+    // data pack may bring a dimension that has.
+    bool generate_structures = true;
     WorldSpawn spawn;  // as the world was opened with it
     // Where the world's spawn is, if that is a dimension this server leaves out: `spawn` is none then, and the overworld says
     // where it begins. world.json has this one until somebody sets another.
@@ -179,9 +204,23 @@ struct WorldInfo {
     base::File lock_fd = base::kNoFile;          // session.lock: the world's, alone or with others that only read it
     base::File players_lock_fd = base::kNoFile;  // ...and that of `player_dir`, always alone
 
+    // Whether noise makes that dimension: the world's own, that of the nether and the end where it has them, or a data pack's.
+    bool has_terrain(const DimensionRow& row) const {
+        return row.generator == DimensionRow::kWorld ? noise
+               : row.generator == DimensionRow::kOwn ? nether_and_end
+                                                     : row.generator == DimensionRow::kNoise;
+    }
+    // ...and which structures it has, as far as its biomes let them.
+    base::Bits structures_of(const DimensionRow& row) const;
+    // WorldData.isFlatWorld: the overworld's generator is one of layers, whoever says so. What every level says of itself.
+    bool is_flat() const {
+        const DimensionRow::Generator overworld = kDimensions[kOverworldDimension].generator;
+        return overworld == DimensionRow::kWorld ? flat : overworld == DimensionRow::kFlat;
+    }
+
     // A dimension's regions; empty with `dir`.
     std::string chunk_dir(u32 dimension) const {
-        return dir.empty() ? std::string() : dir + "/chunks/minecraft/" + std::string(kDimensions[dimension].path);
+        return dir.empty() ? std::string() : dir + "/chunks/" + std::string(kDimensions[dimension].path);
     }
 
     WorldInfo() = default;

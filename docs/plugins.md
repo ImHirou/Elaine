@@ -10,8 +10,8 @@ how a plugin is packed is not decided; nothing of it is built. What is decided b
   into its memory, what it writes is read out of there, and an offset or a length it hands over is a number from outside (bounded before it is used,
   as a packet's is). So game state that plugins will read must be plain data that a copy is enough for: POD structs and SoA arrays, no
   pointers in them (`entity::Columns` is that view of the entity table). A call across the border costs, so what is many is asked for in one call, many rows at once.
-- **Entities, players and connections are generation-checked integer handles of 64 bits** (`entity::Handle`: slot and generation; two bits of
-  the generation name the handle's dimension, `entity::handle_dimension`), which a module holds as an `i64`. One is good in its dimension only,
+- **Entities, players and connections are generation-checked integer handles of 64 bits** (`entity::Handle`: a slot, a generation, and
+  in the top eight bits the dimension it is one of, `entity::handle_dimension`), which a module holds as an `i64`. One is good in its dimension only,
   and one whose entity has gone resolves to nothing.
 - **Hooks cost nothing when unused**: one bit test per event type before any dispatch, and nothing is put together for one that nobody hears.
 - **What goes wrong in a module ends its call, not the server**: a trap is a return value on our side (we compile without exceptions). How one

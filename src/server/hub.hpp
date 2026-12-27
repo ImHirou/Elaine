@@ -31,7 +31,9 @@
 #pragma once
 
 #include <atomic>
+#include <cstring>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -137,15 +139,21 @@ class Hub {
         u32 read = 0;
         u32 sent = 0;
     };
-    // One such record as the hub passed it on: who said it, as the how-manieth of its own, and to which games
+    // One such record as the hub passed it on: who said it, as the how-manieth of its own, and to which games (a bit an owner)
     // it went as the how-manieth of theirs.
     struct Said {
         u32 origin = 0;
         MailKind kind{};
         u32 from_index = 0;
-        bool sent[kOwners] = {};
-        u32 index_for[kOwners] = {};
-        std::vector<u8> bytes;
+        u32 sent = 0;
+        std::vector<u8> bytes;  // the record; and behind it, by owner, that number
+        usize length = 0;       // ...of the record alone
+        std::span<const u8> record() const { return std::span(bytes).first(length); }
+        u32 index_for(u32 game) const {
+            u32 n;
+            std::memcpy(&n, bytes.data() + length + game * sizeof n, sizeof n);
+            return n;
+        }
     };
     // What the hub knows of a game's loop.
     struct Loop {
@@ -239,9 +247,9 @@ class Hub {
     std::vector<u8> touched_;  // per reactor: needs a wake when the pass is done
 
     std::vector<Online> roster_;  // by seat
-    Counts counts_[kOwners];
-    SaidLog<Said> said_;  // the last of them
-    u32 said_count_ = 0;  // how many there ever were
+    std::vector<Counts> counts_;  // by owner
+    SaidLog<Said> said_;          // the last of them
+    u32 said_count_ = 0;          // how many there ever were
     u32 online_count_ = 0;
     bool names_changed_ = false;  // somebody came or went, or stands elsewhere in the list of who is online
     entity::Seats seats_;

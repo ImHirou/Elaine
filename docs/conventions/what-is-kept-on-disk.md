@@ -34,7 +34,7 @@ same rules (a version byte, a reader that refuses, a file that is whole or new),
 `a_player_comes_back`; no file is read or written on the tick thread - `server::Files` hands it to a worker.
 
 **Whose a file is** (`dimensions.md`, "On disk"): a dimension's chunks are its game's, in a directory of their own
-(`chunks/minecraft/<dimension>/`, `WorldInfo::chunk_dir`); a map's file is the game's whose dimension it shows (the
+(`chunks/<namespace>/<path>/` of its name, `WorldInfo::chunk_dir`); a map's file is the game's whose dimension it shows (the
 file names it; the maps' numbers are the server's, `server::Shared`); a player's file, `world.json`, `ops.json`
 and the other lists of who may come in (`access.md`: vanilla's files, and `access.json`)
 are the hub's, which a game hands bytes; so is `scoreboard.bin`, beside `world.json` and written with the overworld's
@@ -44,8 +44,8 @@ state, out of the one store every game writes (`records.md`: one that is refused
 portal blocks are: an index that the chunks correct as they come, so a file that is lost or refused costs nothing
 but a search - `Game::load_portals`, `save_portals`, `index_portals`). So is `poi.bin`: every point of
 interest of the dimension and who holds it (`villages.md`) - what blocks there are the chunks say again, who holds them only this; an import makes it of vanilla's `poi/*.mca`, with nobody holding any (`import.hpp`). So is `raids.bin`: the raids that go on there, and the last number one was given
-(`raids.md`) - who is of one is in each raider's tag. It is read before any chunk is, and one that is refused is a dimension without raids. So is `dragon_fight.bin`, beside the end's: what has
-become of the dragon (`end.md`; `server/end/fight.cpp`). An end without it - of a world from before there was a fight, or a new one -
+(`raids.md`) - who is of one is in each raider's tag. It is read before any chunk is, and one that is refused is a dimension without raids. So is `dragon_fight.bin`, beside the end's and those of any dimension that has a dragon: what has
+become of it (`end.md`; `server/end/fight.cpp`). An end without it - of a world from before there was a fight, or a new one -
 is looked at and the file made; one that is refused is as good as none. A player's file begins with its version and then the dimension the player
 is in - the hub reads those two bytes to know whose player it is, and no more. `world.json` keeps one thing of each
 kind for the server (the spawn and its dimension, the weather, the sequences, the boss bars of `/bossbar`, the
@@ -68,6 +68,14 @@ time when it first does. Its clock is the server's, runs on, and is the overworl
 (`MapData::shows`): nobody draws on them and no player is on them, for nobody is there; a banner that is clicked and a frame mark them, as they mark a map of any
 dimension in vanilla; and their files say whose they are. A player whose file names it is put at the world's spawn
 as it joins (`Game::begin_at_spawn`), and its next file says that. The place a player comes back to is kept whatever it names.
+
+**What is of a data pack's dimension** (`dimensions.md`, "How many dimensions") stays when the pack goes, under its name: its directory, its border, its
+forced chunks, its game time - the hub writes them again as it read them (`WorldKept::of(d)` for every `d < kDimensions.size()`, those that are gone among
+them) - and is what the dimension has when the pack is back. **A number that a file has for a dimension is the world's** (`dimension_in_file` as it is written, `dimension_from_file` as
+it is read): the names behind those numbers are in `registries`, and none is ever given twice. A number nobody knows reads as `kNoDimension`: a player's file is read all the
+same, and it comes to the world's spawn; a place to come back to that is there is none. `heights` has, by the name, `[min_y, height]` of each pack's dimension that a
+chunk was ever kept of: a chunk's file does not say how high the world was, and `heights_hold` lets no server start that would read it into another. `generator.generate_structures`
+is `false` in a world that was made without structures and has no list of them (a flat one): a pack's dimension has none either.
 
 **A world that is not written** (`WorldInfo::writes`, `saving.world`): everything is read as ever, and whatever would write asks first. The ways to the disk are
 few, and each knows by itself: `world::ChunkStore` keeps what is saved as bytes in memory, from which the chunk is read when it is asked for again - the

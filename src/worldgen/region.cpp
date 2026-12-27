@@ -72,7 +72,7 @@ void Region::begin(i32 chunk_x, i32 chunk_z) {
     center_z_ = chunk_z;
     nine_ = static_cast<u32>(chunk_x - 1 - x0_) + static_cast<u32>(chunk_z - 1 - z0_) * width_;
     highest_floor_ = INT32_MIN;
-    left_ = kChunkWork;
+    allow(kChunkWork);
     work_.zoomed.reset();
     // ChunkPos.getWorldPosition: the chunk's corner, at y 0.
     random_ = world_.random(wg::random_name::kWorldgenRegionRandom).at(chunk_x * 16, 0, chunk_z * 16);
