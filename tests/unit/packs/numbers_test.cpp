@@ -200,42 +200,6 @@ TEST_F(PackNumbers, WhatIsWrongKeepsItsNumber) {
     EXPECT_EQ(std::ranges::count(each, kSmite) + std::ranges::count(each, kJars), 0);
 }
 
-// The tags of the jar's that name what is there no more are none, as vanilla has it; those with one that is wrong go without it.
-TEST_F(PackNumbers, TagsAreThoseOfWhatThereIs) {
-    constexpr std::string_view kEnchantments = "minecraft:enchantment", kDamage = "minecraft:exclusive_set/damage",
-                               kBoots = "minecraft:exclusive_set/boots";
-    const auto& jars = proto::Tags::of_the_jar();
-    ASSERT_NE(std::ranges::count(jars.find(kEnchantments, kDamage)->members, reg::enchantment::kSmite), 0);
-    ASSERT_EQ(std::ranges::count(jars.find(kEnchantments, kBoots)->members, reg::enchantment::kSmite), 0);
-    EXPECT_EQ(tags_as_they_are(), nullptr);
-    put("a", {"x/enchantment/a.json"}, "^enchantment/smite");
-    {
-        const auto with = run({"a"});
-        const auto tags = tags_as_they_are();
-        ASSERT_TRUE(tags);
-        EXPECT_EQ(tags->find(kEnchantments, kDamage), nullptr);
-        ASSERT_TRUE(tags->find(kEnchantments, kBoots));
-        EXPECT_EQ(tags->find(kEnchantments, kBoots)->members, jars.find(kEnchantments, kBoots)->members);
-        EXPECT_EQ(tags->of("minecraft:block").size(), jars.of("minecraft:block").size());
-        // Whoever reads a pack goes by them, whatever asks: `proto::tags()` is the thread's.
-        EXPECT_EQ(&proto::tags(), &jars);
-        {
-            const proto::ThreadTags reading(tags.get());
-            EXPECT_EQ(&proto::tags(), tags.get());
-        }
-        EXPECT_EQ(&proto::tags(), &jars);
-    }
-    put("a", {"minecraft/enchantment/smite.json"}, "^enchantment/smite");
-    Resources all = laid({"a"});
-    ASSERT_TRUE(all.leave_out("minecraft", "enchantment/smite.json"));
-    Run made;
-    ASSERT_TRUE(make_numbers(&all, kept, nullptr, made.rows, err)) << err;
-    made.tables.apply(made.rows.patches());
-    const auto tags = tags_as_they_are();
-    ASSERT_TRUE(tags && tags->find(kEnchantments, kDamage));
-    EXPECT_EQ(tags->find(kEnchantments, kDamage)->members.size(), jars.find(kEnchantments, kDamage)->members.size() - 1);
-}
-
 // How many there may be at once is one thing - what a wolf is one of is a byte of it -, and how many a file tells apart another:
 // a world in which three hundred have come and gone goes on.
 TEST_F(PackNumbers, HowManyThereMayBeIsAskedOfThisRunAndOfTheFiles) {

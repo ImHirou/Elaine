@@ -698,8 +698,7 @@ bool put_together(std::vector<Model>&& all, criteria::Maker& maker, Advancements
 
 // (Behind the loot tables and the predicates, which `out` has by now: a condition and a reward may name one.)
 void read_advancements(const Reading& r, Library& out) {
-    // (Tags of packs change what the jar's own ask for: "any of #minecraft:planks".)
-    if (!r.wants(kFolder) && !r.changed_tags) {
+    if (!r.wants(kFolder)) {
         if (r.wants(kRecipes)) ask_for_recipes(r);
         return;
     }

@@ -1616,8 +1616,7 @@ void Game::locate_for_map(MapWork& work) {
     }
     const gen::loot::Map& map = gen::loot::kMaps[work.rows[work.answers.size()]];
     worldgen::Search search;
-    const std::string_view tag = map.destination.starts_with("minecraft:") ? map.destination.substr(10) : map.destination;
-    if (!worldgen::structure_tag(tag, search.wanted)) search.wanted.clear();
+    cmd::tag_members("minecraft:worldgen/structure", map.destination, search.wanted);
     search.x = work.pos.x, search.y = work.pos.y, search.z = work.pos.z;  // "BlockPos.containing(lootPos)"
     search.max_radius = map.radius;
     search.zoom = map.zoom;

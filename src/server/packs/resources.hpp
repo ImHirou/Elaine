@@ -103,7 +103,7 @@ class Resources {
     // The bytes of one. False, with `why`: they could not be had. (What is taken of may() from here on is that pack's - or
     // nobody's, where it is the jar's own.)
     bool read(const Resource& r, std::string& bytes, std::string& why) const {
-        account(r.pack);
+        may_.of(r.pack);
         return open_[r.pack]->read(r.file, may_, bytes, why);
     }
 
@@ -119,10 +119,10 @@ class Resources {
     }
     // It is the jar's own file: what stands in it is what this server's tables were made of.
     bool own(const Resource& r) const { return static_cast<i32>(r.pack) == own_; }
-    bool has_own() const { return own_ >= 0; }  // the jar's are among them, as they are but in a test
-    // **Whether a kind is to be read**: a pack has a file of it, or has taken one of the jar's away, or has touched one of the
-    // tags that the jar's files of it name, if those are read - else the generated tables are what there is. It is asked by the
-    // names of files, and says yes too often rather than once too seldom (a pack that says of a tag what the jar's says).
+    std::string_view own_text(const Resource& r) const;  // ...which is this, for whoever wants to look at it only
+    bool has_own() const { return own_ >= 0; }           // the jar's are among them, as they are but in a test
+    // Whether a pack has a file of the kind, or has taken one of the jar's away. **Whoever asks whether a kind is to be read asks
+    // Reading::wants**: what the jar's files say may be another thing though nobody has touched them, for they name tags.
     bool touched(std::string_view folder) const;
 
   private:
@@ -132,8 +132,6 @@ class Resources {
     };
     void push(u32 number);
     void push_own(u32 number, Jars jars);
-    bool as_the_jar_has_it(std::string_view path) const;
-    void account(u32 pack) const { static_cast<i32>(pack) == own_ ? may_.of_own() : may_.of(pack); }
 
     std::vector<Pack> packs_;
     i32 own_ = -1;                                  // the place of `vanilla`; -1: it is not among them (a test)

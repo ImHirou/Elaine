@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// `tags/<registry>/*.json`: the tags of every registry (TagLoader.loadTagsForExistingRegistries, loadTagsForRegistry) - but those
+// of functions, which are the functions' own (read/functions.cpp). docs/conventions/data-packs.md, "Tags".
+#include <algorithm>
+#include <utility>
+
+#include "base/log.hpp"
+#include "proto/gen/current.hpp"
+#include "server/packs/kinds.hpp"
+#include "server/packs/library.hpp"
+#include "server/packs/numbers.hpp"
+#include "server/packs/tags.hpp"
+
+namespace server::packs {
+
+namespace {
+
+namespace reg = proto::reg;
+using Tag = proto::Tags::Tag;
+
+// The jar's tags of a registry of which this run lacks some entries: one that names an entry which a filter has taken is no tag
+// ("Couldn't load tag {} as it is missing following references" - so is one that names such a tag, and it holds that entry as
+// well), and one whose file is wrong is in none.
+std::vector<Tag> with_what_there_is(std::span<const Tag> all, const reg::Registry& r) {
+    std::vector<Tag> out;
+    for (const Tag& t : all) {
+        if (!std::ranges::all_of(t.members, [&](u32 n) { return reg::carried(r, n); })) continue;
+        Tag& kept = out.emplace_back(t);
+        std::erase_if(kept.members, [&](u32 n) { return !reg::has(r, n); });
+    }
+    return out;
+}
+
+// What the files say of one registry's.
+std::vector<Tag> read_registry(const Resources& files, const std::string& registry, const Numbers::Of& entries) {
+    const TagFiles said = load_tags(files, "tags/" + registry);
+    // (Of a kind that this server does not read yet a pack's entries are nowhere: a tag that names one goes without it, for it is
+    // no mistake of the pack's, and the tag may be one that all the game goes by.)
+    const bool unread = reg::registry_named(registry) && !takes_entries(registry);
+    const auto number = [&](std::string_view id) {
+        if (const u32 its = entries.find(id); its != Numbers::kNone) return its;
+        const usize colon = id.find(':');
+        const bool left_out =
+            entries.wrong(id) ||
+            (unread && !files.stack(id.substr(0, colon), registry + "/" + std::string(id.substr(colon + 1)) + ".json").empty());
+        return left_out ? kLeftOutEntry : kNoSuchEntry;
+    };
+    std::vector<std::string> log;
+    std::vector<Tag> out;
+    if (files.may().over()) return out;
+    for (ResolvedTag& t : resolve_tags(said, number, entries.count(), names_of_packs(files), files.may(), log))
+        out.push_back({std::move(t.id), std::move(t.holds)});
+    for (const std::string& line : log) LOG_ERROR("%s", line.c_str());
+    return out;
+}
+
+}  // namespace
+
+std::shared_ptr<const proto::Tags> read_tags(const Resources* files, const Numbers& numbers, const Library* last, bool whole) {
+    const proto::Tags& jars = proto::Tags::of_the_jar();
+    const proto::Tags& was = last && last->tags ? *last->tags : jars;
+    std::vector<proto::Tags::Registry> all;
+    bool another = false;
+    for (const std::string_view name : Numbers::registries()) {
+        const std::string registry(name), key = "minecraft:" + registry;
+        const std::span<const Tag> own = jars.of(key);
+        const reg::Registry* const r = reg::registry_named(registry);
+        std::vector<Tag> its;
+        if (files && (whole || files->touched("tags/" + registry))) {
+            its = read_registry(*files, registry, numbers.of(registry));
+            // (TagLoader.loadPendingTags: "if (!tags.tags().isEmpty())" - of a registry that is left with none at a reload
+            // the tags stay what they were.)
+            if (last && its.empty()) its.assign(was.of(key).begin(), was.of(key).end());
+        } else if (UNLIKELY(r && r->absent)) {
+            its = with_what_there_is(own, *r);
+        } else {
+            its.assign(own.begin(), own.end());
+        }
+        another |= !std::ranges::equal(its, own);
+        if (!its.empty()) all.push_back({key, std::move(its)});
+    }
+    if (!another) return nullptr;
+    auto made = std::make_shared<const proto::Tags>(std::move(all));
+    return last && last->tags && made->all() == last->tags->all() ? last->tags : made;
+}
+
+}  // namespace server::packs

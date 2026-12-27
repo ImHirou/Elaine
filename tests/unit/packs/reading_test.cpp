@@ -18,6 +18,7 @@
 #include "server/packs/repository.hpp"
 #include "server/packs/resources.hpp"
 #include "server/packs/start.hpp"
+#include "server/packs/tags.hpp"
 #include "server/packs/templates.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
@@ -230,14 +231,19 @@ TEST_F(Packs, AFilterTakesWhatLiesBelowOfAnyKindTheJarsToo) {
 }
 
 // Which kinds are to be read: those a pack has a file of, those a filter has taken one of the jar's from, and those whose files
-// name a tag of which one of the two is so. Of all others the program's tables hold.
+// name a tag that holds something else now. Of all others the program's tables hold.
 TEST_F(Packs, AKindIsReadWhereAPackTouchesIt) {
     const auto touched = [&](const Strings& on) {
         const Resources all(look().those(on));
+        const Numbers numbers;
+        Problems problems(all);
+        const Compilation lines;
+        const std::shared_ptr<const proto::Tags> tags = read_tags(&all, numbers, nullptr);
+        const Reading r{all, numbers, problems, lines, nullptr, tags.get()};
         Strings out;
         for (const char* kind : {"advancement", "damage_type", "enchantment", "function", "loot_table", "recipe", "structure",
                                  "tags/block", "tags/item", "worldgen/biome", "worldgen/feature"})
-            if (all.touched(kind)) out.push_back(kind);
+            if (r.wants(kind)) out.push_back(kind);
         return out;
     };
     EXPECT_EQ(touched({"vanilla"}), (Strings{}));
@@ -252,6 +258,8 @@ TEST_F(Packs, AKindIsReadWhereAPackTouchesIt) {
     // `#planks` is named by recipes (and by advancements that ask for one), and by no damage type.
     put("c/pack.mcmeta", kMeta);
     put("c/data/minecraft/tags/item/planks.json", "{\"values\":[]}");
+    EXPECT_EQ(touched({"vanilla", "file/c"}), (Strings{"tags/item"}));  // (it adds nothing: they are the planks they were)
+    put("c/data/minecraft/tags/item/planks.json", "{\"values\":[],\"replace\":true}");
     const Strings of_planks = touched({"vanilla", "file/c"});
     for (const char* kind : {"recipe", "tags/item"})
         EXPECT_NE(std::find(of_planks.begin(), of_planks.end(), kind), of_planks.end()) << kind;
@@ -330,10 +338,10 @@ TEST(PackKinds, WhichFolderAPathIsOf) {
     EXPECT_EQ(when, When::kOnce);
     EXPECT_TRUE(kind_of("tags/worldgen/biome/a/b.json", &folder, &when, &read));
     EXPECT_EQ(folder, "tags/worldgen/biome");
-    EXPECT_TRUE(when == When::kReload && !read);
+    EXPECT_TRUE(when == When::kReload && read);
     EXPECT_TRUE(kind_of("tags/function/tick.json", &folder, &when, &read) && read);
     for (const char* none : {"function/a.json", "recipes/a.json", "worldgen/a.json", "tags/a.json", "recipe.json", "recipe/.txt",
-                             "", "structure/a.json"})
+                             "", "structure/a.json", "tags/blocks/a.json", "tags/worldgen/a.json"})
         EXPECT_FALSE(kind_of(none)) << none;
 }
 

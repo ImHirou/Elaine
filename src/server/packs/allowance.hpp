@@ -40,14 +40,15 @@ class Allowance {
     // What was kept since taken(kKept) was that is there no more.
     void back_to(u64 kept) { taken_[kKept] = std::min(taken_[kKept], kept); }
 
-    // Whose what is taken from here on is: the pack's place among those that are read.
+    // Whose what is taken from here on is: the pack's place among those that are read. The program's own (own_is) is no
+    // stranger's number, and what is taken for it is counted for nobody.
     void of(usize pack) {
-        own_ = false;
+        own_ = pack == own_pack_;
+        if (own_) return;
         pack_ = pack;
         if (pack >= by_pack_.size()) by_pack_.resize(pack + 1);
     }
-    // ...the program's own: it is no stranger's number, and is counted for nobody.
-    void of_own() { own_ = true; }
+    void own_is(usize pack) { own_pack_ = pack; }
 
     bool over() const { return over_ || given_up(); }  // nothing more is read
     bool given_up() const { return give_up_ && give_up_->load(std::memory_order_relaxed); }
@@ -85,7 +86,7 @@ class Allowance {
     const std::atomic<bool>* give_up_;
     std::array<u64, 3> most_, taken_{};
     std::vector<std::array<u64, 3>> by_pack_{1};
-    usize pack_ = 0;
+    usize pack_ = 0, own_pack_ = ~usize{0};
     Of ran_out_ = kSteps;
     bool over_ = false, own_ = false;
 };

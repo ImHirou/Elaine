@@ -21,9 +21,10 @@ namespace server::packs {
 // What is wrong with a function or a tag is said in the log, and that is not there. What is wrong of a registry - a loot table, a
 // predicate - is a registry that is, to vanilla: `broken` counts it, and whoever asked for a reload keeps what there was. `all`:
 // null: no pack is on, and there is nothing to read. `version`: this library's (Library::version). `last`: the one it comes
-// after, for what a client is told of the two (Library::parts); null: it is the first. On a thread that has a store for stacks
-// (item::ThreadPatches). Null: all->may() is over - one of the packs is more than is read of any, or the server stops.
+// after, for what a client is told of the two (Library::parts); null: it is the first, and `tags` are those that the server
+// starts with (Once::tags). On a thread that has a store for stacks (item::ThreadPatches). Null: all->may() is over - one of the
+// packs is more than is read of any, or the server stops.
 std::shared_ptr<const Library> read_library(const Resources* all, const Compilation& lines, u32 version, u32& broken,
-                                            const Library* last = nullptr);
+                                            const Library* last = nullptr, std::shared_ptr<const proto::Tags> tags = nullptr);
 
 }  // namespace server::packs
