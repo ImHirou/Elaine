@@ -462,12 +462,11 @@ TEST_F(PackStructures, WhatAStructureMaySayOfItself) {
     ASSERT_NE(sp::kOverrideOf[n], sp::kNoOverride);
     const sp::Override& cats = sp::kOverrides[sp::kOverrideOf[n]][sp::kCreature];
     EXPECT_EQ(cats.box, sp::kWholeBox);
-    ASSERT_EQ(cats.list.count, 1);
-    EXPECT_EQ(cats.list.total, 70000u);
+    ASSERT_EQ(cats.list.count, 2u);
+    EXPECT_EQ(cats.list.total, 70001u);
     EXPECT_EQ(sp::kEntries[cats.list.first].max, 3);
     EXPECT_EQ(sp::kEntries[cats.list.first].count, 0);
     // (A count that no row says by itself is kept beside the rows, as a biome's is.)
-    ASSERT_EQ(cats.list.count, 2u);
     ASSERT_NE(sp::kEntries[cats.list.first + 1].count, 0);
     ASSERT_NE(server::spawn_counts, nullptr);
     EXPECT_EQ((*server::spawn_counts)[sp::kEntries[cats.list.first + 1].count - 1u].kind, packs::IntProvider::kClamped);
