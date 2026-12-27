@@ -198,18 +198,18 @@ TEST_F(PackWorlds, WhatGrowsOnLayersGrows) {
     constexpr char kGround[] = R"({"height":1,"block":"minecraft:bedrock"},{"height":60,"block":"minecraft:stone"},)"
                                R"({"height":3,"block":"minecraft:dirt"},{"height":1,"block":"minecraft:grass_block"})";
     constexpr char kGrass[] = R"(,{"height":1,"block":"minecraft:short_grass"})";
-    constexpr char kSea[] =
-        R"({"height":4,"block":"minecraft:sand"},{"height":12,"block":"minecraft:water"},{"height":1,"block":"air"},)"
-        R"({"height":1,"block":"minecraft:glass"})";
+    constexpr char kSea[] = R"({"height":4,"block":"minecraft:sand"},{"height":12,"block":"minecraft:water"})";
+    constexpr char kRoof[] =
+        R"({"height":4,"block":"minecraft:sand"},{"height":3,"block":"air"},{"height":1,"block":"minecraft:glass"})";
     const std::string none = R"(,"structure_overrides":[])";
     has("a",
-        {"x/dimension/a.json=" +
-             flat("minecraft:overworld", kGround + std::string(kGrass), R"(,"biome":"minecraft:plains","features":true)" + none),
+        {"x/dimension/a.json=" + flat("minecraft:overworld", kGround + std::string(kGrass),
+                                      R"(,"biome":"minecraft:flower_forest","features":true)" + none),
          "x/dimension/b.json=" + flat("minecraft:overworld", kSea, R"(,"biome":"minecraft:warm_ocean","features":true)" + none),
          "x/dimension/c.json=" + flat("minecraft:overworld", "", R"(,"biome":"minecraft:the_void","features":true)" + none),
          "x/dimension/d.json=" + flat("minecraft:overworld", "", R"(,"biome":"minecraft:plains","features":true)" + none),
          "x/dimension/e.json=" + flat("minecraft:overworld", kGround, R"(,"biome":"minecraft:plains","lakes":true)" + none),
-         "x/dimension/f.json=" + flat("minecraft:overworld", kSea, R"(,"biome":"minecraft:warm_ocean")" + none),
+         "x/dimension/f.json=" + flat("minecraft:overworld", kRoof, R"(,"biome":"minecraft:warm_ocean","features":true)" + none),
          std::string("x/dimension/g.json=") + kDebug});
     WorldInfo world;
     ASSERT_TRUE(starts(world)) << err;
@@ -233,20 +233,24 @@ TEST_F(PackWorlds, WhatGrowsOnLayersGrows) {
         EXPECT_EQ(a.at(3, 1, 3), world::kAir);  // (a chunk that is ground and no more, so far)
     }
     {
-        // Water is ground, with what grows in it; the glass over a layer of air is where its height says.
+        // Water is ground, with what grows in it.
         const Area sea(kDimensions[4], 7, 40, 40);
-        EXPECT_EQ(sea.gen->spawn_height(), -64 + 18);
+        EXPECT_EQ(sea.gen->spawn_height(), -64 + 16);
         u32 grown = 0;
         for (i32 x = 16; x < 48; ++x)
-            for (i32 z = 16; z < 48; ++z) {
+            for (i32 z = 16; z < 48; ++z)
                 for (i32 y = -60; y < -48; ++y) {
-                    const u16 state = sea.at(x, y, z);
-                    ASSERT_NE(state, world::kAir) << x << " " << y << " " << z;
-                    grown += state != b::kWater;
+                    ASSERT_NE(sea.at(x, y, z), world::kAir) << x << " " << y << " " << z;
+                    grown += sea.at(x, y, z) != b::kWater;
                 }
-                EXPECT_EQ(sea.at(x, -47, z), b::kGlass);
-            }
         EXPECT_GT(grown, 20u);  // (seagrass)
+    }
+    {
+        // A layer over air lies where its height says.
+        const Area roof(kDimensions[8], 7, 40, 40);
+        EXPECT_FALSE(roof.gen->only_layers());
+        for (i32 x = 16; x < 48; ++x)
+            for (i32 z = 16; z < 48; ++z) ASSERT_TRUE(roof.at(x, -57, z) == b::kGlass && roof.at(x, -58, z) == world::kAir);
     }
     {
         // Nothing but air: only the void itself has something in it (voidGen) - what a player of `minecraft:the_void` stands on.
@@ -257,7 +261,6 @@ TEST_F(PackWorlds, WhatGrowsOnLayersGrows) {
         EXPECT_EQ(empty.gen->spawn_height(), -64);
     }
     EXPECT_FALSE(server::generator_of(kDimensions[7], 7, {})->only_layers());  // (its lakes)
-    EXPECT_TRUE(server::generator_of(kDimensions[8], 7, {})->only_layers());
     {
         const Area all(kDimensions[9], 7, -1, -1);  // (the nether's heights: from nought)
         EXPECT_FALSE(all.gen->is_flat() || all.gen->only_layers() || all.gen->has_starts());

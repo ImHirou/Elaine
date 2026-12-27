@@ -552,6 +552,14 @@ std::unique_ptr<worldgen::NoiseGenerator> generator_of(const DimensionRow& row, 
     return std::make_unique<worldgen::NoiseGenerator>(seed, std::move(structures), row.preset);
 }
 
+i32 WorldInfo::spawn_height() const {
+    if (!flat) return sea_level + 1;  // (world::EmptyGenerator)
+    const proto::gen::dimension::Type& type = type_of(kDimensions[kOverworldDimension]);
+    i64 all = 0;
+    for (const world::FlatGenerator::Layer& layer : layers) all += layer.height;
+    return type.min_y + static_cast<i32>(std::min<i64>(all, type.height));
+}
+
 WorldInfo::~WorldInfo() {
     for (const base::File lock : {lock_fd, players_lock_fd})
         if (lock >= 0) base::close_file(lock);

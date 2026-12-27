@@ -223,6 +223,11 @@ struct WorldInfo {
         return overworld == DimensionRow::kWorld ? flat : overworld == DimensionRow::kFlat;
     }
 
+    // Where whoever is in another dimension is told that a world begins which says nothing of it: over the floor of the
+    // overworld's own layers, or of nothing (ChunkGenerator.getSpawnHeight). (One of terrain says it before anybody is there:
+    // Game::find_spawn.)
+    i32 spawn_height() const;
+
     // A dimension's regions; empty with `dir`.
     std::string chunk_dir(u32 dimension) const {
         return dir.empty() ? std::string() : dir + "/chunks/" + std::string(kDimensions[dimension].path);

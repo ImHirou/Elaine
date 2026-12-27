@@ -36,6 +36,7 @@ def record(p) -> dict:
             p.sync()
         told = dict(a.respawns[-1])
         told["dimension_type"] = a.registries["minecraft:dimension_type"][told["dimension_type"]]
+        del told["seed"]        # (each server's world has one of its own)
         return told
 
     def to(name: str, x: float, y: float, z: float) -> dict:
@@ -67,8 +68,8 @@ def record(p) -> dict:
 
     if "worlds_ground" in out:
         steps = out["worlds_ground"]
-        for name, places in (("arena", ((8, 8), (-300, 41))), ("nothing", ((8, 8), (9, 8), (24, 8), (25, 25))), ("every", ((1, 1), (1, 3), (3, 1), (21, 33), (30, 30), (-3, 3))),
-                             ("other", ((8, 8), (1000, 1000)))):
+        for name, places in (("arena", ((8, 8), (-300, 41))), ("nothing", ((8, 8), (9, 8), (24, 8), (25, 25))),
+                             ("every", ((1, 1), (1, 3), (3, 1), (21, 33), (30, 30), (-3, 3)))):
             for x, z in places:
                 to(name, x + 0.5, 200, z + 0.5) if a.dimension != SPACE + name else p.console(f"execute in {SPACE}{name} run tp {a.name} {x + 0.5} 200 {z + 0.5}")
                 p.sync()
@@ -86,7 +87,7 @@ def record(p) -> dict:
         def said(line: str) -> None:
             steps.append((line, {"said": p.said(a, line)}))
         there = f"execute in {SPACE}arena "
-        for line in (f"execute in {SPACE}none run seed", "execute in probe_worlds run seed", there + "run seed", there + f"if dimension {SPACE}arena", there + f"unless dimension {SPACE}arena",
+        for line in (f"execute in {SPACE}none run seed", "execute in probe_worlds run seed", there + f"if dimension {SPACE}arena", there + f"unless dimension {SPACE}arena",
                      f"execute if dimension {SPACE}arena", there + "run setblock 0 -50 0 stone", there + "run forceload query", there + "run forceload add 0 0 40 0",
                      there + "run forceload query", there + "run forceload query 0 0", there + "run worldborder get", there + "run worldborder set 200",
                      there + "run worldborder get", "worldborder get", there + "run worldborder set 59999968", there + "run difficulty", there + "run list"):
@@ -95,7 +96,7 @@ def record(p) -> dict:
         while "conditional.pass" not in str(p.said(a, there + "if loaded 0 -50 0")):
             assert time.time() < ends, "the arena's chunk never came"
             p.run(5)
-        for line in (there + "run setblock 0 -50 0 stone", there + "if block 0 -50 0 stone", "execute if block 0 -50 0 stone", there + "if biome 0 -50 0 minecraft:desert",
+        for line in (there + "run setblock 0 -50 0 stone", there + "if block 0 -50 0 stone", f"execute if block {p.w(0, 5, 0)} stone", there + "if biome 0 -50 0 minecraft:desert",
                      there + "run summon minecraft:armor_stand 0.5 -49 0.5 {Tags:[probe_worlds],NoGravity:1b}", "execute if entity @e[tag=probe_worlds]",
                      "execute if entity @e[tag=probe_worlds,distance=0..]", there + "if entity @e[tag=probe_worlds,distance=0..]",
                      "execute as @e[tag=probe_worlds] at @s run tp @s ~1 ~ ~", "data get entity @e[tag=probe_worlds,limit=1] Pos",
@@ -112,9 +113,13 @@ def record(p) -> dict:
             p.console(f"tp {a.name} 80.5 {home[1]} 160.5 0 0")
             p.sync()
             p.lock.chunks(a)
-        for name in ("arena", "towns", "other", "nothing"):
-            for what in ("structure minecraft:village_snowy", "structure minecraft:stronghold", "structure #minecraft:village", "biome minecraft:snowy_plains", "biome minecraft:desert"):
-                said(f"execute in {SPACE}{name} positioned 0 0 0 run locate {what}")
+        # (Where a structure is goes by the seed, which each server has its own of: whether there is any is all that is asked.)
+        for name in ("arena", "towns", "nothing"):
+            for what in ("structure minecraft:village_snowy", "structure minecraft:stronghold", "structure #minecraft:village", "structure minecraft:mansion", "biome minecraft:snowy_plains",
+                         "biome minecraft:desert"):
+                line = f"execute in {SPACE}{name} positioned 0 0 0 run locate {what}"
+                answer = p.said(a, line)
+                steps.append((line, {"said": answer if "biome" in what else [[str(m.get("translate")), [m.get("translate") for m in m.get("extra", [])]] for m in answer]}))
         back()
 
     if "worlds_ways" in out:

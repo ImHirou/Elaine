@@ -97,8 +97,9 @@ class FeatureOrder {
 
 // Whether every biome that a preset's source names is there - a data pack may have taken one of the jar's away -, they can be
 // sorted (ChunkGenerator.validate), and their carvers have an end. False, with `why`. Asked once as the server starts, when all
-// the rows that packs bring stand in their places: where it is not so the start is refused. `bare`: by a preset's number, of a
-// world of layers in which nothing of its biome grows - or none: nobody asks in which order it would.
-bool biomes_are_whole(std::string& why, std::span<const u8> bare = {});
+// the rows that packs bring stand in their places: where it is not so the start is refused. `leaves_out`: by a preset's number,
+// of a world that no noise makes: nothing digs there (kNoCarvers), and it may be that nothing of its biome grows (kNoFeatures).
+enum LeavesOut : u8 { kNoCarvers = 1, kNoFeatures = 2 };
+bool biomes_are_whole(std::string& why, std::span<const u8> leaves_out = {});
 
 }  // namespace worldgen

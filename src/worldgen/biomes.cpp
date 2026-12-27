@@ -258,7 +258,7 @@ std::shared_ptr<const FeatureOrder> make_flat_order(u16 biome, std::span<const u
     return out;
 }
 
-bool biomes_are_whole(std::string& why, std::span<const u8> bare) {
+bool biomes_are_whole(std::string& why, std::span<const u8> leaves_out) {
     namespace biome = proto::reg::worldgen_biome;
     FeatureOrder order;
     for (usize i = 0; i < wg::kPresets.size(); ++i) {
@@ -277,8 +277,9 @@ bool biomes_are_whole(std::string& why, std::span<const u8> bare) {
                 why = "Unbound values in registry ResourceKey[minecraft:root / minecraft:worldgen/biome]: [" + named(b) + "]";
                 return false;
             }
-        if (i < bare.size() && bare[i]) continue;
-        if (!order.make(possible_biomes(preset), why)) return false;
+        const u8 less = i < leaves_out.size() ? leaves_out[i] : u8{0};
+        if (!(less & kNoFeatures) && !order.make(possible_biomes(preset), why)) return false;
+        if (less & kNoCarvers) continue;
         for (const u16 b : possible_biomes(preset))
             if (UNLIKELY(most_dug(b) > kMostDug)) {
                 why = "The carvers of " + named(b) + " may begin " + std::to_string(most_dug(b)) +

@@ -116,11 +116,11 @@ void Game::world_begins_here() {
     save_time();
 }
 
-// LevelData.RespawnData.pos: the world's spawn - and of a world that has none (a flat one, a void) a block over the floor its
-// generator makes, in the middle of the first chunk.
+// LevelData.RespawnData.pos: the world's spawn - and of a world that has none (a flat one, a void) a block over the floor that
+// the overworld's generator makes, in the middle of the first chunk.
 BlockPos Game::world_begins() const {
     if (world_spawn_.has) return {world_spawn_.pos[0], world_spawn_.pos[1], world_spawn_.pos[2]};
-    return {8, generator_.spawn_height(), 8};
+    return {8, dimension_ == kOverworldDimension ? generator_.spawn_height() : info_.spawn_height(), 8};
 }
 
 // PlayerSpawnFinder.noCollisionNoLiquid: is there room for a player who stands in this block's middle - among the blocks, a
