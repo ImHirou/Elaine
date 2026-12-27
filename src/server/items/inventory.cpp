@@ -475,7 +475,9 @@ void Menu::grid_changed(const Ctx& cx, u32 hint) {
     if (UNLIKELY(table && placing_)) return;  // CraftingMenu.slotsChanged: "if (!this.placingRecipe)"
     works(table ? table_ : craft, table ? 9 : 4);
     u32 recipe = item::kNoRecipe;
+    const u64 before = item::recipe_steps;
     ItemStack made = table ? item::craft(table_, 3, 3, cx.w, &recipe, hint) : item::craft(craft, 2, 2, cx.w, &recipe);
+    looked(before);
     // "if (resultSlots.setRecipeUsed(serverPlayer, recipeHolder))": where only what one knows can be made, the rest makes
     // nothing.
     if (recipe != item::kNoRecipe) {
@@ -587,7 +589,9 @@ void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
     // getRemainingItems(input) - of the recipe the grid makes, looked up again - is asked before anything is removed.
     works(grid, n);
     u32 recipe = item::kNoRecipe;
+    const u64 before = item::recipe_steps;
     item::craft(grid, side, side, cx.w, &recipe);
+    looked(before);
     ItemStack remainder[9];
     item::remaining(grid, side, side, recipe, remainder);
     // In the order of the positioned input: row by row. (Cells outside it are empty.)
@@ -994,7 +998,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
             if (slot < 0 || !may_pickup(slot, cx)) return true;
             // As long as the slot keeps yielding the same item (it only would for a crafting result).
             ItemStack moved = quick_move(slot, cx);
-            while (!moved.empty() && same_item(at(slot), moved)) moved = quick_move(slot, cx);
+            while (!moved.empty() && same_item(at(slot), moved) && !too_long()) moved = quick_move(slot, cx);
         } else {
             if (slot < 0) return true;
             // tryItemClickBehaviourOverride: with a bundle, or on one, a click is another thing (server/items/bundles.cpp)
@@ -1139,11 +1143,14 @@ void Menu::station_changed(const Ctx& cx) {
             break;
         case Kind::kLoom: loom_changed(); break;
         case Kind::kGrindstone: table_result_ = item::grind(table_[0], table_[1]); break;  // createResult
-        case Kind::kSmithing:
+        case Kind::kSmithing: {
             // ItemCombinerMenu.slotsChanged: createResult; then SmithingMenu's: three stacks that make nothing
+            const u64 before = item::recipe_steps;
             table_result_ = item::smith(table_[0], table_[1], table_[2], &used_[1]);
+            looked(before);
             data_ = !table_[0].empty() && !table_[1].empty() && !table_[2].empty() && table_result_.empty();
             break;
+        }
         case Kind::kCartography: cartography_changed(cx); break;
         default: break;
     }
@@ -1475,7 +1482,9 @@ void Menu::show_made(const Containers& c) {
     if (LIKELY(same)) return;  // (its nine are looked at every tick, while its screen is open)
     std::copy_n(c.chest[0], 9, shown_of_);
     works(shown_of_, 9);
+    const u64 before = item::recipe_steps;
     shown_ = item::craft(shown_of_, 3, 3, c.world);
+    looked(before);
 }
 
 void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {

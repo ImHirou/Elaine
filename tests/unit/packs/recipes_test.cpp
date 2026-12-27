@@ -17,6 +17,7 @@
 #include "item/stations.hpp"
 #include "numbers.hpp"
 #include "oracle.hpp"
+#include "proto/packets.hpp"
 #include "server/blocks/block_entity.hpp"
 #include "server/items/inventory.hpp"
 #include "server/packs/library.hpp"
@@ -364,6 +365,30 @@ TEST_F(PackRecipes, OneItemThatIsTwoThings) {
     EXPECT_EQ(by, "x:leather");
 }
 
+// FireworkStarRecipe.matches asks for a twinkle first and for a shape last, .assemble for a shape first: a bone that is both is
+// the one twinkle there may be, and what is made has its shape and does not twinkle. (FireworkExplosion.STREAM_CODEC: the shape,
+// the colours, the fade colours, trail, twinkle.)
+TEST_F(PackRecipes, AStarsShapeThatTwinkles) {
+    go_by({recipe("star", "crafting_special_firework_star",
+                  R"("shapes":{"burst":["bone","apple"]},"trail":["apple","feather"],"twinkle":["bone","flint"],)"
+                  R"("fuel":"sand","dye":"#dyes","result":"brick")")});
+    const auto made = [](std::initializer_list<ItemStack> more) {
+        std::vector<ItemStack> all{one(it::kSand), one(it::kRedDye)};
+        all.insert(all.end(), more);
+        ItemStack cells[9];
+        std::copy(all.begin(), all.end(), cells);
+        const Bytes v = value_of(item::craft(cells, 3, 3), comp::kFireworkExplosion);
+        return v.size() < 4 ? std::string("nothing")
+                            : std::to_string(v[0]) + (v[v.size() - 2] ? " trail" : "") + (v.back() ? " twinkle" : "");
+    };
+    EXPECT_EQ(made({}), "0");
+    EXPECT_EQ(made({one(it::kBone)}), "4");
+    EXPECT_EQ(made({one(it::kApple)}), "4");
+    EXPECT_EQ(made({one(it::kFlint), one(it::kFeather)}), "0 trail twinkle");
+    EXPECT_EQ(made({one(it::kBone), one(it::kFeather)}), "4 trail");
+    EXPECT_EQ(made({one(it::kBone), one(it::kFlint)}), "nothing");  // two that twinkle
+}
+
 TEST_F(PackRecipes, WhatACookerMakes) {
     go_by({recipe("melt", "smelting",
                   R"("ingredient":"dirt","cookingtime":-5,"experience":-2.5,"category":"food",)"
@@ -616,6 +641,19 @@ TEST_F(PackRecipes, WhatSaysTheSameIsHandedOn) {
     put("a", {recipe("good", "crafting_shapeless", R"("ingredients":["dirt"],"result":"stone")")});
     const std::shared_ptr<const Recipes> other = read({"a"}, &last);
     EXPECT_TRUE(other && other != last.recipes);
+    // ...one that asks for effects too: it is told apart by what it asks for.
+    const auto asks = [](const std::string& effect) {
+        return recipe(
+            "brew", "brewing",
+            R"("input":{"item":"honey_bottle"},"reagent":{"item":"potion","potion_contents":{"effects":{"contains":[{")" +
+                effect + R"(":{}}]}}},"output":"bone")");
+    };
+    put("a", {asks("minecraft:speed")});
+    last.recipes = read({"a"});
+    ASSERT_TRUE(last.recipes && last.recipes->tests.size() == 1);
+    EXPECT_EQ(read({"a"}, &last), last.recipes);
+    put("a", {asks("minecraft:luck")});
+    EXPECT_NE(read({"a"}, &last), last.recipes);
 }
 
 TEST_F(PackRecipes, ABookGoesAlong) {
@@ -802,4 +840,287 @@ TEST_F(PackRecipes, AClientThatWaitsIsHeardByTheNumbersItHas) {
               (std::vector<RecipeNumber>{server::find_recipe("x:ahead"), server::find_recipe("minecraft:torch")}));
     EXPECT_FALSE(book.client_waits());
     EXPECT_TRUE(book.client_told().empty());
+}
+
+// RecipeManager.createCheck: whoever asks again and again asks for the recipe it found last before all others.
+TEST_F(PackRecipes, WhatCooksStaysWithTheRecipeItHas) {
+    using item::Cooker;
+    using server::Furnace;
+    const auto melts = [](const std::string& name, const std::string& of, const std::string& to) {
+        return recipe(name, "smelting", R"("ingredient":)" + of + R"(,"cookingtime":1,"result":")" + to + "\"");
+    };
+    const std::string a = melts("a", R"(["dirt","clay"])", "brick"), b = melts("b", R"(["dirt","sand"])", "glass");
+    go_by({a, b, recipe("a_blast", "blasting", R"("ingredient":"dirt","cookingtime":1,"result":"bone")")});
+    u16 last = 0;
+    const auto of = [&](u32 item) { return item::cooking(Cooker::kSmelting, item, last).result; };
+    EXPECT_EQ(of(it::kDirt), it::kBrick);  // the first of the two
+    EXPECT_EQ(of(it::kSand), it::kGlass);
+    EXPECT_EQ(of(it::kDirt), it::kGlass);
+    EXPECT_EQ(of(it::kStick), 0u);  // (nothing cooks it, and nothing is forgotten by that)
+    EXPECT_EQ(of(it::kDirt), it::kGlass);
+    EXPECT_EQ(item::cooking(Cooker::kBlasting, it::kDirt, last).result, it::kBone);
+    EXPECT_EQ(of(it::kClay), it::kBrick);
+    EXPECT_EQ(of(it::kDirt), it::kBrick);
+    EXPECT_EQ(item::smelting(it::kDirt).result, it::kBrick);  // whoever asks once has the first
+    // A furnace, which goes on with it.
+    Furnace f;
+    f.set_item(Furnace::kFuel, ItemStack(it::kCoal, 1));
+    f.set_item(Furnace::kInput, one(it::kSand));
+    EXPECT_NE(f.tick().cooked, 0);
+    f.set_item(Furnace::kInput, ItemStack(it::kDirt, 2));
+    EXPECT_NE(f.tick().cooked, 0);
+    EXPECT_EQ(std::pair(f.items[Furnace::kResult].item(), f.items[Furnace::kResult].count()), std::pair(u32{it::kGlass}, 2u));
+    // ...over a `/reload` as well, whatever stands ahead of it then; and where it is gone it is none.
+    const std::shared_ptr<const Recipes> before = part;
+    go_by({melts("0", R"(["dirt"])", "stick"), a, b});
+    const Renumbering to(before, part);
+    f.last_recipe = to.last_cooked(f.last_recipe);
+    EXPECT_EQ(item::cooking(Cooker::kSmelting, it::kDirt, f.last_recipe).result, it::kGlass);
+    EXPECT_EQ(to.last_cooked(0), 0);
+    const std::shared_ptr<const Recipes> second = part;
+    go_by({a});
+    EXPECT_EQ(Renumbering(second, part).last_cooked(f.last_recipe), 0);
+    EXPECT_EQ(Renumbering(part, nullptr).last_cooked(9999), 0);
+}
+
+TEST_F(PackRecipes, ABrewingStandStaysWithTheRecipeItHas) {
+    const auto brews = [](const std::string& name, const std::string& of, const std::string& to) {
+        return recipe(name, "brewing", R"("input":{"item":)" + of + R"(},"reagent":{"item":"sand"},"output":")" + to + "\"");
+    };
+    const std::string a = brews("a", R"(["dirt","clay"])", "brick"), b = brews("b", R"(["dirt","stick"])", "glass");
+    go_by({a, b});
+    const ItemStack sand = one(it::kSand), dirt = one(it::kDirt), stick = one(it::kStick), clay = one(it::kClay);
+    u16 last = 0;
+    ItemStack made;
+    {
+        // Within one brew, from bottle to bottle.
+        item::Brewer brewer(sand, last);
+        EXPECT_TRUE(brewer.makes(dirt, &made) && made.item() == it::kBrick);
+        EXPECT_TRUE(brewer.makes(stick, &made) && made.item() == it::kGlass);
+        EXPECT_TRUE(brewer.makes(dirt, &made) && made.item() == it::kGlass);
+        EXPECT_FALSE(brewer.makes(sand));
+    }
+    EXPECT_TRUE(item::brewing(dirt, sand, made) && made.item() == it::kBrick);  // whoever asks once has the first
+    u16 of_another = last;
+    EXPECT_FALSE(item::Brewer(clay, of_another).makes(dirt)) << "it is a recipe of sand's";
+    const std::shared_ptr<const Recipes> before = part;
+    go_by({brews("0", R"("dirt")", "bone"), a, b});
+    const Renumbering to(before, part);
+    last = to.last_brewed(last);
+    EXPECT_TRUE(item::Brewer(sand, last).makes(dirt, &made) && made.item() == it::kGlass);
+    EXPECT_TRUE(to.last_brewed(0) == 0 && to.last_brewed(9999) == 0);
+    EXPECT_EQ(Renumbering(part, nullptr).last_brewed(last), 0);
+
+    // isBrewable, asked with every tick: anew where one of the four is another.
+    server::Chest stand;
+    EXPECT_FALSE(server::brewable_now(stand));
+    stand.items[3] = sand;
+    EXPECT_FALSE(server::brewable_now(stand));
+    stand.items[1] = clay;
+    EXPECT_TRUE(server::brewable_now(stand) && server::brewable_now(stand));
+    EXPECT_NE(stand.last_recipe, 0);
+    stand.items[1] = {};
+    EXPECT_FALSE(server::brewable_now(stand));
+    stand.items[0] = stick;
+    EXPECT_TRUE(server::brewable_now(stand));
+    stand.items[3] = clay;
+    EXPECT_FALSE(server::brewable_now(stand));
+    stand.items[3] = {};
+    EXPECT_FALSE(server::brewable_now(stand));
+}
+
+// (The same item with other components is another bottle: what is remembered of a potion is not said of the next.)
+TEST_F(PackRecipes, ABottleIsAskedAnewForWhatIsInIt) {
+    const auto water = [](u8 id) { return with(it::kPotion, 1, comp::kPotionContents, {1, id, 0, 0, 0}); };
+    server::Chest stand;
+    stand.items[3] = one(it::kNetherWart);
+    stand.items[0] = water(0);
+    EXPECT_TRUE(server::brewable_now(stand));
+    stand.items[0] = water(3);  // awkward: no wart makes anything of it
+    EXPECT_FALSE(server::brewable_now(stand));
+    stand.items[0] = water(0);
+    EXPECT_TRUE(server::brewable_now(stand));
+}
+
+// What a pack's recipes ask of a potion's effects is asked of each bottle, and a potion may have thousands: all of them together
+// have one purse, and with nothing in it none of them holds. What asks for no effects goes on.
+TEST_F(PackRecipes, WhatBrewersAskOfEffectsComesToAnEnd) {
+    const auto asks = [](const std::string& name, const std::string& effect, const std::string& to) {
+        return recipe(
+            name, "brewing",
+            R"("input":{"item":"honey_bottle"},"reagent":{"item":"potion","potion_contents":{"effects":{"contains":[{")" +
+                effect + R"(":{}}]}}},"output":")" + to + "\"");
+    };
+    Strings all;
+    for (u32 i = 10; i < 40; ++i) all.push_back(asks("a" + std::to_string(i), "minecraft:luck", "stick"));
+    all.push_back(asks("speed", "minecraft:speed", "glass"));
+    all.push_back(recipe("zz", "brewing", R"("input":{"item":"honey_bottle"},"reagent":{"item":"potion"},"output":"bone")"));
+    go_by(all);
+    // MobEffectInstance.STREAM_CODEC: the effect (speed is the first), its amplifier, duration, three flags, none hidden under it
+    const auto potion = [](u32 effects) {
+        Bytes v = Bytes{0, 0} + var(effects);
+        for (u32 i = 0; i < effects; ++i) v = v + Bytes{0, 0, 100, 0, 1, 1, 0};
+        v.push_back(0);
+        return with(it::kPotion, 1, comp::kPotionContents, v);
+    };
+    const ItemStack honey = one(it::kHoneyBottle), few = potion(2), many = potion(2000);
+    ItemStack made;
+    ASSERT_TRUE(item::brewing(honey, few, made));
+    EXPECT_EQ(made.item(), it::kGlass);
+    ASSERT_TRUE(item::brewing(honey, many, made));
+    EXPECT_EQ(made.item(), it::kBone);
+}
+
+// What lies in a result slot over a `/reload` is what it was, and says as it is taken by which recipe it was made; what is used
+// up is asked of the recipes there are then (ResultSlot.getRemainingItems), and what lies there next is theirs.
+TEST_F(PackRecipes, AResultThatWasMadeBeforeAReload) {
+    using server::Effect;
+    using server::Menu;
+    using C = proto::sb::ContainerClick;
+    const auto forged = [](const std::string& name, const std::string& to) {
+        return recipe(name, "smithing_transform", R"("base":"stick","addition":"dirt","result":")" + to + "\"");
+    };
+    const auto mixed = [](const std::string& name, const std::string& to) {
+        return recipe(name, "crafting_shapeless", R"("ingredients":["dirt"],"result":")" + to + "\"");
+    };
+    go_by({mixed("m", "brick"), forged("s", "bone")});
+    const std::shared_ptr<const Recipes> before = part;
+    server::Effects fx;
+    const auto made_of = [&] {
+        std::vector<std::string> ids;
+        for (const Effect& e : fx)
+            if (e.kind == Effect::kRecipeUsed) ids.emplace_back(server::recipe_id(e.value));
+        fx.clear();
+        return ids;
+    };
+    Menu table, own, smith;
+    const Menu::Ctx cx{false, fx};
+    table.carried = own.carried = ItemStack(it::kDirt, 2);
+    ASSERT_TRUE(own.click(1, 0, C::kPickup, cx));
+    table.carried = {};
+    table.open(Menu::Kind::kCrafting, 3);
+    table.carried = ItemStack(it::kDirt, 2);
+    ASSERT_TRUE(table.click(5, 0, C::kPickup, cx));
+    smith.inv.items[0] = ItemStack(it::kStick, 2);
+    smith.inv.items[1] = ItemStack(it::kDirt, 2);
+    smith.open(Menu::Kind::kSmithing, 5);
+    for (const auto& [from, to] : {std::pair{31, 1}, std::pair{32, 2}}) {
+        ASSERT_TRUE(smith.click(from, 0, C::kPickup, cx));
+        ASSERT_TRUE(smith.click(to, 0, C::kPickup, cx));
+    }
+    EXPECT_TRUE(table.at(0).item() == it::kBrick && own.at(0).item() == it::kBrick && smith.at(3).item() == it::kBone);
+    fx.clear();
+
+    go_by({mixed("a", "glass"), mixed("m", "brick"), forged("a_s", "apple"), forged("s", "bone")});
+    const Renumbering to(before, part);
+    for (Menu* const m : {&table, &own, &smith}) m->follow_recipes(to);
+    for (Menu* const m : {&table, &own}) {
+        EXPECT_EQ(m->at(0).item(), it::kBrick);
+        ASSERT_TRUE(m->click(0, 0, C::kPickup, cx));
+        EXPECT_EQ(made_of(), std::vector<std::string>{"x:m"});
+        EXPECT_EQ(m->carried.item(), it::kBrick);
+        EXPECT_EQ(m->at(m == &table ? 5 : 1).count(), 1u);
+        EXPECT_EQ(m->at(0).item(), it::kGlass);
+    }
+    ASSERT_TRUE(smith.click(3, 0, C::kPickup, cx));
+    EXPECT_EQ(made_of(), std::vector<std::string>{"x:s"});
+    EXPECT_TRUE(smith.carried.item() == it::kBone && smith.at(1).count() == 1 && smith.at(2).count() == 1);
+    EXPECT_EQ(smith.at(3).item(), it::kApple);
+    // ...and one that is gone by then is said of nobody.
+    const std::shared_ptr<const Recipes> second = part;
+    go_by({mixed("z", "glass")});
+    table.follow_recipes(Renumbering(second, part));
+    table.carried = {};
+    ASSERT_TRUE(table.click(0, 0, C::kPickup, cx));
+    EXPECT_EQ(made_of(), std::vector<std::string>{});
+}
+
+// ResourceManagerRegistryLoadTask goes by the files' own identifiers, whose paths end in `.json`: a hyphen comes before the dot,
+// and so `a-b` before `a`. (No two of the jar's names tell that from the order of the ids.)
+TEST_F(PackRecipes, TheOrderIsTheFiles) {
+    go_by({recipe("a", "crafting_shapeless", R"("ingredients":["dirt"],"result":"stone")"),
+           recipe("a-b", "crafting_shapeless", R"("ingredients":["dirt"],"result":"stick")"),
+           recipe("a/b", "crafting_shapeless", R"("ingredients":["dirt"],"result":"bone")")});
+    std::string by;
+    EXPECT_EQ(crafted({one(it::kDirt)}, &by).item(), it::kStick);
+    EXPECT_EQ(by, "x:a-b");
+    EXPECT_LT(server::find_recipe("x:a-b"), server::find_recipe("x:a"));
+    EXPECT_LT(server::find_recipe("x:a"), server::find_recipe("x:a/b"));
+}
+
+TEST_F(PackRecipes, AsManyAsNameOneItem) {
+    // A grid is held against all that name its rarest item: of those there are 2048 at the most.
+    Strings all;
+    for (u32 i = 0; i <= 2048; ++i)
+        all.push_back(recipe("r" + std::to_string(10000 + i), "crafting_shapeless",
+                             R"("ingredients":["dirt",["dirt","sand"]],"result":"stick")"));
+    put("a", all);
+    const std::shared_ptr<const Recipes> made = read({"a"});
+    ASSERT_EQ(wrong.size(), 1u);
+    EXPECT_EQ(wrong[0].id, "x:r12048");
+    EXPECT_NE(wrong[0].what.find("More recipes name minecraft:dirt"), std::string::npos) << wrong[0].what;
+
+    // What that costs is told: a grid of the jar's is nowhere near what is paid for (Menu::looked).
+    const u64 before = item::recipe_steps;
+    ItemStack planks[9];
+    for (ItemStack& s : planks) s = one(it::kOakPlanks);
+    item::craft(planks, 3, 3);
+    EXPECT_LT(item::recipe_steps - before, server::Menu::kLongLook / 2);
+    item::use_recipes(made.get());
+    const u64 then = item::recipe_steps;
+    ItemStack full[9];
+    for (ItemStack& s : full) s = one(it::kDirt);
+    EXPECT_TRUE(item::craft(full, 3, 3).empty());
+    EXPECT_GE(item::recipe_steps - then, 2048u);
+    part = made;
+}
+
+// A book that is more than a packet's worth comes in several, and only the first takes the place of what there was.
+TEST_F(PackRecipes, ABookInSeveralPackets) {
+    std::string list = "[[";  // an ingredient of so many: twice in its display, some 60 KB
+    for (u32 i = 0; i < 15000; ++i) list += i ? ",\"diamond_sword\"" : "\"diamond_sword\"";
+    list += "]]";
+    Strings all;
+    for (u32 i = 0; i < 40; ++i)
+        all.push_back(
+            recipe("r" + std::to_string(10 + i), "crafting_shapeless", R"("ingredients":)" + list + R"(,"result":"stick")"));
+    go_by(all);
+    server::RecipeSet known;
+    for (u32 i = 0; i < 40; ++i) known.put(server::find_recipe("x:r" + std::to_string(10 + i)));
+    base::ByteBuf out;
+    server::BookFrames frames;
+    frames.write(out, -1, server::BookFrames::What::kAll, known);  // (-1: nothing is deflated)
+    u32 entries = 0;
+    std::vector<bool> replaces;
+    for (usize at = 0; at < out.len;) {
+        proto::Reader r(std::span<const u8>(out.data + at, out.len - at));
+        const u32 length = r.varint();
+        const usize head = out.len - at - r.remaining();
+        ASSERT_LE(at + head + length, out.len);
+        EXPECT_LE(length, (1u << 20) + 64);
+        EXPECT_EQ(r.varint(), u32{proto::ids::play::cb::kRecipeBookAdd});
+        entries += r.varint();
+        at += head + length;
+        replaces.push_back(out.data[at - 1] != 0);
+    }
+    EXPECT_EQ(entries, 40u);
+    ASSERT_GE(replaces.size(), 3u);
+    EXPECT_TRUE(replaces[0]);
+    EXPECT_EQ(std::count(replaces.begin(), replaces.end(), true), 1);
+}
+
+TEST_F(PackRecipes, WhatIsCutIsNoMoreThanAPacketHolds) {
+    std::string list = "[";
+    for (u32 i = 0; i < 30000; ++i) list += i ? ",\"diamond_sword\"" : "\"diamond_sword\"";
+    list += "]";
+    Strings all;
+    for (u32 i = 0; i < 20; ++i)
+        all.push_back(recipe("c" + std::to_string(10 + i), "stonecutting", R"("ingredient":)" + list + R"(,"result":"stick")"));
+    put("a", all);
+    part = read({"a"});
+    ASSERT_TRUE(part);
+    ASSERT_FALSE(wrong.empty());
+    EXPECT_NE(wrong[0].what.find("There are more stonecutting recipes than a client can be told of"), std::string::npos)
+        << wrong[0].what;
+    EXPECT_LE(part->told.size(), (1u << 20) + (1u << 16));
 }

@@ -416,6 +416,11 @@ class Menu {
     u32 at_work(i32 slot, const Containers& c = {});
     u32 own_at_work(i32 slot) const;  // ...of the player's own menu, whichever is open
     u64 worked() { return std::exchange(worked_, 0); }
+    // A grid of this menu's was once held against more recipes than the jar's ever are (a pack's may be thousands that name one
+    // item): from then on each click asks first whether its player has paid for the last ones, heavy stacks or none.
+    static constexpr u64 kLongLook = 1u << 13;  // item::recipe_steps
+    static constexpr u32 kLookStep = 16;        // ...and what one of those is paid for as, in bytes of components
+    bool looks_long() const { return looks_long_; }
     // A click that is not done ends the drag it is of: what is left of that would swallow the next one (click: resetQuickCraft).
     void end_drag() { reset_quickcraft(); }
     // The same for the player's own menu while another one is open (handleSetCreativeModeSlot).
@@ -580,6 +585,16 @@ class Menu {
     }
     // ...and every stack that was read of one, as so many bytes, since the count of them was `before`.
     void read_stacks(u64 before) { worked_ += (item::stacks_read - before) * item::kStackReadBytes * kBundleShare; }
+    // A grid was looked up, and what that took: recipe_steps was `before`. (Whole bytes, where what is copied counts an eighth.)
+    void looked(u64 before) {
+        const u64 steps = item::recipe_steps - before;
+        if (LIKELY(steps < kLongLook)) return;
+        looks_long_ = true;
+        worked_ += steps * kLookStep * 8;
+    }
+    // A shift-click makes as many as it can, each with some ten looks: what is beyond that is left for the next click.
+    static constexpr u64 kMostOfAClick = 128u << 20;
+    bool too_long() const { return UNLIKELY(looks_long_) && worked_ > kMostOfAClick; }
     void show_made(const Containers& c);  // CrafterMenu.refreshRecipeResult
 
     Kind kind_ = Kind::kInventory;
@@ -626,6 +641,7 @@ class Menu {
     Sync open_;                          // of the chest, furnace or crafting menu that is open
     u64 told_ = 0;                       // bytes of slots written for the client and not yet forgiven (told)
     u64 worked_ = 0;                     // bytes of components copied into what was made (worked)
+    bool looks_long_ = false;
 };
 
 template <class Matches>

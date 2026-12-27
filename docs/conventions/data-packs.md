@@ -209,11 +209,12 @@ without, and the log says so. `vanilla` cannot be switched off: what it holds is
 by its number, its displays as a client is sent them, `update_recipes` whole, and two indices, by item and by name. Without a pack that says something of recipes the part is null and the generated tables hold (`Recipes::the_jars`).
 
 - **Whoever makes something asks `item/recipes.hpp`** and never the tables: it goes by its thread's (`item::use_recipes`, which `Packs::finds` calls). A row, a recipe's number, a display's: all three are other numbers after a reload. In one tick they may be handed
-  on; what is kept for longer is a name, or goes along - a player's book and what made the result in its menu do, in `Game::follow_recipes`; a new place that keeps one is entered there. What the generated tables of the advancements say of a recipe is its place among
+  on; what is kept for longer is a name, or goes along - a player's book, what made the result in its menu and what a furnace, a brewing stand and a campfire found last do, in `Game::follow_recipes`; a new place that keeps one is entered there. What the generated tables of the advancements say of a recipe is its place among
   the jar's (`recipe_of_the_jar`, `place_in_the_jar`).
 - **The order is the registry's**, by the files' names, a pack's among the jar's: the first that matches wins, a stonecutter's buttons and the displays are numbered so. So the numbers are vanilla's, and the probe compares them.
 - **An open stonecutter keeps its list** (`Menu::cuts_by_`): in vanilla it is made as another item comes to lie there and by nothing else, on both sides, so a reload in between changes neither what a button means nor what is cut - by a recipe that is
   gone, too. So a table that is no longer the thread's may still be asked (`item::stonecut(.., of)`), by whoever holds it.
+- **A furnace, a brewing stand and a campfire ask the recipe they found last before all others** (`RecipeManager.createCheck`; `item::cooking(.., last)`, `item::Brewer`): of two that take one item each stays with the one it has. No two of the jar's do, packs' may.
 - What a recipe makes is one of three things in vanilla, and the difference shows: `ItemStackTemplate.create()` - its components without those the item has anyway -; `apply(components)`, where the recipe's own lie over what was worked out (a rocket, a pot);
   and a `set` behind either, which has the last word (a star, a colour, a map). A template that makes no stack (two swords) is a recipe that matches and makes nothing: its row has a count of nought.
 - A tag that holds nothing leaves a recipe in the book that nobody can lay, and takes it out of `update_recipes` ("Recipe {} can't be placed due to empty ingredients and will be ignored").
@@ -221,11 +222,14 @@ by its number, its displays as a client is sent them, `update_recipes` whole, an
 - **Left out and named, and no mistake**: a result with a component that a stack cannot carry here (`item/components.cpp`), and a trim's pattern written out in the recipe (`RegistryCodecs.holder` takes one; a stack's `trim` has a pattern by its number alone).
 - **One of the jar's recipes that a filter takes away while an advancement names it** fails a vanilla server's reload ("Unbound values in registry ... recipe": `recipe_unlocked` holds its recipe). Here the recipe is gone and nothing fails, until advancements are read:
   it is their reader's to ask. (A pack that is right takes the advancement away too.)
-- What is asked with every tick - does the furnace's item cook, does the reagent make something of a bottle - is a table by item, or the short list of a reagent's recipes. A brewing recipe that asks for effects (`PotionsPredicate.effects`) has a `ComponentTest` beside its row
-  (`Recipes::tests`), which pays for what it looks at out of a small purse.
+- What is asked with every tick is answered by a table (does the furnace's item cook) or remembered (does the reagent make something of a bottle: `brewable_now` asks anew where one of the four stacks is another, or the recipes are). A brewing recipe
+  that asks for effects (`PotionsPredicate.effects`) has a `ComponentTest` beside its row (`Recipes::tests`); all that a stand asks at once is paid for out of one small purse (`item::Brewer`), and with nothing left none of them holds.
+- **Left out is not as it was**: where a pack's file of one of the jar's recipes is left out for what this server lacks, the jar's is not there either, and the log says so. (A *mistake* is another thing: a reload with one fails, and at the start the file is
+  passed over and the jar's holds.)
 
 Its limits, beside the reading's: 65 534 recipes, different ingredients and different components of results; a display 64 KB (an ingredient that lists forty thousand items is refused), all of them 8 MB, what is cut 1 MB of `update_recipes`. A grid is held
-against the recipes that name the item which the fewest name: at the worst all there are (what that costs with 65 534 of them is not measured; `bench "with data packs"` has the jar's own by way of a part).
+against the recipes that name the item which the fewest name, one after the other - so **no item may be named by more than 2048 recipes of a grid, and no reagent have more** (of a hundred packs that are to be had none has more than 506 for one). What a grid
+takes is counted (`item::recipe_steps`): where it is more than any of the jar's ever is, whoever laid it pays for it as for heavy stacks (`Menu::looked`), a shift-click ends at what one click may take, and the crafters pay out of the dispensers' purse.
 
 ## A reload, in its order
 
