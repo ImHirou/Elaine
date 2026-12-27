@@ -271,6 +271,17 @@ struct Placing {
             region.set_block(at.x, at.y, at.z, state, 2);
         }
     }
+    // The piece has found its ground, and its box is there from now on: whoever asks in which structure something is goes by it -
+    // a mob that is made in it, and all that ask a chunk later (worldgen/spawn_boxes.cpp). What it says in every chunk it is
+    // placed in is what holds there. (It is no wider than put_note asks.)
+    void stands_at(const world::GenNote& key, const Box& planned, i32 floor) {
+        const i32 cx0 = planned.x0 >> 4, cz0 = planned.z0 >> 4, cx1 = planned.x1 >> 4, cz1 = planned.z1 >> 4;
+        const world::GenNote* const known = region.latest_note(key, cx0, cz0, cx1, cz1);
+        world::GenNote note = key;
+        note.seq = known ? known->seq + 1 : 1;
+        note.words[kNoteFloor] = floor;
+        region.put_note(note, cx0, cz0, cx1, cz1);
+    }
     // ScatteredFeaturePiece.updateHeightPositionToLowestGroundHeight: the piece comes to stand on the
     // lowest ground under any of it - in whichever chunk - the first time it is placed.
     bool update_height_position_to_lowest_ground_height(i32& height_position, i32 offset) {

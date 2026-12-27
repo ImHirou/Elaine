@@ -215,22 +215,18 @@ void SulfurCubeCode::equipped(Game& g, u32 row, const ItemStack* before, const I
         g.register_goals(*m);
         m->move_op = static_cast<decltype(m->move_op)>(o.wanted);
     }
-    const auto of_block = [&](u32 archetype, auto&& change) {
+    const auto gifts = [](u32 archetype) {
         const Archetype& a = tables::kArchetypes[archetype];
+        std::vector<item::Given> out;
         for (u32 i = a.given; i < a.given + a.given_count; ++i) {
             const tables::Given& given = tables::kGiven[i];
-            g.change_attribute(row, given.attribute, [&](entity::Attributes& at, u32 s) {
-                if (at.has(s, given.attribute)) change(at, s, given);  // "if (attribute != null)"
-            });
+            out.push_back({given.attribute, given.id, given.amount, given.operation});
         }
+        return out;
     };
     o.next = static_cast<u16>(archetype_of(is));
-    of_block(archetype_of(was),
-             [](entity::Attributes& at, u32 s, const tables::Given& given) { at.remove_modifier(s, given.attribute, given.id); });
-    of_block(o.next, [](entity::Attributes& at, u32 s, const tables::Given& given) {
-        at.remove_modifier(s, given.attribute, given.id);
-        at.add_modifier(s, given.attribute, entity::make_modifier(given.id, given.amount, given.operation), false);
-    });
+    // (As what is worn does it, and under the same bound: what one entity has of them.)
+    g.change_worn_modifiers(row, gifts(archetype_of(was)), gifts(o.next));
     g.wake(slot);
 }
 

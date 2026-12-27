@@ -20,13 +20,14 @@ namespace server::packs {
 namespace {
 constexpr std::string_view kFolder = "block_transformer";
 
-bool read_transform(const Reading& r, Record::Both at, std::string& why, BlockTransform& out) {
+// `said`: where what a client is told of it is written.
+bool read_transform(const Reading& r, Record::Both at, std::string& why, BlockTransform& out, base::ByteBuf* said) {
     static constexpr std::string_view kParticles[] = {"none", "scrape", "wax_on", "wax_off"};
     static constexpr u16 kLevelEvents[] = {0, 3005, 3003, 3004};  // LevelEvent: PARTICLES_SCRAPE and its like
     static constexpr std::string_view kStrategies[] = {"clicked_face", "from_middle"},
                                       kTypes[] = {"single_block", "copper_chest"};
     static constexpr std::string_view kFaces[] = {"down", "up", "north", "south", "west", "east"};
-    Record in(r, at.json, at.tag, why);
+    Record in(r, at.json, at.tag, why, said);
     read_state_provider(r, in, "block_state_provider", why, out.provider);
     out.sound.number = proto::gen::sound::kIntentionallyEmpty;
     if (in.has("sound")) out.sound = in.sound("sound");
@@ -62,11 +63,13 @@ std::shared_ptr<const BlockTransformers> read_transformers(const Reading& r, boo
         auto its = std::make_shared<BlockTransformers::One>();
         std::vector<nbt::Tag> tags;
         for (const nbt::Tag t : e.tag.elements()) tags.push_back(t);
+        if (e.said)
+            nbt::Writer(*e.said).root(nbt::kList), nbt::Writer(*e.said).begin_list(nbt::kCompound, static_cast<u32>(many));
         usize i, n;
         yyjson_val* one;
         yyjson_arr_foreach(e.json, i, n, one) {
             if (!r.files.may().keep(sizeof(BlockTransform)) ||
-                !read_transform(r, {one, i < tags.size() ? tags[i] : nbt::Tag{}}, why, its->emplace_back()))
+                !read_transform(r, {one, i < tags.size() ? tags[i] : nbt::Tag{}}, why, its->emplace_back(), e.said))
                 return false;
         }
         made->all.at(place) = std::move(its);

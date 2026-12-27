@@ -110,6 +110,34 @@ def login_an_animal_comes_as_its_conditions_say():
         w.stop()
 
 
+@test(heavy=True)
+def login_a_condition_asks_where_a_structure_stands():
+    """A pack's cow comes in one structure alone, a buried treasure: in the block that its chest lies in, where the chunk found a place for it - not
+    a block over that, and not at the height it was planned at. (This seed's nearest: a_structure_is_in_the_world digs it up. Its chunk is
+    read from the disk the second time, and knows it still.)"""
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {"x/cow_variant/deep.json": {**LOGIN_COW, "spawn_conditions": [
+            {"priority": 9, "condition": {"type": "structure", "structures": ["buried_treasure"]}}]}})
+        x, z = -295, 57
+        for run in ("made", "read again"):
+            a = w.start(level_type="minecraft:normal", level_seed=20261123, start_timeout=60).client()
+            join(a, "Alice", view=3)
+            a.send("player_loaded")
+            w.srv.console("gamemode spectator Alice")
+            taken_to(w.srv, a, "Alice", x, 120, z, 3)
+            chests = [at for at in blocks_in(a.chunks, mc.BLOCK["kChest"] - 1, 24) if (at[0], at[2]) == (x, z)]
+            assert len(chests) == 1, (run, chests)
+            y = chests[0][1]
+            make_op(w.srv, a, "Alice")
+            run_command(a, "tick freeze")
+            for up, comes in ((0, '"x:deep"'), (1, None), (90 - y, None)):
+                run_command(a, f"summon cow {x + 0.5} {y + up} {z + 0.5}")
+                kept = _entity_tag(a, "@e[type=cow,limit=1]", "variant")
+                assert (kept == '"x:deep"') == (comes is not None), (run, up, kept)
+                run_command(a, "kill @e[type=cow]")
+            w.stop()
+
+
 @test()
 def login_what_a_filter_leaves_of_a_kind_is_what_there_is():
     """A pack takes the jar's own temperate cow and its classic voice away: one that nothing says anything of is the first that is left, and a

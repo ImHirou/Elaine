@@ -21,7 +21,7 @@ void read_looks(const Reading& r, Once&) {
     all("trim_pattern", [](Record& its) {
         its.id("asset_id");
         its.shown_text("description");
-        its.flag_or("decal", false);
+        its.flag_always("decal", false);
     });
     all("trim_material", [](Record& its) {
         its.id("palette_id");
