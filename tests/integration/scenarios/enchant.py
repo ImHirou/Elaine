@@ -109,7 +109,8 @@ def enchant_a_hit_does_what_the_pack_says():
 def enchant_one_of_the_jars_is_what_a_pack_makes_of_it():
     """A pack's `sharpness` is another: a sword with it hits as one without, and is on fire with every hit. The jar's `smite`, which nobody has
     touched, adds what it always did - though the hook asks the files now. A filter takes `knockback` away, and the pack says the two tags
-    without it that name it - else they were none, and nobody would know what a trader sells -: no stack has it any more."""
+    without it that name it - else they were none, and the server would not start -: no stack has it any more. (Two loot tables of the jar's name
+    it as well. They are left out and named, where a vanilla server does not start.)"""
     left = [name for name in ENCHANTMENT if name != "minecraft:knockback"]
     treasure = {"minecraft:" + name for name in ("binding_curse", "vanishing_curse", "frost_walker", "mending", "soul_speed", "swift_sneak", "wind_burst")}
     files = {"minecraft/enchantment/sharpness.json": _enchant(_enchant_after({"type": "ignite", "duration": 5})),
@@ -131,6 +132,21 @@ def enchant_one_of_the_jars_is_what_a_pack_makes_of_it():
         said = run_command(a, "give @s stick[enchantments={knockback:2}]")["said"]
         assert "commands.give" not in json.dumps(said), said
         w.stop()
+
+
+@test()
+def enchant_a_filter_that_takes_what_the_jar_goes_by_stops_the_start():
+    """A filter takes `knockback` away and nothing else: a tag that names it is none, and what a mob's things are enchanted with is that tag. No
+    pack says what that file does, so the server does not start, and says which file it is. (Vanilla does not either.)"""
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {}, ["^enchantment/knockback"])
+        try:
+            w.start()
+        except RuntimeError as e:
+            said = str(e)
+            assert "server exited with 1" in said and "Failed to load the data packs: data/minecraft/enchantment_provider/mob_spawn_equipment.json of vanilla" in said, said[-2000:]
+        else:
+            raise AssertionError("it started")
 
 
 @test()

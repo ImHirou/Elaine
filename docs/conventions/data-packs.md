@@ -131,6 +131,8 @@ void read_songs(const Reading& r, Once& out) {
 
 **What becomes of what is wrong**: a `/reload` fails, and all stays as it was. As the server starts it is left out and named, and the rest is there - but of what a world is made of (`Kind::refuses`: world generation, dimensions
 and their types) nothing may be wrong, or the server does not start and says which file of which pack it was: what is generated is there for good. (`read_once` reads again without what is left out, for another file may have named it.)
+**That is of the packs' files. One of the jar's own that is read once and is wrong stops the start**, for nobody else says what is in it: a filter that takes an enchantment away takes the tags with it that name it, and by those go what armorers sell and what a mob's things are enchanted with. A vanilla server does not start then either ("Unbound values in registry
+minecraft:enchantment: [minecraft:knockback]"), and not even where the pack says the two tags anew, for two of its loot tables name it; here those are left out and named, and the server runs (scenarios `enchant_one_of_the_jars...`, `enchant_a_filter...`; vanilla tried by hand, 2026-12-27).
 
 - **What is read once and is wrong is not gone.** Its file is there: it has its number and its name, and whatever has it keeps it - a sword its enchantment, a wolf its coat -, in every file it is written to, until somebody has mended it. Meanwhile it does nothing: it is in no tag, nobody
   is offered it or draws it, and who names it - a command, another file - is told that there is none (`reg::has` says no, `reg::carried` yes; `Numbers::Of::wrong`). Only what a mob or a stack is said to be in a tag of its own may name it, for a saved one is read the same way.
