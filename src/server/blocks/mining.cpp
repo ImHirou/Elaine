@@ -29,6 +29,7 @@
 #include "server/mobs/piglins.hpp"
 #include "server/records/criteria.hpp"
 #include "server/redstone/redstone.hpp"
+#include "world/shapes.hpp"
 
 namespace server {
 

@@ -30,6 +30,7 @@
 
 #include "server/game.hpp"
 #include "server/redstone/redstone.hpp"
+#include "world/shapes.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
