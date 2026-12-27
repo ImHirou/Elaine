@@ -1354,6 +1354,28 @@ TEST(Packets, ContainerAndExplosionLayoutsAreWhatVanillaSent) {
     EXPECT_TRUE(e.play_sound);
     EXPECT_TRUE(r.done());
     EXPECT_EQ(body_hex(e), sent);
+
+    // One of an enchantment of a data pack (ExplodeEffect): particles with options, as whoever read them made them - `dust`, a
+    // colour and a scale. (A sound of the pack's own: PackVoices.)
+    const u8 dust[] = {21, 0xFF, 0x00, 0x80, 0x40, 0x3F, 0x80, 0x00, 0x00};
+    e = {};
+    e.x = 1.0, e.y = 2.0, e.z = -1.0, e.radius = 2.0f, e.block_count = 3;
+    e.made = dust;
+    e.sound = 703;
+    const cb::ExplosionParticle mixed[] = {{0, 1.0f, 0.5f, 300, dust}, {69, 0.5f, 1.0f, 1}};
+    e.block_particles = mixed;
+    EXPECT_EQ(body_hex(e),
+              "3ff00000000000004000000000000000bff0000000000000"
+              "40000000"
+              "00000003"
+              "00"
+              "15ff0080403f800000"
+              "c005"
+              "02"
+              "15ff0080403f800000"
+              "3f8000003f000000ac02"
+              "453f0000003f80000001"
+              "00");
 }
 
 // ServerboundChunkBatchReceivedPacket: one float, how many chunks a tick the client would like.

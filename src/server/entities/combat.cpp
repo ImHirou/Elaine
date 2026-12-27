@@ -31,6 +31,7 @@
 #include "item/combat.hpp"
 #include "phys/mth.hpp"
 #include "server/entities/combat.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/criteria.hpp"
@@ -234,10 +235,11 @@ bool Game::can_smash(u32 row) const {
 
 // MaceItem.getAttackDamageBonus: what a mace adds for the fall behind it - four a block for the
 // first three, two a block up to eight, one a block from there - and what density adds a block.
-float Game::mace_bonus(u32 row, const ItemStack& weapon, const item::Hit& who) const {
+float Game::mace_bonus(u32 row, const ItemStack& weapon, const item::Hit& who, u32 victim, const DamageSource& source) {
     if (LIKELY(weapon.empty()) || weapon.info().kind != gen::item_kind::kMace || !can_smash(row)) return 0.0f;
     const double fall = movers_[ents_.slot[row]].body.fall_distance;
-    return static_cast<float>(hit::smash_damage(fall) + static_cast<double>(item::enchanted_smash(weapon, who, 0.0f)) * fall);
+    return static_cast<float>(hit::smash_damage(fall) +
+                              static_cast<double>(Enchants::smash(*this, weapon, who, victim, source, 0.0f)) * fall);
 }
 
 // MaceItem.hurtEnemy, of a mace that came down on its victim: its holder stops falling - and
@@ -335,7 +337,7 @@ void Game::attack(u32 pi, u32 row, u32 part) {
     const float scale = attack_strength(pi, 0.5f);
     const item::Hit who{type, entity_type::kPlayer, entity_type::kPlayer};
     // "attackStrengthScale * (getEnchantedDamage(entity, baseDamage, damageSource) - baseDamage)"
-    const float magic = scale * (item::enchanted_damage(weapon, who, base) - base);
+    const float magic = scale * (Enchants::damage(*this, weapon, who, row, source, base) - base);
     base = base * hit::damage_scale(scale);
     p.attack_reset = p.ticks;  // onAttack: resetOnlyAttackStrengthTicker
     if (UNLIKELY(deflect_projectile(pi, row))) return;
@@ -347,8 +349,8 @@ void Game::attack(u32 pi, u32 row, u32 part) {
             play_sound(gen::sound::kEntityPlayerAttackKnockback, x, y, z);
             knock = true;
         }
-        base = base + mace_bonus(pi, weapon, who);  // Item.getAttackDamageBonus: a mace's alone
-        const bool whole = LIKELY(part == kNone);   // (else: a part of a dragon)
+        base = base + mace_bonus(pi, weapon, who, row, source);  // Item.getAttackDamageBonus: a mace's alone
+        const bool whole = LIKELY(part == kNone);                // (else: a part of a dragon)
         const bool crit = full && whole && can_crit(pi, row);
         if (crit) base = base * 1.5f;
         const float total = base + magic;
@@ -374,9 +376,9 @@ void Game::attack(u32 pi, u32 row, u32 part) {
         const bool was_hurt = hurt_part(row, part, source, total);
         if (was_hurt) {
             // "getKnockback(entity, damageSource) + (knockbackAttack ? 0.5f : 0.0f)"
-            const float back = item::enchanted_knockback(
-                                   weapon, who, static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackKnockback))) /
-                               2.0f;
+            const u32 struck = ents_.resolve(target);
+            const float base_back = static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackKnockback));
+            const float back = Enchants::knockback(*this, weapon, who, struck, source, base_back) / 2.0f;
             extra_knockback(pi, whole ? ents_.resolve(target) : kNone, back + (knock ? 0.5f : 0.0f), old, {&source, total, true});
             // (The dragon itself is among those about its part - "nearby == entity" is asked of the part.)
             if (sweep) sweep_attack(pi, whole ? target : 0, box, base, source, scale);
@@ -385,7 +387,7 @@ void Game::attack(u32 pi, u32 row, u32 part) {
             if (LIKELY(!spins))
                 item_attack_interaction(pi, target, was_living, source, true, equip::kMainhand, part);
             else
-                spin_interaction(pi, part == kNone ? target : 0, was_living, source);
+                spin_interaction(pi, target, was_living, source, part);
             if (was_living && whole) damage_stats_and_hearts(pi, target, type, old_health, middle);
             cause_exhaustion(pi, 0.1f);
         } else {
@@ -486,13 +488,13 @@ void Game::sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target
         if (dx * dx + dy * dy + dz * dz >= 9.0) continue;  // "distanceToSqr(nearby) < 9.0"
         const ItemStack weapon = weapon_item(pi);
         const item::Hit who{ents_.type[row], entity_type::kPlayer, entity_type::kPlayer};
-        const float damage = item::enchanted_damage(weapon, who, sweep_damage) * scale;
+        const float damage = Enchants::damage(*this, weapon, who, row, source, sweep_damage) * scale;
         if (!hurt(row, source, damage)) continue;
         if ((row = ents_.resolve(h)) != kNone)
             knockback(row, kDefaultKnockback, static_cast<double>(phys::mth_sin(yaw)), static_cast<double>(-phys::mth_cos(yaw)),
                       {&source, damage});
         // EnchantmentHelper.doPostAttackEffects(level, nearby, source): with the attacker's weapon
-        post_attack_effects(h, source, &weapon_item(pi));
+        post_attack_effects(h, source, &weapon_item(pi), weapon_place(pi));
     }
     const double dx = static_cast<double>(-phys::mth_sin(yaw)), dz = static_cast<double>(phys::mth_cos(yaw));
     const world::Aabb own = box_of(pi);
@@ -528,7 +530,7 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
         if (item_hurt) award_stat(pi, stat::used(equipment(pi, slot).item()));
     }
     // (Of a hit on a part of a dragon they are done to the part: that is set alight, or slowed, and shows nothing of it.)
-    if (apply) post_attack_effects(part == kNone ? target : 0, source, &equipment(pi, slot));
+    if (apply) post_attack_effects(target, source, &equipment(pi, slot), slot, part);
     const ItemStack& held = equipment(pi, slot);
     if (!held.empty() && target_lives && item_hurt) {
         // ItemStack.postHurtEnemy: "getItem().postHurtEnemy(...); hurtAndBreak(weapon.itemDamagePerAttack(), attacker, MAINHAND)"
@@ -539,11 +541,12 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
 }
 
 // ...and what the trident does that took the player into it (riptide), whichever hand that is in by now: its enchantments'
-// effects, and a use of it. `target`: 0 for a part of a dragon, as above.
-void Game::spin_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source) {
+// effects, and a use of it.
+u32 Game::weapon_place(u32 pi) const { return UNLIKELY(spinning(pi)) ? Enchants::kSpun : u32{equip::kMainhand}; }
+void Game::spin_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, u32 part) {
     if (target_lives && item::weapon_of(weapon_item(pi)).is)  // ItemStack.hurtEnemy
         award_stat(pi, stat::used(weapon_item(pi).item()));
-    post_attack_effects(target, source, &weapon_item(pi));
+    post_attack_effects(target, source, &weapon_item(pi), weapon_place(pi), part);
     if (!target_lives) return;
     if (const item::Weapon w = item::weapon_of(weapon_item(pi)); w.is) wear_weapon_item(pi, w.wear_per_attack);
 }
@@ -551,7 +554,10 @@ void Game::spin_interaction(u32 pi, entity::Handle target, bool target_lives, co
 // EnchantmentHelper.doPostAttackEffectsWithItemSource(level, victim, source, weapon): the
 // enchantments' POST_ATTACK effects - those of what the victim holds and wears first (thorns),
 // then those of the weapon in its dealer's main hand (fire aspect).
-void Game::post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon) {
+void Game::post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon, u32 place, u32 part) {
+    if (beside(combat::kDoesPostAttack)) return Enchants::after_hit(*this, victim, part, source, weapon, place);
+    // (Of what the jar's do to a part of a dragon nobody sees anything: it is set alight, or slowed.)
+    if (UNLIKELY(part != kNone)) victim = 0;
     const bool direct = source.cause == source.direct;  // DamageSource.isDirect
     // runIterationOnEquipment(victim, ...): slot by slot, the enchantments that are for the slot -
     // those of their effects whose `enchanted` is the victim. In the jar's data that is thorns: at
@@ -792,7 +798,7 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
     const DamageSource source = attack_source(pi, equipment(pi, slot));
     const item::Hit who{ents_.type[row], entity_type::kPlayer, entity_type::kPlayer};
     // getEnchantedDamage: "EnchantmentHelper.modifyDamage(level, getWeaponItem(), ...)" - of the main hand's, whichever hand hit
-    float magic = item::enchanted_damage(p.menu.inv.selected_item(), who, base) - base;
+    float magic = Enchants::damage(*this, p.menu.inv.selected_item(), who, row, source, base) - base;
     // "if (!isUsingItem() || getUsedItemHand().asEquipmentSlot() != slot)": not what is held out
     if (!(p.use.remaining > 0 && (p.use.hand == 0 ? equip::kMainhand : equip::kOffhand) == slot)) {
         magic = magic * attack_strength(pi, 0.5f);
@@ -810,10 +816,10 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
     const bool was_hurt = deals_damage && hurt_part(row, touched.part, source, total);
     if (deals_knockback) {
         extra_knockback(pi, whole ? ents_.resolve(target) : kNone, 0.4f, old, {&source, total});
+        const u32 struck = ents_.resolve(target);
+        const float base_back = static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackKnockback));
         const float back =
-            item::enchanted_knockback(players_[pi].menu.inv.selected_item(), who,
-                                      static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackKnockback))) /
-            2.0f;
+            Enchants::knockback(*this, players_[pi].menu.inv.selected_item(), who, struck, source, base_back) / 2.0f;
         extra_knockback(pi, whole ? ents_.resolve(target) : kNone, back, old, {&source, total, true});
     }
     bool dismounted = false;
@@ -930,43 +936,60 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
     }
 }
 
-// EnchantmentHelper.doPostPiercingAttackEffects: the enchantments of the main hand's stack that
-// act after its holder struck - lunge, in the jar's data: for one that is on its feet - no rider -, out of
-// the water and fed (or creative), the stack wears, the holder tires and is thrown the way it looks,
-// along the ground.
-void Game::post_piercing_attack(u32 pi) {
-    if (LIKELY(!weapon_item(pi).enchanted()) || is_passenger(pi)) return;
-    const ItemStack weapon = weapon_item(pi);  // "user.getWeaponItem()"
+// EnchantmentHelper.doPostPiercingAttackEffects (LivingEntity.postPiercingAttack: behind every hit of a player's and of a mob's,
+// whether or not it hurt): the enchantments of the main hand's stack that act after its holder struck - lunge, in the jar's data:
+// for one that is on its feet - no rider -, out of the water and, a player, fed (or creative), the stack wears, the holder tires
+// and is thrown the way it looks, along the ground.
+void Game::post_piercing_attack(u32 row) {
+    if (beside(combat::kDoesPostPiercingAttack)) return Enchants::after_stab(*this, row);
+    if (LIKELY(!weapon_of(row).enchanted()) || is_passenger(row)) return;
+    const ItemStack weapon = weapon_of(row);  // "user.getWeaponItem()"
+    const bool player = row < players_.size();
     for (u32 i = 0; i < combat::kLungesCount; ++i) {
         const combat::Lunge& e = combat::kLunges[i];
         if (!item::enchantment_for_slot(e.enchantment, equip::kMainhand)) continue;
         const i32 level = static_cast<i32>(weapon.enchantment_level(e.enchantment));
         if (!level) continue;
-        Player& p = players_[pi];
-        if (p.own.glides || movers_[ents_.slot[pi]].body.in_water) continue;
-        if (p.mode != GameType::kCreative && p.food.level < e.min_food) continue;
-        wear(pi, equip::kMainhand, static_cast<i32>(item::level_value(e.wear, level)));  // ChangeItemDamage
-        cause_exhaustion(pi, item::level_value(e.exhaustion, level));                    // ApplyExhaustion
-        // ApplyEntityImpulse: `direction` as the entity looks (Entity.calculateViewQuaternion: about
-        // its yaw, then its pitch), each axis scaled, times the magnitude - added to what it moves by,
-        // told at once, and for ten ticks what it does is forgiven (applyPostImpulseGraceTime).
-        const double yaw = static_cast<double>(-ents_.yaw[pi] * 0.017453292f),
-                     pitch = static_cast<double>(ents_.pitch[pi] * 0.017453292f);
-        const double sy = std::sin(yaw), cy = std::cos(yaw), sx = std::sin(pitch), cx = std::cos(pitch);
-        // rotationY(yaw) * rotationX(pitch), applied to the direction
-        const double ry = e.direction[1] * cx - e.direction[2] * sx, rz = e.direction[1] * sx + e.direction[2] * cx;
-        const double thrown[3] = {e.direction[0] * cy + rz * sy, ry, -e.direction[0] * sy + rz * cy};
-        const double magnitude = static_cast<double>(item::level_value(e.magnitude, level));
-        ents_.vx[pi] += thrown[0] * e.scale[0] * magnitude;
-        ents_.vy[pi] += thrown[1] * e.scale[1] * magnitude;
-        ents_.vz[pi] += thrown[2] * e.scale[2] * magnitude;
-        send(pi, cb::SetEntityMotion{ents_.net_id(pi), ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]});
-        ents_.flags[pi] &= static_cast<u16>(~flag::kSyncVelocity);  // "entity.syncVelocity = false": it has been told
-        players_[pi].impulse_grace = std::max<u8>(players_[pi].impulse_grace, 10);
+        if ((player && players_[row].own.glides) || movers_[ents_.slot[row]].body.in_water) continue;
+        if (player && players_[row].mode != GameType::kCreative && players_[row].food.level < e.min_food) continue;
+        wear(row, equip::kMainhand, static_cast<i32>(item::level_value(e.wear, level)));      // ChangeItemDamage
+        if (player) cause_exhaustion(row, item::level_value(e.exhaustion, level));            // ApplyExhaustion
+        throw_as_it_looks(row, e.direction, e.scale, item::level_value(e.magnitude, level));  // ApplyEntityImpulse
         // PlaySoundEffect: the sound of its level, where it stands, to everyone.
-        play_sound(e.sounds[std::clamp(level - 1, 0, 2)], cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi],
-                   e.volume, e.pitch);
+        if (!silent(row))
+            play_sound(e.sounds[std::clamp(level - 1, 0, 2)], sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row],
+                       e.volume, e.pitch);
     }
+}
+
+// ApplyEntityImpulse.apply: `direction` as the entity looks (Entity.calculateViewQuaternion: about its yaw, then its pitch), each
+// axis scaled, times the magnitude - added to what it moves by, told at once to who is a player, and for ten ticks what it does
+// is forgiven (applyPostImpulseGraceTime).
+void Game::throw_as_it_looks(u32 row, const double (&direction)[3], const double (&scale)[3], float magnitude) {
+    const double yaw = static_cast<double>(-ents_.yaw[row] * 0.017453292f),
+                 pitch = static_cast<double>(ents_.pitch[row] * 0.017453292f);
+    const double sy = std::sin(yaw), cy = std::cos(yaw), sx = std::sin(pitch), cx = std::cos(pitch);
+    // rotationY(yaw) * rotationX(pitch), applied to the direction
+    const double ry = direction[1] * cx - direction[2] * sx, rz = direction[1] * sx + direction[2] * cx;
+    const double turned[3] = {direction[0] * cy + rz * sy, ry, -direction[0] * sy + rz * cy};
+    double thrown[3];
+    for (u32 a = 0; a < 3; ++a) thrown[a] = turned[a] * scale[a] * static_cast<double>(magnitude);
+    if (!std::isfinite(thrown[0]) || !std::isfinite(thrown[1]) || !std::isfinite(thrown[2])) return;  // "momentum.isFinite()"
+    if (!stays_put(row)) {
+        // (As fast as this says, in vanilla. What goes a million blocks in a tick asks each of them whether it is in the way: so
+        // nobody is thrown by more than kMostThrown a tick. The jar's lunge gets there at its 218th level.)
+        ents_.vx[row] = std::clamp(ents_.vx[row] + thrown[0], -kMostThrown, kMostThrown);
+        ents_.vy[row] = std::clamp(ents_.vy[row] + thrown[1], -kMostThrown, kMostThrown);
+        ents_.vz[row] = std::clamp(ents_.vz[row] + thrown[2], -kMostThrown, kMostThrown);
+    }
+    if (row >= players_.size()) {
+        wake(ents_.slot[row]);
+        ents_.flags[row] |= flag::kSyncVelocity;
+        return;
+    }
+    send(row, cb::SetEntityMotion{ents_.net_id(row), ents_.vx[row], ents_.vy[row], ents_.vz[row]});
+    ents_.flags[row] &= static_cast<u16>(~flag::kSyncVelocity);  // "entity.syncVelocity = false": it has been told
+    players_[row].impulse_grace = std::max<u8>(players_[row].impulse_grace, 10);
 }
 
 }  // namespace server

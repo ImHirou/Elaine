@@ -1,0 +1,47 @@
+{
+  "description": "does_spawn_particles",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "mainhand"
+  ],
+  "effects": {
+    "minecraft:post_attack": [
+      {
+        "enchanted": "attacker",
+        "affected": "victim",
+        "effect": {
+          "type": "minecraft:spawn_particles",
+          "particle": {
+            "type": "minecraft:flame"
+          },
+          "horizontal_position": {
+            "type": "entity_position",
+            "offset": 0.25
+          },
+          "vertical_position": {
+            "type": "entity_position",
+            "offset": 1
+          },
+          "horizontal_velocity": {
+            "base": 0.5
+          },
+          "vertical_velocity": {
+            "base": 0.25
+          },
+          "speed": 2
+        }
+      }
+    ]
+  }
+}

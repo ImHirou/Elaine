@@ -39,7 +39,8 @@ struct Game::Tables {
     enum Payer : u8 { kTheLine, kTheGame };
     class Asked {
       public:
-        Asked(Game& game, Payer payer);
+        // (`purse`: who pays, where that is neither - what an enchantment asks is paid by all it does: Enchants::Purse.)
+        Asked(Game& game, Payer payer, LootWork* purse = nullptr);
         ~Asked();
         Asked(const Asked&) = delete;
         Asked& operator=(const Asked&) = delete;

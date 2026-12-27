@@ -42,6 +42,7 @@
 #include "item/using.hpp"
 #include "phys/mth.hpp"
 #include "server/entities/combat.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/locator.hpp"
@@ -390,7 +391,7 @@ i32 Game::safe_for(u32 row) const {
 
 // Entity.isInvulnerableToBase.
 // LivingEntity.isInvulnerableTo: "isInvulnerableToBase(source) || EnchantmentHelper.isImmuneToDamage(...)", and its class's.
-bool Game::invulnerable_to(u32 row, const DamageSource& source) const {
+bool Game::invulnerable_to(u32 row, const DamageSource& source) {
     const ClassHooks& own_code = hooks_of(ents_.type[row]);
     if ((invulnerable_to_base(row, source) || immune_to(row, source)) &&
         !(UNLIKELY(own_code.vulnerable != nullptr) && own_code.vulnerable(*this, row, source)))
@@ -771,7 +772,8 @@ float Game::disables_blocking(u32 row) const {
 
 // EnchantmentHelper.isImmuneToDamage: an enchantment of what it holds or wears, in the slot the
 // enchantment is for, that says this kind of damage is none (frost walker: what burns from below).
-bool Game::immune_to(u32 row, const DamageSource& source) const {
+bool Game::immune_to(u32 row, const DamageSource& source) {
+    if (beside(gen::combat::kDoesDamageImmunity)) return Enchants::immune(*this, row, source);
     const u64 tags = source.kind().tags;
     for (u32 slot = 0; slot < item::equip::kCount; ++slot)
         if (const ItemStack& worn = equipment(row, slot); UNLIKELY(worn.enchanted()) && item::damage_immunity(worn, slot, tags))
@@ -816,7 +818,7 @@ float Game::after_armor(u32 row, const DamageSource& source, float damage) {
         const ItemStack& weapon = weapon_of(direct);
         const u32 cause = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
         const item::Hit who{ents_.type[row], cause == kNone ? item::kNoType : ents_.type[cause], ents_.type[direct]};
-        fraction = hit::clamp(item::enchanted_armor_effectiveness(weapon, who, fraction), 0.0f, 1.0f);
+        fraction = hit::clamp(Enchants::armor_effectiveness(*this, weapon, who, row, source, fraction), 0.0f, 1.0f);
     }
     return hit::after_armor(damage, fraction);
 }
@@ -845,9 +847,12 @@ float Game::after_magic(u32 row, const DamageSource& source, float damage) {
         if (source.is(dmg::kTagBypassesEnchantments)) return damage;
         const u64 tags = source.kind().tags;
         float protection = 0.0f;
-        for (u32 slot = 0; slot < item::equip::kCount; ++slot)
-            if (const ItemStack& worn = equipment(row, slot); UNLIKELY(worn.enchanted()))
-                protection = item::damage_protection(worn, slot, tags, protection);
+        if (beside(gen::combat::kDoesDamageProtection))
+            protection = Enchants::protection(*this, row, source);
+        else
+            for (u32 slot = 0; slot < item::equip::kCount; ++slot)
+                if (const ItemStack& worn = equipment(row, slot); UNLIKELY(worn.enchanted()))
+                    protection = item::damage_protection(worn, slot, tags, protection);
         return protection > 0.0f ? hit::after_protection(damage, protection) : damage;
     };
     damage = of_all();
@@ -987,7 +992,7 @@ void Game::die(u32 row, const DamageSource& source) {
         fn(*this, row, source);
         if ((row = ents_.resolve(self)) == kNone) return;
     }
-    if (!consumed) drop_experience(row);
+    if (!consumed) drop_experience(row, source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause));
     if ((row = ents_.resolve(self)) == kNone) return;
     if (credited != 0) create_wither_rose(row, ents_.resolve(credited));
     if ((row = ents_.resolve(self)) == kNone) return;

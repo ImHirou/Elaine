@@ -105,7 +105,7 @@ const std::string kHaste =
     "{\"description\":{\"text\":\"Haste\",\"color\":\"red\"},\"supported_items\":[\"iron_pickaxe\",\"stone_pickaxe\"],"
     "\"primary_items\":\"iron_pickaxe\",\"exclusive_set\":[\"x:other\",\"sharpness\"],\"weight\":1000,\"max_level\":7,"
     "\"min_cost\":{\"base\":100000,\"per_level_above_first\":-3},\"max_cost\":{\"base\":200000,\"per_level_above_first\":4},"
-    "\"anvil_cost\":300,\"slots\":[\"mainhand\",\"feet\"],\"effects\":{\"minecraft:nonsense\":{}}}";
+    "\"anvil_cost\":300,\"slots\":[\"mainhand\",\"feet\"],\"effects\":{\"minecraft:prevent_equipment_drop\":{}}}";
 const std::string kOther =
     "{\"description\":\"Other\",\"supported_items\":\"#swords\",\"weight\":1,\"max_level\":1,\"min_cost\":{\"base\":1,"
     "\"per_level_above_first\":0},\"max_cost\":{\"base\":1,\"per_level_above_first\":0},\"anvil_cost\":0,\"slots\":[]}";
@@ -163,7 +163,9 @@ TEST_F(PackTold, AClientIsToldWhatIsNew) {
     EXPECT_EQ(enchantments[reg::enchantment::kCount].first, "x:haste");
     EXPECT_NE(enchantments[reg::enchantment::kCount].second.find("description:{color:\"red\",text:\"Haste\"}"),
               std::string::npos);
-    EXPECT_NE(enchantments[reg::enchantment::kCount].second.find("effects:{\"minecraft:nonsense\":{}}"), std::string::npos);
+    EXPECT_NE(enchantments[reg::enchantment::kCount].second.find("effects:{\"minecraft:prevent_equipment_drop\":{}}"),
+              std::string::npos)
+        << enchantments[reg::enchantment::kCount].second;
     EXPECT_EQ(b.tags, std::vector<u8>(std::begin(gen::kTagsBlob), std::end(gen::kTagsBlob)));
 }
 

@@ -39,6 +39,7 @@
 #include "item/recipes.hpp"
 #include "item/tool.hpp"
 #include "nbt/nbt.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/scores.hpp"
@@ -442,13 +443,13 @@ i32 Game::repair_player_items(u32 pi, i32 amount) {
             const ItemStack& stack = equipment(pi, slot);
             if (LIKELY(stack.empty() || !stack.damaged())) continue;  // ItemStack.isDamaged
             // ...once for each of its enchantments that has the effect and is for this slot.
-            for (u32 k = item::repairs_with_xp(stack, slot); k > 0 && n < std::size(slots); --k)
+            for (u32 k = Enchants::repairs_with_xp(*this, stack, slot); k > 0 && n < std::size(slots); --k)
                 slots[n++] = static_cast<u8>(slot);
         }
         if (LIKELY(n == 0)) return amount;
         const u32 slot = slots[random_int(n)];  // Util.getRandomSafe
         const ItemStack& stack = equipment(pi, slot);
-        const i32 to_repair = item::durability_from_xp(stack, amount);
+        const i32 to_repair = Enchants::durability_from_xp(*this, stack, amount);
         const i32 damage = item::damage_value(stack);
         const i32 repair = std::min(to_repair, damage);
         set_damage(pi, slot, damage - repair);
@@ -484,7 +485,7 @@ void Game::drop_block_experience(world::BlockState state, BlockPos pos, const It
     const i32 sample = found->min == found->max
                            ? found->min
                            : found->min + static_cast<i32>(random_int(static_cast<u32>(found->max - found->min + 1)));
-    const i32 experience = item::block_experience(tool, sample);  // EnchantmentHelper.processBlockExperience
+    const i32 experience = Enchants::block_experience(*this, tool, sample);  // EnchantmentHelper.processBlockExperience
     if (experience > 0) pop_experience(pos, experience);
 }
 
@@ -525,13 +526,14 @@ i32 Game::experience_of_type(u32 row) {
 
 // LivingEntity.dropExperience, of a mob: if a player's hit is remembered ("lastHurtByPlayerMemoryTime
 // > 0") it leaves what its kind does, where it died - not a baby (shouldDropExperience), and not without
-// the rule mob_drops. (No enchantment changes a mob's experience. A player's own is
+// the rule mob_drops. (`killer`: whose enchantments may say something of it. A player's own is
 // Game::player_dies's: isAlwaysExperienceDropper. One that a sculk catalyst heard die leaves none:
 // Game::die.)
-void Game::drop_experience(u32 row) {
+void Game::drop_experience(u32 row, u32 killer) {
     if (row < players_.size() || !mob_drops_ || !(vitals_of(row).by_player_time > 0) || !should_drop_experience(row)) return;
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    award_experience(x, y, z, experience_reward(row));
+    const i32 points = experience_reward(row);
+    award_experience(x, y, z, Enchants::mob_experience(*this, killer, row, points));
 }
 
 // AbstractFurnaceBlockEntity.setRecipeUsed: one more of this recipe among those the furnace has

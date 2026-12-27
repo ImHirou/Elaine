@@ -22,6 +22,7 @@
 #include "item/codec.hpp"
 #include "item/tool.hpp"
 #include "server/blocks/mining.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
 #include "server/mobs/class_hooks.hpp"
@@ -136,9 +137,13 @@ void Game::handle_block_break_action(u32 pi, const sb::PlayerAction& a) {
         float progress = 1.0f;
         const BlockState state = state_for_client(pos);
         if (!world::is_air(state)) {
-            // EnchantmentHelper.onHitBlock: of the enchantments' hit_block effects there is
-            // channeling's, which wants a thunderstorm. BlockState.attack: the dragon egg's, the redstone
-            // ore's and the note block's (server/blocks/clicked.cpp).
+            // EnchantmentHelper.onHitBlock(level, player.getMainHandItem(), player, player, MAINHAND, Vec3.atCenterOf(pos),
+            // blockState, ...): of the jar's there is channeling's, which asks for a trident that flies. BlockState.attack: the
+            // dragon egg's, the redstone ore's and the note block's (server/blocks/clicked.cpp).
+            if (beside(gen::combat::kDoesHitBlock)) {
+                const double middle[3] = {pos.x + 0.5, pos.y + 0.5, pos.z + 0.5};
+                Enchants::hit_block(*this, p.menu.inv.selected_item(), item::equip::kMainhand, pi, pi, middle, state);
+            }
             attack_block(pi, state, pos);
             progress = destroy_progress(pi, state);
         }
@@ -411,7 +416,7 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (the game's own, which nothing else holds)
     // processDurabilityChange: what does not wear, and whose things do not (hasInfiniteMaterials).
     if (!stack.damageable() || (player && players_[row].instabuild())) return;
-    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount > 0) amount = Enchants::wear(*this, stack, amount);
     if (amount == 0) return;
     // applyDamage(getDamageValue() + amount): setDamageValue clamps to 0 .. MAX_DAMAGE - which a stack's own may be any -;
     // isBroken at the end of it. (An advancement hears of the number as it is.)
@@ -457,7 +462,7 @@ void Game::wear_to(u32 row, u32 slot, i32 now) {
 // nearer to its end, less what its enchantments let it off, and gone at it.
 void Game::wear_stack(ItemStack& stack, i32 amount) {
     if (stack.empty() || !stack.damageable()) return;
-    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount > 0) amount = Enchants::wear(*this, stack, amount);
     if (amount == 0) return;
     const i32 most = item::max_damage(stack);
     const i32 now = std::clamp(java_add(item::damage_value(stack), amount), 0, most);

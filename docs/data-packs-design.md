@@ -628,10 +628,10 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Order inside.* consumable and food, equippable, tool, damage_resistant, use_cooldown; then the rest. Each is a hand-over of its own. *Compared by.* `component_probe`
   (the codecs), `inventory_probe`, `mob_probe` and `swing_probe` with stacks that `/give` makes: no pack is needed.
 
-**P5 Enchantments and damage types** · 2500 · risk middle
+**P5 Enchantments and damage types** · built (`docs/conventions/data-packs.md`, "What an enchantment does"); a pack's tags of either wait for P1
 - *Scope.* Way D: an enchantment of a pack has its effects as read, by the 31 components of `EnchantmentEffectComponents`; a word of bits says which components any such
   enchantment has, and each hook asks its bit ahead of the rows (3.3: where it is set, the evaluator answers for all of them). The hooks are the static functions of `EnchantmentHelper`, some 30 (`modifyDamage`, `doPostAttackEffects`,
-  `runLocationChangedEffects`, ...). Values, conditions, 15 effects on an entity, 16 on a place, `run_function`, attributes; the enchanting table, anvil, loot and trades
+  `runLocationChangedEffects`, ...). Values, conditions, 15 kinds of effect on an entity and with an attribute 16 on a place, `run_function`, attributes; the enchanting table, anvil, loot and trades
   by rows with more room. A replaced one, or one that a filter took, has the bits of what it had set too: its hooks go by the evaluator. Damage types: rows by a base; scaling, effects, death messages (`DeathMessageType`); tags of damage by name in
   predicates.
 - *Owns.* `item/combat.*`, `item/ammo.cpp`, `entity/damage.*`, `packs/read/{enchantments,damage}.cpp`, a new `server/entities/enchantment_effects.*`; `item/tool.cpp`'s

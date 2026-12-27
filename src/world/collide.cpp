@@ -1150,7 +1150,7 @@ bool wither_breaks(BlockState state) {
 }
 
 void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
-                     BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule) {
+                     BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule, std::span<const u64> immune) {
     constexpr float kStep = 0.3f, kLoss = 0.22500001f;
     constexpr double kStepD = 0.30000001192092896;  // (double) 0.3f
     constexpr double kHorizontalLimit = 3.0e7;      // Level.isInWorldBoundsHorizontal
@@ -1213,6 +1213,11 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
                             // "block.is(immuneBlocks) ? Optional.of(3600000.0f) : Optional.empty()"
                             if (rule == BlastRule::kWind)
                                 resistance = (block_info_of(state).flags & block_flag::kWindProof) ? 3600000.0f : kNoResistance;
+                            else if (UNLIKELY(rule == BlastRule::kListed))
+                                resistance = block_of(state) >> 6 < immune.size() &&
+                                                     (immune[block_of(state) >> 6] >> (block_of(state) & 63) & 1)
+                                                 ? 3600000.0f
+                                                 : kNoResistance;
                             else if (flags_of(state) & state::kHasFluid)
                                 resistance = std::max(
                                     resistance,

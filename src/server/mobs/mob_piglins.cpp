@@ -806,7 +806,8 @@ Answer ClassCode<Piglin>::wants(const Game& g, u32 row, const ItemStack& stack) 
 // canReplaceCurrentItem(newItemStack, currentItemStack, slot): gold, and the weapons it prefers, before anything else - and what
 // is bound to it stays on, in a hand too.
 Answer ClassCode<Piglin>::replaces(const Game& g, u32 row, const ItemStack& found, const ItemStack& current, u32) {
-    if (UNLIKELY(current.enchantment_level(reg::enchantment::kBindingCurse) != 0)) return Answer::kNo;  // PREVENT_ARMOR_CHANGE
+    if (UNLIKELY(item::enchantments_do(current, gen::combat::kDoesPreventArmorChange)))
+        return Answer::kNo;  // PREVENT_ARMOR_CHANGE
     const std::span<const unsigned short> preferred = preferred_weapon(g, row);
     const auto wanted = [&](const ItemStack& s) {
         return !s.empty() && (loved(s) || std::find(preferred.begin(), preferred.end(), static_cast<unsigned short>(s.item())) !=

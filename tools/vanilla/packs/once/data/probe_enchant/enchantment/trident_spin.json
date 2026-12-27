@@ -1,0 +1,28 @@
+{
+  "description": "trident_spin",
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 1,
+  "max_level": 5,
+  "min_cost": {
+    "base": 1,
+    "per_level_above_first": 0
+  },
+  "max_cost": {
+    "base": 50,
+    "per_level_above_first": 0
+  },
+  "anvil_cost": 1,
+  "slots": [
+    "any"
+  ],
+  "effects": {
+    "minecraft:trident_spin_attack_strength": {
+      "type": "minecraft:add",
+      "value": 1.5
+    },
+    "minecraft:trident_sound": [
+      "minecraft:block.bell.use",
+      "minecraft:block.note_block.bell"
+    ]
+  }
+}

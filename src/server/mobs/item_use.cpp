@@ -28,6 +28,7 @@
 #include "item/food.hpp"
 #include "item/using.hpp"
 #include "phys/mth.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/mobs/class_hooks.hpp"
 
 #include PROTO_GEN_COMBAT_HPP
@@ -167,7 +168,7 @@ bool Game::mob_load_crossbow(u32 row, u32 hand) {
     entity::Cold& c = ents_.make_cold(row);
     ItemStack& weapon = c.worn[slot_of(hand)];
     std::vector<ItemStack> drawn;
-    const u32 used = draw_ammo(weapon, ammo, false, drawn);
+    const u32 used = draw_ammo(weapon, ammo, false, row, drawn);
     if (drawn.empty() || !item::load(weapon, drawn)) return false;
     if (used && from != equip::kCount) {
         c.worn[from].shrink(used);
@@ -200,9 +201,9 @@ void Game::set_charging_crossbow(u32 row, bool charging) {
 
 // CrossbowItem.getChargeDuration(getUseItem(), this): how long the crossbow it draws takes; of one that uses nothing,
 // ItemStack.EMPTY's.
-i32 Game::crossbow_charge(u32 row, const ai::Mind& m) const {
+i32 Game::crossbow_charge(u32 row, const ai::Mind& m) {
     if (m.use_item == 0) return item::crossbow_charge_ticks(ItemStack{});
-    return item::crossbow_charge_ticks(equipment(row, slot_of((ents_.living_flags[row] & kOffHand) ? 1 : 0)));
+    return Enchants::crossbow_charge_ticks(*this, equipment(row, slot_of((ents_.living_flags[row] & kOffHand) ? 1 : 0)));
 }
 
 // Mob.canUseNonMeleeWeapon: "return false". (AbstractSkeleton's says yes of a bow: only a Brain's behaviours ask, and it has
@@ -284,13 +285,14 @@ bool Game::mob_stab(u32 row, u32 slot, entity::Handle target, float base, bool d
     source.type = of_item != item::kHoldersOwn ? of_item : dmg::kMobAttack;
     source.cause = source.direct = self;
     const item::Hit who{ents_.type[whom], ents_.type[row], ents_.type[row]};
-    const float damage = item::enchanted_damage(weapon, who, base);
+    const float damage = Enchants::damage(*this, weapon, who, whom, source, base);
     const bool dealt = deals_damage && hurt(whom, source, damage);
     if (deals_knockback) {
         // causeExtraKnockback(target, 0.4f, ...), causeExtraKnockback(target, getKnockback(target, source), ...): "if (knockback
         // > 0.0f && target instanceof LivingEntity)" - and the mob is slowed by each.
-        const float own =
-            item::enchanted_knockback(held, who, static_cast<float>(ents_.attrs.value(self, attr::kAttackKnockback))) / 2.0f;
+        const u32 struck = ents_.resolve(target);
+        const float base_own = static_cast<float>(ents_.attrs.value(self, attr::kAttackKnockback));
+        const float own = Enchants::knockback(*this, held, who, struck, source, base_own) / 2.0f;
         bool extra = false;  // comesFromEffect: the second of the two
         for (const float power : {0.4f, own}) {
             whom = ents_.resolve(target), row = ents_.by_slot(self);

@@ -49,13 +49,33 @@ void differ(nbt::Tag file, nbt::Tag told, const std::string& path, std::set<std:
     }
 }
 
-constexpr std::string_view kKinds[] = {
-    "chat_type",        "trim_pattern",          "trim_material",   "wolf_variant",          "wolf_sound_variant",
-    "pig_variant",      "pig_sound_variant",     "frog_variant",    "cat_variant",           "cat_sound_variant",
-    "cow_variant",      "cow_sound_variant",     "chicken_variant", "chicken_sound_variant", "zombie_nautilus_variant",
-    "painting_variant", "sulfur_cube_archetype", "banner_pattern",  "enchantment",           "jukebox_song",
-    "instrument",       "decorated_pot_pattern", "dialog",          "block_transformer",     "test_environment",
-    "test_instance"};
+constexpr std::string_view kKinds[] = {"chat_type",
+                                       "trim_pattern",
+                                       "trim_material",
+                                       "wolf_variant",
+                                       "wolf_sound_variant",
+                                       "pig_variant",
+                                       "pig_sound_variant",
+                                       "frog_variant",
+                                       "cat_variant",
+                                       "cat_sound_variant",
+                                       "cow_variant",
+                                       "cow_sound_variant",
+                                       "chicken_variant",
+                                       "chicken_sound_variant",
+                                       "zombie_nautilus_variant",
+                                       "painting_variant",
+                                       "sulfur_cube_archetype",
+                                       "banner_pattern",
+                                       "enchantment",
+                                       "jukebox_song",
+                                       "instrument",
+                                       "decorated_pot_pattern",
+                                       "dialog",
+                                       "block_transformer",
+                                       "test_environment",
+                                       "test_instance",
+                                       "damage_type"};
 
 struct PackSaid : PackNumbers {
     std::unique_ptr<Run> registries;

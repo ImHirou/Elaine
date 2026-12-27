@@ -1,0 +1,7 @@
+{
+  "message_id": "probe_enchant.always",
+  "scaling": "always",
+  "exhaustion": 0,
+  "effects": "freezing",
+  "death_message_type": "fall_variants"
+}
