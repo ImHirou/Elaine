@@ -259,6 +259,9 @@ inline constexpr u32 kClearAllEffects = 2;
 inline constexpr u32 kTeleportRandomly = 3;
 inline constexpr u32 kPlaySound = 4;
 }  // namespace consume_effect
+// The most bytes that the rules of a tool may take in a stack that is kept: whoever digs with one has them compared with every
+// tick (item/tool.cpp). Twenty rules that name every block one by one are within it.
+inline constexpr u32 kMostToolBytes = 64u << 10;
 // ItemUseAnimation, by its id: how a client holds what it uses.
 inline constexpr u32 kUseAnimations = 12;
 inline constexpr u32 kAnimationEat = 1, kAnimationDrink = 2;

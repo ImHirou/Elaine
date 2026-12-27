@@ -265,6 +265,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
                                   {"type": "minecraft:teleport_randomly", "diameter": mc.Float(4.0), "directional_particles": False}]},
               "kFood": {"nutrition": 4, "saturation": mc.Float(2.5), "can_always_eat": True},
               "kUseRemainder": {"id": "minecraft:diamond_sword", "components": {"minecraft:damage": 7}}}),
+            ("a stick that mines", "kStick", {
+                "kTool": varint(2) + varint(0) + utf8("minecraft:mineable/pickaxe") + b"\x01" + f32(8.0) + b"\x01\x01" + varint(2) + varint(1) + b"\x00\x01\x00" + f32(2.0) + varint(3) + b"\x00"},
+             {"kTool": {"rules": [{"blocks": "#minecraft:mineable/pickaxe", "speed": mc.Float(8.0), "correct_for_drops": True},
+                                  {"blocks": "minecraft:stone", "correct_for_drops": False}],
+                        "default_mining_speed": mc.Float(2.0), "damage_per_block": 3, "can_destroy_blocks_in_creative": False}}),
             ("a stone that is worn", "kStone", {
                 "kEquippable": varint(6) + varint(0) + utf8("probe:clink") + b"\x00\x01" + utf8("probe:look") + b"\x01" + utf8("probe:eyes") + b"\x01" + varint(3) + varint(
                     mc.ENTITY_TYPE["kPig"]) + varint(mc.ENTITY_TYPE["kPlayer"]) + b"\x00\x01\x01\x00\x01" + varint(1 + mc.SOUND["kEntityPigAmbient"])},

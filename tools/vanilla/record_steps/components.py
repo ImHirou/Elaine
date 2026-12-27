@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn"}
+PARTS = {"components_eaten", "components_worn", "components_mined"}
 
 
 class Bench:
@@ -182,6 +182,58 @@ def worn(p) -> list:
     return out
 
 
+def mined(p) -> list:
+    out: list = []
+    h = Bench(p)
+    x, y, z = p.at(1, 0, 1)
+
+    def dig(action: int) -> None:
+        h.seq += 1
+        p.b.send("player_action", mc.varint(action) + mc.pack_block_pos(x, y, z) + bytes([1]) + mc.varint(h.seq))
+
+    def broke(ticks: int) -> dict:
+        """He begins, says after so many ticks that it is done, and what came of it by then and later."""
+        dig(0)
+        p.run(ticks)
+        dig(2)
+        p.run(2)
+        there = p.said(p.a, f"execute if block {x} {y} {z} air")
+        fell = p.said(p.a, "execute if entity @e[type=item,distance=..20]")
+        return {"gone": there, "fell": fell, "has": [[i, s] for i, s in enumerate(p.b.slots) if s]}
+    rows = (
+        ("at once, and it drops", "stone", "rules:[{blocks:stone,speed:1000,correct_for_drops:true}],damage_per_block:2", 0),
+        ("at once, and it drops nothing", "stone", "rules:[{blocks:stone,speed:1000,correct_for_drops:false}]", 0),
+        ("by a tag", "iron_block", "rules:[{blocks:'#mineable/pickaxe',speed:150,correct_for_drops:true}]", 1),
+        ("the first rule that names it", "stone", "rules:[{blocks:stone,correct_for_drops:true},{blocks:[dirt,stone],speed:1000,correct_for_drops:false}]", 0),
+        ("the speed of the rest", "stone", "rules:[],default_mining_speed:1000", 0),
+        ("not so fast", "stone", "rules:[],default_mining_speed:10", 5),
+        ("ten a tick, and long enough", "dirt", "rules:[],default_mining_speed:4", 4),
+        ("backwards", "dirt", "rules:[],default_mining_speed:-4", 4),
+        ("what breaks at once wears nothing", "torch", "rules:[],damage_per_block:3", 0),
+        ("and what does not is worn by a block", "dirt", "rules:[],default_mining_speed:1000,damage_per_block:9", 0),
+        ("...to its end", "dirt", "rules:[],default_mining_speed:1000,damage_per_block:10", 0))
+    for name, block, tool, ticks in rows:
+        p.console(f"setblock {x} {y} {z} {block}")
+        h.hold(f"stick[tool={{{tool}}},max_stack_size=1,max_damage=10,damage=0]")
+        p.run(1)
+        out.append((name, broke(ticks)))
+        p.console("kill @e[type=item]")
+        p.run(1)
+    p.console(f"setblock {x} {y} {z} stone")
+    h.hold("diamond_pickaxe[!tool]")
+    out.append(("a pickaxe that is none", broke(8)))
+    p.console(f"gamemode creative {p.b.name}")
+    for creative in ("false", "true"):
+        p.console(f"setblock {x} {y} {z} stone")
+        h.hold(f"stick[tool={{rules:[],can_destroy_blocks_in_creative:{creative}}}]")
+        out.append((f"in creative mode, {creative}", broke(0)))
+    p.console(f"setblock {x} {y} {z} air")
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

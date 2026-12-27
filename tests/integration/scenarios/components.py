@@ -153,3 +153,37 @@ def components_a_stone_is_worn(srv: Server):
         run_command(a, "kill @e[type=item]")
         run_command(a, "clear Bob")
         settle(a, b)
+
+
+@test(gamemode="survival")
+def components_a_stick_mines(srv: Server):
+    """`tool` of a stack's own. A stick that says so has a stone gone at once, which drops, and is worn by two; one whose first rule says the
+    stone does not drop has it gone and nothing falls - whatever a second rule says -; the blocks may be a tag's. One that is not fast
+    enough leaves it standing. In creative mode one that breaks nothing there breaks nothing, and its holder is shown the block again."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = {"block_changed_ack", "section_blocks_update", "light_update"}
+    x, y, z = int(SPAWN[0]) + 3, int(SPAWN[1]), int(SPAWN[2])
+    seq = [50]
+
+    def mines(block: str, tool: str) -> tuple:
+        """Is it gone, what fell, and how worn is the stick, once he has begun."""
+        run_command(a, f"setblock {x} {y} {z} {block}")
+        _bob_gets(a, b, f"stick[tool={{{tool}}},max_stack_size=1,max_damage=10,damage=0]")
+        seq[0] += 1
+        dig(b, (x, y, z), seq=seq[0])
+        collect(b)
+        settle(a)
+        gone = said_one(a, f"execute if block {x} {y} {z} air") == tr("commands.execute.conditional.pass")
+        fell = [e.data[D_ITEM][1][0] for e in of_type(a, "kItem").values()]
+        run_command(a, "kill @e[type=item]")
+        collect(b)
+        return gone, fell, b.slots[36] and b.slots[36][2].get("kDamage", 0)
+    assert mines("stone", "rules:[{blocks:stone,speed:1000,correct_for_drops:true}],damage_per_block:2") == (True, [I["kCobblestone"]], 2)
+    assert mines("stone", "rules:[{blocks:stone,correct_for_drops:false},{blocks:'#mineable/pickaxe',speed:1000,correct_for_drops:true}]") == (True, [], 1)
+    assert mines("iron_block", "rules:[{blocks:'#mineable/pickaxe',speed:1000,correct_for_drops:true}]") == (True, [I["kIronBlock"]], 1)
+    assert mines("stone", "rules:[{blocks:dirt,speed:1000}],default_mining_speed:2") == (False, [], 0)
+    dig(b, (x, y, z), seq=99, action=1)
+    a.send("chat_command", mc.mc_str("gamemode creative Bob"))
+    hears(4, a, b)
+    assert mines("stone", "rules:[],default_mining_speed:1000,can_destroy_blocks_in_creative:false")[0] is False
+    assert mines("stone", "rules:[]")[0] is True

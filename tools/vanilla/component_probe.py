@@ -582,6 +582,19 @@ def acting_cases() -> list[tuple]:
     add("use remainder: a worn sword", "kUseRemainder", varint(mc.ITEM["kDiamondSword"]) + varint(1) + varint(1) + varint(0) + varint(mc.COMPONENT["kDamage"]) + varint(7))
     add("use remainder: air", "kUseRemainder", varint(mc.ITEM["kAir"]) + varint(1) + no_patch)
     add("use remainder: a hundred", "kUseRemainder", varint(mc.ITEM["kBowl"]) + varint(100) + no_patch)
+    # ---- tool: rules (blocks, a speed, whether they drop), the speed of the rest, damage per block, whether it breaks in creative mode
+    def tool(*rules: bytes, speed: float = 1.0, wears: int = 1, creative: bytes = b"\x01") -> bytes:
+        return varint(len(rules)) + b"".join(rules) + f32(speed) + varint(wears) + creative
+    stone, dirt = varint(1), varint(10)         # (two blocks: that they are what they are called is not asked)
+    pickaxe = varint(0) + utf8("minecraft:mineable/pickaxe")
+    add("tool: nothing", "kTool", tool())
+    add("tool: all of it", "kTool", tool(pickaxe + b"\x01" + f32(8.0) + b"\x01\x01", varint(3) + stone + dirt + b"\x00\x01\x00", varint(2) + stone + b"\x01" + f32(0.5) + b"\x00",
+                                           speed=-2.5, wears=0, creative=b"\x00"))
+    add("tool: what a sword says of itself, of a stick", "kTool", tool(varint(1) + b"\x00\x00", speed=float("inf"), wears=0x7FFFFFFF))
+    add("tool: a speed of nought", "kTool", tool(varint(2) + stone + b"\x01" + f32(0.0) + b"\x00"))
+    add("tool: a block there is not", "kTool", tool(varint(2) + varint(60000) + b"\x00\x00"))
+    add("tool: a tag there is not", "kTool", tool(varint(0) + utf8("minecraft:no_such_tag") + b"\x00\x00"))
+    add("tool: it mends", "kTool", tool(wears=0xFFFFFFFF))
     # ---- equippable: the slot's id, equip sound, asset, overlay, wearers, five flags, shearing sound
     put_on, snip = varint(1 + mc.SOUND["kItemArmorEquipGeneric"]), varint(1 + mc.SOUND["kItemShearsSnip"])
 

@@ -620,6 +620,25 @@ Verdict t_equippable(Reader& in, Out& out) {
     return t_sound_event(in, out);
 }
 
+// Tool.STREAM_CODEC: the rules - Tool.Rule: the blocks it is for, perhaps a speed (P POSITIVE_FLOAT), perhaps whether they
+// drop -, the speed of what no rule names (P FLOAT: any), what a block wears it by (P NON_NEGATIVE_INT), and whether who has
+// everything breaks blocks with it.
+Verdict t_tool(Reader& in, Out& out) {
+    u32 rules;
+    if (!read_count(in, INT32_MAX, rules)) return Verdict::kMalformed;
+    const u32 at = out.b.len;
+    out.varint(rules);
+    for (u32 i = 0; i < rules; ++i) {
+        if (const Verdict v = t_holder_set(in, out, "minecraft:block", world::state::kBlockCount); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional(in, out, [&] { return t_positive_float(in, out); }); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional(in, out, [&] { return t_bool(in, out); }); v != Verdict::kOk) return v;
+        if (out.b.len - at > kMostToolBytes) return Verdict::kUnsupported;
+    }
+    t_int(in, out);
+    if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+    return t_bool(in, out);
+}
+
 // ByteBufCodecs.GAME_PROFILE_PROPERTIES: at most 16 properties - a name (64), a value (32767),
 // perhaps a signature (1024). Vanilla holds them in a multimap and writes that: the properties
 // of one name together, the names in the order they first came.
@@ -1052,6 +1071,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kConsumable: return t_consumable(in, out);
         case component::kUseRemainder: return t_template(in, out);  // UseRemainder.STREAM_CODEC: a template and nothing else
         case component::kEquippable: return t_equippable(in, out);
+        case component::kTool: return t_tool(in, out);
         case component::kOminousBottleAmplifier: return t_int_range(in, out, 0, 4);  // P intRange(0, 4)
         case component::kMapId: return t_varint(in, out);                            // P INT, N VAR_INT
         case component::kUnbreakable:

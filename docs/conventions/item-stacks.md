@@ -70,6 +70,9 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
   `Game::play_sound` takes either; a row's is `Sound::of`.
 - **A class goes before the components.** `item::uses_itself` (a bit for each kind whose class has a method `use`: `gen.py`) is asked before any
   component is: a bow with `consumable` is drawn, a snowball thrown. `item::use_duration` is `ItemStack.getUseDuration`, the class's own first.
+- **A tool of a stack's own is made flat** (`tool.cpp`): its rules, sixty-four kilobytes of them at the most, become a speed and a yes or no for
+  every block the first time it mines, and the few made last are kept by thread. A block is asked every tick it is mined; the rules never are. What
+  keeps something worked out of a set of blocks says which tags it was worked out by (`&proto::tags()`), for tags are read anew.
 - Another component: its decoder and its tag form (above), its accessor, the places in the game that vanilla reads it in - all of them: the
   classes that name `DataComponents.X` - and its cases in `patched_test.cpp`, `component_probe.py` (`acting_cases`), `inventory_probe.py`
   (`hashed`), `record_steps/components.py` and `scenarios/components.py`.

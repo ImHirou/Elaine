@@ -11,6 +11,7 @@
 #include "item/equippable.hpp"
 #include "item/food.hpp"
 #include "item/patched.hpp"
+#include "item/tool.hpp"
 #include "item/using.hpp"
 #include "server/items/food.hpp"
 #include "server/mobs/pickup.hpp"
@@ -417,6 +418,118 @@ TEST(PatchedEquippable, WhereAStackIsWornAndByWhom) {
     // An elytra is glided with where it is worn (LivingEntity.canGlideUsing) - as anything is that says so.
     const ItemStack kite = stack("{id:stone,components:{glider:{},equippable:{slot:legs}}}");
     EXPECT_TRUE(item::can_glide_with(kite, equip::kLegs) && !item::can_glide_with(kite, equip::kChest));
+}
+
+// ---------------------------------------------------------------------------- tool
+
+u32 block_named(const char* name) { return world::find_block(name); }
+
+TEST(PatchedTool, AClientsBytes) {
+    const u32 stone = block_named("minecraft:stone"), dirt = block_named("minecraft:dirt");
+    const Bytes tail = f32(1.0f) + vi(1) + Bytes{1};
+    // Tool.Rule: a set of blocks, perhaps a speed, perhaps whether they drop.
+    const Bytes tagged = vi(0) + str("minecraft:mineable/pickaxe") + Bytes{1} + f32(8.0f) + Bytes{1, 1};
+    const Bytes two = vi(3) + vi(stone) + vi(dirt) + Bytes{0, 1, 0}, none = vi(1) + Bytes{1} + f32(FLT_MAX) + Bytes{0};
+    const Bytes all = vi(3) + tagged + two + none + f32(-2.5f) + vi(0x7FFFFFFF) + Bytes{0};
+    expect_kept(comp::kTool, all, all);
+    expect_kept(comp::kTool, vi(0) + tail, vi(0) + tail);
+    // The speed of what no rule names is any float.
+    const Bytes odd = vi(0) + f32(kInf) + vi(0) + Bytes{1};
+    expect_kept(comp::kTool, odd, odd);
+    const auto rule = [&](const Bytes& r) { return kept(comp::kTool, vi(1) + r + tail).verdict; };
+    for (const float speed : {0.0f, -1.0f, kNaN, kInf})
+        EXPECT_EQ(rule(vi(1) + Bytes{1} + f32(speed) + Bytes{0}), Verdict::kMalformed) << speed;
+    EXPECT_EQ(rule(vi(2) + vi(world::state::kBlockCount) + Bytes{0, 0}), Verdict::kMalformed);
+    EXPECT_EQ(rule(vi(0) + str("minecraft:no_such_tag") + Bytes{0, 0}), Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kTool, vi(0) + f32(1.0f) + vi(0xFFFFFFFF) + Bytes{1}).verdict, Verdict::kMalformed);  // NON_NEGATIVE_INT
+    EXPECT_EQ(kept(comp::kTool, vi(2) + tagged).verdict, Verdict::kMalformed);
+    // More of them than a stack is kept with (kMostToolBytes): whoever digs has them compared every tick.
+    const auto rules = [&](u32 n) {
+        Bytes b = vi(n);
+        for (u32 i = 0; i < n; ++i) b.insert(b.end(), {1, 0, 0});
+        return b + tail;
+    };
+    EXPECT_EQ(kept(comp::kTool, rules(20000)).verdict, Verdict::kOk);
+    EXPECT_EQ(kept(comp::kTool, rules(30000)).verdict, Verdict::kUnsupported);
+}
+
+TEST(PatchedTool, AsTags) {
+    EXPECT_EQ(through(comp::kTool, "{rules:[]}"), "{rules:[]}");
+    EXPECT_EQ(through(comp::kTool, "{rules:[],default_mining_speed:1f,damage_per_block:1,can_destroy_blocks_in_creative:1b}"),
+              "{rules:[]}");
+    EXPECT_EQ(
+        through(comp::kTool,
+                "{rules:[{blocks:\"#mineable/pickaxe\",speed:8,correct_for_drops:1b},{blocks:stone,correct_for_drops:0b},"
+                "{blocks:[stone,dirt],speed:2.5}],default_mining_speed:-2,damage_per_block:0,can_destroy_blocks_in_creative:0b}"),
+        "{can_destroy_blocks_in_creative:0b,damage_per_block:0,default_mining_speed:-2.0f,rules:[{blocks:\"#minecraft:mineable/"
+        "pickaxe\","
+        "correct_for_drops:1b,speed:8.0f},{blocks:\"minecraft:stone\",correct_for_drops:0b},{blocks:[\"minecraft:stone\","
+        "\"minecraft:dirt\"],speed:2.5f}]}");
+    for (const char* wrong :
+         {"{}", "{rules:{}}", "{rules:[{}]}", "{rules:[{blocks:nothing}]}", "{rules:[{blocks:stone,speed:0}]}",
+          "{rules:[{blocks:stone,speed:x}]}", "{rules:[],damage_per_block:-1}", "{rules:[],default_mining_speed:x}", "5"})
+        EXPECT_EQ(through(comp::kTool, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kTool, "{rules:[]}"), 0x37de0062u);
+    EXPECT_EQ(hash_of(comp::kTool,
+                      "{rules:[{blocks:\"#mineable/pickaxe\",speed:8f,correct_for_drops:1b},{blocks:cobweb,speed:15f},"
+                      "{blocks:[stone,dirt],correct_for_drops:0b}],default_mining_speed:2f,damage_per_block:3,"
+                      "can_destroy_blocks_in_creative:0b}"),
+              0xf6885611u);
+}
+
+TEST(PatchedTool, WhatItMinesAndHowItWears) {
+    const u32 stone = block_named("minecraft:stone"), dirt = block_named("minecraft:dirt"),
+              cobweb = block_named("minecraft:cobweb"), obsidian = block_named("minecraft:obsidian"),
+              torch = block_named("minecraft:torch"), fire = block_named("minecraft:fire");
+    // The first rule that has a speed says it, the first that says whether it drops says that; what none names is the tool's.
+    const ItemStack stick = stack(
+        "{id:stick,components:{tool:{rules:[{blocks:[obsidian],correct_for_drops:0b},{blocks:\"#mineable/pickaxe\",speed:8f,"
+        "correct_for_drops:1b},{blocks:[stone,dirt],speed:2f},{blocks:cobweb,speed:0.5f}],default_mining_speed:3f,damage_per_"
+        "block:7}}}");
+    EXPECT_TRUE(item::has_tool(stick));
+    EXPECT_EQ(item::mining_speed(stick, stone), 8.0f);
+    EXPECT_EQ(item::mining_speed(stick, dirt), 2.0f);
+    EXPECT_EQ(item::mining_speed(stick, cobweb), 0.5f);
+    EXPECT_EQ(item::mining_speed(stick, torch), 3.0f);
+    EXPECT_EQ(item::mining_speed(stick, obsidian), 8.0f);
+    EXPECT_TRUE(item::correct_for_drops(stick, stone));
+    EXPECT_FALSE(item::correct_for_drops(stick, obsidian) || item::correct_for_drops(stick, dirt) ||
+                 item::correct_for_drops(stick, torch));
+    EXPECT_TRUE(item::can_destroy_block(stick, true));
+    EXPECT_EQ(item::mining_wear(stick, stone), 7);
+    EXPECT_EQ(item::mining_wear(stick, torch), 0);  // "state.getDestroySpeed(level, pos) != 0.0f"
+    // Worn, it is another patch and the same tool.
+    const ItemStack worn = stack(
+        "{id:stick,components:{damage:1,max_damage:9,max_stack_size:1,tool:{rules:[],default_mining_speed:5f,"
+        "damage_per_block:0,can_destroy_blocks_in_creative:0b}}}");
+    EXPECT_EQ(item::mining_speed(worn, stone), 5.0f);
+    EXPECT_EQ(item::mining_wear(worn, stone), 0);
+    EXPECT_FALSE(item::correct_for_drops(worn, stone) || item::can_destroy_block(worn, true));
+    EXPECT_TRUE(item::can_destroy_block(worn, false));
+    // An item's own under another patch, taken away, and set over: shears wear by their class, whatever tool they have.
+    const ItemStack pickaxe = stack("{id:iron_pickaxe,components:{damage:5}}"),
+                    blunt = stack("{id:iron_pickaxe,components:{\"!tool\":{}}}"),
+                    shears = stack("{id:shears,components:{tool:{rules:[],damage_per_block:2}}}");
+    EXPECT_EQ(item::mining_speed(pickaxe, stone), 6.0f);
+    EXPECT_TRUE(item::correct_for_drops(pickaxe, stone));
+    EXPECT_FALSE(item::has_tool(blunt));
+    EXPECT_EQ(item::mining_speed(blunt, stone), 1.0f);
+    EXPECT_EQ(item::mining_wear(shears, torch), 2);
+    EXPECT_EQ(item::mining_wear(shears, fire), 0);
+}
+
+// Of a hundred tools each is its own, asked in turn: what is made of one is kept by all that it says, and by nothing less.
+TEST(PatchedTool, ManyToolsAreNotMistakenForEachOther) {
+    const u32 stone = block_named("minecraft:stone"), dirt = block_named("minecraft:dirt");
+    std::vector<ItemStack> tools;
+    for (u32 i = 0; i < 200; ++i)
+        tools.push_back(stack("{id:stick,components:{tool:{rules:[{blocks:stone,speed:" + std::to_string(i + 1) +
+                              "f}],default_mining_speed:" + std::to_string(i + 1000) + "f}}}"));
+    for (u32 round = 0; round < 3; ++round)
+        for (u32 i = 0; i < tools.size(); ++i) {
+            EXPECT_EQ(item::mining_speed(tools[i], stone), static_cast<float>(i + 1));
+            EXPECT_EQ(item::mining_speed(tools[i], dirt), static_cast<float>(i + 1000));
+        }
 }
 
 }  // namespace

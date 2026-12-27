@@ -1214,6 +1214,32 @@ Verdict from(u32 type, Tag t, Out& out) {
             }
             return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
         }
+        case component::kTool: {
+            const Tag rules = t.get("rules");
+            if (t.type != nbt::kCompound || !rules || !rules.collection()) return kBad;
+            out.varint(rules.size());
+            for (const Tag rule : rules.elements()) {
+                if (rule.type != nbt::kCompound) return kBad;
+                if (const Verdict v = holders_from(rule.get("blocks"), out, world::find_block); v != kOk) return v;
+                const Tag speed = rule.get("speed"), correct = rule.get("correct_for_drops");
+                if ((speed && !speed.numeric()) || (correct && !correct.numeric())) return kBad;
+                out.u8v(static_cast<bool>(speed));
+                if (speed) out.be32(std::bit_cast<u32>(speed.as_float()));
+                out.u8v(static_cast<bool>(correct));
+                if (correct) out.u8v(correct.as_bool());
+            }
+            float speed;
+            i32 damage;
+            bool creative;
+            if (!optional(t, "default_mining_speed", speed, 1.0f, as_float) ||
+                !optional(t, "damage_per_block", damage, 1, as_int) ||
+                !optional(t, "can_destroy_blocks_in_creative", creative, true, as_bool))
+                return kBad;
+            out.be32(std::bit_cast<u32>(speed));
+            out.varint(static_cast<u32>(damage));
+            out.u8v(creative);
+            return kOk;
+        }
         case component::kUnbreakable:
         case component::kGlider:
         case component::kWaxed: return t.type == nbt::kCompound ? kOk : kBad;  // Unit.CODEC: a map, of whatever
@@ -1715,6 +1741,22 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             for (const auto& [key, otherwise] : kEquippableBits)
                 if (const bool is = in.u8v() != 0; is != otherwise) w.put_byte(key, is);
             sound_to(in, w, "shearing_sound", snd::kItemShearsSnip);
+            w.end_compound();
+            break;
+        }
+        case component::kTool: {
+            w.begin_compound(name);
+            const u32 rules = in.varint();
+            w.begin_list("rules", rules ? nbt::kCompound : nbt::kEnd, rules);
+            for (u32 i = 0; i < rules; ++i) {
+                holders_to(in, w, "blocks", world::block_name);
+                if (in.u8v()) w.put_float("speed", in.f32());
+                if (in.u8v()) w.put_byte("correct_for_drops", in.u8v() != 0);
+                w.end_compound();
+            }
+            if (const float speed = in.f32(); speed != 1.0f) w.put_float("default_mining_speed", speed);
+            if (const i32 damage = static_cast<i32>(in.varint()); damage != 1) w.put_int("damage_per_block", damage);
+            if (!in.u8v()) w.put_byte("can_destroy_blocks_in_creative", 0);
             w.end_compound();
             break;
         }
