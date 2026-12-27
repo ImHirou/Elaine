@@ -331,6 +331,10 @@ struct ContainerView {
     Furnace* furnace = nullptr;
     const Chest* crafter = nullptr;  // (a crafter takes by a rule of its own)
     u32 count = 0, size = 0, kind = 0;
+    // Of a composter, which has no stacks (count 0): its state as it was asked for, and whether it has had its one change since
+    // (ComposterBlock.InputContainer.changed).
+    world::BlockState composter = 0;
+    bool spent = false;
 };
 
 // A block a piston is moving (PistonMovingBlockEntity): what it is, which way its piston points, and how far

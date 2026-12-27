@@ -5340,6 +5340,12 @@ class Game {
     i32 compost_layers(const ItemStack& stack, world::BlockState state, proto::BlockPos pos);
     world::BlockState compost(world::BlockState state, proto::BlockPos pos, i32 layers, u32 by);
     world::BlockState take_compost(world::BlockState state, proto::BlockPos pos, u32 by);
+    world::BlockState empty_composter(world::BlockState state, proto::BlockPos pos, u32 by);
+    // ComposterBlock.getContainer, as a hopper, a dropper, a crafter meet it: what it takes through that face, and what is under
+    // it.
+    static bool composter_open(const ContainerView& c, u32 face);
+    void composter_takes(ContainerView& c, ItemStack& stack, u32 face);
+    bool composter_gives(const ContainerView& c, ItemStack& out);
     void tick_clicked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void clicked_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- candles (server/blocks/candles.cpp)
