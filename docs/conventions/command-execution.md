@@ -210,25 +210,25 @@ silent source, a forked error); a queue keeps its memory. Vanilla on the same ma
 hundred thousand lines of a kind on either server, and reads the time of the thread that ran them. What the queue and the reader cost by themselves is `bench "run: "`,
 `"macro: "`, `"kept lines"`.
 
-Nanoseconds a line, 2026-12-27, a laptop that built something else beside it (so the two of a row are to be compared, and not the rows with another day's):
+Nanoseconds a line, 2026-12-27, a laptop that built two other things beside it (so the two of a row are to be compared, and not the rows with another day's):
 
 | A line | Vanilla | Here |
 |---|---|---|
-| `scoreboard players add #n a 1` | 499 | 284 |
-| ...`@s` | 451 | 434 |
-| `execute if score ... run scoreboard players add ...` | 918 | 557 |
-| `execute store result score ... run scoreboard players get ...` | 862 | 640 |
-| `execute as @e[tag=many] at @s if block ~ ~-1 ~ stone run scoreboard players add ...`, for each of a hundred | 1,039 | 464 |
-| `execute at @s if entity @e[tag=many,distance=..2] run ...` | 3,332 | 1,684 |
-| `execute as @e[tag=one] run ...`, among a hundred | 6,106 | 4,303 |
-| `tp @s ~ ~ ~` | 3,439 | 718 |
-| `tag @s add x`, `tag @s remove x` | 431 | 515 |
-| `function` of one line | 817 | 1,024, and by the bench a quarter less since |
-| ...a macro with the words it had before | 1,059 | 1,428 |
-| ...a macro with others each time | 4,513 | 9,317, and by the bench two fifths less since |
+| `scoreboard players add #n a 1` | 785 | 319 |
+| ...`@s` | 516 | 476 |
+| `execute if score ... run scoreboard players add ...` | 908 | 601 |
+| `execute store result score ... run scoreboard players get ...` | 858 | 670 |
+| `execute as @e[tag=many] at @s if block ~ ~-1 ~ stone run scoreboard players add ...`, for each of a hundred | 949 | 515 |
+| `execute at @s if entity @e[tag=many,distance=..2] run ...` | 3,786 | 1,753 |
+| `execute as @e[tag=one] run ...`, among a hundred | 6,319 | 4,626 |
+| `tp @s ~ ~ ~` | 3,706 | 709 |
+| `tag @s add x`, `tag @s remove x` | 481 | 560 |
+| `function` of one line | 816 | 837 |
+| ...a macro with the words it had before | 1,154 | 1,183 |
+| ...a macro with others each time | 4,816 | 5,891 |
 
-**Where vanilla is ahead is work that is left.** By `perf`: `tag` goes a handler's whole way and makes three texts that stay empty, a seventh of its time (`Assorted::Tally`); a macro is a call, and what it
-is given is read anew with each (`Run::arguments_of`); one that is filled in with new words is read as a line that somebody types, whose values are seven hundred bytes each and are moved about.
+**Where vanilla is ahead is work that is left.** By `perf`: a macro that is filled in with new words is read as a line that somebody types, whose values are seven hundred bytes each and are moved about; and what any macro is
+given is read anew with each call (`Run::arguments_of`). `tag` goes a handler's whole way; it made three texts that stayed empty, a seventh of its time, and makes none since (`Assorted::Tally`; not in this table).
 
 ## Where this differs from vanilla
 
