@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What a server costs that nobody is on: memory, threads and the processor's time, with all three dimensions and with fewer.
 
-    tools/idle_cost.py build/release/elaine [--seconds 60] [--players 24] [--terrain] [--workers 0] [--asleep]
+    tools/idle_cost.py build/release/elaine [--seconds 60] [--players 24] [--terrain] [--workers 0] [--asleep] [--dimensions 3,5,16]
 
 Each row is a server of its own over a new world, looked at when it has been up for ten seconds and again after --seconds more:
 
@@ -13,9 +13,10 @@ Each row is a server of its own over a new world, looked at when it has been up 
     wakeups        how often one of them was woken, a second
 
 A server ticks all the while (pause-when-empty-seconds=0); with --asleep it is let stand after a second, and is looked at once it
-does. Linux only: the numbers are /proc's. A machine that does nothing else says the same twice to about a twentieth."""
+does. With --dimensions the rows are of so many each: the three, and flat ones of a data pack behind them. Linux only: the numbers are /proc's. A machine that does nothing else says the same twice to about a twentieth."""
 import argparse
 import glob
+import json
 import os
 import shutil
 import signal
@@ -55,8 +56,22 @@ def ran(pid: int) -> tuple:
     return ns, sleeps
 
 
-def look(exe: str, options: dict, args) -> tuple:
+def more_dimensions(world: str, count: int) -> None:
+    """A pack that brings them, each of four layers of stone."""
+    root = f"{world}/datapacks/more"
+    os.makedirs(f"{root}/data/more/dimension")
+    with open(f"{root}/pack.mcmeta", "w") as f:
+        json.dump({"pack": {"description": "more", "min_format": 121, "max_format": 121}}, f)
+    for i in range(count):
+        with open(f"{root}/data/more/dimension/d{i:02}.json", "w") as f:
+            json.dump({"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {
+                "layers": [{"height": 4, "block": "minecraft:stone"}], "biome": "minecraft:plains", "structure_overrides": []}}}, f)
+
+
+def look(exe: str, options: dict, args, more: int = 0) -> tuple:
     home = tempfile.mkdtemp(prefix="idle-")
+    if more:
+        more_dimensions(f"{home}/world", more)
     keys = {"config": f"{home}/server.properties", "ops-file": f"{home}/ops.json", "level-name": f"{home}/world",
             "level-type": "minecraft:normal" if args.terrain else "minecraft:flat", "level-seed": 1,
             "generate-nether-and-end": "true" if args.terrain else "false", "server-ip": "127.0.0.1", "server-port": free_port(),
@@ -91,11 +106,13 @@ def main() -> None:
     p.add_argument("--workers", type=int, default=0, help="worker-threads (0: the server's own choice)")
     p.add_argument("--terrain", action="store_true", help="worlds of terrain in place of flat ones over nothing")
     p.add_argument("--asleep", action="store_true", help="servers that stand, as they do when nobody has been on for a while")
+    p.add_argument("--dimensions", default="", metavar="N,N", help="so many dimensions each, three at the least: those of a data pack beside them")
     args = p.parse_args()
     exe = os.path.abspath(args.exe)
     print(f"{'dimensions':<20} {'MB':>7} {'own MB':>7} {'threads':>8} {'ms a minute':>12} {'wakeups a second':>17}")
-    for name, options in ROWS:
-        mb, own, threads, ms, wakes = look(exe, options, args)
+    rows = [(f"{n}", {}, int(n) - 3) for n in args.dimensions.split(",")] if args.dimensions else [(*row, 0) for row in ROWS]
+    for name, options, more in rows:
+        mb, own, threads, ms, wakes = look(exe, options, args, more)
         print(f"{name:<20} {mb:7.1f} {own:7.1f} {threads:8d} {ms:12.1f} {wakes:17.1f}", flush=True)
 
 

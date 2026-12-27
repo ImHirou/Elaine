@@ -1,0 +1,32 @@
+{
+  "type": "minecraft:overworld_caves",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "layers": [
+        {
+          "height": 1,
+          "block": "minecraft:bedrock"
+        },
+        {
+          "height": 66,
+          "block": "minecraft:stone"
+        },
+        {
+          "height": 1,
+          "block": "minecraft:grass_block"
+        },
+        {
+          "height": 1,
+          "block": "minecraft:snow"
+        }
+      ],
+      "biome": "minecraft:snowy_plains",
+      "features": false,
+      "structure_overrides": [
+        "minecraft:villages",
+        "minecraft:strongholds"
+      ]
+    }
+  }
+}
