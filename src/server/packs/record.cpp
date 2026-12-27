@@ -226,7 +226,7 @@ u32 Record::entry_of(yyjson_val* value, std::string_view registry) {
     if (!is_id(value, full)) return no("Not a valid resource location: " + shown(value)), Numbers::kNone;
     const u32 number = r_.numbers.find(registry, full);
     if (number == Numbers::kNone) {
-        unbound_ |= good_ && proto::reg::registry_named(registry) != nullptr;
+        unbound_ |= good_ && proto::gen::reg::registry_named(registry) != nullptr;
         no("Failed to get element " + full + " from registry minecraft:" + std::string(registry));
     }
     return number;
@@ -285,7 +285,7 @@ std::vector<u32> Record::entries(std::string_view key, std::string_view registry
         if (!proto::parse_identifier(name.substr(1), id)) return no("Not a tag id: " + shown(v)), out;
         const std::string of = "minecraft:" + std::string(registry), full = std::string(id.ns) + ":" + std::string(id.path);
         const proto::Tags::Tag* const tag = r_.tags().find(of, full);
-        unbound_ |= good_ && !tag && proto::reg::registry_named(registry) != nullptr;
+        unbound_ |= good_ && !tag && proto::gen::reg::registry_named(registry) != nullptr;
         if (!tag) return no("Missing tag: '" + full + "' in '" + of + "'"), out;
         if (writes(key)) nbt::Writer(*out_).put_string(called(key), "#" + full);
         if (named) *named = full;

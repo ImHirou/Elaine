@@ -13,7 +13,10 @@
 #include <utility>
 
 #include "base/buf.hpp"
+#include "nbt/ops.hpp"
+#include "nbt/snbt.hpp"
 #include "proto/identifier.hpp"
+#include "proto/packets.hpp"
 #include "server/packs/json.hpp"
 #include "server/save/particle_tags.hpp"
 

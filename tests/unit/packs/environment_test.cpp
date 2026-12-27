@@ -359,6 +359,7 @@ TEST_F(PackNumbers, AnEnvironmentOfABiome) {
         ASSERT_TRUE(of.made.environment);
         EXPECT_FALSE(of.made.environment->beyond_the_rows);  // (rows have that, or a client alone wants it)
         Level level(kOverworld, of.made.environment);
+        level.at_time(6000);  // (the day darkens it until 133)
         EXPECT_NEAR(level.here.value(at::kVisualFogColor, reg::worldgen_biome::kCount).colour[0], 0x12 / 255.0f, 1e-6f);
     }
     const Read of(*this, {"loud"});
