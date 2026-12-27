@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "server/packs/kinds.hpp"
 #include "worldgen/template.hpp"
 
 #include PROTO_GEN_WORLDGEN_HPP
@@ -212,8 +213,12 @@ u16 Pools::feature_of(Record& in, std::string& lacks) {
     const usize colon = id.find(':');
     const std::span<const Resources::Resource> stack =
         r_.files.stack(id.substr(0, colon), "worldgen/placed_feature/" + id.substr(colon + 1) + ".json");
-    if (stack.empty()) return in.no("Failed to get element ResourceKey[minecraft:worldgen/placed_feature / " + id + "]"), 0;
     const auto row = std::ranges::find(ft::kPlacedNames, std::string_view(id));
+    // (As the server starts, the jar's files are laid only of the kinds that somebody reads, and this is none yet: the jar has
+    // the one it has a row for.)
+    if (stack.empty() && row != ft::kPlacedNames.end() && !kind_named("worldgen/placed_feature")->read())
+        return static_cast<u16>(row - ft::kPlacedNames.begin());
+    if (stack.empty()) return in.no("Failed to get element ResourceKey[minecraft:worldgen/placed_feature / " + id + "]"), 0;
     if (!r_.files.own(stack.back()) || row == ft::kPlacedNames.end()) return lacks = "the placed feature " + id, u16{0};
     return static_cast<u16>(row - ft::kPlacedNames.begin());
 }
