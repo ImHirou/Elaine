@@ -121,6 +121,12 @@ class Patches {
         return slots_[id]->looked_at = true;
     }
 
+    // Where whoever works something out of the patch's TOOL has put that (item/tool.cpp): 0 until then. A hint - what it leads to
+    // says itself whether it is still that.
+    u64& flat_tool(PatchId id) { return slots_[id]->flat_tool; }
+    // Of any bytes, by this store's key: whoever sends them cannot know what comes of them, and cannot have two meet.
+    u32 hash_of(std::span<const u8> wire) const;
+
     u32 live() const { return live_; }  // distinct patches held by at least one stack
     // ...and how many of them have a lodestone_tracker: while there is none, nobody's stacks are looked through for a compass
     // that points at one (Game::tick_compass).
@@ -149,6 +155,7 @@ class Patches {
         bool looked_at = false;  // first_look
         bool tracks = false;     // has a lodestone_tracker (trackers)
         u64 says[2] = {};        // a bit for each type there is an entry of: what a worn sword is asked for is seldom one
+        u64 flat_tool = 0;       // Patches::flat_tool
         const Entry* index() const { return reinterpret_cast<const Entry*>(this + 1); }
         Entry* index() { return reinterpret_cast<Entry*>(this + 1); }
         const u8* wire() const { return reinterpret_cast<const u8*>(index() + entries); }
@@ -158,7 +165,6 @@ class Patches {
     static_assert(component::kCount <= 128);  // Patch::says
     static Found find_said(const Patch& p, u32 type);
     PatchId intern(std::span<const Entry> index, std::span<const u8> wire);
-    u32 hash_of(std::span<const u8> wire) const;
     void drop(PatchId id);
     void rehash(u32 buckets);
 
@@ -271,8 +277,8 @@ inline constexpr std::string_view kSwings[] = {"none", "whack", "stab"};
 // CAN_BREAK, CAN_PLACE_ON: so many bytes of block predicates are read, more are no component here. An adventurer who holds one
 // has them asked with every block he begins to break and every click.
 inline constexpr u32 kMostPredicateBytes = 16u << 10;
-// The most bytes that the rules of a tool may take in a stack that is kept: whoever digs with one has them compared with every
-// tick (item/tool.cpp). Twenty rules that name every block one by one are within it.
+// The most bytes that the rules of a tool may take in a stack that is kept: they are gone through once before somebody digs with
+// it (item/tool.cpp), and compared for each block that wears it. Twenty rules that name every block one by one are within it.
 inline constexpr u32 kMostToolBytes = 64u << 10;
 // ItemUseAnimation, by its id: how a client holds what it uses.
 inline constexpr u32 kUseAnimations = 12;

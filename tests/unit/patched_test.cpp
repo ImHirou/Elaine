@@ -1328,4 +1328,75 @@ TEST(PatchedConsumable, AListOfEffectsHasAnEnd) {
     EXPECT_EQ(kept(comp::kDeathProtection, saves(3, loud)).verdict, Verdict::kUnsupported);
 }
 
+// ---------------------------------------------------------------------------- what a tool's rules cost
+
+// A tag that has said it all is passed over: it has nothing left to say - but where it says something else than before.
+TEST(PatchedTool, ATagNamedAgainSaysWhatItHasNotSaid) {
+    const u32 stone = block_named("minecraft:stone"), dirt = block_named("minecraft:dirt");
+    const std::string pick = "blocks:\"#mineable/pickaxe\"";
+    const auto tool = [](const std::string& rules) {
+        return stack("{id:stick,components:{tool:{rules:[" + rules + "],default_mining_speed:2f}}}");
+    };
+    const ItemStack apart =
+        tool("{" + pick + ",speed:3},{" + pick + ",speed:9,correct_for_drops:1b},{" + pick + ",correct_for_drops:0b,speed:4}");
+    EXPECT_EQ(item::mining_speed(apart, stone), 3.0f);
+    EXPECT_TRUE(item::correct_for_drops(apart, stone));
+    EXPECT_EQ(item::mining_speed(apart, dirt), 2.0f);
+    EXPECT_FALSE(item::correct_for_drops(apart, dirt));
+    const ItemStack around = tool("{" + pick + ",correct_for_drops:0b},{blocks:stone,speed:5,correct_for_drops:1b},{" + pick +
+                                  ",speed:6,correct_for_drops:1b}");
+    EXPECT_EQ(item::mining_speed(around, stone), 5.0f);
+    EXPECT_FALSE(item::correct_for_drops(around, stone));
+    EXPECT_EQ(item::mining_speed(around, block_named("minecraft:iron_ore")), 6.0f);
+    EXPECT_FALSE(item::correct_for_drops(around, block_named("minecraft:iron_ore")));
+}
+
+// Its rules are gone through once: not again for the next question, nor for the same tool that has worn. As many as there are
+// places are kept, and it is the one that nobody has asked for longest that goes. What was not gone through has its price.
+TEST(PatchedTool, IsGoneThroughOnce) {
+    const u32 stone = block_named("minecraft:stone");
+    const auto tool = [](u32 speed, u32 damage) {
+        return stack("{id:diamond_pickaxe,components:{damage:" + std::to_string(damage) +
+                     ",tool:{rules:[{blocks:stone,speed:" + std::to_string(speed) + "}]}}}");
+    };
+    const ItemStack one = tool(4001, 1), worn = tool(4001, 2);
+    ASSERT_NE(one.patch(), worn.patch());
+    const u64 price = item::tool_to_make(one);
+    EXPECT_GT(price, 0u);
+    EXPECT_EQ(item::tool_to_make(worn), price);
+    EXPECT_TRUE(item::has_tool(one));
+    EXPECT_TRUE(item::can_destroy_block(one, true));
+    EXPECT_EQ(item::tool_to_make(one), price) << "neither of these goes through its rules";
+    EXPECT_EQ(item::mining_speed(one, stone), 4001.0f);
+    EXPECT_EQ(item::tool_to_make(one), 0u);
+    EXPECT_EQ(item::tool_to_make(worn), 0u);
+    std::vector<ItemStack> others;
+    for (u32 i = 0; i < 64; ++i) {
+        others.push_back(tool(5000 + i, 1));
+        EXPECT_GT(item::tool_to_make(others.back()), 0u);
+        EXPECT_EQ(item::mining_speed(others.back(), stone), static_cast<float>(5000 + i));
+        if (i < 63) EXPECT_EQ(item::mining_speed(worn, stone), 4001.0f);
+    }
+    EXPECT_EQ(item::tool_to_make(one), 0u) << "it was asked for all along";
+    EXPECT_GT(item::tool_to_make(others[0]), 0u) << "and this one was not";
+    EXPECT_EQ(item::tool_to_make(others[1]), 0u);
+    EXPECT_EQ(item::mining_speed(others[0], stone), 5000.0f);
+    // The more it says, the more it is; and nothing, where it is the item's own or is taken away.
+    const std::string rule = "{blocks:\"#blocks_motion\",speed:7},";
+    std::string rules;
+    for (u32 i = 0; i < 100; ++i) rules += rule;
+    EXPECT_GT(item::tool_to_make(stack("{id:stick,components:{tool:{rules:[" + rules + "]}}}")), price + 2000);
+    EXPECT_EQ(item::tool_to_make(ItemStack(it::kDiamondPickaxe, 1)), 0u);
+    EXPECT_EQ(item::tool_to_make(stack("{id:diamond_pickaxe,components:{damage:3}}")), 0u);
+    const ItemStack none = stack("{id:diamond_sword,components:{\"!tool\":{}}}");
+    EXPECT_EQ(item::tool_to_make(none), 0u);
+    EXPECT_FALSE(item::has_tool(none));
+    EXPECT_TRUE(item::can_destroy_block(none, true)) << "a sword that is no tool breaks blocks in creative mode";
+    EXPECT_FALSE(item::can_destroy_block(ItemStack(it::kDiamondSword, 1), true));
+    EXPECT_FALSE(
+        item::can_destroy_block(stack("{id:stick,components:{tool:{rules:[],can_destroy_blocks_in_creative:0b}}}"), true));
+    EXPECT_TRUE(
+        item::can_destroy_block(stack("{id:stick,components:{tool:{rules:[],can_destroy_blocks_in_creative:0b}}}"), false));
+}
+
 }  // namespace
