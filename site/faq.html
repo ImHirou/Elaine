@@ -46,8 +46,8 @@
 
         <h2>Will my Paper plugins or Fabric mods work?</h2>
         <p>No. Bukkit, Spigot and Paper plugins need the Java server they were written for, and so do the server
-            halves of Fabric and Forge mods. Plugins are planned in Lua (LuaJIT), running on the tick threads beside the
-            game.</p>
+            halves of Fabric and Forge mods. Plugins of its own are planned as WebAssembly modules, so in whatever
+            language compiles to that, running on the tick threads beside the game. They are not there yet.</p>
 
         <h2>Can I bring my world?</h2>
         <p>Yes. A vanilla 26.3 world put in <code>./world</code> is converted to the server's own format once, when the
@@ -69,6 +69,17 @@
         <h2>Online or offline mode?</h2>
         <p>Both. With <code>online-mode=true</code>, the default as in vanilla, players are checked with Mojang and
             the connection is encrypted; with <code>online-mode=false</code>, neither.</p>
+
+        <h2>Can it run behind a proxy?</h2>
+        <p>Yes: behind Velocity (its modern forwarding), BungeeCord, with BungeeGuard or without, and HAProxy. Which
+            one, and by what proof it is believed, is said in <code>elaine.json</code>; behind the first two
+            <code>online-mode</code> is <code>false</code>, for the proxy asks Mojang. The <a href="https://github.com/ImHirou/Elaine/blob/master/docs/config.md">manual</a> has a
+            configuration for each. So far only our own tests have been that proxy, no real one.</p>
+
+        <h2>Do data packs work?</h2>
+        <p>In part. Functions, loot tables, predicates, item modifiers and structures of the packs in the world's
+            <code>datapacks/</code> are read; recipes, advancements, tags and world generation are not yet. The log says what of a
+            pack is not read.</p>
 
         <h2>Is there any of Mojang's code in it?</h2>
         <p>No. It is written from scratch. The install script downloads Mojang's server jar under

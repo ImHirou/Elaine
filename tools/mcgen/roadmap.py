@@ -151,6 +151,14 @@ SYSTEMS = [
 ]
 
 
+# Vanilla's commands that no server like this one can have, and so are none that is missing.
+NOT_A_SERVERS = {
+    "jfr": "a recording of the Java machine",
+    "publish": "opens a client's own world to its network",
+    "unpublish": "shuts that again",
+}
+
+
 def our_commands() -> dict[str, list[str]]:
     """The commands the server registers, each with its other names: the first word of every
     `r.add(...)` and every `r.alias(...)` of commands.cpp, and of the `r.redirect(...)` and `r.end(...)` of
@@ -178,7 +186,7 @@ def our_commands() -> dict[str, list[str]]:
 
 
 def site_data(v: dict, d: Path, jar, game: dict, placeable: dict[str, bool]) -> dict:
-    """site/data.js. Commands: [name, done, level, other names]. Blocks, Recipes and Items are done and have no list: a
+    """site/data.js. Commands: [name, done, level, other names], without those of NOT_A_SERVERS. Blocks, Recipes and Items are done and have no list: a
     block of the jar that cannot be placed, a recipe that the server does not make, or an item that lacks something,
     stops the script."""
     report = d / "reports" / "commands.json"
@@ -196,7 +204,7 @@ def site_data(v: dict, d: Path, jar, game: dict, placeable: dict[str, bool]) -> 
     aliases = {a for names in other.values() for a in names}
     commands = []
     for name in sorted(vanilla):
-        if name in aliases:
+        if name in aliases or name in NOT_A_SERVERS:
             continue
         level = vanilla[name].get("permissions", {}).get("permission", {}).get("level", "all")
         commands.append([name, int(name in ours), level, sorted(other.get(name, []))])
@@ -279,7 +287,8 @@ def roadmap_html(road: dict) -> str:
     put(3, "</ul>")
     put(2, "</div>")
     put(2, '<div class="grid">')
-    for cls, head, note, rows in (("c1", "Done", "Each was compared with a vanilla server before it was called done.",
+    for cls, head, note, rows in (("c1", "Done", "What vanilla has was compared with a vanilla server before it was called done - but RCON and "
+                                   "signed chat: those, and proxies, only our own tests have spoken to yet.",
                                    [(title, "") for title in road["done"]]),
                                   ("c3", "Next", "Decided, and up after what is being done.", road["next"]),
                                   ("c3", "Later", "", road["later"])):
