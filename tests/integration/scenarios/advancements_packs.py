@@ -561,44 +561,61 @@ def advancements_pack_a_reload_tells_a_few_a_tick(srv: Server):
 
 @test(alone=True, slow=True, max_players=500, view_distance=2, tick_rate=20)
 def advancements_pack_crowd(srv: Server):
-    """(Printed, not asserted.) What the commonest pack costs with five hundred: an advancement of `tick`, whose function takes it back and
-    counts, one of `location`, and one of `tick` with a condition that nobody meets."""
-    clients: list = [None] * 500
-
-    def one(i: int) -> None:
-        c = srv.client(timeout=60)
-        join(c, f"Bot{i:03d}")
-        c.send("player_loaded")
-        clients[i] = c
-    for at in range(0, 500, 25):
-        threads = [threading.Thread(target=one, args=(i,)) for i in range(at, min(at + 25, 500))]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+    """(Printed, not asserted.) What packs cost with five hundred who stand there. First the commonest: an advancement of `tick`, whose function
+    takes it back and counts, one of `location` that does the same, and one of `tick` with a condition that nobody meets. Then beside it one that
+    collects: 2600 criteria of `tick`, each asking whether another advancement is made."""
+    def answer(clients: list) -> None:          # (whoever leaves a question unanswered for fifteen seconds is out)
+        clients[0].pump(0.0)
+        still_here(clients[1:])
+    clients = join_many(srv, 500, view=2, at_once=30, between=answer)
     a = clients[0]
-    assert all(clients)
-    make_op(srv, a, "Bot000")
+
+    def all_hear(seconds: float) -> None:
+        ends = time.monotonic() + seconds
+        while time.monotonic() < ends:
+            answer(clients)
+            time.sleep(0.05)
+    srv.console("op Bot000")
+    while "Made Bot000 a server operator" not in srv.read_log():
+        all_hear(0.05)
+
+    def answers(line: str, has: str) -> list:
+        mark, ends = len(a.chat), time.monotonic() + 60
+        a.send("chat_command", mc.mc_str(line))
+        while not any(has in str(m) for m in a.said(mark)):
+            assert time.monotonic() < ends, (line, a.said(mark))
+            all_hear(0.05)
+        return [m for m in a.said(mark) if has in str(m)]
 
     def costs(what: str) -> None:
-        ends = time.monotonic() + 7
-        while time.monotonic() < ends:          # (whoever answers no keep-alive is put out)
-            for c in clients:
-                c.pump(0.0)
-            time.sleep(0.05)
+        all_hear(6)
         cpu, began = srv.cpu_seconds(), time.monotonic()
-        said = _apacks_said(a, "tick query")
-        while time.monotonic() - began < 5:
-            for c in clients:
-                c.pump(0.0)
-            time.sleep(0.05)
-        print(f"    {what}: {100 * (srv.cpu_seconds() - cpu) / (time.monotonic() - began):.0f}% of a core; {json.dumps(said)[:300]}")
+        all_hear(10)
+        spent, took = srv.cpu_seconds() - cpu, time.monotonic() - began
+        (said,) = answers("tick query", "commands.tick.query.percentiles")
+        print(f"    {what}: {1000 * spent / took / 20:.2f} ms of CPU a tick, all threads; the tick itself, P50 P95 P99: {said['with'][:3]} ms")
+
+    def reads(files: dict) -> None:
+        _ground_pack(srv.world, "mine", files)
+        answers("reload", "commands.reload.success")
+        answers("datapack list enabled", "commands.datapack.list")
+        all_hear(18)            # (all of them are told their advancements anew, two in a tick)
     costs("500 who stand there")
-    run_command(a, "scoreboard objectives add n dummy")
-    _apacks_put(a, srv, {
+    answers("scoreboard objectives add n dummy", "commands.scoreboard.objectives.add.success")
+    files = _apacks_of("advancement", {
         "tick": {"criteria": {"a": {"trigger": "minecraft:tick"}}, "rewards": {"function": "x:tick"}},
         "far": {"criteria": {"a": {"trigger": "minecraft:location"}}, "rewards": {"function": "x:far"}},
         "never": {"criteria": {"a": {"trigger": "minecraft:tick", "conditions": {"player": {"type": "minecraft:entity_properties", "entity": "this",
                                                                                             "predicate": {"minecraft:entity_tags": {"any_of": ["x"]}}}}}}},
-    }, {"tick": ["advancement revoke @s only x:tick", "scoreboard players add @s n 1"], "far": ["advancement revoke @s only x:far"]})
+    }) | _apacks_of("function", {"tick": ["advancement revoke @s only x:tick", "scoreboard players add @s n 1"], "far": ["advancement revoke @s only x:far"]})
+    reads(files)
     costs("...with a function for each in every tick")
+    before = answers("scoreboard players get @s n", "commands.scoreboard.players.get.success")[0]["with"][1]
+    assert before > 100, before
+
+    def made(name: str) -> dict:
+        return {"trigger": "minecraft:tick", "conditions": {"player": {"type": "minecraft:entity_properties", "entity": "this", "predicate": {
+            "minecraft:type_specific/player": {"advancements": {name: True}}}}}}
+    reads(files | _apacks_of("advancement", {f"head{i}": {"criteria": APACKS_NEVER} for i in range(2600)} | {
+        "all": {"criteria": {f"h{i}": made(f"x:head{i}") for i in range(2600)}}}))
+    costs("...and 2600 criteria that ask for others")
