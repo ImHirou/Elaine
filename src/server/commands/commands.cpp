@@ -2387,7 +2387,8 @@ struct Game::Commands {
                 out.append(join_names(*list));
             } else {
                 g.select(part.selector, in.source, false, slots);
-                out.append(g.join_names(slots));
+                const Gone* const gone = UNLIKELY(slots.empty()) ? g.gone_self(part.selector, in.source) : nullptr;
+                out.append(gone ? g.called(*gone).shown : g.join_names(slots));
             }
             read_to = part.end;
         }

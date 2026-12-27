@@ -4071,6 +4071,7 @@ class Game {
     // The command at the end of a line, for who it is run by behind what stands in front: here and now, and a part of no run.
     Outcome do_command(const cmd::Source& source, std::string_view words, u8 level, bool forked = false);
     void unreadable(const cmd::Source& source, std::string_view words, const cmd::Error& why);
+    void packs_changed();  // library_ is another
     // ServerFunctionManager.execute, of each: by their places in this game's library, as its tags have them - or by their
     // identifiers (server/commands/functions.cpp).
     void run_functions(std::span<const u32> functions, const cmd::Source& source);
