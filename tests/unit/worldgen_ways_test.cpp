@@ -5,12 +5,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <barrier>
 #include <bit>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <random>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -162,6 +164,37 @@ TEST(WorldgenWays, TheNearestClimateIsTheTreesOwn) {
             const i32 want = climate_search_tree(t, last, root);
             ASSERT_EQ(climate_search(of, t, last), want) << "search " << i << " from leaf " << last;
             last = random() % 16 ? want : kNoLeaf;  // (what was found before stays where two are as near)
+        }
+    }
+}
+
+// A world's index of climates is made when it is first asked for, by whichever worker that is, while others ask as well: they all
+// have the one, and nobody reads it half made. (That is for a build with ThreadSanitizer to say; here, that what they find is
+// right.)
+TEST(WorldgenWays, AClimateIsMadeOnceThoughAllAskAtOnce) {
+    constexpr u32 kThreads = 8;
+    for (u32 round = 0; round < 6; ++round) {
+        const Generation of(round % 2 ? settings::preset::kNether : settings::preset::kOverworld);
+        std::barrier together(kThreads);
+        const ClimateIndex* had[kThreads] = {};
+        u32 wrong[kThreads] = {};
+        std::vector<std::thread> threads;
+        for (u32 t = 0; t < kThreads; ++t)
+            threads.emplace_back([&, t] {
+                std::mt19937 random(t);
+                together.arrive_and_wait();
+                had[t] = &of.climate();
+                for (u32 i = 0; i < 500; ++i) {
+                    ClimateTarget at{};
+                    for (u32 k = 0; k < 6; ++k) at.v[k] = between(random, -11000, 11000);
+                    if (round % 2) at.v[2] = at.v[3] = at.v[4] = at.v[5] = 0;
+                    wrong[t] += climate_search(of, at, kNoLeaf) != climate_search_tree(at, kNoLeaf, of.preset.climate_root);
+                }
+            });
+        for (std::thread& thread : threads) thread.join();
+        for (u32 t = 0; t < kThreads; ++t) {
+            EXPECT_EQ(had[t], had[0]);
+            EXPECT_EQ(wrong[t], 0u) << "thread " << t;
         }
     }
 }
