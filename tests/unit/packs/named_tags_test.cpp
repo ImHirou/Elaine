@@ -167,7 +167,7 @@ TEST_F(PackNamedTags, EverySetOfThemMayBeOne) {
         "x/slot_source/all.json={\"type\":\"group\",\"terms\":\"#x:t\"}",
         "x/context_int_provider/a.json=1",
         "x/context_int_provider/b.json=2",
-        "x/context_int_provider/all.json={\"type\":\"sum\",\"inputs\":\"#x:t\"}",
+        "x/context_int_provider/all.json={\"type\":\"add\",\"inputs\":\"#x:t\"}",
         "x/context_float_provider/a.json=0.5",
         "x/context_float_provider/b.json=2.5",
         "x/context_float_provider/all.json={\"type\":\"max\",\"inputs\":\"#x:t\"}",
@@ -247,22 +247,35 @@ TEST_F(PackNamedTags, AnAdvancementMayNameOne) {
         "\"chest\":{\"trigger\":\"player_generates_container_loot\",\"conditions\":{\"loot_tables\":\"#x:chests\"}},"
         "\"recipe\":{\"trigger\":\"recipe_unlocked\",\"conditions\":{\"recipes\":\"#x:tools\"}}},"
         "\"rewards\":{\"loot\":\"#x:chests\"}}";
-    const std::string tools = "x/tags/recipe/tools.json={\"values\":[\"minecraft:stick\",\"iron_axe\"]}";
-    put("a", {asks, tools, "x/tags/loot_table/chests.json={\"values\":[\"chests/igloo_chest\",\"chests/jungle_temple\"]}"});
+    const std::string makes = "{\"type\":\"crafting_shapeless\",\"ingredients\":[\"stick\"],\"result\":{\"id\":\"stone\"}}";
+    const std::string tools = "x/tags/recipe/tools.json={\"values\":[\"x:stick\",\"x:axe\"]}";
+    const Strings there{asks, "x/loot_table/igloo.json" + kNothing, "x/loot_table/temple.json" + kNothing,
+                        "x/recipe/stick.json=" + makes, "x/recipe/axe.json=" + makes};
+    const auto and_these = [&](std::initializer_list<std::string> more) {
+        Strings all = there;
+        all.insert(all.end(), more);
+        put("a", all);
+    };
+    // (The jar's own name some as well.)
+    const auto ours = [](Strings all) {
+        std::erase_if(all, [](const std::string& name) { return !name.starts_with("x:"); });
+        return all;
+    };
+    and_these({tools, "x/tags/loot_table/chests.json={\"values\":[\"x:igloo\",\"x:temple\"]}"});
     const auto first = read({"a"});
     ASSERT_EQ(wrong, Strings{});
     ASSERT_TRUE(first->advancements);
-    EXPECT_EQ(first->advancements->tables_named, (Strings{"minecraft:chests/igloo_chest", "minecraft:chests/jungle_temple"}));
-    EXPECT_EQ(first->advancements->recipes_named, (Strings{"minecraft:iron_axe", "minecraft:stick"}));
+    EXPECT_EQ(ours(first->advancements->tables_named), (Strings{"x:igloo", "x:temple"}));
+    EXPECT_EQ(ours(first->advancements->recipes_named), (Strings{"x:axe", "x:stick"}));
     EXPECT_EQ(read({"a"}, first.get())->advancements, first->advancements);  // (nothing is another: nobody is told)
 
-    put("a", {asks, tools, "x/tags/loot_table/chests.json={\"values\":[\"chests/igloo_chest\"]}"});
+    and_these({tools, "x/tags/loot_table/chests.json={\"values\":[\"x:igloo\"]}"});
     const auto then = read({"a"}, first.get());
     ASSERT_TRUE(then->advancements);
     EXPECT_NE(then->advancements, first->advancements);
-    EXPECT_EQ(then->advancements->tables_named, Strings{"minecraft:chests/igloo_chest"});
+    EXPECT_EQ(ours(then->advancements->tables_named), Strings{"x:igloo"});
 
-    put("a", {asks, "x/tags/loot_table/chests.json={\"values\":[]}"});
+    and_these({"x/tags/loot_table/chests.json={\"values\":[]}"});
     read({"a"}, then.get());
-    EXPECT_EQ(wrong, Strings{"x:a: criteria/recipe: Unknown tag '#x:tools' of minecraft:recipe"});
+    EXPECT_EQ(wrong, Strings{"x:a: criteria.recipe: Unknown tag '#x:tools' of minecraft:recipe"});
 }

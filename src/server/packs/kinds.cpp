@@ -100,8 +100,8 @@ constexpr Kind kKinds[] = {
     of_the_world("dimension", &read_dimensions),
 };
 // Tags are of a registry, and there are of no others: a folder `tags/blocks/`, as it was called once, is nothing. Read are those
-// of functions, those of every registry of whose entries this server has the names (tags.hpp), and those of what a `/reload` reads
-// anew: loot tables and what they are made of, recipes, advancements (named_tags.hpp; no client is told of them).
+// of functions, those of every registry of whose entries this server has the names (tags.hpp), and those of what a `/reload`
+// reads anew: loot tables and what they are made of, recipes, advancements (named_tags.hpp; no client is told of them).
 constexpr std::string_view kTags = "tags/";
 bool of_tags(std::string_view registry) { return registry == "function" || Numbers::has(registry) || kind_named(registry); }
 

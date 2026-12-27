@@ -35,7 +35,7 @@ namespace packs {
 class Allowance;
 struct Loot;
 struct Library;
-}
+}  // namespace packs
 struct LootLevel;
 struct LootWork;
 

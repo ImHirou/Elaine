@@ -273,7 +273,7 @@ def drawn(p) -> list:
         "loot_table/shaped": table(item("apple"), modifier="#x:mods"), "loot_table/sequence": table(item("apple"), modifier={"type": "sequence", "functions": "#x:mods"}),
         "loot_table/when": table(item("bone", condition={"type": "all_of", "terms": "#x:conds"}), item("stick", condition={"type": "inverted", "term": {"type": "any_of", "terms": "#x:conds"}})),
         "loot_table/slots": table({"type": "slots", "slot_source": "#x:slots"}),
-        "loot_table/numbers": table(item("clay_ball", modifier=count({"type": "sum", "inputs": "#x:ints"}))),
+        "loot_table/numbers": table(item("clay_ball", modifier=count({"type": "add", "inputs": "#x:ints"}))),
         "item_modifier/two": count(2), "item_modifier/more": {"type": "set_count", "count": 3, "add": True},
         "predicate/yes": {"type": "random_chance", "chance": 1}, "predicate/no": {"type": "random_chance", "chance": 0},
         "slot_source/first": {"type": "slot_range", "source": "this", "slots": "hotbar.0"}, "slot_source/second": {"type": "slot_range", "source": "this", "slots": "hotbar.1"},
