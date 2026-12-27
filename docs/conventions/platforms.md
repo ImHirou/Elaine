@@ -16,7 +16,7 @@ Windows" of those, and of whatever you add there, until somebody ran it.
 
 | File | What |
 |---|---|
-| `src/base/platform.hpp` | The interface: files (open, positional read and write, size, sync, lock, replace), `wait_on` / `wake_one`, `sleep_until_ns`, `set_thread_name`, `set_thread_background` (a thread that gives way to the others: a niceness, or a priority below normal), `usable_processors` (how many the process may keep busy; what Linux's files say of a quota is read by `base/cgroup.hpp`, which knows no system), `local_time`, `Stdin`, `on_stop_request`, the types `File` and `Socket` |
+| `src/base/platform.hpp` | The interface: files (open, positional read and write, size, sync, lock, replace), `wait_on` / `wake_one`, `sleep_until_ns`, `set_thread_name`, `set_thread_background` (a thread that gives way to the others: a niceness, or a priority below normal), `usable_processors` (how many the process may keep busy; what Linux's files say of a quota is read by `base/cgroup.hpp`, which knows no system), `protect_pages` (of the program's own data: whether it may be written), `local_time`, `Stdin`, `on_stop_request`, the types `File` and `Socket` |
 | `src/base/platform_linux.cpp`, `platform_win.cpp` | Its two implementations; CMake compiles one |
 | `src/base/platform_sockets.hpp`, `platform_sockets_linux.cpp`, `platform_sockets_win.cpp` | Sockets for what is asked seldom - the remote console, the query (`remote-console.md`): open, accept, send, receive, sleep on several (`poll`, `WSAPoll`), the machine's own address. Not for players. The Windows half compiles (2026-12-26) and has not been run |
 | `src/base/aligned.hpp` | `aligned_new` / `aligned_delete` / `aligned_realloc` (apart, because everything includes it) |
@@ -62,6 +62,7 @@ Rules:
 | Timers | The kernel's | 1 ms timer ticks for the process and a high-resolution timer for the tick's sleep (`platform_win.cpp`) |
 | Processors | Those the process is let run on, and no more than its control group's quota (`cpu.max`, version 2) or that of a group around it | Those it is let run on; a job object's limit is not looked at |
 | What a thread has had (`thread_times`, for `/perf`) | `/proc/self/task/*/schedstat` | Not asked: the report says so |
+| The tables that a data pack may change (`base/live.hpp`) | In pages that nobody may write but who changes them | Ordinary data: a stray write there is not stopped |
 | Workers that generate | A niceness of five: a third of what another thread weighs, but always something | A priority below normal: an order and no share - on a machine that is busy they wait for what is above them. What that does to a new world there is not verified |
 | Toolchain | GCC 15+ or Clang | MinGW-w64's GCC only (MSYS2 UCRT64): the code is gnu++23, and MSVC has neither its attributes nor `#embed` |
 | Dependencies | liburing, libdeflate, OpenSSL, libcurl, yyjson, GoogleTest | libdeflate, OpenSSL, yyjson, GoogleTest (MSYS2 packages, static) |

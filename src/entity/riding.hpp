@@ -25,10 +25,10 @@ namespace entity {
 
 // The classes of what is ridden, by entity type: AbstractBoat (a raft too, and those with a chest), AbstractMinecart, and
 // AbstractHorse - a horse, a donkey, a mule, the dead ones, the llamas, and the camels.
-constexpr bool is_boat(u32 type) { return proto::gen::riding::kRows[type].seat == proto::gen::riding::kSeatBoat; }
-constexpr bool is_cart(u32 type) { return proto::gen::riding::kRows[type].seat == proto::gen::riding::kSeatCart; }
-constexpr bool is_hull(u32 type) { return is_boat(type) || is_cart(type); }  // VehicleEntity: what has a Hull
-constexpr bool is_horse(u32 type) { return proto::gen::riding::kRows[type].exit == proto::gen::riding::kExitHorse; }
+inline bool is_boat(u32 type) { return proto::gen::riding::kRows[type].seat == proto::gen::riding::kSeatBoat; }
+inline bool is_cart(u32 type) { return proto::gen::riding::kRows[type].seat == proto::gen::riding::kSeatCart; }
+inline bool is_hull(u32 type) { return is_boat(type) || is_cart(type); }  // VehicleEntity: what has a Hull
+inline bool is_horse(u32 type) { return proto::gen::riding::kRows[type].exit == proto::gen::riding::kExitHorse; }
 constexpr bool is_llama(u32 type) {
     return type == proto::gen::entity_type::kLlama || type == proto::gen::entity_type::kTraderLlama;
 }

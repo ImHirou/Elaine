@@ -51,6 +51,10 @@ bool can_destroy_block(const ItemStack& stack, bool instabuild);
 // (hurtAndBreak's amount); 0: nothing.
 i32 mining_wear(const ItemStack& stack, u32 block);
 
+// ItemStack.get(BLOCK_TRANSFORMER), as world::block_transform takes it - one more than its number in minecraft:block_transformer
+// -; 0: it has none. (Of one that a pack adds there are no rows: it transforms nothing.)
+u32 transformer_of(const ItemStack& stack);
+
 // ItemStack.getMaxDamage / getDamageValue / isBroken.
 i32 max_damage(const ItemStack& stack);
 i32 damage_value(const ItemStack& stack);

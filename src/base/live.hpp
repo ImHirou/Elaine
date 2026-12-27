@@ -9,8 +9,8 @@
 //
 // **They are changed at two moments**: as the server starts, before there is another thread, and at a `/reload`, while every game
 // and every worker stands. Whoever reads one at any other time needs no lock and asks nobody. And they
-// are changed by nobody but LiveTables. (They lie side by side, in a section of their own. Nothing keeps another from writing
-// there yet; tools/ci/checks.sh sees who does.)
+// are changed by nobody but LiveTables: all of them lie side by side, in pages which nobody may write while it does not (but for
+// what is left of the last). A server that changes none has them so as well (seal).
 #pragma once
 
 #include <array>
@@ -47,6 +47,8 @@ class LiveTables {
 
     // All that read stand, or none runs yet. More than once: one upon the other.
     void apply(std::span<const LivePatch> patches);
+    // From here on whoever writes one is stopped, though nothing has been changed yet: as the server has started.
+    static void seal();
     // Everything as it was before the first apply(), the last first. (Of two of these the one that was applied later is undone
     // first: what a reload changes lies on what the start did.)
     void undo();

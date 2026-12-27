@@ -1,0 +1,8 @@
+{
+  "trades": [
+    "probe_trades:level_4",
+    "probe_trades:librarian"
+  ],
+  "amount": 5,
+  "random_sequence": "probe_trades:one"
+}

@@ -1,0 +1,7 @@
+{
+  "wants": {
+    "id": "clay_ball",
+    "count": -4
+  },
+  "gives": "brick"
+}

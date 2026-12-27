@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "item/patched.hpp"
 #include "item/stack.hpp"
 
 namespace item {
@@ -119,11 +120,13 @@ bool brewing_reagent(const ItemStack& stack);
 bool potion_input(const ItemStack& stack);
 // (What is fuel to a brewing stand: item::brewing_fuel, item/food.hpp.)
 
-// ItemStack.has(DataComponents.COOKING_FUEL), and AbstractFurnaceBlockEntity.getBurnDuration: 0
-// for what does not burn; `fast`: in a smoker or a blast furnace. (A patch cannot set the
-// component - it is not among those the server reads - only remove it.)
+// AbstractFurnaceBlockEntity.getBurnDuration, of an item's own COOKING_FUEL: 0 for what does not burn; `fast`: in a smoker or a
+// blast furnace.
 u32 fuel_ticks(const ItemStack& s, bool fast = false);
-inline bool is_fuel(const ItemStack& s) { return fuel_ticks(s) != 0; }
+// ...and what a patch says instead: for how long it burns, how fast it cooks by that. True: it says so.
+bool said_fuel(const ItemStack& s, Resolvable& burns, Resolvable& speed);
+// ItemStack.has(DataComponents.COOKING_FUEL)
+bool is_fuel(const ItemStack& s);
 
 // Item.getCraftingRemainder(): the item left behind when one of `item` is crafted with or burnt
 // (a bucket for a lava bucket); 0 = nothing.

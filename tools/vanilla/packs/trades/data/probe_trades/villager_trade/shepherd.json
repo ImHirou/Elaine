@@ -1,0 +1,10 @@
+{
+  "wants": {
+    "id": "emerald",
+    "count": 2
+  },
+  "gives": "white_wool",
+  "max_uses": -3,
+  "xp": -4,
+  "reputation_discount": -1
+}

@@ -4047,7 +4047,8 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
 
     out.mkdir(parents=True, exist_ok=True)
     saved: dict[str, bool] = {}  # file name -> did its content change
-    live = gen_live.Live()  # (what a data pack may change of a header's tables is no constant)
+    tables: dict[str, str | bytes] = {}
+    live = gen_live.Live(lambda name: len(tables[name]))  # (what a data pack may change of a header's tables is no constant)
 
     def save(name: str, content: str | bytes) -> None:
         saved[name] = put(out / name, live.header(name, content) if name.endswith(".hpp") else content)
@@ -4069,14 +4070,20 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     entities, stats["entity_types"] = emit_entities(v, version, static_regs, d)
     save("entities.hpp", entities + emit_paintings(regs, data))
     synced = {p: {e: i for i, e in enumerate(entries)} for p, entries in regs}
+    # The registries that have tags. A tag may lie deeper than its registry's folder - minecraft:farmer/level_1 of villager_trade -, and of some registries
+    # all of them do.
+    tagged_registries: list[str] = []
     for path in data.tag_dirs():
+        while path and f"minecraft:{path}" not in static_regs and path not in synced and path not in added_to:
+            path = path.rpartition("/")[0]
+        if path and path not in tagged_registries:
+            tagged_registries.append(path)
+    for path in tagged_registries:
         key = f"minecraft:{path}"
         if key in static_regs:
             ids = {n: e["protocol_id"] for n, e in static_regs[key]["entries"].items()}
         elif path in synced:
             ids = synced[path]
-        elif path not in added_to:
-            continue  # a folder of tags inside a registry's (villager_trade/armorer): those are among the registry's
         else:  # not a network-visible registry (worldgen/structure, villager_trade, ...)
             not_told.append((key, flatten_tags(data.tags(path), {n: i for i, n in enumerate(data.entries(path))}, key)))
             continue
@@ -4091,7 +4098,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     blocks = json.loads(blk_report.read_text())
     save("blocks.hpp", emit_blocks(v, blocks))
     game = gen_game.load_gamedata(d)
-    tables = build_block_tables(v, blocks, json.loads(ext_report.read_text()), static_regs, data, comp_dir, game)
+    tables |= build_block_tables(v, blocks, json.loads(ext_report.read_text()), static_regs, data, comp_dir, game)
     stats.update(tables.pop("_stats"))
     placeable = tables.pop("_placeable")
     hdr = HEADER.format(id=v["id"], proto=v["protocol_version"])

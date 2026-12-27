@@ -111,6 +111,16 @@ ALWAYS_INLINE Asked tool_of(const ItemStack& stack) {
 
 }  // namespace
 
+u32 transformer_of(const ItemStack& stack) {
+    if (stack.empty()) return 0;
+    if (UNLIKELY(stack.has_patch())) {
+        const Patches::Found f = patches().find(stack.patch(), component::kBlockTransformer);
+        if (f.state == Patches::State::kRemoved) return 0;
+        if (f.state == Patches::State::kSet) return proto::Reader(f.value).varint() + 1;
+    }
+    return world::transformer_of(stack.item());
+}
+
 float destroy_time(u32 block) {
     DCHECK(block < mining::kBlocks);
     return mining::kDestroyTime[block];

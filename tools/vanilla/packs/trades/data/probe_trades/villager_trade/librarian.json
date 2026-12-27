@@ -1,0 +1,16 @@
+{
+  "wants": {
+    "id": "emerald",
+    "count": 0
+  },
+  "gives": "book",
+  "given_item_modifier": {
+    "type": "enchant_with_levels",
+    "levels": 30,
+    "options": [
+      "mending"
+    ],
+    "include_additional_cost_component": true
+  },
+  "double_trade_price_enchantments": "mending"
+}

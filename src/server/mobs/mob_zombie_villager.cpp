@@ -295,8 +295,8 @@ bool ZombieVillagers::finish(Game& g, u32 row, const Own& how) {
     hand_to_villager(g, made, kept, undropped);
     // "villager.finalizeSpawn(level, ..., CONVERSION, null)" - and refreshBrain, which is the end of `loaded` here: nothing it
     // goes by is another behind that -; then who cured it is thanked: "CURED_ZOMBIE_VILLAGER.trigger(serverPlayer, this,
-    // villager); level.onReputationEvent(ZOMBIE_VILLAGER_CURED, player, villager)". (The zombie is told of as nobody: it is gone
-    // here, where vanilla lets go of it behind this. No advancement of the jar's asks about it.)
+    // villager); level.onReputationEvent(ZOMBIE_VILLAGER_CURED, player, villager)". (The zombie is told of as what it was: it is
+    // gone here, where vanilla lets go of it behind this - records.md, "Where this differs".)
     g.finalize_spawn(slot, nullptr, SpawnReason::kConversion);
     if ((made = ents.by_slot(slot)) != kNone) {
         if (by < g.players_.size()) {

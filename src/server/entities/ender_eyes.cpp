@@ -130,7 +130,7 @@ void Game::throw_waiting_eye(entity::Handle who, u32 hand) {
     const Inventory& inv = players_[pi].menu.inv;
     const ItemStack held = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     if (held.info().kind != gen::item_kind::kEnderEye || launch_ender_eye(pi, held, hand) != Used::kSuccessServer) return;
-    swing(pi, hand, {}, true);
+    swing_for_use(pi, hand, held.interact_swing(), true);
     dirty_[pi] |= kEquipDirty;
 }
 

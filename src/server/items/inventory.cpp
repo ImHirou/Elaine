@@ -292,9 +292,9 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
         case SlotKind::kFuel: return item::is_fuel(s) || s.item() == gen::item::kBucket;  // FurnaceFuelSlot
         case SlotKind::kPayment: return item::is_beacon_payment(s.item());                // BeaconMenu.PaymentSlot
         case SlotKind::kLapis: return s.item() == gen::item::kLapisLazuli;                // "itemStack.is(Items.LAPIS_LAZULI)"
-        case SlotKind::kBottle: return item::potion_input(s);         // PotionSlot: PotionIngredient.isPotionInput
-        case SlotKind::kReagent: return item::brewing_reagent(s);     // IngredientsSlot: RecipePropertySet.BREWING_REAGENTS
-        case SlotKind::kBrewFuel: return item::brewing_fuel(s) != 0;  // FuelSlot: "itemStack.has(BREWING_FUEL)"
+        case SlotKind::kBottle: return item::potion_input(s);       // PotionSlot: PotionIngredient.isPotionInput
+        case SlotKind::kReagent: return item::brewing_reagent(s);   // IngredientsSlot: RecipePropertySet.BREWING_REAGENTS
+        case SlotKind::kBrewFuel: return item::is_brewing_fuel(s);  // FuelSlot: "itemStack.has(BREWING_FUEL)"
         default: return true;
     }
 }
@@ -734,7 +734,7 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             bool fueled = false;
             if (slot < base) {
                 moved = move_to(stack, base, end, true, cx);
-            } else if (item::brewing_fuel(clicked) != 0) {
+            } else if (item::is_brewing_fuel(clicked)) {
                 fueled = move_to(stack, 4, 5, false, cx);
                 moved = fueled || !item::brewing_reagent(stack) || move_to(stack, 3, 4, false, cx);
             } else if (item::brewing_reagent(stack)) {

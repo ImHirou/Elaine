@@ -212,7 +212,7 @@ MINDS = _minds()                                          # ["kArmadillo", "kBla
 
 def load_item_table() -> dict[str, dict]:
     """{'diamond_helmet': {'max_stack': 1, 'equip_sound': 68, 'equip_slot': 5, ...}} from the generated kItems table."""
-    text = (_gen_dir() / "block_tables.hpp").read_text()
+    text = (_gen_dir() / "live_tables.inc").read_text()   # (a data pack may change it)
     body = re.search(r"ItemInfo kItems\[\d+\] = \{\n(.*?)\n\};", text, re.S).group(1)
     out = {}
     for m in re.finditer(r"\{(\d+), (\d+), (\d+), 0x([0-9A-F]+), (\d+), 0x([0-9A-F]+), (\d+), (\d+), (\d+), item_kind::(\w+)\},  // (\w+)",
@@ -2590,6 +2590,25 @@ def _condition(r: Reader):         # KineticWeapon.Condition: for how many ticks
     return r.varint(), r.f32(), r.f32()
 
 
+def _resolvable(value):            # ResolvableInt, ResolvableFloat: a number, or the name of one
+    return lambda r: value(r) if r.bool() else r.str()
+
+
+def _block_predicate(r: Reader) -> tuple:
+    """BlockPredicate.STREAM_CODEC: blocks, properties, a part of a tag, components as they are. (Of tests of components there are none here.)"""
+    def limit():
+        return r.str() if r.bool() else None
+    blocks = _holder_set(r) if r.bool() else None
+    state = {r.str(): r.str() if r.bool() else (limit(), limit()) for _ in range(r.varint())} if r.bool() else None
+    tag = r.nbt() if r.bool() else None
+    exact = {}
+    for _ in range(r.varint()):
+        name = _COMPONENT_NAME[r.varint()]
+        exact[name] = COMPONENT_READERS[name](r)
+    assert r.varint() == 0, "tests of components"
+    return blocks, state, tag, exact
+
+
 def _optional(r: Reader, value):
     """ByteBufCodecs.optional: a flag, and the value where it is set."""
     return value(r) if r.bool() else None
@@ -2645,6 +2664,16 @@ COMPONENT_READERS = {
                                  _optional(r, _holder_set), _optional(r, _sound_event), _optional(r, _sound_event)),
     "kDeathProtection": _consume_effects,
     "kRepairable": _holder_set,
+    "kMobVisibility": lambda r: (_holder_set(r), r.f32()),
+    "kUseEffects": lambda r: (r.bool(), r.bool(), r.f32()),             # whether its user sprints, is heard, and how fast it goes
+    "kAttackAnimation": lambda r: (r.varint(), r.varint()),             # none, a whack or a stab, for so many ticks
+    "kInteractAnimation": lambda r: (r.varint(), r.varint()),
+    "kCompostable": _resolvable(Reader.i32),
+    "kCookingFuel": lambda r: (_resolvable(Reader.i32)(r), _resolvable(Reader.f32)(r)),
+    "kBrewingFuel": lambda r: (_resolvable(Reader.i32)(r), _resolvable(Reader.f32)(r)),
+    "kCanBreak": lambda r: [_block_predicate(r) for _ in range(r.varint())],
+    "kCanPlaceOn": lambda r: [_block_predicate(r) for _ in range(r.varint())],
+    "kBlockTransformer": lambda r: r.varint(),
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off

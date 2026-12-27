@@ -103,6 +103,9 @@ bool resists(const ItemStack& stack, u32 damage_type);
 bool can_glide_with(const ItemStack& stack, u32 slot);
 // Whether an enchantment of the stack does something where whoever wears it goes (LOCATION_CHANGED, TICK: gen_boots.py).
 bool acts_where_it_goes(const ItemStack& stack);
+// MOB_VISIBILITY, of a stack that lies in EquipmentSlot `slot`: over how much of its range something of this type sees who has it
+// there, times what it does anyway - 1 where the stack says nothing of that, or where its EQUIPPABLE names another slot.
+double seen_over(const ItemStack& stack, u32 slot, u32 by_type);
 // ItemStack.is(ItemTags.SWORDS)
 bool is_sword(const ItemStack& stack);
 

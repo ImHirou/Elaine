@@ -1,0 +1,15 @@
+{
+  "pack": {
+    "description": "What merchants sell, for `compare.py records_probe -k pack_trades --pack tools/vanilla/packs/trades` (record_steps/trades.py): every level of every profession has the trade probe_trades:level_<n> and one of its profession's own, and nothing that hangs on a draw - the two worlds have not the same sequences",
+    "min_format": 121,
+    "max_format": 121
+  },
+  "filter": {
+    "block": [
+      {
+        "namespace": "minecraft",
+        "path": "^trade_set/mason/level_5"
+      }
+    ]
+  }
+}

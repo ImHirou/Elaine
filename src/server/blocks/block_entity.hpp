@@ -257,6 +257,13 @@ struct Furnace {
         u16 cooked = 0;
     };
 
+    // What a fuel burns for and how fast it cooks where its stack says so itself (item::said_fuel): worked out by the game, with
+    // the block. Asked once for each that is lit. False: the stack says nothing of it.
+    struct SaysFuel {
+        bool (*of)(void* game, const Furnace& f, i32& burns, float& speed);
+        void* game;
+    };
+
     ItemStack items[kSlots];
     // AbstractFurnaceBlockEntity.dataAccess, in its order: a menu shows these four.
     i32 lit_remaining = 0;  // litTimeRemaining: ticks the fuel in the fire still burns
@@ -280,7 +287,7 @@ struct Furnace {
     // AbstractFurnaceBlockEntity.setItem: another kind of input starts cooking from nothing.
     void set_item(u32 slot, ItemStack stack);
     // AbstractFurnaceBlockEntity.serverTick
-    Ticked tick();
+    Ticked tick(SaysFuel says = {});
 };
 
 // A sign of any of the four kinds: its two texts, each as SignText's StreamCodec writes it (the

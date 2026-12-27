@@ -2392,8 +2392,16 @@ struct Game::Commands {
         for (const cmd::MessagePart& part : v.parts) {
             if (read_to < part.start) out.append(text.substr(read_to, part.start - read_to));
             // Part.toComponent: EntitySelector.joinNames(findEntities) - of every dimension, where the line was
-            // run by more than this game (each name as the game that has it wrote it).
-            if (const cmd::NamedList* list = in.named_for(part.selector)) {
+            // run by more than this game (each name as the game that has it wrote it), or the list of who is online says it.
+            cmd::NamedList named;
+            const cmd::NamedList* list = in.named_for(part.selector);
+            if (!list && g.others_.count() != 0) {
+                g.name_here(part.selector, in.source, false, named);
+                g.name_listed(part.selector, in.source, named);
+                g.choose(part.selector, in.source, false, named);
+                list = &named;
+            }
+            if (list) {
                 out.append(join_names(*list));
             } else {
                 g.select(part.selector, in.source, false, slots);
@@ -3203,7 +3211,7 @@ struct Game::Commands {
             const u32 pi = g.ents_.by_slot(slot);
             i32 changed = 0;
             if (of_it) {
-                changed = grant ? g.award_criterion(pi, criterion) : g.revoke_criterion(pi, criterion);
+                changed = grant ? award(g, pi, criterion) : g.revoke_criterion(pi, criterion);
             } else {
                 // Of everything that is granted at once nothing slides in at the corner of the screen ("showAdvancements" is
                 // false of that alone): what was there to be told before is told first, as ever.
@@ -3244,7 +3252,17 @@ struct Game::Commands {
     static bool grant_advancement(Game& g, u32 pi, u32 a) {
         if (g.players_[pi].records.advancements.done(a)) return false;
         const advancement::Range r = advancement::criteria(a);
-        for (u32 c = r.first; c < r.first + r.count; ++c) g.award_criterion(pi, c);
+        for (u32 c = r.first; c < r.first + r.count; ++c) award(g, pi, c);
+        return true;
+    }
+    // (What it gives is given there and then: it is announced ahead of what the line answers. A function that it gives comes
+    // behind the line, in its run, so the row stays the player's. Of a line that is no part of a run Game::act gives it.)
+    static bool award(Game& g, u32 pi, u32 criterion) {
+        const bool before = std::exchange(g.rewards_follow_, true);
+        const bool met = g.award_criterion(pi, criterion);
+        g.rewards_follow_ = before;
+        if (!met) return false;
+        if (g.owes_rewards() && (g.run_->running || g.run_->begun)) g.give_owed_rewards();
         return true;
     }
     static bool revoke_advancement(Game& g, u32 pi, u32 a) {

@@ -150,9 +150,15 @@ bool is_bookshelf_book(u32 item);  // #bookshelf_books
 bool is_beacon_payment(u32 item);  // #beacon_payment_items
 bool is_lectern_book(u32 item);    // #lectern_books
 bool is_cart_fuel(u32 item);       // #furnace_minecart_fuel
-// ItemStack.get(DataComponents.BREWING_FUEL): the brews one of it is good for (BrewingFuel.uses), 0 for what is no
-// fuel to a brewing stand. (Its speed is one: mcgen holds every fuel to that.)
+// BREWING_FUEL of an item's own: the brews one of it is good for (BrewingFuel.uses), 0 for what is no fuel to a brewing stand.
+// (Its speed is one: mcgen holds every fuel to that.) What a patch says instead, and whether there is one at all.
 u32 brewing_fuel(const ItemStack& stack);
+bool said_brewing_fuel(const ItemStack& stack, Resolvable& uses, Resolvable& speed);
+bool is_brewing_fuel(const ItemStack& stack);
+// COMPOSTABLE, and whether there is one. Of an item's own it is the chance of a hundred that one of it is a layer - and always
+// one, in a composter that is empty -; what a patch says is another number of layers (`layers`): true, it says one.
+bool compostable(const ItemStack& stack);
+bool said_compostable(const ItemStack& stack, Resolvable& layers);
 bool douses_campfires(u32 item);  // #douses_campfires
 // JukeboxSong.fromStack: the song of the stack's jukebox_playable - its id in minecraft:jukebox_song - with how
 // long it is (lengthInTicks) and what a comparator reads of it; false: the stack has none.

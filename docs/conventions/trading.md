@@ -9,6 +9,7 @@ the rest of itself in one row. Everything was read from the 26.3 jar; the classe
 | `tools/mcgen/gen_trades.py` -> `gen/trades.hpp` | the registries `villager_trade` and `trade_set`, and who sells which: rows. What a trade does to what it gives are loot functions, compiled as the loot tables' are (`gen_mining.LootCompiler`). Anything it has no word for stops it |
 | `src/item/trading.*` | `Cost`, `Offer`, `Offers` (ItemCost, MerchantOffer, MerchantOffers): prices, `offer_for`, their tag, their bytes in `merchant_offers`. No game |
 | `src/server/items/trades.*` | `trades::add_offers`: a set drawn from (`addOffersFromTradeSet`, `VillagerTrade.getOffer`). No game: a `loot::Context` |
+| `src/server/items/trade_stock.*` | The same of what data packs say ("Trades of packs"): `trades::Stock`, all trades and sets as they are written, and what is drawn from them. No game: a `LootContext` |
 | `src/server/items/merchant_menu.cpp` | the screen: `Menu::Kind::kMerchant` (MerchantMenu, MerchantContainer, MerchantResultSlot) |
 | `src/server/mobs/merchants.*` | `Merchant` (what one keeps, by entity slot: `Game::merchants_`), `MerchantClass` (what a class says of itself), and the functions of `Game` below |
 
@@ -99,6 +100,28 @@ of its random sequence: if that comes to a map whose place is not known, nothing
 drawn anew. It comes whole, by vanilla's numbers, some ticks late. Until then it is due (`offers_due`), and is saved as due.
 How many maps are made is held as those of chests are (`MapThrottle`): by who trades or clicked, else by the dimension.
 
+## Trades of packs
+
+`villager_trade/` and `trade_set/` are read once, as the server starts (`packs/read/trades.cpp`), and only where a pack says something of either - then whole, the jar's with the packs', into a
+`trades::Stock`. While there is none (`Library::trades` is null) what is sold are the generated rows, as ever. Which of the two it is `Game::draw_offers` asks, and nobody else: whoever sells, and what comes of an offer, knows nothing of it.
+
+- **Whose a set is stays the jar's to say**: a profession has its five by their names, the wandering trader its three (`VillagerProfession.bootstrap`, `TradeSets`). So a pack changes what is sold by a file of one of those names, or by the tag that the
+  jar's set names; a set of another name is read, held to its codec, and nobody's. `Merchant::Due`, `DueTrades` and `trades::set_of` go by the jar's numbers with packs too.
+- **What a trade asks and does is a tree**, run by the evaluator of what is written (`mining-and-loot.md`), and both are held to each other: of the jar's files the tree draws the very offers the rows draw, and leaves the source where they leave it
+  (`PackTrades.WhatIsDrawnIsWhatTheRowsDraw`). A new function that a trade of the jar's needs has its word in both.
+- **It names nothing that a `/reload` reads.** Trades are read ahead of predicates, item modifiers, numbers, slot sources and loot tables, so a name of one is a mistake ("Registry does not exist"), wherever it stands in the trade; written out they
+  are taken. And it is held against its context (`LootContextParamSets.VILLAGER_TRADE`: a place, the merchant, and that a price may rise): what asks for a tool, a block or an attacker is no trade. Of a loot table that is a warning, here the file is
+  wrong. What a name or a parameter of a new condition, function or number is, is entered in `Held` (`packs/read/trades.cpp`).
+- **What a tag holds is of the last reload** (`trades_with`): a set draws from what is in its tag then, a trade enchants by the tag as it is. So a trade that names tags keeps the bytes it was read from, and is read again where one of them is another; a tag that
+  is gone holds what it held. And where no pack says anything of trades, but one changes a tag that the jar's name, all of the jar's are read. (Whoever has a new kind that is read once and names tags does it so: `LootReading::tags` says which it named.)
+- **One that has its offers keeps them**, whatever packs there are later.
+- **A map** is waited for as the rows' is ("A map among the offers"), one place after the other (`Game::Tables::sell`, `Merchant::places`), for whether the next is asked for goes by what came of the last; no map is made before all are known. Sixteen places a set at the most, and
+  what asks for more is as where there is no such place.
+- **What it may cost**: a set has what one draw of the game's has (`kWorkOfTheGame`: one to two milliseconds), of which an offer costs sixteen units and what it asks and does what that costs anywhere. What is behind the end is not offered. That is also the end of a set that `allow_duplicates` and
+  has an `amount` of two thousand million: some nineteen hundred offers. The dearest of the jar's takes less than an eighth of it.
+- What a template cannot make (two swords) is not offered: vanilla offers it, and the client that is told of it is thrown out ("Empty ItemStack not allowed": seen). A stack of more than 99 that a modifier has made is one of 99.
+- A set without a `random_sequence` is drawn by a number of the merchant's own, so that a set that waits for its map comes to the same offers when it is drawn again; in vanilla by the level's source.
+
 ## Tests
 
 `Trading.*`, `MerchantMenu.*` (`tests/unit/mobs/trader_test.cpp`): prices, the offer two stacks pay for, the tag and the bytes field by
@@ -106,6 +129,9 @@ field, a set that is drawn, the screen. `tests/integration/scenarios/trader.py` 
 trade and what ends it, the trader's own offers, a map that is waited for, its drinks, its way, its leaving, its llamas, the numbers in
 `world.json` - and, `--slow`, one that comes by itself. On both servers: `compare.py mob_probe -k trader` (`tools/vanilla/mob_steps/trader.py`).
 What a trader sells of its own is drawn by a sequence of the world's seed, and the probe's two worlds have not the same.
+
+Of packs: `PackTrades.*`, `PackTrade.*` (`tests/unit/packs/trades_test.cpp`: the oracle, what no file of the jar's says, what is no trade, other tags); `tests/integration/scenarios/trades.py` (`-k trades_`);
+`compare.py records_probe -k pack_trades --pack tools/vanilla/packs/trades` (`record_steps/trades.py`): every profession at every level, with nothing in the pack that hangs on a draw.
 
 Of a villager: `Gossips.*`, `Villager.*` (`tests/unit/mobs/villager_test.cpp`); `tests/integration/scenarios/villager.py` (`-k villager_`): what it
 sells and for how much, its levels, restocking, what it hears and forgets, what it takes up, its young, its bed;

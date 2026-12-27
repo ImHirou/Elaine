@@ -79,6 +79,26 @@ struct LootLevel {
     LootWork own{kWorkOfALine};
     LootWork* work = &own;
 
+    // What somebody saves as (entity_tag), or a block entity (block_tag), as `nbt` in a predicate reads it; null: nothing. It is
+    // there until the next is asked for - or, where `keeps` says that nothing changes for as long as this level is asked, to the
+    // end, and is saved once however many ask: a pack may have a hundred criteria of one trigger that each want one thing of the
+    // same villager.
+    bool keeps = false;
+    const nbt::Doc* saved(u32 who);
+    const nbt::Doc* saved(proto::BlockPos pos);
+
+  private:
+    struct Kept {
+        bool block = false, there = false;
+        u32 who = 0;
+        proto::BlockPos pos{};
+        base::ByteBuf bytes;
+        nbt::Doc doc;
+    };
+    std::vector<std::unique_ptr<Kept>> saved_;
+    const nbt::Doc* saved(bool block, u32 who, proto::BlockPos pos);
+
+  public:
     // ReloadableServerRegistries, as far as packs fill it (null: there are none). What the jar has is behind it (jar_loot.hpp).
     virtual const packs::Library* packs() { return nullptr; }
 
@@ -168,6 +188,13 @@ struct LootLevel {
         u32 decoration = 0;
         i32 zoom = 0, radius = 0;
         bool skip = false;
+    };
+    struct MapPlace {  // ...and where such a map leads, once somebody has looked (Game::Tables)
+        MapWanted wanted;
+        proto::BlockPos from{};
+        bool done = false, found = false;
+        i32 at[3] = {0, 0, 0};
+        std::vector<u8> watery;
     };
     virtual item::ItemStack make_map(const item::ItemStack& stack, const MapWanted&, const double (&)[3]) { return stack; }
 };
@@ -272,7 +299,9 @@ struct LootNumber {
     bool of_target = false;  // ...or somebody's
     LootTarget target = LootTarget::kThis;
     nbt::Path path;  // kStorage
-    // kEnchantmentLevel: LevelBasedValue of no level at all, which is all that any caller here has.
+    // kEnchantmentLevel: LevelBasedValue of no level at all, which is all that any caller here has - a constant, then, and
+    // `of_level`: for who asks whether its context has one (server/packs/read/trades.cpp).
+    bool of_level = false;
 
     // Worked out as it is read, of an int that depends on nothing but draws (`bounded`): what it may come to at the least and at
     // the most.

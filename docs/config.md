@@ -45,7 +45,8 @@ What a player's file has of these is kept while they are off: it is there again 
   is counted all the same: the phantoms go by it.
 - **Without advancements** nobody makes any, the screen is empty, `/advancement` says why it does nothing, and a selector with
   `advancements={...}` finds nobody. What a recipe book learns it learns mostly by advancements: without them a player knows what it has
-  crafted itself, and what `/recipe` and knowledge books teach it.
+  crafted itself, and what `/recipe` and knowledge books teach it. A data pack that runs its functions by advancements - most do that want to know what a player
+  does - does nothing then.
 - **Without a recipe book** the book is empty and stays so, `/recipe` says why, and a knowledge book is not used up. The game rule
   `limited_crafting` would let nobody craft anything then: everybody may craft everything, and the log says so.
 

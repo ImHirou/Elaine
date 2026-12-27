@@ -471,6 +471,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
         c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;
     c->used = d.used;
     if (UNLIKELY(!packs_->lines.empty())) Packs::send_along(*this, pi, c->waiting);
+    if (UNLIKELY(!rewards_late_.empty())) take_late_rewards(pi, c->rewards);
 
     // ---- and the Player, which leave() moves: without a stack, and with nothing that names a thing here.
     p.menu = Menu{};
@@ -631,6 +632,10 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     if (UNLIKELY(p.records.recipes.of() != library_->recipes))
         follow_recipes(p);  // (one game takes a `/reload` over after the other)
     const u32 seat = t.seat;
+    if (UNLIKELY(!c.rewards.empty())) bring_late_rewards(pi, c.rewards);
+    // (Of a game that had another library than this one: a `/reload` was under way.)
+    if (UNLIKELY(&p.records.advancements.of() != &advancement::tables()) && p.records.advancements.renumber())
+        p.listens = p.records.advancements.listens();
     // (What of its advancements changed over there and nobody told it: this game's to tell.)
     if (UNLIKELY(p.records.advancements.noted)) advancements_changed_.push_back(ents_.handle(pi));
     chat_relay_.unpack(c.chat, chat_to_[pi]);

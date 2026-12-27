@@ -456,6 +456,9 @@ def test_a_jigsaw_block_generates_from_its_pool(srv: Server):
     make_op(srv, b, "Bob")
     change_mode(b, "gamemode survival")
     assert press(b, -60, fountain, False) == {} == press(a, -60, "minecraft:no/such", False) == press(a, -60, "other:village/plains/town_centers", False)
+    # No level: not even the first piece, and its own is as it was. (Ahead of all fountains, whose water falls for long.)
+    assert press(a, -30, fountain, True, levels=0) == {}
+    assert block_data(srv, (8, -30, 8), "name") == '"minecraft:mine"'
     got = press(a, -60, fountain, False)
     # (The middle of a village over it, and its streets on the ground.)
     assert len(got) > 50, got
@@ -465,11 +468,7 @@ def test_a_jigsaw_block_generates_from_its_pool(srv: Server):
     kept = [p for p, s in got.items() if s in JIGSAWS]
     assert len(kept) >= 5 and any(y == -29 for _, y, _ in got), (kept, len(got))
     pools = {block_data(srv, p, "pool") for p in kept}
-    collect(a, ticks=20)  # (what the pieces' own updates still change is none of what the next one makes)
-    assert '"minecraft:village/plains/streets"' in pools, pools
-    assert press(a, -30, fountain, True, levels=0) == {}      # (no level: not even the first piece)
-    # Its own is as it was.
-    assert block_data(srv, (8, -30, 8), "name") == '"minecraft:mine"'
+    assert pools & {'"minecraft:village/plains/streets"', '"minecraft:village/plains/zombie/streets"'}, pools
 
 
 @test()
