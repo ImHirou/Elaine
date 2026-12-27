@@ -110,6 +110,29 @@ TEST(Dimensions, WhatPacksBringAndWhatIsGone) {
     EXPECT_EQ(kDimensions.size(), 3u);
 }
 
+// The folder of x:a/b lies in that of x:a, beside its regions, its points of interest and what is being written of them: whatever
+// a dimension is called, its folder is in no file's place.
+TEST(Dimensions, NoFolderIsCalledAsAFileOfAnothers) {
+    const std::pair<const char*, const char*> all[] = {{"a:x", "a/x"},
+                                                       {"a:x/y", "a/x/y"},
+                                                       {"a:x/r.0.0.rgn", "a/x/r.0.0.rgn~"},
+                                                       {"a:x/r.-1.2.rgn/y", "a/x/r.-1.2.rgn~/y"},
+                                                       {"a:x/poi.bin", "a/x/poi.bin~"},
+                                                       {"a:x/raids.bin.12.tmp", "a/x/raids.bin.12.tmp~"},
+                                                       {"a:...", "a/...~"},
+                                                       {"b.c:v1.2/y_z-", "b.c~/v1.2~/y_z-"}};
+    std::vector<std::string> names;
+    std::vector<DimensionRow> rows = with({});
+    for (const auto& [name, folder] : all) names.emplace_back(name), rows.emplace_back(kOwnDimensions[0]).name = name;
+    base::LiveTables tables;
+    base::LiveRows made;
+    std::string err;
+    ASSERT_TRUE(lay_dimensions(std::move(rows), names, made, err)) << err;
+    tables.apply(made.patches());
+    ASSERT_EQ(dimension_count(), 3 + std::size(all));
+    for (u32 i = 0; i < std::size(all); ++i) EXPECT_EQ(kDimensions[3 + i].path, all[i].second) << all[i].first;
+}
+
 // Of two whose threads would be called the same each has its number; one that no folder can be called, and more than there may
 // be, are refused.
 TEST(Dimensions, WhatTheTableRefuses) {
@@ -120,15 +143,13 @@ TEST(Dimensions, WhatTheTableRefuses) {
     };
     for (const char* name : {"a:../../etc", "a:x/../y", "a:", "a:x//y", "a:/x", "a:x/", ".:x", "a:."})
         EXPECT_NE(why(with({name}), {name}).find("there is no folder of that name"), std::string::npos) << name;
-    // (What lies beside the folder of a:x's own, a region's file or one that is being written, and what no system has a name
-    // for.)
-    for (const std::string& name : {std::string("a:x/r.0.0.bin"), std::string("a:x/poi.bin.12.tmp"), "a:" + std::string(201, 'x'),
-                                    "a:" + std::string(1000, '/')})
+    for (const std::string& name :
+         {"a:" + std::string(201, 'x'), "a:" + std::string(1000, '/')})  // (what no system has a name for)
         EXPECT_NE(why(with({name}), {name}).find("there is no folder of that name"), std::string::npos) << name;
     for (const std::string& name : {std::string("a:x.bin"), "a:" + std::string(200, 'x'), std::string("a:x/y.z")})
         EXPECT_EQ(why(with({name}), {name}), "none") << name;
-    // (One that is gone as well: its folder is looked for as soon as its pack is back.)
-    EXPECT_NE(why(with({}), {"a:../x"}).find("cannot be called"), std::string::npos);
+    // (One that is gone may be called anything: a world goes on that knows a name which this server has no folder for.)
+    EXPECT_EQ(why(with({}), {"a:../x"}), "none");
     std::vector<std::string> many;
     for (u32 i = 0; i < kMostDimensions - 3; ++i) many.push_back("a:arena_number_" + std::to_string(i));
     const auto rows_of = [](const std::vector<std::string>& names) {

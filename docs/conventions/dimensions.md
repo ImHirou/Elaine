@@ -816,7 +816,10 @@ is a game's, and a command a plugin adds is added in each.
 
 - Chunks: `chunks/<namespace>/<path>/` of the dimension's name (`chunks/minecraft/the_nether/`), each game's `ChunkStore` its own, as
   the overworld's is (built: `WorldInfo::chunk_dir(dimension)`; a directory is made when its first chunk is written). What else is a dimension's
-  alone lies beside them: `poi.bin`, `raids.bin`, `portals.bin`, `dragon_fight.bin`.
+  alone lies beside them: `poi.bin`, `raids.bin`, `portals.bin`, `dragon_fight.bin`. **The folder of `x:a/b` lies in that of `x:a`**, so a part of
+  a name that has a dot in it has a `~` behind it there (`x:a/r.0.0.rgn` is kept in `chunks/x/a/r.0.0.rgn~/`; `folder_of`, dimensions.cpp): a file that is
+  written into a dimension's folder has a dot in its name and does not end with that - whoever adds one keeps to it. And a folder that is not empty says
+  nothing of its dimension: whether a chunk was ever kept is `world::has_regions`.
 - **A number of a dimension in a file is the world's, not the run's** (`DimensionRow::in_file`, `dimension_in_file`,
   `dimension_from_file`): nought, one, two for the three, and behind them every name that a data pack ever brought into this world, in the
   order they came (`world.json`: `registries`, `minecraft:dimension`, as of any registry whose numbers files have). So another pack more,
