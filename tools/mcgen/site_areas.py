@@ -275,7 +275,43 @@ def unfinished_items(game: dict, placeable: dict[str, bool], components) -> list
 # The areas in progress whose parts no table says: (id, title, summary, groups); groups: [(title or "",
 # [(name, "done" | "part" | "todo", note)])]. Written from docs/status.md and docs/conventions/ - keep them in step.
 # (A Done area has no page: the roadmap says it is done.)
-AREAS: list = []
+AREAS: list = [
+    ("datapacks", "Data packs",
+     "Put a folder or a .zip into the world's datapacks/: what it says takes the place of the game's own, as on a vanilla server. Most of what "
+     "packs hold is read; tags, what an enchantment does and everything a world is made of are still to come. What a pack holds that is not read yet "
+     "is named in the log as the server starts.",
+     [("With every /reload", [
+         ("Folders and .zips, their order, overlays and filters", "done", ""),
+         ("/datapack, /reload and /schedule", "done", ""),
+         ("Functions, on load and with every tick too", "done", ""),
+         ("Loot tables, predicates, item modifiers", "done", ""),
+         ("Recipes", "done", ""),
+         ("Advancements", "part", "One that asks for a tag, a biome or an enchantment of the pack's own is left out yet."),
+         ("Structures for structure blocks and /place", "done", ""),
+         ("Tags", "part", "Those of functions are read. Of blocks, items, mobs and the rest the game's own hold yet."),
+     ]), ("As the server starts", [
+         ("What villagers and the wandering trader sell", "part", "A pack has to say a whole set of trades yet: one that it adds by a tag is not found."),
+         ("Trial spawners", "done", ""),
+         ("What an axe, a hoe and a shovel make of a block", "done", ""),
+         ("What mobs' equipment is enchanted with", "done", ""),
+         ("Animals of other looks and voices", "done", ""),
+         ("What sulfur cubes make of a block", "done", ""),
+         ("Paintings, music discs and goat horns", "done", ""),
+         ("Armor trims, banner and pot patterns", "done", ""),
+         ("Dialogs and chat types", "done", ""),
+         ("Tests for /test", "done", ""),
+         ("Enchantments", "part", "They are there by name, level and cost and can be given by a command, and do nothing yet."),
+         ("Damage types", "todo", "Only the game's own are there."),
+         ("Clocks and timelines", "todo", "Only the game's own are there."),
+     ]), ("The world", [
+         ("Biomes", "todo", "Worlds are made of the game's own."),
+         ("Trees, ores and plants", "todo", "Worlds are made of the game's own."),
+         ("Structures in new land", "todo", "Worlds are made of the game's own."),
+         ("Terrain", "todo", "Worlds are made of the game's own."),
+         ("Dimensions", "todo", "There are the overworld, the nether and the end."),
+         ("The three experimental packs of the game", "todo", "They are listed and cannot be switched on."),
+     ])]),
+]
 
 
 def areas(version: str, vanilla, game: dict) -> dict:
@@ -305,20 +341,31 @@ DONE_AREAS = [
 ]
 # (title, what counts it): the id of an area page (AREAS, or one of the pages areas() makes). How far each is, is never
 # written by hand.
-IN_PROGRESS = []
+IN_PROGRESS = [("Data packs", "datapacks")]
 NEXT = []
 LATER = [
-    "Data packs", "500 players in online mode", "Plugins (WASM)",
+    "500 players in online mode", "Plugins (WASM)",
 ]
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
-    "Data packs": "Functions, loot tables, predicates, item modifiers and structures are read. Recipes, advancements, tags, world generation "
-                  "and the rest are not yet.",
     "500 players in online mode": "Encryption has left the tick threads. A crowd of 500 is still to be measured with it.",
 }
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-27", "Data packs", "Data packs bring advancements of their own: new tabs, toasts and rewards - and all the packs that use one to run a "
+     "function when something happens.", "area.html?a=datapacks"),
+    ("2026-12-27", "Data packs", "Data packs add, change and take away recipes - crafting, smelting, stonecutting, smithing and brewing -, and after a "
+     "/reload they are in the recipe book.", "area.html?a=datapacks"),
+    ("2026-12-27", "Data packs", "Data packs bring animals of other looks and voices, paintings, music discs, goat horns, armor trims, banner patterns "
+     "and dialogs.", "area.html?a=datapacks"),
+    ("2026-12-27", "Data packs", "Data packs say what villagers and the wandering trader sell, what a trial spawner makes and what an axe makes of a "
+     "block.", "area.html?a=datapacks"),
+    ("2026-12-27", "Items", "A stack does what it says of itself, whatever its item is: a stick mines, stabs or keeps off blows, a stone is eaten, "
+     "worn, burnt in a furnace or saves your life. And in adventure mode can_break and can_place_on count.", ""),
+    ("2026-12-27", "Data packs", "A data pack can be taken out of a world again: an item, an animal or a painting that was of it loses that, and "
+     "nothing else is lost. And a /reload is in force in every dimension at one moment.", "area.html?a=datapacks"),
+    ("2026-12-27", "Redstone", "Hoppers and droppers fill a composter from above, and a hopper under it takes the bone meal.", ""),
     ("2026-12-27", "Commands", "Every command of a vanilla server is here. The last of them: /test, which runs a data pack's tests; /debug function, "
      "which writes down what a function did, line by line; and /perf, which says in ten seconds what a slow server is slow at.", ""),
     ("2026-12-26", "Commands", "Vanilla's commands are here but for three: /execute, /function and /return, /data, /loot, /clone, /place, "
