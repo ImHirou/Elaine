@@ -2,7 +2,7 @@
 
 What it takes that everything a data pack of 26.3 may hold works on this server - and that a server without one stays as fast, as small and as quick to start as it is.
 
-**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), and trades (of P7).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
+**What is built of it: the ground (part 3; P0 of part 6), recipes (P2), advancements (P3), what a stack carries by itself (P4), and trades and what is like them (P7).** How that works is said in `docs/conventions/data-packs.md`, which has the last word. Here is why it is so, what was counted and measured for it, and what is
 to come: world generation (part 4) and the other packages (part 6).
 
 How to read it. `item/recipes.cpp:299` is a place in our code as it was on 2026-12-26, below `src/` (`mobs/`, `blocks/`, `entities/`, `items/`, `commands/`, `records/`, `save/`, `login/` and `game.*` are in `src/server/`): the lines have moved, the names hold longer. `packs:`, `engine:`, `loot:`, `land:`,
@@ -542,9 +542,9 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
                                    └── W5 dimensions   W6 attributes   W7 height
 ```
 
-- **P0 is built**, by one author alone, for it touches everything a little: each package finds a row for its reader, its part of the library, its registries and the oracle's frame. P2, P3, P4 and most of P7 are built on it.
+- **P0 is built**, by one author alone, for it touches everything a little: each package finds a row for its reader, its part of the library, its registries and the oracle's frame. P2, P3, P4 and P7 are built on it.
 - **P1 and W0 come next, beside each other,** then all in the third row, in any order. W5 to W7 when W0 and W4 stand; what those three change has to be read together.
-- What is left by its worth, in packs that are whole behind it: W1 with W2, P5, P6, W3, W4, the rest of P7.
+- What is left by its worth, in packs that are whole behind it: W1 with W2, P5, P6, W3, W4.
 
 **Seams** (`src/server/packs/read/` has a file a kind, owned by one package):
 
@@ -647,8 +647,8 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
   `world.entity.variant.*`, `PaintingVariant`, `JukeboxSong`, `Instrument`, `TrimPattern`, `BannerPattern`. *Compared by.* The pack `once`: `registry_data` entry by entry
   (6.4), what is spawned in each biome, a painting put up, a disc played.
 
-**P7 Trades and what is like them** · risk low
-- Built: `villager_trade` and `trade_set` (`docs/conventions/trading.md`). Left: `trial_spawner`, `enchantment_provider`, `block_transformer`. *Owns.*
+**P7 Trades and what is like them** · built (`docs/conventions/trading.md`; `docs/conventions/data-packs.md`, "What is read")
+- `villager_trade`, `trade_set`, `trial_spawner`, `enchantment_provider`, `block_transformer`. *Owns.*
   `items/trades.*`, `blocks/trial_config.*`, `items/transformers.*`. `trade_rebalance` works then but for its feature flag. *Compared by.* The oracle, and the pack
   `once`: a farmer who sells what the pack says, a trial spawner of the pack's, a hoe of its own transformer.
 
