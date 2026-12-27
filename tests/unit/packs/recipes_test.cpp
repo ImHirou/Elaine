@@ -1049,16 +1049,29 @@ TEST_F(PackRecipes, TheOrderIsTheFiles) {
 }
 
 TEST_F(PackRecipes, AsManyAsNameOneItem) {
-    // A grid is held against all that name its rarest item: of those there are 2048 at the most.
-    Strings all;
-    for (u32 i = 0; i <= 2048; ++i)
-        all.push_back(recipe("r" + std::to_string(10000 + i), "crafting_shapeless",
-                             R"("ingredients":["dirt",["dirt","sand"]],"result":"stick")"));
-    put("a", all);
+    // A grid is held against all that name its rarest item: of those there are 2048 at the most. (No grid of the jar's asks for a
+    // sword.) One that is refused is no reason to take the next.
+    const auto many = [](const std::string& item, const std::string& other) {
+        Strings all;
+        for (u32 i = 0; i <= 2050; ++i)
+            all.push_back(recipe("r" + std::to_string(10000 + i), "crafting_shapeless",
+                                 "\"ingredients\":[\"" + item + "\",[\"" + item + "\",\"" + other + "\"]],\"result\":\"stick\""));
+        return all;
+    };
+    put("a", many("diamond_sword", "iron_sword"));
     const std::shared_ptr<const Recipes> made = read({"a"});
-    ASSERT_EQ(wrong.size(), 1u);
-    EXPECT_EQ(wrong[0].id, "x:r12048");
-    EXPECT_NE(wrong[0].what.find("More recipes name minecraft:dirt"), std::string::npos) << wrong[0].what;
+    ASSERT_EQ(wrong.size(), 3u);
+    for (u32 i = 0; i < 3; ++i) {
+        EXPECT_EQ(wrong[i].id, "x:r" + std::to_string(12048 + i));
+        EXPECT_NE(wrong[i].what.find("More recipes name minecraft:diamond_sword"), std::string::npos) << wrong[i].what;
+    }
+    // What the jar has is counted with them and refused for none of them: sandstone and TNT stand behind them all.
+    put("a", many("sand", "red_sand"));
+    const std::shared_ptr<const Recipes> beside = read({"a"});
+    ASSERT_GT(wrong.size(), 3u);
+    for (const auto& w : wrong) EXPECT_TRUE(w.id.starts_with("x:r")) << w.id;
+    for (const char* own : {"minecraft:sandstone", "minecraft:tnt"})
+        EXPECT_NE(item::recipe_names(*beside).find(*beside, own), item::kNoRecipe) << own;
 
     // What that costs is told: a grid of the jar's is nowhere near what is paid for (Menu::looked).
     const u64 before = item::recipe_steps;
@@ -1069,7 +1082,7 @@ TEST_F(PackRecipes, AsManyAsNameOneItem) {
     item::use_recipes(made.get());
     const u64 then = item::recipe_steps;
     ItemStack full[9];
-    for (ItemStack& s : full) s = one(it::kDirt);
+    for (ItemStack& s : full) s = one(it::kIronSword);
     EXPECT_TRUE(item::craft(full, 3, 3).empty());
     EXPECT_GE(item::recipe_steps - then, 2048u);
     part = made;
@@ -1110,17 +1123,32 @@ TEST_F(PackRecipes, ABookInSeveralPackets) {
 }
 
 TEST_F(PackRecipes, WhatIsCutIsNoMoreThanAPacketHolds) {
+    // (30 KB each, which stand twice in the display of one: that takes 64. Of the packet's megabyte that is thirty-four of them.)
     std::string list = "[";
-    for (u32 i = 0; i < 30000; ++i) list += i ? ",\"diamond_sword\"" : "\"diamond_sword\"";
+    for (u32 i = 0; i < 15000; ++i) list += i ? ",\"diamond_sword\"" : "\"diamond_sword\"";
     list += "]";
     Strings all;
-    for (u32 i = 0; i < 20; ++i)
+    for (u32 i = 0; i < 40; ++i)
         all.push_back(recipe("c" + std::to_string(10 + i), "stonecutting", R"("ingredient":)" + list + R"(,"result":"stick")"));
     put("a", all);
     part = read({"a"});
     ASSERT_TRUE(part);
     ASSERT_FALSE(wrong.empty());
-    EXPECT_NE(wrong[0].what.find("There are more stonecutting recipes than a client can be told of"), std::string::npos)
-        << wrong[0].what;
+    EXPECT_LT(wrong.size(), 10u);
+    for (const auto& w : wrong) {  // the last of them, and none of the jar's that stand behind
+        EXPECT_TRUE(w.id.starts_with("x:c4")) << w.id;
+        EXPECT_NE(w.what.find("There are more stonecutting recipes than a client can be told of"), std::string::npos) << w.what;
+    }
     EXPECT_LE(part->told.size(), (1u << 20) + (1u << 16));
+    // One that is refused for another reason takes nothing of that: of an ingredient that is too long for its display.
+    all.clear();
+    std::string longer = list;
+    longer.pop_back();
+    longer += "," + list.substr(1);
+    for (u32 i = 0; i < 20; ++i)
+        all.push_back(recipe("c" + std::to_string(10 + i), "stonecutting", R"("ingredient":)" + longer + R"(,"result":"stick")"));
+    put("a", all);
+    read({"a"});
+    ASSERT_EQ(wrong.size(), 20u);
+    for (const auto& w : wrong) EXPECT_NE(w.what.find("It has more to show"), std::string::npos) << w.what;
 }

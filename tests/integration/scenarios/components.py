@@ -214,13 +214,16 @@ def components_what_burns_and_what_does_not(srv: Server):
     assert lies() == sorted([I["kDiamond"], I["kNetheriteScrap"], I["kEmerald"]]), lies()
     run_command(a, f"setblock {x} {y} {z} air")
     run_command(a, "kill @e[type=item]")
-    # Each kind of damage by itself: what resists lava and burning lies in lava, what resists lava alone does not for long.
+    # Each kind of damage by itself. Lava leaves what resists it alone, and nothing burns away while it lies in it (Entity.baseTick:
+    # "remainingFireTicks % 20 == 0 && !isInLava()") - but it has caught fire, and out of the lava only what resists that as well is left.
     drop_into(("coal", 'damage_resistant:{types:["lava","on_fire"]}'), ("dirt", 'damage_resistant:{types:"lava"}'))
     settle(a)
     run_command(a, f"setblock {x} {y} {z} lava")
+    settle(a, ticks=60)
+    assert lies() == sorted([I["kCoal"], I["kDirt"]]), lies()
+    run_command(a, f"fill {x - 8} {y} {z - 8} {x + 8} {y + 2} {z + 8} air replace lava")
     settle(a, ticks=140)
     assert lies() == [I["kCoal"]], lies()
-    run_command(a, f"setblock {x} {y} {z} air")
     run_command(a, "kill @e[type=item]")
     drop_into(("stick", 'damage_resistant:{types:"#minecraft:is_explosion"}'), ("stone", ""))
     settle(a)
@@ -347,18 +350,19 @@ def components_a_stick_reaches_far(srv: Server):
     assert hit(0, 10.0) and not hit(1, 10.0)
     assert hit(0, 1.5) and hit(1, 1.5) and not hit(2, 1.5) and hit(2, 10.0)
     assert hit(3, 8.0, True) and not hit(4, 8.0, True)
-    run_command(a, "gamemode creative Bob")
+    a.send("chat_command", mc.mc_str("gamemode creative Bob"))
+    hears(4, a, b)
     assert not hit(0, 10.0) and hit(0, 7.0)
 
 
 @test(gamemode="survival")
 def components_a_stick_stabs(srv: Server):
     """`piercing_weapon` of a stack's own. A stick that says so stabs, two pigs at once, and is heard as it says by the others, with the sound of a
-    hit for everybody; one that throws nobody back leaves the pig where it was. It does not hit as a hand does, and a spear that is no
-    such weapon does."""
-    a, b, ida, idb, pig = fight_start(srv, "stick[piercing_weapon={sound:{sound_id:'my:swish'},hit_sound:'entity.pig.ambient'}]",
-                                      "stick[piercing_weapon={deals_knockback:false}]", "iron_spear[!piercing_weapon,!minimum_attack_charge,!attack_range]")
-    behind = _mob(a, "kPig", "summon pig {} {} {} {{NoAI:1b,Tags:[side]}}".format(SPAWN[0] + 2, SPAWN[1], SPAWN[2] + 2.3)).id
+    hit for everybody; one that throws nobody back - with a kind of damage that does not throw by itself, a spear's - leaves the pig where
+    it was. It does not hit as a hand does, and a spear that is no such weapon does."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[piercing_weapon={sound:{sound_id:'my:swish'},hit_sound:'item.shield.block'}]",
+                                      "stick[piercing_weapon={deals_knockback:false},damage_type=spear]", "iron_spear[!piercing_weapon,!minimum_attack_charge,!attack_range]")
+    behind = _mob(a, "kPig", "summon pig {} {} {} {{NoAI:1b,Tags:[side]}}".format(SPAWN[0] + 2, SPAWN[1], SPAWN[2] + 2.9)).id     # (clear of the other, or they push each other)
 
     def stab(slot: int) -> list:
         again(srv, a, b, slot)
@@ -369,9 +373,9 @@ def components_a_stick_stabs(srv: Server):
     b.send("move_player_rot", struct.pack(">ffB", 0.0, 25.0, 1))
     heard = (len(a.sounds), len(b.sounds))
     assert stab(0) == sorted((pig, behind)), a.damage_events
-    PIG = mc.SOUND["kEntityPigAmbient"]
-    assert [s[0] for s in a.sounds[heard[0]:] if s[1] == 7] == [PIG, "my:swish"], a.sounds[heard[0]:]
-    assert [s[0] for s in b.sounds[heard[1]:] if s[1] == 7] == [PIG], b.sounds[heard[1]:]
+    HIT = mc.SOUND["kItemShieldBlock"]
+    assert [s[0] for s in a.sounds[heard[0]:] if s[1] == 7] == [HIT, "my:swish"], a.sounds[heard[0]:]
+    assert [s[0] for s in b.sounds[heard[1]:] if s[1] == 7] == [HIT], b.sounds[heard[1]:]
     again(srv, a, b, 0)
     mark = len(a.damage_events)
     strike(srv, a, b, pig)
@@ -393,14 +397,15 @@ def components_a_stick_is_held_out(srv: Server):
     FLAGS, BYTE = mc.DATA["kLivingEntityFlags"], mc.SERIALIZER["kByte"]
 
     def comes_on(slot: int) -> tuple:
-        """He raises it, and comes half a block nearer in one tick - ten blocks a second: is it up, and what the pig lost."""
+        """He raises it, and comes half a block nearer in one tick - ten blocks a second, nine and a third of them along his look at the pig: is it
+        up, and what the pig lost."""
         again(srv, a, b, slot)
         srv.console("tp @e[type=pig] {} {} {}".format(at[0], at[1], at[2] + 3.0))
-        b.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, 0.0))
+        b.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, -60.0))     # (looking away: it asks for no speed, and would prick the pig as he stands)
         collect(b)
         settle(a, b, ticks=20)
         up, was = a.entities[idb].data[FLAGS], a.entities[pig].data[D_HEALTH][1]
-        b.send("move_player_pos_rot", struct.pack(">dddffB", at[0], at[1], at[2] + 0.5, 0.0, 0.0, 1))
+        b.send("move_player_pos_rot", struct.pack(">dddffB", at[0], at[1], at[2] + 0.5, 0.0, 21.3, 1))
         settle(a, b, ticks=2)
         b.send("client_tick_end")
         settle(a, b, ticks=4)
@@ -411,7 +416,8 @@ def components_a_stick_is_held_out(srv: Server):
         b.send("client_tick_end")
         return up == (BYTE, 1), lost
     heard = len(a.sounds)
-    assert comes_on(0) == (True, 1.0 + 30.0), a.damage_events[-1:]
+    first = comes_on(0)
+    assert first == (True, 1.0 + 27.0), (first, a.damage_events)
     assert "my:hum" in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
     assert comes_on(1) == (True, 0.0)
     assert comes_on(2) == (False, 0.0)
@@ -502,4 +508,4 @@ def components_a_stick_is_mended(srv: Server):
     assert mended(stick, "dirt") == 15 and mended(stick, "iron_ingot") is None
     assert mended("iron_sword[damage=249]", "iron_ingot") == 249 - 3 * 62
     assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "iron_ingot") is None
-    assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "podzol") == 249 - 3 * 62
+    assert mended("iron_sword[damage=249,repairable={items:'#dirt'}]", "coarse_dirt") == 249 - 3 * 62

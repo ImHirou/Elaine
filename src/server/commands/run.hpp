@@ -161,6 +161,7 @@ struct Game::Run {
 
     // CommandSourceStack.handleError: of one of several that a line has forked into nobody is told but who follows the run.
     void wrong(const cmd::Source& source, const text::Text& why, bool forked) {
+        if (UNLIKELY(put_off)) return;
         if (traced()) queue.tracer()->on_error(why.plain());
         if (!forked) g.command_failure(source, why);
     }
@@ -180,6 +181,22 @@ struct Game::Run {
     bool last = false;   // the server stops, and this game does what it still has to (Game::run_last_lines)
     std::string broken;  // broke()
     Fault fault;         // what is wrong with the command that was run last, for say_wrong
+    // The line that somebody types (Game::Packs::run_typed), for as long as nothing of it is done: where it looks for somebody by
+    // their name in the dimensions, and they are online and in none, all of it is put off (Packs::waits_for). Null: something is
+    // done, or nobody has typed it.
+    struct Typed {
+        const cmd::Source* source;
+        std::string_view line;
+        u64 since_ms;  // when it was typed
+        usize place;   // among those that wait, where it waits again
+    };
+    const Typed* typed = nullptr;
+    bool put_off = false;  // it is: nothing more of it is run, nothing is said, and nobody is told what it came to
+    // (What this game does for another's run in the middle of its own is no part of its line.)
+    bool undone() const { return UNLIKELY(typed != nullptr) && begun == nullptr; }
+    void something_is_done() {
+        if (begun == nullptr) typed = nullptr;
+    }
     // This game does something for another one's run: what is begun meanwhile goes there. Null: it does not.
     std::vector<Begun>* begun = nullptr;
     struct ForAnother {
@@ -242,6 +259,7 @@ struct Game::Run {
     // EntityArgument.getOptionalEntities, for each of `who`: one's behind the other's, in the order each names them. No more than
     // `most` (and then not all).
     void whom(const cmd::Selector& sel, std::span<const Runner> who, usize most, std::vector<Whom>& out);
+    void whom_anywhere(const cmd::Selector& sel, std::span<const Runner> who, usize most, std::vector<Whom>& out);
     void selves(std::span<const Runner> who, std::vector<Whom>& out);
     usize lot_of(const cmd::Selector& sel, std::span<const Runner> who, u32 first, bool whole, usize most,
                  std::vector<Whom>& out);

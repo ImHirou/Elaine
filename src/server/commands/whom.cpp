@@ -16,6 +16,7 @@
 #include "server/commands/around.hpp"
 #include "server/commands/run.hpp"
 #include "server/dimensions.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -299,6 +300,10 @@ usize Game::Run::lot_of(const cmd::Selector& sel, std::span<const Runner> who, u
 void Game::Run::whom(const cmd::Selector& sel, std::span<const Runner> who, usize most, std::vector<Whom>& out) {
     out.clear();
     if (LIKELY(plainly_self(sel))) return selves(who, out);
+    whom_anywhere(sel, who, most, out);
+    if (undone() && out.empty() && !enough(g, last)) Packs::waits_for(g, sel);
+}
+void Game::Run::whom_anywhere(const cmd::Selector& sel, std::span<const Runner> who, usize most, std::vector<Whom>& out) {
     if (who.size() > 1 && same_for_all(sel)) {
         std::vector<Whom> all;
         lot_of(sel, who.first(1), 0, true, ~usize{0}, all);
@@ -369,6 +374,8 @@ void Game::Run::anybody(const cmd::Selector& sel, std::span<const Runner> who) {
         if (!ask.of.empty()) g.have(d, &anybody_there, ask);
     }
     if (one_for_all) std::fill(answers_.begin(), answers_.end(), Answer{answers_[0]});
+    if (undone() && !enough(g, last) && std::find(answers_.begin(), answers_.end(), Answer::kYes) == answers_.end())
+        Packs::waits_for(g, sel);
 }
 
 // ---------------------------------------------------------------------------- whose scores
