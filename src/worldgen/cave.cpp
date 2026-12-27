@@ -245,7 +245,7 @@ bool Decorator::place_vegetation_patch(const ft::Patch& patch, FeatureRandom& ra
     const i32 x_radius = java_add(sample(ft::kInts[patch.xz_radius], random), 1);
     const i32 z_radius = java_add(sample(ft::kInts[patch.xz_radius], random), 1);
     if (x_radius < 0 || z_radius < 0) return false;
-    if (x_radius > 512 || z_radius > 512 || !region.pay(i64{2 * x_radius + 1} * (2 * z_radius + 1) * 4))
+    if (x_radius > 512 || z_radius > 512 || !region.pay(i64{2 * x_radius + 1} * (2 * z_radius + 1) * 24))
         return region.stop(), false;
     const i32 inwards = patch.ceiling ? 1 : -1;  // CaveSurface.getDirection: up to a ceiling, down to a floor
     const u32 sturdy = ft::kSetSturdy[patch.ceiling ? world::kDown : world::kUp];
@@ -275,7 +275,7 @@ bool Decorator::place_vegetation_patch(const ft::Patch& patch, FeatureRandom& ra
             const Pos ground = below;
             // placeGround
             bool placed = true;
-            for (i32 i = 0; i < depth && region.pay(1); ++i) {
+            for (i32 i = 0; i < depth && region.pay(4); ++i) {
                 const u16 to_place = state_of(ft::kProviders[patch.ground_state], random, below);
                 const u16 there = region.block(below.x, below.y, below.z);
                 if (world::block_of(to_place) == world::block_of(there)) continue;
@@ -289,8 +289,8 @@ bool Decorator::place_vegetation_patch(const ft::Patch& patch, FeatureRandom& ra
             if (placed) surface.add(ground.x, ground.y, ground.z);
         }
     }
-    // (A list of its own: what a patch's vegetation is made of may use the thread's other lists.)
-    std::vector<Pos>& list = work_.patch_spots;
+    // (Taken out of the thread's work for the walk: what grows on a patch may be a patch, which begins that list anew.)
+    std::vector<Pos> list = std::move(work_.patch_spots);
     list.clear();
     if (patch.waterlogged) {
         // WaterloggedVegetationPatchFeature: water where the ground has walls on every side and below.
@@ -327,7 +327,9 @@ bool Decorator::place_vegetation_patch(const ft::Patch& patch, FeatureRandom& ra
             place(patch.vegetation, random, {p.x, p.y - inwards, p.z}, nullptr);
         }
     }
-    return !spots.empty();
+    const bool any = !spots.empty();
+    work_.patch_spots = std::move(list);
+    return any;
 }
 
 // ------------------------------------------------------------------------------ RootSystemFeature
@@ -340,7 +342,7 @@ bool Decorator::place_root_system(const ft::RootSystem& roots, FeatureRandom& ra
     bool planted = false;
     for (i32 y = 0; y < roots.root_column_max_height; ++y) {
         ++working.y;
-        if (!region.pay(1)) return true;
+        if (!region.pay(16 + roots.required_vertical_space_for_tree)) return true;
         if (region.height(hm::kWorldSurface, working.x, working.z) < working.y) return true;
         bool space = test(region, ft::kPredicates[roots.allowed_tree_position], working);
         // spaceForTree
@@ -362,7 +364,7 @@ bool Decorator::place_root_system(const ft::RootSystem& roots, FeatureRandom& ra
         if (in_state_set(ft::kSetHoldsLava, below) || !in_state_set(ft::kSetSolid, below)) return true;
         if (!place(roots.tree, random, working, nullptr)) continue;
         // placeDirt: rooted dirt strewn about the column, a layer at a time.
-        if (!region.pay(i64{y} * roots.root_placement_attempts)) return true;
+        if (!region.pay(i64{y} * roots.root_placement_attempts * 8)) return true;
         for (i32 at = origin.y; at < origin.y + y; ++at)
             for (i32 i = 0; i < roots.root_placement_attempts; ++i) {
                 const i32 x0 = random.next_int(roots.root_radius);
@@ -378,6 +380,7 @@ bool Decorator::place_root_system(const ft::RootSystem& roots, FeatureRandom& ra
     }
     if (!planted) return true;
     // placeRoots: what hangs from the ceiling around.
+    if (!region.pay(roots.hanging_root_placement_attempts * 8)) return true;
     for (i32 i = 0; i < roots.hanging_root_placement_attempts; ++i) {
         const i32 x0 = random.next_int(roots.hanging_root_radius);
         const i32 x1 = random.next_int(roots.hanging_root_radius);
@@ -455,6 +458,7 @@ bool Decorator::place_speleothem(const ft::Speleothem& s, FeatureRandom& random,
     else
         return false;
     // createPatchOfBaseBlocks: base blocks where it is rooted, and a few more round that.
+    region.charge(100);
     const Pos root = moved(origin, world::opposite(tip));
     drip.place_base_if_possible(root);
     for (const u32 direction : kHorizontal) {
@@ -484,7 +488,7 @@ bool Decorator::place_speleothem_cluster(const ft::SpeleothemCluster& c, Feature
     const float density = sample(ft::kFloats[c.density], random);
     const i32 x_radius = sample(ft::kInts[c.radius], random);
     const i32 z_radius = sample(ft::kInts[c.radius], random);
-    if (!region.pay((2 * x_radius + 1) * (2 * z_radius + 1))) return false;
+    if (!region.pay((2 * x_radius + 1) * (2 * z_radius + 1) * (16 + c.floor_to_ceiling_search_range))) return false;
     const auto at = [&](i32 x, i32 y, i32 z) { return region.block(x, y, z); };
     // getSpeleothemHeight: none at all, or about half the room - less, further from the middle.
     const auto height_of = [&](i32 dx, i32 dz, i32 max_height) {
@@ -518,7 +522,7 @@ bool Decorator::place_speleothem_cluster(const ft::SpeleothemCluster& c, Feature
                                         [](u16 state) { return !is_empty_or_water(state); });
             if (!column.found || (!column.has_ceiling && !column.has_floor)) continue;
             // (`ceiling` and `floor` are where the search ended, whether something was there or not.)
-            if (!region.pay(column.ceiling - column.floor)) return true;
+            if (!region.pay(2 * (column.ceiling - column.floor))) return true;
             const bool has_ceiling = column.has_ceiling;
             const i32 ceiling = column.ceiling;
             const bool want_pool = random.next_float() < wetness;
@@ -668,7 +672,7 @@ struct LargeDripstone {
                 if (current > static_cast<float>(radius)) continue;
                 i32 height = height_at(current);
                 if (height <= 0) continue;
-                if (!region.pay(std::min(height, region.world_height()))) return;
+                if (!region.pay(4 * std::min(height, region.world_height()))) return;
                 if (static_cast<double>(random.next_float()) < 0.2)
                     height = static_cast<i32>(static_cast<float>(height) * random_between(random, 0.8f, 1.0f));
                 Pos p{root.x + dx, root.y, root.z + dz};
@@ -694,6 +698,7 @@ struct LargeDripstone {
 bool Decorator::place_large_dripstone(const ft::LargeDripstone& d, FeatureRandom& random, Pos origin) {
     Region& region = region_;
     if (!is_empty_or_water(region.block(origin.x, origin.y, origin.z))) return false;
+    region.charge(100 + 2 * d.floor_to_ceiling_search_range);
     const Column column = scan_column(region, origin, d.floor_to_ceiling_search_range, is_empty_or_water, [&](u16 state) {
         return is_block(state, blk::kDripstoneBlock) || in_state_set(d.replaceable, state) ||
                is_block(state, blk::kLava);  // isBaseOrLava
@@ -802,17 +807,19 @@ bool Decorator::place_geode(const ft::Geode& g, FeatureRandom& random, Pos origi
     // enough to be of the geode at all.
     // (The two ends of the box may be any ints. The jar's have it 33 wide.)
     constexpr i32 kMostAcross = 256;
-    const i64 wide = i64{g.max_gen_offset} - g.min_gen_offset + 1;
-    if (wide <= 0) return true;
-    if (wide > kMostAcross || g.min_gen_offset < -4096 || g.max_gen_offset > 4096 || !region.pay(wide * wide * wide))
+    // (BlockPos.betweenClosed: from the lesser of two to the greater, whichever is said to be the least.)
+    const i32 min_offset = std::min(g.min_gen_offset, g.max_gen_offset),
+              max_offset = std::max(g.min_gen_offset, g.max_gen_offset);
+    const i64 wide = i64{max_offset} - min_offset + 1;
+    if (wide > kMostAcross || min_offset < -4096 || max_offset > 4096 || !region.pay(wide * wide * wide * 12))
         return region.stop(), false;
     const i32 across = static_cast<i32>(wide);
     alignas(32) double along_x[kMostAcross], along_y[kMostAcross], along_z[kMostAcross], shells[kMostAcross];
     alignas(32) float noises[kMostAcross];
     std::fill_n(noises, (across + 3) & ~3, 0.0f);
-    for (i32 i = 0; i < ((across + 3) & ~3); ++i) along_x[i] = static_cast<double>(origin.x + g.min_gen_offset + i);
-    for (i32 z = origin.z + g.min_gen_offset; z <= origin.z + g.max_gen_offset; ++z)
-        for (i32 y = origin.y + g.min_gen_offset; y <= origin.y + g.max_gen_offset; ++y) {
+    for (i32 i = 0; i < ((across + 3) & ~3); ++i) along_x[i] = static_cast<double>(origin.x + min_offset + i);
+    for (i32 z = origin.z + min_offset; z <= origin.z + max_offset; ++z)
+        for (i32 y = origin.y + min_offset; y <= origin.y + max_offset; ++y) {
             std::fill_n(along_y, across, static_cast<double>(y));
             std::fill_n(along_z, across, static_cast<double>(z));
             noise.get_points(noises, along_x, along_y, along_z, static_cast<u32>(across));
@@ -836,7 +843,7 @@ bool Decorator::place_geode(const ft::Geode& g, FeatureRandom& random, Pos origi
             for (i32 at = 0; at < across; ++at) {
                 const double shell = shells[at];
                 if (shell < outer_crust) continue;
-                const Pos p{origin.x + g.min_gen_offset + at, y, z};
+                const Pos p{origin.x + min_offset + at, y, z};
                 const double noise_offset = static_cast<double>(noises[at]) * g.noise_multiplier;
                 if (shell >= inner_air) {
                     safe_set(p, state_of(ft::kProviders[g.filling], random, p));
@@ -1190,7 +1197,7 @@ bool Decorator::place_sculk_patch(const ft::SculkPatch& patch, FeatureRandom& ra
         const bool spread_veins = round < patch.spread_rounds;
         for (i32 i = 0; i < patch.spread_attempts; ++i) {
             // SculkSpreader.updateCursors: every cursor has its turn, and one that is spent is gone.
-            if (!region.pay(static_cast<i64>(cursors.size()) * 64)) return true;
+            if (!region.pay(static_cast<i64>(cursors.size()) * 512)) return true;
             usize kept = 0;
             for (usize c = 0; c < cursors.size(); ++c) {
                 FeatureWork::SculkCursor cursor = cursors[c];
@@ -1236,6 +1243,7 @@ bool Decorator::place_monster_room(FeatureRandom& random, Pos origin) {
     const i32 zr = random.next_int(2) + 2;
     const i32 min_z = -zr - 1, max_z = zr + 1;
     i32 holes = 0;
+    if (!region.pay((max_x - min_x + 1) * (max_z - min_z + 1) * 6 * 2)) return false;
     for (i32 dx = min_x; dx <= max_x; ++dx)
         for (i32 dy = -1; dy <= 4; ++dy)
             for (i32 dz = min_z; dz <= max_z; ++dz) {
