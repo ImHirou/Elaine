@@ -97,8 +97,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         yyjson_arr_iter structures;
         if (yyjson_arr_iter_init(yyjson_obj_get(gen, "structures"), &structures)) {
             while (ok && (structure = yyjson_arr_iter_next(&structures))) {
-                std::string_view name = yyjson_is_str(structure) ? yyjson_get_str(structure) : "";
-                if (name.starts_with("minecraft:")) name.remove_prefix(10);
+                const std::string_view name = yyjson_is_str(structure) ? yyjson_get_str(structure) : "";
                 const u32 id = worldgen::find_structure(name);
                 if (id == ~0u || !(worldgen::ported_structures() >> id & 1)) {
                     err = path + ": the world has the structure " + std::string(name) + ", which this server does not make";
@@ -342,7 +341,7 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         yyjson_mut_val* structures = yyjson_mut_obj_add_arr(doc, gen, "structures");
         for (u32 i = 0; i < worldgen::structure_count(); ++i)
             if (info.structures >> i & 1)
-                yyjson_mut_arr_add_strcpy(doc, structures, ("minecraft:" + std::string(worldgen::structure_name(i))).c_str());
+                yyjson_mut_arr_add_strcpy(doc, structures, std::string(worldgen::structure_name(i)).c_str());
     }
     if (info.flat) {
         yyjson_mut_val* layers = yyjson_mut_obj_add_arr(doc, gen, "layers");

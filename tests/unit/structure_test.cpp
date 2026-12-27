@@ -24,6 +24,7 @@
 #include "worldgen/density.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/java_hash.hpp"
+#include "worldgen/names.hpp"
 #include "worldgen/pieces.hpp"
 #include "worldgen/starts.hpp"
 #include "worldgen/structure.hpp"
@@ -293,7 +294,7 @@ TEST(Structure, SetsHaveTheChunksVanillasHave) {
         for (u32 set = 0; set < st::kSetCount; ++set)
             if (placements.possible(set)) sets.push_back(set);
         ASSERT_EQ(sets.size(), w.sets.size());
-        for (u32 i = 0; i < sets.size(); ++i) ASSERT_EQ(st::kSets[sets[i]].name, w.sets[i]);
+        for (u32 i = 0; i < sets.size(); ++i) ASSERT_TRUE(is_named(st::kSets[sets[i]].name, w.sets[i])) << w.sets[i];
         u32 found = 0;
         for (const Golden::Region& r : w.regions)
             for (u32 i = 0; i < sets.size(); ++i) {
@@ -1011,7 +1012,7 @@ TEST(WorldgenLocate, TheNearestStartIsTheOneAVanillaServerNames) {
         SCOPED_TRACE(std::string(c.asked) + " from " + std::to_string(c.x) + ", " + std::to_string(c.z));
         ASSERT_EQ(search.found, !c.found.empty());
         if (!search.found) continue;
-        EXPECT_EQ(structure_name(search.structure), c.found);
+        EXPECT_TRUE(is_named(structure_name(search.structure), c.found)) << structure_name(search.structure);
         EXPECT_EQ(search.at[0], c.at_x);
         EXPECT_EQ(search.at[1], 0);
         EXPECT_EQ(search.at[2], c.at_z);

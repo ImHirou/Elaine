@@ -393,8 +393,7 @@ Templates::Ptr Templates::load(std::string_view id, const Packs* packs) {
         if (has == Packs::Has::kOne) return read(id, bytes, "the data pack " + pack);
         if (has == Packs::Has::kBlocked) return nullptr;
     }
-    if (!id.starts_with("minecraft:")) return nullptr;
-    const u32 own = worldgen::find_template(id.substr(10));
+    const u32 own = worldgen::find_template(id);
     if (own == ~0u) return nullptr;
     auto made = std::make_shared<LooseTemplate>();
     worldgen::take_template(own, *made);
@@ -415,8 +414,7 @@ bool Templates::exists(std::string_view id) {
     if (!dir_.empty() && file_of(dir_, id, path, why) && std::filesystem::is_regular_file(path, ec)) return true;
     if (packs && packs->length(id) > 0) return true;
     if (packs && packs->took_away(id)) return false;
-    if (!id.starts_with("minecraft:")) return false;
-    const u32 own = worldgen::find_template(id.substr(10));
+    const u32 own = worldgen::find_template(id);
     return own != ~0u && worldgen::has_template(own);
 }
 
@@ -558,7 +556,7 @@ std::vector<std::string> Templates::list() {
     }
     if (packs) packs->each([&](std::string_view id) { add(std::string(id)); });
     for (u32 i = 0; i < worldgen::template_count(); ++i) {
-        std::string id = "minecraft:" + std::string(worldgen::template_name(i));
+        std::string id(worldgen::template_name(i));
         if (worldgen::has_template(i) && !(packs && packs->took_away(id))) add(std::move(id));
     }
     return out;

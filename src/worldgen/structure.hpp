@@ -31,13 +31,13 @@ struct ChunkAt {
     bool operator==(const ChunkAt&) const = default;
 };
 
-// The structures there are, by their place in vanilla's registry (the generated tables): 52, those
-// of the other dimensions among them. A set of them is a bit each.
+// The structures there are, by their place in the registry (the generated tables): vanilla's 52, those
+// of the other dimensions among them. A set of them is a bit each. (Of names: worldgen/names.hpp.)
 u32 structure_count();
-std::string_view structure_name(u32 structure);  // "buried_treasure"
+std::string_view structure_name(u32 structure);  // "minecraft:buried_treasure"
 u32 find_structure(std::string_view name);       // ~0u: there is none of that name
 // The tags of the structures (data/minecraft/tags/worldgen/structure), by their place among them in
-// the order of their names: "village".
+// the order of their names: "minecraft:village".
 u32 structure_tag_count();
 std::string_view structure_tag_name(u32 tag);
 // The structures of the tag of that name, in the tag's order. False: there is no such tag.

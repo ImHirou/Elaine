@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
 
     // WORLDGEN_PRESET=nether|end: that dimension's generator (the overworld's without it).
     u32 preset = settings::preset::kOverworld;
-    if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == settings::preset::kCount) {
+    if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == ~0u) {
         std::fprintf(stderr, "WORLDGEN_PRESET=%s: no such preset\n", name);
         return 2;
     }

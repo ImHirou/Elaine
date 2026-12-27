@@ -72,9 +72,10 @@ std::shared_ptr<const Templates> read_templates(const Resources& all) {
     std::ranges::sort(made->all, {}, &Templates::One::id);
     if (all.has_own())  // (what a filter has taken away of the jar's, and no pack has another of)
         for (u32 i = 0; i < worldgen::template_count() && !all.may().over(); ++i) {
-            const std::string path = std::string(kFolder) + "/" + std::string(worldgen::template_name(i)) + std::string(kEnding);
-            if (worldgen::has_template(i) && all.stack("minecraft", path).empty())
-                made->gone.push_back("minecraft:" + std::string(worldgen::template_name(i)));
+            const std::string id(worldgen::template_name(i));
+            const usize colon = id.find(':');
+            const std::string path = std::string(kFolder) + "/" + id.substr(colon + 1) + std::string(kEnding);
+            if (worldgen::has_template(i) && all.stack(id.substr(0, colon), path).empty()) made->gone.push_back(id);
         }
     std::ranges::sort(made->gone);
     if (made->all.empty() && made->gone.empty()) return nullptr;

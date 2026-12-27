@@ -585,7 +585,7 @@ void spawn_origin(Sampler& sampler, i32& x, i32& z) {
     const auto fitness = [&](i32 block_x, i32 block_z) {
         const i32 qx = (block_x >> 2) << 2, qz = (block_z >> 2) << 2;
         i64 least = std::numeric_limits<i64>::max();
-        const wg::SpawnParameter* p = wg::kSpawnParameters;
+        const wg::SpawnParameter* p = wg::kSpawnParameters.data();
         for (const u8 count : wg::kSpawnPoints) {
             i64 of_point = 0;
             for (u32 i = 0; i < count; ++i, ++p) {

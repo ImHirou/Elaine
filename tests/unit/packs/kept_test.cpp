@@ -505,7 +505,7 @@ TEST(Registries, StructuresAndBiomesAreNumberedAsTheJarsFiles) {
     const OwnPack jar;
     const auto& structures = jar.kinds()[jar.kind_of("worldgen/structure")].names;
     ASSERT_EQ(structures.size(), worldgen::structure_count());
-    for (u32 i = 0; i < structures.size(); ++i) EXPECT_EQ(structures[i], "minecraft:" + std::string(worldgen::structure_name(i)));
+    for (u32 i = 0; i < structures.size(); ++i) EXPECT_EQ(structures[i], worldgen::structure_name(i));
     // And of what a client is told the jar's order is that of its files. (Not of the dimensions, which no file of the jar's
     // says.)
     for (const reg::Registry& r : std::span(reg::registries, reg::kRegistries)) {

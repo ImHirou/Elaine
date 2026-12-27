@@ -5,18 +5,17 @@
 
 namespace worldgen {
 
-u32 named_feature_count() { return static_cast<u32>(std::size(ft::kNamedFeatures)); }
+u32 named_feature_count() { return std::size(ft::kNamedFeatures); }
 std::string_view named_feature(u32 i) { return ft::kNamedFeatures[i].name; }
 u32 find_feature(std::string_view name) {
-    const auto* const end = std::end(ft::kNamedFeatures);
-    const auto* const at = std::lower_bound(std::begin(ft::kNamedFeatures), end, name,
-                                            [](const ft::NamedFeature& row, std::string_view n) { return row.name < n; });
-    return at != end && at->name == name ? at->feature : ~0u;
+    for (const ft::NamedFeature& row : ft::kNamedFeatures)
+        if (is_named(row.name, name)) return row.feature;
+    return ~0u;
 }
 
 u32 find_pool(std::string_view name) {
     for (u32 pool = 0; pool < pool_count(); ++pool)
-        if (pool_name(pool) == name) return pool;
+        if (is_named(pool_name(pool), name)) return pool;
     return ~0u;
 }
 

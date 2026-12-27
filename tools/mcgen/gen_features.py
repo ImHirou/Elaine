@@ -1407,7 +1407,7 @@ def emit(hdr: str, version: str, vanilla, blocks, presets: list, pieces: dict) -
     meal = meal_features(t, version, vanilla)
     # (And behind that what only `/place` asks for: every feature, pool and template the jar has a file of, by its name.)
     folder = "data/minecraft/worldgen/feature/"
-    named = {path[len(folder):-len(".json")]: t.feature_ref("minecraft:" + path[len(folder):-len(".json")])
+    named = {"minecraft:" + path[len(folder):-len(".json")]: t.feature_ref("minecraft:" + path[len(folder):-len(".json")])
              for path in sorted(vanilla.names) if path.startswith(folder) and path.endswith(".json")}
     jigsaw.rest()
     for name in sorted(t.blob.all):
@@ -1943,7 +1943,7 @@ struct MealList {
     out.append(f"inline constexpr MealList kBiomeMeal[{len(meal['biomes'])}] = {{"
                + ", ".join(f"{{{a}, {b}}}" for a, b in meal["biomes"]) + "};\n")
     out.append(f"inline constexpr std::string_view kPlacedNames[{len(t.placed_names)}] = {{\n")
-    out += [f'    "{strip(name)}",\n' for name in t.placed_names]
+    out += [f'    "{name}",\n' for name in t.placed_names]
     out.append("};\n")
     out.append("// The features by their names (the registry minecraft:worldgen/feature), in the order of the alphabet.\n"
                "struct NamedFeature {\n    std::string_view name;\n    u16 feature;  // kFeatures\n};\n"

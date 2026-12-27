@@ -200,7 +200,7 @@ struct Placer {
     // StructureTemplatePool.getShuffledTemplates, added to `targets`.
     void shuffled_templates(const jg::Pool& pool) {
         const usize from = targets.size();
-        targets.insert(targets.end(), jg::kPoolElements + pool.first, jg::kPoolElements + pool.first + pool.count);
+        targets.insert(targets.end(), &jg::kPoolElements[pool.first], &jg::kPoolElements[pool.first] + pool.count);
         shuffle(targets, from, random);
     }
 
@@ -484,7 +484,7 @@ void place_jigsaw(Placing& p, const Piece& piece, const References::Of& of) {
 
 // ---------------------------------------------------------------------------- `/place jigsaw` (worldgen/place.hpp)
 
-u32 pool_count() { return jg::kPoolCount; }
+u32 pool_count() { return std::size(jg::kPools); }
 std::string_view pool_name(u32 pool) { return jg::kPools[pool].name; }
 
 // JigsawPlacement.generateJigsaw, up to its pieces.
@@ -536,7 +536,7 @@ void write_jigsaw(nbt::Writer& w, const Start& start, const Piece& piece, const 
     w.put_int("PosZ", piece.own[kPosZ]);
     w.put_int("ground_level_delta", piece.own[kGroundDelta]);
     w.begin_compound("pool_element");
-    w.put_raw({jg::kTagBytes + e.tag, e.tag_len});
+    w.put_raw({&jg::kTagBytes[e.tag], e.tag_len});
     w.end_compound();
     w.put_string("rotation", kRotations[piece.own[kTurned]]);
     const u32 count = static_cast<u32>(piece.own[kJunctionCount]);

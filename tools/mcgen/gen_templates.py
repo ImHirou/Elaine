@@ -361,7 +361,7 @@ struct Entity {{
 inline constexpr u32 kTemplateCount = {len(rows)};
 inline constexpr Template kTemplates[{max(1, len(rows))}] = {{
 """]
-        out += [f"    {{{cstr(name.removeprefix('minecraft:'))}, {sx}, {sy}, {sz}, {n}, {first}, {entity}, {count}, {tag}}},\n"
+        out += [f"    {{{cstr(name)}, {sx}, {sy}, {sz}, {n}, {first}, {entity}, {count}, {tag}}},\n"
                 for name, sx, sy, sz, n, first, entity, count, tag in rows]
         out.append(f"}};\ninline constexpr Palette kPalettes[{max(1, len(palettes))}] = {{" + ", ".join(f"{{{a}, {b}}}" for a, b in palettes) + "};\n")
         out.append(f"inline constexpr Tag kTags[{max(1, len(tags))}] = {{\n")

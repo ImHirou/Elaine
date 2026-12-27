@@ -90,7 +90,7 @@ constexpr Registry kRegistries[] = {
     {"minecraft:block", [](std::string_view n) { return or_none(world::find_block(n)); }},
     {"minecraft:entity_type", [](std::string_view n) { return or_none(world::find_entity_type(n)); }},
     {"minecraft:worldgen/biome", [](std::string_view n) { return or_none(world::find_biome(n)); }},
-    {kStructureKey, [](std::string_view n) { return static_cast<i32>(worldgen::find_structure(plain_loot_name(n))); }},
+    {kStructureKey, [](std::string_view n) { return static_cast<i32>(worldgen::find_structure(n)); }},
     {"minecraft:fluid", NAMES(kFluids)},
     {"minecraft:enchantment", ADDED_TO(enchantment)},
     {"minecraft:potion", NAMES(sreg::kPotionNames)},
@@ -115,7 +115,7 @@ constexpr Registry kRegistries[] = {
 
 bool tag_of(std::string_view registry, const std::string& name, std::vector<u16>& out) {
     if (registry != kStructureKey) return cmd::tag_members(registry, name, out);
-    return worldgen::structure_tag(plain_loot_name(name), out);  // (no client is told those)
+    return worldgen::structure_tag(name, out);  // (no client is told those)
 }
 
 }  // namespace

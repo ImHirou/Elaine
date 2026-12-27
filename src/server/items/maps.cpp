@@ -1616,8 +1616,7 @@ void Game::locate_for_map(MapWork& work) {
     }
     const gen::loot::Map& map = gen::loot::kMaps[work.rows[work.answers.size()]];
     worldgen::Search search;
-    const std::string_view tag = map.destination.starts_with("minecraft:") ? map.destination.substr(10) : map.destination;
-    if (!worldgen::structure_tag(tag, search.wanted)) search.wanted.clear();
+    if (!worldgen::structure_tag(map.destination, search.wanted)) search.wanted.clear();
     search.x = work.pos.x, search.y = work.pos.y, search.z = work.pos.z;  // "BlockPos.containing(lootPos)"
     search.max_radius = map.radius;
     search.zoom = map.zoom;
@@ -1636,7 +1635,7 @@ void Game::claim_starts(const worldgen::Search& search) {
         const std::string name(worldgen::structure_name(c.structure));
         Shared::Held held(shared_);
         for (const MapStart& s : held.map_starts())
-            if (s.structure == name && s.cx == c.cx && s.cz == c.cz) return;
+            if (worldgen::is_named(name, s.structure) && s.cx == c.cx && s.cz == c.cz) return;
         held.map_starts().push_back({name, c.cx, c.cz});
     };
     if (search.inside) claim(search.here);

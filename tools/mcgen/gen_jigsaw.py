@@ -334,7 +334,7 @@ inline constexpr Element kElements[{max(1, len(self.elements))}] = {{
             rows.append((name, self.pool_of.get(fallback, 0xFFFF), len(flat), len(by_weight), max(sizes, default=0)))
             flat += by_weight
         out.append(f"inline constexpr u32 kPoolCount = {len(rows)};\ninline constexpr Pool kPools[{max(1, len(rows))}] = {{\n")
-        out += [f"    {{{cstr(strip(name))}, {fallback}, {first}, {count}, {tallest}}},\n" for name, fallback, first, count, tallest in rows]
+        out += [f"    {{{cstr(name)}, {fallback}, {first}, {count}, {tallest}}},\n" for name, fallback, first, count, tallest in rows]
         out.append("};\n")
         out.append(f"inline constexpr u16 kPoolElements[{max(1, len(flat))}] = {{\n")
         out += ["    " + ", ".join(map(str, flat[i:i + 32])) + ",\n" for i in range(0, len(flat), 32)]

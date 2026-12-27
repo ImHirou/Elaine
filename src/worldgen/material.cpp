@@ -25,7 +25,7 @@ constexpr u32 kNothing = 0xFFFFFFFFu;  // a rule that gives no block (RuleEvalua
 constexpr i32 kNoWater = std::numeric_limits<i32>::min();
 constexpr i32 kWayBelowMinY = -32512;  // DimensionType.WAY_BELOW_MIN_Y
 // (What the surface's own additions - the badlands' pillars, the icebergs - ask about: the overworld's water.)
-constexpr u16 kWater = wg::kPresets[wg::preset::kOverworld].default_fluid;
+constexpr u16 kWater = wg::jar::kPresets[wg::preset::kOverworld].default_fluid;
 
 bool is_air(u16 state) { return world::is_air(state); }
 bool has_fluid(u16 state) { return world::flags_of(state) & world::state::kHasFluid; }
@@ -125,26 +125,26 @@ struct Rule {
 };
 
 struct Rules {
-    static constexpr u32 kBiomes = std::size(wg::kBiomeTemperature);
-
     std::vector<Rule> rules;
-    u16 over[kBiomes], under[kBiomes];
-    u16 inner[kBiomes];  // what is left of `over` for a block that lies further into the stone than its floor
-    u16 whole;           // with nothing answered: for a block whose biome is not to be asked before the rule comes to it
-    bool levelled;       // whether there is an over and an under
+    // By biome, as all that follows but `whole` and `levelled`.
+    std::vector<u16> over, under;
+    std::vector<u16> inner;  // what is left of `over` for a block that lies further into the stone than its floor
+    u16 whole;               // with nothing answered: for a block whose biome is not to be asked before the rule comes to it
+    bool levelled;           // whether there is an over and an under
     // Of a preset whose surface goes all the way down (the nether): the heights from one to the other between which a block that
     // lies further into the stone than its floor and its ceiling count is left as it is. None: from over to.
-    i32 still_from[kBiomes], still_to[kBiomes];
+    std::vector<i32> still_from, still_to;
 
     explicit Rules(const wg::Preset& preset) {
         const u32 root = preset.material_root;
         levelled = asks_level(root);
         whole = add(root, -1, Known::kOpen);
-        for (u32 b = 0; b < kBiomes; ++b) {
-            over[b] = add(root, static_cast<i32>(b), Known::kYes);
-            under[b] = levelled ? add(root, static_cast<i32>(b), Known::kNo) : over[b];
-            inner[b] = add(root, static_cast<i32>(b), Known::kYes, kFloors);
-            still_from[b] = 0, still_to[b] = -1;
+        const u32 biomes = std::size(wg::kBiomeTemperature);
+        still_from.assign(biomes, 0), still_to.assign(biomes, -1);
+        for (u32 b = 0; b < biomes; ++b) {
+            over.push_back(add(root, static_cast<i32>(b), Known::kYes));
+            under.push_back(levelled ? add(root, static_cast<i32>(b), Known::kNo) : over[b]);
+            inner.push_back(add(root, static_cast<i32>(b), Known::kYes, kFloors));
             if (!levelled) find_still(preset, b);
         }
     }
@@ -381,7 +381,7 @@ class ChunkVeins {
 // The same as vanilla has them (MaterialRuleContext.getDensitiesInChunk): sampled at every block of the chunk.
 struct SampledVeins {
     const Volume& volume;
-    std::vector<float> density[std::size(wg::kOreVeins)], richness[std::size(wg::kOreVeins)];
+    std::vector<std::vector<float>> density = std::vector<std::vector<float>>(std::size(wg::kOreVeins)), richness = density;
 };
 
 // The noises a chunk's columns are asked for, a number a column: found for eight columns in a row when the first of them asks -
@@ -1023,7 +1023,7 @@ void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const B
     const Rules& rules = Rules::of(world);
     const Rule& rule = rules.rules[rules.whole];
     Sampler& sampler = chunk.sampler();
-    SampledVeins veins{chunk.volume(), {}, {}};
+    SampledVeins veins{chunk.volume()};
     for (const Step& s : rule.steps) {
         if (s.op != Step::Op::kOreVein) continue;
         veins.density[s.what].resize(veins.volume.size());

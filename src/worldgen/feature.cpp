@@ -24,9 +24,8 @@ namespace {
 // Mth.nextInt(random, min, max): nothing is drawn where there is nothing to choose.
 i32 next_between(FeatureRandom& random, i32 min, i32 max) { return min >= max ? min : random.next_int(max - min + 1) + min; }
 
-template <usize N>
-u32 pick(const ft::Entry (&entries)[N], u32 first, u32 count, i32 total, FeatureRandom& random) {
-    return pick_weighted(entries, first, count, total, random);
+u32 pick(const base::Rows<ft::Entry>& entries, u32 first, u32 count, i32 total, FeatureRandom& random) {
+    return pick_weighted(entries.data(), first, count, total, random);
 }
 
 }  // namespace

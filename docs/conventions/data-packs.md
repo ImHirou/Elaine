@@ -208,7 +208,7 @@ reading, `ThreadTags` in `read_kinds`: a predicate of a new pack is not held aga
 - who reads one row needs to know nothing of this, and pays a load. Who goes through all of them in a loop that writes bytes takes the base ahead of it (`const auto types = damage::kTypes;`), or the compiler loads it anew each time around;
 - what does not hold for a pack's entry - "row 3 is the overworld's" - is asked of `jar::`, in a `static_assert`;
 - a new table by such a number is entered there in the change that brings it. **One that is not is read beyond its end by the first pack that adds an entry.** One that is entered and that nobody fills is found as the server starts: `tables_by_entry` (`proto/live.hpp`) says how many rows each needs, and `read_once` refuses to go on.
-  By a biome or a structure there is none in the list yet: whoever reads those kinds enters them;
+- **the rows of world generation are reached so as well**, all but those by a block or a block state and those that only the code names (`WORLDGEN` in the same file; `world-generation.md`, "What can grow"): of a biome, a structure, a set of structures and a noise by their numbers, the rest by whichever row points there;
 - a game has its dimension's type at hand (`Game::dim_type_`).
 
 **What a tag says of something that is read once** is of the last reload, though the thing is not read again (in vanilla a `HolderSet.Named` is bound anew). It is a part of the `Library` then, made from what was read at the start and the tags: `Library::trades`, `providers`, `transformers`.

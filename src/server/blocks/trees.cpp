@@ -110,10 +110,7 @@ u32 distance_at(BlockState s) {
 // where the chunks around are not all there, which vanilla would wait for - and which `whole` has here, as it has all that a tree
 // does not ask for: the other three heightmaps, and how light it is.
 bool Game::live_begin(BlockPos around, bool whole) {
-    // (A dimension is its preset's, by its place in both tables.)
-    static_assert(std::size(worldgen::settings::kPresets) == kDimensionCount);
-    DCHECK(worldgen::settings::kPresets[dimension_].dimension == dim_.name);
-    const proto::gen::worldgen::Preset& preset = worldgen::settings::kPresets[dimension_];
+    const proto::gen::worldgen::Preset& preset = worldgen::settings::kPresets[dim_.preset];
     const u32 sections = static_cast<u32>(preset.level_height) / 16;
     if (world_.min_y() != preset.level_min_y || world_.sections() != sections) return false;
     const i32 cx = around.x >> 4, cz = around.z >> 4;
@@ -125,7 +122,7 @@ bool Game::live_begin(BlockPos around, bool whole) {
     if (!live_features_) live_features_.reset(new LiveFeatures());
     LiveFeatures& lf = *live_features_;
     DCHECK(!lf.at);
-    if (!noise_generator_ && !lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dimension_);
+    if (!noise_generator_ && !lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dim_.preset);
     world::GenChunk* chunks[9];
     for (u32 i = 0; i < 9; ++i) {
         world::GenChunk& g = lf.chunks[i];
@@ -329,7 +326,7 @@ worldgen::PlaceWorld Game::place_world() {
     if (noise_generator_) return {noise_generator_->world()};
     if (!live_features_) live_features_.reset(new LiveFeatures());
     LiveFeatures& lf = *live_features_;
-    if (!lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dimension_);
+    if (!lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dim_.preset);
     if (made_by_world_ && info_.flat) lf.ground.layers = flat_generator_.column();
     lf.ground.sea = sea_level_;
     return {*lf.own_world, &lf.ground, own_biome()};

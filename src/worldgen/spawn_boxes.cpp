@@ -48,9 +48,9 @@ u8 boxes_wanted(u32 structure) {
 }
 }  // namespace
 
-bool keeps_spawn_boxes(u32 structure) { return structure < st::kStructureCount && boxes_wanted(structure) != 0; }
+bool keeps_spawn_boxes(u32 structure) { return structure < std::size(st::kSpawnBoxes) && boxes_wanted(structure) != 0; }
 bool says_what_spawns(u32 structure) {
-    return structure < st::kStructureCount && (st::kSpawnBoxes[structure] & (st::kSpawnPieces | st::kSpawnWhole)) != 0;
+    return structure < std::size(st::kSpawnBoxes) && (st::kSpawnBoxes[structure] & (st::kSpawnPieces | st::kSpawnWhole)) != 0;
 }
 
 Box box_around(u32 structure, std::span<const Box> pieces) {

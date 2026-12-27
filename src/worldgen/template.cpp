@@ -15,6 +15,7 @@
 
 #include "nbt/nbt.hpp"
 #include "worldgen/mobs.hpp"
+#include "worldgen/names.hpp"
 #include "worldgen/props.hpp"
 #include "worldgen/shape.hpp"
 
@@ -31,7 +32,7 @@ namespace {
 namespace blk = proto::gen::block;
 
 const tpl::Block* blocks_of(const tpl::Palette& palette) {
-    return reinterpret_cast<const tpl::Block*>(tpl::kBlockBytes) + palette.first;
+    return reinterpret_cast<const tpl::Block*>(tpl::kBlockBytes.data()) + palette.first;
 }
 
 // StructurePlaceSettings.getRandomPalette: one of the template's palettes, by the settings' source -
@@ -321,14 +322,14 @@ struct Placer {
             if (b.tag == 0) return;
             const tpl::Tag& made = tpl::kTags[b.tag - 1];
             if (UNLIKELY(keep_jigsaws) && made.kind == tpl::TagKind::kJigsaw) {
-                w.put_raw({tpl::kBytes + made.bytes, made.len});  // (as its file has it: its id is there)
+                w.put_raw({&tpl::kBytes[made.bytes], made.len});  // (as its file has it: its id is there)
                 end_block_entity(w, "minecraft:jigsaw", b.pos);
                 region.set_block_entity_tag(b.pos.x, b.pos.y, b.pos.z, {tag.data, tag.len});
                 return;
             }
             if (made.kind != tpl::TagKind::kBlockEntity) return;  // (a tag no block entity reads: it stays as it was made)
             const i64 seed = made.draws ? random.next_long() : 0;
-            w.put_raw({tpl::kBytes + made.bytes, made.len});
+            w.put_raw({&tpl::kBytes[made.bytes], made.len});
             if (made.keeps && seed != 0) w.put_long("LootTableSeed", seed);
             w.put_string("id", tpl::kNames[made.name]);
             w.put_int("x", b.pos.x);
@@ -352,7 +353,7 @@ struct Placer {
             base::ByteBuf& tag = work.tag;
             tag.len = 0;
             double stands[3];
-            entity_tag({e.x, e.y, e.z}, block, e.yaw, e.pitch, e.block_pos, {tpl::kBytes + e.bytes, e.len}, position, s.mirror,
+            entity_tag({e.x, e.y, e.z}, block, e.yaw, e.pitch, e.block_pos, {&tpl::kBytes[e.bytes], e.len}, position, s.mirror,
                        s.rotation, s.pivot, tag, stands);
             // (Its blockPosition: the block it stands in, which is not the template's block it was saved with.)
             const Pos at{static_cast<i32>(std::floor(stands[0])), static_cast<i32>(std::floor(stands[1])),
@@ -493,12 +494,12 @@ Pos template_size(u32 id) {
 }
 
 std::string_view template_name(u32 id) { return tpl::kTemplates[id].name; }
-u32 template_count() { return tpl::kTemplateCount; }
+u32 template_count() { return std::size(tpl::kTemplates); }
 // (A pool names a template there is no file of: it has a row, and no palette - StructureTemplateManager.get finds none.)
 bool has_template(u32 id) { return tpl::kTemplates[id].palettes != 0; }
 u32 find_template(std::string_view name) {
-    for (u32 id = 0; id < tpl::kTemplateCount; ++id)
-        if (tpl::kTemplates[id].name == name) return has_template(id) ? id : ~0u;
+    for (u32 id = 0; id < template_count(); ++id)
+        if (is_named(tpl::kTemplates[id].name, name)) return has_template(id) ? id : ~0u;
     return ~0u;
 }
 u16 template_word(std::string_view word) {
@@ -527,7 +528,7 @@ void take_template(u32 id, LooseTemplate& out) {
                     base::ByteBuf tag;
                     nbt::Writer w(tag);
                     w.root(nbt::kCompound);
-                    w.put_raw({tpl::kBytes + made.bytes, made.len});
+                    w.put_raw({&tpl::kBytes[made.bytes], made.len});
                     if (made.kind == tpl::TagKind::kBlockEntity) w.put_string("id", tpl::kNames[made.name]);
                     w.end_compound();
                     out.tags.push_back({tag.data, tag.data + tag.len});
@@ -542,7 +543,7 @@ void take_template(u32 id, LooseTemplate& out) {
         base::ByteBuf tag;
         nbt::Writer w(tag);
         w.root(nbt::kCompound);
-        w.put_raw({tpl::kBytes + e.bytes, e.len});
+        w.put_raw({&tpl::kBytes[e.bytes], e.len});
         // (Where it stood as it was saved, the tables do not say: whoever places it says where it is.)
         w.begin_list("Rotation", nbt::kFloat, 2);
         w.put_float(e.yaw);
@@ -616,12 +617,19 @@ std::vector<TemplateJigsaw> find_jigsaws(u32 id, u32 rotation) {
 }  // namespace
 
 void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out) {
-    // (A thread's own, a template's when it first comes to it.)
+    // (A thread's own, a template's when it first comes to it - and of the templates there are: a data pack's come before any thread
+    // has asked, but in a test.)
     struct Found {
         bool known = false;
         std::vector<TemplateJigsaw> jigsaws;
     };
-    thread_local std::vector<Found> found(std::size(tpl::kTemplates) * 4);
+    thread_local std::vector<Found> found;
+    thread_local const tpl::Template* of = nullptr;
+    if (UNLIKELY(of != tpl::kTemplates.data())) {
+        of = tpl::kTemplates.data();
+        found.clear();
+        found.resize(usize{template_count()} * 4);
+    }
     Found& f = found[usize{id} * 4 + rotation];
     if (!f.known) {
         f.jigsaws = find_jigsaws(id, rotation);
@@ -718,7 +726,7 @@ void TemplatePlacer::replace_jigsaws(u32 id, Pos position, const TemplateSetting
 // TemplateFeature: one of its templates, turned one of four ways, with the middle of its floor at
 // the origin.
 bool Decorator::place_template(const ft::TemplateFeature& feature, FeatureRandom& random, Pos origin) {
-    const u32 id = pick_weighted(ft::kTemplateEntries, feature.entries, feature.entry_count, feature.total_weight, random);
+    const u32 id = pick_weighted(ft::kTemplateEntries.data(), feature.entries, feature.entry_count, feature.total_weight, random);
     const u32 rotation = static_cast<u32>(random.next_int(4));  // Util.getRandom(entry.rotations()): all four, by ordinal
     const Pos size = template_size(id);
     // getRotatedOffset: half the template's size to the west and half to the north, as the template is turned.

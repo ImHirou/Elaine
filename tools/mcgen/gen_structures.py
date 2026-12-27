@@ -328,6 +328,10 @@ def strip(name: str) -> str:
     return name.removeprefix("minecraft:")
 
 
+def full(name: str) -> str:
+    return name if ":" in name else "minecraft:" + name
+
+
 def cfloat(x: float) -> str:
     return struct.unpack("<f", struct.pack("<f", x))[0].hex() + "f"
 
@@ -712,8 +716,8 @@ enum class Adaptation : u8 {{ kNone, kBury, kBeardThin, kBeardBox, kEncapsulate 
 struct Structure {{
     std::string_view name;
     Type type;
-    u8 step;   // GenerationStep.Decoration
-    u8 index;  // its place among the structures of its step, of every dimension: what its random source is seeded with
+    u8 step;    // GenerationStep.Decoration
+    u16 index;  // its place among the structures of its step, of every dimension: what its random source is seeded with
     Adaptation adaptation;
     bool ported;    // src/worldgen makes it; one that is not never starts
     u64 biomes[2];  // where it may start: a bit a biome, by the id clients are sent
@@ -730,7 +734,7 @@ inline constexpr u32 kStructureCount = {len(t.structures)};
 inline constexpr Structure kStructures[kStructureCount] = {{
 """]
     for name, kind, step, place, adaptation, ported, biomes, param in t.structures:
-        out.append(f"    {{{cstr(name)}, Type::{TYPES[kind]}, {step}, {place}, Adaptation::{['kNone', 'kBury', 'kBeardThin', 'kBeardBox', 'kEncapsulate'][ADAPTATIONS.index(adaptation)]}, "
+        out.append(f"    {{{cstr(full(name))}, Type::{TYPES[kind]}, {step}, {place}, Adaptation::{['kNone', 'kBury', 'kBeardThin', 'kBeardBox', 'kEncapsulate'][ADAPTATIONS.index(adaptation)]}, "
                    f"{'true' if ported else 'false'}, {words(biomes)}, {param}}},\n")
     out.append("};\n\nnamespace id {\n")
     for i, (name, *_) in enumerate(t.structures):
@@ -751,13 +755,13 @@ inline constexpr u8 kSpawnPieces = 1, kSpawnWhole = 2, kAskedPieces = 4;
 inline constexpr u8 kSpawnBoxes[kStructureCount] = {{{", ".join(map(str, boxes))}}};
 
 // The structures of each decoration step, in the order a decoration places them.
-inline constexpr u8 kStepFirst[{len(STEPS) + 1}] = {{""")
+inline constexpr u16 kStepFirst[{len(STEPS) + 1}] = {{""")
     by_step = [[i for i, s in enumerate(t.structures) if s[2] == step] for step in range(len(STEPS))]
     first = 0
     for of in by_step:
         out.append(f"{first}, ")
         first += len(of)
-    out.append(f"{first}}};\ninline constexpr u8 kStepStructures[{first}] = {{{', '.join(str(i) for of in by_step for i in of)}}};\n")
+    out.append(f"{first}}};\ninline constexpr u16 kStepStructures[{first}] = {{{', '.join(str(i) for of in by_step for i in of)}}};\n")
     out.append(f"""
 // A structure set (StructureSet): the structures one start is drawn from, and where the starts
 // are. Spread at random (RandomSpreadStructurePlacement): one chunk in every square of `spacing`
@@ -789,7 +793,7 @@ inline constexpr u32 kSetCount = {len(t.sets)};
 inline constexpr Set kSets[kSetCount] = {{
 """)
     for name, rings, spacing, separation, spread, salt, frequency, reduction, zone, zone_chunks, locate, count, preferred, first, n in t.sets:
-        out.append(f"    {{{cstr(name)}, {'true' if rings else 'false'}, {spacing}, {separation}, Spread::{SPREADS[spread]}, {salt}, {cfloat(frequency)}, "
+        out.append(f"    {{{cstr(full(name))}, {'true' if rings else 'false'}, {spacing}, {separation}, Spread::{SPREADS[spread]}, {salt}, {cfloat(frequency)}, "
                    f"Reduction::{REDUCTIONS[reduction]}, {zone}, {zone_chunks}, {{{locate[0]}, {locate[1]}, {locate[2]}}}, {count}, {words(preferred)}, {first}, {n}}},\n")
     out.append(f"}};\ninline constexpr Entry kEntries[{len(t.entries)}] = {{\n")
     for structure, weight in t.entries:
@@ -808,9 +812,9 @@ inline constexpr Tag kTags[kTagCount] = {{
 """)
     first = 0
     for name, of in t.tags:
-        out.append(f"    {{{cstr(name)}, {first}, {len(of)}}},\n")
+        out.append(f"    {{{cstr(full(name))}, {first}, {len(of)}}},\n")
         first += len(of)
-    out.append(f"}};\ninline constexpr u8 kTagStructures[{len(members)}] = {{{', '.join(map(str, members))}}};\n")
+    out.append(f"}};\ninline constexpr u16 kTagStructures[{len(members)}] = {{{', '.join(map(str, members))}}};\n")
     # Piece types, loot tables, states.
     types = t.made["piece_types"]
     if any(not p.get("constant") for p in types) or len(types) > 255:

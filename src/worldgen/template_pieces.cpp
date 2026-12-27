@@ -911,8 +911,7 @@ void write_template_piece(nbt::Writer& w, const Start& start, const Piece& piece
     w.put_int("TPX", piece.own[kAtX]);
     w.put_int("TPY", piece.own[kAtY]);
     w.put_int("TPZ", piece.own[kAtZ]);
-    std::string name = "minecraft:";
-    name += template_name(static_cast<u32>(piece.own[kTemplate]));
+    std::string_view name = template_name(static_cast<u32>(piece.own[kTemplate]));
     // (A mansion's piece keeps the name its plan gave it - "entrance" - not the template's.)
     if (static_cast<PieceType>(piece.type) == PieceType::kWoodlandMansionPiece) name = name.substr(name.rfind('/') + 1);
     // (Nor does an end city's: its templateName is "base_floor", the template end_city/base_floor.)

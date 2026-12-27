@@ -14,9 +14,7 @@ namespace {
 
 // The structure a key of `References` or `starts` names, if chunks keep boxes of it; else ~0u.
 u32 kept_structure(std::string_view key) {
-    static constexpr std::string_view kSpace = "minecraft:";
-    if (!key.starts_with(kSpace)) return ~0u;
-    const u32 structure = worldgen::find_structure(key.substr(kSpace.size()));
+    const u32 structure = worldgen::find_structure(key);
     return structure != ~0u && worldgen::keeps_spawn_boxes(structure) ? structure : ~0u;
 }
 

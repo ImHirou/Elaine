@@ -22,7 +22,7 @@ namespace {
 
 constexpr i32 kEvery = 1200;  // TICK_DELAY
 // The hut's pieces are what a chunk keeps the boxes of.
-static_assert(sp::kOverrides[sp::kOverrideOf[sp::kSwampHut]][sp::kMonster].box == sp::kPieceBox);
+static_assert(sp::jar::kOverrides[sp::jar::kOverrideOf[sp::kSwampHut]][sp::kMonster].box == sp::kPieceBox);
 
 }  // namespace
 

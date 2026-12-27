@@ -5,6 +5,7 @@
 
 #include "worldgen/jmath.hpp"
 #include "worldgen/mth.hpp"
+#include "worldgen/names.hpp"
 
 #include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
 
@@ -32,26 +33,26 @@ i32 java_round(double v) { return static_cast<i32>(static_cast<i64>(std::floor(v
 
 }  // namespace
 
-u32 structure_count() { return st::kStructureCount; }
+u32 structure_count() { return std::size(st::kStructures); }
 std::string_view structure_name(u32 structure) { return st::kStructures[structure].name; }
 u32 find_structure(std::string_view name) {
-    for (u32 i = 0; i < st::kStructureCount; ++i)
-        if (st::kStructures[i].name == name) return i;
+    for (u32 i = 0; i < structure_count(); ++i)
+        if (is_named(st::kStructures[i].name, name)) return i;
     return ~0u;
 }
-u32 structure_tag_count() { return st::kTagCount; }
+u32 structure_tag_count() { return std::size(st::kTags); }
 std::string_view structure_tag_name(u32 tag) { return st::kTags[tag].name; }
 bool structure_tag(std::string_view name, std::vector<u16>& out) {
     for (const st::Tag& tag : st::kTags) {
-        if (tag.name != name) continue;
-        out.assign(st::kTagStructures + tag.first, st::kTagStructures + tag.first + tag.count);
+        if (!is_named(tag.name, name)) continue;
+        out.assign(&st::kTagStructures[tag.first], &st::kTagStructures[tag.first] + tag.count);
         return true;
     }
     return false;
 }
 u64 ported_structures() {
     u64 ported = 0;
-    for (u32 i = 0; i < st::kStructureCount; ++i)
+    for (u32 i = 0; i < structure_count(); ++i)
         if (st::kStructures[i].ported) ported |= u64{1} << i;
     return ported;
 }
@@ -94,7 +95,7 @@ bool StartClimate::could_exist_in_column(const u64 biomes[2], i32 x, i32 z, i32 
 
 StructurePlacements::StructurePlacements(const NoiseWorld& world, u64 enabled) : world_(world), enabled_(enabled) {
     static_assert(st::kStructureCount <= 64 && st::kSetCount <= 32);
-    for (u32 set = 0; set < st::kSetCount; ++set) {
+    for (u32 set = 0; set < std::size(st::kSets); ++set) {
         const st::Set& s = st::kSets[set];
         // ChunkGeneratorStructureState.hasBiomesForStructureSet: one of its structures has a biome of this world.
         for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e) {
@@ -233,10 +234,10 @@ bool StructurePlacements::is_structure_chunk(u32 set, i32 cx, i32 cz, RingSearch
 
 void create_structures(const StructurePlacements& placements, i64 seed, i32 cx, i32 cz, RingSearch& search, StartAttempt attempt,
                        void* ctx) {
-    for (u32 set = 0; set < st::kSetCount; ++set) {
+    for (u32 set = 0; set < std::size(st::kSets); ++set) {
         if (!placements.possible(set) || !placements.is_structure_chunk(set, cx, cz, search)) continue;
         const st::Set& s = st::kSets[set];
-        const st::Entry* entries = st::kEntries + s.first;
+        const st::Entry* entries = &st::kEntries[s.first];
         if (s.entries == 1) {
             attempt(ctx, entries[0].structure);
             continue;

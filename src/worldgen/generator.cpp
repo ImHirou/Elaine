@@ -228,7 +228,7 @@ void NoiseGenerator::locate(Search& search) {
             for (i32 z = cz - 8; z <= cz + 8 && !search.inside; ++z)
                 for (i32 x = cx - 8; x <= cx + 8 && !search.inside; ++x) {
                     bool starts = false;
-                    for (u32 set = 0; set < st::kSetCount && !starts; ++set) {
+                    for (u32 set = 0; set < std::size(st::kSets) && !starts; ++set) {
                         const st::Set& s = st::kSets[set];
                         bool has = false;
                         for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e)
@@ -255,7 +255,7 @@ void NoiseGenerator::locate(Search& search) {
         for (const u16 structure : search.wanted) {
             const u64* biomes = placements_.biomes(structure);
             if (!((biomes[0] & world_.preset().biomes[0]) | (biomes[1] & world_.preset().biomes[1]))) continue;
-            for (u32 set = 0; set < st::kSetCount; ++set) {
+            for (u32 set = 0; set < std::size(st::kSets); ++set) {
                 const st::Set& s = st::kSets[set];
                 bool has = false;
                 for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e)
@@ -542,7 +542,7 @@ const world::GenStarts* boxed_starts(BoxedSquares& squares, const NoiseWorld& wo
         for (i32 z = 0; z < 1 << world::kStartsShift; ++z) {
             const i32 cx = (sx << world::kStartsShift) + x, cz = (sz << world::kStartsShift) + z;
             bool may = false;
-            for (u32 set = 0; set < st::kSetCount && !may; ++set)
+            for (u32 set = 0; set < std::size(st::kSets) && !may; ++set)
                 may = keeps_spawn_boxes_of(st::kSets[set]) && placements.possible(set) &&
                       placements.is_structure_chunk(set, cx, cz, w.rings);
             if (may) chunk_starts(w, world, placements, cx, cz, made);

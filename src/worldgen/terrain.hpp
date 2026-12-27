@@ -23,11 +23,11 @@ namespace worldgen {
 
 namespace settings = proto::gen::worldgen;  // (the presets, the blocks and biomes vanilla's code names)
 
-// The preset by its name ("nether": noise_settings/nether.json); preset::kCount: there is none.
-constexpr u32 preset_named(std::string_view name) {
-    for (u32 i = 0; i < settings::preset::kCount; ++i)
+// The preset by its name ("nether": noise_settings/nether.json). ~0u: there is none.
+inline u32 preset_named(std::string_view name) {
+    for (u32 i = 0; i < std::size(settings::kPresets); ++i)
         if (settings::kPresets[i].name == name) return i;
-    return settings::preset::kCount;
+    return ~0u;
 }
 
 class NoiseWorld {
@@ -38,7 +38,7 @@ class NoiseWorld {
     // The seed as clients are told it, and as the biome of a block is zoomed by (BiomeManager).
     i64 zoom_seed() const { return zoom_seed_; }
     const settings::Preset& preset() const { return *preset_; }
-    u32 preset_id() const { return static_cast<u32>(preset_ - settings::kPresets); }
+    u32 preset_id() const { return static_cast<u32>(preset_ - settings::kPresets.data()); }
     // NoiseSettings: where the noise is - what the terrain is made in (WorldGenerationContext's
     // getMinGenY and getGenDepth: the noise never reaches beyond the dimension).
     i32 min_y() const { return preset_->min_y; }
