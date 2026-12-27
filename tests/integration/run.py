@@ -9300,12 +9300,14 @@ def game_master_blocks(srv: Server):
     a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(1) + data_of("minecraft:nothing"))
     collect(a)
     assert a.test_statuses[-1] == ({"translate": "test_instance.description.no_test", "color": "red"}, None), a.test_statuses[-1]
-    # ...set, it keeps what it was set to; run, it says that nothing runs one here yet.
+    # ...set, it keeps what it was set to; run, its test is run and passes.
     a.mark_chat_read()
     a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(6) + data_of("minecraft:always_pass"))
     collect(a)
     said = a.recv_pending_chat()
-    assert said == [{"text": "Tests are not run by this server yet", "color": "red"}], said
+    assert said[0] == {"translate": "test_instance_block.starting", "with": ["minecraft:always_pass"]}, said
+    told = [line["with"][1]["translate"] for line in said if line.get("translate") == "chat.type.admin"]
+    assert told == ["commands.test.batch.starting", "commands.test.summary", "commands.test.summary.all_required_passed"], said
     got = data((2, -60, 6))
     assert 'test: "minecraft:always_pass"' in got and "size: [I; 1, 1, 1]" in got, got
 
@@ -10942,7 +10944,7 @@ def command_tree_and_operators(srv: Server):
                             "gamerule", "give", "help", "item", "kick", "kill", "list", "locate", "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "place",
                             "playsound", "posteffect", "random", "recipe", "reload", "return", "ride", "rotate", "save-all", "save-off", "save-on", "say", "schedule",
                             "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop", "stopsound",
-                            "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "title", "tm", "tp", "transfer",
+                            "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "test", "tick", "time", "title", "tm", "tp", "transfer",
                             "trigger", "version", "w", "waypoint", "weather", "whitelist", "worldborder", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.

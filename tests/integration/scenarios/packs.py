@@ -591,7 +591,7 @@ def packs_that_ask_with_every_tick_hold_nobody_up():
 
 @test()
 def packs_that_hold_what_is_not_read_are_named():
-    """A kind that this server does not read yet is counted in the log, those a world is made of before the world is opened; what it does read
+    """A kind that this server does not read yet is counted in the log, before the world is opened; what it does read
     of such a pack is there."""
     with _PacksWorld() as w:
         _packs_write(w.path, "p", {"x/recipe/a.json": "{}", "x/recipe/deep/b.json": "{}", "x/tags/block/c.json": [], "x/worldgen/biome/d.json": "{}",
@@ -600,7 +600,7 @@ def packs_that_hold_what_is_not_read_are_named():
         log = w.srv.read_log()
         says = "The data pack file/p holds what this server does not read yet: "
         once, anew = says + "1 of worldgen/biome\n", says + "2 of recipe, 1 of tags/block\n"
-        assert once in log and anew in log and log.index(once) < log.index(": a new flat world") < log.index(anew), log
+        assert once in log and anew in log and max(log.index(once), log.index(anew)) < log.index(": a new flat world"), log
         assert said_one(a, "schedule function x:f 1000")["translate"] == "commands.schedule.created.function"
 
 
