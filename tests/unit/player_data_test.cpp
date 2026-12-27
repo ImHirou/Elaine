@@ -13,6 +13,7 @@
 #include "base/workers.hpp"
 #include "entity/store.hpp"
 #include "proto/wire.hpp"
+#include "server/dimensions.hpp"
 #include "server/save/files.hpp"
 #include "server/save/player_data.hpp"
 #include "temp_dir.hpp"
@@ -527,8 +528,8 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
 }
 
 // A file of before there was more than one dimension says nothing of one: the player is in the
-// overworld, and so is its place to come back to. A dimension there is none of is no file - and to
-// the hub, which reads that one byte and hands the rest on, the overworld (its game finds out).
+// overworld, and so is its place to come back to. A number that the world has given to no dimension is one that nobody knows: the
+// player is read all the same, and comes to the world's spawn - and a place to come back to in such a one is none.
 TEST(PlayerData, AnOlderFileIsOfTheOverworld) {
     const Bytes body = stacks(1, {}) + vi(0) + vitals(12.0f, 300, -20, 0.0, 0) + hunger(20, 5.0f, 0.0f, 0) + f32(0.0f) + Bytes{0};
     const Bytes place = be32(1) + be32(64) + be32(2) + f32(0.0f) + f32(0.0f);
@@ -551,9 +552,15 @@ TEST(PlayerData, AnOlderFileIsOfTheOverworld) {
     EXPECT_EQ(d.dimension, 2);
     EXPECT_EQ(d.respawn_dimension, 1);
     EXPECT_EQ(player_dimension(now(2, 1)), 2u);
-    EXPECT_FALSE(read_player(now(3, 0), d)) << "a dimension there is none of";
-    EXPECT_FALSE(read_player(now(0, 3), d)) << "a place in a dimension there is none of";
-    EXPECT_EQ(player_dimension(now(3, 0)), 0u);
+    ASSERT_TRUE(read_player(now(3, 0), d));
+    EXPECT_EQ(d.dimension, server::kNoDimension);
+    EXPECT_TRUE(d.respawn_set);
+    EXPECT_EQ(d.respawn_dimension, 0);
+    EXPECT_EQ(player_dimension(now(3, 0)), server::kNoDimension);
+    ASSERT_TRUE(read_player(now(0, 3), d));
+    EXPECT_EQ(d.dimension, 0);
+    EXPECT_FALSE(d.respawn_set || d.respawn_forced);
+    EXPECT_EQ(player_dimension(now(255, 0)), server::kNoDimension);
     EXPECT_EQ(player_dimension(Bytes{12}), 0u);
     EXPECT_EQ(player_dimension(Bytes{server::record::kPlayerVersion + 1, 1}), 0u) << "a version this server does not read";
     EXPECT_EQ(player_dimension({}), 0u);

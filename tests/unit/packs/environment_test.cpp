@@ -473,7 +473,7 @@ TEST_F(PackNumbers, OneWeatherForAllThatHaveAny) {
         const Read of(*this, {"sky", "roof"});
         ASSERT_EQ(of.first(), "");
         EXPECT_EQ(server::weather_owner(), server::kNetherDimension);
-        EXPECT_EQ(server::weather_owner(server::DimensionSet(1)), server::kDimensionCount);
+        EXPECT_EQ(server::weather_owner(server::DimensionSet(1)), server::kNoDimension);
     }
     EXPECT_EQ(server::weathers(), 1u);
 }

@@ -3,8 +3,8 @@
 // dimensions" - and which of them a server runs (DimensionSet: it may do without the nether and the end). Everything there is one
 // of for each dimension is made by walking that set: the games and their threads, the reactors' and the workers' ports, the
 // mail's rings, what `login` names. Code that means "each of them" walks it - or the table, where it is about what a world keeps
-// on the disk, which has all of them whoever runs it; code that means that one (the overworld has the weather, the world begins in
-// it) names it through its index here.
+// on the disk, which has all of them whoever runs it; code that means that one (the overworld has the weather, the world begins
+// in it) names it through its index here.
 //
 // **The table is made as the server starts** (server/packs/read/dimensions.cpp), before there is another thread, and never
 // changes: it is the program's own three where no data pack brings one. Its rows are those three; then what packs that are on
@@ -72,13 +72,13 @@ inline constexpr DimensionRow kOwnDimensions[] = {
      0, 0, 0, 0},
     // (The presets are worldgen::settings::preset's kNether and kEnd - game.cpp holds them to that; the sea levels
     // of the void are their noise settings': data/minecraft/worldgen/noise_settings/{nether,end}.json.)
-    {"minecraft:the_nether", "minecraft/the_nether", "tick-the_nether", proto::reg::dimension_type::kTheNether, DimensionRow::kOwn,
-     1, static_cast<u16>(proto::reg::worldgen_biome::kNetherWastes), 32, 1},
+    {"minecraft:the_nether", "minecraft/the_nether", "tick-the_nether", proto::reg::dimension_type::kTheNether,
+     DimensionRow::kOwn, 1, static_cast<u16>(proto::reg::worldgen_biome::kNetherWastes), 32, 1},
     {"minecraft:the_end", "minecraft/the_end", "tick-the_end", proto::reg::dimension_type::kTheEnd, DimensionRow::kOwn, 2,
      static_cast<u16>(proto::reg::worldgen_biome::kTheEnd), 0, 2},
 };
 extern constinit base::Rows<DimensionRow> kDimensions;
-extern constinit u32 dimensions_there;                       // how many of them, from the first on, are not gone
+extern constinit u32 dimensions_there;                     // how many of them, from the first on, are not gone
 inline u32 dimension_count() { return dimensions_there; }  // ...and may have a game: whether it has says a DimensionSet
 
 // How many there can be: whatever has a bit for each owner has thirty-two, and the hub is one of those. (Each is a thread, a port
@@ -104,8 +104,8 @@ inline bool can_have_weather(u32 dimension) {
     return t.has_skylight && !t.has_ceiling && dimension != kEndDimension;
 }
 
-// The dimension by its name ("minecraft:the_end"), one that is gone too; kNoDimension: the world has never had it. **Whoever is to
-// do something there asks a DimensionSet** (named).
+// The dimension by its name ("minecraft:the_end"), one that is gone too; kNoDimension: the world has never had it. **Whoever is
+// to do something there asks a DimensionSet** (named).
 u32 dimension_named(std::string_view name);
 
 // Its number in a file of the world's, and back - kNoDimension: the world has given that number to nothing.
@@ -113,9 +113,9 @@ inline u8 dimension_in_file(u32 dimension) { return kDimensions[dimension].in_fi
 u32 dimension_from_file(u32 number);
 
 // The rows of this run in the place of the program's: `rows` are those of the dimensions there are, the program's three at their
-// places, with all but `path`, `thread` and `in_file`, which are worked out here. `kept`: the names the world has given numbers to,
-// in the order of those (KeptNumbers). False, with `err`: there are more than there may be, or one has a name that no folder can
-// have.
+// places, with all but `path`, `thread` and `in_file`, which are worked out here. `kept`: the names the world has given numbers
+// to, in the order of those (KeptNumbers). False, with `err`: there are more than there may be, or one has a name that no folder
+// can have.
 bool lay_dimensions(std::vector<DimensionRow> rows, std::span<const std::string> kept, base::LiveRows& out, std::string& err);
 // Whether that is one of the two words above: the hub reads them, so that no `/reload` may change them.
 bool of_the_dimensions(const void* at);

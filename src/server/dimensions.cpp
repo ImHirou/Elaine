@@ -88,7 +88,8 @@ bool lay_dimensions(std::vector<DimensionRow> rows, std::span<const std::string>
     }
     const std::span<const std::string> its_name = out.hold(std::move(names)), its_folder = out.hold(std::move(folders)),
                                        its_thread = out.hold(std::move(threads));
-    rows.resize(its_name.size(), DimensionRow{{}, {}, "", proto::reg::dimension_type::kOverworld, DimensionRow::kWorld, 0, 0, 0, 0});
+    rows.resize(its_name.size(),
+                DimensionRow{{}, {}, "", proto::reg::dimension_type::kOverworld, DimensionRow::kWorld, 0, 0, 0, 0});
     for (u32 i = 0; i < rows.size(); ++i) {
         DimensionRow& row = rows[i];
         row.name = its_name[i], row.path = its_folder[i], row.thread = its_thread[i].c_str();
