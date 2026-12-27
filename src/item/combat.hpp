@@ -61,8 +61,17 @@ struct Piercing {
 };
 bool piercing_of(const ItemStack& stack, Piercing& out);
 bool is_piercing(const ItemStack& stack);
-// KINETIC_WEAPON, BLOCKS_ATTACKS: null without the component.
-const combat::Kinetic* kinetic_of(const ItemStack& stack);
+// ItemStack.get(KINETIC_WEAPON), and whether there is one: it is held out. (Of a condition that there is not the ticks are -1.
+// How far it is held forward - forwardMovement - is a client's to draw.)
+struct Kinetic {
+    i32 contact_cooldown_ticks = 10, delay_ticks = 0;
+    combat::Condition dismount{-1, 0.0f, 0.0f}, knockback{-1, 0.0f, 0.0f}, damage{-1, 0.0f, 0.0f};
+    float damage_multiplier = 1.0f;
+    Sound sound;  // (its hit_sound its holder's client makes)
+};
+bool kinetic_of(const ItemStack& stack, Kinetic& out);
+bool is_kinetic(const ItemStack& stack);
+// BLOCKS_ATTACKS: null without the component.
 const combat::Blocks* blocks_of(const ItemStack& stack);
 // ItemStack.canBeHurtBy(source), the other way round: DAMAGE_RESISTANT names the type of this damage (an id of
 // minecraft:damage_type) - what is of netherite does not burn, and a nether star is not blown up. Asked of what an item on the

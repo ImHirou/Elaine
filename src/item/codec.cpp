@@ -1002,6 +1002,13 @@ void optional_sound_to(Reader& in, nbt::Writer& w, std::string_view key) {
     if (in.u8v()) sound_to(in, w, key);
 }
 
+// A float that is left out where it is the one that is meant when nothing is said.
+void put_unless(nbt::Writer& w, std::string_view name, float v, float otherwise) {
+    if (std::bit_cast<u32>(v) != std::bit_cast<u32>(otherwise)) w.put_float(name, v);
+}
+
+constexpr std::string_view kConditions[] = {"dismount_conditions", "knockback_conditions", "damage_conditions"};
+
 // AttackRange.CODEC, in the order of its StreamCodec: what each of the six is called, and what it is where nothing is said.
 constexpr struct {
     std::string_view name;
@@ -1253,6 +1260,36 @@ Verdict from(u32 type, Tag t, Out& out) {
                 return kBad;
             out.u8v(knocks);
             out.u8v(dismounts);
+            if (const Verdict v = optional_sound_from(t, "sound", out); v != kOk) return v;
+            return optional_sound_from(t, "hit_sound", out);
+        }
+        case component::kKineticWeapon: {
+            i32 again, delay;
+            if (t.type != nbt::kCompound || !optional(t, "contact_cooldown_ticks", again, 10, as_int) ||
+                !optional(t, "delay_ticks", delay, 0, as_int))
+                return kBad;
+            out.varint(static_cast<u32>(again));
+            out.varint(static_cast<u32>(delay));
+            for (const std::string_view name : kConditions) {
+                const Tag c = t.get(name);
+                out.u8v(static_cast<bool>(c));
+                if (!c) continue;
+                i32 ticks;
+                float speed, relative;
+                if (c.type != nbt::kCompound || !as_int(c.get("max_duration_ticks"), ticks) ||
+                    !optional(c, "min_speed", speed, 0.0f, as_float) ||
+                    !optional(c, "min_relative_speed", relative, 0.0f, as_float))
+                    return kBad;
+                out.varint(static_cast<u32>(ticks));
+                out.be32(std::bit_cast<u32>(speed));
+                out.be32(std::bit_cast<u32>(relative));
+            }
+            float forward, worth;
+            if (!optional(t, "forward_movement", forward, 0.0f, as_float) ||
+                !optional(t, "damage_multiplier", worth, 1.0f, as_float))
+                return kBad;
+            out.be32(std::bit_cast<u32>(forward));
+            out.be32(std::bit_cast<u32>(worth));
             if (const Verdict v = optional_sound_from(t, "sound", out); v != kOk) return v;
             return optional_sound_from(t, "hit_sound", out);
         }
@@ -1820,6 +1857,24 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.begin_compound(name);
             if (!in.u8v()) w.put_byte("deals_knockback", 0);
             if (in.u8v()) w.put_byte("dismounts", 1);
+            optional_sound_to(in, w, "sound");
+            optional_sound_to(in, w, "hit_sound");
+            w.end_compound();
+            break;
+        case component::kKineticWeapon:
+            w.begin_compound(name);
+            if (const i32 again = static_cast<i32>(in.varint()); again != 10) w.put_int("contact_cooldown_ticks", again);
+            if (const i32 delay = static_cast<i32>(in.varint()); delay != 0) w.put_int("delay_ticks", delay);
+            for (const std::string_view condition : kConditions) {
+                if (!in.u8v()) continue;
+                w.begin_compound(condition);
+                w.put_int("max_duration_ticks", static_cast<i32>(in.varint()));
+                put_unless(w, "min_speed", in.f32(), 0.0f);
+                put_unless(w, "min_relative_speed", in.f32(), 0.0f);
+                w.end_compound();
+            }
+            put_unless(w, "forward_movement", in.f32(), 0.0f);
+            put_unless(w, "damage_multiplier", in.f32(), 1.0f);
             optional_sound_to(in, w, "sound");
             optional_sound_to(in, w, "hit_sound");
             w.end_compound();

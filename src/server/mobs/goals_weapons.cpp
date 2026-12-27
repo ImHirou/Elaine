@@ -139,14 +139,15 @@ float Goals::charge_speed(const T& t) {
 
 bool Goals::holds_kinetic(const T& t) {
     const ItemStack& held = t.g.equipment(t.row, item::equip::kMainhand);
-    return !held.empty() && item::kinetic_of(held) != nullptr;
+    return !held.empty() && item::is_kinetic(held);
 }
 
 // KineticWeapon.computeDamageUseDuration: "delayTicks + damageConditions.map(Condition::maxDurationTicks).orElse(0)"
 i32 Goals::damage_use_duration(const T& t) {
     const ItemStack& held = t.g.equipment(t.row, item::equip::kMainhand);
-    const gen::combat::Kinetic* const k = held.empty() ? nullptr : item::kinetic_of(held);
-    return k ? static_cast<i32>(k->delay_ticks) + std::max(k->damage.max_duration_ticks, 0) : 0;
+    item::Kinetic k;
+    if (held.empty() || !item::kinetic_of(held, k)) return 0;
+    return java_add(k.delay_ticks, std::max(k.damage.max_duration_ticks, 0));  // (either may be the largest int there is)
 }
 
 // "ableToAttack() && !mob.isUsingItem()", ableToAttack: it is after somebody, and holds what is held out in its main hand.

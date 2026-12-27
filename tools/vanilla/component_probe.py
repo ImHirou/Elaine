@@ -617,6 +617,12 @@ def acting_cases() -> list[tuple]:
     add("piercing weapon", "kPiercingWeapon", b"\x00\x01\x01" + varint(0) + utf8("probe:swish") + b"\x01" + f32(4.0) + b"\x01" + varint(3))
     add("piercing weapon: nothing said", "kPiercingWeapon", b"\x01\x00\x00\x00")
     add("piercing weapon: a sound there is not", "kPiercingWeapon", b"\x01\x00\x01" + varint(60000) + b"\x00")
+    # ---- kinetic_weapon: ticks between, ticks before, three conditions, two numbers, two sounds
+    when = lambda ticks, *speeds: b"\x01" + varint(ticks) + b"".join(f32(v) for v in speeds)          # noqa: E731
+    add("kinetic weapon", "kKineticWeapon", varint(5) + varint(3) + when(7, 1.5, -2) + b"\x00" + when(0x7FFFFFFF, float("inf"), 0) + f32(0.5) + f32(-3)
+        + b"\x01" + varint(0) + utf8("probe:hum") + b"\x00\x00")
+    add("kinetic weapon: nothing said", "kKineticWeapon", varint(10) + varint(0) + b"\x00\x00\x00" + f32(0) + f32(1) + b"\x00\x00")
+    add("kinetic weapon: a time below nought", "kKineticWeapon", varint(0xFFFFFFFF) + varint(0) + b"\x00\x00\x00" + f32(0) + f32(1) + b"\x00\x00")
     # ---- use_cooldown: seconds, a group
     add("use cooldown", "kUseCooldown", f32(1.5) + b"\x00")
     add("use cooldown: of a group", "kUseCooldown", f32(1.5) + b"\x01" + utf8("probe:group"))

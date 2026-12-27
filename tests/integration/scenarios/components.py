@@ -372,3 +372,37 @@ def components_a_stick_stabs(srv: Server):
     again(srv, a, b, 2)
     strike(srv, a, b, pig)
     assert a.damage_events[-1][0] == pig and stab(2) == [], a.damage_events
+
+
+@test(gamemode="survival")
+def components_a_stick_is_held_out(srv: Server):
+    """`kinetic_weapon` of a stack's own. A stick that says so is held up, heard as it says, and from its fourth tick on touches what Bob comes at:
+    by three points for every block a second. One that asks for more speed than he has does nothing; a spear that is none is not held up."""
+    a, b, ida, idb, pig = fight_start(srv, "stick[kinetic_weapon={delay_ticks:4,damage_conditions:{max_duration_ticks:1000},damage_multiplier:3,sound:{sound_id:'my:hum'}}]",
+                                      "stick[kinetic_weapon={damage_conditions:{max_duration_ticks:1000,min_speed:50}}]", "iron_spear[!kinetic_weapon]")
+    at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+    FLAGS, BYTE = mc.DATA["kLivingEntityFlags"], mc.SERIALIZER["kByte"]
+
+    def comes_on(slot: int) -> tuple:
+        """He raises it, and comes half a block nearer in one tick - ten blocks a second: is it up, and what the pig lost."""
+        again(srv, a, b, slot)
+        srv.console("tp @e[type=pig] {} {} {}".format(at[0], at[1], at[2] + 3.0))
+        b.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, 0.0))
+        collect(b)
+        settle(a, b, ticks=20)
+        up, was = a.entities[idb].data[FLAGS], a.entities[pig].data[D_HEALTH][1]
+        b.send("move_player_pos_rot", struct.pack(">dddffB", at[0], at[1], at[2] + 0.5, 0.0, 0.0, 1))
+        settle(a, b, ticks=2)
+        b.send("client_tick_end")
+        settle(a, b, ticks=4)
+        lost = was - a.entities[pig].data[D_HEALTH][1]
+        b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        b.send("move_player_pos", struct.pack(">dddB", *at, 1))
+        settle(a, b, ticks=4)
+        b.send("client_tick_end")
+        return up == (BYTE, 1), lost
+    heard = len(a.sounds)
+    assert comes_on(0) == (True, 1.0 + 30.0), a.damage_events[-1:]
+    assert "my:hum" in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
+    assert comes_on(1) == (True, 0.0)
+    assert comes_on(2) == (False, 0.0)

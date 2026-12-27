@@ -273,6 +273,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
             ("a stick that reaches far", "kStick", {"kAttackRange": b"".join(f32(v) for v in (0, 20, 0, 5, 0.3, 0.5))}, {"kAttackRange": {"max_reach": mc.Float(20.0), "mob_factor": mc.Float(0.5)}}),
             ("a stick to stab with", "kStick", {"kPiercingWeapon": b"\x01\x01\x01" + varint(0) + utf8("probe:swish") + b"\x00" + b"\x00"},
              {"kPiercingWeapon": {"dismounts": True, "sound": {"sound_id": "probe:swish"}}}),
+            ("a stick to be held out", "kStick", {"kKineticWeapon": varint(10) + varint(4) + b"\x00\x01" + varint(9) + f32(2) + f32(0) + b"\x00" + f32(0) + f32(1) + b"\x00\x00"},
+             {"kKineticWeapon": {"delay_ticks": 4, "knockback_conditions": {"max_duration_ticks": 9, "min_speed": mc.Float(2.0)}}}),
             ("a stick that mines", "kStick", {
                 "kTool": varint(2) + varint(0) + utf8("minecraft:mineable/pickaxe") + b"\x01" + f32(8.0) + b"\x01\x01" + varint(2) + varint(1) + b"\x00\x01\x00" + f32(2.0) + varint(3) + b"\x00"},
              {"kTool": {"rules": [{"blocks": "#minecraft:mineable/pickaxe", "speed": mc.Float(8.0), "correct_for_drops": True},

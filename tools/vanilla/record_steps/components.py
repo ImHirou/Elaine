@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab"}
+PARTS = {"components_eaten", "components_worn", "components_mined", "components_burnt", "components_waited", "components_weapon", "components_damage_type", "components_reach", "components_stab", "components_charge"}
 
 
 class Bench:
@@ -479,6 +479,52 @@ def stabbed(p) -> list:
     return out
 
 
+def charged(p) -> list:
+    out: list = []
+    h = Fight(p)
+
+    def come(by: float, wait: int) -> None:
+        """It is held up for so many ticks, and B comes nearer by so much in one."""
+        h.use()
+        p.run(wait)
+        p.b.send("move_player_pos_rot", struct.pack(">dddffB", h.x, h.y, h.z + by, 0.0, 10.0, 1))
+        p.run(1)
+        p.b.send("client_tick_end")
+    whole = "damage_conditions:{max_duration_ticks:1000}"
+    for name, says, by, wait in (
+            ("it hurts", whole, 0.5, 5), ("by ten times the speed", whole + ",damage_multiplier:10", 0.5, 5), ("by less than nothing", whole + ",damage_multiplier:-10", 0.5, 5),
+            ("before its time", whole + ",delay_ticks:20", 0.5, 5), ("behind its time", "damage_conditions:{max_duration_ticks:3}", 0.5, 12),
+            ("fast enough", "damage_conditions:{max_duration_ticks:1000,min_speed:9}", 0.5, 5), ("not fast enough", "damage_conditions:{max_duration_ticks:1000,min_speed:11}", 0.5, 5),
+            ("against the other", "damage_conditions:{max_duration_ticks:1000,min_relative_speed:9}", 0.5, 5), ("it throws back alone", "knockback_conditions:{max_duration_ticks:1000}", 0.5, 5),
+            ("nothing of all that", "", 0.5, 5), ("heard", whole + ",sound:{sound_id:'probe:hum',range:20},hit_sound:'entity.pig.ambient'", 0.5, 5)):
+        h.stand(3.0)
+        h.hold(f"stick[kinetic_weapon={{{says}}}]")
+        p.run(2)
+        facts = h.fought(lambda b=by, w=wait: come(b, w), 3)
+        out.append((name, facts))
+        h.let_go()
+        p.b.send("move_player_pos", struct.pack(">dddB", h.x, h.y, h.z, 1))
+        p.run(1)
+        p.b.send("client_tick_end")
+        p.run(1)
+    # Again and again, as he stands: how many times in thirty ticks it touches one that comes by itself is what the ticks between are for.
+    for between in (0, 5, 10, 25):
+        h.stand(3.0)
+        h.hold(f"stick[kinetic_weapon={{contact_cooldown_ticks:{between},damage_conditions:{{max_duration_ticks:1000}}}}]")
+        h.use()
+        hits = len(p.a.damage_events)
+        p.run(30)
+        out.append((f"{between} ticks between", {"hurt": len(p.a.damage_events) - hits}))
+        h.let_go()
+    h.hold("iron_spear[!kinetic_weapon]")
+    out.append(("a spear that is none", h.fought(h.use, 5)))
+    h.let_go()
+    p.console("kill @e[type=!player]")
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed}
+    parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

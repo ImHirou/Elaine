@@ -154,8 +154,10 @@ TEST(Combat, WhatAStackIsAsAWeapon) {
     EXPECT_EQ(item::attack_range_of(ItemStack(it::kIronSword, 1), own), nullptr);
     EXPECT_TRUE(item::is_piercing(ItemStack(it::kIronSpear, 1)));
     EXPECT_FALSE(item::is_piercing(ItemStack(it::kIronSword, 1)));
-    ASSERT_NE(item::kinetic_of(ItemStack(it::kIronSpear, 1)), nullptr);
-    EXPECT_EQ(item::kinetic_of(ItemStack(it::kIronSpear, 1))->delay_ticks, 12);
+    item::Kinetic held_out;
+    ASSERT_TRUE(item::is_kinetic(ItemStack(it::kIronSpear, 1)) && item::kinetic_of(ItemStack(it::kIronSpear, 1), held_out));
+    EXPECT_EQ(held_out.delay_ticks, 12);
+    EXPECT_FALSE(item::is_kinetic(ItemStack(it::kIronSword, 1)) || item::kinetic_of(ItemStack(it::kIronSword, 1), held_out));
     ASSERT_NE(item::blocks_of(ItemStack(it::kShield, 1)), nullptr);
     EXPECT_EQ(item::blocks_of(ItemStack(it::kShield, 1))->block_delay_seconds, 0.25f);
     EXPECT_EQ(item::blocks_of(ItemStack(it::kShield, 1))->bypassed_by, dmg::kTagBypassesShield);

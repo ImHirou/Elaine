@@ -759,4 +759,53 @@ TEST(PatchedStab, WhatItDoesAndHowItSounds) {
     EXPECT_TRUE(item::is_piercing(worn) && item::piercing_of(worn, p));
 }
 
+// ---------------------------------------------------------------------------- kinetic_weapon
+
+TEST(PatchedCharge, WhenItTouchesAndWhatItDoes) {
+    const auto condition = [](u32 ticks, float speed, float relative) {
+        return Bytes{1} + vi(ticks) + f32(speed) + f32(relative);
+    };
+    const Bytes own = Bytes{1} + vi(0) + str("my:hum") + Bytes{0};
+    const Bytes full = vi(5) + vi(3) + condition(7, 1.5f, -2.0f) + Bytes{0} + condition(0x7FFFFFFF, kInf, 0.0f) + f32(0.5f) +
+                       f32(-3.0f) + own + Bytes{0};
+    const Bytes bare = vi(10) + vi(0) + Bytes{0, 0, 0} + f32(0.0f) + f32(1.0f) + Bytes{0, 0};
+    for (const Bytes& b : {full, bare}) expect_kept(comp::kKineticWeapon, b, b);
+    const Bytes tail = f32(0.0f) + f32(1.0f) + Bytes{0, 0};
+    EXPECT_EQ(kept(comp::kKineticWeapon, vi(0xFFFFFFFF) + vi(0) + Bytes{0, 0, 0} + tail).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kKineticWeapon, vi(0) + vi(0x80000000) + Bytes{0, 0, 0} + tail).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kKineticWeapon, vi(0) + vi(0) + condition(0xFFFFFFFF, 0, 0) + Bytes{0, 0} + tail).verdict,
+              Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kKineticWeapon, vi(0) + vi(0) + Bytes{0, 0, 1} + tail).verdict, Verdict::kMalformed);
+    EXPECT_EQ(through(comp::kKineticWeapon, "{}"), "{}");
+    EXPECT_EQ(through(comp::kKineticWeapon, "{contact_cooldown_ticks:10,delay_ticks:0,forward_movement:0f,damage_multiplier:1f}"),
+              "{}");
+    EXPECT_EQ(through(comp::kKineticWeapon,
+                      "{delay_ticks:4,damage_conditions:{max_duration_ticks:9,min_speed:0,min_relative_speed:2},forward_movement:"
+                      "-1,sound:\"entity.pig.ambient\"}"),
+              "{damage_conditions:{max_duration_ticks:9,min_relative_speed:2.0f},delay_ticks:4,forward_movement:-1.0f,sound:"
+              "\"minecraft:entity.pig.ambient\"}");
+    for (const char* wrong : {"{delay_ticks:-1}", "{damage_conditions:{}}", "{damage_conditions:{max_duration_ticks:-1}}",
+                              "{dismount_conditions:5}", "{sound:\"no.such\"}", "[]"})
+        EXPECT_EQ(through(comp::kKineticWeapon, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kKineticWeapon, "{delay_ticks:4,knockback_conditions:{max_duration_ticks:9,min_speed:2f}}"),
+              0x8682427bu);
+
+    item::Kinetic k;
+    const ItemStack stick = stack(
+        "{id:stick,components:{kinetic_weapon:{contact_cooldown_ticks:2,delay_ticks:4,knockback_conditions:{max_duration_ticks:9,"
+        "min_speed:2f},damage_multiplier:3f,sound:{sound_id:\"my:hum\"}}}}");
+    ASSERT_TRUE(item::is_kinetic(stick) && item::kinetic_of(stick, k));
+    EXPECT_TRUE(k.contact_cooldown_ticks == 2 && k.delay_ticks == 4 && k.damage_multiplier == 3.0f && k.sound.name == "my:hum");
+    EXPECT_TRUE(k.knockback.max_duration_ticks == 9 && k.knockback.min_speed == 2.0f && k.dismount.max_duration_ticks == -1 &&
+                k.damage.max_duration_ticks == -1);
+    EXPECT_EQ(item::use_duration(stick), item::kHeldUp);
+    // An item's own - into what another stack's was read into before.
+    ASSERT_TRUE(item::kinetic_of(ItemStack(it::kIronSpear, 1), k));
+    EXPECT_TRUE(k.contact_cooldown_ticks == 10 && k.delay_ticks == 12 && k.damage.max_duration_ticks == 225 &&
+                k.damage_multiplier == 0.95f);
+    const ItemStack none = stack("{id:iron_spear,components:{\"!kinetic_weapon\":{}}}");
+    EXPECT_FALSE(item::is_kinetic(none) || item::kinetic_of(none, k) || item::is_kinetic(ItemStack()));
+    EXPECT_EQ(item::use_duration(none), 0);
+}
+
 }  // namespace

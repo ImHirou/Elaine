@@ -645,6 +645,26 @@ Verdict t_piercing_weapon(Reader& in, Out& out) {
     return Verdict::kOk;
 }
 
+// KineticWeapon.STREAM_CODEC: the ticks before it touches the same one again, and before it touches anybody (P NON_NEGATIVE_INT);
+// what it takes to throw off a mount, to throw back, to hurt - each perhaps, a KineticWeapon.Condition: for how many ticks (P
+// NON_NEGATIVE_INT), and two speeds (P FLOAT: any) -; how far it is held forward, what a speed is worth (any); two sounds.
+Verdict t_kinetic_weapon(Reader& in, Out& out) {
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+    const auto condition = [&] {
+        if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
+        t_int(in, out);
+        return t_int(in, out);
+    };
+    for (u32 i = 0; i < 3; ++i)
+        if (const Verdict v = t_optional(in, out, condition); v != Verdict::kOk) return v;
+    t_int(in, out);
+    t_int(in, out);
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+    return Verdict::kOk;
+}
+
 // UseCooldown.STREAM_CODEC: the seconds (P POSITIVE_FLOAT), and perhaps the group it shares them with.
 Verdict t_use_cooldown(Reader& in, Out& out) {
     if (const Verdict v = t_positive_float(in, out); v != Verdict::kOk) return v;
@@ -1107,6 +1127,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kDamageType: return t_registry_entry(in, out, reg::damage_type::kRegistry);
         case component::kAttackRange: return t_attack_range(in, out);
         case component::kPiercingWeapon: return t_piercing_weapon(in, out);
+        case component::kKineticWeapon: return t_kinetic_weapon(in, out);
         case component::kWeapon: return t_weapon(in, out);
         case component::kUseCooldown: return t_use_cooldown(in, out);
         case component::kDamageResistant: return t_holder_set(in, out, reg::damage_type::kRegistry);

@@ -165,9 +165,35 @@ const combat::Range* attack_range_of(const ItemStack& stack, combat::Range& own)
     return row.range == combat::kNone ? nullptr : &combat::kRanges[row.range];
 }
 
-const combat::Kinetic* kinetic_of(const ItemStack& stack) {
+bool is_kinetic(const ItemStack& stack) {
+    if (Patches::Found f; said(stack, component::kKineticWeapon, f)) return f.state == Patches::State::kSet;
+    return combat_row(stack).kinetic != combat::kNone;
+}
+
+bool kinetic_of(const ItemStack& stack, Kinetic& out) {
+    if (Patches::Found f; said(stack, component::kKineticWeapon, f)) {
+        if (f.state == Patches::State::kRemoved) return false;
+        proto::Reader in(f.value);
+        out.contact_cooldown_ticks = static_cast<i32>(in.varint());
+        out.delay_ticks = static_cast<i32>(in.varint());
+        for (combat::Condition* const c : {&out.dismount, &out.knockback, &out.damage}) {
+            *c = {-1, 0.0f, 0.0f};
+            if (!in.u8v()) continue;
+            c->max_duration_ticks = static_cast<i32>(in.varint());
+            c->min_speed = in.f32();
+            c->min_relative_speed = in.f32();
+        }
+        in.f32();  // forwardMovement
+        out.damage_multiplier = in.f32();
+        out.sound = read_optional_sound(in);
+        return true;
+    }
     const combat::Item& row = combat_row(stack);
-    return row.kinetic == combat::kNone || removed(stack, component::kKineticWeapon) ? nullptr : &combat::kKinetics[row.kinetic];
+    if (row.kinetic == combat::kNone) return false;
+    const combat::Kinetic& k = combat::kKinetics[row.kinetic];
+    out = {k.contact_cooldown_ticks, k.delay_ticks,         k.dismount, k.knockback, k.damage,
+           k.damage_multiplier,      Sound::of_row(k.sound)};
+    return true;
 }
 
 bool is_piercing(const ItemStack& stack) {

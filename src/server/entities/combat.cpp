@@ -862,11 +862,11 @@ void Game::piercing_attack(u32 pi) {
 // speed, times the weapon's multiplier. A mob's needs a fifth of the speeds a player's does. `used`: for how many ticks it has
 // been held out.
 void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
-    const combat::Kinetic* k = item::kinetic_of(stack);
-    if (!k) return;
+    item::Kinetic k;
+    if (!item::kinetic_of(stack, k)) return;
     ask_known_speeds();
-    if (used < static_cast<i32>(k->delay_ticks)) return;
-    used -= static_cast<i32>(k->delay_ticks);
+    if (used < k.delay_ticks) return;
+    used -= k.delay_ticks;
     const u32 attacker = ents_.slot[pi];
     const bool player = pi < players_.size();
     double look[3];
@@ -896,7 +896,7 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
         if (player) {
             Player& p = players_[pi];
             auto known = std::find_if(p.stabbed.begin(), p.stabbed.end(), [&](const Player::Stabbed& s) { return s.whom == h; });
-            if (known != p.stabbed.end() && time_ - known->at < k->contact_cooldown_ticks) continue;
+            if (known != p.stabbed.end() && time_ - known->at < static_cast<u64>(k.contact_cooldown_ticks)) continue;
             if (known != p.stabbed.end())
                 known->at = time_;
             else
@@ -906,15 +906,15 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
             // remembers nobody: "recentKineticEnemies = null", stopUsingItem.)
             if ((pi = ents_.by_slot(attacker)) == kNone) return;
             ai::Mind* const mind = mind_of(attacker);
-            if (mind && mob_uses(pi) && recently_stabbed(*mind, h, k->contact_cooldown_ticks)) continue;
+            if (mind && mob_uses(pi) && recently_stabbed(*mind, h, static_cast<u64>(k.contact_cooldown_ticks))) continue;
         }
         const u32 row = ents_.resolve(h);
         if (row == kNone) continue;
         const double relative = std::max(0.0, coming - along(known_speed(row).data()));
-        const bool dismounts = passes(k->dismount, relative);
-        const bool deals_knockback = passes(k->knockback, relative), deals_damage = passes(k->damage, relative);
+        const bool dismounts = passes(k.dismount, relative);
+        const bool deals_knockback = passes(k.knockback, relative), deals_damage = passes(k.damage, relative);
         if (!dismounts && !deals_knockback && !deals_damage) continue;
-        const float damage = base + static_cast<float>(floor_int(relative * static_cast<double>(k->damage_multiplier)));
+        const float damage = base + static_cast<float>(floor_int(relative * static_cast<double>(k.damage_multiplier)));
         affected |= player ? stab_attack(pi, slot, {h}, damage, deals_damage, deals_knockback, dismounts)
                            : mob_stab(pi, slot, h, damage, deals_damage, deals_knockback, dismounts);
     }

@@ -70,7 +70,7 @@ void Game::mob_start_using(u32 row, ai::Mind& m, u32 hand) {
     ents_.set_living_flags(row, static_cast<u8>((ents_.living_flags[row] & ~kOffHand) | kUsingItem | (hand == 0 ? 0 : kOffHand)));
     use_vibration(row, stack, events::kItemInteractStart);
     forget_stabbed(m);  // "if (useItem.has(KINETIC_WEAPON)) recentKineticEnemies = new Object2LongOpenHashMap<>()"
-    if (item::kinetic_of(stack)) ask_known_speeds();
+    if (item::is_kinetic(stack)) ask_known_speeds();
 }
 
 // LivingEntity.stopUsingItem. The hand it used stays the one its flags name.
@@ -114,7 +114,7 @@ bool Game::mob_use_tick(u32& row, ai::Mind& m) {
             e.consumed() && m.use_ticks > static_cast<i32>(static_cast<float>(e.ticks) * 0.21875f))
             use_sound(row, e, stack);
     const bool crossbow = is(stack, item_kind::kCrossbow);
-    if (item::kinetic_of(stack)) {
+    if (item::is_kinetic(stack)) {
         kinetic_tick(row, stack, hand, m.use_ticks);  // KineticWeapon.damageEntities
         if (UNLIKELY((row = ents_.by_slot(slot)) == kNone)) return false;
         if (UNLIKELY(!mob_uses(row))) return true;  // (it died of whom it touched)

@@ -2462,6 +2462,10 @@ def _sound_event(r: Reader):
     return v - 1 if v else (r.str(), r.f32() if r.bool() else None)
 
 
+def _condition(r: Reader):         # KineticWeapon.Condition: for how many ticks, how fast, how fast against the other
+    return r.varint(), r.f32(), r.f32()
+
+
 def _optional(r: Reader, value):
     """ByteBufCodecs.optional: a flag, and the value where it is set."""
     return value(r) if r.bool() else None
@@ -2509,6 +2513,9 @@ COMPONENT_READERS = {
     "kDamageType": lambda r: r.varint(),
     "kAttackRange": lambda r: tuple(r.f32() for _ in range(6)),         # least, most, a creative player's two, the margin, a mob's share
     "kPiercingWeapon": lambda r: (r.bool(), r.bool(), _optional(r, _sound_event), _optional(r, _sound_event)),  # throws back, off a mount, its sounds
+    # the ticks before the same one is touched again and before anybody is, three conditions, held forward, worth of a speed, its sounds
+    "kKineticWeapon": lambda r: (r.varint(), r.varint(), _optional(r, _condition), _optional(r, _condition), _optional(r, _condition), r.f32(), r.f32(),
+                                 _optional(r, _sound_event), _optional(r, _sound_event)),
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
     # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off
