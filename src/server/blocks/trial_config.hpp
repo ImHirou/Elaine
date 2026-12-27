@@ -8,8 +8,10 @@
 // codec complains of any other, and TagValueInput.read goes on with what it made of the rest: docs/conventions/nbt.md.)
 #pragma once
 
+#include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "base/types.hpp"
@@ -49,7 +51,20 @@ inline constexpr i64 kTicksBetweenItemSpawners = 160;  // ticksBetweenItemSpawne
 bool read_trial_config(nbt::Tag t, TrialConfig& out);
 void write_trial_config(const TrialConfig& c, nbt::Writer& w);  // ...as the entries of the compound that is open
 
-// The registry: its entries by their names' order; -1: none by that name.
+// The registry as data packs have it, where one says something of it: every entry by its number. (An entry whose file is wrong
+// keeps its name, and is a config that spawns nothing - TrialSpawnerConfig.DEFAULT's -; one that a filter has taken has none, and
+// nobody finds it.) Null: it is the jar's. Set as the server starts, before there is another thread.
+struct TrialConfigs {
+    struct One {
+        std::string name;
+        TrialConfig config;
+    };
+    std::vector<One> all;
+    std::unordered_map<std::string_view, u32> by_name;
+};
+void set_trial_configs(std::shared_ptr<const TrialConfigs> all);
+
+// The registry: its entries by their numbers - the jar's in their names' order -; -1: none by that name.
 u32 trial_configs();
 std::string_view trial_config_name(u32 entry);
 const TrialConfig& trial_config(u32 entry);

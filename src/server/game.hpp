@@ -106,6 +106,9 @@ struct PlaceWorld;  // (worldgen/place.hpp, which is with it)
 }  // namespace worldgen
 namespace server {
 struct LootWork;  // server/items/loot_context.hpp
+namespace packs {
+struct Draws;  // server/packs/int_provider.hpp
+}
 namespace loot {
 struct Who;
 struct Drop;
@@ -6063,6 +6066,25 @@ class Game {
     bool grow_crop(proto::BlockPos pos);
     void charge_anchor(proto::BlockPos pos, world::BlockState state, u32 by);  // (server/blocks/clicked.cpp)
     Used transform_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    // What a transform makes of a block, whoever says it: the jar's rows, or a data pack (Library::transformers).
+    struct Transformed {
+        world::BlockState into = world::kAir;
+        item::Sound sound;
+        u32 level_event = 0;
+        u32 loot = 0;                        // a row of gen::loot::kInteractTables; 0: none
+        const std::string* table = nullptr;  // ...or a table by its name
+        bool from_neighbors = true, copper_chest = false, drop_at_face = false, consume = true;
+        i32 item_damage = 0;
+    };
+    bool transform_by_rows(u32 transformer, world::BlockState old, proto::BlockPos pos, u32 face, Transformed& out) const;
+    bool transform_by_packs(const packs::BlockTransformers& all, u32 transformer, proto::BlockPos pos, u32 face,
+                            Transformed& out);
+    u64 transform_tick_ = ~0ull;  // the tick that is counted: what its clicks may still ask of a pack's transformers
+    i64 transform_left_ = 0;
+    packs::Draws provider_draws();  // the level's source, as what packs draw by asks it (server/packs/int_provider.hpp)
+    // EnchantmentHelper.enchantItemFromProvider(stack, registries, provider, difficulty, random): one of
+    // VanillaEnchantmentProviders (packs::kMobSpawnEquipment...). `special`: the difficulty's multiplier where that mob stands.
+    void enchant_by(u32 provider, ItemStack& stack, float special);
     // ---- spawn eggs (server/items/spawn_eggs.cpp)
     Used use_spawn_egg(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     Used use_spawn_egg(u32 pi, const ItemStack& held);

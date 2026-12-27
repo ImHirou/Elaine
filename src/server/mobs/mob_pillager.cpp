@@ -20,6 +20,7 @@
 #include "item/container.hpp"
 #include "server/items/loot.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/packs/enchantment_provider.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -64,7 +65,7 @@ struct ClassCode<Pillager> {
         if (g.random_int(300) == 0) {
             row = g.ents_.by_slot(slot);
             ItemStack weapon = g.equipment(row, eq::kMainhand);
-            loot::enchant_stack(weapon, gen::reg::enchantment::kPiercing, 1);
+            g.enchant_by(packs::kPillagerSpawnCrossbow, weapon, special);
             g.set_mob_item(row, eq::kMainhand, std::move(weapon));
         }
         g.finalize_shared(slot, group, reason);

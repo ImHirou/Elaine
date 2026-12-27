@@ -12,7 +12,7 @@
 #include "nbt/snbt.hpp"
 #include "proto/live.hpp"
 #include "proto/wire.hpp"
-#include "server/items/trade_stock.hpp"
+#include "server/blocks/trial_config.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/reader.hpp"
@@ -358,8 +358,8 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
     const KeptNumbers before = kept;
     for (;;) {
         made.tables.undo();
-        made.numbers = {}, made.rows = {}, made.tests.reset(), made.trades.reset(), made.told = {};
-        trades::open(nullptr);
+        made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.told = {};
+        set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
         made.tables.apply(made.numbers.patches());
@@ -387,7 +387,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         return false;
     }
     if (made.tests) set_tests(std::move(*made.tests));
-    trades::open(made.trades);
+    set_of_the_start(made.start), set_trial_configs(made.trials);
     return true;
 }
 

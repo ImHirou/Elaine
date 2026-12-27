@@ -3,6 +3,9 @@
 // HoneycombItem.useOn (wax on copper) and BlockTransformer.transformBlock (26.3) - the axe that
 // strips a log, scrapes copper a stage back and takes its wax off.
 //
+// Where a data pack says something of the registry all of its entries are trees (server/packs/block_transformer.hpp), and what is
+// said here of rows is of the jar's own.
+//
 // In 26.x an axe is no class: Item.useOn asks the stack for its BLOCK_TRANSFORMER component, which
 // names an entry of the registry data/minecraft/block_transformer/ - a list of transforms, each a
 // state provider, a sound and a particle. The tables are generated from those files (gen_game.py,
@@ -21,6 +24,8 @@
 #include "item/tool.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/items/loot_level.hpp"
+#include "server/packs/block_transformer.hpp"
 #include "server/records/criteria.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -94,37 +99,116 @@ Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack
     const BlockPos pos = u.pos;
     const BlockState old = world_.block(pos.x, pos.y, pos.z);
     const world::BlockInfo& was = world::block_info_of(old);
-    world::BlockTransform transform;
-    const bool air_above = world::is_air(state_for_client({pos.x, pos.y + 1, pos.z}));  // (BlockState.isAir: the blocks of #air)
-    if (!world::block_transform(transformer, world::block_of(old), u.direction, air_above, transform)) return Used::kPass;
-    if (!transform.into) return Used::kPass;  // (a block this server cannot simulate: left as it is)
-    // CopyPropertiesProvider: the new block withPropertiesOf the old state.
-    // ...or the state a rule names as it is (the hoe's farmland).
-    BlockState now = static_cast<BlockState>(transform.exact ? transform.into : transform.into + (old - was.first_state));
-    if (transform.from_neighbors) now = update_from_neighbour_shapes(now, pos);
+    Transformed made;
+    const auto& packs = library_->transformers;
+    if (UNLIKELY(packs != nullptr) ? !transform_by_packs(*packs, transformer - 1, pos, u.direction, made)
+                                   : !transform_by_rows(transformer, old, pos, u.direction, made))
+        return Used::kPass;
+    BlockState now = made.into;
+    if (made.from_neighbors) now = update_from_neighbour_shapes(now, pos);
     Criteria::item_used_on_block(*this, pi, pos, held);  // (of the block as it was)
     // "loot.ifPresent(... Block.dropFromBlockInteractLootTable ...)": what the old block gives the tool, out of
     // its middle or out of the face that was clicked (DropStrategy) - the roots of rooted dirt.
-    if (transform.loot) {
+    if (made.loot || made.table) {
         std::vector<ItemStack> drops;
-        block_drops(old, pos, held, true, drops, loot::interact_table(transform.loot), nullptr, pi);
+        if (made.table)
+            Tables::block(*this, drawn_loot_table(library_.get(), *made.table), old, pos, held, pi, true, nullptr, false, drops);
+        else
+            block_drops(old, pos, held, true, drops, loot::interact_table(made.loot), nullptr, pi);
         for (ItemStack& stack : drops)
-            transform.drop_at_face ? pop_resource_from_face(pos, u.direction, std::move(stack))
-                                   : pop_resource(pos, std::move(stack));
+            made.drop_at_face ? pop_resource_from_face(pos, u.direction, std::move(stack)) : pop_resource(pos, std::move(stack));
+    }
+    // "if (itemInHand.isStackable()) itemInHand.consume(consumeOnUse ? 1 : 0, player); else itemInHand.hurtAndBreak(
+    // itemDamagePerUse, player, ...)" - ahead of the block. (`held` may be gone behind this.)
+    if (held.max_stack() > 1 && !(held.damageable() && item::damage_value(held) > 0)) {
+        if (made.consume) consume(pi, u.hand);
+    } else if (made.item_damage > 0) {
+        hurt_and_break(pi, u.hand, made.item_damage);
     }
     set_block(pos, now);
-    play_sound(transform.sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
-    if (transform.level_event) level_event(transform.level_event, pos, 0, pi);
+    play_sound(made.sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
+    if (made.level_event) level_event(made.level_event, pos, 0, pi);
     game_event(events::kBlockChange, pos, pi, now);
     BlockPos other;
-    if (transform.copper_chest && transform.level_event && was.kind == block_kind::kChest && copper_chest(was) &&
-        chest_other_half(old, pos, other)) {
+    if (made.copper_chest && was.kind == block_kind::kChest && copper_chest(was) && chest_other_half(old, pos, other)) {
         game_event(events::kBlockChange, other, pi, world_.block(other.x, other.y, other.z));
-        level_event(transform.level_event, other, 0, pi);
+        if (made.level_event) level_event(made.level_event, other, 0, pi);
     }
-    // ...and the tool is the worse for it (itemDamagePerUse).
-    if (transform.item_damage) hurt_and_break(pi, u.hand, static_cast<i32>(transform.item_damage));
     return Used::kSuccess;
+}
+
+// The jar's own three, whose rules are rows. False: it makes nothing of that block.
+bool Game::transform_by_rows(u32 transformer, BlockState old, BlockPos pos, u32 face, Transformed& out) const {
+    world::BlockTransform its;
+    const bool air_above = world::is_air(state_for_client({pos.x, pos.y + 1, pos.z}));  // (BlockState.isAir: the blocks of #air)
+    if (!world::block_transform(transformer, world::block_of(old), face, air_above, its)) return false;
+    if (!its.into) return false;  // (a block this server cannot simulate: left as it is)
+    // CopyPropertiesProvider: the new block withPropertiesOf the old state - or the state a rule names as it is (the hoe's
+    // farmland).
+    out.into = static_cast<BlockState>(its.exact ? its.into : its.into + (old - world::block_info_of(old).first_state));
+    out.sound = item::Sound::of(its.sound), out.level_event = its.level_event, out.loot = its.loot;
+    out.from_neighbors = its.from_neighbors, out.copper_chest = its.copper_chest, out.drop_at_face = its.drop_at_face;
+    out.item_damage = static_cast<i32>(its.item_damage);
+    return true;
+}
+
+// ...and all there are, where a data pack says something of them: "transformData.blockStateProvider.value().getOptionalState(
+// level, level.getRandom(), pos)", of each whose face it is, and the first that has a state.
+bool Game::transform_by_packs(const packs::BlockTransformers& all, u32 transformer, BlockPos pos, u32 face, Transformed& out) {
+    struct Here final : packs::StateLevel {
+        explicit Here(Game& game) : g(game) {
+            min_y = g.world_.min_y(), height = static_cast<i32>(g.world_.sections() * 16), sea_level = g.sea_level_;
+        }
+        BlockState state(BlockPos p) override { return g.world_.block(p.x, p.y, p.z); }
+        bool survives(BlockState s, BlockPos p) override { return g.can_survive(s, p); }
+        bool sturdy(BlockPos p, u32 dir) override { return g.face_sturdy_at(p, dir); }
+        u32 biome(BlockPos p) override { return g.biome_at(p.x, p.y, p.z); }
+        bool unobstructed(BlockPos p) override {
+            const world::Box cell{{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)},
+                                  {p.x + 1.0, p.y + 1.0, p.z + 1.0}};
+            constexpr double kWhereItIs[3] = {0.0, 0.0, 0.0};
+            return !g.anybody_in({&cell, 1}, kWhereItIs);
+        }
+        Game& g;
+    };
+    if (transformer >= all.all.size() || !all.all[transformer]) return false;
+    // What all clicks of one tick may ask together: three milliseconds, of the dearest questions there are. (With nothing left a
+    // click makes nothing of its block, and its client is told so.)
+    constexpr i64 kWorkOfATick = 1 << 16;
+    if (transform_tick_ != tick_) transform_tick_ = tick_, transform_left_ = kWorkOfATick;
+    Here here(*this);
+    here.left = transform_left_;
+    const packs::Draws draws = provider_draws();
+    bool made = false;
+    for (const packs::BlockTransform& t : *all.all[transformer]) {
+        if (t.disallowed >> face & 1) continue;
+        const i32 into = t.provider.optional_state(here, draws, pos);
+        if (here.left <= 0) break;
+        if (into < 0) continue;
+        out.into = static_cast<BlockState>(into);
+        out.sound.id = t.sound.number, out.sound.name = t.sound.name;
+        out.sound.fixed = t.sound.range.has_value(), out.sound.range = t.sound.range.value_or(0.0f);
+        out.level_event = t.level_event, out.table = t.loot.empty() ? nullptr : &t.loot;
+        out.from_neighbors = t.from_neighbors, out.copper_chest = t.copper_chest, out.drop_at_face = t.at_face;
+        out.consume = t.consume, out.item_damage = t.item_damage;
+        made = true;
+        break;
+    }
+    transform_left_ = here.left;
+    return made;
+}
+
+// The level's source, for what a data pack draws by a provider of its own.
+packs::Draws Game::provider_draws() {
+    return {this, [](void* g, i32 bound) { return static_cast<i32>(static_cast<Game*>(g)->random_int(static_cast<u32>(bound))); },
+            &Game::random_float_of,
+            [](void* g) {
+                struct {
+                    Game& game;
+                    double next_double() { return game.random_double(); }
+                } source{*static_cast<Game*>(g)};
+                return worldgen::Gaussian{}.draw(source);
+            }};
 }
 
 }  // namespace server

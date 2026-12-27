@@ -6,7 +6,8 @@ in the world before the server starts, for trades are read once -
 
 Without it there is nothing to record. Every profession is asked at each of its levels, by a villager of the plains and at the first by one of the snow:
 its offers as a client is told them and as its own tag has them - what they cost, what they give with all its components, how often, for how much experience -, in
-no order, for that is drawn. One level has its set taken away by the pack's filter. Then the wandering trader, a purchase, and what a `/reload` changes of it: nothing.
+no order, for that is drawn. One level has its set taken away by the pack's filter. Then the wandering trader, a purchase, and what a `/reload` changes of it: nothing. Behind them what else is read once: what an axe, a hoe and a stick make of
+blocks, a trial spawner, and what an enderman carried.
 (A pack with a mistake in a trade cannot be compared: vanilla does not start with it, and names each in its log. Nor what no stack can be, which here is not
 offered: vanilla offers it and throws the client out.)"""
 import json
@@ -98,4 +99,80 @@ def record(p) -> dict:
     p.console("kill @e[type=wandering_trader]")
     p.console(f"clear {b.name}")
     p.run(25)
+    others(p, steps)
     return {"pack_trades": steps}
+
+
+def others(p, steps: list) -> None:
+    """What else of a pack is read once: what an axe makes of a block, what a trial spawner makes, by what a mob's things are enchanted."""
+    a, b = p.a, p.b
+    seq = [900]
+    at, beside = p.at(1, 0, 2), p.at(2, 0, 2)
+    place = "%d %d %d" % at
+
+    def lies() -> list:
+        """What lies about, each stack as its tag has it."""
+        return sorted(json.dumps(p.said(a, f"data get entity @e[type=item,limit=1,sort=nearest,nbt={{Item:{{id:\"minecraft:{what}\"}}}}] Item"), sort_keys=True)
+                      for what in ("stick", "clay_ball", "dirt", "grass_block", "hanging_roots"))
+
+    def is_now(*blocks: str) -> str | None:
+        for block in blocks:
+            if "commands.execute.conditional.pass" in json.dumps(p.said(a, f"execute if block {place} {block}")):
+                return block
+        return None
+
+    def points(block: str, face: int, *may: str) -> dict:
+        """B clicks this block with what is in hand: what it is then, what B holds then, and what lies there."""
+        p.console("kill @e[type=item]")
+        p.console(f"setblock {place} air")
+        p.console(f"setblock {place} {block}")
+        p.run(2)
+        seq[0] += 1
+        b.send("use_item_on", mc.varint(0) + mc.pack_block_pos(*at) + mc.varint(face) + struct.pack(">fff", 0.5, 0.5, 0.5) + b"\x00\x00" + mc.varint(seq[0]))
+        p.run(2)
+        return {"is": is_now(*may, block), "holds": p.said(a, f"data get entity {b.name} SelectedItem"), "lies": lies()}
+
+    p.console(f"gamemode survival {b.name}")
+    b.send("set_carried_item", struct.pack(">h", 0))
+    p.console("setblock %d %d %d gravel" % beside)
+    for hand, clicks in (("iron_axe", (
+            ("dirt", 1, ("oak_log[axis=x]", "clay")), ("dirt", 2, ("oak_log[axis=x]", "clay")), ("oak_log", 1, ("stripped_oak_log",)),
+            ("oak_stairs[facing=east,half=top]", 1, ("stone_stairs[facing=east,half=top]", "stone_stairs")), ("furnace[facing=east]", 1, ("furnace[facing=north]",)),
+            ("sand", 1, ("cactus[age=7]", "cactus")), ("gravel", 1, ("gold_block",)), ("stone", 1, ("iron_block",)), ("clay", 1, ()))),
+            ("iron_hoe", (("dirt", 1, ("farmland",)), ("rooted_dirt", 1, ("dirt",)))),
+            ('stick[block_transformer="probe_trades:turns"] 2', (("sand", 1, ("glass",)), ("glass", 1, ("sand",)), ("dirt", 1, ())))):
+        p.console(f"clear {b.name}")
+        p.console(f"give {b.name} {hand}")
+        for block, face, may in clicks:
+            steps.append((f"{hand} on {block}, face {face}", points(block, face, *may)))
+    p.console("setblock %d %d %d air" % beside)
+    p.console(f"clear {b.name}")
+    p.console("kill @e[type=item]")
+
+    # A trial spawner: whom it finds is asked with every twentieth tick of the world's time, which is not the same on both. So long as that takes nothing
+    # is asked; it makes one, and no more.
+    for rule in ("difficulty easy", "gamerule minecraft:spawn_monsters false", "gamerule minecraft:spawn_mobs true"):
+        p.console(rule)
+    p.console(f'setblock {place} trial_spawner{{normal_config:"probe_trades:one",target_cooldown_length:2000}}')
+    p.run(90)
+    pig = "@e[tag=probe_trades,limit=1]"
+    steps.append(("a trial of a pack's", {"config": p.said(a, f"data get block {place} normal_config"), "made": p.said(a, f"data get entity {pig} Tags"),
+                                          "many": p.said(a, f"data get block {place} total_mobs_spawned")}))
+    p.console("kill @e[tag=probe_trades]")
+    p.run(5)
+    p.console("kill @e[type=item]")
+    p.run(130)
+    steps.append(("...is beaten", {"lies": lies()}))
+    p.console(f"setblock {place} air")
+    p.console("gamerule minecraft:spawn_mobs false")
+    p.console("kill @e[type=item]")
+
+    # The axe that an enderman's block is dropped by.
+    p.console(f'summon enderman {place} {{NoAI:1b,Silent:1b,carriedBlockState:"minecraft:grass_block"}}')
+    p.run(2)
+    p.console("kill @e[type=enderman]")
+    p.run(3)
+    steps.append(("what an enderman carried", {"lies": lies()}))
+    p.console("kill @e[type=item]")
+    p.console(f"gamemode creative {b.name}")
+    p.run(25)

@@ -210,6 +210,8 @@ marks it updated (`world_.block_changed`) or changes its block.
 - **A config is a name or a tag.** `TrialConfigRef` is an entry of the registry, by which it is saved again, or a config of its own; both
   are read by `read_trial_config`, the registry's once, as the server first asks. A number that its codec does not let through is that
   field's default (`docs/conventions/nbt.md`); a name of no entry is the default config.
+  Where a data pack says something of `trial_spawner/` all of them are the files' (`packs/read/trial_spawners.cpp` -> `TrialConfigs`, `set_trial_configs`, once, ahead of any game's thread), and in a file a wrong number is a mistake: that entry is there and spawns nothing.
+  Its loot tables are names, looked up when something is thrown out, so a `/reload` changes what they give.
 - **Whom it finds** (`trial_detect_players`) is asked with every twentieth tick of the world's time and its place. `ClipBlock::kVisual` is
   what a look goes by (`BlockState.getVisualShape`): nothing of glass and bars, the outline of a fence, else what stops a body.
 - **Ominous** (`trial_become_ominous`): a trial omen, or a bad one, which becomes a trial omen, of one of those who see it. This is the
