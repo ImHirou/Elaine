@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/clock.hpp"
 #include "base/log.hpp"
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
@@ -11,6 +12,7 @@
 #include "proto/tags.hpp"
 #include "server/commands/run.hpp"
 #include "server/packs/functions.hpp"
+#include "server/packs/standstill.hpp"
 #include "server/packs/templates.hpp"
 #include "server/packs/timers.hpp"
 
@@ -65,6 +67,7 @@ void Game::Packs::begin(Game& g) {
     finds(g);
     g.frame_recipes();
     took(g);
+    if (g.dimension_ == kOverworldDimension) g.shared_.templates().set_packs(packs::source_of(g.library_->templates));
 }
 
 // Whoever asks for a tag by its name - a predicate, a component, an argument - knows no game, nor does what crafts and cooks:
@@ -77,8 +80,6 @@ void Game::Packs::finds(const Game& g) {
 // ServerFunctionManager.replaceLibrary: "postReload(library)".
 void Game::Packs::took(Game& g) {
     if (g.dimension_ != kOverworldDimension) return;
-    // StructureTemplateManager.onResourceManagerReload: once for the server, by the last of its games.
-    g.shared_.templates().set_packs(packs::source_of(g.library_->templates));
     Packs& p = *g.packs_;
     p.loading = held_by(*g.library_, kLoadTag);
     p.ticking = held_by(*g.library_, kTickTag);
@@ -86,19 +87,108 @@ void Game::Packs::took(Game& g) {
     g.functions_tick_ = !p.loading.empty() || !p.ticking.empty();
 }
 
-void Game::Packs::hear(Game& g, const PackWord& word) {
+void Game::Packs::hear(Game& g, std::unique_ptr<PackWord> word) {
     Packs& p = *g.packs_;
-    if (word.repository) p.repository = word.repository;
-    if (word.library) {
-        p.telling |= word.library->parts != g.library_->parts;
-        const std::shared_ptr<const packs::Library> was = std::exchange(g.library_, word.library);
-        finds(g);
-        g.follow_recipes(was->recipes);
-        g.packs_changed();
-        const PackTaken taken{word.library->version};
-        g.box_.send_as(kHub, MailKind::kPacks, taken);
-        took(g);
+    if (word->library) {  // (once this mail is read: what has others stand reads mail itself)
+        p.anew = std::move(word);
+        return;
     }
+    if (word->repository) p.repository = word->repository;
+    answer(g, *word);
+}
+
+void Game::Packs::see_to_news(Game& g) {
+    Packs& p = *g.packs_;
+    if (p.next) take_over(g);
+    if (const std::unique_ptr<PackWord> word = std::move(p.anew)) put_in_force(g, *word);
+}
+
+// MinecraftServer.reloadResources, where the packs are read: "this.resources.close(); this.resources = newResources; ...",
+// between two ticks of its one thread. Here every game stands meanwhile, and every worker if the program's tables change
+// (server/packs/standstill.hpp): so there is one moment behind which everybody reads what the new packs say, and nobody before.
+// Little is done in it. What follows from it in a dimension each game does by itself when it goes on, all of them at once.
+void Game::Packs::put_in_force(Game& g, PackWord& word) {
+    Standstill came = Standstill::kStops;
+    const u64 began = base::now_ns();
+    {
+        const InOneGo whole(g);  // (they stand to the end of this)
+        u32 others = 0, hang = 0;
+        for (const u32 d : g.there_) {
+            if (d == g.dimension_) continue;
+            others |= 1u << owner_of_dimension(d);
+            if (g.game_stands(d)) hang |= 1u << owner_of_dimension(d);
+        }
+        struct Change {
+            packs::InForce& tables;
+            const std::shared_ptr<const base::LiveRows>& rows;
+        } change{*g.info_.in_force, word.library->tables};
+        // (A test's server has the workers stand whether anything changes for them or not: few of its packs change a table.)
+        const bool workers = change.tables.changes(change.rows) || UNLIKELY(g.s_.tick_on_ping);
+        came = while_all_stand(
+            g.floor_, others, hang, workers ? &g.workers_ : nullptr,
+            [](void* what) {
+                const Change& c = *static_cast<const Change*>(what);
+                c.tables.put(c.rows);
+            },
+            &change);
+        if (came == Standstill::kDone) {
+            // (StructureTemplateManager.onResourceManagerReload: of these the server has one.)
+            g.shared_.templates().set_packs(packs::source_of(word.library->templates));
+            std::shared_ptr<const packs::Library> library = word.library;
+            for (const u32 d : g.there_)
+                if (d != g.dimension_)
+                    g.call_there(
+                        d,
+                        [](void* there, void* what) {
+                            static_cast<Game*>(there)->packs_->next =
+                                *static_cast<const std::shared_ptr<const packs::Library>*>(what);
+                        },
+                        &library);
+        }
+    }
+    const bool done = came == Standstill::kDone;
+    const u64 stood_ns = base::now_ns() - began;
+    if (came == Standstill::kNotNow)
+        LOG_ERROR(
+            "Failed to execute reload: a dimension or a worker has not come to rest within %llu seconds. What there was is kept",
+            static_cast<unsigned long long>(FloorEnd::kPatienceNs / base::kNsPerSec));
+    g.box_.send_as(kHub, MailKind::kPacks, PackTaken{word.library->version, done ? PackTaken::kInForce : PackTaken::kRefused});
+    if (done) {
+        LOG_DEBUG("The data packs are in force: the other dimensions have stood still for %.2f ms at the most",
+                  static_cast<double>(stood_ns) / static_cast<double>(base::kNsPerMs));
+        g.packs_->repository = word.repository;
+        g.packs_->next = word.library;
+        take_over(g);
+    } else {
+        word.outcome = PackWord::kFailed;
+    }
+    g.box_.flush();  // (whoever has asked in another dimension is answered by the hub, which has the next request to see to as
+                     // well)
+    answer(g, word);
+}
+
+void Game::Packs::between(void* game) {
+    Game& g = *static_cast<Game*>(game);
+    if (LIKELY(!g.packs_ || !g.packs_->next)) return;
+    take_over(g);
+    g.box_.flush();  // (it may sleep on from here)
+}
+
+// Everything this game has made of the packs before is made of these: the first that it does with them, in the middle of nothing.
+void Game::Packs::take_over(Game& g) {
+    Packs& p = *g.packs_;
+    // (The one before is there to the end of this: what follows from it is asked by who has kept something of it.)
+    const std::shared_ptr<const packs::Library> was = std::exchange(g.library_, std::exchange(p.next, nullptr));
+    p.telling |= g.library_->parts != was->parts;
+    finds(g);
+    g.follow_recipes(was->recipes);
+    g.packs_changed();
+    took(g);
+    g.box_.send_as(kHub, MailKind::kPacks, PackTaken{g.library_->version, PackTaken::kLetGo});
+}
+
+void Game::Packs::answer(Game& g, const PackWord& word) {
+    Packs& p = *g.packs_;
     if (word.answers == 0) return;
     const auto at = std::find_if(p.asked.begin(), p.asked.end(), [&](const Asked& a) { return a.id == word.answers; });
     if (at == p.asked.end()) return;

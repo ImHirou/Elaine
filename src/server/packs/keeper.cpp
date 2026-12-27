@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// The game that runs functions: `load`, `tick`, what was put off.
+// The game that runs functions: `load`, `tick`, what was put off - and has every other stand while a library is put in force.
 constexpr u32 kRunner = owner_of_dimension(kOverworldDimension);
 
 // DataPackCommand.createPack, but for what the command has asked of the name already.
@@ -56,15 +56,18 @@ struct Keeper::Job {
     Opened opened;
     u32 version = 0;
     const std::atomic<bool>* give_up = nullptr;
+    const ConfigBurst* burst = nullptr;
     // What came of it.
     bool looked = false;  // `all` is another than it was
     std::atomic<bool> back{false};
     std::shared_ptr<const Library> library;
+    std::shared_ptr<const Repository> with;         // `all` with those packs on whose library that is
+    std::shared_ptr<const ConfigBurst::Told> told;  // null: whoever logs in is told what it was told before
     PackWord::Outcome outcome = PackWord::kDone;
 };
 
-Keeper::Keeper(const Opened& opened, const Config& kept, base::Workers& io, Mail::Box& box)
-    : io_(io), box_(box), opened_(opened), repository_(opened.repository), config_(kept) {
+Keeper::Keeper(const Opened& opened, const Config& kept, base::Workers& io, Mail::Box& box, ConfigBurst* burst)
+    : io_(io), box_(box), burst_(burst), opened_(opened), repository_(opened.repository), config_(kept), has_(box.owners(), 0) {
     if (opened_.library) version_ = opened_.library->version;
     if (repository_) return;
     auto none = std::make_shared<Repository>();
@@ -79,10 +82,20 @@ void Keeper::ask(u32 game, std::unique_ptr<PackRequest> request) {
     if (!give_up_.load(std::memory_order_relaxed)) asked_.push_back({game, std::move(request)});
 }
 
-void Keeper::taken(u32 game, u32 version) {
-    if (version != version_) return;
-    waits_ &= ~(1u << game);
-    if (game == kRunner) previous_.reset();  // (the last to take it over)
+void Keeper::taken(u32 game, const PackTaken& said) {
+    if (said.what == PackTaken::kLetGo) {  // (it may be heard ahead of the one that has put that library in force)
+        has_[game] = said.version;
+        return;
+    }
+    if (stage_ != kAsked || game != kRunner || said.version != job_->version) return;
+    stage_ = said.what == PackTaken::kInForce ? kInForce : kRefused;
+    if (stage_ == kRefused) return;
+    // It is the server's from here on - though that may be stopping: which packs are on is what its world is to say.
+    repository_ = job_->with;
+    config_ = repository_->config();
+    version_ = job_->version;
+    previous_ = std::exchange(opened_.library, job_->library);
+    if (job_->told) burst_->set(std::move(job_->told));
 }
 
 // What a reading is worth to the workers' scale, where to read a chunk is 2 and to make an area of them 160 (world::GenPipeline):
@@ -108,6 +121,7 @@ void Keeper::begin() {
     job.opened = opened_;
     job.version = version_ + 1;
     job.give_up = &give_up_;
+    job.burst = burst_;
     base::Task task{&work, &done, this, &job, 0, 0, 0, 0};
     if (io_.long_threads() != 1) {  // (none: at once, a test's)
         io_.submit_long(task, kNobodyBehind);
@@ -188,53 +202,60 @@ void Keeper::work(base::Task& t) {
         job.outcome = PackWord::kFailed;
         return;
     }
+    if (job.burst && (!job.opened.library || made->parts.tags != job.opened.library->parts.tags)) {
+        std::string err;
+        job.told = job.burst->made(*made, err);
+        if (!job.told) {
+            LOG_ERROR("Failed to execute reload: %s. What there was is kept", err.c_str());
+            job.outcome = PackWord::kFailed;
+            return;
+        }
+    }
     job.library = std::move(made);
-    job.all.selected = std::move(on);
-    job.looked = true;
+    auto with = std::make_shared<Repository>(job.all);
+    with->selected = std::move(on);
+    job.with = std::move(with);
 }
 
 void Keeper::done(base::Task& t) { static_cast<Job*>(t.data)->back.store(true, std::memory_order_release); }
 
-// `library`: with the one that is new.
-void Keeper::say(u32 game, bool library, u32 there) {
-    if (!(there >> game & 1)) return;
-    const bool answers = game == job_->game;
-    if (!library && !job_->looked && !answers) return;
-    auto word = std::make_unique<PackWord>();
-    if (job_->looked) word->repository = repository_;
-    if (library) word->library = job_->library;
-    if (answers) word->answers = job_->request->id, word->outcome = job_->outcome;
-    box_.send(game, MailKind::kPacks, {}, std::move(word));
-}
-
+// What came of the job is told every game that is there. (The one that has put a library in force knows, and has answered whom it
+// had to.)
 void Keeper::hand_out(u32 there) {
-    if (job_->looked) repository_ = std::make_shared<const Repository>(std::move(job_->all));
-    const bool library = job_->library != nullptr;
-    if (library) {
-        version_ = job_->version;
-        previous_ = std::exchange(opened_.library, job_->library);
-        config_ = repository_->config();
-    }
+    const bool in_force = stage_ == kInForce, knows = stage_ != kNobody;
+    if (!in_force && job_->looked) repository_ = std::make_shared<const Repository>(std::move(job_->all));
     for (u32 game = 1; game < box_.owners(); ++game) {
-        if (library && game == kRunner) continue;
-        say(game, library, there);
-        if (library) waits_ |= 1u << game;
+        const bool answers = game == job_->game && !(knows && game == kRunner);
+        const bool anew = in_force ? game != kRunner : job_->looked;
+        if (!(there >> game & 1) || !(answers || anew)) continue;
+        auto word = std::make_unique<PackWord>();
+        if (anew) word->repository = repository_;
+        if (answers) word->answers = job_->request->id, word->outcome = stage_ == kRefused ? PackWord::kFailed : job_->outcome;
+        box_.send(game, MailKind::kPacks, {}, std::move(word));
     }
 }
 
-void Keeper::tend(u32 loops, u32 there) {
+void Keeper::tend(u32 there) {
+    if (UNLIKELY(previous_ != nullptr)) {
+        bool held = false;
+        for (u32 game = 1; game < has_.size(); ++game) held |= (there >> game & 1) && has_[game] != version_;
+        if (!held) previous_.reset();
+    }
     if (LIKELY(!job_ && asked_.empty()) || UNLIKELY(give_up_.load(std::memory_order_relaxed))) return;
     if (!job_) begin();
     if (!job_ || !is_back()) return;
-    if (!std::exchange(handed_, true)) hand_out(there);
-    if (job_->library) {
-        if ((waits_ & loops) != 0) return;
-        waits_ = 0;
-        say(kRunner, true, there);
+    if (job_->library && stage_ == kNobody) {
+        auto word = std::make_unique<PackWord>();
+        word->repository = job_->with, word->library = job_->library;
+        if (job_->game == kRunner) word->answers = job_->request->id;
+        box_.send(kRunner, MailKind::kPacks, {}, std::move(word));
+        stage_ = kAsked;
     }
-    handed_ = false;
+    if (stage_ == kAsked) return;  // (for as long as that game takes: one that hangs has all else hang that is asked of packs)
+    hand_out(there);
+    stage_ = kNobody;
     job_.reset();
-    begin();
+    begin();  // (behind the library's coming into force: whoever reads packs reads the tables as well)
 }
 
 void Keeper::stop() {

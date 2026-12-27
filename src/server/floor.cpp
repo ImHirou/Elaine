@@ -99,8 +99,14 @@ void Floor::leave(u32 game) {
 
 // ---------------------------------------------------------------------------- one game's end
 
-FloorEnd::FloorEnd(Mail& mail, u32 owner, void* here, Meanwhile meanwhile)
-    : mail_(mail), floor_(mail.floor()), owner_(owner), here_(here), meanwhile_(meanwhile), gave_up_(mail.owners(), 0) {
+FloorEnd::FloorEnd(Mail& mail, u32 owner, void* here, Meanwhile meanwhile, Between between)
+    : mail_(mail),
+      floor_(mail.floor()),
+      owner_(owner),
+      here_(here),
+      meanwhile_(meanwhile),
+      between_(between),
+      gave_up_(mail.owners(), 0) {
     DCHECK(owner != 0 && owner < mail.owners());
 }
 
@@ -163,6 +169,8 @@ void FloorEnd::doze(u32 seen) {
 
 void FloorEnd::listen() {
     DCHECK(!has_ && listens_ == 0);
+    const bool waits = since_ns_ != 0;  // (for the floor itself)
+    if (!waits && between_) between_(here_);
     if (!floor_.answer(owner_)) return;
     const u64 began = base::now_ns();
     base::Bell& bell = mail_.bell(owner_);
@@ -175,7 +183,9 @@ void FloorEnd::listen() {
         if (finish(0)) continue;
         doze(seen);
     }
-    if (since_ns_ == 0) stood_ns_ += base::now_ns() - began;  // (else it is counted from there on: let_go)
+    if (waits) return;  // (what it stands is counted from where it began to: let_go)
+    stood_ns_ += base::now_ns() - began;
+    if (between_) between_(here_);
 }
 
 void FloorEnd::wait(u32 seen, u64 until_ns, bool meanwhile) {

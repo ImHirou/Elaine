@@ -252,3 +252,36 @@ def packs_ground_a_mistake_in_a_file_takes_nothing_from_anybody():
             assert ("argument.resource.not_found" in json.dumps(said)) == wrong, said
             log = w.srv.read_log()
             assert ("data/x/enchantment/haste.json is left out" in log and "data/x/wolf_variant/blue.json is left out" in log) == wrong, log[-3000:]
+
+
+@test()
+def packs_ground_a_reload_is_in_force_everywhere_at_once(srv: Server):
+    """Every dimension has a game of its own, and what a reload brings is in force for all of them from one moment on. Time and again a table
+    comes to say something else, and each time `load` has every dimension fill a chest of its own by it, and say what lies there then.
+    Meanwhile command blocks of the nether and of the end want the overworld with every tick: a reload finds them in the middle of that."""
+    a = _packs_op(srv)
+    there, chest, beat = ("overworld", "the_nether", "the_end"), "8 100 8", "9 100 8"
+
+    def put(d: str, block: str) -> None:
+        """...where the chunk is there, which a worker has to make first."""
+        def stands() -> bool:
+            run_command(a, f"execute in minecraft:{d} run setblock {block}")
+            looked = said_one(a, f"execute in minecraft:{d} if block {block.partition('{')[0]}")
+            return looked == tr("commands.execute.conditional.pass")
+        _packs_until(stands, f"{block} stands in {d}", a)
+
+    for d in there:
+        run_command(a, f"execute in minecraft:{d} run forceload add 8 8")
+        put(d, f"{chest} chest")
+    for d in there[1:]:
+        put(d, f"{beat} repeating_command_block{{auto:1b,Command:"
+               f'"execute in minecraft:overworld run data modify storage x:s beat_{d} set from block {chest} Items[0].id"}}')
+    load = [line for d in there for line in (
+        f"execute in minecraft:{d} run loot replace block {chest} container.0 loot x:t",
+        f"execute in minecraft:{d} run data modify storage x:s {d} set from block {chest} Items[0].id")]
+    for item in ("emerald", "diamond", "coal", "stick", "bone", "feather", "emerald", "coal"):
+        _ground_pack(srv.world, "p", {"x/loot_table/t.json": _loot_one(f"minecraft:{item}"), "x/function/load.mcfunction": load,
+                                      "minecraft/tags/function/load.json": ["x:load"]})
+        _ground_read(a)
+        shown = _data_storage(a, "x:s")
+        assert all(f'{d}: "minecraft:{item}"' in shown for d in (*there, *(f"beat_{d}" for d in there[1:]))), (item, shown)

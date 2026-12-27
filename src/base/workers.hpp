@@ -82,6 +82,14 @@ class WorkerPool {
         return true;
     }
 
+    // ---- for whoever changes what every task reads and nobody locks (docs/conventions/data-packs.md, "Who may read what")
+    // When this has said true, no worker is in the middle of a task, and none begins another before go_on(). It takes as long as
+    // the longest task that is being done. False: one of them has not come to the end of its within `patience_ns`, and all go on.
+    // One thread at a time asks. `meanwhile`: called while it waits - a worker cannot put down what it has finished where its
+    // owner takes nothing back, so whoever asks goes on with that (Workers::stand), and so does every other owner.
+    bool stand(u64 patience_ns, void (*meanwhile)(void*), void* with);
+    void go_on();
+
   private:
     friend class Workers;
     // One owner's way to one worker.
@@ -99,13 +107,18 @@ class WorkerPool {
         CACHE_ALIGNED std::atomic<u32> signal{0};
         std::atomic<bool> stop{false};
         pthread_t thread{};  // (not a std::thread: <thread> is 0.9 s of every file that includes this one)
+        WorkerPool* pool = nullptr;
         u32 index = 0;
         bool background = false;
     };
     static void run(Worker& w);
+    void stands();  // a worker's, between two tasks
 
     u32 owners_;
     std::vector<std::unique_ptr<Worker>> workers_;
+    // Whether all are to stand: looked at ahead of every task, and as a rule never written.
+    CACHE_ALIGNED std::atomic<bool> halt_{false};
+    std::atomic<u32> standing_{0};  // ...and how many of them do
 };
 
 class Workers {
@@ -132,6 +145,12 @@ class Workers {
     u32 poll(u64 deadline_ns = 0);
     u32 in_flight() const { return in_flight_; }
     bool all_at_rest() const { return !pool_ || pool_->at_rest(); }  // (WorkerPool::at_rest: every owner's)
+    // WorkerPool::stand, of the pool this is a port of: every worker, whoever's tasks it does. What has been finished for this
+    // owner is taken back meanwhile, and its `done` runs when poll() is called, as ever.
+    bool stand(u64 patience_ns);
+    void go_on() {
+        if (pool_) pool_->go_on();
+    }
     // Sleep until a task has finished or now_ns() reaches `deadline_ns`. True: poll() has something
     // to take. For the owner's idle time: what one task's `done` starts need not wait for a tick.
     bool wait(u64 deadline_ns);
@@ -145,6 +164,7 @@ class Workers {
     using Lane = WorkerPool::Lane;
     Lane& lane(u32 worker) { return *pool_->workers_[worker]->lanes[owner_]; }
     void submit_to(Task& t, u32 weight, u32 workers);  // the least busy of the first so many
+    void take_off_hands();                             // what all of them have finished, kept for poll()
 
     std::unique_ptr<WorkerPool> own_pool_;  // of a port that is nobody else's
     WorkerPool* pool_ = nullptr;            // null: no threads

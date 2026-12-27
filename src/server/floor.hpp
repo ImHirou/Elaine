@@ -120,7 +120,12 @@ class FloorEnd {
     // (Hub::kStandsNs).
     static constexpr u64 kPatienceNs = 10'000'000'000ull;
 
-    FloorEnd(Mail& mail, u32 owner, void* here, Meanwhile meanwhile);
+    // It is at a safe place of its own, in the middle of nothing: ahead of its answering whoever asks for it there, and as it
+    // goes on, before it ticks or sleeps. (Not where it stands while a run of its own waits for the floor: it is in the middle of
+    // that. Whoever leaves it something to do looks for that where its loop begins as well.)
+    using Between = void (*)(void* here);
+
+    FloorEnd(Mail& mail, u32 owner, void* here, Meanwhile meanwhile, Between between = nullptr);
     FloorEnd(const FloorEnd&) = delete;
     FloorEnd& operator=(const FloorEnd&) = delete;
 
@@ -145,6 +150,7 @@ class FloorEnd {
     u32 reach_all(u32 games, u32 hangs = 0);
     // It has not left, nor been given up and stood still since.
     bool is_there(u32 game) const;
+    bool has_left(u32 game) const { return floor_.state(game) == Floor::kGone; }  // its loop, for good
     // `work`, there, on what was reached: it is done when this returns.
     void call(u32 game, Work work, void* what);
     // The run is over: every game that stood for it goes on, and the floor is the next one's.
@@ -175,6 +181,7 @@ class FloorEnd {
     const u32 owner_;
     void* const here_;
     const Meanwhile meanwhile_;
+    const Between between_;
     bool has_ = false, had_ = false;
     u32 listens_ = 0;
     bool aside_ = false;        // it takes what its workers have finished
