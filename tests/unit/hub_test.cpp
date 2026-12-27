@@ -113,8 +113,9 @@ struct Rig {
     Mail::Box& one = mail.box(1);
     Mail::Box& two = mail.box(2);
 
-    explicit Rig(bool kept = false) {
+    explicit Rig(bool kept = false, bool asked = false) {
         s.ops_file = tmp.path + "/ops.json";
+        s.tick_on_ping = asked;
         if (kept) info.dir = tmp.path;
         hub = std::make_unique<Hub>(s, reactors, mail, online, nullptr, info, io, shared, std::vector<Op>{});
     }
@@ -611,6 +612,100 @@ TEST(Hub, ASprintIsLed) {
     rig.pass();
     EXPECT_EQ(rig.one.begun(), 1u);
     EXPECT_EQ(rig.two.begun(), 1u);
+}
+
+// The tests' own servers (Settings::tick_on_ping): a loop begins when somebody asks for it and all has come that was on its way.
+TEST(Hub, AServerThatIsAskedTicksWhenItIsAsked) {
+    constexpr u64 kMs = base::kNsPerMs;
+    constexpr u32 kPing = AskedTicks::kPing, kWord = AskedTicks::kWord, kTime = AskedTicks::kTime;
+    Rig rig(false, true);
+    rig.online = 1;
+    u64 t = 10'000 * kMs;
+    // Both end their loops, and are due in ten milliseconds.
+    const auto ended = [&] {
+        for (Mail::Box* game : {&rig.one, &rig.two}) game->send_as(kHub, MailKind::kLoopEnded, LoopEnded{t + 10 * kMs});
+        rig.pass(t);
+    };
+    // How many loops have begun so many milliseconds later.
+    const auto begun = [&](u64 later) {
+        rig.pass(t += later * kMs);
+        EXPECT_EQ(rig.one.begun(), rig.two.begun());
+        return rig.one.begun();
+    };
+    // What a client puts behind what it said: in this round, and if it ends it, how many there are in it.
+    u32 round = 0xFFFE;  // (it goes round)
+    const auto say = [&](u32 what, u32 all = 0) { rig.mail.ask_tick((round & 0xFFFF) << 16 | all << 3 | what); };
+    // Nobody has asked for anything yet: the clock has it.
+    ended();
+    EXPECT_EQ(begun(9), 0u);
+    EXPECT_EQ(begun(1), 1u);
+    // A ping, and the word that all is said: at once - when every game has ended its loop.
+    rig.one.send_as(kHub, MailKind::kLoopEnded, LoopEnded{t + 10 * kMs});
+    say(kPing | kWord, 1), ++round;
+    EXPECT_EQ(begun(0), 1u);
+    rig.two.send_as(kHub, MailKind::kLoopEnded, LoopEnded{t + 10 * kMs});
+    EXPECT_EQ(begun(0), 2u);
+    // Whoever has asked finds it where they left it, for as long as 0.4 s.
+    ended();
+    EXPECT_EQ(begun(399), 2u);
+    EXPECT_EQ(begun(1), 3u);
+    // Of two that ping each may have something to say in that tick: it waits for the word, and one is enough for both.
+    ended();
+    say(kPing);
+    EXPECT_EQ(begun(1), 3u);
+    say(kPing);
+    EXPECT_EQ(begun(1), 3u);
+    say(kWord, 3), ++round;
+    EXPECT_EQ(begun(0), 4u);
+    // The word overtakes what somebody had said before it on another connection: it is none until that is here.
+    ended();
+    say(kPing);
+    say(kWord, 3);
+    EXPECT_EQ(begun(1), 4u);
+    say(0), ++round;
+    EXPECT_EQ(begun(0), 5u);
+    // ...and not for ever, if it never comes. Nor does what comes when its tick is over begin another.
+    ended();
+    say(kPing);
+    say(kWord, 3);
+    EXPECT_EQ(begun(0), 5u);
+    EXPECT_EQ(begun(99), 5u);
+    EXPECT_EQ(begun(1), 6u);
+    ended();
+    say(0), ++round;
+    EXPECT_EQ(begun(1), 6u);
+    // Who waits without a ping asks for time - and so does the hub, for a line that was typed.
+    say(kTime, 2);
+    EXPECT_EQ(begun(0), 6u);
+    say(0), ++round;
+    EXPECT_EQ(begun(0), 7u);
+    ended();
+    rig.mail.box(kHub).asked_ticks().wait();
+    EXPECT_EQ(begun(0), 8u);
+    // While a worker has something in hand - a chunk, as a rule - it goes no faster than twenty a second, whoever asks.
+    std::atomic<bool> go{false};
+    base::Task task;
+    task.ctx = &go;
+    task.work = [](base::Task& of) { static_cast<std::atomic<bool>*>(of.ctx)->wait(false); };
+    task.done = [](base::Task&) {};
+    rig.io.submit(task);
+    rig.io.kick();
+    ended();
+    say(kPing | kWord, 1), ++round;
+    EXPECT_EQ(begun(1), 8u);
+    EXPECT_EQ(rig.hub->next_begin(), t - 1 * kMs + 50 * kMs);
+    EXPECT_EQ(begun(49), 9u);
+    ended();
+    say(kPing | kWord, 1), ++round;
+    EXPECT_EQ(begun(1), 9u);
+    go = true;
+    go.notify_all();
+    while (rig.io.in_flight() != 0) rig.io.poll();
+    EXPECT_EQ(begun(0), 10u);
+    // Nobody plays: the clock's again.
+    rig.online = 0;
+    ended();
+    EXPECT_EQ(begun(10), 11u);
 }
 
 // ---------------------------------------------------------------------------- stopping
@@ -1356,6 +1451,37 @@ TEST(ReactorPorts, WhatNobodyReadsIsPaidForTogether) {
     net.r().inbound(kGame).release();
     ASSERT_TRUE(net.next(kGame, rec));
     EXPECT_EQ(rec.h.slot, other.slot);
+}
+
+// A packet that nobody reads and somebody waits for (ReactorConfig::asking_id, the tests' servers): when it is told of, what came
+// before it - of whoever, in the same piece - can be read.
+TEST(ReactorPorts, WhoAsksIsHeardBehindAllThatCameBefore) {
+    static constexpr proto::BodyLimit kLimits[] = {{8, true}, {8, false}, {8, false}};
+    std::atomic<u32> asked{0};
+    net::ReactorConfig rc = small_ring();
+    rc.play_limits = kLimits;
+    rc.asking_id = 1;
+    rc.ask = [&](u32 how) { asked.store(how); };
+    Net net(2, nullptr, rc);
+    Played one(net), other(net);
+    one.client.send({2, 0, 'a', 2, 2, 7});  // (the second is one that nobody reads and nobody waits for)
+    seen(net);
+    EXPECT_EQ(asked.load(), 0u);
+    Record rec;
+    ASSERT_TRUE(net.next(kGame, rec));
+    for (const u8 how : {1, 2, 6}) {
+        other.client.send({2, 0, 'b', 2, 0, 'c', 5, 1, how, 0, 0, how});
+        const u64 until = base::now_ns() + 5 * base::kNsPerSec;
+        while (asked.load() == 0 && base::now_ns() < until) std::this_thread::yield();
+        EXPECT_EQ(asked.exchange(0), u32{how} << 24 | how);
+        EXPECT_FALSE(net.nothing(kGame));  // (at once: not when the reactor comes to the end of what it has read)
+        for (const char what : {'b', 'c'}) {
+            ASSERT_TRUE(net.next(kGame, rec));
+            EXPECT_EQ(rec.h.slot, other.slot);
+            EXPECT_EQ(rec.payload.back(), what);
+        }
+        EXPECT_TRUE(net.nothing(kGame));  // (nor is the asking itself anybody's to read)
+    }
 }
 
 TEST(ReactorPorts, AnEpochOfAnEmptyRingEndsByTheClock) {

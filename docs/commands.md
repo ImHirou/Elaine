@@ -24,7 +24,9 @@ python3 tests/integration/run.py build/release/elaine -k join   # one scenario; 
                                                            # -j 0: 24 side by side, forks of one process, the longest first;
                                                            # several binaries are one pool; --costs: what the processor's
                                                            # time went to - servers starting, used, stopping, the client -
-                                                           # and the dearest scenarios (--costs FILE: a line of JSON each)
+                                                           # and the dearest scenarios (--costs FILE: a line of JSON each);
+                                                           # --clock: servers that tick by the clock and not when a scenario
+                                                           # asks them to (`tick-on-ping`, docs/testing.md)
 python3 tests/integration/run.py build/release/elaine -k crowd_500 --slow   # 500 bots in sight of each other: tick time, bytes
 build/release/bench [filter]                               # micro-benchmarks (release/native builds only); `bench tracker` = entities,
                                                            # `bench item` / `bench menu` / `bench pickup` = items, `bench nbt` / `bench text`,

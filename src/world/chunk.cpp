@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/chunk.hpp"
 
+#include <immintrin.h>
+
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_POI_HPP
@@ -29,18 +31,18 @@ u32 traits_of_section(const Section& s) {
     return t;
 }
 
-// ChunkSkyLightSources.findLowestSourceY
-i32 find_lowest_source(const Chunk& c, const Layout& l, i32 top_section, u32 lx, u32 lz) {
-    i32 top_y = (l.min_section + top_section + 1) * 16;  // the block whose state is `top`
+// ChunkSkyLightSources.findLowestSourceY, of a column whose highest block that is no air is the `highest` one from below.
+i32 find_lowest_source(const Chunk& c, const Layout& l, i32 highest, u32 lx, u32 lz) {
+    i32 top_y = l.min_y + highest + 1;  // the block whose state is `top`
     BlockState top = kAir;
-    for (i32 si = top_section; si >= 0; --si) {
+    for (i32 si = highest >> 4; si >= 0; --si) {
         const Section& s = c.sections[si];
         if (s.only_air()) {
             top = kAir;
             top_y = (l.min_section + si) * 16;
             continue;
         }
-        for (i32 ly = 15; ly >= 0; --ly) {
+        for (i32 ly = si == highest >> 4 ? highest & 15 : 15; ly >= 0; --ly) {
             const BlockState bottom = s.get(lx, static_cast<u32>(ly), lz);
             if (sky_edge_occluded(top, bottom)) return top_y;
             top = bottom;
@@ -48,6 +50,15 @@ i32 find_lowest_source(const Chunk& c, const Layout& l, i32 top_section, u32 lx,
         }
     }
     return l.min_y - 1;
+}
+
+// Whether one of a section's layers is air from side to side - state 0: its two kin are for whoever looks at each block. Most
+// of what lies over the ground in the section it is in.
+ALWAYS_INLINE bool nothing_in(const BlockState* layer) {
+    static_assert(kAir == 0);
+    __m256i any = _mm256_setzero_si256();
+    for (u32 i = 0; i < 256; i += 16) any = _mm256_or_si256(any, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(layer + i)));
+    return _mm256_testz_si256(any, any);
 }
 
 }  // namespace
@@ -97,6 +108,7 @@ void prime_heightmaps(Chunk& c) {
         s.unpack(states);
         for (i32 ly = 15; ly >= 0 && remaining; --ly) {
             const BlockState* layer = states + ly * 256;
+            if (nothing_in(layer)) continue;
             const u32 h = static_cast<u32>(si * 16 + ly + 1);
             for (u32 col = 0; col < 256; ++col) {
                 const u32 n = need[col];
@@ -117,15 +129,14 @@ void prime_heightmaps(Chunk& c) {
 
 void fill_sky_sources(Chunk& c, const Layout& l) {
     const i32 base = l.min_y - 1;  // ChunkSkyLightSources.minY
-    i32 top = static_cast<i32>(l.sections) - 1;
-    while (top >= 0 && c.sections[top].only_air()) --top;  // getHighestFilledSectionIndex
-    if (top < 0) {
-        c.sky_sources.fill(0);
-        return;
-    }
+    // (Vanilla begins every column at the top of the highest section that holds anything. Air under air hides nothing from the
+    // sky, so the highest block that is none is where there is something to see, and where that is has just been found.)
     for (u32 z = 0; z < 16; ++z)
-        for (u32 x = 0; x < 16; ++x)
-            c.sky_sources.set(x + z * 16, static_cast<u32>(std::max(find_lowest_source(c, l, top, x, z), base) - base));
+        for (u32 x = 0; x < 16; ++x) {
+            const u32 col = x + z * 16, surface = c.world_surface.get(col);
+            const i32 source = surface ? find_lowest_source(c, l, static_cast<i32>(surface) - 1, x, z) : base;
+            c.sky_sources.set(col, static_cast<u32>(std::max(source, base) - base));
+        }
 }
 
 void count_random_ticks(Chunk& c) {
@@ -153,16 +164,19 @@ void count_random_ticks(Chunk& c) {
         // What lies on the section's top layer: the bottom layer of the next one, air above the world.
         const Section* over = si + 1 < c.sections_count ? &c.sections[si + 1] : nullptr;
         u32 always = 0, dying = 0, targets = 0;
-        for (u32 i = 0; i < Section::kVolume; ++i) {
-            const u32 r = state::kRandom[states[i]];
-            if (!(r & kCounted)) continue;
-            always += (r & state::kRandomAlways) != 0;
-            const BlockState above = i < Section::kVolume - 256 ? states[i + 256]
-                                     : over                     ? over->get(i - (Section::kVolume - 256))
-                                                                : kAir;
-            const u32 ra = state::kRandom[above];
-            dying += random_dies(r, ra);
-            targets += random_target(r, ra);
+        for (u32 layer = 0; layer < Section::kVolume; layer += 256) {
+            if (nothing_in(states + layer)) continue;
+            for (u32 i = layer; i < layer + 256; ++i) {
+                const u32 r = state::kRandom[states[i]];
+                if (!(r & kCounted)) continue;
+                always += (r & state::kRandomAlways) != 0;
+                const BlockState above = i < Section::kVolume - 256 ? states[i + 256]
+                                         : over                     ? over->get(i - (Section::kVolume - 256))
+                                                                    : kAir;
+                const u32 ra = state::kRandom[above];
+                dying += random_dies(r, ra);
+                targets += random_target(r, ra);
+            }
         }
         rc = {static_cast<u16>(always), static_cast<u16>(dying), static_cast<u16>(targets)};
         if (always) c.always_sections |= 1u << si;

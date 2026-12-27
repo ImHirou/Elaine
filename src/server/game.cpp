@@ -406,7 +406,7 @@ void Game::run() {
         // MinecraftServer.runServer: a tick of a sprint is not waited for - and the first loop
         // after the last of them is where the sprint ends, before anything of that tick.
         const bool sprinting = rate_.sprinting() && check_should_sprint_this_tick();
-        if (sprinting) next = base::now_ns();
+        if (sprinting || UNLIKELY(s_.tick_on_ping)) next = base::now_ns();
         next += sprinting ? 0 : rate_.ns_per_tick;
         if (UNLIKELY(profiling_ != nullptr || shared_.recorder().word() != profiling_word_)) Profiling::loop_begins(*this);
         const u64 t0 = base::now_ns();
@@ -671,7 +671,9 @@ void Game::run() {
             else if (now - next > base::kNsPerSec)
                 next = now;  // fell more than a second behind: do not try to replay the backlog
         }
-        led_ = (rate_.frozen || rate_.sprinting() || paused_) && !stop_requested_;
+        if (UNLIKELY(s_.tick_on_ping && !sprinting))
+            due = now + rate_.ns_per_tick;  // (as long after this one: none is made up for)
+        led_ = (rate_.frozen || rate_.sprinting() || paused_ || s_.tick_on_ping) && !stop_requested_;
         if (UNLIKELY(led_)) {
             await_begin(due);
             if (UNLIKELY(paused_)) next = base::now_ns();  // (that was no tick that took long: nothing is made up for)
@@ -811,9 +813,12 @@ void Game::rest(u64 until_ns) {
 
 // FloorEnd::Meanwhile. A worker stands where a game has not taken what it finished, so whoever stands still takes it.
 bool Game::take_finished(void* game, u64 until_ns) {
-    base::Workers& workers = static_cast<Game*>(game)->workers_;
+    Game& g = *static_cast<Game*>(game);
+    base::Workers& workers = g.workers_;
     if (LIKELY(workers.in_flight() == 0 || !workers.ready())) return false;
     workers.poll(until_ns);
+    if (UNLIKELY(g.s_.tick_on_ping) && workers.in_flight() == 0)
+        g.box_.ring_hub();  // (it may wait for just that: Hub::when_asked)
     return true;
 }
 

@@ -276,6 +276,15 @@ class Hub {
     std::vector<u32> games_;   // the owners that are games: one for each dimension the server runs (DimensionSet)
     u32 loop_ = 0;             // the loops it has begun: what its mail is stamped with
     u64 next_begin_ = 0;       // when the next loop is due that it could not begin yet; 0: none
+    // ---- Settings::tick_on_ping: every loop is conducted, and one that is asked for begins at once
+    u64 when_asked(u64 due_ns, u64 now);
+    AskedTicks::Count asked_;  // the askings that had come when the last loop began
+    u64 pinged_ns_ = 0;        // when the first ping since then was seen; 0: none
+    u64 asked_ns_ = 0;         // when anything was asked for last
+    bool asks_ = false;        // what is mailed now is an asking too: a line of the console, somebody who arrives
+    enum Why : u8 { kAWord, kTime, kNoWord, kAtWork, kNobody, kWhys };
+    Why why_ = kNobody;  // what the loop that may begin now begins for
+    u32 begun_for_[kWhys] = {};
 
     // `/save-all`, as it was asked for (server/commands/saving.cpp), and which games are not done with it: a bit an owner.
     struct Saving {

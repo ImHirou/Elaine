@@ -3617,7 +3617,14 @@ bool Game::line_stacks(cmd::Invocation& in, std::vector<u8>& out) {
 // the classes in net.minecraft.server.commands (tools/vanilla/command_probe.py compares the
 // tree with reports/commands.json).
 void Game::init_commands() {
-    fill_commands(commands_);
+    // (Every game has a tree of its own, which it may change, and begins with the same: its thousand lines are read once.)
+    static const cmd::Registry all = [] {
+        cmd::Registry r;
+        r.expect(2000);
+        fill_commands(r);
+        return r;
+    }();
+    commands_ = all;
     commands_.names_of(&library_);
     commands_sent_ = commands_.version();
 }

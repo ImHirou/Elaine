@@ -47,9 +47,17 @@ def parrot_is_tamed_by_seeds_and_killed_by_a_cookie(srv: Server):
     b.send("player_loaded")
     settle(a, b)
     x, y, z = SPAWN
-    one = _mob(a, "kParrot", f'summon parrot {x + 2} {y} {z} {{{PARROT_STILL},Variant:4,Tags:["one"]}}')
-    assert one.data.get(PARROT_DATA["kVariant"]) == (mc.SERIALIZER["kInt"], 4), one.data
-    step_game(a, 3)
+    # (One that stands: the game does too from here on, and an owner's hand does nothing to a parrot that flies - which one in forty has
+    # begun to by then, though it goes nowhere.)
+    for _ in range(8):
+        one = _mob(a, "kParrot", f'summon parrot {x + 2} {y} {z} {{{PARROT_STILL},Variant:4,Tags:["one"]}}')
+        assert one.data.get(PARROT_DATA["kVariant"]) == (mc.SERIALIZER["kInt"], 4), one.data
+        step_game(a, 3)
+        if _entity_tag(a, "@e[tag=one,limit=1]", "OnGround") == "1b":
+            break
+        run_command(a, "kill @e[type=parrot]")
+        run_command(a, "kill @e[type=item]")        # (its feathers, before she has them)
+        step_game(a, 22)
     change_mode(a, "gamemode survival")
     b.expect("player_info_update")
     run_command(a, "give @s melon_seeds 64")

@@ -217,6 +217,8 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         ok = parse_bool(v, s.pvp);
     } else if (k == "force-gamemode")
         ok = parse_bool(v, s.force_gamemode);
+    else if (k == "tick-on-ping")
+        ok = parse_bool(v, s.tick_on_ping);
     else if (k == "allow-flight")
         ok = parse_bool(v, s.allow_flight);
     else if (k == "function-permission-level") {

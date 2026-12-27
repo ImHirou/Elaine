@@ -115,11 +115,14 @@ class Stdin {
     // the terminal), or stop() was called. After that it is not called again.
     isize read(char* buf, usize n);
     void stop();  // any thread; the read that is waiting returns
+    // Any thread: nothing has been typed that was not read yet, and whoever read something has come for more. (Windows: true,
+    // whatever there is.)
+    bool at_rest() const;
 
   private:
     bool ok_ = false;
     std::atomic<isize> handle_{-1};  // Linux: the eventfd that wakes the poll; Windows: the reading thread
-    std::atomic<u32> state_{0};      // Windows: 1 = asked to stop, 2 = the reader is out
+    std::atomic<u32> state_{0};      // Windows: 1 = asked to stop, 2 = the reader is out; Linux: 1 = the reader has what it read
 };
 
 // ---- stopping --------------------------------------------------------------------------------

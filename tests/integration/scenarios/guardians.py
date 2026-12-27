@@ -137,17 +137,21 @@ def test_guardians_prick_who_hits_them(srv: Server):
     step_game(a, 22)
 
     # (A stroll begins one look in forty by itself, and it looks every second tick: that all of the four go in ten ticks unasked is
-    # one run in five thousand.)
+    # one run in five thousand. One that finds no place to swim to in all of its looks stays where it is, and is hit once more.)
     pool = [_mob(a, "kGuardian", f'summon guardian {x + 0.5} -59 {z + 0.5} {{Tags:["g{i}"]}}')
             for i, (x, z) in enumerate(((12, 6), (12, 10), (18, 6), (18, 10)))]
-    for i in range(4):
-        run_command(a, f"damage @e[tag=g{i},limit=1] 1 minecraft:magic")
     went = set()
-    for _ in range(10):
-        step_game(a, 1)
-        went |= {i for i, e in enumerate(pool) if _guardian_moves(e)}
+    for _ in range(3):
+        for i in {0, 1, 2, 3} - went:
+            run_command(a, f"damage @e[tag=g{i},limit=1] 1 minecraft:magic")
+        for _ in range(10):
+            step_game(a, 1)
+            went |= {i for i, e in enumerate(pool) if _guardian_moves(e)}
+            if len(went) == 4:
+                break
         if len(went) == 4:
             break
+        step_game(a, 10)        # (it can be hurt again)
     assert went == {0, 1, 2, 3}, went
     # One that is on its way pricks nobody. (It is so while she types: the game stands. And it can be hurt again by then.)
     step_game(a, 20)

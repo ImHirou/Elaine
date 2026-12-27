@@ -62,6 +62,20 @@ def failed(name: str, cmd: list[str], took: float, lines: list[str], limit: int)
     print("\n".join(lines[-limit:]))
 
 
+def compilers() -> int:
+    """How many at once: one a thread of the machine, if there is memory for them. A file of the game takes half a gigabyte and the
+    largest a whole one, and a machine that has none left stands still (CMAKE_BUILD_PARALLEL_LEVEL: as many as that says)."""
+    threads = os.cpu_count() or 2
+    try:
+        if said := os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL"):
+            return max(1, int(said))
+        with open("/proc/meminfo") as f:
+            free = int(re.search(r"^MemAvailable:\s+(\d+) kB", f.read(), re.M).group(1))
+    except (OSError, ValueError, AttributeError):       # (Windows; or a number that is none)
+        return threads
+    return max(1, min(threads, free // (1200 << 10)))
+
+
 def build(preset: str, targets: list[str]) -> None:
     if not os.path.exists(os.path.join(ROOT, "build", preset, "build.ninja")):
         code, lines, took = Job(["cmake", "--preset", preset]).wait()
@@ -69,7 +83,7 @@ def build(preset: str, targets: list[str]) -> None:
             failed(f"configure {preset}", ["cmake", "--preset", preset], took, lines, 150)
             sys.exit(1)
         print(f"configure {preset}: ok, {took:.0f}s")
-    cmd = ["cmake", "--build", "--preset", preset, "--target", *targets]
+    cmd = ["cmake", "--build", "--preset", preset, "-j", str(compilers()), "--target", *targets]
     code, lines, took = Job(cmd).wait()
     if code:   # the commands that failed and what the compiler said, not the progress
         failed(f"build {preset} ({' '.join(targets)})", cmd, took, [ln for ln in lines if not PROGRESS.match(ln)], 150)
