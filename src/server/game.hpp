@@ -1194,8 +1194,13 @@ class Game {
     Menu::Ctx menu_ctx(u32 pi) {
         const Player& p = players_[pi];
         menu_world_.player = pi;
-        return {p.instabuild(), effects_,     containers(p),
-                p.xp.level,     &menu_world_, p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u};
+        return {p.instabuild(),
+                effects_,
+                containers(p),
+                p.xp.level,
+                &menu_world_,
+                p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u,
+                &p.records.recipes.client_of()};
     }
     // Something changed, or may have, in a player's inventory.
     void touch_inventory(u32 pi) { dirty_[pi] |= kMenuDirty | kEquipDirty; }
@@ -3561,6 +3566,7 @@ class Game {
     // ServerPlayer.awardRecipes, resetRecipes: how many of them were new, were known (server/records/recipe_book.cpp).
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
+    void tell_learnt(u32 pi, std::span<const RecipeNumber> learnt);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
     BookFrames book_frames_;        // what several players are told of their books, made once
     // The library has other recipes than `was`: whatever this game has of their numbers - its players' books, what made the

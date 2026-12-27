@@ -151,16 +151,25 @@ u32 RecipeNames::find(u64 key) const {
 
 const Recipes& recipes() { return LIKELY(!t_recipes) ? kOwn : *t_recipes; }
 
-const RecipeIndex& recipe_index() {
-    if (UNLIKELY(t_recipes)) return *t_recipes->index;
+const RecipeIndex& recipe_index(const Recipes& of) {
+    if (UNLIKELY(of.index)) return *of.index;
     static const RecipeIndex own(kOwn);  // (of data that never changes, read by every thread)
     return own;
 }
+const RecipeIndex& recipe_index() { return recipe_index(recipes()); }
 
 const RecipeNames& recipe_names(const Recipes& of) {
     if (UNLIKELY(of.names)) return *of.names;
     static const RecipeNames own(kOwn);
     return own;
+}
+
+u32 row_now(const Recipes& of, RecipeTable table, u32 row) {
+    const Recipes& now = recipes();
+    const std::span<const u16> numbers = of.numbers[static_cast<u32>(table)];
+    if (LIKELY(&of == &now) || row >= numbers.size()) return row;
+    const u32 n = recipe_names(now).find(recipe_names(of).keys[numbers[row]]);
+    return n != kNoRecipe && now.all[n].table == static_cast<u32>(table) ? now.all[n].row : kNoRecipe;
 }
 
 void use_recipes(const Recipes* made) {

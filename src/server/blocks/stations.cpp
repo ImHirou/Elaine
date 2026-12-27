@@ -15,7 +15,6 @@
 #include <cmath>
 
 #include "server/game.hpp"
-#include "server/packs/packs.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -91,8 +90,6 @@ void Game::on_container_button(u32 pi, const sb::ContainerButtonClick& c) {
     if (p.menu.kind() == Menu::Kind::kLectern) return lectern_button(pi, c.button);  // LecternMenu's (server/blocks/lecterns.cpp)
     if (p.menu.kind() == Menu::Kind::kEnchantment) return enchant_button(pi, c.button);  // server/blocks/enchanting.cpp
     if (!may_work(p, -1)) return owe_menu(pi);  // (LoomScreen.mouseClicked: its client has pressed it already)
-    // (A client that has not been told of the last `/reload` yet counts what a stonecutter cuts as it was: on_place_recipe.)
-    if (UNLIKELY(p.menu.kind() == Menu::Kind::kStonecutter && Packs::told_first(*this, pi))) return owe_menu(pi);
     const bool accepted = p.menu.button(c.button, menu_ctx(pi));
     apply_effects(pi);
     if (accepted) tell_menu(pi);
