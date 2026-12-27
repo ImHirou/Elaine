@@ -366,8 +366,8 @@ struct ClassCode<Allay> {
     static bool should_stop_dancing(const Game& g, u32 row, const AllayOwn& s) {
         if (!s.has_jukebox) return true;
         const BlockPos at = s.jukebox_at;
-        constexpr double kFar = static_cast<double>(events::kRows[events::kJukeboxPlay].radius);
-        return !Behaviors::near_center({at.x, at.y, at.z}, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], kFar) ||
+        const double far = static_cast<double>(events::kRows[events::kJukeboxPlay].radius);
+        return !Behaviors::near_center({at.x, at.y, at.z}, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], far) ||
                world::block_of(g.world_.block(at.x, at.y, at.z)) != world::block_of(gen::block::kJukebox);
     }
 
