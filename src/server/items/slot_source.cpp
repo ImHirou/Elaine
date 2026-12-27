@@ -72,7 +72,7 @@ bool typed_source(LootReading& r, nbt::Tag tag, SlotSource& out) {
     if (type == "group") {
         const nbt::Tag terms = tag.get("terms");
         out.kind = SlotSource::kGroup;
-        return terms ? each_of_set(r, terms, "slot sources",
+        return terms ? each_of_set(r, terms, LootRegistry::kSlotSource,
                                    [&](nbt::Tag t) { return typed_source(r, t, out.terms.emplace_back()); })
                      : r.missing("terms");
     }
@@ -123,11 +123,10 @@ bool typed_source(LootReading& r, nbt::Tag tag, SlotSource& out) {
 bool read_slot_source(LootReading& r, nbt::Tag tag, SlotSource& out) {
     const LootReading::Deeper deeper(r);
     if (!deeper) return false;
-    if (!tag.collection()) return typed_source(r, tag, out);
-    out.kind = SlotSource::kGroup;  // GroupSlotSource.INLINE_CODEC
-    for (const nbt::Tag t : tag.elements())
-        if (!typed_source(r, t, out.terms.emplace_back())) return false;
-    return true;
+    if (!tag.collection() && !names_a_tag(tag)) return typed_source(r, tag, out);
+    out.kind = SlotSource::kGroup;  // GroupSlotSource.INLINE_CODEC, which is a LIST_CODEC: a list, or a tag's name
+    return each_of_set(r, tag, LootRegistry::kSlotSource,
+                       [&](nbt::Tag t) { return typed_source(r, t, out.terms.emplace_back()); });
 }
 bool read_slot_source(nbt::Tag tag, SlotSource& out, std::string& why) {
     LootReading r{nullptr, why};

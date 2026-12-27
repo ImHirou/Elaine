@@ -12,6 +12,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@
 #include "base/live.hpp"
 #include "base/types.hpp"
 #include "proto/tags.hpp"
+#include "server/packs/named_tags.hpp"
 
 namespace item {
 struct Recipes;
@@ -100,6 +102,7 @@ struct Loot {
     Registry<ItemModifier> modifiers;
     Registry<SlotSource> slot_sources;
     Registry<LootNumber> ints, floats;  // context_int_provider/, context_float_provider/
+    std::array<NamedTags, 6> tags;      // of each, by its LootRegistry (server/items/jar_loot.hpp)
     // Which of the jar's loot tables are others with these: tables_changed_by (server/items/jar_loot.hpp), asked by whoever makes
     // this, when all above is in it. Empty: none is.
     std::vector<bool> tables_changed;

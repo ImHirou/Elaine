@@ -15,11 +15,21 @@ namespace server::packs {
 
 namespace {
 
+// Whether what stands in a file can be one of these at all. A file is no name of another; and the codec of a modifier's and a
+// slot source's registry is a TYPED_CODEC ("RegistryData(Registries.ITEM_MODIFIER, LootItemFunctions.TYPED_CODEC)"): one of them,
+// where what somebody types may be a list too, or a tag (DIRECT_CODEC, which is what their readers read).
+bool is_one(LootRegistry which, nbt::Tag tag, std::string& why) {
+    if (tag.type == nbt::kCompound) return true;
+    why = "Not a JSON object";
+    return tag.type != nbt::kString && which != LootRegistry::kModifier && which != LootRegistry::kSlotSource;
+}
+
 // A registry, each entry by its codec (ResourceManagerRegistryLoadTask). What is the jar's still is entered by its name, and read
 // when somebody asks for it (server/items/jar_loot.hpp) - but where it names a tag that holds something else now: what is read
 // there is kept for good, and is of the jar's tags. So that is read here, as if a pack said it.
 template <class T>
-void read_registry(const Reading& r, LootRegistry which, bool (*read)(nbt::Tag, T&, std::string&), Loot::Registry<T>& out) {
+void read_registry(const Reading& r, const Loot& made, LootRegistry which, bool (*read)(LootReading&, nbt::Tag, T&),
+                   Loot::Registry<T>& out) {
     const std::string_view folder = loot_folder(which);
     if (!r.wants(folder)) return;
     out.touched = true;
@@ -33,28 +43,21 @@ void read_registry(const Reading& r, LootRegistry which, bool (*read)(nbt::Tag, 
             out.all.push_back({std::move(id), nullptr});
             return;
         }
-        auto made = std::make_shared<T>();
+        auto one = std::make_shared<T>();
         std::string why;
-        if (r.read(top, buffers, why) && read(buffers.doc.root(), *made, why))
-            out.all.push_back({std::move(id), std::move(made)});
+        LootReading reading{nullptr, why};
+        reading.made = &made, reading.may = &r.files.may();
+        if (r.read(top, buffers, why) && is_one(which, buffers.doc.root(), why) && read(reading, buffers.doc.root(), *one))
+            out.all.push_back({std::move(id), std::move(one)});
         else if (!r.files.may().over())  // (that is said once, of the pack)
             r.problems.wrong(folder, top, id, why);
     });
     std::sort(out.all.begin(), out.all.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
 }
 
-// A registry whose codec is a TYPED_CODEC - "RegistryData(Registries.ITEM_MODIFIER, LootItemFunctions.TYPED_CODEC)", and
-// SLOT_SOURCE's -: one of them, where what somebody types may be a list too (DIRECT_CODEC, which is what `Read` reads).
-template <class T, bool (*Read)(nbt::Tag, T&, std::string&)>
-bool read_typed(nbt::Tag tag, T& out, std::string& why) {
-    if (tag.type == nbt::kCompound) return Read(tag, out, why);
-    why = "Not a JSON object";
-    return false;
-}
-
 template <bool Whole>
-bool read_number(nbt::Tag tag, LootNumber& out, std::string& why) {
-    return read_loot_number(tag, Whole, out, why);
+bool read_number(LootReading& r, nbt::Tag tag, LootNumber& out) {
+    return server::read_number(r, tag, Whole, out);
 }
 
 }  // namespace
@@ -63,12 +66,16 @@ bool read_number(nbt::Tag tag, LootNumber& out, std::string& why) {
 // may name one that is read behind it.
 void read_loot(const Reading& r, Library& out) {
     auto loot = std::make_shared<Loot>();
-    read_registry(r, LootRegistry::kTable, &read_loot_table, loot->tables);
-    read_registry(r, LootRegistry::kPredicate, &read_loot_condition, loot->predicates);
-    read_registry(r, LootRegistry::kFloat, &read_number<false>, loot->floats);
-    read_registry(r, LootRegistry::kInt, &read_number<true>, loot->ints);
-    read_registry(r, LootRegistry::kModifier, &read_typed<ItemModifier, &read_item_modifier>, loot->modifiers);
-    read_registry(r, LootRegistry::kSlotSource, &read_typed<SlotSource, &read_slot_source>, loot->slot_sources);
+    // (Their tags first, though vanilla has them behind the entries: there a set of a tag is empty until then, and full before
+    // anybody looks into it.)
+    for (usize which = 0; which < loot->tags.size(); ++which)
+        loot->tags[which] = read_named_tags(r, loot_folder(static_cast<LootRegistry>(which)));
+    read_registry(r, *loot, LootRegistry::kTable, &read_loot_table, loot->tables);
+    read_registry(r, *loot, LootRegistry::kPredicate, &read_condition, loot->predicates);
+    read_registry(r, *loot, LootRegistry::kFloat, &read_number<false>, loot->floats);
+    read_registry(r, *loot, LootRegistry::kInt, &read_number<true>, loot->ints);
+    read_registry(r, *loot, LootRegistry::kModifier, &read_item_modifier, loot->modifiers);
+    read_registry(r, *loot, LootRegistry::kSlotSource, &read_slot_source, loot->slot_sources);
     if (r.files.may().over()) return;
     loot->tables_changed = tables_changed_by(*loot);
     loot->own_numbers = own_numbers_changed_by(*loot);
