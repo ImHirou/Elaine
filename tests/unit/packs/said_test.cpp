@@ -120,11 +120,9 @@ TEST(PackSaidOracle, OfTheJarsFilesItIsWhatStandsInThem) {
             differ(b.doc.root(), doc.root(), std::string(folder), out);
         }
         // What is the server's own (kServersOwn), and nothing else.
-        const std::string own =
-            folder == "enchantment" ? "enchantment.effects: not told"
-            : folder.ends_with("_variant") && !folder.ends_with("sound_variant") && folder != "painting_variant"
-                ? std::string(folder) + ".spawn_conditions: not told"
-                : "";
+        const std::string own = folder.ends_with("_variant") && !folder.ends_with("sound_variant") && folder != "painting_variant"
+                                    ? std::string(folder) + ".spawn_conditions: not told"
+                                    : "";
         out.erase(own);
         EXPECT_TRUE(out.empty()) << testing::PrintToString(out);
     }
