@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "proto/live.hpp"
+#include "server/dimensions.hpp"
 #include "world/chunk.hpp"
 
 namespace server {
@@ -41,7 +42,8 @@ Standstill::~Standstill() {
 void packs::InForce::put(std::shared_ptr<const base::LiveRows> rows) {
     if (!changes(rows)) return;
     if (rows)
-        for ([[maybe_unused]] const base::LivePatch& p : rows->patches()) DCHECK(!proto::gen::read_by_the_hub(p.at));
+        for ([[maybe_unused]] const base::LivePatch& p : rows->patches())
+            DCHECK(!proto::gen::read_by_the_hub(p.at) && !of_the_dimensions(p.at));
     if (started_ && !std::exchange(kept_, true)) world::keep_start_tables();
     world::StateTablesChange chunks;
     tables_.undo();

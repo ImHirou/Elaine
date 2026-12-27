@@ -33,6 +33,7 @@
 #include <memory>
 #include <string>
 
+#include "item/components.hpp"
 #include "packs_of.hpp"
 #include "world/gen_chunk.hpp"
 #include "worldgen/density.hpp"
@@ -112,6 +113,8 @@ int sites(i64 seed, const base::Bits& ours, int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    item::Patches stacks;  // (a pack's loot tables make stacks as they are read)
+    const item::ThreadPatches this_threads(stacks);
     const PacksOf packs(argc, argv);
     const base::Bits ours = worldgen::with_those_of_packs(ported_structures());
     if (argc == 2 && std::strcmp(argv[1], "ported") == 0) {

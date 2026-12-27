@@ -28,7 +28,7 @@ namespace {
 
 Text tr(std::string_view key) { return Text::translatable(key); }
 
-static_assert(kDimensionCount <= Recorder::kMostDimensions);
+static_assert(kMostDimensions <= Recorder::kMostDimensions);
 constexpr const char* kFolder = "debug/profiling";  // MetricsPersister.PROFILING_RESULTS_DIR
 
 // "%.2f" of each: how long, how many ticks, how many a second.

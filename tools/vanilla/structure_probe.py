@@ -298,7 +298,8 @@ def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name:
             time.sleep(1.0)
         finally:
             v.stop()
-        bad = [line for line in log.read_text().splitlines() if "Exception" in line or "ERROR" in line]
+        bad = [line for line in log.read_text().splitlines() if ("Exception" in line or "ERROR" in line)
+               and "Failed to parse jigsaw replacement state" not in line]      # (a pack's template may say what is none: the block is left out)
         if bad:
             raise SystemExit("vanilla did not take the world as it was written:\n  " + "\n  ".join(bad[:8]))
         recordings = sorted(set(debug.glob("*.jfr")) - before)

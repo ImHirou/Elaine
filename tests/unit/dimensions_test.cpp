@@ -4,8 +4,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <set>
 #include <thread>
 
+#include "base/live.hpp"
 #include "server/dimensions.hpp"
 #include "server/everyone.hpp"
 #include "server/setting.hpp"
@@ -18,22 +20,137 @@ namespace {
 
 // What vanilla's three levels are, in the order it makes and ticks them (MinecraftServer.createLevels).
 TEST(Dimensions, TheTable) {
-    ASSERT_EQ(kDimensionCount, 3u);
+    ASSERT_EQ(dimension_count(), 3u);
+    ASSERT_EQ(kDimensions.size(), 3u);
     EXPECT_EQ(kDimensions[0].name, "minecraft:overworld");
     EXPECT_EQ(kDimensions[1].name, "minecraft:the_nether");
     EXPECT_EQ(kDimensions[2].name, "minecraft:the_end");
     EXPECT_EQ(kDimensions[kOverworldDimension].type, proto::reg::dimension_type::kOverworld);
     EXPECT_EQ(kDimensions[1].type, proto::reg::dimension_type::kTheNether);
     EXPECT_EQ(kDimensions[kEndDimension].type, proto::reg::dimension_type::kTheEnd);
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (u32 d = 0; d < dimension_count(); ++d) {
         EXPECT_EQ(dimension_named(kDimensions[d].name), d);
         EXPECT_EQ(dimension_of(owner_of_dimension(d)), d);
         EXPECT_LE(std::string_view(kDimensions[d].thread).size(), 15u) << kDimensions[d].thread;  // (base::set_thread_name)
-        // (Its directory is the name without its namespace, as vanilla's is.)
-        EXPECT_EQ(std::string("minecraft:") + std::string(kDimensions[d].path), kDimensions[d].name);
+        // (Its directory is its namespace, and in that its name, as vanilla's is.)
+        EXPECT_EQ(kDimensions[d].path, "minecraft/" + std::string(kDimensions[d].name.substr(10)));
+        // ...and its number in a file is its index.
+        EXPECT_EQ(dimension_in_file(d), d);
+        EXPECT_EQ(dimension_from_file(d), d);
     }
-    EXPECT_EQ(dimension_named("minecraft:overworld_caves"), kDimensionCount);
-    EXPECT_EQ(kOwners, 4u);  // the hub, and a game each
+    EXPECT_EQ(dimension_named("minecraft:overworld_caves"), kNoDimension);
+    EXPECT_EQ(dimension_from_file(3), kNoDimension);
+    EXPECT_EQ(owner_count(), 4u);  // the hub, and a game each
+}
+
+namespace {
+
+// The program's three, and those of data packs behind them.
+std::vector<DimensionRow> with(std::initializer_list<std::string_view> added) {
+    std::vector<DimensionRow> rows(kDimensions.begin(), kDimensions.begin() + 3);
+    for (const std::string_view name : added) {
+        DimensionRow& row = rows.emplace_back(kOwnDimensions[0]);
+        row.name = name, row.generator = DimensionRow::kFlat, row.type = proto::reg::dimension_type::kOverworldCaves;
+    }
+    return rows;
+}
+
+// What the threads of all games are called: each otherwise.
+std::set<std::string> listed_names() {
+    std::set<std::string> out;
+    for (const u32 d : DimensionSet()) {
+        EXPECT_LE(std::string_view(kDimensions[d].thread).size(), 15u) << kDimensions[d].thread;
+        out.insert(kDimensions[d].thread);
+    }
+    return out;
+}
+
+}  // namespace
+
+// A world whose packs have brought four dimensions, of which one is gone: those that are there stand behind the three without a
+// gap, the one that is gone behind them all, and each has in every file the number that the world gave it.
+TEST(Dimensions, WhatPacksBringAndWhatIsGone) {
+    const std::vector<std::string> kept = {"a:first", "a:gone", "b:deep/down", "a:second_of_them"};
+    base::LiveTables tables;
+    base::LiveRows made;
+    std::string err;
+    ASSERT_TRUE(lay_dimensions(with({"a:first", "b:deep/down", "a:second_of_them"}), kept, made, err)) << err;
+    tables.apply(made.patches());
+    ASSERT_EQ(dimension_count(), 6u);
+    ASSERT_EQ(kDimensions.size(), 7u);
+    EXPECT_EQ(kDimensions[0].generator, DimensionRow::kWorld);
+    EXPECT_EQ(kDimensions[4].name, "b:deep/down");
+    EXPECT_EQ(kDimensions[4].path, "b/deep/down");
+    EXPECT_EQ(kDimensions[4].generator, DimensionRow::kFlat);
+    EXPECT_EQ(std::string_view(kDimensions[4].thread), "tick-deep/down");
+    EXPECT_EQ(std::string_view(kDimensions[5].thread), "tick-second_o~5");
+    EXPECT_EQ(std::string_view(kDimensions[1].thread), "tick-the_nether");
+    EXPECT_EQ(kDimensions[6].name, "a:gone");
+    // By name all of them are found, and of a set those that are there.
+    const DimensionSet there;
+    EXPECT_EQ(dimension_named("a:gone"), 6u);
+    EXPECT_EQ(there.named("a:gone"), kNoDimension);
+    EXPECT_EQ(there.named("a:second_of_them"), 5u);
+    EXPECT_FALSE(there.has(6));
+    EXPECT_EQ(there.count(), 6u);
+    EXPECT_EQ(there.owners(), 0b1111111u);
+    EXPECT_EQ(owner_count(), 7u);
+    // The numbers of the files are those of the names, whatever stands where.
+    const u8 in_file[] = {0, 1, 2, 3, 5, 6, 4};
+    for (u32 d = 0; d < kDimensions.size(); ++d) {
+        EXPECT_EQ(dimension_in_file(d), in_file[d]) << d;
+        EXPECT_EQ(dimension_from_file(in_file[d]), d);
+    }
+    EXPECT_EQ(dimension_from_file(7), kNoDimension);
+    EXPECT_EQ(dimension_from_file(255), kNoDimension);
+    // (An overworld of a type that has a sky is one that has weather.)
+    EXPECT_TRUE(can_have_weather(kOverworldDimension));
+    tables.undo();
+    EXPECT_EQ(dimension_count(), 3u);
+    EXPECT_EQ(kDimensions.size(), 3u);
+}
+
+// Of two whose threads would be called the same each has its number; one that no folder can be called, and more than there may
+// be, are refused.
+TEST(Dimensions, WhatTheTableRefuses) {
+    const auto why = [](std::vector<DimensionRow> rows, const std::vector<std::string>& kept) {
+        base::LiveRows made;
+        std::string err;
+        return lay_dimensions(std::move(rows), kept, made, err) ? "none" : err;
+    };
+    for (const char* name : {"a:../../etc", "a:x/../y", "a:", "a:x//y", "a:/x", "a:x/", ".:x", "a:."})
+        EXPECT_NE(why(with({name}), {name}).find("there is no folder of that name"), std::string::npos) << name;
+    // (What lies beside the folder of a:x's own, a region's file or one that is being written, and what no system has a name
+    // for.)
+    for (const std::string& name : {std::string("a:x/r.0.0.bin"), std::string("a:x/poi.bin.12.tmp"), "a:" + std::string(201, 'x'),
+                                    "a:" + std::string(1000, '/')})
+        EXPECT_NE(why(with({name}), {name}).find("there is no folder of that name"), std::string::npos) << name;
+    for (const std::string& name : {std::string("a:x.bin"), "a:" + std::string(200, 'x'), std::string("a:x/y.z")})
+        EXPECT_EQ(why(with({name}), {name}), "none") << name;
+    // (One that is gone as well: its folder is looked for as soon as its pack is back.)
+    EXPECT_NE(why(with({}), {"a:../x"}).find("cannot be called"), std::string::npos);
+    std::vector<std::string> many;
+    for (u32 i = 0; i < kMostDimensions - 3; ++i) many.push_back("a:arena_number_" + std::to_string(i));
+    const auto rows_of = [](const std::vector<std::string>& names) {
+        std::vector<DimensionRow> rows = with({});
+        for (const std::string& name : names) rows.emplace_back(kOwnDimensions[0]).name = name;
+        return rows;
+    };
+    {
+        base::LiveTables tables;
+        base::LiveRows made;
+        std::string err;
+        ASSERT_TRUE(lay_dimensions(rows_of(many), many, made, err)) << err;
+        tables.apply(made.patches());
+        EXPECT_EQ(dimension_count(), kMostDimensions);
+        EXPECT_EQ(DimensionSet().bits(), 0x7FFFFFFFu);
+        EXPECT_EQ(DimensionSet().owners(), 0xFFFFFFFFu);
+        EXPECT_EQ(listed_names().size(), usize{kMostDimensions});
+    }
+    many.push_back("a:one_too_many");
+    EXPECT_NE(why(rows_of(many), many).find("runs no more than 31"), std::string::npos);
+    for (u32 i = 0; i < 300; ++i) many.push_back("b:" + std::to_string(i));
+    EXPECT_NE(why(with({}), many).find("no more than 247 apart"), std::string::npos);
 }
 
 // Level.canHaveWeather: a sky, no ceiling, and not the end - of vanilla's three, the overworld.

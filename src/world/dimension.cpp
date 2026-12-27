@@ -21,15 +21,11 @@ namespace {
 
 namespace dim = proto::gen::dimension;
 
-// Chunk is a fixed-size block: 24 sections, 9-bit column maps. Check the datapack's dimension types
-// against that at compile time, so a version with a taller world fails the build, not a client.
+// Check the jar's dimension types against what a Chunk is at compile time, so a version with a taller world fails the build,
+// not a client. (A data pack's are asked as the server starts: server/packs/read/dimensions.cpp.)
 consteval bool dimension_types_fit() {
-    for (const dim::Type& t : dim::jar::kTypes) {
-        if (t.height < 16 || t.height / 16 > static_cast<int>(kMaxSections) || t.min_y % 16 || t.height % 16) return false;
-        // Heightmap: ceillog2(height + 1) bits; ChunkSkyLightSources: ceillog2(height + 2).
-        if (std::bit_width(static_cast<unsigned>(t.height)) != kHeightmapBits) return false;
-        if (std::bit_width(static_cast<unsigned>(t.height + 1)) != kHeightmapBits) return false;
-    }
+    for (const dim::Type& t : dim::jar::kTypes)
+        if (!has_chunks_of(t.height) || t.min_y % 16) return false;
     return true;
 }
 static_assert(dimension_types_fit(), "a dimension type does not fit world::Chunk (kMaxSections / kHeightmapBits)");

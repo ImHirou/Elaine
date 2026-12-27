@@ -397,7 +397,7 @@ void Game::Run::consider(const KeptLines::Line& line, u32 stage, std::span<Runne
     switch (part.stage) {
         case Stage::kIfDimension: {
             const u32 d = g.there_.named(part.v[0]->text);
-            if (d == kDimensionCount) {
+            if (d == kNoDimension) {
                 if (why) *why = tr("argument.dimension.invalid").arg(part.v[0]->text);
                 break;
             }

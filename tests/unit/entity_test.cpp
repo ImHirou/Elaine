@@ -494,7 +494,7 @@ TEST(EntityStore, PlayersStayInFrontAndMovesAreReported) {
     EXPECT_EQ(s.resolve(s.handle(p2)), p2);
     EXPECT_EQ(s.resolve(s.handle(m2)), m2);
     EXPECT_EQ(s.resolve(0), entity::kNone);
-    EXPECT_LT(s.handle(m2), 1ull << 53) << "a handle has 53 bits";
+    EXPECT_EQ(s.handle(m2), entity::handle_of(0, 1, 6)) << "its slot, its first generation, and dimension 0";
 
     // A non-player's freed slot is another non-player's, once it has rested.
     const entity::Handle zombie = s.handle(m2);
@@ -741,7 +741,15 @@ TEST(EntityStore, AHandleNamesItsDimension) {
     EXPECT_EQ(entity::handle_dimension(pig0), 0u);
     EXPECT_EQ(entity::handle_dimension(pig1), 1u);
     EXPECT_EQ(entity::handle_dimension(player2), 2u);
-    EXPECT_LT(player2, 1ull << 53) << "a handle has 53 bits";
+    // (Whatever dimension the eight bits can name.)
+    Store last{2, entity::kDimensions - 1};
+    const entity::Handle far = last.handle(last.create(et::kPig, false, Uuid{3, 6}, 0, 0, 0, 0, 0, mv));
+    EXPECT_EQ(entity::handle_dimension(far), entity::kDimensions - 1);
+    EXPECT_EQ(far & kBelowDimension, pig0 & kBelowDimension);
+    EXPECT_EQ(last.resolve(far), 0u);
+    EXPECT_EQ(nether.resolve(far), entity::kNone);
+    EXPECT_EQ(last.resolve(pig0), entity::kNone);
+    EXPECT_EQ(last.resolve(0), entity::kNone);
     // ...and the dimension stays through the generations.
     end.destroy(end.resolve(player2), mv);
     const entity::Handle again = end.handle(end.create(et::kPlayer, true, Uuid{3, 5}, 0, 0, 0, 0, 0, mv, 1));
@@ -751,15 +759,14 @@ TEST(EntityStore, AHandleNamesItsDimension) {
 }
 
 TEST(EntityStore, AGenerationWrapsWithinItsBits) {
-    // The bump destroy() makes (2^27 creations of one slot would be too slow to try).
-    using entity::kGenMask;
-    using entity::next_generation;
-    const u32 dim2 = 2u << entity::kGenBits;
-    EXPECT_EQ(next_generation(1), 2u);
-    EXPECT_EQ(next_generation(dim2 | 1), dim2 | 2);
-    EXPECT_EQ(next_generation(kGenMask), 1u);                // past the last, never 0
-    EXPECT_EQ(next_generation(dim2 | kGenMask), dim2 | 1u);  // and the dimension's bits untouched
-    EXPECT_EQ(next_generation((1u << entity::kGenBits) | kGenMask), (1u << entity::kGenBits) | 1u);
+    // What destroy() makes of a slot's handle (2^32 creations of one slot would be too slow to try).
+    using entity::handle_of;
+    using entity::next_in_slot;
+    EXPECT_EQ(next_in_slot(handle_of(0, 1, 7)), handle_of(0, 2, 7));
+    EXPECT_EQ(next_in_slot(handle_of(2, 1, 0xFFFFFF)), handle_of(2, 2, 0xFFFFFF));
+    EXPECT_EQ(next_in_slot(handle_of(0, 0xFFFFFFFF, 7)), handle_of(0, 1, 7));  // past the last, never 0
+    EXPECT_EQ(next_in_slot(handle_of(2, 0xFFFFFFFF, 7)), handle_of(2, 1, 7));  // and neither the dimension nor the slot touched
+    EXPECT_EQ(next_in_slot(handle_of(255, 0xFFFFFFFF, 0)), handle_of(255, 1, 0));
 }
 
 TEST(EntityStore, GrowsAndKeepsEverything) {

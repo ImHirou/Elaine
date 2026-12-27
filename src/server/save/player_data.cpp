@@ -31,7 +31,7 @@ bool can_fly(const PlayerData::Pearl& pearl) {
 void write_player(base::ByteBuf& out, const PlayerData& d) {
     u8* p = out.reserve(5 + 24 + 8 + 1 + proto::kVarIntMaxBytes);
     p = proto::put_u8(p, record::kPlayerVersion);
-    p = proto::put_u8(p, d.dimension);
+    p = proto::put_u8(p, dimension_in_file(d.dimension));
     p = proto::put_u8(p, static_cast<u8>((d.on_ground ? record::kPlayerOnGround : 0) | (d.flying ? record::kPlayerFlying : 0) |
                                          (d.glides ? record::kPlayerGlides : 0)));
     p = proto::put_u8(p, static_cast<u8>(d.mode < 0 ? 0 : d.mode));
@@ -74,7 +74,7 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         p,
         static_cast<u8>(!d.respawn_set ? 0 : record::kPlayerRespawnSet | (d.respawn_forced ? record::kPlayerRespawnForced : 0)));
     if (d.respawn_set) {
-        p = proto::put_u8(p, d.respawn_dimension);
+        p = proto::put_u8(p, dimension_in_file(d.respawn_dimension));
         for (const i32 v : d.respawn_pos) p = proto::put_be32(p, static_cast<u32>(v));
         p = proto::put_f32(proto::put_f32(p, d.respawn_yaw), d.respawn_pitch);
     }
@@ -155,8 +155,9 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     proto::Reader r(bytes);
     const u8 version = r.u8v();
     if (version < 1 || version > record::kPlayerVersion) return false;
-    out.dimension = version >= 12 ? r.u8v() : 0;  // (before there was more than one: the overworld)
-    if (out.dimension >= kDimensionCount) return false;
+    // (Before there was more than one: the overworld. One that the world knows nothing of is none, as one that is gone: it comes
+    // to the world's spawn - Game::begin_at_spawn.)
+    out.dimension = version >= 12 ? static_cast<u8>(dimension_from_file(r.u8v())) : 0;
     const u8 flags = r.u8v();
     if (flags & ~(record::kPlayerOnGround | record::kPlayerFlying | (version >= 14 ? record::kPlayerGlides : 0))) return false;
     out.on_ground = flags & record::kPlayerOnGround;
@@ -260,8 +261,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         if (respawn) {
             out.respawn_set = true;
             out.respawn_forced = respawn & record::kPlayerRespawnForced;
-            out.respawn_dimension = version >= 12 ? r.u8v() : 0;
-            if (out.respawn_dimension >= kDimensionCount) return false;
+            out.respawn_dimension = version >= 12 ? static_cast<u8>(dimension_from_file(r.u8v())) : 0;
             for (i32& v : out.respawn_pos) v = static_cast<i32>(r.be32());
             out.respawn_yaw = r.f32();
             out.respawn_pitch = r.f32();
@@ -269,6 +269,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             if (!(out.respawn_yaw >= -180.0f && out.respawn_yaw <= 180.0f) ||
                 !(out.respawn_pitch >= -90.0f && out.respawn_pitch <= 90.0f))
                 return false;
+            if (UNLIKELY(out.respawn_dimension == kNoDimension)) out.respawn_set = out.respawn_forced = false;  // (nowhere)
         }
     }
     out.xp_level = out.xp_total = out.score = 0;
@@ -440,9 +441,8 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
 }
 
 u32 player_dimension(std::span<const u8> bytes) {
-    if (bytes.size() < 2 || bytes[0] < 12 || bytes[0] > record::kPlayerVersion || bytes[1] >= kDimensionCount)
-        return kOverworldDimension;
-    return bytes[1];
+    if (bytes.size() < 2 || bytes[0] < 12 || bytes[0] > record::kPlayerVersion) return kOverworldDimension;
+    return dimension_from_file(bytes[1]);
 }
 
 }  // namespace server

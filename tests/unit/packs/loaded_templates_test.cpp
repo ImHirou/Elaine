@@ -42,7 +42,7 @@ using worldgen::TemplateView;
 namespace tpl = worldgen::tpl;
 namespace ft = worldgen::ft;
 
-std::unique_ptr<const LoadedTemplate> loaded(const LooseTemplate& from) {
+std::unique_ptr<LoadedTemplate> loaded(const LooseTemplate& from) {
     std::string why;
     auto made = server::load_template(from, why);
     EXPECT_TRUE(made) << why;
@@ -258,6 +258,87 @@ TEST(LoadedTemplates, ArePlacedAsTheJarsOwn) {
     EXPECT_GT(count, 200u);
     EXPECT_GT(tags, 300u);
     EXPECT_GT(entities, 5u);
+}
+
+std::vector<u8> tag_of(std::string_view snbt) {
+    base::ByteBuf bytes;
+    nbt::SnbtError err;
+    EXPECT_TRUE(nbt::read_snbt_fully(snbt, bytes, err)) << snbt.substr(0, 80);
+    return {bytes.data, bytes.data + bytes.len};
+}
+u16 state_of(std::string_view block) { return static_cast<u16>(world::block_info(world::find_block(block)).default_state); }
+
+// One tag that lies at a block which each palette has another of: what it says is kept once, however many they are.
+TEST(LoadedTemplates, KeepATagOnceForAllPalettes) {
+    LooseTemplate t;
+    t.size = {1, 1, 1};
+    t.tags.push_back(tag_of("{note:\"" + std::string(60'000, 'a') + "\"}"));
+    const u16 of[] = {state_of("minecraft:chest"),    state_of("minecraft:barrel"), state_of("minecraft:furnace"),
+                      state_of("minecraft:campfire"), state_of("minecraft:hopper"), state_of("minecraft:dispenser")};
+    for (const u16 state : of) t.palettes.push_back({{{0, 0, 0}, state, 0}});
+    const auto made = loaded(t);
+    ASSERT_TRUE(made);
+    EXPECT_LT(made->bytes.size(), 70'000u);
+    EXPECT_EQ(made->tags.size(), std::size(of));
+    for (usize p = 0; p < std::size(of); ++p)
+        EXPECT_EQ(made->view.bytes_of(made->view.tag(blocks_of(made->view, p)[0].tag)).size(), 60'000u + 9u) << p;
+    std::string why;
+    EXPECT_EQ(server::load_template(t, why, 30'000), nullptr);  // (no more than it may come to)
+    EXPECT_NE(why, "");
+}
+
+// More tags than sixteen bits count, for each palette has other blocks that carry them: every block has its own all the same.
+TEST(LoadedTemplates, CountMoreTagsThanAFileHas) {
+    constexpr i32 kBlocks = 22'000;
+    LooseTemplate t;
+    t.size = {200, 1, 200};
+    const u16 of[] = {state_of("minecraft:chest"), state_of("minecraft:barrel"), state_of("minecraft:trapped_chest")};
+    t.palettes.resize(std::size(of));
+    for (i32 i = 0; i < kBlocks; ++i) {
+        t.tags.push_back(tag_of("{n:" + std::to_string(i) + "}"));
+        for (usize p = 0; p < std::size(of); ++p) t.palettes[p].push_back({{i % 200, 0, i / 200}, of[p], i});
+    }
+    const auto made = loaded(t);
+    ASSERT_TRUE(made);
+    ASSERT_EQ(made->tags.size(), usize{3} * kBlocks);
+    for (usize p = 0; p < std::size(of); ++p) {
+        const std::vector<Seen> all = blocks_of(made->view, p);
+        for (i32 i = 0; i < kBlocks; i += 97) {
+            const base::ByteBuf its = compound(made->view.bytes_of(made->view.tag(all[static_cast<usize>(i)].tag)));
+            nbt::Doc doc;
+            ASSERT_EQ(doc.parse({its.data, its.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+            ASSERT_EQ(snbt(doc.root()), "{n:" + std::to_string(i) + "}") << p;
+        }
+    }
+}
+
+// A template says itself how large it is, whatever blocks it has; and whoever looks at the ground beneath it goes by that.
+TEST(LoadedTemplates, AreNoLargerThanIsPlaced) {
+    const auto reads = [](const std::string& size) {
+        const std::vector<u8> tag =
+            tag_of("{size:[" + size + "],palette:[{id:\"minecraft:stone\"}],blocks:[{pos:[0,0,0],state:0}],entities:[]}");
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        LooseTemplate out;
+        std::string why;
+        return server::read_template(doc.root(), out, why);
+    };
+    EXPECT_TRUE(reads("512,1,512"));
+    EXPECT_TRUE(reads("0,0,0"));
+    EXPECT_FALSE(reads("513,1,1"));
+    EXPECT_FALSE(reads("2000000000,1,2000000000"));
+    EXPECT_FALSE(reads("1,-2147483648,1"));
+}
+
+// EntityType.CODEC takes a name without its namespace: it is a mob that spawns all the same.
+TEST(LoadedTemplates, KnowAnEntityByItsPathAlone) {
+    LooseTemplate t;
+    t.size = {1, 1, 1};
+    t.palettes.push_back({{{0, 0, 0}, blk::kStone, -1}});
+    t.entities.push_back({0.5, 0.0, 0.5, {0, 0, 0}, tag_of("{id:\"villager\"}")});
+    const auto made = loaded(t);
+    ASSERT_TRUE(made);
+    EXPECT_EQ(made->view.names[made->entities[0].id], "minecraft:villager");
 }
 
 }  // namespace

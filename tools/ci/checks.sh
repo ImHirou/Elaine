@@ -55,7 +55,6 @@ allowed = {  # file: variables
     # written as a LIVE_TABLE is, and in the same moment (server/packs/standstill.cpp): of which states of blocks the tables have come
     # to say something else, and what they said when the server started, for generation. `start_tables` points at the latter.
     "src/world/chunk.cpp": {"state_tables", "connect", "wall_above", "biomes", "fluids", "fire", "fluid_sets"},
-    "src/worldgen/feature.cpp": {"next"},              # an atomic, shared on purpose: said once a minute, by whichever worker finds it
     # set once, by the first item::Patches (a thread-safe static)
     "src/text/component.cpp": {"item_components", "dialogs", "compilers"},
 }

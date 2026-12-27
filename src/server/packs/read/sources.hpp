@@ -28,6 +28,8 @@ class BiomeSources {
     // BiomeSource.CODEC, of a field: what it says is put into `preset`, and which biomes there can be at all, as a set and in
     // their order: worlds place the features of those, and of no other. False, and `in` has what is wrong.
     bool source(Record& in, std::string_view key, proto::gen::worldgen::Preset& preset);
+    // ...one that is of a single biome (FixedBiomeSource).
+    void fixed(u16 biome, proto::gen::worldgen::Preset& preset);
     // A source that is of the jar's own - a preset has it already -, by its list as the files have it now.
     bool of_the_list(std::string_view name, proto::gen::worldgen::Preset& preset, std::string& why);
 

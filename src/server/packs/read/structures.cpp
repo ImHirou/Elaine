@@ -248,24 +248,18 @@ class Structures {
         row.step = static_cast<u8>(in.one_of("step", kSteps));
         row.adaptation = static_cast<st::Adaptation>(in.one_of_or("terrain_adaptation", kAdaptations, 0));
         spawn_overrides(in, n);
-        std::string lacks;
-        row.param = param(in, row, lacks);
+        row.param = param(in, row);
         if (!in.good()) return;
-        row.ported = lacks.empty();
-        if (!lacks.empty()) {
-            out_.made_of += "not started " + std::string(id) + ": " + lacks + "\n";
-            LOG_WARN("The structure %.*s does not start: it needs %s, which this server does not read yet",
-                     static_cast<int>(id.size()), id.data(), lacks.c_str());
-        }
+        row.ported = true;
         // Whoever asks whether somebody is in one asks the boxes a chunk keeps: of the program's those are kept that something of
         // the program's asks about.
         if (!own) boxes_[n] |= st::kAskedPieces;
         structures_[n] = row;
     }
 
-    u16 param(Record& in, const st::Structure& row, std::string& lacks) {
+    u16 param(Record& in, const st::Structure& row) {
         switch (row.type) {
-            case st::Type::kJigsaw: return pools_.structure(in, row.adaptation != st::Adaptation::kNone, lacks);
+            case st::Type::kJigsaw: return pools_.structure(in, row.adaptation != st::Adaptation::kNone);
             case st::Type::kMineshaft: return static_cast<u16>(in.one_of("mineshaft_type", kMineshafts));
             case st::Type::kShipwreck: return in.flag("is_beached");
             case st::Type::kOceanRuin: {
@@ -401,8 +395,8 @@ class Structures {
             const i32 weight = its.whole("weight", 1);
             if (!its.good()) return;
             total += weight;
-            if (weight > 0xFFFF || total > INT32_MAX) return void(its.no("this server knows no weight above 65535"));
-            all.push_back({static_cast<u16>(which), static_cast<u16>(weight)});
+            if (total > INT32_MAX) return void(its.no("what its structures weigh together fits no int"));
+            all.push_back({static_cast<u16>(which), weight});
         });
         in.within("placement", [&](Record& its) { placement(its, row, was); });
         if (!in.good()) return;

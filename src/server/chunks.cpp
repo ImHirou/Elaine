@@ -38,6 +38,9 @@ using namespace proto;
 
 namespace {
 
+// What the log calls a dimension: "the_nether", or a data pack's "x/arena". (Both are ended by a nought: server/dimensions.cpp.)
+const char* folder_of(const DimensionRow& d) { return d.path.data() + (d.path.starts_with("minecraft/") ? 10 : 0); }
+
 // How long into a tick chunks that the workers finished are still taken into the world; the rest
 // wait a tick. Chosen without a measurement: a fifth of a tick.
 constexpr u64 kAdoptBudgetNs = 10 * base::kNsPerMs;
@@ -683,7 +686,7 @@ void Game::tend_chunks() {
     }
     if (UNLIKELY(all) && writes) world_.store().flush();  // (as soon as each region can be written)
     if (!leaving_.empty())
-        LOG_DEBUG("%zu chunk(s) left the world, %zu are loaded (%s)", leaving_.size(), world_.chunk_count(), dim_.path.data());
+        LOG_DEBUG("%zu chunk(s) left the world, %zu are loaded (%s)", leaving_.size(), world_.chunk_count(), folder_of(dim_));
     // The chunks around one that left no longer tick, and nothing rests in such a one.
     for (const world::Chunk* c : world_.stopped()) wake_in(*c);
     world_.stopped().clear();
@@ -707,7 +710,7 @@ void Game::save_world() {
     // (A dimension nobody has been in has nothing to say.)
     if (dimension_ != kOverworldDimension && saving_.empty() && queued == 0) return;
     LOG_INFO("%s saved: %zu chunk(s) loaded, %llu written now, %.0f ms",
-             dimension_ == kOverworldDimension ? "world" : dim_.path.data(), saving_.size(),
+             dimension_ == kOverworldDimension ? "world" : folder_of(dim_), saving_.size(),
              static_cast<unsigned long long>(queued), static_cast<double>(base::now_ns() - t0) / 1e6);
 }
 

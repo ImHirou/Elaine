@@ -116,6 +116,11 @@ bool read_template(nbt::Tag root, LooseTemplate& out, std::string& why) {
     const bool old = int_or(root, "DataVersion", kNoVersion) < kBlockStateIds;
     i32 v[3];
     three(list_of(root, "size"), v);
+    // (Vanilla takes any three numbers. Whoever goes over the ground beneath one goes by them, and would not come back.)
+    if (!std::ranges::all_of(v, [](i32 side) { return side >= -limits::kSide && side <= limits::kSide; })) {
+        why = "it says that it is larger than this server places at once";
+        return false;
+    }
     out.size = {v[0], v[1], v[2]};
 
     // loadPalette, of each: NbtUtils.readBlockState - of what is no compound, and of a block there is not, air.

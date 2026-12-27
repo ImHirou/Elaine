@@ -769,7 +769,8 @@ enum class Placed : u8 {{ kSpread, kRings, kOrigin }};
 enum class Spread : u8 {{ kLinear, kTriangular }};  // RandomSpreadType
 enum class Reduction : u8 {{ kDefault, kLegacyType1, kLegacyType2, kLegacyType3 }};  // FrequencyReductionMethod
 struct Entry {{
-    u16 structure, weight;
+    u16 structure;
+    i32 weight;
 }};
 struct Set {{
     std::string_view name;

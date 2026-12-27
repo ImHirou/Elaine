@@ -93,7 +93,7 @@ bool Game::game_stands(u32 dimension) {
 
 bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
     if (dirty_[pi] & kLeaving) return false;
-    if (dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return false;
+    if (dimension == dimension_ || game_stands(dimension)) return false;
     // ServerPlayer.teleport: "if (!transition.asPassenger()) removeVehicle()" (of one that goes with what it rides,
     // riders_cross has done more than that, and who died sits on nothing).
     remove_vehicle(pi);

@@ -115,14 +115,16 @@ void Region::update_height(world::GenChunk& chunk, u32 slot, u32 type, i32 x, i3
         for (i32 below = y - 1; below >= min_y_; --below) {
             if (wg::kHeightmaps[block(x, below, z)] >> type & 1) {
                 first = static_cast<i16>(below + 1 - min_y_);
-                return;
+                return charge(y - below);
             }
         }
         first = 0;
+        charge(up);
     }
 }
 
 bool Region::set_block(i32 x, i32 y, i32 z, u16 state, u32 flags) {
+    charge(set_costs_);
     const u32 slot = slot_of(x >> 4, z >> 4);
     if (UNLIKELY(slot == kNoSlot)) {
         ++counts_.refused_writes;
@@ -248,6 +250,7 @@ void Region::possible_biomes(base::Bits& out) const {
 }
 
 void Region::mark_post_process(i32 x, i32 y, i32 z) {
+    charge(kMark);
     if (outside_height(y)) return;  // (ProtoChunk.markPosForPostProcessing)
     const u32 slot = slot_of(x >> 4, z >> 4);
     if (UNLIKELY(slot == kNoSlot)) {
@@ -267,6 +270,7 @@ void Region::add_entity(i32 x, i32 z, std::span<const u8> tag) {
     }
     world::GenChunk& c = *chunks_[slot];
     const u32 len = static_cast<u32>(tag.size());
+    charge(kEntity + len);
     const u8* bytes = reinterpret_cast<const u8*>(&len);
     c.entities.insert(c.entities.end(), bytes, bytes + 4);
     c.entities.insert(c.entities.end(), tag.begin(), tag.end());
@@ -389,6 +393,7 @@ bool Region::set_block_entity_tag(i32 x, i32 y, i32 z, std::span<const u8> tag) 
 }
 
 void Region::put_placeholder(world::GenChunk& chunk, u32 at) {
+    charge(static_cast<i64>(chunk.block_entities.size() / 4));
     for (world::GenBlockEntity& e : chunk.block_entities)
         // A block entity that was made of its placeholder (WorldGenRegion.getBlockEntity: one with a tag)
         // stays what it is under a new placeholder - ProtoChunk asks for the entity before the tag.
@@ -397,6 +402,7 @@ void Region::put_placeholder(world::GenChunk& chunk, u32 at) {
 }
 
 void Region::drop_block_entity(world::GenChunk& chunk, u32 at) {
+    charge(static_cast<i64>(chunk.block_entities.size() / 4));
     for (world::GenBlockEntity& e : chunk.block_entities)
         if (e.at == at) {
             e = chunk.block_entities.back();

@@ -70,7 +70,7 @@ u16 mossy_carpet_updated(Level& level, u16 state, i32 x, i32 y, i32 z, bool crea
 // where two meet, a tip, the piece behind a tip, a middle piece, the base (0 .. 4).
 inline bool speleothem_pointing(u32 state, u32 tip) {  // isSpeleothemWithDirection
     namespace ft = proto::gen::worldgen::feature;
-    return state_in(ft::kSetSpeleothems, state) &&
+    return state_in(ft::kSetSpeleothems, state) && prop::has(state, ft::Prop::kVerticalDirection) &&
            (prop::get(state, ft::Prop::kVerticalDirection) == 1 ? world::kDown : world::kUp) == tip;
 }
 // isValidSpeleothemPlacement: on a whole face, or on more of itself that points the same way.

@@ -54,10 +54,11 @@ constexpr u16 kNoPool = 0xFFFF;  // a word that is no pool's, a row there is non
 // So many pieces a start at the most: as many as a Start counts. (Vanilla has no end but a pool's own. Of the packs looked at one
 // has starts of twenty thousand.)
 constexpr usize kMostPieces = 0xFFFF;
-// ...and so much work: a jigsaw that is looked at, a box that another is held against. A pool may have thousands of elements none
-// of which ever fits, and each is tried four ways against all that stands. (The dearest start of those packs is a hundredth of
-// it.)
-constexpr u64 kMostSteps = 4'000'000'000;
+// ...and so much work, in steps of a nanosecond or two: a pool may have thousands of elements none of which ever fits, and each
+// is tried four ways against all that stands. (The dearest start of those packs is 92 million steps, 0.18 s with its templates
+// there.)
+constexpr u64 kMostSteps = 1'000'000'000;
+constexpr u64 kStepsATry = 100, kStepsAJigsaw = 12, kStepsAColumn = 20'000;
 
 u32 front(u16 jigsaw_state) { return jg::kFront[jigsaw_state - jg::kJigsawFirst]; }
 u32 top(u16 jigsaw_state) { return jg::kTop[jigsaw_state - jg::kJigsawFirst]; }
@@ -100,16 +101,17 @@ void shuffle(std::vector<T>& list, usize from, StartRandom& random) {
 void element_jigsaws(u32 element, Pos at, u32 rotation, StartRandom& random, std::vector<TemplateJigsaw>& out) {
     out.clear();
     const jg::Element* e = &jg::kElements[element];
-    if (e->type == ElementType::kList) e = &jg::kElements[jg::kChildren[e->a]];  // (ListPoolElement: its first element's)
+    while (e->type == ElementType::kList) e = &jg::kElements[jg::kChildren[e->a]];  // (ListPoolElement: its first element's)
     switch (e->type) {
         case ElementType::kSingle:
         case ElementType::kLegacySingle:
             template_jigsaws(e->a, at, rotation, out);
             shuffle(out, 0, random);
-            // (By insertion: they are few, and of one priority as a rule.)
-            for (usize i = 1; i < out.size(); ++i)
-                for (usize k = i; k > 0 && out[k].selection_priority > out[k - 1].selection_priority; --k)
-                    std::swap(out[k], out[k - 1]);
+            // "blocks.sort(HIGHEST_SELECTION_PRIORITY_FIRST)". (They are of one priority as a rule, and mostly few: one template
+            // of a pack has two and a half thousand.)
+            if (std::ranges::any_of(out,
+                                    [&](const TemplateJigsaw& j) { return j.selection_priority != out[0].selection_priority; }))
+                std::ranges::stable_sort(out, std::ranges::greater(), &TemplateJigsaw::selection_priority);
             return;
         case ElementType::kFeature:
             // One that looks down, at the feature's place: what looks up at it from below takes it.
@@ -171,6 +173,11 @@ struct Placer {
 
     u64 steps = 0;  // kMostSteps
     bool spent() const { return pieces.size() == kMostPieces || steps > kMostSteps; }
+
+    i32 ground_at(const Pos& at) {
+        steps += kStepsAColumn;
+        return base_height(ctx, at.x, at.z, proto::gen::worldgen::kWorldSurfaceWg);
+    }
 
     // PoolAliasLookup: the names that stand for another pool in this start - a word, the pool's row.
     std::vector<std::pair<u16, u16>> aliases;
@@ -282,6 +289,7 @@ struct Placer {
             targets.clear();
             if (depth != structure.max_depth) shuffled_templates(*pool);
             shuffled_templates(*fallback);
+            steps += targets.size() * 4;
             const std::vector<u16> elements = targets;
             bool placed = false;
             for (usize ti = 0; ti < elements.size() && !placed; ++ti) {
@@ -295,7 +303,7 @@ struct Placer {
                 for (usize ri = 0; ri < 4 && !placed; ++ri) {
                     const u32 target_rotation = rotations[ri];
                     element_jigsaws(target_element, Pos{0, 0, 0}, target_rotation, random, target_jigsaws);
-                    steps += 1 + target_jigsaws.size();
+                    steps += kStepsATry + target_jigsaws.size() * kStepsAJigsaw;
                     const Box hack_box = element_box(target_element, Pos{0, 0, 0}, target_rotation);
                     // The "expansion hack": a low piece is taken for as tall as the tallest piece that could be set into it.
                     i32 expand_to = 0;
@@ -322,8 +330,7 @@ struct Placer {
                         if (source_rigid && target_rigid) {
                             target_box_y = source_box.y0 + delta_y;
                         } else {
-                            if (base_height_here == kUnset)
-                                base_height_here = base_height(ctx, sj.pos.x, sj.pos.z, proto::gen::worldgen::kWorldSurfaceWg);
+                            if (base_height_here == kUnset) base_height_here = ground_at(sj.pos);
                             target_box_y = base_height_here - target_local_y;
                         }
                         const i32 y_offset = target_box_y - raw_box.y0;
@@ -345,8 +352,7 @@ struct Placer {
                         } else if (target_rigid) {
                             junction_y = target_box_y + target_local_y;
                         } else {
-                            if (base_height_here == kUnset)
-                                base_height_here = base_height(ctx, sj.pos.x, sj.pos.z, proto::gen::worldgen::kWorldSurfaceWg);
+                            if (base_height_here == kUnset) base_height_here = ground_at(sj.pos);
                             junction_y = base_height_here + delta_y / 2;
                         }
                         pieces[source_index].junctions.push_back({target_jigsaw_at.x,
@@ -442,6 +448,9 @@ bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, 
 bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     const st::Structure& s = st::kStructures[structure];
     const jg::Structure& j = jg::kStructures[s.param];
+    // "pieces.add(centerPiece); if (maxDepth > 0) { ... pieces.forEach(builder::addPiece); }": of a size of nought not even the
+    // first is built, and a start without a piece is none (StructureStart.isValid).
+    if (j.max_depth <= 0) return false;
     // (HeightProvider.sample: a number, or one drawn between two - UniformHeight.)
     const i32 height = UNLIKELY(j.height != 0)       ? drawn(ft::kHeights[j.height - 1u], random, ctx.world.preset())
                        : j.start_low == j.start_high ? j.start_low
@@ -497,11 +506,10 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog,
     switch (e.type) {
         case ElementType::kEmpty: return true;
         case ElementType::kFeature: {
-            // FeaturePoolElement: the placed feature, at the element's place. (0xFFFF: one that a pack has and nobody reads yet.
-            // Its structure starts nowhere by itself; `/place` leaves it out.)
-            if (e.a == 0xFFFF) return true;
+            // FeaturePoolElement: the placed feature, at the element's place.
             if (p.once && (at.x >> 4 != p.region.center_x() || at.z >> 4 != p.region.center_z())) return true;
             Decorator decorator(p.region, p.work);
+            const Region::Share share(p.region, Region::kFeatureWork);
             return decorator.place(e.a, p.random, at, nullptr);
         }
         case ElementType::kList:

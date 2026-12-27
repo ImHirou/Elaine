@@ -93,7 +93,7 @@ static bool roster_says(const cmd::Selector& sel) {
 u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only, bool listed) {
     if (LIKELY(sel.current_entity && !elsewhere(now))) return 0;
     u32 others = 0;
-    for (u32 d = 0; d < kDimensionCount; ++d)
+    for (const u32 d : there_)
         if (d != dimension_ && floor_.is_there(owner_of_dimension(d))) others |= bit(d);
     if (others == 0) return 0;
     // "@s": the source's own entity, where that is.
@@ -122,7 +122,7 @@ u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_on
         });
         return where & others;
     }
-    for (u32 d = 0; d < kDimensionCount; ++d)
+    for (const u32 d : there_)
         if ((others & bit(d)) && box_.held_by(owner_of_dimension(d)) > 0) where |= bit(d);
     return where;
 }
@@ -308,14 +308,14 @@ bool Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>&
     const cmd::Source& source = *at.source;
     named.resize(selectors.size());
     // (The others first: this game may have waited for the floor when they have answered, and finds its own as they are then.)
-    NamesThere theirs[kDimensionCount];
+    std::vector<NamesThere> theirs(ask != 0 ? dimension_count() : 0);
     if (std::popcount(ask) > 1) {  // (all of them at once: this one waits for the slowest, and not for one after the other)
         u32 hang = 0;
-        for (u32 d = 0; d < kDimensionCount; ++d)
+        for (const u32 d : there_)
             if ((ask & bit(d)) && game_stands(d)) hang |= bit(owner_of_dimension(d));
         floor_.reach_all(ask << owner_of_dimension(0), hang);
     }
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (const u32 d : there_) {
         if (!(ask & bit(d))) continue;
         theirs[d].at = at;
         if (have(d, &find_there, theirs[d]) && UNLIKELY(!theirs[d].read)) return false;
@@ -327,10 +327,10 @@ bool Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>&
             name_here(s, source, mine);  // (what the line takes from them it needs where its level is)
         else
             name_here(*s.sel, source, s.players_only, mine);
-        for (u32 d = 0; d < kDimensionCount; ++d) {
-            std::vector<cmd::Named>* const from = d == dimension_              ? &mine.all
-                                                  : i < theirs[d].named.size() ? &theirs[d].named[i].all
-                                                                               : nullptr;
+        for (const u32 d : there_) {
+            std::vector<cmd::Named>* const from = d == dimension_                                ? &mine.all
+                                                  : (ask & bit(d)) && i < theirs[d].named.size() ? &theirs[d].named[i].all
+                                                                                                 : nullptr;
             if (!from) continue;
             for (cmd::Named& n : *from) named[i].all.push_back(std::move(n));
         }
@@ -488,9 +488,9 @@ Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool fo
         return deed.came;
     }
     std::vector<cmd::Part> parts;
-    parts.reserve(kDimensionCount);
+    parts.reserve(static_cast<usize>(std::popcount(acting)));
     Outcome all;
-    for (u32 d = 0; d < kDimensionCount; ++d) {
+    for (const u32 d : there_) {
         if (!(acting & bit(d))) continue;
         deed.part = &parts.emplace_back();
         deed.came = {};
