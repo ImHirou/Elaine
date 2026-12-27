@@ -1,0 +1,67 @@
+[
+  {
+    "block_state_provider": {
+      "type": "rule_based",
+      "rules": [
+        {
+          "if_true": {
+            "type": "height_range",
+            "min_inclusive": {
+              "below_top": 0
+            },
+            "max_inclusive": {
+              "below_top": 0
+            }
+          },
+          "then": {
+            "id": "gold_block"
+          }
+        },
+        {
+          "if_true": {
+            "type": "height_range",
+            "min_inclusive": {
+              "above_bottom": 0
+            },
+            "max_inclusive": {
+              "above_bottom": 0
+            }
+          },
+          "then": {
+            "id": "iron_block"
+          }
+        },
+        {
+          "if_true": {
+            "type": "height_range",
+            "min_inclusive": {
+              "relative_to_sea_level": 0
+            },
+            "max_inclusive": {
+              "relative_to_sea_level": 0
+            }
+          },
+          "then": {
+            "id": "clay"
+          }
+        },
+        {
+          "if_true": {
+            "type": "inside_world_bounds",
+            "offset": [
+              0,
+              1,
+              0
+            ]
+          },
+          "then": {
+            "id": "glass"
+          }
+        }
+      ],
+      "fallback": {
+        "id": "tinted_glass"
+      }
+    }
+  }
+]

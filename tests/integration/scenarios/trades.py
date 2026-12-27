@@ -170,6 +170,62 @@ def trades_of_a_pack_may_be_maps():
         assert not _trader_is(a, VILLAGER_ONE, "Offers.Recipes[2]") and not _trader_is(a, VILLAGER_ONE, "DueTrades")
 
 
+@test(heavy=True)
+def trades_a_merchant_whose_map_is_looked_for():
+    """What may happen while a place is looked for: the merchant dies, and nothing comes of it; the packs are read again, and it sells what it was
+    asked for; another of the same set is asked meanwhile, and each has offers of its own. A set that asks for seventeen maps has sixteen:
+    what is behind that is as where there is no such place."""
+    village = {"wants": {"id": "emerald"}, "gives": "map", "given_item_modifier": [
+        {"type": "exploration_map", "destination": "#village", "decoration": "red_x", "zoom": 1, "search_radius": 100},
+        {"type": "filtered", "item_filter": {"predicates": {"minecraft:map_id": {}}}, "on_fail": {"type": "discard"}}]}
+    files = _trades_of({"x:village": village, "cartographer/level_1": {"trades": "x:village", "amount": 2, "allow_duplicates": True, "random_sequence": "x:maps"},
+                        "cartographer/level_2": {"trades": "x:village", "amount": 17, "allow_duplicates": True}})
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "shop", files)
+        srv = w.start(level_type="minecraft:normal", level_seed=20261123)
+        srv.console("tick freeze")
+        a = srv.client()
+        ja = join(a, "Alice")
+        a.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        x, y, z = (math.floor(v) for v in ja["teleport"]["pos"])
+        y += 9
+        run_command(a, f"fill {x - 3} {y - 1} {z - 3} {x + 4} {y - 1} {z + 3} stone")
+        run_command(a, f"tp @s {x + 0.5} {y} {z + 0.5}")
+        comes = lambda level, dz: _villager(a, _villager_data("cartographer", level), at=f"{x + 2.5} {y} {z + dz + 0.5}", how="NoAI:1b")      # noqa: E731
+        asks = lambda v: a.send("interact", mc.interact(v.id, 0))        # noqa: E731
+
+        def offers() -> list:
+            for _ in range(8000):
+                settle(a)
+                if a.window and "trades" in a.window:
+                    break
+            ids = sorted(o["result"][2]["kMapId"] for o in a.window["trades"]["offers"])
+            close_window(a)
+            a.window = None
+            settle(a)
+            return ids
+
+        asks(comes(1, 0))
+        run_command(a, "kill @e[type=villager]")
+        step_game(a, 22)
+        first, second = comes(1, -1), comes(1, 1)
+        asks(first)
+        asks(second)
+        _ground_read(a)
+        asks(first)
+        one = offers()
+        asks(second)
+        two = offers()
+        assert len(one) == len(two) == 2 and len({*one, *two}) == 4, (one, two)
+        run_command(a, "kill @e[type=villager]")
+        step_game(a, 22)
+        asks(comes(2, 0))
+        assert len(offers()) == 16
+
+
 # ---- what is read once beside trades: transformers, trial spawners, what a mob's equipment is enchanted by
 
 
@@ -202,10 +258,12 @@ def trades_an_axe_makes_what_a_pack_says():
         _ground_pack(w.path, "tools", files)
         a, put, hit, hold = block_start(srv := w.start())
         b = srv.client()
-        join(b, "Bob")
+        told = join(b, "Bob")["values"]["minecraft:block_transformer"]
         b.send("player_loaded")
         settle(b)
         collect(a)
+        # (A client is told of those that are not the jar's as their files have them: it makes the same of a click by itself.)
+        assert set(told) == {"minecraft:axe", "x:turns"} and len(told["minecraft:axe"]) == 3 and told["x:turns"][1]["consume_on_use"] == 0, told
         run_command(a, "tick freeze")
         run_command(a, 'give @s stick[block_transformer="x:turns"] 2')
         hold(1, "kIronAxe", 1)
@@ -313,3 +371,112 @@ def trades_what_enchants_a_mobs_things_is_a_packs_to_say():
         with _PacksWorld() as w:
             _ground_pack(w.path, "mobs", files, taken)
             assert drops(w) == block, (files, taken)
+
+
+@test()
+def trades_a_transformer_may_ask_too_much():
+    """What a pack asks of the blocks about a click has an end, and then nothing is made of the block: a box in a box in a box, or a thousand
+    questions whether anybody is in the way while a thousand TNT are lit. Nor is anything where vanilla ends in an exception - a noise of a scale
+    so great that a place is no number any more, a number its property cannot be. Whoever clicked goes on playing, and the next tick has its own."""
+    on = lambda predicate: {"type": "rule_based", "rules": [{"if_true": predicate, "then": {"id": "gold_block"}}]}              # noqa: E731
+    box = lambda what: {"type": "volume_match", "min": [-16] * 3, "max": [16] * 3, "match": what}                               # noqa: E731
+    noise = {"seed": 1, "scale": 1, "noise": {"base_octave": 0}}
+    asked = {
+        "boxes": on(box(box(box({"type": "true"})))),
+        "crowd": on(box({"type": "any_of", "predicates": [{"type": "unobstructed"}, {"type": "true"}]})),
+        "beyond": {"type": "dual_noise", "variety": [1, 64], "slow_scale": 1e38, "slow_noise": {"base_octave": 0}, "states": ["gold_block"], **noise},
+        "never": {"type": "randomized_int", "source": {"id": "wheat"}, "property": "age", "values": 8},
+        "fine": {"type": "dual_noise", "variety": [1, 64], "slow_scale": 1, "slow_noise": {"base_octave": 0}, "states": ["gold_block"], **noise}}
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "much", {
+            "x/function/tnt.mcfunction": "summon tnt 8 200 8 {fuse:30000s}\n" * 1000,
+            **{f"x/block_transformer/{name}.json": json.dumps([_trades_transform(of), _trades_transform({"id": "clay"})]) for name, of in asked.items()}})
+        a, put, hit, hold = block_start(w.start())
+        run_command(a, "tick freeze")
+        at = (8, -60, 10)
+        for slot, name in enumerate(asked):
+            run_command(a, f'item replace entity @s hotbar.{slot} with stick[block_transformer="x:{name}"]')
+
+        def of(name: str) -> int:
+            put(at, "dirt")
+            hold(list(asked).index(name))
+            return hit(at)[at]
+
+        dirt, gold = mc.BLOCK["kDirt"], mc.BLOCK["kGoldBlock"]
+        assert {name: of(name) for name in asked} == {"boxes": dirt, "crowd": gold, "beyond": dirt, "never": dirt, "fine": gold}
+        # (They stand high above her, and she is told of none: her view is what of it is asked about.)
+        run_command(a, "function x:tnt", ticks=10)
+        assert said_one(a, "execute if entity @e[type=tnt]") == tr("commands.execute.conditional.pass_count", 1000)
+        assert (of("crowd"), of("fine")) == (dirt, gold), "each of the box's places asks a thousand"
+
+
+@test()
+def trades_heights_are_the_generators():
+    """A height that a predicate counts from the top or the bottom is counted from what the dimension's generator fills
+    (WorldGenerationContext.of), and whether a place is in the world by the dimension: the nether is 256 high and its top at 127, a flat world
+    begins at -64 and its bottom is at 0."""
+    ends = {"gold_block": {"below_top": 0}, "iron_block": {"above_bottom": 0}, "clay": {"relative_to_sea_level": 0}}
+    rules = [{"if_true": {"type": "height_range", "min_inclusive": end, "max_inclusive": end}, "then": {"id": block}} for block, end in ends.items()]
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "heights", {"minecraft/block_transformer/axe.json": json.dumps([
+            _trades_transform({"type": "rule_based", "rules": [*rules, {"if_true": {"type": "inside_world_bounds"}, "then": {"id": "glass"}}]})])})
+        a, put, hit, hold = block_start(w.start())
+        run_command(a, "tick freeze")
+        hold(0, "kIronAxe", 1)
+        G = {name: mc.BLOCK[kind] for name, kind in (("top", "kGoldBlock"), ("bottom", "kIronBlock"), ("sea", "kClay"), ("in", "kGlass"))}
+
+        def of(y: int) -> int:
+            run_command(a, f"tp @s 8.5 {y + 1} 8.5", ticks=6)
+            put((8, y, 10), "dirt")
+            return hit((8, y, 10))[(8, y, 10)]
+
+        assert [of(y) for y in (-64, -63, 0, 1, 319)] == [G["in"], G["sea"], G["bottom"], G["in"], G["in"]]
+        cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 128 8.5")
+        a.send("player_loaded")
+        settle(a)
+        assert [of(y) for y in (0, 32, 126, 127, 128, 255)] == [G["bottom"], G["sea"], G["in"], G["top"], G["in"], G["in"]]
+
+
+@test(heavy=True)
+def trades_a_pack_says_what_riders_and_raiders_have():
+    """The skeletons of a trap have what `mob_spawn_equipment` makes of their things, helmet and bow, each time; who comes with a raid has an axe
+    or a crossbow of the raid's own providers, which are others behind the fifth wave (Raider.applyRaidBuffs)."""
+    single = lambda enchantment, level: {"type": "single", "enchantment": enchantment, "level": level}       # noqa: E731
+    where = "minecraft/enchantment_provider"
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "mobs", {f"{where}/mob_spawn_equipment.json": single("unbreaking", 2)})
+        a = camel_start(w.start())
+        x, y, z = SPAWN
+        run_command(a, f"summon skeleton_horse {x + 4} {y} {z} {{OnGround:1b,{NO_SPEED},SkeletonTrap:1b}}")
+        assert _until(a, lambda: of_type(a, "kSkeleton"), 10), "nobody came"
+        settle(a)
+        men = of_type(a, "kSkeleton").values()
+        assert len(men) == 4
+        for man in men:
+            for slot in ("mainhand", "head"):
+                assert _entity_tag(a, _by_uuid(man), f'equipment.{slot}.components."minecraft:enchantments"') == '{"minecraft:unbreaking": 2}'
+
+    with _raid_village([_raid(ticks_active=15, omen=5, groups=7, spawned=4, cooldown=5, health=0.0)]) as v:
+        v.stop()
+        _ground_pack(v.world, "mobs", {
+            f"{where}/raid/vindicator.json": single("looting", 3), f"{where}/raid/vindicator_post_wave_5.json": single("knockback", 1),
+            f"{where}/raid/pillager_post_wave_3.json": single("piercing", 4), f"{where}/raid/pillager_post_wave_5.json": single("multishot", 1)})
+        v.start()
+        a, seen = monster_start(v.srv), {"vindicator": 0, "pillager": 0}
+        _raid_come(a)
+        run_command(a, "tick rate 1000")
+        step_game(a, 4)
+        for wave, axe, crossbow in ((5, '"minecraft:looting":3', '"minecraft:piercing":4'), (6, '"minecraft:knockback":1', '"minecraft:multishot":1'),
+                                    (7, '"minecraft:knockback":1', '"minecraft:multishot":1')):
+            step_game(a, 1)
+            for kind, weapon, enchantment in (("vindicator", "iron_axe", axe), ("pillager", "crossbow", crossbow)):
+                has = lambda what: _many(a, kind, f'{{RaidId:4,Wave:{wave},equipment:{{mainhand:{{id:"minecraft:{weapon}"{what}}}}}}}')    # noqa: B023,E731
+                all_, ours = has(""), has(f',components:{{"minecraft:enchantments":{{{enchantment}}}}}')
+                other = sum(has(f',components:{{"minecraft:enchantments":{{"minecraft:{e}":{n}}}}}') for e, n in (
+                    ("sharpness", 1), ("sharpness", 2), ("quick_charge", 1), ("quick_charge", 2)))
+                assert all_ > 0 and other == 0, (wave, kind, all_, other)
+                seen[kind] += ours
+            run_command(a, "kill @e[type=#minecraft:raiders]")
+            step_game(a, 300)
+        # (Three in four have one.)
+        assert all(seen.values()), seen

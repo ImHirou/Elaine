@@ -155,7 +155,9 @@ struct Chosen {
     u16 enchantment;
     u8 level;
 };
-inline constexpr u32 kMostChosen = 64;  // (a map of every enchantment there is, at most)
+// How many one stack is given at once. (Whether there is another is asked of half the cost each time: from the thirtieth on the
+// odds are one in fifty.)
+inline constexpr u32 kMostChosen = 64;
 // The random source it draws from: a loot table's, an enchanting table's.
 struct Draws {
     void* user;

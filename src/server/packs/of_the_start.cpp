@@ -51,14 +51,14 @@ struct Jars {
 
 template <class T>
 std::shared_ptr<const T> followed(const proto::Tags* tags, const std::shared_ptr<const T>& last,
-                                  const std::shared_ptr<const T>& start,
-                                  std::shared_ptr<const T> (*reader)(const Reading&, bool)) {
+                                  const std::shared_ptr<const T>& start, std::shared_ptr<const T> (*reader)(const Reading&, bool),
+                                  Allowance* may) {
     if (!start && !tags) return nullptr;  // the program's rows, made of the jar's tags
     if (const std::shared_ptr<const T>& its = last ? last : start; its)
-        return with_tags(its, tags ? *tags : proto::Tags::of_the_jar());
+        return with_tags(its, tags ? *tags : proto::Tags::of_the_jar(), may);
     const std::shared_ptr<const T> jars = Jars().read(reader);
     if (!jars) return nullptr;
-    std::shared_ptr<const T> now = with_tags(jars, *tags);
+    std::shared_ptr<const T> now = with_tags(jars, *tags, may);
     return now == jars ? nullptr : now;
 }
 
@@ -67,14 +67,14 @@ std::shared_ptr<const T> followed(const proto::Tags* tags, const std::shared_ptr
 const OfTheStart& of_the_start() { return kept(); }
 void set_of_the_start(OfTheStart its) { kept() = std::move(its); }
 
-void follow_tags(const proto::Tags* tags, const Library* last, Library& out) {
+void follow_tags(const proto::Tags* tags, const Library* last, Library& out, Allowance* may) {
     const OfTheStart& start = of_the_start();
     using std::shared_ptr;
-    out.trades = followed(tags, last ? last->trades : shared_ptr<const trades::Stock>(), start.trades, &read_stock);
+    out.trades = followed(tags, last ? last->trades : shared_ptr<const trades::Stock>(), start.trades, &read_stock, may);
     out.providers = followed(tags, last ? last->providers : shared_ptr<const EnchantmentProviders>(), start.providers,
-                             &read_enchantment_providers);
-    out.transformers =
-        followed(tags, last ? last->transformers : shared_ptr<const BlockTransformers>(), start.transformers, &read_transformers);
+                             &read_enchantment_providers, may);
+    out.transformers = followed(tags, last ? last->transformers : shared_ptr<const BlockTransformers>(), start.transformers,
+                                &read_transformers, may);
 }
 
 }  // namespace server::packs
