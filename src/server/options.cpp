@@ -175,8 +175,10 @@ bool read_group(yyjson_val* group, const std::string& under, Options& out, std::
 std::span<const OptionRow> option_rows() { return kRows; }
 
 DimensionSet dimensions_of(const Options& options) {
-    return DimensionSet(1u << kOverworldDimension | (options.dimensions.nether ? 1u << kNetherDimension : 0) |
-                        (options.dimensions.end ? 1u << kEndDimension : 0));
+    u32 bits = DimensionSet().bits();  // (a data pack's among them: whoever wants none takes the pack away)
+    if (!options.dimensions.nether) bits &= ~(1u << kNetherDimension);
+    if (!options.dimensions.end) bits &= ~(1u << kEndDimension);
+    return DimensionSet(bits);
 }
 
 bool read_options(std::string_view json, Options& out, std::vector<std::string>& unknown, std::string& err) {

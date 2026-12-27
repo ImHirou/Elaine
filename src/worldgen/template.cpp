@@ -861,10 +861,10 @@ void TemplatePlacer::replace_jigsaws(u32 id, Pos position, const TemplateSetting
 // processors. (A pack's own may have a million of them, and be placed as often as a file says.)
 static bool pay_for(Region& region, u32 id, u32 processors, u32 count) {
     const TemplateView t = view_of(id);
-    i64 blocks = 0, each = 1;
+    i64 blocks = 0, each = 24;  // (a block that is processed, set, and fitted to those beside it)
     for (const tpl::Palette& palette : t.palettes) blocks = std::max(blocks, i64{palette.count});
-    for (u32 i = processors; i < processors + count; ++i) each += 1 + i64{ft::kProcessors[i].rule_count};
-    return region.pay(1 + blocks * each + static_cast<i64>(t.entities.size()) * 16);
+    for (u32 i = processors; i < processors + count; ++i) each += 8 + 8 * i64{ft::kProcessors[i].rule_count};
+    return region.pay(100 + blocks * each + static_cast<i64>(t.entities.size()) * 256);
 }
 
 // TemplateFeature: one of its templates, turned one of four ways - or one of those that its entry names -, with the middle of

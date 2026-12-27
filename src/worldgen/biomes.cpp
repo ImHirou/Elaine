@@ -115,6 +115,12 @@ bool sorted(const Nodes& nodes, const std::vector<u8>& without, std::vector<u32>
     return true;
 }
 
+// A biome's name, the jar's or a pack's.
+std::string named(u32 biome) {
+    const std::span<const std::string_view> names = proto::reg::registries[proto::reg::worldgen_biome::kRegistry].all();
+    return biome < names.size() ? std::string(names[biome]) : "biome " + std::to_string(biome);
+}
+
 // "tryReducingError": which biomes it takes for the circle. One after the other is left out, for good where there is a circle
 // without it. (Vanilla goes through what is left again until it is no less. It is not: what had to stay among more has to among
 // fewer.)
@@ -126,12 +132,8 @@ std::string involved(const Nodes& nodes, std::span<const u16> biomes) {
         without[b] = !sorted(nodes, without, nullptr);
     }
     std::string out;
-    const std::span<const std::string_view> names = proto::reg::registries[proto::reg::worldgen_biome::kRegistry].all();
-    for (usize b = 0; b < biomes.size(); ++b) {
-        if (without[b]) continue;
-        out += out.empty() ? "" : ", ";
-        out += biomes[b] < names.size() ? std::string(names[biomes[b]]) : "biome " + std::to_string(biomes[b]);
-    }
+    for (usize b = 0; b < biomes.size(); ++b)
+        if (!without[b]) out += (out.empty() ? "" : ", ") + named(biomes[b]);
     return out;
 }
 
@@ -272,15 +274,14 @@ bool biomes_are_whole(std::string& why, std::span<const u8> bare) {
         }
         for (const u16 b : possible_biomes(preset))
             if (UNLIKELY(!biome::has(b))) {
-                why = "Unbound values in registry ResourceKey[minecraft:root / minecraft:worldgen/biome]: [" +
-                      (b < biome::kCount ? std::string(biome::kNames[b]) : "biome " + std::to_string(b)) + "]";
+                why = "Unbound values in registry ResourceKey[minecraft:root / minecraft:worldgen/biome]: [" + named(b) + "]";
                 return false;
             }
         if (i < bare.size() && bare[i]) continue;
         if (!order.make(possible_biomes(preset), why)) return false;
         for (const u16 b : possible_biomes(preset))
             if (UNLIKELY(most_dug(b) > kMostDug)) {
-                why = "The carvers of " + std::string(biome::kNames[b]) + " may begin " + std::to_string(most_dug(b)) +
+                why = "The carvers of " + named(b) + " may begin " + std::to_string(most_dug(b)) +
                       " caves in a chunk, and this server digs no more than " + std::to_string(kMostDug);
                 return false;
             }

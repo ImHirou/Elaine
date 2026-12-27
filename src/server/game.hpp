@@ -5876,6 +5876,7 @@ class Game {
     void live_end();
     bool grow_feature(u32 feature, proto::BlockPos origin);
     static bool features_of_packs();
+    static bool feature_is_there(u32 row);
     // ...and one no table has a row for, which who asks places itself (the dragon's fight: server/end/fight.cpp).
     using LivePlacer = std::function<void(worldgen::Decorator& decorator)>;
     bool live_run(proto::BlockPos around, const LivePlacer& place);
