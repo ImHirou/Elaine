@@ -309,15 +309,27 @@ class Server:
 
 class MockSessionServer:
     """Stands in for sessionserver.mojang.com: approves everyone except the user 'Denied' - while its gate is shut,
-    nobody yet - and has no answer about the user 'Broken'."""
+    nobody yet - and has no answer about the user 'Broken'. Whom it is asked about it may know by another name (`called`)."""
 
     def __init__(self):
         self.requests = []
+        self.called = {}
         self.gate = threading.Event()
         self.gate.set()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            def parse_request(self):
+                """Whatever is asked, of this or of another of Mojang's servers that a scenario makes of it, comes with the version of
+                the game (authlib's MinecraftClient.prepareRequest), or is not answered - and with nothing that says who asks."""
+                if not super().parse_request():
+                    return False
+                known = {"host", "accept", "connection", "x-client-version", "user-agent"}     # (WinHTTP has an agent: "minecraft-server")
+                if self.headers.get_all("X-Client-Version") == [META["version"]] and {k.lower() for k in self.headers} <= known:
+                    return True
+                self.send_error(400, "these headers are not what vanilla says")
+                return False
+
             def do_GET(self):
                 url = urllib.parse.urlparse(self.path)
                 q = urllib.parse.parse_qs(url.query)
@@ -330,8 +342,10 @@ class MockSessionServer:
                     return
                 # One fixed id for the test that checks it; everyone else gets an id of their own.
                 uid = "069a79f444e94726a5befca90e38aaf5" if name == "Notch" else mc.offline_uuid("online:" + name)
-                body = json.dumps({"id": uid, "name": name,
-                                   "properties": [{"name": "textures", "value": "dGV4", "signature": "c2ln"}]}).encode()
+                body = {"id": uid, "properties": [{"name": "textures", "value": "dGV4", "signature": "c2ln"}]}
+                if (called := outer.called.get(name, name)) is not None:
+                    body["name"] = called
+                body = json.dumps(body).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))

@@ -105,7 +105,8 @@ bool get(Client* c, const std::string& url, std::string& body, int& status, std:
         error = error_text("WinHttpOpenRequest");
         return false;
     }
-    if (!WinHttpSendRequest(request.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+    const std::wstring headers = wide(version_header());
+    if (!WinHttpSendRequest(request.h, headers.c_str(), static_cast<DWORD>(headers.size()), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(request.h, nullptr)) {
         error = error_text("the request");
         return false;
