@@ -395,7 +395,7 @@ def moves_as_it_likes_in_the_grace_of_a_lunge(srv: Server):
     b.send("move_player_rot", struct.pack(">ffB", -90.0, 0.0, 1))
     _moves_back(b, 30)          # (an arm that has rested)
     before = b.own_velocity
-    b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
+    b.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
     for _ in range(20):
         _moves_back(b, 1)
         if b.own_velocity != before:
