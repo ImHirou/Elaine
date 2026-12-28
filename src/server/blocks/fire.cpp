@@ -185,11 +185,11 @@ void Game::tick_fire(BlockState state, BlockPos pos) {
             return;
         }
     }
-    // EnvironmentAttributes.INCREASED_FIRE_BURNOUT, the biome's, of the cell of four blocks the fire is in.
+    // EnvironmentAttributes.INCREASED_FIRE_BURNOUT, the biome's.
     const bool increased_burnout =
         UNLIKELY(places_ != nullptr)
             ? says(of_place::kGameplayIncreasedFireBurnout, pos) != 0
-            : environment::says(noise_biome_at(pos.x, pos.y, pos.z), environment::kAsksIncreasedFireBurnout, false);
+            : environment::says(biome_at(pos.x, pos.y, pos.z), environment::kAsksIncreasedFireBurnout, false);
     const u32 extra = increased_burnout ? 50 : 0;
     fire_check_burn_out({pos.x + 1, pos.y, pos.z}, 300 - extra, age);
     fire_check_burn_out({pos.x - 1, pos.y, pos.z}, 300 - extra, age);

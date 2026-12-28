@@ -589,8 +589,8 @@ def a_world_of_terrain(srv: Server):
         assert column[0] == bedrock and set(column[-40:]) == {0}, column
         kinds |= set(column)
         for section in ch["sections"]:
-            for cell in range(64):
-                seen.add(biomes[mc.paletted_get(section["biomes"], cell)])
+            for at in range(0, 4096, 61):       # (a block here and there: a biome is a block's)
+                seen.add(biomes[mc.paletted_get(section["biomes"], at)])
     # Rock, deepslate below it, and on it the surface of its biome: something that is none of these.
     assert {stone, deepslate} <= kinds and kinds - {0, stone, deepslate, bedrock, water, lava}, kinds
     assert len(seen) > 1 and "minecraft:the_void" not in seen, seen
@@ -619,7 +619,7 @@ def the_nether_and_the_end_have_their_terrain(srv: Server):
             ch = chunks[key] = mc.parse_chunk(mc.Reader(c.chunks.raw(key)), sections=sections)
             kinds |= {mc.chunk_block(ch, 8, y, 8, min_y=0) for y in range(sections * 16)}
             for section in ch["sections"]:
-                seen |= {biomes[mc.paletted_get(section["biomes"], cell)] for cell in range(64)}
+                seen |= {biomes[mc.paletted_get(section["biomes"], at)] for at in range(0, 4096, 61)}
         return chunks, kinds, seen
 
     # The nether: bedrock under it and over it at y 127, nothing above that, netherrack between, its biomes.
@@ -22398,7 +22398,7 @@ def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None =
          "cooking_time_spent": mc.Short(10), "cooking_total_time": mc.Short(100), "lit_time_remaining": mc.Short(700),
          "lit_total_time": mc.Short(800), "speed_multiplier": mc.Float(2.0)},
     ]
-    two_biomes = {-4: anvil_container(["minecraft:desert", "minecraft:jungle"], [(i >> 2) & 1 for i in range(64)], 1)}
+    two_biomes = {-4: anvil_container(["minecraft:desert", "minecraft:jungle"], [(i >> 4) & 1 for i in range(4096)], 1)}
     # A chunk that says its light is right: it is believed. (No server would compute this light.)
     odd_light = {"sky": {-4: bytes([0x00] * 512 + [0xFF] * 1536), -3: bytes([0xFF] * 2048)}, "block": {-4: bytes([0x55] * 2048)}}
     region = {(x, z): anvil_chunk(x, z) for x in range(3) for z in range(3)}
@@ -22548,10 +22548,10 @@ def a_vanilla_world_is_imported():
                                                               mc.BLOCK["kGlowstone"]), (at(1, 1), at(3, 1), at(5, 1))
         assert at(7, 1) == mc.BLOCK["kOakSign"] and at(9, 1) == mc.BLOCK["kOakStairs"]
         assert mc.chunk_block(c.chunks[(-1, -1)], 15, -60, 15) == mc.BLOCK["kGlass"]
-        # Two biomes in the lowest section, cell by cell; the palette in the file's order.
+        # Two biomes in the lowest section, block by block; the palette in the blocks' order.
         biomes = ch["sections"][0]["biomes"]
         assert biomes["bits"] == 1 and biomes["palette"] == [desert, jungle], biomes
-        assert [mc.paletted_get(biomes, i) for i in range(64)] == [(desert, jungle)[(i >> 2) & 1] for i in range(64)]
+        assert [mc.paletted_get(biomes, i) for i in range(4096)] == [(desert, jungle)[(i >> 4) & 1] for i in range(4096)]
         # Every block entity is listed - a client draws a chest only if it is told of one.
         kinds = {pos: kind for pos, kind, tag in ch["block_entities"]}
         assert kinds == {(1, -60, 1): mc.BLOCK_ENTITY["kChest"], (3, -60, 1): mc.BLOCK_ENTITY["kChest"],

@@ -326,25 +326,21 @@ class Dimension {
     // Whose packet is being handled, as a handle of the game's; 0: nobody's. What a block entity is made to show meanwhile is
     // that player's doing (BlockEntityTag::by).
     void set_acting(u64 who) { acting_ = who; }
-    // ChunkAccess.fillBiomesFromNoise: every cell of the chunk set anew - `becomes(x, y, z, now)`, of a cell by its own
-    // coordinates (QuartPos: a fourth of a block's), the biome it has and is to have -, section by section from the bottom, each
-    // x by y by z. Whoever has been sent the chunk is the caller's to tell.
+    // ChunkAccess.fillBiomes: the biomes of a chunk's blocks set anew, from the world's height `y0` up to `y1` - `becomes(x, y,
+    // z, now)`: the biome a block has and is to have. (The sections those are in are gone through whole; what else there is stays
+    // as it is.) Whoever has been sent the chunk is the caller's to tell.
     template <class F>
-    void refill_biomes(Chunk& c, F&& becomes) {
-        for (u32 si = 0; si < c.sections_count; ++si) {
-            const BiomeSection* const had = c.biomes && c.biomes[si].count ? &c.biomes[si] : nullptr;
-            const u16 one = c.biome_of(si);
-            BiomeFill fill(had ? had->palette[0] : one);
-            for (u32 x = 0; x < 4; ++x)
-                for (u32 y = 0; y < 4; ++y)
-                    for (u32 z = 0; z < 4; ++z) {
-                        const u32 cell = y << 4 | z << 2 | x;
-                        const u16 now = had ? had->palette[had->index[cell]] : one;
-                        fill.set(cell, static_cast<u16>(becomes(c.x * 4 + static_cast<i32>(x),
-                                                                (min_y_ >> 2) + static_cast<i32>(si * 4 + y),
-                                                                c.z * 4 + static_cast<i32>(z), now)));
-                    }
-            put_biomes(c, si, fill);
+    void refill_biomes(Chunk& c, i32 y0, i32 y1, F&& becomes) {
+        y0 = std::max(y0, min_y_), y1 = std::min(y1, max_y_);
+        if (y0 > y1) return;
+        u16 ids[kSectionVolume];
+        for (u32 si = static_cast<u32>(y0 - min_y_) >> 4; si <= static_cast<u32>(y1 - min_y_) >> 4; ++si) {
+            unpack_biomes(c.biomes ? c.biomes[si] : BiomeSection{}, c.biome_of(si), ids);
+            for (u32 i = 0; i < kSectionVolume; ++i)
+                ids[i] =
+                    static_cast<u16>(becomes(c.x * 16 + static_cast<i32>(i & 15), min_y_ + static_cast<i32>(si * 16 + (i >> 8)),
+                                             c.z * 16 + static_cast<i32>(i >> 4 & 15), ids[i]));
+            put_biomes(c, si, ids);
         }
     }
     // What the chunk at a block holds changed in a way only its owner knows (a container's
@@ -395,7 +391,7 @@ class Dimension {
     template <class S>
     Chunk* taken_in(const LoadedChunk& lc);
     void promote_around(i32 cx, i32 cz);
-    void put_biomes(Chunk& c, u32 section, const BiomeFill& fill);
+    void put_biomes(Chunk& c, u32 section, const u16* ids);
     void invalidate(Chunk& c) {
         c.frame_valid = false;
         c.frame_version = ++versions_;

@@ -171,8 +171,7 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
         if (placed && !origin) return work->pay(4) ? packs::default_value(attribute) : packs::AttributeValue{};
         if (!placed || !here.by_biome(attribute)) return value(~0u);
         const BlockPos at{floor_int(origin[0]), floor_int(origin[1]), floor_int(origin[2])};
-        const bool whole = attribute == environment::attribute::kGameplayNaturalMobSpawns;  // isFullResolutionBiomes
-        return value(whole ? g.biome_at(at.x, at.y, at.z) : g.noise_biome_at(at.x, at.y, at.z));
+        return value(g.biome_at(at.x, at.y, at.z));  // EnvironmentAttributeSystem.BiomeLayer.biomeAt
     }
     i32 light(BlockPos p) override { return static_cast<i32>(g.raw_brightness(p)); }
     bool sees_sky(BlockPos p) override { return g.sees_sky(p); }

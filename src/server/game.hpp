@@ -6249,8 +6249,6 @@ class Game {
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
     // The one biome of a dimension that no climate makes (FixedBiomeSource).
     u16 own_biome() const { return static_cast<u16>(made_by_world_ ? info_.biome : dim_.biome); }
-    u16 noise_biome_at(i32 x, i32 y, i32 z) const;
-    u16 biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const;
     // ---- maps (server/items/maps.cpp)
     // A container's filling that waits for where its maps lead: ExplorationMapFunction's searches,
     // one after the other on a worker, and then LootTable.fill with what they found.

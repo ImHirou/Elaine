@@ -3782,7 +3782,7 @@ def parse_chunk(r: Reader, sections: int = 24) -> dict:
     c["sections"] = []
     for _ in range(sections):
         c["sections"].append({"non_air": data.i16(), "fluids": data.i16(),
-                              "blocks": _paletted(data, 4096, 9), "biomes": _paletted(data, 64, 4)})
+                              "blocks": _paletted(data, 4096, 9), "biomes": _paletted(data, 4096, 9)})
     data.done()
     # BlockEntityInfo: packed x << 4 | z, y, type, and the update tag (TAG_End for none).
     c["block_entities"] = []

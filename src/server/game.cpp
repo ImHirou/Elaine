@@ -298,6 +298,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       files_(workers, s.sync_chunk_writes, world.writes),
       rng_(base::now_ns() | 1) {
     DCHECK(owner_ < mail.owners() && there_.has(dimension));
+    generator_.seed_of_zoom = zoom_seed_;
     DCHECK(std::all_of(reactors_.begin(), reactors_.end(), [&](const auto& r) { return owner_ < r->owners(); }));
     ops_ = std::move(ops);
     access_ = shared.door().look()->access;

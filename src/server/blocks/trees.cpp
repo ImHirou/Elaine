@@ -143,14 +143,10 @@ bool Game::live_begin(BlockPos around, bool whole, bool brings) {
         const world::Chunk& c = *live[i];
         g.x = c.x, g.z = c.z;
         g.sections_count = static_cast<u8>(sections);
-        const u16* const biomes = c.biome_row();
-        for (u32 si = 0; si < sections; ++si) {
-            g.sections[si] = c.sections[si];
-            // The biome of every cell, as the chunk has it (a flower of bone meal is its biome's).
-            const world::BiomeSection* cells = c.biomes && c.biomes[si].count ? &c.biomes[si] : nullptr;
-            for (u32 cell = 0; cell < 64; ++cell)
-                g.cells[si * 64 + cell] = cells ? cells->palette[cells->index[cell]] : biomes[si];
-        }
+        for (u32 si = 0; si < sections; ++si) g.sections[si] = c.sections[si];
+        // The biomes as the chunk has them (a flower of bone meal is its biome's): read, and not the generated chunk's to free.
+        std::copy_n(c.biome_row(), sections, g.biome);
+        g.several = c.biomes;
         // The heightmaps a live chunk keeps (the floor of the sea is not one of them: nothing but `whole` asks).
         for (u32 column = 0; column < 256; ++column) {
             g.height[world::heightmap::kWorldSurface][column] = static_cast<i16>(c.world_surface_at(column));
