@@ -1057,7 +1057,8 @@ with four. **The game's three, and whatever is no taller, pay nothing for the ot
 - **Terrain** is as high as its noise is and lies where that lies: a level may be higher than its noise (`Preset::level_height`, `height`), and over and under it is air. The
   generator's rooms go by the level (`Terrain`, `BiomeGrid`, `GenChunk::make`), and what a chunk of it costs goes by the noise.
 - Tests: `TallWorld` holds each way to the ordinary one, the same blocks further up; the scenarios `tall_*`; `compare.py records_probe -k tall_ --pack tools/vanilla/packs/tall`;
-  `compare.py terrain_probe --height=-2032:4064` (the game's own functions over a noise as high as that; with four numbers the level's and then the noise's), or `--pack`.
+  `compare.py terrain_probe --height=-2032:4064` (the game's own functions over a noise as high as that; with four numbers the level's and then the noise's), or `--pack`;
+  `feature_probe.py pack <feature_dump> --height=-2032:4064` (the game's features in such a world).
 
 **A server without some of them** (built: `dimensions.nether`, `dimensions.end` of `elaine.json`; `docs/config.md`). Which it runs is a
 `server::DimensionSet`, made once (`dimensions_of`) and known to the mail, which every owner asks: `Game::there_`, `Hub::games_`. The table, the indices and the

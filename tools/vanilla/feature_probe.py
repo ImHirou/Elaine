@@ -7,7 +7,9 @@
                                                     # --stops=X:Z,X:Z: the chunks the player is taken to, where a feature is
                                                     # rare (FEATURE_SITES=1 has the unit test of the attempts name some)
     feature_probe.py pack <exe> [--keep=DIR]        # the same in a world with a data pack, whose features are what no file of the jar's
-                                                    # says (placed_pack.py): how the server reads one, and what it makes of it
+                                                    # says (placed_pack.py): how the server reads one, and what it makes of it;
+                                                    # --height=<lowest>:<how high>[:...]: the game's own features in a world as high as
+                                                    # that instead (terrain_probe.py's pack)
     feature_probe.py vanilla <out.json> [bot] [--ported=<exe>] [--only=WORD,...]
                                                     # runs vanilla in a world of this probe's own; what it saved, and in which order it made it
     feature_probe.py jar <out.bin> <vanilla.json>   # the jar's own classes, asked without a server, decorating in that order
@@ -86,7 +88,7 @@ plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
 import placed_pack  # noqa: E402
 from entity_probe import Bot  # noqa: E402
-from terrain_probe import MIN_Y, SECTIONS, SEED, STOPS, States, region_chunks, unpack, write_world  # noqa: E402
+from terrain_probe import MIN_Y, SECTIONS, SEED, STOPS, States, region_chunks, unpack, write_height_pack, write_world  # noqa: E402
 from world_probe import JAVA, PORT, SERVER_DIR, Vanilla, fresh_name, raw_pump  # noqa: E402
 
 WORLD = "feature-probe"
@@ -162,7 +164,7 @@ def read_chunk(tag: dict, states: States) -> dict | None:
     for kind in HEIGHTMAPS:
         packed = tag.get("Heightmaps", {}).get(kind)
         if packed is not None:
-            out["heights"][kind] = [MIN_Y + v for v in unpack(packed, 9, 256)]
+            out["heights"][kind] = [MIN_Y + v for v in unpack(packed, (SECTIONS * 16).bit_length(), 256)]
     marks = []
     for index, of in enumerate(tag.get("PostProcessing", [])):
         marks += [index << 12 | (int(m) & 0xFFF) for m in of]
@@ -237,7 +239,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None, features: dict[
             for cx, cz in STOPS:
                 v.cmd(f"tp {bot.name} {cx * 16 + 8} 200 {cz * 16 + 8}")
                 # Until the chunks of the view have come and nothing more does.
-                seen, quiet, end = set(), 0, time.time() + 90
+                seen, quiet, end = set(), 0, time.time() + 90 * max(1, SECTIONS // 24)
                 while time.time() < end and (quiet < 15 or len(seen) < 25):
                     got = [mc.Reader(data) for name, data in raw_pump(bot, 0.2) if name == "level_chunk_with_light"]
                     near = {(x, z) for x, z in ((r.i32(), r.i32()) for r in got) if max(abs(x - cx), abs(z - cz)) <= 2}
@@ -264,7 +266,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None, features: dict[
                 chunk = read_chunk(tag, states)
                 if chunk:
                     chunks[f"{int(tag['xPos'])},{int(tag['zPos'])}"] = chunk
-        Path(out).write_text(json.dumps({"seed": seed, "kept": kept, "events": events, "chunks": chunks}))
+        Path(out).write_text(json.dumps({"seed": seed, "min_y": MIN_Y, "sections": SECTIONS, "kept": kept, "events": events, "chunks": chunks}))
         if kept is not None:
             print(f"its world has {len(kept)} of the {len(features)} features of the biomes: the others place nothing")
         print(f"vanilla saved {sum(statuses.values())} chunks: " + ", ".join(f"{n} {s.removeprefix('minecraft:')}" for s, n in sorted(statuses.items(), key=lambda kv: rank(kv[0].removeprefix("minecraft:")))))
@@ -412,7 +414,9 @@ def read_ours(path: str) -> tuple[int, dict]:
 # ----------------------------------------------------------------------------- diff
 
 def diff(a_path: str, b_path: str) -> int:
+    global MIN_Y, SECTIONS
     theirs = json.loads(Path(a_path).read_text())
+    MIN_Y, SECTIONS = theirs["min_y"], theirs["sections"]
     replayed = "the jar's classes" if Path(b_path).read_bytes()[:8] == b"WGREPL01" else "src/worldgen"
     seed, ours = read_replay(b_path) if replayed == "the jar's classes" else read_ours(b_path)
     if theirs["seed"] != seed:
@@ -530,6 +534,7 @@ def kept_features(exe: str, words: list[str]) -> tuple[dict[str, bool], list[str
 
 
 def main() -> int:
+    global MIN_Y, SECTIONS
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     option = lambda name: next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith(f"--{name}=")), None)
     seed = int(option("seed") or SEED)
@@ -556,8 +561,13 @@ def main() -> int:
                 record_jar(str(work / "jar.bin"), str(work / "vanilla.json"))
                 return diff(str(work / "vanilla.json"), str(work / "jar.bin"))
             if args[0] == "pack":
-                placed_pack.write(work / "pack", pack_format())
-                record_vanilla(str(work / "vanilla.json"), seed, pack=lambda path: placed_pack.write(path, pack_format()))
+                its = [int(v) for v in (option("height") or "").split(":") if v]
+                if its:
+                    MIN_Y, SECTIONS = its[0], its[1] // 16
+                write = (lambda path: write_height_pack(path, "overworld", (its[0], its[1]), (its[-2], its[-1]))) if its else \
+                    (lambda path: placed_pack.write(path, pack_format()))
+                write(work / "pack")
+                record_vanilla(str(work / "vanilla.json"), seed, pack=write)
                 record_ours(args[1], str(work / "ours.bin"), str(work / "vanilla.json"), work / "pack")
                 return diff(str(work / "vanilla.json"), str(work / "ours.bin"))
             features, kept = kept_features(args[1], words)
