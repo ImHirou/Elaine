@@ -14109,12 +14109,16 @@ def mining_ticks(c: Client, pos: tuple, since: int = 0) -> int:
 
 
 def mine_for(c: Client, pos: tuple, ticks: int, limit: int = 2000) -> dict:
-    """Hold on until the server has counted `ticks` ticks of mining at `pos` since now. The block
-    changes that came meanwhile."""
-    since, changes = len(c.level_events), {}
+    """Hold on until the server has counted `ticks` ticks of mining at `pos` since now, or the block should be gone: past
+    that nothing is told of it (ServerPlayerGameMode.tick: a progress from nought to one). The block changes that came
+    meanwhile."""
+    since, changes, had, quiet = len(c.level_events), {}, 0, 0
     for _ in range(limit):
-        if mining_ticks(c, pos, since) >= ticks:
+        now = mining_ticks(c, pos, since)
+        quiet = quiet + 1 if now and now == had else 0
+        if now >= ticks or quiet == 3:
             return changes
+        had = now
         changes.update(collect(c, ticks=1))
     raise AssertionError(f"{mining_ticks(c, pos, since)} ticks of mining at {pos}, {ticks} were to come")
 
@@ -17039,14 +17043,14 @@ def a_survivor_mines(srv: Server):
         return told
 
     # The ground beside it, by hand: 0.6 to break, an 18th a tick. Bob sees it crack from the
-    # first packet on, both are told of every tick, and when the client says "done" after
-    # twenty of them the block goes, drops its dirt, and the cracks with it.
+    # first packet on, both are told of every tick for as long as the block should hold - seventeen, for that of the first
+    # packet is not told -, and when the client says "done" the block goes, drops its dirt, and the cracks with it.
     pos = (10, -61, 8)
     dig(a, pos, next(seq))
     assert mine_for(a, pos, 20) == {}
     collect(b)
     assert b.crack_log[0] == (alice, pos, 0) and not a.crack_log, (b.crack_log[:2], a.crack_log)
-    assert mining_ticks(b, pos) >= 20 and all(data == 1 for kind, _, data, _ in b.level_events if kind in MINING_EVENTS)
+    assert mining_ticks(b, pos) == 17 and all(data == 1 for kind, _, data, _ in b.level_events if kind in MINING_EVENTS)
     stages = [stage for eid, at, stage in b.crack_log if at == pos]
     assert stages == sorted(stages) and stages[0] == 0 and stages[-1] >= 9, stages
     events = len(b.level_events)
@@ -17069,11 +17073,12 @@ def a_survivor_mines(srv: Server):
     assert ticks(6) == {} and mining_ticks(a, pos) == quiet, "a block that was given up is still being mined"
 
     # Called done in the tick it was begun: too early, and the client's block is not taken back
-    # by word - the server goes on counting by itself (with the tick it began at where the
-    # ticks spent are meant: vanilla's slip), and the block goes a tick later.
+    # by word - the server goes on counting by itself, and the block goes when its time is up.
+    # (How long that is: scenarios/server264.py.)
     dig(a, pos, next(seq))
     dig(a, pos, next(seq), STOP_DESTROY)
-    assert ticks() == {pos: air}
+    assert ticks(10) == {}
+    assert ticks(12) == {pos: air}
     assert items_at(a, pos) == [(I["kDirt"], 1)] and alice not in b.cracks
 
     # What takes no time goes with the first packet: a torch.

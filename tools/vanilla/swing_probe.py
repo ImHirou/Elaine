@@ -195,8 +195,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         mark_a, mark_b = len(a.log), len(b.log)
         start()
         for until, action in zip(then[::2], then[1::2]):
-            since, marks = len(b.log), 0
-            while mining_ticks(since) < until:
+            since, marks, had, quiet = len(b.log), 0, 0, 0
+            # (A block that should be gone is told no more of: three ticks without a word behind the first.)
+            while (now := mining_ticks(since)) < until and quiet < 3:
+                quiet = quiet + 1 if now and now == had else 0
+                had = now
                 b.tick_end()
                 lock.mark()
                 marks += 1
