@@ -319,7 +319,7 @@ void Bounds::work_out() {
     // (A node comes behind those it reads.)
     const u32 count = static_cast<u32>(program_.nodes.size());
     all_.reserve(count);
-    same_.resize(count), steady_.resize(count);
+    same_.resize(count), steady_.resize(count), level_.resize(count);
     for (u32 i = 0; i < count; ++i) {
         const Node& n = program_.nodes[i];
         const auto of = [&](u16 part) { return part < i ? all_[part] : kAnything; };
@@ -346,7 +346,7 @@ void Bounds::work_out() {
         }
     }
     find_beyond();
-    for (u32 i = 0; i < count; ++i) same_[i] = find_same(i), steady_[i] = find_steady(i);
+    for (u32 i = 0; i < count; ++i) same_[i] = find_same(i), steady_[i] = find_steady(i), level_[i] = find_level(i);
 }
 
 // A cache knows the last single place it was asked about by a number of 64 bits, of which the height has twelve and either way 26
@@ -383,6 +383,31 @@ void Bounds::find_beyond() {
         beyond_[node] = true;
         each_part(program_, node, [&](u32 part) { open.push_back(part); });
     }
+}
+
+bool Bounds::find_level(u32 node) const {
+    const Node& n = program_.nodes[node];
+    switch (n.op) {
+        case Op::kSliceY:
+        case Op::kEndIslands:
+        case Op::kShiftB: return true;
+        case Op::kGradient:
+        case Op::kGradientRepeat:
+        case Op::kGradientMirror: return n.axis != 1;
+        case Op::kDistanceToPoint: return false;
+        case Op::kNoise: return n.d1 == 0.0;
+        case Op::kShiftedXzNoise:
+        case Op::kShiftedXyzNoise:
+            if (n.d1 != 0.0) return false;
+            break;
+        case Op::kContextBound:
+            if (n.i0 == wg::kContextBeardifier) return false;
+            break;
+        default: break;
+    }
+    bool level = true;
+    each_part(program_, node, [&](u32 part) { level = level && level_[part]; });
+    return level;
 }
 
 u8 Bounds::find_steady(u32 node) const {

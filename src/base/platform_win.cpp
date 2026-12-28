@@ -179,6 +179,12 @@ u32 process_id() { return GetCurrentProcessId(); }
 
 // (Not asked: which thread is whose is the C++ library's to know here, and nobody has measured on Windows.)
 std::vector<ThreadTime> thread_times() { return {}; }
+u64 thread_time() {
+    FILETIME began, ended, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &began, &ended, &kernel, &user)) return 0;
+    const auto of = [](const FILETIME& t) { return u64{t.dwHighDateTime} << 32 | t.dwLowDateTime; };
+    return (of(kernel) + of(user)) * 100;
+}
 std::vector<std::pair<std::string, std::string>> system_report() {
     std::vector<std::pair<std::string, std::string>> out;
     out.emplace_back("Operating System", "Windows (amd64)");

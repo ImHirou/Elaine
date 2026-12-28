@@ -170,6 +170,12 @@ std::string mib_of(u64 kib) {
 }
 }  // namespace
 
+u64 thread_time() {
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return static_cast<u64>(ts.tv_sec) * kNsPerSec + static_cast<u64>(ts.tv_nsec);
+}
+
 std::vector<ThreadTime> thread_times() {
     std::vector<ThreadTime> out;
     DIR* const tasks = ::opendir("/proc/self/task");

@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 
+#include "base/platform.hpp"
 #include "world/chunk_io.hpp"
 #include "world/gen_chunk.hpp"
 #include "worldgen/beard.hpp"
@@ -549,6 +550,26 @@ void base_of(Work& w, const NoiseWorld& world, bool structures, i32 cx, i32 cz, 
 }
 
 }  // namespace
+
+void NoiseGenerator::take_the_quicker_way() {
+    if (!world_.quick() || world_.cells().sampled.empty() || world_.height() <= 0) return;
+    // (Two squares of four chunks far from each other, each way one ahead of the other once: whoever is first finds nothing in
+    // the processor's memory.)
+    static constexpr struct {
+        i32 x, z;
+        bool quick;
+    } kTrials[] = {{0, 0, true}, {0, 0, false}, {-1500, 900, false}, {-1500, 900, true}};
+    Work& w = work_for(world_);
+    u64 took[2] = {};
+    for (const auto& [x, z, quick] : kTrials) {
+        world_.go(quick);
+        const u64 began = base::thread_time();
+        begin_area(w, world_, x, z, 2);
+        for (i32 i = 0; i < 4; ++i) make_terrain(w, world_, x + (i & 1), z + (i >> 1), nullptr);
+        took[quick] += base::thread_time() - began;
+    }
+    world_.go(took[true] <= took[false]);
+}
 
 void NoiseGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) {
     if (plain_) return plain_base(cx, cz, out);

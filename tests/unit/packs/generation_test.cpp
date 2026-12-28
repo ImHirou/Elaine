@@ -403,22 +403,37 @@ TEST_F(PackNumbers, AWorldHasTheFeaturesOfItsBiomesWhicheverSourceTheyComeFrom) 
 
 // The boxes of a list of biomes by climate may be any. Those of the jar's lists fill their space, and an index over them is made
 // between the faces they have; of two dozen that have no face in common it would have two hundred million cells - and of sixty
-// more than there is memory. The tree finds their biomes as well.
-TEST_F(PackNumbers, BoxesWithNoFaceInCommonAreFoundByTheTreeAlone) {
+// more than there is memory. Of any the nearest is what the tree has: over one another or apart, twice the same, as many depths
+// as there are boxes.
+TEST_F(PackNumbers, TheNearestOfAnyBoxesIsTheTrees) {
     std::mt19937 random(4);
     const auto between = [&](i32 a, i32 b) { return std::uniform_int_distribution<i32>(a, b)(random); };
     static constexpr const char* kBiomes[] = {"plains", "desert", "taiga", "savanna", "river"};
-    std::string text;
-    for (i32 i = 0; i < 24; ++i) {
-        text += std::string(i ? "," : "") + R"({"biome":")" + kBiomes[i % 5] + R"(","parameters":{"depth":0,"offset":0)";
-        for (const char* const name : {"temperature", "humidity", "continentalness", "erosion", "weirdness"}) {
-            const i32 from = between(-19000, 9000);
-            text += std::string(",\"") + name + "\":[" + std::to_string(from * 1e-4) + "," +
-                    std::to_string((from + between(1, 9000)) * 1e-4) + "]";
+    // `round`: all numbers are so many ten thousandths apart, for faces that are shared.
+    const auto list = [&](i32 boxes, i32 depths, i32 round) {
+        std::string text, box;
+        for (i32 i = 0; i < boxes; ++i) {
+            const auto number = [&](i32 v) { return std::to_string(v / round * round * 1e-4); };
+            if (box.empty() || between(0, 7) != 0) {  // (else the last one once more, of another biome)
+                const i32 depth = between(0, depths - 1) * 400 - 15000;
+                box = "\"parameters\":{\"depth\":[" + number(depth) + "," + number(depth + 9000) +
+                      "],\"offset\":" + number(between(0, 3) == 0 ? between(0, 5000) : 0);
+                for (const char* const name : {"temperature", "humidity", "continentalness", "erosion", "weirdness"}) {
+                    const i32 from = between(-19000, 9000);
+                    box += std::string(",\"") + name + "\":[" + number(from) + "," + number(from + between(1, 9000)) + "]";
+                }
+                box += "}";
+            }
+            text += std::string(i ? "," : "") + R"({"biome":")" + kBiomes[i % 5] + "\"," + box + "}";
         }
-        text += "}}";
-    }
-    text = R"({"biome_source":{"type":"multi_noise","biomes":[)" + text + "]}}";
+        return R"({"biome_source":{"type":"multi_noise","biomes":[)" + text + "]}}";
+    };
+    // `whole`: so few to a range of depths that they are looked at one by one, as the few of the jar's are.
+    static constexpr struct {
+        i32 boxes, depths, round;
+        bool whole;
+    } kLists[] = {{1, 1, 1, true},        {24, 1, 1, false},   {24, 24, 500, true},   {200, 3, 2000, false},
+                  {700, 31, 1000, false}, {300, 40, 1, false}, {1500, 5, 500, false}, {400, 1, 4000, false}};
     put("one", {"x/worldgen/density_function/one.json=1.0"});
     const auto registries = run({"one"});
     const Resources all = laid({"one"});
@@ -428,33 +443,41 @@ TEST_F(PackNumbers, BoxesWithNoFaceInCommonAreFoundByTheTreeAlone) {
     const Reading reading{all, numbers, problems, lines};
     base::LiveRows rows;
     Generators made(reading, rows);
-    yyjson_doc* const doc = yyjson_read(text.data(), text.size(), 0);
-    ASSERT_NE(doc, nullptr) << text;
-    std::string why;
-    Record in(reading, yyjson_doc_get_root(doc), nbt::Tag{}, why);
-    wg::Preset preset = wg::jar::kPresets[wg::preset::kOverworld];
-    EXPECT_TRUE(made.sources.source(in, "biome_source", preset)) << why;
-    made.presets.push_back(preset);
-    yyjson_doc_free(doc);
+    for (const auto& [boxes, depths, round, whole] : kLists) {
+        const std::string text = list(boxes, depths, round);
+        yyjson_doc* const doc = yyjson_read(text.data(), text.size(), 0);
+        ASSERT_NE(doc, nullptr) << text;
+        std::string why;
+        Record in(reading, yyjson_doc_get_root(doc), nbt::Tag{}, why);
+        wg::Preset preset = wg::jar::kPresets[wg::preset::kOverworld];
+        EXPECT_TRUE(made.sources.source(in, "biome_source", preset)) << why;
+        made.presets.push_back(preset);
+        yyjson_doc_free(doc);
+    }
     made.put(rows);
     base::LiveTables tables;
     tables.apply(rows.patches());
-    for (const bool packs : {false, true}) {
-        const worldgen::Generation of(packs ? wg::preset::kCount : wg::preset::kOverworld);
-        EXPECT_EQ(worldgen::climate_is_indexed(of), !packs);
-        EXPECT_EQ(worldgen::climate_index_cells(of) == 0, packs) << worldgen::climate_index_cells(of);
-        EXPECT_LT(worldgen::climate_index_cells(of), 1u << 20);
-        for (i32 i = 0; i < 500; ++i) {
+    for (u32 which = 0; which <= std::size(kLists); ++which) {
+        SCOPED_TRACE(which);
+        const bool packs = which != 0;
+        const worldgen::Generation of(packs ? wg::preset::kCount + which - 1 : u32{wg::preset::kOverworld});
+        EXPECT_EQ(worldgen::climate_is_indexed(of), !packs || kLists[which - 1].whole);
+        EXPECT_LE(worldgen::climate_index_cells(of), 2u << 22);
+        i32 last = worldgen::kNoLeaf;
+        for (i32 i = 0; i < 1500; ++i) {
             worldgen::ClimateTarget at{};
-            for (u32 p = 0; p < 6; ++p) at.v[p] = between(-21000, 21000);
-            i32 found = worldgen::climate_search(of, at, worldgen::kNoLeaf);
-            EXPECT_EQ(found, worldgen::climate_search_tree(at, worldgen::kNoLeaf, of.preset.climate_root)) << i;
+            const i32 round = i % 3 == 0 ? 1 : i % 3 == 1 ? 500 : 2000;
+            for (u32 p = 0; p < 6; ++p) at.v[p] = between(-21000, 21000) / round * round;
+            // (Of several that are as near it is the one that was found last, or else the first: begun with either.)
+            const i32 found = worldgen::climate_search(of, at, last);
+            ASSERT_EQ(found, worldgen::climate_search_tree(at, last, of.preset.climate_root)) << i;
+            last = i % 4 == 0 ? worldgen::kNoLeaf : found;
             // (And of a climate so far out that its way to a box is no number any more, whatever was found before.)
             static constexpr i64 kFar[] = {1'300'000'000, -3'100'000'000, 1'000'000'000'000, INT64_MAX, INT64_MIN};
             at.v[i % 6] = kFar[i % 5];
-            const i32 last = found;
-            found = worldgen::climate_search(of, at, last);
-            EXPECT_EQ(found, worldgen::climate_search_tree(at, worldgen::kNoLeaf, of.preset.climate_root)) << i;
+            ASSERT_EQ(worldgen::climate_search(of, at, found),
+                      worldgen::climate_search_tree(at, worldgen::kNoLeaf, of.preset.climate_root))
+                << i;
         }
     }
 }

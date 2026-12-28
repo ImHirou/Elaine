@@ -93,6 +93,9 @@ struct ThreadTime {
     u64 ran_ns = 0, wanted_ns = 0;
 };
 std::vector<ThreadTime> thread_times();
+// How long this thread has been on a processor, in nanoseconds: what a piece of work takes, whoever else is at work. (In steps of
+// some milliseconds on Windows.)
+u64 thread_time();
 // The machine and this process on it, a line each, under the words of vanilla's SystemReport.
 std::vector<std::pair<std::string, std::string>> system_report();
 // Sleep until `word` is not `expected` any more and somebody says so, or `timeout_ns` have

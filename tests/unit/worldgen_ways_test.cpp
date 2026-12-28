@@ -125,10 +125,10 @@ TEST(WorldgenWays, AFunctionOfTheSurfaceIsOneNumberHoweverItIsAsked) {
             for (u32 round = 0; round < 12; ++round) {
                 const i32 step = round % 2 ? 4 : 1;
                 const Volume v{between(random, 1, 6),
-                               uniform_in_y(node) ? 1 : between(random, 1, 9),
+                               bounds.level(node) ? 1 : between(random, 1, 9),
                                between(random, 1, 6),
                                between(random, -9999, 9999) * 4,
-                               uniform_in_y(node) ? 0 : between(random, -16, 60) * 4,
+                               bounds.level(node) ? 0 : between(random, -16, 60) * 4,
                                between(random, -9999, 9999) * 4,
                                step,
                                4,

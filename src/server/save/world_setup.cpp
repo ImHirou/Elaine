@@ -555,7 +555,9 @@ std::unique_ptr<worldgen::NoiseGenerator> generator_of(const DimensionRow& row, 
         return std::make_unique<worldgen::NoiseGenerator>(seed, std::move(structures), row.preset, row.flat);
     if (row.generator == DimensionRow::kDebug)  // (what would start there nobody places: DebugLevelSource.applyBiomeDecoration)
         return std::make_unique<worldgen::NoiseGenerator>(seed, base::Bits(), row.preset, nullptr);
-    return std::make_unique<worldgen::NoiseGenerator>(seed, std::move(structures), row.preset);
+    auto made = std::make_unique<worldgen::NoiseGenerator>(seed, std::move(structures), row.preset);
+    made->take_the_quicker_way();
+    return made;
 }
 
 i32 WorldInfo::spawn_height() const {
