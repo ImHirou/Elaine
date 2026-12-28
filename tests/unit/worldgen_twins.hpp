@@ -90,8 +90,8 @@ class Twins {
         }
     }
 
-    // Chunks of a square, that are made from what they share (TerrainArea), each with other structures about it or with none: the
-    // ones that each is by itself.
+    // Chunks of a square, that are made from what they share (TerrainArea, CarverArea), each with other structures about it or
+    // with none: the ones that each is by itself.
     void expect_same_square(std::mt19937& random, i32 cx, i32 cz, i32 side) {
         const NoiseWorld& world = *of_[0];
         if (world.height() <= 0) return;
@@ -100,6 +100,9 @@ class Twins {
         Sampler climate(world.noises()), sampler[2] = {Sampler(of_[0]->noises()), Sampler(of_[1]->noises())};
         TerrainArea area;
         area.begin(world, sampler[0], cx, cz, side);
+        Sampler uncached[2] = {Sampler(of_[0]->noises(), false), Sampler(of_[1]->noises(), false)};
+        CarverArea carvers;
+        carvers.begin(world, uncached[0], cx, cz, side);
         for (i32 i = 0; i < side * side; ++i) {
             const i32 x = cx + i % side, z = cz + i / side;
             const Beard beard = some_beard(random, x, z);
@@ -110,6 +113,11 @@ class Twins {
                 NoiseChunk chunk(*of_[k], sampler[k], x, z, bent ? &beard : nullptr, k == 0 ? &area : nullptr);
                 fill_from_noise(chunk, *made_[k]);
                 build_surface(*of_[k], chunk, *grid_[0], *made_[k]);
+                CarverBiomes biomes{uncached[k], of_[k]->generation()};
+                if (k == 0)
+                    carve(*of_[k], chunk, carvers, biomes, *mask_, *made_[k]);
+                else
+                    carve(*of_[k], chunk, biomes, *mask_, *made_[k]);
             }
             ASSERT_NO_FATAL_FAILURE(expect_same(*made_[0], *made_[1])) << "chunk " << i << " of a square";
         }

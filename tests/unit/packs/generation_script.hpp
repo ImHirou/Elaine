@@ -252,6 +252,9 @@ inline void expect_same_world(In in, const worldgen::NoiseWorld& world, const st
         EXPECT_EQ(worldgen::base_height(world, sampler, cx, cz, wg::kOceanFloorWg), in.whole())
             << name << ": the floor at " << cx << ", " << cz;
     }
+    // (As the server makes a chunk: of what it shares with a square of sixteen, of which it is this one or that.)
+    worldgen::TerrainArea area;
+    worldgen::CarverArea carvers;
     const auto terrain = std::make_unique<worldgen::Terrain>();
     const auto grid = std::make_unique<worldgen::BiomeGrid>();
     const auto mask = std::make_unique<worldgen::CarvingMask>();
@@ -271,7 +274,9 @@ inline void expect_same_world(In in, const worldgen::NoiseWorld& world, const st
         EXPECT_EQ(biomes, in.num<u64>()) << where << ": its biomes";
         const Stage filled = Stage::read(in), surfaced = Stage::read(in), dug = Stage::read(in);
         terrain->begin(world, cx, cz);
-        worldgen::NoiseChunk chunk(world, sampler, cx, cz);
+        const i32 x0 = cx - static_cast<i32>(done.chunks & 3), z0 = cz - static_cast<i32>(done.chunks >> 2 & 3);
+        area.begin(world, sampler, x0, z0, 4);
+        worldgen::NoiseChunk chunk(world, sampler, cx, cz, nullptr, &area);
         if (world.height() > 0) worldgen::fill_from_noise(chunk, *terrain);
         EXPECT_EQ(Stage::of(*terrain).against(filled), "") << where << ", when it is filled";
         if (world.height() > 0) worldgen::build_surface(world, chunk, *grid, *terrain);
@@ -281,7 +286,10 @@ inline void expect_same_world(In in, const worldgen::NoiseWorld& world, const st
         worldgen::CarverBiomes carver_biomes{uncached, world.generation()};
         for (i32 dx = -8; dx <= 8; ++dx)
             for (i32 dz = -8; dz <= 8; ++dz) carver_biomes.at({(cx + dx) * 4, 0, (cz + dz) * 4});
-        if (world.height() > 0) worldgen::carve(world, chunk, carver_biomes, *mask, *terrain);
+        if (world.height() > 0) {
+            carvers.begin(world, uncached, x0, z0, 4);
+            worldgen::carve(world, chunk, carvers, carver_biomes, *mask, *terrain);
+        }
         EXPECT_EQ(Stage::of(*terrain).against(dug), "") << where << ", when its caves are carved";
     }
     EXPECT_EQ(in.p, in.end) << name << ": the script was not read to its end";

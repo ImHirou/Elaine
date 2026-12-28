@@ -50,8 +50,13 @@ struct CarvingMask {
 // Where the carvers dig that can come to a square of chunks. The way a tunnel goes is its own - by the numbers of the chunk it
 // begins in - whichever chunk asks: followed once, for all the chunks of the square, what is left for each is to look which of
 // it is in reach. (A chunk that stands alone follows those of 289 chunks; the sixteen of a square share those of 400.)
+// Unless it begins with a gaussian, as some of data packs' do: the second number of a pair is left for the next that asks, and
+// whether anybody has asked before is another matter for each chunk. Then it is followed once for every number that chunks of the
+// square come to it with.
 class CarverArea {
   public:
+    static constexpr i32 kMostChunks = 4;  // a side
+
     // The chunks (chunk_x, chunk_z) .. `chunks` a side. `uncached`: a context of the world without caches, by which the biomes
     // are asked for where it matters.
     void begin(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, i32 chunks);
@@ -100,8 +105,8 @@ class CarverArea {
         i32 total;  // its steps
         float thickness;
         Shape shape;
-        Reach reach;  // of all of it, and of those it splits into
-        i32 source_x = 0, source_z = 0;
+        Reach reach;     // of all of it, and of those it splits into
+        u32 chunks = 0;  // of the square, that have it: bits as of asking()
     };
     // WorldCarver.canReach, of the way to the middle of a chunk, squared: whether a tunnel with so many steps left can still
     // come there. The first step that cannot is a tunnel's last, for that chunk.
@@ -110,6 +115,9 @@ class CarverArea {
         const double rr = static_cast<double>(thickness + 2.0f + 16.0f);
         return xx + zz - remaining * remaining <= rr * rr;
     }
+
+    // The chunks of the square that ask one for what begins in it: a bit each, x + z * kMostChunks.
+    u32 asking(i32 source_x, i32 source_z) const;
 
     // The carvers of the biome at a chunk's corner. (Of two that are exactly as near vanilla has the one its thread found last;
     // here it is the one that a search from nowhere finds, whoever asks.)

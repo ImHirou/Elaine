@@ -55,6 +55,21 @@ float turn(Random& r) {
     return (a - b) * c;
 }
 
+// The random that the carvers a chunk hears of share, and whether one of them has asked it for a gaussian.
+struct CarverRandom : WorldgenRandom<LegacyRandom> {
+    bool asked = false;
+
+    CarverRandom() : WorldgenRandom(LegacyRandom(0)) {}
+    double next_gaussian() {
+        asked = true;
+        return WorldgenRandom::next_gaussian();
+    }
+};
+
+bool alike(const Gaussian& a, const Gaussian& b) {
+    return a.have == b.have && (!a.have || std::bit_cast<u64>(a.next) == std::bit_cast<u64>(b.next));
+}
+
 }  // namespace
 
 // Follows what begins in a chunk, and writes down where it digs.
@@ -293,7 +308,18 @@ std::span<const u16> CarverArea::carvers_at(const NoiseWorld& world, Sampler& un
     return carvers_of(static_cast<u32>(s.biome));
 }
 
+u32 CarverArea::asking(i32 source_x, i32 source_z) const {
+    static_assert(kMostChunks == 4);
+    // Of a side, those within kReach.
+    const auto along = [&](i32 first, i32 source) -> u32 {
+        const i32 from = std::max(source - kReach - first, 0), to = std::min(source + kReach - first, chunks_ - 1);
+        return to < from ? 0 : ((2u << (to - from)) - 1) << from;
+    };
+    return _pdep_u32(along(chunk_z_, source_z), 0x1111) * along(chunk_x_, source_x);
+}
+
 void CarverArea::begin(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, i32 chunks) {
+    DCHECK(chunks <= kMostChunks);
     chunk_x_ = chunk_x;
     chunk_z_ = chunk_z;
     chunks_ = chunks;
@@ -305,22 +331,44 @@ void CarverArea::begin(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, 
     widths_.clear();
     Recorder record(*this, world.preset());
     const i64 seed = world.seed();
-    WorldgenRandom<LegacyRandom> random{LegacyRandom(0)};
+    // Vanilla makes this random for each chunk anew, and what is left of a pair of gaussians outlives the seeds that are set (see
+    // WorldgenRandom): what a carver draws hangs on which of those before it this chunk has heard of. The seed is the same for
+    // all. (None of the jar's carvers asks. As long as none has, nobody has a number left.)
+    CarverRandom random;
+    Gaussian left_over[kMostChunks * kMostChunks];
+    bool any_left = false;
     for (i32 source_x = chunk_x - kReach; source_x < chunk_x + chunks + kReach; ++source_x)
         for (i32 source_z = chunk_z - kReach; source_z < chunk_z + chunks + kReach; ++source_z) {
-            const u32 from = static_cast<u32>(tunnels_.size());
             const std::span<const u16> carvers = carvers_at(world, uncached, source_x, source_z);
             for (u32 index = 0; index < carvers.size(); ++index) {
                 const wg::Carver& c = wg::kCarvers[carvers[index]];
                 random.set_large_feature_seed(static_cast<i64>(static_cast<u64>(seed) + index), source_x, source_z);
                 if (!(random.next_float() <= c.probability)) continue;  // isStartChunk
-                if (c.canyon)
-                    record.carve_canyon(c, random, source_x, source_z);
-                else
-                    record.carve_cave(c, random, source_x, source_z);
+                // (A chunk asks the chunks within eight of it: not all of the square's ask this one.)
+                const LegacyRandom begun = random.inner;
+                for (u32 waiting = asking(source_x, source_z), same; waiting != 0; waiting &= ~same) {
+                    same = waiting;
+                    if (UNLIKELY(any_left)) {
+                        // Those that come with the same number, or with none.
+                        const Gaussian& its = left_over[std::countr_zero(waiting)];
+                        for (u32 rest = waiting & (waiting - 1); rest != 0; rest &= rest - 1)
+                            if (!alike(left_over[std::countr_zero(rest)], its)) same &= ~(rest & -rest);
+                        random.inner = begun, random.gaussian = its, random.asked = false;
+                    }
+                    const u32 from = static_cast<u32>(tunnels_.size());
+                    if (c.canyon)
+                        record.carve_canyon(c, random, source_x, source_z);
+                    else
+                        record.carve_cave(c, random, source_x, source_z);
+                    if (LIKELY(!random.asked)) {
+                        same = waiting;  // (whatever they came with)
+                    } else {
+                        any_left = true;
+                        for (u32 rest = same; rest != 0; rest &= rest - 1) left_over[std::countr_zero(rest)] = random.gaussian;
+                    }
+                    for (u32 i = from; i < tunnels_.size(); ++i) tunnels_[i].chunks = same;
+                }
             }
-            // A chunk asks the chunks within eight of it: not all of the square's ask this one.
-            for (u32 i = from; i < tunnels_.size(); ++i) tunnels_[i].source_x = source_x, tunnels_[i].source_z = source_z;
         }
 }
 
@@ -358,13 +406,14 @@ ALWAYS_INLINE void carve_columns(CarvingMask& mask, i32 chunk_min_x, i32 chunk_m
 
 void CarverArea::mark(i32 chunk_x, i32 chunk_z, CarvingMask& mask) const {
     const i32 min_x = chunk_x * 16, min_z = chunk_z * 16;
+    DCHECK(chunk_x >= chunk_x_ && chunk_x < chunk_x_ + chunks_ && chunk_z >= chunk_z_ && chunk_z < chunk_z_ + chunks_);
+    const u32 mine = 1u << ((chunk_x - chunk_x_) + (chunk_z - chunk_z_) * kMostChunks);
     const double center_x = static_cast<double>(min_x + 8), center_z = static_cast<double>(min_z + 8);
     constexpr i32 kMost = static_cast<i32>(world::kMostSections) * 16;
     alignas(32) double squares[kMost], floors[kMost];
     for (u32 i = 0; i < tunnels_.size();) {
         const Tunnel& t = tunnels_[i];
-        if (!t.reach.meets(min_x, min_z, 16) || std::abs(t.source_x - chunk_x) > kReach ||
-            std::abs(t.source_z - chunk_z) > kReach) {
+        if (!t.reach.meets(min_x, min_z, 16) || !(t.chunks & mine)) {
             i = t.next;
             continue;
         }
@@ -461,6 +510,27 @@ i32 most_of(const ft::Int& p) {
     }
 }
 
+// Whether anything that a carver begins with may ask its random for a gaussian. (How wide a canyon is at each step is drawn from
+// the canyon's own.)
+bool asks_gaussians(const ft::Int& p) {
+    switch (p.op) {
+        case ft::IntOp::kClampedNormal: return true;
+        case ft::IntOp::kClamped: return asks_gaussians(ft::kInts[p.c]);
+        case ft::IntOp::kWeightedList:
+            for (i32 i = p.a; i < p.a + p.b; ++i)
+                if (asks_gaussians(ft::kInts[ft::kIntEntries[i].value])) return true;
+            return false;
+        default: return false;
+    }
+}
+bool asks_gaussians(const wg::Carver& c) {
+    for (const wg::FloatProvider* const p :
+         {&c.thickness, &c.room_vertical_radius_multiplier, &c.horizontal_radius_multiplier, &c.vertical_radius_multiplier,
+          &c.start_vertical_radius_multiplier, &c.floor_level, &c.vertical_rotation, &c.distance_factor, &c.y_scale})
+        if (p->kind == wg::FloatKind::kClampedNormal) return true;
+    return !c.canyon && asks_gaussians(ft::kInts[c.count]);
+}
+
 }  // namespace
 
 CarverArea::Digging CarverArea::digging(u32 biome, const wg::Preset& preset) {
@@ -484,13 +554,15 @@ CarverArea::Digging CarverArea::digging(u32 biome, const wg::Preset& preset) {
         const double begin = !(c.probability > 0.0f) ? 0.0
                                                      : (static_cast<double>(c.probability) + 1.0 / kAround) *
                                                            (c.canyon ? 1.0 : std::max(most_of(ft::kInts[c.count]), 0));
+        // How many ways each is followed for a square (CarverArea::begin): at the most one for every chunk that asks for it.
+        const double ways = asks_gaussians(c) ? 16 * kAround / kOfASquare : 1.0;
         // So many ellipsoids of a size for each: those that come upon a chunk - the more, the wider they are, and at the most
         // those of all chunks around -, and of each the part of the chunk's columns that lies in it.
         const auto dig = [&](double ellipsoids, double radius, double upright) {
             const double wide = 1.0 + radius / 8.0, wider = 4.0 + radius / 8.0, across = 2.0 * radius + 2.0;
             const double columns = std::min(across * across, 256.0), high = std::min(2.0 * upright + 2.0, height);
             ns += begin * ellipsoids * std::min(wide * wide, kAround) * (30.0 + 0.3 * columns * high);
-            kept += begin * ellipsoids * std::min(wider * wider, kOfASquare) * sizeof(Dig);
+            kept += ways * begin * ellipsoids * std::min(wider * wider, kOfASquare) * sizeof(Dig);
         };
         double steps;
         if (c.canyon) {
@@ -499,7 +571,7 @@ CarverArea::Digging CarverArea::digging(u32 biome, const wg::Preset& preset) {
                          upright = std::fabs(static_cast<double>(c.vertical_radius_default_factor)) +
                                    std::fabs(static_cast<double>(c.vertical_radius_center_factor));
             dig(0.75 * steps, radius * most(c.horizontal_radius_factor), radius * most(c.y_scale) * upright);
-            kept += begin * kOfASquare * height * sizeof(double);  // (how wide it is, by height)
+            kept += ways * begin * kOfASquare * height * sizeof(double);  // (how wide it is, by height)
         } else {
             // (One in four begins with a room, and with up to three tunnels more; and a tunnel splits in two narrow ones.)
             steps = 1.4 * 1.5 * kLong;
@@ -509,8 +581,8 @@ CarverArea::Digging CarverArea::digging(u32 biome, const wg::Preset& preset) {
             dig(1.4 * 0.75 * kLong / 2, radius * wide, radius * most(c.start_vertical_radius_multiplier) * high);
             dig(1.4 * 0.75 * kLong, 2.5 * wide, 2.5 * high);
         }
-        ns += kOfASquare / 16 * (40.0 + begin * steps * 25.0);
-        kept += begin * kOfASquare * 1.4 * 3 * sizeof(Tunnel);
+        ns += kOfASquare / 16 * (40.0 + ways * begin * steps * 25.0);
+        kept += ways * begin * kOfASquare * 1.4 * 3 * sizeof(Tunnel);
     }
     return {static_cast<u64>(std::min(ns, 1e18)), static_cast<u64>(std::min(kept, 1e18))};
 }
