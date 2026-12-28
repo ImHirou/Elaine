@@ -14,7 +14,6 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
@@ -113,15 +112,12 @@ final class BlockSection {
             for (BlockEntityType<?> t : BuiltInRegistries.BLOCK_ENTITY_TYPE)
                 if (t.isValid(def)) o.addProperty("block_entity_type", key(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(t)));
 
-            SoundType st = def.getSoundType();
+            BlockSounds of = new BlockSounds(def);
             JsonObject snd = new JsonObject();
-            snd.addProperty("volume", st.getVolume());
-            snd.addProperty("pitch", st.getPitch());
-            snd.addProperty("break", sound(st.getBreakSound()));
-            snd.addProperty("step", sound(st.getStepSound()));
-            snd.addProperty("place", sound(st.getPlaceSound()));
-            snd.addProperty("hit", sound(st.getHitSound()));
-            snd.addProperty("fall", sound(st.getFallSound()));
+            snd.addProperty("set", of.set);
+            snd.addProperty("volume", of.volume);
+            snd.addProperty("pitch", of.pitch);
+            for (String which : new String[] {"break", "step", "place", "hit", "fall"}) snd.addProperty(which, of.sound(which));
             o.add("sound", snd);
 
             if (def.hasOffsetFunction()) o.add("offset", offset(b, def));
@@ -129,7 +125,7 @@ final class BlockSection {
             // BlockBehaviour.Properties as the block was registered with (what is a lambda there - map
             // colour, light, the offset function - is in states.json as its per-state result).
             JsonObject settings = Dump.fields(Dump.get(b, BlockBehaviour.class, "properties"));
-            for (String elsewhere : new String[] {"soundType", "id", "requiredFeatures", "drops", "descriptionId"})
+            for (String elsewhere : new String[] {"blockSoundSet", "id", "requiredFeatures", "drops", "descriptionId"})
                 settings.remove(elsewhere);
             o.add("settings", settings);
             o.add("fields", Dump.fields(b, Block.class));
@@ -183,11 +179,8 @@ final class BlockSection {
             o.addProperty("state_count", states.size());
             o.addProperty("default_state", Fluid.FLUID_STATE_REGISTRY.getId(f.defaultFluidState()));
             o.add("properties", properties(name, f.getStateDefinition().getProperties(), states, Fluid.FLUID_STATE_REGISTRY::getId));
-            o.addProperty("bucket", key(BuiltInRegistries.ITEM.getKey(f.getBucket())));
-            if (f instanceof FlowingFluid flowing) {
-                o.addProperty("source", key(BuiltInRegistries.FLUID.getKey(flowing.getSource())));
-                o.addProperty("flowing", key(BuiltInRegistries.FLUID.getKey(flowing.getFlowing())));
-            }
+            o.addProperty("bucket", key(f.getBucket().identifier()));
+            o.addProperty("flows", f instanceof FlowingFluid);
             if (f.getPickupSound().isPresent()) o.addProperty("pickup_sound", sound(f.getPickupSound().get()));
             JsonObject fields = Dump.fields(f, Fluid.class);
             fields.remove("shapes");  // a cache
@@ -204,7 +197,7 @@ final class BlockSection {
             o.addProperty("source", s.isSource());
             o.addProperty("amount", s.getAmount());
             o.addProperty("own_height", s.getOwnHeight());
-            if (s.hasProperty(FlowingFluid.FALLING)) o.addProperty("falling", s.getValue(FlowingFluid.FALLING));
+            if (s.getType() instanceof FlowingFluid) o.addProperty("falling", s.isFalling());
             o.addProperty("randomly_ticking", s.isRandomlyTicking());
             o.addProperty("explosion_resistance", s.getExplosionResistance());
             o.addProperty("legacy_block", Block.getId(s.createLegacyBlock()));  // the block state that holds this fluid state
