@@ -136,9 +136,9 @@ TEST(LandArguments, AClientIsToldTheirTypes) {
     check("biome", with(argument::kResource, "minecraft:worldgen/biome"));
     check("biome_or_tag", with(argument::kResourceOrTag, "minecraft:worldgen/biome"));
     check("feature", with(argument::kFeature, ""));
-    check("structure_key", with(argument::kResourceKey, "minecraft:worldgen/structure"));
-    check("template_pool", with(argument::kResourceKey, "minecraft:worldgen/template_pool"));
-    check("template", with(argument::kResourceLocation, "minecraft:ask_server"));
+    check("structure_key", with(argument::kResource, "minecraft:worldgen/structure"));
+    check("template_pool", with(argument::kResource, "minecraft:worldgen/template_pool"));
+    check("template", with(argument::kResourceLocation, "") + '\0');  // minecraft:ask_server
     check("template_rotation", with(argument::kTemplateRotation, ""));
     check("template_mirror", with(argument::kTemplateMirror, ""));
 }
