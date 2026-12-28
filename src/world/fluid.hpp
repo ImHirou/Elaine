@@ -73,11 +73,13 @@ float fluid_height(const Dimension& d, FluidState f, i32 x, i32 y, i32 z);
 void fluid_flow(const Dimension& d, FluidState f, i32 x, i32 y, i32 z, double out[3]);
 
 // EntityFluidInteraction.update for one who only asks where it is - a player, whom its client
-// moves: is the box `box` in water (a fluid of #water whose top is not below the box, less a
-// thousandth), and is the point (x, eye_y, z) in it - by FluidState.getHeightForCamera, which
-// is the whole cell for a source under what closes it from above?
+// moves: is the box `box` in water (a cell of it whose top is not below the box, less a
+// thousandth: isInFluid(FluidIds.WATER)), and is the point (x, eye_y, z) in some of #water - by
+// FluidState.getHeightForCamera, which is the whole cell for a source under what closes it from
+// above? And both of what one can swim in (#swimmable).
 struct InWater {
     bool in = false, eyes = false;
+    bool in_swimmable = false, eyes_in_swimmable = false;
 };
 InWater water_around(const Dimension& d, const Aabb& box, double x, double eye_y, double z);
 
