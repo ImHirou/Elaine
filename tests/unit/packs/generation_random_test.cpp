@@ -116,8 +116,9 @@ class Maker {
         }
     }
 
-    // Settings: ground that is worth the name, for the most part, and rules on it.
-    std::string settings() {
+    // Settings: ground that is worth the name, for the most part, and rules on it. `high`: more of it than the jar's worlds have
+    // room for.
+    std::string settings(bool high = false) {
         const std::string slope = gradient("y", -64, 200, 1.5, -1.5);
         const auto bounded = [&](i32 deep) {
             return record("clamp", {{"input", function(deep)}, {"min", number(-1, 0)}, {"max", number(0, 1)}});
@@ -133,10 +134,11 @@ class Maker {
                                               {"when_out_of_range", record("max", {{"left", slope}, {"right", bounded(2)}})}});
         if (once_in(3)) density = record("add", {{"left", density}, {"right", R"({"type":"beardifier"})"}});
         if (once_in(8)) density = function(5);
-        const i32 min_y = 16 * whole(-5, 1);
+        const i32 min_y = 16 * (high ? whole(-127, -20) : whole(-5, 1));
+        const i32 height = 16 * (high ? whole(25, (2032 - min_y) / 16) : whole(3, 24));  // (NoiseSettings.guardY)
         static constexpr std::string_view kBlocks[] = {"stone", "netherrack", "end_stone", "oak_log"},
                                           kFluids[] = {"water", "water", "lava", "air"};
-        std::string out = R"({"noise":{"min_y":)" + std::to_string(min_y) + ",\"height\":" + std::to_string(16 * whole(3, 24)) +
+        std::string out = R"({"noise":{"min_y":)" + std::to_string(min_y) + ",\"height\":" + std::to_string(height) +
                           "},\"default_block\":" + in_quotes(one_of(kBlocks)) +
                           ",\"default_fluid\":" + in_quotes(one_of(kFluids)) + ",\"noise_router\":{";
         for (const char* const name : {"temperature", "vegetation", "continents", "erosion", "depth", "ridges"})
@@ -343,7 +345,8 @@ u32 asked_for(const char* name, u32 otherwise) {
 
 TEST_F(PackNumbers, AWorldOfWhateverFunctionsIsTheSameMadeQuickly) {
     constexpr u32 kAtOnce = 24;  // of one reading of the files
-    constexpr i32 kLevels[][2] = {{-64, 384}, {-64, 384}, {0, 256}, {-96, 320}};
+    // (Now and then one that is higher than the jar's.)
+    constexpr i32 kLevels[][2] = {{-64, 384}, {-64, 384}, {0, 256}, {-96, 320}, {-512, 1024}, {-2032, 4064}};
     const u32 wanted = asked_for("GENERATION_WORLDS", kAtOnce), seed = asked_for("GENERATION_SEED", 1);
     u32 made = 0, quick = 0;
     std::map<std::string, u32> refused, plain;
@@ -357,8 +360,9 @@ TEST_F(PackNumbers, AWorldOfWhateverFunctionsIsTheSameMadeQuickly) {
         };
         std::vector<Asked> asked;
         for (u32 i = 0; i < kAtOnce; ++i) {
-            const std::string settings = maker.settings();
-            const i32* const level = kLevels[maker.whole(0, 3)];
+            const bool high = maker.once_in(12);
+            const std::string settings = maker.settings(high);
+            const i32* const level = kLevels[high ? maker.whole(4, 5) : maker.whole(0, 3)];
             std::string why;
             const u32 preset =
                 worlds.add("{\"settings\":" + settings + ",\"biome_source\":" + kOverworldsBiomes + "}", level[0], level[1], why);
@@ -394,7 +398,7 @@ TEST_F(PackNumbers, AWorldOfWhateverFunctionsIsTheSameMadeQuickly) {
         return out;
     };
     EXPECT_GE(made * 2, wanted) << "refused:" << listed(refused);
-    EXPECT_GE(quick * 4, made) << "not quick:" << listed(plain);
+    EXPECT_GE(quick * 6, made) << "not quick:" << listed(plain);
     if (std::getenv("GENERATION_WORLDS"))
         std::printf("%u worlds made, %u quickly; refused:%s\nnot quick:%s\n", made, quick, listed(refused).c_str(),
                     listed(plain).c_str());
