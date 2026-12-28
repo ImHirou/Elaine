@@ -55,8 +55,9 @@ class Stems {
 };
 
 // FlatLevelGeneratorSettings.CODEC, of the record that is one. `settings`: it is what `generator-settings` says, of which vanilla
-// takes what there is of it - "resultOrPartial(LOGGER::error)" -: a layer that is none is left out, and layers that are too high
-// all together are as high as they may be; the log says so.
+// takes what there is of it - "resultOrPartial(LOGGER::error)" -: a layer that is none is left out, layers that are too high all
+// together are as high as they may be, and a flag that is none is not set; the log says so. Without a list of layers it is
+// nothing.
 void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSettings& out, bool settings = false);
 
 }  // namespace server::packs

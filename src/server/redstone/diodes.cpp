@@ -290,7 +290,7 @@ i32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
         }
         case block_kind::kChest: {  // ChestBlock.getContainer(.., false): both halves of a double one - and none of a chest that
                                     // is blocked (server/blocks/block_entities.cpp: chest_blocked)
-            const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+            const world::BlockEntityRef* ref = block_entity_at(pos);
             if (!ref || (ref->data & kOpaqueBlockEntity)) return 0;
             const ItemStack* halves[2] = {chests_[ref->data].items, nullptr};
             u32 count = 1;
@@ -299,6 +299,7 @@ i32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
             BlockPos other;
             if (chest_other_half(state, pos, other)) {
                 const world::BlockEntityRef* second = world_.block_entity(other.x, other.y, other.z);
+                if (UNLIKELY(!second) && make_missing(other)) return analog_output_signal(state, pos, direction);
                 if (!second || (second->data & kOpaqueBlockEntity) || chest_blocked(other)) return 0;
                 if (has_loot_table(second->data) && !unpack_loot(second->data)) return 0;
                 // (DoubleBlockCombiner: the first is the one whose `type` is right - the left half as one looks at it.)

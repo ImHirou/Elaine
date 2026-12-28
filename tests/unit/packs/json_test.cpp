@@ -100,3 +100,27 @@ TEST(PackJson, AComponentsFieldsStandAsItsCodecWritesThem) {
               "{\"text\":\"b\","
               "\"italic\":false},\"action\":\"show_text\"},\"font\":\"a:b\"}");
 }
+
+// What any other codec has written - WorldGenSettings, of a world that is taken over: what is a flag has to be one, a number is
+// the number it was, and all of it stands where it stood.
+TEST(PackJson, ATagOfACodecGoesBackAsItStands) {
+    base::ByteBuf tag;
+    nbt::SnbtError why;
+    u32 at = 0;
+    nbt::Doc doc;
+    ASSERT_TRUE(
+        nbt::read_snbt("{type:'a:b',lakes:0b,text:1b,layers:[{height:4064s,block:c},{height:1}],seed:-5000000000L,"
+                       "offset:0.1f,points:[[-1.0d,0.5f],[2,3]],mixed:[1,{a:2}],none:[]}",
+                       at, tag, why));
+    ASSERT_EQ(doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    const std::string json = json_of(doc.root());
+    EXPECT_EQ(json,
+              "{\"type\":\"a:b\",\"lakes\":false,\"text\":true,\"layers\":[{\"height\":4064,\"block\":\"c\"},{\"height\":1}],"
+              "\"seed\":-5000000000,\"offset\":0.10000000149011612,\"points\":[[-1.0,0.5],[2,3]],\"mixed\":[1,{\"a\":2}],"
+              "\"none\":[]}");
+    Json read;
+    std::string said;
+    ASSERT_TRUE(read.parse("{ \"a\" : [ 1, 2.50, null ],\n\"b\": \"\\u00e9\" }", said)) << said;
+    EXPECT_EQ(minified(read.root()), "{\"a\":[1,2.5,null],\"b\":\"\u00e9\"}");
+    EXPECT_EQ(minified(member(read.root(), "c")), "null");
+}

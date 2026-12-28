@@ -501,7 +501,8 @@ void Game::spawn_pending_chunks() {
 // (WorldgenRandom.setDecorationSeed), and so they are vanilla's own - the same herd on the same hill - as far
 // as every type the biome lists has its rules entered: one whose rules are not is drawn as if it found no
 // place. What a mob is made as (its colour, its young) is the level's random, as in vanilla.
-// (A flat world has none: FlatLevelSource.spawnOriginalMobs is empty, and its chunks are not marked.)
+// (A world of layers has none, nor one of every state: their spawnOriginalMobs is empty. A chunk of layers alone is not marked;
+// of one on which something grows the preset says it, below.)
 void Game::spawn_generation_mobs(world::Chunk& c) {
     if (!spawn_mobs_) return;
     // (NoiseGeneratorSettings.disableMobGeneration: the end's chunks are made with nobody in them.)

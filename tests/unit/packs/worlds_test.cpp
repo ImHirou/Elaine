@@ -361,15 +361,17 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
     EXPECT_GE(villages, 1u);
 
     // One that is asked for where nothing is (`/place`): of layers it stands on the bottom of the world, and among all states at
-    // nought, wherever that world begins (DebugLevelSource.getBaseHeight).
-    for (const u32 d : {6u, 7u}) {
-        const auto gen = server::generator_of(kDimensions[d], 7, {});
+    // nought, wherever that world begins (DebugLevelSource.getBaseHeight). (The same village, by the same seed.)
+    i32 lowest[2];
+    for (u32 i = 0; i < 2; ++i) {
+        const auto gen = server::generator_of(kDimensions[6 + i], 7, {});
         worldgen::OwnStart out;
         ASSERT_TRUE(
             worldgen::start_anywhere({gen->world(), gen->ground(), static_cast<u16>(biome::kPlains)}, village, 0, 0, out));
-        const i32 bottom = d == 6 ? 0 : -64;
-        EXPECT_TRUE(out.box.y0 >= bottom - 10 && out.box.y0 <= bottom) << d << ": " << out.box.y0;
+        lowest[i] = out.box.y0;
     }
+    EXPECT_EQ(lowest[0], lowest[1] + 64);
+    EXPECT_TRUE(lowest[1] < -64 && lowest[1] > -64 - 20) << lowest[1];
 }
 
 // Layers may lie in a world of any height there is (DimensionType: 16 to 4064): what grows and stands on them does it wherever
@@ -769,7 +771,7 @@ TEST_F(PackWorlds, AFlatWorldIsOfWhatTheSettingsSay) {
         EXPECT_TRUE(world.is_flat());
     }
     for (const char* wrong :
-         {R"({"biome":"desert"})", R"({"layers":{"block":"stone","height":9}})", R"({"layers":[],"lakes":1})"}) {
+         {R"({"biome":"desert"})", R"({"layers":{"block":"stone","height":9}})", R"({"layers":"stone","biome":"desert"})"}) {
         again();
         s.generator_settings = wrong;
         WorldInfo world;
@@ -821,6 +823,9 @@ TEST_F(PackWorlds, WhatIsRightOfTheSettingsIsTaken) {
                     R"("biome":"x:none","structure_overrides":["minecraft:villages","x:none"]})"),
               stem(R"("layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:sand","height":2}],)"
                    R"("lakes":true,"features":true,"biome":"minecraft:plains")"));
+    EXPECT_EQ(
+        keeps(R"({"layers":[{"block":"stone","height":1}],"biome":"plains","lakes":1,"features":"yes"})"),
+        stem(R"("layers":[{"block":"minecraft:stone","height":1}],"lakes":false,"features":false,"biome":"minecraft:plains")"));
     EXPECT_EQ(keeps(R"({"layers":[{"block":"stone","height":4000},{"block":"dirt","height":100},{"block":"sand","height":3}],)"
                     R"("biome":"plains","structure_overrides":"villages"})"),
               stem(R"("structure_overrides":"villages",)"

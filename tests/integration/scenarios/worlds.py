@@ -470,7 +470,7 @@ def worlds_a_new_world_is_of_the_preset_that_is_named():
         a.close()
 
 
-@test()
+@test(heavy=True)
 def worlds_what_a_world_is_made_of_is_settled_as_it_is_made():
     """What generator-settings says is read though a pack's dimension/overworld.json is ahead of it: what is wrong in it is said while the world is made, and
     is no reason not to start on the day the pack goes. A pack that says `flat` anew with the ground of the normal one makes a world of that. And a
@@ -528,9 +528,16 @@ def worlds_a_layer_of_chests_is_one_of_chests():
         close_window(a)
         settle(a)
         assert "stone" in str(said_one(a, "item replace block 3 -61 3 container.4 with stone 5"))
+        # Two of them that become a pair are looked into together, from whichever nobody has asked for.
+        run_command(a, "setblock 1 -61 3 chest[type=left]")
+        click(a, (1, -61, 3), 1, seq=2)
+        collect(a)
+        assert a.window and a.window["type"] == "kGeneric9x6", a.window
+        close_window(a)
+        settle(a)
         # One that nobody has asked for yet: by a line of each kind.
         assert "chest" in str(said_one(a, "data get block 5 -61 5 id"))
-        assert said_one(a, "execute if block 6 -61 6 chest{Items:[]} run list")["translate"] == "commands.list.players"
+        assert said_one(a, "execute if block 6 -61 6 chest{x:6} run list")["translate"] == "commands.list.players"
         assert "dirt" in str(said_one(a, "item replace block 7 -61 7 container.0 with dirt"))
         assert said_one(a, "data get block 8 -64 8") == failure(tr("commands.data.block.invalid"))
         # A hopper over a barrel of the ground, in the place of a dispenser.

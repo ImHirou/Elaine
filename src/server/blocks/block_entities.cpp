@@ -843,8 +843,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 const BlockState os = world_.block(other.x, other.y, other.z);
                 if (world::block_of(os) == world::block_of(state)) {  // combineWithNeigbour: the same block
                     const ChestState o = chest_state(os);
-                    const world::BlockEntityRef* obe = world_.block_entity(other.x, other.y, other.z);
                     if (o.type != kSingle && o.type != c.type && o.facing == c.facing) {
+                        const world::BlockEntityRef* obe = block_entity_at(other);  // (`be` is not asked again)
                         // (A half that is kept as the tag it came with keeps the pair shut.)
                         if (chest_blocked(other) || (obe && (obe->data & kOpaqueBlockEntity))) return Used::kSuccess;
                         // The right half is the first 27 slots (DoubleBlockCombiner.BlockType.FIRST).

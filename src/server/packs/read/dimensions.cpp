@@ -64,8 +64,19 @@ void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSet
             if (!around.good()) LOG_ERROR("generator-settings: layers: %s: the world is made without that one", wrong.c_str());
         }
     }
-    const bool lakes = in.flag_always("lakes", false);
-    out.features = in.flag_always("features", false);
+    // (A field that need not be there has "it is not" for its partial result: OptionalFieldCodec.)
+    const auto flag = [&](std::string_view key) {
+        if (LIKELY(!settings)) return in.flag_always(key, false);
+        std::string wrong;
+        Record alone(r, in.itself().json, in.itself().tag, wrong);
+        const bool is = alone.flag_always(key, false);
+        if (alone.good()) return is;
+        LOG_ERROR("generator-settings: %.*s: %s: it is as if that were not said", static_cast<int>(key.size()), key.data(),
+                  wrong.c_str());
+        return false;
+    };
+    const bool lakes = flag("lakes");
+    out.features = flag("features");
     // "RegistryOps.retrieveElement": of these three each has to be there, whether it is used or not.
     if (in.good() && !reg::worldgen_biome::has(reg::worldgen_biome::kPlains))
         return void(in.no("Can't access registry element: minecraft:plains"));

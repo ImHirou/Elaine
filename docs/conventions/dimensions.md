@@ -8,7 +8,7 @@ the end's, an end gateway). **A command reaches into every dimension** (step 7):
 and `execute in` makes any of them its level. A
 player is in the dimension its file says, a newcomer in the one the world's spawn is in, and the nether and the end
 have the terrain of their own generators (`generate-nether-and-end`; a world from before that, or an import, keeps
-what it had, over nothing). This file is what the three are built to. Build it in the order of "The order to build it in", and
+what it had, over nothing - but for one of layers, which an import goes on with: `data-packs.md`, "Dimensions"). This file is what the three are built to. Build it in the order of "The order to build it in", and
 keep the file true as the work changes it - the names of things that do not exist yet (a `Traveller` that is an
 entity, `Pull`...) are proposals, the rules are not. What is built is marked **(built)** where it is described, with
 the file it is in; what was built otherwise than first written here says so, and why.
