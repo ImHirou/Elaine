@@ -44,7 +44,7 @@ without random ticks (`gamerule minecraft:random_tick_speed 0`, which both serve
 
 **Who asks for a block entity as vanilla's `getBlockEntity` does asks `Game::block_entity_at`**, which makes one where a block that has
 one stands without (`EntityCreationType.IMMEDIATE`): the layers of a flat world are laid so, and a chunk of a vanilla world may come so.
-It is for who opens, puts in or takes out: a player's click, a line, a hopper, a dropper, a crafter (`container_at(.., make)`), what
+It is for who opens, puts in or takes out: a player's click, a line, a hopper, a dropper, a crafter (`container_at`), what
 falls into a bowl, a bee that goes in, a bell that is struck, a command block that a signal comes to. **Who only looks makes nothing** and
 asks `world_.block_entity`: to a comparator, a bee that looks for a home, a text in a book or on a sign that names a block, one that is
 missing holds nothing (`kNoStacks`, `hive_seen`). For **what is made may move every Chest, Furnace, Gadget and `BlockEntityRef`** (they lie

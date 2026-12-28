@@ -74,13 +74,13 @@ u32 Game::container_size(u32 kind) {
 // HopperBlockEntity.getBlockContainer: the container the block at `pos` is - a chest (both halves of a pair,
 // the right one first: ChestBlock.getContainer(.., true)), a barrel, a hopper, a dropper, a dispenser, a furnace.
 // Looking into one fills it, if it names a loot table (RandomizableContainerBlockEntity.unpackLootTable).
-bool Game::container_at(BlockPos pos, ContainerView& out, bool make) {
+bool Game::container_at(BlockPos pos, ContainerView& out) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (!(st::kFlags[state] & st::kBlockEntity)) return false;
     const BlockInfo& info = world::block_info_of(state);
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     // (What is made may move all that `out` points to: it is looked for anew.)
-    if (UNLIKELY(!ref)) return make && make_missing(pos) && container_at(pos, out, make);
+    if (UNLIKELY(!ref)) return make_missing(pos) && container_at(pos, out);
     if (ref->data & kOpaqueBlockEntity) return false;
     out = {};
     out.kind = info.kind;
@@ -104,7 +104,7 @@ bool Game::container_at(BlockPos pos, ContainerView& out, bool make) {
     BlockPos other;
     if (info.kind == block_kind::kChest && chest_pair(state, pos, other)) {
         const world::BlockEntityRef* second = world_.block_entity(other.x, other.y, other.z);
-        if (UNLIKELY(!second) && make && make_missing(other)) return container_at(pos, out, make);
+        if (UNLIKELY(!second) && make_missing(other)) return container_at(pos, out);
         if (!second || (second->data & kOpaqueBlockEntity)) return true;
         const u32 its = second->data;
         if (has_loot_table(its) && !unpack_loot(its)) return true;
@@ -153,19 +153,19 @@ bool Game::entity_container_at(double x, double y, double z, ContainerView& out)
 }
 
 // HopperBlockEntity.getContainerAt: what the block at `pos` is, or else an entity about (x, y, z).
-bool Game::any_container_at(BlockPos pos, double x, double y, double z, ContainerView& out, bool make) {
-    if (container_at(pos, out, make)) return true;
+bool Game::any_container_at(BlockPos pos, double x, double y, double z, ContainerView& out) {
+    if (container_at(pos, out)) return true;
     // (A block that is a Container whose loot cannot be rolled here gives nothing, and hides who stands in it.)
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     const u32 kind = world::block_info_of(state).kind;
     if (UNLIKELY(kind == block_kind::kComposter)) return view_composter(pos, state, out);
     const bool block = kind == block_kind::kFurnace || (chest_kind(kind) && kind != block_kind::kEnderChest &&
                                                         kind != block_kind::kCampfire && kind != block_kind::kLectern);
-    if (UNLIKELY(block)) out.hides = true;
-    return !block && entity_container_at(x, y, z, out);
+    if (UNLIKELY(block)) return out.hides = true, false;
+    return entity_container_at(x, y, z, out);
 }
-bool Game::any_container_at(BlockPos pos, ContainerView& out, bool make) {
-    return any_container_at(pos, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, out, make);
+bool Game::any_container_at(BlockPos pos, ContainerView& out) {
+    return any_container_at(pos, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, out);
 }
 
 // Container.setChanged: its chunk is to be saved, and what reads it looks again.
@@ -343,7 +343,7 @@ void Game::add_item_to_container(u32 from_hopper, ContainerView& c, ItemStack& s
 // HopperBlockEntity.ejectItems: one item of its first stack that the container it points at takes.
 bool Game::hopper_eject(u32 id, BlockPos pos, u32 facing) {
     ContainerView to;
-    if (!any_container_at(step(pos, facing), to, true)) return false;
+    if (!any_container_at(step(pos, facing), to)) return false;
     const u32 face = world::opposite(facing);
     // isFullContainer: every slot of that face is a full stack
     bool full = true;
@@ -396,8 +396,9 @@ bool Game::hopper_eject(u32 id, BlockPos pos, u32 facing) {
     return meal.empty();
 }
 
-// Who sucks, as a container.
-bool Game::sucker_view(const Sucker& by, ContainerView& out) {
+// Who sucks, as a container. (By itself: it is asked once there is something to take, and in the midst of the loop over the places
+// it costs whoever waits twenty instructions of 990.)
+[[gnu::noinline]] bool Game::sucker_view(const Sucker& by, ContainerView& out) {
     if (by.cart == kNone) return container_at(by.pos, out);
     Hold* const hold = holds_.find(by.cart);
     if (!hold) return false;
@@ -413,7 +414,7 @@ bool Game::sucker_view(const Sucker& by, ContainerView& out) {
 bool Game::hopper_suck(const Sucker& by) {
     const BlockPos above{floor_int(by.x), floor_int(by.y + 1.0), floor_int(by.z)};
     ContainerView from;
-    if (any_container_at(above, by.x, by.y + 1.0, by.z, from, true)) {
+    if (any_container_at(above, by.x, by.y + 1.0, by.z, from)) {
         // (Itself as a container only once there is something to take: an empty one over it is the usual case,
         // and what a hopper that waits costs every tick.)
         ContainerView self;

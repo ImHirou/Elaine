@@ -534,6 +534,10 @@ def worlds_a_layer_of_chests_is_one_of_chests():
         close_window(a)
         settle(a)
         assert "stone" in str(said_one(a, "item replace block 3 -61 3 container.4 with stone 5"))
+        # A line that sets the block that is there already, with a tag (BlockInput.place): as it was, and turned.
+        for x, how in ((5, ""), (6, "[facing=east]")):
+            assert said_one(a, f'setblock {x} -61 1 chest{how}{{Items:[{{Slot:2b,id:"minecraft:apple",count:7}}]}}')["translate"] == "commands.setblock.success", how
+            assert _worlds_holds(a, (x, -61, 1), "2 apple*7"), how
         # Two of them that become a pair are looked into together, from whichever nobody has asked for.
         run_command(a, "setblock 1 -61 3 chest[type=left]")
         click(a, (1, -61, 3), 1, seq=2)
@@ -811,7 +815,7 @@ def worlds_a_vanilla_world_of_a_preset_is_taken_over():
         for start in ("taken over", "its own"):
             a, joined = _worlds_join(w)
             assert joined["login"]["dimensions"] == has and joined["login"]["is_flat"], (start, joined["login"])
-            assert said_one(a, 'execute if predicate {condition:"minecraft:weather_check",raining:true,thundering:false}') == tr(
+            assert said_one(a, 'execute if predicate {type:"minecraft:weather_check",raining:true,thundering:false}') == tr(
                 "commands.execute.conditional.pass"), start
             assert 7000 <= float(said_one(a, "stopwatch query x:w")["with"][-1]) < 7600, start
             # (Xoroshiro128PlusPlus.nextLong; nextInt(bound): the low 32 bits of it by the bound, and of that the high ones.)

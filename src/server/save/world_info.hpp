@@ -126,6 +126,7 @@ struct WorldKept {
     packs::Config packs;                       // DataPackConfig: which data packs are on
     packs::KeptNumbers numbers;                // ...and which number each entry has that they ever added to a registry
     std::string generation;                    // ...and what they said of world generation (packs/fingerprint.hpp)
+    bool other_generation = false;             // (that word is of kWorldFormatThird, which counted the world's own in: it says nothing)
     std::vector<ScheduledFunction> scheduled;  // TimerQueue: what `/schedule` has put off
     // The dimensions that the world was made with, where one of them is another than this server says in its own words
     // (WorldInfo::flat, noise, nether_and_end): WorldGenSettings' `dimensions`, each by its name as LevelStem.CODEC has it, in

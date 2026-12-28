@@ -149,6 +149,7 @@ bool of_world_json(const std::string& path, std::string_view bytes, Config& out,
         return false;
     }
     world.generation = text_of(member(json.root(), "generation"));
+    world.other_generation = format == kWorldFormatThird;
     if ((dimensions || format == kWorldFormatWithDimensions || format == kWorldFormatThird) &&
         !made_with_of(dimensions, format == kWorldFormatThird, world)) {
         why = path + ": what it says of the dimensions the world was made with is not what this server writes (\"dimensions\": " +
@@ -547,7 +548,7 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
         world.once.numbered = kept != world.kept.numbers;
         world.kept.numbers = std::move(kept);
         world.once.generation_is_new = world.once.generation != world.kept.generation;
-        if (o.was_there && world.once.generation_is_new)
+        if (o.was_there && world.once.generation_is_new && !std::exchange(world.kept.other_generation, false))
             LOG_WARN(
                 "The data packs do not say of world generation what they said when this world last ran: chunks that are made "
                 "from now "
