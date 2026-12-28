@@ -62,7 +62,7 @@ def cave(way: str = "down") -> dict:
 
 
 AIR = {"type": "matching_block_tag", "tag": "air"}
-WATER = {"type": "matching_fluids", "fluids": ["water", "flowing_water"]}
+WATER = {"type": "matching_fluids", "fluids": "water"}
 TRUE = {"type": "true"}
 NOISE = {"base_octave": -2, "base_amplitude": 1.5, "octave_count": 3, "amplitude_modifiers": [1.0, 0.0, 0.7], "normalize": False}
 STONES = ["stone", "deepslate", "granite", "diorite", "andesite", "tuff", "dirt", "gravel"]
@@ -228,7 +228,7 @@ PLACED = {
     "ore_copper": ({"type": "projected_random_patchy_square", "block": {"type": "random_block", "blocks": "#wool"}, "project_through": AIR, "size": uniform(2, 6), "max_projection_height": 6}, below(6, -55, 60, cave(), at(0, 1, 0))),
     "underwater_magma": ({"type": "template", "templates": [{"data": {"id": "desert_well/well", "rotations": ["clockwise_90", "180"]}, "weight": 2}, {"data": {"id": "desert_well/well"}, "weight": 1}]},
                          [{"type": "rarity_filter", "chance": 12}, *ground(1, "OCEAN_FLOOR"), at(-2, -1, -2)]),
-    "spring_lava": ({"type": "spring_feature", "state": state("flowing_water", falling=True, level=8), "requires_block_below": False, "rock_count": 3, "hole_count": 2, "valid_blocks": STONES},
+    "spring_lava": ({"type": "spring_feature", "state": state("water", source=False, level=8), "requires_block_below": False, "rock_count": 3, "hole_count": 2, "valid_blocks": STONES},
                     below(40, -50, 80)),
     "spring_water": ({"type": "iceberg", "state": state("light_blue_stained_glass")}, [{"type": "rarity_filter", "chance": 40}, {"type": "in_square"}, {"type": "biome"}]),
     "glow_lichen": ({"type": "weighted_random_selector", "features": [

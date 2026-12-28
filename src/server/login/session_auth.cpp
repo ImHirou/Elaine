@@ -41,7 +41,7 @@ bool parse_profile_json(const std::string& body, AuthResult& out) {
 struct SessionAuth::Pool {
     struct Job {
         u64 number;
-        std::string username, hash;  // (no hash: who has that name)
+        std::string username, server_id;  // (none: who has that name)
         std::function<void(AuthResult&&)> done;
         bool by_id = false;  // `username` is a UUID's thirty-two digits: whose that is
     };
@@ -85,8 +85,8 @@ u64 SessionAuth::Pool::push(Job job) {
     return number;
 }
 
-u64 SessionAuth::verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done) {
-    return pool_->push({0, std::move(username), std::move(server_hash), std::move(done)});
+u64 SessionAuth::verify(std::string username, std::string server_id, std::function<void(AuthResult&&)> done) {
+    return pool_->push({0, std::move(username), std::move(server_id), std::move(done)});
 }
 
 u64 SessionAuth::find_profile(std::string username, std::function<void(AuthResult&&)> done) {
@@ -117,12 +117,13 @@ void SessionAuth::Pool::worker() {
         }
         AuthResult res;
         std::string body;
-        const bool lookup = job.hash.empty();
+        const bool lookup = job.server_id.empty();
         const std::string name = http::escape(client, job.username);
         // (Where Mojang's directory of services has it: discovery.minecraftservices.com, session/getProfileById.)
         const std::string url = job.by_id ? base_url + "/session/minecraft/profile/" + name + "?unsigned=false"
-                                : lookup  ? base_url + "/users/profiles/minecraft/" + name
-                                          : base_url + "/session/minecraft/hasJoined?username=" + name + "&serverId=" + job.hash;
+                                : lookup
+                                    ? base_url + "/users/profiles/minecraft/" + name
+                                    : base_url + "/session/minecraft/hasJoined?username=" + name + "&serverId=" + job.server_id;
         int status = 0;
         std::string why;
         if (!http::get(client, url, body, status, why, stop)) {

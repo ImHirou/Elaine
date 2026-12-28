@@ -331,8 +331,8 @@ void Game::tick_fishing_hook(u32 slot, u32 row) {
                 bool rains() const { return game.raining_at(over); }
                 bool sees_sky() const { return game.sees_sky(over); }
                 bool is_water(double x, double y, double z) const {
-                    return world::block_of(game.world_.block(floor_int(x), floor_int(y), floor_int(z))) ==
-                           world::block_of(static_cast<BlockState>(gen::block::kWater));
+                    return world::fluid_type(world::fluid_of(game.world_.block(floor_int(x), floor_int(y), floor_int(z)))) ==
+                           world::fluid::kWater;
                 }
                 void bubble(double x, double y, double z, i32 count, double xd, double yd, double zd, double speed) {
                     game.send_particles(gen::particle::kBubble, x, y, z, count, xd, yd, zd, speed);

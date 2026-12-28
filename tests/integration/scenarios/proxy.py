@@ -159,7 +159,7 @@ def proxy_velocity_refuses_who_is_not_its_proxys(srv: Server):
     # While the question is open nothing else goes on, and once it is answered no other answer is taken.
     illegal = lambda what: tr("disconnect.genericReason", "Internal Exception: java.lang.IllegalStateException: " + what)   # noqa: E731
     hello = mc.mc_str("Whoever") + bytes(16)
-    for name, body, told in (("hello", hello, illegal("Unexpected hello packet")), ("key", varint(0) * 2, illegal("Unexpected key packet")),
+    for name, body, told in (("hello", hello, illegal("Unexpected hello packet")), ("key", mc.key_body(mc.X25519_HEAD + b"\x09" + bytes(31), bytes(32)), illegal("Unexpected key packet")),
                              ("login_acknowledged", b"", illegal("Unexpected login acknowledgement packet"))):
         c = srv.client()
         c.handshake(2)

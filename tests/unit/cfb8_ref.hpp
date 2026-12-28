@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// OpenSSL's AES-128-CFB8 with key == iv: what crypto::Cfb8 is held to, and the other end of a connection that is enciphered.
+// OpenSSL's AES-128-CFB8: what crypto::Cfb8 is held to, and the other end of a connection that is enciphered.
 #pragma once
 
 #include <gtest/gtest.h>
@@ -10,10 +10,13 @@
 #include <vector>
 
 #include "base/types.hpp"
+#include "crypto/cfb8.hpp"
 
 struct Cfb8Ref {
     EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-    Cfb8Ref(const u8 key[16], bool encrypt) { EVP_CipherInit_ex(ctx, EVP_aes_128_cfb8(), nullptr, key, key, encrypt ? 1 : 0); }
+    Cfb8Ref(const crypto::StreamKey& with, bool encrypt) {
+        EVP_CipherInit_ex(ctx, EVP_aes_128_cfb8(), nullptr, with.key.data(), with.iv.data(), encrypt ? 1 : 0);
+    }
     Cfb8Ref(const Cfb8Ref&) = delete;
     Cfb8Ref& operator=(const Cfb8Ref&) = delete;
     ~Cfb8Ref() { EVP_CIPHER_CTX_free(ctx); }

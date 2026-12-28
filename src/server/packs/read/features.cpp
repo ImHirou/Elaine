@@ -136,29 +136,25 @@ u16 FeatureRows::Features::block_of(std::string_view key) {
     return static_cast<u16>(world::block_info(world::block_of(rows.state(in, key))).default_state);
 }
 
-// FluidState.CODEC: {id, properties: {falling, level}}, each property as the fluid's first state has it where it is not said (or
-// is none that there is: they are lenient).
+// FluidState.CODEC: {id, properties: {source, level}}, each property as the fluid's default state has it - a source, of level 8 -
+// where it is not said (or is none that there is: they are lenient; `falling`, which a fluid had before 26.4, is nothing).
 u32 FeatureRows::Features::fluid_state(std::string_view key) {
+    namespace fluids = proto::gen::fluid;
     u32 out = 0;
     in.within(key, [&](Record& its) {
         const u32 fluid = its.entry("id", "fluid");
-        if (!its.good()) return;
-        u32 first = 0;
-        while (first < proto::gen::fluid::kStateCount && world::fluid_type(static_cast<world::FluidState>(first)) != fluid)
-            ++first;
-        bool falling = world::fluid_falling(static_cast<world::FluidState>(first));
-        u32 level = world::fluid_amount(static_cast<world::FluidState>(first));
+        if (!its.good() || fluids::kFamily[fluid] == fluids::kNoFamily) return;
+        bool source = true;
+        u32 level = 8;
         if (const Record::Both said = its.look("properties"); said.tag.type == nbt::kCompound) {
-            const nbt::Tag f = said.tag.get("falling"), l = said.tag.get("level");
-            if (f.type == nbt::kString && (f.str() == "true" || f.str() == "false")) falling = f.str() == "true";
+            const nbt::Tag s = said.tag.get("source"), l = said.tag.get("level");
+            if (s.type == nbt::kString && (s.str() == "true" || s.str() == "false")) source = s.str() == "true";
             if (l.type == nbt::kString && l.str().size() == 1 && l.str()[0] >= '1' && l.str()[0] <= '8')
                 level = static_cast<u32>(l.str()[0] - '0');
         }
-        out = first;
-        for (u32 f = first; f < proto::gen::fluid::kStateCount && world::fluid_type(static_cast<world::FluidState>(f)) == fluid;
-             ++f) {
+        for (u32 f = 1; f < fluids::kStateCount; ++f) {
             const auto state = static_cast<world::FluidState>(f);
-            if (world::fluid_falling(state) == falling && (world::fluid_source(state) || world::fluid_amount(state) == level))
+            if (world::fluid_type(state) == fluid && world::fluid_source(state) == source && world::fluid_amount(state) == level)
                 out = f;
         }
     });

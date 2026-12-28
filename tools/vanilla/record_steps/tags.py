@@ -238,7 +238,7 @@ def asked(p) -> list:
     write("asked", {"minecraft:item/cow_food": ["x:none"], "minecraft:block/fences": ["x:none"], "minecraft:entity_type/undead": ["x:none"],
                     "minecraft:item/enchantable/sharp_weapon": ["x:none"], "minecraft:enchantment/exclusive_set/damage": ["x:none"], "minecraft:block/snow": ["x:none"],
                     "minecraft:block/anvil": ["x:none"], "minecraft:block/rails": ["x:none"],
-                    "minecraft:fluid/water": ["x:none"], "minecraft:fluid/lava": {"values": ["water", "flowing_water"], "replace": True}})
+                    "minecraft:fluid/water": ["x:none"], "minecraft:fluid/lava": {"values": ["water"], "replace": True}})
     anew(p, "asked")
     all_of("with tags that are gone")
     packs.off(p, "asked")

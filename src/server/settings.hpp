@@ -16,12 +16,16 @@ struct Settings {
     std::string bind_ip = "0.0.0.0";  // server-ip
     u16 port = 25565;                 // server-port
     std::string motd = "A Minecraft Server";
+    std::string status_contact_details;  // status-contact-details: whom to ask about this server; in its status, unless empty
+    // allowed-connection-ids: who names none of these in its handshake is not let in (server/login/intent.hpp). Empty: everybody
+    std::string allowed_connection_ids;
     u32 max_players = 500;  // max-players
     // No setting: how many operators there are who may come into a full server (bypassesPlayerLimit, which only ops.json says),
     // and so how many seats there are beside those. Set once, before anybody reads the settings (src/main.cpp).
     u32 spare_seats = 0;
     u32 seats() const { return max_players + spare_seats; }
     bool online_mode = true;           // online-mode
+    i32 key_rotation_period = 60;      // key-rotation-period-seconds: how long logins are shown one key (crypto::ServerKeyPair)
     i32 compression_threshold = 256;   // network-compression-threshold (-1 = off)
     u32 view_distance = 10;            // view-distance
     u32 simulation_distance = 10;      // simulation-distance

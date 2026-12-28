@@ -36,8 +36,8 @@ namespace physics = proto::gen::physics;
 namespace {
 
 constexpr u32 kW = fluid::kWaterFamily;
-FluidState flowing(u32 amount, bool falling = false) { return fluid::kFlowingOf[kW][falling][amount]; }
-FluidState source(bool falling = false) { return fluid::kSourceOf[kW][falling]; }
+constexpr FluidState flowing(u32 amount) { return fluid::kFlowingOf[kW][amount]; }  // (8 falls)
+constexpr FluidState source() { return fluid::kSourceOf[kW]; }
 
 // ---- a VoxelShape as the tables hold it (physics::kShapes): coordinates per axis, a bit a cell
 struct Grid {
@@ -160,7 +160,7 @@ TEST(Fluids, AStateHoldsWhatTheJarSays) {
     for (u32 level = 1; level < 8; ++level) {
         f = fluid_of(static_cast<BlockState>(water + level));
         EXPECT_EQ(f, flowing(8 - level));
-        EXPECT_EQ(fluid_type(f), fluid::kFlowingWater);
+        EXPECT_EQ(fluid_type(f), fluid::kWater);
         EXPECT_EQ(fluid_family(f), fluid::kWaterFamily);
         EXPECT_FALSE(fluid_source(f));
         EXPECT_FALSE(fluid_falling(f));
@@ -170,7 +170,7 @@ TEST(Fluids, AStateHoldsWhatTheJarSays) {
     EXPECT_EQ(fluid_own_height(flowing(1)), 0.11111111f);
     for (u32 level = 8; level < 16; ++level) {
         f = fluid_of(static_cast<BlockState>(water + level));
-        EXPECT_EQ(f, flowing(8, true));
+        EXPECT_EQ(f, flowing(8));
         EXPECT_TRUE(fluid_falling(f));
         EXPECT_EQ(fluid_amount(f), 8u);
         EXPECT_EQ(fluid_block(f), water + 8);
@@ -178,7 +178,8 @@ TEST(Fluids, AStateHoldsWhatTheJarSays) {
     const BlockState lava = state_of("minecraft:lava");
     EXPECT_EQ(fluid_type(fluid_of(lava)), fluid::kLava);
     EXPECT_EQ(fluid_family(fluid_of(lava)), fluid::kLavaFamily);
-    EXPECT_EQ(fluid_type(fluid_of(static_cast<BlockState>(lava + 2))), fluid::kFlowingLava);
+    EXPECT_EQ(fluid_type(fluid_of(static_cast<BlockState>(lava + 2))), fluid::kLava);
+    EXPECT_FALSE(fluid_source(fluid_of(static_cast<BlockState>(lava + 2))));
     EXPECT_EQ(fluid_block(fluid_of(static_cast<BlockState>(lava + 2))), lava + 2);
     // Nothing: the empty fluid, of no family, whose block is air.
     EXPECT_EQ(fluid_of(kAir), 0);
@@ -193,15 +194,38 @@ TEST(Fluids, AStateHoldsWhatTheJarSays) {
     EXPECT_EQ(st::fluid_legacy_of(wet), water);
     EXPECT_EQ(st::fluid_legacy_of(dry), kAir);
     EXPECT_EQ(st::fluid_legacy_of(static_cast<BlockState>(water + 12)), water + 8);
-    // WaterloggedTransparentBlock.getFluidState is getSource(true): a source that "falls".
     const BlockState grate = state_of("minecraft:copper_grate[waterlogged=true]");
-    EXPECT_EQ(fluid_of(grate), source(true));
+    EXPECT_EQ(fluid_of(grate), source());
     EXPECT_EQ(st::fluid_legacy_of(grate), water);
-    // FluidState.is(FluidTags.WATER) and is(Fluids.WATER)
+    // FluidState.is(FluidTags.WATER) and isSourceOfType(Fluids.WATER)
     for (const BlockState s : {water, wet, grate}) EXPECT_TRUE(holds_water(s) && holds_water_source(s)) << s;
     EXPECT_TRUE(holds_water(static_cast<BlockState>(water + 3)));
     EXPECT_FALSE(holds_water_source(static_cast<BlockState>(water + 3)));
     for (const BlockState s : {dry, lava, kAir}) EXPECT_FALSE(holds_water(s) || holds_water_source(s)) << s;
+    // ...is(tag) and isSourceOfType(tag): what flows is of the tag, and is no source.
+    for (const BlockState s : {water, wet})
+        EXPECT_TRUE(fluid_is(s, tag::fluid::kWater) && fluid_source_is(s, tag::fluid::kWater));
+    EXPECT_TRUE(fluid_is(static_cast<BlockState>(water + 8), tag::fluid::kWater));
+    EXPECT_FALSE(fluid_source_is(static_cast<BlockState>(water + 8), tag::fluid::kWater));
+    EXPECT_FALSE(fluid_is(lava, tag::fluid::kWater) || fluid_source_is(lava, tag::fluid::kWater));
+
+    // Every FluidState: nothing, then of water and of lava two of each level, a source and one that flows. One that flows and is
+    // of level 8 falls, and no source does (FlowingFluid.isFalling); a source of whatever level is the fluid's own block.
+    ASSERT_EQ(fluid::kCount, 3u);
+    ASSERT_EQ(fluid::kStateCount, 33u);
+    EXPECT_EQ(source(), 15);
+    for (u32 state = 1; state < fluid::kStateCount; ++state) {
+        const auto of = static_cast<FluidState>(state);
+        const bool is_lava_one = state > 16, still = (state & 1) != 0;
+        const u32 amount = (state - 1) % 16 / 2 + 1;
+        EXPECT_EQ(fluid_type(of), is_lava_one ? fluid::kLava : fluid::kWater) << state;
+        EXPECT_EQ(fluid_source(of), still) << state;
+        EXPECT_EQ(fluid_amount(of), amount) << state;
+        EXPECT_EQ(fluid_falling(of), !still && amount == 8) << state;
+        EXPECT_EQ(fluid_block(of), (is_lava_one ? lava : water) + (still ? 0 : amount == 8 ? 8 : 8 - amount)) << state;
+        EXPECT_EQ(is_water(of), !is_lava_one) << state;
+        EXPECT_EQ(is_lava(of), is_lava_one) << state;
+    }
 
     // FlowingFluid.canHoldAnyFluid: a LiquidBlockContainer, or a block of #washed_away_by_fluids.
     const u32 hold_facts = st::kHoldsFluid | st::kFluidContainer | st::kTakesWater | st::kCreativeOnly;
@@ -223,13 +247,15 @@ TEST(Fluids, AStateHoldsWhatTheJarSays) {
     EXPECT_EQ(facts("minecraft:barrier"), holds | st::kCreativeOnly);
     EXPECT_EQ(facts("minecraft:sculk_sensor"), holds | st::kTakesWater);
     EXPECT_EQ(facts("minecraft:oak_trapdoor"), holds | st::kTakesWater);
-    EXPECT_TRUE(can_hold_specific(state_of("minecraft:oak_slab"), fluid::kWater));
-    EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab"), fluid::kFlowingWater));  // water that flows goes into no slab
-    EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab"), fluid::kLava));
-    EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab[type=double]"), fluid::kWater));
-    EXPECT_FALSE(can_hold_specific(state_of("minecraft:barrier"), fluid::kWater));
-    EXPECT_TRUE(can_hold_specific(state_of("minecraft:sculk_sensor"), fluid::kWater));
-    EXPECT_TRUE(can_hold_specific(state_of("minecraft:torch"), fluid::kFlowingLava));  // (what holds none takes any)
+    EXPECT_TRUE(can_hold_specific(state_of("minecraft:oak_slab"), source()));
+    EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab"), flowing(8)));  // water that flows goes into no slab
+    EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab"), fluid_of(lava)));
+    EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab"), 0));
+    EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab[type=double]"), source()));
+    EXPECT_FALSE(can_hold_specific(state_of("minecraft:barrier"), source()));
+    EXPECT_TRUE(can_hold_specific(state_of("minecraft:sculk_sensor"), source()));
+    EXPECT_TRUE(can_hold_specific(state_of("minecraft:torch"),
+                                  fluid_of(static_cast<BlockState>(lava + 2))));  // (what holds none takes any)
     // BlockInfo::wet_stride: a wet state plus it is the same block dry.
     for (const char* name :
          {"minecraft:oak_slab", "minecraft:oak_fence", "minecraft:chest", "minecraft:oak_sign", "minecraft:barrier",
@@ -373,11 +399,11 @@ TEST(Fluids, ACellBecomesWhatStandsAroundIt) {
     EXPECT_EQ(new_liquid(d, r, 1, kY, 0, air), flowing(7));
     // Under the fluid: a falling column, whatever is beside it.
     land.put(5, kY + 1, 5, "minecraft:water[level=3]");
-    EXPECT_EQ(new_liquid(d, r, 5, kY, 5, air), flowing(8, true));
+    EXPECT_EQ(new_liquid(d, r, 5, kY, 5, air), flowing(8));
     land.put(5, kY + 1, 5, "minecraft:oak_slab[waterlogged=true]");  // the water of a bottom slab does not get out below
     EXPECT_EQ(new_liquid(d, r, 5, kY, 5, air), 0);
     land.put(5, kY + 1, 5, "minecraft:oak_slab[type=top,waterlogged=true]");  // ...that of a top slab does
-    EXPECT_EQ(new_liquid(d, r, 5, kY, 5, air), flowing(8, true));
+    EXPECT_EQ(new_liquid(d, r, 5, kY, 5, air), flowing(8));
     // Lava beside the cell is no water; a wall between the cell and the water is in the way.
     land.put(8, kY, 8, "minecraft:lava");
     EXPECT_EQ(new_liquid(d, r, 9, kY, 8, air), 0);
@@ -406,19 +432,20 @@ TEST(Fluids, ACellBecomesWhatStandsAroundIt) {
     EXPECT_FALSE(can_maybe_pass_through(r, water, kEast, state_of("minecraft:oak_door")));
     EXPECT_TRUE(can_maybe_pass_through(r, water, kEast, state_of("minecraft:lava")));  // (no source of water)
     // WaterFluid.canBeReplacedWith: only from above, and not by water; nothing in the way where nothing is.
-    EXPECT_TRUE(can_be_replaced_with(d, 0, 0, 0, 0, fluid::kFlowingWater, kEast));
-    EXPECT_FALSE(can_be_replaced_with(d, flowing(3), 0, 0, 0, fluid::kFlowingWater, kEast));
-    EXPECT_FALSE(can_be_replaced_with(d, flowing(3), 0, 0, 0, fluid::kFlowingWater, kDown));
-    EXPECT_TRUE(can_be_replaced_with(d, flowing(3), 0, 0, 0, fluid::kFlowingLava, kDown));
-    EXPECT_FALSE(can_be_replaced_with(d, flowing(3), 0, 0, 0, fluid::kFlowingLava, kEast));
+    constexpr FluidState kLavaFlow = fluid::kFlowingOf[fluid::kLavaFamily][6];
+    EXPECT_TRUE(can_be_replaced_with(d, 0, 0, 0, 0, flowing(7), kEast));
+    EXPECT_FALSE(can_be_replaced_with(d, flowing(3), 0, 0, 0, flowing(7), kEast));
+    EXPECT_FALSE(can_be_replaced_with(d, flowing(3), 0, 0, 0, flowing(8), kDown));
+    EXPECT_TRUE(can_be_replaced_with(d, flowing(3), 0, 0, 0, kLavaFlow, kDown));
+    EXPECT_FALSE(can_be_replaced_with(d, flowing(3), 0, 0, 0, kLavaFlow, kEast));
 }
 
 TEST(Fluids, LavaIsSlowerAndGivesWayToWater) {
     Land land;
     const Dimension& d = land.dim;
     const FluidRules r = lava_rules(false, false), fast = lava_rules(true, false), converting = lava_rules(false, true);
-    const auto lava = [](u32 amount, bool falling = false) { return fluid::kFlowingOf[fluid::kLavaFamily][falling][amount]; };
-    const FluidState lava_source = fluid::kSourceOf[fluid::kLavaFamily][0];
+    const auto lava = [](u32 amount) { return fluid::kFlowingOf[fluid::kLavaFamily][amount]; };
+    const FluidState lava_source = fluid::kSourceOf[fluid::kLavaFamily];
     EXPECT_EQ((std::tuple{r.tick_delay, r.drop_off, r.slope_distance}), (std::tuple{30, 2, 2}));
     EXPECT_EQ((std::tuple{fast.tick_delay, fast.drop_off, fast.slope_distance}), (std::tuple{10, 1, 4}));
     // Two levels a block: six beside a source, four beside that, two, and no further.
@@ -459,16 +486,16 @@ TEST(Fluids, LavaIsSlowerAndGivesWayToWater) {
     // LavaFluid.canBeReplacedWith: by water, from any side, if the lava stands at least 4/9 high
     // in its cell (LavaFluid.MIN_LEVEL_CUTOFF) - never by lava.
     for (const u32 dir : {kDown, kEast}) {
-        EXPECT_TRUE(can_be_replaced_with(d, lava_source, 5, kY, 5, fluid::kFlowingWater, dir));
-        EXPECT_TRUE(can_be_replaced_with(d, lava(4), 5, kY, 5, fluid::kWater, dir));
-        EXPECT_FALSE(can_be_replaced_with(d, lava(3), 5, kY, 5, fluid::kFlowingWater, dir));
-        EXPECT_FALSE(can_be_replaced_with(d, lava_source, 5, kY, 5, fluid::kFlowingLava, dir));
-        EXPECT_FALSE(can_be_replaced_with(d, lava_source, 5, kY, 5, fluid::kEmpty, dir));
+        EXPECT_TRUE(can_be_replaced_with(d, lava_source, 5, kY, 5, flowing(7), dir));
+        EXPECT_TRUE(can_be_replaced_with(d, lava(4), 5, kY, 5, source(), dir));
+        EXPECT_FALSE(can_be_replaced_with(d, lava(3), 5, kY, 5, flowing(7), dir));
+        EXPECT_FALSE(can_be_replaced_with(d, lava_source, 5, kY, 5, lava(6), dir));
+        EXPECT_FALSE(can_be_replaced_with(d, lava_source, 5, kY, 5, 0, dir));
     }
     land.put(5, kY + 1, 5, "minecraft:lava[level=6]");  // low, but under more lava: the whole cell
-    EXPECT_TRUE(can_be_replaced_with(d, lava(3), 5, kY, 5, fluid::kFlowingWater, kEast));
+    EXPECT_TRUE(can_be_replaced_with(d, lava(3), 5, kY, 5, flowing(7), kEast));
     // Water gives way to lava that comes from above, as to anything that is not water.
-    EXPECT_TRUE(can_be_replaced_with(d, source(), 0, 0, 0, fluid::kFlowingLava, kDown));
+    EXPECT_TRUE(can_be_replaced_with(d, source(), 0, 0, 0, lava(6), kDown));
 }
 
 TEST(Fluids, ItGoesToTheNearestWayDown) {
@@ -560,8 +587,7 @@ TEST(Fluids, TheSearchRemembersAndFindsTheSame) {
                 land.put(x, kY + 1, z, above[rng() % std::size(above)]);
             }
         }
-        for (const FluidRules& r :
-             {water_rules(true), water_rules(false), FluidRules{kW, fluid::kWater, fluid::kFlowingWater, true, 5, 2, 2}}) {
+        for (const FluidRules& r : {water_rules(true), water_rules(false), FluidRules{kW, true, 5, 2, 2}}) {
             for (i32 x = -3; x <= 3; ++x) {
                 for (i32 z = -3; z <= 3; ++z) {
                     const BlockState state = land.at(x, kY, z);

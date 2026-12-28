@@ -246,8 +246,6 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         p.aloft.floats = floats(pi, 0.0, stands, glides);
         return;
     }
-    // "if (isOnGround && !playerStandsOnSomething) forceSendPlayerSupportBlocks()"
-    if (UNLIKELY(on_ground && !stands)) send_support_blocks(pi, from);
     phys::Movement leg;
     // (isSleeping is done with, isSpectator has no physics, and isChangingDimension has yet to answer.)
     phys::Checked check;
@@ -258,6 +256,9 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         phys::Motion goes = motion_of(pi);
         std::copy_n(to, 3, goes.pos);
         jumped = phys::player_moved(w, player_kind(pi), goes, b, p.own, from, on_ground, yaw_before, leg, check);
+        // "player.move(MoverType.PLAYER, ...); if (isOnGround && !playerStandsOnSomething) forceSendPlayerSupportBlocks()": about
+        // where that took it (Movement::to), whether or not it may stay there. (Until 26.4: about where it came from.)
+        if (UNLIKELY(on_ground && !stands)) send_support_blocks(pi, leg.to);
         if (UNLIKELY(check.wrong)) say_moved(pi, p.wrong_said, "wrongly!");
         if (UNLIKELY(check.put_back)) {
             put_back(pi, goes, from, went[1] != 0, jumped, sprinting);
@@ -446,15 +447,15 @@ void Game::say_moved(u32 pi, Player::Said& said, const char* how, double x, doub
 
 // ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks: its client says that it stands, and the last move of its body here
 // ended on nothing (Entity.verticalCollisionBelow: its own travel's, or a packet's before this one in the same tick). So what
-// is under the four corners of where it was is told it once more, with what the block entities there show - and a block that
+// is under the four corners of where it is now is told it once more, with what the block entities there show - and a block that
 // is its client's alone is gone. Every two hundred ticks at most: who lands comes down here in another tick often enough.
-void Game::send_support_blocks(u32 pi, const double from[3]) {
+void Game::send_support_blocks(u32 pi, const double at[3]) {
     Player& p = players_[pi];
     if (p.ticks - p.support_sent < 200) return;
     p.support_sent = p.ticks;
     LOG_DEBUG("Player %s standing on air - force-sending blocks below", p.name.c_str());
     const PoseSize size = pose_size(ents_.pose[pi]);
-    const world::Aabb box = world::entity_box(from[0], from[1], from[2], size.width, size.height);
+    const world::Aabb box = world::entity_box(at[0], at[1], at[2], size.width, size.height);
     const i32 y = floor_int(box.min[1] - 9.999999747378752E-6);
     BlockPos sent[4];
     u32 n = 0;
