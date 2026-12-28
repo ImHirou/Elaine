@@ -230,7 +230,7 @@ MOVE_METHODS = ("travel", "getDefaultGravity", "maxUpStep", "move", "omnidirecti
                 "isPushedByFluid", "travelInFluid", "travelInWater", "travelInLava", "getWaterSlowDown", "canStandOnFluid",
                 "getFluidJumpThreshold", "getLiquidCollisionShape", "updateFluidInteraction", "jumpInLiquid",
                 # ...and what is heard of it there
-                "getSwimSplashSound", "getSwimHighSpeedSplashSound", "getSoundSource", "doWaterSplashEffect",
+                "getSwimSplashSound", "getSwimHighSpeedSplashSound", "getSoundSource", "doWaterSplashEffect", "onEnterFluid",
                 "shouldPlayLavaHurtSound", "playEntityOnFireExtinguishedSound")
 LIVING_DECLARES = {
     "AbstractCubeMob": {"getSoundSource", "jumpFromGround", "push"}, "AbstractFish": {"travelInWater"},
@@ -250,7 +250,7 @@ LIVING_DECLARES = {
     "Mob": {"isEffectiveAi", "jumpInLiquid"}, "Monster": {"getSoundSource", "getSwimSplashSound"},
     "Parrot": {"checkFallDamage", "doPush", "getSoundSource", "isPushable", "omnidirectionalAirMover"},
     "Phantom": {"checkFallDamage", "getSoundSource", "onClimbable", "travel"},
-    "Player": {"doWaterSplashEffect", "getBlockSpeedFactor", "getFlyingSpeed", "getSoundSource", "getSwimHighSpeedSplashSound",
+    "Player": {"onEnterFluid", "getBlockSpeedFactor", "getFlyingSpeed", "getSoundSource", "getSwimHighSpeedSplashSound",
                "getSwimSplashSound", "isAffectedByFluids", "isEffectiveAi", "isImmobile", "isPushedByFluid", "onClimbable", "travel"},
     "PolarBear": {"getWaterSlowDown"},
     "Rabbit": {"getJumpPower", "getSoundSource", "jumpFromGround"}, "Ravager": {"isImmobile"},
@@ -348,13 +348,13 @@ FLIES = {
     "Allay": {"methods": {"travel": "c0a6a4240657", "isFlapping": "e02262f32068"}, "travel": "at_its_speed", "flaps": "aloft"},
     "Bat": {"methods": {"isFlapping": "c96bdd84f4b7", "isPushable": "6be2e46a3d07", "doPush": "e3b0c44298fc", "pushEntities": "e3b0c44298fc", "tick": "caf1bd91d175"},
             "flaps": "by_time", "every": 10, "tick_keeps": 0.6, "pushed": False, "pushes": "nobody"},
-    "Bee": {"methods": {"isFlapping": "5b0d7adcdca6", "isFlying": "e02262f32068", "omnidirectionalAirMover": "f58b7c3af621", "jumpInLiquid": "44cd02689d67"},
+    "Bee": {"methods": {"isFlapping": "5b0d7adcdca6", "isFlying": "e02262f32068", "omnidirectionalAirMover": "f58b7c3af621", "jumpInLiquid": "c8b0c173d369"},
             "all_ways": True, "flaps": "aloft_by_time", "every": 2, "liquid_jump": 0.01},
     "Ghast": {"methods": {"travel": "5400bfbaaaca", "onClimbable": "6be2e46a3d07"}, "travel": "flies", "speed": 0.02, "grips": False},
-    "HappyGhast": {"methods": {"travel": "ff08eff43115", "onClimbable": "6be2e46a3d07"}, "travel": "by_attribute", "grips": False},
+    "HappyGhast": {"methods": {"travel": "793b0454463a", "onClimbable": "6be2e46a3d07"}, "travel": "by_attribute", "grips": False},
     # (Its fall is a chicken's, behind LivingEntity's aiStep: FALL_KEPT.)
     "Parrot": {"methods": {"isFlapping": "79e620bffeff", "onFlap": "06e2bb37fff4", "isPushable": "f58b7c3af621", "doPush": "4fd3a3588053", "omnidirectionalAirMover": "f58b7c3af621",
-                           "calculateFlapping": "1c8c3761ab75", "isFlying": "e02262f32068"},
+                           "calculateFlapping": "325f9ace4569", "isFlying": "e02262f32068"},
                "all_ways": True, "flaps": "by_way", "pushes": "no_player"},
     "Phantom": {"methods": {"travel": "92a980b80cec", "onClimbable": "6be2e46a3d07", "isFlapping": "ede9fe5f1d33", "getUniqueFlapTickOffset": "be5c56721bed"},
                 "travel": "flies", "speed": 0.2, "grips": False, "flaps": "by_time", "every": 25, "ahead": 3},
@@ -368,7 +368,7 @@ FLIES = {
 FLIGHT_METHODS = ("travel", "omnidirectionalAirMover", "isFlapping", "onFlap", "isPushable", "doPush", "pushEntities", "jumpInLiquid",
                   "onClimbable", "makeStuckInBlock", "isAffectedByBlocks", "isFlying", "getFlyingSpeed", "travelFlying")
 # ...and what they rest on, LivingEntity's.
-FLIGHT_OF_LIVING = {"travelFlying": "d12158e55e8a", "travelInAir": "78efe349c281", "getFlyingSpeed": "ec3298e3993d"}
+FLIGHT_OF_LIVING = {"travelFlying": "c8c9cdaf48ef", "travelInAir": "78efe349c281", "getFlyingSpeed": "ec3298e3993d"}
 AIR_TRAVELS = ["living", "flies", "at_its_speed", "by_attribute"]
 FLAPS = ["never", "by_way", "aloft", "aloft_by_time", "by_time"]
 PUSHES = ["everybody", "no_player", "nothing", "nobody"]
@@ -467,7 +467,7 @@ def check_water_travel(version: str) -> None:
         text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [full]), None, fields=False)
         body = re.search(r"^  protected void travelInWater\(.*?^  }$", text, re.M | re.S).group(0)
         lines = [f"this.moveRelative({push}, input);", "this.setDeltaMovement(this.getDeltaMovement().scale(0.9d));"]
-        sinks = re.findall(r"getDeltaMovement\(\)\.add\(0, (\S+), 0\)", body)
+        sinks = re.findall(r"addDeltaMovement\(0, (\S+), 0\)", body)
         if any(line not in body for line in lines) or sinks != ([sink] if sink else []):
             die(f"{full}.travelInWater reads\n{body}\n       gen_physics.WATER_TRAVEL was written against another: read it, then change both tables")
 
@@ -683,9 +683,10 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         if name in moved_blocks:
             # Its shape is one box - the state's - moved by where the block stands and never out of the block: a
             # box to the collision query, which finds it by having no shape in the table (kMovedBoxes).
-            off = game["blocks"][name].get("offset")
+            # (The icicle's shape is said to be dynamic as every speleothem's, and nothing moves it: an offset of nothing.)
+            off = game["blocks"][name].get("offset") or {"type": "XZ", "max_horizontal": 0.0}
             box = game["states"]["shapes"][game["states"]["columns"]["collision_shape"][i]]
-            if sid >= 0 or len(box) != 1 or not off or off["type"] != "XZ" or any(
+            if sid >= 0 or len(box) != 1 or off["type"] != "XZ" or any(
                     c - off["max_horizontal"] < 0.0 or c + off["max_horizontal"] > 1.0 for c in (box[0][0], box[0][2], box[0][3], box[0][5])):
                 die(f"{name}: gen_physics.MOVED_COLLISION_SHAPE - its collision shape is not one box, moved sideways within its block")
             if box[0] not in moved_boxes:
