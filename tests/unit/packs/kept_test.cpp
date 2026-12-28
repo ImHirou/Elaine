@@ -83,7 +83,7 @@ struct Again {
 Again again(const Bytes& file) {
     proto::Reader r(file.data(), file.size());
     ItemStack s;
-    Again out{item::read_kept(r, s), {}, {}};
+    Again out{item::read_kept(r, s, nullptr), {}, {}};
     if (out.verdict != Verdict::kOk) return out;
     EXPECT_TRUE(r.done());
     base::ByteBuf b;
