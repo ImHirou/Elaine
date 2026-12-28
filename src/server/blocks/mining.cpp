@@ -220,7 +220,7 @@ void Game::tick_mining() {
             const BlockState state = state_for_client(pos);
             if (world::is_air(state)) {
                 m.delayed = false;
-            } else if (increment_destroy_progress(pi, state, pos, m.delayed_start) >= 1.0f) {  // (the tick it began at: sic)
+            } else if (increment_destroy_progress(pi, state, pos, static_cast<i32>(m.ticks - m.delayed_start)) >= 1.0f) {
                 m.delayed = false;
                 destroy_block(pi, pos);
             }
@@ -232,9 +232,11 @@ void Game::tick_mining() {
                 m.destroying = false;
             } else {
                 const i32 spent = static_cast<i32>(m.ticks - m.start);
-                increment_destroy_progress(pi, state, m.pos, spent);
-                // The dust of it, and every fourth tick its sound: to the miner too.
-                level_event(spent % 4 == 0 ? kLevelEventDestroyProgressSound : kLevelEventDestroyProgress, m.pos, m.direction);
+                const float progress = increment_destroy_progress(pi, state, m.pos, spent);
+                // The dust of it, and every fourth tick its sound: to the miner too - for as long as the block should hold.
+                if (progress >= 0.0f && progress <= 1.0f)
+                    level_event(spent % 4 == 0 ? kLevelEventDestroyProgressSound : kLevelEventDestroyProgress, m.pos,
+                                m.direction);
             }
         }
     }
@@ -529,7 +531,9 @@ void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStac
     spawn_after_break(state, pos, tool, pi);
     // IceBlock: water where the ice was, if what is under it is something to lie on or a liquid -
     // unless the tool keeps ice whole. (Where water evaporates there is none: not in this dimension.)
-    if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce && !item::prevents_ice_melting(tool) &&
+    // (Of brittle ice: air - "meltsInto()" -, which is there already.)
+    if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce &&
+        world::block_info_of(state).kind != block_kind::kBrittleIce && !item::prevents_ice_melting(tool) &&
         item::ice_melts_over(world::block_of(state_for_client({pos.x, pos.y - 1, pos.z}))))
         set_block(pos, static_cast<BlockState>(gen::block::kWater));
     // BeehiveBlock: Block's, then its bees out (server/blocks/hives.cpp).

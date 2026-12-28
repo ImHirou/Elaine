@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# What 26.4 made otherwise of the mobs there were: a look that a command holds, who is silent, whose sound a saddle's is, what shears
-# leave on, and what a sulfur cube does where it goes. (The frostbite and who becomes one: frostbite.py.)
+# What 26.4 made otherwise of the mobs there were: the way that a command turns one, who is silent, whose sound a saddle's is, what
+# shears leave on, and a sulfur cube that is lit. (The frostbite and who becomes one: frostbite.py; the ice about a cube: items264.py.)
 
 
 @test()
@@ -76,41 +76,6 @@ def shears_take_nothing_off_a_villager_nor_out_of_a_hand(srv: Server):
         close_window(a) if a.window else None
         run_command(a, "kill @e[type=!player]")
         step_game(a, 21)
-
-
-@test()
-def a_sulfur_cube_with_blue_ice_freezes_what_it_goes_by(srv: Server):
-    """The archetype `cold` (location_based_effects): a cube with blue ice in it lays frost walker's ice, three blocks far, where it
-    stands - as it swallows the block, in every block it comes to, and where it comes down - on the ground alone; with a stone in it, in
-    the air, or while mobs may not grief it lays none."""
-    a = _sulfur_start(srv)
-    ice = mc.BLOCK["kFrostedIce"]
-    pool = {(x, -61, z) for x in range(1, 16) for z in range(1, 16) if x != 8}      # the ground at x = 8 is a path through it
-    for line in ("fill 1 -61 1 7 -61 15 water", "fill 9 -61 1 15 -61 15 water"):
-        run_command(a, line)
-    froze = lambda got: {pos for pos, state in got.items() if state == ice}         # noqa: E731
-
-    cube = _mob(a, "kSulfurCube", f'summon sulfur_cube 8.5 -60 8.5 {{Size:1,Tags:[ball],{NO_SPEED}}}')
-    assert not froze(step_game(a, 3))
-    run_command(a, "item replace entity @e[tag=ball,limit=1] armor.body with stone")
-    assert not froze(step_game(a, 3))
-    run_command(a, "item replace entity @e[tag=ball,limit=1] armor.body with blue_ice")
-    want = disk_of(8.5, -61, 8.5, 3) & pool
-    assert want and froze(step_game(a, 2)) == want
-    left = pool - want
-    # In the air none, and where it comes down again.
-    run_command(a, "tp @e[tag=ball,limit=1] 8.5 -57 4.5")
-    got = froze(step_game(a, 2))
-    assert not got, got
-    want = disk_of(8.5, -61, 4.5, 3) & left
-    assert want and froze(step_game(a, 20)) == want
-    left -= want
-    run_command(a, "gamerule minecraft:mob_griefing false")
-    run_command(a, "tp @e[tag=ball,limit=1] 8.5 -60 12.5")
-    assert not froze(step_game(a, 3)) and cube.id in a.entities
-    run_command(a, "gamerule minecraft:mob_griefing true")
-    run_command(a, "tp @e[tag=ball,limit=1] 8.5 -60 13.5")
-    assert froze(step_game(a, 3)) == disk_of(8.5, -61, 13.5, 3) & left
 
 
 @test()

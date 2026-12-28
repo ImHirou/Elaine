@@ -123,11 +123,10 @@ bool Decorator::place_replace_blobs(u16 target, u16 replace, const ft::Int& radi
 
 // ScatteredOreFeature: so many tries, each a block a little away from the origin - farther with
 // every try, up to seven - that becomes the ore if its target holds and, for an ore that shuns the
-// open, nothing beside it is air (AbstractOreFeature.canPlaceOre).
+// open, nothing beside it is air (ore_of).
 bool Decorator::place_scattered_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin) {
     Region& region = region_;
     const i32 tries = random.next_int(ore.size + 1);
-    const float discard = ore.discard_chance_on_air_exposure;
     if (!region.pay(tries * (80 + i64{ore.targets} * 8))) return false;
     for (i32 i = 0; i < tries; ++i) {
         const float reach = static_cast<float>(std::min(i, 7));
@@ -140,18 +139,9 @@ bool Decorator::place_scattered_ore(const ft::Ore& ore, FeatureRandom& random, P
         const i32 yd = away();
         const i32 zd = away();
         const Pos at{origin.x + xd, origin.y + yd, origin.z + zd};
-        const u16 state = region.block(at.x, at.y, at.z);
-        for (u32 t = ore.first; t < static_cast<u32>(ore.first) + ore.targets; ++t) {
-            if (!rule_holds(region_, ft::kRules[ft::kOreTargets[t].rule], state, at.y, random)) continue;
-            bool can = true;
-            if (discard > 0.0f && (discard >= 1.0f || random.next_float() < discard)) {
-                for (u32 d = 0; d < 6 && can; ++d)
-                    can = !world::is_air(region.block(at.x + kSix[d][0], at.y + kSix[d][1], at.z + kSix[d][2]));
-            }
-            if (!can) continue;
-            region.set_block(at.x, at.y, at.z, ft::kOreTargets[t].state, 2);
-            break;
-        }
+        const i32 state = ore_of(region, ore, region.block(at.x, at.y, at.z), random, at,
+                                 [&](Pos beside) { return region.block(beside.x, beside.y, beside.z); });
+        if (state >= 0) region.set_block(at.x, at.y, at.z, static_cast<u16>(state), 2);
     }
     return true;
 }

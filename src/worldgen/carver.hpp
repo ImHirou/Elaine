@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The caves and canyons of the carvers: net.minecraft.world.level.levelgen.carver of the 26.3 jar
-// and NoiseBasedChunkGenerator.generateCarvers, the last step of the `terrain` status.
+// The caves and canyons of the carvers: net.minecraft.world.level.levelgen.carver of the 26.4 jar
+// and NoiseBasedChunkGenerator.generateCarvingMask.
 //
 // A carver begins in a chunk, by chance, and digs from there for up to seven chunks: a room, and
 // tunnels that turn as they go and split once. So a chunk asks every chunk within eight of it
 // what begins there and follows each tunnel, by the numbers of that chunk's own random source, to
 // see where it passes through. What a carver does to the chunk
-// is only to mark blocks (CarvingMask); when all have run the marked blocks are given to the
-// aquifer, top down in each run of them, which makes them air, water or lava - or leaves them.
-// Where grass goes, the dirt under it becomes what the material rule says the top of a column is.
+// is only to mark blocks (CarvingMask): what becomes of them is found out as the ground is made
+// (material.hpp).
 //
 // Which carvers begin in a chunk is said by the biome of its corner (worldgen/biomes.hpp: carvers_of). Every biome of a preset of
 // the jar's has the same, and then nobody asks which one it is.
@@ -35,6 +34,13 @@ struct CarvingMask {
     // Empty, for a chunk of `world`.
     void begin(const NoiseWorld& world);
     bool empty() const;
+    // CarvingMask.Column.isCarved
+    bool has(i32 x, i32 y, i32 z) const {
+        const u32 i = static_cast<u32>((y - min_y) + (z + (x << 4)) * column);
+        return y >= min_y && y <= max_y && (words[i >> 6] >> (i & 63) & 1);
+    }
+    // The highest bit of those from `from` up to `end` that is set (or clear); the one before `from` if none is.
+    i32 last(i32 from, i32 end, bool set) const;
     void carve(i32 x, i32 y, i32 z) {
         const u32 i = static_cast<u32>((y - min_y) + (z + (x << 4)) * column);
         words[i >> 6] |= 1ull << (i & 63);
@@ -140,22 +146,5 @@ class CarverArea {
 
 // What the carvers that begin in the chunks around (chunk_x, chunk_z) mark in it, by itself.
 void mark_carved(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 chunk_z, CarvingMask& mask);
-
-// NoiseBasedChunkGenerator.applyCarvingMask
-void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const CarvingMask& mask,
-                        Terrain& terrain);
-
-// generateCarvers: both. `mask` is the caller's to keep between chunks, `area` one the chunk is in.
-inline void carve(const NoiseWorld& world, NoiseChunk& chunk, const CarverArea& area, CarverBiomes& biomes, CarvingMask& mask,
-                  Terrain& terrain) {
-    mask.begin(world);
-    area.mark(terrain.chunk_x, terrain.chunk_z, mask);
-    if (!mask.empty()) apply_carving_mask(world, chunk, biomes, mask, terrain);
-}
-// ...of a chunk by itself.
-inline void carve(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, CarvingMask& mask, Terrain& terrain) {
-    mark_carved(world, biomes.climate, terrain.chunk_x, terrain.chunk_z, mask);
-    if (!mask.empty()) apply_carving_mask(world, chunk, biomes, mask, terrain);
-}
 
 }  // namespace worldgen

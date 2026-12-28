@@ -351,7 +351,7 @@ TEST(TimeCommandArguments, TheTree) {
     // flags: an argument (2) that runs (4); no children; the name; the parser and its properties.
     const Bytes runs{2 | 4, 0}, asks{2 | 4 | 16, 0};
     EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + (Bytes{1, 0, 0, 0, 0})));
-    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + (Bytes{0, 2 | 4 | 16, 0})));  // (no bounds, and the next node)
+    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + (Bytes{0, 2, 1})));  // (no bounds; and then the clock)
     // ...with suggestions of its own (16), which are the server's to give.
     EXPECT_TRUE(holds(asks + str("timemarker") + vi(argument::kResourceLocation) + vi(suggestion::kAskServer)));
     EXPECT_TRUE(holds(asks + str("timeline") + vi(argument::kResource) + str("minecraft:timeline") + vi(suggestion::kAskServer)));
@@ -429,8 +429,8 @@ TEST(TimeCommandArguments, WhatTheServerSuggests) {
 }
 
 TEST(TickCommandArguments, ItsSuggestionsAreItsOwn) {
-    // TickCommand gives its rate and its times suggestions of its own (`.suggests`): a fixed
-    // list each, which the server is asked for - in place of what the type would offer.
+    // TickCommand gives its rate and its times suggestions of its own (SuggestLiteralString): a fixed list each, which the
+    // client is told and offers by itself - in place of what the type would offer.
     cmd::Registry r;
     r.add("tick rate <rate:float(1,10000)=20>", cmd::kAll, &nothing);
     r.add("tick step", cmd::kAll, &nothing);

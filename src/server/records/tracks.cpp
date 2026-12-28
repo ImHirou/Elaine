@@ -50,19 +50,11 @@ void Game::Tracks::tick(Game& g, u32 pi) {
 }
 
 // ServerPlayer.resetFallDistance: "if (getHealth() > 0.0f && startingToFallPosition != null)
-// CriteriaTriggers.FALL_FROM_HEIGHT.trigger(this, startingToFallPosition); startingToFallPosition = null". `at`: where it was at
-// that moment, if it is somewhere else by now: the trigger asks how far the fall was, and where the player is.
-void Game::Tracks::fall_over(Game& g, u32 pi, const double* at) {
+// CriteriaTriggers.FALL_FROM_HEIGHT.trigger(this, startingToFallPosition); startingToFallPosition = null".
+void Game::Tracks::fall_over(Game& g, u32 pi) {
     Deeds& d = g.players_[pi].deeds;
     d.falls_from.set = false;
     if (!(g.health(pi) > 0.0f) || !Criteria::heard(g, pi, trigger::kFallFromHeight)) return;
-    if (UNLIKELY(at != nullptr)) {
-        const double now[3] = {g.ents_.x[pi], g.ents_.y[pi], g.ents_.z[pi]};
-        g.ents_.x[pi] = at[0], g.ents_.y[pi] = at[1], g.ents_.z[pi] = at[2];
-        Criteria::fall_from_height(g, pi, d.falls_from.at);
-        g.ents_.x[pi] = now[0], g.ents_.y[pi] = now[1], g.ents_.z[pi] = now[2];
-        return;
-    }
     Criteria::fall_from_height(g, pi, d.falls_from.at);
 }
 

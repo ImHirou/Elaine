@@ -154,6 +154,11 @@ struct Game::Enchants {
     static void run(Game& g, u32 row, u32 slots = ~0u);  // `slots`: a bit each
     static void stop(Game& g, u32 row);
     static void forget(Game& g, u32 slot);  // it is another entity, and nothing is at work of it
+    // The same of the block in a sulfur cube (EnchantmentEffects::cubes; server/mobs/mob_sulfur_cube.cpp): what it is by its
+    // archetype, a number of the registry. `put_in`: a tick has just found it there (SulfurCube.collectEquipmentChanges).
+    static bool of_cubes(const Game& g) { return g.library_ && g.library_->effects && !g.library_->effects->cubes.empty(); }
+    static void of_the_block(Game& g, u32 row, u32 archetype, bool put_in);
+    static void block_out(Game& g, u32 row);  // ...it is out, or another is in: nothing of it is at work any more
 
     // What is at work: an effect that has begun and not ended (LivingEntity.activeLocationDependentEnchantments).
     struct AtWork {
@@ -195,6 +200,9 @@ struct Game::Enchants {
         entity::Handle who = 0;
         std::vector<Working> all;
         std::vector<std::pair<u8, ItemStack>> as_left;  // of a mob: a piece that wore as it was put on, as it is since
+        // Of a sulfur cube, what its block does: an archetype, and one of its effects
+        // (SulfurCube.activeLocationDependentEffects).
+        std::vector<std::pair<u16, u16>> of_the_block;
         usize last = 0;                                 // which of `all` was asked for last
         bool is(const Working& at, u16 effect);
         void set(const Working& at, u16 effect, bool on);

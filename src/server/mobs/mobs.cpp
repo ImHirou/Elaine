@@ -401,6 +401,8 @@ void Game::store_self(u32 row, const ai::Self& self) {
 void Game::think(MobTick& t) {
     ai::Mind& m = t.mind;
     const ClassHooks& own_code = hooks_of(m.type);
+    // Mob.isLookControlActive: not in the tick behind a command that turned it (Mob.tick forgets it at its end - of one that dies
+    // or has no thought as well).
     if (UNLIKELY(m.bits & ai::kLookHeld)) m.bits &= static_cast<u8>(~ai::kLookHeld), t.self.look_held = true;
     const bool creaking = UNLIKELY(t.type.classes & mobs::kClassCreaking);
     if (creaking) creaking_looks(t);             // (the head of Creaking.aiStep, which comes before Monster's: mob_creaking.cpp)

@@ -630,7 +630,7 @@ GROW_FLAGS = [
     ("kSupportsNetherWart", "#supports_nether_wart: nether wart stands on it (NetherWartBlock.mayPlaceOn)"),
     ("kCopperTag", "#copper: under a carved pumpkin it is a copper golem (CarvedPumpkinBlock)"),
     ("kSupportsChorus", "#supports_chorus_flower: a chorus flower stands on it (its plant: #supports_chorus_plant)"),
-    ("kMushroomGround", "#overrides_mushroom_light_requirement: a mushroom stands on it in any light (MushroomBlock.canSurvive)"),
+    ("kMushroomGround", "#overrides_mushroom_light_requirement: a mushroom spreads onto it in any light (MushroomBlock.canSpreadTo)"),
 ]
 
 # proto::gen::state::kHolds: what a state is to what grows on it, beside it or into it (server/blocks/growers.cpp) - a tag
@@ -1215,6 +1215,9 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
     connect = bytearray(n)
     wall_above = bytearray(n)
     wall_moved: list[tuple[int, bytes]] = []   # (state, what a wall reads off it by where it is: 16 x 16 offsets)
+    # What of a wall's parts the underside of a state's collision shape covers - and of its outline, which is asked in its place of what
+    # #wall_side_shape_override has (WallBlock.updateShape).
+    covered: tuple[list[int], list[int]] = ([0] * n, [0] * n)
     f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]
     cover_cache: dict[tuple, int] = {}
     for b in ext_blocks:
@@ -1240,14 +1243,16 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
             # A shape that depends on where the block is (bamboo, dripstone) or on its block
             # entity (a shulker box) is taken as gamedata asked for it: at no offset, shut.
             boxes = shapes[st["collision_shape"][i]] if st["collision_shape"][i] >= 0 else game_shapes[game_coll[i]]
-            key = tuple(tuple(q) for q in boxes)
-            if key not in cover_cache:
-                rects = [(q[0], q[2], q[3], q[5]) for q in boxes if q[1] <= 1e-7 < q[4]]
-                w = wbit["kCoversPost"] if covers(rects, post_test) else 0
-                for d, test in enumerate(side_tests):
-                    w |= wbit["kCoversNorth"] << d if covers(rects, test) else 0
-                cover_cache[key] = w
-            w = cover_cache[key]
+            for into, asked in zip(covered, (boxes, game_shapes[game["states"]["columns"]["outline_shape"][i]])):
+                key = tuple(tuple(q) for q in asked)
+                if key not in cover_cache:
+                    rects = [(q[0], q[2], q[3], q[5]) for q in asked if q[1] <= 1e-7 < q[4]]
+                    w = wbit["kCoversPost"] if covers(rects, post_test) else 0
+                    for d, test in enumerate(side_tests):
+                        w |= wbit["kCoversNorth"] << d if covers(rects, test) else 0
+                    cover_cache[key] = w
+                into[i] = cover_cache[key]
+            w = 0
             # A shape that is moved about in its block by where the block is (BlockBehaviour.Properties.offsetType:
             # two numbers of four bits off Mth.getSeed(x, 0, z)): what it covers at each of the 256 offsets.
             offset = gb.get("offset")
@@ -1272,6 +1277,9 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
                     die(f"{b['name']}: a wall without `up`")
                 w |= wbit["kWallPost"] if props["up"] == "true" else 0
             wall_above[i] = w
+    covers_mask = wbit["kCoversPost"] | sum(wbit["kCoversNorth"] << d for d in range(4))
+    for i, w in enumerate(state_column("state::kWallAbove", covers_mask, ("block", "wall_side_shape_override", covered[1]), (None, None, covered[0]))):
+        wall_above[i] |= w
     # ---- what a plant asks of the state under it (gen_game.PLANT_SUPPORT): a bit a rule
     def support_rule(block_name: str) -> str | None:
         gb = game["blocks"][block_name]
@@ -2041,7 +2049,7 @@ struct BlockInfo {
 static_assert(sizeof(BlockInfo) == 52);
 struct ItemInfo {
     unsigned short block;       // block a BlockItem places, kNoBlock = not a block item
-    unsigned short equip_sound; // sound_event id of the default EQUIPPABLE's equip sound (0 without one)
+    unsigned short equip_sound; // sound_event id of the default EQUIPPABLE's equip sound (0 without one, kNoSound where that is silent)
     unsigned char max_stack;    // default MAX_STACK_SIZE
     unsigned char flags;
     unsigned char equip_slot;   // EquipmentSlot ordinal of the default EQUIPPABLE, kNoEquipSlot without one
@@ -2347,9 +2355,9 @@ namespace proto::gen {
                 die(f"{name}: a crop whose states are not its ages 0..{top}")
             alt = [0, top | (0x100 if draws else 0) | meal, default_of(grown) if grown else 0]
         elif own_kind == "kSpeleothem":
-            # (The port knows the blocks of the class by their layout: props::sulfur_spike, props::pointed_dripstone. The icicle is not ported yet.)
-            if len([x for x in ext_blocks if "SpeleothemBlock" in game["blocks"][x["name"]]["class"] and ported_of[x["name"]]]) != 2:
-                die(f"{name}: there are other SpeleothemBlocks than the sulfur spike and the pointed dripstone - server/blocks/speleothems.cpp names the two")
+            # (The port knows the blocks of the class by their layout: props::sulfur_spike, props::pointed_dripstone, props::icicle.)
+            if len([x for x in ext_blocks if "SpeleothemBlock" in game["blocks"][x["name"]]["class"]]) != 3:
+                die(f"{name}: there are other SpeleothemBlocks than the sulfur spike, the pointed dripstone and the icicle - server/blocks/speleothems.cpp names the three")
             length, event = gen_game.SPELEOTHEMS[gb["class"][0]]
             alt = [gb["fields"]["blockToGrowOn"]["state"], length, event]
         elif own_kind in ("kStem", "kAttachedStem"):
@@ -2748,7 +2756,7 @@ namespace proto::gen {
         eq = comps.get("minecraft:equippable")
         if eq is not None:
             equip_slot = EQUIPMENT_SLOTS.index(eq["slot"])
-            equip_sound = sound(eq.get("equip_sound", "minecraft:item.armor.equip_generic"))  # Equippable.CODEC's default
+            equip_sound = sound(eq.get("equip_sound"))    # (Optional: an item that says none is put on silently)
             if "allowed_entities" in eq:
                 f |= itf["kEquipRestricted"]
         # ItemStack.canBeHurtBy: DAMAGE_RESISTANT names a tag of damage types, one of two; which types that holds is damage::kTypes' to say.

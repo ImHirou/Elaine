@@ -61,6 +61,8 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
         open_hold(pi, row);  // a boat or a cart that holds something, where nobody else is told of it
         return Used::kPass;
     }
+    // "if (getCooldowns().isOnCooldown(itemStack)) return PASS"
+    if (on_cooldown(p, hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand])) return Used::kPass;
     const u32 slot = ents_.slot[row];
     if (entity::is_boat(ents_.type[row])) {
         // AbstractBoat.interact begins with "super.interact(player, hand, location)": it can be put on a lead, once

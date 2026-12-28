@@ -6,3 +6,6 @@ What nothing hurts for a while yet (`Entity.invulnerableTime`, of whatever it is
 
 **A damage type of a data pack's** (`data/<x>/damage_type/`, `packs/read/damage_types.cpp`) is a row of `damage::kTypes` behind the jar's, or one of the jar's as the pack has it: what it scales with, its exhaustion, what a hurt player hears, the words of a death and how they are chosen (`DeathMessageType`). So a list by a damage type goes by `damage::kTypes`' own count, and never by the jar's (`damage::kCount`).
 Who is immune to what, and what armor keeps off, may be a pack's as well: ask `immune_to` and `after_magic`, never the rows of `item/`.
+
+**A hit of nought hurts no player** and ends there (`Player.hurtServer`) - but one by a snowball (`#knocks_back_players_even_with_zero_damage`, asked of what hit: `Game::throws_back_at_nought`), which throws a player back and is seen. So what a shield keeps off is an optional
+(`Game::apply_item_blocking`): a snowball is kept off by a shield that takes nothing of it, and "nothing was blocked" is another thing than "nought was".

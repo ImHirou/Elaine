@@ -273,10 +273,11 @@ void Game::mace_hurt_enemy(u32 holder, entity::Handle target) {
     const bool grounded = row != kNone && (ents_.flags[row] & flag::kOnGround);
     // (On the ground it also raises the dust of its landing - ServerPlayer.setSpawnExtraParticlesOnFall -
     // which nothing here sends: docs/architecture.md, "Combat".)
-    play_sound(!grounded    ? gen::sound::kItemMaceSmashAir
-               : fall > 5.0 ? gen::sound::kItemMaceSmashGroundHeavy
-                            : gen::sound::kItemMaceSmashGround,
-               sound_source(holder), x, y, z, 1.0f, 1.0f);  // (attacker.getSoundSource())
+    if (holder < players_.size() || !silent(holder))  // "if (!attacker.isSilent())"
+        play_sound(!grounded    ? gen::sound::kItemMaceSmashAir
+                   : fall > 5.0 ? gen::sound::kItemMaceSmashGroundHeavy
+                                : gen::sound::kItemMaceSmashGround,
+                   sound_source(holder), x, y, z, 1.0f, 1.0f);  // (attacker.getSoundSource())
     if (row == kNone) return;
     // "level.levelEvent(2013, entity.getOnPos(), 750)": LevelEvent.PARTICLES_SMASH_ATTACK, from the block under the victim.
     const double tx = ents_.x[row], ty = ents_.y[row], tz = ents_.z[row];
@@ -784,10 +785,11 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
         if (living(row) && dead_or_dying(row)) continue;
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         if (player && row < players_.size() && !can_harm_player(pi, row)) continue;
-        if (UNLIKELY(ents_.mounted(row)) && same_vehicle(row, pi)) continue;  // "!jabber.isPassengerOfSameVehicle(target)"
+        if (UNLIKELY(ents_.mounted(row)) && same_vehicle(row, pi)) continue;  // "!jabber.isPartOfSameEntityGraph(target)"
         if (meets(box_of(row))) hit.push_back({h});
     }
     parts_in(area, [&](u32 row, u32 part) {  // (EnderDragonPart: it lives whatever its dragon does, and nothing guards it)
+        if (UNLIKELY(ents_.mounted(row)) && same_vehicle(row, pi)) return;  // (getGraphRoot: its dragon's)
         if (meets(dragon_part_box(row, part))) hit.push_back({ents_.handle(row), part});
     });
 }

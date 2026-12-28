@@ -95,6 +95,7 @@ void Game::button_check_pressed(BlockState state, const BlockInfo& info, BlockPo
 BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const BlockInfo& block, BlockPos at,
                                         bool replacing_clicked) const {
     switch (block.kind) {
+        case block_kind::kJukebox: return jukebox_with_mode(block.default_state, at);  // JukeboxBlock: under a chest or not
         case block_kind::kWire: return wire_connection_state(kWireCross, at);  // getConnectionState(level, crossState, pos)
         case block_kind::kRepeater: {  // DiodeBlock: its back to its placer; RepeaterBlock: locked if it is
             const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi]));

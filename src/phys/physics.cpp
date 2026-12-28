@@ -10,6 +10,7 @@
 #include "world/block.hpp"
 #include "world/fluid.hpp"
 #include "world/rail.hpp"
+#include "worldgen/random.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_DAMAGE_HPP
@@ -115,7 +116,7 @@ ALWAYS_INLINE world::Who who_of(const Kind& k, const Motion& m, const Body& b) {
 // Entity.resetFallDistance, of whatever may be a player's body: its keeper hears of it (Body::fall_over).
 ALWAYS_INLINE void end_fall(Body& b) {
     b.fall_distance = 0;
-    b.fall_over |= kFallOver;
+    b.fall_over = true;
 }
 
 // Entity.checkSupportingBlock: the block it stands on - what a sliver under its feet touches,
@@ -167,22 +168,25 @@ ALWAYS_INLINE void normalize(double v[3]) {
 
 // Entity.updateFluidInteraction, with EntityFluidInteraction.update inside it: the cells the
 // entity's box is in (a thousandth less on every side) are asked for their fluid, and of each
-// fluid - water, lava - how high it stands over the entity's feet is kept; a fluid that carries
+// fluid - water, lava: a Tracker each - how high it stands over the entity's feet is kept; one that carries
 // the entity adds up which way each of its cells runs (FlowingFluid.getFlow), weaker where the
 // entity is less than 0.4 deep - by the depth known so far, so the order of the cells is
-// vanilla's: x, then y, then z. Then the entity is in water or not (and falls no further if it
-// is), and the two currents each give it a push (CurrentAccumulator.applyTo): of a fixed size,
-// whatever the sum - but none for a sum of next to nothing, and one of 0.0045 at least for what
-// lies nearly still. True if any fluid was there.
+// vanilla's: x, then y, then z. Then the entity has come into water or not (onEnterFluid), and the
+// currents push it (applyCurrentsTo), all of them at once: each by its fluid's own strength, whatever the sum
+// (CurrentAccumulator.getImpulse) - but not at all for a sum of next to nothing, and what is to go on
+// all but still is pushed by 0.0045 at least. True if any fluid was there.
 bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplashedAfter) {
-    struct Current {
-        double height = 0, sum[3] = {0, 0, 0};
-        u32 count = 0;
-    } current[2];  // FluidTags.WATER, LAVA
     enum : u32 { kWater, kLava };
+    static_assert(world::fluid::kWaterFamily == kWater && world::fluid::kLavaFamily == kLava);
+    struct Current {
+        double sum[3] = {0, 0, 0};
+        u32 count = 0;
+    } current[2];
     double height[2] = {0, 0};
-    bool any = false;
-    b.eyes_in_water = false;
+    bool any = false, eyes[2] = {false, false};
+    // Tracker.reset: what it was in is followed for one look more, and pushes by nothing then.
+    const bool was_in = b.water_height > 0 || b.lava_height > 0;
+    b.touched_water = false;
     // (What stands nowhere is in no fluid: the cells of a box that is no number, or further off than cells are counted, would be
     // all there are - the floor of a NaN is INT_MIN, and one less than its ceiling INT_MAX. Vanilla's are none.)
     const auto somewhere = [](double v) { return std::fabs(v) < 1.0E9; };
@@ -208,92 +212,88 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
                     const double top = static_cast<double>(y) + static_cast<double>(stands);
                     if (top < box.min[1]) continue;
                     any = true;
-                    // (Each fluid is kept by itself, and asked for by the tag: getFluidHeight, isEyeInFluid. What is in neither
-                    // is a fluid, and is nothing to it.)
-                    const bool water = world::is_water(f), lava = world::is_lava(f);
-                    // FluidTracker.eyesInside: the cell its eyes are in, up to where the fluid
+                    const u32 fluid = world::fluid_family(f);
+                    // Tracker.eyesInside: the cell its eyes are in, up to where the fluid
                     // stands for a camera (FluidState.getHeightForCamera: all of the cell, for a
                     // source under something whole).
-                    if ((k.living || k.eyes) && water && x == eye_x && z == eye_z && !(eye_y < static_cast<double>(y))) {
+                    if ((k.living || k.eyes) && x == eye_x && z == eye_z && !(eye_y < static_cast<double>(y))) {
                         const float camera =
                             world::fluid_source(f) && world::face_sturdy(w.blocks.block(x, y + 1, z), world::kDown) ? 1.0f
                                                                                                                     : stands;
-                        if (!(eye_y > static_cast<double>(y) + static_cast<double>(camera))) b.eyes_in_water = true;
+                        if (!(eye_y > static_cast<double>(y) + static_cast<double>(camera))) eyes[fluid] = true;
                     }
-                    const double over = top - feet;
-                    if (LIKELY(water)) height[kWater] = std::max(over, height[kWater]);
-                    if (UNLIKELY(lava)) height[kLava] = std::max(over, height[kLava]);
-                    if (!carried || UNLIKELY(!water && !lava)) continue;
+                    const double deep = height[fluid] = std::max(top - feet, height[fluid]);
+                    if (!carried) continue;
                     double flow[3];
                     world::fluid_flow(w.blocks, f, x, y, z, flow);
-                    Current& c = current[water ? kWater : kLava];  // getCurrentAccumulatorFor: the first whose tag it is of
-                    c.height = std::max(over, c.height);
-                    if (c.height < 0.4) flow[0] = flow[0] * c.height, flow[1] = flow[1] * c.height, flow[2] = flow[2] * c.height;
+                    Current& c = current[fluid];
+                    if (deep < 0.4) flow[0] = flow[0] * deep, flow[1] = flow[1] * deep, flow[2] = flow[2] * deep;
                     c.sum[0] = c.sum[0] + flow[0], c.sum[1] = c.sum[1] + flow[1], c.sum[2] = c.sum[2] + flow[2];
                     ++c.count;
                 }
             }
         }
     }
+    b.eyes_in_water = eyes[kWater], b.eyes_in_lava = eyes[kLava];
     b.water_height = height[kWater];
     b.lava_height = height[kLava];
     const bool in_water = b.water_height > 0;
-    if (in_water) {
-        end_fall(b);  // resetFallDistance
-        if (!b.in_water && !b.first_tick) {
-            // doWaterSplashEffect: as loud as it is fast. (What a player steers is as loud as that player is: Game::tick_boat.)
-            b.splashed = when;
-            b.splash_volume =
-                std::min(1.0f, static_cast<float>(std::sqrt(m.vel[0] * m.vel[0] * 0.20000000298023224 + m.vel[1] * m.vel[1] +
-                                                            m.vel[2] * m.vel[2] * 0.20000000298023224)) *
-                                   0.2f);
-        }
+    if (UNLIKELY(in_water) && !b.in_water && !b.first_tick) {
+        // onEnterFluid: "if (fluid.is(FluidIds.WATER)) doWaterSplashEffect()" - as loud as it is fast. (What a player steers is
+        // as loud as that player is: Game::tick_boat.)
+        b.splashed = when;
+        b.splash_volume =
+            std::min(1.0f, static_cast<float>(std::sqrt(m.vel[0] * m.vel[0] * 0.20000000298023224 + m.vel[1] * m.vel[1] +
+                                                        m.vel[2] * m.vel[2] * 0.20000000298023224)) *
+                               0.2f);
     }
     b.in_water = in_water;
-    if (!carried || !any) return any;
-    const double scale[2] = {0.014, w.lava_flow_scale};  // Entity.WATER_FLOW_SCALE, LAVA_SLOW / FAST_FLOW_SCALE
-    for (const u32 tag : {u32{kWater}, u32{kLava}}) {
-        const Current& c = current[tag];
-        if (!(height[tag] > 0) || c.count == 0) continue;
+    // applyCurrentsTo: "if (fluidTrackers.isEmpty()) return".
+    if (!carried || LIKELY(!any && !was_in)) return any;
+    const double scale[2] = {0.014, w.lava_flow_scale};  // WaterFluid.getFlowScale, LavaFluid's
+    double impulse[3] = {0.0, 0.0, 0.0};
+    for (const u32 fluid : {u32{kWater}, u32{kLava}}) {
+        const Current& c = current[fluid];
+        if (c.count == 0) continue;
         if (c.sum[0] * c.sum[0] + c.sum[1] * c.sum[1] + c.sum[2] * c.sum[2] < 9.999999747378752e-6) continue;
-        double impulse[3] = {c.sum[0], c.sum[1], c.sum[2]};
+        double push[3] = {c.sum[0], c.sum[1], c.sum[2]};
         if (LIKELY(!k.player)) {
-            normalize(impulse);
+            normalize(push);
         } else {  // "accumulatedCurrent.scale(1.0 / (double) currentCount)": a player's is the mean of the cells
             const double share = 1.0 / static_cast<double>(c.count);
-            for (double& v : impulse) v = v * share;
+            for (double& v : push) v = v * share;
         }
-        for (double& v : impulse) v = v * scale[tag];
-        if (std::fabs(m.vel[0]) < 0.003 && std::fabs(m.vel[2]) < 0.003 &&
-            std::sqrt(impulse[0] * impulse[0] + impulse[1] * impulse[1] + impulse[2] * impulse[2]) < 0.0045000000000000005) {
-            normalize(impulse);
-            for (double& v : impulse) v = v * 0.0045000000000000005;
-        }
-        // Entity.addDeltaMovement: only what is a number
-        if (std::isfinite(impulse[0]) && std::isfinite(impulse[1]) && std::isfinite(impulse[2]))
-            m.vel[0] = m.vel[0] + impulse[0], m.vel[1] = m.vel[1] + impulse[1], m.vel[2] = m.vel[2] + impulse[2];
+        for (u32 a = 0; a < 3; ++a) impulse[a] = impulse[a] + push[a] * scale[fluid];
     }
+    const double x = m.vel[0] + impulse[0], z = m.vel[2] + impulse[2];
+    const double strong = std::sqrt(impulse[0] * impulse[0] + impulse[1] * impulse[1] + impulse[2] * impulse[2]);
+    if (x * x + z * z < 9.0e-6 && strong > 9.999999747378752e-6 && strong < 0.0045000000000000005) {
+        normalize(impulse);
+        for (double& v : impulse) v = v * 0.0045000000000000005;
+    }
+    // Entity.addDeltaMovement: only what is a number
+    if (std::isfinite(impulse[0]) && std::isfinite(impulse[1]) && std::isfinite(impulse[2]))
+        m.vel[0] = m.vel[0] + impulse[0], m.vel[1] = m.vel[1] + impulse[1], m.vel[2] = m.vel[2] + impulse[2];
     return any;
 }
 
-// Entity.isInLava(): not in its first tick, whatever it is in.
-ALWAYS_INLINE bool in_lava(const Body& b) { return !b.first_tick && b.lava_height > 0; }
+// Entity.isInLava()
+ALWAYS_INLINE bool in_lava(const Body& b) { return b.lava_height > 0; }
 
 // Entity.baseTick, what of it is here: the look at the fluids around (and the push of their
-// currents), the fire it is on, half the fall gone in lava, out of the world, and the first tick
-// over.
+// currents), the fire it is on, out of the world, and the first tick over.
 ALWAYS_INLINE Fate base_tick(World& w, const Kind& k, Motion& m, Body& b) {
     b.in_powder_snow = false;  // "wasInPowderSnow = isInPowderSnow; isInPowderSnow = false"
-    b.was_eyes_in_water = b.eyes_in_water;
     update_fluids(w, k, m, b, kSplashedBefore);
     if (UNLIKELY(k.water_travel == gp::kWaterSwims)) {
         b.swimming = b.wants_to_swim && under_water(b);  // Drowned.updateSwimming
     } else if (UNLIKELY(k.sprints || b.swimming) && !k.player) {
-        // Entity.updateSwimming, of a mob that sprints: it begins with its eyes and its feet under water, and goes on while it is
-        // in any. ("&& !isPassenger()": the game's to say.)
-        b.swimming = k.sprints && (b.swimming ? b.in_water
-                                              : under_water(b) && world::holds_water(w.blocks.block(
-                                                                      floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]))));
+        // Entity.updateSwimming, of a mob that sprints: it begins with its eyes and its feet in what one can swim in
+        // (FluidTags.SWIMMABLE), and goes on while it is in any. ("&& !isPassenger()": the game's to say.)
+        b.swimming = k.sprints &&
+                     (b.swimming ? fluid_height_of(b, world::fluid::kSwimmable) > 0
+                                 : eyes_in_fluid(b, world::fluid::kSwimmable) &&
+                                       world::swimmable(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]))));
     }
     if (UNLIKELY(b.fire_ticks > 0)) {
         if (b.fire_immune) {
@@ -303,7 +303,6 @@ ALWAYS_INLINE Fate base_tick(World& w, const Kind& k, Motion& m, Body& b) {
             b.fire_ticks = b.fire_ticks - 1;
         }
     }
-    if (in_lava(b)) b.fall_distance = b.fall_distance * 0.5;
     b.shows_fire = b.fire_ticks > 0;  // (lit later in this tick, by lava: seen from the next)
     // checkBelowWorld: what is not alive is gone (Entity.onBelowWorld), what is, is hurt for as
     // long as it falls on (LivingEntity.onBelowWorld).
@@ -708,6 +707,8 @@ struct FluidEffects {
     i32 fire_ignite = 0;  // how long a fire lights it for (igniteForSeconds(8))
     u8 fire = 0;
     u16 soul = 0;
+    // Whether anything is asked what breaks a fall (Entity.onInsideBlock): something has fallen, or it is a player, who is told.
+    bool falls = false;
 };
 // A step's effects, in the order of InsideBlockEffectType: FREEZE, CLEAR_FREEZE, FIRE_IGNITE (with
 // the fire's hurts after it), LAVA_IGNITE (with the lava's after it), EXTINGUISH (with what powder
@@ -820,6 +821,30 @@ ALWAYS_INLINE bool collided_with_fluid(const Kind& k, const double from[3], cons
     return collided_with_cell(k, from, to, x, y, z, static_cast<double>(static_cast<float>(y) + height));
 }
 
+// "shape.clip(from, to, pos) != null" of a whole block: does the straight way of an entity's feet lead through it?
+// (VoxelShape.clip: not of a way next to none; what begins in it is in it; else AABB.clip.)
+bool leads_through(const double from[3], const double to[3], i32 x, i32 y, i32 z) {
+    const double d[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 1.0e-7) return false;
+    const double lo[3] = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};
+    const double hi[3] = {lo[0] + 1.0, lo[1] + 1.0, lo[2] + 1.0};
+    bool begins = true;
+    for (u32 a = 0; a < 3; ++a) {
+        const double p = from[a] + d[a] * 0.001;
+        begins &= p >= lo[a] && p < hi[a];
+    }
+    double hit[3];
+    return begins || clip_box(lo, hi, from, to, hit);
+}
+ALWAYS_INLINE bool breaks_falls(BlockState s) { return (gp::kTagged[s] & gp::kFallResetting) != 0; }
+// ServerPlayer.isFallDamageResettingPortal
+bool portal_breaks_falls(const World& w, BlockState s) {
+    namespace blk = proto::gen::block;
+    const u32 block = world::block_of(s);
+    return block == world::block_of(blk::kEndPortal) || block == world::block_of(blk::kEndGateway) ||
+           (w.nether_portals_break_falls && block == world::block_of(blk::kNetherPortal));
+}
+
 // Entity.checkInsideBlocks(from, to, ...) for one straight leg: every block the box passes
 // through that is not air is told (BlockState.entityInside), once a tick, and so is the fluid
 // in it, if the box met that. Returns the iterations it took, plus one.
@@ -840,7 +865,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         // (Every block's getEntityInsideCollisionShape here is the full block - mcgen sees to
         // it that none which holds a fluid, or does something to what is in it, has another -
         // so the box is in every block it is asked about, and each is asked once. But for those below.)
-        if (LIKELY(inside == gp::kInsideNone && !fx.counting) && LIKELY(!w.names_all)) return true;
+        const bool breaks = UNLIKELY(fx.falls) && breaks_falls(s);
+        if (LIKELY(inside == gp::kInsideNone && !fx.counting && !breaks) && LIKELY(!w.names_all)) return true;
         // ...but powder snow's, to what has fallen far: the nine tenths of the block that hold it up
         // (PowderSnowBlock.getEntityInsideCollisionShape: its collision shape for that entity, where it has
         // one). What lands on that is not in the snow yet.
@@ -945,12 +971,19 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
                 }
             }
         }
+        // Entity.onInsideBlock, behind that: what of #fall_damage_resetting the middle of it goes through ends its fall
+        // ("centerInsideBlock"; of all such a block, whatever shape it has to who is in it) - and of a player a portal, wherever
+        // that player touches it.
+        if (UNLIKELY(breaks) && leads_through(from, to, x, y, z)) end_fall(b);
+        if (UNLIKELY(k.player) && inside == gp::kInsideTold && portal_breaks_falls(w, s)) end_fall(b);
         if (const world::FluidState f = world::fluid_of(s);
             UNLIKELY(f) && collided_with_fluid(k, from, to, x, y, z, world::fluid_height(w.blocks, f, x, y, z))) {
-            if (world::fluid_family(f) == world::fluid::kLavaFamily)  // (Fluid.entityInside: its class's)
+            if (world::fluid_family(f) == world::fluid::kLavaFamily) {  // (Fluid.entityInside: its class's)
                 ++fx.lava;
-            else
+            } else {
                 fx.water = true;
+                b.touched_water = true;  // visitedFluidDuringMovement (which of lava says nothing: getFallDistanceMultiplier)
+            }
         }
         return true;
     });
@@ -988,9 +1021,12 @@ ALWAYS_INLINE void each_leg(const Movement* movements, u32 count, Leg&& leg) {
 void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count,
                          const double old_pos[3]) {
     // No block in the dimension does anything to an entity in or on it, and there is no fluid
-    // about? (What is left of the method then - a fire that is out is counted as out - changes
+    // about, nor what would break its fall? (What is left of the method then - a fire that is out is counted as out - changes
     // nothing: nothing here counts a fire below nothing.)
-    if (LIKELY(!w.blocks.has_entity_blocks() && !w.wet) && LIKELY(!w.names_all)) return;
+    const bool falls = UNLIKELY(b.fall_distance != 0) || UNLIKELY(k.player);
+    if (LIKELY(!w.blocks.has_entity_blocks() && !w.wet) && LIKELY(!w.names_all) &&
+        LIKELY(!falls || (!k.player && !(w.near & world::Dimension::kFallBlocks))))
+        return;
     u32 found;
     {
         // ...or none where it has been this tick: the sections that its box touched on the way,
@@ -1009,7 +1045,10 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
         if (LIKELY(hi[0] - lo[0] < 64.0 && hi[2] - lo[2] < 64.0))
             found = w.blocks.holds(floor_i(lo[0] - half) - 1, floor_i(lo[1]) - 2, floor_i(lo[2] - half) - 1,
                                    floor_i(hi[0] + half) + 1, floor_i(hi[1] + height) + 1, floor_i(hi[2] + half) + 1);
-        if (!(found & (world::Dimension::kEntityBlocks | world::Dimension::kFluids)) && LIKELY(!w.names_all)) return;
+        if (!(found &
+              (world::Dimension::kEntityBlocks | world::Dimension::kFluids | (falls ? world::Dimension::kFallBlocks : 0u))) &&
+            LIKELY(!w.names_all))
+            return;
     }
     const bool was_on_fire = !b.fire_immune && b.fire_ticks > 0;  // Entity.isOnFire
     const i32 fire_before = b.fire_ticks;
@@ -1040,6 +1079,7 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
     // (Steps are counted where a fluid is about, or a block that does something: powder snow's are effects of a step.)
     FluidEffects fx{(found & (world::Dimension::kFluids | world::Dimension::kEntityBlocks)) != 0, ceil_i(300.0 * k.burning_time)};
     fx.melted = b.melted;
+    fx.falls = falls;
     fx.fire_ignite = ceil_i(160.0 * k.burning_time);  // BaseFireBlock.fireIgnite: igniteForSeconds(8.0f), likewise
     each_leg(movements, count, [&](const double from[3], const double to[3], i32 most) {
         return check_inside_leg(w, k, m, b, from, to, most, told, fx, old_pos);
@@ -1060,12 +1100,57 @@ bool in_rain(const World& w, const Kind& k, const Motion& m) {
     return w.rains_at(w.level, x, floor_i(m.pos[1]), z) || w.rains_at(w.level, x, floor_i(box_of(k, m.pos).max[1]), z);
 }
 
-// Entity.applyEffectsFromBlocks(List<Movement>): what the blocks did, and then the rain - "if (isInRain())
+// checkFallDamage: it is on the ground after the way that was counted, or not.
+void check_fall_damage(World& w, const Kind& k, const Motion& m, Body& b) {
+    // "checkFallDamage() {}", of nearly all that flies: its fall is counted (updateFallDistanceAndCheckFallDamage is nobody's to
+    // override), and none ends by the ground.
+    if (UNLIKELY(!k.lands) || !b.on_ground) return;
+    if (UNLIKELY(k.boat)) {  // AbstractBoat's: "resetFallDistance()", and hurts nobody
+        b.fall_distance = 0;
+        return;
+    }
+    // "if (fallDistance > 0) onState.getBlock().fallOn(...)": what the block makes of the fall
+    // is its keeper's to work out (what lives alone is hurt by one: Entity.causeFallDamage).
+    if ((k.living || UNLIKELY(b.report_landing)) && b.fall_distance > 0) {
+        if (UNLIKELY(b.landed)) b.landed_before = b.landed_distance;  // (a cart's: AbstractMinecart.move counts twice)
+        b.landed = true;
+        const BlockXyz under = on_pos(w, m, b, 0.2f);
+        b.landed_on = block_at(w, under);
+        b.landed_at[0] = under.x, b.landed_at[1] = under.y, b.landed_at[2] = under.z;
+        b.landed_distance = b.fall_distance;
+    }
+    if (UNLIKELY(b.fall_distance > 0)) {
+        b.happened |= kHitGround;
+        b.fell_on = b.has_support ? w.blocks.block(b.support[0], b.support[1], b.support[2]) : block_at(w, on_pos(w, m, b, 0.2f));
+    }
+    b.fall_distance = 0;
+    if (LIKELY(!b.landed)) b.fall_over = true;  // (else behind what the block makes of it: whoever takes `landed` says so)
+}
+
+// Entity.updateFallDistanceAndCheckFallDamage, of a way that went `y` up or down: so much further has it fallen - times what the
+// fluids it is in leave of that (EntityFluidInteraction.getFallDistanceMultiplier: nothing in water, or of a way that led through
+// any; half in lava) -, and then checkFallDamage.
+ALWAYS_INLINE void count_fall(World& w, const Kind& k, const Motion& m, Body& b, double y) {
+    if (y < 0) b.fall_distance = b.fall_distance - y;
+    if (const bool water = b.touched_water || b.water_height > 0; UNLIKELY(water || b.lava_height > 0))
+        b.fall_distance = b.fall_distance * static_cast<double>(water ? 0.0f : 0.5f);
+    // Strider.checkFallDamage: "if (isInLava()) { resetFallDistance(); return; }"
+    if (UNLIKELY(k.lava_walker) && in_lava(b)) {
+        b.fall_distance = 0;
+        return;
+    }
+    if (LIKELY(b.on_ground)) check_fall_damage(w, k, m, b);
+}
+
+// Entity.applyEffectsFromBlocks(List<Movement>, accumulateFallDistance): what the blocks did, then the fall - by `fell`, how far
+// those ways took it up or down (null: nobody counts it here) -, and then the rain - "if (isInRain())
 // clearFire()", which is heard where it put a fire out that burned when the tick came here.
-void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3]) {
+void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3],
+                   const double* fell) {
     if (UNLIKELY(b.no_physics) && !k.passes_walls) return;  // isAffectedByBlocks (Vex's: "!isRemoved()")
     const bool was_on_fire = !b.fire_immune && b.fire_ticks > 0;
     apply_block_effects(w, k, m, b, movements, count, old_pos);
+    if (LIKELY(fell != nullptr)) count_fall(w, k, m, b, *fell);
     if (UNLIKELY(w.rains_at != nullptr) && b.fire_ticks > 0 && in_rain(w, k, m)) {
         b.fire_ticks = 0;
         if (was_on_fire) b.extinguished = true;
@@ -1143,8 +1228,8 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
         b.heard = kHeardStep;
         b.step_on = on;
         b.step_at[0] = at.x, b.step_at[1] = at.y, b.step_at[2] = at.z;
-        // Player.playStepSound: "if (isInWater()) { waterSwimSound(); playMuffledStepSound(onState); }"
-        if (UNLIKELY(k.player) && b.in_water) b.heard = kHeardWade, stroke();
+        // Player.playStepSound: "if (isInSwimmableLiquid()) { waterSwimSound(); playMuffledStepSound(onState); }"
+        if (UNLIKELY(k.player) && fluid_height_of(b, world::fluid::kSwimmable) > 0) b.heard = kHeardWade, stroke();
     } else if (b.step_from != Body::kNoStep) {
         b.heard = kHeardNothing;
     } else {
@@ -1154,39 +1239,6 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
     }
     // ("(float) ((int) moveDist + 1)", with room: a client that goes to and fro for long enough has a way that no int holds.)
     b.next_step = k.step_length != 0.0f ? b.move_dist + k.step_length : static_cast<float>(static_cast<i64>(b.move_dist) + 1);
-}
-
-// checkFallDamage, of a move that went `dy` up or down and left it on the ground, or not - LivingEntity's first: one that is
-// not in water looks at the fluids around it once more, where it is now (and is pushed once more, if it is in any). Then
-// Entity's: a fall is not counted in water.
-ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b, double dy) {
-    if (UNLIKELY(k.boat)) return boat_fall(w, m, b, dy, b.on_ground);
-    // "checkFallDamage() {}", of nearly all that flies: no fall is counted, none ends, and nobody looks at the fluids again.
-    if (UNLIKELY(!k.lands)) return;
-    // Strider.checkFallDamage: "if (isInLava()) { resetFallDistance(); return; }" - and nothing of LivingEntity's, its look at
-    // the fluids neither.
-    if (UNLIKELY(k.lava_walker) && in_lava(b)) {
-        b.fall_distance = 0;
-        return;
-    }
-    if (k.living && !b.in_water) update_fluids(w, k, m, b);
-    if (!b.in_water && dy < 0) b.fall_distance = b.fall_distance - static_cast<double>(static_cast<float>(dy));
-    if (!b.on_ground) return;
-    // "if (fallDistance > 0) onState.getBlock().fallOn(...)": what the block makes of the fall
-    // is its keeper's to work out (what lives alone is hurt by one: Entity.causeFallDamage).
-    if ((k.living || UNLIKELY(b.report_landing)) && b.fall_distance > 0) {
-        b.landed = true;
-        const BlockXyz under = on_pos(w, m, b, 0.2f);
-        b.landed_on = block_at(w, under);
-        b.landed_at[0] = under.x, b.landed_at[1] = under.y, b.landed_at[2] = under.z;
-        b.landed_distance = b.fall_distance;
-    }
-    if (UNLIKELY(b.fall_distance > 0)) {
-        b.happened |= kHitGround;
-        b.fell_on = b.has_support ? w.blocks.block(b.support[0], b.support[1], b.support[2]) : block_at(w, on_pos(w, m, b, 0.2f));
-    }
-    b.fall_distance = 0;
-    if (LIKELY(!b.landed)) b.fall_over |= kFallOver;  // (else behind what the block makes of it: whoever takes `landed` says so)
 }
 
 // Entity.applyMovementEmissionAndPlaySound, down to where a step is due: the way it went (`mv`, `len2` its square) counts -
@@ -1321,18 +1373,11 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
                        who_of(k, m, b), walls, w.edge ? m.pos : nullptr);
     const double len2 = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
     if (len2 > 1.0e-7 || (dx * dx + dy * dy + dz * dz) - len2 < 1.0e-7) {
-        if (UNLIKELY(b.fall_distance != 0 && len2 >= 1)) {
-            // A fast fall looks up to eight blocks ahead for what breaks it (a cobweb).
-            const double length = std::sqrt(len2);
-            const double check = std::min(length, 8.0);
-            const double to[3] = {m.pos[0] + mv[0] / length * check, m.pos[1] + mv[1] / length * check,
-                                  m.pos[2] + mv[2] / length * check};
-            const world::FallsThrough portals = k.player ? w.falls_through : world::FallsThrough::kPortals;
-            if (world::clip_hits_fall_resetting(w.blocks, m.pos, to, portals)) b.fall_distance = 0;
-        }
-        // (Behind those before it only where its thought moved it in this tick: any other move is the tick's one.)
+        // (Behind those before it only where its thought moved it in this tick: any other move is the tick's one. What a piston
+        // or a lid did to it since its last is written over, and only how far up or down that was is remembered.)
         const u32 place = UNLIKELY(b.stroked) ? std::min<u32>(b.moves, Body::kMaxMoves - 1) : 0;
         Movement& rec = b.last[place];
+        if (UNLIKELY(b.moves > place)) b.went_before = b.went_before + (rec.to[1] - rec.from[1]);
         for (u32 a = 0; a < 3; ++a) {
             rec.from[a] = m.pos[a];
             m.pos[a] = m.pos[a] + mv[a];
@@ -1353,9 +1398,7 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
         b.on_ground = b.vertical_collision_below;
         check_supporting_block(w, k, m, b, b.on_ground, mv);
     }
-    // "if (isLocalInstanceAuthoritative()) checkFallDamage(...)": a player's is counted by its client's moves (player_moved), and
-    // so is that of what it steers (steered_moved) - which nothing throws back here ("if (canSimulateMovement() && ...)").
-    if (LIKELY(!k.player && !k.steered)) check_fall_damage(w, k, m, b, mv[1]);
+    // ("if (canSimulateMovement() && ...)": what a player steers nothing throws back here.)
     if (((moved_vertically && b.vertical_collision) || b.horizontal_collision) && LIKELY(!k.steered))
         restitute(w, k, m, b, x_hit, z_hit, mv);
     count_way(w, k, m, b, mv, len2);
@@ -1393,8 +1436,10 @@ bool fits(World& w, const Kind& k, const Motion& m, const Body& b, float height)
 void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground) {
     b.on_ground = on_ground;
     check_supporting_block(w, k, m, b, on_ground, went);
-    check_fall_damage(w, k, m, b, went[1]);
+    count_fall(w, k, m, b, went[1]);
 }
+
+void fell(World& w, const Kind& k, const Motion& m, Body& b, double movement_y) { count_fall(w, k, m, b, movement_y); }
 
 namespace {
 
@@ -1517,7 +1562,13 @@ i32 most_ticks_aloft(double gravity) {
     return ceil_i(80.0 * std::max(0.08 / gravity, 1.0));
 }
 
-void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]) {
+// "for (Movement movementPart : movements) y += movementPart.to.y - movementPart.from.y".
+ALWAYS_INLINE double way_up(const Movement* movements, u32 count, double y) {
+    for (u32 i = 0; i < count; ++i) y = y + (movements[i].to[1] - movements[i].from[1]);
+    return y;
+}
+
+void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3], bool falls) {
     b.finals = b.moves;  // what move() recorded this tick is final now
     b.moves = 0;
     b.stroked = false;
@@ -1536,7 +1587,17 @@ void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, cons
             b.finals = 2;
         }
     }
-    apply_effects(w, k, m, b, b.last, b.finals, old_pos);
+    const double y = way_up(b.last, b.finals, b.went_before);
+    b.went_before = 0;
+    apply_effects(w, k, m, b, b.last, b.finals, old_pos, LIKELY(falls) ? &y : nullptr);
+}
+
+void apply_effects_over(World& w, const Kind& k, Motion& m, Body& b, const double from[3], bool falls) {
+    Movement leg;
+    for (u32 a = 0; a < 3; ++a) leg.from[a] = from[a], leg.to[a] = m.pos[a];
+    leg.ordered = false, leg.z_first = false;
+    const double y = way_up(&leg, 1, 0.0);
+    apply_effects(w, k, m, b, &leg, 1, from, falls ? &y : nullptr);
 }
 
 std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b) {
@@ -1560,7 +1621,10 @@ std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const 
 }
 
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b) {
-    apply_effects(w, k, m, b, b.last, b.finals, m.pos);
+    // (How far those took it is counted again: "applyEffectsFromBlocks(finalMovementsThisTick, true)" - so what came down in its
+    // last tick, and is not moved in this one, comes down once more by as much.)
+    const double y = way_up(b.last, b.finals, 0.0);
+    apply_effects(w, k, m, b, b.last, b.finals, m.pos, &y);
 }
 
 Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*random_float)(void*), void* rng) {
@@ -1570,9 +1634,10 @@ Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*ran
     const double old_vel[3] = {m.vel[0], m.vel[1], m.vel[2]};
     // In water, or in lava, more than a tenth of a block deep: it floats up - ItemEntity.setFluidMovement,
     // a little faster sideways in water than in lava. Else it falls.
-    const double sideways = b.in_water && b.water_height > 0.10000000149011612  ? 0.9900000095367432
-                            : in_lava(b) && b.lava_height > 0.10000000149011612 ? 0.949999988079071
-                                                                                : 0.0;
+    const auto deep = [&](u8 tag) { return fluid_height_of(b, tag) > 0.10000000149011612; };
+    const double sideways = UNLIKELY(b.in_water) && deep(world::fluid::kInWater)  ? 0.9900000095367432
+                            : UNLIKELY(in_lava(b)) && deep(world::fluid::kInLava) ? 0.949999988079071
+                                                                                  : 0.0;
     if (UNLIKELY(sideways != 0.0)) {
         m.vel[0] = m.vel[0] * sideways;
         m.vel[1] = m.vel[1] + static_cast<double>(m.vel[1] < 0.05999999865889549 ? 5.0e-4f : 0.0f);
@@ -1621,7 +1686,7 @@ void tnt_tick(World& w, Motion& m, Body& b) {
     if (b.on_ground) m.vel[0] = m.vel[0] * 0.7, m.vel[1] = m.vel[1] * -0.5, m.vel[2] = m.vel[2] * 0.7;
     // PrimedTnt.tick ends - while its fuse burns - with a look at the fluids around it, and the
     // push of their currents. (It has no base tick: its first tick is never over, so it makes no
-    // splash and is never "in lava".)
+    // splash.)
     update_fluids(w, kTnt, m, b);
 }
 
@@ -1642,7 +1707,7 @@ void lava_ignite(const Kind& k, Body& b) {
     b.ignited = true;
 }
 
-Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random_float)(void*), void* rng) {
+Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, i64 together, float (*random_float)(void*), void* rng) {
     look_around(w, kOrb, m);
     if (UNLIKELY(base_tick(w, kOrb, m, b) == Fate::kGone)) return Fate::kGone;
     const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
@@ -1658,7 +1723,8 @@ Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random
     const Aabb box = box_of(kOrb, m.pos);
     const bool colliding = (!w.open && !world::no_collision(w.blocks, box, w.near)) || wall_in(w, box);
     const double gravity = b.no_gravity ? 0.0 : kOrb.gravity;  // Entity.getGravity
-    if (UNLIKELY(b.eyes_in_water)) {  // setUnderwaterMovement: it rises, to six hundredths of a block a tick
+    if (UNLIKELY(
+            eyes_in_fluid(b, world::fluid::kInWater))) {  // setUnderwaterMovement: it rises, to six hundredths of a block a tick
         m.vel[0] = m.vel[0] * 0.9900000095367432;
         m.vel[1] = std::min(m.vel[1] + 5.000000237487257E-4, 0.05999999865889549);
         m.vel[2] = m.vel[2] * 0.9900000095367432;
@@ -1668,12 +1734,14 @@ Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random
     // "if (level().getFluidState(blockPosition()).is(FluidTags.LAVA))": thrown up, and a little sideways.
     if (UNLIKELY(w.wet)) {
         const world::FluidState f = world::fluid_of(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])));
-        if (world::is_lava(f)) {
-            const float x0 = random_float(rng), x1 = random_float(rng);
-            const float z0 = random_float(rng), z1 = random_float(rng);
+        if (UNLIKELY(world::is_lava(f))) {
+            worldgen::LegacyRandom drawn(together);  // setSynchronizedRandomSeed(synchronizedRandom)
+            const float x0 = drawn.next_float(), x1 = drawn.next_float();
+            const float z0 = drawn.next_float(), z1 = drawn.next_float();
             m.vel[0] = static_cast<double>((x0 - x1) * 0.2f);
             m.vel[1] = 0.20000000298023224;
             m.vel[2] = static_cast<double>((z0 - z1) * 0.2f);
+            b.needs_sync = true;
         }
     }
     // followNearbyPlayer: "power = 1 - Math.sqrt(length) / 8.0; add(delta.normalize().scale(power * power * 0.1))".
@@ -2125,7 +2193,8 @@ void arrow_move(World& w, Motion& m, Body& b, const double from[3], const double
     Movement leg;
     for (u32 a = 0; a < 3; ++a) leg.from[a] = from[a], leg.to[a] = at[a];
     leg.ordered = false, leg.z_first = false;
-    apply_effects(w, kArrow, m, b, &leg, 1, from);
+    const double y = way_up(&leg, 1, 0.0);
+    apply_effects(w, kArrow, m, b, &leg, 1, from, &y);
 }
 
 void arrow_stick(Motion& m, Arrow& a, BlockState hit) {
@@ -2183,9 +2252,11 @@ ALWAYS_INLINE double fluid_falling_adjusted(const Kind& k, double gravity, bool 
     return y - gravity / 16.0;
 }
 
-// LivingEntity.jumpOutOfFluid: against a wall, with room above it, it is lifted out.
-ALWAYS_INLINE void jump_out_of_fluid(World& w, const Kind& k, Motion& m, const Body& b, double old_y) {
+// LivingEntity.jumpOutOfFluid: against a wall, with room above it, it is lifted out - what jumps, swims, or is driven.
+ALWAYS_INLINE void jump_out_of_fluid(World& w, const Kind& k, Motion& m, const Body& b, const Steer* s, double old_y) {
     if (!b.horizontal_collision) return;
+    // "if (isJumping() || isSwimming() || hasControllingPassenger())"
+    if (!((s && s->jumping) || b.swimming || k.swims || k.driven)) return;
     // Entity.isFree: no block and no wall that lives in the way of its box moved there, and no fluid in it
     const Aabb box = world::moved(box_of(k, m.pos), m.vel[0], ((m.vel[1] + 0.6000000238418579) - m.pos[1]) + old_y, m.vel[2]);
     if (world::no_collision(w.blocks, box, world::kAskSections, who_of(k, m, b)) && !wall_in(w, m, box) &&
@@ -2270,7 +2341,7 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
         move_relative(m, s, 0.02f, yaw);  // travelInLava
         move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
         find_hold(w, k, m, b);
-        if (b.lava_height <= k.jump_threshold) {  // isInShallowFluid(FluidTags.LAVA)
+        if (!(fluid_height_of(b, world::fluid::kInLava) > k.jump_threshold)) {  // isFluidDeepEnoughToSwim(FluidTags.LAVA)
             const double y = m.vel[1] * 0.800000011920929;
             m.vel[0] = m.vel[0] * 0.5, m.vel[2] = m.vel[2] * 0.5;
             m.vel[1] = fluid_falling_adjusted(k, gravity, falling, y);
@@ -2279,22 +2350,22 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
         }
         if (gravity != 0) m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + -gravity / 4.0, m.vel[2] = m.vel[2] + 0.0;
     }
-    jump_out_of_fluid(w, k, m, b, old_y);
+    jump_out_of_fluid(w, k, m, b, s, old_y);
 }
 
-// LivingEntity.travelInFluid, all of it: what travelInWater or travelInLava did, then floatInLiquidWhileRidden(ENTITY_FLOATABLE)
-// - "if (isVehicle() && is(EntityTypeTags.CAN_FLOAT_WHILE_RIDDEN) && isInFluidDeeperThan(getFluidJumpThreshold(), fluidTag))
-// setDeltaMovement(getDeltaMovement().add(0.0, 0.03999999910593033, 0.0))". (A data
-// pack may tell #entity_floatable and #water apart: here it is the water that counts, docs/conventions/data-packs.md.)
+// LivingEntity.travelInFluid, all of it: what travelInWater or travelInLava did, then floatInLiquidWhileRidden
+// - "if (isVehicle() && is(EntityTypeTags.CAN_FLOAT_WHILE_RIDDEN) && isFluidDeepEnoughToSwim(FluidTags.ENTITY_FLOATABLE))
+// addDeltaMovement(0.0, 0.03999999910593033, 0.0)".
 void travel_in_a_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
     travel_in_fluid(w, k, m, b, s, yaw);
-    if (UNLIKELY(k.floats_ridden) && b.water_height > k.jump_threshold)
+    if (UNLIKELY(k.floats_ridden) && fluid_height_of(b, world::fluid::kFloatable) > k.jump_threshold)
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.03999999910593033, m.vel[2] = m.vel[2] + 0.0;
     // SulfurCube.travelInFluid, behind it: "immersion = (getFluidHeight(isInWater() ? FluidTags.WATER : FluidTags.LAVA) -
     // getFluidJumpThreshold()) + (double) vibeAmount; if (immersion > 0.0) setDeltaMovement(getDeltaMovement().add(0.0,
     // Math.min(1.0, immersion) * 0.03999999910593033, 0.0))".
     if (UNLIKELY(k.buoyant)) {
-        const double immersion = ((b.in_water ? b.water_height : b.lava_height) - k.jump_threshold) + static_cast<double>(k.bobs);
+        const double height = fluid_height_of(b, b.in_water ? world::fluid::kInWater : world::fluid::kInLava);
+        const double immersion = (height - k.jump_threshold) + static_cast<double>(k.bobs);
         if (immersion > 0.0)
             m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + std::min(1.0, immersion) * 0.03999999910593033,
             m.vel[2] = m.vel[2] + 0.0;
@@ -2336,30 +2407,27 @@ void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float y
 
 namespace {
 
-// LivingEntity.aiStep's "jump", of a Mob: in water or lava that is deep enough it rises (Mob.jumpInLiquid: by
-// 0.04 a tick if its navigation floats, else by 0.3; a bee's: by 0.01), on the ground - or in water no deeper than its
-// threshold - it jumps, and not again for ten ticks.
+// LivingEntity.aiStep's "jump", of a Mob: in any fluid that is deep enough - off the ground in whatever there is of one:
+// EntityFluidInteraction.getFluidsToJumpIn - it rises (Mob.jumpInLiquid: by
+// 0.04 a tick if its navigation floats, else by 0.3; a bee's: by 0.01), else on the ground it jumps, and not again for ten ticks.
 void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw) {
     if (!s.jumping) {
         s.no_jump_delay = 0;
         return;
     }
-    const bool lava = in_lava(b);
-    const double lift = k.liquid_jump != 0 ? k.liquid_jump : s.floats ? 0.03999999910593033 : 0.3;
-    const double height = lava ? b.lava_height : b.water_height;
-    const bool water = b.in_water && height > 0.0;
-    if (water && (!b.on_ground || height > k.jump_threshold)) {
-        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
-    } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
-        if (UNLIKELY(k.lava_leap != 0.0)) {
-            // MagmaCube.jumpInLiquid(LAVA): "setDeltaMovement(movement.x, (double) (0.22f + (float) getSize() * 0.05f),
-            // movement.z); needsSync = true"
+    const double deep = b.on_ground ? k.jump_threshold : 0.0;
+    const bool water = b.water_height > deep, lava = b.lava_height > deep;
+    if (UNLIKELY(water || lava)) {
+        if (UNLIKELY(k.lava_leap != 0.0) && lava && !water) {
+            // MagmaCube.jumpInLiquid: "if (fluidTypes.size() == 1 && fluidTypes.getFirst().is(FluidIds.LAVA)) {
+            // setDeltaMovement(movement.x, (double) (0.22f + (float) getSize() * 0.05f), movement.z); needsSync = true; }"
             m.vel[1] = k.lava_leap;
             b.needs_sync = true;
             return;
         }
+        const double lift = k.liquid_jump != 0 ? k.liquid_jump : s.floats ? 0.03999999910593033 : 0.3;
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
-    } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
+    } else if (b.on_ground && s.no_jump_delay == 0) {
         jump_from_ground(w, k, m, b, yaw,
                          UNLIKELY(s.jump_tenths != 0) ? static_cast<float>(s.jump_tenths) / 10.0f / 0.42f : 1.0f);
         // Sniffer.jumpFromGround, behind its own classes' (which may have been too weak to do anything): "if
@@ -2374,12 +2442,12 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
     }
 }
 
-// LivingEntity.travelFlying(input, waterSpeed, lavaSpeed, airSpeed), which the travel of most of what flies is, in the place of
+// LivingEntity.travelFlying(input, fluidSpeed, airSpeed), which the travel of most of what flies is, in the place of
 // all that LivingEntity's does: it goes where it is steered and drifts on, a little less every tick. Nothing pulls it down, no
 // effect lifts it, and it climbs nothing.
 void travel_flying(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
-    const bool water = b.in_water, liquid = water || in_lava(b);
-    // travelFlying(input, airSpeed): "travelFlying(input, 0.02f, 0.02f, airSpeed)"; a happy ghast's: as fast in all three.
+    const bool lava = in_lava(b), liquid = lava || b.in_water;
+    // travelFlying(input, airSpeed): "travelFlying(input, 0.02f, airSpeed)"; a happy ghast's: as fast in both.
     const float speed = k.air_travel == gp::kAirByAttribute  ? k.air_speed
                         : liquid                             ? 0.02f
                         : k.air_travel == gp::kAirAtItsSpeed ? (s ? s->speed : 0.0f)
@@ -2387,7 +2455,8 @@ void travel_flying(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, 
     move_relative(m, s, speed, yaw);
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
     find_hold(w, k, m, b);
-    const double left = water ? 0.800000011920929 : liquid ? 0.5 : 0.9100000262260437;
+    // EntityFluidInteraction.getDrag, as it was before the move: that of the fluid that leaves it least.
+    const double left = lava ? 0.5 : liquid ? 0.800000011920929 : 0.9100000262260437;
     m.vel[0] = m.vel[0] * left, m.vel[1] = m.vel[1] * left, m.vel[2] = m.vel[2] * left;
 }
 
@@ -2517,7 +2586,7 @@ ALWAYS_INLINE Fate base_of_living(World& w, const Kind& k, Motion& m, Body& b) {
     // LivingEntity.baseTick, behind Entity's: is its head in a wall - and its eyes in water, as
     // the look at the fluids just now found them (what follows looks again, where it has moved to).
     if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
-    if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
+    if (UNLIKELY(eyes_in_fluid(b, world::fluid::kInWater))) b.hurts |= kEyesInWater;
     // handleAirSupply, of what breathes water: "isAlive() && !isInWater()" - an axolotl's: "!isInWaterOrRain()".
     if (UNLIKELY(k.gills != gd::kGillsNone && k.gills != gd::kLungsAtOnce) && !b.in_water &&
         !(k.gills == gd::kGillsRain && w.rains_at != nullptr && in_rain(w, k, m)))
@@ -2579,10 +2648,10 @@ void stroke(World& w, const Kind& k, Motion& m, Body& b, const Steer& s, float s
     b.stroked = true;
 }
 
-void living_stay(World& w, const Kind& k, Motion& m, Body& b) {
+void living_stay(World& w, const Kind& k, Motion& m, Body& b, bool falls) {
     const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
     if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;
-    apply_effects_from_blocks(w, k, m, b, old_pos);
+    apply_effects_from_blocks(w, k, m, b, old_pos, falls);
     flutter(k, m, b);
 }
 
@@ -2605,6 +2674,40 @@ void living_drift(World& w, const Kind& k, Motion& m, Body& b) {
 }
 
 // ---------------------------------------------------------------------------- a player's body
+
+namespace {
+
+// ServerPlayer.fallDamageResettingHack(position().subtract(movement)), of a way down: what of #fall_damage_resetting that way
+// leads through, a portal its box comes by, end the fall it had until then; and water it comes by leaves nothing of it
+// (visitedFluidDuringMovement). Every block between, with no end to them: "return true". (Nobody asks of a way that is longer
+// than any: kFarthestSquared.)
+void broken_on_the_way(World& w, const Kind& k, const Motion& at, Body& b, const double way[3]) {
+    constexpr u32 kAny = world::Dimension::kFallBlocks | world::Dimension::kFluids | world::Dimension::kEntityBlocks;
+    if (LIKELY(!(w.near & kAny))) return;
+    const double* const to = at.pos;
+    const double from[3] = {to[0] - way[0], to[1] - way[1], to[2] - way[2]};
+    const Aabb box = box_of(k, to), began = box_of(k, from);
+    if (w.near == world::kAskSections) {
+        const Aabb all{{std::min(box.min[0], began.min[0]), box.min[1], std::min(box.min[2], began.min[2])},
+                       {std::max(box.max[0], began.max[0]), began.max[1], std::max(box.max[2], began.max[2])}};
+        if (!(w.blocks.holds(floor_i(all.min[0]) - 1, floor_i(all.min[1]) - 1, floor_i(all.min[2]) - 1, floor_i(all.max[0]) + 1,
+                             floor_i(all.max[1]) + 1, floor_i(all.max[2]) + 1) &
+              kAny))
+            return;
+    }
+    blocks_between(from, to, box, w.scratch.along, [&](i32 x, i32 y, i32 z, i32, auto&&) {
+        const BlockState s = w.blocks.block(x, y, z);
+        if (LIKELY(s == world::kAir)) return true;
+        if (UNLIKELY(portal_breaks_falls(w, s) || (breaks_falls(s) && leads_through(from, to, x, y, z)))) end_fall(b);
+        if (const world::FluidState f = world::fluid_of(s);
+            UNLIKELY(f) && !b.touched_water && world::fluid_family(f) == world::fluid::kWaterFamily &&
+            collided_with_fluid(k, from, to, x, y, z, world::fluid_height(w.blocks, f, x, y, z)))
+            b.touched_water = true;
+        return true;
+    });
+}
+
+}  // namespace
 
 bool glides_through(BlockState state) { return gp::kTagged[state] & gp::kGlideThrough; }
 
@@ -2665,14 +2768,6 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     }
     const double len2 = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
     if (LIKELY(len2 > 1.0e-7 || (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]) - len2 < 1.0e-7)) {
-        if (UNLIKELY(b.fall_distance != 0 && len2 >= 1)) {
-            const double length = std::sqrt(len2);
-            const double check_far = std::min(length, 8.0);
-            const double to[3] = {from[0] + mv[0] / length * check_far, from[1] + mv[1] / length * check_far,
-                                  from[2] + mv[2] / length * check_far};
-            if (world::clip_hits_fall_resetting(w.blocks, from, to, w.falls_through))
-                b.fall_distance = 0, b.fall_over |= kFallOverAhead;
-        }
         for (u32 a = 0; a < 3; ++a) at.pos[a] = at.pos[a] + mv[a];
     }
     for (u32 a = 0; a < 3; ++a) leg.to[a] = at.pos[a];
@@ -2704,14 +2799,15 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
         check.put_back = went_astray(w, k, was, at, b, m.pos, check.wrong);
     }
     if (UNLIKELY(check.put_back)) {
-        // "teleport(startX, startY, startZ, targetYRot, targetXRot); doCheckFallDamage(getX() - startX, getY() - startY, getZ() -
-        // startZ, isOnGround)": with no velocity, by no way at all - and down, if its client says so.
+        // "teleport(start.x, start.y, start.z, targetYRot, targetXRot);
+        // updateFallDistanceAndCheckFallDamageForClientControlledEntity(position().subtract(start), isOnGround)": with no
+        // velocity, by no way at all - and down, if its client says so.
         const bool stands = b.on_ground;
         const double none[3] = {0.0, 0.0, 0.0};
         for (u32 a = 0; a < 3; ++a) at.pos[a] = from[a], at.vel[a] = 0;
         b.on_ground = on_ground;
         check_supporting_block(w, k, at, b, on_ground, none);
-        check_fall_damage(w, k, at, b, 0.0);
+        count_fall(w, k, at, b, 0.0);
         b.on_ground = own.on_ground = stands;
         own.stands = false;
         for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
@@ -2721,7 +2817,9 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     // setOnGroundWithMovement(isOnGround, horizontalCollision, clientDeltaMovement)
     b.on_ground = own.on_ground = on_ground;
     own.stands = check_supporting_block(w, k, at, b, on_ground, d);
-    check_fall_damage(w, k, at, b, d[1]);    // doCheckFallDamage
+    // updateFallDistanceAndCheckFallDamageForClientControlledEntity(clientDeltaMovement, isOnGround)
+    if (d[1] < 0 && LIKELY(far <= kFarthestSquared)) broken_on_the_way(w, k, at, b, d);
+    count_fall(w, k, at, b, d[1]);
     if (d[1] > 0 && !b.landed) end_fall(b);  // "if (movedUpwards) player.resetFallDistance()"
     for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
     return jumped;
@@ -2851,7 +2949,7 @@ void player_base_tick(World& w, const Kind& k, Motion& m, Body& b) {
     b.was_in_powder_snow = b.in_powder_snow;
     base_tick(w, k, m, b);
     if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
-    if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
+    if (UNLIKELY(eyes_in_fluid(b, world::fluid::kInWater))) b.hurts |= kEyesInWater;
 }
 
 void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const Movement* legs, u32 count,
@@ -2884,7 +2982,7 @@ void player_travel(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, con
         // not heard of it, last said - and slime would slow it.
         const bool said = b.on_ground;
         b.on_ground = said && own.on_ground;
-        apply_effects(w, k, m, b, all, n, was);
+        apply_effects(w, k, m, b, all, n, was, nullptr);  // (its fall is its packets': player_moved)
         b.on_ground = said;
         // "if (!isOnFire() && !wasIgnitedThisTick) setRemainingFireTicks(-getFireImmuneTicks())": a
         // player's are twenty (Player.getFireImmuneTicks) - which a fire it stands in counts up, one a tick.
@@ -3011,8 +3109,8 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y) 
         x.no_gravity != y.no_gravity || x.needs_sync != y.needs_sync || x.sync_position != y.sync_position ||
         x.moves != y.moves || x.finals != y.finals)
         return false;
-    if (x.in_water != y.in_water || x.first_tick != y.first_tick || x.splashed != y.splashed ||
-        x.splash_volume != y.splash_volume || !same_bits(x.water_height, y.water_height) ||
+    if (x.in_water != y.in_water || x.touched_water != y.touched_water || x.first_tick != y.first_tick ||
+        x.splashed != y.splashed || x.splash_volume != y.splash_volume || !same_bits(x.water_height, y.water_height) ||
         !same_bits(x.lava_height, y.lava_height) || x.fire_ticks != y.fire_ticks || x.fire_immune != y.fire_immune ||
         x.shows_fire != y.shows_fire || x.burned != y.burned || x.extinguished != y.extinguished ||
         x.lava_hurts != y.lava_hurts || x.fire_hurts != y.fire_hurts || x.soul_fire != y.soul_fire || x.happened != y.happened ||
@@ -3021,7 +3119,7 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y) 
     // (Its eyes in water are a state it may rest in, and to be dry another - whether it holds its breath there, or gasps, is its
     // keeper's to say.)
     if (((x.hurts ^ y.hurts) & ~(kEyesInWater | kDry)) != 0 || x.landed != y.landed || x.eyes_in_water != y.eyes_in_water ||
-        x.in_powder_snow != y.in_powder_snow)
+        x.eyes_in_lava != y.eyes_in_lava || !same_bits(x.went_before, y.went_before) || x.in_powder_snow != y.in_powder_snow)
         return false;
     if (x.has_support && (x.support[0] != y.support[0] || x.support[1] != y.support[1] || x.support[2] != y.support[2]))
         return false;

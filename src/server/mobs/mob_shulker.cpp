@@ -323,6 +323,18 @@ bool Game::shulker_teleport(u32 row) {
 // ...) of everything but a shulker, what goes through walls and whom it rides with). True: it is not as far open as it shows -
 // the next tick has more to do.
 bool Game::shulker_step(u32 slot, u32 row, ai::Mind& m) {
+    const bool more = shulker_peeks(slot, row, m);
+    // ...and, last of it, "if (getAttachFace() == Direction.DOWN) { ...; if (state.is(Blocks.BRITTLE_ICE))
+    // state.getBlock().stepOn(level(), pos, state, this); }": it stands on that with every tick, though it takes no step.
+    if ((row = ents_.by_slot(slot)) == kNone || ents_.attach(row) != world::kDown) return more;
+    const BlockPos below{floor_int(ents_.x[row]), floor_int(ents_.y[row]) - 1, floor_int(ents_.z[row])};
+    if (const world::BlockState on = world_.block(below.x, below.y, below.z);
+        UNLIKELY(world::block_of(on) == world::block_of(static_cast<world::BlockState>(gen::block::kBrittleIce))))
+        brittle_ice_stepped_on(row, below, on);
+    return more;
+}
+
+bool Game::shulker_peeks(u32 slot, u32 row, ai::Mind& m) {
     const BlockPos at{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     if (LIKELY(!is_passenger(row)) && !shulker_can_stay(row, at, ents_.attach(row))) {
         // findNewAttachment

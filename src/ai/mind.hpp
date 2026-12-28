@@ -132,8 +132,8 @@ inline constexpr u8 kOwnStep = 2;  // a class of it has something to do in every
 inline constexpr u8 kInLove = 4;   // Animal.inLove was above nought when it was last set or asked
 // Its class makes a Brain (makeBrain: ai/brain.hpp), which is behind the mind with what its classes keep.
 inline constexpr u8 kHasBrain = 8;
-// Mob.overrideLookControl: a command turned it (Game::look_at, force_set_rotation), and in its next tick neither its look control nor the way it goes
-// turns it elsewhere. Taken as that tick's thought begins: Mob.tick ends in "overrideLookControl = false".
+// Mob.overrideLookControl: a command turned it (Game::look_at, force_set_rotation), and in its next tick neither its look control
+// nor the way it goes turns it elsewhere. Taken as that tick's thought begins (Mob.tick ends in "overrideLookControl = false").
 inline constexpr u8 kLookHeld = 16;
 
 struct Mind {

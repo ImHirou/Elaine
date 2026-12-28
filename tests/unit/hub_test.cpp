@@ -1097,6 +1097,31 @@ TEST(ReactorPorts, WhatFollowsTheLoginInOnePieceIsTheHubs) {
     }
 }
 
+// ...and what comes in one piece with the frame that has both sides encipher, behind it, is deciphered; what comes later goes on
+// where that ended.
+TEST(ReactorPorts, WhatIsBehindTheKeyInOnePieceIsDeciphered) {
+    Net net(2);
+    Client client(net.r().port());
+    std::vector<u8> bytes = frame("cipher"), behind = frame("one");
+    const std::vector<u8> two = frame("two");
+    behind.insert(behind.end(), two.begin(), two.end());
+    client.encipher();
+    client.enc->run(behind.data(), behind.size());
+    bytes.insert(bytes.end(), behind.begin(), behind.end());
+    client.try_to_send(bytes);  // (as it stands)
+    Record rec;
+    ASSERT_TRUE(net.next(net::kHubOwner, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Join);
+    for (const std::string_view packet : {"one", "two"}) {
+        ASSERT_TRUE(net.next(net::kHubOwner, rec));
+        EXPECT_EQ(rec.h.kind, net::InKind::Packet);
+        EXPECT_EQ(rec.text(), packet);
+    }
+    client.send(frame("three"));
+    ASSERT_TRUE(net.next(net::kHubOwner, rec));
+    EXPECT_EQ(rec.text(), "three");
+}
+
 // A connection that has closed is routed like any other: the hub read that it left, the game is
 // told that it is the game's - and gives the slot back, which only its owner can.
 TEST(ReactorPorts, AConnectionThatClosedIsRoutedAllTheSame) {

@@ -107,6 +107,8 @@ ALWAYS_INLINE bool holds_water(BlockState s) { return is_water(state::kFluid[s])
 ALWAYS_INLINE bool fluid_is(BlockState s, tag::Fluid set) { return tag::has(set, fluid::kType[state::kFluid[s]]); }
 // FluidState.isSourceOfType(tag)
 ALWAYS_INLINE bool fluid_source_is(BlockState s, tag::Fluid set) { return fluid_source(state::kFluid[s]) && fluid_is(s, set); }
+// FluidState.is(FluidTags.SWIMMABLE)
+ALWAYS_INLINE bool swimmable(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kSwimmable; }
 // FluidState.is(FluidTags.ENTITY_FLOATABLE)
 ALWAYS_INLINE bool floats_things(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kFloatable; }
 // FluidState.isSourceOfType(Fluids.WATER). (Every source that a block holds is FlowingFluid.getSource(): that of level 8.)
@@ -176,6 +178,7 @@ struct BlockTransform {
     bool exact;              // `into` is the state itself, whatever the old one was (a hoe's farmland)
     u32 loot;                // what the click gives besides: a row of gen::loot::kInteractTables, 0 = nothing
     bool drop_at_face;       // DropStrategy.CLICKED_FACE: that comes out of the face that was clicked
+    bool consumes;           // consumeOnUse: of what stacks one is used up
 };
 // `air_above`: the block over it is air (#air) - a rule may ask.
 bool block_transform(u32 transformer, u32 block, u32 face, bool air_above, BlockTransform& out);

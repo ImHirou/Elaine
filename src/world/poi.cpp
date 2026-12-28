@@ -3,6 +3,7 @@
 
 #include "proto/tags.hpp"
 #include "world/chunk_ways.hpp"
+#include "world/older.hpp"
 
 #include <bit>
 #include <bitset>
@@ -413,18 +414,20 @@ void Index::villages_in(SectionPos center, i32 radius, std::vector<SectionPos>& 
 // ---------------------------------------------------------------------------- its file
 
 namespace {
-constexpr u8 kFileVersion = 1, kPlacedVersion = 2;
+constexpr u8 kFileVersion = 3, kPlacedVersion = 2, kFirstVersion = 1;
+constexpr u32 kFileHead = 4;
 // A chunk that lies farther out than this is none (the world ends at 30 000 000 blocks).
 constexpr i32 kFarthestChunk = 1 << 22;
 }  // namespace
 
-// u8 version, of version 2: i8 the section's y of the lowest section, VarInt chunks, then of each: i32 x, i32 z, u8 sections, of
-// each: u8 which (from the lowest), VarInt n, n times a record in three bytes, the least first (as in memory: place, type, free
-// tickets). The types are those of this data version.
+// u8 version (3), be16 the data version, i8 the section's y of the lowest section, VarInt chunks, then of each: i32 x, i32 z, u8
+// sections, of each: u8 which (from the lowest), VarInt n, n times a record in three bytes, the least first (as in memory: place,
+// type, free tickets). The types are those of the data version it says (world/older.hpp). Version 2 does not say it, and is of
+// the last there was before; nor does version 1, nor where its lowest section is (`unsaid`).
 void Index::put_file_head(base::ByteBuf& out) const {
-    const bool said = min_section_ != unsaid_;
-    u8* p = proto::put_u8(out.reserve(2), said ? kPlacedVersion : kFileVersion);
-    out.commit(said ? proto::put_u8(p, static_cast<u8>(min_section_)) : p);
+    u8* p = proto::put_u8(out.reserve(kFileHead), kFileVersion);
+    p = proto::put_be16(p, static_cast<u16>(proto::gen::kWorldVersion));
+    out.commit(proto::put_u8(p, static_cast<u8>(min_section_)));
 }
 
 void Index::write(base::ByteBuf& out) const {
@@ -460,7 +463,7 @@ bool Index::write_some(u32 chunks) {
     for (; file_at_ < end; ++file_at_, ++file_columns_) write_column(columns_[file_at_], file_);
     if (end < columns_.size()) return false;
     // How many there are is known now: a VarInt in all of its five bytes.
-    u8* const chunks_at = file_.data + (file_.data[0] == kPlacedVersion ? 2 : 1);
+    u8* const chunks_at = file_.data + kFileHead;
     for (u32 i = 0; i < proto::kVarIntMaxBytes; ++i)
         chunks_at[i] = static_cast<u8>((file_columns_ >> (7 * i) & 0x7F) | (i + 1 < proto::kVarIntMaxBytes ? 0x80 : 0));
     file_at_ = kNone;
@@ -470,9 +473,11 @@ bool Index::write_some(u32 chunks) {
 bool Index::read(std::span<const u8> bytes) {
     proto::Reader in_file(bytes.data(), bytes.size());
     const u8 version = in_file.u8v();
-    if (version != kFileVersion && version != kPlacedVersion) return false;
+    if (version < kFirstVersion || version > kFileVersion) return false;
+    const older::Numbers* old = nullptr;
+    if (!(version == kFileVersion ? older::numbers_of(in_file.be16(), old) : older::numbers_unsaid(old))) return false;
     // How far up the file's sections are here: the dimension may begin elsewhere by now (a data pack that came, or went).
-    const i32 lowest = version == kPlacedVersion ? static_cast<i8>(in_file.u8v())
+    const i32 lowest = version >= kPlacedVersion ? static_cast<i8>(in_file.u8v())
                        : unsaid_ == kAlwaysSaid  ? min_section_
                                                  : unsaid_;
     const i32 up = lowest - min_section_;
@@ -488,6 +493,11 @@ bool Index::read(std::span<const u8> bytes) {
                 u32 r = in_file.u8v();
                 r |= u32{in_file.u8v()} << 8;
                 r |= u32{in_file.u8v()} << 16;
+                if (UNLIKELY(old)) {
+                    const u32 type = old->now(older::Kind::kPoi, type_in(r));
+                    if (type >= kCount) continue;  // (a kind that is there no more: nobody holds it)
+                    r = (r & ~(31u << kTypeShift)) | type << kTypeShift;
+                }
                 if (!in_file.ok || type_in(r) >= kCount || free_in(r) > kMaxTickets[type_in(r)] || seen[r & 0xFFF]) continue;
                 seen[r & 0xFFF] = true;
                 cell.records.push_back(r);

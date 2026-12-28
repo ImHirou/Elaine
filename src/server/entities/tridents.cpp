@@ -138,15 +138,17 @@ const ItemStack& Game::weapon_item(u32 pi) const {
     return !with.empty() && with.info().kind == gen::item_kind::kTrident ? with : kGone;
 }
 
-// ...LivingEntity.getWeaponItem: "getMainHandItem()"; AbstractArrow's: what it was shot with; ThrownTrident's: itself; nothing,
-// of anything else.
+// ...LivingEntity.getWeaponItem: "getMainHandItem()"; AbstractArrow's: what it was shot with; ThrownTrident's, and of a ball that
+// is thrown (ThrowableBallProjectile): itself; nothing, of anything else.
 const ItemStack& Game::weapon_of(u32 row) const {
     static const ItemStack kNothing;
     if (row < players_.size()) return weapon_item(row);
     if (living(row)) return equipment(row, equip::kMainhand);
     const u32 slot = ents_.slot[row];
-    if (!is_shot(slot) || !arrow_kind(shots_[slot].kind)) return kNothing;
-    return shots_[slot].kind == kShotTrident ? ents_.item[row] : shots_[slot].weapon;
+    if (!is_shot(slot)) return kNothing;
+    const u32 kind = shots_[slot].kind;
+    if (kind == kShotTrident || kind == kShotSnowball || kind == kShotIceBall) return ents_.item[row];
+    return arrow_kind(kind) ? shots_[slot].weapon : kNothing;
 }
 
 // ItemStack.hurtAndBreak(amount, attacker, MAINHAND), of that one: it may lie in no hand by now - and wears, breaks and is told

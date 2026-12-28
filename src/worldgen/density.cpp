@@ -8,6 +8,7 @@
 #include "worldgen/bounds.hpp"
 #include "worldgen/functions.hpp"
 #include "worldgen/jmath.hpp"
+#include "worldgen/upscale.hpp"
 
 namespace worldgen {
 
@@ -225,29 +226,20 @@ float Sampler::spline(u32 at, Input& in) {
     const wg::SplinePoint* points = &wg::kSplinePoints[sp.first_point];
     const auto height = [&](const wg::SplinePoint& p) { return p.spline < 0 ? p.value : spline(static_cast<u32>(p.spline), in); };
     const float input = in.coordinate(sp.coordinate);
-    // findIntervalStart: Mth.binarySearch for the first location beyond the input, less one.
-    i32 from = 0;
-    for (i32 len = sp.points; len > 0;) {
-        const i32 half = len / 2, middle = from + half;
-        if (input < points[middle].location) {
-            len = half;
-        } else {
-            from = middle + 1;
-            len -= half + 1;
-        }
-    }
-    const i32 start = from - 1, last = sp.points - 1;
-    if (start < 0) return linear_extend(input, points[0], height(points[0]));
-    if (start == last) return linear_extend(input, points[last], height(points[last]));
+    if (std::isnan(input)) return std::numeric_limits<float>::quiet_NaN();
+    const i32 last = sp.points - 1;
+    if (!(input > points[0].location)) return linear_extend(input, points[0], height(points[0]));
+    if (!(input < points[last].location)) return linear_extend(input, points[last], height(points[last]));
+    i32 start = 0;
+    while (start + 2 <= last && input >= points[start + 1].location) ++start;
     const wg::SplinePoint& p1 = points[start];
     const wg::SplinePoint& p2 = points[start + 1];
-    const float x1 = p1.location, x2 = p2.location;
-    const float t = (input - x1) / (x2 - x1);
-    const float d1 = p1.derivative, d2 = p2.derivative;
     const float y1 = height(p1);
     const float y2 = height(p2);
-    const float a = d1 * (x2 - x1) - (y2 - y1);
-    const float b = -d2 * (x2 - x1) + (y2 - y1);
+    const float dx = p2.location - p1.location, dy = y2 - y1;
+    const float t = (input - p1.location) / dx;
+    const float a = p1.derivative * dx - dy;
+    const float b = -p2.derivative * dx + dy;
     return lerp(t, y1, y2) + (t * (1.0f - t)) * lerp(t, a, b);
 }
 
@@ -389,23 +381,21 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
             return noise(n.noise).get(nx, ny, nz);
         }
         case Op::kShiftB: return noise(n.noise).get(static_cast<double>(z) * 0.25, static_cast<double>(x) * 0.25, 0.0) * 4.0f;
-        case Op::kInterpolated: {
-            // On a corner of a cell it is its input; elsewhere the eight corners around, mixed
-            // three ways (which is not how a volume mixes them).
-            const i32 xz = n.i0, ys = n.i1;
-            const i32 cx = floor_mod(x, xz), cy = floor_mod(y, ys), cz = floor_mod(z, xz);
-            if (cx == 0 && cy == 0 && cz == 0) return value(n.a, x, y, z);
-            const Volume v{2, 2, 2, x - cx, y - cy, z - cz, xz, ys, xz};
-            const Scratch::Mark mark = scratch_.mark();
-            float* b = scratch_.take(8);
-            volume(n.a, b, v);
-            const float out = lerp3(
-                static_cast<float>(cx) / static_cast<float>(xz), static_cast<float>(cy) / static_cast<float>(ys),
-                static_cast<float>(cz) / static_cast<float>(xz), b[v.index(0, 0, 0)], b[v.index(1, 0, 0)], b[v.index(0, 1, 0)],
-                b[v.index(1, 1, 0)], b[v.index(0, 0, 1)], b[v.index(1, 0, 1)], b[v.index(0, 1, 1)], b[v.index(1, 1, 1)]);
-            scratch_.release(mark);
-            return out;
+        case Op::kUpscale: return upscaled_value(n, x, y, z);
+        case Op::kUpscaleNearest:
+            return value(n.a, floor_div(x, n.i0) * n.i0, floor_div(y, n.i1) * n.i1, floor_div(z, n.i2) * n.i2);
+        case Op::kDomainWarp: {
+            const i32 dx = java_int(static_cast<double>(value(n.b, x, y, z)));
+            const i32 dy = java_int(static_cast<double>(value(n.c, x, y, z)));
+            const i32 dz = java_int(static_cast<double>(value(n.list, x, y, z)));
+            return value(n.a, java_add(x, dx), java_add(y, dy), java_add(z, dz));
         }
+        case Op::kDomainWarpFlat: {
+            const i32 dx = java_int(static_cast<double>(value(n.b, x, y, z)));
+            const i32 dz = java_int(static_cast<double>(value(n.c, x, y, z)));
+            return value(n.a, java_add(x, dx), 0, java_add(z, dz));
+        }
+        case Op::kDomainWarpConst: return value(n.a, java_add(x, n.i0), java_add(y, n.i1), java_add(z, n.i2));
         case Op::kSpline: {
             const Scratch::Mark mark = scratch_.mark();
             float few[kFew];
@@ -432,67 +422,168 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
     return 0.0f;
 }
 
-// InterpolatedFunction.Sampler.sampleWithBlockStep: the input at the corners of the cells the
-// volume lies in, and every block between them - along z, along x, then up a column in equal
-// steps, each the one before plus the step.
-void Sampler::interpolate_blocks(const Node& n, float* out, const Volume& v) {
-    const i32 xz = n.i0, ys = n.i1;
-    const float xz_inv = n.f0, y_inv = n.f1;
-    const i32 max_x = v.min_x + v.size_x * v.step_x - 1, max_y = v.min_y + v.size_y * v.step_y - 1,
-              max_z = v.min_z + v.size_z * v.step_z - 1;
-    const i32 min_cx = floor_div(v.min_x, xz), min_cy = floor_div(v.min_y, ys), min_cz = floor_div(v.min_z, xz);
-    const i32 count_x = floor_div(max_x, xz) - min_cx + 1, count_y = floor_div(max_y, ys) - min_cy + 1;
-    const i32 count_z = floor_div(max_z, xz) - min_cz + 1;
-    // One more row of corners behind the last cell, unless the volume ends on a corner.
-    const Volume cells{floor_mod(max_x, xz) == 0 ? count_x : count_x + 1,
-                       floor_mod(max_y, ys) == 0 ? count_y : count_y + 1,
-                       floor_mod(max_z, xz) == 0 ? count_z : count_z + 1,
-                       min_cx * xz,
-                       min_cy * ys,
-                       min_cz * xz,
-                       xz,
-                       ys,
-                       xz};
+// UpscaleFunction.Sampler.sampleValue: on a corner of the cells the input itself, elsewhere the samples around, each axis by its
+// weights (PolymorphicUpscaler.upscaleValue) - which up a column is not how a volume has it.
+float Sampler::upscaled_value(const Node& n, i32 x, i32 y, i32 z) {
+    const Upscale mx = upscale_of(n.list, 0), my = upscale_of(n.list, 1), mz = upscale_of(n.list, 2);
+    const i32 in_x = floor_mod(x, n.i0), in_y = floor_mod(y, n.i1), in_z = floor_mod(z, n.i2);
+    if (in_x == 0 && exact_on_corner(mx) && in_y == 0 && exact_on_corner(my) && in_z == 0 && exact_on_corner(mz))
+        return value(n.a, x, y, z);
+    const i32 nx = sample_count(mx), ny = sample_count(my), nz = sample_count(mz);
+    const Volume v{nx,
+                   ny,
+                   nz,
+                   x - in_x - samples_before(mx) * n.i0,
+                   y - in_y - samples_before(my) * n.i1,
+                   z - in_z - samples_before(mz) * n.i2,
+                   n.i0,
+                   n.i1,
+                   n.i2};
     const Scratch::Mark mark = scratch_.mark();
-    float* corner = scratch_.take(cells.size());
+    float* const in = scratch_.take(64);
+    volume(n.a, in, v);
+    const auto weights = [](Upscale mode, i32 at, i32 cell) {
+        return upscale_weights(mode, static_cast<float>(at) / static_cast<float>(cell));
+    };
+    const UpscaleWeights wx = weights(mx, in_x, n.i0), wy = weights(my, in_y, n.i1), wz = weights(mz, in_z, n.i2);
+    float along_z[4], along_y[4];
+    for (i32 iy = 0; iy < ny; ++iy) {
+        for (i32 iz = 0; iz < nz; ++iz) along_z[iz] = upscaled(wx, nx, in + v.index(0, iy, iz), static_cast<u32>(ny));
+        along_y[iy] = upscaled(wz, nz, along_z, 1);
+    }
+    scratch_.release(mark);
+    return upscaled(wy, ny, along_y, 1);
+}
+
+// UpscaleFunction.Sampler.sampleVolume
+void Sampler::upscaled_volume(const Node& n, float* out, const Volume& v) {
+    const Upscale mx = upscale_of(n.list, 0), my = upscale_of(n.list, 1), mz = upscale_of(n.list, 2);
+    UpscalePlan x, y, z;
+    if (!x.make(mx, n.i0, v.min_x, v.size_x, v.step_x) || !y.make(my, n.i1, v.min_y, v.size_y, v.step_y) ||
+        !z.make(mz, n.i2, v.min_z, v.size_z, v.step_z)) {
+        // sampleAndUpscaleFallback: every block of the box, and of those the ones that were asked for.
+        const Volume blocks{(v.size_x - 1) * v.step_x + 1,
+                            (v.size_y - 1) * v.step_y + 1,
+                            (v.size_z - 1) * v.step_z + 1,
+                            v.min_x,
+                            v.min_y,
+                            v.min_z,
+                            1,
+                            1,
+                            1};
+        const Scratch::Mark mark = scratch_.mark();
+        float* const all = scratch_.take(blocks.size());
+        upscaled_volume(n, all, blocks);
+        for (i32 iz = 0; iz < v.size_z; ++iz)
+            for (i32 ix = 0; ix < v.size_x; ++ix)
+                for (i32 iy = 0; iy < v.size_y; ++iy)
+                    out[v.index(ix, iy, iz)] = all[blocks.index(ix * v.step_x, iy * v.step_y, iz * v.step_z)];
+        scratch_.release(mark);
+        return;
+    }
+    if (x.aligned && y.aligned && z.aligned) return volume(n.a, out, v);  // (nothing but corners)
+    const Volume cells{x.samples, y.samples, z.samples, x.min_block, y.min_block, z.min_block, x.step, y.step, z.step};
+    const Scratch::Mark mark = scratch_.mark();
+    float* const corner = scratch_.take(cells.size());
     volume(n.a, corner, cells);
-    for (i32 cz = 0; cz < count_z; ++cz) {
-        const i32 nz = std::min(cz + 1, cells.size_z - 1);
-        for (i32 cx = 0; cx < count_x; ++cx) {
-            const i32 nx = std::min(cx + 1, cells.size_x - 1);
-            float v000 = corner[cells.index(cx, 0, cz)], v100 = corner[cells.index(nx, 0, cz)];
-            float v001 = corner[cells.index(cx, 0, nz)], v101 = corner[cells.index(nx, 0, nz)];
-            for (i32 cy = 0; cy < count_y; ++cy) {
-                const i32 ny = std::min(cy + 1, cells.size_y - 1);
-                const float v010 = corner[cells.index(cx, ny, cz)], v110 = corner[cells.index(nx, ny, cz)];
-                const float v011 = corner[cells.index(cx, ny, nz)], v111 = corner[cells.index(nx, ny, nz)];
-                // fillCell: the part of this cell that lies in the volume.
-                const i32 ox = cells.block_x(cx) - v.min_x, oy = cells.block_y(cy) - v.min_y, oz = cells.block_z(cz) - v.min_z;
-                const i32 x0 = std::max(0, -ox), y0 = std::max(0, -oy), z0 = std::max(0, -oz);
-                const i32 x1 = std::min(xz, v.size_x - ox) - 1, y1 = std::min(ys, v.size_y - oy) - 1,
-                          z1 = std::min(xz, v.size_z - oz) - 1;
-                for (i32 z = z0; z <= z1; ++z) {
-                    const float alpha_z = static_cast<float>(z) * xz_inv;
-                    const float v00 = lerp(alpha_z, v000, v001), v01 = lerp(alpha_z, v010, v011);
-                    const float v10 = lerp(alpha_z, v100, v101), v11 = lerp(alpha_z, v110, v111);
-                    for (i32 x = x0; x <= x1; ++x) {
-                        const float alpha_x = static_cast<float>(x) * xz_inv;
-                        const float low = lerp(alpha_x, v00, v10), high = lerp(alpha_x, v01, v11);
-                        const float step = (high - low) * y_inv;
-                        float value = low + step * static_cast<float>(y0);
-                        u32 index = v.index(ox + x, oy + y0, oz + z);
-                        for (i32 y = y0; y <= y1; ++y) {
-                            out[index++] = value;
-                            value = value + step;
+
+    // PolymorphicUpscaler.doUpscale. (A sample that would lie behind the last is the last.)
+    const UpscaleTable wx(x.mode, x.cell), wy(y.mode, y.cell), wz(z.mode, z.cell);
+    const i32 nx = sample_count(x.mode), ny = sample_count(y.mode), nz = sample_count(z.mode);
+    const float y_inv = 1.0f / static_cast<float>(y.cell), z_inv = 1.0f / static_cast<float>(z.cell);
+    // Which blocks of a cell are asked for (fillCell): from .. to of them.
+    struct Part {
+        i32 from, to;
+    };
+    const auto part = [](const UpscalePlan& p, i32 out_at, i32 size) {
+        return p.cell == 1 ? Part{0, 0} : Part{std::max(0, -out_at), std::min(p.cell, size - out_at) - 1};
+    };
+    for (i32 cz = 0; cz < z.cells; ++cz) {
+        const i32 oz = z.min_out + cz * z.cell;
+        const Part in_z = part(z, oz, v.size_z);
+        for (i32 cx = 0; cx < x.cells; ++cx) {
+            const i32 ox = x.min_out + cx * x.cell;
+            const Part in_x = part(x, ox, v.size_x);
+            for (i32 cy = 0; cy < y.cells; ++cy) {
+                const i32 oy = y.min_out + cy * y.cell;
+                const Part in_y = part(y, oy, v.size_y);
+                float samples[64];  // by (z * ny + y) * nx + x
+                for (i32 iz = 0; iz < nz; ++iz)
+                    for (i32 iy = 0; iy < ny; ++iy)
+                        for (i32 ix = 0; ix < nx; ++ix)
+                            samples[(iz * ny + iy) * nx + ix] =
+                                corner[cells.index(std::min(cx + ix, x.samples - 1), std::min(cy + iy, y.samples - 1),
+                                                   std::min(cz + iz, z.samples - 1))];
+                for (i32 bx = in_x.from; bx <= in_x.to; ++bx) {
+                    float sheet[16];  // by y * nz + z
+                    for (i32 iy = 0; iy < ny; ++iy)
+                        for (i32 iz = 0; iz < nz; ++iz)
+                            sheet[iy * nz + iz] = upscaled(wx.at[bx], nx, &samples[(iz * ny + iy) * nx], 1);
+                    for (i32 bz = in_z.from; bz <= in_z.to; ++bz) {
+                        float column[4];
+                        if (z.mode == Upscale::kLinear && y.mode == Upscale::kNearest)  // (fillCellZy: this one in steps)
+                            column[0] = sheet[0] + (sheet[1] - sheet[0]) * z_inv * static_cast<float>(bz);
+                        else
+                            for (i32 iy = 0; iy < ny; ++iy) column[iy] = upscaled(wz.at[bz], nz, &sheet[iy * nz], 1);
+                        float* const to = out + v.index(ox + bx, oy, oz + bz);
+                        if (y.mode == Upscale::kNearest) {
+                            for (i32 by = in_y.from; by <= in_y.to; ++by) to[by] = column[0];
+                        } else if (y.mode == Upscale::kLinear) {
+                            const float step = (column[1] - column[0]) * y_inv;
+                            for (i32 by = in_y.from; by <= in_y.to; ++by) to[by] = column[0] + step * static_cast<float>(by);
+                        } else {
+                            for (i32 by = in_y.from; by <= in_y.to; ++by) to[by] = upscaled(wy.at[by], ny, column, 1);
                         }
                     }
                 }
-                v000 = v010;
-                v100 = v110;
-                v001 = v011;
-                v101 = v111;
             }
         }
+    }
+    scratch_.release(mark);
+}
+
+// DomainWarpFunction.Sampler and FlatXzSampler: another place for each block. What they come to is sampled as one box of blocks,
+// where that is no more than sixteen times what is asked for (shouldSampleNaively), else one by one.
+void Sampler::warped_volume(const Node& n, float* out, const Volume& v) {
+    const bool flat = n.op == Op::kDomainWarpFlat;
+    const u32 size = v.size(), axes = flat ? 2 : 3;
+    const Scratch::Mark mark = scratch_.mark();
+    i32* const at[3] = {reinterpret_cast<i32*>(scratch_.take(size)), reinterpret_cast<i32*>(scratch_.take(size)),
+                        flat ? nullptr : reinterpret_cast<i32*>(scratch_.take(size))};
+    i32 least[3] = {INT32_MAX, INT32_MAX, flat ? 0 : INT32_MAX}, most[3] = {INT32_MIN, INT32_MIN, flat ? 0 : INT32_MIN};
+    const u32 by[3] = {n.b, flat ? n.c : n.list, n.c};  // x, z, y
+    // (In vanilla's order: x, then y, then z.)
+    for (const u32 axis : {0u, 2u, 1u}) {
+        if (axis >= axes) continue;
+        volume(by[axis], out, v);
+        for (i32 iz = 0; iz < v.size_z; ++iz)
+            for (i32 ix = 0; ix < v.size_x; ++ix)
+                for (i32 iy = 0; iy < v.size_y; ++iy) {
+                    const u32 i = v.index(ix, iy, iz);
+                    const i32 from = axis == 0 ? v.block_x(ix) : axis == 1 ? v.block_z(iz) : v.block_y(iy);
+                    const i32 to = java_add(from, java_int(static_cast<double>(out[i])));
+                    at[axis][i] = to;
+                    least[axis] = std::min(least[axis], to), most[axis] = std::max(most[axis], to);
+                }
+    }
+    // (The sides of the box are an int's in vanilla, and what runs over an int on the way there is no box.)
+    const i32 wide = java_add(java_sub(most[0], least[0]), 1), deep = java_add(java_sub(most[1], least[1]), 1),
+              high = java_add(java_sub(most[2], least[2]), 1);
+    i64 count = 0;
+    const bool counted = !__builtin_mul_overflow(i64{wide}, i64{high}, &count) && !__builtin_mul_overflow(count, i64{deep}, &count);
+    if (!counted || count > INT32_MAX || count > i64{size} * 16 || wide <= 0 || deep <= 0 || high <= 0) {
+        for (i32 ix = 0; ix < v.size_x; ++ix)
+            for (i32 iz = 0; iz < v.size_z; ++iz)
+                for (i32 iy = 0; iy < v.size_y; ++iy) {
+                    const u32 i = v.index(ix, iy, iz);
+                    out[i] = value(n.a, at[0][i], flat ? 0 : at[2][i], at[1][i]);
+                }
+    } else {
+        const Volume box{wide, high, deep, least[0], flat ? 0 : least[2], least[1], 1, 1, 1};
+        float* const in = scratch_.take(box.size());
+        volume(n.a, in, box);
+        for (u32 i = 0; i < size; ++i)
+            out[i] = in[box.index(at[0][i] - least[0], flat ? 0 : at[2][i] - least[2], at[1][i] - least[1])];
     }
     scratch_.release(mark);
 }
@@ -670,26 +761,39 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             volume(n.a, out, v);
             apply(n, out, nullptr, size);
             break;
-        case Op::kRangeChoice: {  // (all three over the whole volume, in this order)
-            volume(n.b, out, v);
-            float* in = scratch_.take(size);
+        case Op::kRangeChoice: {
+            // (The side of the first place over the whole volume, and the other once a place has it.)
+            float* const in = scratch_.take(size);
             volume(n.a, in, v);
-            float* other = scratch_.take(size);
-            volume(n.c, other, v);
+            const auto within = [&](float at) { return at >= n.f0 && at < n.f1; };
+            const bool first = within(in[0]);
+            volume(first ? n.b : n.c, out, v);
+            bool all = true;
+            for (u32 i = 1; i < size; ++i) all &= within(in[i]) == first;
+            if (all) break;
+            float* const other = scratch_.take(size);
+            volume(first ? n.c : n.b, other, v);
             for (u32 i = 0; i < size; ++i)
-                if (!(in[i] >= n.f0 && in[i] < n.f1)) out[i] = other[i];
+                if (within(in[i]) != first) out[i] = other[i];
             break;
         }
         case Op::kIntervalSelect: {
-            volume(n.a, out, v);
-            float* few[kFew];
+            // (Each over the whole volume, once a place has it: in the order they are come upon.)
+            float* const in = scratch_.take(size);
+            volume(n.a, in, v);
+            float* few[kFew] = {};
             std::vector<float*> many(n.count <= kFew ? 0 : n.count);
             float** const buffers = n.count <= kFew ? few : many.data();
-            for (u32 k = 0; k < n.count; ++k) {
-                buffers[k] = scratch_.take(size);
-                volume(wg::kSelect[n.list + k], buffers[k], v);
-            }
-            for (u32 i = 0; i < size; ++i) out[i] = buffers[select_index(n, out[i])][i];
+            for (i32 x = 0; x < v.size_x; ++x)
+                for (i32 z = 0; z < v.size_z; ++z)
+                    for (u32 i = v.index(x, 0, z), end = i + static_cast<u32>(v.size_y); i < end; ++i) {
+                        const u32 which = select_index(n, in[i]);
+                        if (UNLIKELY(!buffers[which])) {
+                            buffers[which] = scratch_.take(size);
+                            volume(wg::kSelect[n.list + which], buffers[which], v);
+                        }
+                        out[i] = buffers[which][i];
+                    }
             break;
         }
         case Op::kLerp: {
@@ -843,37 +947,56 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
                 for (i32 x = 0; x < v.size_x; ++x) std::fill_n(out + v.index(x, 0, z), v.size_y, in[turned.index(z, x, 0)]);
             break;
         }
-        case Op::kInterpolated: {
-            const i32 xz = n.i0, ys = n.i1;
-            // A volume of nothing but corners of cells is the input itself.
-            if ((v.step_x == xz || v.size_x == 1) && (v.step_y == ys || v.size_y == 1) && (v.step_z == xz || v.size_z == 1) &&
-                floor_mod(v.min_x, xz) == 0 && floor_mod(v.min_y, ys) == 0 && floor_mod(v.min_z, xz) == 0) {
+        case Op::kUpscale: upscaled_volume(n, out, v); break;
+        case Op::kUpscaleNearest: {
+            // NearestNeighborSampler: the sample of the cell each place lies in.
+            const auto fits = [](i32 count, i32 apart, i32 min, i32 cell) {  // DensityVolume.fitsOnGrid
+                return (count == 1 || apart % cell == 0) && floor_mod(min, cell) == 0;
+            };
+            if (fits(v.size_x, v.step_x, v.min_x, n.i0) && fits(v.size_y, v.step_y, v.min_y, n.i1) &&
+                fits(v.size_z, v.step_z, v.min_z, n.i2)) {
                 volume(n.a, out, v);
                 break;
             }
-            if (v.step_x == 1 && v.step_y == 1 && v.step_z == 1) {
-                interpolate_blocks(n, out, v);
-                break;
-            }
-            // sampleWithNonBlockStep: every block of the box, and of those the ones that were asked for.
-            const Volume blocks{
-                v.size_x * v.step_x, v.size_y * v.step_y, v.size_z * v.step_z, v.min_x, v.min_y, v.min_z, 1, 1, 1};
-            float* all = scratch_.take(blocks.size());
-            interpolate_blocks(n, all, blocks);
+            const i32 x0 = floor_div(v.min_x, n.i0), y0 = floor_div(v.min_y, n.i1), z0 = floor_div(v.min_z, n.i2);
+            const Volume cells{floor_div(v.block_x(v.size_x - 1), n.i0) - x0 + 1,
+                               floor_div(v.block_y(v.size_y - 1), n.i1) - y0 + 1,
+                               floor_div(v.block_z(v.size_z - 1), n.i2) - z0 + 1,
+                               x0 * n.i0,
+                               y0 * n.i1,
+                               z0 * n.i2,
+                               n.i0,
+                               n.i1,
+                               n.i2};
+            float* const in = scratch_.take(cells.size());
+            volume(n.a, in, cells);
             for (i32 z = 0; z < v.size_z; ++z)
-                for (i32 x = 0; x < v.size_x; ++x)
-                    for (i32 y = 0; y < v.size_y; ++y)
-                        out[v.index(x, y, z)] = all[blocks.index(x * v.step_x, y * v.step_y, z * v.step_z)];
+                for (i32 x = 0; x < v.size_x; ++x) {
+                    const float* const from =
+                        in + cells.index(floor_div(v.block_x(x), n.i0) - x0, 0, floor_div(v.block_z(z), n.i2) - z0);
+                    float* const to = out + v.index(x, 0, z);
+                    for (i32 y = 0; y < v.size_y; ++y) to[y] = from[floor_div(v.block_y(y), n.i1) - y0];
+                }
             break;
         }
+        case Op::kDomainWarp:
+        case Op::kDomainWarpFlat: warped_volume(n, out, v); break;
+        case Op::kDomainWarpConst:
+            volume(n.a, out,
+                   Volume{v.size_x, v.size_y, v.size_z, java_add(v.min_x, n.i0), java_add(v.min_y, n.i1), java_add(v.min_z, n.i2),
+                          v.step_x, v.step_y, v.step_z});
+            break;
         case Op::kSpline: {
             float* few[kFew] = {};
             std::vector<float*> many(n.count <= kFew ? 0 : n.count);
             BufferInput in{*this, &wg::kSplineCoordinates[n.i0], v, n.count <= kFew ? few : many.data(), 0};
-            for (u32 i = 0; i < size; ++i) {
-                in.index = i;
-                out[i] = spline(n.list, in);
-            }
+            // (In vanilla's order of places, for a coordinate is sampled once the first of them asks for it.)
+            for (i32 x = 0; x < v.size_x; ++x)
+                for (i32 z = 0; z < v.size_z; ++z)
+                    for (u32 i = v.index(x, 0, z), end = i + static_cast<u32>(v.size_y); i < end; ++i) {
+                        in.index = i;
+                        out[i] = spline(n.list, in);
+                    }
             break;
         }
         case Op::kFindTopSurface: {
@@ -883,10 +1006,11 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             i64 top = lower;
             for (u32 i = 0; i < size; ++i) top = std::max<i64>(top, top_of(n, out[i]));
             if (!noises_.bounds().same_either_way(n.a) || top - lower >= kMostProbes * cell) {
-                u32 index = 0;
-                for (i32 z = 0; z < v.size_z; ++z)
-                    for (i32 x = 0; x < v.size_x; ++x, ++index)
-                        out[index] = static_cast<float>(find_surface_from(n, v.block_x(x), v.block_z(z), out[index]));
+                for (i32 x = 0; x < v.size_x; ++x)
+                    for (i32 z = 0; z < v.size_z; ++z) {
+                        float& at = out[v.index(x, 0, z)];
+                        at = static_cast<float>(find_surface_from(n, v.block_x(x), v.block_z(z), at));
+                    }
                 break;
             }
             // Vanilla goes down each column a value at a time (find_surface_from). Of a density whose values are a volume's, the

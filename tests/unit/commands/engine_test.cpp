@@ -402,3 +402,27 @@ TEST(LocalCoordinates, GoAlongWhereOneLooksByVanillasSines) {
         for (u32 a = 0; a < 3; ++a) EXPECT_EQ(at[a], c.at[a]) << "yaw " << c.yaw << ", axis " << a;
     }
 }
+
+// LocalCoordinates.XZ.apply, the same way: two of them go over the ground, however high or low one looks.
+TEST(LocalCoordinates, OfTwoGoOverTheGround) {
+    struct Case {
+        double from[3];
+        float yaw;
+        double left, ahead;
+        double at[3];
+    };
+    static constexpr Case kCases[] = {
+        {{8.5, 70.0, 8.5}, 0, 2, 5, {10.5, 70.0, 13.5}},
+        {{8.5, 70.0, 8.5}, 37.5f, 1, 3, {0x1.dde797p+2, 70.0, 0x1.6fa4f74p+3}},
+        {{0, 0, 0}, -123.456f, -4.5, 100, {0x1.57a2a902p+6, 0, -0x1.9af8ed44p+5}},
+    };
+    for (const Case& c : kCases)
+        for (const float pitch : {0.0f, -90.0f, 41.5f}) {
+            cmd::Coordinates coords;
+            coords.local = coords.flat = true;
+            coords.c[0].value = c.left, coords.c[2].value = c.ahead;
+            double at[3];
+            cmd::local_position(c.from, c.yaw, pitch, coords, at);
+            for (u32 a = 0; a < 3; ++a) EXPECT_EQ(at[a], c.at[a]) << "yaw " << c.yaw << ", axis " << a;
+        }
+}

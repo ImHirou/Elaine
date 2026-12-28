@@ -10,6 +10,7 @@
 #include <random>
 #include <vector>
 
+#include "terrain_steps.hpp"
 #include "worldgen/beard.hpp"
 #include "worldgen/carver.hpp"
 #include "worldgen/climate.hpp"
@@ -65,23 +66,25 @@ class Twins {
         }
         ASSERT_EQ(own[0], own[1]) << "its biomes";
         Sampler sampler[2] = {Sampler(of_[0]->noises()), Sampler(of_[1]->noises())};
-        NoiseChunk quick(*of_[0], sampler[0], cx, cz, bent ? &beard : nullptr);
-        // (Each has what a thread works with to itself: the one is done before the other begins.)
-        const auto rest = [&](u32 i, NoiseChunk& chunk) {
-            fill_from_noise(chunk, *made_[i]);
-            *filled_[i] = *made_[i];
-            build_surface(*of_[i], chunk, *grid_[i], *made_[i]);
-            *surfaced_[i] = *made_[i];
-            Sampler uncached(of_[i]->noises(), false);
-            CarverBiomes biomes{uncached, of_[i]->generation()};
-            carve(*of_[i], chunk, biomes, *mask_, *made_[i]);
+        const auto each = [&](const char* what, auto&& make) {
+            for (u32 i = 0; i < 2; ++i) {
+                made_[i]->begin(*of_[i], cx, cz);
+                NoiseChunk chunk(*of_[i], sampler[i], cx, cz, bent ? &beard : nullptr);
+                make(i, chunk);
+            }
+            ASSERT_NO_FATAL_FAILURE(expect_same(*made_[0], *made_[1])) << what;
         };
-        rest(0, quick);
-        NoiseChunk plain(*of_[1], sampler[1], cx, cz, bent ? &beard : nullptr);
-        rest(1, plain);
-        ASSERT_NO_FATAL_FAILURE(expect_same(*filled_[0], *filled_[1])) << "when it is filled";
-        ASSERT_NO_FATAL_FAILURE(expect_same(*surfaced_[0], *surfaced_[1])) << "when its surface is built";
-        ASSERT_NO_FATAL_FAILURE(expect_same(*made_[0], *made_[1])) << "when its caves are carved";
+        ASSERT_NO_FATAL_FAILURE(each("the noise alone", [&](u32 i, NoiseChunk& chunk) {
+            terrain_steps::noise_alone(*of_[i], chunk, *made_[i], world.default_block());
+        }));
+        ASSERT_NO_FATAL_FAILURE(each("with nothing carved out of it", [&](u32 i, NoiseChunk& chunk) {
+            build_terrain(*of_[i], chunk, *grid_[i], nullptr, *made_[i]);
+        }));
+        ASSERT_NO_FATAL_FAILURE(each("as it is", [&](u32 i, NoiseChunk& chunk) {
+            Sampler uncached(of_[i]->noises(), false);
+            mark_carved(*of_[i], uncached, cx, cz, *mask_);
+            build_terrain(*of_[i], chunk, *grid_[i], mask_.get(), *made_[i]);
+        }));
         for (u32 k = 0; k < 4; ++k) {
             const i32 x = cx * 16 + between(random, 0, 15), z = cz * 16 + between(random, 0, 15);
             for (const u8 heightmap : {proto::gen::worldgen::kWorldSurfaceWg, proto::gen::worldgen::kOceanFloorWg})
@@ -111,13 +114,11 @@ class Twins {
             for (u32 k = 0; k < 2; ++k) {
                 made_[k]->begin(*of_[k], x, z);
                 NoiseChunk chunk(*of_[k], sampler[k], x, z, bent ? &beard : nullptr, k == 0 ? &area : nullptr);
-                fill_from_noise(chunk, *made_[k]);
-                build_surface(*of_[k], chunk, *grid_[0], *made_[k]);
-                CarverBiomes biomes{uncached[k], of_[k]->generation()};
                 if (k == 0)
-                    carve(*of_[k], chunk, carvers, biomes, *mask_, *made_[k]);
+                    mask_->begin(*of_[k]), carvers.mark(x, z, *mask_);
                 else
-                    carve(*of_[k], chunk, biomes, *mask_, *made_[k]);
+                    mark_carved(*of_[k], uncached[k], x, z, *mask_);
+                build_terrain(*of_[k], chunk, *grid_[0], mask_.get(), *made_[k]);
             }
             ASSERT_NO_FATAL_FAILURE(expect_same(*made_[0], *made_[1])) << "chunk " << i << " of a square";
         }
@@ -125,8 +126,7 @@ class Twins {
 
   private:
     const NoiseWorld* of_[2];
-    std::unique_ptr<Terrain> made_[2], filled_[2] = {std::make_unique<Terrain>(), std::make_unique<Terrain>()},
-                                       surfaced_[2] = {std::make_unique<Terrain>(), std::make_unique<Terrain>()};
+    std::unique_ptr<Terrain> made_[2];
     std::unique_ptr<BiomeGrid> grid_[2];
     std::unique_ptr<CarvingMask> mask_ = std::make_unique<CarvingMask>();
 };

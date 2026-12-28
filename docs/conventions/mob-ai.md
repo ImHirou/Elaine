@@ -136,6 +136,7 @@ every 5th tick: control flags Mob.tick: updateControlFlags (Game::update_control
   to nought. `LookControl`: the pitch is nought again every tick (`resetXRotOnTick`); two ticks of looking for
   every `setLookAt`, the head by `yMaxRotSpeed` and the pitch by `xMaxRotAngle`; else the head goes back to the
   body by 10 degrees a tick; while a path is followed the head stays within `getMaxHeadYRot` of the body.
+  Of a mob that a command has turned (`/rotate`, `tp ... facing`) it does nothing for one tick (`kLookHeld`: `Mob.disableLookControlThisTick`, 26.4).
   `JumpControl`: a wish that lasts one tick. `BodyRotationControl`: the body follows `yRot` while the mob moves,
   and the head once that has been still for ten ticks. **A mob that a command turned** (`/rotate`, `/tp ... facing`:
   `Game::force_set_rotation`, `look_at` -> `kLookHeld`, `Self::look_held`) is let be in its next tick: neither its look control ticks

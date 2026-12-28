@@ -13,6 +13,7 @@
 #include "server/save/import.hpp"
 #include "server/save/world_info.hpp"
 #include "world/block.hpp"
+#include "world/older.hpp"
 #include "world/store.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/random.hpp"
@@ -65,12 +66,17 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         err = path + ": a world of format " + std::to_string(format) + ", this server reads " + std::to_string(kWorldFormat) +
               " to " + std::to_string(kWorldFormatWithDimensions);
         ok = false;
-    } else if (version != proto::gen::kWorldVersion) {
-        // Chunks hold this version's ids of block states, biomes and items.
+    } else if (const world::older::Numbers* old = nullptr;
+               version < 0 || version > INT32_MAX || !world::older::numbers_of(static_cast<i32>(version), old)) {
+        // Chunks hold the numbers of block states, biomes and items that a version has.
         err = path + ": the world was saved by data version " + std::to_string(version) + ", this server is " +
-              std::to_string(proto::gen::kWorldVersion) + " (" + std::string(proto::gen::kVersionName) +
-              ") and cannot convert it yet";
+              std::to_string(proto::gen::kWorldVersion) + " (" + std::string(proto::gen::kVersionName) + ") and " +
+              (version > proto::gen::kWorldVersion
+                   ? "reads no newer one: what an older server would make of its files nobody could mend"
+                   : "does not know that one");
         ok = false;
+    } else {
+        out.of_older_version = old != nullptr;
     }
     if (ok) {
         yyjson_val* seed = yyjson_obj_get(root, "seed");
@@ -694,11 +700,27 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
     if (std::filesystem::exists(meta, ec)) {
         bool seeded = false;
         if (!read_meta(meta, out, seeded, err)) return false;
+        // (A server of the version it is of would open the world again, and take a player's file that this one wrote for none.)
+        if (out.of_older_version && !out.writes && !out.player_dir.empty()) {
+            err =
+                "the world in " + out.dir +
+                " was saved by an older version of the game, and it is only read (saving.world) while what is kept of players is "
+                "written: start it once with a server that may write it, or keep nothing of players (saving.players=false)";
+            return false;
+        }
         note_heights(out, true);
         LOG_INFO("world %s: %s generator%s", out.dir.c_str(), made_of(out), out.imported ? ", imported from vanilla" : "");
         if (!seeded) out.seed = random_seed();  // a world from before worlds had seeds: it has this one from now on
         // (A world of terrain from before such worlds had a spawn gets one when the game begins: Game::find_spawn.)
-        if ((seeded && !out.once.numbered && !out.once.generation_is_new) || !out.writes) return true;
+        // One of an older version is this one's before anything else in it is written: a server of then refuses it from now on,
+        // and takes no chunk of this version's for a broken one.
+        if (out.of_older_version)
+            LOG_INFO("world %s: it was saved by an older version of the game%s", out.dir.c_str(),
+                     out.writes
+                         ? ", and is this version's from now on: no server of an older one opens it again. Each of its files is "
+                           "read as what it is, and is written anew when something in it changes"
+                         : "");
+        if ((seeded && !out.once.numbered && !out.once.generation_is_new && !out.of_older_version) || !out.writes) return true;
         return write_meta(meta, out, err);
     }
     // A world that is made here has the seed the settings name; one that vanilla made has its own.
