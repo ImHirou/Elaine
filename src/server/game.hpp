@@ -158,6 +158,13 @@ constexpr bool bare_container(u32 kind) {
     return kind == k::kShelf || kind == k::kChiseledBookshelf || kind == k::kEnderChest || kind == k::kJukebox ||
            kind == k::kCampfire || kind == k::kLectern;
 }
+// Container: whatever holds stacks that a hopper, `/item` or a jukebox under it reaches - an ender chest's block entity holds
+// nothing, and a campfire's and a lectern's are no Container.
+constexpr bool container_kind(u32 kind) {
+    namespace k = proto::gen::block_kind;
+    return kind == k::kFurnace ||
+           (chest_kind(kind) && kind != k::kEnderChest && kind != k::kCampfire && kind != k::kLectern);
+}
 // BaseContainerBlockEntity: what has a name, a lock and stacks.
 constexpr bool base_container(u32 kind) {
     namespace k = proto::gen::block_kind;
@@ -320,6 +327,7 @@ class Game {
     static constexpr u32 kUpdateAged = kUpdateUnseen | kUpdateSkipContainer;
     static constexpr i32 kUpdateLimit = 512;              // Block.UPDATE_LIMIT: how deep one change's shape updates may nest
     static constexpr u32 kLevelEventDestroyBlock = 2001;  // LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK: `data` is the state
+    static constexpr u32 kLevelEventBlockBits = 2014;     // LevelEvent.PARTICLES_DESTROY_BLOCK: the same, and nothing is heard
     // Relative: which parts of a teleport its client takes as offsets from where it is.
     static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64,
                          kRelDeltaZ = 128, kRelRotateDelta = 256;
@@ -455,6 +463,7 @@ class Game {
         entity::Handle open_entity = 0;
         proto::BlockPos open_pos{};
         u32 open_data[2] = {kNone, kNone};
+        u32 open_jukebox = kNone;  // the jukebox under the chest whose menu is a JukeboxMenu: whose playlist that shows
         u64 take_sound_tick = kNever;  // a station's lastSoundTime: the tick its menu last sounded a result taken
         bool open_counted = false;     // ...and whether they count who has them open: what has a lid, no dispenser and no cart
         // stopOpen of them, as the menu is closed: who watches *now* is not counted down ("if (containerUser.getLivingEntity().
@@ -4872,6 +4881,11 @@ class Game {
     void jukebox_resume(u32 chest, i64 ticks);
     void jukebox_placed(proto::BlockPos pos);
     void tick_jukebox(u32 chest);
+    bool jukebox_waits(const Chest& c) const;
+    bool jukebox_in_playlist(proto::BlockPos pos) const;
+    world::BlockState jukebox_with_mode(world::BlockState state, proto::BlockPos pos) const;
+    bool jukebox_loops(u32 chest) const;
+    void jukebox_advance(u32 chest, bool replay);
     bool jukebox_plays(proto::BlockPos pos) const;
     u32 jukebox_output_signal(proto::BlockPos pos) const;
     // ---- campfires (server/blocks/campfires.cpp)
@@ -5119,6 +5133,7 @@ class Game {
     enum class Found : u8 { kPlaced, kWaits, kBounces, kGoesOn };
     struct Coming {  // what arrives, as far as finding its place asks: how large it is, how it was turned and moved
         bool player = false;
+        bool spectator = false;
         bool pearl = false;  // a thrown pearl: an end gateway stops it (EndGatewayBlock.getPortalDestination)
         float width = 0, height = 0;
         float yaw = 0, pitch = 0;
@@ -5315,12 +5330,15 @@ class Game {
     void try_schedule_bubbles(proto::BlockPos pos, world::BlockState state, world::BlockState below);
     void update_bubble_column(proto::BlockPos at, world::BlockState occupy, world::BlockState below);
     void bubbles_shape_changed(world::BlockState state, proto::BlockPos pos, u32 dir, world::BlockState neighbour);
-    // ---- frosted ice (server/blocks/ice.cpp)
+    // ---- ice that melts, and ice that cracks (server/blocks/ice.cpp)
     void melt_ice(proto::BlockPos pos);
     void tick_ice(world::BlockState state, proto::BlockPos pos);  // IceBlock.randomTick
     bool slightly_melt(world::BlockState state, proto::BlockPos pos);
     bool fewer_frosted_than(proto::BlockPos pos, u32 limit) const;
     void tick_frosted_ice(world::BlockState state, proto::BlockPos pos);
+    void propagate_melting(proto::BlockPos pos, u32 kind);
+    i32 crack_delay(u32 kind);
+    void brittle_ice_stepped_on(u32 row, proto::BlockPos pos, world::BlockState state);
     bool place_liquid(proto::BlockPos pos, world::BlockState state, world::FluidState fluid);
     u32 pickup_block(proto::BlockPos pos, world::BlockState state, bool creative_player);
     void try_absorb_water(proto::BlockPos pos);
@@ -6112,6 +6130,7 @@ class Game {
     Used use_candle(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held,
                     u32 hand);  // (server/blocks/candles.cpp)
     Used use_lighter(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    void lighter_sound(proto::BlockPos at, bool charge, u32 source);
     bool candle_on_cake(u32 pi, proto::BlockPos pos, const ItemStack& held, u32 hand);
     bool eat_cake(u32 pi, proto::BlockPos pos, world::BlockState cake);
     Used place_on_water(u32 pi, const ItemStack& held, u32 hand);

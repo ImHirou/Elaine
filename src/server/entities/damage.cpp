@@ -1068,7 +1068,7 @@ bool Game::tick_vitals(u32 row) {
 
 // ---------------------------------------------------------------------------- what a tick does to it
 
-// FallLocation, as Player::CombatEntry::location and Player::climbed keep it (0: none).
+// FellFromLocation, as Player::CombatEntry::location and Player::climbed keep it (0: none).
 constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines = 4, kFallTwistingVines = 5, kFallScaffolding = 6,
              kFallOtherClimbable = 7;
 
@@ -1947,16 +1947,16 @@ void Game::tick_player_body(u32 pi) {
         Tracks::reset_fall_distance(*this, pi);  // Player.aiStep: "if (abilities.flying) resetFallDistance()"
     } else if (UNLIKELY(body.climbs) && !body.in_water && !(body.lava_height > 0)) {  // (asked by travelInAir alone)
         Tracks::reset_fall_distance(*this, pi);
-        const auto is = [block = world::block_of(in)](u32 state) {  // FallLocation.blockToFallLocation
+        const auto is = [block = world::block_of(in)](u32 state) {  // BlockBehaviour.getFellFromLocation, by its class
             return block == world::block_of(static_cast<world::BlockState>(state));
         };
         namespace gb = gen::block;
-        p.climbed = is(gb::kLadder) || world::is(in, world::tag::block::kTrapdoors) ? kFallLadder
-                    : is(gb::kVine)                                                 ? kFallVines
-                    : is(gb::kWeepingVines) || is(gb::kWeepingVinesPlant)           ? kFallWeepingVines
-                    : is(gb::kTwistingVines) || is(gb::kTwistingVinesPlant)         ? kFallTwistingVines
-                    : is(gb::kScaffolding)                                          ? kFallScaffolding
-                                                                                    : kFallOtherClimbable;
+        p.climbed = is(gb::kLadder) || world::block_info_of(in).kind == gen::block_kind::kTrapdoor ? kFallLadder
+                    : is(gb::kVine)                                                                ? kFallVines
+                    : is(gb::kWeepingVines) || is(gb::kWeepingVinesPlant)                          ? kFallWeepingVines
+                    : is(gb::kTwistingVines) || is(gb::kTwistingVinesPlant)                        ? kFallTwistingVines
+                    : is(gb::kScaffolding)                                                         ? kFallScaffolding
+                                                                                                   : kFallOtherClimbable;
     }
     // BlockBehaviour.entityInside of the blocks that do something about it (a plate, string) - once nothing here
     // holds on to the body any more: what a block does about it may make entities.

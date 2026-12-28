@@ -593,11 +593,14 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 return Used::kPass;
             }
             set_block(pos, world::kAir);
-            // The flint and steel wears by one, the charge is used up.
-            if (held.item() == gen::item::kFlintAndSteel)
+            // The flint and steel wears by one, the charge is used up; either is heard.
+            if (held.item() == gen::item::kFlintAndSteel) {
+                lighter_sound(pos, false, cb::Sound::kSourcePlayers);
                 hurt_and_break(pi, hand, 1);
-            else
+            } else {
+                lighter_sound(pos, true, cb::Sound::kSourceBlocks);
                 consume(pi, hand);
+            }
             award_stat(pi, stat::used(held.item()));
             return Used::kSuccess;
         case block_kind::kBerryBush:
@@ -896,8 +899,19 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 if (second != kNone) chest_opened(second, pi);
             }
             p.open_counted = true;
-            open_menu(pi, Menu::Kind::kChest, second == kNone ? gen::menu::kGeneric9x3 : gen::menu::kGeneric9x6, title,
-                      second == kNone ? 3 : 6);
+            // ChestBlockEntity.createMenu: "level.getBlockEntity(worldPosition.below()) instanceof JukeboxBlockEntity" - of a chest
+            // by itself, whatever a jukebox takes discs from.
+            u32 below = kNone;
+            if (second == kNone && world::block_info_of(state_for_client({pos.x, pos.y - 1, pos.z})).kind == block_kind::kJukebox)
+                if (const world::BlockEntityRef* its = block_entity_at({pos.x, pos.y - 1, pos.z});
+                    its && !(its->data & kOpaqueBlockEntity))
+                    below = its->data;
+            open_menu(pi, Menu::Kind::kChest,
+                      below != kNone    ? gen::menu::kJukebox
+                      : second == kNone ? gen::menu::kGeneric9x3
+                                        : gen::menu::kGeneric9x6,
+                      title, second == kNone ? 3 : 6);
+            if (below != kNone) p.menu.over_jukebox(), p.open_jukebox = below;
             p.open_pos = pos;
             p.open_data[0] = first;
             p.open_data[1] = second;
@@ -1279,6 +1293,13 @@ Containers Game::containers(const Player& p) {
         c.chest[0] = chests_[p.open_data[0]].items;
         if (p.menu.crafter()) c.crafter = &chests_[p.open_data[0]];
         if (p.open_data[1] != kNone) c.chest[1] = chests_[p.open_data[1]].items;
+        if (UNLIKELY(p.menu.jukebox())) {
+            // (The jukebox may have gone from under the chest: its client is left with the last it was told, as vanilla's menu
+            // holds on to a block entity that is no more.)
+            const world::BlockEntityRef* its = world_.block_entity(p.open_pos.x, p.open_pos.y - 1, p.open_pos.z);
+            if (its && its->data == p.open_jukebox && chests_[p.open_jukebox].ticker == Chest::kJukeboxTicker)
+                c.numbers = chests_[p.open_jukebox].num + Chest::kPlaylist;
+        }
     } else if (p.menu.kind() == Menu::Kind::kFurnace) {
         c.furnace = &furnaces_[p.open_data[0]];
     } else if (p.menu.kind() == Menu::Kind::kBrewing || p.menu.kind() == Menu::Kind::kLectern) {
@@ -1305,7 +1326,7 @@ void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8>
     p.container_counter = p.container_counter % 100 + 1;  // nextContainerCounter
     send(pi, cb::OpenScreen{p.container_counter, menu_type, title});
     p.menu.open(kind, p.container_counter, rows, slots, crafter, shulker);
-    p.open_data[0] = p.open_data[1] = kNone;
+    p.open_data[0] = p.open_data[1] = p.open_jukebox = kNone;
     p.open_ender = false;
     p.open_entity = 0;
     if (kind == Menu::Kind::kCrafting || kind == Menu::Kind::kAnvil || Menu::station(kind)) send_menu(pi);
