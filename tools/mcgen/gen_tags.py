@@ -29,6 +29,7 @@ KINDS = {
     "block": ("Block", False), "item": ("Item", False), "entity_type": ("EntityType", False), "fluid": ("Fluid", False), "potion": ("Potion", False),
     "game_event": ("GameEvent", False), "point_of_interest_type": ("PoiType", False),
     "worldgen/biome": ("Biome", True), "worldgen/structure": ("Structure", True), "enchantment": ("Enchantment", True),
+    "block_sound_set": ("BlockSoundSet", True),
 }
 
 # What the C++ asks by itself (`tag::has(tag::block::kBanners, block)`), where no generator has a table that it would stand with.
@@ -42,6 +43,7 @@ CODE = {
     "fluid": ("axolotl_tries_to_find", "bubble_column_can_occupy", "dolphin_tries_to_find", "frog_tries_to_find_land_near", "supports_frogspawn", "supports_lily_pad", "water"),
     "worldgen/biome": ("produces_corals_from_bonemeal", "water_on_map_outlines"),
     "enchantment": ("curse",),
+    "block_sound_set": ("sounds_wooden",),
 }
 
 # Who else sees to a tag that a generator asks for: by the generator's function, for it is what makes a table of it.

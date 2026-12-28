@@ -163,8 +163,7 @@ bool SulfurCubeCode::light(Game& g, BlockPos at) {
     for (const u32 slot : there) {
         const u32 row = g.ents_.by_slot(slot);
         if (row == kNone || g.ents_.type[row] != entity_type::kSulfurCube || !can_explode(g, row)) continue;
-        prime(g, row, false);
-        return true;
+        return prime(g, row, false);  // ("entities.getFirst().primeTime(false)")
     }
     return false;
 }

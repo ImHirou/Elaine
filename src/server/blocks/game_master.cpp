@@ -292,7 +292,7 @@ BlockState Game::jigsaw_for_placement(u32 pi, const sb::UseItemOn& u, const Bloc
     static constexpr u8 kSide[4] = {10, 11, 8, 9};    // of a front north, south, west, east
     const u32 front = u.direction;
     if (front == world::kDown || front == world::kUp) {
-        const u32 top = world::opposite(horizontal_direction(ents_.yaw[pi]));
+        const u32 top = world::opposite(placer_looks(pi));
         return static_cast<BlockState>(block.first_state + (front == world::kUp ? 4u : 0u) + kDownOrUp[top - world::kNorth]);
     }
     return static_cast<BlockState>(block.first_state + kSide[front - world::kNorth]);
@@ -300,9 +300,7 @@ BlockState Game::jigsaw_for_placement(u32 pi, const sb::UseItemOn& u, const Bloc
 
 // TestBlock.getStateForPlacement: the mode its item names (BLOCK_STATE), or the first.
 BlockState Game::test_block_for_placement(u32 pi, const sb::UseItemOn& u, const BlockInfo& block) const {
-    const Inventory& inv = players_[pi].menu.inv;
-    const ItemStack& held = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
-    const item::Patches::Found properties = item::effective(held, item::component::kBlockState);
+    const item::Patches::Found properties = item::effective(placer_holds(pi, u.hand), item::component::kBlockState);
     if (properties.state != item::Patches::State::kSet) return static_cast<BlockState>(block.first_state);
     proto::Reader r(properties.value);
     u32 mode = kStart;
@@ -324,6 +322,7 @@ Game::Used Game::use_game_master(u32 pi, BlockPos pos, u32 hand) {
 
 // StructureBlock.setPlacedBy -> StructureBlockEntity.createdBy: its author is who placed it.
 void Game::structure_block_placed_by(u32 pi, BlockPos pos) {
+    if (pi == kNone) return;  // ("if (by != null)": createdBy)
     base::ByteBuf doc_bytes;
     nbt::Doc doc;
     const nbt::Tag e = game_master_entries(pos, doc_bytes, doc);

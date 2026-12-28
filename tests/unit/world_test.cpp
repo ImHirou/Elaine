@@ -1378,6 +1378,9 @@ TEST(Blocks, WhatAStateIsToWhatReachesForIt) {
     EXPECT_EQ(st::kWallAbove[blk::kOakFence], st::kCoversPost);       // a fence post is wider than the test's column
     EXPECT_EQ(st::kWallAbove[blk::kLantern], st::kCoversPost);
     EXPECT_EQ(st::kWallAbove[blk::kWater], 0);
+    // Honey is a pixel short of the block's side and no floor to a wall's column by the shape one walks into:
+    // #wall_side_shape_override has it, whose outline counts.
+    EXPECT_EQ(st::kWallAbove[blk::kHoneyBlock], all);
     // A wall with a post (the default state) covers the post under it and says it has one; a pane
     // that runs north-south covers those two arms.
     EXPECT_EQ(st::kWallAbove[blk::kCobblestoneWall], st::kCoversPost | st::kWallPost);

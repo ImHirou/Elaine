@@ -2605,6 +2605,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
 # ItemCombinerMenu.
 WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 3, "kBlastFurnace": 3, "kCrafting": 10,
                 "kHopper": 5, "kGeneric3x3": 9, "kCrafter3x3": 9, "kShulkerBox": 27,
+                "kJukebox": 27,         # (JukeboxMenu, a chest over a jukebox: a ChestMenu with a number, the slot its list is at)
                 "kAnvil": 3,        # (ItemCombinerMenu: its two slots and the result)
                 # StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu, CartographyTableMenu: inputs and a result
                 "kStonecutter": 2, "kLoom": 4, "kGrindstone": 3, "kSmithing": 4, "kCartographyTable": 3,

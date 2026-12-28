@@ -2122,7 +2122,7 @@ def no_block_goes_where_somebody_stands(srv: Server):
     hold(0)
     assert hit((9, -56, 6), face=4, cursor=(0.0, 0.5, 0.5)) == {(9, -56, 6): stone, (8, -56, 6): AIR}
 
-    # ShulkerBoxDispenseBehavior places as a hand does, for nobody.
+    # PlaceBlockDispenseBehavior places as a hand does, for nobody.
     gun, trigger, front = (7, y, 14), (7, y, 15), (8, y, 14)
     run_command(a, "tp @e[type=pig] 8.5 -60 14.5")
     put(gun, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:shulker_box",count:1}]}')
@@ -5939,8 +5939,8 @@ def plants_grow_on(srv: Server):
 @test(random_tick_speed=4096, simulation_distance=2)
 def bushes_cocoa_and_vines(srv: Server):
     """A berry bush grows four stages and gives its berries to a hand; cocoa hangs on a jungle log, grows three
-    stages and goes with the log; a vine hangs on a face that holds it and goes with it; a mushroom wants the
-    dark, or podzol; glow berries are picked off cave vines."""
+    stages and goes with the log; a vine hangs on a face that holds it and goes with it; a mushroom wants
+    something to stand on, in any light; glow berries are picked off cave vines."""
     a = srv.client()
     join(a, "Alice", view=2)
     a.send("player_loaded")
@@ -5984,12 +5984,12 @@ def bushes_cocoa_and_vines(srv: Server):
     a.send("set_carried_item", struct.pack(">h", 1))
     click(a, (8, -60, 10), 5, seq=5, cursor=(1.0, 0.5, 0.5))
     assert collect(a).get((9, -60, 10)) == vine - 1          # west
-    # A mushroom in daylight on grass: nothing. On podzol: it stands.
+    # A mushroom in daylight, on leaves: nothing. On grass: it stands (MushroomBlock.canSurvive: canSupportCenter alone).
     give(a, 38, I["kBrownMushroom"], 8)
     a.send("set_carried_item", struct.pack(">h", 2))
+    put((6, -61, 8), "oak_leaves[persistent=true]")
     click(a, (6, -61, 8), 1, seq=6)
     assert collect(a).get((6, -60, 8)) == AIR
-    put((6, -61, 6), "podzol")
     click(a, (6, -61, 6), 1, seq=7)
     assert collect(a).get((6, -60, 6)) == B["kBrownMushroom"]
     # Glow berries on a cave vine under a stone: picked by a hand, and put back by bone meal.
@@ -10088,7 +10088,7 @@ def what_hangs_over_a_trial_falls(srv: Server):
     nobody's to take; a fire charge is heard; anything else is an item (OminousItemSpawner.spawnItem)."""
     a, put, hit, hold = trial_start(srv)
     change_mode(a, "gamemode creative")
-    for i, (item, kind, events) in enumerate((("arrow", "kArrow", [3021]), ("fire_charge", "kSmallFireball", [1018, 3021]),
+    for i, (item, kind, events) in enumerate((("arrow", "kArrow", [3021]), ("fire_charge", "kSmallFireball", [3021]),
                                               ("lingering_potion", "kLingeringPotion", [3021]), ("diamond", "kItem", [3021]))):
         x = 3 + 3 * i
         run_command(a, f'summon ominous_item_spawner {x}.5 -50 14.5 {{item:{{id:"minecraft:{item}",count:1}},spawn_item_after_ticks:40L}}')
@@ -10101,9 +10101,14 @@ def what_hangs_over_a_trial_falls(srv: Server):
         assert mc.SOUND["kBlockTrialSpawnerAboutToSpawnItem"] in [s[0] for s in a.sounds[sounds:]]
         step_game(a, 35)
         assert not a.level_events[mark:] and of_type(a, "kOminousItemSpawner")
+        sounds = len(a.sounds)
         step_game(a, 1)
         assert not of_type(a, "kOminousItemSpawner")
-        assert [e[:3] for e in a.level_events[mark:]] == [(n, (x, -50, 14), 1 if n == 3021 else 0) for n in events], a.level_events[mark:]
+        assert [e[:3] for e in a.level_events[mark:]] == [(n, (x, -50, 14), 1) for n in events], a.level_events[mark:]
+        # (Heard as the item's own behaviour says, where it says anything - and never as a dispenser is.)
+        assert [s[:2] for s in sounded(a, "kEntityBlazeShoot", sounds)] == \
+            [(NEUTRAL_SOURCE, (x + 0.5, -50.0, 14.5))] * (item == "fire_charge"), a.sounds[sounds:]
+        assert not sounded(a, "kBlockDispenserLaunch", sounds)
         (fell,) = of_type(a, kind).values()
         assert fell.spawned[0] == (x + 0.5, -50.0, 14.5) or kind == "kItem", fell.spawned
         if kind != "kItem":
@@ -15625,14 +15630,16 @@ def a_firework_rocket_goes_up(srv: Server):
     # ---- a dispenser that looks up.
     x, y, z = int(bx), int(by), int(bz) + 4
     run_command(a, f'setblock {x} {y} {z} dispenser[facing=up]{{Items:[{{Slot:0b,id:"minecraft:firework_rocket",count:5}}]}}')
-    events = len(a.level_events)
+    events, sounds = len(a.level_events), len(a.sounds)
     run_command(a, f"setblock {x + 1} {y} {z} redstone_block")
     step_game(a, 4)
     (rocket,) = of_type(a, "kFireworkRocket").values()
     assert rocket.data[AT_ANGLE] == (BOOL, True) and rocket.data[STACK] == (ITEM, plain("kFireworkRocket")), rocket.data
     assert rocket.object_data == 0 and near(rocket.spawned[0], (x + 0.5, y + 1.00001, z + 0.5)), rocket.spawned
     assert abs(rocket.spawned[1][1] - 0.5) < 0.02, rocket.spawned
-    assert [e[0] for e in a.level_events[events:]] == [1004, 2000], a.level_events[events:]
+    assert [e[0] for e in a.level_events[events:]] == [2000], a.level_events[events:]
+    launch = sounded(a, "kEntityFireworkRocketShoot", sounds)      # (out of its face: at the upper side of the block)
+    assert launch == [(BLOCKS_SOURCE, (x + 0.5, y + 1.0, z + 0.5), 1.0, 1.2)], launch
     fast = _entity_tag(a, ONE, "Motion")
     step_game(a, 5)
     assert _entity_tag(a, ONE, "Motion") == fast, "one that was shot goes as fast as it was"
@@ -30438,7 +30445,9 @@ def fire_is_lit_and_put_out(srv: Server):
     assert said_one(a, "gamerule minecraft:fire_spread_radius_around_player 0") == tr(
         "commands.gamerule.set", "fire_spread_radius_around_player", "0")
     hold(0, "kFlintAndSteel", 1)
+    a.sounds.clear()
     assert hit((8, -61, 11)).get((8, -60, 11)) == fire
+    assert [s[:2] for s in a.sounds] == [(S["kItemFlintandsteelUse"], PLAYERS_SOURCE)], a.sounds     # (FlintAndSteelItem.playSound: to all)
     put((10, -61, 11), "soul_sand")
     assert hit((10, -61, 11)).get((10, -60, 11)) == B["kSoulFire"]
     # Beside what burns, with nothing under it: a side towards that (east here).
@@ -30691,25 +30700,26 @@ def what_is_in_a_fire_burns(srv: Server):
 
 @test()
 def a_dispenser_lights_a_fire(srv: Server):
-    """FlintAndSteelDispenseItemBehavior: a fire in the block before the dispenser, and the flint and steel worn
-    by one - and by one more where there was nothing to light: that is no failure either (a vanilla server says
-    so: block_probe.py, section fire)."""
+    """IgniteDispenseBehavior: a fire in the block before the dispenser, heard as flint and steel is, and that worn by one. Where
+    there was nothing to light it clicks, and is worn no more."""
     a = wet_start(srv)
     at, front = (8, -60, 14), (9, -60, 14)
     setblock(a, at, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:1}]}')
     setblock(a, (8, -59, 14), "redstone_block")
     a.level_events.clear()
+    mark = len(a.sounds)
     assert step_game(a, 5).get(front) == mc.BLOCK["kFire"]
-    assert [e[0] for e in a.level_events] == [1000, 2000], a.level_events
+    assert [e[0] for e in a.level_events] == [2000], a.level_events
+    assert [s[:2] for s in sounded(a, "kItemFlintandsteelUse", mark)] == [(BLOCKS_SOURCE, (9.5, -59.5, 14.5))], a.sounds[mark:]
     assert "minecraft:damage" in tag_of(a, at, "Items[0].components") and "1" in tag_of(a, at, "Items[0].components")
-    # Again, with the fire there: nothing to light - and it is worn once more.
+    # Again, with the fire there: nothing to light.
     setblock(a, (8, -59, 14), "air")
     step_game(a, 2)
     setblock(a, (8, -59, 14), "redstone_block")
     a.level_events.clear()
     assert step_game(a, 5) == {}
-    assert [e[0] for e in a.level_events] == [1000, 2000], a.level_events
-    assert "2" in tag_of(a, at, "Items[0].components")
+    assert [e[0] for e in a.level_events] == [1001, 2000], a.level_events
+    assert "1" in tag_of(a, at, "Items[0].components")
 
 
 def go_to(a: Client, x: int, z: int) -> None:
@@ -31973,7 +31983,7 @@ def jukebox(srv: Server):
     a, put, hit, hold = block_start(srv)
     B = mc.BLOCK
     box, lamp = (8, -60, 11), (9, -60, 11)
-    silent = B["kJukebox"]              # has_record false; with a disc: - 1
+    silent = B["kJukebox"]              # has_record false, playlist_mode false; with a disc: - 2
     assert put(box, "jukebox").get(box) == silent
     put(lamp, "redstone_lamp")
     put((8, -60, 13), "redstone_wire")
@@ -31982,7 +31992,7 @@ def jukebox(srv: Server):
     settle(a)
     mark = len(a.level_events)
     got = hit(box)
-    assert got.get(box) == silent - 1 and got.get(lamp) == B["kRedstoneLamp"] - 1, got
+    assert got.get(box) == silent - 2 and got.get(lamp) == B["kRedstoneLamp"] - 1, got
     # (The song's id in minecraft:jukebox_song, whose entries a client is sent sorted: "11", "13", ...)
     assert [e[:3] for e in a.level_events[mark:]] == [(1010, box, 1)], a.level_events[mark:]
     if got.get((8, -60, 13)) != line(1, "z"):       # the comparator output of "13"
@@ -33680,9 +33690,11 @@ def an_armor_stand_is_put_up_dressed_and_undressed(srv: Server):
     run_command(a, "kill @e[type=armor_stand]")
 
     setblock(a, (12, y, 12), 'dispenser[facing=west]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]}')
+    mark = len(b.sounds)
     setblock(a, (12, y + 1, 12), "redstone_block")
     step_game(a, 5)
     beat(b)
+    assert sounded(b, "kEntityArmorStandPlace", mark) == [(BLOCKS_SOURCE, (11.5, float(y), 12.5), 0.75, 0.8)], b.sounds[mark:]
     e = hung(b, "kArmorStand")
     assert e.pos == (11.5, y, 12.5) and e.yaw % 360 == 90.0, (e.pos, e.yaw)
     got = run_command(a, f"data get block 12 {y} 12 Items[0].count")["said"]
@@ -33977,6 +33989,19 @@ def tag_of(c: Client, pos: tuple, path: str) -> str:
     return str(run_command(c, f"data get block {pos[0]} {pos[1]} {pos[2]} {path}")["said"])
 
 
+# LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, and the smoke to the east. What a behaviour did is seen and then heard, and so is what one
+# would not have tried again (DispenseBehavior.dispense: playAnimation, playSuccessSound, playFailureSound); where none did anything it is
+# the other way round (playDefaultFailureSound, playDefaultAnimation). What is shot, lit and filled is heard as a sound, not as an event.
+DISPENSED, CLICKED, SMOKE = (1000, 0), (1001, 0), (2000, 5)
+DID, STOPPED, FAILED = [SMOKE, DISPENSED], [SMOKE, CLICKED], [CLICKED, SMOKE]
+BLOCKS_SOURCE, NEUTRAL_SOURCE, PLAYERS_SOURCE = 4, 6, 7        # SoundSource
+
+
+def sounded(a: Client, sound: str, mark: int) -> list:
+    """(source, where, volume, pitch) of every such sound since there were `mark` of them."""
+    return [(s[1], s[2], round(s[3], 3), round(s[4], 3)) for s in a.sounds[mark:] if s[0] == mc.SOUND[sound]]
+
+
 @test()
 def hoppers_droppers_and_dispensers(srv: Server):
     """A hopper takes one item every eighth tick out of the container over it and gives it to the one
@@ -34076,7 +34101,7 @@ def a_composter_is_filled_and_emptied_by_hoppers(srv: Server):
 
 @test()
 def a_dispenser_shoots_and_blocks_answer(srv: Server):
-    """ProjectileDispenseBehavior: a dispenser shoots the arrows, snowballs and eggs it holds - out of its face, a
+    """ShootProjectileDispenseBehavior: a dispenser shoots the arrows, snowballs and eggs it holds - out of its face, a
     block and a tenth a tick, nobody's, heard as a launch - and drops a pearl. BlockState.onProjectileHit: a target
     gives a signal by how near its middle it is hit, what burns sets off TNT and lights a candle, what breaks blocks
     breaks a chorus flower and a decorated pot - but no mob's does, and nobody's where the default mode is adventure -,
@@ -34095,19 +34120,24 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     # ---- the dispenser
     gun, trigger = (16, y, 12), (16, y, 13)
 
+    heard: list = []
+
     def fire(item: str) -> list:
         """A dispenser with one of it, set off: the level events at it."""
         setblock(a, trigger, "air")
         setblock(a, gun, "air")
         setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
-        events = len(a.level_events)
+        events, heard[:] = len(a.level_events), [len(a.sounds)]
         setblock(a, trigger, "redstone_block")
         step_game(a, 4)
         settle(a)
         assert "Items[0]" not in tag_of(a, gun, "Items") and "minecraft:" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
         return [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun]
 
-    assert fire("arrow") == [(1002, 0), (2000, 5)]            # SOUND_DISPENSER_PROJECTILE_LAUNCH, smoke to the east
+    # Smoke to the east, and a sound of its own (DEFAULT_SOUND) at the middle of its face.
+    assert fire("arrow") == [SMOKE]
+    launch = sounded(a, "kBlockDispenserLaunch", heard[0])
+    assert launch == [(BLOCKS_SOURCE, (17.0, y + 0.5, 12.5), 1.0, 1.2)], launch
     (arrow,) = of_type(a, "kArrow")
     e = a.entities[arrow]
     # Made at the middle of the block, seven tenths along the face and a tenth up, shot at 1.1 a tick - give or
@@ -34116,14 +34146,16 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     assert all(abs(got - want) < 1e-9 for got, want in zip(e.spawned[0], (17.2, y + 0.6, 12.5))), e.spawned
     assert number("data get entity @e[type=arrow,limit=1] pickup") == "1"          # anybody may pick it up
     clear()
-    assert fire("spectral_arrow") == [(1002, 0), (2000, 5)] and len(of_type(a, "kSpectralArrow")) == 1
+    assert fire("spectral_arrow") == [SMOKE] and len(of_type(a, "kSpectralArrow")) == 1
     clear()
-    assert fire("snowball") == [(1002, 0), (2000, 5)] and len(of_type(a, "kSnowball")) == 1
+    assert fire("snowball") == [SMOKE] and len(of_type(a, "kSnowball")) == 1
     clear()
-    assert fire("blue_egg") == [(1002, 0), (2000, 5)] and len(of_type(a, "kEgg")) == 1
+    assert fire("blue_egg") == [SMOKE] and len(of_type(a, "kEgg")) == 1
     clear()
-    # A wind charge leaves a whole block from the middle, a block a tick fast, and is heard as itself (LevelEvent 1051).
-    assert fire("wind_charge") == [(1051, 0), (2000, 5)]
+    # A wind charge leaves a whole block from the middle, a block a tick fast, and is heard as itself.
+    assert fire("wind_charge") == [SMOKE] and not sounded(a, "kBlockDispenserLaunch", heard[0])
+    ((source, _, volume, pitch),) = sounded(a, "kEntityWindChargeThrow", heard[0])
+    assert (source, volume) == (BLOCKS_SOURCE, 0.5) and 0.333 <= pitch <= 0.5, (source, volume, pitch)
     (charge,) = of_type(a, "kWindCharge").values()
     assert charge.object_data == 0 and charge.spawned[0] == (17.5, y + 0.5, 12.5), (charge.object_data, charge.spawned)
     assert all(abs(got - want) < 0.0172275 * 6.6666665 + 1e-3 for got, want in zip(charge.spawned[1], (1.0, 0.0, 0.0))), charge.spawned
@@ -34132,7 +34164,7 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     # face that looks at the dispenser.
     setblock(a, (17, y, 12), "stone")
     booms = len(a.explosions)
-    assert fire("wind_charge") == [(1051, 0), (2000, 5)]
+    assert fire("wind_charge") == [SMOKE]
     if len(a.explosions) == booms:
         step_game(a, 1)
         settle(a)
@@ -34142,7 +34174,7 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     setblock(a, (17, y, 12), "air")
     clear()
     # A pearl is no ProjectileItem: dropped, like anything.
-    assert fire("ender_pearl") == [(1000, 0), (2000, 5)] and len(items_of(a, "kEnderPearl")) == 1 and not of_type(a, "kEnderPearl")
+    assert fire("ender_pearl") == DID and len(items_of(a, "kEnderPearl")) == 1 and not of_type(a, "kEnderPearl")
     clear()
 
     def shot(what: str, at: tuple, extra: str = "", down: bool = False) -> None:
@@ -34893,7 +34925,7 @@ def a_spawners_cart_spawns_where_it_is(srv: Server):
 @test()
 def a_dispenser_puts_a_cart_on_a_rail(srv: Server):
     """A dispenser puts a cart on the rail before it, or on the one below an edge; where there is none it drops it
-    (MinecartDispenseItemBehavior)."""
+    (PlaceMinecartDispenseBehavior)."""
     a = wet_start(srv)
     level, edge, none = (6, -60, 11), (6, -59, 13), (6, -60, 15)
     for pos in (level, edge, none):
@@ -40320,7 +40352,7 @@ def a_chest_boat_comes_back_as_it_was():
 
 @test()
 def a_dispenser_launches_a_boat(srv: Server):
-    """BoatDispenseItemBehavior: in water before the dispenser a boat a block up, over the water below that where nothing is before
+    """PlaceBoatDispenseBehavior: in water before the dispenser a boat a block up, over the water below that where nothing is before
     it, beside it by half its width and turned the way it faces, named as its item was; anywhere else its item is dropped."""
     a = wet_start(srv)
     y = -60
@@ -40343,20 +40375,20 @@ def a_dispenser_launches_a_boat(srv: Server):
         assert "oak_boat" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
         return [e[0] for e in a.level_events[events:] if e[1] == gun]
 
-    assert fire("air", "water", name="Argo") == [1000, 2000]
+    assert fire("air", "water", name="Argo") == [2000, 1000]
     (boat,) = of_type(a, "kOakBoat").values()
     assert boat.spawned[0] == (16.5 + 0.5625 + 0.6875, y + 0.5, 12.5) and boat.faced[0] == -64, (boat.spawned, boat.faced)
     assert _entity_tag(a, "@e[type=oak_boat,limit=1]", "CustomName") == '"Argo"' and not of_type(a, "kItem")
-    assert fire("air", "water", facing="west") == [1000, 2000]
+    assert fire("air", "water", facing="west") == [2000, 1000]
     (boat,) = of_type(a, "kOakBoat").values()
     assert boat.spawned[0] == (16.5 - 0.5625 - 0.6875, y + 0.5, 12.5) and boat.faced[0] == 64, (boat.spawned, boat.faced)
     # In the water: a block higher. (The game stands: the water stays where it is set, until it is stepped.)
-    assert fire("water", "stone") == [1000, 2000]
+    assert fire("water", "stone") == [2000, 1000]
     (boat,) = of_type(a, "kOakBoat").values()
     assert boat.spawned[0] == (17.75, y + 1.5, 12.5), boat.spawned
-    # On dry land, or with something before it that is not water: an item, and what a dispenser says is said twice.
+    # On dry land, or with something before it that is not water: an item.
     for front, below in (("air", "stone"), ("short_grass", "grass_block")):
-        assert fire(front, below) == [1000, 2000, 1000, 2000], (front, below)
+        assert fire(front, below) == [2000, 1000], (front, below)
         assert not of_type(a, "kOakBoat") and len(items_of(a, "kOakBoat")) == 1, (front, below)
 
 
@@ -43347,7 +43379,7 @@ def a_boat_is_on_a_lead(srv: Server):
 @test()
 def shears_and_buckets_part_who_is_led(srv: Server):
     """A dispenser's shears cut the lead of whoever stands before it - of a boat too, that lives not - before they take any wool
-    (ShearsDispenseItemBehavior.tryShearEntity: shearOffAllLeashConnections), and are worn by it. And who goes into a bucket leaves its
+    (ShearDispenseBehavior.tryShearEntity: shearOffAllLeashConnections), and are worn by it. And who goes into a bucket leaves its
     lead (Bucketable.bucketMobPickup) - into Bob's: whoever holds the lead lets go with that click."""
     a, b = _lead_start(srv)
     WOOL = mc.SHEEP_DATA["kWool"]
@@ -43361,7 +43393,7 @@ def shears_and_buckets_part_who_is_led(srv: Server):
         assert one.leash_holder == a.entity_id, kind
         events, holds, _ = gun.fire("shears")
         assert one.leash_holder == 0 and len(items_of(a, "kLead")) == 1, (kind, one.leash_holder)
-        assert events == [DISPENSED, SMOKE] and "minecraft:damage" in holds, (kind, events, holds)
+        assert events == DID and "minecraft:damage" in holds, (kind, events, holds)
         assert gun.heard("kItemShearsSnip") == [NEUTRAL], (kind, a.sounds[gun.sounds:])
         if kind == "kSheep":
             assert one.data.get(WOOL, (0, 0))[1] & 16 == 0
@@ -44634,7 +44666,7 @@ def a_helmet_that_wears_stops_no_bow(srv: Server):
 
 @test()
 def a_dispenser_puts_on_what_is_worn(srv: Server):
-    """EquipmentDispenseItemBehavior: a dispenser puts what is worn - one of a stack, with all it carries - on whoever
+    """EquipDispenseBehavior: a dispenser puts what is worn - one of a stack, with all it carries - on whoever
     stands before it with that slot empty: a player, an armour stand whose slot is not shut, a mob that may pick things up
     (Mob.canDispenserEquipIntoSlot), which is then kept and leaves it for certain, a saddle on any grown pig and camel -
     heard, and drops it where nobody can wear it."""
@@ -44653,7 +44685,7 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
         step_game(a, 4)
         settle(a)
         # SOUND_DISPENSER_DISPENSE and the smoke to the east, whether it is put on or dropped; and one less in it
-        assert [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun] == [(1000, 0), (2000, 5)], a.level_events[events:]
+        assert [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun] == DID, a.level_events[events:]
         if count == 1:
             assert "minecraft:" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
         else:
@@ -44746,7 +44778,7 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
 
 @test()
 def a_dispenser_gives_a_golem_and_a_wither_their_heads(srv: Server):
-    """The two heads a dispenser has a use of its own for (DispenseItemBehavior.bootStrap). Before the body of a golem a carved
+    """The two heads a dispenser has a use of its own for (SpawnGolemFromCarvedPumpkinDispenseBehavior and the skull's). Before the body of a golem a carved
     pumpkin is put where its head belongs, and there is the golem; a wither skeleton's skull before the body of a wither - in no
     peaceful world -, and if the two others are there, there is the wither. Else they are put on whoever stands there and may wear
     them; and where there is nobody, the dispenser clicks and keeps them."""
@@ -44766,8 +44798,7 @@ def a_dispenser_gives_a_golem_and_a_wither_their_heads(srv: Server):
         settle(a)
         told = [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun]
         kept = "minecraft:" + item in tag_of(a, gun, "Items")
-        # SOUND_DISPENSER_FAIL or _DISPENSE, and the smoke to the east whatever came of it (OptionalDispenseItemBehavior)
-        assert told == [(1001 if kept else 1000, 0), (2000, 5)] and not of_type(a, "kItem"), (told, kept)
+        assert told == (FAILED if kept else DID) and not of_type(a, "kItem"), (told, kept)
         return None if kept else changes
 
     # ---- nobody and nothing there; a zombie that may put it on; one that has a head on already
@@ -46998,9 +47029,9 @@ def water_makes_mud_of_dirt(srv: Server):
 
 @test()
 def a_dispenser_throws_fills_and_empties_bottles(srv: Server):
-    """DispenseItemBehavior.bootStrap: a dispenser throws a splash potion, a lingering one and a bottle o' enchanting; with a bottle of
+    """What a dispenser does with bottles: it throws a splash potion, a lingering one and a bottle o' enchanting; with a bottle of
     water it makes mud of the dirt before it and keeps the empty bottle; a glass bottle it fills with the water before it, or with the honey of
-    a hive that is full. Before anything else it drops them, and of a glass bottle it says that it failed."""
+    a hive that is full. Before anything else it drops them."""
     a = wet_start(srv)
     y = -60
     gun, trigger, front = (16, y, 12), (16, y, 13), (17, y, 12)
@@ -47024,29 +47055,28 @@ def a_dispenser_throws_fills_and_empties_bottles(srv: Server):
     for item, kind in (("splash_potion", "kSplashPotion"), ("lingering_potion", "kLingeringPotion"), ("experience_bottle", "kExperienceBottle")):
         events, holds, _ = fire(item)
         ((_, e),) = of_type(a, kind).items()
-        assert events == [(1002, 0), (2000, 5)] and "minecraft:" not in holds, (item, events, holds)
+        assert events == [SMOKE] and "minecraft:" not in holds, (item, events, holds)
         assert 1.375 - 0.12 < e.spawned[1][0] < 1.375 + 0.12 and abs(e.spawned[1][2]) < 0.09, (item, e.spawned)
 
     water = _potion("water")
     for ground in ("dirt", "coarse_dirt", "rooted_dirt"):
         events, holds, changed = fire("potion", ground, water)
         assert shows(changed, {front: mc.BLOCK["kMud"]}) and "minecraft:glass_bottle" in holds, (ground, changed, holds)
-        assert events == [(1000, 0), (2000, 5)], (ground, events)
+        assert events == DID, (ground, events)
     for ground, components in (("stone", water), ("dirt", _potion("awkward"))):
         events, holds, changed = fire("potion", ground, components)
         assert front not in changed and len(items_of(a, "kPotion")) == 1 and "minecraft:" not in holds, (ground, holds)
-        assert events == [(1000, 0), (2000, 5)] * 2, (ground, events)               # (one behaviour within another: each says so)
+        assert events == DID, (ground, events)
 
+    mark = len(a.sounds)
     events, holds, _ = fire("glass_bottle", "oak_slab[waterlogged=true]")
-    assert events == [(1000, 0), (2000, 5)] and "minecraft:potion" in holds and "minecraft:water" in holds, (events, holds)
+    assert sounded(a, "kItemBottleFill", mark) == [(BLOCKS_SOURCE, (17.0, y + 0.5, 12.5), 1.0, 1.0)], a.sounds[mark:]
+    assert events == [SMOKE] and "minecraft:potion" in holds and "minecraft:water" in holds, (events, holds)
     events, holds, changed = fire("glass_bottle", "beehive[honey_level=5]", count=2)
     assert "minecraft:glass_bottle" in holds and "minecraft:honey_bottle" in holds and front in changed, (holds, changed)
     for before in ("air", "beehive[honey_level=4]"):
         events, holds, _ = fire("glass_bottle", before)
-        assert events == [(1001, 0), (2000, 5)] and len(items_of(a, "kGlassBottle")) == 1 and "minecraft:" not in holds, (before, events, holds)
-
-
-DISPENSED, CLICKED, SMOKE = (1000, 0), (1001, 0), (2000, 5)      # LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, and the smoke to the east
+        assert events == DID and len(items_of(a, "kGlassBottle")) == 1 and "minecraft:" not in holds, (before, events, holds)
 
 
 class Gun:
@@ -47088,13 +47118,10 @@ class Gun:
         return [e[1] for e in self.a.sounds[self.sounds:] + self.a.entity_sounds[self.entity_sounds:] if e[0] == of]
 
 
-BLOCKS_SOURCE, NEUTRAL_SOURCE = 4, 6        # SoundSource
-
-
 @test()
 def a_dispenser_works_on_the_block_before_it(srv: Server):
-    """DispenseItemBehavior.bootStrap: a dispenser pours out a bucket of water, of lava and of powder snow where that can be - into air, a
-    slab, over grass, but the snow into air alone - and keeps the empty bucket, or throws the full one out, saying so twice; honeycomb waxes
+    """What a dispenser does with buckets and the like: it pours out a bucket of water, of lava and of powder snow where that can be - into air, a
+    slab, over grass, but the snow into air alone - and keeps the empty bucket, or throws the full one out; honeycomb waxes
     copper, and is dropped before anything else; glowstone charges an anchor, stays in it with a click before one that is full, and is
     dropped before anything else; bone meal makes wheat grow and seagrass under water, and stays in it with a click where nothing grows."""
     a = wet_start(srv)
@@ -47108,49 +47135,49 @@ def a_dispenser_works_on_the_block_before_it(srv: Server):
                                          ("lava_bucket", "air", B["kLava"], "kItemBucketEmptyLava"),
                                          ("powder_snow_bucket", "air", B["kPowderSnow"], "kItemBucketEmptyPowderSnow")):
         events, holds, changed = gun.fire(item, before)
-        assert shows(changed, {front: becomes}) and events == [DISPENSED, SMOKE], (item, before, changed, events)
+        assert shows(changed, {front: becomes}) and events == DID, (item, before, changed, events)
         assert '"minecraft:bucket"' in holds and item not in holds, (item, before, holds)
         assert before == "short_grass" or not of_type(a, "kItem"), (item, before)       # (grass leaves a seed now and then)
         assert gun.heard(sound) == [BLOCKS_SOURCE], (item, before, a.sounds[gun.sounds:])
     for item, before in (("water_bucket", "stone"), ("lava_bucket", "oak_slab"), ("powder_snow_bucket", "short_grass")):
         events, holds, changed = gun.fire(item, before)
-        assert events == [DISPENSED, SMOKE] * 2 and "minecraft:" not in holds and front not in changed, (item, before, events, holds, changed)
+        assert events == DID and "minecraft:" not in holds and front not in changed, (item, before, events, holds, changed)
         assert len(of_type(a, "kItem")) == 1, (item, before)
 
     events, holds, changed = gun.fire("honeycomb", "copper_block", count=2)
-    assert shows(changed, {front: B["kWaxedCopperBlock"]}) and "count: 1" in holds and events == [DISPENSED, SMOKE], (changed, holds, events)
+    assert shows(changed, {front: B["kWaxedCopperBlock"]}) and "count: 1" in holds and events == DID, (changed, holds, events)
     assert gun.told_before_it() == [(3003, 0)] and gun.heard("kItemHoneycombWaxOn") == [BLOCKS_SOURCE], gun.told_before_it()
     for before in ("waxed_copper_block", "stone"):
         events, holds, changed = gun.fire("honeycomb", before)
-        assert events == [DISPENSED, SMOKE] and len(items_of(a, "kHoneycomb")) == 1 and "minecraft:" not in holds and front not in changed, before
+        assert events == DID and len(items_of(a, "kHoneycomb")) == 1 and "minecraft:" not in holds and front not in changed, before
 
     events, holds, changed = gun.fire("glowstone", "respawn_anchor[charges=3]", count=2)
-    assert changed[front] == full and "count: 1" in holds and events == [DISPENSED, SMOKE], (changed, holds, events)
+    assert changed[front] == full and "count: 1" in holds and events == DID, (changed, holds, events)
     assert gun.heard("kBlockRespawnAnchorCharge") == [BLOCKS_SOURCE]
     events, holds, changed = gun.fire("glowstone", "respawn_anchor[charges=4]")
-    assert events == [CLICKED, SMOKE] and "minecraft:glowstone" in holds and front not in changed and not of_type(a, "kItem"), (events, holds)
+    assert events == STOPPED and "minecraft:glowstone" in holds and front not in changed and not of_type(a, "kItem"), (events, holds)
     events, holds, _ = gun.fire("glowstone", "stone")
-    assert events == [DISPENSED, SMOKE] and len(items_of(a, "kGlowstone")) == 1 and "minecraft:" not in holds, (events, holds)
+    assert events == DID and len(items_of(a, "kGlowstone")) == 1 and "minecraft:" not in holds, (events, holds)
 
     events, holds, changed = gun.fire("bone_meal", "water")
-    assert shows(changed, {front: B["kSeagrass"]}) and events == [DISPENSED, SMOKE] and "minecraft:" not in holds, (changed, events, holds)
+    assert shows(changed, {front: B["kSeagrass"]}) and events == DID and "minecraft:" not in holds, (changed, events, holds)
     assert gun.told_before_it() == [(1505, 15)], gun.told_before_it()
     setblock(a, front, "air")
     setblock(a, (front[0], front[1] - 1, front[2]), "farmland[moisture=7]")
     events, holds, changed = gun.fire("bone_meal", "wheat[age=0]", count=2)
-    assert B["kWheat"] + 2 <= changed[front] <= B["kWheat"] + 5 and "count: 1" in holds and events == [DISPENSED, SMOKE], (changed, holds, events)
+    assert B["kWheat"] + 2 <= changed[front] <= B["kWheat"] + 5 and "count: 1" in holds and events == DID, (changed, holds, events)
     assert gun.told_before_it() == [(1505, 15)], gun.told_before_it()
     for before in ("wheat[age=7]", "air"):
         events, holds, _ = gun.fire("bone_meal", before)
-        assert events == [CLICKED, SMOKE] and "minecraft:bone_meal" in holds and not gun.told_before_it(), (before, events, holds)
+        assert events == FAILED and "minecraft:bone_meal" in holds and not gun.told_before_it(), (before, events, holds)
 
 
 @test()
 def a_dispenser_shears_and_brushes(srv: Server):
-    """ShearsDispenseItemBehavior: a hive that is full of honey gives a dispenser its combs, a sheep its wool, a bogged its mushrooms, a
+    """ShearDispenseBehavior: a hive that is full of honey gives a dispenser its combs, a sheep its wool, a bogged its mushrooms, a
     snow golem its pumpkin, a mooshroom becomes a cow - heard as a block's sound, and the shears are a little worse; what is not full,
-    shorn or young gives nothing, and the dispenser clicks. The brush's behaviour: a grown armadillo gives a scute, and the brush is
-    worn by sixteen; where there is none it clicks - and from then on whatever it does, for nothing sets its success to true again."""
+    shorn or young gives nothing, and the dispenser clicks. BrushArmadilloDispenseBehavior: a grown armadillo gives a scute, and the brush is
+    worn by sixteen; where there is none it clicks."""
     a = monster_start(srv)
     gun = Gun(a)
     front = gun.front
@@ -47161,12 +47188,12 @@ def a_dispenser_shears_and_brushes(srv: Server):
 
     empty = setblock(a, front, "beehive")[front]
     events, holds, changed = gun.fire("shears", "beehive[honey_level=5]")
-    assert events == [DISPENSED, SMOKE] and worn(holds) == 1 and changed[front] == empty, (events, holds, changed)
+    assert events == DID and worn(holds) == 1 and changed[front] == empty, (events, holds, changed)
     assert sum(e.data[D_ITEM][1][1] for e in items_of(a, "kHoneycomb")) == 3, [e.data for e in items_of(a, "kHoneycomb")]
     assert gun.heard("kBlockBeehiveShear") == [BLOCKS_SOURCE], a.sounds[gun.sounds:]
     for before in ("beehive[honey_level=4]", "air"):
         events, holds, _ = gun.fire("shears", before)
-        assert events == [CLICKED, SMOKE] and "minecraft:shears" in holds and worn(holds) == 0 and not of_type(a, "kItem"), (before, events, holds)
+        assert events == FAILED and "minecraft:shears" in holds and worn(holds) == 0 and not of_type(a, "kItem"), (before, events, holds)
 
     def stands(kind: str, more: str = "") -> object:
         run_command(a, "kill @e[type=!player]")
@@ -47181,54 +47208,56 @@ def a_dispenser_shears_and_brushes(srv: Server):
         stands(kind, ',equipment:{saddle:{id:"minecraft:poppy"}}' if kind == "kCopperGolem" else "")
         events, holds, _ = gun.fire("shears")
         lies = list(of_type(a, "kItem").values()) if gives is None else items_of(a, gives)
-        assert sum(e.data[D_ITEM][1][1] for e in lies) >= least and events == [DISPENSED, SMOKE] and worn(holds) == 1, (kind, events, holds, lies)
+        assert sum(e.data[D_ITEM][1][1] for e in lies) >= least and events == DID and worn(holds) == 1, (kind, events, holds, lies)
         assert gun.heard(sound) == [BLOCKS_SOURCE], (kind, a.entity_sounds[gun.entity_sounds:])
         events, holds, _ = gun.fire("shears")
-        assert events == [CLICKED, SMOKE] and worn(holds) == 0 and not of_type(a, "kItem"), (kind, events, holds)
+        assert events == FAILED and worn(holds) == 0 and not of_type(a, "kItem"), (kind, events, holds)
     assert len(of_type(a, "kCow")) == 1 and not of_type(a, "kMooshroom")
     stands("kSheep", ",Age:-24000")
     events, holds, _ = gun.fire("shears")
-    assert events == [CLICKED, SMOKE] and not of_type(a, "kItem"), (events, holds)
+    assert events == FAILED and not of_type(a, "kItem"), (events, holds)
 
-    # ---- the brush: first where it succeeds, before it has ever failed
+    # ---- the brush
     stands("kArmadillo")
     events, holds, _ = gun.fire("brush")
-    assert events == [DISPENSED, SMOKE] and worn(holds) == 16 and len(items_of(a, "kArmadilloScute")) == 1, (events, holds)
+    assert events == DID and worn(holds) == 16 and len(items_of(a, "kArmadilloScute")) == 1, (events, holds)
     assert gun.heard("kEntityArmadilloBrush") == [NEUTRAL_SOURCE], a.sounds[gun.sounds:]
     stands("kArmadillo", ",Age:-24000")
     events, holds, _ = gun.fire("brush")
-    assert events == [CLICKED, SMOKE] and worn(holds) == 0 and not of_type(a, "kItem"), (events, holds)
+    assert events == FAILED and worn(holds) == 0 and not of_type(a, "kItem"), (events, holds)
     stands("kArmadillo")
     events, holds, _ = gun.fire("brush")
-    assert events == [CLICKED, SMOKE] and worn(holds) == 16 and len(items_of(a, "kArmadilloScute")) == 1, (events, holds)
+    assert events == DID and worn(holds) == 16 and len(items_of(a, "kArmadilloScute")) == 1, (events, holds)
 
 
 @test()
 def a_dispenser_hatches_eggs_and_shoots_fire(srv: Server):
-    """SpawnEggItemBehavior: what the egg names stands before the dispenser, by the name the egg has; a monster's egg in peace stays, and
-    no click says so; an egg that names nobody is dropped. FireChargeItem.createDispenseConfig: a fire charge is a small fireball, made a
-    whole block from the dispenser's middle, a block a tick fast and nobody's, heard as itself (level event 1018)."""
+    """SpawnMobDispenseBehavior: what the egg names stands before the dispenser, by the name the egg has; a monster's egg in peace stays,
+    with a click, and so does an egg that names nobody. A fire charge is a small fireball, made a whole block from the dispenser's middle, a
+    block a tick fast and nobody's, heard as a blaze's is."""
     a = monster_start(srv)
     gun = Gun(a)
     x, y, z = gun.front
     events, holds, _ = gun.fire("pig_spawn_egg", "air", 'components:{"minecraft:custom_name":"Bess"}', count=2)
     (pig,) = of_type(a, "kPig").values()
     assert all(abs(got - want) < 1e-6 for got, want in zip(pig.spawned[0], (x + 0.5, y, z + 0.5))), pig.spawned
-    assert events == [DISPENSED, SMOKE] and "count: 1" in holds, (events, holds)
+    assert events == DID and "count: 1" in holds, (events, holds)
     assert "Bess" in _entity_tag(a, "@e[type=pig,limit=1]", "CustomName")
     run_command(a, "kill @e[type=pig]")
     step_game(a, 22)
     run_command(a, "difficulty peaceful")
     events, holds, _ = gun.fire("creeper_spawn_egg")
-    assert events == [DISPENSED, SMOKE] and "creeper_spawn_egg" in holds and not of_type(a, "kCreeper") and not of_type(a, "kItem"), (events, holds)
+    assert events == FAILED and "creeper_spawn_egg" in holds and not of_type(a, "kCreeper") and not of_type(a, "kItem"), (events, holds)
     run_command(a, "difficulty normal")
     events, holds, _ = gun.fire("creeper_spawn_egg", None, 'components:{"!minecraft:entity_data":{}}')
-    assert events == [DISPENSED, SMOKE] and len(items_of(a, "kCreeperSpawnEgg")) == 1 and "minecraft:" not in holds, (events, holds)
+    assert events == FAILED and not of_type(a, "kItem") and "creeper_spawn_egg" in holds, (events, holds)
     assert not of_type(a, "kCreeper")
 
     events, holds, _ = gun.fire("fire_charge")
     (ball,) = of_type(a, "kSmallFireball").values()
-    assert events == [(1018, 0), SMOKE] and "minecraft:" not in holds, (events, holds)
+    assert events == [SMOKE] and "minecraft:" not in holds, (events, holds)
+    ((source, _, volume, pitch),) = sounded(a, "kEntityBlazeShoot", gun.sounds)
+    assert (source, volume) == (BLOCKS_SOURCE, 2.0) and 0.8 <= pitch <= 1.2, (source, volume, pitch)
     assert ball.object_data == 0 and ball.spawned[0] == (x + 0.5, y + 0.5, z + 0.5), (ball.object_data, ball.spawned)
     assert all(abs(got - want) < 0.0172275 * 6.6666665 + 1e-3 for got, want in zip(ball.spawned[1], (1.0, 0.0, 0.0))), ball.spawned
 
@@ -47243,17 +47272,17 @@ def a_sulfur_cube_is_fed_and_shorn(srv: Server):
     body, saddle = mc.EQUIPMENT_SLOT["kBody"], mc.EQUIPMENT_SLOT["kSaddle"]
     cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {gun.middle} {{NoAI:1b,Size:1}}")
     events, holds, _ = gun.fire("stone", count=2)
-    assert cube.equipment == {body: plain("kStone")} and events == [DISPENSED, SMOKE] and "count: 1" in holds, (cube.equipment, events, holds)
+    assert cube.equipment == {body: plain("kStone")} and events == DID and "count: 1" in holds, (cube.equipment, events, holds)
     assert not of_type(a, "kItem") and gun.heard("kEntitySulfurCubeAbsorb") == [NEUTRAL_SOURCE], a.sounds[gun.sounds:]
     events, holds, _ = gun.fire("stone")            # (one of the same: thrown out as before nobody)
-    assert len(items_of(a, "kStone")) == 1 and events == [DISPENSED, SMOKE] and "minecraft:" not in holds, (events, holds)
+    assert len(items_of(a, "kStone")) == 1 and events == DID and "minecraft:" not in holds, (events, holds)
     events, holds, _ = gun.fire("tnt")
     assert cube.equipment == {body: plain("kTnt")} and len(items_of(a, "kStone")) == 1 and not of_type(a, "kTnt"), cube.equipment
     events, holds, _ = gun.fire("shears")
-    assert not cube.equipment.get(body, (0,))[0] and len(items_of(a, "kTnt")) == 1 and events == [DISPENSED, SMOKE], (cube.equipment, events)
+    assert not cube.equipment.get(body, (0,))[0] and len(items_of(a, "kTnt")) == 1 and events == DID, (cube.equipment, events)
     assert gun.heard("kEntitySulfurCubeEject") == [NEUTRAL_SOURCE], a.sounds[gun.sounds:]
     events, _, _ = gun.fire("shears")
-    assert events == [CLICKED, SMOKE] and not of_type(a, "kItem"), events
+    assert events == FAILED and not of_type(a, "kItem"), events
     # ---- by a hand
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
@@ -47433,7 +47462,7 @@ def a_bucket_keeps_what_its_mob_is(srv: Server):
 
 @test()
 def a_dispenser_lets_somebody_out_of_a_bucket(srv: Server):
-    """DispenseItemBehavior.bootStrap's of a full bucket, of one with somebody in it: its water and who it is before the dispenser, the
+    """EmptyBucketDispenseBehavior, of a full bucket, of one with somebody in it: its water and who it is before the dispenser, the
     empty bucket in it; where no water can be it is thrown out, and nobody is let out of it. A sulfur cube's needs no such place."""
     a = wet_start(srv)
     gun = Gun(a)
@@ -47443,14 +47472,14 @@ def a_dispenser_lets_somebody_out_of_a_bucket(srv: Server):
         step_game(a, 22)
         events, holds, changed = gun.fire(_item_id(bucket), "air", 'components:{"minecraft:bucket_entity_data":{Health:2.0f}}')
         (one,) = of_type(a, kind).values()
-        assert tuple(math.floor(v) for v in one.spawned[0]) == front and events == [DISPENSED, SMOKE], (kind, one.spawned, events)
+        assert tuple(math.floor(v) for v in one.spawned[0]) == front and events == DID, (kind, one.spawned, events)
         assert '"minecraft:bucket"' in holds and gun.heard(empties) == [NEUTRAL_SOURCE], (kind, holds, a.sounds[gun.sounds:])
         assert changed.get(front, mc.BLOCK["kAir"]) == mc.BLOCK["kAir" if kind == "kSulfurCube" else "kWater"], (kind, changed)
         assert _entity_tag(a, f"@e[type={_item_id(kind)},limit=1]", "Health") == "2.0f", kind
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
     events, holds, changed = gun.fire("cod_bucket", "stone")
-    assert events == [DISPENSED, SMOKE] * 2 and "minecraft:" not in holds and front not in changed, (events, holds, changed)
+    assert events == DID and "minecraft:" not in holds and front not in changed, (events, holds, changed)
     assert len(items_of(a, "kCodBucket")) == 1 and not of_type(a, "kCod")
 
 
@@ -51106,7 +51135,7 @@ def a_donkey_carries_what_is_put_into_its_chest(srv: Server):
     mark = len(a.level_events)
     setblock(a, (gx, gy + 1, gz), "redstone_block")
     step_game(a, 8)
-    assert other.data[D_CHEST][1] is True and not _hears_of(a, "kEntityDonkeyChest"), (other.data, a.sounds)
+    assert other.data[D_CHEST][1] is True and [v for v, _ in _hears_of(a, "kEntityDonkeyChest")] == [1.0], (other.data, a.sounds)
     run_command(a, "kill @e[type=item]")
     setblock(a, (gx, gy + 1, gz), "air")
     step_game(a, 8)

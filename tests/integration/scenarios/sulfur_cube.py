@@ -492,15 +492,15 @@ def what_a_sulfur_cube_blows_up(srv: Server):
 
 @test()
 def a_dispenser_lights_a_sulfur_cube(srv: Server):
-    """FlintAndSteelDispenseItemBehavior.tryIgniteExplosiveEntities: before anything else it lights one that holds TNT and is not lit, and
-    wears by it; what is lit already, or holds none, it sets a fire under. And DispenseItemBehavior's of TNT: a cube swallows it - where it
-    may go off, which is asked first."""
+    """IgniteDispenseBehavior.tryIgniteExplosiveEntities: before anything else it lights one that holds TNT and is not lit, and
+    wears by it; what is lit already, or holds none, it sets a fire under. And of TNT (minecraft:tnt of the behaviours): a cube swallows it,
+    whether it may go off or not; where there is none it is lit, if it may, and else stays with a click."""
     a = _sulfur_start(srv)
     gun = Gun(a)
     e = _mob(a, "kSulfurCube", f'summon sulfur_cube {gun.middle} {{Size:1,NoAI:1b,Tags:[ball],equipment:{{body:{{id:"minecraft:tnt"}}}}}}')
     step_game(a, 2)
     events, holds, changed = gun.fire("flint_and_steel")
-    assert _sulfur_fuse(e) == 120 and gun.front not in changed and events == [DISPENSED, SMOKE], (e.data, changed, events)
+    assert _sulfur_fuse(e) == 120 and gun.front not in changed and events == [SMOKE], (e.data, changed, events)
     assert '"minecraft:damage": 1' in holds, holds
     _, _, changed = gun.fire("flint_and_steel")
     assert changed.get(gun.front) == mc.BLOCK["kFire"], changed
@@ -513,16 +513,13 @@ def a_dispenser_lights_a_sulfur_cube(srv: Server):
     setblock(a, gun.front, "air")
     _sulfur_gone(a)
 
-    # (That it was a success is said of one that was lit, and that it was none of one that was refused; of what a cube swallows neither: so
-    # behind one that was refused a cube is fed with a click, until one has been lit again. The brush of a dispenser is such another.)
-    for rule, eats, how in (("true", True, DISPENSED), ("false", False, CLICKED), ("true", True, CLICKED), ("true", None, DISPENSED),
-                            ("true", True, DISPENSED)):
+    for rule, eats, how in (("true", True, DID), ("false", True, DID), ("false", None, FAILED), ("true", None, DID)):
         run_command(a, f"gamerule tnt_explodes {rule}")
         e = None if eats is None else _mob(a, "kSulfurCube", f"summon sulfur_cube {gun.middle} {{Size:1,NoAI:1b}}")
         events, holds, _ = gun.fire("tnt")
-        assert events == [how, SMOKE] and ("minecraft:tnt" in holds) == (eats is False), (rule, eats, events, holds)
-        assert len(of_type(a, "kTnt")) == (1 if eats is None else 0), (rule, eats, of_type(a, "kTnt"))
-        assert e is None or _sulfur_block(e) == (plain("kTnt") if eats else None), (rule, eats, e.equipment)
+        assert events == how and ("minecraft:tnt" in holds) == (how == FAILED), (rule, eats, events, holds)
+        assert len(of_type(a, "kTnt")) == (1 if eats is None and rule == "true" else 0), (rule, eats, of_type(a, "kTnt"))
+        assert e is None or _sulfur_block(e) == plain("kTnt"), (rule, eats, e.equipment)
         _sulfur_gone(a)
 
 

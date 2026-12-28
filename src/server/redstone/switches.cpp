@@ -94,28 +94,28 @@ void Game::button_check_pressed(BlockState state, const BlockInfo& info, BlockPo
 // Block.getStateForPlacement of the classes that are placed as kPlaceRedstone.
 BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const BlockInfo& block, BlockPos at,
                                         bool replacing_clicked) const {
+    const bool by_master = pi == kNone || game_master(pi);  // GameMasterBlockItem.getPlacementState
     switch (block.kind) {
         case block_kind::kJukebox: return jukebox_with_mode(block.default_state, at);  // JukeboxBlock: under a chest or not
         case block_kind::kWire: return wire_connection_state(kWireCross, at);  // getConnectionState(level, crossState, pos)
         case block_kind::kRepeater: {  // DiodeBlock: its back to its placer; RepeaterBlock: locked if it is
-            const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi]));
+            const u32 facing = world::opposite(placer_looks(pi));
             const BlockState s = static_cast<BlockState>(block.first_state + (facing - world::kNorth) * rep::kFacingStride +
                                                          rep::kLockedStride + 1);
             return repeater_with_locked(s, diode_locked(s, block, at));
         }
         case block_kind::kComparator:  // DiodeBlock: its back to its placer (comparing, off)
-            return static_cast<BlockState>(
-                block.first_state + (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) * cmp::kFacingStride +
-                1);
+            return static_cast<BlockState>(block.first_state +
+                                           (world::opposite(placer_looks(pi)) - world::kNorth) * cmp::kFacingStride + 1);
         case block_kind::kLever:
         case block_kind::kButton: {  // on the first face its placer looks at that holds it
             u32 dirs[6];
             placement_directions(pi, u.direction, replacing_clicked, dirs);
             for (const u32 dir : dirs) {
-                const BlockState s = dir < world::kNorth
-                                         ? face_attached_state(block, dir == world::kUp ? kFaceCeiling : kFaceFloor,
-                                                               horizontal_direction(ents_.yaw[pi]), false)
-                                         : face_attached_state(block, kFaceWall, world::opposite(dir), false);
+                const BlockState s =
+                    dir < world::kNorth
+                        ? face_attached_state(block, dir == world::kUp ? kFaceCeiling : kFaceFloor, placer_looks(pi), false)
+                        : face_attached_state(block, kFaceWall, world::opposite(dir), false);
                 if (can_survive(s, at)) return s;
             }
             return world::Section::kNoState;
@@ -127,7 +127,7 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
             placement_directions(pi, u.direction, replacing_clicked, dirs);
             const u32 dir = dirs[0];
             const u32 face = dir >= world::kNorth ? kFaceWall : dir == world::kUp ? kFaceCeiling : kFaceFloor;
-            const u32 facing = dir >= world::kNorth ? world::opposite(dir) : horizontal_direction(ents_.yaw[pi]);
+            const u32 facing = dir >= world::kNorth ? world::opposite(dir) : placer_looks(pi);
             return static_cast<BlockState>(block.first_state + face * props::grindstone::kFaceStride +
                                            (facing - world::kNorth) * props::grindstone::kFacingStride);
         }
@@ -147,21 +147,19 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
         case block_kind::kCreakingHeart: return heart_for_placement(u, block, at);        // server/blocks/creaking_hearts.cpp
         case block_kind::kVault:  // VaultBlock.getStateForPlacement: its front to its placer (inactive, not ominous)
             return static_cast<BlockState>(block.first_state +
-                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
+                                           (world::opposite(placer_looks(pi)) - world::kNorth) *
                                                proto::gen::props::vault::kFacingStride +
                                            proto::gen::props::vault::kOminousStride);
         case block_kind::kCommandBlock:  // (GameMasterBlockItem: a game master's, or nobody's - server/blocks/command_blocks.cpp)
-            return game_master(pi) ? command_block_for_placement(pi, block) : world::Section::kNoState;
+            return by_master ? command_block_for_placement(pi, block) : world::Section::kNoState;
         case block_kind::kBeehive:  // BeehiveBlock.getStateForPlacement: its front to its placer, no honey (facing stride 6)
-            return static_cast<BlockState>(block.first_state +
-                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) * 6);
+            return static_cast<BlockState>(block.first_state + (world::opposite(placer_looks(pi)) - world::kNorth) * 6);
         // GameMasterBlockItem.getPlacementState: a game master's, or nobody's (server/blocks/game_master.cpp).
-        case block_kind::kJigsaw: return game_master(pi) ? jigsaw_for_placement(pi, u, block) : world::Section::kNoState;
-        case block_kind::kTestBlock: return game_master(pi) ? test_block_for_placement(pi, u, block) : world::Section::kNoState;
+        case block_kind::kJigsaw: return by_master ? jigsaw_for_placement(pi, u, block) : world::Section::kNoState;
+        case block_kind::kTestBlock: return by_master ? test_block_for_placement(pi, u, block) : world::Section::kNoState;
         case block_kind::kStructureBlock:  // (its default: load)
-            return game_master(pi) ? static_cast<BlockState>(block.first_state + 1) : world::Section::kNoState;
-        case block_kind::kTestInstance:
-            return game_master(pi) ? static_cast<BlockState>(block.first_state) : world::Section::kNoState;
+            return by_master ? static_cast<BlockState>(block.first_state + 1) : world::Section::kNoState;
+        case block_kind::kTestInstance: return by_master ? static_cast<BlockState>(block.first_state) : world::Section::kNoState;
         case block_kind::kSculkSensor: return calibrated_sensor_for_placement(pi, block, at);  // server/blocks/sculk_sensors.cpp
         case block_kind::kPotentSulfur: {  // PotentSulfurBlock.getStateForPlacement (server/blocks/geysers.cpp)
             bool starts = false;           // (a block entity of its own is made new)
