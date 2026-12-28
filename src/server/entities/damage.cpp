@@ -53,6 +53,7 @@
 #include "server/records/teams.hpp"
 #include "server/records/tracks.hpp"
 #include "world/block.hpp"
+#include "world/block_sounds.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_MOBS_HPP
@@ -1143,9 +1144,8 @@ void Game::play_block_fall_sound(u32 row, u32 but) {
     const world::BlockState under =
         world_.block(floor_int(ents_.x[row]), floor_int(ents_.y[row] - 0.20000000298023224), floor_int(ents_.z[row]));
     if (world::is_air(under)) return;
-    const world::BlockInfo& on = world::block_info_of(under);
-    play_sound(on.fall_sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], on.sound_volume * 0.5f,
-               on.sound_pitch * 0.75f, but);
+    const world::BlockSounds& on = world::sounds_of(under);
+    play_sound(on.fall, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], on.volume * 0.5f, on.pitch * 0.75f, but);
 }
 
 // Block.fallOn, of the block `state` and what lives: what the block makes of the fall.

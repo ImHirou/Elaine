@@ -315,7 +315,7 @@ bool Menu::rename(std::string_view name, const Ctx& cx) {
 // AnvilBlock.getStateForPlacement: a quarter turn from the way its placer looks ("getHorizontalDirection().getClockWise()").
 BlockState Game::anvil_for_placement(u32 pi, const world::BlockInfo& block) const {
     static constexpr u8 kClockwise[6] = {0, 0, world::kEast, world::kWest, world::kNorth, world::kSouth};
-    return static_cast<BlockState>(block.first_state + (kClockwise[horizontal_direction(ents_.yaw[pi])] - world::kNorth));
+    return static_cast<BlockState>(block.first_state + (kClockwise[placer_looks(pi)] - world::kNorth));
 }
 
 // AnvilBlock.useWithoutItem: its menu, for the main hand.

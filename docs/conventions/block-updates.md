@@ -53,6 +53,20 @@ view of the stacks in hand. (Vanilla's lookers make one too. Of that two things 
 ticks there from then on, and here it sleeps until something comes into it or is taken out of it; and such a text shows what a new one
 has.) The other half of a chest is asked for by `Game::chest_pair`: half a one may stand beside anything.
 
+**Ice that cracks** (`server/blocks/ice.cpp`; 26.4: `CrackingIceBlock`) has four ages, and frosted and brittle ice share what makes
+them older (`slightly_melt`, `propagate_melting`, `crack_delay`) but not what starts it: a tick and its light, or somebody who lives and
+steps on it (`brittle_ice_stepped_on`, from `Game::stepped_on`). An icicle is a speleothem (`server/blocks/speleothems.cpp`: `SPELEOTHEMS`
+of the generator says which states are whose), as pointed dripstone is, and what is the one's alone - it melts, fills no cauldron, joins no
+other - asks `melts(info)`. An ice crystal is placed and stays as an amethyst cluster does.
+
+**A jukebox under a chest** plays a list (`server/blocks/jukeboxes.cpp`; 26.4). What is over it is asked of the world each time
+(`jukebox_in_playlist`: `#jukebox_containers`, and no half of a pair), its state's `playlist_mode` says the same to clients and to
+whoever ticks it (`jukebox_waits`), and discs change places with the chest's by `Slots::OfBlock` (`jukebox_advance`) - never by a
+hopper's way in, for the chest has to hear of it as of any change.
+
+**What a block sounds like** is `world::sounds_of(state)` (`world/block_sounds.hpp`), a set that a data pack may change
+(`data-packs.md`, "What a client is told of, kind by kind"), and any of its sounds may be missing.
+
 **Nothing is missing in a chunk that has not been read.** What a chunk brings of block entities is read by the game behind
 `Dimension::pump` (`Game::read_adopted`), and until then the chunk says so (`Chunk::unread`). Whoever brings one by himself - a line that
 waits for it, `world_.load`, `world_.ticking` - calls `Game::read_brought()` behind it, ahead of anything else; `make_missing`, `set_block`
