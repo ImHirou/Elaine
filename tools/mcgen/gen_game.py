@@ -157,6 +157,10 @@ PORTED_BLOCKS = {
     "AmethystClusterBlock": ("kAmethystCluster", "kPlaceCluster", {
         "canSurvive", "getFluidState", "getShape", "mirror", "onProjectileHit", "rotate", "updateShape",
         "createBlockStateDefinition", "getStateForPlacement"}),
+    # The crystal of the ice caves: the same block (AbstractCrystalClusterBlock) without the chime.
+    "IceCrystalBlock": ("kIceCrystal", "kPlaceCluster", {
+        "canSurvive", "getFluidState", "getShape", "mirror", "rotate", "updateShape", "animateTick", "createBlockStateDefinition",
+        "getStateForPlacement"}),
     "TorchBlock": ("kTorch", "kPlaceTorch", {"canSurvive", "getShape", "updateShape", "animateTick"}, "StandingAndWallBlockItem"),
     "WallTorchBlock": ("kWallTorch", "kPlaceTorch", {
         "canSurvive", "getShape", "mirror", "rotate", "updateShape", "animateTick", "createBlockStateDefinition",
@@ -260,6 +264,10 @@ PORTED_BLOCKS = {
     "FrostedIceBlock": ("kFrostedIce", None, {
         "animateTick", "getCloneItemStack", "neighborChanged", "onPlace", "randomTick", "skipRendering", "tick", "createBlockStateDefinition",
         "playerDestroy"}),
+    # Brittle ice: whoever lives and stands on it makes it an age older, one in twenty-four ticks (stepOn: kStepTold), and at the
+    # last it breaks, and what is beside it is an age older (server/blocks/ice.cpp). Nor does it tick at random.
+    "BrittleIceBlock": ("kBrittleIce", "kPlaceDefault", {
+        "animateTick", "createBlockStateDefinition", "playerDestroy", "randomTick", "skipRendering", "stepOn"}),
     # Powder snow: what is in it is held and frozen, and has not fallen (physics: gen_physics.HURTS_INSIDE); a
     # block only to who has fallen far, to a falling block and to what walks on it (world::Who). Its item is the
     # bucket of it (SolidBucketItem: PORTED_ITEMS), and an empty bucket takes it up.
@@ -742,7 +750,7 @@ PORTED_BLOCKS = {
     # JukeboxBlock: one disc, which plays as long as its song is (JukeboxSongPlayer) and gives a signal while it
     # does; a comparator reads which song. setPlacedBy: an item that carries a disc places one that has it.
     # getStateForPlacement, neighborChanged, updateShape: `playlist_mode`, by the container over it (JukeboxBlockEntity.isInPlaylistMode).
-    "JukeboxBlock": ("kJukebox", "kPlaceDefault", {
+    "JukeboxBlock": ("kJukebox", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider", "getStateForPlacement",
         "hasAnalogOutputSignal", "isSignalSource", "neighborChanged", "ownSignal", "setPlacedBy", "triggerEvent", "updateShape", "useItemOn",
         "useWithoutItem"}),
@@ -795,6 +803,13 @@ PORTED_BLOCKS = {
     # (randomTick); what falls onto a tip that stands is hurt the more (fallOn: gen_physics, kFallStalagmite).
     # animateTick - the drops - is the client's.
     "PointedDripstoneBlock": ("kSpeleothem", "kPlaceRedstone", {
+        "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
+        "onProjectileHit", "randomTick", "tick", "updateShape", "animateTick", "createBlockStateDefinition", "fallOn",
+        "getStateForPlacement"}),
+    # The icicle, the third: it grows down alone, to four blocks and never to meet what stands under it, where it would not melt; where
+    # it would - beside a light, over what #melts_icicle_above has, where water does not stay - it falls or breaks by a random tick, but
+    # for the block it hangs or stands by. `attached`: whether a hand placed it as that block.
+    "IcicleBlock": ("kSpeleothem", "kPlaceRedstone", {
         "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
         "onProjectileHit", "randomTick", "tick", "updateShape", "animateTick", "createBlockStateDefinition", "fallOn",
         "getStateForPlacement"}),
@@ -1030,7 +1045,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
                "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
                "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway", "kTrialSpawner", "kCreakingHeart",
-               "kSculkSensor", "kSculkShrieker", "kIce"]
+               "kSculkSensor", "kSculkShrieker", "kIce", "kIceCrystal", "kBrittleIce"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1057,8 +1072,8 @@ NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "Barr
                  "CopperGolemStatueBlock", "DriedGhastBlock", "DecoratedPotBlock", "EnderChestBlock", "SculkSensorBlock",
                  "CalibratedSculkSensorBlock", "SculkShriekerBlock"}
 # Classes whose blocks the general rule of gen.placement_kind would take for plain ones - their hooks are none it asks for - and which are not
-# ported yet: BrittleIceBlock cracks under who steps on it (stepOn, then ticks of its own).
-UNPORTED_BLOCKS = {"BrittleIceBlock"}
+# ported yet.
+UNPORTED_BLOCKS: set[str] = set()
 # Classes whose getSounds says which sounds by the state, and whose placing is heard as the block's own all the
 # same: a decorated pot is cracked only as it breaks, which its client hears of the state it is shown.
 SOUND_BY_STATE = {"DecoratedPotBlock"}
@@ -1079,7 +1094,7 @@ LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlo
 # SpeleothemBlock, by class: getMaxGrowthLength() - how long a column that hangs grows - and
 # getStalactiteLandingSound(), the level event of one that broke where it fell. BlockInfo::alt of a kSpeleothem:
 # [0] the block it grows under (its field blockToGrowOn), [1] the length, [2] the event.
-SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)}
+SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045), "IcicleBlock": (4, 1055)}
 
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
@@ -1113,6 +1128,7 @@ STATE_LAYOUTS = {
     "minecraft:medium_amethyst_bud": _CLUSTER,
     "minecraft:large_amethyst_bud": _CLUSTER,
     "minecraft:amethyst_cluster": _CLUSTER,
+    "minecraft:ice_crystal": _CLUSTER,
     "minecraft:bubble_column": [("drag", ["true", "false"])],
     "minecraft:fire": [("age", [str(i) for i in range(16)]), ("east", ["true", "false"]), ("north", ["true", "false"]),
                        ("south", ["true", "false"]), ("up", ["true", "false"]), ("west", ["true", "false"])],
@@ -1164,6 +1180,9 @@ STATE_LAYOUTS = {
     "minecraft:dried_ghast": [("facing", ["north", "south", "west", "east"]), ("hydration", ["0", "1", "2", "3"]),
                               ("waterlogged", ["true", "false"])],
     # SpeleothemBlock's: the sulfur spike and - which a spike beside one asks about (#speleothems) - the pointed dripstone
+    # ...and the icicle, whose `attached` comes ahead of what the class has.
+    "minecraft:icicle": [("attached", ["true", "false"]), ("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
+                         ("vertical_direction", ["up", "down"]), ("waterlogged", ["true", "false"])],
     "minecraft:sulfur_spike": [("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
                                ("vertical_direction", ["up", "down"]), ("waterlogged", ["true", "false"])],
     "minecraft:pointed_dripstone": [("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
