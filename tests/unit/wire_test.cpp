@@ -546,7 +546,8 @@ TEST(Packets, PlayerRotationLayout) {
     EXPECT_TRUE(r.done());
 }
 
-// ClientboundTransferPacket.write: writeUtf host, writeVarInt port.
+// ClientboundTransferPacket.STREAM_CODEC: STRING_UTF8 host, VAR_INT port, a map of two strings (how many, then each) - of which
+// `/transfer` has none.
 TEST(Packets, TransferLayout) {
     const cb::Transfer to{"play.example.net", 25565};
     u8 buf[64];
@@ -555,7 +556,23 @@ TEST(Packets, TransferLayout) {
     Reader r(buf, static_cast<usize>(end - buf));
     EXPECT_EQ(r.str(32767 * 3), "play.example.net");
     EXPECT_EQ(r.varint(), 25565u);
+    EXPECT_EQ(r.varint(), 0u);
     EXPECT_TRUE(r.done());
+}
+
+// ClientboundAddEntityMotionPacket.STREAM_CODEC: VAR_INT id, Vec3.LP_STREAM_CODEC impulse. (The bytes of the vector are those
+// that a vanilla server sent of the same one as a velocity: EntityLayoutsAreWhatVanillaSent.)
+TEST(Packets, AddEntityMotionLayout) {
+    const auto bytes = [](const cb::AddEntityMotion& m) {
+        u8 buf[32];
+        const u8* end = m.encode(buf);
+        EXPECT_LE(static_cast<usize>(end - buf), m.bound());
+        return std::vector<u8>(static_cast<const u8*>(buf), end);
+    };
+    EXPECT_EQ(bytes({300, 0.0, static_cast<double>(0.42f), 0.0}),
+              (std::vector<u8>{0xAC, 0x02, 0xF9, 0xFF, 0x7F, 0xFF, 0x6B, 0x81}));
+    EXPECT_EQ(bytes({5, 0.0, 0.0, 0.0}), (std::vector<u8>{5, 0}));  // thrown by nothing: it is told so all the same
+    EXPECT_NE(ids::play::cb::kAddEntityMotion, ids::play::cb::kSetEntityMotion);
 }
 
 // ClientboundSetCameraPacket: the entity's id, a VarInt. ServerboundSpectatorActionPacket: an
@@ -797,7 +814,6 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
         cb::Respawn pkt{};
         pkt.dimension_type = 2;
         pkt.dimension = "minecraft:overworld";
-        pkt.hashed_seed = 0x0102030405060708ull;
         pkt.game_mode = 2;
         pkt.previous_game_mode = -1;
         pkt.is_flat = true;
@@ -807,10 +823,8 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
         Reader r = encoded(pkt);
         EXPECT_EQ(r.varint(), 2u);
         EXPECT_EQ(r.str(64), "minecraft:overworld");
-        EXPECT_EQ(r.be64(), 0x0102030405060708ull);
         EXPECT_EQ(r.varint(), 2u);
         EXPECT_EQ(r.varint(), 0u);  // no game mode before: OPTIONAL_VAR_INT
-        EXPECT_FALSE(r.boolean());  // debug
         EXPECT_TRUE(r.boolean());   // flat
         EXPECT_FALSE(r.boolean());  // no death location
         EXPECT_EQ(r.varint(), 7u);
@@ -826,10 +840,8 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
         Reader q = encoded(pkt);
         q.varint();
         q.str(64);
-        q.be64();
         q.varint();
         EXPECT_EQ(q.varint(), 2u);
-        q.boolean();
         q.boolean();
         EXPECT_TRUE(q.boolean());
         EXPECT_EQ(q.str(64), "minecraft:the_nether");
@@ -853,7 +865,6 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
         pkt.show_death_screen = true;
         pkt.dimension_type = 3;
         pkt.dimension = "x:arena";
-        pkt.hashed_seed = 0x0102030405060708ull;
         pkt.game_mode = 1;
         pkt.previous_game_mode = -1;
         pkt.is_flat = true;
@@ -876,10 +887,8 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
         EXPECT_FALSE(r.boolean());  // doLimitedCrafting
         EXPECT_EQ(r.varint(), 3u);
         EXPECT_EQ(r.str(64), "x:arena");
-        EXPECT_EQ(r.be64(), 0x0102030405060708ull);
         EXPECT_EQ(r.varint(), 1u);
         EXPECT_EQ(r.varint(), 0u);
-        EXPECT_FALSE(r.boolean());  // debug
         EXPECT_TRUE(r.boolean());   // flat
         EXPECT_EQ(r.boolean(), died);
         if (died) {
@@ -901,7 +910,7 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
 }
 
 TEST(Packets, LoginPlayLayout) {
-    // Field-by-field check of the 26.3 layout (see ClientboundLoginPacket / CommonPlayerSpawnInfo).
+    // Field-by-field check of the 26.4 layout (see ClientboundLoginPacket / CommonPlayerSpawnInfo).
     const std::string_view dims[] = {"minecraft:overworld"};
     cb::Login l{};
     l.entity_id = 7;
@@ -912,7 +921,6 @@ TEST(Packets, LoginPlayLayout) {
     l.show_death_screen = true;
     l.dimension_type = 3;
     l.dimension = "minecraft:overworld";
-    l.hashed_seed = 0x1122334455667788ull;
     l.game_mode = 1;
     l.previous_game_mode = -1;
     l.sea_level = 63;
@@ -933,11 +941,9 @@ TEST(Packets, LoginPlayLayout) {
     EXPECT_FALSE(r.boolean());
     EXPECT_EQ(r.varint(), 3u);
     EXPECT_EQ(r.str(64), "minecraft:overworld");
-    EXPECT_EQ(r.be64(), 0x1122334455667788ull);
     EXPECT_EQ(r.varint(), 1u);  // game mode as VarInt
     EXPECT_EQ(r.varint(), 0u);  // no previous game mode -> optional VarInt 0
-    EXPECT_FALSE(r.boolean());
-    EXPECT_FALSE(r.boolean());
+    EXPECT_FALSE(r.boolean());  // flat
     EXPECT_FALSE(r.boolean());  // no death location
     EXPECT_EQ(r.varint(), 0u);
     EXPECT_EQ(r.varint(), 63u);
@@ -1020,14 +1026,14 @@ TEST(Packets, EntityLayoutsAreWhatVanillaSent) {
     // test client watching another one - entity id 14 - join, walk, turn, sneak, jump and leave.
     namespace ed = entity_data;
     const Uuid bob{0x21b1e65c1df43fbfull, 0x94e2dfb487aa523cull};
-    ASSERT_EQ(entity_type::kPlayer, 159u);
+    ASSERT_EQ(entity_type::kPlayer, 161u);  // (159 in the capture, of 26.3: the byte 9f below is a1)
 
     // The pairing bundle of a player that just joined, and of one that has since jumped (the
     // 0.42 is Player.jumpFromGround) and turned.
     EXPECT_EQ(body_hex(cb::AddEntity{14, bob, entity_type::kPlayer, 8.5, -60.0, 1.5, 0, 0, 0, 0, 0, 0, 0}),
-              "0e21b1e65c1df43fbf94e2dfb487aa523c9f014021000000000000c04e0000000000003ff80000000000000000000000");
+              "0e21b1e65c1df43fbf94e2dfb487aa523ca1014021000000000000c04e0000000000003ff80000000000000000000000");
     EXPECT_EQ(body_hex(cb::AddEntity{14, bob, entity_type::kPlayer, 34.5, -60.0, 3.0, 0, 0.42f, 0, 0xF1, 0x75, 0x75, 0}),
-              "0e21b1e65c1df43fbf94e2dfb487aa523c9f014041400000000000c04e0000000000004008000000000000f9ff7fff6b81f1757500");
+              "0e21b1e65c1df43fbf94e2dfb487aa523ca1014041400000000000c04e0000000000004008000000000000f9ff7fff6b81f1757500");
     u8 e[64];
     const u8* q = cb::put_entity_byte(cb::put_entity_float(e, ed::living_entity::kHealth, 20.0f),
                                       ed::avatar::kPlayerModeCustomisation, 0x7F);
@@ -1044,17 +1050,21 @@ TEST(Packets, EntityLayoutsAreWhatVanillaSent) {
 
     // Movement. A quarter block along x in a step of 2 ticks, on the ground; the first update of
     // an entity's life (a plain zero delta, in the air); half a block up; the largest step back.
-    EXPECT_EQ(body_hex(cb::MoveEntityPos{14, true, 2, 0x0400, 0, 0}), "0e0302040000000000");
-    EXPECT_EQ(body_hex(cb::MoveEntityPos{14, false, 0, 0, 0, 0}), "0e00000000000000");
-    EXPECT_EQ(body_hex(cb::MoveEntityPos{14, false, 2, 0, 0x0800, 0}), "0e0202000008000000");
-    EXPECT_EQ(body_hex(cb::MoveEntityPos{14, true, 2, -32768, 0, 0}), "0e0302800000000000");
-    EXPECT_EQ(body_hex(cb::MoveEntityPosRot{14, true, 2, 0, 0, 0x0400, 0x40, 0xF1}), "0e030200000000040040f1");
+    // (26.4 added to the captured bytes, from the jar: behind the step count of a path the boolean startImmediately, which a
+    // plain delta has not; in a sync the same behind the steps, and the head's turn behind the two angles.)
+    EXPECT_EQ(body_hex(cb::MoveEntityPos{14, true, 2, false, 0x0400, 0, 0}), "0e030002040000000000");
+    EXPECT_EQ(body_hex(cb::MoveEntityPos{14, false, 0, false, 0, 0, 0}), "0e00000000000000");
+    EXPECT_EQ(body_hex(cb::MoveEntityPos{14, false, 0, true, 0, 0, 0}), "0e00000000000000");
+    EXPECT_EQ(body_hex(cb::MoveEntityPos{14, false, 2, false, 0, 0x0800, 0}), "0e020002000008000000");
+    EXPECT_EQ(body_hex(cb::MoveEntityPos{14, true, 2, true, -32768, 0, 0}), "0e030102800000000000");
+    EXPECT_EQ(body_hex(cb::MoveEntityPosRot{14, true, 2, false, 0, 0, 0x0400, 0x40, 0xF1}), "0e03000200000000040040f1");
+    EXPECT_EQ(body_hex(cb::MoveEntityPosRot{14, true, 2, true, 0, 0, 0x0400, 0x40, 0xF1}), "0e03010200000000040040f1");
     EXPECT_EQ(body_hex(cb::MoveEntityRot{14, true, 7, 3}), "0e010703");
     EXPECT_EQ(body_hex(cb::RotateHead{14, 0x0E}), "0e0e");
-    EXPECT_EQ(body_hex(cb::EntityPositionSync{14, 2, 8.5, -60.0, 1.5, 0.0f, 0.0f, true}),
-              "0e01014021000000000000c04e0000000000003ff800000000000002000000000000000001");
-    EXPECT_EQ(body_hex(cb::EntityPositionSync{14, 2, 10.5, -59.5, 3.0, 165.0f, -20.0f, false}),
-              "0e01014025000000000000c04dc0000000000040080000000000000243250000c1a0000000");
+    EXPECT_EQ(body_hex(cb::EntityPositionSync{14, 2, false, 8.5, -60.0, 1.5, 0.0f, 0.0f, 0.0f, true}),
+              "0e01014021000000000000c04e0000000000003ff8000000000000020000000000000000000000000001");
+    EXPECT_EQ(body_hex(cb::EntityPositionSync{14, 2, true, 10.5, -59.5, 3.0, 165.0f, -20.0f, 90.0f, false}),
+              "0e01014025000000000000c04dc000000000004008000000000000020143250000c1a0000042b4000000");
     EXPECT_EQ(body_hex(cb::SetEntityMotion{14, 0, 0.42f, 0}), "0ef9ff7fff6b81");
     EXPECT_EQ(body_hex(cb::ProjectilePower{14, 0.1}), "0e3fb999999999999a");  // (not in the capture: from the jar's codec)
     EXPECT_EQ(body_hex(cb::RemoveEntity{14}), "010e");
@@ -1062,8 +1072,8 @@ TEST(Packets, EntityLayoutsAreWhatVanillaSent) {
 
     // Not in the capture (players are living entities, their paths always have steps): the plain
     // PositionPath of everything else, type 0 and one Vec3, as PositionPath.Linear.STREAM_CODEC writes it.
-    EXPECT_EQ(body_hex(cb::EntityPositionSync{300, 0, 8.5, -60.0, 1.5, 90.0f, 0.0f, false}),
-              "ac02004021000000000000c04e0000000000003ff800000000000042b400000000000000");
+    EXPECT_EQ(body_hex(cb::EntityPositionSync{300, 0, true, 8.5, -60.0, 1.5, 90.0f, 0.0f, 0.0f, false}),
+              "ac02004021000000000000c04e0000000000003ff800000000000042b40000000000000000000000");
 }
 
 TEST(EntityCodec, AnglesAndDeltasAreJavas) {
@@ -1366,10 +1376,13 @@ TEST(Packets, ContainerAndExplosionLayoutsAreWhatVanillaSent) {
     // A chest's lid at (4, -60, -13): event 1, one opener; block 245 is minecraft:chest.
     EXPECT_EQ(body_hex(cb::BlockEvent{4, -60, -13, 1, 1, 245}), "0000013fffff3fc40101f501");
 
-    // The explosion, field by field - and written back from what was read.
+    // The explosion, field by field - and written back from what was read. (Captured of 26.3, and made over by hand into what
+    // the jar of 26.4 says: ClientboundExplodePacket.STREAM_CODEC has no push and no "play the sound" any more, a boolean in
+    // front of the particle and of the sound, and the sound is another number now: 501.)
     const std::string sent =
-        "401143ebc8a5453fc04df828f5c00000c0252bbdcdc4144240800000000002ac013f96bf3cfd52e2e93fc82178bbc7ace8bfde4ce5e922e97e1d"
-        "c00502453f0000003f80000001483f8000003f8000000101";
+        "401143ebc8a5453fc04df828f5c00000c0252bbdcdc4144240800000000002ac"
+        "011d01f603"
+        "02453f0000003f80000001483f8000003f80000001";
     std::vector<u8> raw;
     for (usize i = 0; i < sent.size(); i += 2) raw.push_back(static_cast<u8>(std::stoi(sent.substr(i, 2), nullptr, 16)));
     Reader r(raw.data(), raw.size());
@@ -1380,14 +1393,12 @@ TEST(Packets, ContainerAndExplosionLayoutsAreWhatVanillaSent) {
     EXPECT_EQ(e.radius, 4.0f);
     e.block_count = static_cast<i32>(r.be32());
     EXPECT_EQ(e.block_count, 684);
-    e.knocked = r.boolean();
-    ASSERT_TRUE(e.knocked);  // the client stood four blocks off
-    e.kx = r.f64(), e.ky = r.f64(), e.kz = r.f64();
-    EXPECT_NEAR(std::sqrt(e.kx * e.kx + e.ky * e.ky + e.kz * e.kz), 0.51, 0.01);
+    ASSERT_TRUE(r.boolean());
     e.particle = r.varint();
     EXPECT_EQ(e.particle, 29u);  // explosion_emitter
-    e.sound = r.varint() - 1;    // a holder
-    EXPECT_EQ(e.sound, 703u);    // entity.generic.explode
+    ASSERT_TRUE(r.boolean());
+    e.sound = r.varint() - 1;  // a holder
+    EXPECT_EQ(e.sound, 501u);  // entity.generic.explode
     cb::ExplosionParticle particles[2];
     ASSERT_EQ(r.varint(), 2u);  // Level.DEFAULT_EXPLOSION_BLOCK_PARTICLES
     for (cb::ExplosionParticle& b : particles) {
@@ -1401,10 +1412,18 @@ TEST(Packets, ContainerAndExplosionLayoutsAreWhatVanillaSent) {
     EXPECT_EQ(particles[1].particle, 72u);  // smoke
     EXPECT_EQ(particles[1].weight, 1u);
     e.block_particles = particles;
-    e.play_sound = r.boolean();
-    EXPECT_TRUE(e.play_sound);
     EXPECT_TRUE(r.done());
     EXPECT_EQ(body_hex(e), sent);
+
+    // One that nobody hears (what blew up is silent), and one that has no cloud of its own either.
+    e.sound = cb::Explode::kNothing;
+    EXPECT_EQ(body_hex(e),
+              "401143ebc8a5453fc04df828f5c00000c0252bbdcdc4144240800000000002ac"
+              "011d00"
+              "02453f0000003f80000001483f8000003f80000001");
+    e.particle = cb::Explode::kNothing;
+    e.block_particles = {};
+    EXPECT_EQ(body_hex(e), "401143ebc8a5453fc04df828f5c00000c0252bbdcdc4144240800000000002ac000000");
 
     // One of an enchantment of a data pack (ExplodeEffect): particles with options, as whoever read them made them - `dust`, a
     // colour and a scale. (A sound of the pack's own: PackVoices.)
@@ -1412,21 +1431,19 @@ TEST(Packets, ContainerAndExplosionLayoutsAreWhatVanillaSent) {
     e = {};
     e.x = 1.0, e.y = 2.0, e.z = -1.0, e.radius = 2.0f, e.block_count = 3;
     e.made = dust;
-    e.sound = 703;
+    e.sound = 501;
     const cb::ExplosionParticle mixed[] = {{0, 1.0f, 0.5f, 300, dust}, {69, 0.5f, 1.0f, 1}};
     e.block_particles = mixed;
     EXPECT_EQ(body_hex(e),
               "3ff00000000000004000000000000000bff0000000000000"
               "40000000"
               "00000003"
-              "00"
-              "15ff0080403f800000"
-              "c005"
+              "0115ff0080403f800000"
+              "01f603"
               "02"
               "15ff0080403f800000"
               "3f8000003f000000ac02"
-              "453f0000003f80000001"
-              "00");
+              "453f0000003f80000001");
 }
 
 // ServerboundChunkBatchReceivedPacket: one float, how many chunks a tick the client would like.
@@ -2059,10 +2076,11 @@ TEST(Packets, DebugSubscriptionLayouts) {
     EXPECT_EQ(buf[2], 0);
 
     // entity_paths: reached, nextNodeIndex as an int, the target as a block position, then four lists of nodes -
-    // the path, the open set, the closed set, the targets - and the distance at which a node counts as passed.
+    // the path, the open set, the closed set, the targets -, the distance at which a node counts as passed, and in how many ticks
+    // it is asked whether it has got anywhere (stuckCountdown).
     const cb::DebugNode nodes[] = {{1, -60, 2, 0.0f, 0.0f, true, 2, 9.5f}, {2, -60, 2, 1.0f, 8.0f, false, 9, 12.25f}};
     const cb::DebugNode target[] = {{7, -60, -3, 0.0f, 0.0f, false, 0, 0.0f}};
-    const cb::DebugPath path{true, 1, 7, -60, -3, nodes, {nodes + 1, 1}, {nodes, 1}, target, 0.45f};
+    const cb::DebugPath path{true, 1, 7, -60, -3, nodes, {nodes + 1, 1}, {nodes, 1}, target, 0.45f, 100};
     const usize path_len = static_cast<usize>(path.encode(buf) - buf);
     EXPECT_LE(path_len, path.bound());
     Reader rp(buf, path_len);
@@ -2089,6 +2107,7 @@ TEST(Packets, DebugSubscriptionLayouts) {
     EXPECT_EQ(rp.varint(), 1u);
     node(target[0]);
     EXPECT_EQ(rp.f32(), 0.45f);
+    EXPECT_EQ(rp.varint(), 100u);
     EXPECT_TRUE(rp.done());
 
     // brains: DebugBrainDump.STREAM_CODEC - two strings, an int, two floats, a string, a boolean, an int, four lists

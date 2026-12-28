@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Packet layouts for the protocol in proto/gen/current.hpp (Minecraft 26.3, protocol 777).
+// Packet layouts for the protocol in proto/gen/current.hpp (Minecraft 26.4, protocol 778).
 //
 // Every layout here was read off the vanilla jar's StreamCodec (see the mc-reference skill);
 // the field comments name anything that differs from 1.21.x. Clientbound packets are structs
@@ -237,13 +237,11 @@ struct Login {
     bool reduced_debug_info;
     bool show_death_screen;
     bool limited_crafting;
-    // CommonPlayerSpawnInfo
+    // CommonPlayerSpawnInfo. (26.4: no hashed seed and no "is debug" in it.)
     u32 dimension_type;  // id in the dimension_type registry
     std::string_view dimension;
-    u64 hashed_seed;
     u8 game_mode;           // 26.x: VarInt (was a byte)
     i8 previous_game_mode;  // -1 = none; 26.x: optional VarInt, encoded as value + 1
-    bool is_debug;
     bool is_flat;
     bool has_death = false;  // lastDeathLocation
     std::string_view death_dimension;
@@ -271,10 +269,8 @@ struct Login {
         p = put_bool(p, limited_crafting);
         p = put_varint(p, dimension_type);
         p = put_str(p, dimension);
-        p = put_be64(p, hashed_seed);
         p = put_varint(p, game_mode);
         p = put_varint(p, static_cast<u32>(previous_game_mode + 1));
-        p = put_bool(p, is_debug);
         p = put_bool(p, is_flat);
         p = put_bool(p, has_death);
         if (has_death) p = put_be64(put_str(p, death_dimension), pack_block_pos(death_pos.x, death_pos.y, death_pos.z));
@@ -328,12 +324,14 @@ struct PlayerRotation {
 
 // transfer (ClientboundTransferPacket, of the play state here - `/transfer`): the client leaves for
 // another server, this host and port, and says there that it was sent (the handshake's intent 3).
+// 26.4: behind them a map of strings, `properties`, for whoever sends a player on by a packet of its own: TransferCommand has
+// none to give ("new ClientboundTransferPacket(hostName, port, Map.of())").
 struct Transfer {
     static constexpr u32 kId = ids::play::cb::kTransfer;
     std::string_view host;
     u32 port;
-    usize bound() const { return str_bound(host) + 5; }
-    u8* encode(u8* p) const { return put_varint(put_str(p, host), port); }
+    usize bound() const { return str_bound(host) + kVarIntMaxBytes + 1; }
+    u8* encode(u8* p) const { return put_u8(put_varint(put_str(p, host), port), 0); }
 };
 
 // initialize_border (ClientboundInitializeBorderPacket): the world border of the level a player comes into - its middle, how wide
@@ -832,10 +830,12 @@ struct RemoveEntity {
 // 26.x: the on-ground flag became a VarInt "properties" that also counts steps; a delta is either
 // one plain triple (no steps) or a path of steps, each saying how many server ticks it took. We
 // only ever send a path of one step, which is what vanilla sends for every living entity.
-inline constexpr usize kVecDeltaMaxBytes = 1 + 5 + 6;
-ALWAYS_INLINE u8* put_vec_delta(u8* p, bool on_ground, u32 ticks, i16 dx, i16 dy, i16 dz) {
+// 26.4: a path says in front of its steps whether the client is to begin it now (VecDelta.Stepped.startImmediately), and
+// forget what of the way it was told before it has not gone yet; behind its steps in a PositionPath.
+inline constexpr usize kVecDeltaMaxBytes = 1 + 1 + 5 + 6;
+ALWAYS_INLINE u8* put_vec_delta(u8* p, bool on_ground, u32 ticks, bool at_once, i16 dx, i16 dy, i16 dz) {
     p = put_u8(p, static_cast<u8>((on_ground ? 1 : 0) | (ticks ? 2 : 0)));  // on ground | step count << 1
-    if (ticks) p = put_varint(p, ticks);
+    if (ticks) p = put_varint(put_bool(p, at_once), ticks);
     p = put_be16(p, static_cast<u16>(dx));
     p = put_be16(p, static_cast<u16>(dy));
     return put_be16(p, static_cast<u16>(dz));
@@ -844,21 +844,23 @@ struct MoveEntityPos {
     static constexpr u32 kId = ids::play::cb::kMoveEntityPos;
     i32 id;
     bool on_ground;
-    u32 ticks;  // 0: plain delta; otherwise one step that took this many ticks
+    u32 ticks;     // 0: plain delta; otherwise one step that took this many ticks
+    bool at_once;  // ...startImmediately
     i16 dx, dy, dz;
     usize bound() const { return 5 + kVecDeltaMaxBytes; }
-    u8* encode(u8* p) const { return put_vec_delta(put_varint(p, static_cast<u32>(id)), on_ground, ticks, dx, dy, dz); }
+    u8* encode(u8* p) const { return put_vec_delta(put_varint(p, static_cast<u32>(id)), on_ground, ticks, at_once, dx, dy, dz); }
 };
 struct MoveEntityPosRot {
     static constexpr u32 kId = ids::play::cb::kMoveEntityPosRot;
     i32 id;
     bool on_ground;
     u32 ticks;
+    bool at_once;
     i16 dx, dy, dz;
     u8 y_rot, x_rot;  // packed degrees, yaw first
     usize bound() const { return 5 + kVecDeltaMaxBytes + 2; }
     u8* encode(u8* p) const {
-        p = put_vec_delta(put_varint(p, static_cast<u32>(id)), on_ground, ticks, dx, dy, dz);
+        p = put_vec_delta(put_varint(p, static_cast<u32>(id)), on_ground, ticks, at_once, dx, dy, dz);
         return put_u8(put_u8(p, y_rot), x_rot);
     }
 };
@@ -873,15 +875,16 @@ struct MoveEntityRot {
 
 // The absolute form, for when a delta cannot say it: too far for shorts, the on-ground state
 // flipped, or 400 updates passed. 26.x: carries a PositionPath (type, then a point or steps)
-// instead of position + velocity.
+// instead of position + velocity. 26.4: and how its head is turned, which is so sent (no rotate_head behind it).
 struct EntityPositionSync {
     static constexpr u32 kId = ids::play::cb::kEntityPositionSync;
     i32 id;
-    u32 ticks;  // 0: PositionPath.Linear; otherwise Stepped with one step of this many ticks
+    u32 ticks;     // 0: PositionPath.Linear; otherwise Stepped with one step of this many ticks
+    bool at_once;  // ...startImmediately: behind the steps, where a VecDelta has it in front of them
     double x, y, z;
-    float y_rot, x_rot;  // degrees, not packed
+    float y_rot, x_rot, y_head_rot;  // degrees, not packed
     bool on_ground;
-    usize bound() const { return 5 + 2 + 24 + 5 + 8 + 1; }
+    usize bound() const { return 5 + 2 + 24 + 5 + 1 + 12 + 1; }
     u8* encode(u8* p) const {
         p = put_varint(p, static_cast<u32>(id));
         p = put_u8(p, ticks ? 1 : 0);  // PositionPath.Type
@@ -889,9 +892,8 @@ struct EntityPositionSync {
         p = put_f64(p, x);
         p = put_f64(p, y);
         p = put_f64(p, z);
-        if (ticks) p = put_varint(p, ticks);
-        p = put_f32(p, y_rot);
-        p = put_f32(p, x_rot);
+        if (ticks) p = put_bool(put_varint(p, ticks), at_once);
+        p = put_f32(put_f32(put_f32(p, y_rot), x_rot), y_head_rot);
         return put_bool(p, on_ground);
     }
 };
@@ -1024,8 +1026,8 @@ inline u8* put_debug_goals(u8* p, std::span<const DebugGoal> goals) {
 }
 // ...and the value of entity_paths, DebugPathInfo: the Path (Path.DEBUG_STREAM_CODEC: reached, nextNodeIndex as
 // an int, the target as a block position, the nodes, then Path.DebugData - the open set, the closed set, the
-// targets) and getMaxDistanceToWaypoint. A node is Node.DEBUG_STREAM_CODEC: x, y, z as ints, walkedDistance,
-// costMalus, closed, the PathType's id (a VarInt), f. (A Target's is the same.)
+// targets), getMaxDistanceToWaypoint and (26.4) stuckCountdown, a VarInt. A node is Node.DEBUG_STREAM_CODEC: x, y, z as ints,
+// walkedDistance, costMalus, closed, the PathType's id (a VarInt), f. (A Target's is the same.)
 struct DebugNode {
     i32 x, y, z;
     float walked, malus;
@@ -1039,9 +1041,11 @@ struct DebugPath {
     i32 tx, ty, tz;
     std::span<const DebugNode> nodes, open, closed, targets;
     float max_node_distance;
+    i32 stuck_countdown;
     static constexpr usize kNodeBound = 12 + 4 + 4 + 1 + 5 + 4;
     usize bound() const {
-        return 1 + 4 + 8 + 4 * 5 + (nodes.size() + open.size() + closed.size() + targets.size()) * kNodeBound + 4;
+        return 1 + 4 + 8 + 4 * 5 + (nodes.size() + open.size() + closed.size() + targets.size()) * kNodeBound + 4 +
+               kVarIntMaxBytes;
     }
     static u8* put_nodes(u8* p, std::span<const DebugNode> list) {
         p = put_varint(p, static_cast<u32>(list.size()));
@@ -1053,7 +1057,8 @@ struct DebugPath {
     }
     u8* encode(u8* p) const {
         p = put_be64(put_be32(put_bool(p, reached), static_cast<u32>(next)), pack_block_pos(tx, ty, tz));
-        return put_f32(put_nodes(put_nodes(put_nodes(put_nodes(p, nodes), open), closed), targets), max_node_distance);
+        p = put_f32(put_nodes(put_nodes(put_nodes(put_nodes(p, nodes), open), closed), targets), max_node_distance);
+        return put_varint(p, static_cast<u32>(stuck_countdown));
     }
 };
 // ...and the value of bees, DebugBeeInfo: its hive and its flower (optional block positions), for how many ticks it has been on
@@ -1148,6 +1153,16 @@ struct SetEntityMotion {
     double vx, vy, vz;  // 26.x: LpVec3 (was three shorts)
     usize bound() const { return 5 + kLpVec3MaxBytes; }
     u8* encode(u8* p) const { return put_lp_vec3(put_varint(p, static_cast<u32>(id)), vx, vy, vz); }
+};
+
+// add_entity_motion (26.4: ClientboundAddEntityMotionPacket): what the client is to add to the velocity of an entity it moves
+// itself - its own player, or what that steers -, thrown by an explosion (ServerExplosion.hurtEntities, the one that sends it).
+struct AddEntityMotion {
+    static constexpr u32 kId = ids::play::cb::kAddEntityMotion;
+    i32 id;
+    double x, y, z;
+    usize bound() const { return 5 + kLpVec3MaxBytes; }
+    u8* encode(u8* p) const { return put_lp_vec3(put_varint(p, static_cast<u32>(id)), x, y, z); }
 };
 
 // projectile_power (ClientboundProjectilePowerPacket): what an AbstractHurtingProjectile speeds up by a tick - its
@@ -1745,10 +1760,8 @@ struct Respawn {
     static constexpr u32 kId = ids::play::cb::kRespawn;
     u32 dimension_type;
     std::string_view dimension;
-    u64 hashed_seed;
     u8 game_mode;
     i8 previous_game_mode;  // -1 = none
-    bool is_debug;
     bool is_flat;
     bool has_death = false;  // lastDeathLocation
     std::string_view death_dimension;
@@ -1760,10 +1773,8 @@ struct Respawn {
     u8* encode(u8* p) const {
         p = put_varint(p, dimension_type);
         p = put_str(p, dimension);
-        p = put_be64(p, hashed_seed);
         p = put_varint(p, game_mode);
         p = put_varint(p, static_cast<u32>(previous_game_mode + 1));
-        p = put_bool(p, is_debug);
         p = put_bool(p, is_flat);
         p = put_bool(p, has_death);
         if (has_death) p = put_be64(put_str(p, death_dimension), pack_block_pos(death_pos.x, death_pos.y, death_pos.z));
@@ -2253,8 +2264,8 @@ struct AddTransientBlock {
     u8* encode(u8* p) const { return put_varint(put_be64(p, pack_block_pos(x, y, z)), state); }
 };
 
-// An explosion as a client shows it: the flash, the sound, the smoke - and what it does to the
-// receiving player, which is the only thing that moves it (the blocks arrive as block updates).
+// An explosion as a client shows it: the flash, the sound, the smoke. (The blocks arrive as block updates; what it throws the
+// receiving player by is a packet of its own since 26.4, AddEntityMotion.)
 struct ExplosionParticle {  // Weighted<ExplosionParticleInfo>: where the cloud's particles come from
     u32 particle;           // particle_type id; only particles without options of their own
     float scaling, speed;
@@ -2265,25 +2276,27 @@ struct Explode {
     static constexpr u32 kId = ids::play::cb::kExplode;
     double x, y, z;
     float radius;
-    i32 block_count;  // how many blocks it took: an int
-    bool knocked;     // Optional<Vec3> playerKnockback
-    double kx, ky, kz;
-    u32 particle;  // ParticleOptions of the explosion itself, by id
-    u32 sound;     // sound_event id, or the number of one that a data pack has written out (proto/sounds.hpp)
+    static constexpr u32 kNothing = ~0u;
+    i32 block_count;          // how many blocks it took: an int
+    u32 particle = kNothing;  // ParticleOptions of the explosion itself, by id; kNothing (and no `made`): it has none (26.4)
+    // sound_event id, or the number of one that a data pack has written out (proto/sounds.hpp); kNothing: it is not heard (26.4:
+    // "source != null && source.isSilent() ? Optional.empty() : Optional.ofNullable(explosionSound)" - a flag of its own before)
+    u32 sound = kNothing;
     std::span<const ExplosionParticle> block_particles;
-    bool play_sound;
     std::span<const u8> made = {};  // `particle` whole, with its options
     usize bound() const {
         usize clouds = 0;
         for (const ExplosionParticle& b : block_particles) clouds += 5 + 8 + 5 + b.made.size();
-        return 24 + 4 + 4 + 1 + 24 + 5 + made.size() + sound_bound(sound) + 5 + clouds + 1;
+        return 24 + 4 + 4 + 1 + 5 + made.size() + 1 + (sound == kNothing ? 0 : sound_bound(sound)) + 5 + clouds;
     }
     u8* encode(u8* p) const {
         p = put_f64(put_f64(put_f64(p, x), y), z);
         p = put_be32(put_f32(p, radius), static_cast<u32>(block_count));
-        p = put_bool(p, knocked);
-        if (knocked) p = put_f64(put_f64(put_f64(p, kx), ky), kz);
-        p = put_sound(made.empty() ? put_varint(p, particle) : put_bytes(p, made.data(), made.size()), sound);
+        const bool seen = particle != kNothing || !made.empty(), heard = sound != kNothing;
+        p = put_bool(p, seen);
+        if (seen) p = made.empty() ? put_varint(p, particle) : put_bytes(p, made.data(), made.size());
+        p = put_bool(p, heard);
+        if (heard) p = put_sound(p, sound);
         p = put_varint(p, static_cast<u32>(block_particles.size()));
         for (const ExplosionParticle& b : block_particles)
             p = put_varint(
@@ -2291,7 +2304,7 @@ struct Explode {
                     put_f32(b.made.empty() ? put_varint(p, b.particle) : put_bytes(p, b.made.data(), b.made.size()), b.scaling),
                     b.speed),
                 b.weight);
-        return put_bool(p, play_sound);
+        return p;
     }
 };
 
@@ -2442,7 +2455,7 @@ struct AcceptTeleportation {  // 26.x: echoes the position/rotation after the id
 
 struct PlayerAction {
     // ServerboundPlayerActionPacket.Action ordinals. 26.x: CHANGE_DESTROY_DIRECTION is new and
-    // shifts everything after it by one; STAB is new at the end.
+    // shifts everything after it by one; STAB is new at the end. 26.4: CANCEL_USE_ITEM is new, in front of the last two.
     enum : u32 {
         kStartDestroyBlock,
         kChangeDestroyDirection,
@@ -2451,6 +2464,7 @@ struct PlayerAction {
         kDropAllItems,
         kDropItem,
         kReleaseUseItem,
+        kCancelUseItem,
         kSwapItemWithOffhand,
         kStab,
         kActionCount
