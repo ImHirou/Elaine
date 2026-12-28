@@ -149,6 +149,12 @@ bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3]) 
         out[0] = about.x + 0.5, out[1] = about.y, out[2] = about.z + 0.5;
         return true;
     }
+    // "if (level.getServer().getWorldData().getGameType() == GameType.SPECTATOR) return completedFuture(atBottomCenterOf(
+    // spawnSuggestion))": who looks on from the start needs neither ground nor room.
+    if (default_mode_ == GameType::kSpectator) {
+        out[0] = about.x + 0.5, out[1] = about.y, out[2] = about.z + 0.5;
+        return true;
+    }
     if (default_mode_ != GameType::kAdventure) {
         if (!search.begun())
             search = SpawnSearch::begin(about, respawn_radius_, world_.border().distance(about.x, about.z),
