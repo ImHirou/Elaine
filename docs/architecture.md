@@ -4958,8 +4958,8 @@ type, listed for clients and written with the chunk (a kept record of no bytes),
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
 Not there yet: what of a structure is an entity, does not live and is not made here: tags the chunk
-keeps -, and the mobs of its spawn list (`docs/conventions/spawning.md`, "Left out"). Beyond those: terrain more than
-384 blocks high, which a data pack may ask for; an imported vanilla world does not go on with this generator yet.
+keeps -, and the mobs of its spawn list (`docs/conventions/spawning.md`, "Left out"). Beyond those: an
+imported vanilla world does not go on with this generator yet.
 
 ## NBT and text components (src/nbt/, src/text/)
 
@@ -5565,6 +5565,6 @@ Roughly in dependency order:
 5. (Encryption is off the tick thread: "Reactor". What a crowd of 500 in online mode costs with it is still to be measured.)
 6. (Items are done: a stack says of itself what it does.)
 7. (Blocks are done: `docs/blocks-roadmap.md`.)
-8. (Commands are done.) **Data packs**: every kind of file is read (`docs/conventions/data-packs.md`). Next: terrain more than 384 blocks high, and how fast the
+8. (Commands are done.) **Data packs**: every kind of file is read (`docs/conventions/data-packs.md`). Next: how fast the
    worlds of large packs are made - most of such a chunk is structures and features, which nobody has looked at with a profile.
 9. Plugins (WebAssembly).

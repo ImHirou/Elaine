@@ -278,7 +278,7 @@ def unfinished_items(game: dict, placeable: dict[str, bool], components) -> list
 AREAS: list = [
     ("datapacks", "Data packs",
      "Put a folder or a .zip into the world's datapacks/: what it says takes the place of the game's own, as on a vanilla server. Every kind of "
-     "file that a pack may hold is read. What is left is worlds of terrain higher than 384 blocks, and making the worlds of large packs faster.",
+     "file that a pack may hold is read. What is left is making the worlds of large packs faster.",
      [("With every /reload", [
          ("Folders and .zips, their order, overlays and filters", "done", ""),
          ("/datapack, /reload and /schedule", "done", ""),
@@ -306,7 +306,7 @@ AREAS: list = [
          ("Biomes", "done", ""),
          ("Trees, ores and plants", "done", ""),
          ("Structures in new land", "done", ""),
-         ("Terrain", "part", "Up to 384 blocks from the bottom to the top. With a pack that asks for more the server does not start yet."),
+         ("Terrain", "done", ""),
          ("Dimensions", "done", ""),
          ("Presets for a new world", "done", ""),
          ("The three experimental packs of the game", "part", "A world can be made with trade_rebalance; the other two change what the game itself does, and are not here."),
@@ -354,7 +354,7 @@ ROADMAP_NOTES = {
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
     ("2026-12-28", "Data packs", "Data packs bring dimensions of their own, and say the overworld, the nether and the end anew - of terrain, of flat layers with villages on "
-     "them, or empty. Each runs on a thread of its own.", "area.html?a=datapacks"),
+     "them, or empty -, up to 4064 blocks high. Each runs on a thread of its own.", "area.html?a=datapacks"),
     ("2026-12-28", "Terrain generation", "A new world may be of large biomes or amplified, as level-type says it - or of whatever a data pack calls a world.", ""),
     ("2026-12-27", "Data packs", "Data packs that change the terrain work: their mountains, caves, biomes, trees and structures are where vanilla has them, block for "
      "block. The worlds of the largest take their time to be made.", "area.html?a=datapacks"),
