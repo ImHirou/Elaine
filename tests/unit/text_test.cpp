@@ -63,6 +63,34 @@ TEST(TextComponent, ATranslationThatCameAsBytesIsSaidWithItsArguments) {
     EXPECT_EQ(text::Text::encoded(short_of).plain(), "%s and %s");
 }
 
+// ...and no more than so much of it (Component.STRING_SIZE_LIMIT, FormattedText.DEFAULT_MAX_ITERATION): thirty sentences that
+// each say the next one twice are a thousand million words.
+TEST(TextComponent, WhatIsSaidOfATextHasAnEnd) {
+    Bytes deep = compound({s("text", "ab")});
+    for (u32 i = 0; i < 30; ++i) deep = compound({s("translate", "%1$s%1$s"), l("with", 10, {deep})});
+    EXPECT_EQ(text::Text::encoded(root(10, deep)).plain().size(), 2 * 65'536u);  // as many pieces, of two letters each
+    // A letter is a char: what takes two bytes is one, and nothing is cut in two.
+    std::string half;
+    for (u32 i = 0; i < 700'000; ++i) half += "\u00e9";
+    const text::Text twice = text::Text::literal(half).append(half);
+    const std::string said = twice.plain();
+    EXPECT_EQ(said.size(), 2 * 1'048'576u);
+    EXPECT_TRUE(said.ends_with("\u00e9"));
+}
+
+// What a server says of what only a client knows, or nobody.
+TEST(TextComponent, KeysSelectorsAndFallbacksAreSaid) {
+    const auto said = [](const Bytes& t) { return text::Text::encoded(root(10, t)).plain(); };
+    EXPECT_EQ(said(compound({s("keybind", "key.jump")})), "key.jump");
+    EXPECT_EQ(said(compound({s("selector", "@a[limit=1]"), l("extra", 8, {str("!")})})), "@a[limit=1]!");
+    EXPECT_EQ(said(compound({s("translate", "no.such.key"), s("fallback", "%s, then"), l("with", 8, {str("well")})})),
+              "well, then");
+    EXPECT_EQ(said(compound({s("translate", "commands.seed.success"), s("fallback", "no"), l("with", 8, {str("7")})})),
+              "Seed: 7");
+    EXPECT_EQ(said(compound({s("translate", "%0$s"), l("with", 8, {str("a")})})), "%0$s");
+    EXPECT_EQ(said(compound({s("translate", "50%% of %s%"), l("with", 8, {str("a")})})), "50%% of %s%");
+}
+
 // A count that is not known when the sentence is made (server/commands/errands.cpp: other dimensions add to it).
 TEST(TextComponent, ACountIsFilledInLater) {
     text::Text t = text::Text::translatable("commands.clear.success.multiple").arg(text::Text::kSumHole).arg(text::Text::kHole);

@@ -278,10 +278,11 @@ class Reactor {
     void run_on_loop(std::function<void()> fn);
 
     // ---- [loop] API for PreSink -------------------------------------------------------------
+    // Null: it is gone - or was told to go meanwhile (close_after_flush): an answer that was asked for it is nobody's then.
     Conn* lookup(u32 slot, u32 gen) {
         if (slot >= cfg_.max_conns) return nullptr;
         Conn& c = conns_[slot];
-        return (c.open && c.gen == gen && !c.closing) ? &c : nullptr;
+        return (c.open && c.gen == gen && !c.closing && !c.close_after_send) ? &c : nullptr;
     }
     template <class P>
     void send(Conn& c, const P& pkt) {

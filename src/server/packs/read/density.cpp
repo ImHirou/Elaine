@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/packs/read/density.hpp"
 #include "server/packs/read/noises.hpp"
+#include "server/packs/read/rules.hpp"
+#include "worldgen/upscale.hpp"
 
 #include <yyjson.h>
 
@@ -46,7 +48,8 @@ enum class Type : u8 {
     kIntervalSelect,
     kCache,
     kBlendDensity,
-    kInterpolated,
+    kUpscale,
+    kDomainWarp,
     kSlice,
     kFindTopSurface,
     kOldBlendedNoise
@@ -70,7 +73,8 @@ constexpr std::string_view kTypes[] = {"constant",
                                        "interval_select",
                                        "cache",
                                        "blend_density",
-                                       "interpolated",
+                                       "upscale",
+                                       "domain_warp",
                                        "slice",
                                        "find_top_surface",
                                        "old_blended_noise"};
@@ -185,6 +189,18 @@ u32 FunctionReader::curve(Record& in, yyjson_val* json, float& constant) {
     return to_.add(std::move(made));
 }
 
+// GradientFunction.Coordinate: a number, or a height counted from an end of the world or from its sea (VerticalAnchor), which
+// `anchors` is told: four bits more.
+i32 FunctionReader::end(Record& its, std::string_view key, u32& anchors) {
+    anchors <<= 4;
+    if (!its.good()) return 0;
+    if (yyjson_val* const json = its.look(key).json; !json || !yyjson_is_obj(json)) return its.whole(key);
+    const Anchor at = read_anchor(r_, its, key);
+    static_assert(Its::kAbsolute == Anchor::kAbsolute + 1 && Its::kSeaLevel == Anchor::kSeaLevel + 1);
+    anchors |= static_cast<u32>(at.from) + 1;
+    return at.at;
+}
+
 u32 FunctionReader::written_out(Record& its) {
     std::string type = its.id("type");
     if (!its.good()) return kNone;
@@ -245,9 +261,13 @@ u32 FunctionReader::written_out(Record& its) {
         case Type::kGradient:
             f.kind = Its::kGradient, f.which = axis();
             f.i2 = static_cast<i32>(its.one_of_or("tiling", worldgen::kTilingNames, Its::kClampToEdge));
-            f.i0 = its.whole("from_coordinate"), f.i1 = its.whole("to_coordinate");
+            f.i0 = end(its, "from_coordinate", f.anchors), f.i1 = end(its, "to_coordinate", f.anchors);
+            f.anchors = (f.anchors >> 4 & 15) | (f.anchors & 15) << 4;  // (`from` below `to`)
             f.f0 = value("from_value"), f.f1 = value("to_value");
-            if (its.good() && f.i0 == f.i1) its.no("from_coordinate cannot be equal to to_coordinate");
+            if (its.good() && f.i0 == f.i1 && (f.anchors & 15) == f.anchors >> 4)
+                its.no("from_coordinate cannot be equal to to_coordinate");
+            if (its.good() && f.which != 1 && f.anchors != 0)
+                its.no("Cannot use vertical anchor for " + std::string(kAxes[f.which]) + " axis");
             break;
         case Type::kShiftA: f.kind = Its::kShiftA, f.i0 = static_cast<i32>(noise(its)); break;
         case Type::kShiftB: f.kind = Its::kShiftB, f.i0 = static_cast<i32>(noise(its)); break;
@@ -301,10 +321,32 @@ u32 FunctionReader::written_out(Record& its) {
         }
         case Type::kCache: f.kind = Its::kCache, f.a = function(its, "input"); break;
         case Type::kBlendDensity: f.kind = Its::kBlendDensity, f.a = function(its, "input"); break;
-        case Type::kInterpolated:
-            f.kind = Its::kInterpolated, f.a = function(its, "input");
-            f.i0 = its.whole("cell_size_xz", 1), f.i1 = its.whole("cell_size_y", 1);  // ExtraCodecs.POSITIVE_INT
+        case Type::kUpscale: {
+            f.kind = Its::kUpscale, f.a = function(its, "input"), f.list = 0;
+            i32* const sizes[] = {&f.i0, &f.i1, &f.i2};
+            for (u32 along = 0; its.good() && along < 3; ++along) {  // UpscaleFunction.Axis.CODEC
+                yyjson_val* const json = its.look(kAxes[along]).json;
+                if (!json) {
+                    its.no("No key " + std::string(kAxes[along]));
+                    break;
+                }
+                std::string why;
+                Record axis_of(r_, json, nbt::Tag{}, why);
+                f.list |= static_cast<u32>(axis_of.one_of("mode", worldgen::kUpscaleNames)) << (3 * along);
+                *sizes[along] = axis_of.whole("cell_size", 1, worldgen::kMostUpscaled);
+                if (!axis_of.good()) its.no(std::move(why));
+            }
             break;
+        }
+        case Type::kDomainWarp: {
+            const u32 zero = to_.constant(0.0f);  // DensityFunctions.zero()
+            f.kind = Its::kDomainWarp, f.a = function(its, "input");
+            f.b = function_or(its, "offset_x", zero), f.c = function_or(its, "offset_y", zero);
+            f.list = function_or(its, "offset_z", zero);
+            if (its.good() && f.b == zero && f.c == zero && f.list == zero)
+                its.no("At least one of offset_x, offset_y, or offset_z must be specified");
+            break;
+        }
         case Type::kSlice:
             f.kind = Its::kSlice, f.which = axis(), f.i0 = its.whole("coordinate"), f.a = function(its, "input");
             break;

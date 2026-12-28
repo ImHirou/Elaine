@@ -114,9 +114,11 @@ std::shared_ptr<const EnchantmentEffects> with_tags(std::shared_ptr<const Enchan
                                                     Allowance* may) {
     const proto::ThreadTags of_these(&tags);
     std::shared_ptr<EnchantmentEffects> made;
-    for (usize i = 0; i < effects->all.size(); ++i) {
-        if (!effects->all[i]) continue;
-        auto now = std::make_shared<EnchantmentDoes>(*effects->all[i]);
+    const usize enchantments = effects->all.size();
+    for (usize i = 0; i < enchantments + effects->cubes.size(); ++i) {
+        const std::shared_ptr<const EnchantmentDoes>& was = i < enchantments ? effects->all[i] : effects->cubes[i - enchantments];
+        if (!was) continue;
+        auto now = std::make_shared<EnchantmentDoes>(*was);
         bool other = false;
         for (auto& [does, list] : now->values)
             for (ConditionalValue& v : list) other |= follow(v.needs, tags, may);
@@ -124,7 +126,7 @@ std::shared_ptr<const EnchantmentEffects> with_tags(std::shared_ptr<const Enchan
             for (ConditionalEffect& e : list) other |= follow(e.needs, tags, may) | follow(e.effect, tags, may);
         if (!other) continue;
         if (!made) made = std::make_shared<EnchantmentEffects>(*effects);
-        made->all[i] = std::move(now);
+        (i < enchantments ? made->all[i] : made->cubes[i - enchantments]) = std::move(now);
     }
     return made ? std::shared_ptr<const EnchantmentEffects>(std::move(made)) : effects;
 }

@@ -309,15 +309,27 @@ class Server:
 
 class MockSessionServer:
     """Stands in for sessionserver.mojang.com: approves everyone except the user 'Denied' - while its gate is shut,
-    nobody yet - and has no answer about the user 'Broken'."""
+    nobody yet - and has no answer about the user 'Broken'. Whom it is asked about it may know by another name (`called`)."""
 
     def __init__(self):
         self.requests = []
+        self.called = {}
         self.gate = threading.Event()
         self.gate.set()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            def parse_request(self):
+                """Whatever is asked, of this or of another of Mojang's servers that a scenario makes of it, comes with the version of
+                the game (authlib's MinecraftClient.prepareRequest), or is not answered - and with nothing that says who asks."""
+                if not super().parse_request():
+                    return False
+                known = {"host", "accept", "connection", "x-client-version", "user-agent"}     # (WinHTTP has an agent: "minecraft-server")
+                if self.headers.get_all("X-Client-Version") == [META["version"]] and {k.lower() for k in self.headers} <= known:
+                    return True
+                self.send_error(400, "these headers are not what vanilla says")
+                return False
+
             def do_GET(self):
                 url = urllib.parse.urlparse(self.path)
                 q = urllib.parse.parse_qs(url.query)
@@ -330,8 +342,10 @@ class MockSessionServer:
                     return
                 # One fixed id for the test that checks it; everyone else gets an id of their own.
                 uid = "069a79f444e94726a5befca90e38aaf5" if name == "Notch" else mc.offline_uuid("online:" + name)
-                body = json.dumps({"id": uid, "name": name,
-                                   "properties": [{"name": "textures", "value": "dGV4", "signature": "c2ln"}]}).encode()
+                body = {"id": uid, "properties": [{"name": "textures", "value": "dGV4", "signature": "c2ln"}]}
+                if (called := outer.called.get(name, name)) is not None:
+                    body["name"] = called
+                body = json.dumps(body).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -14138,12 +14152,16 @@ def mining_ticks(c: Client, pos: tuple, since: int = 0) -> int:
 
 
 def mine_for(c: Client, pos: tuple, ticks: int, limit: int = 2000) -> dict:
-    """Hold on until the server has counted `ticks` ticks of mining at `pos` since now. The block
-    changes that came meanwhile."""
-    since, changes = len(c.level_events), {}
+    """Hold on until the server has counted `ticks` ticks of mining at `pos` since now, or the block should be gone: past
+    that nothing is told of it (ServerPlayerGameMode.tick: a progress from nought to one). The block changes that came
+    meanwhile."""
+    since, changes, had, quiet = len(c.level_events), {}, 0, 0
     for _ in range(limit):
-        if mining_ticks(c, pos, since) >= ticks:
+        now = mining_ticks(c, pos, since)
+        quiet = quiet + 1 if now and now == had else 0
+        if now >= ticks or quiet == 3:
             return changes
+        had = now
         changes.update(collect(c, ticks=1))
     raise AssertionError(f"{mining_ticks(c, pos, since)} ticks of mining at {pos}, {ticks} were to come")
 
@@ -17068,14 +17086,14 @@ def a_survivor_mines(srv: Server):
         return told
 
     # The ground beside it, by hand: 0.6 to break, an 18th a tick. Bob sees it crack from the
-    # first packet on, both are told of every tick, and when the client says "done" after
-    # twenty of them the block goes, drops its dirt, and the cracks with it.
+    # first packet on, both are told of every tick for as long as the block should hold - seventeen, for that of the first
+    # packet is not told -, and when the client says "done" the block goes, drops its dirt, and the cracks with it.
     pos = (10, -61, 8)
     dig(a, pos, next(seq))
     assert mine_for(a, pos, 20) == {}
     collect(b)
     assert b.crack_log[0] == (alice, pos, 0) and not a.crack_log, (b.crack_log[:2], a.crack_log)
-    assert mining_ticks(b, pos) >= 20 and all(data == 1 for kind, _, data, _ in b.level_events if kind in MINING_EVENTS)
+    assert mining_ticks(b, pos) == 17 and all(data == 1 for kind, _, data, _ in b.level_events if kind in MINING_EVENTS)
     stages = [stage for eid, at, stage in b.crack_log if at == pos]
     assert stages == sorted(stages) and stages[0] == 0 and stages[-1] >= 9, stages
     events = len(b.level_events)
@@ -17098,11 +17116,12 @@ def a_survivor_mines(srv: Server):
     assert ticks(6) == {} and mining_ticks(a, pos) == quiet, "a block that was given up is still being mined"
 
     # Called done in the tick it was begun: too early, and the client's block is not taken back
-    # by word - the server goes on counting by itself (with the tick it began at where the
-    # ticks spent are meant: vanilla's slip), and the block goes a tick later.
+    # by word - the server goes on counting by itself, and the block goes when its time is up.
+    # (How long that is: scenarios/server264.py.)
     dig(a, pos, next(seq))
     dig(a, pos, next(seq), STOP_DESTROY)
-    assert ticks() == {pos: air}
+    assert ticks(10) == {}
+    assert ticks(12) == {pos: air}
     assert items_at(a, pos) == [(I["kDirt"], 1)] and alice not in b.cracks
 
     # What takes no time goes with the first packet: a torch.
@@ -19249,12 +19268,12 @@ def a_player_eats(srv: Server):
     settle(a, b)
     assert (b.food, b.saturation) == (20, 2.4000000953674316), (b.food, b.saturation)
     assert b.slots[HOTBAR] == plain("kApple", 2) and using() == 0
-    # The others hear it munch - seven times: six on the way and the last bite - and everyone the bite
-    # that FoodProperties plays, and the burp; the eater hears those two alone from the server.
+    # The others hear it munch - seven times: six on the way and the last bite -, the bite that FoodProperties plays, and the burp,
+    # all of it as a player's; the eater hears nothing of it from the server (Player.playSound: "except this").
     munching = [x for x in a.sounds[heard_a:] if x[0] == EAT]
-    assert len(munching) == 8 and [x[1] for x in munching].count(7) == 7 and munching[-1][1] == 6, munching
-    assert [x[0] for x in a.sounds[heard_a:]][-1] == BURP
-    assert [(x[0], x[1]) for x in b.sounds[heard_b:]] == [(EAT, 6), (BURP, 7)], b.sounds[heard_b:]
+    assert len(munching) == 8 and all(x[1] == 7 for x in munching), munching
+    assert [x[:2] for x in a.sounds[heard_a:]][-1] == (BURP, 7), a.sounds[heard_a:]
+    assert not [x for x in b.sounds[heard_b:] if x[0] in (EAT, BURP)], b.sounds[heard_b:]
     assert ("entity_event", 9) not in log_of(a, idb), "entity event 9 is the eater's own"
     # ---- what can always be eaten is; and what is left of a stew is a bowl, where the stew was
     b.send("set_carried_item", struct.pack(">h", 1))
@@ -46989,8 +47008,8 @@ def a_glass_bottle_is_filled_with_breath_or_water(srv: Server):
 
 @test(gamemode="survival")
 def water_makes_mud_of_dirt(srv: Server):
-    """PotionItem.useOn: a bottle of water used on dirt, coarse dirt or rooted dirt makes mud of it and is an empty bottle; one that is thrown
-    does as well where it is held to a block. Not from below, not on grass or stone, and not with a potion that is something else."""
+    """PotionItem.useOn: a bottle of water used on dirt, coarse dirt or rooted dirt makes mud of it and leaves an empty bottle (its
+    USE_REMAINDER); one that is thrown does as well where it is held to a block, and leaves nothing. Not from below, not on grass or stone, and not with a potion that is something else."""
     a, b, ida, idb = hurt_start(srv)
     b.ignore |= {"block_changed_ack", "block_update", "section_blocks_update"}
     x, y, z = math.floor(SPAWN[0]) + 3, int(SPAWN[1]), math.floor(SPAWN[2])
@@ -47021,8 +47040,7 @@ def water_makes_mud_of_dirt(srv: Server):
     heard, shown_ = len(a.sounds), len(a.particles)
     for slot, block in ((1, "dirt"), (2, "coarse_dirt"), (3, "rooted_dirt")):
         assert held_to(slot, block).get(at) == MUD, block
-    # (The first empty bottle is in the hand; the others go onto it.)
-    assert sum(s_[1] for s_ in server_menu(b) if s_ and s_[0] == I["kGlassBottle"]) == 3, server_menu(b)
+    assert server_menu(b)[37:40] == [plain("kGlassBottle"), None, None], server_menu(b)
     sounds = [s_[0] for s_ in a.sounds[heard:]]
     assert sounds.count(mc.SOUND["kEntityGenericSplash"]) == 3 and sounds.count(mc.SOUND["kItemBottleEmpty"]) == 3, sounds
     assert len([p for p in a.particles[shown_:] if p[0] == mc.PARTICLE["kSplash"]]) == 15, a.particles[shown_:]

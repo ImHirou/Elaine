@@ -1598,6 +1598,7 @@ bool Game::count_loud(Player& p, u32 weight) {
 // ServerLevel.playSeededSound -> PlayerList.broadcast: everyone within the sound's range
 // (SoundEvent.getRange: 16 blocks, more for a volume above 1).
 void Game::play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
+    if (UNLIKELY(sound == gen::kNoSound)) return;  // (an Optional<Holder<SoundEvent>> that is empty: a block's, an instrument's)
     sound_to(nullptr, static_cast<u32>(players_.size()), {sound, source, x, y, z, volume, pitch, 0}, but);
 }
 
@@ -1640,6 +1641,7 @@ bool Game::pay_long_name(u32 purse, usize letters, double x, double y, double z,
 // for the moment it is asked in, so this may be called at any time of a loop - of a player's step as its packet is
 // read, `but` that player, as of a mob's in the entities' tick.
 void Game::play_sound_near(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
+    if (UNLIKELY(sound == gen::kNoSound)) return;
     if (UNLIKELY(volume > kNearVolume || sound_reaches_as_it_says(sound)))
         return play_sound(sound, source, x, y, z, volume, pitch, but);
     const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;

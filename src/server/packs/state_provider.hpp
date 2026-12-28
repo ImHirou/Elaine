@@ -18,6 +18,10 @@
 
 namespace server::packs {
 
+// Heightmap.Types, as world::heightmap has them
+inline constexpr std::string_view kHeightmapNames[] = {"WORLD_SURFACE_WG", "WORLD_SURFACE",   "OCEAN_FLOOR_WG",
+                                                       "OCEAN_FLOOR",      "MOTION_BLOCKING", "MOTION_BLOCKING_NO_LEAVES"};
+
 // What is asked of the level (LevelAccessor): the game's is in server/items/transformers.cpp, a test's its own.
 struct StateLevel {
     StateLevel() = default;
@@ -28,8 +32,9 @@ struct StateLevel {
     virtual bool survives(world::BlockState, proto::BlockPos) = 0;  // BlockState.canSurvive
     virtual bool sturdy(proto::BlockPos, u32 /*dir*/) = 0;          // isFaceSturdy, of what stands there
     virtual u32 biome(proto::BlockPos) = 0;
-    virtual bool unobstructed(proto::BlockPos) = 0;  // isUnobstructed(null, Shapes.block().move(pos)): nobody is in the way
-    i32 min_y = 0, height = 0;                       // the level's own (LevelHeightAccessor): what lies in the world
+    virtual i32 surface(u32 heightmap, i32 x, i32 z) = 0;  // getHeight, by the numbers of world::heightmap
+    virtual bool unobstructed(proto::BlockPos) = 0;        // isUnobstructed(null, Shapes.block().move(pos)): nobody is in the way
+    i32 min_y = 0, height = 0;                             // the level's own (LevelHeightAccessor): what lies in the world
     // WorldGenerationContext.of(level): what of that its generator fills, by which a VerticalAnchor goes. (The nether is 256
     // high, and 128 of it are made.)
     i32 gen_min_y = 0, gen_height = 0, sea_level = 0;
@@ -65,6 +70,7 @@ struct BlockPredicate {
         kUnobstructed,
         kHeightRange,
         kVolumeMatch,
+        kBelowHeightmap,
     };
     struct Anchor {  // VerticalAnchor
         enum From : u8 { kAbsolute, kAboveBottom, kBelowTop, kSeaLevel } from = kAbsolute;
@@ -72,7 +78,7 @@ struct BlockPredicate {
         i32 y(const StateLevel& level) const;  // resolveY
     };
     Kind kind = kTrue;
-    u8 direction = 0;
+    u8 direction = 0;           // kBelowHeightmap: which one
     i32 offset[3] = {0, 0, 0};  // kVolumeMatch: `min`
     i32 most[3] = {0, 0, 0};    // ...and `max`
     Anchor low, high;
