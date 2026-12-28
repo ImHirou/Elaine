@@ -5,7 +5,7 @@
 //        mine <pos> [<tool>|mainhand|offhand])
 // /compute (default | block <computePos> | entity <computeTarget>) (float <provider> [<scale>] | integer <provider>)
 //
-// LootCommand, ComputeCommand and LootContextSources (26.3). The table is run first, and only then is asked where its stacks go:
+// LootCommand, ComputeCommand and LootContextSources (26.4). The table is run first, and only then is asked where its stacks go:
 // a line whose target there is not has drawn from the table all the same.
 #include <algorithm>
 #include <cmath>

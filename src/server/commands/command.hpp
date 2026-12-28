@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Commands: the tree every "/..." line is read against, and how one is added to it.
 //
-// The tree and its reading are Brigadier's (com.mojang.brigadier 1.3.11, as vanilla 26.3 ships
+// The tree and its reading are Brigadier's (com.mojang.brigadier 1.3.11, as vanilla 26.4 ships
 // it) - literal and argument nodes, children tried in the order they were added, a literal
 // that matches shutting out its argument siblings, the same errors at the same cursor - because
 // a client holds a copy of the tree (the `commands` packet) and reads the line against it while

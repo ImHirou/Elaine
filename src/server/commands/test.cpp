@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// /test: TestCommand (26.3), but for `export` and what is like it, which that class has where it runs in an IDE alone.
+// /test: TestCommand (26.4), but for `export` and what is like it, which that class has where it runs in an IDE alone.
 #include "server/commands/test.hpp"
 
 #include <algorithm>

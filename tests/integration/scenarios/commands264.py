@@ -134,3 +134,11 @@ def commands264_a_turned_mob_stays_so_for_a_tick(srv: Server):
     assert bowed()
     step_game(a, 1)
     assert not bowed()
+    # One that has no thought forgets it with that tick too (the end of Mob.tick): it is not kept for when it thinks again.
+    run_command(a, "data merge entity @e[type=pig,limit=1] {NoAI:1b}")
+    run_command(a, "rotate @e[type=pig,limit=1] 90 45")
+    step_game(a, 1)
+    assert bowed()
+    run_command(a, "data merge entity @e[type=pig,limit=1] {NoAI:0b}")
+    step_game(a, 1)
+    assert not bowed()

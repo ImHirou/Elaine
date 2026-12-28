@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The argument types that are vanilla's own: coordinates, entity selectors, block states and
-// items. Each is the port of its parser in net.minecraft.commands.arguments (26.3) - the same
+// items. Each is the port of its parser in net.minecraft.commands.arguments (26.4) - the same
 // steps over the reader, the same error at the same cursor - named at each function. (An item predicate has a file of its own:
 // item_predicate.cpp.)
 #include <algorithm>
