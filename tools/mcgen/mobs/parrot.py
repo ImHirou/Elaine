@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+import mcgen
+import pseudo
 from mcgen import die
 
 ENTITY = "net.minecraft.world.entity."
@@ -49,7 +51,7 @@ CLASSES = {
             "aiStep": "ported", "setRecordPlayingNearby": "client", "isPartyParrot": "client", "calculateFlapping": "elsewhere",
             "imitateNearbyMobs": "ported", "mobInteract": "ported", "isFood": "engine", "checkParrotSpawnRules": "elsewhere",
             "checkFallDamage": "elsewhere", "canMate": "ported", "getBreedOffspring": "ported", "getAmbientSound": "ported",
-            "getAmbient": "ported", "getImitatedSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "getAmbient": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "playStepSound": "engine", "isFlapping": "elsewhere", "onFlap": "elsewhere", "getVoicePitch": "ported", "getPitch": "ported",
             "getSoundSource": "elsewhere", "isPushable": "elsewhere", "doPush": "elsewhere", "hurtServer": "ported", "getVariant": "ported",
             "setVariant": "ported", "get": "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here "
@@ -72,32 +74,33 @@ GOALS = {
                                  "digest": {"LandOnOwnersShoulderGoal": "213bd29bcfd0"}},
     # (mob, speedModifier, stopDistance, areaSize)
     "FollowMobGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                      "digest": {"FollowMobGoal": "7213219fde66"}, "fields": {"speed": "speed", "stop": "f0", "area": "f1"}},
+                      "digest": {"FollowMobGoal": "a9709ff30202"}, "fields": {"speed": "speed", "stop": "f0", "area": "f1"}},
 }
 
 # What it is written from. (ServerPlayer's part - setEntityOnShoulder and what is about it - is read, and not held.)
 HELD = {
-    PARROT + "ShoulderRidingEntity": "076c017c6970",
-    PARROT + "Parrot": "72635573b05c",
-    PARROT + "Parrot$1": "8b1e7be26f0d",
-    PARROT + "Parrot$Variant": "7dc85361e212",
+    PARROT + "ShoulderRidingEntity": "182cb59c75ff",
+    PARROT + "Parrot": "a174404fb78c",
+    PARROT + "Parrot$1": "ee1387d6a5d6",
+    PARROT + "Parrot$Variant": "6cbc7b72a700",
 }
 
 
 def emit(j) -> str:
-    lines = j.methods_of(PARROT + "Parrot").get("lambda$static$0", [])
+    text = pseudo.pseudo(mcgen.javap_text(j.version, mcgen.JAVAP_CODE, [PARROT + "Parrot"]), None, fields=True)
+    made = re.search(r"^    MOB_SOUND_MAP = ImmutableMap\.builder\(\)((?:\.put\(EntityTypes\.\w+, SoundEvents\.\w+\))+)\.build\(\);$", text, re.M)
+    if not made:
+        die("Parrot.MOB_SOUND_MAP is not made the way the parrot's emit reads it")
+    puts = re.findall(r"\.put\(EntityTypes\.(\w+), SoundEvents\.(\w+)\)", made.group(1))
     sounds = {name.split(":", 1)[1].replace(".", "_").upper(): i for name, i in j.sound_ids.items()}
-    sounds["EMPTY"] = j.sound_ids["minecraft:intentionally_empty"]
     said: dict[int, int] = {}
-    for line in lines:
-        m = re.fullmatch(r"map\.put\(EntityTypes\.(\w+), SoundEvents\.(\w+)\);", line)
+    for who, what in puts:
         # (a sound's constant is its name but for "entity.": PARROT_IMITATE_BLAZE, entity.parrot.imitate.blaze)
-        sound = m and sounds.get(m.group(2), sounds.get("ENTITY_" + m.group(2)))
-        if not m or sound is None or m.group(1).lower() not in j.entity_ids:
-            die(f"Parrot.MOB_SOUND_MAP is made with a line the parrot's emit cannot read: {line}")
-        said[j.entity_ids[m.group(1).lower()]] = sound
-    if len(said) < 40 or len(said) != len(lines):
-        die(f"Parrot.MOB_SOUND_MAP has {len(said)} entries of {len(lines)} lines: read it again")
+        if "ENTITY_" + what not in sounds or who.lower() not in j.entity_ids:
+            die(f"Parrot.MOB_SOUND_MAP: {who} says {what}, which is no type's or no sound")
+        said[j.entity_ids[who.lower()]] = sounds["ENTITY_" + what]
+    if len(said) < 40 or len(said) != len(puts):
+        die(f"Parrot.MOB_SOUND_MAP has {len(said)} entries of {len(puts)}: read it again")
     table = [said.get(i, 0xFFFF) for i in range(len(j.entity_ids))]
     rows = "".join("    " + ", ".join(str(v) for v in table[i:i + 24]) + ",\n" for i in range(0, len(table), 24))
     return (f"""// Parrot.MOB_SOUND_MAP: what a parrot says for a monster, by its entity type; kNoImitation: it cannot do that one.
@@ -105,7 +108,7 @@ inline constexpr unsigned short kNoImitation = 0xFFFF;
 inline constexpr unsigned short kImitates[{len(table)}] = {{
 {rows}}};
 """
-            + j.ids("kImitated", sorted(said), "...the types it can do: one of them, now and then, it does with nobody about (getAmbient)")
+            + j.ids("kImitated", sorted(said), "...the types it can do: what it says for one of them, now and then, it says with nobody about (getAmbient)")
             + j.set("kFood", "item", "parrot_food", "ItemTags.PARROT_FOOD: what tames it")
             + j.set("kPoisonousFood", "item", "parrot_poisonous_food", "ItemTags.PARROT_POISONOUS_FOOD: what kills it")
             + j.set("kLogs", "block", "logs", "BlockTags.LOGS, by block id, sorted"))

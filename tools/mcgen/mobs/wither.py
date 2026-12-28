@@ -50,14 +50,13 @@ CLASSES = {
             "getAlternativeTarget": "ported", "setAlternativeTarget": "ported", "isPowered": "ported",
             "canRide": "engine",                # (gen_riding.NEVER_RIDES)
             "canUsePortal": "elsewhere",        # (Game::can_use_portal)
-            "canBeAffected": "engine",          # (gen_effects.CLASS_IMMUNITY)
         },
     },
 }
 
 # ...the skull it shoots, and how one is built of soul sand and three skulls (server/blocks/golems.cpp).
 HELD = {
-    "net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull": "0ffdc6da3d02",
+    "net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull": "1f49778fcaa0",
     "net.minecraft.world.level.block.WitherSkullBlock": "d23806755104",
 }
 
