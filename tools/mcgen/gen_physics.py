@@ -53,6 +53,8 @@ PORTED_ENTITY_HOOKS = {
     ("getEntityInsideCollisionShape", "PowderSnowBlock"): None,
     ("entityInside", "SweetBerryBushBlock"): "kInsideBerryBush",
     ("fallOn", "PointedDripstoneBlock"): None,         # a tip that stands hurts the more (a state's: kFallStalagmite, below)
+    ("fallOn", "IcicleBlock"): None,                   # the same
+    ("stepOn", "BrittleIceBlock"): "kStepTold",        # it cracks under what lives
     ("fallOn", "FarmlandBlock"): None,                 # trampled into dirt (Game::fall_on: kFallFarmland), then Block's
     ("fallOn", "TurtleEggBlock"): None,                # an egg breaks, one time in three (Game::fall_on: kFallTurtleEgg), then Block's
     ("stepOn", "TurtleEggBlock"): "kStepTold",         # an egg breaks, one time in a hundred (Body::stepped)
@@ -93,12 +95,12 @@ PORTED_ENTITY_HOOKS = {
 FALLS = ["kFallPlain", "kFallHay", "kFallHoney", "kFallSlime", "kFallStalagmite", "kFallPowderSnow", "kFallFarmland",
          "kFallTurtleEgg"]
 FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kFallSlime", "PowderSnowBlock": "kFallPowderSnow",
-           "PointedDripstoneBlock": "kFallPlain",   # (but its tip, pointing up: STALAGMITE_TIP below)
+           "PointedDripstoneBlock": "kFallPlain", "IcicleBlock": "kFallPlain",   # (but its tip, pointing up: kFallStalagmite below)
            "FarmlandBlock": "kFallFarmland",    # (trampled first, by what is large enough: Game::trample - then Block's)
            "TurtleEggBlock": "kFallTurtleEgg"}  # (an egg may break under what is no zombie: Game::fall_on - then Block's)
 #   Block.stepOn: of what an entity's health or speed is concerned by
 STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold", "TurtleEggBlock": "kStepTold",
-           "SculkSensorBlock": "kStepTold", "SculkShriekerBlock": "kStepTold"}
+           "SculkSensorBlock": "kStepTold", "SculkShriekerBlock": "kStepTold", "BrittleIceBlock": "kStepTold"}
 #   BlockBehaviour.entityInside
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
                 "BubbleColumnBlock": "kInsideBubblesUp",
@@ -647,8 +649,8 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
             die(f"{block}: no state with {properties}")
         for sid in hit:
             state_material[sid] = materials.index(made)
-    override("minecraft:pointed_dripstone", {"vertical_direction": ("up",), "thickness": ("tip",)},
-             lambda m: m[:6] + ("kFallStalagmite", m[7]))
+    for speleothem in ("minecraft:pointed_dripstone", "minecraft:icicle"):      # SpeleothemBlock.fallOnDamage
+        override(speleothem, {"vertical_direction": ("up",), "thickness": ("tip",)}, lambda m: m[:6] + ("kFallStalagmite", m[7]))
     override("minecraft:sweet_berry_bush", {"age": ("1", "2", "3")}, lambda m: m[:5] + ("kInsideBerries",) + m[6:])
     override("minecraft:bubble_column", {"drag": ("true",)}, lambda m: m[:5] + ("kInsideBubblesDown",) + m[6:])
     # Air's material first: the entity code asks for the material of the block under an entity
