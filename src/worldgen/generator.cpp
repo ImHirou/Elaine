@@ -142,7 +142,7 @@ std::unique_ptr<const NoiseGenerator::Plain> NoiseGenerator::make_plain(const No
                 if (counts >> type & 1) out->height[type] = static_cast<i16>(y + 1);
         }
     }
-    out->ground = {out->column, world.sea_level()};
+    out->ground = {out->column, world.sea_level(), layers ? world.level_min_y() : 0};
     return out;
 }
 

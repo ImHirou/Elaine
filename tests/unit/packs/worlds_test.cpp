@@ -17,6 +17,7 @@
 #include "world/region.hpp"
 #include "worldgen/generation.hpp"
 #include "worldgen/generator.hpp"
+#include "worldgen/place.hpp"
 #include "worldgen/starts.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -223,10 +224,18 @@ TEST_F(PackWorlds, WhatGrowsOnLayersGrows) {
          "x/dimension/d.json=" + flat("minecraft:overworld", "", R"(,"biome":"minecraft:plains","features":true)" + none),
          "x/dimension/e.json=" + flat("minecraft:overworld", kGround, R"(,"biome":"minecraft:plains","lakes":true)" + none),
          "x/dimension/f.json=" + flat("minecraft:overworld", kRoof, R"(,"biome":"minecraft:warm_ocean","features":true)" + none),
-         std::string("x/dimension/g.json=") + kDebug});
+         std::string("x/dimension/g.json=") + kDebug,
+         "x/dimension/h.json=" +
+             flat("minecraft:the_nether",
+                  R"({"height":251,"block":"minecraft:netherrack"},{"height":1,"block":"minecraft:crimson_nylium"})",
+                  R"(,"biome":"minecraft:crimson_forest","features":true)" + none),
+         "x/dimension/i.json=" +
+             flat("minecraft:overworld", R"({"height":1,"block":"stone"},{"height":70,"block":"oak_sign"})", none),
+         "x/dimension/j.json=" +
+             flat("minecraft:overworld", R"({"height":1,"block":"stone"},{"height":383,"block":"oak_sign"})", none)});
     WorldInfo world;
     ASSERT_TRUE(starts(world)) << err;
-    ASSERT_EQ(server::dimension_count(), 10u);
+    ASSERT_EQ(server::dimension_count(), 13u);
     {
         // Grass is no ground (Heightmap.Types.MOTION_BLOCKING): it is laid behind all that the biome brings, where nothing is.
         const Area a(kDimensions[3], 7, 40, 40);
@@ -288,6 +297,27 @@ TEST_F(PackWorlds, WhatGrowsOnLayersGrows) {
             with += (world::flags_of(first.sections[4].get(6 << 8 | i)) & world::state::kBlockEntity) != 0;
         EXPECT_EQ(first.block_entities.size(), with);
     }
+    {
+        // A huge fungus asks how high the generator is (HugeFungusFeature: getGenDepth, 384 of layers whatever they lie in): one
+        // grows four blocks under the top of a world of 256, and ends there.
+        const Area forest(kDimensions[10], 7, 40, 40);
+        u32 stems = 0;
+        for (i32 x = 16; x < 48; ++x)
+            for (i32 z = 16; z < 48; ++z)
+                for (i32 y = 252; y < 256; ++y) stems += world::block_of(forest.at(x, y, z)) == world::block_of(b::kCrimsonStem);
+        EXPECT_GT(stems, 20u);
+    }
+    {
+        // What stops nobody is laid as a feature is, a block at a time: seventy layers of signs are all there, each with
+        // something behind it. Of nearly four hundred those are missing for which no work is left, from the first that is.
+        const Area signs(kDimensions[11], 7, 40, 40), more(kDimensions[12], 7, 40, 40);
+        EXPECT_EQ(signs.chunks[1 + 4]->block_entities.size(), 70u * 256);
+        EXPECT_EQ(signs.at(20, -64 + 70, 20), b::kOakSign);
+        const usize laid = more.chunks[1 + 4]->block_entities.size();
+        EXPECT_TRUE(laid % 256 == 0 && laid > 200u * 256 && laid <= 256u * 256) << laid;
+        const i32 top = -64 + static_cast<i32>(laid / 256);
+        EXPECT_TRUE(more.at(20, top, 20) == b::kOakSign && more.at(20, top + 1, 20) == world::kAir) << top;
+    }
 }
 
 // ChunkGeneratorStructureState.createForFlat: the sets it names and no others - of those that its biome has any of -, rings that
@@ -300,10 +330,12 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
                                           R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:strongholds",)"
                                           R"("minecraft:villages","minecraft:nether_complexes","minecraft:villages"])"),
          "x/dimension/none.json=" + flat("minecraft:overworld", ground,
-                                         R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:nether_complexes"])")});
+                                         R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:nether_complexes"])"),
+         R"(x/dimension/states.json={"type":"minecraft:overworld","generator":{"type":"debug"}})",
+         "x/dimension/void.json=" + flat("minecraft:overworld", "")});
     WorldInfo world;
     ASSERT_TRUE(starts(world)) << err;
-    ASSERT_EQ(server::dimension_count(), 6u);
+    ASSERT_EQ(server::dimension_count(), 8u);
     const auto all = server::generator_of(kDimensions[3], 7, worldgen::own_structures());
     const auto named = server::generator_of(kDimensions[4], 7, worldgen::own_structures());
     const auto other = server::generator_of(kDimensions[4], 8, worldgen::own_structures());
@@ -327,6 +359,17 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
         }
     }
     EXPECT_GE(villages, 1u);
+
+    // One that is asked for where nothing is (`/place`): of layers it stands on the bottom of the world, and among all states at
+    // nought, wherever that world begins (DebugLevelSource.getBaseHeight).
+    for (const u32 d : {6u, 7u}) {
+        const auto gen = server::generator_of(kDimensions[d], 7, {});
+        worldgen::OwnStart out;
+        ASSERT_TRUE(
+            worldgen::start_anywhere({gen->world(), gen->ground(), static_cast<u16>(biome::kPlains)}, village, 0, 0, out));
+        const i32 bottom = d == 6 ? 0 : -64;
+        EXPECT_TRUE(out.box.y0 >= bottom - 10 && out.box.y0 <= bottom) << d << ": " << out.box.y0;
+    }
 }
 
 // Layers may lie in a world of any height there is (DimensionType: 16 to 4064): what grows and stands on them does it wherever

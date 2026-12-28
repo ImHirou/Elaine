@@ -180,7 +180,9 @@ void Stems::without_noise(u32 at, DimensionRow& row) {
     // ("Math.max(heightAccessor.getMinY(), generator.getMinY())", and that is nought of either, wherever their world begins: a
     // height that is counted from the bottom is counted from there. FlatLevelSource, DebugLevelSource: getMinY, getGenDepth.)
     preset.min_y = std::max(0, type.min_y);
+    preset.noise_over = preset.gen_depth;  // (384 of both, and what lies in the dimension is a part of it)
     preset.height = std::max(top - preset.min_y, 0), preset.gen_depth = std::min(preset.gen_depth, type.height);
+    preset.noise_over -= preset.height;
     preset.sea_level = row.sea_level;
     preset.mob_generation = false;  // (their spawnOriginalMobs is empty)
     Generators::of(r_, out_).sources.fixed(row.biome, preset);

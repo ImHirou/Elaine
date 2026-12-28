@@ -693,6 +693,7 @@ struct Preset {
     u16 squares;
     u8 square_shift;
     i32 noise_under = 0;  // how far its settings' noise begins under the dimension: ChunkGenerator.getMinY is min_y less that (a data pack's)
+    i32 noise_over = 0;   // ...and how far it goes on above `height`: ChunkGenerator.getGenDepth is that and both
     // Nanoseconds that a chunk of it may take, but for what the carvers of its biomes dig: of one that a data pack makes
     // (worldgen/budget.hpp). Of the jar's nobody reckons it.
     u64 reckoned = 0;

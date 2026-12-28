@@ -29,6 +29,9 @@ namespace worldgen {
 struct Ground {
     std::span<const u16> layers;  // FlatLevelGeneratorSettings.getLayers: air for one that a feature lays (FillLayerFeature)
     i32 sea;                      // ChunkGenerator.getSeaLevel
+    // getBaseHeight of a column in which nothing counts: of layers the bottom of the world, and of every state there is nought,
+    // wherever the world begins (DebugLevelSource).
+    i32 none;
     // What a height that is drawn is counted from (WorldGenerationContext), where the world's own preset does not say it.
     const settings::Preset* counted = nullptr;
 };
