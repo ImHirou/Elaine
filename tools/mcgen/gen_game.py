@@ -1736,7 +1736,7 @@ PORTED_ITEMS = {
     "SpyglassItem": ("kSpyglass", {"finishUsingItem", "getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
     # use: held up; releaseUsing: thrown, or - in water and rain, of one with riptide - who holds it flies (server/entities/tridents.cpp).
     "TridentItem": ("kTrident", {"getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
-    # use: thrown (server/entities/wind_charges.cpp); a dispenser's is a row of DISPENSER_SHOTS.
+    # use: thrown (server/entities/wind_charges.cpp); a dispenser's: gen_dispense.SHOT_AS.
     "WindChargeItem": ("kWindCharge", {"use"}),
     # use: the hook is cast, or drawn in (server/entities/fishing.cpp).
     "FishingRodItem": ("kFishingRod", {"use"}),
@@ -1762,28 +1762,6 @@ PORTED_ITEMS = {
 # ...and those that are not ported yet: they do nothing.
 UNPORTED_ITEMS: set[str] = set()
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
-# What a dispenser does with an item is the item's component `minecraft:dispense_behavior`: the name of a file of data/minecraft/dispense_behavior, a list of
-# steps of which each is tried until one has done something. These are the lists server/redstone/dispensers.cpp and dispense_items.cpp are written to, by the
-# types of their steps; gen.py stops at another.
-DISPENSE_BEHAVIORS = {
-    "armor_stand": "place_armor_stand", "boat": "place_boat drop_item", "bone_meal": "grow_plant", "brush": "brush_armadillo",
-    "carved_pumpkin": "spawn_golem_from_carved_pumpkin equip_sulfur_cube equip", "chest": "equip_chest drop_item", "default": "equip_sulfur_cube drop_item",
-    "default_projectile": "shoot_projectile", "dropper": "insert_into_container drop_item", "empty_bucket": "fill_bucket drop_item",
-    "equipment": "equip drop_item", "filled_bucket": "empty_bucket drop_item", "fire_charge": "shoot_projectile", "firework_rocket": "shoot_projectile",
-    "flint_and_steel": "ignite", "glass_bottle": "fill_bottle drop_item", "glowstone": "charge_respawn_anchor equip_sulfur_cube drop_item",
-    "honeycomb": "transform_block drop_item", "minecart": "place_minecart drop_item", "potion": "convert_to_mud drop_item", "shears": "shear",
-    "shulker_box": "place_block", "spawn_egg": "spawn_mob", "thrown_potion": "shoot_projectile", "tnt": "equip_sulfur_cube spawn_tnt",
-    "wind_charge": "shoot_projectile", "wither_skeleton_skull": "spawn_wither_from_wither_skeleton_skull equip"}
-# ...of which these are what an item has that asks for nothing of its own: it is swallowed by a sulfur cube, worn, hatched, or dropped.
-DISPENSE_DEFAULTS = {"default", "equipment", "spawn_egg"}
-# The kinds of item a dispenser shoots, and as what (gen::dispenser::kShoot*) - all there are. (The pearl is no ProjectileItem: a dispenser drops it.)
-DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
-                   "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle",
-                   "kFireworkRocket": "kShootRocket", "kWindCharge": "kShootWindCharge", "kFireCharge": "kShootFireCharge"}
-# ...and where each leaves - so far along the face from the middle, and so far up - and what is heard, None: a launch (level event 1002). Of all others the
-# first row. server/redstone/dispensers.cpp has the same.
-DISPENSER_LEAVES = {None: (0.7, 0.1, None), "kFireworkRocket": (0.50001, 0.0, "minecraft:entity.firework_rocket.shoot"),
-                    "kWindCharge": (1.0, 0.0, "minecraft:entity.wind_charge.throw"), "kFireCharge": (1.0, 0.0, "minecraft:entity.blaze.shoot")}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.

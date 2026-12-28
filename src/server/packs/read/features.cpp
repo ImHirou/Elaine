@@ -622,7 +622,7 @@ void FeatureRows::Features::templates(ft::Feature& f) {
                         const std::string_view said = yyjson_is_str(way.json) ? text_of(way.json) : std::string_view();
                         const auto* const at = std::ranges::find(kRotations, said);
                         if (at == std::end(kRotations))
-                            return void(its.no("Unknown element name:" + std::string(said) + " (rotations)"));
+                            return void(its.no("Unknown element name: " + std::string(said) + " (rotations)"));
                         list.push_back(static_cast<u8>(at - kRotations));
                     }
                     if (list.size() > 256)

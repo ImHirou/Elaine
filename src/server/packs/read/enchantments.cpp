@@ -101,7 +101,8 @@ u16 slots(Record& of) {
     for (const Record::Both& one : of.elements("slots")) {
         const std::string_view name = yyjson_is_str(one.json) ? text_of(one.json) : std::string_view();
         const auto at = std::ranges::find(item::kSlotGroupNames, name);
-        if (at == std::end(item::kSlotGroupNames)) return of.no("Unknown element name:" + std::string(name) + " (slots)"), u16{0};
+        if (at == std::end(item::kSlotGroupNames))
+            return of.no("Unknown element name: " + std::string(name) + " (slots)"), u16{0};
         out |= item::slots_of_group(static_cast<u32>(at - std::begin(item::kSlotGroupNames)));
     }
     return static_cast<u16>(out & kAll);

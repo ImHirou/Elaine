@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What a wither shoots (net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull, 26.3): a Shot that flies by
+// What a wither shoots (net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull, 26.4): a Shot that flies by
 // Game::tick_fireball (server/mobs/mob_blaze.cpp) - a blue one, which is `dangerous`, slower (phys::kBlueSkull) -, hurts whom it
 // hits, and blows up: a blue one's blast hardly a block resists (world::BlastRule::kBlueSkull).
 #include <cmath>
@@ -47,8 +47,7 @@ void Game::shoot_wither_skull(MobTick& t, const double from[3], const double dir
 
 // WitherSkull.onHitEntity: of one whose owner lives, eight points by that one - who mends by five of a hit that kills, and what a
 // hit that does not sets off is set off (EnchantmentHelper.doPostAttackEffects) -, else five of magic; and what it hurt withers,
-// on normal for ten seconds and on hard for forty. Then (onHit), of whatever it hit: "level().explode(this, getX(), getY(),
-// getZ(), 1.0f, false, ExplosionInteraction.MOB); discard()".
+// on normal for ten seconds and on hard for forty. Then (onHit), of whatever it hit: explode().
 void Game::wither_skull_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block) {
     if (const u32 hit = ents_.resolve(victim); hit != kNone) {
         const u32 owner = shot_owner(slot), part = shots_[slot].met_part;
@@ -77,7 +76,11 @@ void Game::wither_skull_hit(u32 slot, entity::Handle victim, const double at[3],
         shot_landed_in(slot, {block->x, block->y, block->z});
     else
         shot_landed(slot, shot_source(slot), at[0], at[1], at[2]);
-    if (!is_shot(slot)) return;
+    if (is_shot(slot)) wither_skull_explodes(slot);
+}
+
+// WitherSkull.explode: "level().explode(this, getX(), getY(), getZ(), 1.0f, false, ExplosionInteraction.MOB); discard()".
+void Game::wither_skull_explodes(u32 slot) {
     const u32 row = ents_.by_slot(slot);
     Blast blast = tnt_blast();
     blast.interaction = Blast::kMob;

@@ -723,6 +723,7 @@ if(MC_TESTS)
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/older_test.cpp
+      tests/unit/older_cells_test.cpp
       tests/unit/older_files_test.cpp
       tests/unit/store_test.cpp
       tests/unit/poi_test.cpp

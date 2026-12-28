@@ -36,7 +36,7 @@ bool cracked(BlockState state) { return (state - pot::kFirst) / pot::kCrackedStr
 
 // DecoratedPotBlock.getStateForPlacement: turned as its placer looks, wet in a source of water, whole.
 BlockState Game::pot_for_placement(u32 pi, BlockPos at) const {
-    const u32 facing = horizontal_direction(ents_.yaw[pi]) - world::kNorth;
+    const u32 facing = placer_looks(pi) - world::kNorth;
     return static_cast<BlockState>(pot::kFirst + pot::kCrackedStride + facing * pot::kFacingStride +
                                    (world::holds_water_source(state_for_client(at)) ? 0 : 1));
 }

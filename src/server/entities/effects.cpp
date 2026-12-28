@@ -3,7 +3,7 @@
 // (ents_.effects: LivingEntity.activeEffects, and MobEffectInstance's own arithmetic); what follows
 // from one that comes, changes, ticks and goes is here, and every write goes through here for it -
 // a port of LivingEntity.addEffect / removeEffect / removeAllEffects / tickEffects, of
-// MobEffectInstance.tickServer and of the classes of net.minecraft.world.effect (the 26.3 jar):
+// MobEffectInstance.tickServer and of the classes of net.minecraft.world.effect (the 26.4 jar):
 //
 //   * its attributes - an effect's modifiers are permanent ones of the id the effect names, their
 //     amount times the amplifier and one (MobEffect.addAttributeModifiers), written through
@@ -13,7 +13,7 @@
 //     remove_mob_effect): nobody else. What the others see is its data: the particles of its
 //     visible effects, whether it glows, whether it is seen at all - made of the effects when the
 //     tracker next sends (updateDirtyEffects), not where they changed;
-//   * what an effect does by the tick - poison, wither, regeneration, hunger, the instant ones
+//   * what an effect does by the tick - poison, wither, regeneration, hunger, frost, the instant ones
 //     (apply_effect_tick) - when it begins (absorption), when its holder is hurt (infested) and
 //     when it is gone for good (weaving, wind charged).
 //
@@ -69,6 +69,7 @@ bool applies_this_tick(u32 kind, i32 tick_count, u32 amplifier) {
         case fx::kKindRegeneration: return every(50);
         case fx::kKindHunger:
         case fx::kKindAbsorption:
+        case fx::kKindFreezing:
         case fx::kKindBadOmen: return true;
         case fx::kKindHeal:
         case fx::kKindHarm:
@@ -199,8 +200,9 @@ bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
         ents_.effects.put(slot, e);
         on_effect_added(row, e, source);
         changed = true;
-        // MobEffectInstance.onEffectAdded -> MobEffect.onEffectAdded: the sound it comes with, for everyone.
-        if (const u32 sound = fx::kInfo[e.effect].sound; sound != fx::kNone)
+        // MobEffectInstance.onEffectAdded -> MobEffect.onEffectAdded: the sound it comes with, for everyone ("if (mob.isSilent())
+        // return").
+        if (const u32 sound = fx::kInfo[e.effect].sound; sound != fx::kNone && !silent(row))
             play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
         queue_effects(row);
     } else if (have->update(e)) {
@@ -332,6 +334,7 @@ bool Game::apply_effect_tick(u32& row, const entity::Effect& e) {
             if (row < players_.size()) cause_exhaustion(row, 0.005f * static_cast<float>(amplifier + 1));
             break;
         case fx::kKindAbsorption: return ents_.absorption(row) > 0.0f;
+        case fx::kKindFreezing: freeze_for_ticks(row, 1); break;  // FreezingMobEffect: "mob.freezeForTicks(1)"
         case fx::kKindHeal:
         case fx::kKindHarm: {  // HealOrHarmMobEffect.applyEffectTick
             const bool inverted = base::among(fx::kInverted, ents_.type[row]);

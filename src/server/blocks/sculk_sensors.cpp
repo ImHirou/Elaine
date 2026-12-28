@@ -58,8 +58,7 @@ bool Game::sensor_ready(BlockState state) { return phase(state) == kInactive; }
 // CalibratedSculkSensorBlock.getStateForPlacement: turned the way its placer looks (context.getHorizontalDirection), wet in
 // water.
 BlockState Game::calibrated_sensor_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
-    return static_cast<BlockState>(block.first_state +
-                                   (horizontal_direction(ents_.yaw[pi]) - world::kNorth) * calibrated::kFacingStride +
+    return static_cast<BlockState>(block.first_state + (placer_looks(pi) - world::kNorth) * calibrated::kFacingStride +
                                    (world::holds_water_source(state_for_client(at)) ? 0 : calibrated::kWaterloggedStride));
 }
 

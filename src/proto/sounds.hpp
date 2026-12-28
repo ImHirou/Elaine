@@ -48,8 +48,10 @@ inline u8* put_sound(u8* p, u32 sound) {
     return its->fixed ? put_f32(p, its->range) : p;
 }
 
-// Whether it says itself how far it is heard, however loud it is (SoundEvent.fixedRange).
+// Whether it says itself how far it is heard, however loud it is (SoundEvent.fixedRange). (A sound that is none, 0xFFFF, does
+// not.)
 inline bool sound_reaches_as_it_says(u32 sound) {
+    if (UNLIKELY(sound > kMostSounds)) return false;
     const WrittenSound* const its = written_sound(sound);
     return UNLIKELY(its != nullptr) && its->fixed;
 }

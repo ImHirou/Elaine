@@ -217,11 +217,13 @@ struct ClipHit {
     bool border =
         false;  // isWorldBorderHit: what was hit is the world border, and x, y, z is where that is, no block that was met
 };
-ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipBlock block, ClipFluid fluid);
+// `fallen`: of a look by kCollider, for somebody who has fallen more than two and a half blocks: powder snow stops it, by its
+// lower nine tenths (Who::kSnowFalling).
+ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipBlock block, ClipFluid fluid, bool fallen = false);
 // CollisionGetter.clipIncludingBorder, by the shapes that stop a body and through any fluid - what flies looks so along its way,
 // and what is aimed as if it flew (ProjectileUtil): a look that begins within the world border and ends outside of it ends at
 // that instead, on no block (ClipHit::border).
-ClipHit clip_to_border(const Dimension& w, const double from[3], const double to[3]);
+ClipHit clip_to_border(const Dimension& w, const double from[3], const double to[3], bool fallen = false);
 // How far clip() looks along a line, in the blocks it goes through. (Vanilla looks to its end.) A look is 128 blocks at the
 // most; what a player throws, and the reach of its spear, are longer by the step it has just taken, and a step is what
 // a client says it was: a few blocks, 3,200 with movement_speed at its most (1024) - or sixty million, of one that says it

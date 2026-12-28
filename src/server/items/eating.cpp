@@ -495,7 +495,8 @@ bool Game::lands_at(double& x, double& y, double& z, float width, float height) 
         // checkPositionAndTeleport: this one, or none of this try.
         if (UNLIKELY(item::keeps_consumers_off(onto))) return false;
         const world::Aabb box = world::entity_box(x, y, z, width, height);
-        if (!no_collision(box)) return false;
+        if (!no_collision(box) || world::border_meets(world_.border(), x, z, box))
+            return false;                                                        // "level.noCollision(x, z, aabb)"
         for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]); ++cy)  // containsAnyLiquid
             for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]); ++cz)
                 for (i32 cx = floor_int(box.min[0]); cx <= floor_int(box.max[0]); ++cx)
