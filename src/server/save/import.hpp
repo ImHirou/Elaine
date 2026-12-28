@@ -18,8 +18,10 @@
 //   poi/r.X.Z.mca        the same; a chunk is {Sections {"<y>": {Valid, Records [{pos [I; x, y, z], type, free_tickets}]}}}
 //
 // What becomes of it:
-//   blocks, biomes   as they are. A chunk vanilla had not finished generating (Status other than
-//                    minecraft:full) holds nothing anyone made: it is left to the generator here.
+//   blocks, biomes   as they are. A chunk vanilla had not finished generating (`status` other than
+//                    minecraft:full) holds nothing anyone made: it is left to the generator here. One that 26.3 saved, or that
+//                    26.4 was making its own when it stopped, has the biomes of its cells of four blocks: they are kept so, and
+//                    are its blocks' when it is read (world/store.hpp).
 //   light            the layers that were saved, queued as vanilla queues them when it loads the
 //                    chunk; a chunk saved lit is not lit again.
 //   block entities   a chest (of wood or copper), a barrel, a furnace, a smoker or a blast furnace
@@ -53,7 +55,9 @@
 //           compound, u32 count, count x (u32 n + an entity's compound) - compounds in network form
 //           (type byte, no name), numbers little-endian.
 //
-// The vanilla files are opened for reading and never written.
+// The vanilla files are opened for reading and never written. Each of them, and each chunk, says its own data version: it may be of
+// any that a world of ours may be of (world/older.hpp) - the numbers are of no matter, there are names -, and the tags of its
+// entities and block entities are brought up as a template's are (nbt/upgrade).
 #pragma once
 
 #include <string>

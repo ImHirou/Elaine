@@ -213,6 +213,8 @@ Everything that has a name in a registry has a number, by which our tables, pack
 anything else can hold a number; one is never given twice, whatever goes and comes. So a file's number and this run's part as soon as a pack is gone that another came behind:
 
 - who reads a file asks `reg::from_file(registry, n)`: the number here, or `kGone` - of what was a pack's that is gone, and of a number that the world has given to nothing: its world.json is older than the file then, which the log says once;
+- of a file that an older version of the game wrote the number is that version's: `older::now` first (`what-is-kept-on-disk.md`, "Files of an older version"), which ends in `reg::from_file`. What packs brought stands there behind as many entries as the
+  jar had then, and `registries.jar` is moved to this version's as the world is opened (`packs/start.cpp`);
 - who writes one asks `reg::to_file(registry, n)`. `reg::apart` says whether any registry differs at all: who writes a lot asks that once. Where no pack has gone all three are the identity, a comparison.
 
 **The places that do**, and there are no others: a chunk's biomes and the boxes of its structures (`world/chunk_io.cpp`), and stacks in chunks and players' files (`item::read_kept`, `item::write_kept`, by the one decoder of components). All else is

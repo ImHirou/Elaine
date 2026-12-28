@@ -3,6 +3,7 @@
 // (heightmaps, sky sources, light) is computed by the Dimension, so a generator cannot get it wrong.
 #pragma once
 
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -19,11 +20,25 @@ namespace world {
 struct LoadedChunk;
 struct GenChunk;
 
+// The ring of cells one beyond a chunk's edge, as far as the chunks they are in are kept: what their files say (cells_from).
+// Whoever asked 26.3 for the biome of a block at the edge was told of these.
+struct CellsAround {
+    static constexpr u32 kWidth = 6;  // columns of cells, -1 .. 4 of the chunk's own, in x and in z
+    static constexpr u64 kRing = 0xFC0000000 | 0x3F | 0x21 << 6 | 0x21 << 12 | 0x21 << 18 | 0x21 << 24;
+    u64 known = 0;                 // by column, x * kWidth + z. (Never one of the chunk itself.)
+    std::unique_ptr<u16[]> cells;  // that column * four a section + y, from the bottom of the world up
+};
+
 // The biomes of a chunk's blocks out of those of its cells of four, by section and in one by y << 4 | z << 2 | x: what 26.3 kept
-// of a chunk, and an older world of vanilla's has (worldgen/climate.cpp: ZoomedBiomes). `around`: the cells about it, those of
-// the chunk itself still to be written; null: nobody knows them, and beyond its edge the chunk goes on as it ends. `c` has its
-// place and its number of sections.
-void blocks_of_cells(const u16* cells, i32 min_y, i64 zoom_seed, worldgen::BiomeGrid* around, Chunk& c, ChunkArena& arena);
+// of a chunk, and an older world of vanilla's has (worldgen/climate.cpp: ZoomedBiomes). `kept`: the cells about it that are
+// known, or null. `around`: what the others are, those of the chunk itself still to be written; null: they are of `beyond`, or
+// where that is less than 0 nobody knows them, and beyond its edge the chunk goes on as it ends. `c` has its place and its number
+// of sections.
+void blocks_of_cells(const u16* cells, i32 min_y, i64 zoom_seed, const CellsAround* kept, worldgen::BiomeGrid* around, i32 beyond,
+                     Chunk& c, ChunkArena& arena);
+// ...and back: a block of the sixty-four in the cell at (qx, qy, qz) that went by that cell, by y << 4 | z << 2 | x in it - the
+// one nearest to where the cell is counted from. (Of a cell that no block goes by - there are next to none -, that nearest one.)
+u32 block_of_cell(i64 zoom_seed, i32 qx, i32 qy, i32 qz);
 
 class ChunkGenerator {
   public:
@@ -71,9 +86,11 @@ class ChunkGenerator {
     // are of what is answered.) False: it does not know.
     virtual bool find_structure_boxes(const Chunk& /*c*/, std::vector<StructureBox>& /*out*/) { return false; }
     // A chunk is read whose file has the biomes of its cells (blocks_of_cells). One that knows a climate says what lies about it.
-    virtual void upscale_cells(const u16* cells, i32 min_y, Chunk& c, ChunkArena& arena) {
-        blocks_of_cells(cells, min_y, seed_of_zoom, nullptr, c, arena);
+    virtual void upscale_cells(const u16* cells, i32 min_y, const CellsAround* kept, Chunk& c, ChunkArena& arena) {
+        blocks_of_cells(cells, min_y, seed_of_zoom, kept, nullptr, one_biome(), c, arena);
     }
+    // The biome of a generator that has one, or less than 0.
+    virtual i32 one_biome() const { return -1; }
     i64 seed_of_zoom = 0;  // BiomeManager.biomeZoomSeed, for that: whose world this is says so before a chunk is asked for
     // Where a world of this generator begins: the block its players are to appear around, if the
     // generator has a say in that (a world of terrain: where the climate is right). False: it has none.
@@ -114,6 +131,7 @@ class FlatGenerator final : public ChunkGenerator {
         return begins_;
     }
     bool is_flat() const override { return true; }
+    i32 one_biome() const override { return biome_; }
 
   private:
     i32 min_y_;
@@ -146,6 +164,7 @@ class EmptyGenerator final : public ChunkGenerator {
     i32 sea_level() const override { return sea_level_; }
     i32 spawn_height() const override { return sea_level_ + 1; }
     bool is_flat() const override { return false; }
+    i32 one_biome() const override { return biome_; }
 
   private:
     i32 sea_level_;

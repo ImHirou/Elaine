@@ -285,6 +285,12 @@ ITEMS = [
      '\'{"text":"h","clickEvent":{"action":"copy_to_clipboard","value":"v"}}\',\'{"translate":"%s and %s","with":[{"text":"x"},3,1.5]}\',\'{"text":"nulls","insertion":null}\',"{text:unquoted,color:red}",\'["i",["j"],7]\']')),
     ("a stack of nothing", 3465, '{Slot:0b,id:"minecraft:air",Count:0b}'), ("a stack without a count", 3465, '{Slot:0b,id:"minecraft:stone"}'), ("a stack without a namespace", 3465, '{Slot:0b,id:"stone",Count:2b}'),
     ("a stack of a mod", 3465, '{Slot:0b,id:"other:thing",Count:2b}'),
+    ("what makes a sound nobody named", 5023, new("stick", '"minecraft:consumable":{},"minecraft:equippable":{slot:"head"}')),
+    ("what makes one that is named", 5023, new("stick", '"minecraft:consumable":{sound:"minecraft:block.anvil.land"},"minecraft:equippable":{slot:"head",equip_sound:"minecraft:intentionally_empty",shearing_sound:"minecraft:block.anvil.land"}')),
+    ("what makes none", 5136, new("stick", '"minecraft:consumable":{},"minecraft:equippable":{slot:"head"}')),
+    ("what is taken off a stack", 4306, new("diamond_helmet", '"!minecraft:hide_tooltip":{},"!minecraft:enchantments":{},"!minecraft:lore":{}')),
+    ("what is taken off one, by the name it had", 4063, new("netherite_helmet", '"!minecraft:fire_resistant":{},"minecraft:tooltip_display":{hidden_components:["minecraft:fire_resistant"]}')),
+    ("a component without a namespace", 5006, new("stick", 'lore:["a"],"!max_stack_size":{},"minecraft:tooltip_display":{hidden_components:["lore"]}')),
 ]
 
 STILL = "NoGravity:1b,NoAI:1b,Invulnerable:1b"
@@ -325,6 +331,8 @@ ENTITIES = [
     ("a cart with a hopper", 2730, '{id:"minecraft:hopper_minecart",NoGravity:1b,Items:[{Slot:0b,id:"minecraft:grass_path",Count:1b}],DisplayState:{Name:"minecraft:grass_path"},CustomDisplayTile:1b}'), ("who rides on whom", 3465, f'{{id:"minecraft:pig",{STILL},Passengers:[{{id:"minecraft:zombie",{STILL},{WEARS}}}]}}'),
     ("who rides on whom, and is none", 3465, f'{{id:"minecraft:pig",{STILL},Passengers:[{{id:"other:thing"}},{{id:"minecraft:zombie",{STILL},{WEARS}}}]}}'), ("a text", 4289, "{id:\"minecraft:text_display\",text:'{\"text\":\"a\",\"extra\":[\"b\"]}',background:5}"),
     ("a leash", 3812, f'{{id:"minecraft:cow",{STILL},Leash:{{X:1,Y:2,Z:3}}}}'),
+    ("who has a colour in the locator bar", 4423, f'{{id:"minecraft:cow",{STILL},locator_bar_icon:{{color:255}}}}'), ("who wears what makes a sound", 5023, f'{{id:"minecraft:zombie",{STILL},equipment:{{mainhand:{{id:"minecraft:apple",count:1,components:{{"minecraft:consumable":{{}}}}}}}}}}'),
+    ("a ball of ice before there was one", 5023, '{id:"minecraft:ice_ball",NoGravity:1b}'), ("a frostbite before there was one", 5023, f'{{id:"minecraft:frostbite",{STILL}}}'),
 ]
 
 
