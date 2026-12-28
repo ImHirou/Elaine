@@ -200,8 +200,9 @@ bool Game::chest_blocked(BlockPos pos) const {
 
 // RandomizableContainer.getLootTable() != null: the chest is still to be filled.
 bool Game::has_loot_table(u32 chest) const {
+    if (LIKELY(chests_[chest].keep == kNone)) return false;  // (asked of every hopper in every tick: no Doc is made for that)
     nbt::Doc doc;
-    return chests_[chest].keep != kNone && kept_entry(chests_[chest].keep, "LootTable", doc);
+    return static_cast<bool>(kept_entry(chests_[chest].keep, "LootTable", doc));
 }
 
 // RandomizableContainerBlockEntity.canOpen says no to a spectator while the chest names its table:
