@@ -564,8 +564,8 @@ TEST_F(GenerationEdges, WhatACarverLeavesIsTheChunksOwn) {
     };
     const std::string some_of =
         R"({"type":"weighted_list","distribution":[{"weight":1,"data":2},{"weight":2,"data":)" + count + "}]}";
-    // (One now and then, as terralith's; one in every other chunk, as nullscape's; those that draw one, two or as many as another
-    // number says; and one that draws none, between two that do.)
+    // (One now and then, as terralith's; one in every other chunk; those that draw one, two or as many as another number says;
+    // and one that draws none, between two that do.)
     const std::vector<std::vector<std::string>> biomes = {
         {canyon(0.03, normal, "2", "1")},
         {canyon(0.5, "3", normal, "1")},
