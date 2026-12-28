@@ -13,6 +13,7 @@
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
+#include "nbt/upgrade/upgrade.hpp"
 #include "server/commands/storages.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/import_structures.hpp"
@@ -21,6 +22,7 @@
 #include "world/block.hpp"
 #include "world/chunk_io.hpp"
 #include "world/chunk_ways.hpp"
+#include "world/older.hpp"
 #include "world/region.hpp"
 #include "world/ticks.hpp"
 
@@ -53,6 +55,20 @@ bool read_file(const std::string& path, std::vector<u8>& out) {
 std::string_view text(nbt::Tag t) { return t.type == nbt::kString ? t.str() : std::string_view{}; }
 // CompoundTag.getIntOr(name, 0): a number as an int, 0 for anything else - or for nothing.
 i32 num(nbt::Tag t) { return t.numeric() ? t.int_value() : 0; }
+
+// A world of vanilla's is of any version that a world of ours may be of (world/older.hpp): it has names, and what else is other
+// in one is little - a chunk's version is its own, for vanilla writes a chunk anew when it changes and not before.
+bool can_import(i32 version, std::string_view what, std::string& err) {
+    const world::older::Numbers* old = nullptr;
+    if (world::older::numbers_of(version, old)) return true;
+    err = std::string(what) + " was saved by data version " + std::to_string(version) + ", this server reads those of 26.3 (" +
+          std::to_string(world::older::kUnsaid) + ") to " + std::string(proto::gen::kVersionName) + " (" +
+          std::to_string(proto::gen::kWorldVersion) + "): " +
+          (version > proto::gen::kWorldVersion
+               ? "it is of a newer version of the game"
+               : "open the world in that version of vanilla first, and let it save every chunk (forceUpgrade)");
+    return false;
+}
 
 // The tag in network form: its type, then the bytes nbt::Doc::write gives it.
 void append_tag(nbt::Doc& doc, nbt::Tag t, base::ByteBuf& out) {
@@ -273,6 +289,17 @@ bool plain_items(nbt::Tag items, PlainStack* stacks, u32 slots) {
     return true;
 }
 
+// A block entity or an entity of a chunk that an older version wrote, as this one writes it (nbt/upgrade): `now` holds it where
+// it is another than it was.
+nbt::Tag brought_up(nbt::upgrade::What what, nbt::Doc& doc, nbt::Tag tag, i32 version, nbt::Doc& now, base::ByteBuf& held) {
+    if (LIKELY(version >= proto::gen::kWorldVersion) || tag.type != nbt::kCompound) return tag;
+    base::ByteBuf was;
+    append_tag(doc, tag, was);
+    held.clear();
+    if (!nbt::upgrade::in_bytes(what, {}, {was.data, was.len}, version, held)) return tag;
+    return now.parse({held.data, held.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone ? now.root() : tag;
+}
+
 struct Converted {
     base::ByteBuf records;
     u32 count = 0;
@@ -384,8 +411,11 @@ void put_u32(base::ByteBuf& out, u32 v) {
 
 }  // namespace
 
-// A fluid's id by its name; kNoId: none is called so. (Not the empty one: nothing ticks it.)
+// A fluid's id by its name; kNoId: none is called so. (Not the empty one: nothing ticks it.) What flowed was a fluid of its own
+// until 26.4 (FluidRenameFix).
 static u32 find_fluid(std::string_view name) {
+    if (name == "minecraft:flowing_water") name = "minecraft:water";
+    if (name == "minecraft:flowing_lava") name = "minecraft:lava";
     for (u32 f = 1; f < world::fluid::kCount; ++f)
         if (name == world::fluid::kNames[f]) return f;
     return world::kNoId;
@@ -434,24 +464,30 @@ static bool convert_marks(nbt::Tag list, const world::Layout& l, base::ByteBuf& 
     return true;
 }
 
+// Whether vanilla had finished it: "Status" of 26.3 is "status" since (MoveNoiseBiomesFix). One that had been finished and was
+// being upgraded when it was saved - its cells to be made blocks - says so in "retrogen": all it had is in it (RetroGen:
+// target_status), but where the world below nought was still to be made.
+static bool is_full(nbt::Tag terrain) {
+    constexpr std::string_view kFull = "minecraft:full";
+    const nbt::Tag now = terrain.get("status"), again = terrain.get("retrogen");
+    if (text(now ? now : terrain.get("Status")) == kFull) return true;
+    return again.type == nbt::kCompound && text(again.get("target_status")) == kFull &&
+           !bool_or(again, "has_below_zero_retrogen", false);
+}
+
 bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz, const world::Layout& l, base::ByteBuf& out,
                   ImportStats& stats, std::string& err, const std::vector<world::StructureBox>* boxes) {
     const nbt::Tag terrain = terrain_doc.root(), entity_root = entities_doc.root();
-    const auto version_ok = [&](nbt::Tag root) {
-        const i32 version = num(root.get("DataVersion"));
-        if (version == proto::gen::kWorldVersion) return true;
-        err = "it was saved by data version " + std::to_string(version) + ", this server reads " +
-              std::to_string(proto::gen::kWorldVersion) + " (" + std::string(proto::gen::kVersionName) +
-              "): open the world in that version of vanilla first";
-        return false;
-    };
-    if (terrain.type == nbt::kCompound && !version_ok(terrain)) return false;
-    if (entity_root.type == nbt::kCompound && !version_ok(entity_root)) return false;
+    const i32 version = terrain.type == nbt::kCompound ? num(terrain.get("DataVersion")) : proto::gen::kWorldVersion,
+              entities_version =
+                  entity_root.type == nbt::kCompound ? num(entity_root.get("DataVersion")) : proto::gen::kWorldVersion;
+    if (!can_import(version, "it", err) || !can_import(entities_version, "it", err)) return false;
 
     // What is kept unread: the chunk's other entries, and its entities.
-    static constexpr std::string_view kRead[] = {"DataVersion", "Status",         "xPos",       "yPos",      "zPos",
-                                                 "sections",    "block_entities", "Heightmaps", "isLightOn", "InhabitedTime"};
-    const bool full = terrain.type == nbt::kCompound && text(terrain.get("Status")) == "minecraft:full";
+    static constexpr std::string_view kRead[] = {"DataVersion", "Status",    "status",        "retrogen",
+                                                 "xPos",        "yPos",      "zPos",          "sections",
+                                                 "Heightmaps",  "isLightOn", "InhabitedTime", "block_entities"};
+    const bool full = terrain.type == nbt::kCompound && is_full(terrain);
     base::ByteBuf kept, other, tags, block_ticks, fluid_ticks, marks;
     u32 entities = 0;
     if (full) {
@@ -477,11 +513,13 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
     }
     if (const nbt::Tag list = entity_root.type == nbt::kCompound ? entity_root.get("Entities") : nbt::Tag{};
         list.type == nbt::kList) {
-        base::ByteBuf one;
+        base::ByteBuf one, held;
+        nbt::Doc now;
         for (const nbt::Tag e : list.elements()) {
             if (e.type != nbt::kCompound) continue;
             one.clear();
-            append_tag(entities_doc, e, one);
+            const nbt::Tag it = brought_up(nbt::upgrade::What::kEntity, entities_doc, e, entities_version, now, held);
+            append_tag(it.type == nbt::kCompound && it.doc == &now ? now : entities_doc, it, one);
             put_u32(tags, one.len);
             tags.append(one.data, one.len);
             ++entities;
@@ -548,7 +586,12 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
 
     Converted converted;
     if (const nbt::Tag list = terrain.get("block_entities"); list.type == nbt::kList) {
-        for (const nbt::Tag be : list.elements()) convert_block_entity(terrain_doc, be, c, l, converted, stats);
+        base::ByteBuf held;
+        nbt::Doc now;
+        for (const nbt::Tag be : list.elements()) {
+            const nbt::Tag it = brought_up(nbt::upgrade::What::kBlockEntity, terrain_doc, be, version, now, held);
+            convert_block_entity(it.doc == &now ? now : terrain_doc, it, c, l, converted, stats);
+        }
     }
     base::ByteBuf block_entities;
     if (converted.count) {
@@ -701,7 +744,7 @@ void poi_work(base::Task& t) {
         if (got == 0) continue;
         nbt::Doc doc;
         if (got < 0 || doc.parse(bytes, nbt::Form::kNamed, nbt::kTrusted) != nbt::Error::kNone ||
-            num(doc.root().get("DataVersion")) != proto::gen::kWorldVersion) {
+            !can_import(num(doc.root().get("DataVersion")), "it", err)) {
             ++job->unread;
             continue;
         }
@@ -790,12 +833,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         return false;
     }
     const nbt::Tag data = level.root().get("Data");
-    if (const i32 version = num(data.get("DataVersion")); version != proto::gen::kWorldVersion) {
-        err = dir + " was saved by data version " + std::to_string(version) + ", this server reads " +
-              std::to_string(proto::gen::kWorldVersion) + " (" + std::string(proto::gen::kVersionName) +
-              "): open the world in that version of vanilla first";
-        return false;
-    }
+    if (!can_import(num(data.get("DataVersion")), dir, err)) return false;
     // LevelData.RespawnData: where the world's spawn is, and how one faces there. "input.get("spawn").read(RespawnData.CODEC)
     // .result()": all four of its fields, each as its codec has it, or none of it - what a codec got of a value that it complains
     // of is not taken here, as it is of an entity's tag (save/tag_values.hpp). So three ints and no more, and two angles that
@@ -966,8 +1004,8 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         }
     }
     // The game rules (data/minecraft/game_rules.dat: GameRuleMap's saved data, a value by rule - vanilla writes them all). One
-    // that is as it is made was set by nobody: server.properties may say another. (A data version's own names: the world is
-    // of this one.)
+    // that is as it is made was set by nobody: server.properties may say another. (A data version's own names: none has changed
+    // since 26.3.)
     std::vector<u8> rule_bytes;
     nbt::Doc rule_doc;
     if (read_nbt_gz(dir + "/data/minecraft/game_rules.dat", rule_bytes, rule_doc))
