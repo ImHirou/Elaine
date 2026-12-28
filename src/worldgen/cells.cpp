@@ -105,9 +105,12 @@ ALWAYS_INLINE Span product(const Span& a, const Span& b) {
     return not_endless(
         {_mm256_min_ps(_mm256_min_ps(p, q), _mm256_min_ps(r, s)), _mm256_max_ps(_mm256_max_ps(p, q), _mm256_max_ps(r, s))});
 }
-// (For what is several operations on the way, each of which rounds.)
+// (For what is several operations on the way, each of which rounds: by a part of the number - or, next to nothing, by the least
+// there is, of which no part is less. What is one number throughout stays that, if it is nought: there is nothing between it and
+// itself.)
 ALWAYS_INLINE Span with_room(const Span& a) {
-    const __m256 room = _mm256_mul_ps(_mm256_add_ps(absolute(a.least), absolute(a.most)), all(1e-5f));
+    const __m256 part = _mm256_mul_ps(_mm256_add_ps(absolute(a.least), absolute(a.most)), all(1e-5f));
+    const __m256 room = _mm256_add_ps(part, _mm256_and_ps(_mm256_cmp_ps(a.least, a.most, _CMP_NEQ_UQ), all(1e-43f)));
     return {_mm256_sub_ps(a.least, room), _mm256_add_ps(a.most, room)};
 }
 // Whether it lies in [from, to) for certain, or may.
@@ -1155,8 +1158,7 @@ ALWAYS_INLINE void write(ChunkCells::Bounds& to, i32 i, const Span& span, u64 mi
                 least = _mm256_min_ps(least, _mm256_min_ps(of(low), of(low + 1)));
                 most = _mm256_max_ps(most, _mm256_max_ps(of(high), of(high + 1)));
             }
-            const __m256 room = _mm256_mul_ps(_mm256_add_ps(absolute(least), absolute(most)), all(1e-5f));
-            write(out[c], i, {_mm256_sub_ps(least, room), _mm256_add_ps(most, room)}, missing[c], kept[c]);
+            write(out[c], i, with_room({least, most}), missing[c], kept[c]);
         }
 }
 

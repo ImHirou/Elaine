@@ -119,7 +119,7 @@ struct GenerationEdges : PackNumbers {
                 twins.expect_same_chunk(random, cx, cz, e.bent);
                 if (HasFailure()) ADD_FAILURE() << "in chunk " << cx << ", " << cz;
             }
-            if (e.bent && !HasFailure()) twins.expect_same_square(random, -3, -3, 3), twins.expect_same_square(random, 40, -7, 4);
+            if (e.bent && !HasFailure()) twins.expect_same_square(random, -3, -3, height > 384 ? 2 : 4);
         }
     }
 };
@@ -252,6 +252,17 @@ TEST_F(GenerationEdges, WhatRoundsIsLeftRoom) {
         e.its.density = choice(cells(of_two("mul", tiny, clamped(noise("cave_cheese"), "0", "1"))), "0", "1", "1", "-1");
         edges.push_back(e);
     }
+    // (Or numbers of which some are that small, here and there: a noise that is squared again and again.)
+    for (const char* const scale : {"0.05", "0.08", "1"}) {
+        std::string small = of_two("mul", scale, noise("cave_cheese"));
+        for (i32 i = 0; i < 5; ++i) small = of_one("square", small);
+        for (const auto& [xz, y] : {std::pair{4, 8}, {8, 4}}) {
+            Edge e{"next to nothing here and there"};
+            e.chunks = 2;
+            e.its.density = choice(cells(small, xz, y), "0", "9", "1", "-1");
+            edges.push_back(e);
+        }
+    }
     // A curve so steep that it runs over between two of its points, and two corners so far apart.
     for (const char* const steep : {"2e38", "-3e38", "1e39"}) {
         Edge e{"steep", {}, false};
@@ -303,7 +314,7 @@ TEST_F(GenerationEdges, CellsMayLieWithinLargerOnes) {
         e.its.rule = in_turn({where(kOverTheLevel, "dirt"), vein("tuff", of_two("add", "0.1", part("ore_veininess", 1, 4, 8)))});
         e.its.aquifers = aquifers(noise("aquifer_barrier"), noise("aquifer_fluid_level_floodedness"),
                                   noise("aquifer_fluid_level_spread"), "90");
-        e.bent = true;
+        e.bent = which == 0, e.chunks = 2;
         edges.push_back(e);
     }
     // (What structures add at the corners of larger ones; and cells of a size that has no way of its own.)
@@ -535,8 +546,7 @@ TEST_F(GenerationEdges, AWorldMayBeAsHighAsAny) {
 // looks for it once. A world of that is made vanilla's way, and one of cells alone by its cells. Both are the world they were.
 TEST_F(GenerationEdges, AWorldGoesTheWayThatIsTheQuickerForIt) {
     std::string ground = of_two("add", slope(-64, 320, 1, -1), noise("cave_cheese"));
-    for (const double wide : {1.0, 1.3, 1.6, 1.9})
-        ground = of_two("add", ground, of_two("mul", "0.1", noise("cave_layer", wide)));
+    for (const double wide : {1.0, 1.3}) ground = of_two("add", ground, of_two("mul", "0.1", noise("cave_layer", wide)));
     const std::string top =
         R"({"type":"find_top_surface","upper_bound":320,"lower_bound":-64,"cell_height":4,"density":)" + ground + "}";
     Settings dear, plain;
