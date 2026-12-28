@@ -2,9 +2,12 @@
 #include "server/login/prelogin.hpp"
 #include "server/custom_click.hpp"
 
+#include "base/clock.hpp"
 #include "base/log.hpp"
+#include "crypto/hmac.hpp"
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
+#include "server/login/intent.hpp"
 #include "text/text.hpp"
 
 namespace server {
@@ -27,14 +30,18 @@ bool valid_name(std::string_view name) {
 }  // namespace
 
 struct Prelogin::Pre {
-    enum class Stage { Hello, Forward, Key, Auth, Wait, Ack, KnownPacks, Finish } stage = Stage::Hello;
+    // ServerLoginPacketListenerImpl.State: Key, Auth, Apply and Ack are its KEY, AUTHENTICATING, APPLYING_ENCRYPTION and
+    // PROTOCOL_SWITCHING. (VERIFYING is done on the spot, and an old connection of the same player's is the hub's to put out.)
+    enum class Stage { Hello, Forward, Key, Auth, Apply, Wait, Ack, KnownPacks, Finish } stage = Stage::Hello;
     bool asked = false;   // it has asked for the server's status
     bool unsaid = false;  // its PROXY header does not say from where it comes: Conn::remote is whoever sent the header
     u64 request = 0;      // Stage::Auth: what the session server is asked for it (SessionAuth::cancel)
     std::string name;
     Uuid uuid;
     std::vector<Property> props;
-    u8 challenge[4] = {};
+    std::shared_ptr<const crypto::X25519KeyPair> key;  // Stage::Key: what it was shown...
+    u64 salt = 0;                                      // ...with this
+    crypto::StreamKey to_client, to_server;            // Stage::Auth, Apply: what it is enciphered with when it says so
     u8 view_distance = 10;
     u8 skin_parts = 0;  // ClientInformation.createDefault(): what a client that never sends its options gets
     u8 main_hand = 1;
@@ -86,11 +93,14 @@ bool decode_join(const u8* data, usize n, JoinInfo& out) {
 
 Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys,
                    const packs::ConfigBurst& burst)
-    : s_(s), online_(online), door_(door), keys_(keys), burst_(burst), session_id_(crypto::random_uuid()) {
-    if (s_.online_mode) {
-        key_ = std::make_unique<crypto::ServerKey>();
-        auth_ = std::make_unique<SessionAuth>(s_.session_server);
-    }
+    : s_(s),
+      online_(online),
+      door_(door),
+      keys_(keys),
+      burst_(burst),
+      session_id_(crypto::random_uuid()),
+      key_(i64{s.key_rotation_period} * 1000) {
+    if (s_.online_mode) auth_ = std::make_unique<SessionAuth>(s_.session_server);
 }
 
 Prelogin::~Prelogin() = default;
@@ -199,12 +209,20 @@ void Prelogin::handshake(Reactor& r, Conn& c, u32 id, Reader& rd) {
         r.close(c);
         return;
     }
-    if (h.intent == 1) {
-        r.set_phase(c, Phase::Status);
+    if (h.intent < 1 || h.intent > 3) {
+        r.close(c);
         return;
     }
-    if (h.intent != 2 && h.intent != 3) {
+    // "if (!this.server.acceptsConnection(this.connection, details))": whatever it wants, and it is told nothing. (What a proxy
+    // has put behind the host, with a NUL in front, is no part of what the client said.)
+    const std::string_view said = proxy_.in_the_handshake() ? h.host.substr(0, h.host.find('\0')) : h.host;
+    if (!accepts_connection(s_.allowed_connection_ids, said)) {
+        LOG_INFO("%s: closed: it names no id of allowed-connection-ids", c.remote.c_str());
         r.close(c);
+        return;
+    }
+    if (h.intent == 1) {
+        r.set_phase(c, Phase::Status);
         return;
     }
     r.set_phase(c, Phase::Login);
@@ -251,7 +269,13 @@ void Prelogin::status(Reactor& r, Conn& c, u32 id, Reader& rd) {
         json += "},\"description\":{\"text\":\"";
         json_escape(json, s_.motd);
         // (ServerStatus.enforcesSecureChat: "this.enforceSecureProfile()". Before Mojang's keys are here it is not.)
-        json += enforces_secure_profile(s_, keys_) ? "\"},\"enforcesSecureChat\":true}" : "\"},\"enforcesSecureChat\":false}";
+        json += enforces_secure_profile(s_, keys_) ? "\"},\"enforcesSecureChat\":true" : "\"},\"enforcesSecureChat\":false";
+        if (!s_.status_contact_details.empty()) {
+            json += ",\"contact\":\"";
+            json_escape(json, s_.status_contact_details);
+            json += '"';
+        }
+        json += '}';
         r.send(c, cb::StatusResponse{json});
     } else if (id == ids::status::sb::kPingRequest) {
         const u64 t = rd.be64();
@@ -286,8 +310,11 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         if (!valid_name(hello.name)) return illegal("Invalid characters in username");
         pre.name = std::string(hello.name);
         if (s_.online_mode) {
-            crypto::random_bytes(pre.challenge, sizeof pre.challenge);
-            r.send(c, cb::EncryptionRequest{"", key_->public_der(), pre.challenge, true});
+            pre.key = key_.at(static_cast<i64>(base::now_ns() / 1'000'000));
+            u8 salt[8];  // (vanilla's is a RandomSource's next long, and the channel's hash on top: any number)
+            crypto::random_bytes(salt, sizeof salt);
+            pre.salt = load_be64(salt);
+            r.send(c, cb::LoginKey{pre.salt, crypto::kServerName, pre.key->public_key(), true});
             pre.stage = Stage::Key;
         } else if (proxy_.mode == ProxyMode::kVelocity) {
             r.send(c, cb::CustomQuery{kWhoIsIt, kVelocityChannel, {&kVelocityVersion, 1}});
@@ -308,23 +335,28 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         pre.name = std::move(name);
         finish_login(r, c);
     } else if (id == sbid::kKey) {
-        const auto key = sb::EncryptionResponse::decode(rd);
-        if (!rd.done()) return malformed();
-        if (pre.stage != Stage::Key || !s_.online_mode) return illegal("Unexpected key packet");
-        u8 buf[256];
-        int n = key_->decrypt(key.challenge, buf, sizeof buf);
-        if (n != sizeof pre.challenge || std::memcmp(buf, pre.challenge, sizeof pre.challenge) != 0)
+        const auto key = sb::LoginKey::decode(rd);
+        crypto::X25519Public shown{};
+        const crypto::PublicKeyIs is = crypto::read_public_key(key.public_key, shown);
+        if (!rd.done() || is == crypto::PublicKeyIs::kNone) return malformed();
+        if (pre.stage != Stage::Key) return illegal("Unexpected key packet");
+        // Whatever is wrong with it from here on is a "Protocol error" (handleKey catches all there is), said in the clear.
+        std::array<u8, 32> secret{};
+        if (is != crypto::PublicKeyIs::kX25519 || !pre.key->agree(shown, secret)) return illegal("Protocol error");
+        const crypto::SessionKeys keys = crypto::session_keys(secret, {gen::kProtocolVersion, pre.salt, true},
+                                                              {crypto::kServerName, pre.key->public_key()}, {pre.name, shown});
+        if (!crypto::same_secret(keys.integrity, key.signature)) {
+            LOG_WARN("%s: Signature mismatch, potential tampering detected!", c.remote.c_str());
             return illegal("Protocol error");
-        u8 secret[256];
-        n = key_->decrypt(key.secret, secret, sizeof secret);
-        if (n != 16) return illegal("Protocol error");
-        r.enable_encryption(c, secret);
+        }
+        pre.to_client = keys.to_client;
+        pre.to_server = keys.to_server;
+        pre.key.reset();
         pre.stage = Stage::Auth;
         r.is_ours(c, true);
-        const std::string hash = crypto::server_hash("", {secret, 16}, key_->public_der());
         Reactor* rp = &r;
         const u32 slot = c.slot, gen = c.gen;
-        pre.request = auth_->verify(pre.name, hash, [this, rp, slot, gen](AuthResult&& res) {
+        pre.request = auth_->verify(pre.name, keys.authentication, [this, rp, slot, gen](AuthResult&& res) {
             rp->run_on_loop([this, rp, slot, gen, res = std::move(res)]() {
                 Conn* conn = rp->lookup(slot, gen);
                 if (!conn || !conn->pre) return;  // gone while we were asking
@@ -341,9 +373,17 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
                 p.uuid = res.uuid;
                 p.name = res.name;
                 p.props = res.props;
-                finish_login(*rp, *conn);
+                rp->send(*conn, cb::ApplyOptions{cb::connection_option::kEncryption});
+                p.stage = Pre::Stage::Apply;
             });
         });
+    } else if (id == sbid::kOptionsApplied) {
+        if (!rd.done()) return malformed();
+        if (pre.stage != Stage::Apply) return illegal("Unexpected acknowledgement packet");
+        // This packet is the last that is plain, either way: its client reads what it is sent enciphered since it was told to,
+        // and was sent nothing since.
+        r.enable_encryption(c, pre.to_server, pre.to_client);
+        finish_login(r, c);
     } else if (id == sbid::kLoginAcknowledged) {
         if (!rd.done()) return malformed();
         // What `login_finished` has switched on, both ways: this packet is the last that is not deflated. (Before it is asked
