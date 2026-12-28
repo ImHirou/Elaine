@@ -459,7 +459,7 @@ void Game::on_set_test_block(u32 pi, const sb::SetTestBlock& p) {
 }
 
 // ServerGamePacketListenerImpl.handleJigsawGenerate -> JigsawBlockEntity.generate: from its pool, by its target, from the block
-// it looks at on. (A pool there is not is an exception in vanilla, which its packet ends with: nothing, and a line in the log.)
+// it looks at on. (Of a pool there is not: a line in the log, "Unable to generate jigsaw with missing target pool".)
 void Game::on_jigsaw_generate(u32 pi, const sb::JigsawGenerate& p) {
     if (!game_master(pi)) return;
     const BlockState state = world_.block(p.pos.x, p.pos.y, p.pos.z);

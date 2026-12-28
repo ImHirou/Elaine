@@ -21,14 +21,14 @@ def _bee_goal(name: str, digest: str, flags: str = "", more: tuple = (), **facts
 GOALS = {
     "Bee$BeeAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                           "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                          "digest": {f"{BEE}$BeeAttackGoal": "7c38e162100c", "MeleeAttackGoal": "2172e3a53d63"}},
+                          "digest": {f"{BEE}$BeeAttackGoal": "7c38e162100c", "MeleeAttackGoal": "b3851bf9a679"}},
     "Bee$BeeEnterHiveGoal": _bee_goal("BeeEnterHiveGoal", "41f8f9739693", more=("start",)),
     "Bee$ValidateHiveGoal": _bee_goal("ValidateHiveGoal", "052991d9534a", more=("start",)),
     "Bee$ValidateFlowerGoal": _bee_goal("ValidateFlowerGoal", "5cefb453a54f", more=("start",)),
-    "Bee$BeePollinateGoal": _bee_goal("BeePollinateGoal", "72b5d2d15344", "MOVE", ("start", "stop", "requiresUpdateEveryTick", "tick"),
+    "Bee$BeePollinateGoal": _bee_goal("BeePollinateGoal", "01db83a69f43", "MOVE", ("start", "stop", "requiresUpdateEveryTick", "tick"),
                                       every_tick=True),
     "Bee$BeeLocateHiveGoal": _bee_goal("BeeLocateHiveGoal", "a91ea04e5750", more=("start",)),
-    "Bee$BeeGoToHiveGoal": _bee_goal("BeeGoToHiveGoal", "64e64e973c05", "MOVE", ("start", "stop", "tick")),
+    "Bee$BeeGoToHiveGoal": _bee_goal("BeeGoToHiveGoal", "fa7d8e5b5ff6", "MOVE", ("start", "stop", "tick")),
     "Bee$BeeGoToKnownFlowerGoal": _bee_goal("BeeGoToKnownFlowerGoal", "06729e979973", "MOVE", ("start", "stop", "tick")),
     "Bee$BeeGrowCropGoal": _bee_goal("BeeGrowCropGoal", "ab43fd8b3e8d", more=("tick",)),
     "Bee$BeeWanderGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start"}, "digest": {f"{BEE}$BeeWanderGoal": "7c495876ca79"}},
@@ -41,14 +41,14 @@ GOALS = {
 
 # What else mob_bee.cpp and hives.cpp are a port of.
 HELD = {
-    BEE: "ebb63bd11ed0",
-    f"{BEE}$BeeLookControl": "1c850987cba6",
-    HIVE: "46ca32c44b05",
-    f"{HIVE}$Occupant": "f8f2820899a2",
+    BEE: "046112e7eb0e",
+    f"{BEE}$BeeLookControl": "3cc303b09c17",
+    HIVE: "ad4593e34bbc",
+    f"{HIVE}$Occupant": "a136a895353a",
     f"{HIVE}$BeeData": "7156a5f6ae7b",
-    BLOCK + "BeehiveBlock": "7ab9da2cd7ae",
+    BLOCK + "BeehiveBlock": "3277a7a86805",
     BLOCK + "WitherRoseBlock": "9b3bd04b93a4",
-    BLOCK + "EyeblossomBlock": "1c016dcaa923",
+    BLOCK + "EyeblossomBlock": "6e0d91134269",
     "net.minecraft.util.debug.DebugBeeInfo": "d39cbfcfbc9f",
 }
 

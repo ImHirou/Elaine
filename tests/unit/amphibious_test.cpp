@@ -87,7 +87,7 @@ constexpr Cell water(i32 x, i32 y, i32 z, float malus = 0.0f) { return {x, y, z,
 TEST(Amphibious, WaterIsFreeAndLandIsDearForTheLengthOfASearch) {
     const float* own = mobs::kMalus[mobs::kMalusRow[proto::gen::entity_type::kFrog]];
     EXPECT_EQ(own[path::kWater], 4.0f);
-    EXPECT_EQ(own[path::kTrapdoor], -1.0f);
+    EXPECT_EQ(own[path::kDropDown], -1.0f);
     float swimming[path::kTypeCount];
     ai::swimming_malus(own, swimming);
     for (u32 t = 0; t < path::kTypeCount; ++t) {

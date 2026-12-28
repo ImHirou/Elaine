@@ -143,11 +143,6 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
         return p.y >= g.world_.min_y() && p.y <= g.world_.max_y() && g.world_.find(p.x >> 4, p.z >> 4) != nullptr;
     }
     world::BlockState state(BlockPos p) override { return UNLIKELY(gone == p) ? left : g.world_.block(p.x, p.y, p.z); }
-    u32 fluid(BlockPos p, i32& level, bool& falling) override {
-        const u32 f = gen::state::kFluid[state(p)];
-        level = gen::fluid::kAmount[f], falling = (gen::fluid::kFlags[f] & gen::fluid::kIsFalling) != 0;
-        return gen::fluid::kType[f];
-    }
     u32 biome(BlockPos p) override { return g.biome_at(p.x, p.y, p.z); }
     bool in_structure(BlockPos p, const std::vector<u16>& of) override {
         const world::Chunk* const c = g.world_.find(p.x >> 4, p.z >> 4);

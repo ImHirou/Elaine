@@ -46,8 +46,8 @@ PROTOCOL = mc.META["protocol"]
 SURVIVAL = "survival"   # play, as one who has no infinite materials
 
 
-def intention(protocol: int, intent: int) -> bytes:
-    return varint(protocol) + mc.mc_str("localhost") + struct.pack(">H", 25565) + varint(intent)
+def intention(protocol: int, intent: int, host: str = "localhost") -> bytes:
+    return varint(protocol) + mc.mc_str(host) + struct.pack(">H", 25565) + varint(intent)
 
 
 # (what, the state it is sent in, the packet - or an id -, its payload)
@@ -58,11 +58,19 @@ CASES = [
     ("handshake: one before that", "handshake", "intention", intention(753, 2)),
     ("handshake: a transfer", "handshake", "intention", intention(PROTOCOL, 3)),
     ("handshake: a transfer of an older client", "handshake", "intention", intention(753, 3)),
+    ("handshake: a host as long as it may be", "handshake", "intention", intention(753, 2, WIDE * 1024)),
+    ("handshake: a host too long", "handshake", "intention", intention(753, 2, "x" * 1025)),
+    ("handshake: an intent there is not", "handshake", "intention", intention(PROTOCOL, 4)),
     ("login: a name with a space in it", "login", "hello", mc.mc_str("has space") + bytes(16)),
     ("login: a name with a letter that is not ASCII", "login", "hello", mc.mc_str("Zo\u00eb") + bytes(16)),
     ("login: a name that is too long", "login", "hello", mc.mc_str("x" * 17) + bytes(16)),
     ("login: a hello cut short", "login", "hello", mc.mc_str("Short")),
-    ("login: a key", "login", "key", varint(1) + b"\x00" + varint(1) + b"\x00"),
+    ("login: a key", "login", "key", mc.key_body(mc.X25519_HEAD + b"\x09" + bytes(31), bytes(32))),
+    ("login: a key of nought", "login", "key", mc.key_body(mc.X25519_HEAD + bytes(32), bytes(32))),
+    ("login: a key of another curve", "login", "key", mc.key_body(bytes.fromhex("3042300506032b656f033900") + bytes(56), bytes(32))),
+    ("login: a key that is none", "login", "key", mc.key_body(b"\x00", bytes(32))),
+    ("login: a key cut short", "login", "key", mc.key_body(mc.X25519_HEAD + b"\x09" + bytes(31), bytes(31))),
+    ("login: options applied too soon", "login", "options_applied", b""),
     ("login: acknowledged too soon", "login", "login_acknowledged", b""),
     ("login: no such id", "login", NO_SUCH_ID, b""),
     ("login: a cookie", "login", "cookie_response", COOKIE),
@@ -186,6 +194,8 @@ def record(port: int, out: str, name: str, console: str, only: list[str]) -> Non
         if c.state == "play":
             data += c.frame("ping_request", struct.pack(">q", i))
         c.send_raw(data)
+        if packet == "login_acknowledged":  # (what it would have switched on is, before it is asked whether it was its turn)
+            c.threshold = 256
         rows.append([what, outcome(c)])
         c.close()
     Path(out).write_text(json.dumps(rows, indent=1))

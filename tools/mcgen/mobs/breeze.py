@@ -30,9 +30,9 @@ CLASSES = {
 
 # What else mob_breeze.cpp, wind_charges.cpp and the debug value `breezes` are ports of.
 HELD = {
-    BREEZE + "Breeze": "d78084bf4124",
+    BREEZE + "Breeze": "f12decb45606",
     BREEZE + "BreezeUtil": "3e0f619b7192",
-    "net.minecraft.world.entity.projectile.hurtingprojectile.windcharge.BreezeWindCharge": "6736267e3c3c",
+    "net.minecraft.world.entity.projectile.hurtingprojectile.windcharge.BreezeWindCharge": "369cd8db4e5f",
     "net.minecraft.util.debug.DebugBreezeInfo": "e4d34d939a32",
 }
 
@@ -47,11 +47,11 @@ BEHAVIORS = {
                                    "requires": [("cant_reach_walk_target_since", R), ("path", A), ("walk_target", P)],
                                    "digest": {BREEZE + "BreezeAi$SlideToTargetSink": "673c31f0207d", "MoveToTargetSink": "a2cabe038ac2"}},
     # ("(SHOOT_INITIAL_DELAY_TICKS + 1) + SHOOT_RECOVER_DELAY_TICKS": fifteen, one and four.)
-    "Shoot": {"id": "BreezeShoot", "shape": "behavior", "duration": (20, 20), "digest": {BREEZE + "Shoot": "97f3f0ca2770"},
+    "Shoot": {"id": "BreezeShoot", "shape": "behavior", "duration": (20, 20), "digest": {BREEZE + "Shoot": "a5f07006e2d9"},
               "requires": [("attack_target", P), ("breeze_shoot_cooldown", A), ("breeze_shoot_charging", A), ("breeze_shoot_recovering", A),
                            ("breeze_shoot", P), ("walk_target", A), ("breeze_jump_target", A)]},
     "LongJump": {"id": "BreezeLongJump", "shape": "behavior", "duration": (200, 200),
-                 "digest": {BREEZE + "LongJump": "d4ae49e9f0cc", "LongJumpUtil": "c3e3a2eedaf4"},
+                 "digest": {BREEZE + "LongJump": "f24a3179206e", "LongJumpUtil": "c3e3a2eedaf4"},
                  "requires": [("attack_target", P), ("breeze_jump_cooldown", A), ("breeze_jump_inhaling", R), ("breeze_jump_target", R),
                               ("breeze_shoot", A), ("walk_target", A), ("breeze_leaving_water", R)]},
     "ShootWhenStuck": {"id": "BreezeShootWhenStuck", "shape": "behavior", "duration": (60, 60),

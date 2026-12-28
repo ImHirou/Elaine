@@ -3,7 +3,8 @@
 
 Emitted files:
   command_data.hpp    ids of the command argument types (the `commands` packet names a parser by
-                      its id in minecraft:command_argument_type); every block's properties with
+                      its id in minecraft:command_argument_type), of who completes one
+                      and of what one is checked in; every block's properties with
                       their value names and strides (`stone_slab[type=top]` -> a state id); item
                       names, each item's default name and rarity (how a stack is shown in a
                       message); blocks, items and entity types sorted by name, for lookups; which
@@ -72,6 +73,18 @@ def emit_command_data(header: str, d: Path, static_regs: dict, blocks_report: di
     o.append("\nnamespace argument {  // minecraft:command_argument_type\n")
     o.extend(f"inline constexpr unsigned {_ident(name)} = {i};\n" for i, name in enumerate(entries("command_argument_type")))
     o.append("}  // namespace argument\n")
+
+    # What a node says of who completes it (SerializableSuggestionTypes): written by its number too.
+    o.append("\nnamespace suggestion {  // minecraft:command_suggestion_type\n")
+    for i, name in enumerate(entries("command_suggestion_type")):
+        o.append(f"inline constexpr unsigned {_ident(name)} = {i};\n")
+    o.append("}  // namespace suggestion\n")
+
+    # LootContextParamSets: what an argument that names a loot table, a predicate, a modifier, a provider or a slot source is
+    # checked in, by its number (ValidatableArgument.codecWithValidation).
+    sets = [n.removeprefix("minecraft:") for n in entries("context_key_set")]
+    o.append("\n// minecraft:context_key_set, by number.\ninline constexpr std::string_view kContextKeySets[" + str(len(sets)) + "] = {\n    "
+             + ", ".join(f'"{n}"' for n in sets) + ",\n};\n")
 
     # ---- block properties. A property is a name and its values in order; blocks share them.
     game_blocks = {b["name"]: b for b in json.loads((d / "gamedata" / "blocks.json").read_text())["blocks"]}

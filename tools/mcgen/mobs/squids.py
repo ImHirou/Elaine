@@ -10,7 +10,7 @@ SQUID = "net.minecraft.world.entity.animal.squid."
 GOALS = {
     # (Neither has a flag: both run beside anything, and whichever ticks last has said where it goes.)
     "Squid$SquidRandomMovementGoal": {"flags": "", "declares": {"canUse", "tick"},
-                                      "digest": {SQUID + "Squid$SquidRandomMovementGoal": "798cf93e0ceb"}},
+                                      "digest": {SQUID + "Squid$SquidRandomMovementGoal": "ab4b2134303b"}},
     "Squid$SquidFleeGoal": {"flags": "", "every_tick": True, "declares": {"canUse", "start", "requiresUpdateEveryTick", "tick"},
                             "digest": {SQUID + "Squid$SquidFleeGoal": "3ba66ee69311"}},
 }

@@ -774,7 +774,7 @@ def chat_without_mojangs_keys():
         c = srv.client()
         c.handshake(2)
         c.send("hello", mc.mc_str("Early") + bytes(16))
-        c.answer_key(c.expect("hello"))
+        c.answer_key("Early", c.expect("key"))
         deadline = time.time() + 20
         while not mock.requests:
             assert time.time() < deadline, "the session server was not asked"

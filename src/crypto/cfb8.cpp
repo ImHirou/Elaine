@@ -28,8 +28,8 @@ constexpr int kLanes = 8;
 
 }  // namespace
 
-void Cfb8::init(const u8 key[16]) {
-    __m128i k = _mm_loadu_si128(reinterpret_cast<const __m128i*>(key));
+void Cfb8::init(const StreamKey& with) {
+    __m128i k = _mm_loadu_si128(reinterpret_cast<const __m128i*>(with.key.data()));
     rk[0] = k;
 #define EXPAND(i, rcon)                                     \
     k = expand_step(k, _mm_aeskeygenassist_si128(k, rcon)); \
@@ -45,7 +45,7 @@ void Cfb8::init(const u8 key[16]) {
     EXPAND(9, 0x1B);
     EXPAND(10, 0x36);
 #undef EXPAND
-    sr = rk[0];
+    sr = _mm_loadu_si128(reinterpret_cast<const __m128i*>(with.iv.data()));
 }
 
 void Cfb8::encrypt(u8* data, usize n) {

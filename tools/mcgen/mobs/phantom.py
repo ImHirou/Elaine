@@ -34,7 +34,7 @@ GOALS = {
     "Phantom$PhantomAttackStrategyGoal": {"flags": "", "declares": {"canUse", "start", "stop", "tick"},
                                           "digest": {PHANTOM + "$PhantomAttackStrategyGoal": "8829f04e3477"}},
     "Phantom$PhantomSweepAttackGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "stop", "tick"},
-                                       "digest": {PHANTOM + "$PhantomSweepAttackGoal": "4c433029e55e", PHANTOM + "$PhantomMoveTargetGoal": "b7f532de030b"}},
+                                       "digest": {PHANTOM + "$PhantomSweepAttackGoal": "3314a182251c", PHANTOM + "$PhantomMoveTargetGoal": "b7f532de030b"}},
     "Phantom$PhantomCircleAroundAnchorGoal": {"flags": "MOVE", "declares": {"canUse", "start", "tick"},
                                               "digest": {PHANTOM + "$PhantomCircleAroundAnchorGoal": "725aecdc19a1",
                                                          PHANTOM + "$PhantomMoveTargetGoal": "b7f532de030b"}},
@@ -44,8 +44,8 @@ GOALS = {
 
 # Its controls, and what brings it.
 HELD = {
-    PHANTOM + "$PhantomMoveControl": "d777f4bb6bb3",
-    PHANTOM + "$PhantomLookControl": "a5e960fbfba2",
+    PHANTOM + "$PhantomMoveControl": "90f170460e6c",
+    PHANTOM + "$PhantomLookControl": "d58df2867825",
     PHANTOM + "$PhantomBodyRotationControl": "8f4e516afe7d",
-    "net.minecraft.world.level.levelgen.PhantomSpawner": "0f9759688a4e",
+    "net.minecraft.world.level.levelgen.PhantomSpawner": "c03a15810ea3",
 }

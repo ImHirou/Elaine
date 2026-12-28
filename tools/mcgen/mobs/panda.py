@@ -17,16 +17,16 @@ GOALS = {
     "Panda$PandaPanicGoal": _own("PandaPanicGoal", "8e40e605ed72", "canUse canContinueToUse start stop", "MOVE",
                                  {"PanicGoal": "8038361f7b17"}, fields={**_MOVES, "environmental": "f1"}),
     "Panda$PandaBreedGoal": _own("PandaBreedGoal", "85105df3c882", "canUse canContinueToUse stop tick", "MOVE LOOK",
-                                 {"BreedGoal": "ca527ce24d5d"}, fields=_MOVES),
+                                 {"BreedGoal": "773da0608e9a"}, fields=_MOVES),
     "Panda$PandaAttackGoal": _own("PandaAttackGoal", "97a2db74dcb1", "canUse canContinueToUse start stop requiresUpdateEveryTick tick",
-                                  "MOVE LOOK", {"MeleeAttackGoal": "2172e3a53d63"}, every_tick=True),
+                                  "MOVE LOOK", {"MeleeAttackGoal": "b3851bf9a679"}, every_tick=True),
     "Panda$PandaAvoidGoal": {**_own("PandaAvoidGoal", "5c251b327f39", "canUse canContinueToUse start stop tick", "MOVE",
                                     {"AvoidEntityGoal": "39c6aadad431"}), "as": "AvoidEntityGoal"},
     "Panda$PandaSitGoal": _own("PandaSitGoal", "b4ba599a7deb", "canUse canContinueToUse start stop tick", "MOVE"),
     "Panda$PandaLieOnBackGoal": _own("PandaLieOnBackGoal", "c78c0b44697a", "canUse canContinueToUse start stop"),
     "Panda$PandaSneezeGoal": _own("PandaSneezeGoal", "301df34201a4", "canUse canContinueToUse start"),
     "Panda$PandaLookAtPlayerGoal": {**_own("PandaLookAtPlayerGoal", "0a5185d7d2ef", "canUse canContinueToUse start stop tick", "LOOK",
-                                           {"LookAtPlayerGoal": "39baeb9c2d5c"}), "as": "LookAtPlayerGoal"},
+                                           {"LookAtPlayerGoal": "fd29dbfca3d7"}), "as": "LookAtPlayerGoal"},
     "Panda$PandaRollGoal": _own("PandaRollGoal", "c39d324e7546", "canUse canContinueToUse isInterruptable start", "MOVE LOOK JUMP", kept=True),
     "Panda$PandaHurtByTargetGoal": _own("PandaHurtByTargetGoal", "51a800a80391", "canUse canContinueToUse start stop", "TARGET",
                                         {"target.HurtByTargetGoal": "c367db0579e8", "target.TargetGoal": "49958e882dbb"}),
@@ -86,7 +86,7 @@ CLASSES = {
 }
 
 # The rest of what mob_panda.cpp is a port of: the class itself (its lambdas, its constants), its genes, its control.
-HELD = {PANDA: "f999bbe66ec9", PANDA + "$Gene": "c85f34558445", PANDA + "$PandaMoveControl": "3c5c38b4ff45"}
+HELD = {PANDA: "a2c1e38597c7", PANDA + "$Gene": "c85f34558445", PANDA + "$PandaMoveControl": "3c5c38b4ff45"}
 
 
 def emit(j) -> str:

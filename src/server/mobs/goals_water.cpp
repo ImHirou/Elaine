@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The goals of what swims (net.minecraft.world.entity.ai.goal, 26.3), each read from the jar:
+// The goals of what swims (net.minecraft.world.entity.ai.goal, 26.4), each read from the jar:
 //   TryFindLiquidGoal       on the ground and out of water, it makes for the first water about it
 //   BreathAirGoal           with little air left it goes up for more, and nothing interrupts it
 // (RandomSwimmingGoal is a RandomStrollGoal, and stands with that: goals_idle.cpp.)
@@ -15,12 +15,12 @@ using namespace proto;
 
 // ---------------------------------------------------------------------------- TryFindLiquidGoal
 
-// "mob.onGround() && !level.getFluidState(mob.blockPosition()).is(fluidTag)": the tag it is given is #dolphin_tries_to_find -
-// water that stands. (It is asked the same for as long as it goes on, and does nothing more.)
+// "mob.onGround() && !level.getFluidState(mob.blockPosition()).isSourceOfType(fluidTag)": the tag it is given is
+// #dolphin_tries_to_find. (It is asked the same for as long as it goes on, and does nothing more.)
 bool Goals::find_liquid_can_use(T& t, const Row&, void*) {
     if (!t.self.on_ground) return false;
     const BlockPos at = block_position(t.self);
-    return !world::fluid_is(t.env.blocks.block(at.x, at.y, at.z), world::tag::fluid::kDolphinTriesToFind);
+    return !world::fluid_source_is(t.env.blocks.block(at.x, at.y, at.z), world::tag::fluid::kDolphinTriesToFind);
 }
 
 // Of the blocks within two of it, and none above it, the first that holds such water - x first, then y from below, then z: there
@@ -31,7 +31,7 @@ void Goals::find_liquid_start(T& t, const Row&, void*) {
     for (i32 z = z0; z <= z1; ++z)
         for (i32 y = y0; y <= y1; ++y)
             for (i32 x = x0; x <= x1; ++x)
-                if (world::fluid_is(t.env.blocks.block(x, y, z), world::tag::fluid::kDolphinTriesToFind))
+                if (world::fluid_source_is(t.env.blocks.block(x, y, z), world::tag::fluid::kDolphinTriesToFind))
                     return ai::set_wanted_position(t.way(), static_cast<double>(x), static_cast<double>(y),
                                                    static_cast<double>(z), 1.0);
 }
