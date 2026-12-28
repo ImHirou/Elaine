@@ -29,6 +29,11 @@
 // of computing, and what differs between volumes - an interpolated function steps up a column from where the volume begins in its
 // cell - is the same for every volume that begins at a cell's floor, as a chunk's does.
 //
+// The cells are as small as the smallest that a function of the world is interpolated in; one that has larger ones, two of these
+// wide or high, has corners of its own, and what fills a cell here is that part of what fills one of those. What structures add
+// may lie within the cells of a function (terralith's ground): then its corners are not the square's but the chunk's, where there
+// are any structures.
+//
 // **A data pack's functions may be of any make**, and whatever there is no way of its own for is sampled as vanilla does it: over
 // the blocks of a cell that is looked at closely, or over the corners. What such a part can come to is known from its make alone
 // (Bounds) - or not at all, where it may be no number or have no end: then nothing that hangs on it is left out.
@@ -49,7 +54,7 @@ struct CellStep {
         kConstant,  // f0
         kHeight,    // a function of the height alone: CellPlans::heights, from `which` on
         kFlat,      // ...of x and z: CellPlans::layers[which]
-        kInput,     // interpolated in the plan's cells: CellPlans::input[which]
+        kInput,     // interpolated between corners, in the plan's cells or in larger ones: CellPlans::input[which]
         kBeard,     // what structures add (Beard): nothing where none reaches
         kSampled,   // whatever there is no way for by cells: CellPlans::sampled[which]
     };
@@ -77,7 +82,7 @@ class CellPlans {
 
     bool whole = false;           // all of the below can be used
     std::string_view why;         // ...or what stands against it
-    i32 cell_xz = 0, cell_y = 0;  // a cell's size: that of the interpolated functions, or of most of them
+    i32 cell_xz = 0, cell_y = 0;  // a cell's size: the smallest of the interpolated functions'
     float cell_xz_inv = 0, cell_y_inv = 0;
     i32 cells = 0;  // in a column of the preset's noise
     i32 slabs() const { return (cells + kSlab - 1) / kSlab; }
@@ -87,11 +92,20 @@ class CellPlans {
     std::vector<float> heights;    // of a function of the height: a value a height, then the least of each cell, then the most
     std::vector<u16> layers;       // functions of x and z, by blocks: nodes of the density program
     std::vector<u16> input, flat;  // the interpolated functions, and what they read that does not depend on the height: nodes
+    std::vector<u16> bent_inputs;  // of `input`, those with what structures add in them: a chunk's own at every corner
+    // Of `input`, how many of the plan's cells one of its own is wide and high: one, as a rule, or two.
+    struct Size {
+        u8 wide = 1, high = 1;
+    };
+    std::vector<Size> sizes;
     struct Sampled {
         u16 node;
         // How far apart the floors are that it may be sampled from: there is a function within it that is interpolated in cells
         // of another size, and steps up from where it begins. 1: from anywhere.
         i32 floors;
+        // When so many cells of a piece of a chunk have asked for it by themselves it is sampled over all of the piece at once,
+        // as vanilla samples it: about what those took.
+        u32 enough;
     };
     std::vector<Sampled> sampled;
 
@@ -111,7 +125,8 @@ class CellPlans {
     // The place of a function of x and z in `flat`; where in `heights` a function of the height has its value for every corner
     // of a column; and the floors of one that is sampled at corners (as Sampled's).
     u32 flat_of(u32 node) const { return flat_of_[node]; }
-    const float* corner_heights(u32 node) const { return &heights[height_of_[node] - 1]; }
+    // (`high`: of cells so many of the plan's high.)
+    const float* corner_heights(u32 node, u32 high) const { return &heights[height_of_[high - 1][node] - 1]; }
     i32 floors(u32 node) const { return floors_[node]; }
     // How many functions it takes to work one out, those it reads more than once counted as often; and how many are looked into
     // for an input, to find what it can be without asking a noise: some times as many as it is made of.
@@ -123,10 +138,11 @@ class CellPlans {
   private:
     static constexpr u16 kNone = 0xFFFF;
 
-    void find_cells(u32 node, std::vector<bool>& seen, u32 (&sizes)[2][2]) const;
+    void find_cells(u32 node, std::vector<bool>& seen);
+    u32 enough_of(u32 node) const;
     u16 step_of(u32 node);
     u16 leaf(CellStep::Leaf leaf, u32 node, u32 which);
-    void find_flats(u32 node, std::vector<bool>& seen);
+    void find_flats(u32 node, std::vector<bool>& seen, u32 high);
     u32 height_table(u32 node, i32 count, i32 apart);
     bool rests_on_floors(i32 floors) const;
     const Noises& noises_;
@@ -135,10 +151,10 @@ class CellPlans {
     std::vector<float> least_, most_;
     std::vector<bool> tame_, noisy_, bent_;  // (bent: by what structures add)
     std::vector<u16> step_of_, flat_of_;
-    std::vector<u32> height_of_;  // one more than where its table is
+    std::vector<u32> height_of_[2];  // one more than where its table is, for cells of the plan's height and of twice that
     std::vector<i32> floors_;
-    std::vector<u32> walk_;
-    std::vector<u32> looks_;  // (by input)
+    std::vector<u32> walk_, layers_;  // (layers: of noise, that it takes to know one at a corner; counted as `walk`)
+    std::vector<u32> looks_;          // (by input)
 };
 
 // The corners of the cells of a square of chunks: of one piece of their columns.
@@ -154,12 +170,19 @@ class CornerGrid {
 
     // Another context to sample in from here on.
     void use(Sampler& sampler) { sampler_ = &sampler; }
+    // A chunk of the square is made next, in a context of its own - which has the structures about it bound, if there are any
+    // (`bent`). What they add at the corners is for this chunk alone, though its neighbours have the same corners.
+    void begin_chunk(Sampler& sampler, i32 chunk_x, i32 chunk_z, bool bent);
 
     i32 min_y() const { return min_y_; }
-    // Columns of corners around the cells of a chunk, a side.
+    // Columns of corners around the plan's cells of a chunk, a side; and corners of such a column.
     i32 around() const { return around_; }
-    i32 corners() const { return corners_; }  // of a column
-    // Have an input's corners there: `need`, by column of the chunk's corners (x + z * around()), a bit a corner from the bottom.
+    i32 corners() const { return corners_; }
+    // ...around an input's own cells.
+    i32 around(u32 input) const { return (around_ - 1) / plans_->sizes[input].wide + 1; }
+    i32 corners(u32 input) const { return (corners_ - 1) / plans_->sizes[input].high + 1; }
+    // Have an input's corners there: `need`, by column of the chunk's corners (x + z * around(input)), a bit a corner from the
+    // bottom.
     void want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need);
     // What an input can come to at those corners, found without asking a noise: the least and the most, by column of the
     // chunk's corners as they are asked for, stride() from one column to the next.
@@ -167,16 +190,19 @@ class CornerGrid {
     u32 stride() const { return stride_; }
     // An input's column of corners, by its place among the chunk's.
     const float* column(u32 input, i32 chunk_x, i32 chunk_z, i32 x, i32 z) const {
-        return &values_[input][usize{place(chunk_x, chunk_z, x, z)} * stride_];
+        const i32 wide = plans_->sizes[input].wide;
+        return &values_[input][usize{place(chunk_x, chunk_z, x * wide, z * wide)} * stride_];
     }
 
   private:
     struct Batch;
     void forget(u32 input);
-    Batch batch(i32 chunk_x, i32 chunk_z, u32* places) const;
+    void forget_bent(i32 chunk_x, i32 chunk_z);
+    Batch batch(u32 input, i32 chunk_x, i32 chunk_z, u32* places) const;
     void eval(u32 node, const u64* need, float* out, Batch& b);
     void limit(u32 node, const u64* need, float* least, float* most, Batch& b);
     void sample(u32 node, const u64* need, float* out, const Batch& b);
+    // (Of a corner of the plan's cells: those of larger ones are some of them.)
     u32 place(i32 chunk_x, i32 chunk_z, i32 x, i32 z) const {
         const i32 cells = around_ - 1;
         return static_cast<u32>((chunk_x - chunk_x_) * cells + x + ((chunk_z - chunk_z_) * cells + z) * side_);
@@ -195,6 +221,9 @@ class CornerGrid {
     std::vector<std::vector<float>> memory_;  // (by its number: as many as the preset has)
     std::vector<std::vector<u64>> remembered_;
     u32 looks_ = 0;  // how many more functions `limit` looks into for this input
+    // Whether there are structures about the chunk that is being made: then its bent inputs' corners are of this chunk.
+    bool bent_ = false;
+    i32 bent_x_ = 0, bent_z_ = 0;
     Scratch scratch_;
 };
 
@@ -263,7 +292,7 @@ class ChunkCells {
     void forget();
     void bound(u32 step, const u64* need);
     void bound_input(u32 input, const u64* missing, const u64* kept, Bounds* out);
-    void corners_of(const u64* cells, u64* corners) const;
+    void corners_of(u32 input, const u64* cells, u64* corners) const;
     const Layer& layer(u32 which);
     // What structures add to a cell, from its first block on, by y << 8 | z << 4 | x. Null: nothing.
     const float* added_to(i32 column, i32 cell) const {

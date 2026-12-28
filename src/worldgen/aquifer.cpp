@@ -87,13 +87,13 @@ Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume
     lava_top_ = sea_is_lava_ ? std::max(lava_below_, sea_level_) : lava_below_;
     if (!world.preset().aquifers) {
         // Aquifer.createDisabled: every open place is above what a cell would be asked for.
-        skip_above_y_ = std::numeric_limits<i32>::min();
+        skip_above_y_ = vanilla_skips_above_ = std::numeric_limits<i32>::min();
         return;
     }
     // Above the highest surface - over the columns of the cells around the volume - there is nothing but what the sea is: no
     // cell is asked there.
     const i32 max_surface = max_surface_level(around(volume));
-    skip_above_y_ = java_sub(java_add(java_mul(grid_y(java_add(max_surface, 8 + 12)) + 1, 12), 11), 1);
+    skip_above_y_ = vanilla_skips_above_ = java_sub(java_add(java_mul(grid_y(java_add(max_surface, 8 + 12)) + 1, 12), 11), 1);
     if (UNLIKELY(plain_)) return;
     // That is some twenty blocks over it, by vanilla's reckoning. But no cell there holds water higher than the sea or the
     // surface over it, nor lava higher than the lowest of it stands under any sea (compute_fluid: a level is global_fluid's, or

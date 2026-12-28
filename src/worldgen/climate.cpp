@@ -524,35 +524,41 @@ u16 place_biome(Sampler& sampler, const wg::Preset& preset, i32 qx, i32 qy, i32 
 }
 
 // The climate of columns of cells, a column by itself: the six functions of a multi-noise preset
-// (MultiNoiseBiomeSource.createResolverForChunk). Five of them do not depend on the height, by what they are made of
+// (MultiNoiseBiomeSource.createResolverForChunk). Five of them do not depend on the height as a rule, by what they are made of
 // (Bounds::level), and are asked for once a column.
 struct ColumnsClimate {
     i32 height;
-    float* place[5];  // by column: temperature, vegetation, continents, erosion, ridges
-    float* depth;     // by cell: column * height + y
-    bool flat = true;
+    float* place[5];       // temperature, vegetation, continents, erosion, ridges: by column, or by cell as the depth
+    bool once[5];          // ...which of them are by column
+    float* depth;          // by cell: column * height + y
+    bool flat = true;      // (all five are by column)
     bool measures = true;  // (ClimateIndex::measures, of all of them)
 
     // `v`: cells four blocks apart; column x + z * v.size_x.
     ColumnsClimate(Sampler& sampler, const wg::Preset& preset, const Volume& v) : height(v.size_y) {
         const u16 functions[5] = {preset.temperature, preset.vegetation, preset.continents, preset.erosion, preset.ridges};
         const Bounds& bounds = sampler.noises().bounds();
-        for (const u16 node : functions) flat = flat && bounds.level(node);
         constexpr float kFar = static_cast<float>(ClimateIndex::kFar) / 10000.0f;
         for (const u16 node : {functions[0], functions[1], functions[2], functions[3], functions[4], preset.depth})
             measures = measures && bounds[node].least >= -kFar && bounds[node].most <= kFar;
         Scratch& scratch = sampler.scratch();
         const Volume layer{v.size_x, 1, v.size_z, v.min_x, 0, v.min_z, v.step_x, v.step_y, v.step_z};
         for (u32 i = 0; i < 5; ++i) {
-            place[i] = scratch.take(flat ? layer.size() : v.size());
-            sampler.volume(functions[i], place[i], flat ? layer : v);
+            // (One that hangs on what was asked before is asked for all heights, as vanilla asks: what holds a slice makes a
+            // layer of that itself.)
+            const u16 node = functions[i];
+            once[i] = bounds.level(node) && (bounds.steady(node) || wg::kNodes[node].op == wg::Op::kSliceY);
+            flat = flat && once[i];
+            place[i] = scratch.take(once[i] ? layer.size() : v.size());
+            sampler.volume(node, place[i], once[i] ? layer : v);
         }
         depth = scratch.take(v.size());
         sampler.volume(preset.depth, depth, v);
     }
     ClimateTarget target(u32 column, i32 y) const {
-        const u32 cell = column * static_cast<u32>(height) + static_cast<u32>(y), at = flat ? column : cell;
-        return climate_target(place[0][at], place[1][at], place[2][at], place[3][at], depth[cell], place[4][at]);
+        const u32 cell = column * static_cast<u32>(height) + static_cast<u32>(y);
+        const auto of = [&](u32 i) { return place[i][once[i] ? column : cell]; };
+        return climate_target(of(0), of(1), of(2), of(3), depth[cell], of(4));
     }
 };
 

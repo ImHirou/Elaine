@@ -109,6 +109,8 @@ class Aquifer {
     static i32 cell_floor(i32 y);
     // Over this height an open place holds open_above() and nothing flows, whatever its density is.
     i32 skips_above() const { return skip_above_y_; }
+    // ...the height that vanilla has for that, which may be some blocks higher.
+    i32 vanilla_skips_above() const { return vanilla_skips_above_; }
     u16 open_above(i32 y) const { return global_fluid(y).at(y); }
 
   private:
@@ -145,7 +147,7 @@ class Aquifer {
     bool sea_is_water_, sea_is_lava_;
     bool plain_;  // the world's functions are to be asked as vanilla asks them
     bool should_schedule_ = false;
-    i32 skip_above_y_ = 0;
+    i32 skip_above_y_ = 0, vanilla_skips_above_ = 0;
 };
 
 }  // namespace worldgen

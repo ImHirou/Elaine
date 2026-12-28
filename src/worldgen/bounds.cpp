@@ -192,6 +192,7 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
         case Op::kLerpConstFirst: return mixed(a, f0, b);
         case Op::kLerpConstSecond: return mixed(a, b, f0);
         case Op::kInterpolated: {
+            if (a.least == a.most && a.plain()) return a;  // (between a number and itself there is no other)
             // (Up a cell a step is added a block, and rounds each time, the same way for as long as it likes: a cell as high as
             // the world has thousands of them. And what lies between two corners may run over where neither does.)
             Bound its = with_room(a);
