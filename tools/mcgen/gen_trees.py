@@ -52,6 +52,7 @@ PROPS = [
     ("kLit", "lit", ["true", "false"]),
     ("kSignalFire", "signal_fire", ["true", "false"]),
     ("kInWall", "in_wall", ["true", "false"]),
+    ("kAttached", "attached", ["true", "false"]),
     ("kWireNorth", "north", ["up", "side", "none"]),
     ("kWireEast", "east", ["up", "side", "none"]),
     ("kWireSouth", "south", ["up", "side", "none"]),

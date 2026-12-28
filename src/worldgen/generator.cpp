@@ -96,10 +96,9 @@ Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Be
     t.begin(world, cx, cz);
     if (UNLIKELY(world.height() <= 0)) return t;  // ("if (noiseSettings.height() <= 0) return completedFuture(chunk)")
     NoiseChunk chunk(world, w.terrain_sampler, cx, cz, beard, &w.area);
-    fill_from_noise(chunk, t);
-    build_surface(world, chunk, w.grid, t);
-    CarverBiomes carver_biomes{w.uncached, world.generation(), kNoLeaf, world.one_climate() ? &w.grid : nullptr};
-    carve(world, chunk, w.carvers, carver_biomes, w.mask, t);
+    w.mask.begin(world);
+    w.carvers.mark(cx, cz, w.mask);
+    build_terrain(world, chunk, w.grid, &w.mask, t);
     return t;
 }
 
@@ -144,7 +143,7 @@ std::unique_ptr<const NoiseGenerator::Plain> NoiseGenerator::make_plain(const No
                 if (counts >> type & 1) out->height[type] = static_cast<i16>(y + 1);
         }
     }
-    out->ground = {out->column, world.sea_level(), layers ? world.level_min_y() : 0};
+    out->ground = {out->column, world.sea_level()};
     return out;
 }
 
@@ -173,7 +172,7 @@ u16 every_state_at(i32 x, i32 z) {
     static const i32 kLong = static_cast<i32>(std::ceil(static_cast<float>(kAll) / static_cast<float>(kWide)));
     if (x <= 0 || z <= 0 || x % 2 == 0 || z % 2 == 0) return world::kAir;
     x /= 2, z /= 2;
-    if (x > kWide || z > kLong) return world::kAir;
+    if (x >= kWide || z >= kLong) return world::kAir;
     const i32 index = x * kWide + z;
     return index < kAll ? static_cast<u16>(index) : u16{world::kAir};
 }

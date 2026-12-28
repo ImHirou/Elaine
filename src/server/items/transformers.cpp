@@ -23,6 +23,7 @@
 // wears by, it wears by (ItemStack.hurtAndBreak: Game::hurt_and_break, wear_stack) - but in the hand of a creative player.
 #include "item/codec.hpp"
 #include "item/tool.hpp"
+#include "server/commands/run.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/items/loot_level.hpp"
@@ -37,6 +38,13 @@ namespace server {
 using namespace proto;
 using world::BlockState;
 namespace block_kind = proto::gen::block_kind;
+
+// (Of a chunk that is in the world the maps that generation goes by are primed from its blocks: they say what the others say.)
+i32 Game::Here::surface(u32 heightmap, i32 x, i32 z) {
+    static constexpr u8 kAsACommandHasThem[] = {0, 0, 1, 1, 2, 3};
+    const world::Chunk* const c = g.world_.find(x >> 4, z >> 4);
+    return c && pay() ? Run::height(g, *c, kAsACommandHasThem[heightmap], x, z) : min_y;
+}
 
 namespace {
 
