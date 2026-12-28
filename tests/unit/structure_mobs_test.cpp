@@ -459,7 +459,7 @@ TEST(StructureMobs, WhoWasPutThereBeforeIsFinalizedAsTheChunkIsRead) {
     const u8 hut = static_cast<u8>(find_structure("swamp_hut")), outpost = static_cast<u8>(find_structure("pillager_outpost"));
     i32 swamp = 0;
     for (;; swamp += 64) {  // (there is one somewhere along a line of a world without end)
-        const QuartCell cell = zoom_cell(noise.zoom_seed(), swamp, 64, 0);
+        const QuartCell cell = zoom_cell_of_chunk(noise.zoom_seed(), swamp, 64, 0);
         if (climate.biome(cell.x, cell.y, cell.z) == reg::worldgen_biome::kSwamp) break;
     }
     const auto cat_at = [&](i32 x, i32 y) {

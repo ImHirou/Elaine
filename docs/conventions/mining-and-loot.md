@@ -1,8 +1,8 @@
 # Mining and loot
 
 `server/blocks/mining.cpp` is `ServerPlayerGameMode`, and it is right when a client that counts by itself
-agrees: keep vanilla's fields, its order and its float expressions (`server/blocks/mining.hpp`), its oddities too (the delayed
-destroy counts with the tick a block began at). How fast and with what is asked of `item/tool.*` - a block's destroy
+agrees: keep vanilla's fields, its order and its float expressions (`server/blocks/mining.hpp`). A block that its client said
+was done too early is counted on by itself (`delayed_start`) for the ticks since it was begun, and breaks when they are enough. How fast and with what is asked of `item/tool.*` - a block's destroy
 time, the stack's TOOL rules - never of a list of blocks or items in code; what a block gives is `Game::block_drops` and
 nothing else: the jar's table, compiled by `gen_mining.LootCompiler` (a condition, a function or an entry it has no word
 for stops the generator - give it a row and a case in `server/items/loot.cpp`, written from its class, with a table of the jar

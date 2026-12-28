@@ -418,7 +418,7 @@ double seconds_of(const worldgen::NoiseWorld& of) {
     const auto terrain = std::make_unique<worldgen::Terrain>();
     terrain->begin(of, 3, 4);
     worldgen::NoiseChunk chunk(of, sampler, 3, 4);
-    fill_from_noise(chunk, *terrain);
+    terrain_steps::noise_alone(of, chunk, *terrain, of.default_block());
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
 }
 
@@ -521,10 +521,8 @@ TEST_F(GenerationEdges, AWorldMayBeAsHighAsAny) {
         terrain->begin(as_vanilla, cx, 5);
         fill_biome_grid(climate, as_vanilla.generation(), cx, 5, kLowest, kSections, *grid, nullptr);
         NoiseChunk chunk(as_vanilla, sampler, cx, 5);
-        fill_from_noise(chunk, *terrain);
-        build_surface(as_vanilla, chunk, *grid, *terrain);
-        CarverBiomes biomes{uncached, as_vanilla.generation()};
-        carve(as_vanilla, chunk, biomes, *mask, *terrain);
+        mark_carved(as_vanilla, uncached, cx, 5, *mask);
+        build_terrain(as_vanilla, chunk, *grid, mask.get(), *terrain);
         const ZoomedBiomes biome_of(*grid, as_vanilla.zoom_seed());
         u32 stone = 0, filled = 0;
         for (u32 si = 0; si < kSections; ++si) {

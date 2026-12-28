@@ -71,7 +71,7 @@ class Generators {
     };
     struct Settings {
         i32 min_y = 0, height = 0, sea_level = 0;
-        u16 default_block = 0, default_fluid = 0;
+        u16 default_fluid = 0;
         bool legacy_random = false, mob_generation = true, aquifers = false;
         u32 router[8] = {};   // in the order of NoiseRouter
         u32 aquifer[6] = {};  // in that of proto::gen::worldgen::Aquifers

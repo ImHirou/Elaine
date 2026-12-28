@@ -434,6 +434,7 @@ FeatureRows::Predicate FeatureRows::made_of(Record& in, const BlockPredicate& p)
             out.row.op = Op::kHeightRange, out.row.a = static_cast<u32>(p.low.at), out.row.b = static_cast<u32>(p.high.at);
             out.row.to[0] = static_cast<i8>(p.low.from), out.row.to[1] = static_cast<i8>(p.high.from);
             break;
+        case P::kBelowHeightmap: out.row.op = Op::kBelowHeightmap, out.row.a = p.direction; break;
         case P::kWouldSurvive: out.row.op = Op::kWouldSurvive, out.row.a = t_->by_rule, out.row.b = p.state; break;
         case P::kUnobstructed: out.row.op = Op::kUnobstructed; break;
         case P::kMatchingBiomes: {
@@ -876,9 +877,6 @@ bool FeatureRows::placed_row(Record& in, ft::Placed& out) {
 
 bool FeatureRows::modifier(Record& in, ft::Modifier& out) {
     using Op = ft::ModifierOp;
-    // Heightmap.Types, as world::heightmap has them
-    static constexpr std::string_view kHeightmaps[] = {"WORLD_SURFACE_WG", "WORLD_SURFACE",   "OCEAN_FLOOR_WG",
-                                                       "OCEAN_FLOOR",      "MOTION_BLOCKING", "MOTION_BLOCKING_NO_LEAVES"};
     struct Kind {
         std::string_view name;
         Op op;
@@ -915,7 +913,7 @@ bool FeatureRows::modifier(Record& in, ft::Modifier& out) {
         case Op::kCount: out.a = ints(in, "count", 0, 4096); break;
         case Op::kCountOnEveryLayer: out.a = ints(in, "count", 0, 256); break;
         case Op::kHeightRange: out.a = heights(in, "height"); break;
-        case Op::kHeightmap: out.a = static_cast<i32>(in.one_of("heightmap", kHeightmaps)); break;
+        case Op::kHeightmap: out.a = static_cast<i32>(in.one_of("heightmap", kHeightmapNames)); break;
         case Op::kRarityFilter: out.a = in.whole("chance", 1); break;
         case Op::kRandomChance: out.f = in.number("chance", 0.0f, 1.0f); break;
         case Op::kBlockPredicateFilter: out.a = predicate(in, "predicate"); break;
@@ -932,7 +930,7 @@ bool FeatureRows::modifier(Record& in, ft::Modifier& out) {
         }
         case Op::kSurfaceWaterDepthFilter: out.a = in.whole("max_water_depth"); break;
         case Op::kSurfaceRelativeThresholdFilter:
-            out.a = static_cast<i32>(in.one_of("heightmap", kHeightmaps));
+            out.a = static_cast<i32>(in.one_of("heightmap", kHeightmapNames));
             out.b = in.whole_or("min_inclusive", INT32_MIN), out.c = in.whole_or("max_inclusive", INT32_MAX);
             break;
         case Op::kNoiseThresholdCount: {

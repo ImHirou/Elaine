@@ -18,6 +18,7 @@
 #include "block_entity_tags.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt_bytes.hpp"
+#include "older_bytes.hpp"
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 #include "server/save/import.hpp"
@@ -549,7 +550,7 @@ TEST(ChunkBytes, TheCellsOfAnOlderVersionBecomeBlocks) {
     for (i32 y = 0; y < 24 * 16; ++y)
         for (i32 z = 0; z < 16; ++z)
             for (i32 x = 0; x < 16; ++x) {
-                const worldgen::QuartCell q = worldgen::zoom_cell(gen.seed_of_zoom, 48 + x, y - 64, z - 32);
+                const worldgen::QuartCell q = worldgen::zoom_cell_of_chunk(gen.seed_of_zoom, 48 + x, y - 64, z - 32);
                 const u16 want = cell_at(q.x - 12, q.y + 16);
                 ASSERT_EQ(c.biome_at(static_cast<u32>(y) >> 4, static_cast<u32>((y & 15) << 8 | z << 4 | x)), want)
                     << x << ", " << y << ", " << z;
@@ -997,8 +998,7 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
         base::ByteBuf bytes;
         encode_chunk(made.chunk, {}, bytes);
         made.chunk.keep = {};
-        std::vector<u8> old(bytes.data, bytes.data + bytes.len - 4);
-        old[0] = 4;
+        const std::vector<u8> old = older_bytes::chunk_of_version(4, {bytes.data, bytes.len - 4});
         ASSERT_TRUE(load_chunk(old, 2, 3, kOverworld, gen, out, err)) << err;
     };
     // (2: looked through for what an import has that is made here, below.)
@@ -1162,8 +1162,7 @@ TEST(ChunkBytes, AnOldChunksEntitiesAreTheGeneratorsToFinalize) {
     base::ByteBuf bytes;
     encode_chunk(made.chunk, {}, bytes);
     made.chunk.keep = {};
-    std::vector<u8> old(bytes.data, bytes.data + bytes.len - 4);
-    old[0] = 4;
+    const std::vector<u8> old = older_bytes::chunk_of_version(4, {bytes.data, bytes.len - 4});
     ASSERT_TRUE(load_chunk(old, -2, 5, kOverworld, gen, back, err)) << err;
     EXPECT_EQ(gen.asked, 1u);
     EXPECT_EQ(gen.x, -2);

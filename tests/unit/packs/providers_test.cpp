@@ -55,6 +55,7 @@ struct Around final : StateLevel {
     std::map<std::tuple<i32, i32, i32>, BlockState> blocks;
     bool grows = true, free = true;
     u32 biome_here = 3;
+    i32 surfaces[6] = {};
     Around() { min_y = gen_min_y = -64, height = gen_height = 384, sea_level = 63, left = 1 << 20; }
     BlockState state(BlockPos p) override {
         const auto at = blocks.find({p.x, p.y, p.z});
@@ -63,6 +64,7 @@ struct Around final : StateLevel {
     bool survives(BlockState, BlockPos) override { return grows; }
     bool sturdy(BlockPos p, u32 dir) override { return world::face_sturdy(state(p), dir); }
     u32 biome(BlockPos) override { return biome_here; }
+    i32 surface(u32 heightmap, i32, i32) override { return surfaces[heightmap]; }
     bool unobstructed(BlockPos) override { return free; }
 };
 
@@ -451,7 +453,7 @@ TEST_F(Provided, ATransformerOfAPack) {
     for (u32 i = 0; i < 8; ++i) EXPECT_NE(why("x:w" + std::to_string(i)), "") << i;
     EXPECT_EQ(wrong.size(), 9u);
     const BlockTransform& plain = transform_of("x:plain");
-    EXPECT_EQ(plain.sound.number, u32{proto::gen::sound::kIntentionallyEmpty});
+    EXPECT_TRUE(plain.sound.number == Numbers::kNone && plain.sound.name.empty());  // ("sound" is optional: nothing is heard)
     EXPECT_TRUE(plain.consume && plain.from_neighbors && !plain.copper_chest && !plain.at_face && plain.loot.empty());
     EXPECT_EQ(plain.item_damage, 0);
     Around place;
