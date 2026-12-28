@@ -60,7 +60,7 @@ struct Work {
     Beard beard;            // ...as a density
     BiomeGrid grid;
     CarvingMask mask;
-    u16 biome[Terrain::kMaxSections * 64];
+    std::vector<u16> biome;  // of the chunk's cells
 
     explicit Work(const NoiseWorld& w)
         : world(w.number()),
@@ -69,7 +69,8 @@ struct Work {
           uncached(w.noises(), false),
           starts(w.noises()),
           column(w.noises()),
-          rings(w.noises()) {}
+          rings(w.noises()),
+          biome(usize{w.level_sections()} * 64) {}
 };
 
 Work& work_for(const NoiseWorld& world) {
@@ -89,7 +90,7 @@ void begin_area(Work& w, const NoiseWorld& world, i32 cx, i32 cz, i32 chunks) {
 // A chunk as the `biomes` and `terrain` statuses leave it: its cells' biomes in w.biome, and the
 // terrain.
 Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Beard* beard) {
-    w.columns.grid(w.biomes, cx, cz, w.grid, w.biome);
+    w.columns.grid(w.biomes, cx, cz, w.grid, w.biome.data());
     Terrain& t = w.terrain;
     t.begin(world, cx, cz);
     if (UNLIKELY(world.height() <= 0)) return t;  // ("if (noiseSettings.height() <= 0) return completedFuture(chunk)")
@@ -509,7 +510,7 @@ void base_of(Work& w, const NoiseWorld& world, bool structures, i32 cx, i32 cz, 
     out.version = 0;
     out.decorated = false;
     for (u32 si = 0; si < sections; ++si) out.sections[si].assign(out.alloc, &t.blocks[si * 4096]);
-    std::copy_n(w.biome, sections * 64, out.cells);
+    std::copy_n(w.biome.data(), sections * 64, out.cells);
     out.biomes_present.clear(std::size(wg::kBiomeTemperature));
     u64* const present = out.biomes_present.words();
     for (u32 i = 0; i < sections * 64; ++i) present[w.biome[i] >> 6] |= u64{1} << (w.biome[i] & 63);
