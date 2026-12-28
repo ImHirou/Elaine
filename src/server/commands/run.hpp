@@ -210,6 +210,8 @@ struct Game::Run {
         Run& run_;
         std::vector<Begun>* const before_;
     };
+    // ServerLevel.getHeight, of a column whose chunk is here (Game::Here::surface asks it too). `kind`: of cmd::kHeightmaps.
+    static i32 height(const Game& g, const world::Chunk& c, u32 kind, i32 x, i32 z);
 
   private:
     void go();
@@ -314,7 +316,6 @@ struct Game::Run {
                           i32& count);
     static bool count_slots(Game& g, const KeptLine::Part& part, SlotHolder& of, const cmd::Source& s, text::Text* why,
                             i32& count);
-    static i32 height(const Game& g, const world::Chunk& c, u32 kind, i32 x, i32 z);
 
     // ---- functions (server/commands/functions.cpp)
     struct ArgumentsThere {
