@@ -291,7 +291,7 @@ final class WorldgenMath {
 
     /**
      * Math.pow and Math.log, as a large dripstone uses them (SpeleothemUtils.getSpeleothemHeight, of which
-     * LargeDripstone.getHeightAtRadius takes the whole number): heights by the hundred thousand - a radius, a
+     * LargeSpeleothem.getHeightAtRadius takes the whole number): heights by the hundred thousand - a radius, a
      * bluntness and a scale as the feature draws them, the middle of the dripstone or a block of its row - folded
      * into one number; and a few thousand of the arguments with what the JVM answers for each, for src/worldgen's
      * own logarithm and power to be held against.
