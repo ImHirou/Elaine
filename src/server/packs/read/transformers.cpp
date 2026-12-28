@@ -29,7 +29,6 @@ bool read_transform(const Reading& r, Record::Both at, std::string& why, BlockTr
     static constexpr std::string_view kFaces[] = {"down", "up", "north", "south", "west", "east"};
     Record in(r, at.json, at.tag, why, said);
     read_state_provider(r, in, "block_state_provider", why, out.provider);
-    out.sound.number = proto::gen::sound::kIntentionallyEmpty;
     if (in.has("sound")) out.sound = in.sound("sound");
     out.level_event = kLevelEvents[in.one_of_or("particle", kParticles, 0)];
     if (in.has("disallowed_faces"))

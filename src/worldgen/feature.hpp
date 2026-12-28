@@ -222,7 +222,7 @@ class Decorator {
     bool place_root_system(const ft::RootSystem& roots, FeatureRandom& random, Pos origin);
     bool place_speleothem(const ft::Speleothem& speleothem, FeatureRandom& random, Pos origin);
     bool place_speleothem_cluster(const ft::SpeleothemCluster& cluster, FeatureRandom& random, Pos origin);
-    bool place_large_dripstone(const ft::LargeDripstone& dripstone, FeatureRandom& random, Pos origin);
+    bool place_large_speleothem(const ft::LargeSpeleothem& speleothem, FeatureRandom& random, Pos origin);
     bool place_geode(const ft::Geode& geode, FeatureRandom& random, Pos origin);
     bool place_multiface_growth(const ft::Multiface& growth, FeatureRandom& random, Pos origin);
     bool place_sculk_patch(const ft::SculkPatch& patch, FeatureRandom& random, Pos origin);
@@ -266,7 +266,7 @@ class Decorator {
     std::vector<Trace>* trace_ = nullptr;
 };
 
-// LargeDripstone.getHeightAtRadius (cave.cpp): (int) SpeleothemUtils.getSpeleothemHeight.
+// LargeSpeleothem.getHeightAtRadius (cave.cpp): (int) SpeleothemUtils.getSpeleothemHeight.
 i32 speleothem_height(double xz_from_center, double radius, double scale, double bluntness);
 
 // MossyCarpetBlock.placeAt (cave.cpp): a carpet of pale moss, with what it sends up the walls beside it.

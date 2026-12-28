@@ -2,8 +2,10 @@
 // A chunk as bytes: what a region file holds for it (deflated there, world/region.hpp), and the
 // chunk outside the world that a worker makes of those bytes.
 //
-//   u8  version (5; a chunk of version 4 is one without the last part, of version 3 without the
-//       last two, of version 2 without the last three, of version 1 without the last four)
+//   u8  version (6; a chunk of version 5 does not say its data version, for it is of older::kUnsaid; one of version 4 is one
+//   without
+//       the last part besides, of version 3 without the last two, of version 2 without the last three, of version 1 without the
+//       last four)
 //   u8  flags     1 lit: its light is final, lighting it again is not needed
 //                 2 modified: something changed it since the generator made it
 //                 4 terrain: sections and light follow. Without: nothing was stored of its blocks
@@ -15,6 +17,8 @@
 //                   an advancement asks for among them (nothing, of one that knows no structures). With 16 and without this:
 //                   written before those were kept, or by a build from before; the generator is asked once more
 //                 128 placed: the byte behind the count of sections says where the lowest of them is
+//   u16 the data version that wrote it: whose its numbers are, those of its parts by the game apart, which say it themselves
+//       (server/save/persist.cpp)
 //   i32 x, z
 //   u8  sections
 //   u8  light sections, two more than that - or, where the flag says so, i8: the section's y of the lowest. Without the flag a
@@ -40,9 +44,9 @@
 //                     flag, or without the one that says they are all there, the generator that made it is asked
 //                     (ChunkGenerator::find_structure_boxes)
 //   i64               where the flag says so: Chunk::inhabited
-// Little-endian. State and biome ids are this version's: a world names the data version it was
-// saved by, and another version has to convert it. Biomes and structures that data packs brought
-// have the numbers the world has given them (proto/registries.hpp), which are for good.
+// Little-endian. The numbers of states, biomes, structures and of what is scheduled are those of the data version it says, and
+// become this one's as they are read (world/older.hpp); the chunk is not written for that. Biomes and structures that data packs
+// brought have the numbers the world has given them (proto/registries.hpp), which are for good.
 //
 // Heightmaps, sky light sources, the non-air counts and palette reference counts are not stored:
 // they follow from the blocks, and the worker that reads a chunk works them out.

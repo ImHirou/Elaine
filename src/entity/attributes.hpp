@@ -37,6 +37,10 @@
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 
+namespace world::older {
+class Numbers;  // world/older.hpp
+}
+
 namespace entity {
 
 class Store;
@@ -187,6 +191,9 @@ class Attributes {
     void save(u32 slot, base::ByteBuf& out) const;
     bool load(u32 slot, proto::Reader& r);
     static bool readable(std::span<const u8> bytes);  // are these such bytes, whole and nothing more?
+    // Such bytes of an older version's file, with the attributes numbered as they are now: appended to `out`. False, and nothing
+    // appended: they are what they were - or no such bytes, which whoever reads them finds.
+    static bool now(std::span<const u8> bytes, const world::older::Numbers& old, base::ByteBuf& out);
 
     const Instance* instance(u32 slot, u32 a) const;  // null: its supplier's (or the bonus alone)
 

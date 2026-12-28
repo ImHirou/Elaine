@@ -227,7 +227,7 @@ void Behaviors::ram_hit(T& t, const Row& row, const RamState& s, u32 target) {
     const float factor = ai::clamp_f(t.mind.steer.speed * 1.65f, 0.2f, 3.0f) + 0.25f * static_cast<float>(faster - slower);
     if ((target = g.ents_.resolve(victim)) != kNone) {
         source.type = dmg::kMobAttack;
-        const bool shield = g.apply_item_blocking(target, source, damage) > 0.0f;
+        const bool shield = g.apply_item_blocking(target, source, damage).has_value();
         const float force = is_baby(g, t.row) ? row.f[1] : row.f[2];  // getKnockbackForce
         g.knockback(target, static_cast<double>((shield ? 0.5f : 1.0f) * factor) * static_cast<double>(force), s.direction[0],
                     s.direction[1], {&source, damage});

@@ -1151,7 +1151,9 @@ Game::Found Game::place_traveller(Traveller& t) {
     // it.)
     const bool rides = t.arrival.rides, behind_it = rides || t.arrival.beside;
     Placed at;
-    Found found = find_place(t.arrival, coming(t.arrival, !behind_it, behind_it ? nullptr : &c.player.respawn), false, at);
+    Coming who = coming(t.arrival, !behind_it, behind_it ? nullptr : &c.player.respawn);
+    who.spectator = !behind_it && c.player.spectator();
+    Found found = find_place(t.arrival, who, false, at);
     if (found == Found::kWaits) return found;
     if (found == Found::kBounces) {  // (it has a place where it left: back it goes)
         at = {};
@@ -1685,14 +1687,15 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
 // everybody else on it: its slot, and whom of them the player sat on. kNone: it is not made. `at`, `ahead`: read_group's.
 u32 Game::make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 ahead, Uuid& attach) {
     Reader r(kept.data(), kept.size());
-    const u8 version = r.u8v();
+    record::Of of;
+    const bool known = record::read_of(r, record::kEntitiesVersion, of);
     attach = r.uuid();
-    if (!r.ok || version < 1 || version > record::kEntitiesVersion) {
+    if (!r.ok || !known) {
         LOG_ERROR("what %s rode is of a version this server does not read", players_[pi].name.c_str());
         return kNone;
     }
     u32 slot = kNone;
-    if (!read_group(r, version, at, slot, ahead)) LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
+    if (!read_group(r, of, at, slot, ahead)) LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
     return slot;
 }
 
@@ -2125,7 +2128,8 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
         d.vehicle = leaves->vehicle;  // (it leaves the server in the loop that was to send it to another dimension, with this)
     if (const u32 root = ents_.riding.root(ents_.slot[pi]); pearls && UNLIKELY(on != kNone) && only_player_on(root) == pi) {
         player_scratch_.clear();
-        player_scratch_.commit(put_uuid(put_u8(player_scratch_.reserve(17), record::kEntitiesVersion), ents_.uuid[on]));
+        u8* const head = player_scratch_.reserve(record::kOfBytes + 16);
+        player_scratch_.commit(put_uuid(record::put_of(head, record::kEntitiesVersion), ents_.uuid[on]));
         write_group(root, player_scratch_);
         d.vehicle.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
     }

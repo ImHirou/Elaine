@@ -1991,13 +1991,8 @@ struct Game::Commands {
         const i32 count = in.integer("count", 1);
         // ItemInput.createItemStack(1): the item with the components that were spelled out.
         const ItemStack& prototype = in.value("item")->item.stack;
-        // ItemStack.validateStrict (validateComponents).
-        if (prototype.damageable_and_stackable())
-            return in.fail(tr("arguments.item.malformed").arg("Item cannot be both damageable and stackable"));
-        if (u32 held, most; !item::contained_sizes_fit(prototype, held, most))
-            return in.fail(tr("arguments.item.malformed")
-                               .arg("Item stack with count of " + std::to_string(held) +
-                                    " was larger than maximum: " + std::to_string(most)));
+        if (std::string why; !prototype.empty() && !item::valid_stack(prototype, &why))
+            return in.fail(tr("arguments.item.malformed").arg(why));
         // An empty stack (air) reports the default size, as ItemStack.getMaxStackSize does.
         const i32 max_stack = prototype.empty() ? 64 : static_cast<i32>(prototype.max_stack());
         if (count > max_stack * kGiveMaxStacks)
@@ -2863,12 +2858,8 @@ struct Game::Commands {
         const i32 most = prototype.empty() ? 64 : static_cast<i32>(prototype.max_stack());
         if (count > most)
             return in.fail(tr("arguments.item.overstacked").arg(world::item_name(in.value("item")->item.item)).arg(most));
-        if (prototype.damageable_and_stackable())
-            return in.fail(tr("arguments.item.malformed").arg("Item cannot be both damageable and stackable"));
-        if (u32 held, max; !item::contained_sizes_fit(prototype, held, max))
-            return in.fail(tr("arguments.item.malformed")
-                               .arg("Item stack with count of " + std::to_string(held) +
-                                    " was larger than maximum: " + std::to_string(max)));
+        if (std::string why; !prototype.empty() && !item::valid_stack(prototype, &why))
+            return in.fail(tr("arguments.item.malformed").arg(why));
         out = prototype.with_count(static_cast<u32>(count));
         return true;
     }

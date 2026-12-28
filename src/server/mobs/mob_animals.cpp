@@ -937,6 +937,10 @@ Game::Used Game::mob_interact_shared(u32 pi, u32 row, u32 hand) {
         hurt_and_break(pi, hand, 1);
         return Used::kSuccessServer;
     }
+    // ...and what dyes its wool, while it has that (server/mobs/interact.cpp)
+    if ((mob.classes & mobs::kClassSheep) && !(ents_.cold(row) && (ents_.cold(row)->wool & kWoolSheared)) &&
+        item::tag_holds("minecraft:item", "minecraft:sheep_wool_dyes", item))
+        return dye_sheep(pi, row, hand);
     if (mob.classes & mobs::kClassMushroomCow) {
         // ---- MushroomCow.mobInteract: a bowl is filled with its stew, shears make a cow of it
         if (item == it::kBowl && !baby) {
