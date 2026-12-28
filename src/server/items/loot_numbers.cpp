@@ -441,13 +441,13 @@ bool int_unsafe(const LootNumber& n, LootContext& ctx, i32& out, std::string* wh
         case N::kFloorDiv: {
             if (!term(0, a) || !term(1, b)) return false;
             if (b == 0) return wrong(why, kByNought);
-            const bool out_of_int = a == INT32_MIN && b == -1;  // (of which Java's own division is what it began with)
+            const bool out_of_int = a == INT32_MIN && b == -1;  // (Math.divideExact, floorDivExact: it throws)
             const i32 left = out_of_int ? 0 : a % b;
             if (n.kind == N::kMod) return out = left, true;
             if (n.kind == N::kFloorMod) return out = left != 0 && (left ^ b) < 0 ? left + b : left, true;
-            const i32 q = out_of_int ? INT32_MIN : a / b;
+            if (out_of_int) return wrong(why, kOverflow);
+            const i32 q = a / b;
             if (n.kind == N::kDiv) return out = q, true;
-            if (out_of_int) return wrong(why, kOverflow);  // floorDivExact
             out = left != 0 && (a ^ b) < 0 ? q - 1 : q;
             return true;
         }
