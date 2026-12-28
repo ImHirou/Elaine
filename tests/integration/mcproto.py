@@ -195,6 +195,8 @@ EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effec
 VILLAGER_TYPE = _constants("static_ids.hpp", "villager_type")   # minecraft:villager_type ids: VILLAGER_TYPE["kDesert"]
 VILLAGER_PROFESSION = _constants("static_ids.hpp", "villager_profession")   # ...and minecraft:villager_profession's: ["kNitwit"]
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
+SUGGESTION = _constants("command_data.hpp", "suggestion")   # minecraft:command_suggestion_type: SUGGESTION["kAskServer"]
+CONTEXT_KEY_SETS = load_names("command_data.hpp", "kContextKeySets")    # what a loot table, a predicate, a provider is checked in, by its number
 ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
 STEP = _constants("steps.hpp", "sound")                 # what a step or a stroke in water sounds like: STEP["kEntityCowStep"], STEP["kBlockGrassStep"]
@@ -1060,6 +1062,8 @@ class Client:
         # (hurt_animation); the message of its death screen while it is dead (player_combat_kill),
         # and how often its level was made anew (respawn: what the packet said, each time).
         self.own_velocity = None    # set_entity_motion about the player itself: what a hit made of its velocity
+        self.pushes: list[tuple] = []           # add_entity_motion: (whom - itself, or what it steers -, by what), in order
+        self._thrown = None         # ...the last about itself, until the explosion behind it comes
         self.health = self.food = self.saturation = None
         self.health_log: list[tuple] = []      # every set_health: (health, food, saturation)
         # The boss bars on its screen, in the order they came (BossHealthOverlay.events): by UUID {name, progress, color,
@@ -1424,8 +1428,8 @@ class Client:
             # CommonPlayerSpawnInfo, then what is kept. The client makes a new level and a new
             # player: it holds no chunk and no entity any more, and none of its own data unless
             # the packet says so (KEEP_ENTITY_DATA 2, KEEP_ATTRIBUTE_MODIFIERS 1).
-            info = {"dimension_type": r.varint(), "dimension": r.str(), "seed": r.i64(), "game_mode": r.varint(),
-                    "previous_game_mode": r.varint() - 1, "debug": r.bool(), "flat": r.bool()}
+            info = {"dimension_type": r.varint(), "dimension": r.str(), "game_mode": r.varint(),
+                    "previous_game_mode": r.varint() - 1, "flat": r.bool()}
             info["died_at"] = (r.str(), unpack_block_pos(r.u64())) if r.bool() else None
             info["portal_cooldown"], info["sea_level"], info["kept"] = r.varint(), r.varint(), r.u8()
             # A level of another dimension is ticked by another game, which counts for itself: its game time is
@@ -2101,9 +2105,11 @@ class Client:
         cfg["known_packs"] = [(r.str(), r.str(), r.str()) for _ in range(r.varint())]
         r.done()
 
+        # (ClientHandshakePacketListenerImpl.handleLoginFinished: what it is, which mods it has - none -, how it is set up.)
+        self.send("custom_payload", mc_str("minecraft:brand") + mc_str("vanilla"))
+        self.send("custom_payload", mc_str("minecraft:mod_list") + varint(0))
         self.send("client_information", mc_str("en_us") + struct.pack(">b", view_distance) + varint(chat) + b"\x01" +
                   b"\x7f" + varint(1) + b"\x00\x01" + varint(0))
-        self.send("custom_payload", mc_str("minecraft:brand") + mc_str("vanilla"))
         packs = cfg["known_packs"] if known_packs is None else known_packs
         self.send("select_known_packs", varint(len(packs)) + b"".join(mc_str(a) + mc_str(b) + mc_str(c) for a, b, c in packs))
 
@@ -2503,7 +2509,7 @@ Client.apply_record_packet = _apply_record_packet
 # VecDeltaCodec, LpVec3) - not from the server's encoders.
 
 ENTITY_PACKETS = {"bundle_delimiter", "add_entity", "set_entity_link", "remove_entities", "set_entity_data", "update_attributes", "move_entity_pos",
-                  "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "set_entity_motion",
+                  "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "set_entity_motion", "add_entity_motion",
                   "set_equipment", "take_item_entity", "swing_animation", "entity_event", "teleport_entity",
                   "projectile_power", "set_passengers"}
 CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished",
@@ -2744,8 +2750,8 @@ COMPONENT_READERS = {
     "kOminousBottleAmplifier": Reader.varint, "kMapId": Reader.svarint, "kRarity": Reader.varint,
     "kVillagerFood": Reader.varint,         # (its nutrition)
     "kFood": lambda r: (r.varint(), r.f32(), r.bool()),       # nutrition, saturation, whether it can always be eaten
-    # seconds, ItemUseAnimation, sound, crumbs, what it gives
-    "kConsumable": lambda r: (r.f32(), r.varint(), _sound_event(r), r.bool(), _consume_effects(r)),
+    # seconds, ItemUseAnimation, its sound if it has one (26.4), crumbs, what it gives
+    "kConsumable": lambda r: (r.f32(), r.varint(), _optional(r, _sound_event), r.bool(), _consume_effects(r)),
     "kUseRemainder": _template,
     # the rules - blocks, a speed, whether they drop -, the speed of the rest, what a block wears it by, whether it breaks any in creative mode
     "kTool": lambda r: ([(_holder_set(r), _optional(r, Reader.f32), _optional(r, Reader.bool)) for _ in range(r.varint())], r.f32(), r.varint(), r.bool()),
@@ -2773,9 +2779,10 @@ COMPONENT_READERS = {
     "kBlockTransformer": lambda r: r.varint(),
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
-    # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off
-    "kEquippable": lambda r: (r.varint(), _sound_event(r), _optional(r, Reader.str), _optional(r, Reader.str), _optional(r, _holder_set),
-                              tuple(r.bool() for _ in range(5)), _sound_event(r)),
+    # the slot's id, how it sounds - if it does (26.4) -, how it looks, what is before one's eyes, whom it is made for; five yes or no; how it
+    # sounds shorn off, if it does
+    "kEquippable": lambda r: (r.varint(), _optional(r, _sound_event), _optional(r, Reader.str), _optional(r, Reader.str), _optional(r, _holder_set),
+                              tuple(r.bool() for _ in range(5)), _optional(r, _sound_event)),
     "kUnbreakable": _UNIT, "kGlider": _UNIT, "kWaxed": _UNIT,
     "kEnchantmentGlintOverride": Reader.bool, "kMinimumAttackCharge": Reader.f32, "kPotionDurationScale": Reader.f32,
     "kDyedColor": Reader.i32,
@@ -2784,7 +2791,8 @@ COMPONENT_READERS = {
     "kItemModel": Reader.str, "kTooltipStyle": Reader.str, "kNoteBlockSound": Reader.str,
     "kEnchantments": lambda r: {r.varint(): r.varint() for _ in range(r.varint())},
     "kStoredEnchantments": lambda r: {r.varint(): r.varint() for _ in range(r.varint())},
-    "kTooltipDisplay": lambda r: (r.bool(), [r.varint() for _ in range(r.varint())]),
+    # whether its lines are broken (26.4: split_lines), whether there is none at all, what is left out of it
+    "kTooltipDisplay": lambda r: (r.bool(), r.bool(), [r.varint() for _ in range(r.varint())]),
     "kPotionContents": _potion_contents,
     "kSuspiciousStewEffects": lambda r: [(r.varint(), r.svarint()) for _ in range(r.varint())],
     "kFireworkExplosion": _firework_explosion,
@@ -2827,7 +2835,7 @@ COMPONENT_READERS = {
     "kBreakSound": _sound_event, "kProfile": _profile, "kLock": Reader.nbt,
     # What has no StreamCodec travels as the tag its Codec writes.
     "kIntangibleProjectile": Reader.nbt, "kMapDecorations": Reader.nbt, "kDebugStickState": Reader.nbt,
-    "kRecipes": Reader.nbt, "kContainerLoot": Reader.nbt,
+    "kRecipes": Reader.nbt, "kContainerLoot": Reader.nbt, "kDispenseBehavior": Reader.nbt,
 }
 _COMPONENT_NAME = {v: k for k, v in COMPONENT.items() if k != "kCount"}
 
@@ -2893,6 +2901,23 @@ def _read_recipes(r: Reader) -> tuple[dict, list]:
         assert display == SLOT_DISPLAY_ITEM_STACK, f"slot display {display} is not known to the test client"
         cuts.append((ingredient, (r.varint(), r.varint(), _read_patch(r))))
     return sets, cuts
+
+
+def read_explosion(r: Reader) -> dict:
+    """ClientboundExplodePacket (26.4): the centre, the radius, how many blocks it took, its cloud and its sound - None for either there is
+    not -, and the particles of the blocks, (which, scaling, speed, weight) each. ParticleTypes.STREAM_CODEC has the options of a type behind
+    its id: `options`, where any has some. The sound: a holder, the id and one, or nought and the event written out."""
+    e = {"center": (r.f64(), r.f64(), r.f64()), "radius": r.f32(), "blocks": r.i32()}
+
+    def particle() -> int:
+        which = r.varint()
+        if PARTICLE_NAMES[which] in PARTICLE_OPTIONS:
+            e.setdefault("options", []).append((PARTICLE_NAMES[which], PARTICLE_OPTIONS[PARTICLE_NAMES[which]](r)))
+        return which
+    e["particle"] = particle() if r.bool() else None
+    e["sound"] = _optional(r, _sound_event)
+    e["block_particles"] = [(particle(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
+    return e
 
 
 def _read_sound(r: Reader):
@@ -3042,20 +3067,9 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         pos = unpack_block_pos(r.u64())
         self.transient_blocks.append((pos, r.varint()))
     elif name == "explode":
-        e = {"center": (r.f64(), r.f64(), r.f64()), "radius": r.f32(), "blocks": r.i32()}
-        e["knockback"] = (r.f64(), r.f64(), r.f64()) if r.bool() else None
-        # (ParticleTypes.STREAM_CODEC, with the options of its type behind the id: `options`, where it has any. The sound: a holder, the id
-        # and one, or nought and the event written out.)
-        def particle() -> int:
-            which = r.varint()
-            if PARTICLE_NAMES[which] in PARTICLE_OPTIONS:
-                e.setdefault("options", []).append((PARTICLE_NAMES[which], PARTICLE_OPTIONS[PARTICLE_NAMES[which]](r)))
-            return which
-        e["particle"] = particle()
-        holder = r.varint()
-        e["sound"] = holder - 1 if holder else (r.str(), r.f32() if r.bool() else None)
-        e["block_particles"] = [(particle(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
-        e["play_sound"] = r.bool()
+        # (What it throws the player by is an add_entity_motion in front of it since 26.4: listed here as `knockback`, None if there was none.)
+        e = read_explosion(r)
+        e["knockback"], self._thrown = self._thrown, None
         self.explosions.append(e)
     elif name == "debug/event":
         self.game_events.append(read_debug_event(r))
@@ -3275,6 +3289,7 @@ class Entity:
         self.data: dict[int, tuple] = {}
         self.bundled = False     # arrived between two bundle delimiters
         self.steps: list[int] = []   # tick counts of the path steps received, in order
+        self.at_once: bool | None = None        # ...and whether the last way was to be begun at once, whatever was left of the one before
         self.equipment: dict[int, tuple] = {}   # EquipmentSlot ordinal -> stack, for the slots that hold something
         self.attributes: dict[int, tuple] = {}  # attribute id -> (base, [(modifier id, amount, operation)]), as last told
         self.leash_holder = 0    # set_entity_link: the id of who holds its lead, 0 for nobody
@@ -3362,6 +3377,17 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         r.done()
         log.append((name, eid, self.own_velocity))
         return
+    if name == "add_entity_motion":  # handleAddEntityMotion: "entity.lerpMotion(entity.getDeltaMovement().add(impulse))"
+        impulse = read_lp_vec3(r)
+        r.done()
+        assert eid == self.entity_id or eid in self.entities, f"add_entity_motion for unknown entity {eid}"
+        if eid == self.entity_id:
+            self._thrown = impulse
+        else:
+            self.entities[eid].velocity = tuple(a + b for a, b in zip(self.entities[eid].velocity, impulse))
+        self.pushes.append((eid, impulse))
+        log.append((name, eid, impulse))
+        return
     if name == "take_item_entity":   # handleTakeItemEntity
         collector, amount = r.varint(), r.varint()
         r.done()
@@ -3445,6 +3471,7 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         props = r.varint()
         steps = props >> 1
         if steps:
+            e.at_once = r.bool()    # VecDelta.Stepped.startImmediately: in front of the steps
             for _ in range(steps):
                 e.steps.append(r.varint())
                 e.delta(r.i16(), r.i16(), r.i16())
@@ -3469,8 +3496,9 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
             for _ in range(count):
                 pos = (r.f64(), r.f64(), r.f64())
                 e.steps.append(r.varint())
+            e.at_once = r.bool()    # PositionPath.Stepped: behind them
         e.base = e.pos = pos
-        e.yaw, e.pitch = r.f32(), r.f32()
+        e.yaw, e.pitch, e.head = r.f32(), r.f32(), pack_degrees(r.f32())
         e.on_ground = r.bool()
         log.append((name, eid, (kind, pos)))
     elif name == "rotate_head":
@@ -3503,6 +3531,7 @@ Client.apply_entity_packet = _apply_entity_packet
 # ----------------------------------------------------------------------------- play-state parsers
 
 _ARGUMENT_NAME = {v: k for k, v in ARGUMENT.items()}
+_SUGGESTION_NAME = {v: k for k, v in SUGGESTION.items()}
 
 
 def parse_commands(r: Reader) -> dict:
@@ -3512,7 +3541,8 @@ def parse_commands(r: Reader) -> dict:
 
     Per node: a flags byte (bits 0-1 root / literal / argument, 4 executable, 8 redirects, 16 has
     suggestions, 32 restricted), the indices of its children, the index it redirects to, then
-    its name and - an argument - its parser by id with that parser's properties."""
+    its name and - an argument - its parser by id with that parser's properties (26.4: SerializableArgumentTypes), and who
+    completes it by the id of a command_suggestion_type: "suggestions" is ("literal", its words), or that type's name."""
     nodes = []
     for _ in range(r.varint()):
         flags = r.u8()
@@ -3527,27 +3557,34 @@ def parse_commands(r: Reader) -> dict:
             assert parser is not None, "a command argument type this client cannot read"
             node["parser"] = parser
             props = {}
-            if parser in ("kInteger", "kLong", "kFloat", "kDouble"):   # ArgumentUtils.createNumberFlags: 1 min, 2 max
+            if parser in ("kInteger", "kLong", "kFloat", "kDouble", "kTime"):   # MinMaxBounds.Bounds.createStreamCodec: 1 a least, 2 a most
                 bounds = r.u8()
-                read = {"kInteger": r.i32, "kLong": r.i64, "kFloat": r.f32, "kDouble": r.f64}[parser]
+                assert bounds < 4, bounds
+                read = {"kInteger": r.i32, "kLong": r.i64, "kFloat": r.f32, "kDouble": r.f64, "kTime": r.i32}[parser]
                 if bounds & 1:
                     props["min"] = read()
                 if bounds & 2:
                     props["max"] = read()
-            elif parser == "kString":
-                props["type"] = ("word", "phrase", "greedy")[r.varint()]
-            elif parser == "kEntity":   # bit 0: one at most, bit 1: players only
+            elif parser == "kEntity":   # EntityArgument.STREAM_CODEC: bit 0, one at most; bit 1, players only
                 mask = r.u8()
                 props = {"amount": "single" if mask & 1 else "multiple", "type": "players" if mask & 2 else "entities"}
-            elif parser in ("kResource", "kResourceKey", "kResourceSelector", "kResourceOrTag", "kResourceOrTagKey"):   # each names its registry
+            elif parser in ("kResource", "kResourceSelector", "kResourceOrTag"):   # ResourceKey.REGISTRY_STREAM_CODEC: each names its registry
                 props["registry"] = r.str()
-            elif parser == "kScoreHolder":   # ScoreHolderArgument.Info: bit 0, more than one
-                props["amount"] = "multiple" if r.u8() & 1 else "single"
-            elif parser == "kTime":     # TimeArgument.Info: the least number of ticks
-                props["min"] = r.i32()
+            elif parser == "kScoreHolder":   # ScoreHolderArgument: whether it may be more than one
+                props["amount"] = "multiple" if r.bool() else "single"
+            elif parser in ("kVec2", "kVec3"):  # whether a whole number is the middle of its block
+                props["center"] = r.bool()
+            elif parser in ("kLootTable", "kLootPredicate", "kLootModifier", "kSlotSource", "kContextIntProvider", "kContextFloatProvider"):
+                props["context"] = CONTEXT_KEY_SETS[r.varint()]     # ValidatableArgument.codecWithValidation: a registry id
+            elif parser == "kPattern":  # PatternStringArgument: the pattern, and what is said of who does not fit it (a component, or none)
+                props["pattern"] = r.str()
+                props["error"] = r.nbt() if r.bool() else None
             node["properties"] = props
             if flags & 16:
-                node["suggestions"] = r.str()
+                who = _SUGGESTION_NAME[r.varint()]
+                node["suggestions"] = ("literal", [r.str() for _ in range(r.varint())]) if who == "kLiteral" else \
+                    {"kAskServer": "minecraft:ask_server", "kAvailableSounds": "minecraft:available_sounds",
+                     "kSummonableEntities": "minecraft:summonable_entities", "kPostEffects": "minecraft:post_effects"}[who]
         nodes.append(node)
     root = nodes[r.varint()]
     r.done()
@@ -3563,8 +3600,8 @@ def parse_login(r: Reader) -> dict:
     p = {"entity_id": r.i32(), "hardcore": r.bool(), "dimensions": [r.str() for _ in range(r.varint())],
          "max_players": r.varint(), "view_distance": r.varint(), "simulation_distance": r.varint(),
          "reduced_debug": r.bool(), "respawn_screen": r.bool(), "limited_crafting": r.bool(),
-         "dimension_type": r.varint(), "dimension": r.str(), "seed": r.i64(), "game_mode": r.varint(),
-         "previous_game_mode": r.varint() - 1, "is_debug": r.bool(), "is_flat": r.bool()}
+         "dimension_type": r.varint(), "dimension": r.str(), "game_mode": r.varint(),
+         "previous_game_mode": r.varint() - 1, "is_flat": r.bool()}
     if r.bool():
         p["death"] = (r.str(), r.i64())
     p.update(portal_cooldown=r.varint(), sea_level=r.varint(), online_mode=r.bool(), secure_chat=r.bool())
@@ -3745,6 +3782,8 @@ PARTICLE_OPTIONS = {
     **{f"minecraft:{name}": _spell for name in ("dust", "effect", "instant_effect", "geyser_base", "geyser_poof")},
     "minecraft:dust_color_transition": lambda r: (r.i32(), r.i32(), r.f32()),
     "minecraft:dragon_breath": lambda r: (r.f32(),),
+    "minecraft:current_down": lambda r: (r.f32(),),             # 26.4 (WaterCurrentDownParticleOptions: a radius)
+    "minecraft:bubble_column_up": lambda r: (r.f32(),),         # 26.4 (BubbleColumnUpParticleOptions: how likely it bursts)
     "minecraft:sculk_charge": lambda r: (r.f32(),),
     "minecraft:shriek": lambda r: (r.varint(),),
     "minecraft:item": lambda r: _template(r),
@@ -3765,7 +3804,7 @@ def read_debug_entity_value(r: Reader) -> tuple:
     by the subscription's own codec. None: the entity has none any more. Read here:
       entity_paths    DebugPathInfo: the Path (Path.DEBUG_STREAM_CODEC: reached, nextNodeIndex as an int, the
                       target as a block position, the nodes, then Path.DebugData - the open set as the heap held
-                      it, the closed set, the targets), then maxNodeDistance
+                      it, the closed set, the targets), then maxNodeDistance and (26.4) stuckCountdown
       goal_selectors  DebugGoalInfo: a list of (priority, running, the goal class's simple name)
       brains          DebugBrainDump: name, profession, xp (an int), health and maxHealth (floats), inventory,
                       wantsGolem, angerLevel (an int), then four lists of strings - activities, behaviors,
@@ -3779,7 +3818,7 @@ def read_debug_entity_value(r: Reader) -> tuple:
         value = {"reached": r.bool(), "next": r.i32(), "target": unpack_block_pos(r.u64())}
         for part in ("nodes", "open", "closed", "targets"):
             value[part] = [_debug_node(r) for _ in range(r.varint())]
-        value["max_node_distance"] = r.f32()
+        value["max_node_distance"], value["stuck_countdown"] = r.f32(), r.varint()
         return eid, sub, value
     if sub == DEBUG_SUBSCRIPTION["kGoalSelectors"]:
         return eid, sub, [(r.varint(), r.bool(), r.str()) for _ in range(r.varint())]

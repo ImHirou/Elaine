@@ -2886,7 +2886,7 @@ class Game {
     void boat_turns_rider(u32 row, u32 rider);                  // AbstractBoat.positionRider, behind Entity's
     bool boat_eyes_in_water(u32 row) const;                     // isEyeInFluid(WATER): then nobody gets in
     double dry_below(u32 vehicle) const;                        // modifyPassengerFluidInteractionBox: phys::World::fluid_from
-    void boat_moved(u32 row, double dy, bool on_ground);        // checkFallDamage, of a move its rider's client said
+    void boat_moved(u32 row);                                   // checkFallDamage's "lastYd", where its tick has not said it
     Used use_boat(u32 pi, const ItemStack& held, u32 hand);     // BoatItem.use
     bool dispense_boat(proto::BlockPos pos, u32 facing, const ItemStack& stack);  // BoatDispenseItemBehavior; false: dropped
     u32 make_boat(u32 type, const double at[3], float yaw, const ItemStack& stack);
@@ -4200,9 +4200,9 @@ class Game {
     void set_frozen(bool frozen);
     bool step_game_if_paused(i32 ticks);
     bool stop_stepping();
-    bool stop_sprinting();
+    bool stop_sprinting(cmd::Invocation& by);
     bool request_game_to_sprint(i32 ticks);
-    void finish_tick_sprint();
+    void finish_tick_sprint(cmd::Invocation* by);
     bool check_should_sprint_this_tick();
 
     // ---- chat (server/chat.cpp)
@@ -4997,6 +4997,9 @@ class Game {
     world::BlockState speleothem_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     world::BlockState speleothem_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
     void tick_speleothem(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void drop_stalactite(world::BlockState state, proto::BlockPos pos);
+    bool speleothem_starts(const world::BlockInfo& block, proto::BlockPos pos, u32 dir) const;
+    bool icicle_melts(proto::BlockPos pos) const;
     bool speleothem_tip_grows(world::BlockState tip_state, proto::BlockPos tip_pos) const;
     void grow_speleothem(const world::BlockInfo& info, proto::BlockPos from, u32 dir);
     void random_tick_speleothem(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
@@ -6400,7 +6403,9 @@ class Game {
                                       // (Game::explosion_hit), and reach is SimpleExplosionDamageCalculator's
         bool flying_unmoved = false;  // SimpleExplosionDamageCalculator: who flies is not thrown
         bool block_particles = true;  // Level.DEFAULT_EXPLOSION_BLOCK_PARTICLES in the packet
-        u32 small_particle, large_particle, sound;
+        // Its cloud, by how large it is, and how it sounds; none of any, unless it is said (cb::Explode::kNothing).
+        u32 small_particle = proto::cb::Explode::kNothing, large_particle = proto::cb::Explode::kNothing,
+            sound = proto::cb::Explode::kNothing;
         u32 damage_type = kNone;     // the damage type it hurts with, where that is not `explosion`
         bool spares_blocks = false;  // its calculator gives its own place a resistance no ray gets past: no block goes
         bool fire = false;           // Explosion.fire: it leaves fire behind, on a third of what it reached

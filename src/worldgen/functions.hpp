@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Density functions as files say them (net.minecraft.world.level.levelgen.densityfunction.DensityFunction and its records, 26.3):
+// Density functions as files say them (net.minecraft.world.level.levelgen.densityfunction.DensityFunction and its records, 26.4):
 // what compile.cpp makes the rows of the density program of. Who reads the files enters them here
 // (server/packs/read/density.cpp).
 //
@@ -31,7 +31,7 @@ struct Function {
         kNoise,            // i0: the noise (kUnnamed: one that is written out), d0, d1: xz_scale, y_scale; a, b, c: the shifts
         kEndOuterIslands,  //
         kDistanceToPoint,  // i0, i1, i2; which: DistanceMetric
-        kGradient,         // which: the axis; i0, i1: from, to; i2: TilingMode; f0, f1: the values there
+        kGradient,         // which: the axis; i0, i1: from, to; i2: TilingMode; f0, f1: the values there; anchors
         kShiftA,           // i0: the noise
         kShiftB,           //
         kShift,            //
@@ -46,7 +46,8 @@ struct Function {
         kIntervalSelect,   // a; list: a Choice
         kCache,            // a
         kBlendDensity,     // a
-        kInterpolated,     // a; i0, i1: the cell's size
+        kUpscale,          // a; i0, i1, i2: a cell's size along x, y and z; list: how each is filled (worldgen/upscale.hpp)
+        kDomainWarp,       // a; b, c, list: the offsets along x, y and z
         kSlice,            // a; which: the axis; i0: where
         kFindTopSurface,   // a, b: density, upper bound; i0, i1: lower bound, cell height
         kOldBlendedNoise,  // list: a BlendedNoise
@@ -56,6 +57,7 @@ struct Function {
     enum Round : u8 { kFloor, kNearest, kCeil, kTruncate };
     enum Binary : u8 { kAdd, kSub, kMul, kDiv, kMin, kMax };
     enum Tiling : u8 { kClampToEdge, kRepeat, kMirroredRepeat };
+    enum Counted : u8 { kNumber, kAbsolute, kAboveBottom, kBelowTop, kSeaLevel };  // (a number is not what is absolute, in a file)
     enum Metric : u8 { kEuclidean, kEuclideanSquared, kManhattan, kChebyshev };
     static constexpr u32 kNone = ~0u;
     static constexpr i32 kUnnamed = -1;
@@ -66,7 +68,9 @@ struct Function {
     u32 a = kNone, b = kNone, c = kNone, list = kNone;
     i32 i0 = 0, i1 = 0, i2 = 0;
     float f0 = 0.0f, f1 = 0.0f;
-    u32 also_zero[2] = {};
+    // Of a gradient: what its two ends are counted from (VerticalAnchor), `from` | `to` << 4: a number of Counted.
+    u32 anchors = 0;
+    u32 also_zero = 0;
     double d0 = 0.0, d1 = 0.0;
 };
 static_assert(sizeof(Function) == 64 && offsetof(Function, d0) == 48);
@@ -140,6 +144,7 @@ class Functions {
         for (const u32 part : {f.a, f.b, f.c})
             if (part != kNone) fn(part);
         if (f.list == kNone) return;
+        if (f.kind == Function::kDomainWarp) fn(f.list);
         if (f.kind == Function::kIntervalSelect)
             for (const u32 part : choices_[f.list].functions) fn(part);
         if (f.kind == Function::kSpline) each_coordinate(f.list, [&](u32 part, u32) { fn(part); });

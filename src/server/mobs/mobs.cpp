@@ -481,8 +481,8 @@ void Game::think(MobTick& t) {
     } else if (LIKELY(!frozen)) {
         ai::move_control(m, t.self, world_);
     }
-    if (UNLIKELY(frozen))
-        ;
+    if (UNLIKELY(frozen || (m.bits & ai::kLookHeld)))  // Mob.isLookControlActive
+        m.bits &= static_cast<u8>(~ai::kLookHeld);
     else if (UNLIKELY(own_code.look_control != nullptr))
         own_code.look_control(t);
     else if (UNLIKELY(t.type.smooth_look != 0))

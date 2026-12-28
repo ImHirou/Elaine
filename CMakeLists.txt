@@ -581,6 +581,7 @@ add_library(core STATIC
   src/server/items/slot_source.cpp
   src/server/items/predicates.cpp
   src/server/items/loot_numbers.cpp
+  src/server/items/loot_validation.cpp
   src/server/items/loot_conditions.cpp
   src/server/items/loot_table.cpp
   src/server/items/loot_level.cpp

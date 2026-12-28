@@ -4170,7 +4170,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 other(eid, to=(r.f64(), r.f64(), r.f64()))
             else:
                 if r.u8() & 2:
-                    r.varint()
+                    r.bool(), r.varint()
                 other(eid, by=(r.i16(), r.i16(), r.i16()))
         taken.clear()
         if st.get("loose"):
@@ -4336,8 +4336,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 eid = r.varint()
                 if moving(eid) or eid not in kinds or eid in loose:
                     props = r.u8()
-                    if props & 2:
-                        r.varint()
+                    if props & 2:   # (VecDelta.Stepped: whether it is begun at once, and one step)
+                        r.bool(), r.varint()
                     dx, dy, dz = r.i16(), r.i16(), r.i16()
                     if other(eid, by=(dx, dy, dz)):
                         continue

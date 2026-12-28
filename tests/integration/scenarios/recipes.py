@@ -279,8 +279,9 @@ def recipes_are_given_and_taken_by_command(srv: Server):
     assert says("recipe give @a stick") == [tr("commands.recipe.give.success.single", 1, player_name("Bob"))]
     # A recipe that is shown in eight ways counts for eight.
     assert says("recipe give Alice map_cloning") == [tr("commands.recipe.give.success.single", 8, player_name("Alice"))]
-    for no_such in ("no_such_thing", "repair_item"):
-        assert says(f"recipe give Alice {no_such}") == [failure(tr("recipe.notFound", "minecraft:" + no_such))]
+    # One there is not is none as the line is read; one that nobody can learn is found to be none when it runs, and no place is shown.
+    assert not_there(a, "recipe give Alice no_such_thing", "no_such_thing", "minecraft:recipe")
+    assert says("recipe give Alice repair_item") == [failure(tr("argument.resource.not_found", "minecraft:repair_item", "minecraft:recipe"))]
     says("recipe take @a *")
     (all_of_them,) = says("recipe give @a *")
     pass_ticks((a, b), lambda _: len(a.book) == len(b.book) > 1700)

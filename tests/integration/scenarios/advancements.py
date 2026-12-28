@@ -158,8 +158,8 @@ def advancements_by_every_way_of_naming_them(srv: Server):
     says("grant @a until story/mine_stone", "many.to.many.success", 2, 2)
     says("grant @a until story/mine_stone", "many.to.many.failure", 2, 2, refused=True)
 
-    for line, why in (("grant Carol only story/none", tr("argument.entity.notfound.player")),
-                      ("grant Bob only story/none x", tr("advancement.advancementNotFound", "minecraft:story/none")),
+    assert not_there(a, "advancement grant Bob only story/none x", "story/none", "minecraft:advancement")
+    for line, why in (("grant Carol only story/root", tr("argument.entity.notfound.player")),
                       ("revoke Bob only story/shiny_gear gold_boots", tr("commands.advancement.criterionNotFound", shiny, "gold_boots"))):
         assert _advancements_say(a, line, b) == failure(why), line
     assert run_command(b, "advancement grant Bob only story/root")["said"][0] == failure(tr("command.unknown.command"))   # (no operator)

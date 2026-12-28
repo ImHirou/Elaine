@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The density functions of a world: vanilla's compiled samplers (net.minecraft.world.level.levelgen
-// .densityfunction of the 26.3 jar - DensitySampler, SamplerContext, CachingDensitySampler and the
+// .densityfunction of the 26.4 jar - DensitySampler, SamplerContext, CachingDensitySampler and the
 // sampler class of every function type), run from the generated program.
 //
 // The program (PROTO_GEN_WORLDGEN_HPP, kNodes) is what vanilla compiled, object for object: the
@@ -9,8 +9,8 @@
 // vanilla's two ways:
 //   value(node, x, y, z)       DensitySampler.sampleValue: one block
 //   volume(node, out, volume)  DensitySampler.sampleVolume: a box of blocks at once
-// They are different code in vanilla and do not always give the same bits - an interpolated
-// function steps along y by adding in a volume and takes a three-way lerp at a point - and a
+// They are different code in vanilla and do not always give the same bits - an upscaled function
+// goes up a column in steps in a volume and by weights at a point - and a
 // cache (CachingDensitySampler) answers a point out of the last volume it was asked for when the
 // point lies on that volume's grid. So which answer a caller gets depends on what was asked
 // before, and a generator has to ask in vanilla's order. Everything here is kept as vanilla does
@@ -101,7 +101,9 @@ class Sampler {
 
     float cached_value(u32 cell, u32 input, i32 x, i32 y, i32 z);
     void cached_volume(u32 cell, u32 input, float* out, const Volume& v);
-    void interpolate_blocks(const proto::gen::worldgen::Node& n, float* out, const Volume& v);
+    float upscaled_value(const proto::gen::worldgen::Node& n, i32 x, i32 y, i32 z);
+    void upscaled_volume(const proto::gen::worldgen::Node& n, float* out, const Volume& v);
+    void warped_volume(const proto::gen::worldgen::Node& n, float* out, const Volume& v);
     i32 find_surface_from(const proto::gen::worldgen::Node& n, i32 x, i32 z, float upper_bound);
     template <class Input>
     float spline(u32 at, Input& in);

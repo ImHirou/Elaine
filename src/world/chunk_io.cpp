@@ -22,6 +22,7 @@ namespace {
 
 namespace reg = proto::reg;
 
+// (6 is 5 with the data version of its numbers, 7 has the biomes of blocks and no longer of cells.)
 constexpr u8 kVersion = 7, kVersionOfCells = 6, kVersionWithoutDataVersion = 5, kVersionWithoutMadeEntities = 4,
              kVersionWithoutPostProcess = 3, kVersionWithoutFluidTicks = 2, kVersionWithoutTicks = 1;
 constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8, kBoxes = 16, kInhabited = 32, kPieces = 64, kPlaced = 128;
