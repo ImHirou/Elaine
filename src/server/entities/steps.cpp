@@ -69,12 +69,13 @@ void Game::tell_step(u32 row, const phys::Body& b, u8 heard, double x, double y,
 
 // Block.stepOn of a block that is told who stands on it: redstone ore lights up (server/blocks/clicked.cpp), a turtle's egg may
 // break (server/blocks/eggs.cpp) - neither under who goes carefully (Entity.isSteppingCarefully) -, a sensor and a shrieker hear
-// it (server/blocks/sculk_sensors.cpp).
+// it (server/blocks/sculk_sensors.cpp), and brittle ice cracks (server/blocks/ice.cpp).
 void Game::stepped_on(u32 row, BlockPos at, bool carefully) {
     const BlockState on = state_for_client(at);
     switch (world::block_info_of(on).kind) {
         case gen::block_kind::kSculkSensor: sensor_stepped_on(row, at, on); break;
         case gen::block_kind::kSculkShrieker: shrieker_stepped_on(row, at); break;
+        case gen::block_kind::kBrittleIce: brittle_ice_stepped_on(row, at, on); break;
         case gen::block_kind::kTurtleEgg:
             if (!carefully) trample_egg(row, at, 100);
             break;

@@ -215,9 +215,7 @@ std::span<ItemStack> Game::Slots::OfBlock::stacks(u32& kind, u32& entry) {
     kind = world::block_info_of(g.world_.block(pos.x, pos.y, pos.z)).kind;
     entry = ref->data;
     if (kind == block_kind::kFurnace) return g.furnaces_[entry].items;
-    // (An ender chest's block entity holds nothing, and a campfire's and a lectern's are no Container.)
-    if (!chest_kind(kind) || kind == block_kind::kEnderChest || kind == block_kind::kCampfire || kind == block_kind::kLectern)
-        return {};
+    if (!container_kind(kind)) return {};
     return {g.chests_[entry].items, container_size(kind)};
 }
 
