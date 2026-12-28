@@ -31,7 +31,7 @@ struct Game::Testing {
     static i32 pos(cmd::Invocation& in);
     static i32 create(cmd::Invocation& in);
 
-    static std::vector<const TestInstance*> selected(const cmd::Invocation& in);
+    static bool selected(cmd::Invocation& in, std::vector<const TestInstance*>& out);  // those of `tests`
     static bool with_structure(cmd::Invocation& in, const std::vector<const TestInstance*>& tests, i64 times, usize most,
                                std::vector<const TestInstance*>& out);
     static bool dimension_of(cmd::Invocation& in, const TestInstance& test, u32& out);

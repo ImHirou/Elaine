@@ -333,7 +333,7 @@ TEST(TimeCommandArguments, ATimeIsANumberAndAUnit) {
 }
 
 TEST(TimeCommandArguments, TheTree) {
-    // The nodes of "time set": a time with its least (an int, always there), and an identifier
+    // The nodes of "time set": a time with its bounds as a number has them (a least one, of "time add" none), and an identifier
     // the client asks the server about.
     cmd::Registry r;
     r.add("time set <time:time>", cmd::kAll, &nothing);
@@ -347,14 +347,14 @@ TEST(TimeCommandArguments, TheTree) {
         return std::search(tree.begin(), tree.end(), part.begin(), part.end()) != tree.end();
     };
     namespace argument = proto::gen::command::argument;
+    namespace suggestion = proto::gen::command::suggestion;
     // flags: an argument (2) that runs (4); no children; the name; the parser and its properties.
     const Bytes runs{2 | 4, 0}, asks{2 | 4 | 16, 0};
-    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + Bytes(4, 0)));
-    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + (Bytes{0x80, 0, 0, 0})));
+    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + Bytes(1, 1) + Bytes(4, 0)));
+    EXPECT_TRUE(holds(str("time") + vi(argument::kTime) + Bytes(1, 0)));
     // ...with suggestions of its own (16), which are the server's to give.
-    EXPECT_TRUE(holds(asks + str("timemarker") + vi(argument::kResourceLocation) + str("minecraft:ask_server")));
-    EXPECT_TRUE(
-        holds(asks + str("timeline") + vi(argument::kResource) + str("minecraft:timeline") + str("minecraft:ask_server")));
+    EXPECT_TRUE(holds(asks + str("timemarker") + vi(argument::kResourceLocation) + vi(suggestion::kAskServer)));
+    EXPECT_TRUE(holds(asks + str("timeline") + vi(argument::kResource) + str("minecraft:timeline") + vi(suggestion::kAskServer)));
     // The clock is a resource the client completes from the registry it was sent: no flag.
     const Bytes clock = str("clock") + vi(argument::kResource) + str("minecraft:world_clock");
     const auto at = std::search(tree.begin(), tree.end(), clock.begin(), clock.end());
@@ -429,8 +429,8 @@ TEST(TimeCommandArguments, WhatTheServerSuggests) {
 }
 
 TEST(TickCommandArguments, ItsSuggestionsAreItsOwn) {
-    // TickCommand gives its rate and its times suggestions of its own (`.suggests`): a fixed
-    // list each, which the server is asked for - in place of what the type would offer.
+    // TickCommand gives its rate and its times suggestions of its own (SuggestLiteralString): a fixed list each, which the
+    // client is told and offers by itself - in place of what the type would offer.
     cmd::Registry r;
     r.add("tick rate <rate:float(1,10000)=20>", cmd::kAll, &nothing);
     r.add("tick step", cmd::kAll, &nothing);
@@ -445,10 +445,12 @@ TEST(TickCommandArguments, ItsSuggestionsAreItsOwn) {
         return std::search(tree.begin(), tree.end(), part.begin(), part.end()) != tree.end();
     };
     namespace argument = proto::gen::command::argument;
+    namespace suggestion = proto::gen::command::suggestion;
     const Bytes asks{2 | 4 | 16, 0};  // an argument that runs, with suggestions of its own; no children
-    EXPECT_TRUE(
-        holds(asks + str("rate") + vi(argument::kFloat) + Bytes{3} + f32(1.0f) + f32(10000.0f) + str("minecraft:ask_server")));
-    EXPECT_TRUE(holds(asks + str("time") + vi(argument::kTime) + (Bytes{0, 0, 0, 1}) + str("minecraft:ask_server")));
+    EXPECT_TRUE(holds(asks + str("rate") + vi(argument::kFloat) + Bytes{3} + f32(1.0f) + f32(10000.0f) +
+                      vi(suggestion::kLiteral) + vi(1) + str("20")));
+    EXPECT_TRUE(holds(asks + str("time") + vi(argument::kTime) + (Bytes{1, 0, 0, 0, 1}) + vi(suggestion::kLiteral) + vi(2) +
+                      str("1t") + str("1s")));
 
     const auto suggest = [&](std::string_view line) {
         cmd::Registry::Suggestions s;

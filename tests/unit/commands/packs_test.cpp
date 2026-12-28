@@ -77,8 +77,8 @@ TEST(PackCommands, TheArgumentAsAClientIsSentIt) {
     EXPECT_EQ(in.u8v(), 2u | 4u | 16u);
     EXPECT_EQ(in.varint(), 0u);
     EXPECT_EQ(in.str(32767), "function");
-    EXPECT_EQ(in.varint(), 37u);
-    EXPECT_EQ(in.str(32767), "minecraft:ask_server");
+    EXPECT_EQ(in.varint(), proto::gen::command::argument::kFunction);
+    EXPECT_EQ(in.varint(), proto::gen::command::suggestion::kAskServer);
     EXPECT_EQ(in.varint(), 0u);
     EXPECT_TRUE(in.ok);
     EXPECT_EQ(in.p, in.end);

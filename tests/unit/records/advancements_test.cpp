@@ -1066,16 +1066,19 @@ TEST(Advancements, TheTreeNamesTheirRegistry) {
     node(kLiteral, {2}, "a");
     node(kLiteral, {3}, "only");
     node(kArgument | kRuns, {4}, "advancement");
-    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kResourceKey);
+    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kResource);
     EXPECT_EQ(rd.str(99), "minecraft:advancement");
     node(kArgument | kRuns | kSuggests, {}, "criterion");
-    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kString);
-    EXPECT_EQ(rd.varint(), 2u);  // GREEDY_PHRASE
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kGreedyString);
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     EXPECT_EQ(rd.varint(), 0u);
     EXPECT_TRUE(rd.done());
 
     cmd::Parsed p;
+    r.parse("a only story/no_such x", cmd::kAll, p);  // ResourceArgument.parse: the error stands behind the name
+    ASSERT_FALSE(p.run);
+    EXPECT_EQ(p.error.message.plain(), "Can't find element 'minecraft:story/no_such' of type 'minecraft:advancement'");
+    EXPECT_EQ(p.error.cursor, 20);
     r.parse("a only story/root any thing at all", cmd::kAll, p);
     ASSERT_TRUE(p.run);
     EXPECT_EQ(p.steps[2].value.text, "minecraft:story/root");

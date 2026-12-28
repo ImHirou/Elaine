@@ -28,6 +28,7 @@ using cmd::Registry;
 using text::Color;
 using text::Text;
 namespace argument = proto::gen::command::argument;
+namespace suggestion = proto::gen::command::suggestion;
 
 i32 nothing(cmd::Invocation&) { return 1; }
 i32 other(cmd::Invocation&) { return 2; }
@@ -687,8 +688,8 @@ TEST(CommandArguments, SwingAnimations) {
     EXPECT_EQ(animation("swing @s mainhand none"), static_cast<i32>(sa::kNone));
     EXPECT_EQ(read(r, "swing"), "ok");
     EXPECT_EQ(read(r, "swing @e mainhand"), "ok");
-    EXPECT_EQ(read(r, "swing @s offhand Stab"), "Unknown swing animation type: Stab @21");
-    EXPECT_EQ(read(r, "swing @s offhand \"stab\""), "Unknown swing animation type:  @17");
+    EXPECT_EQ(read(r, "swing @s offhand Stab"), "Unknown swing animation type 'Stab' @21");
+    EXPECT_EQ(read(r, "swing @s offhand \"stab\""), "Unknown swing animation type '' @17");
     EXPECT_EQ(read(r, "swing @s mainhand whack 0"), "The tick count must not be less than 1: found 0 @25");
     EXPECT_EQ(read(r, "swing @s bothhands"), "Incorrect argument for command @9");
 
@@ -760,16 +761,15 @@ TEST(CommandTree, CommandsPacketLayout) {
     node(kArgument | kRuns | kSuggests, {13});  // 9
     EXPECT_EQ(rd.str(99), "sound");
     EXPECT_EQ(rd.varint(), argument::kResourceLocation);
-    EXPECT_EQ(rd.str(99), "minecraft:available_sounds");
+    EXPECT_EQ(rd.varint(), suggestion::kAvailableSounds);
     node(kArgument | kRuns | kSuggests, {14});  // 10
     EXPECT_EQ(rd.str(99), "entity");
     EXPECT_EQ(rd.varint(), argument::kResource);
     EXPECT_EQ(rd.str(99), "minecraft:entity_type");
-    EXPECT_EQ(rd.str(99), "minecraft:summonable_entities");
+    EXPECT_EQ(rd.varint(), suggestion::kSummonableEntities);
     node(kArgument, {15});  // 11
     EXPECT_EQ(rd.str(99), "name");
-    EXPECT_EQ(rd.varint(), argument::kString);
-    EXPECT_EQ(rd.varint(), 0u);     // a single word
+    EXPECT_EQ(rd.varint(), argument::kWord);
     node(kArgument | kRuns, {16});  // 12
     EXPECT_EQ(rd.str(99), "item");
     EXPECT_EQ(rd.varint(), argument::kItemStack);
@@ -782,10 +782,10 @@ TEST(CommandTree, CommandsPacketLayout) {
     node(kArgument | kRuns, {});  // 14
     EXPECT_EQ(rd.str(99), "at");
     EXPECT_EQ(rd.varint(), argument::kVec3);
+    EXPECT_EQ(rd.u8v(), 1);       // auto_center: a whole number is the middle of its block
     node(kArgument | kRuns, {});  // 15
     EXPECT_EQ(rd.str(99), "text");
-    EXPECT_EQ(rd.varint(), argument::kString);
-    EXPECT_EQ(rd.varint(), 2u);   // greedy
+    EXPECT_EQ(rd.varint(), argument::kGreedyString);
     node(kArgument | kRuns, {});  // 16
     EXPECT_EQ(rd.str(99), "count");
     EXPECT_EQ(rd.varint(), argument::kInteger);
@@ -802,20 +802,20 @@ TEST(CommandTree, CommandsPacketLayout) {
     EXPECT_EQ(few.varint(), 6u);
 }
 
-// A key of a registry, or a tag of it: ResourceOrTagKeyArgument (and ResourceOrTagArgument, which a
-// client reads the same). The node names its registry; nothing says who suggests - a client asks
-// for what it has no registry of.
+// One of a registry, or a tag of it: ResourceOrTagArgument. The node names its registry; nothing says who suggests - a client
+// asks for what it has no registry of.
 TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     Registry r;
     r.add("locate structure <structure:structure>", cmd::kGamemasters, &nothing);
     r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &nothing);
     r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &nothing);
+    r.add("locate effect <effect:effect_or_tag>", cmd::kGamemasters, &nothing);
 
     base::ByteBuf out;
     r.encode_tree(cmd::kOwners, out);
     proto::Reader rd(out.data, out.len);
     EXPECT_EQ(rd.varint(), static_cast<u32>(proto::ids::play::cb::kCommands));
-    ASSERT_EQ(rd.varint(), 8u);
+    ASSERT_EQ(rd.varint(), 10u);
     const auto node = [&](u8 flags, std::vector<u32> children, std::string_view name) {
         EXPECT_EQ(rd.u8v(), flags);
         ASSERT_EQ(rd.varint(), children.size());
@@ -826,12 +826,13 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     };
     constexpr u8 kLiteral = 1, kArgument = 2, kRuns = 4, kRestricted = 32;
     node(0, {1}, "");
-    node(kLiteral | kRestricted, {2, 3, 4}, "locate");
-    node(kLiteral, {5}, "structure");  // (what a command asks for, its first word says)
-    node(kLiteral, {6}, "biome");
-    node(kLiteral, {7}, "poi");
+    node(kLiteral | kRestricted, {2, 3, 4, 5}, "locate");
+    node(kLiteral, {6}, "structure");  // (what a command asks for, its first word says)
+    node(kLiteral, {7}, "biome");
+    node(kLiteral, {8}, "poi");
+    node(kLiteral, {9}, "effect");
     node(kArgument | kRuns, {}, "structure");
-    EXPECT_EQ(rd.varint(), argument::kResourceOrTagKey);
+    EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
     EXPECT_EQ(rd.str(99), "minecraft:worldgen/structure");
     node(kArgument | kRuns, {}, "biome");
     EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
@@ -839,10 +840,13 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     node(kArgument | kRuns, {}, "poi");
     EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
     EXPECT_EQ(rd.str(99), "minecraft:point_of_interest_type");
+    node(kArgument | kRuns, {}, "effect");
+    EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
+    EXPECT_EQ(rd.str(99), "minecraft:mob_effect");
     EXPECT_EQ(rd.varint(), 0u);  // the root's index
     EXPECT_TRUE(rd.done());
 
-    // The name in full, and whether it is a tag's; whether there is one of that name is the command's to say.
+    // The name in full, and whether it is a tag's.
     cmd::Parsed p;
     r.parse("locate structure village_plains", cmd::kOwners, p);
     ASSERT_TRUE(p.run);
