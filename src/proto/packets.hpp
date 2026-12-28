@@ -113,7 +113,7 @@ struct LoginDisconnect {  // reason is a JSON text component here (NBT everywher
     u8* encode(u8* p) const { return put_str(p, json); }
 };
 struct EncryptionRequest {
-    static constexpr u32 kId = ids::login::cb::kHello;
+    static constexpr u32 kId = ids::login::cb::kKey;
     std::string_view server_id;
     std::span<const u8> public_key;  // DER SubjectPublicKeyInfo
     std::span<const u8> challenge;
@@ -128,24 +128,32 @@ struct EncryptionRequest {
         return put_bool(p, should_authenticate);
     }
 };
-struct LoginCompression {
-    static constexpr u32 kId = ids::login::cb::kLoginCompression;
+// From which size on a packet will be deflated; that it is from now on, LoginFinished says.
+struct SetupCompression {
+    static constexpr u32 kId = ids::login::cb::kSetupCompression;
     i32 threshold;
     usize bound() const { return 5; }
     u8* encode(u8* p) const { return put_varint(p, static_cast<u32>(threshold)); }
 };
+// ConnectionOptionsPacket's bits: what its receiver switches on over this packet - for what it reads, behind the packet; for what
+// it writes, behind its answer to it. (ClientHandshakePacketListenerImpl.applyConnectionOptions)
+namespace connection_option {
+inline constexpr u8 kEncryption = 1, kCompression = 2;
+}
 struct LoginFinished {
     static constexpr u32 kId = ids::login::cb::kLoginFinished;
     Uuid uuid;
     std::string_view name;
     std::span<const ProfileProperty> props;
     Uuid session_id;  // 26.x: per-server-run id appended after the profile
-    usize bound() const { return 16 + str_bound(name) + profile_props_bound(props) + 16; }
+    u8 options;       // connection_option: its answer is `login_acknowledged`
+    usize bound() const { return 16 + str_bound(name) + profile_props_bound(props) + 16 + 1; }
     u8* encode(u8* p) const {
         p = put_uuid(p, uuid);
         p = put_str(p, name);
         p = put_profile_props(p, props);
-        return put_uuid(p, session_id);
+        p = put_uuid(p, session_id);
+        return put_u8(p, options);
     }
 };
 
@@ -2346,7 +2354,9 @@ struct Handshake {
     std::string_view host;
     u16 port;
     u32 intent;  // 1 status, 2 login, 3 transfer
-    static Handshake decode(Reader& r, u32 most_host = 255) {
+    // ClientIntentionPacket.MAX_HOST_LENGTH; behind the host stands what the client was told to say here (server/login/intent.hpp).
+    static constexpr u32 kMostHost = 1024;
+    static Handshake decode(Reader& r, u32 most_host = kMostHost) {
         Handshake h;
         h.protocol = r.varint();
         h.host = r.utf(most_host);

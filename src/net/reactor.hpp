@@ -187,7 +187,9 @@ struct ReactorConfig {
     // number that ends one - when all that came before it can be read by its owner.
     u32 asking_id = ~0u;
     std::function<void(u32)> ask;
-    u32 most_handshake = 1024;  // how large its frame can be: a proxy may say in it whom it brings
+    // How large its frame can be: three bytes at the most for each of the 1024 letters of the host, and five numbers about it
+    // (ClientIntentionPacket). A proxy may say in it whom it brings, and then it is larger.
+    u32 most_handshake = 3 * 1024 + 32;
     bool header_first = false;  // whether a connection begins with something that is no frame (PreSink::on_header)
 
     // ---- what may wait. Bounds of this server's own.

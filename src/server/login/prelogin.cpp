@@ -194,7 +194,7 @@ bool Prelogin::is_brought(Reactor& r, Conn& c, const Denial& denial, Forwarded&&
 // ---------------------------------------------------------------------------- handshake
 
 void Prelogin::handshake(Reactor& r, Conn& c, u32 id, Reader& rd) {
-    const auto h = sb::Handshake::decode(rd, proxy_.in_the_handshake() ? kMostForwardedHost : 255);
+    const auto h = sb::Handshake::decode(rd, proxy_.in_the_handshake() ? kMostForwardedHost : sb::Handshake::kMostHost);
     if (id != ids::handshake::sb::kIntention || !rd.done()) {
         r.close(c);
         return;
@@ -346,6 +346,10 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         });
     } else if (id == sbid::kLoginAcknowledged) {
         if (!rd.done()) return malformed();
+        // What `login_finished` has switched on, both ways: this packet is the last that is not deflated. (Before it is asked
+        // whether it was its turn: "this.applyConnectionOptions(this.loginFinishedPacketEnableOptions())" comes first, so who
+        // sends it too soon is told so in a frame of the other kind.)
+        if (s_.compression_threshold >= 0) r.set_compression(c, s_.compression_threshold);
         if (pre.stage != Stage::Ack) return illegal("Unexpected login acknowledgement packet");
         r.set_phase(c, Phase::Config);
         r.send(c, cb::ConfigBrand{s_.brand});
@@ -399,14 +403,14 @@ void Prelogin::finish_login(Reactor& r, Conn& c) {
         });
     }
     if (!may_come_in(r, c, pre.uuid, pre.name)) return;
-    if (s_.compression_threshold >= 0) {
-        r.send(c, cb::LoginCompression{s_.compression_threshold});  // itself still uncompressed
-        r.set_compression(c, s_.compression_threshold);
-    }
+    // (Neither of the two is deflated, nor is the answer: it begins behind `login_acknowledged`.)
+    const bool deflates = s_.compression_threshold >= 0;
+    if (deflates) r.send(c, cb::SetupCompression{s_.compression_threshold});
     std::vector<ProfileProperty> props;
     props.reserve(pre.props.size());
     for (const auto& p : pre.props) props.push_back({p.name, p.value, p.signature});
-    r.send(c, cb::LoginFinished{pre.uuid, pre.name, props, session_id_});
+    const u8 options = deflates ? cb::connection_option::kCompression : u8{0};
+    r.send(c, cb::LoginFinished{pre.uuid, pre.name, props, session_id_, options});
     pre.stage = Pre::Stage::Ack;
 }
 

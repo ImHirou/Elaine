@@ -1681,6 +1681,8 @@ def rejects_wrong_version_and_bad_input(srv: Server):
         c = srv.client()
         c.handshake(2)
         c.send(name, body) if name else c.send_raw(body)
+        if name == "login_acknowledged":    # (what it would have switched on is, before it is asked whether it was its turn)
+            c.threshold = 256
         said = json.loads(c.expect("login_disconnect").str())
         assert said == told, (name, body, said)
         c.expect_closed()
