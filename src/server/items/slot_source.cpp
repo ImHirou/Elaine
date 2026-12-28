@@ -167,33 +167,35 @@ struct SlotCollection::Slot {
     virtual bool changed_within(ItemStack stack) = 0;  // (as SlotHolder's)
 };
 
-// SlotSelector: FilteringSelector, and TrackingSelector around it.
+// SlotSelector, as one is put before another: what stands next to the slots is asked first (Filtered, Limited:
+// "slotSelector.filter(...)"), the count of the line last. Each lies on the stack of the call that made it.
 struct SlotCollection::Selector {
-    bool non_empty = false;
-    std::vector<const ItemFilter*> filters;
-    i32 limit = INT32_MAX;
-    i32* selected = nullptr;  // null: no TrackingSelector
+    const Selector* then =
+        nullptr;  // who is asked if this one takes the slot (FilteringSelector, LimitingSelector: "slotSelector")
+    const ItemFilter* filter = nullptr;  // FilteringSelector
+    i32 limit = -1;                      // LimitingSelector; less than nought: it is none
+    mutable i32 encountered = 0;         // ...how many slots have come to it
+    i32* selected = nullptr;             // TrackingSlotSelector
     LootWork* work = nullptr;
 
     bool select(const ItemStack& in_slot) const {
         if (work && !work->pay()) return false;
-        if (selected && *selected >= limit) return false;
-        if (non_empty && in_slot.empty()) return false;
-        for (const ItemFilter* f : filters)
-            if (!f->test(in_slot, work)) return false;
-        if (selected) ++*selected;
+        for (const Selector* s = this; s; s = s->then) {
+            if (s->filter && !s->filter->test(in_slot, work)) return false;
+            if (s->limit >= 0 && s->encountered >= s->limit) return false;
+            s->encountered += s->limit >= 0;
+            if (s->selected) ++*s->selected;
+        }
         return true;
     }
-    Selector filtered(const ItemFilter& f) const {
-        Selector s = *this;
-        s.filters.push_back(&f);
+    Selector filtered(const ItemFilter& by) const {
+        Selector s;
+        s.then = this, s.filter = &by, s.work = work;
         return s;
     }
-    // One that counts already goes on counting there, all the slots it has selected so far among them; else `counter` is new.
-    Selector limited(i32 most, i32& counter) const {
-        Selector s = *this;
-        if (!s.selected) s.selected = &counter;
-        s.limit = std::min(s.limit, most);
+    Selector limited(i32 most) const {
+        Selector s;
+        s.then = this, s.limit = most, s.work = work;
         return s;
     }
 };
@@ -366,11 +368,7 @@ i32 SlotCollection::replace_with(ItemProvider& items, const Selector& sel) const
             for (const SlotCollection& t : terms_) done += t.replace_with(items, sel);
             break;
         case SlotSource::kFiltered: done = terms_[0].replace_with(items, sel.filtered(source_->filter)); break;
-        case SlotSource::kLimited: {
-            i32 counter = 0;
-            done = terms_[0].replace_with(items, sel.limited(source_->limit, counter));
-            break;
-        }
+        case SlotSource::kLimited: done = terms_[0].replace_with(items, sel.limited(source_->limit)); break;
         case SlotSource::kContents:  // FlatMapped: every slot of the source, and what is selected are those in its stack
             done = terms_[0].modify_with(
                 [&](Slot& slot) {
@@ -393,7 +391,6 @@ i32 SlotCollection::replace_with(ItemProvider& items, const Selector& sel) const
 
 i32 SlotCollection::modify(const std::function<ItemStack(const ItemStack&)>& change, i32& selected) const {
     Selector sel;
-    sel.non_empty = true;
     sel.selected = &selected, sel.work = work_;
     return modify_with([&](Slot& slot) { return slot.set(change(slot.get())) ? 1 : 0; }, sel);
 }
@@ -433,11 +430,7 @@ i32 SlotCollection::modify_with(const Each& each, const Selector& sel) const {
             for (const SlotCollection& t : terms_) done += t.modify_with(each, sel);
             break;
         case SlotSource::kFiltered: done = terms_[0].modify_with(each, sel.filtered(source_->filter)); break;
-        case SlotSource::kLimited: {
-            i32 counter = 0;
-            done = terms_[0].modify_with(each, sel.limited(source_->limit, counter));
-            break;
-        }
+        case SlotSource::kLimited: done = terms_[0].modify_with(each, sel.limited(source_->limit)); break;
         case SlotSource::kContents:
             done = terms_[0].modify_with(
                 [&](Slot& outer) {
