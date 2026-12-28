@@ -60,6 +60,17 @@ struct Seen {
         for (const Tree::Entry& e : t.fields()->all())
             if (e.value) add(e.hash());
     }
+    // ...of components: whether one is taken off, whether one has no namespace.
+    void add_ids(const Tree& t) {
+        if (!t.fields()) return;
+        for (const Tree::Entry& e : t.fields()->all()) {
+            if (!e.value) continue;
+            if (e.name().starts_with(kTakenOff))
+                add(kTakenOff);
+            else if (lacks_namespace(e.name()))
+                add(kNoNamespace);
+        }
+    }
     bool may_have(sv name) const {
         const u32 b = Tree::Fields::hash_of(name) % kBits;
         return names[b >> 6] >> (b & 63) & 1;
@@ -96,6 +107,7 @@ Seen look_over(Ref ref, Tree& t, i32 key, Work& work, bool* aside = nullptr, Sai
             if (const Tree* const tag = get(e, "tag")) s.add_entries(*tag);
         } else if (bit(r) & (bit(Ref::kEntity) | bit(Ref::kBlockEntity) | bit(Ref::kComponents) | bit(Ref::kText))) {
             s.add_entries(e);
+            if (r == Ref::kComponents) s.add_ids(e);
         }
     };
     Walk{key, ~0u, on, &seen, work, aside != nullptr, aside, said}.go(ref, t);
@@ -218,6 +230,27 @@ bool entity(Tree& entity, i32 from, Said& said) {
 }
 bool block_entity(Tree& entity, i32 from, Said& said) {
     return alone(said, [&](Work& work) { return block_entity_within(entity, from, said, work); });
+}
+
+bool in_bytes(What what, std::string_view id, std::span<const u8> tag, i32 from, base::ByteBuf& out) {
+    if (tag.empty() || from >= kNow) return false;
+    Doc doc;
+    if (doc.parse(tag, Form::kNameless, kTrusted) != Error::kNone) return false;
+    usize weighs = 0;
+    Tree t(doc.root(), weighs);
+    const bool lent = !id.empty() && t.type() == kCompound && !get(t, "id");
+    if (lent) set(t, "id", text(id));
+    Said said;
+    const bool done = what == What::kEntity ? entity(t, from, said)
+                      : what == What::kBlockEntity
+                          ? block_entity(t, from, said)
+                          : alone(said, [&](Work& work) { return bring_up(Ref::kText, t, from, said, work); });
+    if (!done || !t) return false;
+    if (lent) drop(t, "id");
+    if (equal(doc.root(), t)) return false;
+    Writer(out).root(t.type());
+    t.write(out);
+    return true;
 }
 
 // ---------------------------------------------------------------------------- a template

@@ -259,10 +259,12 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
             const bool in_a_slime_chunk = slime_chunk(static_cast<u64>(info_.seed), pos.x >> 4, pos.z >> 4);
             return random_int(10) == 0 && in_a_slime_chunk && pos.y < 40 && mob();
         }
-        case sp::kRuleStray: {  // up through powder snow first, then a monster's
+        case sp::kRuleColdVariant: {  // Monster.checkColdVariantSpawnRules
+            if (!monster()) return false;
+            if (spawner || biome_in(sp::kColdUnderground)) return true;
             i32 y = pos.y + 1;
             while (world::block_of(world_.block(pos.x, y, pos.z)) == world::block_of(gen::block::kPowderSnow)) ++y;
-            return monster() && (spawner || sees_sky({pos.x, y - 1, pos.z}));
+            return sees_sky({pos.x, y - 1, pos.z});
         }
         case sp::kRuleStrider: {
             i32 y = pos.y + 1;

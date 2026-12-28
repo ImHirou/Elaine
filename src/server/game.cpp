@@ -1158,7 +1158,9 @@ Game::Found Game::place_traveller(Traveller& t) {
     // it.)
     const bool rides = t.arrival.rides, behind_it = rides || t.arrival.beside;
     Placed at;
-    Found found = find_place(t.arrival, coming(t.arrival, !behind_it, behind_it ? nullptr : &c.player.respawn), false, at);
+    Coming who = coming(t.arrival, !behind_it, behind_it ? nullptr : &c.player.respawn);
+    who.spectator = !behind_it && c.player.spectator();
+    Found found = find_place(t.arrival, who, false, at);
     if (found == Found::kWaits) return found;
     if (found == Found::kBounces) {  // (it has a place where it left: back it goes)
         at = {};
@@ -1481,6 +1483,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     Player& p = players_[pi];
     ents_.set_skin_parts(pi, j.skin_parts);  // ServerPlayer.updateOptions
     ents_.set_main_hand(pi, j.main_hand);
+    p.said = j.said;
     if (saved) {
         take_saved(pi, *saved, true);
         attributes_loaded(pi);
@@ -1605,7 +1608,6 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.dimension = dim_.name;
     login.game_mode = static_cast<u8>(p.mode);
     login.previous_game_mode = p.prev_mode;
-    login.hashed_seed = static_cast<u64>(zoom_seed_);               // BiomeManager.obfuscateSeed
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat =
         info_.is_flat();  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
@@ -1692,14 +1694,15 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
 // everybody else on it: its slot, and whom of them the player sat on. kNone: it is not made. `at`, `ahead`: read_group's.
 u32 Game::make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 ahead, Uuid& attach) {
     Reader r(kept.data(), kept.size());
-    const u8 version = r.u8v();
+    record::Of of;
+    const bool known = record::read_of(r, record::kEntitiesVersion, of);
     attach = r.uuid();
-    if (!r.ok || version < 1 || version > record::kEntitiesVersion) {
+    if (!r.ok || !known) {
         LOG_ERROR("what %s rode is of a version this server does not read", players_[pi].name.c_str());
         return kNone;
     }
     u32 slot = kNone;
-    if (!read_group(r, version, at, slot, ahead)) LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
+    if (!read_group(r, of, at, slot, ahead)) LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
     return slot;
 }
 
@@ -1740,7 +1743,6 @@ void Game::fill_respawn(cb::Respawn& packet, const Player& p, u8 data_to_keep) c
     packet.portal_cooldown = static_cast<u32>(portal_cooldown(static_cast<u32>(&p - players_.data())));
     packet.dimension_type = dim_.type;
     packet.dimension = dim_.name;
-    packet.hashed_seed = static_cast<u64>(zoom_seed_);
     packet.game_mode = static_cast<u8>(p.mode);
     packet.previous_game_mode = p.prev_mode;
     packet.is_flat = info_.is_flat();
@@ -2133,7 +2135,8 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
         d.vehicle = leaves->vehicle;  // (it leaves the server in the loop that was to send it to another dimension, with this)
     if (const u32 root = ents_.riding.root(ents_.slot[pi]); pearls && UNLIKELY(on != kNone) && only_player_on(root) == pi) {
         player_scratch_.clear();
-        player_scratch_.commit(put_uuid(put_u8(player_scratch_.reserve(17), record::kEntitiesVersion), ents_.uuid[on]));
+        u8* const head = player_scratch_.reserve(record::kOfBytes + 16);
+        player_scratch_.commit(put_uuid(record::put_of(head, record::kEntitiesVersion), ents_.uuid[on]));
         write_group(root, player_scratch_);
         d.vehicle.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
     }
@@ -2873,6 +2876,12 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
                           c.id.ns.data(), static_cast<int>(c.id.path.size()), c.id.path.data());
             break;
         }
+        case sbid::kCustomPayload: {
+            const ClientSays::Took took = p.said.take(rd);
+            if (took == ClientSays::Took::kUnreadable) return kick_malformed(pi, id);
+            if (took == ClientSays::Took::kFails) return kick_failed(pi);
+            return;  // (of a channel that nobody knows the rest was not read)
+        }
         case sbid::kAttack: {
             const auto a = sb::Attack::decode(rd);
             if (rd.done()) on_attack(pi, a);  // (may kick: nothing of `p` after this)
@@ -2906,6 +2915,8 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
 void Game::kick_malformed(u32 pi, u32 id) {
     kick(pi, Text::translatable("disconnect.genericReason").arg(undecodable(ids::play::sb::kNames, id)));
 }
+
+void Game::kick_failed(u32 pi) { kick(pi, Text::translatable("disconnect.packetError")); }
 
 // ServerGamePacketListenerImpl.tick: who has done nothing for player-idle-timeout minutes is thrown out - unless it is
 // shown the credits (wonGame), which take longer than most.

@@ -98,10 +98,10 @@ SELECTORS = {"near its height": "kSelectNearItsHeight"}
 
 # Its control; what it becomes when it dies (Game::convert_common); and the slimes of an effect (Game::on_mob_removed).
 HELD = {
-    CUBEMOB + "AbstractCubeMob": "5fb4a00075ae",
-    CUBEMOB + "Slime": "f817641911be",
-    CUBEMOB + "MagmaCube": "3df148ebb676",
+    CUBEMOB + "AbstractCubeMob": "9ab92eb7db3f",
+    CUBEMOB + "Slime": "0fc7d993f207",
+    CUBEMOB + "MagmaCube": "9eb9a63edcc8",
     CUBEMOB + "AbstractCubeMob$CubeMobMoveControl": "82271fda5244",
     "net.minecraft.world.entity.ConversionType$2": "5050aad0124c",
-    "net.minecraft.world.effect.OozingMobEffect": "7dc25b235b14",
+    "net.minecraft.world.effect.OozingMobEffect": "e9909cb27404",
 }

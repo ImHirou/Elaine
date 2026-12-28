@@ -72,14 +72,14 @@ CLASSES = {
 
 HELD = {
     # (Villager itself too: its methods are read one by one, and one that reads otherwise is to be read again.)
-    NPC + "villager.Villager": "86c8b70c3fa6",
+    NPC + "villager.Villager": "74b0cd1e8283",
     NPC + "villager.VillagerData": "b8e775e48e34",
     NPC + "villager.VillagerDataHolder": "d55de5aee710",
-    NPC + "villager.VillagerProfession": "e002e4c7fc8e",
+    NPC + "villager.VillagerProfession": "f0f80e7645c6",
     NPC + "InventoryCarrier": "fbf0f521c9ea",
     ENTITY + "ReputationEventHandler": "1f04311ad1f1",
     ENTITY + "ai.village.ReputationEventType": "db2bdff94480",
-    GOSSIP + "GossipContainer": "8829a138348f",
+    GOSSIP + "GossipContainer": "3222b53d763e",
     GOSSIP + "GossipContainer$EntityGossips": "9d6a5dbf1d8b",
     GOSSIP + "GossipContainer$GossipEntry": "23f30d8fd89b",
     GOSSIP + "GossipType": "35f78c8cee77",

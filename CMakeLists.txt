@@ -449,6 +449,7 @@ add_library(core STATIC
   src/crypto/rsa.cpp
   src/net/rcon.cpp
   src/crypto/hmac.cpp
+  src/crypto/session_keys.cpp
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/options.cpp
@@ -456,6 +457,7 @@ add_library(core STATIC
   src/server/login/session_auth.cpp
   src/server/login/services_keys.cpp
   src/world/block.cpp
+  src/world/older.cpp
   src/world/section.cpp
   src/world/light.cpp
   src/world/light_alone.cpp
@@ -543,6 +545,7 @@ add_library(core STATIC
   src/item/tool.cpp
   src/item/food.cpp
   src/item/equippable.cpp
+  src/item/dispense_behavior.cpp
   src/item/combat.cpp
   src/item/ammo.cpp
   src/item/trading.cpp
@@ -590,6 +593,7 @@ add_library(core STATIC
   src/entity/variants.cpp
   src/server/login/prelogin.cpp
   src/server/login/forwarding.cpp
+  src/server/login/intent.cpp
   src/server/blocks/block_entity.cpp
   src/server/save/import.cpp
   src/server/save/import_structures.cpp
@@ -701,6 +705,7 @@ if(MC_TESTS)
       tests/unit/text_test.cpp
       tests/unit/frame_test.cpp
       tests/unit/crypto_test.cpp
+      tests/unit/login_test.cpp
       tests/unit/spsc_test.cpp
       tests/unit/workers_test.cpp
       tests/unit/platform_test.cpp
@@ -716,6 +721,7 @@ if(MC_TESTS)
       tests/unit/dims_test.cpp
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
+      tests/unit/older_test.cpp
       tests/unit/store_test.cpp
       tests/unit/poi_test.cpp
       tests/unit/player_data_test.cpp

@@ -17,12 +17,12 @@ GOALS = {
     "Drowned$DrownedTridentAttackGoal": {"flags": "MOVE LOOK", "every_tick": True, "as": "RangedAttackGoal",
                                          "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                                          "digest": {ZOMBIE + "Drowned$DrownedTridentAttackGoal": "293ab6ad48a8",
-                                                    "RangedAttackGoal": "4a2272b100af"}},
+                                                    "RangedAttackGoal": "a24dab9292dd"}},
     # A ZombieAttackGoal of whom okTarget takes: by day nobody who is on land.
     "Drowned$DrownedAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                                   "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                                  "digest": {ZOMBIE + "Drowned$DrownedAttackGoal": "727ddcd9eaf8", "ZombieAttackGoal": "76ff6dfd8c53",
-                                             "MeleeAttackGoal": "2172e3a53d63"}},
+                                  "digest": {ZOMBIE + "Drowned$DrownedAttackGoal": "727ddcd9eaf8", "ZombieAttackGoal": "067b40fc48a6",
+                                             "MeleeAttackGoal": "b3851bf9a679"}},
     # By night, in the water near its top: a block on land within eight.
     "Drowned$DrownedGoToBeachGoal": {"flags": "MOVE JUMP", "every_tick": True,
                                      "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
@@ -34,7 +34,7 @@ GOALS = {
 
 # What else mob_drowned.cpp is a port of.
 HELD = {
-    ZOMBIE + "Drowned$DrownedMoveControl": "9dca6b984746",
+    ZOMBIE + "Drowned$DrownedMoveControl": "f348befae92b",
     ENTITY + "monster.RangedAttackMob": "73ca749f2269",
     # ...and of the tracker by which a zombie becomes a drowned, a husk a zombie, a skeleton a stray (mob_monsters.cpp)
     ENTITY + "ConversionTracker": "267f30e86f17",
@@ -77,7 +77,8 @@ CLASSES = {
             "checkDrownedSpawnRules": "elsewhere", "isDeepEnoughToSpawn": "elsewhere", "checkSpawnObstruction": "elsewhere",
             "canSpawnInLiquids": "elsewhere", "getDefaultDimensions": "engine", "getAmbientSound": "ported", "getHurtSound": "elsewhere",
             "getDeathSound": "elsewhere", "getStepSound": "engine", "getSwimSound": "engine", "populateDefaultEquipmentSlots": "ported",
-            "canReplaceCurrentItem": "ported", "convertsInWater": "ported", "okTarget": "ported", "isPushedByFluid": "engine",
+            "canReplaceCurrentItem": "ported", "convertsInWater": "ported", "convertsToWhenFreezing": "ported",
+            "getFreezingConversionSound": "ported", "okTarget": "ported", "isPushedByFluid": "engine",
             "wantsToSwim": "ported", "travelInWater": "engine", "updateSwimming": "engine",
             "isVisuallySwimming": "client",  # (LivingEntity.updateSwimAmount, and Entity.isVisuallyCrawling: a renderer's, both)
             "closeToNextPos": "ported", "performRangedAttack": "ported",
@@ -96,6 +97,7 @@ CLASSES = {
         "declares": {
             "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "finalizeSpawn": "ported",
             "initializeZombieVillagerData": "ported", "tick": "ported", "mobInteract": "ported", "convertsInWater": "ported",
+            "convertsWhenFreezing": "ported",
             "removeWhenFarAway": "ported", "isConverting": "ported", "startConverting": "ported", "getDefaultDimensions": "engine",
             "handleEntityEvent": "client", "finishConversion": "ported", "getConversionProgress": "ported",
             "setVillagerConversionTime": "ported",  # (likewise: called by nothing in the server's jar)

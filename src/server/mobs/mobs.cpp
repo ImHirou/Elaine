@@ -1069,16 +1069,12 @@ void Game::tell_mind(u32 pi, u32 row, const ai::Mind& mind, u32 subscription, bo
             told.x = n.x, told.y = n.y, told.z = n.z, told.type = n.type;
         }
         const std::span<const cb::DebugNode> all{nodes};
-        const cb::DebugPath packed{p.reached,
-                                   static_cast<i32>(p.next),
-                                   p.target.x,
-                                   p.target.y,
-                                   p.target.z,
-                                   all.subspan(path_at, open_at - path_at),
-                                   all.subspan(open_at, closed_at - open_at),
-                                   all.subspan(closed_at, targets_at - closed_at),
-                                   all.subspan(targets_at),
-                                   mind.nav.max_distance_to_waypoint};
+        const cb::DebugPath packed{p.reached, static_cast<i32>(p.next), p.target.x, p.target.y, p.target.z,
+                                   all.subspan(path_at, open_at - path_at), all.subspan(open_at, closed_at - open_at),
+                                   all.subspan(closed_at, targets_at - closed_at), all.subspan(targets_at),
+                                   mind.nav.max_distance_to_waypoint,
+                                   // getStuckCountdown: "Math.max(100 - (this.tick - this.lastStuckCheck), 0)"
+                                   std::max(java_sub(100, java_sub(mind.nav.tick, mind.nav.last_stuck_check)), 0)};
         bytes.commit(packed.encode(bytes.reserve(packed.bound())));
     }
     send(pi, cb::DebugEntityValue{ents_.net_id(row), subscription, value, {bytes.data, bytes.len}});

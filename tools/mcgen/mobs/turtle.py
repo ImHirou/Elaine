@@ -9,10 +9,10 @@ GOALS = {
     "Turtle$TurtlePanicGoal": {"as": "PanicGoal", "flags": "MOVE", "declares": {"canUse", "start", "stop", "canContinueToUse"},
                                "digest": {TURTLE + "TurtlePanicGoal": "e9a7c291837d", "PanicGoal": "8038361f7b17"}},
     "Turtle$TurtleBreedGoal": {"as": "BreedGoal", "flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "stop", "tick"},
-                               "digest": {TURTLE + "TurtleBreedGoal": "c2f4c6a055eb", "BreedGoal": "ca527ce24d5d"}},
+                               "digest": {TURTLE + "TurtleBreedGoal": "c2f4c6a055eb", "BreedGoal": "773da0608e9a"}},
     "Turtle$TurtleLayEggGoal": {"flags": "MOVE JUMP", "every_tick": True,
                                 "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick", "tick"},
-                                "digest": {TURTLE + "TurtleLayEggGoal": "133947295b40", "MoveToBlockGoal": "82c14b21f458"}},
+                                "digest": {TURTLE + "TurtleLayEggGoal": "709448ce1804", "MoveToBlockGoal": "82c14b21f458"}},
     "Turtle$TurtleGoToWaterGoal": {"flags": "MOVE JUMP", "every_tick": True,
                                    "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick", "tick"},
                                    "digest": {TURTLE + "TurtleGoToWaterGoal": "ef269263ad25", "MoveToBlockGoal": "82c14b21f458"}},
@@ -24,7 +24,7 @@ GOALS = {
                                 "digest": {TURTLE + "TurtleTravelGoal": "d7d6cddf74f6"}, "fields": {"speed": "speed"}},
 }
 
-HELD = {TURTLE + "TurtleMoveControl": "a4459a60ab23"}
+HELD = {TURTLE + "TurtleMoveControl": "393d554de374"}
 
 CLASSES = {
     "Turtle": {

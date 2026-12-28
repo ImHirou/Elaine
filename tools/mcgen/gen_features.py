@@ -51,7 +51,8 @@ PORTED_FEATURES = {
     "coral_tree": "kCoralTree", "coral_claw": "kCoralClaw", "huge_brown_mushroom": "kHugeBrownMushroom", "huge_red_mushroom": "kHugeRedMushroom",
     "tree": "kTree", "fallen_tree": "kFallenTree",
     "vegetation_patch": "kVegetationPatch", "waterlogged_vegetation_patch": "kVegetationPatch", "root_system": "kRootSystem",
-    "speleothem": "kSpeleothem", "speleothem_cluster": "kSpeleothemCluster", "large_dripstone": "kLargeDripstone", "geode": "kGeode",
+    "speleothem": "kSpeleothem", "speleothem_cluster": "kSpeleothemCluster", "large_speleothem": "kLargeSpeleothem", "crevasse": "kCrevasse",
+    "geode": "kGeode",
     "multiface_growth": "kMultifaceGrowth", "sculk_patch": "kSculkPatch", "monster_room": "kMonsterRoom",
     "template": "kTemplate", "fossil": "kFossil", "block_pile": "kBlockPile", "huge_fungus": "kHugeFungus",
     # The nether's.
@@ -96,6 +97,8 @@ class StateSets:
         self.everything = (1 << self.count) - 1
         self.fluid_names = data["fluids"]
         self.fluid_of = states["fluid"]
+        import gamedata as _gamedata
+        self.fluid_states = _gamedata.load(version, "fluids")["states"]
         column = lambda c: sum(1 << i for i, v in enumerate(c) if v)
         self.facts = {"solid": column(states["solid"]), "replaceable": column(states["replaceable"])}
         sturdy = gamedata.load(version, "states")
@@ -140,11 +143,9 @@ class StateSets:
         for d, name in enumerate(DIRECTIONS):
             self.facts[f"collision_face_full_{name}"] = column(v >> d & 1 for v in faces)
         # A state's fluid, as much as there is of it (gamedata: FluidState.getAmount).
-        import gamedata as _gamedata
-        amounts = [f["amount"] for f in _gamedata.load(version, "fluids")["states"]]
-        self.facts["fluid_full"] = column(amounts[f] == 8 for f in sturdy["columns"]["fluid_state"])
-        sources = [f["source"] for f in _gamedata.load(version, "fluids")["states"]]
-        self.facts["fluid_source"] = column(sources[f] for f in sturdy["columns"]["fluid_state"])
+        self.fluid_state_of = sturdy["columns"]["fluid_state"]
+        self.facts["fluid_full"] = column(self.fluid_states[f]["amount"] == 8 for f in self.fluid_state_of)
+        self.facts["fluid_source"] = column(self.fluid_states[f]["source"] for f in self.fluid_state_of)
         self.kept: list[int] = []
         self.sources: list[str] = []   # of each: the predicate it was first made of, as the jar writes it
         self.index: dict[int, int] = {}
@@ -210,6 +211,27 @@ class StateSets:
                 die(f"gen_features: no fluid {name!r}")
         wanted = {self.fluid_names.index(name) for name in names}
         return sum(1 << i for i, fluid in enumerate(self.fluid_of) if fluid in wanted)
+
+    def sources_in(self, value) -> int:
+        """FluidState.isSourceOfType: a fluid is its source and its flow both."""
+        return self.fluids_in(value) & self.facts["fluid_source"]
+
+    def fluid_property(self, name: str, value) -> int:
+        """StatePropertiesPredicate over a fluid's state (FlowingFluid: `source`, and `level` from 1 to 8): the block states whose fluid has the
+        property and says `value` of it - or, of a level, something from its "min" to its "max"."""
+        say = {"source": lambda f: str(f["source"]).lower(), "level": lambda f: str(f["amount"])}.get(name)
+        if say is None:
+            die(f"gen_features: a fluid's state asked for its {name}: src/worldgen knows its source and its level")
+        if isinstance(value, dict):
+            if name != "level" or not set(value) <= {"min", "max"}:
+                die(f"gen_features: a fluid's {name} between {value!r}")
+            low, high = int(value.get("min", 1)), int(value.get("max", 8))
+            holds = lambda f: low <= int(say(f)) <= high
+        elif isinstance(value, str):
+            holds = lambda f: say(f) == value
+        else:
+            die(f"gen_features: a fluid's {name} written as {value!r}")
+        return sum(1 << i for i, f in enumerate(self.fluid_state_of) if not self.fluid_states[f]["empty"] and holds(self.fluid_states[f]))
 
     def bytes(self) -> bytes:
         width = (self.count + 7) // 8
@@ -283,7 +305,7 @@ def one_of_a_kind(value, lone: set[str]) -> bool:
     if not isinstance(value, dict):
         return False
     kind = strip(str(value.get("type", "")))
-    return (kind in lone or kind == "height_range" and "height" in value or strip(str(value.get("predicate_type", "always_true"))) != "always_true"
+    return (kind in lone or kind == "height_range" and "height" in value
             or any(not isinstance(value.get(k, ""), str) for k in ("processors", "fossil_processors", "overlay_processors")) or bool(value.get("spikes"))
             or any(one_of_a_kind(v, lone) for v in value.values()))
 
@@ -478,8 +500,11 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             self.need(kind, value, {"tag"}, {"offset"})
             return ("in", self.offset(value), self.sets.block_tag(value["tag"]), value)
         if kind == "matching_fluids":
-            self.need(kind, value, {"fluids"}, {"offset"})
-            return ("in", self.offset(value), self.sets.fluids_in(value["fluids"]), value)
+            self.need(kind, value, {"fluids"}, {"offset", "state"})
+            bits = self.sets.fluids_in(value["fluids"])
+            for name, wanted in value.get("state", {}).items():
+                bits &= self.sets.fluid_property(name, wanted)
+            return ("in", self.offset(value), bits, value)
         if kind in ("solid", "replaceable"):
             self.need(kind, value, set(), {"offset"})
             return ("in", self.offset(value), self.sets.facts[kind], value)
@@ -518,6 +543,10 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             (min_how, low), (max_how, high) = self.anchor(value["min_inclusive"]), self.anchor(value["max_inclusive"])
             hows = ["kAbsolute", "kAboveBottom", "kBelowTop", "kSeaLevel"]
             return ("row", ("kHeightRange", (0, 0, 0), low & 0xFFFFFFFF, high & 0xFFFFFFFF, (hows.index(min_how), hows.index(max_how), 0)), True)
+        if kind == "below_heightmap":
+            # BelowHeightmapPredicate: origin.getY() < level.getHeight(heightmap, x, z)
+            self.need(kind, value, {"heightmap"})
+            return ("row", ("kBelowHeightmap", (0, 0, 0), HEIGHTMAPS.index(value["heightmap"]), 0, (0, 0, 0)), True)
         if kind == "would_survive":
             self.need(kind, value, {"state"}, {"offset"})
             rule, ported = self.survive_rule(self.blocks.state(value["state"]))
@@ -562,7 +591,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             above = named(everything & ~sets.facts["liquid"], "that is no liquid")
             return pairs([(0, 0, -1, side), (1, 0, 0, side), (0, 0, 1, side), (-1, 0, 0, side), (0, -1, 0, below), (0, 1, 0, above)]), True
         if cls == "LilyPadBlock":
-            on = named(sets.fluids_in("#minecraft:supports_lily_pad") | sets.block_tag("minecraft:supports_lily_pad"), "a lily pad lies on")
+            on = named(sets.sources_in("#minecraft:supports_lily_pad") | sets.block_tag("minecraft:supports_lily_pad"), "a lily pad lies on")
             return pairs([(0, -1, 0, on), (0, 0, 0, named(sets.fluids_in("minecraft:empty"), "that holds no fluid"))]), True
         if cls == "BigDripleafStemBlock":
             below = named(own | sets.block_tag("minecraft:supports_big_dripleaf"), "a big dripleaf's stem stands on")
@@ -576,7 +605,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             return pairs([(0, -1, 0, below), (0, 0, 0, named(sets.fluids_in("#minecraft:water") & sets.facts["fluid_full"], "full of water"))]), True
         if cls == "SmallDripleafBlock" and properties.get("half") == "lower":
             return ("kSmallDripleaf", named(sets.block_tag("minecraft:supports_small_dripleaf"), "a small dripleaf stands on"),
-                    named(sets.fluids_in("minecraft:water"), "that holds a source of water"),
+                    named(sets.sources_in("minecraft:water"), "that holds a source of water"),
                     named(sets.block_tag("minecraft:supports_vegetation"), "plants stand on")), True
         if cls == "SugarCaneBlock":
             beside = named(sets.fluids_in("#minecraft:supports_sugar_cane_adjacently") | sets.block_tag("minecraft:supports_sugar_cane_adjacently"),
@@ -1106,9 +1135,9 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             # FluidState.CODEC, and FluidState.createLegacyBlock: the fluid's own block, as full as the fluid is.
             fluid = value["state"]
             if set(fluid) - {"id", "properties"} or fluid.get("id") not in ("minecraft:water", "minecraft:lava") or \
-                    fluid.get("properties", {}) != {"falling": "true"}:
-                die(f"gen_features: a spring of {canon(fluid)}: src/worldgen knows the falling source of water and of lava")
-            block = self.blocks.state({"id": fluid["id"], "properties": {"level": "0"}})  # (FlowingFluid.getLegacyLevel: a source is 0, falling or not)
+                    fluid.get("properties", {}) != {"level": "8", "source": "true"}:
+                die(f"gen_features: a spring of {canon(fluid)}: src/worldgen knows the source of water and of lava")
+            block = self.blocks.state({"id": fluid["id"], "properties": {"level": "0"}})  # (FlowingFluid.getLegacyLevel: a source is 0)
             valid = self.sets.keep(self.sets.blocks_in(value["valid_blocks"]), {"type": "minecraft:matching_blocks", "blocks": value["valid_blocks"]})
             row = ("kSpring", self.springs.run([(block, self.sets.fluid_names.index(fluid["id"]), int(value.get("requires_block_below", True)),
                                                  value.get("rock_count", 4), value.get("hole_count", 1), valid)]), 0, 0)
@@ -1261,8 +1290,11 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             row = self.speleothem(value)
         elif kind == "speleothem_cluster":
             row = self.speleothem_cluster(value)
-        elif kind == "large_dripstone":
-            row = self.large_dripstone(value)
+        elif kind == "large_speleothem":
+            row = self.large_speleothem(value)
+        elif kind == "crevasse":
+            row, has = self.crevasse(value)
+            parts = parts and has
         elif kind == "geode":
             row, has = self.geode(value)
             parts = parts and has
@@ -1308,14 +1340,17 @@ def tree_growers(t, version: str) -> dict:
     weighted lists as rows of features, and the shortest of its trees (getMinimumHeight).
     The features are made here if no biome has them: a sapling's tree is not always a forest's."""
     import gamedata
-    entries, rows, by_name, of_block = [], [], {}, []
+    entries, rows, by_name, of_block, known = [], [], {}, [], {}
     for b in gamedata.load(version, "blocks")["blocks"]:
         grower = b.get("fields", {}).get("treeGrower")
         if grower is None:
             continue
-        if grower.get("class") != "TreeGrower" or not {"name", "trees", "megaTrees", "flowerTrees"} <= set(grower):
+        if grower.get("class") != "TreeGrower" or not {"trees", "megaTrees", "flowerTrees"} <= set(grower):
             die(f"gen_features: {b['name']}: its treeGrower is written as {canon(grower)[:200]}")
-        if grower["name"] not in by_name:
+        # (It has no name of its own: it goes by the block's. Two blocks that grow the same trees have one.)
+        name = re.sub(r"_(sapling|propagule)$", "", strip(b["name"]))
+        name = known.setdefault(canon(grower), name)
+        if name not in by_name:
             lists = []
             for field in ("trees", "megaTrees", "flowerTrees"):
                 items = grower[field]["items"]
@@ -1323,15 +1358,15 @@ def tree_growers(t, version: str) -> dict:
                 for item in items:
                     row = t.feature_ref(item["value"])
                     if not t.feature_ported[row]:
-                        die(f"gen_features: the tree grower {grower['name']} grows {item['value']}, which is not ported")
+                        die(f"gen_features: the tree grower {name} grows {item['value']}, which is not ported")
                     entries.append((row, item["weight"]))
                 if sum(i["weight"] for i in items) != grower[field]["totalWeight"]:
-                    die(f"gen_features: the tree grower {grower['name']}: {field} do not weigh what the list says")
+                    die(f"gen_features: the tree grower {name}: {field} do not weigh what the list says")
                 lists += [first, len(items), grower[field]["totalWeight"]]
             shortest = grower.get("shortestTreeType")
-            by_name[grower["name"]] = len(rows)
+            by_name[name] = len(rows)
             rows.append(tuple(lists) + (0xFFFF if shortest is None else t.feature_ref(shortest),))
-        of_block.append((t.blocks.blocks[b["name"]]["states"][0]["id"], by_name[grower["name"]], b["name"]))
+        of_block.append((t.blocks.blocks[b["name"]]["states"][0]["id"], by_name[name], b["name"]))
     # TreeGrower.AZALEA is no block's field: AzaleaBlock names it itself (performBonemeal).
     azalea = t.feature_ref("minecraft:azalea_tree")
     if not t.feature_ported[azalea]:
@@ -1553,7 +1588,7 @@ struct Entry {  // of a weighted list: a row of the table it is a list of
 
 // HeightProvider. kConstant: min. kWeightedList: kHeightEntries[min .. min + max), whose weights add
 // up to inner. kTrapezoid: inner is the plateau. min and max are VerticalAnchors - so far above the
-// bottom of the world's noise, or below its top (WorldGenerationContext: getMinGenY, getGenDepth),
+// bottom of the world's noise, or below its top (VerticalAnchor.Context: minY, height),
 // which is another height in the nether than in the overworld.
 enum class HeightOp : u8 { kConstant, kUniform, kTrapezoid, kBiasedToBottom, kVeryBiasedToBottom, kWeightedList };
 enum class Anchor : u8 { kAbsolute, kAboveBottom, kBelowTop, kSeaLevel };  // (kSeaLevel: so far above the generator's sea)
@@ -1568,9 +1603,10 @@ struct Height {
 // within the world's height. kVolume: kPredicates[a] of every block from the offset to `to`.
 // kWouldSurvive: block state b could stand at the offset - by kSurvive[a], its own canSurvive.
 // kHeightRange: the block's y is between the anchors a and b (ints), of the kinds to[0] and to[1] (Anchor).
+// kBelowHeightmap: the block is under the first free one of its column by heightmap a.
 // Of data packs alone: kBiomeIn: the biome there (without the offset) is in the set kPredicateBiomes[a .. a + b).
 // kUnobstructed: nobody is in the way of a block (the same).
-enum class PredicateOp : u8 { kStateIn, kNot, kAllOf, kAnyOf, kInsideWorld, kVolume, kWouldSurvive, kHeightRange, kBiomeIn, kUnobstructed };
+enum class PredicateOp : u8 { kStateIn, kNot, kAllOf, kAnyOf, kInsideWorld, kVolume, kWouldSurvive, kHeightRange, kBelowHeightmap, kBiomeIn, kUnobstructed };
 struct Predicate {
     PredicateOp op;
     i8 dx, dy, dz;
@@ -1629,7 +1665,7 @@ enum class FeatureType : u8 {
     kUnported, kNoOp, kRandomSelector, kSimpleRandomSelector, kWeightedRandomSelector, kRandomBooleanSelector, kSequence, kOverlay,
     kOre, kDisk, kUnderwaterMagma, kBlockBlob, kSpring, kLake, kBlueIce, kSpike, kIceberg, kFreezeTopLayer, kSimpleBlock,
     kBlockColumn, kBamboo, kVines, kCoralTree, kCoralClaw, kHugeBrownMushroom, kHugeRedMushroom, kTree, kFallenTree,
-    kVegetationPatch, kRootSystem, kSpeleothem, kSpeleothemCluster, kLargeDripstone, kGeode, kMultifaceGrowth, kSculkPatch,
+    kVegetationPatch, kRootSystem, kSpeleothem, kSpeleothemCluster, kLargeSpeleothem, kCrevasse, kGeode, kMultifaceGrowth, kSculkPatch,
     kMonsterRoom, kTemplate, kFossil, kBlockPile, kHugeFungus,
     kDelta, kReplaceBlobs, kScatteredOre, kNeighborSpread, kPillar, kPatchySquare, kColumnCluster,  // the nether's: nether_feature.cpp
     kEndIsland, kEndGateway, kEndSpike, kChorusPlant, kEndPlatform,
@@ -1947,7 +1983,7 @@ inline constexpr u8 kTemplateRotations[1] = {0};
         ("kSetSolidRender", "of whole blocks that let no light through", sets.facts["solid_render"]),
         ("kSetReplaceable", "that gives way to a block placed", sets.facts["replaceable"]),                          # BlockState.canBeReplaced()
         ("kSetHoldsWater", "that holds water", sets.fluids_in("#minecraft:water")),                                   # FluidState.is(FluidTags.WATER)
-        ("kSetWaterSource", "that holds a source of water", sum(1 << i for i, f in enumerate(sets.fluid_of) if sets.fluid_names[f] == "minecraft:water")),
+        ("kSetWaterSource", "that holds a source of water", sets.sources_in("minecraft:water")),                       # FluidState.isSourceOfType(Fluids.WATER)
         ("kSetFluidSource", "whose fluid is a source", sets.facts["fluid_source"]),                                  # FluidState.isSource()
         ("kSetBubbleColumnBelow", "a column of bubbles rises from", tag("enables_bubble_column_drag_down") | tag("enables_bubble_column_push_up")),
         ("kSetBubbleColumnIn", "a column of bubbles takes the place of",                                              # LiquidBlock.shouldBubbleColumnOccupy
@@ -1964,8 +2000,8 @@ inline constexpr u8 kTemplateRotations[1] = {0};
         ("kSetFluidFull", "whose fluid fills the block", sets.facts["fluid_full"]),                                  # FluidState.isFull()
         ("kSetHoldsLava", "that holds lava", sets.fluids_in("#minecraft:lava")),
         ("kSetSolid", "that is solid", sets.facts["solid"]),                                                         # BlockState.isSolid()
-        ("kSetNoFluidButWater", "that holds water and nothing else of a fluid",                                      # FluidState.isEmpty() || is(Fluids.WATER)
-         sum(1 << i for i, f in enumerate(sets.fluid_of) if sets.fluid_names[f] in ("minecraft:empty", "minecraft:water"))),
+        ("kSetNoFluidButWater", "that holds water and nothing else of a fluid",                                      # FluidState.isEmpty() || isSourceOfType(Fluids.WATER)
+         sets.fluids_in("minecraft:empty") | sets.sources_in("minecraft:water")),
         # Structure templates (template.cpp) and the blocks that stand in them (shape.hpp).
         ("kSetTakesWater", "that is waterlogged by water put into it", takes_water(t)),                              # SimpleWaterloggedBlock.placeLiquid
         ("kSetLiquidContainer", "that a fluid put into it is handed to", liquid_containers(t)),                      # instanceof LiquidBlockContainer
@@ -1980,7 +2016,7 @@ inline constexpr u8 kTemplateRotations[1] = {0};
         ("kSetHangsChain", "a mineshaft hangs a chain from",                                                         # MineShaftCorridor.canHangChainBelow
          sets.facts["sturdy_center_down"] & ~tag("unstable_bottom_center") & ~falling_blocks(t)),
         ("kSetSourceIfFluid", "that holds no fluid, or a source of one",                                             # PotentSulfurBlock.isSourceIfFluid
-         sets.facts["fluid_source"] | sum(1 << i for i, f in enumerate(sets.fluid_of) if sets.fluid_names[f] == "minecraft:empty")),
+         sets.facts["fluid_source"] | sets.fluids_in("minecraft:empty")),
     ):
         code[name] = bits
         names[name] = "kSet " + words
@@ -2128,7 +2164,7 @@ struct MealList {
 //
 // kWithoutEquals: the types of features, placements, predicates, state providers and numbers whose class has no `equals`, of the jar.
 // One that has such in it is equal to itself alone, though another file says the same word for word. (And so has every height, every
-// rule test but always_true, every list of processors: server/packs/read/feature_rows.cpp, one_of_a_kind.)
+// list of processors: server/packs/read/feature_rows.cpp, one_of_a_kind.)
 inline constexpr std::string_view kWithoutEquals[{len(t.lone)}] = {{{', '.join(f'"{name}"' for name in sorted(t.lone))}}};
 inline constexpr u16 kPlacedSame[{len(same)}] = {{{', '.join(map(str, same))}}};
 """)

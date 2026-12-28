@@ -52,7 +52,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / ".cache" / "mc"
 MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
-DEFAULT_VERSION = "26.3"
+DEFAULT_VERSION = "26.4"
 
 STATES = {  # Protocols class -> state name used in Mojang's packets.json
     "net.minecraft.network.protocol.handshake.HandshakeProtocols": "handshake",

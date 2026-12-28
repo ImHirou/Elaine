@@ -30,7 +30,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.PrintStream;
-import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -43,7 +42,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
-import java.util.function.Supplier;
 import java.util.stream.Stream;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.Commands;
@@ -55,7 +53,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.RegistryLayer;
 import net.minecraft.server.WorldLoader;
-import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.repository.FolderRepositorySource;
 import net.minecraft.server.packs.repository.PackRepository;
@@ -69,36 +66,25 @@ import net.minecraft.world.level.DataPackConfig;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
 import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ChunkGenerator;
-import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.level.chunk.ProtoChunk;
-import net.minecraft.world.level.chunk.UpgradeData;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
-import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.Beardifier;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
-import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.densityfunction.DensityBuffer;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
 import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;
 import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
-import net.minecraft.world.level.levelgen.material.rule.MaterialRule;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.level.validation.DirectoryValidator;
 
@@ -267,7 +253,7 @@ public final class WorldgenPacks {
             worlds.stream().filter(w -> w.generator().generatorSettings().value().useLegacyRandomSource() == legacy).reduce((a, b) -> b).ifPresent(by::add);
         o.i32(own.isEmpty() ? 0 : by.size());
         for (Generator w : own.isEmpty() ? List.<Generator>of() : by) {
-            RandomState state = RandomState.create(registries.lookupOrThrow(Registries.NOISE), SEED, w.generator().generatorSettings().value());
+            RandomState state = RandomState.createForTesting(registries.lookupOrThrow(Registries.NOISE), SEED, w.generator().generatorSettings().value());
             o.u8(w.generator().generatorSettings().value().useLegacyRandomSource() ? 1 : 0);
             o.i32(own.size());
             for (Holder.Reference<DensityFunction> f : own) {
@@ -361,93 +347,48 @@ public final class WorldgenPacks {
         }
     }
 
-    /** WorldgenGolden.ChunkMaker, by any generator in a level of any height. */
-    static final class Maker {
-        final Generator of;
-        final NoiseGeneratorSettings settings;
-        final RandomState state;
-        final Method doFill, doCreateBiomes, buildSurface, generateCarvers;
-        final Aquifer.FluidPicker fluids;
-        final PalettedContainerFactory containers;
-
-        Maker(RegistryAccess registries, Generator of, RandomState state) throws Exception {
-            this.of = of;
-            this.state = state;
-            settings = of.generator().generatorSettings().value();
-            doFill = method(NoiseBasedChunkGenerator.class, "doFill", NoiseChunk.class, ChunkAccess.class);
-            doCreateBiomes = method(ChunkGenerator.class, "doCreateBiomes", Blender.class, RandomState.class, ChunkAccess.class);
-            buildSurface = method(NoiseBasedChunkGenerator.class, "buildSurface", ChunkAccess.class, NoiseChunk.class, RandomState.class, BiomeManager.class,
-                Set.class, MaterialRule.class);
-            generateCarvers = method(NoiseBasedChunkGenerator.class, "generateCarvers", ChunkAccess.class, Blender.class, NoiseChunk.class, RandomState.class,
-                BiomeManager.class, WorldGenRegion.class, MaterialRule.class);
-            fluids = (Aquifer.FluidPicker) ((Supplier<?>) WorldgenRef.field(of.generator(), "globalFluidPicker")).get();
-            containers = PalettedContainerFactory.create(registries);
-        }
-
-        static Method method(Class<?> of, String name, Class<?>... parameters) throws Exception {
-            Method m = of.getDeclaredMethod(name, parameters);
-            m.setAccessible(true);
-            return m;
-        }
-
-        /** The chunk at (cx, cz) and the eight around it, each with its biomes as the `biomes` status fills them. [dx + 1][dz + 1]. */
-        ProtoChunk[][] neighbourhood(int cx, int cz) throws Throwable {
-            ProtoChunk[][] chunks = new ProtoChunk[3][3];
-            for (int dx = -1; dx <= 1; ++dx)
-                for (int dz = -1; dz <= 1; ++dz) {
-                    ProtoChunk chunk = new ProtoChunk(new ChunkPos(cx + dx, cz + dz), UpgradeData.EMPTY, of.level(), containers, null);
-                    fresh(() -> doCreateBiomes.invoke(of.generator(), Blender.empty(), state, chunk));
-                    chunk.setPersistedStatus(ChunkStatus.BIOMES);
-                    chunks[dx + 1][dz + 1] = chunk;
-                }
-            return chunks;
-        }
-
-        static Set<Holder<Biome>> biomes(ProtoChunk[][] chunks) {
-            Set<Holder<Biome>> biomes = new HashSet<>();
-            for (ProtoChunk[] row : chunks)
-                for (ProtoChunk chunk : row)
-                    for (LevelChunkSection section : chunk.getSections()) section.getBiomes().getAll(biomes::add);
-            return biomes;
-        }
-
-        NoiseChunk noiseChunk(ProtoChunk chunk) {
-            NoiseSettings noise = settings.noiseSettings().clampToHeightAccessor(of.level());
-            DensityVolume volume = new DensityVolume(16, noise.height(), 16, chunk.getPos().getMinBlockX(), noise.minY(), chunk.getPos().getMinBlockZ());
-            return new NoiseChunk(state, Beardifier.EMPTY, settings, fluids, Blender.empty(), volume);
-        }
-    }
-
-    static void chunk(WorldgenGolden.Out o, Maker maker, int cx, int cz) throws Throwable {
-        ProtoChunk[][] around = maker.neighbourhood(cx, cz);
-        ProtoChunk chunk = around[1][1];
+    /** A chunk by the statuses that make it (WorldgenGolden.Steps), of any generator in a level of any height. */
+    static void chunk(WorldgenGolden.Out o, WorldgenGolden.Steps steps, int cx, int cz) throws Throwable {
+        ProtoChunk[][] cells = new ProtoChunk[3][3];
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dz = -1; dz <= 1; ++dz) {
+                ProtoChunk cell = steps.chunk(cx + dx, cz + dz);
+                fresh(() -> steps.noiseBiomes(cell));
+                cells[dx + 1][dz + 1] = cell;
+            }
+        ProtoChunk noise = steps.withBiomes(cells), surface = steps.withBiomes(cells), whole = steps.withBiomes(cells);
         long biomes = 0xcbf29ce484222325L;
-        for (int section = 0; section < chunk.getSectionsCount(); ++section)
+        for (int section = 0; section < noise.getSectionsCount(); ++section)
             for (int x = 0; x < 4; ++x)
                 for (int y = 0; y < 4; ++y)
-                    for (int z = 0; z < 4; ++z) biomes = WorldgenGolden.fnv(biomes, chunk.getSection(section).getNoiseBiome(x, y, z).getRegisteredName().hashCode());
+                    for (int z = 0; z < 4; ++z)
+                        biomes = WorldgenGolden.fnv(biomes, cells[1][1].getNoiseBiomeChunk().getSection(noise.getMinSectionY() + section).get(x, y, z).getRegisteredName().hashCode());
         o.i64(biomes);
+        o.i64(WorldgenGolden.blockBiomes(noise));
         // (NoiseBasedChunkGenerator.buildTerrain: "if (noiseSettings.height() <= 0) return completedFuture(chunk)".)
-        if (maker.settings.noiseSettings().clampToHeightAccessor(maker.of.level()).height() <= 0) {
-            for (int stage = 0; stage < 3; ++stage) WorldgenGolden.stage(o, chunk, false);
+        if (steps.settings.noiseSettings().clampToHeightAccessor(steps.level).height() <= 0) {
+            for (int stage = 0; stage < 3; ++stage) WorldgenGolden.stage(o, noise, false);
             return;
         }
-        MaterialRule rule = maker.settings.materialRule().value();
-        NoiseBasedChunkGenerator generator = maker.of.generator();
-        NoiseChunk noise = maker.noiseChunk(chunk);
-        maker.doFill.invoke(generator, noise, chunk);
-        WorldgenGolden.stage(o, chunk, false);
-        BiomeManager manager = new BiomeManager((qx, qy, qz) -> around[(qx >> 2) - cx + 1][(qz >> 2) - cz + 1].getNoiseBiome(qx, qy, qz), BiomeManager.obfuscateSeed(SEED));
-        maker.buildSurface.invoke(generator, chunk, noise, maker.state, manager, Maker.biomes(around), rule);
-        WorldgenGolden.stage(o, chunk, false);
-        fresh(() -> maker.generateCarvers.invoke(generator, chunk, Blender.empty(), noise, maker.state, manager, null, rule));
-        WorldgenGolden.stage(o, chunk, false);
-        noise.close();
+        try (NoiseChunk n = steps.noiseChunk(noise, Beardifier.EMPTY)) {
+            steps.columns(noise, n);
+        }
+        WorldgenGolden.stage(o, noise, false);
+        try (NoiseChunk n = steps.noiseChunk(surface, Beardifier.EMPTY)) {
+            steps.fill(surface, n, null);
+        }
+        WorldgenGolden.stage(o, surface, false);
+        fresh(() -> {
+            try (NoiseChunk n = steps.noiseChunk(whole, Beardifier.EMPTY)) {
+                steps.fill(whole, n, steps.carved(whole, n));
+            }
+        });
+        WorldgenGolden.stage(o, whole, false);
     }
 
     static void world(WorldgenGolden.Out o, RegistryAccess registries, Generator g, long deadline) throws Throwable {
         NoiseGeneratorSettings settings = g.generator().generatorSettings().value();
-        RandomState state = RandomState.create(registries.lookupOrThrow(Registries.NOISE), SEED, settings);
+        RandomState state = RandomState.createForTesting(registries.lookupOrThrow(Registries.NOISE), SEED, settings);
         Random script = new Random(g.name().hashCode() + SEED);
         ChunkPos origin = g.generator().getOrigin(state);
         o.i32(origin.x());
@@ -469,17 +410,17 @@ public final class WorldgenPacks {
             int x = script.nextInt(60000) - 30000, z = script.nextInt(60000) - 30000;
             o.i32(x);
             o.i32(z);
-            o.i32(g.generator().getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, g.level(), state));
-            o.i32(g.generator().getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, g.level(), state));
+            o.i32(g.generator().getFirstFreeHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, g.level(), state));
+            o.i32(g.generator().getFirstFreeHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, g.level(), state));
         }
-        Maker maker = new Maker(registries, g, state);
+        WorldgenGolden.Steps steps = new WorldgenGolden.Steps(registries, g.generator(), state, g.level());
         o.i32(CHUNKS);
         for (int n = 0; n < CHUNKS; ++n) {
             inTime(deadline);
             int cx = n == 0 ? 0 : script.nextInt(4000) - 2000, cz = n == 0 ? 0 : script.nextInt(4000) - 2000;
             o.i32(cx);
             o.i32(cz);
-            chunk(o, maker, cx, cz);
+            chunk(o, steps, cx, cz);
         }
     }
 
@@ -503,7 +444,7 @@ public final class WorldgenPacks {
 
     static void pack(PrintStream stdout, Path out, String name, Set<String> parts, Path pack) throws Exception {
         WorldgenGolden.Out o = new WorldgenGolden.Out();
-        o.magic("WGPACK01");
+        o.magic("WGPACK02");
         o.str(name);
         Path packs = Files.createTempDirectory("worldgen-pack");
         try {

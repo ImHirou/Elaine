@@ -134,27 +134,31 @@ Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& he
     // ("BaseFireBlock.canBePlacedAt(level, relativePos, context.getHorizontalDirection())": the way its player looks.)
     if (!lights && !fire_can_be_placed_at(at, horizontal_direction(ents_.yaw[pi]))) return Used::kPass;
     const BlockState burning = lights ? lit::with(state, true) : fire_state(at);
-    const double x = at.x + 0.5, y = at.y + 0.5, z = at.z + 0.5;
     if (held.info().kind == gen::item_kind::kFlintAndSteel) {
-        // "level.playSound(player, pos, FLINTANDSTEEL_USE, BLOCKS, 1.0F, random.nextFloat() * 0.4F + 0.8F)": its own
-        // client made the sound.
-        play_sound(gen::sound::kItemFlintandsteelUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f, random_float() * 0.4f + 0.8f, pi);
+        // What is lit is heard ahead of it, and a fire behind it.
+        if (lights) lighter_sound(at, false, cb::Sound::kSourcePlayers);
         set_block(at, burning);
         // (Of a fire: "gameEvent(player, BLOCK_PLACE, pos)" - at the block that was clicked, not where the fire is.)
         game_event(lights ? events::kBlockChange : events::kBlockPlace, u.pos, pi);
+        if (!lights) lighter_sound(at, false, cb::Sound::kSourcePlayers);
         // (Of a fire that is made, and by flint and steel alone: FireChargeItem says nothing.)
         if (!lights) Criteria::placed_block(*this, pi, at, held);
         hurt_and_break(pi, u.hand, 1);
     } else {
-        // FireChargeItem.playSound: to everybody; "itemStack.shrink(1)" - which ServerPlayerGameMode.useItemOn takes back for who
-        // has no end of them.
-        play_sound(gen::sound::kItemFirechargeUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f,
-                   (random_float() - random_float()) * 0.2f + 1.0f);
+        // "itemStack.shrink(1)" - which ServerPlayerGameMode.useItemOn takes back for who has no end of them.
+        lighter_sound(at, true, cb::Sound::kSourceBlocks);
         set_block(at, burning);
         game_event(lights ? events::kBlockChange : events::kBlockPlace, at, pi);
         consume(pi, u.hand);
     }
     return Used::kSuccess;
+}
+
+// FlintAndSteelItem.playSound(level, pos, source), FireChargeItem.playSound(level, pos) (`charge`): to everybody, whoever lit it.
+void Game::lighter_sound(BlockPos at, bool charge, u32 source) {
+    const float pitch = charge ? (random_float() - random_float()) * 0.2f + 1.0f : random_float() * 0.4f + 0.8f;
+    play_sound(charge ? gen::sound::kItemFirechargeUse : gen::sound::kItemFlintandsteelUse, source, at.x + 0.5, at.y + 0.5,
+               at.z + 0.5, 1.0f, pitch);
 }
 
 }  // namespace server

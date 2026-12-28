@@ -219,10 +219,9 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
     const bool resync = c.state_id != menu.state_id();  // the client clicked on something older than what it was sent
     if (!ok) return kick_malformed(pi, proto::ids::play::sb::kContainerClick);
     if (!menu.click(c.slot, c.button, c.input, menu_ctx(pi))) {
-        // Vanilla's throws, which it logs and no more (ServerPacketListener.onPacketError). No screen of a client's makes one.
-        LOG_DEBUG("%s: a container click on no slot was passed over", p.name.c_str());
+        // Vanilla's throws (AbstractContainerMenu.clicked: a ReportedException). No screen of a client's makes one.
         effects_.clear();
-        return;
+        return kick_failed(pi);
     }
     apply_effects(pi);
     // Container.setChanged: what a chest or a furnace holds may have changed - their chunks are

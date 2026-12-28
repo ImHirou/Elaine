@@ -24,7 +24,7 @@ CLASSES = {
             "canMate": "ported", "canFallInLove": "ported", "getBreedOffspring": "engine", "canBeABaby": "engine",
             "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "playStepSound": "engine",
             "getDashingSound": "ported", "getDashReadySound": "ported",     # (mounts.cpp)
-            "getEatingSound": "ported", "getStandUpSound": "ported", "getSitDownSound": "ported", "getSaddleSound": "ported",
+            "getEatingSound": "ported", "getStandUpSound": "ported", "getSitDownSound": "ported", "getSaddleEquipSound": "ported",
             "chargeSpeedModifier": "ported",
         },
     },

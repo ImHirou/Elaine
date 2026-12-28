@@ -165,6 +165,7 @@ void pot_decorations_component(Tree& t, const Step& step, Said& said);
 void swing_animation_split(Tree& t, const Step& step, Said& said);
 void explorer_map_item(Tree& t, const Step& step, Said& said);
 void map_color_component_removal(Tree& t, const Step& step, Said& said);
+void default_component_sound(Tree& t, const Step& step, Said& said);
 void remove_block_transformer_component(Tree& t, const Step& step, Said& said);
 void unfilled_buried_treasure_map(Tree& t, const Step& step, Said& said);
 void fix_modifiers(Tree& modifiers);           // AttributeModifierIdFix.fixModifiers

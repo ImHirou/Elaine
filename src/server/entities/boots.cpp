@@ -187,9 +187,10 @@ void Game::run_boots(u32 row) {
 
 // ReplaceDisk.apply: "for (BlockPos pos : BlockPos.betweenClosed(centerBlock.offset(-dist, 0, -dist), centerBlock.offset(dist,
 // Math.min(height - 1, 0), dist)))" - one layer, its height being 1 -, what is nearer than the radius to where it stands,
-// sideways. (An enchantment's level is 255 at the most, and the radius sixteen: some eight hundred blocks, of a stack that a
-// command made.)
+// sideways. Under a mob nothing freezes while mobs may not grief ("entity instanceof Mob && !MOB_GRIEFING"). (An enchantment's
+// level is 255 at the most, and the radius sixteen: some eight hundred blocks, of a stack that a command made.)
 void Game::lay_disk(u32 row, const combat::Disk& disk, u32 level) {
+    if (spared_by_rule(row)) return;
     const double x = ents_.x[row], z = ents_.z[row];
     const BlockPos centre{floor_int(x) + disk.offset[0], floor_int(ents_.y[row]) + disk.offset[1], floor_int(z) + disk.offset[2]};
     const u32 slot = ents_.slot[row];

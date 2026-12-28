@@ -591,14 +591,15 @@ BlockState Game::leaves_for_placement(const BlockInfo& block, BlockPos at) const
 BlockState Game::tree_update(BlockState state, const BlockInfo& info, BlockPos pos, u32 dir, BlockState neighbour) {
     if (info.kind == block_kind::kPropagule)  // (the block above, then - as a plant - whichever: one question here)
         return can_survive(state, pos) ? state : world::kAir;
-    // LeavesBlock.updateShape: unless the neighbour is the log it already counts from, it looks again a tick on.
-    const u32 from_neighbour = distance_at(neighbour) + 1;
-    if (from_neighbour != 1 || leaf_distance(state, info) != from_neighbour) schedule_tick(pos, state, 1);
+    // LeavesBlock.updateShape: unless the neighbour is as far from its log as it counts by, it looks again a tick on.
+    if (leaf_distance(state, info) != distance_at(neighbour) + 1) schedule_tick(pos, state, 1);
     return state;
 }
 
 // BlockBehaviour.tick: LeavesBlock's - "level.setBlockAndUpdate(pos, updateDistance(state, level, pos))".
-void Game::tick_leaves(BlockState state, BlockPos pos) { set_block(pos, leaves_updated(state, pos)); }
+void Game::tick_leaves(BlockState state, BlockPos pos) {
+    if (const BlockState now = leaves_updated(state, pos); now != state) set_block(pos, now);
+}
 
 // BlockBehaviour.randomTick of the three.
 void Game::tick_tree(BlockState state, BlockPos pos) {

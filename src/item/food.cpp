@@ -97,7 +97,7 @@ Edible patched_edible(const ItemStack& stack) {
     out.consumable = true;
     out.ticks = proto::java_int(static_cast<double>(in.f32() * 20.0f));
     out.drink = in.varint() == kAnimationDrink;
-    out.sound = read_sound(in);
+    out.sound = read_optional_sound(in);
     in.u8v();  // (hasConsumeParticles: the crumbs are the clients' own)
     out.effects = ConsumeEffects(in);
     if (const Patches::Found food = effective(stack, component::kFood); food.state == Patches::State::kSet) {
@@ -124,7 +124,7 @@ Edible edible_of(const ItemStack& stack) {
     if (LIKELY(row.ticks == 0)) return out;
     out.consumable = true;
     out.ticks = row.ticks;
-    out.sound = Sound::of(row.sound);
+    out.sound = Sound::of_row(row.sound);
     out.drink = (row.flags & gf::kDrink) != 0;
     out.food = (row.flags & gf::kFood) != 0;
     out.always = (row.flags & gf::kAlwaysEat) != 0;
