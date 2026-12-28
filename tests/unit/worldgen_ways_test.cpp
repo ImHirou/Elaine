@@ -476,7 +476,8 @@ Ends ends_of(const NoiseWorld& world, u32 node) {
             return {std::min(at(world.min_y()), at(world.min_y() + world.height())),
                     std::max(at(world.min_y()), at(world.min_y() + world.height()))};
         }
-        case Op::kInterpolated:
+        case Op::kUpscale:         // (between what it is at the corners, or what it is at one of them)
+        case Op::kUpscaleNearest:
         case Op::kBlendDensity:
         case Op::kCache: return of(n.a);
         case Op::kConstAdd: return each(of(n.a), [&](double v) { return v + f0; });
@@ -523,7 +524,8 @@ void each_min(u32 node, bool at_corners, F&& f) {
         case Op::kContextBound:
         case Op::kSliceY:
         case Op::kSliceXz: return;  // (of one layer or one column: sampled as such)
-        case Op::kInterpolated: return each_min(n.a, true, f);
+        case Op::kUpscale:
+        case Op::kUpscaleNearest: return each_min(n.a, true, f);
         case Op::kIntervalSelect:
             for (u32 k = 0; k < n.count; ++k) each_min(wg::kSelect[n.list + k], at_corners, f);
             return each_min(n.a, at_corners, f);
