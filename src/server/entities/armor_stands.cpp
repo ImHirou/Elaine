@@ -45,8 +45,9 @@ Game::Used Game::place_armor_stand(u32 pi, const sb::UseItemOn& u, const ItemSta
     // "(float)Mth.floor((Mth.wrapDegrees(context.getRotation() - 180.0f) + 22.5f) / 45.0f) * 45.0f"
     const float yaw = std::floor((ai::wrap_degrees(ents_.yaw[pi] - 180.0f) + 22.5f) / 45.0f) * 45.0f;
     ents_.yaw[row] = yaw, ents_.pitch[row] = 0.0f;
-    // (Its head's own turn, which nobody sees: of one that was loaded the tag's, else what LivingEntity's constructor draws.)
-    if (!told) ents_.head_yaw[row] = random_float() * 6.2831855f;
+    // (Its head's own turn, which nobody sees: of one that was loaded the tag's, else what LivingEntity's constructor draws:
+    // "setYRot(random.nextFloat() * 360.0f)".)
+    if (!told) ents_.head_yaw[row] = random_float() * 360.0f;
     tracker_.created_as_it_is(row);
     play_sound(gen::sound::kEntityArmorStandPlace, cb::Sound::kSourceBlocks, ents_.x[row], ents_.y[row], ents_.z[row], 0.75f,
                0.8f);
@@ -70,7 +71,7 @@ bool Game::dispense_armor_stand(BlockPos at, u32 facing, const ItemStack& stack)
     if (slot == kNone) return false;
     if (told) return true;
     const u32 row = ents_.by_slot(slot);
-    ents_.head_yaw[row] = random_float() * 6.2831855f;  // (as of one put up by hand, above)
+    ents_.head_yaw[row] = random_float() * 360.0f;  // (as of one put up by hand, above)
     tracker_.created_as_it_is(row);
     return true;
 }
