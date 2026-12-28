@@ -34222,19 +34222,27 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     assert shows(step_game(a, 1), {candle: dark - 2})        # `lit`, true before false, two states each
     clear()
 
-    # ---- a chorus flower and a decorated pot: a pearl breaks nothing (no #impact_projectiles), nor does what a mob shot
-    # (Projectile.canBreakBlockInAdventureMode: "owner instanceof Player", or nobody at all) - and what nobody shot does, but
+    # ---- a chorus flower and a decorated pot: a pearl breaks nothing (no #impact_projectiles), nor does what a mob shot while
+    # mobs may change nothing (Projectile.ownerCanBreakBlock: a mob's by mob_griefing) - and what nobody shot does, but
     # for where a player that is new would be an adventurer (MinecraftServer.getDefaultGameType).
     flower, pot = (12, y + 1, 22), (12, y, 24)
     setblock(a, (12, y, 22), "end_stone")
     setblock(a, flower, "chorus_flower")
     setblock(a, pot, "decorated_pot")
     said_one(a, f"summon cow 4 {y} 30 {{NoAI:1b,UUID:[I;7,7,7,7]}}")
+    said_one(a, "gamerule mob_griefing false")
     for what, extra in (("ender_pearl", ""), ("arrow", ",Owner:[I;7,7,7,7],LeftOwner:1b")):
         for at in (flower, pot):
             shot(what, at, extra)
         got = step_game(a, 2)
         assert flower not in got and pot not in got, (what, got)
+    said_one(a, "gamerule mob_griefing true")
+    run_command(a, "kill @e[type=arrow]")                    # (not the cow: whose they are is asked of who is there)
+    for at in (flower, pot):
+        shot("arrow", at, ",Owner:[I;7,7,7,7],LeftOwner:1b")
+    assert shows(step_game(a, 1), {flower: 0, pot: 0})
+    setblock(a, flower, "chorus_flower")
+    setblock(a, pot, "decorated_pot")
     said_one(a, "defaultgamemode adventure")
     for at in (flower, pot):
         shot("snowball", at)
