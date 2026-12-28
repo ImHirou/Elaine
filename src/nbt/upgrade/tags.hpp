@@ -57,7 +57,8 @@ inline std::span<Tree> elements(Tree* t) { return t ? elements(*t) : std::span<T
 bool four_ints(const Tree* t, i32 (&out)[4]);
 bool same(const Tree& a, const Tree& b);  // Tag.equals
 
-// NamespacedSchema.ensureNamespaced: "stone" is "minecraft:stone"; what is no identifier is what it was.
+// NamespacedSchema.ensureNamespaced: "stone" and ":stone" are "minecraft:stone", and so is anything without a colon, an
+// identifier or not ("Big Stone" is "minecraft:Big Stone": until 26.4 it stayed what it was).
 bool lacks_namespace(sv id);
 std::string namespaced(sv id);
 

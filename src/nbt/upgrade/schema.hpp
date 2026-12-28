@@ -41,6 +41,11 @@ constexpr u32 bit(Ref r) { return u32{1} << static_cast<u32>(r); }
 bool has_entity(sv id, i32 key);
 bool has_block_entity(sv id, i32 key);
 
+// What the filter over a tag's names (upgrade.cpp: Seen) has of components beside their names, for the steps that follow an id
+// wherever it stands: that one is taken off its item ("!minecraft:lock"), that one has no namespace ("lock"). And where a tooltip
+// says what it hides.
+inline constexpr sv kTakenOff = "!", kNoNamespace = ":", kHiddenLines = "minecraft:tooltip_display";
+
 // What bringing up one file may cost: a file is a stranger's, and three megabytes of `{}` in a chest would hold a worker for as
 // many walks as there are steps. A tag that is walked by is one, an entry that is looked at one, whatever is brought up by itself
 // - a state of a palette, a block's tag - some more for the chain it is held against (upgrade.cpp). At nought every walk ends
