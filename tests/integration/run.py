@@ -8385,9 +8385,9 @@ def water_source_conversion_off(srv: Server):
 
 @test()
 def water_washes_away(srv: Server):
-    """What gives way to a fluid is washed away by it: it drops what it would to an empty hand, with
-    no sound and no particles of a block breaking (WaterFluid.beforeDestroyingBlock) - a torch, a
-    flower, petals. A slab holds its ground, and stays dry."""
+    """What gives way to a fluid is washed away by it: it breaks as what breaks by itself does
+    (FlowingFluid.spreadTo: Level.destroyBlock), seen and heard, and drops what it would to an empty
+    hand - a torch, a flower, petals. A slab holds its ground, and stays dry."""
     a = wet_start(srv)
     water = mc.BLOCK["kWater"]
     for line in ("setblock 9 -60 12 torch", "setblock 7 -60 12 dandelion", "setblock 8 -60 11 pink_petals[flower_amount=3]",
@@ -8398,7 +8398,9 @@ def water_washes_away(srv: Server):
     a.ticks(3)
     dropped = sorted((e.data[D_ITEM][1][0], e.data[D_ITEM][1][1]) for e in of_type(a, "kItem").values())
     assert dropped == sorted([(I["kTorch"], 1), (I["kDandelion"], 1), (I["kPinkPetals"], 3)]), dropped
-    assert not a.level_events
+    broken = [(kind, pos) for kind, pos, *_ in a.level_events]      # (to the sides as an EnumMap has them: north, west, east)
+    assert broken == [(DESTROY_BLOCK, pos) for pos in ((8, -60, 11), (7, -60, 12), (9, -60, 12))], a.level_events
+    assert [data for *_, data, _ in a.level_events][1:] == [mc.BLOCK["kDandelion"], mc.BLOCK["kTorch"]], a.level_events
     # On: round the slab, not into it.
     got = step_game(a, 5)
     assert (8, -60, 13) not in got and got[(9, -60, 13)] == water + 2 and got[(7, -60, 13)] == water + 2, got

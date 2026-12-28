@@ -55,7 +55,7 @@ bool in_open_water(At&& at) {
 // FishingHook.catchingFish, a tick of a hook that is in water, at `pos`. `level` has
 //   next_float(), next_double(), next_int(bound)     the hook's RandomSource
 //   rains(), sees_sky()                              Level.isRainingAt and canSeeSky of the block over the hook's
-//   is_water(x, y, z)                                "getBlockState(BlockPos.containing(x, y, z)).is(Blocks.WATER)"
+//   is_water(x, y, z)                                "getFluidState(BlockPos.containing(x, y, z)).is(Fluids.WATER)"
 //   bubble / wake / splash(x, y, z, count, xd, yd, zd, speed)
 //                                                    sendParticles of BUBBLE, FISHING and SPLASH
 //   heard(pitch)                                     FISHING_BOBBER_SPLASH, a quarter as loud as can be

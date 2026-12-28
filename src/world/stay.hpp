@@ -291,13 +291,15 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
         }
         case block_kind::kFrogspawn: {  // FrogspawnBlock.mayPlaceOn: on a source of water, with nothing wet in its own place
             const BlockState under = below();
-            return (t.fluid_is(under, tag::fluid::kSupportsFrogspawn) || t.is(under, tag::block::kSupportsFrogspawn)) &&
+            return (t.fluid_source_is(under, tag::fluid::kSupportsFrogspawn) || t.is(under, tag::block::kSupportsFrogspawn)) &&
                    !fluid_of(level.block(x, y, z));
         }
         case block_kind::kLilyPad: {
-            // LilyPadBlock.mayPlaceOn: "fluidAbove.is(Fluids.EMPTY)", of the block over the one it lies on
+            // LilyPadBlock.mayPlaceOn: on a source of #supports_lily_pad; "fluidAbove.is(Fluids.EMPTY)", of the block over the
+            // one it lies on
             const BlockState under = below();
-            return (t.fluid_is(under, tag::fluid::kSupportsLilyPad) || t.is(under, proto::gen::attached::kLilyPadBlocks)) &&
+            return (t.fluid_source_is(under, tag::fluid::kSupportsLilyPad) ||
+                    t.is(under, proto::gen::attached::kLilyPadBlocks)) &&
                    !fluid_of(level.block(x, y, z));
         }
 
