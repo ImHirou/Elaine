@@ -39,11 +39,12 @@ struct Prelogin::Pre {
     u8 skin_parts = 0;  // ClientInformation.createDefault(): what a client that never sends its options gets
     u8 main_hand = 1;
     u8 chat_visibility = 0;
-    u32 tags = 0;  // which it was told of (packs::ConfigBurst)
+    u32 tags = 0;     // which it was told of (packs::ConfigBurst)
+    ClientSays said;  // custom_payload
 };
 
 void encode_join(base::ByteBuf& out, const JoinInfo& j) {
-    usize bound = 16 + str_bound(j.name) + 24 + str_bound(j.remote);
+    usize bound = 16 + str_bound(j.name) + 24 + str_bound(j.remote) + 1 + 2 * kVarIntMaxBytes + 8 * j.said.named.size();
     for (const auto& p : j.props) bound += str_bound(p.name) + str_bound(p.value) + str_bound(p.signature);
     u8* p = out.reserve(bound);
     p = put_uuid(p, j.uuid);
@@ -60,6 +61,8 @@ void encode_join(base::ByteBuf& out, const JoinInfo& j) {
     p = put_u8(p, j.chat_visibility);
     p = put_varint(p, j.tags);
     p = put_str(p, j.remote);
+    p = put_varint(put_varint(put_bool(p, j.said.branded), j.said.properties), static_cast<u32>(j.said.named.size()));
+    for (const u64 one : j.said.named) p = put_be64(p, one);
     out.commit(p);
 }
 
@@ -81,6 +84,10 @@ bool decode_join(const u8* data, usize n, JoinInfo& out) {
     out.chat_visibility = r.u8v();
     out.tags = r.varint();
     out.remote = std::string(r.str(128));
+    out.said.branded = r.boolean();
+    out.said.properties = r.varint();
+    const u32 named = r.varint();
+    for (u32 i = 0; i < named && r.ok; ++i) out.said.named.push_back(r.be64());
     return r.ok;
 }
 
@@ -412,7 +419,8 @@ void Prelogin::finish_login(Reactor& r, Conn& c) {
 
 // ---------------------------------------------------------------------------- configuration
 
-// What cannot be read ends the connection, as in play (Game::on_packet) - and so do answers to what nobody asked. The rest
+// What cannot be read ends the connection, as in play (Game::on_packet) - and so do answers to what nobody asked: a handler that
+// throws puts its client out (ServerCommonPacketListenerImpl.onPacketError; until 26.4 it was a line in the log). The rest
 // a client may say at any time and as often as it likes: it has the time and the bytes of a login (ReactorConfig:
 // prelogin_timeout_ns, most_before_play).
 void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
@@ -420,6 +428,7 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
     Pre& pre = *static_cast<Pre*>(c.pre);
     using Stage = Pre::Stage;
     const auto malformed = [&] { refuse(r, c, "disconnect.genericReason", undecodable(sbid::kNames, id)); };
+    const auto failed = [&] { refuse(r, c, "disconnect.packetError"); };  // Connection.PACKET_HANDLER_ERROR_DISCONNECT_REASON
 
     if (id == sbid::kClientInformation) {
         const auto info = sb::ClientInformation::decode(rd);
@@ -429,10 +438,6 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         pre.main_hand = info.main_hand == 1 ? 1 : 0;  // HumanoidArm.BY_ID: anything unknown is LEFT
         pre.chat_visibility = sb::ClientInformation::visibility(info.chat_visibility);
     } else if (id == sbid::kSelectKnownPacks) {
-        if (pre.stage != Stage::KnownPacks) {
-            r.close(c);
-            return;
-        }
         // We send registry entries by name only, which is valid only if the client has the
         // vanilla data of exactly our version.
         bool has_core = false;
@@ -442,6 +447,7 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
             if (ns == "minecraft" && pid == "core" && ver == gen::kVersionName) has_core = true;
         }
         if (n > 64 || !rd.done()) return malformed();
+        if (pre.stage != Stage::KnownPacks) return failed();  // finishCurrentTask: "Unexpected request for task finish, ..."
         if (!has_core) {
             config_kick(r, c, "This server needs the vanilla data pack of your client (minecraft:core).");
             return;
@@ -452,10 +458,8 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         r.send(c, cb::FinishConfiguration{});
         pre.stage = Stage::Finish;
     } else if (id == sbid::kFinishConfiguration) {
-        if (pre.stage != Stage::Finish || !rd.done()) {
-            r.close(c);
-            return;
-        }
+        if (!rd.done()) return malformed();
+        if (pre.stage != Stage::Finish) return failed();
         JoinInfo j;
         j.uuid = pre.uuid;
         j.name = std::move(pre.name);
@@ -466,6 +470,7 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         j.main_hand = pre.main_hand;
         j.tags = pre.tags;
         j.remote = c.remote;
+        j.said = std::move(pre.said);
         base::ByteBuf blob(512);
         encode_join(blob, j);
         delete &pre;
@@ -483,12 +488,29 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
     } else if (id == sbid::kCustomClickAction) {
         const auto click = sb::CustomClickAction::decode(rd);
         if (!rd.done() || !readable(click)) return malformed();
-    } else if (id != sbid::kCustomPayload && id != sbid::kPong && id != sbid::kResourcePack) {
-        // An id there is not - or accept_code_of_conduct, at which finishCurrentTask throws where nobody was asked to accept one.
-        malformed();
+    } else if (id == sbid::kCustomPayload) {
+        switch (pre.said.take(rd)) {
+            case ClientSays::Took::kFine: return;
+            case ClientSays::Took::kUnreadable: return malformed();
+            case ClientSays::Took::kFails: return failed();
+        }
+    } else if (id == sbid::kPong) {
+        rd.be32();
+        if (!rd.done()) return malformed();
+    } else if (id == sbid::kResourcePack) {
+        const auto said = sb::ResourcePack::decode(rd);
+        if (!rd.done()) return malformed();
+        // handleResourcePackResponse: "if (packet.action().isTerminal())
+        // finishCurrentTask(ServerResourcePackConfigurationTask.TYPE)"
+        // - and no client is asked to take a pack here.
+        if (said.terminal()) return failed();
+    } else if (id == sbid::kAcceptCodeOfConduct) {
+        if (!rd.done()) return malformed();
+        failed();  // finishCurrentTask, of who was not asked to accept one
+    } else {
+        malformed();  // an id there is not
     }
-    // (custom_payload - the client's brand -, pong, resource_pack: nobody reads them; nor does custom_click_action come to
-    // anything, as in play.)
+    // (pong: nobody asked; nor does custom_click_action come to anything, as in play.)
 }
 
 }  // namespace server

@@ -13,6 +13,7 @@
 #include "net/reactor.hpp"
 #include "proto/wire.hpp"
 #include "server/access.hpp"
+#include "server/client_says.hpp"
 #include "server/login/forwarding.hpp"
 #include "server/login/services_keys.hpp"
 #include "server/login/session_auth.hpp"
@@ -32,6 +33,7 @@ struct JoinInfo {
     u8 chat_visibility = 0;  // ChatVisiblity id: 0 full, 1 system messages only, 2 hidden
     u32 tags = 1;            // which tags its client was told of: packs::ConfigBurst::Told::tags
     std::string remote;
+    ClientSays said;  // of itself, so far
 };
 void encode_join(base::ByteBuf& out, const JoinInfo& j);
 bool decode_join(const u8* p, usize n, JoinInfo& out);

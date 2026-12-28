@@ -1457,6 +1457,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     Player& p = players_[pi];
     ents_.set_skin_parts(pi, j.skin_parts);  // ServerPlayer.updateOptions
     ents_.set_main_hand(pi, j.main_hand);
+    p.said = j.said;
     if (saved) {
         take_saved(pi, *saved, true);
         attributes_loaded(pi);
@@ -2847,6 +2848,12 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
                           c.id.ns.data(), static_cast<int>(c.id.path.size()), c.id.path.data());
             break;
         }
+        case sbid::kCustomPayload: {
+            const ClientSays::Took took = p.said.take(rd);
+            if (took == ClientSays::Took::kUnreadable) return kick_malformed(pi, id);
+            if (took == ClientSays::Took::kFails) return kick_failed(pi);
+            return;  // (of a channel that nobody knows the rest was not read)
+        }
         case sbid::kAttack: {
             const auto a = sb::Attack::decode(rd);
             if (rd.done()) on_attack(pi, a);  // (may kick: nothing of `p` after this)
@@ -2880,6 +2887,8 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
 void Game::kick_malformed(u32 pi, u32 id) {
     kick(pi, Text::translatable("disconnect.genericReason").arg(undecodable(ids::play::sb::kNames, id)));
 }
+
+void Game::kick_failed(u32 pi) { kick(pi, Text::translatable("disconnect.packetError")); }
 
 // ServerGamePacketListenerImpl.tick: who has done nothing for player-idle-timeout minutes is thrown out - unless it is
 // shown the credits (wonGame), which take longer than most.

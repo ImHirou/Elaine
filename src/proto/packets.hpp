@@ -2409,6 +2409,31 @@ struct KnownPack {
     std::string_view ns, id, version;
 };
 
+// ServerboundResourcePackPacket: what became of a pack that a server asked its client to take - which, and an Action (readEnum).
+struct ResourcePack {
+    enum : u32 {
+        kSuccessfullyLoaded,
+        kDeclined,
+        kFailedDownload,
+        kAccepted,
+        kDownloaded,
+        kInvalidUrl,
+        kFailedReload,
+        kDiscarded,
+        kActionCount
+    };
+    Uuid pack;
+    u32 action;
+    bool terminal() const { return action != kAccepted && action != kDownloaded; }  // Action.isTerminal
+    static ResourcePack decode(Reader& r) {
+        ResourcePack p;
+        p.pack = r.uuid();
+        p.action = r.varint();
+        if (p.action >= kActionCount) r.ok = false;
+        return p;
+    }
+};
+
 struct ClientInformation {
     std::string_view language;
     i8 view_distance;

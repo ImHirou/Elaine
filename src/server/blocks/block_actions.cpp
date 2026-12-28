@@ -244,14 +244,16 @@ void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
         // "player.releaseUsingItem()": what is eaten is let go of (ItemStack.releaseUsing does nothing of it) -
         // and a bow shoots.
         case A::kReleaseUseItem: return release_using(pi);
+        // Player.cancelUsingItem (26.4): "stopUsingItem()" - it is put down, and nothing comes of it.
+        case A::kCancelUseItem: return stop_using(pi);
         // The attack of a spear: "if (!player.cannotAttackWithItem(mainHand, 5)) PIERCING_WEAPON.attack(player, MAINHAND)".
         case A::kStab: return piercing_attack(pi);
         default: break;  // the four that are about breaking a block
     }
-    if (a.sequence < 0) return;
     handle_block_break_action(pi, a);
     // ackBlockChangesUpTo: whatever came of it. What the server did not confirm with a block of
     // its own, the client takes back when the ack arrives.
+    if (UNLIKELY(a.sequence < 0)) return kick_failed(pi);  // "Expected packet sequence nr >= 0"
     ack(pi, a.sequence);
 }
 
@@ -267,7 +269,8 @@ void Game::build_limit_message(u32 pi, bool too_high) {
 // handleUseItemOn + ServerPlayerGameMode.useItemOn
 void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
     Player& p = players_[pi];
-    if (!client_loaded(p) || u.sequence < 0) return;
+    if (!client_loaded(p)) return;
+    if (UNLIKELY(u.sequence < 0)) return kick_failed(pi);  // ackBlockChangesUpTo: "Expected packet sequence nr >= 0"
     ack(pi, u.sequence);
     const BlockPos pos = u.pos;
     if (!within_reach(pi, pos)) return;
@@ -428,11 +431,15 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         const bool over = u.direction == world::kUp && pos.y >= world_.max_y();
         const bool under = u.direction == world::kDown && pos.y <= world_.min_y();
         if (UNLIKELY(over || under) && (used == Used::kPass || used == Used::kFail)) {
-            // wasBlockPlacementAttempt: a BlockItem, or a BucketItem that is not empty, and not on its cooldown. (One with a
-            // fish in it is such a bucket, too - "bucketItem.getContent() != Fluids.EMPTY": all but a sulfur cube's.)
+            // wasBlockPlacementAttempt: a BlockItem, or a BucketItem that is not empty, or (26.4) what lights a fire, and not on
+            // its cooldown. (One with a fish in it is such a bucket, too - "bucket.getContent() != Fluids.EMPTY": all but a
+            // sulfur cube's.)
             const bool bucket = (held.info().kind == gen::item_kind::kBucket && held.item() != gen::item::kBucket) ||
                                 (held.info().kind == gen::item_kind::kMobBucket && held.item() != gen::item::kSulfurCubeBucket);
-            if (!held.empty() && (held.info().block != gen::kNoBlock || bucket) && !on_cooldown(p, held))
+            // "item instanceof FlintAndSteelItem || item instanceof FireChargeItem"
+            const bool lights =
+                held.info().kind == gen::item_kind::kFlintAndSteel || held.info().kind == gen::item_kind::kFireCharge;
+            if (!held.empty() && (held.info().block != gen::kNoBlock || bucket || lights) && !on_cooldown(p, held))
                 for (u32 i = 0; i < (over ? 2u : 1u); ++i) build_limit_message(pi, over);
         }
     }
@@ -448,7 +455,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
 // with a sequence like any other, and it turned the player the way it looks now.
 void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     Player& p = players_[pi];
-    if (!client_loaded(p) || u.sequence < 0) return;
+    if (!client_loaded(p)) return;
+    if (UNLIKELY(u.sequence < 0)) return kick_failed(pi);  // ackBlockChangesUpTo: "Expected packet sequence nr >= 0"
     ack(pi, u.sequence);
     acted(pi);
     const Inventory& inv = p.menu.inv;
