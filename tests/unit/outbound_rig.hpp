@@ -57,7 +57,7 @@ struct OutboundRig {
     void ring() { r.wake_pending_.store(true); }  // (without the word to the system)
     bool rung() const { return r.wake_pending_.load(); }
 
-    // A connection that has just come; in play, and `owner`'s, with a key.
+    // A connection that has just come; in play, and `owner`'s, with a key for what it is sent.
     Conn& connect() {
         Conn& c = r.conns_[r.free_slots_.back()];
         r.free_slots_.pop_back();
@@ -67,13 +67,14 @@ struct OutboundRig {
         r.set_phase(c, Phase::Login);
         return c;
     }
-    Conn& play(u32 owner, const u8 key[16]) {
+    Conn& play(u32 owner, const crypto::StreamKey* key) {
         Conn& c = connect();
-        if (key) r.enable_encryption(c, key);
+        if (key) r.enable_encryption(c, {}, *key);
         r.set_phase(c, Phase::Play);
         c.owner = static_cast<u8>(owner);
         return c;
     }
+    Conn& play(u32 owner, const crypto::StreamKey& key) { return play(owner, &key); }
 
     usize free_slots() const { return r.free_slots_.size(); }
     // Its line breaks, as a receive tells: whatever is out fails (taken(i, -1)).

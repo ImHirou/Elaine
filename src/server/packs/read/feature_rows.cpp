@@ -145,7 +145,6 @@ bool one_of_a_kind(yyjson_val* v) {
             if (std::ranges::contains(ft::kWithoutEquals, type)) return true;
             if (type == "height_range" && yyjson_obj_get(v, "height")) return true;  // (HeightProvider; the predicate has none)
         }
-        if (field == "predicate_type" && type != "always_true") return true;      // RuleTest
         if (field == "spikes" && yyjson_get_len(value) != 0) return true;         // EndSpikeFeature.EndSpike
         if (field.ends_with("processors") && !yyjson_is_str(value)) return true;  // StructureProcessorList
         if (one_of_a_kind(value)) return true;
@@ -387,9 +386,7 @@ FeatureRows::Predicate FeatureRows::made_of(Record& in, const BlockPredicate& p)
         case P::kTrue: out.is_set = true, out.states = every_state(); break;
         case P::kMatchingBlocks:
         case P::kMatchingBlockTag: out.is_set = true, out.states = states_of(p.set); break;
-        case P::kMatchingFluids:
-            where([&](world::BlockState s) { return p.set.has(world::fluid_type(world::fluid_of(s))); });
-            break;
+        case P::kMatchingFluids: where([&](world::BlockState s) { return p.has_fluid(world::fluid_of(s)); }); break;
         case P::kSolid: where([](world::BlockState s) { return world::is_solid(s); }); break;
         case P::kReplaceable: where([](world::BlockState s) { return world::is_replaceable(s); }); break;
         case P::kHasSturdyFace: where([&](world::BlockState s) { return world::face_sturdy(s, p.direction); }); break;

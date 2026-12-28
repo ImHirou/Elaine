@@ -33,8 +33,10 @@ class SessionAuth {
     SessionAuth(const SessionAuth&) = delete;
     SessionAuth& operator=(const SessionAuth&) = delete;
 
-    // `done` runs on a worker thread; hop back with Reactor::run_on_loop. Returned is the request's number, for cancel().
-    u64 verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done);
+    // Whether whoever has that name has said `server_id` to the session server: crypto::SessionKeys::authentication, which nobody
+    // else can. `done` runs on a worker thread; hop back with Reactor::run_on_loop. Returned is the request's number, for
+    // cancel().
+    u64 verify(std::string username, std::string server_id, std::function<void(AuthResult&&)> done);
     // GameProfileRepository.findProfileByName: who has that name - of the server that knows it (Settings::profile_server), whose
     // address this one was made with then. It is told the name and nothing else. `ok` false: nobody - or, `unavailable`, no
     // answer.

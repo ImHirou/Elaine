@@ -289,7 +289,10 @@ struct StateFilter {
     };
     std::vector<Each> each;
     bool matches(world::BlockState state) const;
+    bool matches_fluid(world::FluidState state) const;
 };
+// StatePropertiesPredicate.CODEC
+bool read_state_filter(LootReading& r, nbt::Tag tag, StateFilter& out);
 // BlockPredicate
 struct BlockFilter {
     bool any_block = true;
@@ -306,7 +309,7 @@ struct BlockFilter {
     bool matches(LootLevel& level, proto::BlockPos pos) const;
 };
 bool read_block_filter(LootReading& r, nbt::Tag tag, BlockFilter& out);
-// FluidPredicate. (A FluidState: a fluid's number in minecraft:fluid, its level - 1 to 8 - and whether it falls.)
+// FluidPredicate
 struct FluidFilter {
     bool any_fluid = true;
     std::vector<u16> fluids;

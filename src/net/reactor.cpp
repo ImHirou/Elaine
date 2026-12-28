@@ -13,7 +13,8 @@ namespace {
 constexpr usize kSlotsKeptFree = 16;  // Reactor::make_room
 // ...and how many times sooner than in the configuration state, where it reads the registries, an honest client has done
 // what it is its turn to do in each of the phases before: it sends its first packet with the connection, it asks for the ping
-// when it has read the status, and its login is two answers (what waits for the session server is not its own to do: Conn::ours).
+// when it has read the status, and its login is three answers (what waits for the session server is not its own to do:
+// Conn::ours).
 constexpr u64 kHaste[] = {6, 3, 2, 1};
 static_assert(static_cast<u32>(Phase::Handshake) == 0 && static_cast<u32>(Phase::Status) == 1 &&
               static_cast<u32>(Phase::Login) == 2 && static_cast<u32>(Phase::Config) == 3);
@@ -662,10 +663,10 @@ void Reactor::recycle(base::ByteBuf* b) {
 
 // ---------------------------------------------------------------------------- state changes / close
 
-void Reactor::enable_encryption(Conn& c, const u8 key[16]) {
+void Reactor::enable_encryption(Conn& c, const crypto::StreamKey& in, const crypto::StreamKey& out) {
     flush_staged(c);  // anything staged so far belongs to the plaintext part of the stream, and is queued as such (Conn::ready)
-    c.enc.init(key);
-    c.dec.init(key);
+    c.enc.init(out);
+    c.dec.init(in);
     c.encrypted = true;
     c.crypt_switched = true;
 }

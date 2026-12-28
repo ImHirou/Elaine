@@ -158,20 +158,21 @@ bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit*
         return true;
     };
     if (water_evaporates(pos) && content == fluid::kWater) {
-        // Where water does not last it is gone with a hiss (and smoke, which nothing here makes).
+        // Where water does not last it is gone with a hiss (and smoke, which nothing here makes) - but not outside the world.
+        if (pos.y < world_.min_y() || pos.y > world_.max_y()) return false;  // Level.isInValidBounds
         play_sound(gen::sound::kBlockFireExtinguish, cb::Sound::kSourceBlocks, x, y, z, 0.5f,
                    2.6f + (random_float() - random_float()) * 0.8f, pi);
         return true;
     }
     if (container && content == fluid::kWater) {
         place_liquid(pos, state,
-                     fluid_rules(fluid::kWaterFamily).source(false));  // (true whether it took any or was wet already)
+                     fluid_rules(fluid::kWaterFamily).source());  // (true whether it took any or was wet already)
         return emptied();
     }
     // What gives way and is no liquid breaks, with its drops (Level.destroyBlock) - then the source.
     if (may_replace && !(facts & st::kIsLiquid)) break_block(pos, true);
     // content.defaultFluidState().createLegacyBlock(): the fluid's block, a source
-    const BlockState source = world::fluid_block(fluid_rules(world::fluid::kFamily[content]).source(false));
+    const BlockState source = world::fluid_block(fluid_rules(world::fluid::kFamily[content]).source());
     if (set_block(pos, source) || world::fluid_source(world::fluid_of(state))) return emptied();
     return false;
 }

@@ -9,6 +9,7 @@
 
 #include "proto/entity_codec.hpp"
 #include "proto/gen/current.hpp"
+#include "server/items/predicates.hpp"
 #include "server/packs/json.hpp"
 #include "server/save/tag_values.hpp"
 #include "worldgen/mth.hpp"
@@ -91,7 +92,7 @@ bool BlockPredicate::test(StateLevel& level, BlockPos pos) const {
     switch (kind) {
         case kMatchingBlocks:
         case kMatchingBlockTag: return set.has(world::block_of(level.state(at)));
-        case kMatchingFluids: return set.has(world::fluid_type(proto::gen::state::kFluid[level.state(at)]));
+        case kMatchingFluids: return has_fluid(world::fluid_of(level.state(at)));
         case kMatchingBiomes: return set.has(level.biome(pos));
         case kHasSturdyFace: return level.sturdy(at, direction);
         case kSolid: return world::is_solid(level.state(at));
@@ -474,7 +475,20 @@ bool ProviderReader::predicate(Record& in, Record::Both at, BlockPredicate& out)
             break;
         }
         case P::kMatchingBlocks: out.set = read_set(r_, its, "blocks", "block", proto::Tags::Use::kAsked); break;
-        case P::kMatchingFluids: out.set = read_set(r_, its, "fluids", "fluid", proto::Tags::Use::kAsked); break;
+        case P::kMatchingFluids: {
+            out.set = read_set(r_, its, "fluids", "fluid", proto::Tags::Use::kAsked);
+            if (!its.good() || !its.has("state")) break;
+            std::string wrong;
+            LootReading reading{nullptr, wrong};
+            StateFilter filter;
+            if (!read_state_filter(reading, its.tag("state"), filter)) return its.no(wrong), in.no(why_);
+            if (!r_.files.may().step(filter.each.size()))
+                return its.no("it takes more work than is done for data packs"), in.no(why_);
+            out.fluid_states = 0;
+            for (u32 f = 0; f < world::fluid::kStateCount; ++f)
+                out.fluid_states |= static_cast<u64>(filter.matches_fluid(static_cast<world::FluidState>(f))) << f;
+            break;
+        }
         case P::kMatchingBiomes:
             out.set = read_set(r_, its, "biomes", "worldgen/biome", proto::Tags::Use::kAsked);
             return its.good() || in.no(why_);

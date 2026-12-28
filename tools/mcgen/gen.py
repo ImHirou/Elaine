@@ -734,6 +734,7 @@ FLUID_STATE_FLAGS = [
     ("kInWater", "FluidState.is(FluidTags.WATER)"),
     ("kInLava", "FluidState.is(FluidTags.LAVA)"),
     ("kFloatable", "FluidState.is(FluidTags.ENTITY_FLOATABLE): what can float swims up in it"),
+    ("kSwimmable", "FluidState.is(FluidTags.SWIMMABLE): who sprints in it swims"),
 ]
 # What flows (FlowingFluid): since 26.4 a fluid is its source and its flow both - the properties SOURCE and LEVEL of its states -, so a family is one fluid.
 # proto::gen::fluid::kFamily, kFlowingOf, kSourceOf.
@@ -1428,7 +1429,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         if set(tags._members("fluid", tag)) != {fluid_ids[f] for f, fam in family_of.items() if fam == k}:
             die(f"#{tag} of fluids is not the family of minecraft:{tag} any more: hold every fluid_family and is_{tag} against the jar again")
     tags.table("fluid::kFlags", len(fluid_states), of="fluid_state")
-    for flag, tag in (("kInWater", "water"), ("kInLava", "lava"), ("kFloatable", "entity_floatable")):
+    for flag, tag in (("kInWater", "water"), ("kInLava", "lava"), ("kFloatable", "entity_floatable"), ("kSwimmable", "swimmable")):
         for i, f in enumerate(tags.column("fluid::kFlags", fsbit[flag], [("fluid", tag, fsbit[flag]), (None, None, 0)], {"fluid": fluid_type})):
             fluid_flags[i] |= f
     if any(0 in fam[1:] for fam in flowing_of) or 0 in source_of or any(

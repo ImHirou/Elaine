@@ -1372,7 +1372,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     return true;
 }
 
-// LivingEntity.canFreeze: not what its type keeps warm (Entity.canFreeze: #freeze_immune_entity_types,
+// LivingEntity.canFreeze: not what its type keeps warm (Entity.canFreeze: #immune_to_freezing,
 // and the classes that say so), not a spectator, not in anything of #freeze_immune_wearables.
 bool Game::can_freeze(u32 row) const {
     if (dmg::kEntity[ents_.type[row]].flags & dmg::kFreezeImmune) return false;

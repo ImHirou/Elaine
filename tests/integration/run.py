@@ -541,6 +541,7 @@ def status_ping(srv: Server):
     assert status["version"] == {"name": META["version"], "protocol": META["protocol"]}, status
     assert status["players"] == {"max": 123, "online": 0}, status
     assert status["description"] == {"text": 'Hello "world"\\!'}, status
+    assert "contact" not in status, status
     c.send("ping_request", struct.pack(">q", 0x1122334455667788))
     assert c.expect("pong_response").i64() == 0x1122334455667788
     c.expect_closed()
@@ -1397,7 +1398,7 @@ def nobody_asks_about_who_has_hung_up():
             c = srv.client()
             c.handshake(2)
             c.send("hello", mc.mc_str(name) + bytes(16))
-            c.answer_key(c.expect("hello"))
+            c.answer_key(name, c.expect("key"))
             return c
 
         mock.gate.clear()
@@ -1417,7 +1418,7 @@ def nobody_asks_about_who_has_hung_up():
         check_join(join(srv.client(), "Later", online=True), "Later", online=True)
         assert sorted(q["username"][0] for _, q in mock.requests) == sorted(first + ["Later"]), mock.requests
         for c in asked:
-            c.expect("login_compression")
+            c.expect("apply_options")
     finally:
         mock.gate.set()
         code = srv.stop()
@@ -1675,7 +1676,9 @@ def rejects_wrong_version_and_bad_input(srv: Server):
     for name, body, told in (("hello", mc.mc_str("has space") + bytes(16), threw("Invalid characters in username")),
                              ("hello", mc.mc_str("Zoë") + bytes(16), threw("Invalid characters in username")),
                              ("hello", mc.mc_str("Short"), not_decoded("hello")),
-                             ("key", varint(1) + b"\x00" + varint(1) + b"\x00", threw("Unexpected key packet")),
+                             ("key", mc.key_body(mc.X25519_HEAD + b"\x09" + bytes(31), bytes(32)), threw("Unexpected key packet")),
+                             ("key", mc.key_body(b"\x00", bytes(32)), not_decoded("key")),
+                             ("options_applied", b"", threw("Unexpected acknowledgement packet")),
                              ("login_acknowledged", b"", threw("Unexpected login acknowledgement packet")),
                              (None, b"\x01\x55", unknown)):
         c = srv.client()
@@ -8387,9 +8390,9 @@ def water_source_conversion_off(srv: Server):
 
 @test()
 def water_washes_away(srv: Server):
-    """What gives way to a fluid is washed away by it: it drops what it would to an empty hand, with
-    no sound and no particles of a block breaking (WaterFluid.beforeDestroyingBlock) - a torch, a
-    flower, petals. A slab holds its ground, and stays dry."""
+    """What gives way to a fluid is washed away by it: it breaks as what breaks by itself does
+    (FlowingFluid.spreadTo: Level.destroyBlock), seen and heard, and drops what it would to an empty
+    hand - a torch, a flower, petals. A slab holds its ground, and stays dry."""
     a = wet_start(srv)
     water = mc.BLOCK["kWater"]
     for line in ("setblock 9 -60 12 torch", "setblock 7 -60 12 dandelion", "setblock 8 -60 11 pink_petals[flower_amount=3]",
@@ -8400,7 +8403,9 @@ def water_washes_away(srv: Server):
     a.ticks(3)
     dropped = sorted((e.data[D_ITEM][1][0], e.data[D_ITEM][1][1]) for e in of_type(a, "kItem").values())
     assert dropped == sorted([(I["kTorch"], 1), (I["kDandelion"], 1), (I["kPinkPetals"], 3)]), dropped
-    assert not a.level_events
+    broken = [(kind, pos) for kind, pos, *_ in a.level_events]      # (to the sides as an EnumMap has them: north, west, east)
+    assert broken == [(DESTROY_BLOCK, pos) for pos in ((8, -60, 11), (7, -60, 12), (9, -60, 12))], a.level_events
+    assert [data for *_, data, _ in a.level_events][1:] == [mc.BLOCK["kDandelion"], mc.BLOCK["kTorch"]], a.level_events
     # On: round the slab, not into it.
     got = step_game(a, 5)
     assert (8, -60, 13) not in got and got[(9, -60, 13)] == water + 2 and got[(7, -60, 13)] == water + 2, got

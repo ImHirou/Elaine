@@ -12,6 +12,7 @@
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "proto/wire.hpp"
+#include "server/client_says.hpp"
 
 using namespace proto;
 
@@ -2189,6 +2190,12 @@ struct Widest {
         return *this;
     }
     Widest& name(u32 chars) { return var(chars).raw(chars, 'a'); }  // an identifier, which is ASCII
+    Widest& brand() {
+        static constexpr std::string_view kBrand = "minecraft:brand";
+        var(static_cast<u32>(kBrand.size()));
+        b.insert(b.end(), kBrand.begin(), kBrand.end());
+        return *this;
+    }
     Widest& hashed_stack() {
         raw(1).var(1).var(64).var(256);
         for (u32 i = 0; i < 256; ++i) var(i).raw(4);
@@ -2249,6 +2256,11 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     debug.var(32);
     for (u32 i = 0; i < 32; ++i) debug.var(i);
     check(id::kDebugSubscriptionRequest, debug, [](Reader& r) { r.ok &= sb::DebugSubscriptionRequest::decode(r, 32).ok; });
+    // (A brand; the list of mods, which is as long as a frame holds, and a channel nobody knows: ClientSays.)
+    const auto says = [](Reader& r) {
+        if (server::ClientSays().take(r) != server::ClientSays::Took::kFine) r.ok = false;
+    };
+    check(id::kCustomPayload, Widest().brand().text(32767), says, false);
     Widest book;
     book.var(40).var(100);
     for (u32 i = 0; i < 100; ++i) book.text(1024);
@@ -2303,4 +2315,71 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     EXPECT_EQ(
         undecodable(id::kNames, id::kCount),
         "Internal Exception: io.netty.handler.codec.DecoderException: Received unknown packet id " + std::to_string(id::kCount));
+}
+
+// ServerboundCustomPayloadPacket.STREAM_CODEC, and what ServerCommonPacketListenerImpl.handleCustomPayload does with it: a brand
+// and a list of mods, each said once.
+TEST(ClientSays, ABrandIsSaidOnceAndAModsPropertyToo) {
+    using server::ClientSays;
+    using Took = ClientSays::Took;
+    std::vector<u8> b;
+    const auto begin = [&](std::string_view channel) {
+        b.assign(1, static_cast<u8>(channel.size())), b.insert(b.end(), channel.begin(), channel.end());
+    };
+    const auto text = [&](std::string_view s) { b.push_back(static_cast<u8>(s.size())), b.insert(b.end(), s.begin(), s.end()); };
+    const auto take = [&](ClientSays& who) {
+        Reader r(b.data(), b.size());
+        return who.take(r);
+    };
+    ClientSays who;
+    begin("minecraft:brand"), text("vanilla");
+    EXPECT_EQ(take(who), Took::kFine);
+    EXPECT_TRUE(who.branded);
+    EXPECT_EQ(take(who), Took::kFails);  // "Brand already set to vanilla"
+    begin("brand"), text("vanilla"), b.push_back(0);
+    EXPECT_EQ(take(who), Took::kUnreadable);  // (a byte behind it)
+    begin("minecraft:brand");
+    EXPECT_EQ(take(who), Took::kUnreadable);
+
+    // What Mojang's client says: ModListPayload.createClient(), none - as often as it likes.
+    begin("minecraft:mod_list"), b.push_back(0);
+    EXPECT_EQ(take(who), Took::kFine);
+    EXPECT_EQ(take(who), Took::kFine);
+    EXPECT_EQ(who.properties, 0u);
+    // Two mods: one with two properties, one with none.
+    begin("minecraft:mod_list"), b.push_back(2);
+    text("x:lamp"), b.push_back(2), text("x:version"), text("1.0"), text("name"), text("Lamp");
+    text("x:rug"), b.push_back(0);
+    EXPECT_EQ(take(who), Took::kFine);
+    EXPECT_EQ(who.properties, 2u);
+    EXPECT_EQ(take(who), Took::kFails);  // "Duplicate mod property: x:lamp/minecraft:name, ..."
+    // The same property of another mod is another; and of a mod that one list names twice the last is what counts (a HashMap).
+    begin("minecraft:mod_list"), b.push_back(2);
+    text("x:rug"), b.push_back(1), text("name"), text("Rug");
+    text("x:rug"), b.push_back(1), text("x:version"), text("2");
+    EXPECT_EQ(take(who), Took::kFine);
+    EXPECT_EQ(who.properties, 3u);
+    begin("minecraft:mod_list"), b.push_back(1), text("x:rug"), b.push_back(1), text("name"), text("Rug");
+    EXPECT_EQ(take(who), Took::kFine);
+    // Cut short; a mod whose name is none; thirty-three properties; 8193 mods; a value of 129 characters.
+    b.pop_back();
+    EXPECT_EQ(take(who), Took::kUnreadable);
+    begin("minecraft:mod_list"), b.push_back(1), text("X:rug"), b.push_back(0);
+    EXPECT_EQ(take(who), Took::kUnreadable);
+    begin("minecraft:mod_list"), b.push_back(1), text("x:hat"), b.push_back(33);
+    for (char c = 'a'; c < 'a' + 33; ++c)
+        text(std::string("x:p") + (c <= 'z' ? std::string(1, c) : "_" + std::string(1, static_cast<char>(c - 26)))), text("");
+    EXPECT_EQ(take(who), Took::kUnreadable);
+    begin("minecraft:mod_list"), b.insert(b.end(), {0x81, 0x40});
+    EXPECT_EQ(take(who), Took::kUnreadable);
+    begin("minecraft:mod_list"), b.push_back(1), text("x:hat"), b.push_back(1), text("x:p"), b.insert(b.end(), {0x81, 0x01});
+    b.insert(b.end(), 129, 'v');
+    EXPECT_EQ(take(who), Took::kUnreadable);
+    // A channel nobody knows: 32767 bytes, whatever they are, and no more.
+    begin("minecraft:register"), b.insert(b.end(), 32767, 0xFF);
+    EXPECT_EQ(take(who), Took::kFine);
+    b.push_back(0);
+    EXPECT_EQ(take(who), Took::kUnreadable);
+    begin("Not a name");
+    EXPECT_EQ(take(who), Took::kUnreadable);
 }
