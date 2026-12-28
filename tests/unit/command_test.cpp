@@ -688,8 +688,8 @@ TEST(CommandArguments, SwingAnimations) {
     EXPECT_EQ(animation("swing @s mainhand none"), static_cast<i32>(sa::kNone));
     EXPECT_EQ(read(r, "swing"), "ok");
     EXPECT_EQ(read(r, "swing @e mainhand"), "ok");
-    EXPECT_EQ(read(r, "swing @s offhand Stab"), "Unknown swing animation type: Stab @21");
-    EXPECT_EQ(read(r, "swing @s offhand \"stab\""), "Unknown swing animation type:  @17");
+    EXPECT_EQ(read(r, "swing @s offhand Stab"), "Unknown swing animation type 'Stab' @21");
+    EXPECT_EQ(read(r, "swing @s offhand \"stab\""), "Unknown swing animation type '' @17");
     EXPECT_EQ(read(r, "swing @s mainhand whack 0"), "The tick count must not be less than 1: found 0 @25");
     EXPECT_EQ(read(r, "swing @s bothhands"), "Incorrect argument for command @9");
 
@@ -865,8 +865,11 @@ TEST(CommandTree, WhatAnArgumentSaysOfItself) {
               (Bytes{kAsks, type(argument::kTime), 1, 0, 0, 0, 1, type(suggestion::kLiteral), 2, 2, '1', 't', 2, '1', 's'}));
     EXPECT_EQ(told("<a:word=@tags>"), (Bytes{kAsks, type(argument::kWord), type(suggestion::kAskServer)}));
     EXPECT_EQ(told("<a:post_effect>"), (Bytes{kAsks, type(argument::kResourceLocation), type(suggestion::kPostEffects)}));
-    // A key of a registry is one of its elements to a client since 26.4 (resource_key is gone).
-    EXPECT_EQ(told("<a:recipe>"), with({kPlain, type(argument::kResource)}, named("minecraft:recipe")));
+    // A key of a registry is one of its elements to a client since 26.4 (resource_key is gone). Which recipes one can learn the
+    // server is asked (RecipeCommand.SUGGEST_LEARNABLE_RECIPE).
+    EXPECT_EQ(told("<a:structure_key>"), with({kPlain, type(argument::kResource)}, named("minecraft:worldgen/structure")));
+    EXPECT_EQ(told("<a:recipe>"),
+              with(with({kAsks, type(argument::kResource)}, named("minecraft:recipe")), {type(suggestion::kAskServer)}));
 
     // A context there is not, and one of what has none.
     Registry r;
@@ -887,12 +890,13 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     r.add("locate structure <structure:structure>", cmd::kGamemasters, &nothing);
     r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &nothing);
     r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &nothing);
+    r.add("locate effect <effect:effect_or_tag>", cmd::kGamemasters, &nothing);
 
     base::ByteBuf out;
     r.encode_tree(cmd::kOwners, out);
     proto::Reader rd(out.data, out.len);
     EXPECT_EQ(rd.varint(), static_cast<u32>(proto::ids::play::cb::kCommands));
-    ASSERT_EQ(rd.varint(), 8u);
+    ASSERT_EQ(rd.varint(), 10u);
     const auto node = [&](u8 flags, std::vector<u32> children, std::string_view name) {
         EXPECT_EQ(rd.u8v(), flags);
         ASSERT_EQ(rd.varint(), children.size());
@@ -903,10 +907,11 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     };
     constexpr u8 kLiteral = 1, kArgument = 2, kRuns = 4, kRestricted = 32;
     node(0, {1}, "");
-    node(kLiteral | kRestricted, {2, 3, 4}, "locate");
-    node(kLiteral, {5}, "structure");  // (what a command asks for, its first word says)
-    node(kLiteral, {6}, "biome");
-    node(kLiteral, {7}, "poi");
+    node(kLiteral | kRestricted, {2, 3, 4, 5}, "locate");
+    node(kLiteral, {6}, "structure");  // (what a command asks for, its first word says)
+    node(kLiteral, {7}, "biome");
+    node(kLiteral, {8}, "poi");
+    node(kLiteral, {9}, "effect");
     node(kArgument | kRuns, {}, "structure");
     EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
     EXPECT_EQ(rd.str(99), "minecraft:worldgen/structure");
@@ -916,10 +921,13 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     node(kArgument | kRuns, {}, "poi");
     EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
     EXPECT_EQ(rd.str(99), "minecraft:point_of_interest_type");
+    node(kArgument | kRuns, {}, "effect");
+    EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
+    EXPECT_EQ(rd.str(99), "minecraft:mob_effect");
     EXPECT_EQ(rd.varint(), 0u);  // the root's index
     EXPECT_TRUE(rd.done());
 
-    // The name in full, and whether it is a tag's; whether there is one of that name is the command's to say.
+    // The name in full, and whether it is a tag's.
     cmd::Parsed p;
     r.parse("locate structure village_plains", cmd::kOwners, p);
     ASSERT_TRUE(p.run);

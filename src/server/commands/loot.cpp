@@ -280,7 +280,8 @@ i32 Game::Tables::compute(Invocation& in) {
     const cmd::Value& written = *in.value("provider");
     const std::string& id = written.text;
     const LootNumber& number = *written.provider;
-    const std::string of = id.empty() ? "command.compute.result.unnamed." : "command.compute.result.named.";
+    // (As ComputeCommand has them: its language file calls them `command.compute...`, so a client shows the keys.)
+    const std::string of = id.empty() ? "commands.compute.result.unnamed." : "commands.compute.result.named.";
     const auto say = [&](std::string_view how) {
         Text t = tr(of + std::string(how));
         if (!id.empty()) t.arg(id);

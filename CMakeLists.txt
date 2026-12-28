@@ -462,6 +462,7 @@ add_library(core STATIC
   src/world/light.cpp
   src/world/light_alone.cpp
   src/world/chunk.cpp
+  src/world/biomes.cpp
   src/world/chunk_codec.cpp
   src/world/chunk_io.cpp
   src/world/region.cpp
@@ -580,6 +581,7 @@ add_library(core STATIC
   src/server/items/slot_source.cpp
   src/server/items/predicates.cpp
   src/server/items/loot_numbers.cpp
+  src/server/items/loot_validation.cpp
   src/server/items/loot_conditions.cpp
   src/server/items/loot_table.cpp
   src/server/items/loot_level.cpp

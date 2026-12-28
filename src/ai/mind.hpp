@@ -131,6 +131,8 @@ inline constexpr u8 kOwnStep = 2;  // a class of it has something to do in every
 inline constexpr u8 kInLove = 4;   // Animal.inLove was above nought when it was last set or asked
 // Its class makes a Brain (makeBrain: ai/brain.hpp), which is behind the mind with what its classes keep.
 inline constexpr u8 kHasBrain = 8;
+// Mob.overrideLookControl: a command has turned it, and its LookControl leaves it so in the tick that comes.
+inline constexpr u8 kLookHeld = 16;
 
 struct Mind {
     // ---- what a tick with nothing to do reads and writes

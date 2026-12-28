@@ -82,6 +82,8 @@ mob. `driver_of(row)`: that, if it is a player.
 - How a ridden mob is turned is `turn_ridden(row, yaw, pitch)` ("`yRotO = yBodyRot = yHeadRot = getYRot()`"), of a class that has a
   `tickRidden` of its own by its hook (`ClassHooks::ridden`: a happy ghast turns by eight hundredths of the way a tick); what its rider presses is
   `players_[driver].input`.
+- What throws it is that client's to add, too: of an explosion it is told by the vehicle's id (`add_entity_motion`, since 26.4), and the
+  vehicle is thrown by nothing here. And **who sits on something is thrown by no explosion** (`Entity.isPushedByExplosions`).
 - What the client reads to move it has to be told: attributes (`movement_speed`, `jump_strength`, `step_height`), the boost time, the
   saddle (its equipment), the horse's flags.
 - **A mob steers a mob** (`Mob.getControllingPassenger`: whoever sits in front and is no slime, on a mob whose tag does not say NoAI):

@@ -149,6 +149,12 @@ bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3]) 
         out[0] = about.x + 0.5, out[1] = about.y, out[2] = about.z + 0.5;
         return true;
     }
+    // "if (level.getServer().getWorldData().getGameType() == GameType.SPECTATOR) return completedFuture(atBottomCenterOf(
+    // spawnSuggestion))": who looks on from the start needs neither ground nor room.
+    if (default_mode_ == GameType::kSpectator) {
+        out[0] = about.x + 0.5, out[1] = about.y, out[2] = about.z + 0.5;
+        return true;
+    }
     if (default_mode_ != GameType::kAdventure) {
         if (!search.begun())
             search = SpawnSearch::begin(about, respawn_radius_, world_.border().distance(about.x, about.z),
@@ -298,6 +304,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       files_(workers, s.sync_chunk_writes, world.writes),
       rng_(base::now_ns() | 1) {
     DCHECK(owner_ < mail.owners() && there_.has(dimension));
+    generator_.seed_of_zoom = zoom_seed_;
     DCHECK(std::all_of(reactors_.begin(), reactors_.end(), [&](const auto& r) { return owner_ < r->owners(); }));
     ops_ = std::move(ops);
     access_ = shared.door().look()->access;

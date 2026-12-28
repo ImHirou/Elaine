@@ -285,7 +285,7 @@ u32 Game::shoot_towards(u32 type, const double at[3], const double towards[3], I
     return slot;
 }
 
-// SnowballItem / EggItem / EnderpearlItem.use: heard by everybody about, thrown the way its holder looks at a
+// SnowballItem / EggItem / EnderpearlItem / IceBallItem.use: heard by everybody about, thrown the way its holder looks at a
 // block and a half a tick, one less in the hand - and of a pearl, a second before the next (its use_cooldown: Game::after_use,
 // of whoever asked for this). SplashPotionItem / LingeringPotionItem / ExperienceBottleItem.use: the
 // same, but twenty degrees over that way ("-20.0f") and slower.
@@ -299,6 +299,7 @@ Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
         constexpr u32 kNeutral = cb::Sound::kSourceNeutral, kPlayers = cb::Sound::kSourcePlayers;
         switch (held.info().kind) {
             case gen::item_kind::kEgg: return {entity_type::kEgg, gen::sound::kEntityEggThrow, kPlayers, 0.0f, 1.5f};
+            case gen::item_kind::kIceBall: return {entity_type::kIceBall, gen::sound::kEntityIceBallThrow, kPlayers, 0.0f, 1.5f};
             case gen::item_kind::kEnderPearl:
                 return {entity_type::kEnderPearl, gen::sound::kEntityEnderPearlThrow, kNeutral, 0.0f, 1.5f};
             case gen::item_kind::kSplashPotion:
@@ -310,6 +311,7 @@ Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
             default: return {entity_type::kSnowball, gen::sound::kEntitySnowballThrow, kNeutral, 0.0f, 1.5f};
         }
     }();
+    if (UNLIKELY(shot_kind(how.type) == kNoShot)) return Used::kFail;  // (a type that this server does not move)
     play_sound(how.sound, how.source, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.5f, 0.4f / (random_float() * 0.4f + 0.8f));
     const u32 item = held.item();
     spawned_of(shoot_from(how.type, pi, held.with_count(1), how.y_offset, how.power, 1.0f), held);

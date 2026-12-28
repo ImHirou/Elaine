@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "worldgen/density.hpp"
+#include "worldgen/upscale.hpp"
 
 namespace worldgen {
 
@@ -167,7 +168,7 @@ void Costs::volume(u32 id, const Volume& v) {
             spend(count);
             break;
         case Op::kIntervalSelect:
-            volume(n.a, v);
+            hold(count), volume(n.a, v);
             for (u32 k = 0; k < n.count && !wrong_; ++k) hold(count), volume(program_.select[n.list + k], v);
             spend((1 + n.count / 4) * count);
             break;
@@ -189,34 +190,79 @@ void Costs::volume(u32 id, const Volume& v) {
             spend(count);
             break;
         }
-        case Op::kInterpolated: {
-            // (Sampler::volume: the corners themselves, the blocks, or every block of a box of which some are wanted.)
-            const i64 xz = n.i0, ys = n.i1;
-            const auto of_corners = [](i32 size, i32 min, i32 step, i64 cell) {
-                return (step == cell || size == 1) && floor_mod64(i64{min}, cell) == 0;
+        case Op::kUpscale: {
+            // (Sampler::upscaled_volume: the corners themselves, the cells about the blocks, or those about every block of a box.)
+            const auto of_corners = [](i32 size, i32 min, i32 step, i32 cell, Upscale mode) {
+                return (step % cell == 0 || size == 1) && floor_mod64(i64{min}, cell) == 0 && exact_on_corner(mode);
             };
-            if (of_corners(v.size_x, v.min_x, v.step_x, xz) && of_corners(v.size_y, v.min_y, v.step_y, ys) &&
-                of_corners(v.size_z, v.min_z, v.step_z, xz)) {
+            const Upscale mx = upscale_of(n.list, 0), my = upscale_of(n.list, 1), mz = upscale_of(n.list, 2);
+            if (of_corners(v.size_x, v.min_x, v.step_x, n.i0, mx) && of_corners(v.size_y, v.min_y, v.step_y, n.i1, my) &&
+                of_corners(v.size_z, v.min_z, v.step_z, n.i2, mz)) {
                 volume(n.a, v);
                 break;
             }
             u64 blocks = 1;
             Volume cells{};
-            const auto along = [&](i32 size, i32 min, i32 step, i64 cell, i32& count_of, i32& from, i32& apart) {
-                const i64 last = i64{min} + i64{size} * step - 1, first = floor_div64(i64{min}, cell);
-                count_of = static_cast<i32>(
-                    std::min<i64>(floor_div64(last, cell) - first + (floor_mod64(last, cell) == 0 ? 1 : 2), INT32_MAX));
-                if (first * cell < INT32_MIN) no(kTooLarge);
-                from = static_cast<i32>(std::max<i64>(first * cell, INT32_MIN)), apart = static_cast<i32>(cell);
-                blocks = std::min(blocks * static_cast<u64>(size) * static_cast<u64>(step), u64{1} << 40);
+            const auto along = [&](i32 size, i32 min, i32 step, i32 cell, Upscale mode, i32& count_of, i32& from, i32& apart) {
+                // (As many as there are at the most: of one that lies on corners alone those are its own.)
+                const i64 last = i64{min} + (i64{size} - 1) * step, first = floor_div64(i64{min}, cell) - samples_before(mode);
+                const i64 least = first * cell, cells_of = floor_div64(last, cell) - first + sample_count(mode);
+                if (least < INT32_MIN || last + 3 * i64{cell} > INT32_MAX) no(kTooLarge);
+                count_of = static_cast<i32>(std::min<i64>(cells_of, INT32_MAX));
+                from = static_cast<i32>(std::max<i64>(least, INT32_MIN)), apart = cell;
+                blocks = std::min(blocks * ((static_cast<u64>(size) - 1) * static_cast<u64>(step) + 1), u64{1} << 40);
             };
-            along(v.size_x, v.min_x, v.step_x, xz, cells.size_x, cells.min_x, cells.step_x);
-            along(v.size_y, v.min_y, v.step_y, ys, cells.size_y, cells.min_y, cells.step_y);
-            along(v.size_z, v.min_z, v.step_z, xz, cells.size_z, cells.min_z, cells.step_z);
+            along(v.size_x, v.min_x, v.step_x, n.i0, mx, cells.size_x, cells.min_x, cells.step_x);
+            along(v.size_y, v.min_y, v.step_y, n.i1, my, cells.size_y, cells.min_y, cells.step_y);
+            along(v.size_z, v.min_z, v.step_z, n.i2, mz, cells.size_z, cells.min_z, cells.step_z);
             if (v.step_x != 1 || v.step_y != 1 || v.step_z != 1) hold(blocks);
             hold(size(cells));
             if (!wrong_) volume(n.a, cells);
-            spend(2 * blocks);
+            spend((my >= Upscale::kCosine ? 5 : 2) * blocks + 4 * size(cells));
+            break;
+        }
+        case Op::kUpscaleNearest: {
+            Volume cells{};
+            const auto along = [&](i32 size, i32 min, i32 step, i32 cell, i32& count_of, i32& from, i32& apart) {
+                const i64 last = i64{min} + (i64{size} - 1) * step, first = floor_div64(i64{min}, cell);
+                if (first * cell < INT32_MIN || last > INT32_MAX) no(kTooLarge);
+                count_of = static_cast<i32>(std::min<i64>(floor_div64(last, cell) - first + 1, INT32_MAX));
+                from = static_cast<i32>(std::max<i64>(first * cell, INT32_MIN)), apart = cell;
+            };
+            along(v.size_x, v.min_x, v.step_x, n.i0, cells.size_x, cells.min_x, cells.step_x);
+            along(v.size_y, v.min_y, v.step_y, n.i1, cells.size_y, cells.min_y, cells.step_y);
+            along(v.size_z, v.min_z, v.step_z, n.i2, cells.size_z, cells.min_z, cells.step_z);
+            hold(size(cells));
+            if (!wrong_) volume(n.a, cells);
+            spend(3 * count);
+            break;
+        }
+        case Op::kDomainWarp:
+        case Op::kDomainWarpFlat: {
+            // (Each place by itself, or a box of up to sixteen times as many: what that costs hangs on what the offsets say.)
+            hold((n.op == Op::kDomainWarp ? 3 : 2) * count);
+            volume(n.b, v), volume(n.c, v);
+            if (n.op == Op::kDomainWarp) volume(n.list, v);
+            const u64 most = std::min(16 * count, u64{1} << 30);
+            hold(most);
+            if (wrong_) break;
+            const u64 before = spent_;
+            value(n.a, v.min_x, v.min_y, v.min_z);
+            const u64 one = std::min(spent_ - before, u64{1} << 30);
+            volume(n.a, Volume{static_cast<i32>(most), 1, 1, v.min_x, v.min_y, v.min_z});
+            spend(one * count + 10 * count);
+            break;
+        }
+        case Op::kDomainWarpConst: {
+            Volume moved = v;
+            const auto move = [&](i32& at, i32 size, i32 step, i32 by) {
+                const i64 to = i64{at} + by;
+                if (to < INT32_MIN || to + (i64{size} - 1) * step > INT32_MAX) no(kTooLarge);
+                at = java_add(at, by);
+            };
+            move(moved.min_x, v.size_x, v.step_x, n.i0), move(moved.min_y, v.size_y, v.step_y, n.i1);
+            move(moved.min_z, v.size_z, v.step_z, n.i2);
+            if (!wrong_) volume(n.a, moved);
             break;
         }
         case Op::kFindTopSurface: {
@@ -298,18 +344,34 @@ void Costs::value(u32 id, i32 x, i32 y, i32 z) {
         case Op::kSliceY: value(n.a, x, n.i0, z); break;
         case Op::kSliceZ: value(n.a, x, y, n.i0); break;
         case Op::kSliceXz: value(n.a, n.i0, y, n.i1); break;
-        case Op::kInterpolated: {
-            const auto corner = [&](i32 at, i32 cell) {
-                const i64 from = at - floor_mod64(at, cell);
-                if (from < INT32_MIN) no(kTooLarge);
+        case Op::kUpscale: {
+            const auto corner = [&](i32 at, i32 cell, u32 axis) {
+                const i64 from = at - floor_mod64(at, cell) - i64{samples_before(upscale_of(n.list, axis))} * cell;
+                if (from < INT32_MIN || i64{at} + 3 * i64{cell} > INT32_MAX) no(kTooLarge);
                 return static_cast<i32>(std::max<i64>(from, INT32_MIN));
             };
-            const Volume corners{2, 2, 2, corner(x, n.i0), corner(y, n.i1), corner(z, n.i0), n.i0, n.i1, n.i0};
+            const auto of = [&](u32 axis) { return sample_count(upscale_of(n.list, axis)); };
+            const Volume corners{of(0), of(1), of(2), corner(x, n.i0, 0), corner(y, n.i1, 1), corner(z, n.i2, 2), n.i0, n.i1, n.i2};
             const u64 held = held_;
-            hold(8), volume(n.a, corners);
+            hold(64);
+            if (!wrong_) volume(n.a, corners);
+            spend(100);
             held_ = held;
             break;
         }
+        case Op::kUpscaleNearest: {
+            const auto corner = [&](i32 at, i32 cell) {
+                const i64 from = floor_div64(at, cell) * cell;
+                if (from < INT32_MIN) no(kTooLarge);
+                return static_cast<i32>(std::max<i64>(from, INT32_MIN));
+            };
+            value(n.a, corner(x, n.i0), corner(y, n.i1), corner(z, n.i2));
+            break;
+        }
+        // (An offset moves the place about as an int is moved: it stays one.)
+        case Op::kDomainWarp: value(n.list, x, y, z); [[fallthrough]];
+        case Op::kDomainWarpFlat: value(n.b, x, y, z), value(n.c, x, y, z), value(n.a, x, y, z); break;
+        case Op::kDomainWarpConst: value(n.a, java_add(x, n.i0), java_add(y, n.i1), java_add(z, n.i2)); break;
         case Op::kFindTopSurface: {
             value(n.b, x, y, z);
             const Bound upper = bounds_[n.b];

@@ -77,7 +77,7 @@ RANDOM_PITCH |= {mc.SOUND[k]: (0.8, 1.2) for k in ("kItemBundleInsert", "kItemBu
 ENCHANTMENT_MENU = mc.MENUS["kEnchantment"]
 WORLD = {"block_update", "section_blocks_update", "block_event", "sound", "explode", "block_entity_data", "level_event"}
 ENTITY = {"add_entity", "set_entity_data", "remove_entities", "move_entity_pos", "move_entity_pos_rot", "entity_position_sync",
-          "set_entity_motion", "swing_animation", "bundle_delimiter"}
+          "set_entity_motion", "add_entity_motion", "swing_animation", "bundle_delimiter"}
 TNT, ITEM_ENTITY = mc.ENTITY_TYPE["kTnt"], mc.ENTITY_TYPE["kItem"]
 
 
@@ -1007,9 +1007,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "explode":
                 c = (r.f64(), r.f64(), r.f64())
                 radius, count = r.f32(), r.i32()
-                knock = (r.f64(), r.f64(), r.f64()) if r.bool() else None
                 rest = r.d[r.i:].hex()
-                rows.append((name, f"y {c[1] - origin[1]:.5f} radius {radius} knock-back {'yes' if knock else 'no'} rest {rest}"))
+                rows.append((name, f"y {c[1] - origin[1]:.5f} radius {radius} rest {rest}"))
                 rows.append(("  (not compared)", f"{count} blocks, centre {tuple(round(v - o, 2) for v, o in zip(c, origin))}"))
             elif name == "add_entity":
                 eid = r.varint()
@@ -1037,8 +1036,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 eid = r.varint()
                 if kinds.get(eid, "").startswith("tnt"):
                     props = r.u8()
-                    if props & 2:
-                        r.varint()
+                    if props & 2:   # (VecDelta.Stepped: whether it is begun at once, and one step)
+                        r.bool(), r.varint()
                     r.i16()
                     rows.append((name, f"{kinds[eid]} dy {r.i16()} ground {props & 1}"))
             elif name == "entity_position_sync":
@@ -1048,6 +1047,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                         r.u8()
                     r.f64()
                     rows.append((name, f"{kinds[eid]} y {r.f64() - origin[1]:.5f}"))
+            elif name == "add_entity_motion":       # (of the bot itself: what an explosion throws it by)
+                rows.append((name, "thrown"))
             elif name == "set_entity_motion":
                 eid = r.varint()
                 if kinds.get(eid, "").startswith("tnt"):

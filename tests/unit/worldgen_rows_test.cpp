@@ -69,9 +69,9 @@ void expect_same(const world::GenChunk& a, const world::GenChunk& b, Named&& nam
         a.sections[s].unpack(mine);
         b.sections[s].unpack(theirs);
         ASSERT_TRUE(std::equal(std::begin(mine), std::end(mine), std::begin(theirs))) << "section " << s;
-        for (u32 cell = s * 64; cell < s * 64 + 64; ++cell) {
-            ASSERT_EQ(named(a.cells[cell]), b.cells[cell]) << "cell " << cell;
-            ASSERT_TRUE(b.biomes_present.has(b.cells[cell])) << "cell " << cell;
+        for (u32 at = s * 4096; at < s * 4096 + 4096; ++at) {
+            ASSERT_EQ(named(a.biome_at(at)), b.biome_at(at)) << "block " << at;
+            ASSERT_TRUE(b.biomes_present.has(b.biome_at(at))) << "block " << at;
         }
     }
     EXPECT_TRUE(std::equal(&a.height[0][0], &a.height[0][0] + sizeof a.height / sizeof(i16), &b.height[0][0]));

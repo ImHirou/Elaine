@@ -4211,9 +4211,9 @@ class Game {
     void set_frozen(bool frozen);
     bool step_game_if_paused(i32 ticks);
     bool stop_stepping();
-    bool stop_sprinting();
+    bool stop_sprinting(cmd::Invocation& by);
     bool request_game_to_sprint(i32 ticks);
-    void finish_tick_sprint();
+    void finish_tick_sprint(cmd::Invocation* by);
     bool check_should_sprint_this_tick();
 
     // ---- chat (server/chat.cpp)
@@ -5008,6 +5008,9 @@ class Game {
     world::BlockState speleothem_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     world::BlockState speleothem_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
     void tick_speleothem(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void drop_stalactite(world::BlockState state, proto::BlockPos pos);
+    bool speleothem_starts(const world::BlockInfo& block, proto::BlockPos pos, u32 dir) const;
+    bool icicle_melts(proto::BlockPos pos) const;
     bool speleothem_tip_grows(world::BlockState tip_state, proto::BlockPos tip_pos) const;
     void grow_speleothem(const world::BlockInfo& info, proto::BlockPos from, u32 dir);
     void random_tick_speleothem(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
@@ -6292,8 +6295,6 @@ class Game {
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
     // The one biome of a dimension that no climate makes (FixedBiomeSource).
     u16 own_biome() const { return static_cast<u16>(made_by_world_ ? info_.biome : dim_.biome); }
-    u16 noise_biome_at(i32 x, i32 y, i32 z) const;
-    u16 biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const;
     // ---- maps (server/items/maps.cpp)
     // A container's filling that waits for where its maps lead: ExplorationMapFunction's searches,
     // one after the other on a worker, and then LootTable.fill with what they found.
@@ -6413,7 +6414,9 @@ class Game {
                                       // (Game::explosion_hit), and reach is SimpleExplosionDamageCalculator's
         bool flying_unmoved = false;  // SimpleExplosionDamageCalculator: who flies is not thrown
         bool block_particles = true;  // Level.DEFAULT_EXPLOSION_BLOCK_PARTICLES in the packet
-        u32 small_particle, large_particle, sound;
+        // Its cloud, by how large it is, and how it sounds; none of any, unless it is said (cb::Explode::kNothing).
+        u32 small_particle = proto::cb::Explode::kNothing, large_particle = proto::cb::Explode::kNothing,
+            sound = proto::cb::Explode::kNothing;
         u32 damage_type = kNone;     // the damage type it hurts with, where that is not `explosion`
         bool spares_blocks = false;  // its calculator gives its own place a resistance no ray gets past: no block goes
         bool fire = false;           // Explosion.fire: it leaves fire behind, on a third of what it reached
