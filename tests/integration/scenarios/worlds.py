@@ -378,6 +378,44 @@ def worlds_a_pack_says_the_three_anew():
 
 
 @test()
+def worlds_the_settings_of_a_flat_one_are_read_as_vanilla_writes_them():
+    """A server.properties that a vanilla server has written has a backslash before every colon of a value (java.util.Properties.store), and a line is as long
+    as what is said in it: a new flat world is of what generator-settings says there. What is no JSON object keeps the server from starting, as it does
+    vanilla (GsonHelper.parse in DedicatedServerProperties), and so does a file that is none: no world is made of what nobody has said."""
+    B = mc.BLOCK
+    says = {"biome": "minecraft:desert", "layers": [{"block": "minecraft:sandstone", "height": 1}] * 150 + [{"block": "minecraft:gold_block", "height": 1}],
+            "structure_overrides": []}
+    folder = tempfile.mkdtemp(prefix="properties-")
+    path = os.path.join(folder, "server.properties")
+
+    def written(settings: str) -> None:
+        escaped = "".join("\\" + ch if ch in "\\:=#!" else ch for ch in settings)
+        with open(path, "w") as f:
+            f.write("#Minecraft server properties\n#Mon Dec 28 01:51:34 EET 2026\ngenerate-structures=false\ngenerator-settings=" + escaped
+                    + "\nlevel-type=minecraft\\:flat\nmotd=A \\u00A7cred\\u00A7r one\n")
+    try:
+        with _PacksWorld() as w:
+            for wrong, why in (("{layers", "is no JSON object"), ("3;minecraft:bedrock,2*minecraft:dirt;1", "is no JSON object"), ("[]", "is no JSON object")):
+                written(wrong)
+                try:
+                    w.start(config=path, level_type=None)
+                except RuntimeError as e:
+                    w.srv = None
+                    assert "generator-settings" in str(e) and why in str(e), e
+                else:
+                    raise AssertionError(f"it has started with {wrong}")
+                assert not os.path.exists(os.path.join(w.path, "world.json")), wrong
+            written(json.dumps(says))
+            assert os.path.getsize(path) > 8000
+            a, joined = _worlds_join(w, config=path, level_type=None)
+            assert joined["login"]["is_flat"] and _worlds_biomes(a, joined, (0, 0)) == {"minecraft:desert"}, joined["login"]
+            assert [a.block_at((3, y, 5)) for y in (-64, 85, 86, 87)] == [B["kSandstone"], B["kSandstone"], B["kGoldBlock"], AIR]
+            a.close()
+    finally:
+        shutil.rmtree(folder)
+
+
+@test()
 def worlds_one_that_is_wrong_keeps_the_server_from_starting():
     """A world is made of its dimensions, for good: with one that is none, of a type there is not or that no world may be as high as the server does
     not start, and says which file it is and what is wrong with it. Without that file it starts, and has no other than its own."""
