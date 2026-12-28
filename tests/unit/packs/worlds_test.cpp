@@ -706,7 +706,7 @@ TEST_F(PackWorlds, AFlatWorldIsOfWhatTheSettingsSay) {
         EXPECT_EQ(kDimensions[1].generator, DimensionRow::kOwn);
         EXPECT_TRUE(world.is_flat());
     }
-    for (const char* wrong : {"[", "[]", R"({"biome":"desert"})", R"({"layers":[{"block":"stone","height":9999}]})"}) {
+    for (const char* wrong : {R"({"biome":"desert"})", R"({"layers":[{"block":"stone","height":9999}]})"}) {
         for (const char* file : {"/world.json", "/session.lock"}) std::filesystem::remove(dir.path + file);
         s.generator_settings = wrong;
         WorldInfo world;
@@ -714,6 +714,47 @@ TEST_F(PackWorlds, AFlatWorldIsOfWhatTheSettingsSay) {
         EXPECT_EQ(kDimensions[0].generator, DimensionRow::kWorld) << wrong;
         EXPECT_TRUE(world.flat && world.kept.made_with.empty()) << wrong;
     }
+    // (What is no object at all vanilla does not start with: server/settings.cpp has seen to it before.)
+    for (const char* wrong : {"[", "[]"}) {
+        for (const char* file : {"/world.json", "/session.lock"}) std::filesystem::remove(dir.path + file);
+        s.generator_settings = wrong;
+        WorldInfo world;
+        EXPECT_FALSE(starts(world)) << wrong;
+        EXPECT_NE(err.find("generator-settings is no JSON object"), std::string::npos) << err;
+    }
+}
+
+// What the world was made with is no pack's: where it and the packs are more than is read of all together, and it is the most of
+// that, it is not what goes. The server does not start, and the world has lost nothing.
+TEST_F(PackWorlds, WhatTheWorldWasMadeWithIsNeverTooMuch) {
+    const auto json_of = [&] {
+        std::ifstream in(dir.path + "/world.json", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    has("p", {R"(x/worldgen/world_preset/w.json={"dimensions":{"overworld":)" +
+              flat("overworld", kLayers, R"(,"biome":"plains","note":")" + std::string(6'500'000, 'x') + '"') + "}}"});
+    s.level_type = "x:w";
+    {
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        ASSERT_EQ(world.kept.made_with.size(), 3u);
+    }
+    takes_out("p");
+    const std::string before = json_of();
+    for (const char* name : {"a", "b", "c"})
+        has(name,
+            {std::string(name) + R"(/worldgen/noise/n.json={"base_octave":-5,"octave_count":3})" + std::string(4'300'000, ' ')});
+    {
+        WorldInfo world;
+        EXPECT_FALSE(starts(world));
+        EXPECT_NE(err.find("the world itself (world.json: dimensions) is not read"), std::string::npos) << err;
+        EXPECT_NE(err.find("the server does not start"), std::string::npos) << err;
+    }
+    EXPECT_TRUE(json_of() == before);
+    for (const char* name : {"a", "b", "c"}) takes_out(name);
+    WorldInfo world;
+    ASSERT_TRUE(opens(world)) << err;
+    EXPECT_EQ(kDimensions[0].generator, DimensionRow::kFlat);
 }
 
 // Every preset of a pack's is read, whether a world is made of it or not: with a mistake in one vanilla does not start either.

@@ -705,6 +705,7 @@ if(MC_TESTS)
       tests/unit/platform_test.cpp
       tests/unit/remote_console_test.cpp
       tests/unit/options_test.cpp
+      tests/unit/properties_test.cpp
       tests/unit/proxy_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
