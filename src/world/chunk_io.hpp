@@ -2,10 +2,9 @@
 // A chunk as bytes: what a region file holds for it (deflated there, world/region.hpp), and the
 // chunk outside the world that a worker makes of those bytes.
 //
-//   u8  version (6; a chunk of version 5 does not say its data version, for it is of older::kUnsaid; one of version 4 is one
-//   without
-//       the last part besides, of version 3 without the last two, of version 2 without the last three, of version 1 without the
-//       last four)
+//   u8  version (7; a chunk of version 6 has the biomes of its cells of four blocks; one of version 5 does not say its data
+//       version besides, for it is of older::kUnsaid; one of version 4 is one without the last part besides, of version 3 without
+//       the last two, of version 2 without the last three, of version 1 without the last four)
 //   u8  flags     1 lit: its light is final, lighting it again is not needed
 //                 2 modified: something changed it since the generator made it
 //                 4 terrain: sections and light follow. Without: nothing was stored of its blocks
@@ -25,7 +24,9 @@
 //       chunk of 24 sections begins at -4 and one of 16 at 0, as the three dimensions of the game do: theirs are written so
 //   per section       u8 bits: 0 (u16 state) | 1..8 (u16 n, n x u16 palette, 512 x bits bytes of
 //                     indices) | 16 (4096 x u16); the same dense layout as in memory
-//                     u16 biome, u8 n: 0, or n x u16 palette + 64 index bytes
+//                     u16 biome, u8 bits: 0, all its blocks have that one | 1..8 (u16 n, n x u16 palette, 512 x bits
+//                     bytes of indices) | 16 (u16 0, 4096 x u16). A chunk of a version before 7 has those of its cells of
+//                     four blocks: u16 biome, u8 n: 0, or n x u16 palette + 64 index bytes (ChunkGenerator::upscale_cells)
 //   per light section sky, then block: u8 0 absent | 1 no array (u8 value) | 2 folded (u8 value)
 //                     | 3 (2048 bytes). What is saved is the layer as it is, empty ones included:
 //                     a chunk comes back with the light it left with

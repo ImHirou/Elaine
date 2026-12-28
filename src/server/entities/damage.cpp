@@ -47,6 +47,7 @@
 #include "server/items/loot.hpp"
 #include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/sulfur_cube.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
@@ -1342,6 +1343,10 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     if (landed) {
         if (UNLIKELY(movers_[ents_.slot[row]].boots)) {  // LivingEntity.checkFallDamage: "onChangedBlock(level, pos)"
             run_boots(row);
+            if ((row = ents_.resolve(self)) == kNone) return false;
+        }
+        if (UNLIKELY(ents_.type[row] == entity_type::kSulfurCube)) {  // (...as SulfurCube has it)
+            SulfurCubeCode::lands(*this, row);
             if ((row = ents_.resolve(self)) == kNone) return false;
         }
         fall_on(row, landed_on, landed_at, landed_distance, carefully);

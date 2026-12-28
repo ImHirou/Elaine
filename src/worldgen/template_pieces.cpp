@@ -563,18 +563,16 @@ bool start_nether_fossil(StartContext& ctx, u32 structure, StartRandom& random) 
     i32 y = UNLIKELY(height.height != 0) ? drawn(ft::kHeights[height.height - 1u], random, preset)
             : low <= high                ? low + random.next_int(high - low + 1)
                                          : low;
-    u16 column[world::kMostSections * 16];
+    Filled column[world::kMostSections * 16];
     base_column(ctx, x, z, column);
     // NoiseColumn.getBlock: air outside of it.
-    const auto at = [&](i32 block_y) -> u16 {
+    const auto at = [&](i32 block_y) {
         const i32 i = block_y - column_min_y(ctx);
-        return i >= 0 && i < column_height(ctx) ? column[i] : ps::kAir;
+        return i >= 0 && i < column_height(ctx) ? column[i] : Filled::kEmpty;
     };
     while (y > sea) {
-        const u16 current = at(y);
         --y;
-        const u16 below = at(y);
-        if (world::is_air(current) && (is_block(below, ps::kSoulSand) || in_state_set(ft::kSetSturdy[kUp], below))) break;
+        if (at(y + 1) == Filled::kEmpty && at(y) == Filled::kSolid) break;
     }
     if (y <= sea) return false;
     if (!valid_biome(ctx, ctx.placements.biomes(structure), x, y, z)) return false;
@@ -767,7 +765,7 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
         case Placement::kPartlyBuried: y = surface - span + between(2, 8); break;
         default: break;
     }
-    static thread_local u16 columns[4][world::kMostSections * 16];  // (a NoiseColumn: the generator's own height)
+    static thread_local Filled columns[4][world::kMostSections * 16];  // (a NoiseColumn: the generator's own height)
     base_column(ctx, box.x0, box.z0, columns[0]);
     base_column(ctx, box.x1, box.z0, columns[1]);
     base_column(ctx, box.x0, box.z1, columns[2]);
@@ -776,8 +774,8 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
         i32 on_ground = 0;
         for (const auto& column : columns) {
             const u32 up = static_cast<u32>(y - column_min_y(ctx));
-            const u16 state = up < static_cast<u32>(column_height(ctx)) ? column[up] : world::kAir;
-            on_ground += (wg::kHeightmaps[state] & heightmap) != 0;
+            const Filled its = up < static_cast<u32>(column_height(ctx)) ? column[up] : Filled::kEmpty;
+            on_ground += its >= (ocean ? Filled::kSolid : Filled::kFluid);
         }
         if (on_ground >= 3) break;
     }

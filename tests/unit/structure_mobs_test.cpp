@@ -41,8 +41,7 @@ struct Nine {
             c.x = 10 + i % 3, c.z = -7 + i / 3;
             c.sections_count = 24;
             for (u32 s = 0; s < 24; ++s) c.sections[s].fill(c.alloc, world::kAir);
-            std::fill_n(c.cells, world::kMaxSections * 64, static_cast<u16>(biome));
-            c.biomes_present.set(biome);
+            c.one_biome(static_cast<u16>(biome));
             prime_heightmaps(c, (1u << world::heightmap::kCount) - 1);
             chunks[i] = &c;
         }
@@ -460,7 +459,7 @@ TEST(StructureMobs, WhoWasPutThereBeforeIsFinalizedAsTheChunkIsRead) {
     const u8 hut = static_cast<u8>(find_structure("swamp_hut")), outpost = static_cast<u8>(find_structure("pillager_outpost"));
     i32 swamp = 0;
     for (;; swamp += 64) {  // (there is one somewhere along a line of a world without end)
-        const QuartCell cell = zoom_cell(noise.zoom_seed(), swamp, 64, 0);
+        const QuartCell cell = zoom_cell_of_chunk(noise.zoom_seed(), swamp, 64, 0);
         if (climate.biome(cell.x, cell.y, cell.z) == reg::worldgen_biome::kSwamp) break;
     }
     const auto cat_at = [&](i32 x, i32 y) {

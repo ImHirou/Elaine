@@ -2049,7 +2049,7 @@ struct BlockInfo {
 static_assert(sizeof(BlockInfo) == 40);  // (what it sounds like: block_sounds.hpp)
 struct ItemInfo {
     unsigned short block;       // block a BlockItem places, kNoBlock = not a block item
-    unsigned short equip_sound; // sound_event id of the default EQUIPPABLE's equip sound (0 without one)
+    unsigned short equip_sound; // sound_event id of the default EQUIPPABLE's equip sound (0 without one, kNoSound where that is silent)
     unsigned char max_stack;    // default MAX_STACK_SIZE
     unsigned char flags;
     unsigned char equip_slot;   // EquipmentSlot ordinal of the default EQUIPPABLE, kNoEquipSlot without one
@@ -2711,7 +2711,7 @@ namespace proto::gen {
         eq = comps.get("minecraft:equippable")
         if eq is not None:
             equip_slot = EQUIPMENT_SLOTS.index(eq["slot"])
-            equip_sound = sound(eq.get("equip_sound", "minecraft:item.armor.equip_generic"))  # Equippable.CODEC's default
+            equip_sound = sound(eq.get("equip_sound"))    # (Optional: an item that says none is put on silently)
             if "allowed_entities" in eq:
                 f |= itf["kEquipRestricted"]
         # ItemStack.canBeHurtBy: DAMAGE_RESISTANT names a tag of damage types, one of two; which types that holds is damage::kTypes' to say.

@@ -1621,7 +1621,7 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
               "kTrident", "kWindCharge", "kFishingRod", "kMobBucket",
               "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick", "kShears", "kLead",
-              "kKnowledgeBook"]
+              "kKnowledgeBook", "kIceBall"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1675,8 +1675,9 @@ PORTED_ITEMS = {
     # about the way home (server/end/crystals.cpp).
     "EndCrystalItem": ("kEndCrystal", {"useOn"}),
     # use: thrown the way its holder looks (server/entities/projectiles.cpp: Game::throw_item) - a snowball, an egg of any
-    # colour, a pearl. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
+    # colour, a pearl, a ball of ice. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
     "SnowballItem": ("kSnowball", {"use"}),
+    "IceBallItem": ("kIceBall", {"use"}),
     "EggItem": ("kEgg", {"use"}),
     "EnderpearlItem": ("kEnderPearl", {"use"}),
     # use: drawn, for as long as the button is down (getUseDuration: an hour of ticks) - releaseUsing: and shot, as
@@ -1759,7 +1760,7 @@ PORTED_ITEMS = {
     "KnowledgeBookItem": ("kKnowledgeBook", {"use"}),
 }
 # ...and those that are not ported yet: they do nothing.
-UNPORTED_ITEMS = {"IceBallItem"}   # use: it is thrown
+UNPORTED_ITEMS: set[str] = set()
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they

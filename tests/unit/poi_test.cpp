@@ -429,9 +429,14 @@ TEST(Poi, AFileThatIsNoneIsRefused) {
         return ok;
     };
     EXPECT_FALSE(reads({}, 0));
-    EXPECT_FALSE(reads({2, 0}, 0));  // another version
+    constexpr u8 kHigh = proto::gen::kWorldVersion >> 8, kLow = proto::gen::kWorldVersion & 0xFF;
+    EXPECT_FALSE(reads({4, kHigh, kLow, 0, 0}, 0));  // another version
+    EXPECT_FALSE(reads({3, 0x7F, 0xFF, 0, 0}, 0));   // of a version of the game that is to come
+    EXPECT_TRUE(reads({3, kHigh, kLow, 0, 0}, 0));
+    EXPECT_TRUE(reads({2, 0, 0}, 0));
     EXPECT_TRUE(reads({1, 0}, 0));
-    // one chunk (0, 0), one section (5), one record: place 0x123, type 13 (home), one ticket free
+    // As version 1 had it, whose types are 26.3's: one chunk (0, 0), one section (5), one record: place 0x123, type 13 (home),
+    // one ticket free
     const u32 record = 0x123 | 13u << 12 | 1u << 17;
     const auto file = [&](u8 section, u32 r) {
         return std::vector<u8>{
@@ -448,6 +453,40 @@ TEST(Poi, AFileThatIsNoneIsRefused) {
     std::vector<u8> far = file(5, record);
     far[2] = 0x7F;  // x: 2 130 706 432
     EXPECT_TRUE(reads(far, 0));
+}
+
+// 26.4 has the lightning rod ahead of the test instance: in a file of before they are the other way round, and in both the places
+// are what they were.
+TEST(Poi, AFileOfTwentySixThreeHasItsTypes) {
+    const auto type_at = [](std::vector<u8> bytes) {
+        Index p(kMinSection, kSections);
+        EXPECT_TRUE(p.read(bytes));
+        return p.type_at({3, kMinSection * 16 + 5 * 16 + 1, 2});
+    };
+    // one chunk (0, 0), one section (5), one record: place y 1, z 2, x 3, no ticket free
+    const auto file = [](std::vector<u8> head, u32 type) {
+        const u32 r = 0x123 | type << 12;
+        const u8 rest[] = {
+            1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 5, 1, static_cast<u8>(r), static_cast<u8>(r >> 8), static_cast<u8>(r >> 16)};
+        head.insert(head.end(), std::begin(rest), std::end(rest));
+        return head;
+    };
+    const u8 lowest = static_cast<u8>(static_cast<i8>(kMinSection));
+    const std::vector<u8> now = {3, proto::gen::kWorldVersion >> 8, proto::gen::kWorldVersion & 0xFF, lowest};
+    EXPECT_EQ(type_at(file(now, poi::kLightningRod)), poi::kLightningRod);
+    EXPECT_EQ(type_at(file(now, poi::kTestInstance)), poi::kTestInstance);
+    for (const std::vector<u8>& head :
+         {std::vector<u8>{1}, std::vector<u8>{2, lowest}, std::vector<u8>{3, 5023 >> 8, 5023 & 0xFF, lowest}}) {
+        EXPECT_EQ(type_at(file(head, 20)), poi::kLightningRod);
+        EXPECT_EQ(type_at(file(head, 19)), poi::kTestInstance);
+        EXPECT_EQ(type_at(file(head, 13)), poi::kHome);
+    }
+    // ...and what is written of it again is in the numbers of now.
+    Index p(kMinSection, kSections);
+    ASSERT_TRUE(p.read(file({1}, 20)));
+    base::ByteBuf out;
+    p.write(out);
+    EXPECT_EQ(std::vector<u8>(out.data, out.data + out.len), file(now, poi::kLightningRod));
 }
 
 }  // namespace

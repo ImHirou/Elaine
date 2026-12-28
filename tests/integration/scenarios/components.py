@@ -21,7 +21,7 @@ def _meals(c: Client, eid: int, since: int = 0) -> int:
 @test(gamemode="survival")
 def components_a_stone_is_eaten(srv: Server):
     """`consumable`, `food` and `use_remainder` of a stack's own. In no time: a stone that takes none is gone as it is clicked with -
-    Bob is fed, heard with a sound that nobody has registered and as far as that says, has the effects in their order, and is not
+    Bob is fed, heard by the others with a sound that nobody has registered and as far as that says, has the effects in their order, and is not
     told that he finished anything; there is a bowl for each, beside the rest of the stones or where the last was. Over time: a
     diamond that takes ten ticks is drunk (heard as a draught is), and by who is full only if it may always be. A stone that is
     clicked against a block is placed. What throws itself is thrown, whatever it says of being eaten."""
@@ -47,10 +47,11 @@ def components_a_stone_is_eaten(srv: Server):
     settle(a, b)
     assert b.food == hungry + 3 and _meals(b, idb, mark) == 0, (hungry, b.food)
     assert b.slots[36] == (held[0], 1, held[2]) and [s for s in b.slots if s and s[0] == I["kBowl"]] == [plain("kBowl")], b.slots
-    # The others hear his last bite and the one that food is; he the second alone. Behind it the burp, and the effect's sound.
+    # The others hear his last bite, the one that food is, and behind it the burp; he nothing of all that from the server. (The
+    # effect's sound everybody hears.)
     gulp = ("my:gulp", 8.0)
-    assert [s[:2] for s in a.sounds[heard_a:]] == [(gulp, 7), (gulp, 6), (BURP, 7)] and a.ambient_sounds, a.sounds[heard_a:]
-    assert [s[:2] for s in b.sounds[heard_b:]] == [(gulp, 6), (BURP, 7)], b.sounds[heard_b:]
+    assert [s[:2] for s in a.sounds[heard_a:]] == [(gulp, 7), (gulp, 7), (BURP, 7)] and a.ambient_sounds, a.sounds[heard_a:]
+    assert b.sounds[heard_b:] == [] and b.ambient_sounds, b.sounds[heard_b:]
     active = said_one(a, "data get entity Bob active_effects")["with"][1]
     assert "minecraft:speed" in str(active) and "minecraft:poison" not in str(active), active
     use(b, 2, 0.0, 0.0)                                     # the last: its bowl is where it was
@@ -61,7 +62,7 @@ def components_a_stone_is_eaten(srv: Server):
     settle(a, b, ticks=8)
     assert b.food == 20
     for always, eaten in ((False, 0), (True, 1)):
-        _bob_gets(a, b, f"diamond[consumable={{consume_seconds:0.5,animation:drink}},food={{nutrition:1,saturation:1,can_always_eat:{str(always).lower()}}}]")
+        _bob_gets(a, b, f"diamond[consumable={{consume_seconds:0.5,animation:drink,sound:'entity.generic.eat'}},food={{nutrition:1,saturation:1,can_always_eat:{str(always).lower()}}}]")
         mark, heard = len(b.entity_log), len(a.sounds)
         use(b, 3, 0.0, 0.0)
         settle(a, b, ticks=20)
@@ -111,8 +112,8 @@ def components_a_stone_is_worn(srv: Server):
     assert held[2]["kEquippable"][:3] == (4, ("my:clink", None), "my:look"), held
     assert bob.equipment.get(HEAD) == held and b.slots[5] == held and b.slots[36] is None, (bob.equipment, b.slots[5])
     assert heard == [("my:clink", 7)], heard
-    held, heard = click_with("dirt[equippable={slot:body}]")
-    assert bob.equipment.get(BODY) == held and b.slots[36] is None and heard == [(mc.SOUND["kItemArmorEquipGeneric"], 7)], (bob.equipment, heard)
+    held, heard = click_with("dirt[equippable={slot:body}]")             # (what names no sound is put on in silence: 26.4)
+    assert bob.equipment.get(BODY) == held and b.slots[36] is None and heard == [], (bob.equipment, heard)
     for what in ("stick[equippable={slot:chest,swappable:false}]", "stick[equippable={slot:chest,allowed_entities:pig}]", "iron_chestplate[!equippable]",
                  "saddle"):
         held, heard = click_with(what)
@@ -342,7 +343,7 @@ def components_a_stick_reaches_far(srv: Server):
         settle(a, b, ticks=30)
         mark = len(a.damage_events)
         if stab:
-            b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+            b.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
             settle(a, b, ticks=4)
         else:
             strike(srv, a, b, pig)
@@ -367,7 +368,7 @@ def components_a_stick_stabs(srv: Server):
     def stab(slot: int) -> list:
         again(srv, a, b, slot)
         mark = len(a.damage_events)
-        b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        b.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
         settle(a, b, ticks=4)
         return sorted(e[0] for e in a.damage_events[mark:])
     b.send("move_player_rot", struct.pack(">ffB", 0.0, 25.0, 1))
@@ -840,7 +841,7 @@ def components_what_is_eaten_without_end_is_paid_for(srv: Server):
 
     def eats(own: str, name: str, times: int, bites: int) -> tuple:
         """What Bob hears of such a bite, begun so many times; how often Alice is told that she has had one; and the ticks that took."""
-        value = struct.pack(">f", 0.05) + varint(1) + said(own) + b"\x00" + varint(times) + (varint(4) + said(name)) * times
+        value = struct.pack(">f", 0.05) + varint(1) + b"\x01" + said(own) + b"\x00" + varint(times) + (varint(4) + said(name)) * times
         a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, {"kConsumable": value}))
         settle(a, b)
         now = lambda: int(said_one(a, "time query gametime")["with"][-1])

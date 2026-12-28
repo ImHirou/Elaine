@@ -223,6 +223,7 @@ class Decorator {
     bool place_speleothem(const ft::Speleothem& speleothem, FeatureRandom& random, Pos origin);
     bool place_speleothem_cluster(const ft::SpeleothemCluster& cluster, FeatureRandom& random, Pos origin);
     bool place_large_speleothem(const ft::LargeSpeleothem& speleothem, FeatureRandom& random, Pos origin);
+    bool place_crevasse(const ft::Crevasse& crevasse, FeatureRandom& random, Pos origin);
     bool place_geode(const ft::Geode& geode, FeatureRandom& random, Pos origin);
     bool place_multiface_growth(const ft::Multiface& growth, FeatureRandom& random, Pos origin);
     bool place_sculk_patch(const ft::SculkPatch& patch, FeatureRandom& random, Pos origin);

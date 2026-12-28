@@ -17,7 +17,7 @@
 #pragma once
 
 #include "base/bits.hpp"
-#include "world/bits.hpp"
+#include "world/chunk.hpp"
 #include "worldgen/density.hpp"
 #include "worldgen/generation.hpp"
 
@@ -119,9 +119,9 @@ class BiomeColumns {
 
     // The chunks (chunk_x, chunk_z) .. `chunks` a side. `sampler` is a context of the climate's own, begun anew.
     void begin(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 chunks, i32 min_y, u32 sections);
-    // The grid of one of the chunks, and - as fill_biomes - the chunk's own cells into `own`. A neighbour's cell is what the
-    // neighbour's own filling makes of it: where two biomes are equally near there, the neighbour is filled as it would be,
-    // for its answer depends on the cell before.
+    // The grid of one of the chunks, and - as fill_biomes - the chunk's own cells into `own`, if there is one. A neighbour's cell
+    // is what the neighbour's own filling makes of it: where two biomes are equally near there, the neighbour is filled as it
+    // would be, for its answer depends on the cell before.
     void grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, BiomeGrid& grid, u16* own) const;
 
   private:
@@ -137,20 +137,24 @@ class BiomeColumns {
 void fill_biome_grid(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, BiomeGrid& grid,
                      u16* own);
 
-// BiomeManager.getBiome: the cell whose biome a block has. `zoom_seed` is the world's seed as
-// clients are told it (obfuscate_seed) - a client zooms the same way.
+// The cell whose biome a block has: the nearest of the eight around it, each moved by the seed. `zoom_seed` is the world's as
+// clients are told it (obfuscate_seed). Of a block whose chunk is not there (LevelReader.getUncachedBiome: BiomeManager.getBiome)
+// -
 struct QuartCell {
     i32 x, y, z;
 };
 QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z);
+// - and of one that is a chunk's, which generation asks for and nothing else (CachedChunkBiomeResolver.getBiome): the same but
+// for the order the three squares are summed in, and so for the last bit of a distance.
+QuartCell zoom_cell_of_chunk(i64 zoom_seed, i32 x, i32 y, i32 z);
 inline u16 zoomed_biome(const BiomeGrid& grid, i64 zoom_seed, i32 x, i32 y, i32 z) {
-    const QuartCell cell = zoom_cell(zoom_seed, x, y, z);
+    const QuartCell cell = zoom_cell_of_chunk(zoom_seed, x, y, z);
     return grid.at(cell.x, cell.y, cell.z);
 }
 
-// BiomeManager.getBiome of the blocks of one chunk, over and over. Nearly everywhere the eight cells around a block are of one
-// biome, and which of them is the nearest does not matter: that is looked up. Where it does, how far the corners of a cell
-// are moved is worked out once for the 64 blocks between them.
+// zoomed_biome of the blocks of one chunk, over and over. Nearly everywhere the eight cells around a block are of one biome, and
+// which of them is the nearest does not matter: that is looked up. Where it does, how far the corners of a cell are moved is
+// worked out once for the 64 blocks between them.
 class ZoomedBiomes {
   public:
     static constexpr u16 kSeveral = 0xFFFF;
@@ -161,6 +165,12 @@ class ZoomedBiomes {
         const u16 one = around(x, y, z);
         return LIKELY(one != kSeveral) ? one : nearest(x, y, z);
     }
+    // CachedChunkBiomeResolver.fillSection: those of the blocks of the chunk's section `si`, by y << 8 | z << 4 | x. False: all
+    // of them are `one`, and `ids` is left as it is.
+    bool section(u32 si, u16& one, u16* ids) const;
+    // The first palette entry of the section vanilla makes of them - "getNoiseBiome(1, minQuartYInSection, 1)", the chunk's own
+    // lowest cell -, whether a block has it or not: what grows in a chunk goes by the palettes (applyBiomeDecoration).
+    u16 first_of(u32 si) const { return grid_.cells[(BiomeGrid::kWidth + 1) * grid_.height + static_cast<i32>(si) * 4]; }
     // The biome of all the cells around a block - or kSeveral. (y: up to a block above the world.)
     u16 around(i32 x, i32 y, i32 z) const {
         return one_[static_cast<usize>((i64{(x - 2) >> 2} * kAcross + ((z - 2) >> 2)) * heights_ + ((y - 2) >> 2) + first_)];
@@ -174,6 +184,7 @@ class ZoomedBiomes {
         alignas(32) double x[8], y[8], z[8];  // how far each is moved, by (x << 2 | y << 1 | z)
     };
     u16 nearest(i32 x, i32 y, i32 z) const;
+    const Corners& corners(i32 px, i32 py, i32 pz) const;
 
     const BiomeGrid& grid_;
     i64 seed_;
@@ -183,6 +194,12 @@ class ZoomedBiomes {
     u16 one_[kAcross * kAcross * (BiomeGrid::kMostCells + 1)];
     mutable Corners near_[32];  // those last asked for, by where they are
 };
+
+// The status `biomes`: what the cells of a grid make of the blocks of its chunk (ChunkGenerator.createBiomes), section by section
+// into `biome` - the one there is, or whichever -, and where there are several into `several`, a row in `arena`; null: nowhere.
+// `palettes`: which biomes the palettes of vanilla's sections have, if that is asked.
+void upscale_biomes(const BiomeGrid& grid, i64 zoom_seed, u32 sections, world::ChunkArena& arena, u16* biome,
+                    world::BiomeSection*& several, base::Bits* palettes = nullptr);
 
 // NoiseSpawnFinder.findSpawnPosition: the block a world begins at - where, within two thousand
 // blocks of 0, 0, the climate is nearest to what the preset asks of a place to begin (the overworld's: land, and no river),

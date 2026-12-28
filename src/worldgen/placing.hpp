@@ -43,26 +43,32 @@ inline u16 turned(u16 state, st::Turn by) { return load_le<u16>(st::kTurnBytes +
 
 // ---------------------------------------------------------------------------- how a structure starts
 
-// ChunkGenerator.getBaseHeight, getBaseColumn: of the noise's terrain (terrain.hpp), or of the layers of a world without.
+// ChunkGenerator.getFirstFreeHeight, getBaseColumn: of the noise's terrain (terrain.hpp), or of the layers of a world without.
+inline Filled filled_by(u16 layer) {  // FlatLevelSource.getBaseColumn: LiquidBlock is what water and lava are of
+    return world::is_air(layer) ? Filled::kEmpty
+           : world::block_of(layer) == world::block_of(static_cast<u16>(proto::gen::block_state::kWater)) ||
+                   world::block_of(layer) == world::block_of(static_cast<u16>(proto::gen::block_state::kLava))
+               ? Filled::kFluid
+               : Filled::kSolid;
+}
+// NoiseColumn: from where up a column is, and how high - as far as the noise is, or all the layers of a world of them.
+inline i32 column_min_y(const StartContext& ctx) { return ctx.ground ? ctx.world.level_min_y() : ctx.world.min_y(); }
+inline i32 column_height(const StartContext& ctx) {
+    return ctx.ground ? std::min(static_cast<i32>(ctx.ground->layers.size()), static_cast<i32>(world::kMostSections) * 16)
+                      : std::max(ctx.world.height(), 0);
+}
 inline i32 base_height(StartContext& ctx, i32 x, i32 z, u8 heightmap) {
     if (LIKELY(!ctx.ground)) return base_height(ctx.world, ctx.column, x, z, heightmap);
-    // "for (int layerIndex = Math.min(layers.size() - 1, heightAccessor.getMaxY()); layerIndex >= 0; layerIndex--)": from the
-    // layer that has the number of the highest y, so that of a deep world the upper ones are not looked at.
-    const std::span<const u16> layers = ctx.ground->layers;
-    const i32 min_y = ctx.world.level_min_y();
-    for (i32 i = std::min(static_cast<i32>(layers.size()), min_y + ctx.world.level_height()); i-- > 0;)
-        if (wg::kHeightmaps[layers[static_cast<usize>(i)]] & heightmap) return min_y + i + 1;
-    return ctx.ground->none;
+    const Filled least = heightmap & (wg::kWorldSurfaceWg | wg::kWorldSurface) ? Filled::kFluid : Filled::kSolid;
+    i32 i = column_height(ctx);
+    while (i > 0 && filled_by(ctx.ground->layers[static_cast<usize>(i - 1)]) < least) --i;
+    return column_min_y(ctx) + i;
 }
-inline void base_column(StartContext& ctx, i32 x, i32 z, u16* out) {
+// `out`: column_height(ctx) of them, kMostSections * 16 at the most.
+inline void base_column(StartContext& ctx, i32 x, i32 z, Filled* out) {
     if (LIKELY(!ctx.ground)) return base_column(ctx.world, ctx.column, x, z, out);
-    const std::span<const u16> layers = ctx.ground->layers;
-    for (usize i = 0; i < static_cast<usize>(ctx.world.level_height()); ++i)
-        out[i] = i < layers.size() ? layers[i] : u16{world::kAir};
+    for (i32 i = 0; i < column_height(ctx); ++i) out[i] = filled_by(ctx.ground->layers[static_cast<usize>(i)]);
 }
-// NoiseColumn: from where up a column is, and how high - as far as the noise is, or the whole of a world of layers.
-inline i32 column_min_y(const StartContext& ctx) { return ctx.ground ? ctx.world.level_min_y() : ctx.world.min_y(); }
-inline i32 column_height(const StartContext& ctx) { return ctx.ground ? ctx.world.level_height() : ctx.world.height(); }
 // ChunkGenerator.getMinY: FlatLevelSource's is nought, wherever its world begins; and of noise it is the settings' own, whatever
 // of that lies in the level.
 inline i32 generator_min_y(const StartContext& ctx) {

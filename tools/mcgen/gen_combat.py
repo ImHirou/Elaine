@@ -215,7 +215,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                     wearer_types += who
             if e.get("can_be_sheared", False):
                 flags.append("kShornOff")
-                shorn = sound(e.get("shearing_sound", "minecraft:item.shears.snip"), f"{name}, equippable")   # (the codec's default)
+                shorn = sound(e.get("shearing_sound"), f"{name}, equippable")   # (Optional: none, and nothing is heard)
         if not own and not flags and damage_type == reach == kinetic == piercing == block == NONE:
             continue
         row = (tuple(own), " | ".join(flags) or "0", wear, damage_type, reach, kinetic, piercing, block, disables, shorn,

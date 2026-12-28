@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `/locate structure`, `/locate biome` and `/locate poi`: LocateCommand of the 26.3 jar, and what it asks -
+// `/locate structure`, `/locate biome` and `/locate poi`: LocateCommand of the 26.4 jar, and what it asks -
 // ChunkGenerator.findNearestMapStructure and BiomeSource.findClosestBiome3d, which are worldgen's (worldgen/locate.hpp), and the
 // points of interest (world/poi.hpp), which answer there and then.
 //
@@ -82,13 +82,11 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     std::string printable = tag ? "#" : "";
     printable += id;
     auto asked = std::make_unique<Locating>();
-    // getHolders: the structure of that name, or the structures of the tag - if the registry has one.
-    bool known = tag && cmd::tag_members("minecraft:worldgen/structure", id, asked->search.wanted);
-    if (const u32 structure = tag ? ~0u : worldgen::find_structure(id); structure != ~0u) {
+    // getHolders: the structure of that name, or the structures of the tag. (That there is one, the argument has asked.)
+    if (tag)
+        cmd::tag_members("minecraft:worldgen/structure", id, asked->search.wanted);
+    else if (const u32 structure = worldgen::find_structure(id); structure != ~0u)
         asked->search.wanted.push_back(static_cast<u16>(structure));
-        known = true;
-    }
-    if (!known) return in.fail(tr("commands.locate.structure.invalid").arg(printable));
     // A world whose generator starts no structures has none to find ("if (!generateStructures) return null",
     // and a generator without placements): the search is over before it is begun.
     if (!noise_generator_ || !noise_generator_->has_starts() || locating_.stopped)

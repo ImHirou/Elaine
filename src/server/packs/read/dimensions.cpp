@@ -206,8 +206,8 @@ bool Stems::read(Record& in, u32 at, std::string_view name, bool settings) {
             row.flat = flat.get();
             into_.flat[at] = std::move(flat);
         } else if (type == "minecraft:debug") {
-            // (Level.isDebug is the whole world's, and goes by the overworld's generator: nothing is put there, nothing ticks,
-            // everybody watches. That is not here.)
+            // (WorldDimensions.isDebug is the whole world's, and goes by the overworld's generator: made_with.cpp. A dimension
+            // beside it is one like others: what stands there can be broken, and ticks.)
             if (at == kOverworldDimension && kept_)
                 return void(its.no("This server has no world whose overworld is minecraft:debug"));
             if (!reg::worldgen_biome::has(reg::worldgen_biome::kPlains))
