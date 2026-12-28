@@ -365,7 +365,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = place_armor_stand(pi, u, held);  // server/entities/armor_stands.cpp
             } else if (held.info().kind == gen::item_kind::kPotion || held.info().kind == gen::item_kind::kSplashPotion ||
                        held.info().kind == gen::item_kind::kLingeringPotion) {
-                used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and it is an empty bottle)
+                used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and is used up)
             } else if (held.info().kind == gen::item_kind::kFireworkRocket) {
                 used = use_rocket_on(pi, u, held);  // server/entities/fireworks.cpp
                 if (used == Used::kSuccess) consume(pi, u.hand);
@@ -398,7 +398,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             // BlockItem.useOn, where neither placed nor transformed anything: "if (!result.consumesAction() &&
             // context.getItemInHand().has(DataComponents.CONSUMABLE)) return super.use(...)" - Item.use, which
             // begins to eat what is consumed (sweet berries on stone). Its client began to eat as well, and sends
-            // no use_item after it. (PlaceOnWaterBlockItem's useOn is PASS. Not done: SolidBucketItem, a BlockItem too,
+            // no use_item after it. (PlaceOnFluidBlockItem's useOn is PASS. Not done: SolidBucketItem, a BlockItem too,
             // would empty the bucket of a consumable powder snow bucket that is begun on here.)
             if (used == Used::kPass && held.info().block != gen::kNoBlock && held.info().kind != gen::item_kind::kPlaceOnWater &&
                 held.info().kind != gen::item_kind::kSolidBucket && item::edible_of(held).consumed())
@@ -491,7 +491,9 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     };
     // Item.use, of what has no use of its own, asks the components: what is consumed is begun on -
     // CONSUME, which swings no arm; and while it is used its client is sent nothing of its menu.
-    const bool by_components = !item::uses_itself(held);
+    // (PlaceOnFluidBlockItem.use, of who looks at nothing: "return super.use(level, player, hand)", Item's.)
+    const bool by_components = !item::uses_itself(held) || (kind == gen::item_kind::kPlaceOnWater && held.has_patch() &&
+                                                            !pov_hit(pi, world::ClipFluid::kSourceOnly).hit);
     if (by_components && item::edible_of(held).consumed()) {
         if (use_consumable(pi, held, u.hand) != Used::kConsume || !at_once) return;
         done();
@@ -616,13 +618,13 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         return;
     }
     // (A bucket and an egg both ask Player.mayUseItemAt of what they look at, and FAIL. What is put on water asks nobody:
-    // PlaceOnWaterBlockItem.use is no ItemStack.useOn.)
+    // PlaceOnFluidBlockItem.use is no ItemStack.useOn.)
     const Used used = kind == gen::item_kind::kBucket         ? use_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kMobBucket    ? use_mob_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kSpawnEgg     ? use_spawn_egg(pi, held)
                       : kind == gen::item_kind::kPlaceOnWater ? place_on_water(pi, held, u.hand)
                                                               : Used::kPass;
-    if (used == Used::kPass) return;
+    if (used == Used::kPass || used == Used::kConsume) return;  // (CONSUME: what is put on water is begun to be eaten)
     if (kind == gen::item_kind::kSpawnEgg) consume(pi, u.hand);
     if (used == Used::kSuccess || used == Used::kSuccessServer) done();
     swing_for_use(pi, u.hand, held.interact_swing(), used == Used::kSuccessServer);
@@ -719,8 +721,9 @@ bool Game::gives_way(BlockState s) const {
     }
 }
 
-// PlaceOnWaterBlockItem.use: its block goes on the water its holder looks at - a source - as if the block over
-// that water had been clicked.
+// PlaceOnFluidBlockItem.use: its block goes on the water its holder looks at - a source - as if the block over
+// that water had been clicked (BlockItem.useOn: and where it cannot be, what is consumed is begun to be eaten). It counts as
+// used, and who would have put it over the top of the world is told how far one may build.
 Game::Used Game::place_on_water(u32 pi, const ItemStack& held, u32 hand) {
     const world::ClipHit hit = pov_hit(pi, world::ClipFluid::kSourceOnly);
     if (!hit.hit) return Used::kPass;
@@ -730,9 +733,18 @@ Game::Used Game::place_on_water(u32 pi, const ItemStack& held, u32 hand) {
     u.direction = hit.face;
     u.cursor_x = static_cast<float>(hit.at[0] - hit.x), u.cursor_y = static_cast<float>(hit.at[1] - (hit.y + 1));
     u.cursor_z = static_cast<float>(hit.at[2] - hit.z);
-    if (!place_block(pi, u, held, true)) return Used::kPass;
-    consume(pi, hand);
-    return Used::kSuccess;
+    Used used = Used::kPass;
+    if (place_block(pi, u, held, true)) {
+        consume(pi, hand);
+        used = Used::kSuccess;
+    } else if (item::edible_of(held).consumed() && use_consumable(pi, held, hand) == Used::kConsume) {
+        used = Used::kConsume;
+    }
+    if (used != Used::kPass)
+        award_stat(pi, stat::used(held.item()));
+    else if (u.pos.y > world_.max_y())
+        build_limit_message(pi, true);
+    return used;
 }
 
 // BlockItem.place
@@ -745,7 +757,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     // can_apply_item_to_block.)
     // (SolidBucketItem: a BlockItem with a sound of its own - the bucket of powder snow.)
     const bool solid_bucket = item.kind == gen::item_kind::kSolidBucket;
-    // (PlaceOnWaterBlockItem.useOn is "PASS": its block is placed by its use alone. ScaffoldingBlockItem: a BlockItem
+    // (PlaceOnFluidBlockItem.useOn is "PASS": its block is placed by its use alone. ScaffoldingBlockItem: a BlockItem
     // that says where the piece goes.)
     const bool on_water = item.kind == gen::item_kind::kPlaceOnWater, scaffolding = item.kind == gen::item_kind::kScaffolding;
     if (on_water != from_use) return false;

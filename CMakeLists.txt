@@ -544,6 +544,7 @@ add_library(core STATIC
   src/item/tool.cpp
   src/item/food.cpp
   src/item/equippable.cpp
+  src/item/dispense_behavior.cpp
   src/item/combat.cpp
   src/item/ammo.cpp
   src/item/trading.cpp

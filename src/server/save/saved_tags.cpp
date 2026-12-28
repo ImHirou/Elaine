@@ -235,6 +235,10 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
         }
         if (const nbt::Tag ticks = tag.get("ticks_since_song_started"); ticks.numeric())
             out.resume = true, out.song_ticks = ticks.long_value();
+        // "input.getInt("playlist_position")": any int; none where the tag says none.
+        const nbt::Tag at = tag.get("playlist_position");
+        out.num[Chest::kHasPlaylist] = at.numeric();
+        out.num[Chest::kPlaylist] = at.numeric() ? at.int_value() : -1;
     }
     // BrewingStandBlockEntity.loadAdditional: how far the brew is and how long it takes, the brews left in its fuel
     // and how many that fuel was good for, and its speed.
@@ -981,7 +985,11 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
             const cmd::Source as = Scores::source_at(*this, pos, "Lectern");
             lectern_set_book(ref->data, c.items[0].take(), read.num[Chest::kPage], &as);
         }
-        if (kind == gen::block_kind::kJukebox && read.resume) jukebox_resume(ref->data, read.song_ticks);
+        if (kind == gen::block_kind::kJukebox) {
+            // (Behind that stop, which may have gone on to the next disc of a list - which is lost then, as vanilla's is.)
+            for (const u32 n : {Chest::kPlaylist, Chest::kHasPlaylist}) chests_[ref->data].num[n] = read.num[n];
+            if (read.resume) jukebox_resume(ref->data, read.song_ticks);
+        }
     } else {
         Furnace& f = furnaces_[ref->data];
         for (u32 i = 0; i < Furnace::kSlots; ++i) f.items[i] = std::move(read.items[i]);
@@ -1194,7 +1202,10 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
             info.kind == gen::block_kind::kBrewingStand)
             for (u32 n = 0; n < Chest::kNumbers; ++n) chests_[data].num[n] = read.num[n];
         if (info.kind == gen::block_kind::kLectern) lectern_set_book(data, chests_[data].items[0].take(), read.num[Chest::kPage]);
-        if (info.kind == gen::block_kind::kJukebox && read.resume) jukebox_resume(data, read.song_ticks);
+        if (info.kind == gen::block_kind::kJukebox) {
+            for (const u32 n : {Chest::kPlaylist, Chest::kHasPlaylist}) chests_[data].num[n] = read.num[n];
+            if (read.resume) jukebox_resume(data, read.song_ticks);
+        }
     } else {
         data = new_furnace(pos, cooker_of(type));
         Furnace& f = furnaces_[data];
@@ -1388,6 +1399,7 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
             w.end_compound();
         }
         if (c.num[Chest::kSong] != 0) w.put_long("ticks_since_song_started", c.num[Chest::kSongTicks]);
+        if (c.num[Chest::kHasPlaylist]) w.put_int("playlist_position", c.num[Chest::kPlaylist]);
     } else if (kind == gen::block_kind::kEnderChest) {
         // (EnderChestBlockEntity saves nothing of its own.)
     } else if (kind == gen::block_kind::kLectern) {
