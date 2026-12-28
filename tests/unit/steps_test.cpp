@@ -297,13 +297,13 @@ TEST(Steps, TheBlocksAStepAsksAbout) {
         EXPECT_TRUE(in(steps::kCombinationStep, name)) << name;
         EXPECT_FALSE(in(steps::kInsideStep, name)) << name;
     }
-    // SoundType: a step of its own beside the sounds of being placed, broken and landed on.
+    // BlockSoundSet: a step of its own beside the sounds of being placed, broken and landed on.
     const BlockInfo& grass = block_info_of(state_of("minecraft:grass_block"));
     EXPECT_NE(grass.step_sound, grass.break_sound);
     EXPECT_NE(grass.step_sound, grass.fall_sound);
     EXPECT_NE(grass.step_sound, block_info_of(state_of("minecraft:stone")).step_sound);
-    // AbstractHorse.isWoodSoundType. The stem of a melon (SoundType.HARD_CROP) is none, though a step on it is wood's; the one
-    // that has its melon (WOOD) is.
+    // #sounds_wooden of the sets (AbstractHorse.playStepSound). The stem of a melon (hard_crop) is none, though a step on it is
+    // wood's; the one that has its melon (wood) is.
     const auto wood = [](const char* name) {
         const unsigned short placed = block_info_of(state_of(name)).place_sound;
         return std::find(std::begin(steps::kHorseWood), std::end(steps::kHorseWood), placed) != std::end(steps::kHorseWood);
