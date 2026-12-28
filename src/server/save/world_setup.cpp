@@ -61,7 +61,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
     const i64 format = yyjson_get_sint(yyjson_obj_get(root, "format"));
     const i64 version = yyjson_get_sint(yyjson_obj_get(root, "data_version"));
     bool ok = true;
-    if (format != kWorldFormat && format != kWorldFormatWithNumbers && format != kWorldFormatWithDimensions) {
+    if (format < kWorldFormat || format > kWorldFormatWithDimensions) {
         err = path + ": a world of format " + std::to_string(format) + ", this server reads " + std::to_string(kWorldFormat) +
               " to " + std::to_string(kWorldFormatWithDimensions);
         ok = false;

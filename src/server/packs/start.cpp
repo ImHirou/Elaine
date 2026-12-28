@@ -111,6 +111,16 @@ constexpr std::string_view kWaysOut =
     "Mend it, or take the pack out of the world's datapacks/. (--safeMode starts with no pack but the server's own - and what "
     "packs have brought into the world is forgotten by all that is read then, for good: copy the world first)";
 
+// ...of what is no one pack's. With no pack on it is what the world itself has, and no pack is to be taken out: a vanilla world with
+// forty dimensions. (`files`: null: no pack is on.)
+bool of_packs(const Resources* files) {
+    return files && std::ranges::any_of(files->packs(), [](const Pack& p) { return !p.path.empty(); });
+}
+std::string failed_to_load(const Resources* files) {
+    return std::string("Failed to load ") + (of_packs(files) ? "the data packs: " : "the world: ");
+}
+std::string ways_out(const Resources* files) { return of_packs(files) ? std::string(kWaysOut) : std::string(); }
+
 // world.json's `data_packs`, and the numbers it has given. One from before there were any has none: DataPackConfig.DEFAULT, to
 // which every pack is new.
 bool of_world_json(const std::string& path, std::string_view bytes, Config& out, WorldKept& world, std::string& why) {
@@ -139,7 +149,8 @@ bool of_world_json(const std::string& path, std::string_view bytes, Config& out,
         return false;
     }
     world.generation = text_of(member(json.root(), "generation"));
-    if ((dimensions || format == kWorldFormatWithDimensions) && !made_with_of(dimensions, world)) {
+    if ((dimensions || format == kWorldFormatWithDimensions || format == kWorldFormatThird) &&
+        !made_with_of(dimensions, format == kWorldFormatThird, world)) {
         why = path + ": what it says of the dimensions the world was made with is not what this server writes (\"dimensions\": " +
               "{\"minecraft:overworld\": {\"type\": ..., \"generator\": {...}}}, or \"generator\" for one that is what is said "
               "there): what is generated from now on would not be what is there. Put back what was there";
@@ -186,8 +197,9 @@ bool of_vanilla(const std::string& folder, WorldKept& out, std::string& why) {
         why = path + " cannot be read: it is none of vanilla's";
         return false;
     }
-    take_over(inner(doc.root(), "data"), out);
-    return true;
+    if (take_over(inner(doc.root(), "data"), out, why)) return true;
+    why = path + ": " + why;
+    return false;
 }
 
 // LevelStorageSource.readDataConfig: "DataPacks" of level.dat, whose two lists have to be there - of one that says something
@@ -346,8 +358,8 @@ bool leave_out(Resources& all, const Problems& problems, std::string& err) {
                        ? "If a data pack had what is missing, put that back into the world's datapacks/"
                        : "Name another level-type, or mend the data pack that has this one");
         else
-            err = "Failed to load the data packs: " + its(w) + (whose ? " of " + whose->id : "") + ": " + w.what + ". " +
-                  std::string(why) + "the server does not start. " + std::string(kWaysOut);
+            err = failed_to_load(&all) + its(w) + (whose ? " of " + whose->id : "") + ": " + w.what + ". " + std::string(why) +
+                  "the server does not start. " + ways_out(&all);
         return false;
     };
     std::set<std::string> gone;  // (of one file there may be more to say than one thing)
@@ -434,14 +446,14 @@ namespace {
 
 // The table of dimensions (server/dimensions.hpp): those there are, as they were read, and behind them the names of all that data
 // packs have brought into this world and that are there no more. False, with `err`.
-bool lay_dimensions_of(const KeptNumbers& kept, Once& made, std::string& err) {
+bool lay_dimensions_of(const Resources* files, const KeptNumbers& kept, Once& made, std::string& err) {
     const auto its = std::ranges::find(kept.of, proto::reg::dimension::kKey, &KeptNumbers::Of::registry);
     const std::span<const std::string> names =
         its != kept.of.end() ? std::span<const std::string>(its->names) : std::span<const std::string>();
     if (LIKELY(!made.dimensions && names.empty())) return true;
     const std::span<const DimensionRow> rows = dimensions_of(made);
     if (lay_dimensions({rows.begin(), rows.end()}, names, made.rows, err)) return true;
-    err = "Failed to load the data packs: " + err + ". The server does not start. " + std::string(kWaysOut);
+    err = failed_to_load(files) + err + ". The server does not start. " + ways_out(files);
     return false;
 }
 
@@ -463,7 +475,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         if (!files) {  // (the world may have templates of its own all the same, and dimensions that packs of before have brought)
             TemplateRows(nullptr, made.world_dir).put(made);
             if (!made.made_of.empty()) made.generation = fingerprint(nullptr, made.made_of);
-            if (!lay_dimensions_of(kept, made, err)) return false;
+            if (!lay_dimensions_of(nullptr, kept, made, err)) return false;
             made.tables.apply(made.rows.patches());
             return true;
         }
@@ -482,7 +494,7 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         }
         if (!leave_out(*files, problems, err)) return false;
     }
-    if (!files->may().over() && !lay_dimensions_of(kept, made, err)) return false;  // (over: it is read again)
+    if (!files->may().over() && !lay_dimensions_of(files, kept, made, err)) return false;  // (over: it is read again)
     made.tables.apply(made.rows.patches());
     // (No pack's fault: who made the kind readable has forgotten one of the tables that go by its numbers.)
     for (const proto::gen::ByEntry& t : proto::gen::tables_by_entry()) {
