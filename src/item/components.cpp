@@ -14,9 +14,11 @@
 #include <utility>
 
 #include "nbt/nbt.hpp"
+#include "nbt/upgrade/upgrade.hpp"
 #include "proto/identifier.hpp"
 #include "proto/tags.hpp"
 #include "text/component.hpp"
+#include "world/older.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ENTITIES_HPP
@@ -28,6 +30,8 @@ namespace reg = proto::reg;
 namespace sreg = proto::gen::static_registry;
 namespace entity_type = proto::gen::entity_type;
 namespace variant = proto::gen::variant;
+namespace older = world::older;
+using older::Kind;
 
 namespace {
 
@@ -46,6 +50,7 @@ struct Out {
     base::ByteBuf& b;
     Known known = Known::kNothing;  // ...of what is being read
     Numbers numbers = Numbers::kOurs;
+    const older::Numbers* old = nullptr;  // kFromFile: an older version wrote the file, and its numbers are these
     // What has just been read names something that is there no more: of a pack that has gone, in a file; one of the jar's that a
     // filter has taken, from a client, which is told of it all the same. It is read to its end, is nothing, and may have left
     // some bytes here: whoever reads several goes on without it.
@@ -142,9 +147,18 @@ Verdict t_float_range(Reader& in, Out& out, float lo, float hi) {
     return Verdict::kOk;
 }
 
+// What a file has as `number` of a registry of the program's own, by whichever version wrote it. One that is there no more is
+// nothing (Out::gone; the number is then any), and what never was one is none of now either.
+u32 number_here(Out& out, Kind kind, u32 number) {
+    if (LIKELY(!out.old)) return number;
+    const u32 now = out.old->now(kind, number);
+    if (UNLIKELY(now == older::kGone && out.old->had(kind, number))) return out.gone = true, 0;
+    return now;
+}
+
 // ByteBufCodecs.holderRegistry: an id into a registry; Registry.byIdOrThrow.
-Verdict t_registry_id(Reader& in, Out& out, u32 size) {
-    const u32 id = in.varint();
+Verdict t_registry_id(Reader& in, Out& out, Kind kind, u32 size) {
+    const u32 id = number_here(out, kind, in.varint());
     if (!in.ok || id >= size) return Verdict::kMalformed;
     out.varint(id);
     return Verdict::kOk;
@@ -159,7 +173,7 @@ Verdict t_entry(u32 number, Out& out, u32 registry, u32 ahead = 0) {
         its = reg::to_file(r, number);
     } else {
         const bool of_file = out.numbers == Numbers::kFromFile;
-        if (UNLIKELY(of_file)) its = reg::from_file(r, number);
+        if (UNLIKELY(of_file)) its = older::now(out.old, r, number);
         if (UNLIKELY(!reg::carried(r, its))) {
             if (number >= (of_file ? reg::kMostNumbers : r.count)) return Verdict::kMalformed;
             out.gone = true;
@@ -269,7 +283,7 @@ Verdict t_effect_details(Reader& in, Out& out, bool hidden_too) {
 
 // MobEffectInstance.STREAM_CODEC
 Verdict t_effect(Reader& in, Out& out, bool hidden_too) {
-    if (const Verdict v = t_registry_id(in, out, sreg::kMobEffectCount); v != Verdict::kOk) return v;
+    if (const Verdict v = t_registry_id(in, out, Kind::kEffect, sreg::kMobEffectCount); v != Verdict::kOk) return v;
     return t_effect_details(in, out, hidden_too);
 }
 
@@ -278,7 +292,7 @@ Verdict t_potion_contents(Reader& in, Out& out) {
     const bool potion = in.u8v() != 0;
     out.u8v(potion);
     if (potion) {
-        if (const Verdict v = t_registry_id(in, out, sreg::kPotionCount); v != Verdict::kOk) return v;
+        if (const Verdict v = t_registry_id(in, out, Kind::kPotion, sreg::kPotionCount); v != Verdict::kOk) return v;
     }
     const bool colour = in.u8v() != 0;
     out.u8v(colour);
@@ -301,7 +315,7 @@ Verdict t_stew_effects(Reader& in, Out& out) {
     if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
     out.varint(n);
     for (u32 i = 0; i < n; ++i) {
-        if (const Verdict v = t_registry_id(in, out, sreg::kMobEffectCount); v != Verdict::kOk) return v;
+        if (const Verdict v = t_registry_id(in, out, Kind::kEffect, sreg::kMobEffectCount); v != Verdict::kOk) return v;
         out.varint(in.varint());
     }
     return Verdict::kOk;
@@ -321,7 +335,7 @@ Verdict t_enchantments(Reader& in, Out& out) {
         if (!in.ok || lv < 1 || lv > 255) return Verdict::kMalformed;
         const bool of_file = out.numbers == Numbers::kFromFile;
         if (number >= (of_file ? reg::kMostNumbers : all.count)) return Verdict::kMalformed;
-        const u32 id = of_file ? reg::from_file(all, number) : number;
+        const u32 id = of_file ? older::now(out.old, all, number) : number;
         // (BaseMapCodec keeps the entries that could be read: a stack loses the one that is there no more, and has the rest. In a
         // stack of our own one of the jar's that a filter has taken may stand - a constant names it -, and is written as it is.)
         if (UNLIKELY(!reg::carried(all, id)) && out.numbers != Numbers::kToFile) continue;
@@ -336,17 +350,16 @@ Verdict t_enchantments(Reader& in, Out& out) {
     return Verdict::kOk;
 }
 
-// TooltipDisplay.STREAM_CODEC: hide_tooltip, then a set of component types. The set keeps the
-// order they came in (a ReferenceLinkedOpenHashSet), each once.
-Verdict t_tooltip_display(Reader& in, Out& out) {
-    out.u8v(in.u8v() != 0);
+// A set of component types (DataComponentType.STREAM_CODEC.apply(collection(ReferenceLinkedOpenHashSet::new))): it keeps the
+// order they came in, each once.
+Verdict t_component_set(Reader& in, Out& out) {
     u32 n;
     if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
     bool hidden[component::kCount] = {};
     u8 order[component::kCount];
     u32 distinct = 0;
     for (u32 i = 0; i < n; ++i) {
-        const u32 type = in.varint();
+        const u32 type = older::now(out.old, Kind::kComponent, in.varint());
         if (!in.ok || type >= component::kCount) return Verdict::kMalformed;
         if (!hidden[type]) order[distinct++] = static_cast<u8>(type);
         hidden[type] = true;
@@ -354,6 +367,13 @@ Verdict t_tooltip_display(Reader& in, Out& out) {
     out.varint(distinct);
     for (u32 i = 0; i < distinct; ++i) out.varint(order[i]);
     return Verdict::kOk;
+}
+
+// TooltipDisplay.STREAM_CODEC: split_lines, hide_tooltip, then what it hides.
+Verdict t_tooltip_display(Reader& in, Out& out) {
+    t_bool(in, out);
+    t_bool(in, out);
+    return t_component_set(in, out);
 }
 
 // FireworkExplosion.STREAM_CODEC: shape, colours, fade colours, trail, twinkle.
@@ -513,8 +533,8 @@ Verdict t_holder_set(Reader& in, Out& out, u32 registry) {
     const reg::Registry& r = reg::registries[registry];
     return t_holders(in, out, r.key, std::max(r.count, r.kept), [&] { return t_registry_entry(in, out, registry); });
 }
-Verdict t_holder_set(Reader& in, Out& out, std::string_view key, u32 size) {
-    return t_holders(in, out, key, size, [&] { return t_registry_id(in, out, size); });
+Verdict t_holder_set(Reader& in, Out& out, std::string_view key, Kind kind, u32 size) {
+    return t_holders(in, out, key, size, [&] { return t_registry_id(in, out, kind, size); });
 }
 
 // LodestoneTracker.STREAM_CODEC: an optional GlobalPos - the dimension's key, which is any
@@ -532,8 +552,13 @@ Verdict t_lodestone_tracker(Reader& in, Out& out) {
 // ByteBufCodecs.holder(SOUND_EVENT, SoundEvent.DIRECT_STREAM_CODEC): id + 1, or 0 and the event
 // itself - the identifier of the sound and an optional range.
 Verdict t_sound_event(Reader& in, Out& out) {
-    const u32 id = in.varint();
+    u32 id = in.varint();
     if (!in.ok) return Verdict::kMalformed;
+    if (UNLIKELY(out.old && id != 0)) {
+        const u32 now = number_here(out, Kind::kSound, id - 1);
+        if (now == older::kGone) return Verdict::kMalformed;
+        id = now + 1;
+    }
     out.varint(id);
     if (id != 0) return id - 1 < sreg::kSoundEventCount ? Verdict::kOk : Verdict::kMalformed;
     if (const Verdict v = t_identifier(in, out); v != Verdict::kOk) return v;
@@ -566,7 +591,8 @@ Verdict t_consume_effect(Reader& in, Out& out) {
                 if (const Verdict v = t_effect(in, out, true); v != Verdict::kOk) return v;
             return t_float_range(in, out, 0.0f, 1.0f);
         }
-        case consume_effect::kRemoveEffects: return t_holder_set(in, out, "minecraft:mob_effect", sreg::kMobEffectCount);
+        case consume_effect::kRemoveEffects:
+            return t_holder_set(in, out, "minecraft:mob_effect", Kind::kEffect, sreg::kMobEffectCount);
         case consume_effect::kClearAllEffects: return Verdict::kOk;
         case consume_effect::kTeleportRandomly: {  // how far (P POSITIVE_FLOAT), and whether its trail says which way
             const Verdict v = t_positive_float(in, out);
@@ -585,16 +611,6 @@ Verdict t_consume_effects(Reader& in, Out& out) {
         const Verdict v = t_consume_effect(in, out);
         return v == Verdict::kOk && out.b.len - at > kMostEffectBytes ? Verdict::kUnsupported : v;
     });
-}
-
-// Consumable.STREAM_CODEC: the seconds it takes (P NON_NEGATIVE_FLOAT), how it is held, what it sounds like, whether it
-// crumbles, and what it gives.
-Verdict t_consumable(Reader& in, Out& out) {
-    if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
-    t_enum(in, out, kUseAnimations);
-    if (const Verdict v = t_sound_event(in, out); v != Verdict::kOk) return v;
-    t_bool(in, out);
-    return t_consume_effects(in, out);
 }
 
 // FoodProperties.DIRECT_STREAM_CODEC: nutrition (P NON_NEGATIVE_INT), saturation (P FLOAT: any), whether it can always be eaten.
@@ -622,18 +638,33 @@ Verdict t_optional(Reader& in, Out& out, Value&& value) {
     return v;
 }
 
-// Equippable.STREAM_CODEC: the slot by its id (EquipmentSlot.BY_ID: ZERO), the sound of putting it on, how it looks (a
+// Optional<Holder<SoundEvent>>: SoundEvent.STREAM_CODEC.apply(ByteBufCodecs::optional)
+Verdict t_optional_sound(Reader& in, Out& out) {
+    return t_optional(in, out, [&] { return t_sound_event(in, out); });
+}
+
+// Consumable.STREAM_CODEC: the seconds it takes (P NON_NEGATIVE_FLOAT), how it is held, perhaps what it sounds like, whether it
+// crumbles, and what it gives.
+Verdict t_consumable(Reader& in, Out& out) {
+    if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
+    t_enum(in, out, kUseAnimations);
+    if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
+    t_bool(in, out);
+    return t_consume_effects(in, out);
+}
+
+// Equippable.STREAM_CODEC: the slot by its id (EquipmentSlot.BY_ID: ZERO), perhaps the sound of putting it on, how it looks (a
 // ResourceKey) and what is before its wearer's eyes, whom it is made for; dispensable, swappable, damageOnHurt, equipOnInteract,
-// canBeSheared; the sound of shearing it off.
+// canBeSheared; perhaps the sound of shearing it off.
 Verdict t_equippable(Reader& in, Out& out) {
     t_enum(in, out, proto::gen::equipment_slot::kCount);
-    if (const Verdict v = t_sound_event(in, out); v != Verdict::kOk) return v;
+    if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
     for (u32 i = 0; i < 2; ++i)
         if (const Verdict v = t_optional(in, out, [&] { return t_identifier(in, out); }); v != Verdict::kOk) return v;
-    const auto wearers = [&] { return t_holder_set(in, out, "minecraft:entity_type", entity_type::kCount); };
+    const auto wearers = [&] { return t_holder_set(in, out, "minecraft:entity_type", Kind::kEntityType, entity_type::kCount); };
     if (const Verdict v = t_optional(in, out, wearers); v != Verdict::kOk) return v;
     for (u32 i = 0; i < 5; ++i) t_bool(in, out);
-    return t_sound_event(in, out);
+    return t_optional_sound(in, out);
 }
 
 // Weapon.STREAM_CODEC: what a hit wears it by (P NON_NEGATIVE_INT), and for how many seconds one puts a shield down (P
@@ -657,7 +688,7 @@ Verdict t_piercing_weapon(Reader& in, Out& out) {
     t_bool(in, out);
     t_bool(in, out);
     for (u32 i = 0; i < 2; ++i)
-        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
     return Verdict::kOk;
 }
 
@@ -677,7 +708,7 @@ Verdict t_kinetic_weapon(Reader& in, Out& out) {
     t_int(in, out);
     t_int(in, out);
     for (u32 i = 0; i < 2; ++i)
-        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
     return Verdict::kOk;
 }
 
@@ -705,13 +736,15 @@ Verdict t_blocks_attacks(Reader& in, Out& out) {
     t_int(in, out);
     if (const Verdict v = t_optional(in, out, damages); v != Verdict::kOk) return v;
     for (u32 i = 0; i < 2; ++i)
-        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
     return Verdict::kOk;
 }
 
 // MobVisibility.STREAM_CODEC: whose eyes it is about, and over how much of their range they see (P floatRange(0, 10)).
 Verdict t_mob_visibility(Reader& in, Out& out) {
-    if (const Verdict v = t_holder_set(in, out, "minecraft:entity_type", entity_type::kCount); v != Verdict::kOk) return v;
+    if (const Verdict v = t_holder_set(in, out, "minecraft:entity_type", Kind::kEntityType, entity_type::kCount);
+        v != Verdict::kOk)
+        return v;
     return t_float_range(in, out, 0.0f, 10.0f);
 }
 
@@ -753,7 +786,9 @@ Verdict t_tool(Reader& in, Out& out) {
     if (!read_count(in, INT32_MAX, rules)) return Verdict::kMalformed;
     const u32 at = out.b.len;
     const Verdict each = t_list_of_entries(out, rules, 0, [&] {
-        if (const Verdict v = t_holder_set(in, out, "minecraft:block", world::state::kBlockCount); v != Verdict::kOk) return v;
+        if (const Verdict v = t_holder_set(in, out, "minecraft:block", Kind::kBlock, world::state::kBlockCount);
+            v != Verdict::kOk)
+            return v;
         if (const Verdict v = t_optional(in, out, [&] { return t_positive_float(in, out); }); v != Verdict::kOk) return v;
         const Verdict v = t_optional(in, out, [&] { return t_bool(in, out); });
         return v == Verdict::kOk && out.b.len - at > kMostToolBytes ? Verdict::kUnsupported : v;
@@ -867,9 +902,9 @@ Verdict t_patch(Reader& in, Out& out) {
     base::ByteBuf& values = scratch[patch_depth];
     values.clear();
     // (The values of a patch that a codec put together have each been through check_value: patch_wire_from.)
-    Out to{values, out.known == Known::kNothing ? Known::kNothing : Known::kAll, out.numbers};
+    Out to{values, out.known == Known::kNothing ? Known::kNothing : Known::kAll, out.numbers, out.old};
     for (i32 i = 0; i < added; ++i) {
-        const u32 type = in.varint();
+        const u32 type = older::now(out.old, Kind::kComponent, in.varint());
         if (!in.ok || type >= component::kCount) return Verdict::kMalformed;
         const u32 at = values.len;
         const Verdict v = [&] {
@@ -882,7 +917,7 @@ Verdict t_patch(Reader& in, Out& out) {
         slot[type] = std::exchange(to.gone, false) ? Patches::Slot{} : Patches::Slot{1, at, values.len - at};
     }
     for (i32 i = 0; i < removed; ++i) {
-        const u32 type = in.varint();
+        const u32 type = older::now(out.old, Kind::kComponent, in.varint());
         if (!in.ok || type >= component::kCount) return Verdict::kMalformed;
         slot[type] = {2, 0, 0};
     }
@@ -909,7 +944,7 @@ Verdict t_patch(Reader& in, Out& out) {
 // intRange(1, 99) however deep it lies: a vanilla server puts the sender out for a hundred.
 Verdict t_template(Reader& in, Out& out) {
     if (UNLIKELY(!another_stack())) return Verdict::kUnsupported;
-    const u32 item = in.varint();
+    const u32 item = older::now(out.old, Kind::kItem, in.varint());
     const i32 count = vint(in);
     if (!in.ok || item >= proto::gen::item::kCount || item == proto::gen::item::kAir || count < 1 || count > 99)
         return Verdict::kMalformed;
@@ -1015,6 +1050,22 @@ Verdict t_compound(Reader& in, Out& out, bool or_snbt = false, std::string_view 
     return Verdict::kOk;
 }
 
+// A tag in a file that an older version wrote, read by `read` as this version writes it (nbt/upgrade). `id`: what it is of, if it
+// does not say.
+template <class Read>
+Verdict as_now(nbt::upgrade::What what, std::string_view id, Reader& in, Out& out, Read&& read) {
+    const u8* const begins = in.p;
+    {
+        TagLevel level;
+        if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
+    }
+    const std::span<const u8> tag{begins, in.p};
+    base::ByteBuf now;
+    const bool other = nbt::upgrade::in_bytes(what, id, tag, out.old->version(), now);
+    Reader its(other ? std::span<const u8>{now.data, now.len} : tag);
+    return read(its);
+}
+
 // AdventureModePredicate.STREAM_CODEC: block predicates (P a list that is not empty) - BlockPredicate: perhaps the blocks,
 // perhaps what of their properties (StatePropertiesPredicate: each by its name, a value or the least and the most of it), perhaps
 // a tag that is a part of the block entity's, and components (DataComponentMatchers): some as they are, and tests of some, which
@@ -1029,8 +1080,8 @@ Verdict t_block_predicates(Reader& in, Out& out) {
     const auto text = [&] { return t_string(in, out); };
     std::vector<std::string_view> names;
     for (u32 i = 0; i < n; ++i) {
-        if (const Verdict v =
-                t_optional(in, out, [&] { return t_holder_set(in, out, "minecraft:block", world::state::kBlockCount); });
+        if (const Verdict v = t_optional(
+                in, out, [&] { return t_holder_set(in, out, "minecraft:block", Kind::kBlock, world::state::kBlockCount); });
             v != Verdict::kOk)
             return v;
         const auto properties = [&] {
@@ -1061,7 +1112,7 @@ Verdict t_block_predicates(Reader& in, Out& out) {
             const InPatch deeper;
             bool named[component::kCount] = {};
             const Verdict each = t_list_of_entries(out, components, 0, [&] {  // TypedDataComponent.STREAM_CODEC
-                const u32 type = in.varint();
+                const u32 type = older::now(out.old, Kind::kComponent, in.varint());
                 if (!in.ok || type >= component::kCount) return Verdict::kMalformed;
                 if (!transient(type) && std::exchange(named[type], true)) return Verdict::kMalformed;
                 out.varint(type);
@@ -1082,11 +1133,18 @@ Verdict t_block_predicates(Reader& in, Out& out) {
 // DefaultedRegistry: an id it does not have is not an error there but its default, the pig.
 // (Block entity types have no default. Nor does holderRegistry ever give one: see t_registry_id.)
 constexpr u32 kNoDefault = ~0u;
-Verdict t_typed_data(Reader& in, Out& out, u32 types, u32 fallback) {
-    const u32 id = in.varint();
+Verdict t_typed_data(Reader& in, Out& out, Kind kind, u32 types, u32 fallback) {
+    u32 id = number_here(out, kind, in.varint());
     if (!in.ok || (id >= types && fallback == kNoDefault)) return Verdict::kMalformed;
-    out.varint(id < types ? id : fallback);
-    return t_compound(in, out, false, "id");  // TypedEntityData.stripId: the type is in front, and nowhere else
+    id = id < types ? id : fallback;
+    out.varint(id);
+    const auto compound = [&](Reader& tag) {
+        return t_compound(tag, out, false, "id");  // TypedEntityData.stripId: the type is in front, and nowhere else
+    };
+    if (LIKELY(!out.old)) return compound(in);
+    return kind == Kind::kEntityType
+               ? as_now(nbt::upgrade::What::kEntity, entity_type::kNames[id], in, out, compound)
+               : as_now(nbt::upgrade::What::kBlockEntity, world::block_entity_type_name(id), in, out, compound);
 }
 
 // ComponentSerialization.STREAM_CODEC: a tag, read by the component codec and written by it.
@@ -1096,7 +1154,8 @@ Verdict t_bees(Reader& in, Out& out) {
     if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
     out.varint(n);
     for (u32 i = 0; i < n; ++i) {
-        if (const Verdict v = t_typed_data(in, out, entity_type::kCount, entity_type::kPig); v != Verdict::kOk) return v;
+        if (const Verdict v = t_typed_data(in, out, Kind::kEntityType, entity_type::kCount, entity_type::kPig); v != Verdict::kOk)
+            return v;
         out.varint(in.varint());
         out.varint(in.varint());
     }
@@ -1123,13 +1182,16 @@ Verdict t_codec_tag(u32 type, Reader& in, Out& out) {
 
 Verdict t_text(Reader& in, Out& out) {
     if (out.known != Known::kNothing) return t_known_tag(in, out);
-    TagLevel level;
-    if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
-    switch (text::transcode(level.doc.root(), out.b)) {
-        case text::Result::kOk: return Verdict::kOk;
-        case text::Result::kInvalid: return named_in(out, Verdict::kMalformed);
-        default: return Verdict::kUnsupported;
-    }
+    const auto read = [&](Reader& tag) {
+        TagLevel level;
+        if (const Verdict v = read_tag(tag, level); v != Verdict::kOk) return v;
+        switch (text::transcode(level.doc.root(), out.b)) {
+            case text::Result::kOk: return Verdict::kOk;
+            case text::Result::kInvalid: return named_in(out, Verdict::kMalformed);
+            default: return Verdict::kUnsupported;
+        }
+    };
+    return LIKELY(!out.old) ? read(in) : as_now(nbt::upgrade::What::kText, {}, in, out, read);
 }
 
 // ItemAttributeModifiers.STREAM_CODEC: of each an attribute, AttributeModifier (id, amount, operation), the slots it is for
@@ -1139,7 +1201,8 @@ Verdict t_attribute_modifiers(Reader& in, Out& out) {
     if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
     out.varint(n);
     for (u32 i = 0; i < n; ++i) {
-        if (const Verdict v = t_registry_id(in, out, proto::gen::attribute::kCount); v != Verdict::kOk) return v;
+        if (const Verdict v = t_registry_id(in, out, Kind::kAttribute, proto::gen::attribute::kCount); v != Verdict::kOk)
+            return v;
         if (const Verdict v = t_identifier(in, out); v != Verdict::kOk) return v;
         if (!in.need(8)) return Verdict::kMalformed;
         out.bytes(in.bytes(8));
@@ -1230,11 +1293,59 @@ Verdict t_sign_text(Reader& in, Out& out) {
     return t_bool(in, out);
 }
 
+// ---------------------------------------------------------------------------- as 26.3 laid it out
+//
+// What a file has of a component is what a client was sent of it by the version that wrote the file. These three have another
+// form since 26.4: what is written is that of now.
+
+// A sound that was always there, and may be absent now: one that was silence is.
+Verdict t_sound_26_3(Reader& in, Out& out) {
+    const u32 at = out.b.len;
+    const bool gone_already = std::exchange(out.gone, false);
+    out.u8v(true);
+    const Verdict v = t_sound_event(in, out);
+    if (std::exchange(out.gone, gone_already)) {
+        out.b.len = at;
+        out.u8v(false);
+    }
+    return v;
+}
+Verdict t_consumable_26_3(Reader& in, Out& out) {
+    if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
+    t_enum(in, out, kUseAnimations);
+    if (const Verdict v = t_sound_26_3(in, out); v != Verdict::kOk) return v;
+    t_bool(in, out);
+    return t_consume_effects(in, out);
+}
+Verdict t_equippable_26_3(Reader& in, Out& out) {
+    t_enum(in, out, proto::gen::equipment_slot::kCount);
+    if (const Verdict v = t_sound_26_3(in, out); v != Verdict::kOk) return v;
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_optional(in, out, [&] { return t_identifier(in, out); }); v != Verdict::kOk) return v;
+    const auto wearers = [&] { return t_holder_set(in, out, "minecraft:entity_type", Kind::kEntityType, entity_type::kCount); };
+    if (const Verdict v = t_optional(in, out, wearers); v != Verdict::kOk) return v;
+    for (u32 i = 0; i < 5; ++i) t_bool(in, out);
+    return t_sound_26_3(in, out);
+}
+Verdict t_tooltip_display_26_3(Reader& in, Out& out) {
+    out.u8v(true);  // split_lines, which nobody could say otherwise
+    t_bool(in, out);
+    return t_component_set(in, out);
+}
+
 // The components this server can vouch for, each by the codecs DataComponents registers for it
-// (26.3): `P` the persistent Codec (value ranges), `N` the network StreamCodec (layout).
+// (26.4): `P` the persistent Codec (value ranges), `N` the network StreamCodec (layout).
 // What has only a Codec travels as the tag that makes (custom_data, map_decorations, lock, recipes, ...). What has no case here
 // is kUnsupported until it has one.
 Verdict transcode(u32 type, Reader& in, Out& out) {
+    if (older::before(out.old, older::k26_4)) {
+        switch (type) {
+            case component::kConsumable: return t_consumable_26_3(in, out);
+            case component::kEquippable: return t_equippable_26_3(in, out);
+            case component::kTooltipDisplay: return t_tooltip_display_26_3(in, out);
+            default: break;
+        }
+    }
     switch (type) {
         case component::kAttributeModifiers: return t_attribute_modifiers(in, out);
         case component::kCustomName:
@@ -1242,8 +1353,9 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kLore: return t_lore(in, out);
         case component::kCustomData: return t_compound(in, out, true);  // P CustomData.CODEC, and no N
         case component::kBucketEntityData: return t_compound(in, out);  // N CustomData.STREAM_CODEC
-        case component::kEntityData: return t_typed_data(in, out, entity_type::kCount, entity_type::kPig);
-        case component::kBlockEntityData: return t_typed_data(in, out, sreg::kBlockEntityTypeCount, kNoDefault);
+        case component::kEntityData: return t_typed_data(in, out, Kind::kEntityType, entity_type::kCount, entity_type::kPig);
+        case component::kBlockEntityData:
+            return t_typed_data(in, out, Kind::kBlockEntityType, sreg::kBlockEntityTypeCount, kNoDefault);
         case component::kWritableBookContent: return t_writable_book(in, out);
         case component::kWrittenBookContent: return t_written_book(in, out);
         case component::kSignTextFront:
@@ -1266,7 +1378,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kKineticWeapon: return t_kinetic_weapon(in, out);
         case component::kBlocksAttacks: return t_blocks_attacks(in, out);
         case component::kDeathProtection: return t_consume_effects(in, out);  // DeathProtection.STREAM_CODEC
-        case component::kRepairable: return t_holder_set(in, out, "minecraft:item", proto::gen::item::kCount);
+        case component::kRepairable: return t_holder_set(in, out, "minecraft:item", Kind::kItem, proto::gen::item::kCount);
         case component::kMobVisibility: return t_mob_visibility(in, out);
         case component::kUseEffects: return t_use_effects(in, out);
         case component::kAttackAnimation:
@@ -1325,7 +1437,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kPotDecorations: return t_pot_decorations(in, out);
         case component::kBees: return t_bees(in, out);
         // ---- what a mob is: ids of registries (ByteBufCodecs.holderRegistry) and of enums
-        case component::kVillagerVariant: return t_registry_id(in, out, sreg::kVillagerTypeCount);
+        case component::kVillagerVariant: return t_registry_id(in, out, Kind::kVillagerType, sreg::kVillagerTypeCount);
         case component::kWolfVariant: return t_registry_entry(in, out, reg::wolf_variant::kRegistry);
         case component::kWolfSoundVariant: return t_registry_entry(in, out, reg::wolf_sound_variant::kRegistry);
         case component::kPigVariant: return t_registry_entry(in, out, reg::pig_variant::kRegistry);
@@ -1368,6 +1480,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kMapDecorations:
         case component::kDebugStickState:
         case component::kRecipes:
+        case component::kDispenseBehavior:                                  // P DispenseBehavior.CODEC
         case component::kContainerLoot: return t_codec_tag(type, in, out);  // P only
         default: return Verdict::kUnsupported;
     }
@@ -1402,7 +1515,10 @@ Patches::~Patches() {
     for (Patch* p : slots_) std::free(p);
 }
 
-Verdict Patches::read_untrusted(Reader& r, PatchId& out, bool of_file) {
+Verdict Patches::read_untrusted(Reader& r, PatchId& out) { return read(r, out, false, nullptr); }
+Verdict Patches::read_kept(Reader& r, PatchId& out, const older::Numbers* old) { return read(r, out, true, old); }
+
+Verdict Patches::read(Reader& r, PatchId& out, bool of_file, const older::Numbers* old) {
     out = 0;
     const i32 added = vint(r), removed = vint(r);
     // An added entry is at least a type and a length, a removed one a type.
@@ -1415,9 +1531,9 @@ Verdict Patches::read_untrusted(Reader& r, PatchId& out, bool of_file) {
     Slot slot[component::kCount] = {};
     Verdict verdict = Verdict::kOk;
     values_.clear();
-    Out values{values_, Known::kNothing, of_file ? Numbers::kFromFile : Numbers::kOurs};
+    Out values{values_, Known::kNothing, of_file ? Numbers::kFromFile : Numbers::kOurs, old};
     for (i32 i = 0; i < added; ++i) {
-        const u32 type = r.varint(), len = r.varint();
+        const u32 type = older::now(old, Kind::kComponent, r.varint()), len = r.varint();
         if (!r.ok || type >= component::kCount || len > r.remaining()) return Verdict::kMalformed;
         Reader in(r.bytes(len));
         if (values_.len > 2 * kMaxPatchBytes) {  // already far too big to keep: stop copying, keep walking
@@ -1435,7 +1551,7 @@ Verdict Patches::read_untrusted(Reader& r, PatchId& out, bool of_file) {
             slot[type] = std::exchange(values.gone, false) ? Slot{} : Slot{1, at, values_.len - at};
     }
     for (i32 i = 0; i < removed; ++i) {
-        const u32 type = r.varint();
+        const u32 type = older::now(old, Kind::kComponent, r.varint());
         if (!r.ok || type >= component::kCount) return Verdict::kMalformed;
         slot[type] = {2, 0, 0};
     }
@@ -1534,10 +1650,10 @@ Verdict nested_patch(std::span<const u8> patch, PatchId& out) {
     return builder.empty() ? Verdict::kOk : builder.build(out);
 }
 
-Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known) {
+Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known, const older::Numbers* old) {
     if (type >= component::kCount) return Verdict::kMalformed;
     Reader in(value);
-    Out to{out, known};
+    Out to{out, known, old ? Numbers::kFromFile : Numbers::kOurs, old};
     const Verdict v = transcode(type, in, to);
     return v == Verdict::kOk && (!in.ok || to.gone) ? Verdict::kMalformed : v;
 }

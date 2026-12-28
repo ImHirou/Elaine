@@ -29,9 +29,9 @@ ENTITY = "net.minecraft.world.entity."
 
 # ---- what src/ai/brain.hpp and server/mobs/brains.cpp are ports of, whole: a class that reads otherwise stops `generate`.
 PORTED = {
-    AI + "Brain": "e457471f471c",
+    AI + "Brain": "c2f80c692eb9",
     AI + "Brain$Provider": "6a4bd6e54422",
-    AI + "ActivityData": "1cd9cad74e02",
+    AI + "ActivityData": "48b4b8b51556",
     AI + "memory.MemorySlot": "db443b37fc78",
     AI + "memory.WalkTarget": "30d246d0f1b0",
     AI + "memory.NearestVisibleLivingEntities": "29e1754412f3",
@@ -43,7 +43,7 @@ PORTED = {
     BEHAVIOR + "GateBehavior$RunningPolicy": "0df6c7c0372c",
     BEHAVIOR + "GateBehavior$RunningPolicy$1": "a3225be14e97",
     BEHAVIOR + "GateBehavior$RunningPolicy$2": "4b3f56aa2260",
-    BEHAVIOR + "ShufflingList": "47e7fe8e2b29",
+    BEHAVIOR + "ShufflingList": "02d17e6a30d3",
     BEHAVIOR + "ShufflingList$WeightedEntry": "9a6b0ca7d171",
     BEHAVIOR + "EntityTracker": "0bfbb2c08ed2",
     BEHAVIOR + "BlockPosTracker": "c6072ae43ece",
@@ -225,7 +225,7 @@ FIELD_TYPES = {
     "places": ("List<GlobalPos>", "Set<GlobalPos>"), "place": "Vec3", "uuids": "List<UUID>", "global": "GlobalPos", "uuid": "UUID",
 }
 CODECS = {"flag": ("Codec.BOOL",), "number": ("Codec.INT",), "time": ("Codec.LONG",), "unit": ("Unit.CODEC",),
-          "places": ("Codec.list(GlobalPos.CODEC)", "GlobalPos.CODEC.listOf().xmap(&Sets.newHashSet, &Lists.newArrayList)"),
+          "places": ("Codec.list(GlobalPos.CODEC)", "GlobalPos.CODEC.listOf().xmap(&HashSet.\"<init>\", &ArrayList.\"<init>\")"),
           "pos": ("BlockPos.CODEC",), "global": ("GlobalPos.CODEC",), "uuid": ("UUIDUtil.CODEC",)}
 
 P, A, R = "present", "absent", "registered"
@@ -247,7 +247,7 @@ SENSORS = {
                       "requires": ["nearest_visible_adult", "nearest_visible_living_entities"]},
     # "new MobSensor(5, Armadillo::isScaredBy, Armadillo::canStayRolledUp, DANGER_DETECTED_RECENTLY, 80)" - SensorType's.
     "ARMADILLO_SCARE_DETECTED": {"class": "MobSensor", "rate": 5, "digest": "9c97cde3266b", "requires": ["nearest_living_entities"]},
-    "HOGLIN_SPECIFIC_SENSOR": {"class": "HoglinSpecificSensor", "rate": 20, "digest": "2beee5622b44",    # (server/mobs/mob_hoglins.cpp)
+    "HOGLIN_SPECIFIC_SENSOR": {"class": "HoglinSpecificSensor", "rate": 20, "digest": "825472154392",    # (server/mobs/mob_hoglins.cpp)
                                "requires": ["nearest_visible_living_entities", "nearest_repellent", "nearest_visible_adult_piglin",
                                             "nearest_visible_adult_hoglins", "visible_adult_piglin_count", "visible_adult_hoglin_count"]},
     "NEAREST_ITEMS": {"class": "NearestItemSensor", "rate": 20, "digest": "7ded884bc819", "requires": ["nearest_visible_wanted_item"]},
@@ -278,8 +278,8 @@ OWN = "<the row's memory>"
 OWN2 = "<the row's second memory>"
 BEHAVIORS = {
     # ---- what moves and turns it (behaviors_core.cpp)
-    "Swim": {"shape": "behavior", "requires": [], "duration": (60, 60), "digest": {"Swim": "4ede7e56cb1a"}},
-    "LookAtTargetSink": {"shape": "behavior", "requires": [("look_target", P)], "duration": "args", "digest": {"LookAtTargetSink": "a0b091f397cd"}},
+    "Swim": {"shape": "behavior", "requires": [], "duration": (60, 60), "digest": {"Swim": "099688a241af"}},
+    "LookAtTargetSink": {"shape": "behavior", "requires": [("look_target", P)], "duration": "args", "digest": {"LookAtTargetSink": "0456fbf5b6e1"}},
     "MoveToTargetSink": {"shape": "behavior", "duration": (150, 250), "digest": {"MoveToTargetSink": "a2cabe038ac2"},
                          "requires": [("cant_reach_walk_target_since", R), ("path", A), ("walk_target", P)]},
     "CountDownCooldownTicks": {"shape": "behavior", "requires": "memory", "duration": (60, 60), "no_timeout": True,
@@ -287,7 +287,7 @@ BEHAVIORS = {
     "SetEntityLookTargetSometimes": {"shape": "oneshot", "requires": [("look_target", A), ("nearest_visible_living_entities", P)],
                                      "digest": {"SetEntityLookTargetSometimes": "e027ef1a4eba", "SetEntityLookTargetSometimes$Ticker": "d6b42274a638"}},
     "RandomLookAround": {"shape": "behavior", "requires": [("look_target", A), ("gaze_cooldown_ticks", A)], "duration": (60, 60),
-                         "digest": {"RandomLookAround": "83e9029e8d2b"}},
+                         "digest": {"RandomLookAround": "f475f0e39345"}},
     "RandomStroll": {"shape": "oneshot", "requires": [("walk_target", A)], "digest": {"RandomStroll": "8f42e028d354"}},
     "SetWalkTargetFromLookTarget": {"shape": "oneshot", "requires": [("walk_target", A), ("look_target", P)],
                                     "digest": {"SetWalkTargetFromLookTarget": "0ca9cc836728"}},
@@ -376,14 +376,14 @@ BEHAVIORS = {
                         "digest": {"LongJumpMidJump": "e67b3b8d321e"}},
     "LongJumpToRandomPos": {"shape": "behavior", "duration": (200, 200),
                             "requires": [("look_target", R), ("long_jump_cooldown_ticks", A), ("long_jump_mid_jump", A)],
-                            "digest": {"LongJumpToRandomPos": "2cfcf3108aaf", "LongJumpUtil": "c3e3a2eedaf4"}},
+                            "digest": {"LongJumpToRandomPos": "aea88a4cbb0e", "LongJumpUtil": "c3e3a2eedaf4"}},
     # ---- a goat's ram (mob_goat.cpp)
     "RamTarget": {"shape": "behavior", "requires": [("ram_cooldown_ticks", A), ("ram_target", P)], "duration": (200, 200),
-                  "digest": {"RamTarget": "60533cf9ef42"}},
+                  "digest": {"RamTarget": "86efadb76ea9"}},
     "PrepareRamNearestTarget": {"shape": "behavior", "duration": (160, 160),
                                 "requires": [("look_target", R), ("ram_cooldown_ticks", A), ("nearest_visible_living_entities", P),
                                              ("ram_target", A)],
-                                "digest": {"PrepareRamNearestTarget": "30dd687080ba", "PrepareRamNearestTarget$RamCandidate": "5e51d00a704c"}},
+                                "digest": {"PrepareRamNearestTarget": "b03c287bb321", "PrepareRamNearestTarget$RamCandidate": "5e51d00a704c"}},
     # ---- what walks and swims (behaviors_water.cpp), and a frog's own (mob_frog.cpp)
     "GateBehavior": {"shape": "gate", "digest": {"GateBehavior": "b2a1de1b6e48"}},
     # (BehaviorBuilder.triggerIf(predicate), of no behaviour: it does nothing, and says whether the predicate holds - in
@@ -394,25 +394,25 @@ BEHAVIORS = {
     "TryFindLand": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", A), ("look_target", R)],
                     "digest": {"TryFindLand": "94f49d1737a5"}},
     "TryFindLandNearLiquid": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", A), ("look_target", R)],
-                              "digest": {"TryFindLandNearLiquid": "d6b2dbe51340"}},
+                              "digest": {"TryFindLandNearLiquid": "5018b961eef3"}},
     "TryLaySpawnOnFluidNearLand": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", P), ("is_pregnant", P)],
-                                   "digest": {"TryLaySpawnOnFluidNearLand": "9af4d85f4885"}},
+                                   "digest": {"TryLaySpawnOnFluidNearLand": "8f987482e8af"}},
     "Croak": {"shape": "behavior", "requires": [("walk_target", A)], "duration": (100, 100), "digest": {"Croak": "bca63f510596"}},
     "ShootTongue": {"shape": "behavior", "duration": (100, 100), "digest": {ENTITY + "animal.frog.ShootTongue": "2dd5c66e9e31"},
                     "requires": [("walk_target", A), ("look_target", R), ("attack_target", P), ("is_panicking", A)]},
     "LongJumpToPreferredBlock": {"shape": "behavior", "duration": (200, 200),
                                  "requires": [("look_target", R), ("long_jump_cooldown_ticks", A), ("long_jump_mid_jump", A)],
-                                 "digest": {"LongJumpToPreferredBlock": "afb1d2f1c6dc", "LongJumpToRandomPos": "2cfcf3108aaf",
+                                 "digest": {"LongJumpToPreferredBlock": "afb1d2f1c6dc", "LongJumpToRandomPos": "aea88a4cbb0e",
                                             "LongJumpUtil": "c3e3a2eedaf4"}},
     # ---- a creaking's (mob_creaking.cpp): a Swim that jumps only while it may move
     "CreakingAi$1": {"id": "CreakingSwim", "shape": "behavior", "requires": [], "duration": (60, 60),
-                     "digest": {ENTITY + "monster.creaking.CreakingAi$1": "e83063d92d9d", "Swim": "4ede7e56cb1a"}},
+                     "digest": {ENTITY + "monster.creaking.CreakingAi$1": "e83063d92d9d", "Swim": "099688a241af"}},
     # ---- out of water, the way back into it (behaviors_water.cpp): an axolotl's. `n` how far it looks, `f` its speed
     "TryFindLiquid": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", A), ("look_target", R)],
-                      "digest": {"TryFindLiquid": "6c0600cfd316"}},
+                      "digest": {"TryFindLiquid": "b79bc431ee3d"}},
     # ---- what several brains share (behaviors_shared.cpp)
     "InteractWithDoor": {"shape": "oneshot", "requires": [("path", P), ("doors_to_close", R), ("nearest_living_entities", R)],
-                         "digest": {"InteractWithDoor": "6e88efc95f7e"}},
+                         "digest": {"InteractWithDoor": "0c14d174e7a2"}},
     # (Of one that does not interrupt a walk WALK_TARGET is asked for as absent: go_to_wanted_item() below makes the row.)
     "GoToWantedItem": {"shape": "oneshot", "digest": {"GoToWantedItem": "05428d352747"},
                        "requires": [("look_target", R), ("walk_target", R), ("nearest_visible_wanted_item", P),
@@ -811,7 +811,7 @@ BRAINS = {
     "Frog": {
         "class": ENTITY + "animal.frog.Frog",
         "sensors": ["NEAREST_LIVING_ENTITIES", "HURT_BY", "FROG_ATTACKABLES", "FROG_TEMPTATIONS", "IS_IN_WATER"],
-        "ai": ENTITY + "animal.frog.FrogAi", "ai_digest": "99ed975f2543",
+        "ai": ENTITY + "animal.frog.FrogAi", "ai_digest": "fb5fe51ae731",
         "activities": [
             {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
                 b("new AnimalPanic(2)", "AnimalPanic", f=[2.0]),
@@ -886,7 +886,7 @@ BRAINS = {
     "Creaking": {
         "class": ENTITY + "monster.creaking.Creaking",
         "sensors": ["NEAREST_LIVING_ENTITIES", "NEAREST_PLAYERS"],
-        "ai": ENTITY + "monster.creaking.CreakingAi", "ai_digest": "24275b25b7a1",
+        "ai": ENTITY + "monster.creaking.CreakingAi", "ai_digest": "6521b6832cad",
         # (Its provider names getActivities itself, which hands the creaking on to the one activity that asks it.)
         "provider": "&CreakingAi.getActivities", "handed_on": {"initFightActivity": "creaking"},
         "activities": [

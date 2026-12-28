@@ -21,7 +21,6 @@ import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,8 +60,6 @@ import net.minecraft.world.level.DataPackConfig;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.WorldDataConfiguration;
-import net.minecraft.world.level.biome.BiomeManager;
-import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -79,7 +76,6 @@ import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.blending.Blender;
-import net.minecraft.world.level.levelgen.material.rule.MaterialRule;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.level.levelgen.structure.templatesystem.loader.ResourceManagerTemplateSource;
 import net.minecraft.world.level.lighting.LayerLightEventListener;
@@ -153,7 +149,7 @@ final class WorldgenFeatures {
         RegistryAccess.Frozen access;
 
         FakeServer() {
-            super(null, null, null, null, null, null, null, null, null, false, null);
+            super(null, null, null, null, null, null, null, null, null, false, null, 0L);
         }
 
         @Override
@@ -279,7 +275,7 @@ final class WorldgenFeatures {
         int seaLevel;
 
         FakeLevel() {
-            super(null, null, null, null, null, null, false, 0L, null, false);
+            super(null, null, null, null, null, null, null, false);
         }
 
         @Override
@@ -302,12 +298,10 @@ final class WorldgenFeatures {
             return type;
         }
 
-        /** LevelReader.getNoiseBiome falls back on it for a chunk a region does not have - and a region throws before that. */
+        /** LevelReader.getBiome falls back on it for a chunk a region does not have - and a region throws before that. */
         @Override
-        public BiomeResolver uncachedBiomeResolver() {
-            return (x, y, z) -> {
-                throw new IllegalStateException("a biome was asked of no chunk");
-            };
+        public net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> getUncachedBiome(int x, int y, int z) {
+            throw new IllegalStateException("a biome was asked of no chunk");
         }
 
         @Override
@@ -597,9 +591,6 @@ final class WorldgenFeatures {
 
     // ------------------------------------------------------------------------------- the stand
 
-    static final EnumSet<Heightmap.Types> FINAL =
-        EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE);
-
     /** A world of proto chunks: each made as the statuses of a server make it, when it is asked for. */
     static final class Stand {
         final WorldgenRef.World world;
@@ -607,7 +598,6 @@ final class WorldgenFeatures {
         final FakeLevel level;
         final Census census = new Census();
         final ChunkStep step = ChunkPyramid.GENERATION_PYRAMID.getStepTo(ChunkStatus.FEATURES);
-        final MaterialRule rule;
         final WorldOptions options;
         /** With structures: the statuses before `biomes` are run too, and a decoration places what starts around it. */
         final boolean structures;
@@ -644,7 +634,6 @@ final class WorldgenFeatures {
             this.world = world;
             this.structures = structures;
             maker = new WorldgenGolden.ChunkMaker(world);
-            rule = world.settings().materialRule().value();
             options = new WorldOptions(world.seed(), structures, false);
             RegistryAccess registries = world.registries();
 
@@ -807,15 +796,28 @@ final class WorldgenFeatures {
             return new Region(this, cache, started.get(key(cx, cz)), of);
         }
 
-        /** The chunk as the `biomes` status leaves it - filled on a thread that has searched for no biome before. */
-        ProtoChunk withBiomes(int cx, int cz) throws Exception {
+        /** The chunk with the biomes of its cells, as the `noise_biomes` status leaves it - filled on a thread that has searched for no biome before. */
+        ProtoChunk withCells(int cx, int cz) throws Exception {
             ProtoChunk chunk = chunks.get(key(cx, cz));
             if (chunk == null) {
                 ProtoChunk made = structures ? starts(cx, cz) : empty(cx, cz);
-                WorldgenGolden.fresh(unused -> maker.doCreateBiomes.invoke(maker.generator, Blender.empty(), world.state(), made));
-                made.setPersistedStatus(ChunkStatus.BIOMES);
+                WorldgenGolden.fresh(unused -> maker.steps.noiseBiomes(made));
                 chunks.put(key(cx, cz), chunk = made);
             }
+            return chunk;
+        }
+
+        /**
+         * ...with those of its blocks, as `biomes` leaves it. (A server forgets the cells of a chunk that is decorated; whoever
+         * asks for them has asked before that: the pyramid of statuses holds a chunk's terrain back until all around it have biomes.)
+         */
+        ProtoChunk withBiomes(int cx, int cz) throws Exception {
+            ProtoChunk chunk = withCells(cx, cz);
+            if (chunk.getPersistedStatus().isOrAfter(ChunkStatus.BIOMES)) return chunk;
+            ProtoChunk[][] cells = new ProtoChunk[3][3];
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dz = -1; dz <= 1; ++dz) cells[dx + 1][dz + 1] = withCells(cx + dx, cz + dz);
+            maker.steps.biomes(chunk, cells);
             return chunk;
         }
 
@@ -823,25 +825,16 @@ final class WorldgenFeatures {
         ProtoChunk terrain(int cx, int cz) throws Exception {
             ProtoChunk chunk = withBiomes(cx, cz);
             if (chunk.getPersistedStatus().isOrAfter(ChunkStatus.TERRAIN)) return chunk;
-            ProtoChunk[][] around = new ProtoChunk[3][3];
-            for (int dx = -1; dx <= 1; ++dx)
-                for (int dz = -1; dz <= 1; ++dz) around[dx + 1][dz + 1] = withBiomes(cx + dx, cz + dz);
-            NoiseChunk noiseChunk;
+            net.minecraft.world.level.levelgen.Beardifier beardifier = net.minecraft.world.level.levelgen.Beardifier.EMPTY;
             if (structures) {
-                // NoiseBasedChunkGenerator.createNoiseChunk: the terrain gives way to what stands in it.
+                // NoiseBasedChunkGenerator.chunkSamplerFields: the terrain gives way to what stands in it.
                 references(cx, cz);
                 Region near = regionOf(cx, cz, ChunkPyramid.GENERATION_PYRAMID.getStepTo(ChunkStatus.TERRAIN));
-                noiseChunk = maker.noiseChunk(chunk, net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(new StructureManager(near, options, null),
-                    chunk.getPos()));
-            } else {
-                noiseChunk = maker.noiseChunk(chunk);
+                beardifier = net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(new StructureManager(near, options, null), chunk.getPos());
             }
-            maker.doFill.invoke(maker.generator, noiseChunk, chunk);
-            maker.buildSurface.invoke(maker.generator, chunk, noiseChunk, world.state(), maker.biomeManager(around, cx, cz), maker.possibleBiomes(around), rule);
-            BiomeManager biomes = maker.biomeManager(around, cx, cz);
-            WorldgenGolden.fresh(unused -> maker.generateCarvers.invoke(maker.generator, chunk, Blender.empty(), noiseChunk, world.state(), biomes, null, rule));
-            noiseChunk.close();
-            Heightmap.primeHeightmaps(chunk, FINAL);
+            try (NoiseChunk noiseChunk = maker.steps.noiseChunk(chunk, beardifier)) {
+                WorldgenGolden.fresh(unused -> maker.steps.fill(chunk, noiseChunk, maker.steps.carved(chunk, noiseChunk)));
+            }
             chunk.setPersistedStatus(ChunkStatus.TERRAIN);
             ++terrains;
             return chunk;
@@ -1255,7 +1248,7 @@ final class WorldgenFeatures {
                 o.i64(random.nextLong());
             }
         Stand stand = new Stand(world);
-        var context = new net.minecraft.world.level.levelgen.WorldGenerationContext(stand.maker.generator, stand.maker.chunk(0, 0));
+        var context = net.minecraft.world.level.levelgen.VerticalAnchor.Context.from(stand.maker.generator, stand.maker.level);
         o.i32(HEIGHTS.length * seeds.length);
         for (int[] spec : HEIGHTS)
             for (long seed : seeds) {
@@ -1656,7 +1649,7 @@ final class WorldgenFeatures {
                     index = i;
                 }
         if (step < 0) throw new IllegalStateException("the end has no " + name);
-        net.minecraft.world.level.biome.BiomeResolver resolver =
+        net.minecraft.world.level.biome.NoiseBiomeResolver resolver =
             stand.maker.biomeSource.createResolver(world.state().createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED));
         int found = 0;
         for (int[] near : every.get(biome.identifier().toString()))
@@ -1678,13 +1671,13 @@ final class WorldgenFeatures {
     /** The kinds of feature that are held to vanilla one kind at a time: a name, the class, and biomes to decorate chunks of. */
     static final String[][] KINDS_OF_FEATURE = {
         {"ore", "net.minecraft.world.level.levelgen.feature.OreFeature", "minecraft:windswept_hills", "minecraft:badlands", "minecraft:dripstone_caves",
-            "minecraft:lush_caves"},
+            "minecraft:lush_caves", "minecraft:ice_caves"},
         // No class: every feature src/worldgen places as its tables stand (ported_features.txt, which
         // `mcgen.py generate` writes) - a chunk's whole decoration as the server's generator makes it.
         {"ported", null, "minecraft:windswept_hills", "minecraft:badlands", "minecraft:dripstone_caves", "minecraft:lush_caves", "minecraft:plains",
             "minecraft:ocean", "minecraft:forest", "minecraft:jungle", "minecraft:old_growth_spruce_taiga", "minecraft:swamp", "minecraft:dark_forest",
             "minecraft:mangrove_swamp", "minecraft:savanna", "minecraft:cherry_grove", "minecraft:dappled_forest", "minecraft:bamboo_jungle",
-            "minecraft:deep_dark", "minecraft:pale_garden", "minecraft:sulfur_caves"},
+            "minecraft:deep_dark", "minecraft:pale_garden", "minecraft:sulfur_caves", "minecraft:ice_caves"},
     };
 
     static void chunkState(WorldgenGolden.Out o, Stand stand, ProtoChunk chunk) {
@@ -2409,7 +2402,7 @@ final class WorldgenFeatures {
                         return null;
                 }
             });
-        return block.placeLiquid(level, BlockPos.ZERO, state, net.minecraft.world.level.material.Fluids.WATER.getSource(false));
+        return block.placeLiquid(level, BlockPos.ZERO, state, net.minecraft.world.level.material.Fluids.WATER.getSource());
     }
 
     static int vineAttaches(BlockState neighbour) {

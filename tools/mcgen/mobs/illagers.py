@@ -126,32 +126,32 @@ CLASSES = {
 GOALS = {
     # While the time of a spell runs: it stands, and looks at whom it casts at. (As it stops, no spell is shown.)
     "SpellcasterIllager$SpellcasterCastingSpellGoal": {
-        "flags": "MOVE LOOK", "declares": {"canUse", "start", "stop", "tick"}, "digest": {CASTS: "3bf47a0caaf7"}},
+        "flags": "MOVE LOOK", "declares": {"canUse", "start", "stop", "tick"}, "digest": {CASTS: "571a2e6e6878"}},
     "Evoker$EvokerCastingSpellGoal": {
         "flags": "MOVE LOOK", "declares": {"canUse", "start", "stop", "tick"},
-        "digest": {ILLAGER + "Evoker$EvokerCastingSpellGoal": "3a4d62ec4eba", CASTS: "3bf47a0caaf7"}},
+        "digest": {ILLAGER + "Evoker$EvokerCastingSpellGoal": "c30208ec6b5b", CASTS: "571a2e6e6878"}},
     # A spell each: SpellcasterUseSpellGoal, which has no flags and is ticked with every look of the selector.
     "Evoker$EvokerSummonSpellGoal": {
         "flags": "", "declares": {"canUse", "canContinueToUse", "start", "tick"},
-        "digest": {ILLAGER + "Evoker$EvokerSummonSpellGoal": "0128555a7e8c", USES: "bee153773dbb"}},
+        "digest": {ILLAGER + "Evoker$EvokerSummonSpellGoal": "0128555a7e8c", USES: "a3809c76a59a"}},
     "Evoker$EvokerAttackSpellGoal": {
         "flags": "", "declares": {"canUse", "canContinueToUse", "start", "tick"},
-        "digest": {ILLAGER + "Evoker$EvokerAttackSpellGoal": "6e3ed3728a4a", USES: "bee153773dbb"}},
+        "digest": {ILLAGER + "Evoker$EvokerAttackSpellGoal": "6e3ed3728a4a", USES: "a3809c76a59a"}},
     "Evoker$EvokerWololoSpellGoal": {
         "flags": "", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-        "digest": {ILLAGER + "Evoker$EvokerWololoSpellGoal": "8efbd44a5c88", USES: "bee153773dbb"}},
+        "digest": {ILLAGER + "Evoker$EvokerWololoSpellGoal": "8efbd44a5c88", USES: "a3809c76a59a"}},
     "Illusioner$IllusionerMirrorSpellGoal": {
         "flags": "", "declares": {"canUse", "canContinueToUse", "start", "tick"},
-        "digest": {ILLAGER + "Illusioner$IllusionerMirrorSpellGoal": "3a4e80911b5c", USES: "bee153773dbb"}},
+        "digest": {ILLAGER + "Illusioner$IllusionerMirrorSpellGoal": "3a4e80911b5c", USES: "a3809c76a59a"}},
     "Illusioner$IllusionerBlindnessSpellGoal": {
         "flags": "", "declares": {"canUse", "canContinueToUse", "start", "tick"},
-        "digest": {ILLAGER + "Illusioner$IllusionerBlindnessSpellGoal": "a7374847380e", USES: "bee153773dbb"}},
+        "digest": {ILLAGER + "Illusioner$IllusionerBlindnessSpellGoal": "a7374847380e", USES: "a3809c76a59a"}},
 }
 
 HELD = {
     ILLAGER + "SpellcasterIllager": "695dcdd1904c",
     ILLAGER + "SpellcasterIllager$IllagerSpell": "959b1e5378c7",
     ILLAGER + "Evoker": "152ac1368815",
-    ILLAGER + "Illusioner": "f36419ba98f7",
+    ILLAGER + "Illusioner": "69f62ea0550d",
     ENTITY + "projectile.EvokerFangs": "e23db295b118",
 }

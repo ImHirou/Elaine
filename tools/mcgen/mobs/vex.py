@@ -41,9 +41,9 @@ CLASSES = {
 GOALS = {
     "Vex$VexChargeAttackGoal": {
         "flags": "MOVE", "every_tick": True, "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-        "digest": {VEX + "$VexChargeAttackGoal": "99068c2ddc43"}},
+        "digest": {VEX + "$VexChargeAttackGoal": "bf0babaab046"}},
     "Vex$VexRandomMoveGoal": {
-        "flags": "MOVE", "declares": {"canUse", "canContinueToUse", "tick"}, "digest": {VEX + "$VexRandomMoveGoal": "bbedd3a2dcc2"}},
+        "flags": "MOVE", "declares": {"canUse", "canContinueToUse", "tick"}, "digest": {VEX + "$VexRandomMoveGoal": "16ef4ece4e33"}},
     # (It sets no flag: it runs beside whatever else its target selector runs.)
     "Vex$VexCopyOwnerTargetGoal": {
         "flags": "", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -52,5 +52,5 @@ GOALS = {
 
 HELD = {
     VEX: "608013254b68",
-    VEX + "$VexMoveControl": "52a9ec4c8fa0",
+    VEX + "$VexMoveControl": "ae22564ccca1",
 }

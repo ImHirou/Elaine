@@ -89,6 +89,7 @@ struct Seen {  // one entity as a client holds it
     bool bundled = false;
     std::map<u32, double> data;      // accessor -> value (all the values in use fit a double)
     std::vector<u32> steps;          // tick counts of the path steps, in arrival order
+    bool at_once = false;            // ...and whether the last of them was to be begun at once (startImmediately)
     std::map<u32, Stack> equipment;  // EquipmentSlot -> what it holds, for the slots that hold something
     Stack item;                      // the ITEM_STACK value among its data, if it has one
 };
@@ -275,7 +276,10 @@ struct Client {
                 if (id == cbid::kMoveEntityPos || id == cbid::kMoveEntityPosRot) {
                     const u32 props = r.varint();
                     ASSERT_LE(props >> 1, 1u);
-                    if (props >> 1) e.steps.push_back(r.varint());
+                    if (props >> 1) {
+                        e.at_once = r.boolean();
+                        e.steps.push_back(r.varint());
+                    }
                     delta(e, r);
                     if (id == cbid::kMoveEntityPosRot) {
                         e.yaw = unpack_degrees(r.u8v());
@@ -295,9 +299,13 @@ struct Client {
                         ASSERT_EQ(r.varint(), 1u);
                     }
                     for (double& b : e.base) b = r.f64();
-                    if (kind) e.steps.push_back(r.varint());
+                    if (kind) {
+                        e.steps.push_back(r.varint());
+                        e.at_once = r.boolean();
+                    }
                     e.yaw = r.f32();
                     e.pitch = r.f32();
+                    e.head = static_cast<i8>(pack_degrees(r.f32()));
                     e.on_ground = r.boolean();
                     log.push_back("sync " + std::to_string(eid));
                 } else if (id == cbid::kRotateHead) {
@@ -903,6 +911,24 @@ TEST(Tracker, MovementIsDeltasOfOneStepEveryOtherTick) {
     EXPECT_NEAR(sb.base[1], w.store.y[b], 1.0 / 8192 + 1e-12);
     EXPECT_NEAR(sb.base[2], w.store.z[b], 1.0 / 8192 + 1e-12);
     EXPECT_EQ(sb.base[0], std::floor(px * 4096.0 + 0.5) / 4096.0);
+
+    // Something threw it (Entity.needsSync): told in that very tick, and as a way to begin at once - and the next as ever.
+    EXPECT_FALSE(sb.at_once);
+    take(w.client(a).log);
+    w.store.flags[b] |= flag::kNeedsSync;
+    w.move(b, w.store.x[b] + 0.25, 64, 0.5);
+    w.tick();
+    EXPECT_EQ(take(w.client(a).log), (Log{"pos 2"}));
+    EXPECT_TRUE(sb.at_once);
+    w.move(b, w.store.x[b] + 0.25, 64, 0.5);
+    w.ticks(2);
+    EXPECT_EQ(take(w.client(a).log), (Log{"pos 2"}));
+    EXPECT_FALSE(sb.at_once);
+    w.store.flags[b] = static_cast<u16>((w.store.flags[b] | flag::kNeedsSync) ^ flag::kOnGround);  // ...an absolute position
+    w.move(b, w.store.x[b] + 0.25, 64, 0.5);
+    w.tick();
+    EXPECT_EQ(take(w.client(a).log), (Log{"sync 2"}));
+    EXPECT_TRUE(sb.at_once);
 }
 
 TEST(Tracker, AbsolutePositionEvery400Updates) {
@@ -960,6 +986,16 @@ TEST(Tracker, RotationAndTheHeadOneTickBehind) {
     w.ticks(2);
     EXPECT_EQ(take(w.client(a).log), (Log{"head 2"}));
     EXPECT_EQ(sb.head, 0x40);
+
+    // An absolute position says how the head is turned as well, and nothing says it again behind it.
+    w.store.yaw[b] = 45.0f;
+    w.ticks(2);
+    EXPECT_EQ(take(w.client(a).log), (Log{"rot 2"}));
+    EXPECT_EQ(sb.head, 0x40);
+    w.store.flags[b] ^= flag::kOnGround;
+    w.ticks(4);
+    EXPECT_EQ(take(w.client(a).log), (Log{"sync 2"}));
+    EXPECT_EQ(sb.head, 0x20);
 }
 
 TEST(Tracker, DataGoesToViewersAndToThePlayerItself) {

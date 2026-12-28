@@ -137,16 +137,18 @@ bool Game::meal_dripleaf(u32 how, BlockState state, const BlockInfo& info, Block
     };
     const auto wet = [&](BlockPos p) { return world::holds_water_source(state_for_client(p)); };
     if (how == meal::kSmallDripleaf) {
-        // SmallDripleafBlock.performBonemeal, of the lower half (the upper one hands it down): the upper half is
+        // SmallDripleafBlock.hasOtherHalf: of half a one nothing comes (isValidBonemealTarget, performBonemeal).
+        // performBonemeal, of the lower half (the upper one hands it down): the upper half is
         // what its water is, no neighbour asked, and a big one stands from here up - two to five blocks, as far
         // as there is room (BigDripleafBlock.placeWithRandomHeight).
         namespace small = gen::props::small_dripleaf;
         const u32 off = state - info.first_state;
-        if (off / small::kHalfStride % 2 == 0) {
-            const BlockPos below{pos.x, pos.y - 1, pos.z};
-            const BlockState lower = state_for_client(below);
-            return world::block_info_of(lower).kind == block_kind::kSmallDripleaf && meal_dripleaf(how, lower, info, below);
-        }
+        const bool upper = off / small::kHalfStride % 2 == 0;
+        const BlockPos beside{pos.x, pos.y + (upper ? -1 : 1), pos.z};
+        const BlockState other = state_for_client(beside);
+        if (world::block_of(other) != world::block_of(state) || ((other - info.first_state) / small::kHalfStride % 2 == 0) == upper)
+            return false;
+        if (upper) return meal_dripleaf(how, other, info, beside);
         const u32 facing = off / small::kFacingStride;
         const BlockPos above{pos.x, pos.y + 1, pos.z};
         set_block(above, st::fluid_legacy_of(state_for_client(above)), kUpdateClients | kUpdateKnownShape);

@@ -1787,6 +1787,24 @@ const Uuid kAlice{1, 1}, kBob{2, 2};
 
 }  // namespace
 
+// What a client has said of itself in the configuration (ClientSays) is its game's to know: it may not say it again there.
+TEST(HubJoins, WhatItSaidOfItselfGoesAlong) {
+    JoinInfo info, out;
+    info.name = "alice";
+    info.remote = "127.0.0.1";
+    info.said.branded = true;
+    info.said.properties = 70000;
+    info.said.named = {1, 5, ~0ull};
+    base::ByteBuf blob;
+    encode_join(blob, info);
+    ASSERT_TRUE(decode_join(blob.data, blob.len, out));
+    EXPECT_EQ(out.remote, "127.0.0.1");
+    EXPECT_TRUE(out.said.branded);
+    EXPECT_EQ(out.said.properties, 70000u);
+    EXPECT_EQ(out.said.named, info.said.named);
+    EXPECT_FALSE(decode_join(blob.data, blob.len - 1, out = {}));
+}
+
 TEST(HubJoins, APlayerIsHandedToItsGameWithItsSeatAndWhatItSent) {
     Server server;
     Client client(server.net.r().port());

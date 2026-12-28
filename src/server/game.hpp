@@ -115,6 +115,9 @@ struct PortalShape;  // (world/portal_shape.hpp)
 }
 
 namespace server {
+namespace record {
+struct Of;  // server/save/persist.hpp
+}
 struct LootWork;                                          // server/items/loot_context.hpp
 namespace of_place = proto::gen::environment::attribute;  // Game::says
 namespace packs {
@@ -154,6 +157,13 @@ constexpr bool bare_container(u32 kind) {
     namespace k = proto::gen::block_kind;
     return kind == k::kShelf || kind == k::kChiseledBookshelf || kind == k::kEnderChest || kind == k::kJukebox ||
            kind == k::kCampfire || kind == k::kLectern;
+}
+// Container: whatever holds stacks that a hopper, `/item` or a jukebox under it reaches - an ender chest's block entity holds
+// nothing, and a campfire's and a lectern's are no Container.
+constexpr bool container_kind(u32 kind) {
+    namespace k = proto::gen::block_kind;
+    return kind == k::kFurnace ||
+           (chest_kind(kind) && kind != k::kEnderChest && kind != k::kCampfire && kind != k::kLectern);
 }
 // BaseContainerBlockEntity: what has a name, a lock and stacks.
 constexpr bool base_container(u32 kind) {
@@ -317,6 +327,7 @@ class Game {
     static constexpr u32 kUpdateAged = kUpdateUnseen | kUpdateSkipContainer;
     static constexpr i32 kUpdateLimit = 512;              // Block.UPDATE_LIMIT: how deep one change's shape updates may nest
     static constexpr u32 kLevelEventDestroyBlock = 2001;  // LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK: `data` is the state
+    static constexpr u32 kLevelEventBlockBits = 2014;     // LevelEvent.PARTICLES_DESTROY_BLOCK: the same, and nothing is heard
     // Relative: which parts of a teleport its client takes as offsets from where it is.
     static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64,
                          kRelDeltaZ = 128, kRelRotateDelta = 256;
@@ -434,6 +445,7 @@ class Game {
         // ServerGamePacketListenerImpl.chatSession and signedMessageDecoder: what its client signs its chat with, once it has
         // said so and Mojang's keys say that it is this player's. Null: none, as everybody's is in offline mode.
         std::unique_ptr<chat::Session> chat_session;
+        ClientSays said;        // custom_payload: what its client has said of itself
         u64 keys_shown_ms = 0;  // chat_session_update: how far ahead of the time what it has shown is counted (may_show_key)
         bool keys_passed_over = false;  // ...and whether the log has said that it is too much
         bool chat_refused = false;      // what it said last was refused, and the log has said so (Game::chat_refused)
@@ -451,6 +463,7 @@ class Game {
         entity::Handle open_entity = 0;
         proto::BlockPos open_pos{};
         u32 open_data[2] = {kNone, kNone};
+        u32 open_jukebox = kNone;  // the jukebox under the chest whose menu is a JukeboxMenu: whose playlist that shows
         u64 take_sound_tick = kNever;  // a station's lastSoundTime: the tick its menu last sounded a result taken
         bool open_counted = false;     // ...and whether they count who has them open: what has a lid, no dispenser and no cart
         // stopOpen of them, as the menu is closed: who watches *now* is not counted down ("if (containerUser.getLivingEntity().
@@ -861,6 +874,7 @@ class Game {
     bool newcomer_waits(Traveller& t);
     void admit(Traveller& t);
     void prepare_tracker();
+    void tell_shown();
     void wait_to_respawn(u32 pi);
     void run_waiting_respawns();
     void turn_away(const Traveller& t, std::string_view key);  // (as kick()'s; none: without a word)
@@ -1001,6 +1015,9 @@ class Game {
     void on_leave(u32 ri, const net::InHeader& h);
     void on_packet(u32 pi, const u8* body, u32 n);
     void kick_malformed(u32 pi, u32 id);  // a packet of it, with this id, does not decode
+    // ...or does, and vanilla's handler of it throws (ServerCommonPacketListenerImpl.onPacketError: since 26.4 its client is told
+    // "Network Protocol Error"; before, it was a line in the log). For who may be out by it: nothing of the player after this.
+    void kick_failed(u32 pi);
     // A packet of a player of this game, from its port or out of what was kept for it: on_packet - but of one that
     // is marked to go to another dimension, kept to be read where it arrives (server/travel.cpp).
     void take_packet(u32 pi, const u8* body, u32 n) {
@@ -1078,13 +1095,13 @@ class Game {
     void write_group(u32 slot, base::ByteBuf& out);
     std::vector<u32> seats_in(const std::vector<u32>& all) const;  // ...of each, whom of them it sits on: by its place among them
     void write_group(const std::vector<u32>& all, const std::vector<u32>& on, base::ByteBuf& out);
-    bool read_group(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
+    bool read_group(proto::Reader& r, const record::Of& of, const Placed* at, u32& slot, i64 ahead = 0);
     void take_group(u32 slot);
     u32 only_player_on(u32 slot);
     std::vector<u32> aboard_;  // (only_player_on, file_has_vehicle, shot_outside_owner: for a moment)
     // One of them alone: these two are write_group's and read_group's.
     void write_entity(u32 slot, base::ByteBuf& out);
-    bool read_entity(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
+    bool read_entity(proto::Reader& r, const record::Of& of, const Placed* at, u32& slot, i64 ahead = 0);
     bool twin_read_ = false;  // ...the last that was read is in this world already: passed over
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
@@ -3780,7 +3797,7 @@ class Game {
     void keep_untickable(u32 slot);
     bool hurt(u32 row, const DamageSource& source, float damage);
     bool hurt_living(u32 row, const DamageSource& source, float damage);
-    void tell_of_hit(u32 slot, const DamageSource& source, float original, float damage, float kept_off);
+    void tell_of_hit(u32 slot, const DamageSource& source, float original, float damage, const std::optional<float>& kept);
     u32 player_behind_hit(const DamageSource& source) const;
     bool hurt_item(u32 row, const DamageSource& source, float damage);
     bool hurt_armor_stand(u32 row, const DamageSource& source, float damage);
@@ -3795,7 +3812,8 @@ class Game {
     bool spared_by_rules(const DamageSource& source) const;  // Player.isInvulnerableTo: drowning_damage and its like
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     bool immune_to(u32 row, const DamageSource& source);
-    float apply_item_blocking(u32 row, const DamageSource& source, float damage);
+    std::optional<float> apply_item_blocking(u32 row, const DamageSource& source, float damage);
+    bool throws_back_at_nought(const DamageSource& source) const;
     void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
     float after_armor(u32 row, const DamageSource& source, float damage);
     float disables_blocking(u32 row) const;
@@ -3819,7 +3837,9 @@ class Game {
     void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
-    void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
+    void user_sound(u32 row, const item::Sound& sound, float volume, float pitch);  // Entity.playSound, of who uses something
+    void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);         // Consumable.emitParticlesAndSounds
+    void ate_sound(u32 row, const item::Edible& e);                                 // FoodProperties.onConsume's
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
     void complete_using(u32 pi);
@@ -4864,6 +4884,11 @@ class Game {
     void jukebox_resume(u32 chest, i64 ticks);
     void jukebox_placed(proto::BlockPos pos);
     void tick_jukebox(u32 chest);
+    bool jukebox_waits(const Chest& c) const;
+    bool jukebox_in_playlist(proto::BlockPos pos) const;
+    world::BlockState jukebox_with_mode(world::BlockState state, proto::BlockPos pos) const;
+    bool jukebox_loops(u32 chest) const;
+    void jukebox_advance(u32 chest, bool replay);
     bool jukebox_plays(proto::BlockPos pos) const;
     u32 jukebox_output_signal(proto::BlockPos pos) const;
     // ---- campfires (server/blocks/campfires.cpp)
@@ -5111,6 +5136,7 @@ class Game {
     enum class Found : u8 { kPlaced, kWaits, kBounces, kGoesOn };
     struct Coming {  // what arrives, as far as finding its place asks: how large it is, how it was turned and moved
         bool player = false;
+        bool spectator = false;
         bool pearl = false;  // a thrown pearl: an end gateway stops it (EndGatewayBlock.getPortalDestination)
         float width = 0, height = 0;
         float yaw = 0, pitch = 0;
@@ -5297,8 +5323,7 @@ class Game {
     void tick_fluid(proto::BlockPos pos, u32 type);
     void spread_fluid(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, world::FluidState held);
     void spread_to_sides(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, world::FluidState held);
-    void spread_to(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, u32 dir, world::FluidState becomes,
-                   world::FluidState self);
+    void spread_to(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, u32 dir, world::FluidState becomes);
     i32 spread_delay(const world::FluidRules& r, proto::BlockPos pos, world::FluidState old, world::FluidState becomes);
     bool should_spread_liquid(proto::BlockPos pos, world::BlockState state);
     void liquid_changed(world::BlockState state, proto::BlockPos pos);
@@ -5308,12 +5333,15 @@ class Game {
     void try_schedule_bubbles(proto::BlockPos pos, world::BlockState state, world::BlockState below);
     void update_bubble_column(proto::BlockPos at, world::BlockState occupy, world::BlockState below);
     void bubbles_shape_changed(world::BlockState state, proto::BlockPos pos, u32 dir, world::BlockState neighbour);
-    // ---- frosted ice (server/blocks/ice.cpp)
+    // ---- ice that melts, and ice that cracks (server/blocks/ice.cpp)
     void melt_ice(proto::BlockPos pos);
     void tick_ice(world::BlockState state, proto::BlockPos pos);  // IceBlock.randomTick
     bool slightly_melt(world::BlockState state, proto::BlockPos pos);
     bool fewer_frosted_than(proto::BlockPos pos, u32 limit) const;
     void tick_frosted_ice(world::BlockState state, proto::BlockPos pos);
+    void propagate_melting(proto::BlockPos pos, u32 kind);
+    i32 crack_delay(u32 kind);
+    void brittle_ice_stepped_on(u32 row, proto::BlockPos pos, world::BlockState state);
     bool place_liquid(proto::BlockPos pos, world::BlockState state, world::FluidState fluid);
     u32 pickup_block(proto::BlockPos pos, world::BlockState state, bool creative_player);
     void try_absorb_water(proto::BlockPos pos);
@@ -5993,7 +6021,7 @@ class Game {
     bool sleeps_as_it_is(u32 row) const;                                                  // (server/mobs/class_hooks.cpp)
     void resend_position(u32 pi);
     void await_answer(u32 pi);
-    void send_support_blocks(u32 pi, const double from[3]);
+    void send_support_blocks(u32 pi, const double at[3]);
     bool block_entity_shows(proto::BlockPos pos, proto::cb::BlockEntityData& out) const;
     void reset_position(u32 pi);
     void go_back(u32 pi);
@@ -6105,6 +6133,7 @@ class Game {
     Used use_candle(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held,
                     u32 hand);  // (server/blocks/candles.cpp)
     Used use_lighter(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    void lighter_sound(proto::BlockPos at, bool charge, u32 source);
     bool candle_on_cake(u32 pi, proto::BlockPos pos, const ItemStack& held, u32 hand);
     bool eat_cake(u32 pi, proto::BlockPos pos, world::BlockState cake);
     Used place_on_water(u32 pi, const ItemStack& held, u32 hand);
@@ -6144,6 +6173,9 @@ class Game {
     bool grow_crop(proto::BlockPos pos);
     void charge_anchor(proto::BlockPos pos, world::BlockState state, u32 by);  // (server/blocks/clicked.cpp)
     Used transform_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    // (`transformer`: its number in minecraft:block_transformer.)
+    bool transform_by_nobody(u32 transformer, proto::BlockPos pos, u32 face, ItemStack& stack);
+    bool transform_at(u32 transformer, proto::BlockPos pos, u32 face, const ItemStack& held, u32 pi, u32 hand, ItemStack* theirs);
     // What a transform makes of a block, whoever says it: the jar's rows, or a data pack (Library::transformers).
     struct Transformed {
         world::BlockState into = world::kAir;
@@ -6170,6 +6202,7 @@ class Game {
         u32 type = 0;
         std::span<const u8> rest;  // the rest of its ENTITY_DATA: a tag
         bool ok = false;
+        bool says() const { return rest.size() > 2; }  // ...with something in it: not "10 0", an empty compound
     };
     static EggType egg_type(const ItemStack& held);
     bool can_spawn(u32 type) const;
@@ -7030,8 +7063,7 @@ class Game {
     std::vector<ItemStack> drops_;  // block_drops: what one block gives, until it is popped or collected
     std::vector<ItemStack> mined_;  // ...and what the block a player is breaking gives, from before it goes until after
     struct Knock {                  // what an explosion gives a player's velocity:
-        bool pushed = false;        // it was in reach (Entity.pushFromExplosion), and
-        bool told = false;          // its client hears of it in the explosion's own packet (ServerExplosion.hitPlayers)
+        bool pushed = false;        // it was in reach, and is somebody it throws (Player.isPushedByExplosions)
         double v[3] = {0, 0, 0};
     };
     std::vector<Knock> knock_;

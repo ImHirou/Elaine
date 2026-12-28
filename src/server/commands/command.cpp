@@ -38,6 +38,7 @@ namespace server::cmd {
 
 using text::Text;
 namespace argument = proto::gen::command::argument;
+namespace suggestion = proto::gen::command::suggestion;
 namespace damage = proto::gen::damage;
 
 namespace {
@@ -277,6 +278,50 @@ constexpr TypeName kTypes[] = {
 // The types that take bounds: the numbers, and a time its least.
 bool numeric(Type t) { return t == Type::kInt || t == Type::kFloat || t == Type::kDouble || t == Type::kTime; }
 
+// The types that say what they are checked in (ValidatableArgument.contextKeySet), and in what where the line does not say it.
+std::string_view usual_context(Type t) {
+    switch (t) {
+        case Type::kLootTable: return "chest";
+        case Type::kLootPredicate: return "command_predicate";
+        case Type::kLootModifier: return "command_modifier";
+        case Type::kSlotSource: return "command_slot_source";
+        case Type::kIntProvider:
+        case Type::kFloatProvider: return "command_compute_default";
+        default: return {};
+    }
+}
+// ...by its number in minecraft:context_key_set; kNone: there is none of that name.
+u32 context_number(std::string_view name) {
+    const auto& all = proto::gen::command::kContextKeySets;
+    const auto* const at = std::find(std::begin(all), std::end(all), name);
+    return at == std::end(all) ? kNone : static_cast<u32>(at - std::begin(all));
+}
+
+// What a node says of who completes it, beside its own type: nobody, by most of them; else a type of
+// minecraft:command_suggestion_type (CustomSuggestion). (A structure, a recipe, an advancement, an objective are asked for
+// without the tree saying so: they are a registry's that the client lacks.)
+u32 completed_by(Type t) {
+    switch (t) {
+        case Type::kSound: return suggestion::kAvailableSounds;
+        case Type::kSummonable: return suggestion::kSummonableEntities;
+        case Type::kPostEffect: return suggestion::kPostEffects;
+        case Type::kStopwatch:
+        case Type::kFunction:
+        case Type::kTimeline:
+        case Type::kTimeMarker:
+        case Type::kStorage:
+        case Type::kAttributeModifier:
+        case Type::kBossBar:
+        case Type::kCriterion:
+        case Type::kTemplate:
+        case Type::kTests:
+        case Type::kTriggerObjective:
+        case Type::kScoreHolder:
+        case Type::kScoreHolders: return suggestion::kAskServer;  // (Registry::suggest answers)
+        default: return kNone;
+    }
+}
+
 // Math.round(float): the nearest int, a half upwards; what no int holds is the nearest that does.
 i32 java_round(float v) {
     if (v != v) return 0;
@@ -348,9 +393,9 @@ u32 Registry::child(u32 parent, const Node& like, std::string& err) {
         const u32 c = nodes_[parent].children[i];
         const Node& n = nodes_[c];
         if (n.name != like.name) continue;
-        if (n.kind != like.kind ||
-            (n.kind == Node::kArgument && (n.type != like.type || n.bounded_min != like.bounded_min ||
-                                           n.bounded_max != like.bounded_max || n.min != like.min || n.max != like.max))) {
+        if (n.kind != like.kind || (n.kind == Node::kArgument &&
+                                    (n.type != like.type || n.context != like.context || n.bounded_min != like.bounded_min ||
+                                     n.bounded_max != like.bounded_max || n.min != like.min || n.max != like.max))) {
             err = "'" + like.name + "' is already there as something else";
             return kNone;
         }
@@ -443,7 +488,14 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
                 return false;
             }
             n.type = known->type;
-            if (!bounds.empty()) {
+            if (const std::string_view usual = usual_context(n.type); !usual.empty()) {
+                const u32 context = context_number(bounds.empty() ? usual : bounds);
+                if (context == kNone) {
+                    err = "nothing is checked in a '" + std::string(bounds) + "'";
+                    return false;
+                }
+                n.context = static_cast<u8>(context);
+            } else if (!bounds.empty()) {
                 if (!numeric(n.type)) {
                     err = "only numbers take bounds";
                     return false;
@@ -1334,7 +1386,8 @@ text::Text error_context(std::string_view line, i32 at) {
 // ---------------------------------------------------------------------------- the packet
 
 // ClientboundCommandsPacket: the nodes a source of this level can use, numbered breadth first
-// from the root (enumerateNodes), each with its children's numbers.
+// from the root (enumerateNodes), each with its children's numbers. (26.4 tells it in the configuration as well: a packet of
+// ClientCommonPacketListener.)
 void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
     using namespace proto;
     std::vector<u32> order;
@@ -1358,27 +1411,20 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
         u8 flags = static_cast<u8>(n.kind);  // TYPE_ROOT, TYPE_LITERAL, TYPE_ARGUMENT
         if (n.run) flags |= 4;               // FLAG_EXECUTABLE
         if (n.redirect != kNone) flags |= 8;
-        const std::string_view suggestions =
-            n.kind != Node::kArgument     ? std::string_view()
-            : !n.offers.empty()           ? "minecraft:ask_server"
-            : n.type == Type::kStopwatch  ? "minecraft:ask_server"
-            : n.type == Type::kFunction   ? "minecraft:ask_server"
-            : n.type == Type::kSound      ? "minecraft:available_sounds"
-            : n.type == Type::kSummonable ? "minecraft:summonable_entities"
-            : n.type == Type::kPostEffect ? "minecraft:post_effects"
-            // (A structure, a recipe and an advancement are asked for without the tree
-            // saying so: the argument's own suggestions are a registry's the client lacks.)
-            : n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kStorage ||
-                    n.type == Type::kAttributeModifier || n.type == Type::kBossBar || n.type == Type::kCriterion ||
-                    n.type == Type::kTemplate || n.type == Type::kTests || n.type == Type::kTriggerObjective ||
-                    n.type == Type::kScoreHolder || n.type == Type::kScoreHolders
-                ? "minecraft:ask_server"  // (Registry::suggest answers)
-                : std::string_view();
-        if (!suggestions.empty()) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS
-        if (n.level > kAll) flags |= 32;        // FLAG_RESTRICTED: not for a source without permissions
+        // (26.4: a client is told a fixed list whole, and offers it by itself; what the game has at the moment is asked for.)
+        const bool words = !n.offers.empty() && !(n.offers.size() == 1 && n.offers[0].starts_with('@'));
+        const u32 completes = n.kind != Node::kArgument ? kNone
+                              : words                   ? suggestion::kLiteral
+                              : !n.offers.empty()       ? suggestion::kAskServer
+                                                        : completed_by(n.type);
+        if (completes != kNone) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS
+        if (n.level > kAll) flags |= 32;      // FLAG_RESTRICTED: not for a source without permissions
         u32 children = 0;
         for (const u32 c : n.children) children += usable(c);
-        put(1 + 5 + children * 5 + 5 + 5 + n.name.size() + 64, [&](u8* p) {
+        usize offered = 0;
+        if (words)
+            for (const std::string& word : n.offers) offered += str_bound(word);
+        put(1 + 5 + children * 5 + 5 + 5 + n.name.size() + 64 + offered, [&](u8* p) {
             p = put_varint(put_u8(p, flags), children);
             for (const u32 c : n.children)
                 if (usable(c)) p = put_varint(p, number[c]);
@@ -1386,8 +1432,9 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
             if (n.kind == Node::kRoot) return p;
             p = put_str(p, n.name);
             if (n.kind == Node::kLiteral) return p;
-            const u8 bounds =
-                static_cast<u8>((n.bounded_min ? 1 : 0) | (n.bounded_max ? 2 : 0));  // ArgumentUtils.createNumberFlags
+            // The argument by its type's number, and what that type says of itself (SerializableArgumentTypes.STREAM_CODEC).
+            // (MinMaxBounds.Bounds.createStreamCodec: which of the two there are, and those.)
+            const u8 bounds = static_cast<u8>((n.bounded_min ? 1 : 0) | (n.bounded_max ? 2 : 0));
             switch (n.type) {
                 case Type::kBool: p = put_varint(p, argument::kBool); break;
                 case Type::kInt:
@@ -1405,20 +1452,21 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                     if (n.bounded_min) p = put_f64(p, n.min);
                     if (n.bounded_max) p = put_f64(p, n.max);
                     break;
-                // StringArgumentType.StringType: SINGLE_WORD, QUOTABLE_PHRASE, GREEDY_PHRASE
-                case Type::kWord: p = put_varint(put_varint(p, argument::kString), 0); break;
-                case Type::kString: p = put_varint(put_varint(p, argument::kString), 1); break;
+                case Type::kWord: p = put_varint(p, argument::kWord); break;
+                case Type::kString: p = put_varint(p, argument::kQuotedString); break;
                 case Type::kCriterion:
-                case Type::kGreedy: p = put_varint(put_varint(p, argument::kString), 2); break;
-                // EntityArgument.Info: bit 0 a single one, bit 1 players only
+                case Type::kGreedy: p = put_varint(p, argument::kGreedyString); break;
+                // EntityArgument.STREAM_CODEC: bit 0 a single one, bit 1 players only
                 case Type::kEntity: p = put_u8(put_varint(p, argument::kEntity), 1); break;
                 case Type::kEntities: p = put_u8(put_varint(p, argument::kEntity), 0); break;
                 case Type::kPlayer: p = put_u8(put_varint(p, argument::kEntity), 3); break;
                 case Type::kPlayers: p = put_u8(put_varint(p, argument::kEntity), 2); break;
                 case Type::kProfile: p = put_varint(p, argument::kGameProfile); break;
                 case Type::kBlockPos: p = put_varint(p, argument::kBlockPos); break;
-                case Type::kVec3: p = put_varint(p, argument::kVec3); break;
-                case Type::kVec2: p = put_varint(p, argument::kVec2); break;
+                // Vec3Argument.centerCorrect: a whole number is the middle of its block
+                case Type::kVec3: p = put_bool(put_varint(p, argument::kVec3), true); break;
+                case Type::kVec3Exact: p = put_bool(put_varint(p, argument::kVec3), false); break;
+                case Type::kVec2: p = put_bool(put_varint(p, argument::kVec2), true); break;
                 case Type::kRotation: p = put_varint(p, argument::kRotation); break;
                 case Type::kBlockState: p = put_varint(p, argument::kBlockState); break;
                 case Type::kBlockPredicate: p = put_varint(p, argument::kBlockPredicate); break;
@@ -1434,12 +1482,13 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kComponent: p = put_varint(p, argument::kComponent); break;
                 case Type::kSummonable: p = put_str(put_varint(p, argument::kResource), "minecraft:entity_type"); break;
                 case Type::kDimension: p = put_varint(p, argument::kDimension); break;
-                case Type::kSlotSource: p = put_varint(p, argument::kSlotSource); break;
-                case Type::kLootModifier: p = put_varint(p, argument::kLootModifier); break;
-                case Type::kLootTable: p = put_varint(p, argument::kLootTable); break;
-                case Type::kLootPredicate: p = put_varint(p, argument::kLootPredicate); break;
-                case Type::kIntProvider: p = put_varint(p, argument::kContextIntProvider); break;
-                case Type::kFloatProvider: p = put_varint(p, argument::kContextFloatProvider); break;
+                // ValidatableArgument.codecWithValidation: LootContextParamSets.STREAM_CODEC
+                case Type::kSlotSource: p = put_varint(put_varint(p, argument::kSlotSource), n.context); break;
+                case Type::kLootModifier: p = put_varint(put_varint(p, argument::kLootModifier), n.context); break;
+                case Type::kLootTable: p = put_varint(put_varint(p, argument::kLootTable), n.context); break;
+                case Type::kLootPredicate: p = put_varint(put_varint(p, argument::kLootPredicate), n.context); break;
+                case Type::kIntProvider: p = put_varint(put_varint(p, argument::kContextIntProvider), n.context); break;
+                case Type::kFloatProvider: p = put_varint(put_varint(p, argument::kContextFloatProvider), n.context); break;
                 case Type::kSlot: p = put_varint(p, argument::kItemSlot); break;
                 case Type::kMessage: p = put_varint(p, argument::kMessage); break;
                 case Type::kAnchor: p = put_varint(p, argument::kEntityAnchor); break;
@@ -1448,10 +1497,14 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kTeam: p = put_varint(p, argument::kTeam); break;
                 case Type::kTeamColor: p = put_varint(p, argument::kTeamColor); break;
                 case Type::kHexColor: p = put_varint(p, argument::kHexColor); break;
-                // TimeArgument.Info: the least number of ticks, always there
-                case Type::kTime:
-                    p = put_be32(put_varint(p, argument::kTime), static_cast<u32>(n.bounded_min ? static_cast<i32>(n.min) : 0));
+                // TimeArgument.STREAM_CODEC: bounds, as a number has them. TimeArgument.time() is one from nought on; one with no
+                // least (Bounds.ANY: `time add`) is written here as from the least int on.
+                case Type::kTime: {
+                    const i32 least = n.bounded_min ? static_cast<i32>(n.min) : 0;
+                    p = put_u8(put_varint(p, argument::kTime), least == INT32_MIN ? 0 : 1);
+                    if (least != INT32_MIN) p = put_be32(p, static_cast<u32>(least));
                     break;
+                }
                 case Type::kClock: p = put_str(put_varint(p, argument::kResource), "minecraft:world_clock"); break;
                 case Type::kTimeline: p = put_str(put_varint(p, argument::kResource), "minecraft:timeline"); break;
                 case Type::kAttributeModifier:
@@ -1467,9 +1520,9 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kUuid: p = put_varint(p, argument::kUuid); break;
                 case Type::kMobEffect: p = put_str(put_varint(p, argument::kResource), "minecraft:mob_effect"); break;
                 case Type::kStructure:
-                    p = put_str(put_varint(p, argument::kResourceOrTagKey), "minecraft:worldgen/structure");
+                    p = put_str(put_varint(p, argument::kResourceOrTag), "minecraft:worldgen/structure");
                     break;
-                case Type::kAdvancement: p = put_str(put_varint(p, argument::kResourceKey), "minecraft:advancement"); break;
+                case Type::kAdvancement: p = put_str(put_varint(p, argument::kResource), "minecraft:advancement"); break;
                 case Type::kBiomeOrTag: p = put_str(put_varint(p, argument::kResourceOrTag), "minecraft:worldgen/biome"); break;
                 case Type::kPoiOrTag:
                     p = put_str(put_varint(p, argument::kResourceOrTag), "minecraft:point_of_interest_type");
@@ -1482,22 +1535,19 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kOperation: p = put_varint(p, argument::kOperation); break;
                 case Type::kDisplaySlot: p = put_varint(p, argument::kScoreboardSlot); break;
                 case Type::kStyle: p = put_varint(p, argument::kStyle); break;
-                // ScoreHolderArgument.Info: bit 0 any number of them
-                case Type::kScoreHolder: p = put_u8(put_varint(p, argument::kScoreHolder), 0); break;
-                case Type::kScoreHolders: p = put_u8(put_varint(p, argument::kScoreHolder), 1); break;
-                case Type::kRecipe: p = put_str(put_varint(p, argument::kResourceKey), "minecraft:recipe"); break;
+                // ScoreHolderArgument.multiple
+                case Type::kScoreHolder: p = put_bool(put_varint(p, argument::kScoreHolder), false); break;
+                case Type::kScoreHolders: p = put_bool(put_varint(p, argument::kScoreHolder), true); break;
+                case Type::kRecipe: p = put_str(put_varint(p, argument::kResource), "minecraft:recipe"); break;
                 case Type::kParticle: p = put_varint(p, argument::kParticle); break;
                 case Type::kDialog: p = put_varint(p, argument::kDialog); break;
                 case Type::kPostEffect: p = put_varint(p, argument::kResourceLocation); break;
-                case Type::kVec3Exact: p = put_varint(p, argument::kVec3); break;
                 case Type::kColumnPos: p = put_varint(p, argument::kColumnPos); break;
                 case Type::kBiome: p = put_str(put_varint(p, argument::kResource), "minecraft:worldgen/biome"); break;
                 case Type::kFeature: p = put_varint(p, argument::kFeature); break;
-                case Type::kStructureKey:
-                    p = put_str(put_varint(p, argument::kResourceKey), "minecraft:worldgen/structure");
-                    break;
+                case Type::kStructureKey: p = put_str(put_varint(p, argument::kResource), "minecraft:worldgen/structure"); break;
                 case Type::kTemplatePool:
-                    p = put_str(put_varint(p, argument::kResourceKey), "minecraft:worldgen/template_pool");
+                    p = put_str(put_varint(p, argument::kResource), "minecraft:worldgen/template_pool");
                     break;
                 case Type::kTemplate: p = put_varint(p, argument::kResourceLocation); break;
                 case Type::kTemplateRotation: p = put_varint(p, argument::kTemplateRotation); break;
@@ -1505,7 +1555,14 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kFunction: p = put_varint(p, argument::kFunction); break;
                 case Type::kTests: p = put_str(put_varint(p, argument::kResourceSelector), "minecraft:test_instance"); break;
             }
-            return suggestions.empty() ? p : put_str(p, suggestions);
+            // SerializableSuggestionTypes.STREAM_CODEC: its type's number, and of `literal` the words
+            if (completes == kNone) return p;
+            p = put_varint(p, completes);
+            if (words) {
+                p = put_varint(p, static_cast<u32>(n.offers.size()));
+                for (const std::string& word : n.offers) p = put_str(p, word);
+            }
+            return p;
         });
     }
     put(5, [&](u8* p) { return put_varint(p, 0); });  // rootIndex

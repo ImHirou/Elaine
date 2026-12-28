@@ -8390,9 +8390,9 @@ def water_source_conversion_off(srv: Server):
 
 @test()
 def water_washes_away(srv: Server):
-    """What gives way to a fluid is washed away by it: it drops what it would to an empty hand, with
-    no sound and no particles of a block breaking (WaterFluid.beforeDestroyingBlock) - a torch, a
-    flower, petals. A slab holds its ground, and stays dry."""
+    """What gives way to a fluid is washed away by it: it breaks as what breaks by itself does
+    (FlowingFluid.spreadTo: Level.destroyBlock), seen and heard, and drops what it would to an empty
+    hand - a torch, a flower, petals. A slab holds its ground, and stays dry."""
     a = wet_start(srv)
     water = mc.BLOCK["kWater"]
     for line in ("setblock 9 -60 12 torch", "setblock 7 -60 12 dandelion", "setblock 8 -60 11 pink_petals[flower_amount=3]",
@@ -8403,7 +8403,9 @@ def water_washes_away(srv: Server):
     a.ticks(3)
     dropped = sorted((e.data[D_ITEM][1][0], e.data[D_ITEM][1][1]) for e in of_type(a, "kItem").values())
     assert dropped == sorted([(I["kTorch"], 1), (I["kDandelion"], 1), (I["kPinkPetals"], 3)]), dropped
-    assert not a.level_events
+    broken = [(kind, pos) for kind, pos, *_ in a.level_events]      # (to the sides as an EnumMap has them: north, west, east)
+    assert broken == [(DESTROY_BLOCK, pos) for pos in ((8, -60, 11), (7, -60, 12), (9, -60, 12))], a.level_events
+    assert [data for *_, data, _ in a.level_events][1:] == [mc.BLOCK["kDandelion"], mc.BLOCK["kTorch"]], a.level_events
     # On: round the slab, not into it.
     got = step_game(a, 5)
     assert (8, -60, 13) not in got and got[(9, -60, 13)] == water + 2 and got[(7, -60, 13)] == water + 2, got
@@ -30459,11 +30461,11 @@ def fire_is_lit_and_put_out(srv: Server):
     assert put((13, -59, 11), "air").get((12, -59, 11)) == AIR
     assert put((6, -61, 11), "air").get((6, -60, 11)) == AIR
     assert put((10, -61, 11), "stone").get((10, -60, 11)) == AIR
-    # A punch puts it out: heard (level event 1009), by the one who did it too - and not seen to break (no 2001).
+    # A punch puts it out: it breaks as any block does (level event 2001, whose sound is the one of a fire that goes out), which its client knows already.
     a.level_events.clear()
     dig(a, (8, -60, 11), 900)
     assert collect(a).get((8, -60, 11)) == AIR
-    assert [(e[0], e[1]) for e in a.level_events] == [(1009, (8, -60, 11))], a.level_events
+    assert a.level_events == [], a.level_events
     # A command sets one, and soul fire: neither has an item.
     assert put((8, -60, 11), "fire").get((8, -60, 11)) == fire
     assert put((10, -60, 13), "soul_fire").get((10, -60, 13), AIR) == AIR, "soul fire on stone goes at once"

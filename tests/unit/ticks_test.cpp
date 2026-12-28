@@ -171,19 +171,19 @@ TEST(ScheduledTicks, OnePerPositionAndType) {
 TEST(ScheduledTicks, TwoListsOnOneChunk) {
     LevelTicks blocks(kTypes, kMinY, kHeight), fluids(kFluidTickTypes, kMinY, kHeight, &Chunk::fluid_ticks);
     auto c = chunk_at(0, 0), d = chunk_at(1, 0);
-    const u32 flowing = 1, source = 2;  // flowing_water, water: two types (FluidState.is(Fluid) is exact)
+    const u32 lava = world::fluid::kLava, water = world::fluid::kWater;
     blocks.schedule(*c, 3, 70, 3, 5, 10);
-    fluids.schedule(*c, 3, 70, 3, source, 10);
-    fluids.schedule(*c, 3, 70, 3, source, 4);    // dropped, as a block's second tick is
-    fluids.schedule(*c, 3, 70, 3, flowing, 12);  // the same place, the other fluid
-    fluids.schedule(*d, 19, 70, 3, source, 10);
+    fluids.schedule(*c, 3, 70, 3, water, 10);
+    fluids.schedule(*c, 3, 70, 3, water, 4);  // dropped, as a block's second tick is
+    fluids.schedule(*c, 3, 70, 3, lava, 12);  // the same place, the other fluid
+    fluids.schedule(*d, 19, 70, 3, water, 10);
     fluids.schedule(*c, 3, 70, 3, kFluidTickTypes, 10);  // no such fluid
     EXPECT_EQ(blocks.count(), 1u);
     EXPECT_EQ(fluids.count(), 3u);
     EXPECT_TRUE(blocks.has(*c, 3, 70, 3, 5));
-    EXPECT_FALSE(blocks.has(*c, 3, 70, 3, source));
-    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, source));
-    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, flowing));
+    EXPECT_FALSE(blocks.has(*c, 3, 70, 3, water));
+    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, water));
+    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, lava));
     EXPECT_FALSE(fluids.has(*c, 3, 70, 3, 5));
     ASSERT_NE(c->block_ticks, nullptr);
     ASSERT_NE(c->fluid_ticks, nullptr);
@@ -201,8 +201,8 @@ TEST(ScheduledTicks, TwoListsOnOneChunk) {
     fluids.collect(10);
     while (fluids.next(due)) ran.push_back({due.x, due.type});
     fluids.finish();
-    EXPECT_EQ(ran, (std::vector<std::pair<i32, u32>>{{3, source}, {19, source}}));  // by the order of scheduling, across chunks
-    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, flowing));
+    EXPECT_EQ(ran, (std::vector<std::pair<i32, u32>>{{3, water}, {19, water}}));  // by the order of scheduling, across chunks
+    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, lava));
     // A chunk leaves: each list gives up its own.
     fluids.release(*c);
     EXPECT_EQ(c->fluid_ticks, nullptr);

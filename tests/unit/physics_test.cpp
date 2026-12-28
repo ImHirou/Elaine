@@ -504,13 +504,29 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
 
 }  // namespace
 
-// Mth.sin(double): "SIN[(int) ((long) (d * 10430.378350470453) & 65535L)]" - of a way a tag turned something by as well, which
-// may be any float. (long) of what no long holds is the nearest that one does, and nought of what is no number.
+// Mth.sin(double): "SIN[(int) ((long) (i * 10430.378350470453 + 0.5) & 65535L)]" of what is not under nought, and "-SIN[...]" of
+// "-i" of what is: the nearest step of the table, the same on both sides - of a way a tag turned something by as well, which may
+// be any float. (long) of what no long holds is the nearest that one does, and nought of what is no number.
 TEST(Physics, TheSineOfAnyNumber) {
+    constexpr double kStep = 1.0 / 10430.378350470453;
     EXPECT_EQ(phys::mth_sin(0.0), 0.0f);
     EXPECT_EQ(phys::mth_cos(0.0), 1.0f);
+    for (const i32 i : {1, 5000, 16383, 20000, 40000}) {
+        const double at = static_cast<double>(i) * kStep;
+        EXPECT_EQ(phys::mth_sin(at + 0.49 * kStep), phys::sin_table()[i]) << i;
+        EXPECT_EQ(phys::mth_sin(at - 0.49 * kStep), phys::sin_table()[i]) << i;
+        EXPECT_EQ(phys::mth_sin(-at - 0.49 * kStep), -phys::sin_table()[i]) << i;
+        EXPECT_EQ(phys::mth_cos(at + 0.49 * kStep), phys::sin_table()[(i + 16384) & 65535]) << i;
+        EXPECT_EQ(phys::mth_cos(-at + 0.49 * kStep), phys::sin_table()[(i + 16384) & 65535]) << i;
+    }
+    // A quarter, a half, three quarters of a turn: what a sine is there, and no float beside it.
+    EXPECT_EQ(phys::mth_sin(1.5707963267948966), 1.0f);
+    EXPECT_EQ(phys::mth_sin(3.141592653589793), 0.0f);
+    EXPECT_EQ(phys::mth_cos(1.5707963267948966), 0.0f);
+    EXPECT_EQ(phys::mth_sin(4.71238898038469), -1.0f);
+    EXPECT_EQ(phys::mth_sin(-1.5707963267948966), -1.0f);
     EXPECT_EQ(phys::mth_sin(1e30), phys::sin_table()[65535]);  // of the largest long all the low bits are ones
-    EXPECT_EQ(phys::mth_sin(-1e30), phys::sin_table()[0]);     // ...of the least noughts
+    EXPECT_EQ(phys::mth_sin(-1e30), -phys::sin_table()[65535]);
     EXPECT_EQ(phys::mth_cos(1e30), phys::sin_table()[65535]);
     EXPECT_EQ(phys::mth_sin(std::numeric_limits<double>::quiet_NaN()), 0.0f);
     // 2^50 steps of the table: a long holds them, and they are whole turns.
@@ -2348,7 +2364,8 @@ TEST(Physics, ADirectionIsMadeOfTwoAngles) {
 
 TEST(Physics, TheSineTableIsTheJvms) {
     // Mth.SIN: 65536 floats of (float) Math.sin(i / 10430.378350470453). The checksum (FNV-1a
-    // over the floats' bytes) is what a JVM computes - Java 25, Math.sin and StrictMath.sin alike.
+    // over the floats' bytes) is what a JVM computes - Java 25, Math.sin and StrictMath.sin alike. (Four of them are written over
+    // with what a sine is there.)
     u64 h = 0xcbf29ce484222325ull;
     for (u32 i = 0; i < 65536; ++i) {
         const u32 b = std::bit_cast<u32>(static_cast<float>(std::sin(static_cast<double>(i) / 10430.378350470453)));
@@ -2358,6 +2375,12 @@ TEST(Physics, TheSineTableIsTheJvms) {
         }
     }
     EXPECT_EQ(h, 0x115b15b6ad9d2006ull);
+    const float* const table = phys::sin_table();
+    constexpr float kQuarters[4] = {0.0f, 1.0f, 0.0f, -1.0f};
+    for (u32 i = 0; i < 65536; ++i) {
+        const float sine = static_cast<float>(std::sin(static_cast<double>(i) / 10430.378350470453));
+        ASSERT_EQ(table[i], i % 16384 ? sine : kQuarters[i / 16384]) << i;
+    }
 }
 
 TEST(Physics, WhatIsWaterToABodyIsATagsToSay) {

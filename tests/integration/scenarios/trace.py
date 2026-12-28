@@ -312,7 +312,7 @@ def trace_perf_writes_what_every_dimension_did(srv: Server):
     rows = of["server/metrics/ticking-overworld.csv"].splitlines()
     assert rows[0].startswith("@tick,ticktime,") and len(rows) == ticks + 1 and all(row.count(",") == rows[0].count(",") for row in rows)
     assert "Tick span: %d ticks" % ticks in of["server/profiling.txt"] and "minecraft:keep_inventory=false" in of["server/gamerules.txt"]
-    assert "Minecraft Version ID: 26.3" in of["system.txt"] and "Alice" not in of["system.txt"]
+    assert f"Minecraft Version ID: {META['version']}" in of["system.txt"] and "Alice" not in of["system.txt"]
     if not plat.AS_WINDOWS:
         assert any(t["name"] == "tick-overworld" and t["ran_ms"] > 0 for t in report["threads"]), report["threads"]
     # ---- the next one, and a server that stops while it is recorded: that one leaves nothing, and is no trouble

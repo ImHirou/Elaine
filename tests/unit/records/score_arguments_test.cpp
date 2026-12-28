@@ -124,13 +124,13 @@ TEST(ScoreArguments, WhatAClientIsSentOfThem) {
     };
     node("many", kSuggests, argument::kScoreHolder);
     EXPECT_EQ(rd.u8v(), 1);
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     node("one", kSuggests, argument::kScoreHolder);
     EXPECT_EQ(rd.u8v(), 0);
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     node("objective", 0, argument::kObjective);
     node("objective", kSuggests, argument::kObjective);
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     EXPECT_EQ(rd.varint(), 0u);
     EXPECT_TRUE(rd.ok && rd.remaining() == 0);
 }

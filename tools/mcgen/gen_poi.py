@@ -22,13 +22,13 @@ from mcgen import die
 
 POI = "net.minecraft.world.entity.ai.village.poi."
 PORTED = {
-    POI + "PoiManager": "027503c1979b",
+    POI + "PoiManager": "7a2f579ea39f",
     POI + "PoiManager$DistanceTracker": "ff16a827a047",
     POI + "PoiManager$Occupancy": "ba1df89e6bd2",
-    POI + "PoiSection": "5fc1c1d7720c",
+    POI + "PoiSection": "f5d4e2a3881b",
     POI + "PoiRecord": "4b051e20271f",
-    POI + "PoiTypes": "0713414b65a3",
-    "net.minecraft.world.level.chunk.storage.SectionStorage": "2f11f3710bcb",
+    POI + "PoiTypes": "de65de37ebb9",
+    "net.minecraft.world.level.chunk.storage.SectionStorage": "0a9446e43865",
 }
 PROFESSION = "net.minecraft.world.entity.npc.villager.VillagerProfession"
 TAGS = {"village": "village_types", "acquirable_job_site": "job_site_types", "bee_home": "hive_types"}
@@ -58,7 +58,7 @@ def emit(hdr: str, version: str, d, game: dict, static_regs: dict, data_tags: di
         problems.append("a type has more tickets than the six bits a record has for them")
     if set(data_tags) != {f"minecraft:{t}" for t in TAGS}:
         problems.append(f"the tags of the registry are {sorted(data_tags)}: enter what is new in TAGS")
-    # VillagerProfession.bootstrap: "register(registry, ARMORER, PoiTypes.ARMORER, ...)" - it holds and takes the one -, and the
+    # VillagerProfession.bootstrap: "register(registry, ARMORER, PoiTypeIds.ARMORER, ...)" - it holds and takes the one -, and the
     # two that name predicates: NONE ("PoiType.NONE, ALL_ACQUIRABLE_JOBS") and NITWIT ("PoiType.NONE, PoiType.NONE").
     professions = {n.split(":", 1)[1]: e["protocol_id"] for n, e in static_regs["minecraft:villager_profession"]["entries"].items()}
     words = {"PoiType.NONE": 0, "ALL_ACQUIRABLE_JOBS": ANY_JOB}
@@ -70,7 +70,7 @@ def emit(hdr: str, version: str, d, game: dict, static_regs: dict, data_tags: di
         name, first, second = m.group(1).lower(), m.group(2), m.group(3)
         if first in words and second in words:
             held[name] = words[first], words[second]
-        elif first.startswith("PoiTypes.") and (site := "minecraft:" + first[9:].lower()) in ids:
+        elif first.startswith("PoiTypeIds.") and (site := "minecraft:" + first.removeprefix("PoiTypeIds.").lower()) in ids:
             held[name] = (1 << ids[site],) * 2
         else:
             problems.append(f"VillagerProfession.{m.group(1)}: job sites not read: {line.strip()[:120]}")

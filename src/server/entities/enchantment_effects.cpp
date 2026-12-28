@@ -598,14 +598,10 @@ void Game::Enchants::explode(Doing& d, const packs::Explosion& e) {
     std::vector<cb::ExplosionParticle> rises;
     for (const packs::Explosion::Cloud& c : e.clouds) rises.push_back({0, c.scaling, c.speed, c.weight, c.particle});
     using X = packs::Explosion;
-    Blast blast{thrust(e.knockback.empty() ? 1.0f : e.knockback.front().at(d.level)),
-                hurts,
-                e.blocks != X::kTrigger,
-                true,
-                false,
-                0,
-                0,
-                e.sound};
+    Blast blast{thrust(e.knockback.empty() ? 1.0f : e.knockback.front().at(d.level)), hurts, e.blocks != X::kTrigger, true, false,
+                // (By its options, below; without any, and without a sound, it has none in its packet: Optional.empty().)
+                e.small_particle.empty() ? kNone : 0, e.large_particle.empty() ? kNone : 0,
+                e.sound == combat::kNoSound ? kNone : e.sound};
     blast.of_a_pack = true;
     blast.immune = e.has_immune ? &e.immune.bits : nullptr;
     if (hurts) blast.hurts_as = &source;
@@ -625,12 +621,15 @@ void Game::Enchants::explode(Doing& d, const packs::Explosion& e) {
           bytes / kBytesPacked + walked.told * (kTold + bytes / kBytesPacked));
 }
 
-// ReplaceBlock.apply, ReplaceDisk.apply: a block, or all that are nearer to the place than `radius`, sideways, in the layers from
-// `height - 1` up to its own - "BlockPos.betweenClosed(centerBlock.offset(-dist, 0, -dist), centerBlock.offset(dist,
-// Math.min(height - 1, 0), dist))", x first, then y, then z -, where the predicate says so, each asked and set by itself.
+// ReplaceBlock.apply, ReplaceDisk.apply (of a mob nothing, while mobs may not grief): a block, or all that are nearer to the
+// place than `radius`, sideways, in the layers from `height - 1` up to its own -
+// "BlockPos.betweenClosed(centerBlock.offset(-dist, 0, -dist), centerBlock.offset(dist, Math.min(height - 1, 0), dist))", x
+// first, then y, then z -, where the predicate says so, each asked and set by itself.
 void Game::Enchants::replace(Doing& d, const EntityEffect& e, bool disk) {
     Game& g = d.g;
     if (!within(d.at)) return;
+    // "if (entity instanceof Mob && !serverLevel.getGameRules().get(GameRules.MOB_GRIEFING)) return"
+    if (const u32 row = d.row(); disk && row != kNone && g.spared_by_rule(row)) return;
     const packs::Replaces& r = *e.replaces;
     const BlockPos centre = moved(containing(d.at), e.offset);
     Here level(g);

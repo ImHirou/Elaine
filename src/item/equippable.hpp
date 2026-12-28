@@ -21,7 +21,7 @@ bool dispensable(const ItemStack& stack);
 // stack that is worn nowhere.)
 bool put_on_others(const ItemStack& stack);
 bool shorn_off(const ItemStack& stack);
-// ...equipSound, shearingSound. (A patch's is good for as long as somebody has the stack.)
+// ...equipSound, shearingSound: none, where it says none. (A patch's is good for as long as somebody has the stack.)
 Sound equip_sound(const ItemStack& stack);
 Sound shearing_sound(const ItemStack& stack);
 // Equippable.canBeEquippedBy, of a stack that is worn somewhere: whether it is made for an entity of this type.

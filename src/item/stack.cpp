@@ -3,20 +3,24 @@
 
 #include "item/codec.hpp"
 #include "proto/registries.hpp"
+#include "world/older.hpp"
 
 namespace item {
 
 namespace {
 
-Verdict read(proto::Reader& r, ItemStack& out, bool of_file) {
+// patch(id): reads what is behind the item.
+template <class Patch>
+Verdict read(proto::Reader& r, ItemStack& out, const world::older::Numbers* old, Patch&& read_patch) {
     out = {};
     const i32 count = static_cast<i32>(r.varint());
     if (!r.ok) return Verdict::kMalformed;
     if (count <= 0) return Verdict::kOk;  // nothing follows an empty stack
-    const u32 item = r.varint();          // Item.STREAM_CODEC: Registry.byIdOrThrow
+    // Item.STREAM_CODEC: Registry.byIdOrThrow
+    const u32 item = world::older::now(old, world::older::Kind::kItem, r.varint());
     if (!r.ok || item >= world::item_count()) return Verdict::kMalformed;
     PatchId patch = 0;
-    if (const Verdict v = patches().read_untrusted(r, patch, of_file); v != Verdict::kOk) return v;
+    if (const Verdict v = read_patch(patch); v != Verdict::kOk) return v;
     // The stack owns the patch from here: every way out below gives the reference back.
     // (PatchedDataComponentMap keeps of a patch what differs from the item: so that a stack is
     // equal to another that says the same.)
@@ -65,8 +69,12 @@ void put_value(base::ByteBuf& out, u32 type, std::span<const u8> value) {
 
 }  // namespace
 
-Verdict read_untrusted(proto::Reader& r, ItemStack& out) { return read(r, out, false); }
-Verdict read_kept(proto::Reader& r, ItemStack& out) { return read(r, out, true); }
+Verdict read_untrusted(proto::Reader& r, ItemStack& out) {
+    return read(r, out, nullptr, [&](PatchId& patch) { return patches().read_untrusted(r, patch); });
+}
+Verdict read_kept(proto::Reader& r, ItemStack& out, const world::older::Numbers* old) {
+    return read(r, out, old, [&](PatchId& patch) { return patches().read_kept(r, patch, old); });
+}
 
 void write_untrusted(base::ByteBuf& out, const ItemStack& s) {
     write(out, s, [&](u32 type, std::span<const u8> value) { put_value(out, type, value); });

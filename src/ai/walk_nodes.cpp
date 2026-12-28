@@ -259,7 +259,7 @@ u32 accepted_node(Search& q, i32 x, i32 y, i32 z, i32 jump_size, double node_hei
         best = kNoNode;
     if (type == path::kWalkable || (q.who.amphibious && type == path::kWater)) return best;
     if ((best == kNoNode || q.scratch.nodes[best].malus < 0.0f) && jump_size > 0 &&
-        (type != path::kFence || q.who.can_walk_over_fences) && type != path::kUnpassableRail && type != path::kTrapdoor &&
+        (type != path::kFence || q.who.can_walk_over_fences) && type != path::kUnpassableRail && type != path::kDropDown &&
         type != path::kPowderSnow) {
         best = jump_on(q, x, y, z, jump_size, node_height, dir, current_type);
     } else if (type == path::kWater && !q.who.can_float) {  // (what swims has been answered above)
@@ -368,7 +368,7 @@ u32 walk_neighbors(Search& q, u32 current, u32* out) {
     i32 jump_size = 0;
     const PathType above = cached_type(q, pos.x, pos.y + 1, pos.z);
     const PathType type = cached_type(q, pos.x, pos.y, pos.z);
-    if (malus_of(q, above) >= 0.0f && type != path::kStickyHoney)
+    if (malus_of(q, above) >= 0.0f && type != path::kSticky)
         jump_size = static_cast<i32>(std::floor(std::max(1.0f, q.who.max_up_step)));
     const double height = floor_level(q, pos.x, pos.y, pos.z);
     u32 beside[4];
@@ -389,7 +389,7 @@ u32 walk_neighbors(Search& q, u32 current, u32* out) {
     const u32 up = accepted_node(q, pos.x, pos.y + 1, pos.z, std::max(0, jump_size - 1), height, kVertical, type);
     const u32 down = accepted_node(q, pos.x, pos.y - 1, pos.z, jump_size, height, kVertical, type);
     if (neighbor_valid(q, up, current) && q.scratch.nodes[up].type == path::kWater) out[count++] = up;
-    if (neighbor_valid(q, down, current) && q.scratch.nodes[down].type == path::kWater && type != path::kTrapdoor)
+    if (neighbor_valid(q, down, current) && q.scratch.nodes[down].type == path::kWater && type != path::kDropDown)
         out[count++] = down;
     // "if (neighbor.type == WATER && prefersShallowSwimming && neighbor.y < level.getSeaLevel() - 10) neighbor.costMalus++"
     // - once more with every node it is a neighbour of.

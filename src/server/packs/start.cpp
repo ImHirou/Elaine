@@ -29,6 +29,7 @@
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "server/tests/registry.hpp"
+#include "world/older.hpp"
 #include "world/region.hpp"
 #include "worldgen/biomes.hpp"
 
@@ -106,6 +107,13 @@ bool numbers_of(yyjson_val* said, KeptNumbers& out) {
     return std::ranges::adjacent_find(out.of, {}, &KeptNumbers::Of::registry) == out.of.end();
 }
 
+// ...`data_version`: -1 of one that says none, or none there can be.
+i32 version_of(yyjson_val* world) {
+    yyjson_val* const said = member(world, "data_version");
+    const i64 version = yyjson_is_int(said) ? yyjson_get_sint(said) : -1;
+    return version >= 0 && version <= INT32_MAX ? static_cast<i32>(version) : -1;
+}
+
 // How a start is helped that comes to nothing, behind what is wrong.
 constexpr std::string_view kWaysOut =
     "Mend it, or take the pack out of the world's datapacks/. (--safeMode starts with no pack but the server's own - and what "
@@ -148,6 +156,14 @@ bool of_world_json(const std::string& path, std::string_view bytes, Config& out,
               "), and does not say which (\"registries\"): put back what was there";
         return false;
     }
+    // What packs added to a registry stands behind the jar's entries, of which there may be more by now: from here on, and in
+    // every file that is written from now on, behind those there are. (In a file of then they are found where they were:
+    // world::older::Numbers. A world of no version this server reads is refused as its world.json is read, read_meta.)
+    const world::older::Numbers* old = nullptr;
+    if (world::older::numbers_of(version_of(json.root()), old) && UNLIKELY(old != nullptr))
+        for (KeptNumbers::Of& of : numbers.of)
+            if (const proto::reg::Registry* const r = proto::reg::registry_named(of.registry); r && of.jar == old->jar(*r))
+                of.jar = r->jar;
     world.generation = text_of(member(json.root(), "generation"));
     world.other_generation = format == kWorldFormatThird;
     if ((dimensions || format == kWorldFormatWithDimensions || format == kWorldFormatThird) &&

@@ -241,7 +241,8 @@ void EffectReader::explosion(Record& in, EntityEffect& out) {
     e->radius = level(in, "radius");
     e->create_fire = in.flag_or("create_fire", false);
     e->blocks = static_cast<Explosion::Interaction>(in.one_of("block_interaction", kInteractions));
-    e->small_particle = particle(in, "small_particle"), e->large_particle = particle(in, "large_particle");
+    if (in.has("small_particle")) e->small_particle = particle(in, "small_particle");
+    if (in.has("large_particle")) e->large_particle = particle(in, "large_particle");
     if (in.has("block_particles")) {
         // WeightedList.codec(ExplosionParticleInfo.CODEC), which is a MapCodec: what one is stands beside its weight.
         i64 total = 0;
@@ -257,7 +258,7 @@ void EffectReader::explosion(Record& in, EntityEffect& out) {
     usize options = e->small_particle.size() + e->large_particle.size();
     for (const Explosion::Cloud& c : e->clouds) options += c.particle.size();
     if (options > kMostOfABlast) in.no("Its particles have more options than there is room for");
-    e->sound = sounds_.of(in, "sound");
+    e->sound = in.has("sound") ? sounds_.of(in, "sound") : combat::kNoSound;
     if (!may_.keep(sizeof *e + e->clouds.size() * sizeof(Explosion::Cloud))) in.no("there is more of it than is kept");
     out.explosion = std::move(e);
 }
