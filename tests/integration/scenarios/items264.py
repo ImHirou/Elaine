@@ -274,3 +274,23 @@ def items_no_mob_freezes_water_where_mobs_may_not_grief(srv: Server):
         step_game(a, 15)
         assert any(tag_of_block(a, p, "frosted_ice") for p in pool) == freezes, rule
         _sulfur_gone(a)
+
+
+@test()
+def loot_of_a_pack_asks_for_no_more_than_its_type_gives(srv: Server):
+    """VanillaRegistries.validateLootData (26.4): a chest's table whose count goes by the fortune of a tool refuses the packs at a /reload,
+    and what there was stays; a chest's that asks for a tool in a condition is taken, and gives nothing of what hangs on it."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    ores = {"type": "minecraft:apply_bonus", "enchantment": "minecraft:fortune", "formula": "minecraft:ore_drops"}
+
+    def chest(*pools: dict) -> dict:
+        return {"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:coal", **more}]} for more in pools]}
+    _loot_pack(a, srv, {"my/loot_table/chest.json": chest({}, {"condition": {"type": "minecraft:match_tool"}},
+                                                          {"modifier": {**ores, "condition": {"type": "minecraft:killed_by_player"}}})})
+    assert _loot(a, f"loot spawn {x} {y} {z} loot my:chest").startswith("success."), "two of coal: the condition holds for nobody"
+    run_command(a, "tick step 2", 6)
+    assert sum(e.data[mc.ITEM_DATA["kItem"]][1][1] for e in items_of(a, "kCoal")) == 2, a.entities
+    _loot_pack(a, srv, {"my/loot_table/chest.json": chest({"modifier": ores})}, taken=False)
+    assert "my:chest" in srv.read_log() and "minecraft:tool" in srv.read_log()
+    assert _loot(a, f"loot spawn {x} {y} {z} loot my:chest").startswith("success.")
