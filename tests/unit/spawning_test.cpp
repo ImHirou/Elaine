@@ -16,6 +16,7 @@
 #include "members.hpp"
 #include "proto/frame.hpp"
 #include "server/mobs/spawning.hpp"
+#include "world/biomes.hpp"
 #include "world/block.hpp"
 #include "world/chunk.hpp"
 #include "world/dimension.hpp"
@@ -76,10 +77,14 @@ TEST(Spawning, ACategoryIsTriedWhereAChunkListsIt) {
     EXPECT_EQ(server::natural_categories(*chunk) & kBats, kBats);
     of(biome::kTheEnd);
     std::array<world::BiomeSection, 4> many{};
-    many[3].count = 2, many[3].palette[0] = biome::kTheEnd, many[3].palette[1] = biome::kPlains;
+    std::vector<u16> ids(world::kSectionVolume, biome::kTheEnd);
+    ids[4095] = biome::kPlains;
+    world::ChunkArena arena;
+    many[3] = world::pack_biomes(ids.data(), chunk->biome[3], [&](usize bytes) { return arena.alloc(bytes); });
+    ASSERT_EQ(many[3].count, 2);
     chunk->biomes = many.data();
     EXPECT_EQ(server::natural_categories(*chunk) & kBats, kBats);
-    many[3].count = 0;
+    many[3] = {};
     EXPECT_EQ(server::natural_categories(*chunk), kMonsters);
     // A fortress has monsters of its own, whatever the biome is.
     of(biome::kDeepDark);

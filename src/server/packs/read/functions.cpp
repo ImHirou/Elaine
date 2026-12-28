@@ -25,6 +25,7 @@ bool good_line(void* ctx, std::string_view line, std::string& why) {
     registry.parse(line, level, parsed);
     if (parsed.run) return true;
     why = parsed.error.message.plain();
+    if (parsed.error.kind == cmd::Error::kNotValid) why += " (" + parsed.error.detail + ")";
     if (parsed.error.cursor < 0) return false;
     const usize at = std::min(static_cast<usize>(parsed.error.cursor), line.size());
     why += " at position " + std::to_string(at) + ": ";

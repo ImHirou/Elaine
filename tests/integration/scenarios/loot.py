@@ -15,7 +15,7 @@ def _loot_words(m) -> str:
         of = m.get("hover_event")
         return "nothing" if not of else of["id"].split(":")[1] + (f"*{of['count']}" if of.get("count", 1) != 1 else "")
     if key:
-        return " ".join([key.removeprefix("commands.drop.").removeprefix("command.compute.result.")]
+        return " ".join([key.removeprefix("commands.drop.").removeprefix("commands.compute.result.")]
                         + [_loot_words(w) for w in m.get("with", [])])
     return shown(m)
 

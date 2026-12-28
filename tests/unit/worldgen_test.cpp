@@ -859,28 +859,21 @@ TEST(Worldgen, GeneratorHandsAWorkerItsChunk) {
     for (u32 si = 0; si < kSections; ++si)
         for (u32 i = 0; i < 4096; ++i) blocks = fnv(blocks, made.chunk.sections[si].get(i));
     EXPECT_EQ(blocks, want_blocks);
-    // ...and its biomes those of the cells, a section's palette in the order vanilla comes to them.
+    // ...and its biomes those of the cells that are the nearest to its blocks, those of the chunks around it among them.
     Sampler sampler(generator.world().noises());
-    std::vector<u16> biome(kSections * 64);
-    fill_biomes(sampler, overworld(), cx, cz, kMinY, kSections, biome.data());
+    const auto grid = std::make_unique<BiomeGrid>();
+    fill_biome_grid(sampler, overworld(), cx, cz, kMinY, kSections, *grid, nullptr);
+    const ZoomedBiomes zoomed(*grid, generator.world().zoom_seed());
     for (u32 si = 0; si < kSections; ++si) {
-        const world::BiomeSection* b = made.chunk.biomes && made.chunk.biomes[si].count ? &made.chunk.biomes[si] : nullptr;
-        u16 first[64];
-        u32 kinds = 0;
-        for (u32 x = 0; x < 4; ++x)
-            for (u32 y = 0; y < 4; ++y)
-                for (u32 z = 0; z < 4; ++z) {
-                    const u16 want = biome[si * 64 + (y << 4 | z << 2 | x)];
-                    ASSERT_EQ(b ? b->palette[b->index[y << 4 | z << 2 | x]] : made.chunk.biome[si], want) << "section " << si;
-                    if (std::find(first, first + kinds, want) == first + kinds) first[kinds++] = want;
-                }
-        if (kinds == 1) {
-            EXPECT_EQ(b, nullptr) << "section " << si << " has one biome and a palette";
-        } else {
-            ASSERT_NE(b, nullptr) << "section " << si;
-            ASSERT_EQ(b->count, kinds);
-            for (u32 k = 0; k < kinds; ++k) EXPECT_EQ(b->palette[k], first[k]) << "section " << si << ", palette entry " << k;
+        std::set<u16> kinds;
+        for (u32 i = 0; i < world::kSectionVolume; ++i) {
+            const u16 want = zoomed.at(cx * 16 + static_cast<i32>(i & 15), kMinY + static_cast<i32>(si * 16 + (i >> 8)),
+                                       cz * 16 + static_cast<i32>(i >> 4 & 15));
+            ASSERT_EQ(made.chunk.biome_at(si, i), want) << "section " << si << ", block " << i;
+            kinds.insert(want);
         }
+        const world::BiomeSection b = made.chunk.biomes ? made.chunk.biomes[si] : world::BiomeSection{};
+        EXPECT_EQ(b.bits ? b.count : 1u, kinds.size()) << "section " << si;
     }
 }
 

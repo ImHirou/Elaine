@@ -22,6 +22,7 @@
 #include "proto/gen/current.hpp"
 #include "worldgen/functions.hpp"
 #include "worldgen/interval.hpp"
+#include "worldgen/upscale.hpp"
 
 #include PROTO_GEN_WORLDGEN_HPP
 
@@ -46,9 +47,17 @@ class Compiler {
   public:
     static constexpr u32 kNone = ~0u;
 
+    // VerticalAnchor.Context: what of a level the generator fills, and its sea.
+    struct Heights {
+        i32 min_y = -64, height = 384, sea_level = 63;
+    };
     // `noises`: of each noise of the registry what it can come to (NormalNoise.range). `functions` and `out` grow.
-    Compiler(Functions& functions, std::span<const Interval> noises, ProgramRows& out)
-        : functions_(functions), noises_(noises), out_(out), first_set_(static_cast<u32>(out.blended.size())) {}
+    Compiler(Functions& functions, std::span<const Interval> noises, const Heights& heights, ProgramRows& out)
+        : functions_(functions),
+          noises_(noises),
+          heights_(heights),
+          out_(out),
+          first_set_(static_cast<u32>(out.blended.size())) {}
 
     // RandomState.getSampler: the row of a function. kNone, with `why`: vanilla has none for it - it ends in an exception when it
     // first needs it -, or it is more than there is room for.
@@ -82,6 +91,7 @@ class Compiler {
     Interval worked_out(const Function& f);
     Interval range_of(const Curve& curve);
     Interval range_of(const BlendedNoise& noise);
+    static Interval upscaled(Intervals& i, Interval input, Upscale mode, i32 cell);
     u32 node(u32 f);  // compileSampler
     u32 made_of(const Function& f);
     u32 spline(const Function& f);
@@ -93,6 +103,7 @@ class Compiler {
 
     Functions& functions_;
     std::span<const Interval> noises_;
+    Heights heights_;
     ProgramRows& out_;
     u32 first_set_;
     std::string why_;

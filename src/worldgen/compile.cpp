@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "worldgen/mth.hpp"
+#include "worldgen/upscale.hpp"
 
 namespace worldgen {
 
@@ -74,6 +75,7 @@ u32 Compiler::rebuilt(u32 f, Rule&& rule) {
         for (u32& part : choice.functions) part = rule(part);
         its.list = functions_.add(std::move(choice));
     }
+    if (its.kind == Function::kDomainWarp) its.list = rule(its.list);
     if (its.list != kNone && its.kind == Function::kSpline) its.list = rebuilt_curve(its.list, rule);
     return functions_.add(its);
 }
@@ -120,7 +122,7 @@ u32 Compiler::prepare(u32 input) {
 
 u32 Compiler::slice(u32 f, u8 parent) {
     const Function::Kind kind = functions_[f].kind;
-    if (failed_ || kind == Function::kConstant || kind == Function::kGradient) return f;  // shouldSkip
+    if (failed_ || kind == Function::kConstant) return f;  // shouldSkip
     const u64 key = u64{f} << 3 | parent;
     if (const auto at = sliced_.find(key); at != sliced_.end()) return at->second;
     const u8 its = axes(f);
@@ -258,8 +260,14 @@ Interval Compiler::worked_out(const Function& of) {
         }
         case Function::kCache:
         case Function::kBlendDensity:
-        case Function::kInterpolated:
+        case Function::kDomainWarp:
         case Function::kSlice: return range(n.a);
+        case Function::kUpscale: {
+            its = range(n.a);
+            const i32 cells[3] = {n.i0, n.i1, n.i2};
+            for (const u32 axis : {2u, 0u, 1u}) its = upscaled(i, its, upscale_of(static_cast<u16>(n.list), axis), cells[axis]);
+            break;
+        }
         case Function::kFindTopSurface: {
             const float lower = static_cast<float>(n.i0);
             its = i.of(lower, java_max(lower, range(n.b).max));
@@ -270,6 +278,18 @@ Interval Compiler::worked_out(const Function& of) {
     }
     if (!i.threw.empty()) no(i.threw);
     return its;
+}
+
+// UpscaleFunction.Axis.modifyRange: of what the samples weigh at each block of a cell, all together.
+Interval Compiler::upscaled(Intervals& i, Interval input, Upscale mode, i32 cell) {
+    std::vector<Interval> all;
+    for (i32 at = 0; at < cell; ++at) {
+        const UpscaleWeights w = upscale_weights(mode, static_cast<float>(at) / static_cast<float>(cell));
+        Interval sum = i.of_exact(0.0f);
+        for (i32 k = 0; k < sample_count(mode); ++k) sum = i.add(sum, i.mul(i.of_exact(w.of[k]), input));
+        all.push_back(sum);
+    }
+    return i.encapsulating(all);
 }
 
 // CubicSpline.Multipoint.range
@@ -451,12 +471,23 @@ u32 Compiler::made_of(const Function& of) {
             out.i0 = n.i0, out.i1 = n.i1, out.i2 = n.i2;
             return put(out);
         case Function::kGradient: {
-            const i32 across = java_sub(n.i1, n.i0);
-            out.axis = n.which, out.i0 = n.i0;
+            const auto end = [&](i32 at, u32 from) {  // VerticalAnchor.resolveY
+                switch (from) {
+                    case Function::kAboveBottom: return java_add(heights_.min_y, at);
+                    case Function::kBelowTop: return java_sub(heights_.min_y + heights_.height - 1, at);
+                    case Function::kSeaLevel: return java_add(heights_.sea_level, at);
+                    default: return at;
+                }
+            };
+            const i32 from = end(n.i0, n.anchors & 15);
+            i32 to = end(n.i1, n.anchors >> 4);
+            if (from == to) to = java_add(from, 1);
+            const i32 across = java_sub(to, from);
+            out.axis = n.which, out.i0 = from;
             out.f0 = n.f0, out.f1 = (n.f1 - n.f0) / static_cast<float>(across);
             if (n.i2 == Function::kClampToEdge) {
                 out.op = Op::kGradient;
-                out.i1 = std::min(n.i0, n.i1), out.i2 = std::max(n.i0, n.i1);
+                out.i1 = std::min(from, to), out.i2 = std::max(from, to);
             } else {
                 out.op = n.i2 == Function::kRepeat ? Op::kGradientRepeat : Op::kGradientMirror;
                 out.i1 = across;
@@ -555,7 +586,17 @@ u32 Compiler::made_of(const Function& of) {
             out.op = Op::kLerp, out.a = with(alpha), out.b = with(first), out.c = with(second);
             return put(out);
         }
-        case Function::kClamp: return one(Op::kClamp, node(n.a), n.f0, n.f1);
+        case Function::kClamp: {
+            // (An end that the input does not come to, by vanilla's reckoning, is left out.)
+            const Interval its = range(n.a);
+            const u32 a = node(n.a);
+            if (failed_) return 0;
+            const bool low = !(n.f0 <= its.min), high = !(n.f1 >= its.max);
+            if (!low && !high) return a;
+            if (!high) return one(Op::kConstMax, a, n.f0);
+            if (!low) return one(Op::kConstMin, a, n.f1);
+            return one(Op::kClamp, a, n.f0, n.f1);
+        }
         case Function::kRangeChoice: {
             out.a = with(node(n.a)), out.f0 = n.f0, out.f1 = n.f1;
             if (is_constant(n.b, value) && is_constant(n.c, other)) {
@@ -581,10 +622,29 @@ u32 Compiler::made_of(const Function& of) {
             return put(out);
         }
         case Function::kBlendDensity: return one(Op::kBlendDensity, node(n.a));
-        case Function::kInterpolated:
-            out.op = Op::kInterpolated, out.a = with(node(n.a)), out.i0 = n.i0, out.i1 = n.i1;
-            out.f0 = 1.0f / static_cast<float>(n.i0), out.f1 = 1.0f / static_cast<float>(n.i1);
+        case Function::kUpscale:
+            out.a = with(node(n.a)), out.i0 = n.i0, out.i1 = n.i1, out.i2 = n.i2;
+            // (Three nearest neighbours are a sampler of their own, UpscaleFunction.NearestNeighborSampler.)
+            out.op = n.list == 0 ? Op::kUpscaleNearest : Op::kUpscale, out.list = static_cast<u16>(n.list);
             return put(out);
+        case Function::kDomainWarp: {
+            const u32 input = node(n.a);
+            float z = 0.0f;
+            if (is_constant(n.b, value) && is_constant(n.c, other) && is_constant(n.list, z)) {
+                out.op = Op::kDomainWarpConst, out.a = with(input);
+                out.i0 = java_int(static_cast<double>(value)), out.i1 = java_int(static_cast<double>(other));
+                out.i2 = java_int(static_cast<double>(z));
+                return put(out);
+            }
+            const u32 x = node(n.b), along_z = node(n.list);
+            out.a = with(input), out.b = with(x);
+            if (!(axes(n.a) & kY)) {
+                out.op = Op::kDomainWarpFlat, out.c = with(along_z);
+                return put(out);
+            }
+            out.op = Op::kDomainWarp, out.c = with(node(n.c)), out.list = with(along_z);
+            return put(out);
+        }
         case Function::kSlice: {
             const Function& inner = functions_[n.a];
             if (inner.kind == Function::kSlice && n.which != 1 && inner.which != 1 && n.which != inner.which) {

@@ -15,6 +15,7 @@
 #include "server/packs/own.hpp"
 #include "server/packs/start.hpp"
 #include "server/save/world_info.hpp"
+#include "world/biomes.hpp"
 #include "world/chunk_io.hpp"
 #include "worldgen/structure.hpp"
 
@@ -490,14 +491,16 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
         c.x = 3, c.z = -7, c.sections_count = 24, c.light_count = 26;
         for (u32 si = 0; si < 24; ++si) c.biome[si] = kPlains;
         c.biome[0] = kBiomes, c.biome[1] = kBiomes + 1;
-        world::BiomeSection cells[world::kMaxSections];
-        cells[2].count = 4;
-        const u16 palette[] = {kBiomes, kDesert, kPlains, kBiomes + 1};
-        std::copy(std::begin(palette), std::end(palette), cells[2].palette);
-        for (u32 i = 0; i < 64; ++i) cells[2].index[i] = static_cast<u8>(i % 4);
-        cells[3].count = 2, cells[3].palette[0] = kBiomes, cells[3].palette[1] = kPlains;
-        for (u32 i = 0; i < 64; ++i) cells[3].index[i] = static_cast<u8>(i % 2);
-        c.biomes = cells;
+        world::BiomeSection several[world::kMaxSections];
+        world::ChunkArena arena;
+        const auto section = [&](u32 si, std::initializer_list<u16> by_turns) {
+            std::vector<u16> ids(world::kSectionVolume);
+            for (u32 i = 0; i < ids.size(); ++i) ids[i] = by_turns.begin()[i % by_turns.size()];
+            several[si] = world::pack_biomes(ids.data(), c.biome[si], [&](usize bytes) { return arena.alloc(bytes); });
+        };
+        section(2, {kBiomes, kDesert, kPlains, kBiomes + 1});
+        section(3, {kBiomes, kPlains});
+        c.biomes = several;
         world::StructureBox boxes[] = {
             {7, 0, 0xf0, 0xf0, 0, 5}, {kStructures, 1, 0xf0, 0xf0, 0, 9}, {kStructures + 1, 0, 0x10, 0x10, 3, 4}};
         c.structure_boxes = {sizeof boxes, reinterpret_cast<u8*>(boxes)}, c.boxes_known = true;
@@ -516,11 +519,10 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
         EXPECT_TRUE(c.dirty);  // (so that it is forgotten there as well)
         EXPECT_EQ(c.biome[0], kPlains);
         EXPECT_EQ(c.biome[1], kBiomes);  // b's, which has moved up
-        const world::BiomeSection& cells = c.biomes[2];
-        EXPECT_EQ(cells.count, 3);  // (each once: what was a's and what was plains are one)
-        for (u32 i = 0; i < 64; ++i)
-            ASSERT_EQ(cells.palette[cells.index[i]], (std::array<u16, 4>{kPlains, kDesert, kPlains, kBiomes})[i % 4]) << i;
-        EXPECT_EQ(c.biomes[3].count, 0);
+        EXPECT_EQ(c.biomes[2].count, 3);  // (each once: what was a's and what was plains are one)
+        for (u32 i = 0; i < world::kSectionVolume; ++i)
+            ASSERT_EQ(c.biome_at(2, i), (std::array<u16, 4>{kPlains, kDesert, kPlains, kBiomes})[i % 4]) << i;
+        EXPECT_EQ(c.biomes[3].bits, 0);
         EXPECT_EQ(c.biome[3], kPlains);
         const auto boxes = world::boxes_of(c);
         ASSERT_EQ(boxes.size(), 2u);

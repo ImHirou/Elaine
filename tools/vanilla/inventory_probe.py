@@ -68,7 +68,7 @@ MOVEMENT = {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity
 LOGGED = MENU | ENTITY | MOVEMENT | {"sound", "bundle_delimiter", "disconnect"}
 
 # ServerboundPlayerActionPacket.Action
-DROP_ALL, DROP_ONE, SWAP_HANDS = 4, 5, 7
+DROP_ALL, DROP_ONE, SWAP_HANDS = 4, 5, 8
 # ContainerInput
 PICKUP, QUICK_MOVE, SWAP, CLONE, THROW, QUICK_CRAFT, PICKUP_ALL = range(7)
 OUTSIDE = -999

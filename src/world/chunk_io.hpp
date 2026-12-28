@@ -25,7 +25,9 @@
 //       chunk of 24 sections begins at -4 and one of 16 at 0, as the three dimensions of the game do: theirs are written so
 //   per section       u8 bits: 0 (u16 state) | 1..8 (u16 n, n x u16 palette, 512 x bits bytes of
 //                     indices) | 16 (4096 x u16); the same dense layout as in memory
-//                     u16 biome, u8 n: 0, or n x u16 palette + 64 index bytes
+//                     u16 biome, u8 bits: 0, all its blocks have that one | 1..8 (u16 n, n x u16 palette, 512 x bits
+//                     bytes of indices) | 16 (u16 0, 4096 x u16). A chunk of a version before 7 has those of its cells of
+//                     four blocks: u16 biome, u8 n: 0, or n x u16 palette + 64 index bytes (ChunkGenerator::upscale_cells)
 //   per light section sky, then block: u8 0 absent | 1 no array (u8 value) | 2 folded (u8 value)
 //                     | 3 (2048 bytes). What is saved is the layer as it is, empty ones included:
 //                     a chunk comes back with the light it left with

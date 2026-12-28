@@ -193,9 +193,9 @@ bool Game::stop_stepping() {
     return true;
 }
 
-bool Game::stop_sprinting() {
+bool Game::stop_sprinting(cmd::Invocation& by) {
     if (rate_.remaining_sprint_ticks <= 0) return false;
-    finish_tick_sprint();
+    finish_tick_sprint(&by);
     return true;
 }
 
@@ -213,10 +213,11 @@ bool Game::request_game_to_sprint(i32 ticks) {
     return interrupted;
 }
 
-// finishTickSprint: the server says how fast it was - to its log and to the operators - and the
-// game is frozen again if it was. (The game that was asked for the sprint comes here when its ticks
-// are done, and what it says is how fast it was itself; the others stop sprinting when they hear.)
-void Game::finish_tick_sprint() {
+// finishTickSprint: it is said how fast it was - by whoever ended it (`by`), to them and to the operators; of one that came to
+// its end by the server (CommandSourceStack.sendSuccessAsServer), to its log and to the operators - and the game is frozen again
+// if it was. (The game that was asked for the sprint comes here when its ticks are done, and what it says is how fast it was
+// itself; the others stop sprinting when they hear.)
+void Game::finish_tick_sprint(cmd::Invocation* by) {
     const i64 ticks = rate_.scheduled_sprint_ticks - rate_.remaining_sprint_ticks;
     const double ms = std::max(1.0, static_cast<double>(rate_.sprint_time_spent)) / static_cast<double>(base::kNsPerMs);
     const i32 per_second = static_cast<i32>(static_cast<double>(1000 * ticks) / ms);
@@ -224,7 +225,11 @@ void Game::finish_tick_sprint() {
         base::java_format_fixed(ticks == 0 ? static_cast<double>(rate_.ms_per_tick()) : ms / static_cast<double>(ticks), 2);
     rate_.scheduled_sprint_ticks = 0;
     rate_.sprint_time_spent = 0;
-    command_success(console_source(), Text::translatable("commands.tick.sprint.report").arg(per_second).arg(ms_per_tick), true);
+    const Text report = Text::translatable("commands.tick.sprint.report").arg(per_second).arg(ms_per_tick);
+    if (by)
+        by->success(report);
+    else
+        command_success(console_source(), report, true);
     rate_.remaining_sprint_ticks = 0;
     freeze(rate_.previous_frozen);
     pace_changed(Pace::kState);
@@ -244,7 +249,7 @@ bool Game::check_should_sprint_this_tick() {
         --rate_.remaining_sprint_ticks;
         return true;
     }
-    finish_tick_sprint();
+    finish_tick_sprint(nullptr);
     return false;
 }
 

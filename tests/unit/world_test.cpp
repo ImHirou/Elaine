@@ -438,7 +438,7 @@ TEST(ChunkWire, SectionOfEveryWidthDecodesToTheSameBlocks) {
         }
         ASSERT_EQ(c.values.size(), 4096u);
         for (u32 i = 0; i < 4096; ++i) ASSERT_EQ(c.values[i], ref[i]) << palette << " states, index " << i;
-        const Container biomes = read_container(r, 64, 4);
+        const Container biomes = read_container(r, 4096, 9);
         EXPECT_EQ(biomes.bits, 0u);
         EXPECT_EQ(biomes.palette[0], 39u);
         EXPECT_TRUE(r.done());
@@ -468,7 +468,7 @@ TEST(ChunkWire, SectionWrittenThroughSetIsTheSameOnTheWire) {
         r.be16();
         const Container c = read_container(r, 4096, 9);
         for (u32 i = 0; i < 4096; ++i) ASSERT_EQ(c.values[i], ref[i]);
-        read_container(r, 64, 4);
+        read_container(r, 4096, 9);
         EXPECT_TRUE(r.done());
         s.release(a);
     }

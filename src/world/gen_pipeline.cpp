@@ -27,7 +27,8 @@ bool same(const GenChunk& a, const GenChunk& b) {
     for (u32 si = 0; si < a.sections_count; ++si)
         for (u32 i = 0; i < 4096; ++i)
             if (a.sections[si].get(i) != b.sections[si].get(i)) return false;
-    if (!std::equal(a.cells, a.cells + a.sections_count * 64, b.cells)) return false;
+    for (u32 i = 0; i < a.sections_count * 4096u; ++i)
+        if (a.biome_at(i) != b.biome_at(i)) return false;
     for (u32 map = 0; map < heightmap::kCount; ++map)
         if (!std::equal(std::begin(a.height[map]), std::end(a.height[map]), std::begin(b.height[map]))) return false;
     return a.marks == b.marks && a.block_ticks.size() == b.block_ticks.size() && a.fluid_ticks.size() == b.fluid_ticks.size() &&
