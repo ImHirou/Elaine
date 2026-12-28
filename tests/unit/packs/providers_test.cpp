@@ -450,7 +450,7 @@ TEST_F(Provided, ATransformerOfAPack) {
     for (u32 i = 0; i < 8; ++i) EXPECT_NE(why("x:w" + std::to_string(i)), "") << i;
     EXPECT_EQ(wrong.size(), 9u);
     const BlockTransform& plain = transform_of("x:plain");
-    EXPECT_EQ(plain.sound.number, u32{proto::gen::sound::kIntentionallyEmpty});
+    EXPECT_TRUE(plain.sound.number == Numbers::kNone && plain.sound.name.empty());  // ("sound" is optional: nothing is heard)
     EXPECT_TRUE(plain.consume && plain.from_neighbors && !plain.copper_chest && !plain.at_face && plain.loot.empty());
     EXPECT_EQ(plain.item_damage, 0);
     Around place;
