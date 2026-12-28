@@ -1084,6 +1084,18 @@ class Game {
     void read_entities(world::Chunk& c, std::span<const u8> bytes);
     void drop_block_entities(world::Chunk& c);
     void free_block_entity(u32 kind, u32 data);
+    // LevelChunk.getBlockEntity(pos, EntityCreationType.IMMEDIATE), which is how vanilla asks for nearly every one: where a block
+    // that has one stands without - in the layers of a flat world, which are laid by the thousand and have none, and in a chunk
+    // that came without it - one is made as its block makes it. (`world_.block_entity` answers what is there.)
+    // **What it makes may move every Chest, Furnace, Gadget and BlockEntityRef there is**: it is asked ahead of any reference to
+    // one, or where a block may be set as well.
+    const world::BlockEntityRef* block_entity_at(proto::BlockPos pos) {
+        const world::BlockEntityRef* const there = world_.block_entity(pos.x, pos.y, pos.z);
+        return LIKELY(there != nullptr) || !make_missing(pos) ? there : world_.block_entity(pos.x, pos.y, pos.z);
+    }
+    bool make_missing(proto::BlockPos pos);
+    // EntityBlock.newBlockEntity, of a block that stands and has none. False: this server has no class for it.
+    bool new_block_entity(proto::BlockPos pos, const world::BlockInfo& info);
     u32 new_chest(proto::BlockPos pos);
     u32 new_furnace(proto::BlockPos pos, item::Cooker type);
     // AbstractFurnaceBlockEntity's recipeType, by the type of the block entity.

@@ -512,6 +512,46 @@ def worlds_what_a_world_is_made_of_is_settled_as_it_is_made():
 
 
 @test()
+def worlds_a_layer_of_chests_is_one_of_chests():
+    """The layers of a flat world are laid without a block entity, and each is there as soon as somebody asks for it (Level.getBlockEntity:
+    EntityCreationType.IMMEDIATE): a chest of a layer opens, a line finds it, a hopper gives into a barrel nobody has looked into, a dispenser that a signal
+    comes to clicks. What is put into one is there at the next start."""
+    settings = {"biome": "minecraft:plains", "structure_overrides": [], "layers": [
+        {"height": 1, "block": block} for block in ("bedrock", "barrel", "dispenser", "chest")]}
+    chest = (3, -61, 3)
+    with _PacksWorld() as w:
+        a, _ = _worlds_join(w, generator_settings=json.dumps(settings))
+        run_command(a, "tick freeze")
+        click(a, chest, 1, seq=1)
+        collect(a)
+        assert a.window and a.window["type"] == "kGeneric9x3" and a.window["slots"][:27] == [None] * 27, a.window
+        close_window(a)
+        settle(a)
+        assert "stone" in str(said_one(a, "item replace block 3 -61 3 container.4 with stone 5"))
+        # One that nobody has asked for yet: by a line of each kind.
+        assert "chest" in str(said_one(a, "data get block 5 -61 5 id"))
+        assert said_one(a, "execute if block 6 -61 6 chest{Items:[]} run list")["translate"] == "commands.list.players"
+        assert "dirt" in str(said_one(a, "item replace block 7 -61 7 container.0 with dirt"))
+        assert said_one(a, "data get block 8 -64 8") == failure(tr("commands.data.block.invalid"))
+        # A hopper over a barrel of the ground, in the place of a dispenser.
+        run_command(a, 'setblock 9 -62 9 hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:gravel",count:1}]}')
+        step_game(a, 2)
+        assert "minecraft:gravel" in tag_of(a, (9, -63, 9), "Items[0].id")
+        # A dispenser of the ground with nothing in it fails, and is heard to.
+        events = len(a.level_events)
+        run_command(a, "setblock 11 -61 11 redstone_block")
+        step_game(a, 5)
+        assert (1001, (11, -62, 11)) in [(e[0], e[1]) for e in a.level_events[events:]], a.level_events[events:]
+        a.close()
+        w.stop()
+        a, _ = _worlds_join(w)
+        click(a, chest, 1, seq=1)
+        collect(a)
+        assert a.window and a.window["slots"][:27] == [None] * 4 + [plain("kStone", 5)] + [None] * 22, a.window
+        a.close()
+
+
+@test()
 def worlds_a_vanilla_world_of_a_preset_is_taken_over():
     """An import takes the dimensions that a world was made with (world_gen_settings.dat, WorldDimensions.CODEC): x:moon is in no pack, only there; the nether is
     of layers; and an end is not named, so there is none. What lies in their regions is there, and beyond it each goes on as it was made; so too at the next

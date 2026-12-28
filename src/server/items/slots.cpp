@@ -221,8 +221,9 @@ std::span<ItemStack> Game::Slots::OfBlock::stacks(u32& kind, u32& entry) {
     return {g.chests_[entry].items, container_size(kind)};
 }
 
-Game::Slots::OfBlock::Is Game::Slots::OfBlock::look() {
+Game::Slots::OfBlock::Is Game::Slots::OfBlock::look(bool make) {
     u32 kind = 0, entry = 0;
+    if (make) g.block_entity_at(pos);
     if (stacks(kind, entry).empty()) return kNone;
     if (kind != block_kind::kFurnace && g.has_loot_table(entry) && !g.unpack_loot(entry)) return kPending;
     return kContainer;

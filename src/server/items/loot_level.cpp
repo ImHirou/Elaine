@@ -205,7 +205,7 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
     }
     std::unique_ptr<SlotHolder> block_slots(BlockPos p) override {
         auto slots = std::make_unique<Slots::OfBlock>(g, p);
-        if (slots->look() != Slots::OfBlock::kContainer) return nullptr;
+        if (slots->look(false) != Slots::OfBlock::kContainer) return nullptr;
         return slots;
     }
 

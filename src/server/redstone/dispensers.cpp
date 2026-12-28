@@ -134,7 +134,7 @@ u32 Game::shoot_stack(const double at[3], const double towards[3], ItemStack sta
 
 // DispenserBlock / DropperBlock.dispenseFrom
 void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) {
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    const world::BlockEntityRef* ref = block_entity_at(pos);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 id = ref->data;
     if (has_loot_table(id) && !unpack_loot(id)) return;
@@ -464,7 +464,7 @@ void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stac
 
 // CrafterBlock.dispenseFrom (its tick)
 void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos pos) {
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    const world::BlockEntityRef* ref = block_entity_at(pos);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 id = ref->data;
     if (has_loot_table(id) && !unpack_loot(id)) return;

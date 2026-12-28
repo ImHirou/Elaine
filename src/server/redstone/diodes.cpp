@@ -237,7 +237,7 @@ void Game::comparator_check_tick_on_neighbor(BlockState state, const BlockInfo& 
 void Game::comparator_refresh_output(BlockState state, const BlockInfo& info, BlockPos pos) {
     const i32 output = comparator_calculate_output(state, info, pos);
     i32 old = 0;
-    if (const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z); ref && !(ref->data & kOpaqueBlockEntity)) {
+    if (const world::BlockEntityRef* ref = block_entity_at(pos); ref && !(ref->data & kOpaqueBlockEntity)) {
         old = gadgets_[ref->data].value;
         gadgets_[ref->data].value = output;
         ++signal_serial_;  // (dust before it reads what it gives now: wire_memo_)

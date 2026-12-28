@@ -166,7 +166,7 @@ void Game::tick_brushable(BlockState state, BlockPos pos) {
 // BrushableBlockEntity.brush: one stroke, from the side `direction` - no oftener than every ten ticks. The third
 // and the sixth show (`dusted`); the tenth brings the stack out, and the block is what it turns into. True then.
 bool Game::brush_block(u32 pi, BlockPos pos, u32 direction, const ItemStack& brush) {
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    const world::BlockEntityRef* ref = block_entity_at(pos);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
     const u32 gadget = ref->data;
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
