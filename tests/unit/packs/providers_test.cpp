@@ -206,16 +206,17 @@ TEST(PackProviders, TheJarsTransformersMakeWhatTheRowsMake) {
     Once made;
     read_transformers(twice.reading(), made);
     ASSERT_NE(made.start.transformers, nullptr);
-    ASSERT_EQ(made.start.transformers->all.size(), 6u);
+    constexpr u32 kJars = reg::block_transformer::kCount;  // axe, hoe, honeycomb, shovel; and the pack's, which are the same
+    ASSERT_EQ(made.start.transformers->all.size(), 2 * kJars);
     usize changed = 0;
     Random random(1, 2);
     const Draws draws = draws_of(random);
-    for (u32 t = 0; t < 6; ++t) {
+    for (u32 t = 0; t < 2 * kJars; ++t) {
         ASSERT_NE(made.start.transformers->all[t], nullptr);
         for (u32 state = 0; state < proto::gen::state::kCount; ++state) {
             const BlockState old = static_cast<BlockState>(state);
             // (The second time around some are enough.)
-            if ((state & (t < 3 ? 3 : 31)) && old != world::block_info_of(old).default_state) continue;
+            if ((state & (t < kJars ? 3 : 31)) && old != world::block_info_of(old).default_state) continue;
             for (const bool air : {true, false})
                 for (const u32 face : {u32{world::kDown}, u32{world::kUp}}) {
                     Around place;
@@ -230,7 +231,7 @@ TEST(PackProviders, TheJarsTransformersMakeWhatTheRowsMake) {
                         break;
                     }
                     world::BlockTransform row;
-                    if (!world::block_transform(t % 3 + 1, world::block_of(old), face, air, row)) {
+                    if (!world::block_transform(t % kJars + 1, world::block_of(old), face, air, row)) {
                         ASSERT_EQ(by, nullptr) << state;
                         continue;
                     }
@@ -244,7 +245,7 @@ TEST(PackProviders, TheJarsTransformersMakeWhatTheRowsMake) {
                     ASSERT_EQ(by->copper_chest, row.copper_chest);
                     ASSERT_EQ(by->item_damage, static_cast<i32>(row.item_damage));
                     ASSERT_EQ(by->at_face, row.drop_at_face);
-                    ASSERT_TRUE(by->consume);
+                    ASSERT_EQ(by->consume, row.consumes);
                     ASSERT_EQ(by->loot, row.loot ? "minecraft:till/rooted_dirt" : "");
                     ++changed;
                 }

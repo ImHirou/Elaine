@@ -102,6 +102,8 @@ class EffectReader {
         : r_(r), may_(r.files.may()), sounds_(sounds_of(out)), functions_(functions), why_(why) {}
 
     bool component(Record& all, Record::Both at, Does which, EnchantmentDoes& out);
+    // The list `said` of `all`, a ConditionalEffect each, as the component `which`.
+    void effects(Record& all, std::string_view said, Does which, EnchantmentDoes& out);
 
   private:
     static constexpr u32 kDeepest = 64;
@@ -392,6 +394,23 @@ void EffectReader::effect(Record& in, bool of_place, EntityEffect& out) {
     }
 }
 
+void EffectReader::effects(Record& all, std::string_view said, Does which, EnchantmentDoes& out) {
+    const Component is = component_of(which);
+    auto& list = out.effects.emplace_back(which, std::vector<ConditionalEffect>{}).second;
+    std::map<std::vector<u8>, u16> written;  // what each says, and which was the first to say so
+    all.each(said, [&](Record& one) {
+        const u16 number = static_cast<u16>(list.size());  // (there are kMostParts at the most)
+        ConditionalEffect& e = list.emplace_back();
+        if (is.shape == Shape::kAfterHit)
+            e.enchanted = static_cast<Target>(one.one_of("enchanted", kTargets)),
+            e.affected = static_cast<Target>(one.one_of("affected", kTargets));
+        conditional(one, is.context, e.needs, [&](Record& its) { effect(its, is.shape == Shape::kPlaces, e.effect); });
+        const std::span<const u8> payload = one.tag("effect") ? one.tag("effect").bytes() : std::span<const u8>{};
+        e.same_as =
+            is.shape == Shape::kPlaces ? written.try_emplace({payload.begin(), payload.end()}, number).first->second : number;
+    });
+}
+
 bool EffectReader::component(Record& all, Record::Both at, Does which, EnchantmentDoes& out) {
     const Component is = component_of(which);
     // A list is a field of the record of all components: read as one of a record of its own.
@@ -426,23 +445,7 @@ bool EffectReader::component(Record& all, Record::Both at, Does which, Enchantme
         }
         case Shape::kEffects:
         case Shape::kPlaces:
-        case Shape::kAfterHit: {
-            auto& list = out.effects.emplace_back(which, std::vector<ConditionalEffect>{}).second;
-            std::map<std::vector<u8>, u16> written;  // what each says, and which was the first to say so
-            all.each(said, [&](Record& one) {
-                const u16 number = static_cast<u16>(list.size());  // (there are kMostParts at the most)
-                ConditionalEffect& e = list.emplace_back();
-                if (is.shape == Shape::kAfterHit)
-                    e.enchanted = static_cast<Target>(one.one_of("enchanted", kTargets)),
-                    e.affected = static_cast<Target>(one.one_of("affected", kTargets));
-                conditional(one, is.context, e.needs, [&](Record& its) { effect(its, is.shape == Shape::kPlaces, e.effect); });
-                const std::span<const u8> payload = one.tag("effect") ? one.tag("effect").bytes() : std::span<const u8>{};
-                e.same_as = is.shape == Shape::kPlaces
-                                ? written.try_emplace({payload.begin(), payload.end()}, number).first->second
-                                : number;
-            });
-            break;
-        }
+        case Shape::kAfterHit: effects(all, said, which, out); break;
         case Shape::kAttributes:
             all.each(said, [&](Record& one) {
                 GivenAttribute& g = out.attributes.emplace_back();
@@ -496,6 +499,17 @@ std::shared_ptr<const EnchantmentDoes> read_enchantment_effects(const Reading& r
         }
     });
     return its.good() ? made : nullptr;
+}
+
+std::shared_ptr<const EnchantmentDoes> read_location_effects(const Reading& r, Record& its, bool own, Once& out,
+                                                             std::vector<std::string>& functions, std::string& why) {
+    constexpr std::string_view kField = "location_based_effects";
+    if (!its.has(kField)) return nullptr;
+    auto made = std::make_shared<EnchantmentDoes>();
+    made->of_the_jar = own, made->has = does_bit(combat::kDoesLocationChanged);
+    if (!r.files.may().keep(sizeof *made)) its.no("there is more of it than is kept");
+    EffectReader(r, out, functions, why).effects(its, kField, combat::kDoesLocationChanged, *made);
+    return its.good() && !made->effects.front().second.empty() ? made : nullptr;
 }
 
 }  // namespace server::packs

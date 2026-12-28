@@ -161,7 +161,7 @@ bool Game::transform_by_rows(u32 transformer, BlockState old, BlockPos pos, u32 
     // CopyPropertiesProvider: the new block withPropertiesOf the old state - or the state a rule names as it is (the hoe's
     // farmland).
     out.into = static_cast<BlockState>(its.exact ? its.into : its.into + (old - world::block_info_of(old).first_state));
-    out.sound = item::Sound::of(its.sound), out.level_event = its.level_event, out.loot = its.loot;
+    out.sound = item::Sound::of_row(static_cast<u16>(its.sound)), out.level_event = its.level_event, out.loot = its.loot;
     out.from_neighbors = its.from_neighbors, out.copper_chest = its.copper_chest, out.drop_at_face = its.drop_at_face;
     out.consume = its.consumes, out.item_damage = static_cast<i32>(its.item_damage);
     return true;
