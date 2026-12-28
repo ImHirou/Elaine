@@ -369,9 +369,10 @@ Verdict t_component_set(Reader& in, Out& out) {
     return Verdict::kOk;
 }
 
-// TooltipDisplay.STREAM_CODEC: hide_tooltip, then what it hides.
+// TooltipDisplay.STREAM_CODEC: split_lines, hide_tooltip, then what it hides.
 Verdict t_tooltip_display(Reader& in, Out& out) {
-    out.u8v(in.u8v() != 0);
+    t_bool(in, out);
+    t_bool(in, out);
     return t_component_set(in, out);
 }
 
@@ -612,16 +613,6 @@ Verdict t_consume_effects(Reader& in, Out& out) {
     });
 }
 
-// Consumable.STREAM_CODEC: the seconds it takes (P NON_NEGATIVE_FLOAT), how it is held, what it sounds like, whether it
-// crumbles, and what it gives.
-Verdict t_consumable(Reader& in, Out& out) {
-    if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
-    t_enum(in, out, kUseAnimations);
-    if (const Verdict v = t_sound_event(in, out); v != Verdict::kOk) return v;
-    t_bool(in, out);
-    return t_consume_effects(in, out);
-}
-
 // FoodProperties.DIRECT_STREAM_CODEC: nutrition (P NON_NEGATIVE_INT), saturation (P FLOAT: any), whether it can always be eaten.
 Verdict t_food(Reader& in, Out& out) {
     if (const Verdict v = t_int_range(in, out, 0, INT32_MAX); v != Verdict::kOk) return v;
@@ -647,18 +638,33 @@ Verdict t_optional(Reader& in, Out& out, Value&& value) {
     return v;
 }
 
-// Equippable.STREAM_CODEC: the slot by its id (EquipmentSlot.BY_ID: ZERO), the sound of putting it on, how it looks (a
+// Optional<Holder<SoundEvent>>: SoundEvent.STREAM_CODEC.apply(ByteBufCodecs::optional)
+Verdict t_optional_sound(Reader& in, Out& out) {
+    return t_optional(in, out, [&] { return t_sound_event(in, out); });
+}
+
+// Consumable.STREAM_CODEC: the seconds it takes (P NON_NEGATIVE_FLOAT), how it is held, perhaps what it sounds like, whether it
+// crumbles, and what it gives.
+Verdict t_consumable(Reader& in, Out& out) {
+    if (const Verdict v = t_float_range(in, out, 0.0f, FLT_MAX); v != Verdict::kOk) return v;
+    t_enum(in, out, kUseAnimations);
+    if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
+    t_bool(in, out);
+    return t_consume_effects(in, out);
+}
+
+// Equippable.STREAM_CODEC: the slot by its id (EquipmentSlot.BY_ID: ZERO), perhaps the sound of putting it on, how it looks (a
 // ResourceKey) and what is before its wearer's eyes, whom it is made for; dispensable, swappable, damageOnHurt, equipOnInteract,
-// canBeSheared; the sound of shearing it off.
+// canBeSheared; perhaps the sound of shearing it off.
 Verdict t_equippable(Reader& in, Out& out) {
     t_enum(in, out, proto::gen::equipment_slot::kCount);
-    if (const Verdict v = t_sound_event(in, out); v != Verdict::kOk) return v;
+    if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
     for (u32 i = 0; i < 2; ++i)
         if (const Verdict v = t_optional(in, out, [&] { return t_identifier(in, out); }); v != Verdict::kOk) return v;
     const auto wearers = [&] { return t_holder_set(in, out, "minecraft:entity_type", Kind::kEntityType, entity_type::kCount); };
     if (const Verdict v = t_optional(in, out, wearers); v != Verdict::kOk) return v;
     for (u32 i = 0; i < 5; ++i) t_bool(in, out);
-    return t_sound_event(in, out);
+    return t_optional_sound(in, out);
 }
 
 // Weapon.STREAM_CODEC: what a hit wears it by (P NON_NEGATIVE_INT), and for how many seconds one puts a shield down (P
@@ -682,7 +688,7 @@ Verdict t_piercing_weapon(Reader& in, Out& out) {
     t_bool(in, out);
     t_bool(in, out);
     for (u32 i = 0; i < 2; ++i)
-        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
     return Verdict::kOk;
 }
 
@@ -702,7 +708,7 @@ Verdict t_kinetic_weapon(Reader& in, Out& out) {
     t_int(in, out);
     t_int(in, out);
     for (u32 i = 0; i < 2; ++i)
-        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
     return Verdict::kOk;
 }
 
@@ -730,7 +736,7 @@ Verdict t_blocks_attacks(Reader& in, Out& out) {
     t_int(in, out);
     if (const Verdict v = t_optional(in, out, damages); v != Verdict::kOk) return v;
     for (u32 i = 0; i < 2; ++i)
-        if (const Verdict v = t_optional(in, out, [&] { return t_sound_event(in, out); }); v != Verdict::kOk) return v;
+        if (const Verdict v = t_optional_sound(in, out); v != Verdict::kOk) return v;
     return Verdict::kOk;
 }
 
@@ -1328,7 +1334,7 @@ Verdict t_tooltip_display_26_3(Reader& in, Out& out) {
 }
 
 // The components this server can vouch for, each by the codecs DataComponents registers for it
-// (26.3): `P` the persistent Codec (value ranges), `N` the network StreamCodec (layout).
+// (26.4): `P` the persistent Codec (value ranges), `N` the network StreamCodec (layout).
 // What has only a Codec travels as the tag that makes (custom_data, map_decorations, lock, recipes, ...). What has no case here
 // is kUnsupported until it has one.
 Verdict transcode(u32 type, Reader& in, Out& out) {
@@ -1474,6 +1480,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kMapDecorations:
         case component::kDebugStickState:
         case component::kRecipes:
+        case component::kDispenseBehavior:                                  // P DispenseBehavior.CODEC
         case component::kContainerLoot: return t_codec_tag(type, in, out);  // P only
         default: return Verdict::kUnsupported;
     }
