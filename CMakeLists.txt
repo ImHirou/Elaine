@@ -456,6 +456,7 @@ add_library(core STATIC
   src/server/login/session_auth.cpp
   src/server/login/services_keys.cpp
   src/world/block.cpp
+  src/world/older.cpp
   src/world/section.cpp
   src/world/light.cpp
   src/world/light_alone.cpp
@@ -715,6 +716,7 @@ if(MC_TESTS)
       tests/unit/dims_test.cpp
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
+      tests/unit/older_test.cpp
       tests/unit/store_test.cpp
       tests/unit/poi_test.cpp
       tests/unit/player_data_test.cpp
