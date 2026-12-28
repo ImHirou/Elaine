@@ -861,6 +861,7 @@ class Game {
     bool newcomer_waits(Traveller& t);
     void admit(Traveller& t);
     void prepare_tracker();
+    void tell_shown();
     void wait_to_respawn(u32 pi);
     void run_waiting_respawns();
     void turn_away(const Traveller& t, std::string_view key);  // (as kick()'s; none: without a word)

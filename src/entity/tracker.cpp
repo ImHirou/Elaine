@@ -199,6 +199,7 @@ u32 Tracker::spawn(u32 type, bool player, Uuid uuid, double x, double y, double 
     t.to_next = info.update_interval ? 0 : kNever;  // tickCount 0 is a multiple of every interval
     DCHECK(equip_[e] == kNone && owing_[e] == kNone);
     by_[e] = acting_;
+    if (!player) fresh_.push_back(s_.handle(e));
     if (player) {
         purses_.open(s_.slot[e]);
         std::fill_n(row(e), words_, 0);
@@ -1761,9 +1762,10 @@ HOT void Tracker::fan_out(const u64* bits, u32 n, base::ByteBuf& out) {
 
 // ---------------------------------------------------------------------------- tick
 
-void Tracker::tick(base::ByteBuf* const* outs) {
+void Tracker::look(base::ByteBuf* const* outs) {
     const u32 n = s_.size(), np = s_.players();
     stats_ = {};
+    fresh_.clear();  // (each of them is marked as moved)
 
     // A. Which pairs have to be looked at: ChunkMap.tick re-evaluates an entity when its section
     // changed, ChunkMap.move when a player sent a movement packet; both are in kMoved or found here.
@@ -1787,6 +1789,28 @@ void Tracker::tick(base::ByteBuf* const* outs) {
         for (const u32 e : changed_) s_.flags[e] &= static_cast<u16>(~flag::kMoved);
         drop_bundles();
     }
+}
+
+void Tracker::show_new(base::ByteBuf* const* outs) {
+    if (LIKELY(fresh_.empty())) return;
+    const u32 np = s_.players();
+    find_hiding();
+    for (const Handle h : fresh_) {
+        const u32 e = s_.resolve(h);
+        if (e == kNone) continue;  // (it came and went)
+        if (const u64 sec = section_of(s_.x[e], s_.y[e], s_.z[e]); sec != section_[e])
+            regrid(e, section_[e], sec), section_[e] = sec;
+        for (u32 w = 0; w < np; ++w)
+            if (!sees(w, e) && in_range(w, e)) pair(w, e, *outs[w]);
+        s_.flags[e] &= static_cast<u16>(~flag::kMoved);
+    }
+    fresh_.clear();
+    drop_bundles();
+}
+
+void Tracker::tell(base::ByteBuf* const* outs) {
+    show_new(outs);
+    const u32 n = s_.size(), np = s_.players();
 
     // B. Every entity says what changed, once.
     arena_.clear();
