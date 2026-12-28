@@ -168,7 +168,7 @@ MobSpawns mob_spawns(const Reading& r, Record& in, const LeftOut& left_out) {  /
     MobSpawns out;
     for (const auto& [name, at] : in.members("spawns_by_category")) {
         const auto category = static_cast<usize>(std::ranges::find(kCategories, name) - std::begin(kCategories));
-        if (category == std::size(kCategories)) return in.no("Unknown element name:" + std::string(name)), out;
+        if (category == std::size(kCategories)) return in.no("Unknown element name: " + std::string(name)), out;
         std::string why;
         if (!read_spawners(r, at, why, out.of[category], left_out)) return in.no(std::move(why)), out;
         out.named[category] = true;

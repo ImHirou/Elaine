@@ -218,7 +218,7 @@ u32 Record::one_of(std::string_view key, std::span<const std::string_view> names
     const std::string its = text(key);
     for (u32 i = 0; good_ && i < names.size(); ++i)
         if (names[i] == its) return i;
-    no("Unknown element name:" + its + " (" + std::string(key) + ")");
+    no("Unknown element name: " + its + " (" + std::string(key) + ")");
     return 0;
 }
 u32 Record::one_of_or(std::string_view key, std::span<const std::string_view> names, u32 otherwise) {
