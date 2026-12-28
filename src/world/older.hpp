@@ -68,7 +68,8 @@ class Numbers {
     bool same(Kind kind) const { return own_[static_cast<u32>(kind)].number.empty(); }  // each is what it was
     u32 state(u32 number) const { return states_.now(number); }
     u32 state_count() const { return states_.count; }
-    // ...of a registry that packs add to, whose numbers in a file are the world's: this and reg::from_file in one.
+    // ...of a registry that packs add to, whose numbers in a file are the world's: this and reg::from_file in one. (Of those that
+    // no file has a number of - features, noises: what has no names here - nothing is known, and every number is none.)
     u32 now(const proto::reg::Registry& r, u32 number) const {
         const Table& t = data_[&r - proto::reg::registries];
         if (UNLIKELY(number >= t.count)) {  // (what packs brought stood behind the jar's, of which there may be more now)
