@@ -4,6 +4,8 @@
 // of its cells, a weighted sum of the samples before and behind a place. Along x first, then z, then y.
 #pragma once
 
+#include <string_view>
+
 #include "phys/mth.hpp"
 #include "worldgen/mth.hpp"
 
