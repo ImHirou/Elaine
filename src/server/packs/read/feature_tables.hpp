@@ -63,7 +63,8 @@ namespace server::packs {
     X(root_systems, kRootSystems)               \
     X(speleothems, kSpeleothems)                \
     X(speleothem_clusters, kSpeleothemClusters) \
-    X(large_dripstones, kLargeDripstones)       \
+    X(large_speleothems, kLargeSpeleothems)     \
+    X(crevasses, kCrevasses)                    \
     X(geodes, kGeodes)                          \
     X(multifaces, kMultifaces)                  \
     X(sculk_patches, kSculkPatches)             \
