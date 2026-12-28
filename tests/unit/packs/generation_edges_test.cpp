@@ -512,7 +512,6 @@ TEST_F(GenerationEdges, AWorldMayBeAsHighAsAny) {
     const auto terrain = std::make_unique<Terrain>();
     const auto grid = std::make_unique<BiomeGrid>();
     const auto mask = std::make_unique<CarvingMask>();
-    std::vector<u16> own(kSections * 64);
     for (const i32 cx : {3, -700}) {
         const std::unique_ptr<world::GenChunk> room(world::GenChunk::make(kSections));
         world::GenChunk& made = *room;
@@ -520,19 +519,23 @@ TEST_F(GenerationEdges, AWorldMayBeAsHighAsAny) {
         ASSERT_EQ(made.sections_count, kSections);
         sampler.reset(), climate.reset(), uncached.reset();
         terrain->begin(as_vanilla, cx, 5);
-        fill_biome_grid(climate, as_vanilla.generation(), cx, 5, kLowest, kSections, *grid, own.data());
+        fill_biome_grid(climate, as_vanilla.generation(), cx, 5, kLowest, kSections, *grid, nullptr);
         NoiseChunk chunk(as_vanilla, sampler, cx, 5);
         mark_carved(as_vanilla, uncached, cx, 5, *mask);
         build_terrain(as_vanilla, chunk, *grid, mask.get(), *terrain);
+        const ZoomedBiomes biome_of(*grid, as_vanilla.zoom_seed());
         u32 stone = 0, filled = 0;
         for (u32 si = 0; si < kSections; ++si) {
-            u32 differ = 0;
+            u32 differ = 0, other_biome = 0;
             for (u32 i = 0; i < 4096; ++i) {
                 const u16 block = terrain->blocks[si * 4096 + i];
                 differ += made.sections[si].get(i) != block, stone += block == terrain->blocks[0], filled += block != world::kAir;
+                other_biome += made.biome_at(si * 4096 + i) != biome_of.at(cx * 16 + static_cast<i32>(i & 15),
+                                                                           kLowest + static_cast<i32>(si * 16 + (i >> 8)),
+                                                                           5 * 16 + static_cast<i32>(i >> 4 & 15));
             }
             ASSERT_EQ(differ, 0u) << "section " << si << " of chunk " << cx;
-            for (u32 i = 0; i < 64; ++i) ASSERT_EQ(made.cells[si * 64 + i], own[si * 64 + i]) << si;
+            ASSERT_EQ(other_biome, 0u) << "section " << si << " of chunk " << cx;
         }
         EXPECT_GT(stone, 50'000u);  // (as the lowest of all, and what lies on that)
         EXPECT_GT(filled, stone);

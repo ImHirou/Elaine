@@ -11,10 +11,6 @@
 // A coral lives while water touches it: in its own block, or in one of the six around it. One that hears of a
 // change (updateShape), or is placed, and finds none asks for a tick three to five seconds on, and is its dead
 // block then - dry - if there is still none. The dead ask nothing.
-//
-// What is NOT here: the biome a block stands in is the one of its cell of four blocks (Game::biome_at), where
-// vanilla's BiomeManager moves the cells' edges about by the seed - bone meal at the very edge of a warm ocean
-// may grow seagrass where vanilla grew coral.
 #include "base/among.hpp"
 #include "proto/tags.hpp"
 #include "server/game.hpp"

@@ -38,8 +38,8 @@ void Game::look_at_new_chunk(const world::Chunk& c) {
     const u16* const its_biomes = c.biome_row();
     for (u32 si = 0; si < c.sections_count; ++si) {
         const auto biome = [&](u16 id) { cold = cold || worldgen::may_freeze(id, world_.max_y(), sea_level_); };
-        if (const world::BiomeSection* mixed = c.biomes ? &c.biomes[si] : nullptr; mixed && mixed->count != 0)
-            for (u32 i = 0; i < mixed->count && !cold; ++i) biome(mixed->palette[i]);
+        if (const world::BiomeSection* mixed = c.biomes ? &c.biomes[si] : nullptr; UNLIKELY(mixed && mixed->bits != 0))
+            mixed->each(biome);
         else if (!cold)
             biome(its_biomes[si]);
         const auto block = [&](BlockState s) {

@@ -522,7 +522,7 @@ TEST(Packets, GameTestHighlightPosLayout) {
     EXPECT_EQ(r.be64(), 0x3FFFFFFull << 38 | 3ull << 12 | 2);
     EXPECT_EQ(r.be64(), 4ull << 38 | 6ull << 12 | 0xFFB);
     EXPECT_TRUE(r.done());
-    EXPECT_EQ(cb::GameTestHighlightPos::kId, 0x29u);
+    EXPECT_EQ(cb::GameTestHighlightPos::kId, 0x2Au);
 }
 
 // ServerboundChangeGameModePacket: GameType.STREAM_CODEC, a VarInt.
@@ -2367,8 +2367,7 @@ TEST(ClientSays, ABrandIsSaidOnceAndAModsPropertyToo) {
     begin("minecraft:mod_list"), b.push_back(1), text("X:rug"), b.push_back(0);
     EXPECT_EQ(take(who), Took::kUnreadable);
     begin("minecraft:mod_list"), b.push_back(1), text("x:hat"), b.push_back(33);
-    for (char c = 'a'; c < 'a' + 33; ++c)
-        text(std::string("x:p") + (c <= 'z' ? std::string(1, c) : "_" + std::string(1, static_cast<char>(c - 26)))), text("");
+    for (u32 i = 0; i < 33; ++i) text("x:p" + std::to_string(i)), text("");
     EXPECT_EQ(take(who), Took::kUnreadable);
     begin("minecraft:mod_list"), b.insert(b.end(), {0x81, 0x40});
     EXPECT_EQ(take(who), Took::kUnreadable);

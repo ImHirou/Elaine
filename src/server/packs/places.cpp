@@ -14,14 +14,6 @@ namespace server {
 
 using proto::BlockPos;
 
-namespace {
-
-// One whose value is that of a block's own biome, and not that of the cell of four it is in (isFullResolutionBiomes) - of all
-// there are the one that no question here is about.
-constexpr u32 kFullResolution = of_place::kGameplayNaturalMobSpawns;
-
-}  // namespace
-
 packs::Surroundings& Game::surroundings() {
     if (!surroundings_) {
         if (!environment_) environment_ = packs::environment_of_the_jar();
@@ -46,12 +38,12 @@ void Game::attributes_changed() {
 }
 
 i32 Game::says(u32 attribute, BlockPos pos) const {
-    DCHECK(places_ && attribute != kFullResolution);
-    return places_->whole(attribute, places_->by_biome(attribute) ? noise_biome_at(pos.x, pos.y, pos.z) : ~0u);
+    DCHECK(places_);
+    return places_->whole(attribute, places_->by_biome(attribute) ? biome_at(pos.x, pos.y, pos.z) : ~0u);
 }
 float Game::says_number(u32 attribute, BlockPos pos) const {
     DCHECK(places_);
-    return places_->number(attribute, places_->by_biome(attribute) ? noise_biome_at(pos.x, pos.y, pos.z) : ~0u);
+    return places_->number(attribute, places_->by_biome(attribute) ? biome_at(pos.x, pos.y, pos.z) : ~0u);
 }
 
 bool Game::water_evaporates(BlockPos pos) const {
@@ -78,7 +70,7 @@ bool Game::burns_for_ever(world::BlockState state) const {
 // Entity.isInClouds: "level.environmentAttributes().getValue(CLOUD_COLOR, position()).w() != 0", and where they begin.
 bool Game::clouds_at(BlockPos pos, float& bottom) const {
     const u32 biome = places_->by_biome(of_place::kVisualCloudColor) || places_->by_biome(of_place::kVisualCloudHeight)
-                          ? noise_biome_at(pos.x, pos.y, pos.z)
+                          ? biome_at(pos.x, pos.y, pos.z)
                           : ~0u;
     if (places_->value(of_place::kVisualCloudColor, biome).colour[3] == 0.0f) return false;
     bottom = places_->number(of_place::kVisualCloudHeight, biome);
@@ -97,7 +89,7 @@ u32 Game::bed_rule(const world::BlockInfo& info, BlockPos pos) const {
 text::Text Game::bed_message(const world::BlockInfo& info, BlockPos pos) const {
     if (UNLIKELY(places_ != nullptr)) {
         const u32 of = info.alt[0] & proto::gen::bed_rule::kStraw ? of_place::kGameplayStrawBedRule : of_place::kGameplayBedRule;
-        const packs::AttributeValue rule = places_->value(of, places_->by_biome(of) ? noise_biome_at(pos.x, pos.y, pos.z) : ~0u);
+        const packs::AttributeValue rule = places_->value(of, places_->by_biome(of) ? biome_at(pos.x, pos.y, pos.z) : ~0u);
         if (rule.thing) return text::Text::encoded(rule.thing->said);
     }
     return text::Text::translatable("block.minecraft.bed.no_sleep");

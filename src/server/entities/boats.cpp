@@ -119,23 +119,25 @@ void Game::tick_boat(u32 slot, u32 row) {
 
     if (LIKELY(!rowed)) {
         ents_.set_paddles(row, false, false);  // "if (!(getFirstPassenger() instanceof Player)) setPaddleState(false, false)"
-        // One that itself sits on something falls no distance ("if (isPassenger()) return", checkFallDamage) and takes no step
-        // ("!isPassenger()", Entity.move).
+        // One that itself sits on something takes no step ("!isPassenger()", Entity.move).
         phys::Body& body = movers_[slot].body;
-        const double fell = body.fall_distance;
         const float way = body.move_dist, next = body.next_step;
         phys::boat_move(w, m, body, boat->way);
-        if (UNLIKELY(ents_.mounted(row)) && is_passenger(row))
-            body.fall_distance = fell, body.move_dist = way, body.next_step = next, body.heard = 0;
+        if (UNLIKELY(ents_.mounted(row)) && is_passenger(row)) body.move_dist = way, body.next_step = next, body.heard = 0;
     } else {
         m.vel[0] = m.vel[1] = m.vel[2] = 0.0;  // "setDeltaMovement(Vec3.ZERO)"
     }
 
-    // "applyEffectsFromBlocks(); applyEffectsFromBlocks();": over the way it went, and once more over the straight line of it -
-    // so that a cactus pricks it twice, and what bubbles in it pushes twice.
+    // "applyEffectsFromBlocks(); applyEffectsFromBlocks(List.of(new Movement(oldPosition(), position())), false);": over the way
+    // it went, and once more over the straight line of it -
+    // so that a cactus pricks it twice, and what bubbles in it pushes twice. (How far it falls the first counts alone.)
     bool stepped = false;
     for (u32 pass = 0; pass < 2; ++pass) {
-        phys::apply_effects_from_blocks(w, phys::kBoat, m, movers_[slot].body, began);
+        if (pass == 0)
+            phys::boat_effects(w, m, movers_[slot].body, boats_.find(slot)->way, began, rowed,
+                               UNLIKELY(ents_.mounted(row)) && is_passenger(row));
+        else
+            phys::boat_effects_again(w, m, movers_[slot].body, began);
         stepped |= movers_[slot].body.stepped;
         // ("if (entity.canSimulateMovement())": what bubbles push is nobody's here but its client's. And nothing else here moves
         // what stands still.)
@@ -388,9 +390,10 @@ double Game::dry_below(u32 vehicle) const {
     return !boat || boat->way.under_water() ? kAnywhere : box_of(vehicle).max[1];
 }
 
-// handleMoveVehicle's doCheckFallDamage, of what AbstractBoat.checkFallDamage has of its own beside the fall (phys::boat_fall, by
-// way of phys::steered_moved): "lastYd = getDeltaMovement().y", which is nothing of a boat that is rowed.
-void Game::boat_moved(u32 row, double, bool) {
+// handleMoveVehicle's updateFallDistanceAndCheckFallDamageForClientControlledEntity, a piston's applyEffectsFromBlocks: of what
+// AbstractBoat.checkFallDamage has of its own beside the fall "lastYd = getDeltaMovement().y", which is nothing of a boat that is
+// rowed.
+void Game::boat_moved(u32 row) {
     if (Boat* boat = boats_.find(ents_.slot[row])) boat->way.last_yd = ents_.vy[row];
 }
 

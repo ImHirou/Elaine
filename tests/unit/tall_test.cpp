@@ -351,7 +351,7 @@ void read_told(const base::ByteBuf& body, u32 sections, Told& t) {
         Told::Section& s = t.sections.emplace_back();
         s.non_air = r.be16(), s.fluids = r.be16();
         s.states = container(r, 4096, 8, 4);
-        s.biomes = container(r, 64, 3, 1);
+        s.biomes = container(r, 4096, 8, 1);
     }
     ASSERT_EQ(static_cast<usize>(r.p - first), t.sections_bytes);
     t.block_entities = r.varint();
@@ -415,7 +415,7 @@ TEST(TallWorld, AClientIsToldOfEverySection) {
             const Told::Section& s = t.sections[si];
             ASSERT_EQ(s.non_air, chunk.sections[si].non_air) << si;
             ASSERT_TRUE(s.states == blocks_of(chunk.sections[si])) << si;
-            ASSERT_EQ(s.biomes, std::vector<u32>(64, 39));
+            ASSERT_EQ(s.biomes, std::vector<u32>(4096, 39));
         }
         // Light section i is the one of y = lowest section - 1 + i, and the last is over the world.
         u32 lit = 0;

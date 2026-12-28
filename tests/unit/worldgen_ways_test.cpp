@@ -204,6 +204,82 @@ TEST(WorldgenWays, AClimateIsMadeOnceThoughAllAskAtOnce) {
     }
 }
 
+// CachedChunkBiomeResolver.getBiome, written out again from the jar: the eight corners in their order, the first of the nearest,
+// "(Mth.square(distanceX + fiddleX) + Mth.square(distanceY + fiddleY)) + Mth.square(distanceZ + fiddleZ)".
+u16 nearest_by_the_jar(const BiomeGrid& grid, i64 seed, i32 x, i32 y, i32 z) {
+    const auto next = [](u64 rval, u64 c) { return rval * (rval * 6364136223846793005ull + 1442695040888963407ull) + c; };
+    const auto fiddle = [](u64 rval) {
+        return (static_cast<double>((static_cast<i64>(rval) >> 24) & 1023) / 1024.0 - 0.5) * 0.9;
+    };
+    const auto of = [](i32 v) { return static_cast<u64>(static_cast<i64>(v)); };
+    const i32 at[3] = {x - 2, y - 2, z - 2};
+    double least = std::numeric_limits<double>::infinity();
+    u16 biome = 0;
+    for (u32 i = 0; i < 8; ++i) {
+        const u32 far[3] = {i >> 2 & 1, i >> 1 & 1, i & 1};
+        i32 corner[3];
+        double off[3];
+        for (u32 a = 0; a < 3; ++a) {
+            corner[a] = (at[a] >> 2) + static_cast<i32>(far[a]);
+            off[a] = static_cast<double>(at[a] & 3) / 4.0 - static_cast<double>(far[a]);
+        }
+        u64 rval = static_cast<u64>(seed);
+        for (const i32 c : {corner[0], corner[1], corner[2], corner[0], corner[1], corner[2]}) rval = next(rval, of(c));
+        for (double& d : off) d += fiddle(rval), rval = next(rval, static_cast<u64>(seed));
+        const double distance = off[0] * off[0] + off[1] * off[1] + off[2] * off[2];
+        if (distance < least) least = distance, biome = grid.at(corner[0], corner[1], corner[2]);
+    }
+    return biome;
+}
+
+// The blocks of a chunk whose cells are of a few biomes, nearly every one beside another: a section is what each of its blocks is
+// by itself, and so is what is packed of it.
+TEST(WorldgenWays, TheBiomesOfAChunksBlocksAreThoseOfTheNearestCells) {
+    constexpr u32 kSections = 3;
+    std::mt19937 random(11);
+    const auto grid = std::make_unique<BiomeGrid>();
+    u32 of_one = 0, of_several = 0;
+    for (u32 round = 0; round < 24; ++round) {
+        grid->qx0 = between(random, -90000, 90000) * 4 - 1, grid->qz0 = between(random, -90000, 90000) * 4 - 1;
+        grid->qy0 = -16, grid->height = kSections * 4;
+        // (More and more of them: one, one with a cell of another here and there, ... a different one in every cell.)
+        const u32 kinds = 1 + round * round / 3;
+        for (i32 i = 0; i < BiomeGrid::kWidth * BiomeGrid::kWidth * grid->height; ++i)
+            grid->cells[i] = static_cast<u16>(round < 12 && random() % 60 ? 7 : 100 + random() % kinds);
+        if (round == 23)
+            for (i32 i = 0; i < BiomeGrid::kWidth * BiomeGrid::kWidth * grid->height; ++i) grid->cells[i] = static_cast<u16>(i);
+        const i64 seed = static_cast<i64>(random()) << 31 ^ random();
+        const ZoomedBiomes zoomed(*grid, seed);
+        world::ChunkArena arena;
+        u16 biome[kSections] = {};
+        world::BiomeSection* several = nullptr;
+        base::Bits palettes;
+        upscale_biomes(*grid, seed, kSections, arena, biome, several, &palettes);
+        base::Bits expected;
+        for (u32 si = 0; si < kSections; ++si) {
+            expected.set(grid->cells[(BiomeGrid::kWidth + 1) * grid->height + static_cast<i32>(si) * 4]);
+            const world::BiomeSection made = several ? several[si] : world::BiomeSection{};
+            ++(made.bits ? of_several : of_one);
+            for (u32 i = 0; i < 4096; ++i) {
+                const i32 x = grid->qx0 * 4 + 4 + static_cast<i32>(i & 15), z = grid->qz0 * 4 + 4 + static_cast<i32>(i >> 4 & 15);
+                const i32 y = grid->qy0 * 4 + static_cast<i32>(si * 16 + (i >> 8));
+                const u16 want = nearest_by_the_jar(*grid, seed, x, y, z);
+                ASSERT_EQ(zoomed.at(x, y, z), want) << "round " << round << ", " << x << ", " << y << ", " << z;
+                ASSERT_EQ(made.bits ? made.at(i) : biome[si], want) << "round " << round << ", section " << si << ", block " << i;
+                expected.set(want);
+            }
+            if (made.bits && made.bits <= 8) {
+                EXPECT_EQ(made.bits, std::bit_width(made.count - 1u));
+                std::set<u16> each;
+                made.each([&](u16 id) { EXPECT_TRUE(each.insert(id).second) << id << " is twice in a palette"; });
+            }
+        }
+        EXPECT_TRUE(palettes == expected) << "round " << round;
+    }
+    EXPECT_GT(of_one, 5u);
+    EXPECT_GT(of_several, 40u);
+}
+
 TEST(WorldgenWays, TheBiomeOfABlockIsThatOfTheNearestCell) {
     const NoiseWorld world(kSeed);
     Sampler climate(world.noises());
@@ -702,7 +778,7 @@ void expect_same(const world::GenChunk& a, const world::GenChunk& b) {
     for (u32 si = 0; si < a.sections_count; ++si)
         for (u32 at = 0; at < 4096; ++at)
             ASSERT_EQ(a.sections[si].get(at), b.sections[si].get(at)) << "section " << si << ", block " << at;
-    ASSERT_EQ(std::memcmp(a.cells, b.cells, usize{a.sections_count} * 64 * sizeof(u16)), 0);
+    for (u32 at = 0; at < a.sections_count * 4096u; ++at) ASSERT_EQ(a.biome_at(at), b.biome_at(at)) << "block " << at;
     ASSERT_TRUE(a.biomes_present == b.biomes_present);
     ASSERT_EQ(std::memcmp(a.height, b.height, sizeof a.height), 0);
     ASSERT_EQ(a.marks, b.marks);
