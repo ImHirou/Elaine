@@ -211,9 +211,12 @@ struct WorldInfo {
     // where it begins. world.json has this one until somebody sets another.
     WorldSpawn spawn_elsewhere;
     bool imported = false;  // made from a vanilla world
-    WorldKept kept;         // what it kept when it was last saved
-    packs::Opened packs;    // the data packs that are on, and what they hold (server/packs/start.hpp)
-    packs::Once once;       // ...and what the server's tables are with what is read of them once, before the world is opened
+    // It was last written by an older version of the game: its files are read by what they meant then (world/older.hpp), and
+    // whichever is written is this version's.
+    bool of_older_version = false;
+    WorldKept kept;       // what it kept when it was last saved
+    packs::Opened packs;  // the data packs that are on, and what they hold (server/packs/start.hpp)
+    packs::Once once;     // ...and what the server's tables are with what is read of them once, before the world is opened
     // ...and what they are, upon that, with what a `/reload` reads: put there by the thread that opens the world, and from then
     // on by the overworld's game while everybody stands.
     const std::unique_ptr<packs::InForce> in_force = std::make_unique<packs::InForce>();

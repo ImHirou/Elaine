@@ -178,6 +178,7 @@ struct BlockTransform {
     bool exact;              // `into` is the state itself, whatever the old one was (a hoe's farmland)
     u32 loot;                // what the click gives besides: a row of gen::loot::kInteractTables, 0 = nothing
     bool drop_at_face;       // DropStrategy.CLICKED_FACE: that comes out of the face that was clicked
+    bool consumes;           // consumeOnUse: of what stacks one is used up
 };
 // `air_above`: the block over it is air (#air) - a rule may ask.
 bool block_transform(u32 transformer, u32 block, u32 face, bool air_above, BlockTransform& out);

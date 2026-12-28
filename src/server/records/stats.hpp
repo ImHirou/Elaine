@@ -97,7 +97,7 @@ class Stats {
     static_assert((stat::gen::kTypeCount << 16) <= kChanged, "a statistic's number leaves its uppermost bit alone");
     static constexpr u32 kWords = (stat::gen::kCustomCount + 63) / 64;
     static constexpr u32 kLeast = 32;  // entries of the table, once there is one: a power of two
-    static constexpr u8 kVersion = 1;
+    static constexpr u8 kVersion = 2, kVersionWithoutDataVersion = 1;
 
     u32 slot_of(stat::Id id) const;  // where in the table it is, or would be
     Entry* entry(stat::Id id);       // the entry of it, made if there is none; null: there is no such statistic
