@@ -119,8 +119,11 @@ PatchId sanitized(u32 item, PatchId patch);
 // ItemStack.validateContainedItemSizes: a stack in the stack's container, bundle or crossbow
 // that holds more than a stack of its kind may. False if there is one, with its count and that limit.
 bool contained_sizes_fit(const ItemStack& stack, u32& count, u32& max);
+// ItemStack.validateStrict, of a stack that is some: what is worn down is one to a stack, what lies in it fits, it is no more
+// than a stack of its kind, and not worn down to its end. False, and `why` in vanilla's words: it is none.
+bool valid_stack(const ItemStack& stack, std::string* why = nullptr);
 // ItemStackTemplate.create(): the stack a template stands for - or none, where the template
-// says what no stack may be (validateStrict: more than a stack of its kind, and so on).
+// says what no stack may be (valid_stack).
 ItemStack stack_of(const Contained& c);
 // How many defaults of components that have a Codec here could not be read: 0, or a bug.
 u32 unread_defaults();

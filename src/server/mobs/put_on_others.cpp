@@ -62,9 +62,10 @@ Game::Used Game::equip_on_target(u32 pi, u32 row, u32 hand) {
 }
 
 // Entity.interact of a Mob: "if (heldItem.is(Items.SHEARS) && target.canShearEquipment(player) &&
-// !player.isSecondaryUseActive() && target.attemptToShearEquipment(player, hand, heldItem)) return SUCCESS". Of all it has on -
-// in its hands too -, in the order of the slots, the first that shears take off, unless it is cursed to stay
-// (PREVENT_ARMOR_CHANGE: the curse of binding) and the player no creative one; one a click.
+// !player.isSecondaryUseActive() && target.attemptToShearEquipment(player, hand, heldItem)) return SUCCESS". Of all it has on
+// where that is worn ("equippable.slot() != slot": what it holds in a hand stays there), in the order of the slots, the first
+// that shears take off, unless it is cursed to stay (PREVENT_ARMOR_CHANGE: the curse of binding) and the player no creative one;
+// one a click.
 Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     if (LIKELY(in_hand(p.menu.inv, hand).item() != gen::item::kShears) || in_hand(p.menu.inv, hand).empty()) return Used::kPass;
@@ -74,7 +75,7 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     u32 where = 0;
     for (; where < eq::kCount; ++where) {
         const ItemStack& worn = equipment(row, where);
-        if (!item::shorn_off(worn)) continue;
+        if (!item::shorn_off(worn) || worn.equip_slot() != where) continue;
         if (!item::enchantments_do(worn, gen::combat::kDoesPreventArmorChange) || p.instabuild()) break;
     }
     if (where == eq::kCount) return Used::kPass;

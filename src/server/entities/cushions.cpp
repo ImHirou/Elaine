@@ -200,8 +200,10 @@ Game::Used Game::place_cushion(u32 pi, const sb::UseItemOn& u, const ItemStack& 
     const u32 quarter = static_cast<u32>(floor_int(static_cast<double>(ents_.yaw[pi]) / 90.0 + 0.5)) & 3;  // Direction.fromYRot
     ents_.yaw[row] = static_cast<float>(quarter * 90), ents_.pitch[row] = 0.0f;
     tracker_.created_as_it_is(row);
+    const bool mute = silent(row);  // (its item's data may say so)
     burn_cushion(slot);
-    play_sound(gen::sound::kEntityCushionPlace, cb::Sound::kSourceBlocks, stands[0], stands[1], stands[2], 0.75f, 0.8f);
+    if (!mute)
+        play_sound(gen::sound::kEntityCushionPlace, cb::Sound::kSourceBlocks, stands[0], stands[1], stands[2], 0.75f, 0.8f);
     game_event(events::kEntityPlace, stands[0], stands[1], stands[2], pi);
     consume(pi, u.hand);
     return Used::kSuccess;

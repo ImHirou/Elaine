@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A glass bottle that is filled, and a bottle of water that is emptied onto dirt. Ports of (26.3):
+// A glass bottle that is filled, and a bottle of water that is emptied onto dirt. Ports of (26.4):
 //   BottleItem.use: the breath of a dragon from a cloud of it, water from a source the holder looks at
 //   PotionItem.useOn: mud - of one that is thrown as well (SplashPotionItem and LingeringPotionItem have it from there)
 //   DispenseItemBehavior.bootStrap, of a glass bottle and of a potion: the same by a dispenser
@@ -66,14 +66,15 @@ void Game::water_into_mud(BlockPos splash_at, BlockPos ground) {
     set_block(ground, static_cast<BlockState>(gen::block::kMud));
 }
 
-// PotionItem.useOn: a bottle of water on a block of dirt - but from below - makes mud of it, and is empty.
+// PotionItem.useOn: a bottle of water on a block of dirt - but from below - makes mud of it, and is used up: what is left of it
+// is what its USE_REMAINDER says (after_use) - a bottle, and of one that is thrown nothing.
 Game::Used Game::use_potion_on(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     if (u.direction == world::kDown || !becomes_mud(world_.block(u.pos.x, u.pos.y, u.pos.z)) ||
         !item::potion_facts(held).is_water())
         return Used::kPass;
     play_sound(gen::sound::kEntityGenericSplash, cb::Sound::kSourceBlocks, u.pos.x + 0.5, u.pos.y + 0.5, u.pos.z + 0.5, 1.0f,
                1.0f);
-    filled_result(pi, u.hand, ItemStack(gen::item::kGlassBottle, 1));
+    consume(pi, u.hand);
     water_into_mud(u.pos, u.pos);
     return Used::kSuccess;
 }

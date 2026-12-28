@@ -136,14 +136,19 @@ Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& he
     const BlockState burning = lights ? lit::with(state, true) : fire_state(at);
     const double x = at.x + 0.5, y = at.y + 0.5, z = at.z + 0.5;
     if (held.info().kind == gen::item_kind::kFlintAndSteel) {
-        // "level.playSound(player, pos, FLINTANDSTEEL_USE, BLOCKS, 1.0F, random.nextFloat() * 0.4F + 0.8F)": its own
-        // client made the sound.
-        play_sound(gen::sound::kItemFlintandsteelUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f, random_float() * 0.4f + 0.8f, pi);
+        // FlintAndSteelItem.playSound(level, pos, player.getSoundSource()): to everybody, who lit it as well - ahead of what is
+        // lit, and behind a fire that is made.
+        const auto heard = [&] {
+            play_sound(gen::sound::kItemFlintandsteelUse, cb::Sound::kSourcePlayers, x, y, z, 1.0f, random_float() * 0.4f + 0.8f);
+        };
+        if (lights) heard();
         set_block(at, burning);
         // (Of a fire: "gameEvent(player, BLOCK_PLACE, pos)" - at the block that was clicked, not where the fire is.)
         game_event(lights ? events::kBlockChange : events::kBlockPlace, u.pos, pi);
-        // (Of a fire that is made, and by flint and steel alone: FireChargeItem says nothing.)
-        if (!lights) Criteria::placed_block(*this, pi, at, held);
+        if (!lights) {
+            heard();
+            Criteria::placed_block(*this, pi, at, held);  // (by flint and steel alone: FireChargeItem says nothing)
+        }
         hurt_and_break(pi, u.hand, 1);
     } else {
         // FireChargeItem.playSound: to everybody; "itemStack.shrink(1)" - which ServerPlayerGameMode.useItemOn takes back for who
