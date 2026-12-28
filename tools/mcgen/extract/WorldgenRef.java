@@ -131,6 +131,9 @@ public final class WorldgenRef {
                 return tagged("map", a);
             }
             if (!Dump.vanilla(v.getClass()) && !lambda(v.getClass())) return tagged("opaque", new JsonPrimitive(v.getClass().getName()));
+            // (what an UpscaleFunction$Sampler weighs its corners by: made of the modes and the cell sizes of its axes, which are dumped, and
+            // shared by all of a kind - in a hidden class of its own where the JVM is to see one receiver alone)
+            if (v instanceof net.minecraft.world.level.levelgen.densityfunction.op.upscale.Upscaler) return tagged("opaque", new JsonPrimitive("Upscaler"));
             if (OPAQUE.contains(v.getClass().getName())) return tagged("opaque", new JsonPrimitive(Dump.simple(v.getClass())));
             return node(v);
         }
@@ -197,6 +200,7 @@ public final class WorldgenRef {
     static final Set<String> OPAQUE = Set.of(
         "net.minecraft.world.level.levelgen.RandomState",
         "net.minecraft.world.level.levelgen.densityfunction.DensityFunctionCompiler",
+        "net.minecraft.world.level.levelgen.densityfunction.op.upscale.Upscaler$Cache",
         "net.minecraft.world.level.levelgen.material.MaterialSystem");
 
     // ------------------------------------------------------------------------------- program
@@ -319,7 +323,7 @@ public final class WorldgenRef {
     static World world(RegistryAccess registries, long seed, String preset) throws Exception {
         NoiseGeneratorSettings settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey(preset)).value();
         var registry = registries.lookupOrThrow(Registries.NOISE);
-        RandomState state = RandomState.create(registry, seed, settings);
+        RandomState state = RandomState.createForTesting(registry, seed, settings);
         Map<String, DensitySampler> samplers = new LinkedHashMap<>();
         for (Map.Entry<String, DensityFunction> e : roots(settings).entrySet()) samplers.put(e.getKey(), state.getSampler(e.getValue()));
         // A noise is made once per RandomState and shared by whatever names it: every noise of

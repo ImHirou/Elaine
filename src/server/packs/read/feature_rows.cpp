@@ -145,7 +145,6 @@ bool one_of_a_kind(yyjson_val* v) {
             if (std::ranges::contains(ft::kWithoutEquals, type)) return true;
             if (type == "height_range" && yyjson_obj_get(v, "height")) return true;  // (HeightProvider; the predicate has none)
         }
-        if (field == "predicate_type" && type != "always_true") return true;      // RuleTest
         if (field == "spikes" && yyjson_get_len(value) != 0) return true;         // EndSpikeFeature.EndSpike
         if (field.ends_with("processors") && !yyjson_is_str(value)) return true;  // StructureProcessorList
         if (one_of_a_kind(value)) return true;

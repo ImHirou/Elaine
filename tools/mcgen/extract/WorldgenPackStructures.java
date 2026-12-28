@@ -100,7 +100,7 @@ final class WorldgenPackStructures {
             o.i32(three.size());
             for (World w : three) {
                 ResourceKey<Level> level = w.name().endsWith("overworld") ? Level.OVERWORLD : w.name().endsWith("nether") ? Level.NETHER : Level.END;
-                RandomState state = RandomState.create(registries.lookupOrThrow(Registries.NOISE), seed, w.generator().generatorSettings().value());
+                RandomState state = RandomState.createForTesting(registries.lookupOrThrow(Registries.NOISE), seed, w.generator().generatorSettings().value());
                 WorldgenGolden.Out of = new WorldgenGolden.Out();
                 int count = 0;
                 for (Holder.Reference<Structure> h : all) {
@@ -118,14 +118,14 @@ final class WorldgenPackStructures {
                         StructureStart start;
                         try {
                             start = h.value().generate(h, level, registries, w.generator(), w.generator().getBiomeSource(),
-                                state.createClimateSampler(SamplerContext.builder().enableCaches().build()), state, templates, seed, new ChunkPos(cx, cz), 0,
-                                w.level(), biome -> true);
+                                state.createClimateSampler(SamplerContext.builder().enableCaches().build()), state, templates, seed, new ChunkPos(cx, cz), w.level(),
+                                biome -> true);
                         } catch (Exception | StackOverflowError e) {  // (a pack may be such that vanilla ends there: that is an answer too)
                             of.i32(-2);
                             of.str(String.valueOf(e));
                             continue;
                         }
-                        if (!start.isValid()) {
+                        if (start == null) {
                             of.i32(-1);
                             continue;
                         }
