@@ -22,6 +22,38 @@ static_assert(kDirectWireBits == Section::kDirectBits);
 // Blocks: a palette of up to 16 states is always 4 bits wide on the wire.
 ALWAYS_INLINE u32 wire_bits(const Section& s) { return std::max<u32>(4, s.bits); }
 
+// 4096 dense entries (world/bits.hpp) as vanilla's words.
+u8* put_words(u8* p, const u8* data, u32 bits) {
+    if (std::has_single_bit(bits)) {
+        // 64 / bits entries per long with no padding: the dense layout IS the wire layout.
+        for (u32 j = 0; j < packed_bytes(bits) / 8; ++j) p = put_be64(p, load_le<u64>(data + 8 * j));
+        return p;
+    }
+    // 3, 5, 6, 7 bits: 21, 12, 10, 9 entries per long, the rest of the long is padding.
+    alignas(64) u8 idx[kSectionVolume + 24];
+    unpack_indices(data, bits, idx);
+    std::memset(idx + kSectionVolume, 0, 24);
+    const u32 per = 64 / bits;
+    const u64 keep = 0x0101010101010101ull * ((1u << bits) - 1);
+    if (bits == 3) {
+        constexpr u64 kFive = (1ull << 40) - 1;
+        for (u32 j = 0; j < words_for(kSectionVolume, 3); ++j) {
+            const u8* e = idx + j * 21;
+            p = put_be64(p, _pext_u64(load_le<u64>(e), keep) | _pext_u64(load_le<u64>(e + 8), keep) << 24 |
+                                _pext_u64(load_le<u64>(e + 16) & kFive, keep) << 48);
+        }
+        return p;
+    }
+    const u64 tail = (1ull << (8 * (per - 8))) - 1;  // the entries past the first eight
+    for (u32 j = 0; j < words_for(kSectionVolume, bits); ++j) {
+        const u8* e = idx + j * per;
+        const u64 lo = _pext_u64(load_le<u64>(e), keep);
+        const u64 hi = _pext_u64(load_le<u64>(e + 8) & tail, keep);
+        p = put_be64(p, lo | (hi << (8 * bits)));
+    }
+    return p;
+}
+
 u8* put_block_states(u8* p, const Section& s) {
     if (s.bits == 0) {
         p = put_u8(p, 0);
@@ -41,23 +73,8 @@ u8* put_block_states(u8* p, const Section& s) {
         // 16 entries are 2*bits bytes in memory and one nibble-per-entry long on the wire.
         const u64 spread = 0x1111111111111111ull * ((1u << bits) - 1);
         for (u32 j = 0; j < kSectionVolume / 16; ++j) p = put_be64(p, _pdep_u64(load_le<u64>(s.data + 2 * bits * j), spread));
-    } else if (bits == 4 || bits == 8) {
-        // 64 / bits entries per long with no padding: the dense layout IS the wire layout.
-        for (u32 j = 0; j < packed_bytes(bits) / 8; ++j) p = put_be64(p, load_le<u64>(s.data + 8 * j));
     } else {
-        // 5, 6, 7 bits: 12, 10, 9 entries per long, the rest of the long is padding.
-        alignas(64) u8 idx[kSectionVolume + 16];
-        unpack_indices(s.data, bits, idx);
-        std::memset(idx + kSectionVolume, 0, 16);
-        const u32 per = 64 / bits;
-        const u64 keep = 0x0101010101010101ull * ((1u << bits) - 1);
-        const u64 tail = (1ull << (8 * (per - 8))) - 1;  // the entries past the first eight
-        for (u32 j = 0; j < words_for(kSectionVolume, bits); ++j) {
-            const u8* e = idx + j * per;
-            const u64 lo = _pext_u64(load_le<u64>(e), keep);
-            const u64 hi = _pext_u64(load_le<u64>(e + 8) & tail, keep);
-            p = put_be64(p, lo | (hi << (8 * bits)));
-        }
+        p = put_words(p, s.data, bits);
     }
     return p;
 }
@@ -134,39 +151,40 @@ void classify(const typename S::Chunk& c, bool sky, const typename S::Mask& filt
     data = written, empty = nought;
 }
 
-// Strategy.createForBiomes: one biome is no bits; up to eight are a palette of 1, 2 or 3 bits; more
-// are the registry's ids at their full width. 64 cells in vanilla's word layout.
-u32 biome_wire_bits(u32 count) {
-    const u32 bits = static_cast<u32>(std::bit_width(count - 1));
-    return bits <= 3 ? bits : static_cast<u32>(std::bit_width(proto::reg::worldgen_biome::count() - 1));
+// Strategy.createForBiomes: one biome is no bits; up to 256 are a palette of 1 to 8 bits an entry; more are the registry's ids at
+// their full width. 4096 blocks in vanilla's word layout.
+u32 biome_wire_bits(const BiomeSection& b) {
+    return b.bits != BiomeSection::kDirectBits ? b.bits
+                                               : static_cast<u32>(std::bit_width(proto::reg::worldgen_biome::count() - 1));
 }
 
 u8* put_biomes(u8* p, u32 biome, const BiomeSection* b) {
-    if (!b || b->count == 0) {
+    if (LIKELY(!b || b->bits == 0)) {
         p = put_u8(p, 0);
         return put_varint(p, biome);
     }
-    const u32 bits = biome_wire_bits(b->count);
-    const bool direct = bits > 3;
+    const u32 bits = biome_wire_bits(*b);
     p = put_u8(p, static_cast<u8>(bits));
-    if (!direct) {
-        p = put_varint(p, b->count);
-        for (u32 i = 0; i < b->count; ++i) p = put_varint(p, b->palette[i]);
+    if (UNLIKELY(b->bits == BiomeSection::kDirectBits)) {
+        const u32 per = 64 / bits;
+        for (u32 i = 0; i < kSectionVolume;) {
+            u64 word = 0;
+            for (u32 k = 0; k < per && i < kSectionVolume; ++k, ++i) word |= u64{b->at(i)} << (k * bits);
+            p = put_be64(p, word);
+        }
+        return p;
     }
-    u64 words[64] = {};
-    for (u32 i = 0; i < 64; ++i) words_set(words, bits, i, direct ? b->palette[b->index[i]] : b->index[i]);
-    for (u32 j = 0; j < words_for(64, bits); ++j) p = put_be64(p, words[j]);
-    return p;
+    p = put_varint(p, b->count);
+    for (u32 i = 0; i < b->count; ++i) p = put_varint(p, b->palette()[i]);
+    return put_words(p, b->data, bits);
 }
 
 usize biomes_size(u32 biome, const BiomeSection* b) {
-    if (!b || b->count == 0) return 1 + varint_size(biome);
-    const u32 bits = biome_wire_bits(b->count);
-    usize n = 1 + 8 * words_for(64, bits);
-    if (bits <= 3) {
-        n += varint_size(b->count);
-        for (u32 i = 0; i < b->count; ++i) n += varint_size(b->palette[i]);
-    }
+    if (LIKELY(!b || b->bits == 0)) return 1 + varint_size(biome);
+    usize n = 1 + 8 * words_for(kSectionVolume, biome_wire_bits(*b));
+    if (UNLIKELY(b->bits == BiomeSection::kDirectBits)) return n;
+    n += varint_size(b->count);
+    for (u32 i = 0; i < b->count; ++i) n += varint_size(b->palette()[i]);
     return n;
 }
 
@@ -247,7 +265,7 @@ usize bare_body_bound(const typename S::Chunk& c) {
 }
 // ...is no more than this, whatever the chunk is - an ordinary one -: a block entity in every block, every section written out,
 // every light layer there.
-constexpr usize kMostSection = 4 + 1 + 2 * kSectionVolume + 1 + 8 * 64;
+constexpr usize kMostSection = 4 + 1 + 2 * kSectionVolume + 1 + 2 * kSectionVolume;
 constexpr usize kBareBodyMost = 1024 + 5 + 3 * 8 * kHeightmapWords + kMaxSections * kSectionVolume * kBareBlockEntity +
                                 kMaxSections * kMostSection + 2 * kMaxLightSections * (2 + LightLayer::kBytes);
 static_assert(kBareBodyMost < kMaxFrame, "a chunk without its block entities' tags always fits a frame");

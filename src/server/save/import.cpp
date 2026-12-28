@@ -18,6 +18,7 @@
 #include "server/save/import_structures.hpp"
 #include "server/save/persist.hpp"
 #include "server/save/tag_values.hpp"
+#include "world/biomes.hpp"
 #include "world/block.hpp"
 #include "world/chunk_io.hpp"
 #include "world/chunk_ways.hpp"
@@ -191,14 +192,15 @@ bool read_blocks(nbt::Tag container, world::Section& section, world::SectionAllo
     return true;
 }
 
-// biomes: the same over 64 cells, ceillog2(n) bits (Strategy.createForBiomes).
+// biomes: the same, of ceillog2(n) bits (Strategy.createForBiomes). (Up to 26.3 this was the biome of each cell of four blocks:
+// world::blocks_of_cells makes one of the other, where a world of such an age is let in.)
 bool read_biomes(nbt::Tag container, world::Chunk& c, u32 si, world::ChunkArena& arena, std::string& err) {
     const nbt::Tag palette = container.get("palette");
-    if (palette.type != nbt::kList || palette.size() == 0 || palette.size() > 64) {
-        err = "biomes without a palette, or with more of it than cells";
+    if (palette.type != nbt::kList || palette.size() == 0 || palette.size() > world::kSectionVolume) {
+        err = "biomes without a palette, or with more of it than blocks";
         return false;
     }
-    u16 ids[64];
+    std::vector<u16> ids(palette.size());
     u32 n = 0;
     for (const nbt::Tag entry : palette.elements()) {
         const u32 id = world::find_biome(text(entry));
@@ -210,16 +212,16 @@ bool read_biomes(nbt::Tag container, world::Chunk& c, u32 si, world::ChunkArena&
     }
     c.biome_of(si) = ids[0];
     if (n == 1) return true;
-    if (!c.biomes)
-        c.biomes = new (arena.alloc(sizeof(world::BiomeSection) * c.sections_count)) world::BiomeSection[c.sections_count];
-    world::BiomeSection& b = c.biomes[si];
-    if (!unpack_longs(container.get("data"), static_cast<u32>(std::bit_width(n - 1)), 64, n,
-                      [&](u32 i, u32 index) { b.index[i] = static_cast<u8>(index); })) {
+    u16 all[world::kSectionVolume];
+    if (!unpack_longs(container.get("data"), static_cast<u32>(std::bit_width(n - 1)), world::kSectionVolume, n,
+                      [&](u32 i, u32 index) { all[i] = ids[index]; })) {
         err = "biomes whose data does not fit their palette";
         return false;
     }
-    b.count = static_cast<u8>(n);
-    std::copy_n(ids, n, b.palette);
+    const world::BiomeSection made = world::pack_biomes(all, c.biome_of(si), [&](usize bytes) { return arena.alloc(bytes); });
+    if (made.bits == 0) return true;
+    if (!c.biomes) c.biomes = world::biome_row_in(arena, c.sections_count);
+    c.biomes[si] = made;
     return true;
 }
 

@@ -10,10 +10,20 @@
 #include "world/chunk.hpp"
 #include "world/gen_starts.hpp"
 
+namespace worldgen {
+struct BiomeGrid;
+}
+
 namespace world {
 
 struct LoadedChunk;
 struct GenChunk;
+
+// The biomes of a chunk's blocks out of those of its cells of four, by section and in one by y << 4 | z << 2 | x: what 26.3 kept
+// of a chunk, and an older world of vanilla's has (worldgen/climate.cpp: ZoomedBiomes). `around`: the cells about it, those of
+// the chunk itself still to be written; null: nobody knows them, and beyond its edge the chunk goes on as it ends. `c` has its
+// place and its number of sections.
+void blocks_of_cells(const u16* cells, i32 min_y, i64 zoom_seed, worldgen::BiomeGrid* around, Chunk& c, ChunkArena& arena);
 
 class ChunkGenerator {
   public:
@@ -60,6 +70,11 @@ class ChunkGenerator {
     // generator made before chunks kept them, or as many, which is read. (Those it has are in it - Chunk::boxes_known -, and
     // are of what is answered.) False: it does not know.
     virtual bool find_structure_boxes(const Chunk& /*c*/, std::vector<StructureBox>& /*out*/) { return false; }
+    // A chunk is read whose file has the biomes of its cells (blocks_of_cells). One that knows a climate says what lies about it.
+    virtual void upscale_cells(const u16* cells, i32 min_y, Chunk& c, ChunkArena& arena) {
+        blocks_of_cells(cells, min_y, seed_of_zoom, nullptr, c, arena);
+    }
+    i64 seed_of_zoom = 0;  // BiomeManager.biomeZoomSeed, for that: whose world this is says so before a chunk is asked for
     // Where a world of this generator begins: the block its players are to appear around, if the
     // generator has a say in that (a world of terrain: where the climate is right). False: it has none.
     virtual bool spawn_origin(i32& /*x*/, i32& /*z*/) { return false; }
