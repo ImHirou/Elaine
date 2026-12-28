@@ -165,9 +165,9 @@ Decorator::Carried Decorator::carry(const ft::Modifier& m, FeatureRandom& random
             return on(surface - floor <= m.a);
         }
         case ft::ModifierOp::kSurfaceRelativeThresholdFilter: {
-            // (Where no bound is written it is an int's own, and the sum wraps as Java's does.)
-            const i32 surface = region.height(static_cast<u32>(m.a), at.x, at.z);
-            return on(java_add(surface, m.b) <= at.y && at.y <= java_add(surface, m.c));
+            // (In longs: a bound that is not written is an int's own, and over ground below nought the sum of the two is none.)
+            const i64 surface = region.height(static_cast<u32>(m.a), at.x, at.z);
+            return on(surface + m.b <= at.y && at.y <= surface + m.c);
         }
         default: return Carried::kMany;
     }

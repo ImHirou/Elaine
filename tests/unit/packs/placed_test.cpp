@@ -396,6 +396,11 @@ TEST_F(PackPlaced, WhatNoFileOfTheJarsSays) {
          put_at("fixed", kStone, R"({"type":"fixed_placement","positions":[[1,70,1],[1,71,1],[400,70,1],[2000000000,70,1]]})"),
          put_at("edges", kStone, R"({"type":"cuboid","xz_size":3,"y_size":3,"include_interior":false})"),
          put_at("interior", kStone, R"({"type":"cuboid","xz_size":3,"y_size":3,"include_edges":false})"),
+         // ---- how far over the ground or under it, with one end alone: the other is an int's own, and with the ground's height
+         // that is more than an int holds
+         put_at("over", kStone, R"({"type":"surface_relative_threshold_filter","heightmap":"OCEAN_FLOOR_WG","min_inclusive":0})"),
+         put_at("under", kStone,
+                R"({"type":"surface_relative_threshold_filter","heightmap":"OCEAN_FLOOR_WG","max_inclusive":-1})"),
          // ---- rules that draw, one within another
          put_at(
              "drawn",
@@ -440,6 +445,8 @@ TEST_F(PackPlaced, WhatNoFileOfTheJarsSays) {
     EXPECT_EQ(set("x:of_an_empty_tag"), Set{});
     // FixedPlacement: those of the chunk that is asked about.
     EXPECT_EQ(set("x:fixed"), (Set{{{1, 70, 1}, stone}, {{1, 71, 1}, stone}}));
+    EXPECT_EQ(set("x:over"), here);
+    EXPECT_EQ(set("x:under"), Set{});
     // Of a cuboid from nought to three each way - four across -: without its inside, and without its twelve edges.
     EXPECT_EQ(set("x:edges").size(), 64u - 8u);
     EXPECT_EQ(set("x:interior").size(), 64u - 32u);
