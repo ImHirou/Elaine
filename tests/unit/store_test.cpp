@@ -1441,6 +1441,43 @@ TEST(Persistence, WhatNobodyWantsAnyMoreIsNotMade) {
     }
 }
 
+// A chunk that comes with block entities says so, by whichever way it came, until whoever owns them has read them - one that is
+// just made as well -; and one that comes with none says nothing.
+TEST(Persistence, AChunkSaysThatItsBlockEntitiesAreNotRead) {
+    TempDir dir;
+    Hills gen;
+    const std::vector<u8> some{1, 2, 3};
+    {
+        Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256, nullptr, dir.path);
+        for (i32 x = 0; x < 3; ++x) {
+            Chunk& c = dim.load(x, 0);
+            EXPECT_FALSE(c.unread);  // (nobody is there to read them)
+            dim.save(c, {.block_entities = x == 1 ? std::span<const u8>() : std::span<const u8>(some)});
+            dim.unload(c);
+        }
+        dim.store().finish();
+    }
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, 256, nullptr, dir.path);
+    dim.keep_adopted(true);
+    for (const bool waits : {false, true}) {
+        for (i32 x = 0; x < 4; ++x) {
+            if (waits)
+                dim.request(x, 0);
+            else
+                dim.load(x, 0);
+        }
+        for (u64 tick = 0; dim.loading_count() != 0 && tick < 10'000; ++tick) dim.pump(tick);
+        ASSERT_EQ(dim.adopted().size(), 4u);
+        for (const Dimension::Adopted& a : dim.adopted()) {
+            EXPECT_EQ(a.chunk->unread, a.chunk->x == 0 || a.chunk->x == 2) << a.chunk->x << " " << waits;
+            EXPECT_EQ(a.from->parts.block_entities.size(), a.chunk->unread ? some.size() : 0u);
+        }
+        dim.release_adopted();
+        for (i32 x = 0; x < 4; ++x) dim.unload(*dim.find(x, 0));
+        dim.stopped().clear(), dim.ready().clear();
+    }
+}
+
 // The same of chunks that wait for the table of their region to be read. And of a region that has no file nothing is
 // kept for having been asked for a chunk of it, however many are asked for across the world.
 TEST(Persistence, WhatWaitsForItsRegionCanBeGivenUp) {

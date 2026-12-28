@@ -95,6 +95,9 @@ BlockState lamp_state(bool lit) { return static_cast<BlockState>(props::redstone
 // game makes goes through here. `flags` are vanilla's (kUpdate*): what a player does is
 // kUpdateAll; a command leaves parts of it out.
 bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
+    // (A line may change a chunk that it has just brought: what stands there is read ahead of that, or is lost with its block.)
+    if (UNLIKELY(!world_.adopted().empty()))
+        if (world::Chunk* const c = world_.find(pos.x >> 4, pos.z >> 4); c && c->unread) read_brought(*c);
     const BlockState old = world_.block(pos.x, pos.y, pos.z);
     if (!world_.set_block(pos.x, pos.y, pos.z, state, (flags & (kUpdateClients | kUpdateUnseen)) != kUpdateUnseen)) return false;
     ++signal_serial_;            // (what dust was told so far it may be told again: wire_memo_)
@@ -234,7 +237,14 @@ bool Game::new_block_entity(BlockPos pos, const world::BlockInfo& info) {
 }
 
 [[gnu::noinline, gnu::cold]] bool Game::make_missing(BlockPos pos) {
-    if (pos.y < world_.min_y() || pos.y > world_.max_y() || !world_.find(pos.x >> 4, pos.z >> 4)) return false;
+    world::Chunk* const c = world_.find(pos.x >> 4, pos.z >> 4);
+    if (!c || pos.y < world_.min_y() || pos.y > world_.max_y()) return false;
+    // Nothing is missing in a chunk that has not been read: it would be an empty chest in the place of a full one, and be written
+    // so.
+    if (UNLIKELY(c->unread)) {
+        if (!read_brought(*c)) return false;
+        if (world_.block_entity(pos.x, pos.y, pos.z)) return true;
+    }
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     return (st::kFlags[state] & st::kBlockEntity) && new_block_entity(pos, world::block_info_of(state));
 }

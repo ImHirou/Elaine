@@ -195,7 +195,7 @@ struct ClassCode<Bee> {
     static Hives hive_of(Game& g, const ai::Self& self, const BeeOwn& o) {
         if (!o.has_hive || !closer(self, o.hive, kTooFar)) return kNoHive;
         if (UNLIKELY(!g.world_.find(o.hive.x >> 4, o.hive.z >> 4))) return kUnknown;
-        return g.hive_at(o.hive) ? kThere : kNoHive;
+        return g.hive_seen(o.hive) ? kThere : kNoHive;
     }
     static bool hive_valid(T& t) { return hive_of(t.g, t.self, own_of(t)) != kNoHive; }  // isHiveValid
 
@@ -247,7 +247,7 @@ struct ClassCode<Bee> {
         // "hivePos.closerToCenterThan(position(), 2.0)" (behind wantsToEnterHive in the jar: neither changes anything)
         const double dx = o.hive.x + 0.5 - t.self.x, dy = o.hive.y + 0.5 - t.self.y, dz = o.hive.z + 0.5 - t.self.z;
         if (dx * dx + dy * dy + dz * dz >= kHiveCloseEnough * kHiveCloseEnough || !wants_to_enter(t)) return false;
-        const Hive* h = t.g.hive_at(o.hive);
+        const Hive* h = t.g.hive_seen(o.hive);
         if (!h) return false;
         if (h->bees.size() != 3) return true;  // isFull: "stored.size() == 3"
         o.has_hive = false;
@@ -297,7 +297,7 @@ struct ClassCode<Bee> {
         std::vector<world::poi::Record> hives;
         t.g.poi_.find_all_closest_first(world::poi::hive_types(), block_position(t.self), kHiveSearch,
                                         world::poi::Occupancy::kAny, hives, [&](BlockPos pos) {  // doesHiveHaveSpace
-                                            const Hive* h = t.g.hive_at(pos);
+                                            const Hive* h = t.g.hive_seen(pos);
                                             return h && h->bees.size() != 3;
                                         });
         if (hives.empty()) return;

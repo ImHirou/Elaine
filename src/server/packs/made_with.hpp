@@ -31,9 +31,9 @@ namespace packs {
 inline constexpr std::string_view kTheWorldsGenerator = "\"generator\"", kNoLevel = "null";
 inline bool is_stem(std::string_view said) { return said.starts_with('{'); }
 
-// world.json's `dimensions`: "x:moon": {"type": ..., "generator": {...}}. An overworld is among them, whatever it is. False: it
-// is not what this server writes.
-bool made_with_of(yyjson_val* said, WorldKept& out);
+// world.json's `dimensions`: "x:moon": {"type": ..., "generator": {...}}. An overworld is among them, whatever it is (`third`: in
+// kWorldFormatThird one that is not named is this server's own). False: it is not what this server writes.
+bool made_with_of(yyjson_val* said, bool third, WorldKept& out);
 
 // DedicatedServerProperties.WorldDimensionData.create, of a world that is new: the dimensions of the preset that `level-type`
 // names, a pack's or the jar's, but for those that are as the jar's `normal` has them: these this server says in its own words,
@@ -43,8 +43,8 @@ bool make_with_level_type(const Settings& s, const Resources* packs, WorldInfo& 
 
 // ...of a vanilla world that is to be taken over: `data` of its world_gen_settings.dat. All that it has, but for the three
 // dimensions of the game where noise makes them: those end where they have been explored, so far (WorldInfo::noise,
-// nether_and_end).
-void take_over(nbt::Tag data, WorldKept& out);
+// nether_and_end). False, with `why`: something of it cannot be written down.
+bool take_over(nbt::Tag data, WorldKept& out, std::string& why);
 
 // The packs with what the world is made with beneath them, which is called so in the log; and above that `settings`, if there
 // are any.

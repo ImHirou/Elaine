@@ -321,6 +321,10 @@ struct DecorEntry {
 };
 std::span<const DecorEntry> decor_entries(bool banner);
 
+// What one holds that is not there yet - a chest in the layers of a flat world that nobody has opened (Game::block_entity_at) -
+// to whoever only looks: nothing, in as many places as a chest has.
+inline constinit const ItemStack kNoStacks[Chest::kSlots]{};
+
 // A Container at a block, as a hopper sees it (HopperBlockEntity.getContainerAt): the stacks of its halves -
 // one, or the two of a pair of chests - `size` to a half; of a furnace its three, and the furnace.
 struct ContainerView {
@@ -335,6 +339,8 @@ struct ContainerView {
     // (ComposterBlock.InputContainer.changed).
     world::BlockState composter = 0;
     bool spent = false;
+    // With no container to be had: the block is one all the same, and hides what stands or lies in its place (any_container_at).
+    bool hides = false;
 };
 
 // A block a piston is moving (PistonMovingBlockEntity): what it is, which way its piston points, and how far

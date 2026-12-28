@@ -304,6 +304,9 @@ struct Chunk {
     // or null - it is a cache, made by the first that asks (Dimension::block_entity) and kept in step from then on.
     u32* block_entity_index = nullptr;
     u32 block_entity_index_mask = 0;
+    // It came with block entities, and who owns those has not read them yet (Dimension::adopted): that one is not among
+    // `block_entities` says nothing. Whoever reads them takes this back.
+    bool unread = false;
     BlockEntityTag* block_entity_tags = nullptr;       // [block_entity_cap], beside block_entities - or null: nobody has one
     u32 block_entity_count = 0, block_entity_cap = 0;  // (as many as there are blocks: 98 304)
     // Light sections whose data changed since the last broadcast (bit = light section index).

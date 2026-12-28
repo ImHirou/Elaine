@@ -126,8 +126,10 @@ bool Game::live_begin(BlockPos around, bool whole, bool brings) {
     if (world_.min_y() != preset.level_min_y || world_.sections() != sections) return false;
     const i32 cx = around.x >> 4, cz = around.z >> 4;
     const world::Chunk* live[9];
-    if (UNLIKELY(brings))
+    if (UNLIKELY(brings)) {
         for (i32 i = 0; i < 9; ++i) world_.ticking(cx - 1 + i % 3, cz - 1 + i / 3);
+        read_brought();
+    }
     for (i32 i = 0; i < 9; ++i)
         if (!(live[i] = world_.find(cx - 1 + i % 3, cz - 1 + i / 3))) return false;
     if (!live_features_) live_features_.reset(new LiveFeatures());

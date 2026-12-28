@@ -44,7 +44,7 @@ void no_other_levels(WorldKept& kept, const std::set<std::string>& there) {
 
 }  // namespace
 
-bool made_with_of(yyjson_val* said, WorldKept& out) {
+bool made_with_of(yyjson_val* said, bool third, WorldKept& out) {
     if (!yyjson_is_obj(said) || yyjson_obj_size(said) > kMostDimensions) return false;
     usize i, n;
     yyjson_val *key, *stem;
@@ -55,7 +55,9 @@ bool made_with_of(yyjson_val* said, WorldKept& out) {
         if (name.empty() || !right || its_place(out, name) != out.made_with.end()) return false;
         out.made_with.emplace_back(std::move(name), std::move(text));
     }
-    return its_place(out, kOverworld) != out.made_with.end();
+    if (its_place(out, kOverworld) != out.made_with.end()) return true;
+    if (third) out.made_with.emplace_back(kOverworld, kTheWorldsGenerator);
+    return third;
 }
 
 bool make_with_level_type(const Settings& s, const Resources* packs, WorldInfo& world, std::string& settings, std::string& err) {
@@ -146,17 +148,27 @@ bool make_with_level_type(const Settings& s, const Resources* packs, WorldInfo& 
     return true;
 }
 
-void take_over(nbt::Tag data, WorldKept& out) {
+bool take_over(nbt::Tag data, WorldKept& out, std::string& why) {
     const auto inner = [](nbt::Tag tag, std::string_view name) {
         return tag.type == nbt::kCompound ? tag.get(name) : nbt::Tag{};
     };
     const auto id_of = [&](nbt::Tag tag) { return tag.type == nbt::kString ? full_name(tag.str()) : std::string(); };
+    // What cannot be read of it is not left out: what is made from then on would be another world's. (Vanilla does not open such
+    // a one either: WorldGenSettings.CODEC, and "getOrThrow".)
+    if (!inner(data, "seed").numeric()) {
+        why = "it does not say the seed of its world (\"seed\")";
+        return false;
+    }
     const nbt::Tag dimensions = inner(data, "dimensions");
-    if (inner(dimensions, kOverworld).type != nbt::kCompound) return;  // (vanilla does not run it either)
+    if (inner(dimensions, kOverworld).type != nbt::kCompound) return true;  // (vanilla does not run it either)
     std::set<std::string> there;
     for (const nbt::Tag stem : dimensions.entries()) {
-        const std::string name = full_name(nbt::to_utf8(stem.name()));
-        if (name.empty() || !there.insert(name).second) continue;
+        const std::string said = nbt::to_utf8(stem.name()), name = full_name(said);
+        if (name.empty() || stem.type != nbt::kCompound) {
+            why = "its dimension \"" + said.substr(0, 100) + (name.empty() ? "\" has a name that is none" : "\" is none");
+            return false;
+        }
+        if (!there.insert(name).second) continue;
         const auto own = std::ranges::find(kOwnDimensions, std::string_view(name), &DimensionRow::name);
         const std::string made_by = id_of(inner(inner(stem, "generator"), "type")), type = id_of(inner(stem, "type"));
         const bool overworld = name == kOverworld;
@@ -168,9 +180,15 @@ void take_over(nbt::Tag data, WorldKept& out) {
                     name.c_str(), type.c_str(), std::string(as).c_str());
             continue;
         }
-        out.made_with.emplace_back(name, json_of(stem));
+        std::string text = json_of(stem);
+        if (!is_stem(text)) {  // (a string with half a pair in it)
+            why = "its dimension \"" + name + "\" has something in it that is no text";
+            return false;
+        }
+        out.made_with.emplace_back(name, std::move(text));
     }
     no_other_levels(out, there);
+    return true;
 }
 
 std::vector<Pack> over_the_worlds_own(const WorldKept& kept, std::vector<Pack> packs, std::string_view name,

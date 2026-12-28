@@ -804,6 +804,49 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
                 info.kept.time.clocks[i] = c;
         }
     }
+    // The weather (data/minecraft/weather.dat: WeatherData.CODEC, whose five have to be there), how far the random sequences have
+    // been drawn (random_sequences.dat: RandomSequences.CODEC), and for how long each stopwatch has run (stopwatches.dat).
+    std::vector<u8> weather_bytes, sequence_bytes, stopwatch_bytes;
+    nbt::Doc weather_doc, sequence_doc, stopwatch_doc;
+    const auto entry = [](nbt::Tag tag, const char* name) { return tag.type == nbt::kCompound ? tag.get(name) : nbt::Tag{}; };
+    if (read_nbt_gz(dir + "/data/minecraft/weather.dat", weather_bytes, weather_doc)) {
+        const nbt::Tag said = entry(weather_doc.root(), "data");
+        const nbt::Tag clear = entry(said, "clear_weather_time"), rain = entry(said, "rain_time"),
+                       thunder = entry(said, "thunder_time"), raining = entry(said, "raining"),
+                       thundering = entry(said, "thundering");
+        const auto time = [](nbt::Tag v) { return std::max(0, v.as_int()); };  // (one below nought is over, as nought is)
+        if (clear.numeric() && rain.numeric() && thunder.numeric() && raining.numeric() && thundering.numeric())
+            info.kept.time.weather = {time(clear), time(rain), time(thunder), raining.as_bool(), thundering.as_bool()};
+    }
+    if (read_nbt_gz(dir + "/data/minecraft/random_sequences.dat", sequence_bytes, sequence_doc)) {
+        const nbt::Tag said = entry(sequence_doc.root(), "data"), all = entry(said, "sequences");
+        const auto flag = [&](const char* name) {
+            const nbt::Tag v = entry(said, name);
+            return !v.numeric() || v.as_bool();
+        };
+        if (const nbt::Tag salt = entry(said, "salt"); salt.numeric())
+            info.kept.sequence_seeds = {salt.as_int(), flag("include_world_seed"), flag("include_sequence_id")};
+        if (all.type == nbt::kCompound)
+            for (const nbt::Tag sequence : all.entries()) {
+                proto::Identifier id;
+                const std::string name = nbt::to_utf8(sequence.name());
+                const nbt::Tag source = entry(sequence, "source");  // (Xoroshiro128PlusPlus.CODEC: its two halves)
+                if (!source.collection() || source.size() != 2 || !proto::parse_identifier(name, id)) continue;
+                std::vector<u64> halves;
+                for (const nbt::Tag half : source.elements())
+                    if (half.numeric()) halves.push_back(static_cast<u64>(half.as_long()));
+                if (halves.size() == 2)
+                    info.kept.sequences.push_back({std::string(id.ns) + ":" + std::string(id.path), halves[0], halves[1]});
+            }
+    }
+    if (read_nbt_gz(dir + "/data/minecraft/stopwatches.dat", stopwatch_bytes, stopwatch_doc))
+        if (const nbt::Tag all = entry(entry(stopwatch_doc.root(), "data"), "stopwatches"); all.type == nbt::kCompound)
+            for (const nbt::Tag ran : all.entries()) {
+                proto::Identifier id;
+                const std::string name = nbt::to_utf8(ran.name());
+                if (ran.numeric() && proto::parse_identifier(name, id))
+                    info.kept.stopwatches.push_back({std::string(id.ns) + ":" + std::string(id.path), ran.as_long()});
+            }
     // The bars of /bossbar (data/minecraft/custom_boss_events.dat: CustomBossEvents' saved data, a CustomBossEvent.Packed by id).
     std::vector<u8> bar_bytes;
     nbt::Doc bar_doc;

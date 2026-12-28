@@ -1057,6 +1057,13 @@ class Game {
     void on_chunk_batch_received(u32 pi, float desired);
     bool chunk_tracked(u32 pi, i32 cx, i32 cz) const;
     void pump_chunks(u64 tick_start_ns);
+    // What the chunks hold of the game's that have come since this was last called (world_.adopted()): block entities, entities.
+    void read_adopted();
+    // ...of those their block entities alone, now. **Whoever brings a chunk himself** (world_.load, world_.ticking) - a line,
+    // which goes on with it in the same breath - calls this behind it, or pump_chunks(0): else a chest in it is none until the
+    // next loop. (Two that take no part in that look after it themselves: set_block, which takes one away, and make_missing.)
+    void read_brought();
+    bool read_brought(world::Chunk& c);  // false: they are being read at this moment
     void post_process_chunks();
     void tend_chunks();
     void save_chunk(world::Chunk& c, bool leaving);
@@ -1083,12 +1090,14 @@ class Game {
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_entities(world::Chunk& c, std::span<const u8> bytes);
     void drop_block_entities(world::Chunk& c);
+    void take_block_entity_away(proto::BlockPos pos);
     void free_block_entity(u32 kind, u32 data);
     // LevelChunk.getBlockEntity(pos, EntityCreationType.IMMEDIATE), which is how vanilla asks for nearly every one: where a block
     // that has one stands without - in the layers of a flat world, which are laid by the thousand and have none, and in a chunk
     // that came without it - one is made as its block makes it. (`world_.block_entity` answers what is there.)
     // **What it makes may move every Chest, Furnace, Gadget and BlockEntityRef there is**: it is asked ahead of any reference to
     // one, or where a block may be set as well.
+    // **Who only looks makes nothing**: one that is missing is one that holds nothing, and is read as that (kNoStacks).
     const world::BlockEntityRef* block_entity_at(proto::BlockPos pos) {
         const world::BlockEntityRef* const there = world_.block_entity(pos.x, pos.y, pos.z);
         return LIKELY(there != nullptr) || !make_missing(pos) ? there : world_.block_entity(pos.x, pos.y, pos.z);
@@ -5156,11 +5165,12 @@ class Game {
     bool trigger_event(world::BlockState state, proto::BlockPos pos, u8 b0, u8 b1);
     // ---- hoppers, and one container giving to another (server/redstone/hoppers.cpp)
     static u32 container_size(u32 kind);
-    bool container_at(proto::BlockPos pos, ContainerView& out);
+    // `make`: whoever puts in or takes out has one that is missing made (block_entity_at) - ahead of every other view he has.
+    bool container_at(proto::BlockPos pos, ContainerView& out, bool make = false);
     // ...or a cart or a boat that stands there and holds something (HopperBlockEntity.getContainerAt).
     bool entity_container_at(double x, double y, double z, ContainerView& out);
-    bool any_container_at(proto::BlockPos pos, double x, double y, double z, ContainerView& out);
-    bool any_container_at(proto::BlockPos pos, ContainerView& out);
+    bool any_container_at(proto::BlockPos pos, double x, double y, double z, ContainerView& out, bool make = false);
+    bool any_container_at(proto::BlockPos pos, ContainerView& out, bool make = false);
     static bool view_composter(proto::BlockPos pos, world::BlockState state, ContainerView& out);
     void container_view_changed(const ContainerView& c);
     bool try_move_in_item(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 slot);
@@ -5665,8 +5675,9 @@ class Game {
     void hive_freed(u32 gadget);
     void tick_hives();
     Used use_hive(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
-    bool smoky(proto::BlockPos pos) const;         // CampfireBlock.isSmokeyPos
-    Hive* hive_at(proto::BlockPos pos);            // the one of the block there; null where there is none
+    bool smoky(proto::BlockPos pos) const;  // CampfireBlock.isSmokeyPos
+    Hive* hive_at(proto::BlockPos pos);     // the one of the block there; null where there is none
+    const Hive* hive_seen(proto::BlockPos pos);
     bool bees_stay_in(proto::BlockPos pos) const;  // EnvironmentAttributes.BEES_STAY_IN_HIVE
     bool hive_near_fire(proto::BlockPos pos) const;
     bool hive_blocked(proto::BlockPos pos, world::BlockState state) const;  // its front is
@@ -5925,6 +5936,8 @@ class Game {
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;
     bool chest_other_half(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const;
+    // ...if that is one. **Whoever takes something of the other half asks this**: half a chest may stand beside anything.
+    bool chest_pair(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const;
     // ---- blocks whose state is their shape: slabs, stairs, fences, panes, walls... (server/blocks/block_shapes.cpp)
     world::BlockState shaped_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                            proto::BlockPos at, bool replacing_clicked) const;

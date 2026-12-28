@@ -63,6 +63,7 @@ void Game::Land::open_chunks(Game& g, i32 x0, i32 z0, i32 x1, i32 z1) {
     if (z0 > z1) std::swap(z0, z1);
     for (i32 cz = z0 >> 4; cz <= z1 >> 4; ++cz)
         for (i32 cx = x0 >> 4; cx <= x1 >> 4; ++cx) g.world_.ticking(cx, cz);
+    g.read_brought();
 }
 
 std::vector<u64> Game::Land::biomes_named(const cmd::Value& v) {

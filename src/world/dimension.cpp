@@ -386,16 +386,19 @@ void Dimension::pump(u64 tick, u64 deadline_ns) {
     while (taken < loaded.size()) {
         LoadedChunk* lc = loaded[taken++];
         Chunk& c = adopt(*lc);
-        if (keep_adopted_)
-            adopted_.push_back({&c, lc});
-        else
-            delete lc;
+        keep_or_drop(c, lc);
         promote_around(c.x, c.z);
         if (deadline_ns && base::now_ns() >= deadline_ns) break;
     }
     loaded.erase(loaded.begin(), loaded.begin() + static_cast<std::ptrdiff_t>(taken));
     store_.tick(tick);
     workers_.kick();
+}
+
+void Dimension::keep_or_drop(Chunk& c, LoadedChunk* from) {
+    if (!keep_adopted_) return delete from;
+    c.unread = !from->parts.block_entities.empty() || !from->parts.made_block_entities.empty();
+    adopted_.push_back({&c, from});
 }
 
 void Dimension::release_adopted() {
@@ -413,10 +416,7 @@ Chunk& Dimension::load(i32 cx, i32 cz) {
         std::vector<LoadedChunk*>& loaded = store_.loaded();
         for (LoadedChunk* lc : loaded) {
             Chunk& c = adopt(*lc);
-            if (keep_adopted_)
-                adopted_.push_back({&c, lc});
-            else
-                delete lc;
+            keep_or_drop(c, lc);
             // Whoever asked for it, it goes its usual way: what is around it may have been there all along and wait for it
             // alone, as when a chunk is wanted again that has just left. Nobody would come later to light it for.
             promote_around(c.x, c.z);

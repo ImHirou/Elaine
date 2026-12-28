@@ -166,7 +166,8 @@ class Dimension {
     // has passed (0: all of them), the rest wait for the next call - then lit and made ticking as
     // far as their neighbours allow.
     void pump(u64 tick, u64 deadline_ns = 0);
-    // With keep_adopted(true), what pump() adopted stays listed until release_adopted().
+    // With keep_adopted(true), what pump() and load() adopted stays listed until release_adopted(), and a chunk that came with
+    // block entities says so until they have been read (Chunk::unread).
     void keep_adopted(bool on) { keep_adopted_ = on; }
     std::vector<Adopted>& adopted() { return adopted_; }
     void release_adopted();
@@ -420,6 +421,7 @@ class Dimension {
     mutable u64 shapes_asked_ = 0;
     const void* moving_user_ = nullptr;
     bool keep_adopted_ = false;
+    void keep_or_drop(Chunk& c, LoadedChunk* from);
 
     ChunkMap map_;
     SectionAllocator alloc_;

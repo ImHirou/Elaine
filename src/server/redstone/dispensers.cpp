@@ -134,14 +134,14 @@ u32 Game::shoot_stack(const double at[3], const double towards[3], ItemStack sta
 
 // DispenserBlock / DropperBlock.dispenseFrom
 void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) {
-    const world::BlockEntityRef* ref = block_entity_at(pos);
-    if (!ref || (ref->data & kOpaqueBlockEntity)) return;
-    const u32 id = ref->data;
-    if (has_loot_table(id) && !unpack_loot(id)) return;
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (ref && (ref->data & kOpaqueBlockEntity)) return;
+    const u32 id = ref ? ref->data : kNone;  // (one that is missing has nothing in it: block_entity_at)
+    if (LIKELY(id != kNone) && has_loot_table(id) && !unpack_loot(id)) return;
     // DispenserBlockEntity.getRandomSlot: one of the stacks it holds, each as likely as the other.
     i32 slot = -1;
     u32 odds = 1;
-    for (u32 i = 0; i < kSlots; ++i)
+    for (u32 i = 0; i < kSlots && LIKELY(id != kNone); ++i)
         if (!chests_[id].items[i].empty() && random_int(odds++) == 0) slot = static_cast<i32>(i);
     if (slot < 0) {
         if (info.kind != block_kind::kDropper) game_event(events::kBlockActivate, pos, kNone, state);  // (not DropperBlock's)
@@ -165,7 +165,8 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
     if (info.kind == block_kind::kDropper) {
         // Into the container before it, if there is one - else out, as an item.
         ContainerView into;
-        if (any_container_at(front, into)) {  // HopperBlockEntity.getContainerAt: a block, or a cart, a boat that holds something
+        if (any_container_at(front, into,
+                             true)) {  // HopperBlockEntity.getContainerAt: a block, or a cart, a boat that holds something
             ItemStack one = chests_[id].items[slot].with_count(1);
             add_item_to_container(kNone, into, one, world::opposite(facing));
             if (one.empty()) take_one();
@@ -434,7 +435,7 @@ void Game::crafter_neighbor_changed(BlockState state, const BlockInfo& info, Blo
 // nothing is used up yet.
 void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stack, u32 recipe) {
     ContainerView into;
-    if (any_container_at(step(pos, front), into)) {
+    if (any_container_at(step(pos, front), into, true)) {
         if (into.kind == block_kind::kCrafter) {
             while (!stack.empty()) {
                 ItemStack one = stack.with_count(1);
@@ -464,8 +465,9 @@ void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stac
 
 // CrafterBlock.dispenseFrom (its tick)
 void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos pos) {
-    const world::BlockEntityRef* ref = block_entity_at(pos);
-    if (!ref || (ref->data & kOpaqueBlockEntity)) return;
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (UNLIKELY(!ref)) return level_event(kEventCraftFail, pos, 0);  // (one that is missing has nothing in it: block_entity_at)
+    if (ref->data & kOpaqueBlockEntity) return;
     const u32 id = ref->data;
     if (has_loot_table(id) && !unpack_loot(id)) return;
     // (Where a grid is held against thousands of a pack's recipes the crafters pay for it out of the dispensers' purse, and one

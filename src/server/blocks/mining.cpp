@@ -264,8 +264,6 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
             return false;
         if (action_restricted(pi, pos)) return false;
     }
-    // ("BlockEntity blockEntity = this.level.getBlockEntity(pos)": what a block drops may be its block entity's to say.)
-    if (UNLIKELY(world::flags_of(state) & world::state::kBlockEntity)) block_entity_at(pos);
     const BlockState adjusted = player_will_destroy(pi, pos, state);
     const bool creative = players_[pi].instabuild();                         // Player.preventsBlockDrops
     const ItemStack destroyed_with = players_[pi].menu.inv.selected_item();  // as it is before it wears

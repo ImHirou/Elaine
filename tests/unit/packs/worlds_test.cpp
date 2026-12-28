@@ -671,7 +671,7 @@ TEST_F(PackWorlds, ALevelTypeIsAnyPreset) {
         EXPECT_FALSE(world.flat || world.is_flat());
         EXPECT_NE(wg::kPresets[0].continents, wg::jar::kPresets[0].continents);  // (another noise)
     }
-    EXPECT_NE(world_json().find("\"format\": 3,"), std::string::npos) << world_json();
+    EXPECT_NE(world_json().find("\"format\": 4,"), std::string::npos) << world_json();
     s.level_type = "minecraft:flat";
     {
         WorldInfo world;  // (what it was made with counts)
@@ -936,6 +936,24 @@ TEST_F(PackWorlds, AWorldThatHasLostItsWordIsNotOpened) {
           with("\"x:moon\": {", "\"x:moon\": null,"), with("\"x:moon\": {", "\"minecraft:the_end\": null,"),
           with("\"minecraft:the_nether\": null", "\"minecraft:the_nether\": \"generator\",")})
         EXPECT_NE(opened(json).find("is not what this server writes"), std::string::npos) << json << "\n-> " << err;
+    // The third format, which was written for a few days: without the numbers where there were none, and of an overworld that is
+    // this server's own it says nothing. What was made so is opened, and is of the fourth from then on.
+    {
+        std::string third = with("\"minecraft:overworld\": {", "");
+        for (const auto& [from, to] :
+             {std::pair{"\"format\": 4,", "\"format\": 3,"}, std::pair{"\"registries\": ", "\"registers\": "}}) {
+            ASSERT_NE(third.find(from), std::string::npos) << from;
+            third.replace(third.find(from), std::string_view(from).size(), to);
+        }
+        std::ofstream(dir.path + "/world.json", std::ios::binary) << third;
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err << "\n" << third;
+        EXPECT_EQ(table(), std::string(kThree) + " x:moon");
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kWorld);
+        const std::string now = server::world_json(world, {}, world.kept);
+        EXPECT_NE(now.find("\"format\": 4,"), std::string::npos) << now;
+        EXPECT_NE(now.find("\"minecraft:overworld\": \"generator\""), std::string::npos) << now;
+    }
     takes_out("p");
     const std::string said = opened(whole);
     EXPECT_NE(said.find("the world itself (world.json: dimensions): minecraft:overworld: "), std::string::npos) << said;
@@ -1055,6 +1073,33 @@ TEST_F(PackWorlds, AVanillaWorldKeepsItsDimensions) {
             R"("layers":[{"block":"minecraft:sandstone","height":3}],"lakes":false,"features":true,"biome":"minecraft:plains"}}})");
     }
     again();
+    // What cannot be read of it, or written down, is not left out: what is made from then on would be another world's.
+    const std::string seed = named(4, "seed") + be(0, 4) + be(42, 4);
+    for (const auto& [entries, says] : std::initializer_list<std::pair<std::string, const char*>>{
+             {compound("dimensions", overworld), "it does not say the seed"},
+             {str_tag("seed", "x") + compound("dimensions", overworld), "it does not say the seed"},
+             {seed + compound("dimensions", overworld + of_layers("x:moon", "minecraft:overworld", "minecraft:stone",
+                                                                  str_tag("biome", "\xed\xa0\x80"))),
+              "its dimension \"x:moon\" has something in it that is no text"},
+             {seed + compound("dimensions", overworld + str_tag("x:moon", "flat")), "its dimension \"x:moon\" is none"},
+             {seed + compound("dimensions", overworld + of_layers("X:Moon y", "minecraft:overworld", "minecraft:stone", "")),
+              "its dimension \"X:Moon y\" has a name that is none"}}) {
+        put_vanillas(settings, compound("data", entries));
+        WorldInfo world;
+        EXPECT_FALSE(starts(world)) << says;
+        EXPECT_NE(err.find(std::string("world_gen_settings.dat: ") + says), std::string::npos) << err;
+        EXPECT_FALSE(std::filesystem::exists(dir.path + "/world.json"));
+    }
+    // Too many are refused without a word of packs, for there is none.
+    std::string many = overworld;
+    for (int i = 0; i < 40; ++i) many += of_layers("x:d" + std::to_string(i), "minecraft:overworld", "minecraft:stone", "");
+    put_vanillas(settings, compound("data", seed + compound("dimensions", many)));
+    {
+        WorldInfo world;
+        EXPECT_FALSE(starts(world));
+        EXPECT_NE(err.find("Failed to load the world: 40 dimensions are to be there beside"), std::string::npos) << err;
+        EXPECT_EQ(err.find("pack"), std::string::npos) << err;
+    }
     // The seed is in that file, too: of one that cannot be read another world would come.
     std::ofstream(settings, std::ios::binary) << "none";
     WorldInfo world;
