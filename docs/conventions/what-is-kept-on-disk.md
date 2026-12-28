@@ -1,7 +1,7 @@
 # What is kept on disk
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
-both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 6, its block
+both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 7, its block
 entities 9, its entities 9, a player's file 23, its statistics 2, a map's 4, `portals.bin` 1 or 2, `poi.bin` 3, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
 declared: `world/chunk_io.cpp`, `server/save/persist.hpp`, `player_data.hpp`). Ids in them
 are those of the data version that wrote the file, which each file says ("Files of an older version", below); **what a data pack brought has the number the world has given it** (`world.json`: `registries`), which is not
