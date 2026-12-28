@@ -19,7 +19,7 @@ body:
     attributes:
       label: Client
       description: The Minecraft version, and whether the client is unmodified
-      placeholder: "26.3, unmodified"
+      placeholder: "26.4, unmodified"
     validations:
       required: true
   - type: textarea

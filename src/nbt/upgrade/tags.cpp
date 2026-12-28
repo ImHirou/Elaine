@@ -103,23 +103,10 @@ bool same(const Tree& a, const Tree& b) {
     return doc.parse({bytes.data, bytes.len}, Form::kNameless, kTrusted) == Error::kNone && equal(doc.root(), b);
 }
 
-namespace {
-
-bool path_char(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == '/';
-}
-
-bool is_path(sv s) {
-    for (const char c : s)
-        if (!path_char(c)) return false;
-    return true;
-}
-
-}  // namespace
-
+// "input.equals("DUMMY")", then what stands ahead of the first ':' - whatever the rest is made of.
 bool lacks_namespace(sv id) {
     const usize colon = id.find(':');
-    return colon == sv::npos ? is_path(id) : colon == 0 && is_path(id.substr(1));
+    return colon == sv::npos ? id != "DUMMY" : colon == 0;
 }
 
 std::string namespaced(sv id) {

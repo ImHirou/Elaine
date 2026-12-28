@@ -9,28 +9,34 @@
 
 namespace phys {
 
-// Mth.SIN: (float) Math.sin(i / 10430.378350470453). The C library's sine rounds to the same
-// floats as the JVM's for all of them (tests/unit/physics_test.cpp holds the table's checksum).
+// Mth.SIN: (float) Math.sin(i / 10430.378350470453), and at the four quarters of a turn what a sine is there: 0, 1, 0, -1. The C
+// library's sine rounds to the same floats as the JVM's for all of them (tests/unit/physics_test.cpp holds the table's checksum).
 // A function and not a lambda: a lambda is constexpr by itself, and GCC then runs all 65536 sines
 // at compile time to see whether the table could be a constant - 3.9 s of every file that includes
 // this one, before it gives up (gcc 16.2, 2026-11-22).
 inline float* make_sin_table() {
     float* t = new float[65536];
     for (u32 i = 0; i < 65536; ++i) t[i] = static_cast<float>(std::sin(static_cast<double>(i) / 10430.378350470453));
+    t[0] = 0.0f, t[16384] = 1.0f, t[32768] = 0.0f, t[49152] = -1.0f;
     return t;
 }
 inline const float* sin_table() {
     static const float* const table = make_sin_table();
     return table;
 }
-// Mth.sin(double), Mth.cos(double): (long) truncates, & 65535 wraps. (And (long) of what no long holds is the nearest that
-// does, nought of no number: a tag may turn an entity by 1e30 degrees.)
+// Mth.sin(double), Mth.cos(double): the nearest step of the table - "(long) (i * 10430.378350470453 + 0.5) & 65535" -, and of an
+// angle under nought that of the angle the other way about, so that the two sides are each other's to the bit. (long) truncates,
+// & 65535 wraps. (And (long) of what no long holds is the nearest that does, nought of no number: a tag may turn an entity by
+// 1e30 degrees.)
 inline u32 sin_index(double v) {
     if (UNLIKELY(!(std::fabs(v) < 0x1p63))) return v > 0.0 ? 65535 : 0;
     return static_cast<u32>(static_cast<i64>(v) & 65535);
 }
-inline float mth_sin(double v) { return sin_table()[sin_index(v * 10430.378350470453)]; }
-inline float mth_cos(double v) { return sin_table()[sin_index(v * 10430.378350470453 + 16384.0)]; }
+inline float mth_sin(double v) {
+    const float s = sin_table()[sin_index(std::fabs(v) * 10430.378350470453 + 0.5)];
+    return v < 0.0 ? -s : s;
+}
+inline float mth_cos(double v) { return sin_table()[sin_index(std::fabs(v) * 10430.378350470453 + 16384.0 + 0.5)]; }
 // Vec3.directionFromRotation(xRot, yRot): the way these two angles look (Entity.getForward) - not to the bit what
 // Entity.calculateViewVector makes of them.
 inline void direction_from_rotation(float pitch, float yaw, double out[3]) {

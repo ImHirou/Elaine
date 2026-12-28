@@ -3692,11 +3692,15 @@ void Game::fill_commands(cmd::Registry& r) {
                       &Land::clone);
             }
     // ComputeCommand (LootContextSources.addContextSources)
-    const std::string_view kComputed[] = {"default", "block <computePos:block_pos>", "entity <computeTarget:entity>"};
-    for (const std::string_view of : kComputed) {
-        const std::string compute = "compute " + std::string(of) + " ";
-        r.add(compute + "float <provider:float_provider> [<scale:float>]", cmd::kGamemasters, &C::compute);
-        r.add(compute + "integer <provider:int_provider>", cmd::kGamemasters, &C::compute);
+    static constexpr struct {
+        std::string_view of, in;  // what it is computed of, and what a provider there is checked in (minecraft:context_key_set)
+    } kComputed[] = {{"default", "(command_compute_default)>"},
+                     {"block <computePos:block_pos>", "(command_compute_position)>"},
+                     {"entity <computeTarget:entity>", "(command_compute_entity)>"}};
+    for (const auto& [of, in] : kComputed) {
+        const std::string compute = "compute " + std::string(of) + " ", checked(in);
+        r.add(compute + "float <provider:float_provider" + checked + " [<scale:float>]", cmd::kGamemasters, &C::compute);
+        r.add(compute + "integer <provider:int_provider" + checked, cmd::kGamemasters, &C::compute);
     }
     {  // DataCommands: its three kinds in the order of ALL_PROVIDERS under each of its four words, and under `modify` what is
        // done (lambda$register$8) with what it is done with (decorateModification).
@@ -3714,9 +3718,9 @@ void Game::fill_commands(cmd::Registry& r) {
                     data(does + " from " + std::string(source) + " [<sourcePath:nbt_path>]");
                     data(does + " string " + std::string(source) + " [<sourcePath:nbt_path> [<start:int> [<end:int>]]]");
                 }
-                for (const std::string_view of : kComputed) {
-                    data(does + " compute " + std::string(of) + " float <provider:float_provider>");
-                    data(does + " compute " + std::string(of) + " integer <provider:int_provider>");
+                for (const auto& [of, in] : kComputed) {
+                    data(does + " compute " + std::string(of) + " float <provider:float_provider" + std::string(in));
+                    data(does + " compute " + std::string(of) + " integer <provider:int_provider" + std::string(in));
                 }
                 data(does + " value <value:nbt_tag>");
             }
@@ -3814,7 +3818,8 @@ void Game::fill_commands(cmd::Registry& r) {
           "insert <targetPos:block_pos>", "give <players:players>", "spawn <targetPos:vec3>"}) {
         const std::string loot = "loot " + std::string(to) + " ";
         for (const std::string_view with : {"[<tool:item>]", "mainhand", "offhand"})
-            r.add(loot + "fish <loot_table:loot_table> <pos:block_pos> " + std::string(with), cmd::kGamemasters, &C::loot);
+            r.add(loot + "fish <loot_table:loot_table(fishing)> <pos:block_pos> " + std::string(with), cmd::kGamemasters,
+                  &C::loot);
         r.add(loot + "loot <loot_table:loot_table>", cmd::kGamemasters, &C::loot);
         r.add(loot + "kill <target:entity>", cmd::kGamemasters, &C::loot);
         for (const std::string_view with : {"[<tool:item>]", "mainhand", "offhand"})

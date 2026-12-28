@@ -135,7 +135,7 @@ def conditions(p) -> list:
                       "{type:location_check,predicate:{can_see_sky:true}}", "{type:location_check,offsetY:-1,predicate:{can_see_sky:true}}",
                       "{type:location_check,predicate:{light:{light:{min:0}}}}", "{type:location_check,predicate:{smokey:true}}",
                       "{type:location_check,offsetY:-1,predicate:{block:{blocks:grass_block}}}", "{type:location_check,predicate:{fluid:{fluids:water}}}",
-                      "{type:location_check,predicate:{fluid:{}}}", "{type:location_check,predicate:{structures:fortress}}", "{type:location_check,predicate:{position:{y:{max:-1000}}}}",
+                      "{type:location_check,predicate:{fluid:{}}}", "{type:location_check,predicate:{fluid:{state:{source:\"false\"}}}}", "{type:location_check,predicate:{structures:fortress}}", "{type:location_check,predicate:{position:{y:{max:-1000}}}}",
                       "{type:nonsense}", "{}", "\"minecraft:nonsense\"", "\"minecraft:tool/can_silk_touch\"", "{type:entity_properties,entity:nonsense}",
                       "{type:entity_scores,entity:this,scores:{coins:{min:0}}}", "{type:enchantment_active_check,active:false}"):
         ask("default", condition)

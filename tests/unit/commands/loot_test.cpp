@@ -579,6 +579,17 @@ TEST(LootConditions, OfTheLevel) {
     c.level.blocks[0] = proto::gen::block::kStone;
     EXPECT_TRUE(c.holds("{type:location_check,predicate:{block:{blocks:stone}}}"));
     EXPECT_FALSE(c.holds("{type:location_check,predicate:{block:{blocks:['dirt','sand']}}}"));
+    // FluidPredicate: a fluid is its source and its flow both, and says which by its properties; none has no properties.
+    const auto fluid = [&](const std::string& predicate) {
+        return c.holds("{type:location_check,predicate:{fluid:" + predicate + "}}");
+    };
+    EXPECT_TRUE(fluid("{}") && fluid("{fluids:empty}") && !fluid("{fluids:water}") && !fluid("{state:{source:'false'}}"));
+    c.level.blocks[0] = proto::gen::block::kWater;
+    EXPECT_TRUE(fluid("{fluids:water}") && fluid("{fluids:water,state:{source:'true',level:'8'}}"));
+    EXPECT_FALSE(fluid("{fluids:lava}") || fluid("{state:{source:'false'}}") || fluid("{state:{falling:'false'}}"));
+    c.level.blocks[0] = static_cast<world::BlockState>(proto::gen::block::kWater + 6);  // two of eight, and it flows
+    EXPECT_TRUE(fluid("{fluids:water}") && fluid("{state:{source:'false',level:{min:'2',max:'2'}}}"));
+    EXPECT_FALSE(fluid("{fluids:water,state:{source:'true'}}") || fluid("{state:{level:{min:'3'}}}"));
     EXPECT_TRUE(c.holds("{type:int_value_check,value:4,test:{min:3}}"));
     EXPECT_FALSE(c.holds("{type:int_value_check,value:4,test:5}"));
     EXPECT_TRUE(c.holds("{type:float_value_check,value:0.5,test:{min:0.5,max:0.5}}"));

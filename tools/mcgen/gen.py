@@ -734,6 +734,7 @@ FLUID_STATE_FLAGS = [
     ("kInWater", "FluidState.is(FluidTags.WATER)"),
     ("kInLava", "FluidState.is(FluidTags.LAVA)"),
     ("kFloatable", "FluidState.is(FluidTags.ENTITY_FLOATABLE): what can float swims up in it"),
+    ("kSwimmable", "FluidState.is(FluidTags.SWIMMABLE): who sprints in it swims"),
 ]
 # What flows (FlowingFluid): since 26.4 a fluid is its source and its flow both - the properties SOURCE and LEVEL of its states -, so a family is one fluid.
 # proto::gen::fluid::kFamily, kFlowingOf, kSourceOf.
@@ -756,6 +757,8 @@ ITEM_FLAGS = [
 # net.minecraft.world.entity.EquipmentSlot, by serialized name -> ordinal. The ordinal is what
 # set_equipment carries; emit_entities() reads the enum from the jar and checks this table.
 EQUIPMENT_SLOTS = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"]
+
+NO_SOUND = 0xFFFF   # kNoSound, of BlockInfo's sounds
 
 # Hooks vanilla would run on placement / interaction / neighbour change that we do not simulate. A
 # block overriding any of them is not placeable, so such a block can never be in the world and the
@@ -780,7 +783,7 @@ def placement_kind(block: dict, item: dict | None, ported: tuple | None = None) 
         if item["class"] not in ported[2]:
             die(f"{block['name']}: its item is a {item['class']}, the port of its class places it with a {' or a '.join(ported[2])}")
         return next(value for name, value, _ in BLOCK_FLAGS if name == ported[1])
-    if item["class"] != "BlockItem" or block["entity_block"]:
+    if item["class"] != "BlockItem" or block["entity_block"] or block["class"] in gen_game.UNPORTED_BLOCKS:
         return 0
     if not all(hook_default(block, h) for h in UNSIMULATED_HOOKS + ("canSurvive", "setPlacedBy", "playerWillDestroy")):
         return 0
@@ -1162,12 +1165,9 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
 
     # ExplosionDamageCalculator.getBlockExplosionResistance takes the more of the block's and its
     # fluid's; the server reads the fluid's off the fluid's block (world::blast_positions).
-    for fluid_class, fluid_block in (("WaterFluid", "minecraft:water"), ("LavaFluid", "minecraft:lava")):
-        own = re.search(r"getExplosionResistance\(\) \{\s*return ([0-9.]+)f?;", pseudo_of(
-            v["id"], [f"net.minecraft.world.level.material.{fluid_class}"], "getExplosionResistance"))
-        block = next(b for b in ext_blocks if b["name"] == fluid_block)
-        if not own or float(own.group(1)) != block["explosion_resistance"]:
-            die(f"{fluid_class}.getExplosionResistance is not {fluid_block}'s any more: give fluids a resistance of their own")
+    for fs in fluid_states:
+        if not fs["empty"] and fs["explosion_resistance"] != next(b for b in ext_blocks if b["name"] == fs["fluid"])["explosion_resistance"]:
+            die(f"{fs['fluid']}: FluidState.getExplosionResistance is not its block's any more: give fluids a resistance of their own")
 
     # ---- what a fence, a pane and a wall ask of the states around them
     cbit = {name: 1 << i for i, (name, _) in enumerate(CONNECT_FLAGS)}
@@ -1429,7 +1429,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         if set(tags._members("fluid", tag)) != {fluid_ids[f] for f, fam in family_of.items() if fam == k}:
             die(f"#{tag} of fluids is not the family of minecraft:{tag} any more: hold every fluid_family and is_{tag} against the jar again")
     tags.table("fluid::kFlags", len(fluid_states), of="fluid_state")
-    for flag, tag in (("kInWater", "water"), ("kInLava", "lava"), ("kFloatable", "entity_floatable")):
+    for flag, tag in (("kInWater", "water"), ("kInLava", "lava"), ("kFloatable", "entity_floatable"), ("kSwimmable", "swimmable")):
         for i, f in enumerate(tags.column("fluid::kFlags", fsbit[flag], [("fluid", tag, fsbit[flag]), (None, None, 0)], {"fluid": fluid_type})):
             fluid_flags[i] |= f
     if any(0 in fam[1:] for fam in flowing_of) or 0 in source_of or any(
@@ -1966,7 +1966,9 @@ inline constexpr unsigned char kFlowFace[kFlowTuples][6] = {
             die(f"no default components for {name} - run: mcgen.py reports")
         return json.loads(path.read_text())["components"]
 
-    def sound(name: str) -> int:
+    def sound(name: str | None) -> int:
+        if name is None:    # (BlockSoundSet: an Optional that is empty)
+            return NO_SOUND
         if name not in sound_ids:
             die(f"unknown sound event {name}")
         return sound_ids[name]
@@ -2023,7 +2025,7 @@ struct BlockInfo {
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
                                 // becomes, with the properties it has (+ state - first_state); 0: it does not
-    unsigned short place_sound, break_sound, fall_sound;  // sound_event registry ids (SoundType: placed, broken, landed on)
+    unsigned short place_sound, break_sound, fall_sound;  // sound_event registry ids (its BlockSoundSet: placed, broken, landed on); kNoSound: nothing is heard
     float sound_volume, sound_pitch;
     float explosion_resistance; // Block.getExplosionResistance()
     float speed_factor;         // Block.getSpeedFactor(): what an entity in or on it keeps of its horizontal speed
@@ -2033,7 +2035,7 @@ struct BlockInfo {
     unsigned char weather;      // ChangeOverTimeBlock.getAge() of a WeatheringCopper block, ordinal + 1; 0: it is none
     unsigned short wet_stride;  // of a ported SimpleWaterloggedBlock: what its `waterlogged` adds to a state - a wet
                                 // state plus this is the same block dry (the values are true, false); 0: it is none
-    unsigned short step_sound;  // sound_event registry id: SoundType's of a step on it (not beside the others: these two
+    unsigned short step_sound;  // sound_event registry id: its BlockSoundSet's of a step on it, or kNoSound (not beside the others: these two
                                 // bytes were padding)
 };
 static_assert(sizeof(BlockInfo) == 52);
@@ -2050,6 +2052,7 @@ struct ItemInfo {
     unsigned char kind;         // item_kind::*: the class whose use the server implements
 };
 inline constexpr unsigned short kNoBlock = 0xFFFF;
+inline constexpr unsigned short kNoSound = %ns;  // of BlockInfo's sounds: the set has none, and nothing is played
 inline constexpr unsigned short kOpensByHand = 1;  // BlockSetType.canOpenByHand
 inline constexpr unsigned short kOpensByWind = 2;  // BlockSetType.canOpenByWindCharge
 // BedRule, as dimension::Type::bed_rules has it (a dimension's): when one may sleep in it and when it
@@ -2077,7 +2080,7 @@ struct Box {
 };
 
 namespace block_flag {
-""".replace("%sf", cfloat(gen_game.FAST_COOKING_SPEED) + "f")]
+""".replace("%sf", cfloat(gen_game.FAST_COOKING_SPEED) + "f").replace("%ns", f"0x{NO_SOUND:X}")]
     for name, value, why in BLOCK_FLAGS:
         info.append(f"inline constexpr unsigned short {name} = 0x{value:X};  // {why}\n")
     info.append("}  // namespace block_flag\nnamespace item_flag {\n")
@@ -2125,39 +2128,39 @@ namespace block_flag {
             info.append(f"inline constexpr unsigned k{pname}Stride = {p['stride']};  // {', '.join(p['values'])}\n")
         info.append(f"}}  // namespace {family}\n")
     info.append("}  // namespace props\n\n")
-    # DispenserBlock.DISPENSER_REGISTRY: the items a dispenser does something of its own with (the rest it drops,
-    # or - what is worn - puts on whoever stands before it).
-    registry = game["statics"]["net.minecraft.world.level.block.DispenserBlock"]["DISPENSER_REGISTRY"]
-    special = sorted(item_ids[name] for name in registry)
-    if len(special) < 40 or "minecraft:tnt" not in registry or "minecraft:bucket" not in registry:
-        die("DispenserBlock.DISPENSER_REGISTRY: not what server/redstone/dispensers.cpp takes it for")
-    # ProjectileDispenseBehavior, of the items whose projectile the server has (gen_game.DISPENSER_SHOTS): how hard
-    # and how wide (ProjectileItem.DispenseConfig). Where it leaves (positionFunction) and what is heard
-    # (overrideDispenseEvent) are the default's, which server/redstone/dispensers.cpp is written to: an item that says
-    # otherwise - or a class that makes a config of its own - stops the generator.
+    # `minecraft:dispense_behavior`: what a dispenser does with an item, by the name of the file that says it (gen_game.DISPENSE_BEHAVIORS). The items it
+    # does something of its own with - the rest it drops, or puts on whoever stands before it, or into a sulfur cube.
+    behaviours = {n.rsplit("/", 1)[1][:-5]: json.loads(vanilla.zip.read(n)) for n in vanilla.names
+                  if n.startswith("data/minecraft/dispense_behavior/") and n.endswith(".json")}
+    if (steps := {n: " ".join(step["type"].split(":", 1)[1] for step in b) for n, b in behaviours.items()}) != gen_game.DISPENSE_BEHAVIORS:
+        die(f"dispense_behavior: what dispensers do is not what server/redstone/dispensers.cpp does any more - read it, then gen_game.DISPENSE_BEHAVIORS: "
+            f"{sorted(set(steps.items()) ^ set(gen_game.DISPENSE_BEHAVIORS.items()))}")
+    behaviour_of = {name: item_default_components(name)["minecraft:dispense_behavior"].split(":", 1)[1] for name in item_ids}
+    special = sorted(item_ids[name] for name, does in behaviour_of.items() if does not in gen_game.DISPENSE_DEFAULTS)
+    # The step shoot_projectile, of the items whose projectile the server has (gen_game.DISPENSER_SHOTS): how hard and how wide. Where it leaves and what is
+    # heard server/redstone/dispensers.cpp knows by the kind (gen_game.DISPENSER_LEAVES): an item that says otherwise stops the generator.
     shots = []
-    for name in sorted(registry, key=item_ids.get):
-        behaviour = registry[name]
+    for name in sorted(item_ids, key=item_ids.get):
+        step = behaviours[behaviour_of[name]][0]
         kind = gen_game.ported_item(game["items"][name])
-        if behaviour.get("class") != "ProjectileDispenseBehavior":
+        if step["type"] != "minecraft:shoot_projectile":
             if kind in gen_game.DISPENSER_SHOTS:
-                die(f"{name}: a dispenser does not shoot it any more ({behaviour.get('class')}) - read DispenseItemBehavior.bootStrap")
+                die(f"{name}: a dispenser does not shoot it any more ({behaviour_of[name]})")
             continue
         if kind not in gen_game.DISPENSER_SHOTS:
             continue
-        config = behaviour["dispenseConfig"]
-        event = gen_game.DISPENSER_EVENTS.get(kind)
-        if (config != {"uncertainty": config["uncertainty"], "power": config["power"]} | ({"overrideDispenseEvent": event} if event else {}) or
-                behaviour["projectileItem"] != name):
-            die(f"{name}: its DispenseConfig is {config} - server/redstone/dispensers.cpp knows the default's position and event, and those of DISPENSER_EVENTS")
-        shots.append((item_ids[name], gen_game.DISPENSER_SHOTS[kind], config["power"], config["uncertainty"], name))
+        along, over, heard = gen_game.DISPENSER_LEAVES.get(kind, gen_game.DISPENSER_LEAVES[None])
+        if (set(step) - {"sound"} != {"type", "offset", "power", "scale", "uncertainty"} or step["offset"] != [0.0, over, 0.0] or
+                abs(step["scale"] - along) > 1e-7 or step.get("sound", {}).get("sound") != heard):
+            die(f"{name}: a dispenser shoots it by {step} - server/redstone/dispensers.cpp knows it to leave and to sound otherwise (gen_game.DISPENSER_LEAVES)")
+        shots.append((item_ids[name], gen_game.DISPENSER_SHOTS[kind], step["power"], step["uncertainty"], name))
     if {k for _, k, _, _, _ in shots} != set(gen_game.DISPENSER_SHOTS.values()):
         die("gen_game.DISPENSER_SHOTS: a kind of item there is shot by no dispenser")
-    info.append("// DispenserBlock.DISPENSER_REGISTRY: the items with a dispense behaviour of their own, in id order.\n"
+    info.append("// The items a dispenser does something of its own with (`minecraft:dispense_behavior`), in id order.\n"
                 f"namespace dispenser {{\ninline constexpr unsigned short kSpecial[{len(special)}] = {{" +
                 ", ".join(map(str, special)) + "};\n"
-                "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
-                "// and its DispenseConfig - power and uncertainty; in id order.\n"
+                "// The step shoot_projectile of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
+                "// and how hard and how wide - power and uncertainty; in id order.\n"
                 "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg, kShootSplashPotion, kShootLingeringPotion,\n"
                 "                       kShootExperienceBottle, kShootRocket, kShootWindCharge, kShootFireCharge };\n"
                 "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
@@ -2344,8 +2347,8 @@ namespace proto::gen {
                 die(f"{name}: a crop whose states are not its ages 0..{top}")
             alt = [0, top | (0x100 if draws else 0) | meal, default_of(grown) if grown else 0]
         elif own_kind == "kSpeleothem":
-            # (The port knows the blocks of the class by their layout: props::sulfur_spike, props::pointed_dripstone.)
-            if len([x for x in ext_blocks if "SpeleothemBlock" in game["blocks"][x["name"]]["class"]]) != 2:
+            # (The port knows the blocks of the class by their layout: props::sulfur_spike, props::pointed_dripstone. The icicle is not ported yet.)
+            if len([x for x in ext_blocks if "SpeleothemBlock" in game["blocks"][x["name"]]["class"] and ported_of[x["name"]]]) != 2:
                 die(f"{name}: there are other SpeleothemBlocks than the sulfur spike and the pointed dripstone - server/blocks/speleothems.cpp names the two")
             length, event = gen_game.SPELEOTHEMS[gb["class"][0]]
             alt = [gb["fields"]["blockToGrowOn"]["state"], length, event]
@@ -2510,9 +2513,9 @@ namespace proto::gen {
         if (kind or ported) and "BonemealableBlock" in gb["interfaces"] and not any(
                 c in gen_game.BONEMEAL or c in gen_game.UNPORTED_BONEMEAL for c in gb["class"]):
             no_bone_meal.add(gb["class"][0])
-        # BlockItem.place plays getSoundType(state).getPlaceSound(): one sound a block here.
-        if kind and "getSoundType" in gb["hooks"] and gb["hooks"]["getSoundType"] not in gen_game.SOUND_BY_STATE:
-            die(f"{name}: placeable, and {gb['hooks']['getSoundType']}.getSoundType says which sound by more than the block")
+        # BlockItem.place plays the place sound of BlockState.getSounds(): one set a block here.
+        if kind and "getSounds" in gb["hooks"] and gb["hooks"]["getSounds"] not in gen_game.SOUND_BY_STATE:
+            die(f"{name}: placeable, and {gb['hooks']['getSounds']}.getSounds says which set by more than the block")
         f = kind
         f |= bf["kInteractive"] if not (hook_default(b, "useItemOn") and hook_default(b, "useWithoutItem")) else 0
         f |= bf["kGameMaster"] if b["game_master"] else 0
@@ -2706,22 +2709,22 @@ namespace proto::gen {
             if content == "minecraft:empty":
                 if name != "minecraft:bucket" or holds:
                     die(f"{name}: a bucket of nothing that is not minecraft:bucket, or some fluid's")
-            elif content not in holds or game["fluids"]["fluids"][fluid_ids[content]].get("source") != content:
-                die(f"{name}: it holds {content}, which is not a source whose bucket it is")
+            elif content not in holds:
+                die(f"{name}: it holds {content}, which is not a fluid whose bucket it is")
         # SolidBucketItem: the server takes it for the bucket of powder snow - its block, its sound.
         if kind == "kSolidBucket" and game["items"][name]["fields"] != {
                 "block": "minecraft:powder_snow", "placeSound": "minecraft:item.bucket.empty_powder_snow"}:
             die(f"{name}: a SolidBucketItem of {game['items'][name]['fields']} - server/blocks/block_actions.cpp knows the one of powder snow")
-        # SpawnEggItem.getType: the type its ENTITY_DATA names - which the server reads from the
-        # item's default components, a patch's where it has one. SpawnEggItem.byId is the other
-        # way round: every egg whose default names a type, so one egg a type at most.
+        # TypedEntityData.getType: the type its ENTITY_DATA names - which the server reads from the
+        # item's default components, a patch's where it has one: an egg's, a boat's, a minecart's. SpawnEggItem.byId is the other
+        # way round: every item whose default names a type (it is asked for mobs alone), so one a type at most.
         spawns = comps.get("minecraft:entity_data")
-        if (kind == "kSpawnEgg") != (spawns is not None):
+        if (kind in ("kSpawnEgg", "kBoat", "kMinecart")) != (spawns is not None):
             die(f"{name}: a {it['class']} {'without' if spawns is None else 'with'} a default entity_data - "
-                "server/items/spawn_eggs.cpp takes an egg's type from there, and only an egg's")
-        if spawns is not None:
-            if set(spawns) != {"id"} or spawns["id"] not in type_ids:
-                die(f"{name}: its default entity_data is {spawns}, not the id of an entity type alone")
+                "the server takes the type of an egg, a boat and a minecart from there, and only theirs")
+        if spawns is not None and (set(spawns) != {"id"} or spawns["id"] not in type_ids):
+            die(f"{name}: its default entity_data is {spawns}, not the id of an entity type alone")
+        if kind == "kSpawnEgg":
             if type_ids[spawns["id"]] in egg_of:
                 die(f"{name}: a second egg of {spawns['id']} - SpawnEggItem.byId would find either")
             egg_of[type_ids[spawns["id"]]] = item_ids[name]
@@ -2774,7 +2777,7 @@ namespace proto::gen {
     t.append("};\n\n")
     if sorted(type_ids.values()) != list(range(len(type_ids))):
         die("entity_type ids are not dense")
-    t.append("// SpawnEggItem.byId: the egg whose default ENTITY_DATA names each entity type, 0 = it has none\n"
+    t.append("// SpawnEggItem.byId, of the mobs: the egg whose default ENTITY_DATA names each entity type, 0 = it has none\n"
              f"inline constexpr unsigned short kSpawnEggOf[{len(type_ids)}] = {{\n    ")
     t.append(", ".join(str(egg_of.get(i, 0)) for i in range(len(type_ids))))
     t.append("\n};\n\n")

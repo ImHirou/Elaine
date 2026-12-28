@@ -219,6 +219,8 @@ constexpr Known kEntitiesRows[] = {
     {"minecraft:poplar_boat", key_of(4997)},
     {"minecraft:poplar_chest_boat", key_of(4997)},
     {"minecraft:cushion", key_of(5000)},
+    {"minecraft:frostbite", key_of(5121)},
+    {"minecraft:ice_ball", key_of(5121)},
 };
 constexpr auto kEntities = by_id(kEntitiesRows);
 
@@ -353,6 +355,7 @@ constexpr Place kInEntitiesRows[] = {
     {"minecraft:bamboo_chest_raft", "Items[]", Ref::kItem},
     {"minecraft:pale_oak_chest_boat", "Items[]", Ref::kItem},
     {"minecraft:poplar_chest_boat", "Items[]", Ref::kItem},
+    {"minecraft:ice_ball", "Item", Ref::kItem},
 };
 constexpr auto kInEntities = by_id(kInEntitiesRows);
 

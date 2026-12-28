@@ -50,13 +50,11 @@ MINING_HOOKS = {
     ("playerDestroy", "IceBlock"): "kIce",
     # InfestedBlock.spawnAfterBreak: a silverfish, unless the tool keeps it in.
     ("spawnAfterBreak", "InfestedBlock"): "kInfested",
-    # DropExperienceBlock.spawnAfterBreak and the others that drop experience: how much is gen_experience's
+    # DropExperienceBlock.spawnAfterBreak (redstone ore's too) and the others that drop experience: how much is gen_experience's
     # (XP_BLOCKS, which stops at a class it does not know), the orbs Game::spawn_after_break's.
     ("spawnAfterBreak", "DropExperienceBlock"): "kExperience",
-    ("spawnAfterBreak", "RedStoneOreBlock"): "kExperience",
-    ("spawnAfterBreak", "SculkCatalystBlock"): "kExperience",
-    ("spawnAfterBreak", "SculkSensorBlock"): "kExperience",
-    ("spawnAfterBreak", "SculkShriekerBlock"): "kExperience",
+    # ...with a block entity: the catalyst, the sensors, the shrieker.
+    ("spawnAfterBreak", "DropExperienceEntityBlock"): "kExperience",
     ("spawnAfterBreak", "SpawnerBlock"): "kExperience",
     # RedStoneOreBlock.attack: it lights up; DragonEggBlock.attack: it is somewhere else - by the block's kind,
     # where a player begins to break it (Game::attack_block).
@@ -76,9 +74,6 @@ MINING_HOOKS = {
     ("playerWillDestroy", "PistonHeadBlock"): "kNone",
     ("destroy", "MovingPistonBlock"): "kNone",
     ("attack", "DragonEggBlock"): "kNone",
-    # BaseFireBlock.playerWillDestroy: a fire that is put out is heard (level event 1009), then Block's
-    # (Game::player_will_destroy, by the block's kind).
-    ("playerWillDestroy", "BaseFireBlock"): "kNone",
     # TurtleEggBlock.playerDestroy: Block's, then one egg fewer where the eggs were (decreaseEggs).
     ("playerDestroy", "TurtleEggBlock"): "kTurtleEgg",
     # BeehiveBlock.playerWillDestroy: who gets no drop is left the hive as an item all the same, with its bees and its

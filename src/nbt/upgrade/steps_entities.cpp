@@ -612,19 +612,7 @@ void particle_unflattening(Tree& t, const Step&, Said&) {
     } else if (id == "minecraft:item") {
         Tree stack = map();
         set(stack, "Count", of_int(1));
-        const usize brace = rest.find('{');
-        set(stack, "id", text(rest.substr(0, brace)));
-        if (brace != sv::npos) {
-            SnbtError err;
-            Doc doc;
-            base::ByteBuf payload;
-            if (read_snbt_fully(rest.substr(brace), payload, err) &&
-                doc.parse({payload.data, payload.len}, Form::kNameless, kTrusted) == Error::kNone &&
-                doc.root().type == kCompound) {
-                usize weighs = 0;
-                set(stack, "tag", Tree(doc.root(), weighs));
-            }
-        }
+        set(stack, "id", text(rest.substr(0, rest.find('{'))));  // (its tag is not read any more: 26.4)
         set(to, "item", std::move(stack));
     } else if (id == "minecraft:block" || id == "minecraft:block_marker" || id == "minecraft:falling_dust" ||
                id == "minecraft:dust_pillar") {
@@ -878,8 +866,7 @@ void area_effect_cloud_custom_particle(Tree& t, const Step&, Said&) {
         rename(t, "Particle", "custom_particle");
 }
 
-// AddFieldFix. (The jar's own hands back what lies at the path in the place of the entity, which then has lost all else it was: a
-// waypoint's icon was in snapshots of 1.21.6 alone, and nobody can have missed it. Here the entity stays.)
+// LocatorBarIconStyleFix
 void entity_locator_bar_style(Tree& t, const Step&, Said&) {
     if (Tree* const icon = get(t, "locator_bar_icon")) set(*icon, "style", text("minecraft:default"));
 }

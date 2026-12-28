@@ -38,8 +38,8 @@ struct Flush {
     Flush(u32 reactors, u32 each) : bytes(each) {
         for (u32 i = 0; i < reactors; ++i) rigs.push_back(std::make_unique<net::OutboundRig>(net::OutboundRig::config(kPlayers)));
         for (u32 i = 0; i < kPlayers; ++i) {
-            u8 key[16] = {};
-            store_le<u32>(key, i);
+            crypto::StreamKey key;
+            store_le<u32>(key.key.data(), i);
             const net::Conn& c = rigs[i % reactors]->play(kGame, key);
             Player& p = players.emplace_back();
             p.rig = i % reactors, p.slot = c.slot, p.gen = c.gen;

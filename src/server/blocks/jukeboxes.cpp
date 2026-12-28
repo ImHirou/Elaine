@@ -24,15 +24,21 @@ using namespace proto;
 using world::BlockInfo;
 using world::BlockState;
 namespace block_kind = proto::gen::block_kind;
+namespace jukebox = proto::gen::props::jukebox;
 
 namespace {
 
 constexpr u32 kEventPlay = 1010;  // LevelEvent.SOUND_PLAY_JUKEBOX_SONG: `data` is the song's id in its registry
 constexpr u32 kEventStop = 1011;  // LevelEvent.SOUND_STOP_JUKEBOX_SONG
 
-// JukeboxBlock's one property, has_record: true, false.
-BlockState with_record() { return world::block_info_of(static_cast<BlockState>(gen::block::kJukebox)).first_state; }
-bool has_record(BlockState s) { return s == with_record(); }
+// JukeboxBlock's has_record and playlist_mode: each true, false.
+u32 value_of(BlockState s, u32 stride) { return (s - world::block_info_of(s).first_state) / stride % 2; }
+bool has_record(BlockState s) { return value_of(s, jukebox::kHasRecordStride) == 0; }
+BlockState with_record(BlockState s, bool has) {
+    return static_cast<BlockState>(s + ((has ? 0 : 1) - static_cast<i32>(value_of(s, jukebox::kHasRecordStride))) *
+                                           static_cast<i32>(jukebox::kHasRecordStride));
+}
+constexpr auto kJukebox = static_cast<BlockState>(gen::block::kJukebox);  // (as it is placed: no record in it)
 
 }  // namespace
 
@@ -40,7 +46,7 @@ bool has_record(BlockState s) { return s == with_record(); }
 // ("setChanged": a comparator looks again).
 void Game::jukebox_song_changed(u32 chest) {
     const BlockPos pos{chests_[chest].x, chests_[chest].y, chests_[chest].z};
-    update_neighbors_at(pos, world::block_of(with_record()));
+    update_neighbors_at(pos, world::block_of(kJukebox));
     world_.mark_dirty(pos.x, pos.z);
     if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kJukebox) container_changed(pos);
 }
@@ -66,8 +72,8 @@ void Game::jukebox_set_item(u32 chest, ItemStack stack) {
     const bool inserted = !c.items[0].empty();
     item::Song song;
     const bool plays = item::song_of(c.items[0], song);
-    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kJukebox) {
-        set_block(pos, static_cast<BlockState>(with_record() + (inserted ? 0 : 1)), kUpdateClients);
+    if (const BlockState state = world_.block(pos.x, pos.y, pos.z); world::block_info_of(state).kind == block_kind::kJukebox) {
+        set_block(pos, with_record(state, inserted), kUpdateClients);
         game_event(events::kBlockChange, pos, kNone, world_.block(pos.x, pos.y, pos.z));
     }
     if (inserted && plays) {
@@ -100,7 +106,7 @@ void Game::jukebox_pop_out(u32 chest) {
 void Game::jukebox_removed(u32 chest, bool spill) {
     if (spill) jukebox_pop_out(chest);
     game_event(events::kJukeboxStopPlay, {chests_[chest].x, chests_[chest].y, chests_[chest].z}, kNone,
-               with_record());  // setRemoved
+               with_record(kJukebox, true));  // setRemoved
     level_event(kEventStop, {chests_[chest].x, chests_[chest].y, chests_[chest].z}, 0);
 }
 
@@ -119,7 +125,7 @@ void Game::jukebox_resume(u32 chest, i64 ticks) {
 void Game::jukebox_placed(BlockPos pos) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity) || chests_[ref->data].items[0].empty()) return;
-    set_block(pos, with_record(), kUpdateClients);
+    set_block(pos, with_record(world_.block(pos.x, pos.y, pos.z), true), kUpdateClients);
 }
 
 // JukeboxSongPlayer.tick (JukeboxBlock.getTicker: of a jukebox whose state says it has a disc): a song that is

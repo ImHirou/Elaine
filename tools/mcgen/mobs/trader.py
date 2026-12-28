@@ -41,7 +41,7 @@ CLASSES = {
             "registerGoals": "ported", "getBreedOffspring": "engine", "showProgressBar": "ported", "mobInteract": "ported",
             "updateTrades": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "removeWhenFarAway": "engine", "rewardTradeXp": "ported", "getAmbientSound": "ported", "getHurtSound": "elsewhere",
-            "getDeathSound": "elsewhere", "getConsumeSound": "ported", "getTradeUpdatedSound": "ported", "getNotifyTradeSound": "client",
+            "getDeathSound": "elsewhere", "getConsumeSoundOverride": "ported", "getTradeUpdatedSound": "ported", "getNotifyTradeSound": "client",
             "setDespawnDelay": "ported", "getDespawnDelay": "ported", "aiStep": "ported", "maybeDespawn": "ported",
             "setWanderTarget": "ported", "getWanderTarget": "ported",
         },
@@ -56,11 +56,11 @@ GOALS = {
     "TradeWithPlayerGoal": {"flags": "MOVE JUMP", "declares": {"canUse", "start", "stop"}, "digest": {"TradeWithPlayerGoal": "880fad8dfd87"}},
     "LookAtTradingPlayerGoal": {"flags": "LOOK", "as": "LookAtPlayerGoal",
                                 "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                                "digest": {"LookAtTradingPlayerGoal": "57e0b0848e0a", "LookAtPlayerGoal": "39baeb9c2d5c"}},
+                                "digest": {"LookAtTradingPlayerGoal": "57e0b0848e0a", "LookAtPlayerGoal": "fd29dbfca3d7"}},
     # A LookAtPlayerGoal that stands still for it.
     "InteractGoal": {"flags": "MOVE LOOK", "as": "LookAtPlayerGoal",
                      "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                     "digest": {"InteractGoal": "ce390c537c51", "LookAtPlayerGoal": "39baeb9c2d5c"}},
+                     "digest": {"InteractGoal": "ce390c537c51", "LookAtPlayerGoal": "fd29dbfca3d7"}},
     "WanderingTrader$WanderToPositionGoal": {"flags": "MOVE", "declares": {"canUse", "stop", "tick"}, "fields": {"stop": "f0", "speed": "speed"},
                                              "digest": {WANDERING + "WanderingTrader$WanderToPositionGoal": "5040b8d6e364"}},
     # (server/mobs/mob_llama.cpp) Who hurt the trader that leads it is its target, once for each hit.
@@ -70,8 +70,8 @@ GOALS = {
 }
 
 HELD = {
-    WANDERING + "WanderingTrader": "323a7f9ac677",
-    WANDERING + "WanderingTraderSpawner": "0c4173e9442c",
+    WANDERING + "WanderingTrader": "868610c5d76f",
+    WANDERING + "WanderingTraderSpawner": "ecc3e98ebaad",
     "net.minecraft.world.level.saveddata.WanderingTraderData": "891e4463563e",
     EQUINE + "TraderLlama": "a6664f02bf84",
 }

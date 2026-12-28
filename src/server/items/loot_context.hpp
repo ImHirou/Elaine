@@ -114,8 +114,8 @@ struct LootLevel {
     virtual i64 clock(u32 /*world_clock*/) { return 0; }  // ClockManager.getInstance(clock).totalTicks()
     virtual bool loaded(proto::BlockPos) { return false; }
     virtual world::BlockState state(proto::BlockPos) { return world::kAir; }
-    // getFluidState: the fluid's number in minecraft:fluid, and what of its state's properties it has ("level", "falling").
-    virtual u32 fluid(proto::BlockPos, i32& /*level*/, bool& /*falling*/) { return 0; }
+    // getFluidState
+    world::FluidState fluid(proto::BlockPos pos) { return world::fluid_of(state(pos)); }
     virtual u32 biome(proto::BlockPos) { return ~0u; }  // its number in minecraft:worldgen/biome
     virtual bool in_structure(proto::BlockPos, const std::vector<u16>& /*of*/) { return false; }  // getStructureWithPieceAt
     virtual bool smoky(proto::BlockPos) { return false; }

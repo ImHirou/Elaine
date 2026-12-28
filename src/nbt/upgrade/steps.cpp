@@ -182,11 +182,13 @@ constexpr sv kItemUuids[] = {"AttributeModifiers", "SkullOwner"}, kModifiersTag[
              kEffectIds[] = {"Effects", "ActiveEffects", "CustomPotionEffects", "EffectId", "EffectDuration"},
              kEnchantments[] = {"Enchantments", "StoredEnchantments"},
              kPlaces[] = {"Leash", "HivePos", "FlowerPos", "BeamTarget", "WanderTarget", "PatrolTarget"},
-             kLodestone[] = {"minecraft:lodestone_target"}, kModifiers[] = {"minecraft:attribute_modifiers"},
-             kAttributesNow[] = {"attributes"}, kFood[] = {"minecraft:food"}, kFireResistant[] = {"minecraft:fire_resistant"},
-             kLock[] = {"minecraft:lock"}, kLockTag[] = {"Lock"}, kEquippable[] = {"minecraft:equippable"},
-             kModelData[] = {"minecraft:custom_model_data"}, kLockNow[] = {"lock"}, kHover[] = {"hoverEvent"},
-             kFlags[] = {"bold", "italic", "underlined", "strikethrough", "obfuscated"}, kEvents[] = {"hoverEvent", "clickEvent"},
+             kLodestone[] = {"minecraft:lodestone_target", kTakenOff, kHiddenLines},
+             kModifiers[] = {"minecraft:attribute_modifiers"}, kAttributesNow[] = {"attributes"}, kFood[] = {"minecraft:food"},
+             kFireResistant[] = {"minecraft:fire_resistant", kTakenOff, kHiddenLines},
+             kLock[] = {"minecraft:lock", kTakenOff, kHiddenLines}, kLockTag[] = {"Lock"},
+             kEquippable[] = {"minecraft:equippable"}, kModelData[] = {"minecraft:custom_model_data"}, kLockNow[] = {"lock"},
+             kHover[] = {"hoverEvent"}, kFlags[] = {"bold", "italic", "underlined", "strikethrough", "obfuscated"},
+             kEvents[] = {"hoverEvent", "clickEvent"},
              kDropChances[] = {"ArmorDropChances", "HandDropChances", "body_armor_drop_chance"},
              kEquipment[] = {"ArmorItems", "HandItems", "body_armor_item", "saddle"}, kFallDistance[] = {"FallDistance"},
              kTooltips[] = {"minecraft:can_place_on",
@@ -200,9 +202,11 @@ constexpr sv kItemUuids[] = {"AttributeModifiers", "SkullOwner"}, kModifiersTag[
                             "minecraft:jukebox_playable",
                             "minecraft:hide_tooltip",
                             "minecraft:hide_additional_tooltip"},
-             kLocatorIcon[] = {"locator_bar_icon"}, kConsumable[] = {"minecraft:consumable"},
-             kBlockEntityData[] = {"minecraft:block_entity_data"}, kPotDecorations[] = {"minecraft:pot_decorations"},
-             kSwing[] = {"minecraft:swing_animation"}, kMapColor[] = {"minecraft:map_color"},
+             kLocatorIcon[] = {"locator_bar_icon"}, kConsumable[] = {"minecraft:consumable", kTakenOff, kHiddenLines},
+             kSounds[] = {"minecraft:consumable", "minecraft:equippable"}, kBlockEntityData[] = {"minecraft:block_entity_data"},
+             kPotDecorations[] = {"minecraft:pot_decorations"},
+             kSwing[] = {"minecraft:swing_animation", kTakenOff, kHiddenLines, kNoNamespace},
+             kMapColor[] = {"minecraft:map_color", kTakenOff, kHiddenLines, kNoNamespace},
              kTransformer[] = {"minecraft:block_transformer"};
 
 // ---------------------------------------------------------------------------- the chain
@@ -367,7 +371,7 @@ constexpr Step kSteps[] = {
     {key_of(4314), Ref::kEntity, "InlineBlockPosFormatFix", inline_block_pos_format, false},
     // 1.21.6 .. 1.21.11
     {key_of(4420), Ref::kEntity, "NamedEntityConvertUncheckedFix", area_effect_cloud_custom_particle, kNew, kCloud},
-    {key_of(4424), Ref::kEntity, "AddFieldFix", entity_locator_bar_style, false, {}, {}, kLocatorIcon},
+    {key_of(4424), Ref::kEntity, "LocatorBarIconStyleFix", entity_locator_bar_style, false, {}, {}, kLocatorIcon},
     {key_of(4535), Ref::kEntity, "CopperGolemWeatherStateFix", copper_golem_weather_state, false, kCopperGolem},
     BLOCKS(4541, kChain),
     ITEMS(4541, kChain),
@@ -385,10 +389,12 @@ constexpr Step kSteps[] = {
     {key_of(5006), Ref::kBlockState, "BlockStateFieldNamesFix", block_state_field_names, false},
     {key_of(5007), Ref::kComponents, "SwingAnimationComponentSplitFix", swing_animation_split, false, {}, {}, kSwing},
     {key_of(5008), Ref::kItem, "ExplorerMapItemFix", explorer_map_item, false, kFilledMap},
-    {key_of(5008), Ref::kComponents, "MapColorComponentRemovalFix", map_color_component_removal, false, {}, {}, kMapColor},
+    {key_of(5008), Ref::kComponents, "RemoveDataComponentFix", map_color_component_removal, false, {}, {}, kMapColor},
     ITEMS(5012, kMapItems),
     {key_of(5014), Ref::kComponents, "RemoveBlockTransformerComponentFix", remove_block_transformer_component, false, {}, {}, kTransformer},
     {key_of(5016), Ref::kItem, "UnfilledBuriedTreasureMapFix", unfilled_buried_treasure_map, false, kMap},
+    // 26.4
+    {key_of(5125), Ref::kComponents, "DefaultComponentSoundRemainderFix", default_component_sound, false, {}, {}, kSounds},
 };
 // clang-format on
 

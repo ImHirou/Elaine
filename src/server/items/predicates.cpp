@@ -72,8 +72,6 @@ i32 index_of(const Names& names, std::string_view name) {
 }
 i32 or_none(u32 id) { return id == world::kNoId ? -1 : static_cast<i32>(id); }
 
-constexpr std::string_view kFluids[] = {"minecraft:empty", "minecraft:flowing_water", "minecraft:water", "minecraft:flowing_lava",
-                                        "minecraft:lava"};
 constexpr std::string_view kStructureKey = "minecraft:worldgen/structure";
 
 struct Registry {
@@ -97,7 +95,7 @@ constexpr Registry kRegistries[] = {
          const reg::Registry& all = reg::registries[reg::worldgen_structure::kRegistry];
          return static_cast<i32>(all.names ? reg::find(all, n) : worldgen::find_structure(n));
      }},
-    {"minecraft:fluid", NAMES(kFluids)},
+    {"minecraft:fluid", NAMES(world::fluid::kNames)},
     {"minecraft:enchantment", ADDED_TO(enchantment)},
     {"minecraft:potion", NAMES(sreg::kPotionNames)},
     {"minecraft:mob_effect", NAMES(sreg::kMobEffectNames)},
@@ -731,11 +729,7 @@ bool ComponentTest::matches(const Components& of, LootWork* work) const {
 
 // ---------------------------------------------------------------------------- places
 
-namespace {
-
-bool read_state(LootReading& r, nbt::Tag in, StateFilter& out) {
-    const nbt::Tag tag = in.get("state");
-    if (!tag) return true;
+bool read_state_filter(LootReading& r, nbt::Tag tag, StateFilter& out) {
     if (tag.type != nbt::kCompound) return r.no("Not a map of properties: state");
     const nbt::ByName names(tag);
     for (const nbt::Tag t : tag.entries()) {
@@ -752,6 +746,13 @@ bool read_state(LootReading& r, nbt::Tag in, StateFilter& out) {
         if ((e.has_min && !read_string(r, t, "min", e.min)) || (e.has_max && !read_string(r, t, "max", e.max))) return false;
     }
     return true;
+}
+
+namespace {
+
+bool read_state(LootReading& r, nbt::Tag in, StateFilter& out) {
+    const nbt::Tag tag = in.get("state");
+    return !tag || read_state_filter(r, tag, out);
 }
 
 // Property.getValue, and what compareTo makes of two of its values: their places in this order. Less than nought: it has none
@@ -788,6 +789,17 @@ bool matches_value(const StateFilter::Each& e, const Values& values, std::string
 }
 
 }  // namespace
+
+// FlowingFluid.createFluidStateDefinition: SOURCE and LEVEL; the empty fluid has no properties.
+bool StateFilter::matches_fluid(world::FluidState state) const {
+    static constexpr std::array<std::string_view, 8> kLevels = {"1", "2", "3", "4", "5", "6", "7", "8"};
+    static constexpr std::array<std::string_view, 2> kSource = {"true", "false"};
+    return std::all_of(each.begin(), each.end(), [&](const Each& e) {
+        if (!state) return false;
+        if (e.name == "source") return matches_value(e, kSource, world::fluid_source(state) ? "true" : "false");
+        return e.name == "level" && matches_value(e, kLevels, kLevels[world::fluid_amount(state) - 1]);
+    });
+}
 
 bool StateFilter::matches(world::BlockState state) const {
     if (each.empty()) return true;
@@ -948,24 +960,9 @@ bool LocationFilter::matches(LootLevel& level, double x, double y, double z) con
     if (!block.empty() && !block[0].matches(level, pos)) return false;
     if (!fluid.empty()) {
         if (!loaded) return false;
-        i32 amount = 0;
-        bool falling = false;
-        const u32 is = level.fluid(pos, amount, falling);
+        const world::FluidState is = level.fluid(pos);
         const FluidFilter& f = fluid[0];
-        if (!f.any_fluid && !in_set(f.fluids, is)) return false;
-        // FlowingFluid: "falling" of any, "level" of one that flows; of no fluid neither.
-        static constexpr std::array<std::string_view, 8> kLevels = {"1", "2", "3", "4", "5", "6", "7", "8"};
-        static constexpr std::array<std::string_view, 2> kFalling = {"true", "false"};
-        for (const StateFilter::Each& e : f.state.each) {
-            const bool flows = is != 0 && (is & 1) != 0;
-            if (e.name == "falling" && is != 0) {
-                if (!matches_value(e, kFalling, falling ? "true" : "false")) return false;
-            } else if (e.name == "level" && flows) {
-                if (!matches_value(e, kLevels, kLevels[static_cast<usize>(std::clamp(amount, 1, 8) - 1)])) return false;
-            } else {
-                return false;
-            }
-        }
+        if ((!f.any_fluid && !in_set(f.fluids, world::fluid_type(is))) || !f.state.matches_fluid(is)) return false;
     }
     return sees_sky < 0 || (sees_sky != 0) == level.sees_sky(pos);
 }
