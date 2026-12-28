@@ -216,7 +216,8 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
 
 bool Game::new_block_entity(BlockPos pos, const world::BlockInfo& info) {
     const u32 kind = info.kind;
-    if (!chest_kind(kind) && kind != block_kind::kFurnace && !sign_kind(kind) && kind != block_kind::kConduit && !gadget_kind(kind))
+    if (!chest_kind(kind) && kind != block_kind::kFurnace && !sign_kind(kind) && kind != block_kind::kConduit &&
+        !gadget_kind(kind))
         return false;
     const u32 data = chest_kind(kind)               ? new_chest(pos)
                      : sign_kind(kind)              ? new_sign(pos)

@@ -116,8 +116,8 @@ class Region {
     // What a block that is set costs: here, and in a level that ticks, where it is set once more, lit and told (kLiveSet: one by
     // itself in the air is three microseconds, measured on a server with builds beside it).
     static constexpr i64 kSet = 8, kLiveSet = 512;
-    // What the game does once for each when the chunk is a chunk of the world: a block that looks at its neighbours, an entity - or
-    // a block entity, which is less work and as much to keep.
+    // What the game does once for each when the chunk is a chunk of the world: a block that looks at its neighbours, an entity -
+    // or a block entity, which is less work and as much to keep.
     static constexpr i64 kMark = 64, kEntity = 1024;
     void set_costs(i64 n) { set_costs_ = n; }
     // Vanilla ends in an exception here (a number is drawn below nought, of a list of none): nothing more comes of this feature.

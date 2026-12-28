@@ -201,8 +201,8 @@ TEST(WorldgenRegion, MarksTicksAndBlockEntities) {
     r.mark_post_process(13 * 16, 5, z);
     EXPECT_EQ(c.marks.size(), 4u);
     EXPECT_EQ(r.counts().far_marks, 1u);
-    // What would lie under the floor of the world is not set, and the block over it is marked all the same (a ruined portal over a
-    // void); over its top there is none.
+    // What would lie under the floor of the world is not set, and the block over it is marked all the same (a ruined portal over
+    // a void); over its top there is none.
     const u16 lowest = r.block(x, kMinY, z);
     r.set_block(x, kMinY - 1, z, block::kMagmaBlock);
     r.set_block(x, kMinY - 1, z, block::kMagmaBlock, 3 | 16);

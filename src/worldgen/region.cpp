@@ -396,8 +396,8 @@ bool Region::set_block_entity_tag(i32 x, i32 y, i32 z, std::span<const u8> tag) 
 }
 
 void Region::put_placeholder(world::GenChunk& chunk, u32 at, bool another) {
-    // (Only where the block before had one is it looked for: a pack may lay a chunk full of signs. Where an ore went under a block
-    // entity, and one comes there again, there are two of that place then, and the first counts for whoever reads them.)
+    // (Only where the block before had one is it looked for: a pack may lay a chunk full of signs. Where an ore went under a
+    // block entity, and one comes there again, there are two of that place then, and the first counts for whoever reads them.)
     if (UNLIKELY(another)) {
         charge(static_cast<i64>(chunk.block_entities.size() / 4));
         for (world::GenBlockEntity& e : chunk.block_entities)
