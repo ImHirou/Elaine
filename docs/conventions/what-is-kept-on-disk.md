@@ -1,7 +1,7 @@
 # What is kept on disk
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
-both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 6, its block
+both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 7, its block
 entities 9, its entities 9, a player's file 23, its statistics 2, a map's 4, `portals.bin` 1 or 2, `poi.bin` 3, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
 declared: `world/chunk_io.cpp`, `server/save/persist.hpp`, `player_data.hpp`). Ids in them
 are those of the data version that wrote the file, which each file says ("Files of an older version", below); **what a data pack brought has the number the world has given it** (`world.json`: `registries`), which is not
@@ -96,7 +96,7 @@ difference. Here the maps are made anew and the marks go with their blocks.) Wha
 
 A file of ours has numbers where vanilla's has names, and every version of the game puts its own things in between. **A world is opened as the version left it that
 wrote it, and each of its files is this version's from when it is next written.** Nothing is converted ahead of time: a world of a hundred thousand chunks opens as
-fast as ever, and a chunk that nobody comes near stays what it was for years.
+fast as ever, and a chunk that nobody comes near stays what it was for years. (A chunk of 26.3 is written once it was read, as one that was just made is: "The biomes of a chunk of 26.3".)
 
 **Every file, and every part of one that is read by itself, says the data version whose numbers it holds** - a chunk behind its flags, its block entities and its
 entities each behind their version (`record::Of`: they are the game's, are read by it, and stand in a chunk whose other bytes may be an older version's: `OtherHeight`), what a
@@ -132,8 +132,16 @@ out" - what a file has of a component is what a client was sent then), and what 
 | a sound may be absent (`DefaultComponentSoundRemainderFix`: one that is not named was the default) | of a stack by its form: there always was one; `intentionally_empty` is none now. In a tag by the fix itself |
 | tags in files: what a mob wears, what an import kept, a chest's own | `nbt/upgrade` (`in_bytes`), as a template's (`old-versions.md`) |
 | `flowing_water`, `flowing_lava` are gone (`FluidRenameFix`) | the ticks a chunk has scheduled are of the fluid; where both stood in one place the first counts |
-| a biome is a block's, no cell's (`MoveNoiseBiomesFix`) | see below |
+| a biome is a block's, no cell's (`MoveNoiseBiomesFix`) | "The biomes of a chunk of 26.3", below |
 | light, heightmaps, what else a fix clears (`ClearLevelChunkHeightmapsFix`) | not kept: they follow from the blocks |
+
+**The biomes of a chunk of 26.3** are of its cells of four blocks (versions before 7 of a chunk's file). What 26.3 told of a block was the biome of the nearest of eight cells, each moved a little by the
+world's seed, and at a chunk's edge four of them are the next chunk's. So a chunk with cells is made of nine: a worker finds that it has them and hands its bytes back, and is asked again with where those of the eight around it are
+(`ChunkStore::look_around`; a region that is not open is opened first). What is kept of them gives the ring of cells about the chunk (`cells_from`, `CellsAround`), of those that are not kept the generator does, and
+`blocks_of_cells` makes the blocks'. The chunk is then to be written (`Chunk::dirty`): it was asked for nine chunks' bytes once and is not again, and what somebody does with `/fillbiome` in the next chunk does not
+come to lie in this one. One of the eight that is of this version already has its blocks' biomes and no cells: the cell is found again in a block that went by it (`block_of_cell`). (Vanilla takes the cell's first block, which is
+as often a neighbour's: `ChunkStatusTasks.makeNoiseBiomeResolver`. There a border may move a little by which of two chunks was read first; here every block has what it was told to have.) An import writes such a chunk as 26.3 did
+(`encode_chunk`, `cells`), and it goes the same way.
 
 **What goes wrong, and what then**:
 

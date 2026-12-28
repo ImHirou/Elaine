@@ -459,16 +459,19 @@ void NoiseGenerator::locate_biome(BiomeSearch& search) {
     }
 }
 
-void NoiseGenerator::upscale_cells(const u16* cells, i32 min_y, world::Chunk& c, world::ChunkArena& arena) {
+void NoiseGenerator::upscale_cells(const u16* cells, i32 min_y, const world::CellsAround* kept, world::Chunk& c,
+                                   world::ChunkArena& arena) {
     Work& w = work_for(world_);
-    if (plain_) {
+    if (kept && kept->known == world::CellsAround::kRing) {
+        // (Nothing of it is asked: a climate is what takes the time here.)
+    } else if (plain_) {
         w.grid.height = c.sections_count * 4;
         std::fill_n(w.grid.cells, BiomeGrid::kWidth * BiomeGrid::kWidth * w.grid.height, plain_->biome);
     } else {
         w.biomes.reset();
         fill_biome_grid(w.biomes, world_.generation(), c.x, c.z, min_y, c.sections_count, w.grid, nullptr);
     }
-    world::blocks_of_cells(cells, min_y, world_.zoom_seed(), &w.grid, c, arena);
+    world::blocks_of_cells(cells, min_y, world_.zoom_seed(), kept, &w.grid, -1, c, arena);
 }
 
 u16 NoiseGenerator::biome(i32 qx, i32 qy, i32 qz) const {

@@ -4,12 +4,15 @@
 #include <immintrin.h>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <numeric>
 #include <vector>
 
 #include "world/biomes.hpp"
+#include "world/generator.hpp"
 #include "worldgen/bounds.hpp"
 #include "worldgen/jmath.hpp"
 
@@ -1015,20 +1018,48 @@ void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_
 
 namespace world {
 
-void blocks_of_cells(const u16* cells, i32 min_y, i64 zoom_seed, worldgen::BiomeGrid* around, Chunk& c, ChunkArena& arena) {
+u32 block_of_cell(i64 zoom_seed, i32 qx, i32 qy, i32 qz) {
+    // (A cell is moved about its third block each way: from there outwards.)
+    static constexpr auto kOrder = [] {
+        std::array<u8, 64> out{};
+        u32 n = 0;
+        for (i32 d2 = 0; n < 64; ++d2)
+            for (i32 i = 0; i < 64; ++i) {
+                const i32 x = (i & 3) - 2, z = (i >> 2 & 3) - 2, y = (i >> 4) - 2;
+                if (x * x + y * y + z * z == d2) out[n++] = static_cast<u8>(i);
+            }
+        return out;
+    }();
+    for (const u8 i : kOrder) {
+        const worldgen::QuartCell is = worldgen::zoom_cell(zoom_seed, qx * 4 + (i & 3), qy * 4 + (i >> 4), qz * 4 + (i >> 2 & 3));
+        if (is.x == qx && is.y == qy && is.z == qz) return i;
+    }
+    return kOrder[0];
+}
+
+void blocks_of_cells(const u16* cells, i32 min_y, i64 zoom_seed, const CellsAround* kept, worldgen::BiomeGrid* around, i32 beyond,
+                     Chunk& c, ChunkArena& arena) {
     using worldgen::BiomeGrid;
     constexpr i32 kW = BiomeGrid::kWidth;
-    std::unique_ptr<BiomeGrid> own;
-    if (!around) own = std::make_unique_for_overwrite<BiomeGrid>();
-    BiomeGrid& grid = around ? *around : *own;
+    static_assert(kW == CellsAround::kWidth);
+    std::unique_ptr<BiomeGrid> held;
+    if (!around) held = std::make_unique_for_overwrite<BiomeGrid>();
+    BiomeGrid& grid = around ? *around : *held;
     grid.qx0 = c.x * 4 - 1, grid.qy0 = min_y >> 2, grid.qz0 = c.z * 4 - 1;
     grid.height = c.sections_count * 4;
     for (i32 x = 0; x < kW; ++x)
         for (i32 z = 0; z < kW; ++z) {
             const i32 qx = std::clamp(x - 1, 0, 3), qz = std::clamp(z - 1, 0, 3);
-            if (around && (qx != x - 1 || qz != z - 1)) continue;
+            const bool own = qx == x - 1 && qz == z - 1;
             u16* const column = &grid.cells[(x * kW + z) * grid.height];
-            for (i32 y = 0; y < grid.height; ++y) column[y] = cells[y * 16 + qz * 4 + qx];
+            if (!own && kept && (kept->known >> (x * kW + z) & 1))
+                std::memcpy(column, &kept->cells[usize(x * kW + z) * grid.height], 2 * usize(grid.height));
+            else if (!own && around)
+                continue;
+            else if (!own && beyond >= 0)
+                std::fill_n(column, grid.height, static_cast<u16>(beyond));
+            else
+                for (i32 y = 0; y < grid.height; ++y) column[y] = cells[y * 16 + qz * 4 + qx];
         }
     worldgen::upscale_biomes(grid, zoom_seed, c.sections_count, arena, &c.biome_of(0), c.biomes);
 }

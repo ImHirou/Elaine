@@ -1773,7 +1773,7 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
         compound({s("id", "minecraft:chest"), i("x", 16 * 7), i("y", -40), i("z", -16 * 3)});  // on air: vanilla drops it
     const Bytes terrain = named_root(compound({
         i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)),
-        s("Status", "minecraft:full"),
+        s("status", "minecraft:full"),
         i("xPos", 7),
         i("zPos", static_cast<u32>(-3)),
         b("isLightOn", 1),
@@ -2002,7 +2002,7 @@ TEST(Import, AStructuresBoxesAreReadWhereItStarts) {
 
     // A chunk that is imported with them has them, and one of which nobody looked does not know.
     const Bytes terrain = named_root(compound({i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)),
-                                               s("Status", "minecraft:full"), i("xPos", 4), i("zPos", 5)}));
+                                               s("status", "minecraft:full"), i("xPos", 4), i("zPos", 5)}));
     nbt::Doc doc, none;
     ASSERT_EQ(doc.parse(terrain, nbt::Form::kNamed, nbt::kTrusted), nbt::Error::kNone);
     server::ImportStats stats;
@@ -2025,7 +2025,7 @@ TEST(Import, WhatIsNotAChunkOfThisVersionIsRefusedOrLeftToTheGenerator) {
     nbt::Doc none;
     // Another data version: refused, with words that say what to do.
     {
-        const Bytes old = named_root(compound({i("DataVersion", 3955), s("Status", "minecraft:full")}));
+        const Bytes old = named_root(compound({i("DataVersion", 3955), s("status", "minecraft:full")}));
         nbt::Doc doc;
         ASSERT_EQ(doc.parse(old, nbt::Form::kNamed, nbt::kTrusted), nbt::Error::kNone);
         base::ByteBuf out;
@@ -2035,7 +2035,7 @@ TEST(Import, WhatIsNotAChunkOfThisVersionIsRefusedOrLeftToTheGenerator) {
     // A block that does not exist.
     {
         const Bytes odd = named_root(
-            compound({i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)), s("Status", "minecraft:full"),
+            compound({i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)), s("status", "minecraft:full"),
                       entry(9, "sections",
                             list(10, {compound({b("Y", 0), c("block_states", {l("palette", 8, {str("mod:machine")})})})}))}));
         nbt::Doc doc;
@@ -2046,7 +2046,7 @@ TEST(Import, WhatIsNotAChunkOfThisVersionIsRefusedOrLeftToTheGenerator) {
     }
     // A chunk vanilla had not finished: nothing is kept of it, the generator will make it...
     const Bytes proto_chunk = named_root(compound({i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)),
-                                                   s("Status", "minecraft:features"), lng("InhabitedTime", 5)}));
+                                                   s("status", "minecraft:features"), lng("InhabitedTime", 5)}));
     nbt::Doc unfinished;
     ASSERT_EQ(unfinished.parse(proto_chunk, nbt::Form::kNamed, nbt::kTrusted), nbt::Error::kNone);
     base::ByteBuf out;

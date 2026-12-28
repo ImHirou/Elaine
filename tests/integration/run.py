@@ -22338,7 +22338,7 @@ def anvil_chunk(cx: int, cz: int, blocks: dict | None = None, block_entities: li
             if light and y in light.get(kind, {}):
                 section[name] = mc.ByteArray(light[kind][y])
         sections.append(section)
-    chunk = {"DataVersion": mc.META["world_version"], "xPos": cx, "yPos": bottom, "zPos": cz, "Status": status,
+    chunk = {"DataVersion": mc.META["world_version"], "xPos": cx, "yPos": bottom, "zPos": cz, "status": status,
              "LastUpdate": mc.Long(1234), "InhabitedTime": mc.Long(77), "sections": sections,
              "block_entities": block_entities or [], "structures": {"References": {}, "starts": {}}, "Heightmaps": {}}
     if light:
