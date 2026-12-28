@@ -112,6 +112,7 @@ bool BlockPredicate::test(StateLevel& level, BlockPos pos) const {
                     for (i32 y = offset[1]; y <= most[1]; ++y)
                         if (!terms.front().test(level, moved(pos, x, y, z)) || level.over) return false;
             return true;
+        case kBelowHeightmap: return pos.y < level.surface(direction, pos.x, pos.z);
     }
     return false;
 }
@@ -458,7 +459,8 @@ bool ProviderReader::predicate(Record& in, Record::Both at, BlockPredicate& out)
                                                   "minecraft:true",
                                                   "minecraft:unobstructed",
                                                   "minecraft:height_range",
-                                                  "minecraft:volume_match"};
+                                                  "minecraft:volume_match",
+                                                  "minecraft:below_heightmap"};
     constexpr i32 kFarthest = 16;
     const Deeper deeper(*this, in, sizeof out);
     if (!in.good()) return false;
@@ -510,6 +512,9 @@ bool ProviderReader::predicate(Record& in, Record::Both at, BlockPredicate& out)
                 if (out.offset[i] > out.most[i]) its.no("min bound cannot be larger than max bound");
             predicate(its, "match", out.terms.emplace_back());
             return its.good() || in.no(why_);
+        case P::kBelowHeightmap:
+            out.direction = static_cast<u8>(its.one_of("heightmap", kHeightmapNames));
+            return its.good() || in.no(why_);
         case P::kSolid:
         case P::kReplaceable:
         case P::kInsideWorldBounds: break;
@@ -528,18 +533,16 @@ bool ProviderReader::predicate(Record& in, Record::Both at, BlockPredicate& out)
 bool read_anchor(const Reading& r, const Record::Both& at, BlockPredicate::Anchor& out) {
     static constexpr std::string_view kFrom[] = {"absolute", "above_bottom", "below_top", "relative_to_sea_level"};
     constexpr i32 kLeast = -2032, kMost = 2031;  // DimensionType.MIN_Y, MAX_Y
-    // "Codec.xor(absolute, Codec.xor(above_bottom, Codec.xor(below_top, relative_to_sea_level)))": of two that both are
-    // read there is none, of two of which one is no number of these there is the other.
-    i32 which = -1;
-    for (i32 i = static_cast<i32>(std::size(kFrom)) - 1; i >= 0; --i) {
-        std::string unsaid;
-        Record one(r, at.json, at.tag, unsaid);
-        const i32 its = one.has(kFrom[i]) ? one.whole(kFrom[i], kLeast, kMost) : 0;
-        if (!one.has(kFrom[i]) || !one.good()) continue;
-        which = which < 0 ? i : -1;
-        if (which >= 0) out.from = static_cast<BlockPredicate::Anchor::From>(i), out.at = its;
-    }
-    return which >= 0;
+    // "ExtraCodecs.singleKeyDispatch(Type.CODEC, ...)": one entry and no other, by what it is counted from.
+    if (!yyjson_is_obj(at.json) || yyjson_obj_size(at.json) != 1) return false;
+    std::string unsaid;
+    Record one(r, at.json, at.tag, unsaid);
+    for (u32 i = 0; i < std::size(kFrom); ++i)
+        if (one.has(kFrom[i])) {
+            out = {static_cast<BlockPredicate::Anchor::From>(i), one.whole(kFrom[i], kLeast, kMost)};
+            return one.good();
+        }
+    return false;
 }
 bool read_state_provider(const Reading& r, Record& in, std::string_view key, std::string& why, StateProvider& out) {
     return ProviderReader(r, why).provider(in, key, out);

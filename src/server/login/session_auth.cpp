@@ -14,13 +14,13 @@
 
 namespace server {
 
-bool parse_profile_json(const std::string& body, AuthResult& out) {
+bool parse_profile_json(const std::string& body, bool named, AuthResult& out) {
     yyjson_doc* doc = yyjson_read(body.data(), body.size(), 0);
     if (!doc) return false;
     bool ok = false;
     yyjson_val* root = yyjson_doc_get_root(doc);
     const char* id = yyjson_get_str(yyjson_obj_get(root, "id"));
-    const char* name = yyjson_get_str(yyjson_obj_get(root, "name"));
+    const char* name = named ? yyjson_get_str(yyjson_obj_get(root, "name")) : "";
     if (id && name && crypto::uuid_from_string(id, out.uuid)) {
         out.name = name;
         yyjson_val* props = yyjson_obj_get(root, "properties");
@@ -32,7 +32,7 @@ bool parse_profile_json(const std::string& body, AuthResult& out) {
             const char* ps = yyjson_get_str(yyjson_obj_get(p, "signature"));
             if (pn && pv) out.props.push_back({pn, pv, ps ? ps : ""});
         }
-        ok = !out.name.empty() && out.name.size() <= 16;
+        ok = !named || (!out.name.empty() && out.name.size() <= 16);
     }
     yyjson_doc_free(doc);
     return ok;
@@ -135,7 +135,7 @@ void SessionAuth::Pool::worker() {
                         std::to_string(status) + ")";
             // (authlib, MinecraftClientHttpException.toAuthenticationException. Of a name: nobody has it is an answer.)
             res.unavailable = lookup ? status != 404 && status != 204 : status >= 500;
-        } else if (!parse_profile_json(body, res)) {
+        } else if (!parse_profile_json(body, lookup, res)) {
             res.error = lookup ? "malformed profile server response" : "malformed session server response";
         } else {
             res.ok = true;

@@ -723,6 +723,7 @@ if(MC_TESTS)
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/older_test.cpp
+      tests/unit/older_files_test.cpp
       tests/unit/store_test.cpp
       tests/unit/poi_test.cpp
       tests/unit/player_data_test.cpp
@@ -763,6 +764,7 @@ if(MC_TESTS)
       tests/unit/mining_test.cpp
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
+      tests/unit/dispense_behavior_test.cpp
       tests/unit/patched_test.cpp
       tests/unit/clouds_test.cpp
       tests/unit/bucketed_test.cpp

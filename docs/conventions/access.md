@@ -36,8 +36,13 @@ which form - the heart of it, for one byte too early or too late and nobody come
 - **What is refused is told in the form of its moment**: before `options_applied` in the clear (what Mojang says of somebody, too), behind it
   enciphered. `login_acknowledged` too soon switches compression on first and is refused after, for vanilla does it in that order.
 - A key that cannot be read does not decode; one of X448, a point of small order, a wrong HMAC are "Protocol error".
+- **Mojang says whose name it is by a UUID and properties**; the name stays the one that was said, whatever the answer calls it (authlib,
+  `hasJoinedServer`). Whom `Reactor::lookup` does not find any more, for they have gone or were told to, its answer is nobody's.
+- **Every request to Mojang** - this one, names, profiles, the keys for chat - says which version of the game asks (`http::version_header`:
+  `X-Client-Version`, new with 26.4's authlib), and nothing of who asks or on what machine. `run.py`'s Mojang answers nobody who says less, or more.
 
-**Before that, the handshake** (`server/login/intent.hpp`): the host may have properties behind it, `host?_id=lobby&key=value`. With
+**Before that, the handshake** (`server/login/intent.hpp`): the host may have properties behind it, `host?_id=lobby&key=value` (which a
+player types so, or as `lobby@host`: the client's `ServerAddress.parseString`). With
 `allowed-connection-ids` who names none of those ids is closed without a word, a status ping too (`DedicatedServer.acceptsConnection`).
 That is no proof of anything: whoever knows an id says it. `status-contact-details` is the status's `contact`.
 

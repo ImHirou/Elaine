@@ -16,6 +16,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "base/types.hpp"
 #include "server/items/item_modifier.hpp"
@@ -47,6 +48,9 @@ class LootValidation {
     void operator()(const LootNumber& n);
     void operator()(const SlotSource& s);
 
+    // Validatable.validateIfConditionCanPass, of one that may be left out: looked at, and whether anything can make it true.
+    bool can_pass(const std::vector<LootCondition>& c);
+
     bool good() const { return why_.empty(); }
     const std::string& why() const { return why_; }  // the first thing that is wrong, in words of our own
 
@@ -54,7 +58,6 @@ class LootValidation {
     // Boolean: what a condition is whoever asks, in this context.
     enum class Always : u8 { kUnknown, kTrue, kFalse };
     Always always(const LootCondition& c);
-    bool can_pass(const std::vector<LootCondition>& c);  // validateIfConditionCanPass, of one that may be left out
 
     void operator()(const LootEntry& e);
     void operator()(const LootRange& r);

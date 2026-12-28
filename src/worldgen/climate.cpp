@@ -94,11 +94,13 @@ ALWAYS_INLINE Fiddles fiddles(i64 seed, i32 x, i32 y, i32 z) {
     return {fx, fy, fiddle(rval)};
 }
 
-// BiomeManager.getFiddledDistance
+// BiomeManager.getFiddledDistance: "Mth.square(distanceZ + fiddleZ) + Mth.square(distanceY + fiddleY) + Mth.square(distanceX +
+// fiddleX)". `OfChunk`: CachedChunkBiomeResolver's, the other way round.
+template <bool OfChunk>
 ALWAYS_INLINE double fiddled_distance(i64 seed, i32 x, i32 y, i32 z, double dx, double dy, double dz) {
     const Fiddles f = fiddles(seed, x, y, z);
     const double a = dz + f.z, b = dy + f.y, c = dx + f.x;
-    return a * a + b * b + c * c;
+    return OfChunk ? c * c + b * b + a * a : a * a + b * b + c * c;
 }
 
 }  // namespace
@@ -580,7 +582,10 @@ u16 biome_by_value(Sampler& sampler, const Generation& of, i32 qx, i32 qy, i32 q
     return climate_biome(last);
 }
 
-QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
+namespace {
+
+template <bool OfChunk>
+QuartCell nearest_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     const i32 ax = x - 2, ay = y - 2, az = z - 2;
     const i32 px = ax >> 2, py = ay >> 2, pz = az >> 2;
     const double fx = static_cast<double>(ax & 3) / 4.0, fy = static_cast<double>(ay & 3) / 4.0,
@@ -589,8 +594,8 @@ QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     double least = std::numeric_limits<double>::infinity();
     for (u32 i = 0; i < 8; ++i) {
         const bool x_even = (i & 4) == 0, y_even = (i & 2) == 0, z_even = (i & 1) == 0;
-        const double d = fiddled_distance(zoom_seed, x_even ? px : px + 1, y_even ? py : py + 1, z_even ? pz : pz + 1,
-                                          x_even ? fx : fx - 1.0, y_even ? fy : fy - 1.0, z_even ? fz : fz - 1.0);
+        const double d = fiddled_distance<OfChunk>(zoom_seed, x_even ? px : px + 1, y_even ? py : py + 1, z_even ? pz : pz + 1,
+                                                   x_even ? fx : fx - 1.0, y_even ? fy : fy - 1.0, z_even ? fz : fz - 1.0);
         if (least > d) {
             nearest = i;
             least = d;
@@ -598,6 +603,11 @@ QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     }
     return {(nearest & 4) == 0 ? px : px + 1, (nearest & 2) == 0 ? py : py + 1, (nearest & 1) == 0 ? pz : pz + 1};
 }
+
+}  // namespace
+
+QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) { return nearest_cell<false>(zoom_seed, x, y, z); }
+QuartCell zoom_cell_of_chunk(i64 zoom_seed, i32 x, i32 y, i32 z) { return nearest_cell<true>(zoom_seed, x, y, z); }
 
 ZoomedBiomes::ZoomedBiomes(const BiomeGrid& grid, i64 zoom_seed)
     : grid_(grid),

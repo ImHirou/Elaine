@@ -137,21 +137,24 @@ class BiomeColumns {
 void fill_biome_grid(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, BiomeGrid& grid,
                      u16* own);
 
-// BiomeManager.getBiome: the cell whose biome a block has. `zoom_seed` is the world's seed as
-// clients are told it (obfuscate_seed) - a client zooms the same way.
+// The cell whose biome a block has: the nearest of the eight around it, each moved by the seed. `zoom_seed` is the world's as
+// clients are told it (obfuscate_seed). Of a block whose chunk is not there (LevelReader.getUncachedBiome: BiomeManager.getBiome)
+// -
 struct QuartCell {
     i32 x, y, z;
 };
 QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z);
+// - and of one that is a chunk's, which generation asks for and nothing else (CachedChunkBiomeResolver.getBiome): the same but
+// for the order the three squares are summed in, and so for the last bit of a distance.
+QuartCell zoom_cell_of_chunk(i64 zoom_seed, i32 x, i32 y, i32 z);
 inline u16 zoomed_biome(const BiomeGrid& grid, i64 zoom_seed, i32 x, i32 y, i32 z) {
-    const QuartCell cell = zoom_cell(zoom_seed, x, y, z);
+    const QuartCell cell = zoom_cell_of_chunk(zoom_seed, x, y, z);
     return grid.at(cell.x, cell.y, cell.z);
 }
 
-// CachedChunkBiomeResolver.getBiome of the blocks of one chunk, over and over - which is BiomeManager.getBiome but for the order
-// the three squares are summed in, and so for the last bit of a distance. Nearly everywhere the eight cells around a block are of
-// one biome, and which of them is the nearest does not matter: that is looked up. Where it does, how far the corners of a cell
-// are moved is worked out once for the 64 blocks between them.
+// zoomed_biome of the blocks of one chunk, over and over. Nearly everywhere the eight cells around a block are of one biome, and
+// which of them is the nearest does not matter: that is looked up. Where it does, how far the corners of a cell are moved is
+// worked out once for the 64 blocks between them.
 class ZoomedBiomes {
   public:
     static constexpr u16 kSeveral = 0xFFFF;
