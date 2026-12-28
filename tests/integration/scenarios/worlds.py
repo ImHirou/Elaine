@@ -492,7 +492,10 @@ def worlds_what_a_world_is_made_of_is_settled_as_it_is_made():
         normal = _worlds_noise("minecraft:overworld", "minecraft:overworld", {"type": "minecraft:multi_noise", "preset": "minecraft:overworld"})
         _ground_pack(w.path, "p", {"minecraft/worldgen/world_preset/flat.json": {"dimensions": {
             DIMS_OVERWORLD: normal, "x:moon": _worlds_flat([(2, "end_stone")], "minecraft:the_end")}}})
-        a, joined = _worlds_join(w, level_type=":flat", level_seed="1")
+        srv = w.start(level_type=":flat", level_seed=1)
+        srv.wait_log("the world begins at", timeout=180)        # (it is one of terrain: its first chunks are made)
+        a = srv.client()
+        joined = join(a, "Alice")
         assert joined["login"]["dimensions"] == [DIMS_OVERWORLD, "x:moon"] and not joined["login"]["is_flat"], joined["login"]
         a.close()
         w.stop()
