@@ -570,6 +570,17 @@ TEST_F(Provided, EveryKindOfBlockPredicate) {
         {R"({"type":"matching_block_tag","tag":"x:nobody"})", false},
         {R"({"type":"matching_fluids","fluids":"water","offset":[0,1,0]})", true},
         {R"({"type":"matching_fluids","fluids":"empty"})", true},
+        {R"({"type":"matching_fluids","fluids":"water","state":{"source":"true"},"offset":[0,1,0]})", true},
+        {R"({"type":"matching_fluids","fluids":"water","state":{"source":"false"},"offset":[0,1,0]})", false},
+        {R"({"type":"matching_fluids","fluids":["water","lava"],"state":{"source":"true","level":"8"},"offset":[0,1,0]})", true},
+        {R"({"type":"matching_fluids","fluids":"water","state":{"level":{"max":"7"}},"offset":[0,1,0]})", false},
+        {R"({"type":"matching_fluids","fluids":"water","state":{"falling":"false"},"offset":[0,1,0]})", false},
+        {R"({"type":"matching_fluids","fluids":"lava","state":{"source":"true"},"offset":[0,1,0]})", false},
+        {R"({"type":"matching_fluids","fluids":"empty","state":{}})", true},
+        {R"({"type":"matching_fluids","fluids":"empty","state":{"source":"false"}})", false},
+        {R"({"type":"matching_fluids","fluids":"water","state":{"source":"true"},"offset":[0,2,0]})", false},
+        {R"({"type":"matching_fluids","fluids":"water","state":{"source":"false","level":{"min":"5"}},"offset":[0,2,0]})", true},
+        {R"({"type":"matching_fluids","fluids":"water","state":{"source":"false","level":{"min":"6"}},"offset":[0,2,0]})", false},
         {R"({"type":"matching_biomes","biomes":"plains"})", false},
         {R"({"type":"has_sturdy_face","direction":"up"})", true},
         {R"({"type":"has_sturdy_face","direction":"up","offset":[0,1,0]})", false},
@@ -588,7 +599,7 @@ TEST_F(Provided, EveryKindOfBlockPredicate) {
         {R"({"type":"height_range","min_inclusive":{"above_bottom":64},"max_inclusive":{"relative_to_sea_level":-63}})", true},
         {R"({"type":"height_range","min_inclusive":{"below_top":10},"max_inclusive":{"absolute":2031}})", false},
         {R"({"type":"volume_match","min":[0,0,0],"max":[0,1,0],"match":)" + not_air, true},
-        {R"({"type":"volume_match","min":[0,0,0],"max":[0,2,0],"match":)" + not_air, false},
+        {R"({"type":"volume_match","min":[0,0,0],"max":[0,3,0],"match":)" + not_air, false},
     };
     const Strings none = {
         "{}",
@@ -599,7 +610,10 @@ TEST_F(Provided, EveryKindOfBlockPredicate) {
         R"({"type":"volume_match","min":[1,0,0],"max":[0,0,0],"match":{"type":"true"}})",
         R"({"type":"height_range","min_inclusive":{"absolute":0,"below_top":1},"max_inclusive":{"absolute":0}})",
         R"({"type":"height_range","min_inclusive":{"absolute":9999},"max_inclusive":{"absolute":0}})",
-        R"({"type":"any_of","predicates":[1]})"};
+        R"({"type":"any_of","predicates":[1]})",
+        R"({"type":"matching_fluids","fluids":"flowing_water"})",  // (what flows is no fluid of its own since 26.4)
+        R"({"type":"matching_fluids","fluids":"water","state":"source"})",
+        R"({"type":"matching_fluids","fluids":"water","state":{"source":true}})"};
     const auto asks = [](const std::string& name, const std::string& predicate) {
         return transform(name, R"({"type":"rule_based","rules":[{"if_true":)" + predicate + R"(,"then":{"id":"clay"}}]})");
     };
@@ -618,6 +632,7 @@ TEST_F(Provided, EveryKindOfBlockPredicate) {
         Around place;
         place.blocks[{0, 0, 0}] = blk::kStone;
         place.blocks[{0, 1, 0}] = first_of("minecraft:water");
+        place.blocks[{0, 2, 0}] = static_cast<BlockState>(first_of("minecraft:water") + 3);  // five of eight of it, and it flows
         EXPECT_EQ(makes("x:p" + std::to_string(i), place) >= 0, asked[i].second) << asked[i].first;
     }
     Around place;
