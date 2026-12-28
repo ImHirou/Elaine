@@ -57,7 +57,7 @@ def packs_ground_a_filter_takes_a_table_of_the_jars(srv: Server):
 def packs_ground_what_is_gone_takes_nothing_else_with_it():
     """A vanilla world was played with a pack that nobody has here. A sword loses that enchantment and no other, a banner that layer; the box
     that the sword lies in is as full as it was - as the world is taken over, and from what was written of it. The world has given no
-    number to anything: its file is what it was before there were any."""
+    number to anything, and its file says so: it is of the format that keeps the layers vanilla made it of."""
     sword = {"id": "minecraft:diamond_sword", "components": {"minecraft:enchantments": {"minecraft:sharpness": 5, "a:first": 1}}}
     items = [
         {"Slot": mc.Byte(0), **sword},
@@ -85,7 +85,7 @@ def packs_ground_what_is_gone_takes_nothing_else_with_it():
             w.stop()
         with open(os.path.join(w.path, "world.json")) as f:
             world = json.load(f)
-        assert world["format"] == 1 and "registries" not in world, world
+        assert world["format"] == 4 and world["registries"] == {}, world
 
 
 @test()
