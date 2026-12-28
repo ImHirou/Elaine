@@ -101,7 +101,7 @@ TEST_F(GenerationRefused, AFunctionThatIsNone) {
        "Failed to get element x:nobody from registry minecraft:worldgen/noise");
     of(R"({"type":"clamp","input":1,"min":2,"max":1})", "min (2) must be less than or equal to max (1)");
     of(R"({"type":"gradient","axis":"w","from_coordinate":0,"to_coordinate":1,"from_value":0,"to_value":1})",
-       "Unknown element name:w");
+       "Unknown element name: w");
     of(R"({"type":"gradient","axis":"y","from_coordinate":7,"to_coordinate":7,"from_value":0,"to_value":1})",
        "from_coordinate cannot be equal to to_coordinate");
     of(R"({"type":"interpolated","input":1,"cell_size_xz":0,"cell_size_y":8})", "cell_size_xz");
