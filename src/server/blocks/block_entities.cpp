@@ -182,8 +182,7 @@ bool Game::chest_other_half(BlockState state, BlockPos pos, BlockPos& other) con
 
 // DoubleBlockCombiner.combineWithNeigbour: the same block, the other type, the same facing. (`/setblock ... strict`, a structure,
 // a layer of a flat world and an old world have halves beside what is none: each is a single chest.)
-bool Game::chest_pair(BlockState state, BlockPos pos, BlockPos& other) const {
-    if (!chest_other_half(state, pos, other)) return false;
+bool Game::is_other_half(BlockState state, BlockPos other) const {
     const BlockState beside = world_.block(other.x, other.y, other.z);
     if (world::block_of(beside) != world::block_of(state)) return false;
     const ChestState c = chest_state(state), o = chest_state(beside);

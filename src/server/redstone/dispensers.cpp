@@ -165,8 +165,7 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
     if (info.kind == block_kind::kDropper) {
         // Into the container before it, if there is one - else out, as an item.
         ContainerView into;
-        if (any_container_at(front, into,
-                             true)) {  // HopperBlockEntity.getContainerAt: a block, or a cart, a boat that holds something
+        if (any_container_at(front, into)) {  // HopperBlockEntity.getContainerAt: a block, or a cart, a boat that holds something
             ItemStack one = chests_[id].items[slot].with_count(1);
             add_item_to_container(kNone, into, one, world::opposite(facing));
             if (one.empty()) take_one();
@@ -435,7 +434,7 @@ void Game::crafter_neighbor_changed(BlockState state, const BlockInfo& info, Blo
 // nothing is used up yet.
 void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stack, u32 recipe) {
     ContainerView into;
-    if (any_container_at(step(pos, front), into, true)) {
+    if (any_container_at(step(pos, front), into)) {
         if (into.kind == block_kind::kCrafter) {
             while (!stack.empty()) {
                 ItemStack one = stack.with_count(1);

@@ -5165,12 +5165,12 @@ class Game {
     bool trigger_event(world::BlockState state, proto::BlockPos pos, u8 b0, u8 b1);
     // ---- hoppers, and one container giving to another (server/redstone/hoppers.cpp)
     static u32 container_size(u32 kind);
-    // `make`: whoever puts in or takes out has one that is missing made (block_entity_at) - ahead of every other view he has.
-    bool container_at(proto::BlockPos pos, ContainerView& out, bool make = false);
+    // For whoever puts in or takes out: one that is missing is made (block_entity_at), so it is asked ahead of every other view.
+    bool container_at(proto::BlockPos pos, ContainerView& out);
     // ...or a cart or a boat that stands there and holds something (HopperBlockEntity.getContainerAt).
     bool entity_container_at(double x, double y, double z, ContainerView& out);
-    bool any_container_at(proto::BlockPos pos, double x, double y, double z, ContainerView& out, bool make = false);
-    bool any_container_at(proto::BlockPos pos, ContainerView& out, bool make = false);
+    bool any_container_at(proto::BlockPos pos, double x, double y, double z, ContainerView& out);
+    bool any_container_at(proto::BlockPos pos, ContainerView& out);
     static bool view_composter(proto::BlockPos pos, world::BlockState state, ContainerView& out);
     void container_view_changed(const ContainerView& c);
     bool try_move_in_item(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 slot);
@@ -5937,7 +5937,10 @@ class Game {
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;
     bool chest_other_half(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const;
     // ...if that is one. **Whoever takes something of the other half asks this**: half a chest may stand beside anything.
-    bool chest_pair(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const;
+    bool chest_pair(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const {
+        return chest_other_half(state, pos, other) && is_other_half(state, other);
+    }
+    bool is_other_half(world::BlockState state, proto::BlockPos other) const;
     // ---- blocks whose state is their shape: slabs, stairs, fences, panes, walls... (server/blocks/block_shapes.cpp)
     world::BlockState shaped_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                            proto::BlockPos at, bool replacing_clicked) const;

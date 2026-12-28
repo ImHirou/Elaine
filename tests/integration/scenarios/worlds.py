@@ -534,6 +534,10 @@ def worlds_a_layer_of_chests_is_one_of_chests():
         close_window(a)
         settle(a)
         assert "stone" in str(said_one(a, "item replace block 3 -61 3 container.4 with stone 5"))
+        # A line that sets the block that is there already, with a tag (BlockInput.place): as it was, and turned.
+        for x, how in ((5, ""), (6, "[facing=east]")):
+            assert said_one(a, f'setblock {x} -61 1 chest{how}{{Items:[{{Slot:2b,id:"minecraft:apple",count:7}}]}}')["translate"] == "commands.setblock.success", how
+            assert _worlds_holds(a, (x, -61, 1), "2 apple*7"), how
         # Two of them that become a pair are looked into together, from whichever nobody has asked for.
         run_command(a, "setblock 1 -61 3 chest[type=left]")
         click(a, (1, -61, 3), 1, seq=2)
@@ -800,12 +804,18 @@ def worlds_a_vanilla_world_of_a_preset_is_taken_over():
                            ("stopwatches", {"stopwatches": {"x:w": mc.Long(7_000_000)}})):
             with open(os.path.join(w.path, "data", "minecraft", f"{name}.dat"), "wb") as f:
                 f.write(gzip.compress(anvil_named({"DataVersion": mc.META["world_version"], "data": data})))
+        # What vanilla was in the middle of: a button that is held for thirty ticks yet, a spring in a chunk that never ticked, and still water over magma.
+        button = lambda held: {"id": "minecraft:stone_button", "properties": {"face": "floor", "facing": "north", "powered": held}}    # noqa: E731
+        busy = anvil_chunk(0, 0, {(4, 4, 4): button("true"), (12, 4, 12): "minecraft:water", (2, 3, 12): "minecraft:magma_block", (2, 4, 12): "minecraft:water"},
+                           ground="minecraft:gold_block")
+        busy["block_ticks"] = [{"i": "minecraft:stone_button", "x": 4, "y": -60, "z": 4, "t": 30, "p": 0}]
+        busy["PostProcessing"] = [[mc.Short(x | 4 << 4 | z << 8) for x, z in ((12, 12), (2, 12))], *[[]] * 23]
         anvil_region(os.path.join(w.path, "dimensions", "x", "moon", "region", "r.0.0.mca"),
-                     {(x, z): anvil_chunk(x, z, ground="minecraft:gold_block") for x in range(2) for z in range(2)})
+                     {(x, z): anvil_chunk(x, z, ground="minecraft:gold_block") if x or z else busy for x in range(2) for z in range(2)})
         for start in ("taken over", "its own"):
             a, joined = _worlds_join(w)
             assert joined["login"]["dimensions"] == has and joined["login"]["is_flat"], (start, joined["login"])
-            assert said_one(a, 'execute if predicate {condition:"minecraft:weather_check",raining:true,thundering:false}') == tr(
+            assert said_one(a, 'execute if predicate {type:"minecraft:weather_check",raining:true,thundering:false}') == tr(
                 "commands.execute.conditional.pass"), start
             assert 7000 <= float(said_one(a, "stopwatch query x:w")["with"][-1]) < 7600, start
             # (Xoroshiro128PlusPlus.nextLong; nextInt(bound): the low 32 bits of it by the bound, and of that the high ones.)
@@ -814,6 +824,10 @@ def worlds_a_vanilla_world_of_a_preset_is_taken_over():
             _worlds_goes(a, "x:moon", 8.5, -59.0, 8.5)
             assert [a.block_at((8, y, 8)) for y in (-64, -63, -62, -61, -60)] == [B["kBedrock"], *[B["kGoldBlock"]] * 3, AIR], start      # (what was there)
             assert [a.block_at((-3, y, 8)) for y in (-64, -63, -62, -61)] == [B["kBedrock"], *[B["kEndStone"]] * 2, AIR], start           # (what is made)
+            collect(a, ticks=40)
+            assert said_one(a, "execute if block 4 -60 4 stone_button[face=floor,powered=false]") == tr("commands.execute.conditional.pass"), start
+            assert said_one(a, "execute if block 13 -60 12 water[level=1]") == tr("commands.execute.conditional.pass"), start
+            assert said_one(a, "execute if block 2 -60 12 bubble_column[drag=true]") == tr("commands.execute.conditional.pass"), start
             _worlds_goes(a, DIMS_NETHER, 0.5, 5.0, 0.5)
             assert [a.block_at((0, y, 0)) for y in range(4)] == [B["kBedrock"], *[B["kNetherrack"]] * 2, AIR], start
             assert said_one(a, f"execute in {DIMS_END} run list") == failure(tr("argument.dimension.invalid", DIMS_END))

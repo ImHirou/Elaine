@@ -1324,6 +1324,7 @@ bool Game::place_block_input(BlockPos pos, const cmd::BlockArg& block, u32 flags
     }
     bool affected = set_block(pos, state, flags);
     if (!block.nbt.empty()) {  // ...and the block entity that is there now is loaded from the tag
+        block_entity_at(pos);  // (a block that stays what it was may have had none)
         nbt::Doc doc;
         std::string why;
         bool changed = false;
