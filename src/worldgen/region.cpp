@@ -133,9 +133,11 @@ bool Region::set_block(i32 x, i32 y, i32 z, u16 state, u32 flags) {
     }
     const u32 up = static_cast<u32>(y - min_y_);
     if (UNLIKELY(up >= height_)) {
-        // (ProtoChunk.setBlockState answers void air and sets nothing; the region goes on to leave a
-        // block entity's placeholder beyond the world. Nothing of vanilla's does this.)
+        // (ProtoChunk.setBlockState answers void air and sets nothing, and the region goes on: what lies over a block of magma
+        // that would be under the floor of the world is marked - a ruined portal over a void. It leaves a block entity's
+        // placeholder beyond the world, too, of which nothing comes.)
         ++counts_.outside_height;
+        if ((wg::kStateFacts[state] & wg::kMarksAbove) && !(flags & 16)) mark_post_process(x, y + 1, z);
         return true;
     }
     const u32 section = slot * sections_ + (up >> 4);
@@ -157,7 +159,7 @@ bool Region::set_block(i32 x, i32 y, i32 z, u16 state, u32 flags) {
     // WorldGenRegion.setBlock: a block that has a block entity gets a placeholder for it, whatever
     // was there; one that has none takes the block entity of the block it replaces away.
     if (UNLIKELY(world::flags_of(state) & world::state::kBlockEntity))
-        put_placeholder(chunk, place_of(min_y_, x, y, z));
+        put_placeholder(chunk, place_of(min_y_, x, y, z), world::flags_of(old) & world::state::kBlockEntity);
     else if (UNLIKELY(world::flags_of(old) & world::state::kBlockEntity))
         drop_block_entity(chunk, place_of(min_y_, x, y, z));
     // BlockState.getPostProcessPos: the block itself, or the one above it.
@@ -393,12 +395,17 @@ bool Region::set_block_entity_tag(i32 x, i32 y, i32 z, std::span<const u8> tag) 
     return false;
 }
 
-void Region::put_placeholder(world::GenChunk& chunk, u32 at) {
-    charge(static_cast<i64>(chunk.block_entities.size() / 4));
-    for (world::GenBlockEntity& e : chunk.block_entities)
-        // A block entity that was made of its placeholder (WorldGenRegion.getBlockEntity: one with a tag)
-        // stays what it is under a new placeholder - ProtoChunk asks for the entity before the tag.
-        if (e.at == at) return;
+void Region::put_placeholder(world::GenChunk& chunk, u32 at, bool another) {
+    // (Only where the block before had one is it looked for: a pack may lay a chunk full of signs. Where an ore went under a block
+    // entity, and one comes there again, there are two of that place then, and the first counts for whoever reads them.)
+    if (UNLIKELY(another)) {
+        charge(static_cast<i64>(chunk.block_entities.size() / 4));
+        for (world::GenBlockEntity& e : chunk.block_entities)
+            // A block entity that was made of its placeholder (WorldGenRegion.getBlockEntity: one with a tag)
+            // stays what it is under a new placeholder - ProtoChunk asks for the entity before the tag.
+            if (e.at == at) return;
+    }
+    charge(kEntity);
     chunk.block_entities.push_back({at, 0, 0});
 }
 

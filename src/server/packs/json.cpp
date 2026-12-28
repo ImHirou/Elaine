@@ -307,14 +307,24 @@ bool to_tag(yyjson_val* value, base::ByteBuf& out, std::string& why) {
     return put(w, value, type, 0, why);
 }
 
-std::string component_json(nbt::Tag tag) {
+static std::string written(nbt::Tag tag, Part of) {
     yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
     yyjson_mut_val* root = nullptr;
-    write(doc, tag, root, Part::kText, 0);
+    write(doc, tag, root, of, 0);
     char* text = yyjson_mut_val_write(root, YYJSON_WRITE_NOFLAG, nullptr);
     std::string out = text ? text : "\"\"";
     std::free(text);
     yyjson_mut_doc_free(doc);
+    return out;
+}
+std::string component_json(nbt::Tag tag) { return written(tag, Part::kText); }
+std::string json_of(nbt::Tag tag) { return written(tag, Part::kRaw); }
+
+std::string minified(yyjson_val* value) {
+    usize length = 0;
+    char* const text = yyjson_val_write(value, YYJSON_WRITE_NOFLAG, &length);
+    std::string out = text ? std::string(text, length) : "null";
+    std::free(text);
     return out;
 }
 

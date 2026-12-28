@@ -498,8 +498,8 @@ const Text* Game::Run::target_of(const cmd::Value& v, const Runner& who, DataTar
                 +[](Game& there, Is& what) {
                     const char* const no = Land::not_loaded(there, what.pos);
                     what.why = no ? (std::string_view(no) == "argument.pos.unloaded" ? &kUnloaded : &kOutside)
-                               : there.world_.block_entity(what.pos.x, what.pos.y, what.pos.z) ? nullptr
-                                                                                               : &kNotOne;
+                               : there.block_entity_at(what.pos) ? nullptr
+                                                                 : &kNotOne;
                 },
                 is);
             return is.why;

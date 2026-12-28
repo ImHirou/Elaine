@@ -42,6 +42,12 @@ A change vanilla keeps from its clients (a `setBlock` without `UPDATE_CLIENTS`: 
 without random ticks (`gamerule minecraft:random_tick_speed 0`, which both servers have), and by what comes of it
 (`about`) where it is chance (`chance=True`: what drops is drawn).
 
+**Who asks for a block entity as vanilla's `getBlockEntity` does asks `Game::block_entity_at`**, which makes one where a block that has
+one stands without (`EntityCreationType.IMMEDIATE`): the layers of a flat world are laid so, and a chunk of a vanilla world may come so.
+A player's click, a line, a hopper and a signal ask it; `world_.block_entity` answers what is there, for whoever reads a chunk, writes
+one or goes through many. **What it makes may move every Chest, Furnace, Gadget and `BlockEntityRef`** (they lie in vectors), so it is
+asked ahead of any reference to one - and not while a loot table is being rolled into one (`Slots::OfBlock::look(false)`).
+
 **What everyone near is told.** What a block entity shows is given to `Dimension::set_block_entity_tag` and told with its
 block's change (`Game::tell_block_entity`: at once, or owed until whoever changed it can pay for the copies - `entity/purses.hpp`),
 and `block_entity_data` goes to those who see it from nowhere else (`send_support_blocks` tells the one who stands there). What is

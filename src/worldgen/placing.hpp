@@ -52,7 +52,7 @@ inline i32 base_height(StartContext& ctx, i32 x, i32 z, u8 heightmap) {
     const i32 min_y = ctx.world.level_min_y();
     for (i32 i = std::min(static_cast<i32>(layers.size()), min_y + ctx.world.level_height()); i-- > 0;)
         if (wg::kHeightmaps[layers[static_cast<usize>(i)]] & heightmap) return min_y + i + 1;
-    return min_y;
+    return ctx.ground->none;
 }
 inline void base_column(StartContext& ctx, i32 x, i32 z, u16* out) {
     if (LIKELY(!ctx.ground)) return base_column(ctx.world, ctx.column, x, z, out);

@@ -8,13 +8,16 @@
 #include "numbers.hpp"
 #include "server/dimensions.hpp"
 #include "server/options.hpp"
+#include "server/packs/made_with.hpp"
 #include "server/packs/start.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/generator.hpp"
+#include "world/region.hpp"
 #include "worldgen/generation.hpp"
 #include "worldgen/generator.hpp"
+#include "worldgen/place.hpp"
 #include "worldgen/starts.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -62,6 +65,14 @@ struct PackWorlds : PackNumbers {
     bool opens(WorldInfo& world) {
         base::Workers workers{0};
         return starts(world) && open_world(s, workers, world, err);
+    }
+    // The world is made anew, with the packs that are there.
+    void again() const {
+        for (const char* file : {"/world.json", "/session.lock"}) std::filesystem::remove(dir.path + file);
+    }
+    std::string world_json() const {
+        std::ifstream in(dir.path + "/world.json", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
     // What a server says that does not start with these files; "": it does.
     std::string refuses(const Strings& files, const std::string& filter = {}) {
@@ -213,10 +224,18 @@ TEST_F(PackWorlds, WhatGrowsOnLayersGrows) {
          "x/dimension/d.json=" + flat("minecraft:overworld", "", R"(,"biome":"minecraft:plains","features":true)" + none),
          "x/dimension/e.json=" + flat("minecraft:overworld", kGround, R"(,"biome":"minecraft:plains","lakes":true)" + none),
          "x/dimension/f.json=" + flat("minecraft:overworld", kRoof, R"(,"biome":"minecraft:warm_ocean","features":true)" + none),
-         std::string("x/dimension/g.json=") + kDebug});
+         std::string("x/dimension/g.json=") + kDebug,
+         "x/dimension/h.json=" +
+             flat("minecraft:the_nether",
+                  R"({"height":251,"block":"minecraft:netherrack"},{"height":1,"block":"minecraft:crimson_nylium"})",
+                  R"(,"biome":"minecraft:crimson_forest","features":true)" + none),
+         "x/dimension/i.json=" +
+             flat("minecraft:overworld", R"({"height":1,"block":"stone"},{"height":70,"block":"oak_sign"})", none),
+         "x/dimension/j.json=" +
+             flat("minecraft:overworld", R"({"height":1,"block":"stone"},{"height":383,"block":"oak_sign"})", none)});
     WorldInfo world;
     ASSERT_TRUE(starts(world)) << err;
-    ASSERT_EQ(server::dimension_count(), 10u);
+    ASSERT_EQ(server::dimension_count(), 13u);
     {
         // Grass is no ground (Heightmap.Types.MOTION_BLOCKING): it is laid behind all that the biome brings, where nothing is.
         const Area a(kDimensions[3], 7, 40, 40);
@@ -278,6 +297,27 @@ TEST_F(PackWorlds, WhatGrowsOnLayersGrows) {
             with += (world::flags_of(first.sections[4].get(6 << 8 | i)) & world::state::kBlockEntity) != 0;
         EXPECT_EQ(first.block_entities.size(), with);
     }
+    {
+        // A huge fungus asks how high the generator is (HugeFungusFeature: getGenDepth, 384 of layers whatever they lie in): one
+        // grows four blocks under the top of a world of 256, and ends there.
+        const Area forest(kDimensions[10], 7, 40, 40);
+        u32 stems = 0;
+        for (i32 x = 16; x < 48; ++x)
+            for (i32 z = 16; z < 48; ++z)
+                for (i32 y = 252; y < 256; ++y) stems += world::block_of(forest.at(x, y, z)) == world::block_of(b::kCrimsonStem);
+        EXPECT_GT(stems, 20u);
+    }
+    {
+        // What stops nobody is laid as a feature is, a block at a time: seventy layers of signs are all there, each with
+        // something behind it. Of nearly four hundred those are missing for which no work is left, from the first that is.
+        const Area signs(kDimensions[11], 7, 40, 40), more(kDimensions[12], 7, 40, 40);
+        EXPECT_EQ(signs.chunks[1 + 4]->block_entities.size(), 70u * 256);
+        EXPECT_EQ(signs.at(20, -64 + 70, 20), b::kOakSign);
+        const usize laid = more.chunks[1 + 4]->block_entities.size();
+        EXPECT_TRUE(laid % 256 == 0 && laid > 200u * 256 && laid <= 256u * 256) << laid;
+        const i32 top = -64 + static_cast<i32>(laid / 256);
+        EXPECT_TRUE(more.at(20, top, 20) == b::kOakSign && more.at(20, top + 1, 20) == world::kAir) << top;
+    }
 }
 
 // ChunkGeneratorStructureState.createForFlat: the sets it names and no others - of those that its biome has any of -, rings that
@@ -290,10 +330,12 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
                                           R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:strongholds",)"
                                           R"("minecraft:villages","minecraft:nether_complexes","minecraft:villages"])"),
          "x/dimension/none.json=" + flat("minecraft:overworld", ground,
-                                         R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:nether_complexes"])")});
+                                         R"(,"biome":"minecraft:plains","structure_overrides":["minecraft:nether_complexes"])"),
+         R"(x/dimension/states.json={"type":"minecraft:overworld","generator":{"type":"debug"}})",
+         "x/dimension/void.json=" + flat("minecraft:overworld", "")});
     WorldInfo world;
     ASSERT_TRUE(starts(world)) << err;
-    ASSERT_EQ(server::dimension_count(), 6u);
+    ASSERT_EQ(server::dimension_count(), 8u);
     const auto all = server::generator_of(kDimensions[3], 7, worldgen::own_structures());
     const auto named = server::generator_of(kDimensions[4], 7, worldgen::own_structures());
     const auto other = server::generator_of(kDimensions[4], 8, worldgen::own_structures());
@@ -317,6 +359,19 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
         }
     }
     EXPECT_GE(villages, 1u);
+
+    // One that is asked for where nothing is (`/place`): of layers it stands on the bottom of the world, and among all states at
+    // nought, wherever that world begins (DebugLevelSource.getBaseHeight). (The same village, by the same seed.)
+    i32 lowest[2];
+    for (u32 i = 0; i < 2; ++i) {
+        const auto gen = server::generator_of(kDimensions[6 + i], 7, {});
+        worldgen::OwnStart out;
+        ASSERT_TRUE(
+            worldgen::start_anywhere({gen->world(), gen->ground(), static_cast<u16>(biome::kPlains)}, village, 0, 0, out));
+        lowest[i] = out.box.y0;
+    }
+    EXPECT_EQ(lowest[0], lowest[1] + 64);
+    EXPECT_TRUE(lowest[1] < -64 && lowest[1] > -64 - 20) << lowest[1];
 }
 
 // Layers may lie in a world of any height there is (DimensionType: 16 to 4064): what grows and stands on them does it wherever
@@ -592,22 +647,16 @@ TEST_F(PackWorlds, TheOverworldMayBeginElsewhere) {
 // A new world is made of the preset that `level-type` names (WorldDimensionData.create), the jar's or a pack's, and is made with
 // that from then on, whatever the settings and the packs say later.
 TEST_F(PackWorlds, ALevelTypeIsAnyPreset) {
-    const auto json_of = [&] {
-        std::ifstream in(dir.path + "/world.json", std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    };
-    const auto again = [&] {
-        for (const char* file : {"/world.json", "/session.lock"}) std::filesystem::remove(dir.path + file);
-    };
-    // Normal and flat are this server's own word, with a pack as without.
-    for (const char* type : {"minecraft:normal", "minecraft:flat", "minecraft:nowhere", "Not an identifier"}) {
+    // Normal and flat are this server's own word, with a pack as without. (`:flat` is minecraft:flat: Identifier.tryParse.)
+    for (const char* type : {"minecraft:normal", "minecraft:flat", "flat", ":flat", "minecraft:nowhere", "Not an identifier"}) {
         s.level_type = type;
         WorldInfo world;
         ASSERT_TRUE(opens(world)) << type << ": " << err;
         EXPECT_TRUE(world.kept.made_with.empty()) << type;
         EXPECT_EQ(kDimensions[0].generator, DimensionRow::kWorld) << type;
-        EXPECT_EQ(world.flat, s.level_type == "minecraft:flat") << type;
-        EXPECT_NE(json_of().find("\"format\": 1,"), std::string::npos);
+        EXPECT_EQ(world.flat, s.level_type.ends_with("flat")) << type;
+        EXPECT_NE(world.noise, world.flat) << type;
+        EXPECT_NE(world_json().find("\"format\": 1,"), std::string::npos);
         again();
     }
     // One of the jar's, and no pack is on. Its nether and its end are what they always are.
@@ -622,7 +671,7 @@ TEST_F(PackWorlds, ALevelTypeIsAnyPreset) {
         EXPECT_FALSE(world.flat || world.is_flat());
         EXPECT_NE(wg::kPresets[0].continents, wg::jar::kPresets[0].continents);  // (another noise)
     }
-    EXPECT_NE(json_of().find("\"format\": 3,"), std::string::npos) << json_of();
+    EXPECT_NE(world_json().find("\"format\": 3,"), std::string::npos) << world_json();
     s.level_type = "minecraft:flat";
     {
         WorldInfo world;  // (what it was made with counts)
@@ -658,6 +707,7 @@ TEST_F(PackWorlds, ALevelTypeIsAnyPreset) {
         WorldInfo world;
         EXPECT_FALSE(starts(world));
         EXPECT_NE(err.find("no world whose overworld is minecraft:debug"), std::string::npos) << err;
+        EXPECT_TRUE(err.starts_with("level-type minecraft:debug_all_block_states: ")) << err;
     }
 
     // A pack's: with a dimension of its own, without an end, and its nether is not the jar's.
@@ -720,8 +770,9 @@ TEST_F(PackWorlds, AFlatWorldIsOfWhatTheSettingsSay) {
         EXPECT_EQ(kDimensions[1].generator, DimensionRow::kOwn);
         EXPECT_TRUE(world.is_flat());
     }
-    for (const char* wrong : {R"({"biome":"desert"})", R"({"layers":[{"block":"stone","height":9999}]})"}) {
-        for (const char* file : {"/world.json", "/session.lock"}) std::filesystem::remove(dir.path + file);
+    for (const char* wrong :
+         {R"({"biome":"desert"})", R"({"layers":{"block":"stone","height":9}})", R"({"layers":"stone","biome":"desert"})"}) {
+        again();
         s.generator_settings = wrong;
         WorldInfo world;
         ASSERT_TRUE(opens(world)) << wrong << ": " << err;
@@ -730,7 +781,7 @@ TEST_F(PackWorlds, AFlatWorldIsOfWhatTheSettingsSay) {
     }
     // (What is no object at all vanilla does not start with: server/settings.cpp has seen to it before.)
     for (const char* wrong : {"[", "[]"}) {
-        for (const char* file : {"/world.json", "/session.lock"}) std::filesystem::remove(dir.path + file);
+        again();
         s.generator_settings = wrong;
         WorldInfo world;
         EXPECT_FALSE(starts(world)) << wrong;
@@ -738,15 +789,285 @@ TEST_F(PackWorlds, AFlatWorldIsOfWhatTheSettingsSay) {
     }
 }
 
+// ...and of what is wrong in it what is right is taken, as its codec has it (DataResult.resultOrPartial): a layer that is none is
+// left out, and layers beyond all height end where there is none. A field that need not be right is as if it were not there. The
+// world keeps what came of it (FlatLevelGeneratorSettings.CODEC writes that), and not what stood there.
+TEST_F(PackWorlds, WhatIsRightOfTheSettingsIsTaken) {
+    const auto keeps = [&](const std::string& settings) {
+        again();
+        s.level_type = "flat", s.generator_settings = settings;
+        WorldInfo world;
+        EXPECT_TRUE(opens(world)) << settings << ": " << err;
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kFlat) << settings;
+        EXPECT_EQ(world.kept.made_with.size(), 1u) << settings;
+        const std::string stem = world.kept.made_with.empty() ? "" : world.kept.made_with[0].second;
+        // It stands there in one line, and is read so again.
+        EXPECT_NE(world_json().find("\"minecraft:overworld\": " + stem + "\n"), std::string::npos) << world_json();
+        const u64 layers = kDimensions[0].flat ? kDimensions[0].flat->layers.size() : 0;
+        WorldInfo later;
+        EXPECT_TRUE(starts(later)) << err;
+        EXPECT_EQ(later.kept.made_with, world.kept.made_with);
+        EXPECT_EQ(later.once.generation, world.once.generation);  // (it says nothing new of world generation)
+        EXPECT_TRUE(kDimensions[0].flat && kDimensions[0].flat->layers.size() == layers);
+        return stem;
+    };
+    const auto stem = [](const std::string& settings) {
+        return R"({"type":"minecraft:overworld","generator":{"type":"minecraft:flat","settings":{)" + settings + "}}}";
+    };
+    EXPECT_EQ(
+        keeps(R"({"biome":"desert","layers":[{"block":"stone","height":2.5},{"height":1,"block":"minecraft:dirt"}],"more":1})"),
+        stem(R"("layers":[{"block":"minecraft:stone","height":2},{"block":"minecraft:dirt","height":1}],)"
+             R"("lakes":false,"features":false,"biome":"minecraft:desert")"));
+    EXPECT_EQ(keeps(R"({"layers":[{"block":"bedrock","height":1},{"block":"x:none","height":3},{"block":"stone","height":9999},)"
+                    R"({"block":"dirt"},7,{"block":"sand","height":2}],"lakes":true,"features":true,)"
+                    R"("biome":"x:none","structure_overrides":["minecraft:villages","x:none"]})"),
+              stem(R"("layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:sand","height":2}],)"
+                   R"("lakes":true,"features":true,"biome":"minecraft:plains")"));
+    EXPECT_EQ(
+        keeps(R"({"layers":[{"block":"stone","height":1}],"biome":"plains","lakes":1,"features":"yes"})"),
+        stem(R"("layers":[{"block":"minecraft:stone","height":1}],"lakes":false,"features":false,"biome":"minecraft:plains")"));
+    EXPECT_EQ(keeps(R"({"layers":[{"block":"stone","height":4000},{"block":"dirt","height":100},{"block":"sand","height":3}],)"
+                    R"("biome":"plains","structure_overrides":"villages"})"),
+              stem(R"("structure_overrides":"villages",)"
+                   R"("layers":[{"block":"minecraft:stone","height":4000},{"block":"minecraft:dirt","height":64}],)"
+                   R"("lakes":false,"features":false,"biome":"minecraft:plains")"));
+}
+
+// What level-type comes to is said once, with the presets that there are (WorldPresets.FLAT is a name, whoever says what it is).
+TEST_F(PackWorlds, FlatIsWhatThePresetsSay) {
+    const std::string normal =
+        R"({"dimensions":{"minecraft:overworld":{"type":"minecraft:overworld","generator":{"type":"minecraft:noise",)"
+        R"("biome_source":{"type":"minecraft:multi_noise","preset":"minecraft:overworld"},"settings":"minecraft:overworld"}}}})";
+    const std::string settings = std::string(R"({"layers":[)") + kLayers + "]}";
+    const std::string wrong = R"({"biome":"desert"})";
+    s.level_type = "minecraft:flat";
+    // A pack's, which is ground as the normal one: it was a flat world once. What generator-settings says is asked all the same.
+    has("p", {"minecraft/worldgen/world_preset/flat.json=" + normal});
+    for (const std::string& said : {std::string(), wrong, settings}) {
+        again();
+        s.generator_settings = said;
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(kDimensions[0].generator, said == settings ? DimensionRow::kFlat : DimensionRow::kWorld) << said;
+        EXPECT_EQ(world.is_flat(), said == settings) << said;
+        EXPECT_TRUE(world.noise && !world.flat) << said;
+        ASSERT_EQ(world.kept.made_with.size(), 3u) << said;  // (it has neither a nether nor an end)
+        EXPECT_EQ(world.kept.made_with[0].second == kTheWorldsGenerator, said != settings) << world.kept.made_with[0].second;
+        EXPECT_EQ(world.without, 1u << server::kNetherDimension | 1u << server::kEndDimension);
+    }
+    // A pack's of layers: where the settings come to nothing, it is as the pack has it.
+    has("p", {R"(minecraft/worldgen/world_preset/flat.json={"dimensions":{"overworld":)" + flat("overworld", kLayers) + "}}"});
+    for (const std::string& said : {std::string(), wrong, std::string(R"({"layers":[]})")}) {
+        again();
+        s.generator_settings = said;
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        ASSERT_EQ(kDimensions[0].generator, DimensionRow::kFlat) << said;
+        EXPECT_EQ(kDimensions[0].flat->layers.size(), said.empty() || said == wrong ? 2u : 0u) << said;
+    }
+    // None at all: it is the normal one, of which generator-settings says nothing.
+    has("p", {"x/function/f.mcfunction=say hi"}, "^worldgen/world_preset/flat");
+    again();
+    s.generator_settings = settings;
+    WorldInfo world;
+    ASSERT_TRUE(opens(world)) << err;
+    EXPECT_EQ(kDimensions[0].generator, DimensionRow::kWorld);
+    EXPECT_TRUE(world.noise && !world.flat && world.kept.made_with.empty());
+}
+
+// A pack's `dimension/` is ahead of what the world is made with - and that is read all the same: what is wrong in it is said
+// while the world is made, and does not keep the server from starting on the day the pack goes.
+TEST_F(PackWorlds, WhatLiesBeneathAPacksIsRead) {
+    s.level_type = "minecraft:flat";
+    const std::string packs = "minecraft/dimension/overworld.json=" + flat("minecraft:overworld", kLayers);
+    for (const char* said : {R"({"biome":"desert"})", R"({"layers":[{"block":"x:none","height":1}],"biome":"desert"})"}) {
+        again();
+        has("p", {packs});
+        s.generator_settings = said;
+        const bool some = std::string_view(said).find("layers") != std::string_view::npos;
+        {
+            WorldInfo world;
+            ASSERT_TRUE(opens(world)) << err;
+            ASSERT_EQ(kDimensions[0].generator, DimensionRow::kFlat);
+            EXPECT_EQ(kDimensions[0].flat->layers.size(), 2u);  // (the pack's)
+            EXPECT_EQ(world.kept.made_with.size(), some ? 1u : 0u);
+        }
+        takes_out("p");
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(kDimensions[0].generator, some ? DimensionRow::kFlat : DimensionRow::kWorld);
+        EXPECT_EQ(some ? kDimensions[0].biome : world.biome, some ? biome::kDesert : biome::kPlains);
+        EXPECT_TRUE(world.is_flat());
+    }
+}
+
+// What world.json says of the dimensions is what the world is made of: a file that has lost some of it is not opened, for what
+// would be made from then on is not what is there. A dimension that names what a pack had says that, and not another way out.
+TEST_F(PackWorlds, AWorldThatHasLostItsWordIsNotOpened) {
+    has("p", {"x/worldgen/world_preset/islands.json={\"dimensions\":{\"overworld\":" + flat("x:low", kLayers) +
+                  ",\"x:moon\":" + flat("the_end", "") + "}}",
+              R"(x/dimension_type/low.json={"has_skylight":true,"has_ceiling":false,"has_ender_dragon_fight":false,)"
+              R"("coordinate_scale":1.0,"ambient_light":0.0,"logical_height":64,"infiniburn":"#minecraft:infiniburn_overworld",)"
+              R"("min_y":0,"height":64,"monster_spawn_light_level":0,"monster_spawn_block_light_limit":0})"});
+    s.level_type = "x:islands";
+    {
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(table(), std::string(kThree) + " x:moon");
+    }
+    const std::string whole = world_json();
+    const auto opened = [&](const std::string& json) {
+        std::ofstream(dir.path + "/world.json", std::ios::binary) << json;
+        WorldInfo world;
+        return starts(world) ? std::string() : err;
+    };
+    // The file with a line of it said otherwise.
+    const auto with = [&](std::string_view key, std::string_view says) {
+        const usize at = whole.find(key, whole.find("\"registries\": "));  // (behind what the clocks have by these names)
+        EXPECT_NE(at, std::string::npos) << key;
+        return whole.substr(0, at) + std::string(says) + whole.substr(whole.find('\n', at));
+    };
+    EXPECT_EQ(opened(whole), "");
+    EXPECT_EQ(opened(with("\"minecraft:overworld\": {", "\"minecraft:overworld\": \"generator\",")), "");
+    EXPECT_NE(opened(with("\"registries\": {", "\"registers\": {")).find("does not say which"), std::string::npos) << err;
+    for (const std::string& json :
+         {with("\"dimensions\": {", "\"dimensionz\": {"), with("\"minecraft:overworld\": {", "\"minecraft:overworld\": null,"),
+          with("\"minecraft:overworld\": {", ""), with("\"minecraft:overworld\": {", "\"minecraft:overworld\": \"other\","),
+          with("\"x:moon\": {", "\"x:moon\": null,"), with("\"x:moon\": {", "\"minecraft:the_end\": null,"),
+          with("\"minecraft:the_nether\": null", "\"minecraft:the_nether\": \"generator\",")})
+        EXPECT_NE(opened(json).find("is not what this server writes"), std::string::npos) << json << "\n-> " << err;
+    takes_out("p");
+    const std::string said = opened(whole);
+    EXPECT_NE(said.find("the world itself (world.json: dimensions): minecraft:overworld: "), std::string::npos) << said;
+    EXPECT_NE(said.find("x:low"), std::string::npos) << said;
+    EXPECT_NE(said.find("put that back"), std::string::npos) << said;
+    EXPECT_EQ(said.find("--safeMode"), std::string::npos) << said;
+}
+
+namespace {
+
+// A file of vanilla's by hand: the entries of its root, a compound with no name, in one stored block of a gzip.
+std::string be(u32 v, int bytes) {
+    std::string out;
+    for (int i = bytes; i-- > 0;) out += static_cast<char>(v >> (8 * i));
+    return out;
+}
+std::string named(char type, std::string_view name) { return type + be(static_cast<u32>(name.size()), 2) + std::string(name); }
+std::string str_tag(std::string_view name, std::string_view is) {
+    return named(8, name) + be(static_cast<u32>(is.size()), 2) + std::string(is);
+}
+std::string byte_tag(std::string_view name, bool is) { return named(1, name) + be(is, 1); }
+std::string int_tag(std::string_view name, u32 is) { return named(3, name) + be(is, 4); }
+std::string compound(std::string_view name, const std::string& entries) { return named(10, name) + entries + be(0, 1); }
+std::string list_tag(std::string_view name, const Strings& records) {
+    std::string out = named(9, name) + be(10, 1) + be(static_cast<u32>(records.size()), 4);
+    for (const std::string& one : records) out += one + be(0, 1);
+    return out;
+}
+void put_vanillas(const std::string& path, const std::string& entries) {
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+    const std::string tag = compound("", entries);
+    const u32 n = static_cast<u32>(tag.size()), crc = world::crc32_of({reinterpret_cast<const u8*>(tag.data()), tag.size()});
+    std::string out("\x1f\x8b\x08\0\0\0\0\0\0\xff\x01", 11);
+    for (const u32 v : {n, ~n}) out += {static_cast<char>(v), static_cast<char>(v >> 8)};
+    out += tag;
+    for (const u32 v : {crc, n})
+        out += {static_cast<char>(v), static_cast<char>(v >> 8), static_cast<char>(v >> 16), static_cast<char>(v >> 24)};
+    std::ofstream(path, std::ios::binary) << out;
+}
+
+}  // namespace
+
+// A vanilla world that is taken over has the dimensions it was made with (world_gen_settings.dat), each as it is there - but that
+// the three of the game end where they have been explored, if noise makes them.
+TEST_F(PackWorlds, AVanillaWorldKeepsItsDimensions) {
+    const std::string settings = dir.path + "/data/minecraft/world_gen_settings.dat";
+    const auto of_noise = [](std::string_view name, std::string_view type, std::string_view says, std::string_view biomes) {
+        return compound(
+            name, str_tag("type", type) +
+                      compound("generator",
+                               str_tag("type", "minecraft:noise") + str_tag("settings", says) +
+                                   compound("biome_source", biomes.contains(':')
+                                                                ? str_tag("type", "minecraft:fixed") + str_tag("biome", biomes)
+                                                                : str_tag("type", "minecraft:multi_noise") +
+                                                                      str_tag("preset", "minecraft:" + std::string(biomes)))));
+    };
+    const auto of_layers = [](std::string_view name, std::string_view type, std::string_view block, const std::string& more) {
+        return compound(
+            name,
+            str_tag("type", type) +
+                compound("generator",
+                         str_tag("type", "minecraft:flat") +
+                             compound("settings", list_tag("layers", {str_tag("block", block) + int_tag("height", 3)}) + more)));
+    };
+    const std::string overworld = of_noise("minecraft:overworld", "minecraft:overworld", "minecraft:overworld", "overworld"),
+                      nether = of_noise("minecraft:the_nether", "minecraft:the_nether", "minecraft:nether", "nether"),
+                      end = compound(
+                          "minecraft:the_end",
+                          str_tag("type", "minecraft:the_end") +
+                              compound("generator", str_tag("type", "minecraft:noise") + str_tag("settings", "minecraft:end") +
+                                                        compound("biome_source", str_tag("type", "minecraft:the_end"))));
+    put_vanillas(dir.path + "/level.dat", compound("Data", int_tag("DataVersion", static_cast<u32>(proto::gen::kWorldVersion))));
+
+    // An ordinary one: nothing goes on with it, and nothing is said of it but what always was.
+    put_vanillas(settings,
+                 compound("data", named(4, "seed") + be(0, 4) + be(42, 4) + compound("dimensions", overworld + nether + end)));
+    {
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_TRUE(world.kept.made_with.empty());
+        EXPECT_EQ(kDimensions[0].generator, DimensionRow::kWorld);
+        EXPECT_FALSE(world.has_terrain(kDimensions[0]) || world.has_terrain(kDimensions[1]) || world.is_flat());
+        EXPECT_EQ(world.seed, 42);
+        EXPECT_TRUE(world.imported);
+        EXPECT_NE(world_json().find("\"format\": 1,"), std::string::npos);
+    }
+    again();
+    // One of a preset: layers with what grows on them and one set of structures, a nether of layers, a moon, and no end.
+    put_vanillas(
+        settings,
+        compound("data",
+                 named(4, "seed") + be(0, 4) + be(42, 4) +
+                     compound("dimensions",
+                              of_layers("minecraft:overworld", "minecraft:overworld", "minecraft:sandstone",
+                                        byte_tag("features", true) + byte_tag("lakes", false) + str_tag("biome", "x:gone") +
+                                            str_tag("structure_overrides", "minecraft:villages")) +
+                                  of_layers("minecraft:the_nether", "minecraft:the_nether", "minecraft:netherrack",
+                                            str_tag("biome", "minecraft:crimson_forest")) +
+                                  of_noise("x:moon", "minecraft:the_end", "minecraft:end", "minecraft:end_barrens"))));
+    for (int i = 0; i < 2; ++i) {  // (as it is taken over, and as this server's own from then on)
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(table(), std::string(kThree) + " x:moon");
+        ASSERT_EQ(kDimensions[0].generator, DimensionRow::kFlat);
+        EXPECT_TRUE(kDimensions[0].flat->features && kDimensions[0].flat->own_sets && kDimensions[0].flat->lakes.empty());
+        EXPECT_EQ(kDimensions[0].flat->sets.size(), 1u);
+        EXPECT_EQ(kDimensions[0].flat->layers[0].state, b::kSandstone);
+        EXPECT_EQ(kDimensions[1].generator, DimensionRow::kFlat);
+        EXPECT_EQ(kDimensions[1].biome, biome::kCrimsonForest);
+        EXPECT_EQ(kDimensions[3].generator, DimensionRow::kNoise);
+        EXPECT_EQ(world.without, 1u << server::kEndDimension);
+        EXPECT_TRUE(world.is_flat() && world.imported);
+        ASSERT_EQ(world.kept.made_with.size(), 4u);
+        EXPECT_EQ(
+            world.kept.made_with[0].second,
+            R"({"type":"minecraft:overworld","generator":{"type":"minecraft:flat","settings":{"structure_overrides":"minecraft:villages",)"
+            R"("layers":[{"block":"minecraft:sandstone","height":3}],"lakes":false,"features":true,"biome":"minecraft:plains"}}})");
+    }
+    again();
+    // The seed is in that file, too: of one that cannot be read another world would come.
+    std::ofstream(settings, std::ios::binary) << "none";
+    WorldInfo world;
+    EXPECT_FALSE(starts(world));
+    EXPECT_NE(err.find("world_gen_settings.dat"), std::string::npos) << err;
+}
+
 // What the world was made with is no pack's: where it and the packs are more than is read of all together, and it is the most of
 // that, it is not what goes. The server does not start, and the world has lost nothing.
 TEST_F(PackWorlds, WhatTheWorldWasMadeWithIsNeverTooMuch) {
-    const auto json_of = [&] {
-        std::ifstream in(dir.path + "/world.json", std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    };
-    has("p", {R"(x/worldgen/world_preset/w.json={"dimensions":{"overworld":)" +
-              flat("overworld", kLayers, R"(,"biome":"plains","note":")" + std::string(6'500'000, 'x') + '"') + "}}"});
+    std::string layers = kLayers;  // (what is kept is what was read: these are, though no block is of any)
+    for (int i = 0; i < 160'000; ++i) layers += R"(,{"block":"minecraft:stone","height":0})";
+    has("p", {R"(x/worldgen/world_preset/w.json={"dimensions":{"overworld":)" + flat("overworld", layers) + "}}"});
     s.level_type = "x:w";
     {
         WorldInfo world;
@@ -754,7 +1075,7 @@ TEST_F(PackWorlds, WhatTheWorldWasMadeWithIsNeverTooMuch) {
         ASSERT_EQ(world.kept.made_with.size(), 3u);
     }
     takes_out("p");
-    const std::string before = json_of();
+    const std::string before = world_json();
     for (const char* name : {"a", "b", "c"})
         has(name,
             {std::string(name) + R"(/worldgen/noise/n.json={"base_octave":-5,"octave_count":3})" + std::string(4'300'000, ' ')});
@@ -764,7 +1085,7 @@ TEST_F(PackWorlds, WhatTheWorldWasMadeWithIsNeverTooMuch) {
         EXPECT_NE(err.find("the world itself (world.json: dimensions) is not read"), std::string::npos) << err;
         EXPECT_NE(err.find("the server does not start"), std::string::npos) << err;
     }
-    EXPECT_TRUE(json_of() == before);
+    EXPECT_TRUE(world_json() == before);
     for (const char* name : {"a", "b", "c"}) takes_out(name);
     WorldInfo world;
     ASSERT_TRUE(opens(world)) << err;

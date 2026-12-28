@@ -10,6 +10,7 @@
 #include <yyjson.h>
 
 #include <algorithm>
+#include <set>
 #include <utility>
 
 #include "base/log.hpp"
@@ -43,18 +44,39 @@ std::span<const DimensionRow> dimensions_of(const Once& made) {
     return made.dimensions ? std::span<const DimensionRow>(made.dimensions->rows) : std::span<const DimensionRow>(kOwnDimensions);
 }
 
-void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSettings& out) {
+void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSettings& out, bool settings) {
     i64 all = 0;
-    in.each("layers", [&](Record& layer) {  // FlatLayerInfo.CODEC
+    const auto layer_of = [&](Record& layer) {  // FlatLayerInfo.CODEC
         const i32 height = layer.whole("height", 0, kYSize);
         const u32 block = layer.entry("block", "block");
         if (!layer.good()) return;
         if (!r.files.may().keep(sizeof out.layers[0])) return void(layer.no(r.files.may().why()));
         out.layers.push_back({world::block_info(block).default_state, static_cast<u32>(height)});
         all += height;
-    });
-    const bool lakes = in.flag_always("lakes", false);
-    out.features = in.flag_always("features", false);
+    };
+    if (LIKELY(!settings)) {
+        in.each("layers", layer_of);
+    } else {  // (ListCodec's partial result: those that are)
+        for (const Record::Both& one : in.elements("layers")) {
+            std::string wrong;
+            Record around(r, wrong);
+            around.record_of(one, layer_of);
+            if (!around.good()) LOG_ERROR("generator-settings: layers: %s: the world is made without that one", wrong.c_str());
+        }
+    }
+    // (A field that need not be there has "it is not" for its partial result: OptionalFieldCodec.)
+    const auto flag = [&](std::string_view key) {
+        if (LIKELY(!settings)) return in.flag_always(key, false);
+        std::string wrong;
+        Record alone(r, in.itself().json, in.itself().tag, wrong);
+        const bool is = alone.flag_always(key, false);
+        if (alone.good()) return is;
+        LOG_ERROR("generator-settings: %.*s: %s: it is as if that were not said", static_cast<int>(key.size()), key.data(),
+                  wrong.c_str());
+        return false;
+    };
+    const bool lakes = flag("lakes");
+    out.features = flag("features");
     // "RegistryOps.retrieveElement": of these three each has to be there, whether it is used or not.
     if (in.good() && !reg::worldgen_biome::has(reg::worldgen_biome::kPlains))
         return void(in.no("Can't access registry element: minecraft:plains"));
@@ -67,8 +89,18 @@ void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSet
         if (row == Numbers::kNone) return void(in.no(std::move(why)));
         out.lakes.push_back(static_cast<u16>(row));
     }
-    // validateHeight
-    if (in.good() && all > kYSize) return void(in.no("Sum of layer heights is > " + std::to_string(kYSize)));
+    // validateHeight, which has them for its partial result. (No level is as high as that: what is above is nowhere to be seen.)
+    if (in.good() && all > kYSize) {
+        const std::string what = "Sum of layer heights is > " + std::to_string(kYSize);
+        if (!settings) return void(in.no(what));
+        LOG_ERROR("generator-settings: %s: what lies higher is left out", what.c_str());
+        for (i64 over = all - kYSize; over > 0;) {
+            world::FlatGenerator::Layer& last = out.layers.back();
+            const u32 less = static_cast<u32>(std::min<i64>(over, last.height));
+            over -= less, last.height -= less;
+            if (last.height == 0) out.layers.pop_back();
+        }
+    }
     if (!in.good()) return;
     // "lenientOptionalFieldOf", both: one that is wrong is as if it were not there. Of the sets of structures then all there are
     // are meant (FlatLevelSource.createState), of the biome plains, and that is said.
@@ -144,14 +176,16 @@ void Stems::without_noise(u32 at, DimensionRow& row) {
     // ("Math.max(heightAccessor.getMinY(), generator.getMinY())", and that is nought of either, wherever their world begins: a
     // height that is counted from the bottom is counted from there. FlatLevelSource, DebugLevelSource: getMinY, getGenDepth.)
     preset.min_y = std::max(0, type.min_y);
+    preset.noise_over = preset.gen_depth;  // (384 of both, and what lies in the dimension is a part of it)
     preset.height = std::max(top - preset.min_y, 0), preset.gen_depth = std::min(preset.gen_depth, type.height);
+    preset.noise_over -= preset.height;
     preset.sea_level = row.sea_level;
     preset.mob_generation = false;  // (their spawnOriginalMobs is empty)
     Generators::of(r_, out_).sources.fixed(row.biome, preset);
     has_preset(at, row, preset);
 }
 
-bool Stems::read(Record& in, u32 at, std::string_view name) {
+bool Stems::read(Record& in, u32 at, std::string_view name, bool settings) {
     DimensionRow row = kOwnDimensions[at < kOwn ? at : kOverworldDimension];
     row.name = name;
     // DimensionType.CODEC takes one that is written out here as well. No client can be told which that is
@@ -166,7 +200,7 @@ bool Stems::read(Record& in, u32 at, std::string_view name) {
         if (type == "minecraft:noise") return noise(its, at, row);
         if (type == "minecraft:flat") {  // FlatLevelSource.CODEC
             auto flat = std::make_unique<world::FlatSettings>();
-            its.within("settings", [&](Record& settings) { read_flat_settings(r_, out_, settings, *flat); });
+            its.within("settings", [&](Record& layers) { read_flat_settings(r_, out_, layers, *flat, settings); });
             if (!its.good()) return;
             row.generator = DimensionRow::kFlat, row.biome = flat->biome, row.sea_level = -63;
             row.flat = flat.get();
@@ -193,6 +227,67 @@ bool Stems::read(Record& in, u32 at, std::string_view name) {
 
 // ---------------------------------------------------------------------------- all of them
 
+namespace {
+
+// LevelStem.CODEC, of one that was read. Of layers, as FlatLevelGeneratorSettings.CODEC writes what came of them: some of it may
+// have been wrong, and nobody minded. (Of what noise makes nothing is passed over, and it is written as it stood.)
+std::string written(const Reading& r, yyjson_val* stem, const DimensionRow& row) {
+    if (!row.flat) return minified(stem);
+    const world::FlatSettings& its = *row.flat;
+    const auto flag = [](bool is) { return std::string(is ? "true" : "false"); };
+    std::string out =
+        "{\"type\":" + minified(member(stem, "type")) + ",\"generator\":{\"type\":\"minecraft:flat\",\"settings\":{";
+    if (its.own_sets)
+        out +=
+            "\"structure_overrides\":" + minified(member(member(member(stem, "generator"), "settings"), "structure_overrides")) +
+            ",";
+    out += "\"layers\":[";
+    for (const world::FlatGenerator::Layer& layer : its.layers)
+        out += (out.back() == '[' ? "{\"block\":\"" : ",{\"block\":\"") +
+               std::string(world::block_name(world::block_of(layer.state))) + "\",\"height\":" + std::to_string(layer.height) +
+               "}";
+    out += "],\"lakes\":" + flag(!its.lakes.empty()) + ",\"features\":" + flag(its.features) + ",\"biome\":\"" +
+           std::string(r.numbers.of(kBiome).name(its.biome)) + "\"}}}";
+    return out;
+}
+
+// Room for stems that are looked at alone: the three by their numbers, and whatever else behind them.
+ReadDimensions room_to_look() {
+    ReadDimensions room;
+    room.rows.assign(kOwn + 1, kOwnDimensions[kOverworldDimension]), room.flat.resize(kOwn + 1);
+    return room;
+}
+u32 place_in_it(std::string_view name) {
+    return static_cast<u32>(std::ranges::find(kOwnDimensions, name, &DimensionRow::name) - std::begin(kOwnDimensions));
+}
+
+// What a new world is made with, where a data pack's `dimension/` is ahead of it: the pack may go one day, and the world has that
+// then. It is read now, for what is wrong in it would be found then, and the server not start.
+void read_beneath(const Reading& r, Once& out) {
+    ReadDimensions room = room_to_look();
+    Stems stems(r, out, room, false);
+    Reading::Buffers buffers;
+    r.files.each(kDimension, ".json", [&](const std::string& id, std::span<const Resources::Resource> stack) {
+        if (!r.files.pack_of(stack.back()).texts.empty()) return;  // (nothing is, and it has been read)
+        for (usize i = stack.size() - 1; i-- > 0;) {
+            const Pack& whose = r.files.pack_of(stack[i]);
+            if (whose.texts.empty()) continue;
+            const u32 at = place_in_it(id);
+            std::string why;
+            if (r.read(stack[i], buffers, why)) {
+                const Element e{id, buffers.doc.root(), buffers.json.root(), stack[i], false};
+                Record in(r, e, why);
+                if (stems.read(in, at, id, whose.spare))
+                    return void(out.made_with.emplace_back(id, written(r, e.json, room.rows[at])));
+            }
+            // (Of a preset read_world_presets has said it, and the server does not start.)
+            if (whose.spare) LOG_ERROR("generator-settings: %s: the world is made without it", why.c_str());
+        }
+    });
+}
+
+}  // namespace
+
 void read_dimensions(const Reading& r, Once& out) {
     // (Behind a `/reload` the dimensions are what they were.)
     if (out.again || (!r.wants(kDimension) && !r.wants(kType))) return;
@@ -205,10 +300,14 @@ void read_dimensions(const Reading& r, Once& out) {
     std::vector<u8> said(made->rows.size());
     r.each(kDimension, [&](const Element& e, std::string& why) {
         const u32 at = numbers.find(e.id);
+        const Pack& whose = r.files.pack_of(e.file);
         said[at] = 1;
         Record in(r, e, why);
-        return stems.read(in, at, numbers.name(at));
+        if (!stems.read(in, at, numbers.name(at), whose.spare)) return false;
+        if (out.settles && !whose.texts.empty()) out.made_with.emplace_back(e.id, written(r, e.json, made->rows[at]));
+        return true;
     });
+    if (out.settles) read_beneath(r, out);
     for (u32 at = 0; at < kOwn; ++at)
         if (std::string why; !said[at] && !stems.stays(at, why))
             r.problems.wrong(kType, std::string(kOwnDimensions[at].name) + ": " + why);
@@ -224,25 +323,23 @@ void read_dimensions(const Reading& r, Once& out) {
 void read_world_presets(const Reading& r, Once& out) {
     constexpr std::string_view kPreset = "worldgen/world_preset", kFlatPreset = "worldgen/flat_level_generator_preset";
     if (out.again) return;
-    ReadDimensions looked_at;
-    looked_at.rows.assign(kOwn + 1, kOwnDimensions[kOverworldDimension]), looked_at.flat.resize(kOwn + 1);
-    Stems stems(r, out, looked_at, false);
+    ReadDimensions room = room_to_look();
+    Stems stems(r, out, room, false);
     if (r.wants(kPreset))
         r.each(kPreset, [&](const Element& e, std::string& why) {
             Record in(r, e, why);
-            bool overworld = false;
+            std::set<std::string> there;
             for (const auto& [key, stem] : in.members("dimensions")) {
                 proto::Identifier id;
                 if (!proto::parse_identifier(key, id))
                     return in.no("dimensions: Not a valid resource location: " + std::string(key));
                 const std::string name = std::string(id.ns) + ":" + std::string(id.path);
-                const auto own = std::ranges::find(kOwnDimensions, std::string_view(name), &DimensionRow::name);
-                const u32 at = static_cast<u32>(own - std::begin(kOwnDimensions));
-                overworld |= at == kOverworldDimension;
-                in.record_of(stem, [&](Record& its) { stems.read(its, at, name); });
+                if (!there.insert(name).second) return in.no("dimensions: Duplicate entry for key: '" + name + "'");
+                in.record_of(stem, [&](Record& its) { stems.read(its, place_in_it(name), name); });
                 if (!in.good()) return in.no("dimensions." + name);
             }
-            return in.good() && (overworld || in.no("Missing overworld dimension"));
+            return in.good() && (there.contains(std::string(kOwnDimensions[kOverworldDimension].name)) ||
+                                 in.no("Missing overworld dimension"));
         });
     if (r.wants(kFlatPreset))
         r.each(kFlatPreset, [&](const Element& e, std::string& why) {

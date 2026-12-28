@@ -10,6 +10,7 @@
 
 #include "base/platform.hpp"
 #include "nbt/snbt.hpp"
+#include "proto/identifier.hpp"
 #include "proto/wire.hpp"
 #include "server/packs/json.hpp"
 
@@ -330,6 +331,11 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
 u32 net_threads_for(const Settings& s, u32 processors) {
     if (!s.online_mode) return 1;
     return std::clamp<u32>(std::min((s.seats() + 249) / 250, processors / 4), 1, kMostNetThreads);
+}
+
+std::string Settings::preset() const {
+    proto::Identifier id;
+    return proto::parse_identifier(level_type, id) ? std::string(id.ns) + ":" + std::string(id.path) : std::string();
 }
 
 bool load_properties(const std::string& path, Settings& s, std::string& err) {

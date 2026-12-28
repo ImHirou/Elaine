@@ -96,7 +96,8 @@ static bool add_files(const Reading& r, Hash& hash) {
         hash.add(kind.folder);
         r.files.each(kind.folder, kind.ending, [&](const std::string& id, std::span<const Resources::Resource> stack) {
             hash.add(id);
-            if (r.files.own(stack.back())) return;
+            // (Nor what the world itself was made with, which stays what it is, whatever the packs are: only that it counts.)
+            if (r.files.own(stack.back()) || !r.files.pack_of(stack.back()).texts.empty()) return;
             if (r.files.read(stack.back(), bytes, why)) hash.add(bytes);
         });
     }

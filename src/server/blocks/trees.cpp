@@ -362,7 +362,7 @@ worldgen::PlaceWorld Game::place_world() {
         lf.counted.min_y = plain_min_y(), lf.counted.gen_depth = plain_depth(), lf.counted.sea_level = sea_level_;
         lf.ground.layers = lf.layers, lf.ground.counted = &lf.counted;
     }
-    lf.ground.sea = sea_level_;
+    lf.ground.sea = sea_level_, lf.ground.none = world_.min_y();
     return {*lf.own_world, &lf.ground, own_biome()};
 }
 

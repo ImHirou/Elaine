@@ -463,6 +463,7 @@ void Game::command_block_powered(BlockPos pos, bool powered) {
 
 void Game::command_block_neighbor_changed(BlockState state, BlockPos pos) {
     (void)state;
+    block_entity_at(pos);
     command_block_powered(pos, has_neighbour_signal(pos));
 }
 

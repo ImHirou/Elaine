@@ -61,8 +61,8 @@ def _village_world(path: str, held: list, free: list = (), nothing_spawns: bool 
     with open(os.path.join(data, "world_gen_settings.dat"), "wb") as f:
         f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {"seed": mc.Long(42), "dimensions": {
             "minecraft:overworld": {"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {
-                "biome": biome, "features": mc.Byte(0), "lakes": mc.Byte(0),
-                "layers": [{"block": "minecraft:bedrock", "height": 1}, {"block": "minecraft:sandstone", "height": 3}]}}}}}})))
+                "biome": biome, "features": mc.Byte(0), "lakes": mc.Byte(0), "structure_overrides": [],
+                "layers": [{"block": "minecraft:bedrock", "height": 1}, {"block": "minecraft:sandstone", "height": 3}]}}}, **ANVIL_BELOW}}})))
 
 
 @contextlib.contextmanager

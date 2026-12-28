@@ -297,8 +297,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // imported holds one, doing nothing is the only answer that does not invent behaviour.
         // The same for a block entity that is kept as the tag it came with: a chest whose
         // contents this server does not read is not opened as if it were empty.
-        const world::BlockEntityRef* be =
-            block.block_entity != gen::kNoBlockEntity ? world_.block_entity(pos.x, pos.y, pos.z) : nullptr;
+        // (Whatever is done with the block or a stack on it from here on finds the block entity there: block_entity_at.)
+        const world::BlockEntityRef* be = block.block_entity != gen::kNoBlockEntity ? block_entity_at(pos) : nullptr;
         // (Nor is one that is asked for its name and its lock too often, where those are heavy: each click reads them.)
         const bool unknown = takes_click && (block.kind == gen::block_kind::kPlain || (be && (be->data & kOpaqueBlockEntity)) ||
                                              (be && !admit_copy(p, kept_bytes(*be, block.kind))));

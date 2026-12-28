@@ -90,7 +90,7 @@ Game::Run::Answer Game::Run::here(Game& g, const KeptLine::Part& part, cmd::Sour
         case Stage::kIfPredicate: return is(Tables::holds(g, *part.v[0]->condition, s));  // checkCustomPredicate
         case Stage::kIfData: {                                                            // BlockDataAccessor
             if (!loaded(0, at)) return Answer::kWrong;
-            if (!g.world_.block_entity(at.x, at.y, at.z)) return wrong(tr("commands.data.block.invalid"));
+            if (!g.block_entity_at(at)) return wrong(tr("commands.data.block.invalid"));
             DataTarget target;
             target.kind = DataTarget::kBlock;
             target.pos = at;
@@ -195,9 +195,11 @@ Game::Run::Answer Game::Run::regions(Game& g, BlockPos start, BlockPos end, Bloc
                 if (masked && state == world::kAir) continue;  // "sourceBlock.is(Blocks.AIR)": of the three airs this one
                 // (Level.getBlockState: above and below the world there is VOID_AIR, which is no other's equal)
                 if (y + dy < bottom || y + dy > top || state != block(1, x + dx, y + dy, z + dz)) return Answer::kNo;
-                if (const world::BlockEntityRef* const a = g.world_.block_entity(x, y, z)) {
-                    const world::BlockEntityRef* const b = g.world_.block_entity(x + dx, y + dy, z + dz);
-                    if (!b || a->type != b->type) return Answer::kNo;
+                // (Where neither has one yet that should, both would be as their block makes them. The block is the same: so is
+                // their type.)
+                if ((world::flags_of(state) & world::state::kBlockEntity) &&
+                    (g.world_.block_entity(x, y, z) || g.world_.block_entity(x + dx, y + dy, z + dz))) {
+                    if (!g.block_entity_at({x, y, z}) || !g.block_entity_at({x + dx, y + dy, z + dz})) return Answer::kNo;
                     saved[0].clear(), saved[1].clear();
                     const Saved is[2] = {g.save_block_entity(x, y, z, saved[0]),
                                          g.save_block_entity(x + dx, y + dy, z + dz, saved[1])};

@@ -78,7 +78,7 @@ bool Game::container_at(BlockPos pos, ContainerView& out) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (!(st::kFlags[state] & st::kBlockEntity)) return false;
     const BlockInfo& info = world::block_info_of(state);
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    const world::BlockEntityRef* ref = block_entity_at(pos);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
     out = {};
     out.kind = info.kind;
@@ -101,6 +101,7 @@ bool Game::container_at(BlockPos pos, ContainerView& out) {
     BlockPos other;
     if (info.kind == block_kind::kChest && chest_other_half(state, pos, other)) {
         const world::BlockEntityRef* second = world_.block_entity(other.x, other.y, other.z);
+        if (UNLIKELY(!second) && make_missing(other)) return container_at(pos, out);  // (what `out` has may have moved)
         if (second && !(second->data & kOpaqueBlockEntity) && (!has_loot_table(second->data) || unpack_loot(second->data))) {
             // (DoubleBlockCombiner: the half whose `type` is right is the first.)
             const bool this_first = (state - info.first_state) / props::chest::kTypeStride % 3 == 2;
