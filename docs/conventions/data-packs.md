@@ -582,6 +582,7 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
   the tab that was chosen; here it stays as it is.
 - A line that is typed behind a `/reload` and has nothing to do with packs is done after two seconds at the most, whether they are read or not; somebody else's at once. One that names a tag, `#a:b`, waits for the packs.
 - A pack that takes more than there is for a reading is refused ("Limits"); vanilla reads it for as long as that lasts, or dies. No more than 100 000 functions can be put off at a time.
+- Recipes, advancements and time have an end in number: 65 534 recipes, and 2048 of a grid that name one item; 65 534 advancements; 256 clocks, 4096 time markers, 1024 tracks that run in one dimension. Vanilla counts none of them.
 - `/datapack list`, `create`: above. `vanilla` cannot be disabled.
 - A pack with a mistake in a table, a predicate, a modifier, a recipe or an advancement does not keep the server from starting (a filter over a recipe that an advancement asks for is one: the recipe is gone then, and the advancement is there); nor does one in what is read once, but for what a world is made of: its entry is there and does nothing until it is mended (vanilla does not start: "Failed to load datapacks, can't proceed with server load").
 - A pack that the world has on, that lies there and cannot be read - an archive that is none, a `pack.mcmeta` with a mistake in it - keeps the server from starting where it holds something of the world's, or may; vanilla starts without it, and forgets what it brought.
@@ -592,6 +593,9 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
   255 targets of an ore are not read; of what bone meal may grow out of one feature 4096 are known. `/reload` changes none of them, nor the tags they go by: in a level a sapling or bone meal places what the server started with, by the tags it started with.
 - Where vanilla ends in an exception - a `randomized_int` whose number the property has not, a `dual_noise` of a `slow_scale` so great that a place is no number any more - a click makes nothing; there whoever clicked is thrown out of the game.
 - More than thirty-one dimensions keep the server from starting, and so do one whose type is written out in its file, and an overworld of `minecraft:debug` ("Dimensions").
+- A world of which one chunk is reckoned to take more than a second keeps the server from starting ("Worlds of noise"); vanilla makes it for as long as that lasts.
+- Where the packs say something else of world generation than when the world last ran, the log says so as the server starts; vanilla says nothing.
+- A world is made without the features `minecart_improvements` and `redstone_experiments`, which are code of the game and not data, and the log says so.
 - A world whose noise settings begin under its dimension is dug higher than its noise is, for the carvers count from the dimension's bottom up as far as the noise is long. Vanilla's aquifer knows nothing of what lies there: the first such block ends its server (ArrayIndexOutOfBoundsException). Here such a block is left as it is, which is air.
 - A registry's entries stand in another order: the jar's, then what packs add, by when the world first saw it; in vanilla all by their names. A player sees it in lists (an enchantment book, a painting, a trim of a pack stands last), a
   client in the packet; and where vanilla takes the first there is (`Registry.getAny`: a painting without a variant) it may be another.
