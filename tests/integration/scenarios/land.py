@@ -438,8 +438,7 @@ def land_a_structure_is_placed_with_who_lives_in_it(srv: Server):
         collect(a, ticks=4)
     assert set(cats) != {'"minecraft:all_black"'} and all(c.startswith('"minecraft:') for c in cats), cats
     assert said_one(a, "place structure minecraft:monument 8 -60 8") == failure(tr("commands.place.structure.failed"))
-    assert said_one(a, "place structure minecraft:no_such_house 8 -60 8") == \
-        failure(tr("commands.place.structure.invalid", "minecraft:no_such_house"))
+    assert not_there(a, "place structure minecraft:no_such_house 8 -60 8", "minecraft:no_such_house", "minecraft:worldgen/structure")
 
 
 @test()
@@ -489,8 +488,7 @@ def land_a_jigsaw_is_generated(srv: Server):
     assert got["said"] == [tr("commands.place.jigsaw.success", 8, -60, 8)], got["said"]
     assert len(got["blocks"]) > 50 and not [p for p, s in got["blocks"].items() if B["kJigsaw"] - 11 <= s <= B["kJigsaw"] + 11], got["blocks"]
     assert said_one(a, "place jigsaw minecraft:village/plains/town_centers minecraft:top_hat 1 8 -60 8") == failure(tr("commands.place.jigsaw.failed"))
-    assert said_one(a, "place jigsaw minecraft:no_pool minecraft:bottom 1 8 -60 8") == \
-        failure(tr("commands.place.jigsaw.invalid", "minecraft:no_pool"))
+    assert not_there(a, "place jigsaw minecraft:no_pool minecraft:bottom 1 8 -60 8", "minecraft:no_pool", "minecraft:worldgen/template_pool")
 
 
 @test()

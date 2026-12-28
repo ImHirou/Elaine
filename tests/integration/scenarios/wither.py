@@ -251,7 +251,7 @@ def wither_is_not_hurt_by_everything(srv: Server):
     assert not _wither_hurts(a, w, f"5 minecraft:mob_attack by {_dashed(zombie)}")
     assert not _wither_hurts(a, w, f"5 minecraft:mob_attack by {_dashed(other)}")
     assert _wither_hurts(a, w, "5 minecraft:mob_attack by @s")
-    assert said_one(a, f"effect give {_dashed(w)} minecraft:slowness 10") == failure(tr("commands.effect.give.failed"))
+    assert said_one(a, f"effect give {_dashed(w)} minecraft:slowness 10") == failure(tr("commands.effect.give.failed.single", 1, entity_name(w, "entity.minecraft.wither", "minecraft:wither")))
     step_game(a, 21)
 
     def by(kind: str, how: str) -> bool:
