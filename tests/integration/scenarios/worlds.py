@@ -406,7 +406,7 @@ def worlds_the_settings_of_a_flat_one_are_read_as_vanilla_writes_them():
                     raise AssertionError(f"it has started with {wrong}")
                 assert not os.path.exists(os.path.join(w.path, "world.json")), wrong
             written(json.dumps(says))
-            assert os.path.getsize(path) > 8000
+            assert os.path.getsize(path) > 5000        # (longer than the 4095 letters that a line was read by once)
             a, joined = _worlds_join(w, config=path, level_type=None)
             assert joined["login"]["is_flat"] and _worlds_biomes(a, joined, (0, 0)) == {"minecraft:desert"}, joined["login"]
             assert [a.block_at((3, y, 5)) for y in (-64, 85, 86, 87)] == [B["kSandstone"], B["kSandstone"], B["kGoldBlock"], AIR]

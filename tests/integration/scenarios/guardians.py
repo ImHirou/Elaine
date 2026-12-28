@@ -63,7 +63,9 @@ def test_guardians_burn_whom_they_look_at(srv: Server):
         (8, "LookAtPlayerGoal"), (9, "RandomLookAroundGoal")], told
     # ...a squid is.
     squid = _mob(a, "kSquid", "summon squid 18.5 -59.5 8.5 {NoAI:1b}")
-    assert _until(a, lambda: _guardian_beam(calm) == squid.id, 300) is not None, (calm.data, cow.pos)
+    assert _until(a, lambda: _guardian_beam(calm) == squid.id, 300) is not None, (
+        calm.data, calm.pos, squid.id in a.entities, squid.pos, a.pos if hasattr(a, 'pos') else None, _running(a, calm),
+        said_one(a, f"data get entity {_dashed(calm)} Pos"), said_one(a, f"data get entity {_dashed(squid)}"))
 
     # On a player: by magic alone where its blow is none (min(3 / 2 + 1, 3) of an elder's three on easy, half as much again on hard),
     # and six with it, for the hits of one tick are as much as the hardest of them.
