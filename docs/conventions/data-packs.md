@@ -121,7 +121,8 @@ there, though the jar's own files in these folders use four. (Features have rows
 - **An advancement** may name a predicate, a loot table, a recipe that it asks for: those have to be there. A parent, a function it runs and a recipe it gives need not
   (`records.md`, "Of data packs"). An icon with a component that this server does not read is shown without any, and the log says so. One that asks whether
   somebody is in a structure of which chunks keep no boxes is there and is told no; the log names it (`records.md`, "What is left out").
-- **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does. So does a filter that
+- **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does, and so does a table that asks for what its
+  `type` does not give (26.4: a chest's whose count goes by the tool's fortune; a condition that asks for a tool there is only never so: `LootValidation`) - also one of the jar's, by what a pack has put in the place of what it names. So does a filter that
   takes away what one of the jar's own still names.
 - **A line of a function may name what the same packs hold** (`loot spawn ~ ~ ~ loot my:table`): the registry the lines are read by has the library that is being made (`cmd::Registry::names_of`), never a game's - which is
   why the functions are read last.

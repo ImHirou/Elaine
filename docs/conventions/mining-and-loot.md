@@ -120,7 +120,7 @@ unit that counts it (`LootWork.*`), never a clock.
   line or out of one. What is behind the end is not made, and nobody is told. The dearest table of the jar's costs 1 205 units (`chests/ancient_city`,
   of two hundred rolls of each).
 - A table that comes back to itself ends there (`visited`), as in vanilla. Of a pack `loot_problems` tells what names what there is not, what goes
-  round in a circle, and what costs more, each name as often as it is named, than a line has: such packs are not taken.
+  round in a circle, what asks for a key that its table's type does not give, and what costs more, each name as often as it is named, than a line has: such packs are not taken.
 
 **Nothing is held while a table runs.** Its sequence is taken out of `Shared` and put back when it is done (`take_out`, `put_back`); who asks for the
 same one meanwhile is of another dimension, and draws from a fork of it. With one dimension asking at a time that is vanilla's sequence to the bit;

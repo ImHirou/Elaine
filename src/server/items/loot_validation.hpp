@@ -39,8 +39,11 @@ u32 allowed(std::string_view context);
 
 class LootValidation {
   public:
-    // `allowed`: the keys there are. `packs`: whose names it may name, beside the jar's (null: none).
-    LootValidation(u32 allowed, const packs::Library* packs) : allowed_(allowed), packs_(packs) {}
+    // `allowed`: the keys there are. `packs`: whose names it may name, beside the jar's (null: none). `most`: how much is looked
+    // at. (What is named is looked at once, however many of those that are handed to one of these name it: so all tables of a
+    // pack that are of one type are gone through in the time of what they are - loot_problems.)
+    LootValidation(u32 allowed, const packs::Library* packs, i64 most = kWorkOfALine)
+        : allowed_(allowed), packs_(packs), left_(most) {}
 
     void operator()(const LootTable& t);
     void operator()(const LootCondition& c);
@@ -73,7 +76,7 @@ class LootValidation {
     const packs::Library* packs_;
     std::string why_;
     u32 names_ = 0;            // how many names deep: as far as anything follows them (LootContext::kMostNames)
-    i64 left_ = kWorkOfALine;  // (a pack's files name one another as often as they like: vanilla goes on for as long as it takes)
+    i64 left_;                 // (a pack's files name one another as often as they like: vanilla goes on for as long as it takes)
     std::unordered_set<const void*> seen_;
     std::unordered_map<const LootCondition*, Always> known_;  // of those that are named
 };
