@@ -569,6 +569,20 @@ TEST_F(PackWorlds, TheOverworldMayBeginElsewhere) {
         EXPECT_EQ(world.kept.of(0).height, 256);
         EXPECT_EQ(preset().biome_source, wg::BiomeSource::kMultiNoise);
     }
+    {
+        // As high as any may be: the noise lies in the middle of it, where it always did.
+        overworld(-2032, 4064);
+        WorldInfo world;
+        ASSERT_TRUE(opens(world)) << err;
+        EXPECT_EQ(preset().level_min_y, -2032);
+        EXPECT_EQ(preset().level_height, 4064);
+        EXPECT_EQ(preset().min_y, -64);
+        EXPECT_EQ(preset().height, 384);
+        EXPECT_EQ(preset().gen_depth, 384);
+        EXPECT_EQ(preset().noise_under, 0);
+        EXPECT_EQ(world.kept.of(0).min_y, -2032);
+        EXPECT_EQ(world.kept.of(0).height, 4064);
+    }
     takes_out("a");
     WorldInfo world;
     ASSERT_TRUE(opens(world)) << err;

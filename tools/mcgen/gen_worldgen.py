@@ -708,7 +708,6 @@ namespace preset {
     ordered: list[str] = []
     out.append(f"inline constexpr Preset kPresets[{len(PRESETS)}] = {{\n")
     biome_ids = {name: i for i, name in enumerate(vanilla.entries("worldgen/biome"))}
-    heights = []
     for name in PRESETS:
         st, row = settings[name], rows[name]
         noise = st["noise"]
@@ -733,7 +732,6 @@ namespace preset {
         kind = json.loads(vanilla.zip.read(f"data/minecraft/dimension_type/{world_preset[dimension[0]]['type'].split(':', 1)[1]}.json"))
         if noise["min_y"] < kind["min_y"] or noise["min_y"] + noise["height"] > kind["min_y"] + kind["height"] or noise["min_y"] % 16 or noise["height"] % 16:
             die(f"gen_worldgen: {name}: the noise does not lie in the dimension, section by section")
-        heights.append(kind["height"])
         bits = sum(1 << biome_ids[biome] for biome in set(biomes[name]))
         r = row["router"]
         out.append(f'    {{"{name}", "{dimension[0]}", {noise["min_y"]}, {noise["height"]}, {noise["height"]}, {kind["min_y"]}, {kind["height"]}, {st["sea_level"]},\n'
@@ -748,8 +746,6 @@ namespace preset {
     out.append("};\n")
     out[sets_at] = sets.table() + f"inline constexpr u16 kPresetBiomes[{len(ordered)}] = {{{', '.join(ordered)}}};\n"
     out.append("// (None of the jar's own worlds has its biomes so.)\ninline constexpr u16 kBiomeSquares[1] = {0};\n")
-    out.append(f"// The tallest dimension a preset makes: what a thread's arrays of a chunk are sized for.\n"
-               f"inline constexpr i32 kMaxLevelHeight = {max(heights)};\n")
     return "".join(out)
 
 
