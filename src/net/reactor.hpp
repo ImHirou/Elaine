@@ -292,8 +292,10 @@ class Reactor {
         c.out.append(framed.data(), framed.size());
         mark_dirty(c);
     }
-    void enable_encryption(Conn& c, const u8 key[16]);
-    void set_compression(Conn& c, i32 threshold) { c.threshold = threshold; }
+    // From here on: what is read behind the frame that is being handled (PreSink::on_frame), and what is sent behind what was
+    // staged up to now.
+    void enable_encryption(Conn& c, const crypto::StreamKey& in, const crypto::StreamKey& out);
+    void set_compression(Conn& c, i32 threshold) { c.threshold = threshold; }  // the same, of both
     void set_phase(Conn& c, Phase p);
     void close(Conn& c);              // drop now
     void close_after_flush(Conn& c);  // send what is staged/queued, then drop

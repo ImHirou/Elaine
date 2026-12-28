@@ -79,7 +79,7 @@ struct Sim {
             bufs.push_back(std::make_unique<base::ByteBuf>(1 << 16));
             outs.push_back(bufs.back().get());
             tracker.set_view_distance(e, view);
-            static const u8 key[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+            static const crypto::StreamKey key{{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, {}};
             ciphers.emplace_back().init(key);
             store.flags[e] |= flag::kOnGround;
         }

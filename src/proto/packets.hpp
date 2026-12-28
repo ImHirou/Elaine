@@ -112,19 +112,20 @@ struct LoginDisconnect {  // reason is a JSON text component here (NBT everywher
     usize bound() const { return str_bound(json); }
     u8* encode(u8* p) const { return put_str(p, json); }
 };
-struct EncryptionRequest {
+// ClientboundKeyPacket: what the client needs to make the session's keys (crypto/session_keys.hpp), and whether it is to tell
+// Mojang.
+struct LoginKey {
     static constexpr u32 kId = ids::login::cb::kKey;
-    std::string_view server_id;
-    std::span<const u8> public_key;  // DER SubjectPublicKeyInfo
-    std::span<const u8> challenge;
+    u64 salt;
+    std::string_view server_name;    // "serverId": 20 letters at the most
+    std::span<const u8> public_key;  // X.509 SubjectPublicKeyInfo, of X25519 (ByteBufCodecs.X509_XDH_PUBLIC_KEY)
     bool should_authenticate;
-    usize bound() const { return str_bound(server_id) + 10 + public_key.size() + challenge.size() + 1; }
+    usize bound() const { return 8 + str_bound(server_name) + kVarIntMaxBytes + public_key.size() + 1; }
     u8* encode(u8* p) const {
-        p = put_str(p, server_id);
+        p = put_be64(p, salt);
+        p = put_str(p, server_name);
         p = put_varint(p, static_cast<u32>(public_key.size()));
         p = put_bytes(p, public_key.data(), public_key.size());
-        p = put_varint(p, static_cast<u32>(challenge.size()));
-        p = put_bytes(p, challenge.data(), challenge.size());
         return put_bool(p, should_authenticate);
     }
 };
@@ -140,6 +141,12 @@ struct SetupCompression {
 namespace connection_option {
 inline constexpr u8 kEncryption = 1, kCompression = 2;
 }
+struct ApplyOptions {  // its answer is `options_applied`
+    static constexpr u32 kId = ids::login::cb::kApplyOptions;
+    u8 options;
+    usize bound() const { return 1; }
+    u8* encode(u8* p) const { return put_u8(p, options); }
+};
 struct LoginFinished {
     static constexpr u32 kId = ids::login::cb::kLoginFinished;
     Uuid uuid;
@@ -2367,7 +2374,7 @@ struct Handshake {
     std::string_view host;
     u16 port;
     u32 intent;  // 1 status, 2 login, 3 transfer
-    // ClientIntentionPacket.MAX_HOST_LENGTH; behind the host stands what the client was told to say here (server/login/intent.hpp).
+    // ClientIntentionPacket.MAX_HOST_LENGTH. (Properties may stand behind the host: server/login/intent.hpp.)
     static constexpr u32 kMostHost = 1024;
     static Handshake decode(Reader& r, u32 most_host = kMostHost) {
         Handshake h;
@@ -2390,14 +2397,16 @@ struct LoginStart {
     }
 };
 
-struct EncryptionResponse {
-    std::span<const u8> secret;     // RSA-encrypted shared secret
-    std::span<const u8> challenge;  // RSA-encrypted copy of our challenge
-    static EncryptionResponse decode(Reader& r) {
-        EncryptionResponse e;
-        e.secret = r.byte_array(512);
-        e.challenge = r.byte_array(512);
-        return e;
+// ServerboundKeyPacket. Whether the first is a key at all is crypto::read_public_key's to say; where it is none the packet does
+// not decode.
+struct LoginKey {
+    std::span<const u8> public_key;  // as cb::LoginKey's
+    std::span<const u8> signature;   // SessionKeys.computeIntegrityDigest: 32 bytes, with no length in front
+    static LoginKey decode(Reader& r) {
+        LoginKey k;
+        k.public_key = r.byte_array(256 + 128);
+        k.signature = r.bytes(32);
+        return k;
     }
 };
 
