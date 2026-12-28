@@ -621,7 +621,7 @@ void expect_terrain(In& in, const NoiseWorld& world, bool with_biomes, TerrainSc
         EXPECT_EQ(biomes, in.num<u64>()) << where << ": the biomes of its blocks";
         {
             NoiseChunk chunk(world, sampler, cx, cz);
-            terrain_steps::noise_alone(world, chunk, *terrain, static_cast<u16>(blk::kStone));
+            terrain_steps::noise_alone(world, chunk, *terrain, static_cast<u16>(proto::gen::block::kStone));
         }
         expect_stage(in, *terrain, all, where + ", the noise");
         {

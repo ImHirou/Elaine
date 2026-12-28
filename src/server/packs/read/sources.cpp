@@ -114,6 +114,20 @@ bool BiomeSources::climate(Record& in, yyjson_val* json, wg::Preset& preset) {
         points.push_back(point);
         biomes.push_back(point.biome);
     }
+    // Climate.ParameterList.validate: no two biomes at one place, as far as they have an offset in common.
+    if (!r_.files.may().step(points.size() * points.size())) return in.no(r_.files.may().why());
+    for (usize a = 0; a < points.size(); ++a)
+        for (usize b = a + 1; b < points.size(); ++b) {
+            const worldgen::ClimatePoint &one = points[a], &other = points[b];
+            if (one.biome == other.biome || one.min[6] != other.min[6]) continue;
+            bool apart = false;
+            for (usize k = 0; k < std::size(kParameters) && !apart; ++k)
+                apart = (one.min[k] != other.min[k] || one.max[k] != other.max[k]) &&
+                        std::max(one.min[k], other.min[k]) >= std::min(one.max[k], other.max[k]);
+            if (!apart)
+                return in.no("Two biomes have the same climate: the entries " + std::to_string(a) + " and " + std::to_string(b) +
+                             " (biomes)");
+        }
     std::string why;
     const u32 root = worldgen::append_climate_tree(points, nodes_, why);
     if (root == ~0u) return in.no(std::move(why));

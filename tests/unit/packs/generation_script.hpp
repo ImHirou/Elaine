@@ -289,7 +289,7 @@ inline void expect_same_world(In in, const worldgen::NoiseWorld& world, const st
             EXPECT_EQ(Stage::of(*terrain).against(want), "") << where << what;
         };
         made(noise, ", the noise", [&](worldgen::NoiseChunk& chunk) {
-            terrain_steps::noise_alone(world, chunk, *terrain, static_cast<u16>(proto::gen::block_state::kStone));
+            terrain_steps::noise_alone(world, chunk, *terrain, static_cast<u16>(proto::gen::block::kStone));
         });
         made(surface, ", with nothing carved out of it",
              [&](worldgen::NoiseChunk& chunk) { worldgen::build_terrain(world, chunk, *grid, nullptr, *terrain); });

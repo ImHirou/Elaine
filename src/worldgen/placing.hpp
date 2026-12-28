@@ -46,8 +46,8 @@ inline u16 turned(u16 state, st::Turn by) { return load_le<u16>(st::kTurnBytes +
 // ChunkGenerator.getFirstFreeHeight, getBaseColumn: of the noise's terrain (terrain.hpp), or of the layers of a world without.
 inline Filled filled_by(u16 layer) {  // FlatLevelSource.getBaseColumn: LiquidBlock is what water and lava are of
     return world::is_air(layer) ? Filled::kEmpty
-           : world::block_of(layer) == world::block_of(static_cast<u16>(proto::gen::block_state::kWater)) ||
-                   world::block_of(layer) == world::block_of(static_cast<u16>(proto::gen::block_state::kLava))
+           : world::block_of(layer) == world::block_of(static_cast<u16>(proto::gen::block::kWater)) ||
+                   world::block_of(layer) == world::block_of(static_cast<u16>(proto::gen::block::kLava))
                ? Filled::kFluid
                : Filled::kSolid;
 }

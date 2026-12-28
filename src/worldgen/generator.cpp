@@ -521,9 +521,8 @@ void base_of(Work& w, const NoiseWorld& world, bool structures, i32 cx, i32 cz, 
     out.biomes_present.clear(std::size(wg::kBiomeTemperature));
     upscale_biomes(w.grid, world.zoom_seed(), sections, out.arena, out.biome, out.several, &out.biomes_present);
 
-    // The two heightmaps the terrain was made by stay as they are; the four a chunk keeps are
-    // counted now, each column from the top down to the first block that counts for it.
-    const i32 top = (t.highest_filled_section() + 1) * 16 + min_y;
+    // The two heightmaps that features and structures go by are the terrain's (Terrain::finish); the four a chunk keeps are
+    // counted now, each column from its highest block down to the first that counts for it.
     for (u32 i = 0; i < 256; ++i) {
         const i32 x = static_cast<i32>(i & 15), z = static_cast<i32>(i >> 4);
         out.height[hm::kWorldSurfaceWg][i] = static_cast<i16>(t.world_surface_wg[i] - min_y);
@@ -531,7 +530,7 @@ void base_of(Work& w, const NoiseWorld& world, bool structures, i32 cx, i32 cz, 
         u32 open = wg::kWorldSurface | wg::kOceanFloor | wg::kMotionBlocking | wg::kMotionBlockingNoLeaves;
         for (const u32 type : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
             out.height[type][i] = 0;
-        for (i32 y = top - 1; y >= min_y && open; --y) {
+        for (i32 y = t.world_surface_wg[i] - 1; y >= min_y && open; --y) {
             const u32 found = wg::kHeightmaps[t.block(x, y, z)] & open;
             if (!found) continue;
             for (const u32 type : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
