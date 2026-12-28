@@ -80,8 +80,8 @@ void Code::set_still(Game& g, u32 row, i32 timeout) {
         const entity::Store& e = g.ents_;
         g.scratch_.clear();
         write_packet(g.scratch_, g.s_.compression_threshold,
-                     cb::EntityPositionSync{e.net_id(row), 0, e.x[row], e.y[row], e.z[row], e.yaw[row], e.pitch[row],
-                                            (e.flags[row] & flag::kOnGround) != 0});
+                     cb::EntityPositionSync{e.net_id(row), 0, false, e.x[row], e.y[row], e.z[row], e.yaw[row], e.pitch[row],
+                                            e.head_yaw[row], (e.flags[row] & flag::kOnGround) != 0});
         g.tracker_.broadcast(row, {g.scratch_.data, g.scratch_.len}, g.out_.data());
     }
     o.still_timeout = timeout;

@@ -442,6 +442,7 @@ class Game {
         // ServerGamePacketListenerImpl.chatSession and signedMessageDecoder: what its client signs its chat with, once it has
         // said so and Mojang's keys say that it is this player's. Null: none, as everybody's is in offline mode.
         std::unique_ptr<chat::Session> chat_session;
+        ClientSays said;        // custom_payload: what its client has said of itself
         u64 keys_shown_ms = 0;  // chat_session_update: how far ahead of the time what it has shown is counted (may_show_key)
         bool keys_passed_over = false;  // ...and whether the log has said that it is too much
         bool chat_refused = false;      // what it said last was refused, and the log has said so (Game::chat_refused)
@@ -870,6 +871,7 @@ class Game {
     bool newcomer_waits(Traveller& t);
     void admit(Traveller& t);
     void prepare_tracker();
+    void tell_shown();
     void wait_to_respawn(u32 pi);
     void run_waiting_respawns();
     void turn_away(const Traveller& t, std::string_view key);  // (as kick()'s; none: without a word)
@@ -1010,6 +1012,9 @@ class Game {
     void on_leave(u32 ri, const net::InHeader& h);
     void on_packet(u32 pi, const u8* body, u32 n);
     void kick_malformed(u32 pi, u32 id);  // a packet of it, with this id, does not decode
+    // ...or does, and vanilla's handler of it throws (ServerCommonPacketListenerImpl.onPacketError: since 26.4 its client is told
+    // "Network Protocol Error"; before, it was a line in the log). For who may be out by it: nothing of the player after this.
+    void kick_failed(u32 pi);
     // A packet of a player of this game, from its port or out of what was kept for it: on_packet - but of one that
     // is marked to go to another dimension, kept to be read where it arrives (server/travel.cpp).
     void take_packet(u32 pi, const u8* body, u32 n) {
@@ -5312,8 +5317,7 @@ class Game {
     void tick_fluid(proto::BlockPos pos, u32 type);
     void spread_fluid(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, world::FluidState held);
     void spread_to_sides(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, world::FluidState held);
-    void spread_to(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, u32 dir, world::FluidState becomes,
-                   world::FluidState self);
+    void spread_to(const world::FluidRules& r, proto::BlockPos pos, world::BlockState state, u32 dir, world::FluidState becomes);
     i32 spread_delay(const world::FluidRules& r, proto::BlockPos pos, world::FluidState old, world::FluidState becomes);
     bool should_spread_liquid(proto::BlockPos pos, world::BlockState state);
     void liquid_changed(world::BlockState state, proto::BlockPos pos);
@@ -6011,7 +6015,7 @@ class Game {
     bool sleeps_as_it_is(u32 row) const;                                                  // (server/mobs/class_hooks.cpp)
     void resend_position(u32 pi);
     void await_answer(u32 pi);
-    void send_support_blocks(u32 pi, const double from[3]);
+    void send_support_blocks(u32 pi, const double at[3]);
     bool block_entity_shows(proto::BlockPos pos, proto::cb::BlockEntityData& out) const;
     void reset_position(u32 pi);
     void go_back(u32 pi);
@@ -7049,8 +7053,7 @@ class Game {
     std::vector<ItemStack> drops_;  // block_drops: what one block gives, until it is popped or collected
     std::vector<ItemStack> mined_;  // ...and what the block a player is breaking gives, from before it goes until after
     struct Knock {                  // what an explosion gives a player's velocity:
-        bool pushed = false;        // it was in reach (Entity.pushFromExplosion), and
-        bool told = false;          // its client hears of it in the explosion's own packet (ServerExplosion.hitPlayers)
+        bool pushed = false;        // it was in reach, and is somebody it throws (Player.isPushedByExplosions)
         double v[3] = {0, 0, 0};
     };
     std::vector<Knock> knock_;

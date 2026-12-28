@@ -25,7 +25,8 @@ class CaveTables:
         from gen_features import Pool
         self.floats = Pool()
         self.patches, self.root_systems, self.speleothems, self.clusters = Pool(), Pool(), Pool(), Pool()
-        self.large_dripstones, self.geodes, self.multifaces, self.sculk_patches = Pool(), Pool(), Pool(), Pool()
+        self.crevasses = Pool()
+        self.large_speleothems, self.geodes, self.multifaces, self.sculk_patches = Pool(), Pool(), Pool(), Pool()
 
     # ---------------------------------------------------------------- providers of numbers
 
@@ -116,24 +117,41 @@ class CaveTables:
         self.need("speleothem_cluster", value, {
             "base_block", "pointed_block", "replaceable_blocks", "floor_to_ceiling_search_range", "height", "radius", "max_stalagmite_stalactite_height_diff",
             "height_deviation", "speleothem_block_layer_thickness", "density", "wetness", "chance_of_speleothem_at_max_distance_from_center",
-            "max_distance_from_edge_affecting_chance_of_speleothem", "max_distance_from_center_affecting_height_bias"})
+            "max_distance_from_edge_affecting_chance_of_speleothem", "max_distance_from_center_affecting_height_bias"}, {"placement_options"})
+        # (PlacementOptions.DEFAULT; the three of its fields have no defaults of their own)
+        options = value.get("placement_options", {"placement_mode": "floor_and_ceiling", "base_block_transformer": "none", "allow_water_placement": True})
+        modes, transformers = {"floor_and_ceiling": 0, "floor_only": 1, "ceiling_only": 2}, {"none": 0, "set_attached": 1}
+        if set(options) != {"placement_mode", "base_block_transformer", "allow_water_placement"} or options["placement_mode"] not in modes \
+                or options["base_block_transformer"] not in transformers:
+            die(f"gen_features: a cluster of speleothems placed by {options!r}: src/worldgen has no word for it")
         row = (self._blocks_of(value["base_block"], "a base"), self._blocks_of(value["pointed_block"], "a point"), self.block_set(value["replaceable_blocks"]),
                int(value["floor_to_ceiling_search_range"]), self.int_provider(value["height"]), self.int_provider(value["radius"]),
                int(value["max_stalagmite_stalactite_height_diff"]), int(value["height_deviation"]), self.int_provider(value["speleothem_block_layer_thickness"]),
                self.float_provider(value["density"]), self.float_provider(value["wetness"]), float(value["chance_of_speleothem_at_max_distance_from_center"]),
-               int(value["max_distance_from_edge_affecting_chance_of_speleothem"]), int(value["max_distance_from_center_affecting_height_bias"]))
+               int(value["max_distance_from_edge_affecting_chance_of_speleothem"]), int(value["max_distance_from_center_affecting_height_bias"]),
+               modes[options["placement_mode"]], transformers[options["base_block_transformer"]], int(bool(options["allow_water_placement"])))
         return ("kSpeleothemCluster", self.clusters.run([row]), 0, 0)
 
-    def large_dripstone(self, value) -> tuple:
-        self.need("large_dripstone", value, {"replaceable_blocks", "column_radius", "height_scale", "max_column_radius_to_cave_height_ratio",
-                                             "stalactite_bluntness", "stalagmite_bluntness", "wind_speed", "min_radius_for_wind", "min_bluntness_for_wind"},
+    def crevasse(self, value) -> tuple[tuple, bool]:
+        whole = ["max_width", "max_length", "min_footprint", "cursor_surface_search_range", "column_surface_search_range"]
+        parts = ["twistiness", "tapering", "turn_factor"]
+        self.need("crevasse", value, {*whole, *parts, "carve_depth", "fill_depth", "surface_block", "fill_block", "carvable_blocks", "acceptable_barrier"})
+        made = [self.provider(value["surface_block"]), self.provider(value["fill_block"]), self.predicate(value["carvable_blocks"]),
+                self.predicate(value["acceptable_barrier"])]
+        row = (*[int(value[k]) for k in whole], *[float(value[k]) for k in parts], self.int_provider(value["carve_depth"]),
+               self.int_provider(value["fill_depth"]), *[at for at, _ in made])
+        return ("kCrevasse", self.crevasses.run([row]), 0, 0), all(has for _, has in made)
+
+    def large_speleothem(self, value) -> tuple:
+        self.need("large_speleothem", value, {"base_block", "replaceable_blocks", "column_radius", "height_scale", "max_column_radius_to_cave_height_ratio",
+                                              "stalactite_bluntness", "stalagmite_bluntness", "wind_speed", "min_radius_for_wind", "min_bluntness_for_wind"},
                   {"floor_to_ceiling_search_range"})
         low, high = self.int_bounds(value["column_radius"])
-        row = (self.block_set(value["replaceable_blocks"]), int(value.get("floor_to_ceiling_search_range", 30)), low, high,
+        row = (self._blocks_of(value["base_block"], "a base"), self.block_set(value["replaceable_blocks"]), int(value.get("floor_to_ceiling_search_range", 30)), low, high,
                self.float_provider(value["height_scale"]), float(value["max_column_radius_to_cave_height_ratio"]),
                self.float_provider(value["stalactite_bluntness"]), self.float_provider(value["stalagmite_bluntness"]), self.float_provider(value["wind_speed"]),
                int(value["min_radius_for_wind"]), float(value["min_bluntness_for_wind"]))
-        return ("kLargeDripstone", self.large_dripstones.run([row]), 0, 0)
+        return ("kLargeSpeleothem", self.large_speleothems.run([row]), 0, 0)
 
     def geode(self, value) -> tuple[tuple, bool]:
         self.need("geode", value, {"blocks", "layers", "crack", "invalid_blocks_threshold"},
@@ -224,6 +242,7 @@ struct Speleothem {
     u16 replaceable;  // a state set
     float chance_of_taller_generation, chance_of_directional_spread, chance_of_spread_radius2, chance_of_spread_radius3;
 };
+enum class SpeleothemPlacement : u8 { kFloorAndCeiling, kFloorOnly, kCeilingOnly };  // SpeleothemClusterFeature.PlacementMode
 struct SpeleothemCluster {
     u16 base_block, pointed_block;
     u16 replaceable;
@@ -234,9 +253,21 @@ struct SpeleothemCluster {
     u16 density, wetness;  // kFloats
     float chance_at_max_distance_from_center;
     i32 max_distance_from_edge, max_distance_from_center;
+    SpeleothemPlacement placement;  // PlacementOptions: where it stands,
+    bool attached_base;             // whether the block it grows from its base with says that it hangs there (BaseBlockTransformer.SET_ATTACHED),
+    bool in_water;                  // and whether water gives way to it as air does
 };
-// LargeDripstoneFeature. radius_min .. radius_max: how far its provider of radii goes.
-struct LargeDripstone {
+// CrevasseFeature.
+struct Crevasse {
+    i32 max_width, max_length, min_footprint, cursor_surface_search_range, column_surface_search_range;
+    float twistiness, tapering, turn_factor;
+    u16 carve_depth, fill_depth;    // kInts
+    u16 surface_block, fill_block;  // providers
+    u32 carvable_blocks, acceptable_barrier;  // kPredicates
+};
+// LargeSpeleothemFeature: of dripstone, of ice. radius_min .. radius_max: how far its provider of radii goes.
+struct LargeSpeleothem {
+    u16 base_block;  // (as its default state)
     u16 replaceable;
     i32 floor_to_ceiling_search_range;
     i32 radius_min, radius_max;
@@ -287,9 +318,11 @@ struct SculkPatch {
     out.append(f"inline constexpr Speleothem kSpeleothems[{max(1, len(t.speleothems.rows))}] = {{"
                + ", ".join(f"{{{r[0]}, {r[1]}, {r[2]}, {cfloat(r[3])}, {cfloat(r[4])}, {cfloat(r[5])}, {cfloat(r[6])}}}" for r in t.speleothems.rows) + "};\n")
     out.append(f"inline constexpr SpeleothemCluster kSpeleothemClusters[{max(1, len(t.clusters.rows))}] = {{"
-               + ", ".join("{" + ", ".join(map(str, r[:11])) + f", {cfloat(r[11])}, {r[12]}, {r[13]}}}" for r in t.clusters.rows) + "};\n")
-    out.append(f"inline constexpr LargeDripstone kLargeDripstones[{max(1, len(t.large_dripstones.rows))}] = {{"
-               + ", ".join(f"{{{r[0]}, {r[1]}, {r[2]}, {r[3]}, {r[4]}, {cfloat(r[5])}, {r[6]}, {r[7]}, {r[8]}, {r[9]}, {cfloat(r[10])}}}" for r in t.large_dripstones.rows)
+               + ", ".join("{" + ", ".join(map(str, r[:11])) + f", {cfloat(r[11])}, {r[12]}, {r[13]}, SpeleothemPlacement({r[14]}), {flag(r[15])}, {flag(r[16])}}}" for r in t.clusters.rows) + "};\n")
+    out.append(f"inline constexpr Crevasse kCrevasses[{max(1, len(t.crevasses.rows))}] = {{"
+               + ", ".join("{" + ", ".join([*map(str, r[:5]), *(cfloat(v) for v in r[5:8]), *map(str, r[8:])]) + "}" for r in t.crevasses.rows) + "};\n")
+    out.append(f"inline constexpr LargeSpeleothem kLargeSpeleothems[{max(1, len(t.large_speleothems.rows))}] = {{"
+               + ", ".join(f"{{{r[0]}, {r[1]}, {r[2]}, {r[3]}, {r[4]}, {r[5]}, {cfloat(r[6])}, {r[7]}, {r[8]}, {r[9]}, {r[10]}, {cfloat(r[11])}}}" for r in t.large_speleothems.rows)
                + "};\n")
     out.append(f"inline constexpr Geode kGeodes[{max(1, len(t.geodes.rows))}] = {{\n")
     for r in t.geodes.rows:

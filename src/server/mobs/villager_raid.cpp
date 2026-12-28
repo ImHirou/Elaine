@@ -14,6 +14,7 @@
 
 #include PROTO_GEN_BLOCK_INFO_HPP
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_RECIPES_HPP
 
 namespace server {
 
@@ -155,12 +156,12 @@ void VillagerMind::celebrate_tick(T& t, const Row&, void*) {
     if (t.next_int(100) == 0) Villagers::play_celebrate_sound(g, t.row);
     if (t.next_int(200) != 0 || !no_blocks_above(t, feet(t))) return;
     const u32 colour = t.next_int(16), flight = t.next_int(3);
-    // getFirework: "new Fireworks((byte) flightDuration, List.of(new FireworkExplosion(Shape.BURST, IntList.of(color
-    // .getFireworkColor()), IntList.of(), false, false)))", in the form of its codec
+    // getFirework: "new Fireworks((byte) flightDuration, List.of(new FireworkExplosion(Shape.BURST, IntList.of(
+    // FireworkExplosion.defaultFireworkTint(color)), IntList.of(), false, false)))", in the form of its codec
     constexpr u32 kBurst = 4;
     u8 bytes[32];
     u8* p = put_varint(put_varint(bytes, flight), 1);
-    p = put_be32(put_varint(put_varint(p, kBurst), 1), mobs::villager_brain::kRocketColours[colour]);
+    p = put_be32(put_varint(put_varint(p, kBurst), 1), gen::recipe::kDyeFirework[colour]);
     p = put_varint(p, 0);
     *p++ = 0, *p++ = 0;
     item::PatchBuilder patch;

@@ -27,6 +27,10 @@ struct StayTables {
         const u32 id = fluid::kType[state::kFluid[s]];
         return fluid_sets[set.row * tag::fluid::kWords + (id >> 6)] >> (id & 63) & 1;
     }
+    // FluidState.isSourceOfType(tag)
+    ALWAYS_INLINE bool fluid_source_is(BlockState s, tag::Fluid set) const {
+        return fluid_source(state::kFluid[s]) && fluid_is(s, set);
+    }
     ALWAYS_INLINE bool in_water(BlockState s) const { return fluids[state::kFluid[s]] & fluid::kInWater; }
     ALWAYS_INLINE bool in_lava(BlockState s) const { return fluids[state::kFluid[s]] & fluid::kInLava; }
 };

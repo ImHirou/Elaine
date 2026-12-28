@@ -29,14 +29,15 @@ def f32(v: float) -> float:
 
 
 SIN = [f32(math.sin(i / 10430.378350470453)) for i in range(65536)]     # Mth.SIN
+SIN[0], SIN[16384], SIN[32768], SIN[49152] = 0.0, 1.0, 0.0, -1.0
 
 
 def sin(v: float) -> float:
-    return SIN[math.trunc(v * 10430.378350470453) & 65535]
+    return SIN[math.trunc(v * 10430.378350470453 + 0.5) & 65535] if v >= 0 else -SIN[math.trunc(-v * 10430.378350470453 + 0.5) & 65535]
 
 
 def cos(v: float) -> float:
-    return SIN[math.trunc(v * 10430.378350470453 + 16384.0) & 65535]
+    return SIN[math.trunc(abs(v) * 10430.378350470453 + 16384.0 + 0.5) & 65535]
 
 
 # ----------------------------------------------------------------------------- shapes

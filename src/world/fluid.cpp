@@ -52,7 +52,7 @@ struct Search {
 
 // FlowingFluid.canPassThrough: canMaybePassThrough, and the block there takes this fluid as it flows.
 bool can_pass_through(const FluidRules& r, BlockState from, u32 dir, BlockState to) {
-    return can_maybe_pass_through(r, from, dir, to) && can_hold_specific(to, r.flowing_type);
+    return can_maybe_pass_through(r, from, dir, to) && can_hold_specific(to, r.flowing(8));
 }
 
 // FlowingFluid.getSlopeDistance: from the cell (x, z), reached in `pass` steps, how many steps to
@@ -82,11 +82,11 @@ void spread_with(const Dimension& d, const FluidRules& r, i32 x, i32 y, i32 z, B
         const BlockState there = d.block(tx, y, tz);
         if (!can_maybe_pass_through(r, state, dir, there)) continue;
         const FluidState becomes = new_liquid(d, r, tx, y, tz, there);
-        if (!can_hold_specific(there, fluid_type(becomes))) continue;
+        if (!can_hold_specific(there, becomes)) continue;
         const i32 distance = search.hole(tx, tz) ? 0 : slope_distance(search, tx, tz, 1, opposite(dir), there);
         if (distance < lowest) std::fill(std::begin(has), std::end(has), false);
         if (distance <= lowest) {
-            if (can_be_replaced_with(d, fluid_of(there), tx, y, tz, fluid_type(becomes), dir)) {
+            if (can_be_replaced_with(d, fluid_of(there), tx, y, tz, becomes, dir)) {
                 found[dir] = becomes;
                 has[dir] = true;
             }
@@ -114,31 +114,32 @@ FluidState new_liquid(const Dimension& d, const FluidRules& r, i32 x, i32 y, i32
     }
     if (sources >= 2 && r.converts) {
         const BlockState below = d.block(x, y - 1, z);
-        if (is_solid(below) || r.source_of_this(fluid_of(below))) return r.source(false);
+        if (is_solid(below) || r.source_of_this(fluid_of(below))) return r.source();
     }
     const BlockState above = d.block(x, y + 1, z);
-    if (r.same(fluid_of(above)) && fluid_passes(state, above, kUp)) return r.flowing(8, true);
+    if (r.same(fluid_of(above)) && fluid_passes(state, above, kUp)) return r.flowing(8);
     const i32 amount = static_cast<i32>(highest) - r.drop_off;
-    return amount <= 0 ? FluidState{0} : r.flowing(static_cast<u32>(amount), false);
+    return amount <= 0 ? FluidState{0} : r.flowing(static_cast<u32>(amount));
 }
 
 bool can_maybe_pass_through(const FluidRules& r, BlockState from, u32 dir, BlockState to) {
     return !r.source_of_this(fluid_of(to)) && (state::kFluidFacts[to] & state::kHoldsFluid) && fluid_passes(from, to, dir);
 }
 
-bool can_hold_specific(BlockState state, u32 type) {
+bool can_hold_specific(BlockState state, FluidState held) {
     const u32 facts = state::kFluidFacts[state];
     if (!(facts & state::kFluidContainer)) return true;
     // LiquidBlockContainer.canPlaceLiquid(null, ...): SimpleWaterloggedBlock takes a source of
-    // water and nothing else - water that flows does not go into a slab.
-    return (facts & state::kTakesWater) && type == fluid::kWater;
+    // water and nothing else ("fluidState.isSourceOfType(Fluids.WATER)") - water that flows does not
+    // go into a slab.
+    return (facts & state::kTakesWater) && fluid_type(held) == fluid::kWater && fluid_source(held);
 }
 
 bool water_hole(const FluidRules& r, BlockState top, BlockState bottom) {
     if (!fluid_passes(top, bottom, kDown)) return false;
     if (r.same(fluid_of(bottom))) return true;
-    // canHoldFluid(level, bottomPos, bottomState, getFlowing())
-    return (state::kFluidFacts[bottom] & state::kHoldsFluid) && can_hold_specific(bottom, r.flowing_type);
+    // canHoldFluid(level, bottomPos, bottomState, getFlowing(8))
+    return (state::kFluidFacts[bottom] & state::kHoldsFluid) && can_hold_specific(bottom, r.flowing(8));
 }
 
 u32 source_neighbor_count(const Dimension& d, const FluidRules& r, i32 x, i32 y, i32 z) {
@@ -148,7 +149,7 @@ u32 source_neighbor_count(const Dimension& d, const FluidRules& r, i32 x, i32 y,
 }
 
 float fluid_height(const Dimension& d, FluidState f, i32 x, i32 y, i32 z) {
-    // hasSameAbove: fluidState.getType().isSame(the fluid above)
+    // hasSameAbove: fluidState.is(the fluid above)
     return f && fluid_family(fluid_of(d.block(x, y + 1, z))) == fluid_family(f) ? 1.0f : fluid_own_height(f);
 }
 
@@ -251,12 +252,12 @@ InWater water_around(const Dimension& d, const Aabb& whole, double x, double eye
     return out;
 }
 
-bool can_be_replaced_with(const Dimension& d, FluidState held, i32 x, i32 y, i32 z, u32 with, u32 dir) {
+bool can_be_replaced_with(const Dimension& d, FluidState held, i32 x, i32 y, i32 z, FluidState with, u32 dir) {
     switch (fluid_family(held)) {
         // WaterFluid: only what comes from above, and is not water, takes water's place.
-        case fluid::kWaterFamily: return dir == kDown && !tag::has(tag::fluid::kWater, with);
+        case fluid::kWaterFamily: return dir == kDown && !is_water(with);
         // LavaFluid: water takes the place of lava that stands high enough in its cell.
-        case fluid::kLavaFamily: return fluid_height(d, held, x, y, z) >= kLavaCutoff && tag::has(tag::fluid::kWater, with);
+        case fluid::kLavaFamily: return fluid_height(d, held, x, y, z) >= kLavaCutoff && is_water(with);
         default: return true;  // EmptyFluid
     }
 }

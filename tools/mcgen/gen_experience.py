@@ -54,23 +54,17 @@ SHOULD_DROP = {"LivingEntity": True, "Monster": True, "Hoglin": True, "Tadpole":
 
 # The classes whose spawnAfterBreak drops experience (Block.tryDropExperience over a range - which an enchantment
 # of the tool may change, EnchantmentHelper.processBlockExperience - or, of a spawner, popExperience of a sum
-# of its own), and where the range is: a field of the block, or the constants in the method.
+# of its own), and where the range is: a field of the block.
 BLOCK_KINDS = ["kRange", "kSpawner"]
 XP_BLOCKS = {
-    "DropExperienceBlock": "xpRange",       # tryDropExperience(level, pos, tool, this.xpRange)
-    "SculkCatalystBlock": "xpRange",
-    "RedStoneOreBlock": (1, 5),             # UniformInt.of(1, 5)
-    "SculkSensorBlock": (5, 5),             # ConstantInt.of(5)
-    "SculkShriekerBlock": (5, 5),
+    "DropExperienceBlock": "xpRange",       # tryDropExperience(level, pos, tool, this.xpRange): an ore, sculk
+    "DropExperienceEntityBlock": "xpRange", # ...and a block with a block entity: a catalyst, a sensor, a shrieker
     "SpawnerBlock": "spawner",              # popExperience(level, pos, 15 + random.nextInt(15) + random.nextInt(15))
 }
 # What the methods have to read as for the constants above to be theirs (tools/mcgen/pseudo.py).
 XP_BLOCK_READS = {
     "DropExperienceBlock": "this.tryDropExperience(level, pos, tool, this.xpRange)",
-    "SculkCatalystBlock": "this.tryDropExperience(level, pos, tool, this.xpRange)",
-    "RedStoneOreBlock": "this.tryDropExperience(level, pos, tool, UniformInt.of(1, 5))",
-    "SculkSensorBlock": "this.tryDropExperience(level, pos, tool, ConstantInt.of(5))",
-    "SculkShriekerBlock": "this.tryDropExperience(level, pos, tool, ConstantInt.of(5))",
+    "DropExperienceEntityBlock": "this.tryDropExperience(level, pos, tool, this.xpRange)",
     "SpawnerBlock": "magicCount = (15 + random.nextInt(15)) + random.nextInt(15)",
 }
 # ...and the classes whose spawnAfterBreak does something else (gen_mining.MINING_HOOKS has it).
@@ -187,17 +181,14 @@ def emit(hdr: str, version: str, static_regs: dict, game: dict) -> str:
             if where == "spawner":
                 blocks.append((block_ids[name], "kSpawner", 0, 0, name))
                 continue
+            r = game["blocks"][name]["fields"].get("xpRange")
             lo = hi = -1
-            if where == "xpRange":
-                r = game["blocks"][name]["fields"].get("xpRange")
-                if isinstance(r, dict) and set(r) == {"value"}:                              # ConstantInt
-                    lo = hi = r["value"]
-                elif isinstance(r, dict) and set(r) == {"minInclusive", "maxInclusive"}:     # UniformInt
-                    lo, hi = r["minInclusive"], r["maxInclusive"]
-                else:
-                    die(f"{name}: its xpRange is {r}, neither a ConstantInt nor a UniformInt - run: mcgen.py gamedata")
+            if isinstance(r, dict) and set(r) == {"value"}:                              # ConstantInt
+                lo = hi = r["value"]
+            elif isinstance(r, dict) and set(r) == {"minInclusive", "maxInclusive"}:     # UniformInt
+                lo, hi = r["minInclusive"], r["maxInclusive"]
             else:
-                lo, hi = where
+                die(f"{name}: its xpRange is {r}, neither a ConstantInt nor a UniformInt - run: mcgen.py gamedata")
             if not 0 <= lo <= hi <= 255:
                 die(f"{name}: experience of {lo} to {hi}")
             blocks.append((block_ids[name], "kRange", lo, hi, name))

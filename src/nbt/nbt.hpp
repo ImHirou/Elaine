@@ -86,6 +86,8 @@ float as_float(Type type, const u8* payload);
 double as_double(Type type, const u8* payload);
 i64 long_value(Type type, const u8* payload);
 i32 int_value(Type type, const u8* payload);
+i16 short_value(Type type, const u8* payload);
+i8 byte_value(Type type, const u8* payload);
 }  // namespace number
 
 struct Node {
@@ -125,12 +127,13 @@ struct Tag {
     // Codec.BOOL (NbtOps.getBooleanValue): "value.doubleValue() != 0.0" - so of a half, of 256 and of NaN.
     bool as_bool() const { return as_double() != 0.0; }
     // ...and as a tag hands it out itself, which is what a getter reads (getLongOr, getIntOr, getShortOr, getByteOr - and
-    // getBooleanOr, "byteValue() != 0"): NumericTag.longValue() and so on, of which a fraction is Mth.floor's, the whole
-    // number below it. -0.5 is -1, and true, to a getter; to Codec.INT it is 0. (A float's long alone is "(long) value".)
+    // getBooleanOr, "byteValue() != 0"): NumericTag.longValue() and so on, of which a fraction is the whole number below it, or
+    // the nearest that a short or a byte holds ("Shorts.saturatedCast((long) Math.floor(value))"): -0.5 is -1, 300.7 is a byte of
+    // 127, and both are true, to a getter; to Codec.INT they are 0 and 300. (Of a whole number a short is the low bits, as ever.)
     i64 long_value() const { return number::long_value(type, payload()); }
     i32 int_value() const { return number::int_value(type, payload()); }
-    i16 short_value() const { return static_cast<i16>(int_value()); }  // "Mth.floor(value) & 65535"
-    i8 byte_value() const { return static_cast<i8>(int_value()); }     // "Mth.floor(value) & 255"
+    i16 short_value() const { return number::short_value(type, payload()); }
+    i8 byte_value() const { return number::byte_value(type, payload()); }
 
     // kCompound: the entry of that name - the last one, if it comes twice - or no tag.
     Tag get(std::string_view key) const;

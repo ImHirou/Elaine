@@ -160,7 +160,7 @@ TEST(SmallArguments, WhatAClientIsSentOfARange) {
     EXPECT_EQ(rd.varint(), 0u);
     EXPECT_EQ(rd.str(9), "sequence");
     EXPECT_EQ(rd.varint(), argument::kResourceLocation);
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     EXPECT_EQ(rd.varint(), 0u);
     EXPECT_TRUE(rd.done());
 }

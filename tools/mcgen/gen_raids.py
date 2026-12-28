@@ -22,7 +22,7 @@ from mcgen import die
 
 _RAID = "net.minecraft.world.entity.raid."
 PORTED = {
-    _RAID + "Raid": "8e6d793af849",
+    _RAID + "Raid": "afea48cfa863",
     _RAID + "Raid$RaiderType": "584a2a202203",
     _RAID + "Raid$RaidStatus": "7adb6e51d501",
     _RAID + "Raids": "19f6f71630b6",
@@ -32,7 +32,7 @@ PORTED = {
     "net.minecraft.world.level.levelgen.PatrolSpawner": "73fea85ceac8",
     "net.minecraft.world.effect.BadOmenMobEffect": "ac6c2f802a74",
     "net.minecraft.world.effect.RaidOmenMobEffect": "eaf3134b78da",
-    "net.minecraft.world.level.block.entity.BellBlockEntity": "ddb54c8b57ed",
+    "net.minecraft.world.level.block.entity.BellBlockEntity": "435a91536b40",
 }
 # EntityTypes' names -> the classes, from the type's own up to Raider: where canBeLeader and getCelebrateSound are looked for.
 _MONSTER = "net.minecraft.world.entity.monster."

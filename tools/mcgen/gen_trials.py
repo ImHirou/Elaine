@@ -20,18 +20,18 @@ from mcgen import die
 
 _TRIAL = "net.minecraft.world.level.block.entity.trialspawner."
 PORTED = {
-    _TRIAL + "TrialSpawner": "7162c9a1ddc7",
+    _TRIAL + "TrialSpawner": "6a2c325ff085",
     _TRIAL + "TrialSpawner$FullConfig": "ef481cd1bb98",
     _TRIAL + "TrialSpawnerState": "7f33cb6a18df",
-    _TRIAL + "TrialSpawnerStateData": "16b716f6664b",
+    _TRIAL + "TrialSpawnerStateData": "79789f3a7e19",
     _TRIAL + "TrialSpawnerStateData$Packed": "d16de37eeb6e",
     _TRIAL + "TrialSpawnerConfig": "77f966f262db",
     _TRIAL + "TrialSpawnerConfig$Builder": "9b57529dea28",
     _TRIAL + "PlayerDetector": "4cfc2e186b2c",
-    "net.minecraft.world.level.block.entity.TrialSpawnerBlockEntity": "2b63e30dd8f5",
+    "net.minecraft.world.level.block.entity.TrialSpawnerBlockEntity": "21ca80ec5f5a",
     "net.minecraft.world.level.block.TrialSpawnerBlock": "41dd0e3c2d92",
-    "net.minecraft.world.entity.OminousItemSpawner": "7549a951c520",
-    "net.minecraft.world.entity.EquipmentTable": "f07175e13b31",
+    "net.minecraft.world.entity.OminousItemSpawner": "19efeef4a221",
+    "net.minecraft.world.entity.EquipmentTable": "d33d4ec7f82c",
     "net.minecraft.world.entity.EquipmentUser": "79b6ed53049d",
 }
 

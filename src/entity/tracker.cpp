@@ -199,6 +199,7 @@ u32 Tracker::spawn(u32 type, bool player, Uuid uuid, double x, double y, double 
     t.to_next = info.update_interval ? 0 : kNever;  // tickCount 0 is a multiple of every interval
     DCHECK(equip_[e] == kNone && owing_[e] == kNone);
     by_[e] = acting_;
+    if (!player) fresh_.push_back(s_.handle(e));
     if (player) {
         purses_.open(s_.slot[e]);
         std::fill_n(row(e), words_, 0);
@@ -1595,6 +1596,9 @@ HOT void Tracker::send_changes(u32 e) {
             ticks = t.since_step > 0 ? static_cast<u32>(t.since_step) : 0;
             t.since_step = 0;
         }
+        // "PositionPath.stepped(List.copyOf(trackedSteps), entity.needsSync)": is its client to begin the way at once, whatever
+        // it has still to go of the one before? (Of a path alone: a point says nothing of it.)
+        const bool at_once = (f & flag::kNeedsSync) != 0;
         const double ox = x - t.bx, oy = y - t.by, oz = z - t.bz;
         // "if (entity instanceof AbstractArrow) packet = createMovePacket(position, yRotn, xRotn, true, true)": an
         // arrow is told where it is and how it is turned with every update, moved or not - one in the ground too.
@@ -1648,18 +1652,22 @@ HOT void Tracker::send_changes(u32 e) {
         }
         switch (kind) {
             case kPos:
-                write_packet(
-                    arena_, threshold_,
-                    cb::MoveEntityPos{id, on_ground, ticks, static_cast<i16>(dx), static_cast<i16>(dy), static_cast<i16>(dz)});
+                write_packet(arena_, threshold_,
+                             cb::MoveEntityPos{id, on_ground, ticks, at_once, static_cast<i16>(dx), static_cast<i16>(dy),
+                                               static_cast<i16>(dz)});
                 break;
             case kPosRot:
                 write_packet(arena_, threshold_,
-                             cb::MoveEntityPosRot{id, on_ground, ticks, static_cast<i16>(dx), static_cast<i16>(dy),
+                             cb::MoveEntityPosRot{id, on_ground, ticks, at_once, static_cast<i16>(dx), static_cast<i16>(dy),
                                                   static_cast<i16>(dz), yaw, pitch});
                 break;
             case kRot: write_packet(arena_, threshold_, cb::MoveEntityRot{id, on_ground, yaw, pitch}); break;
             case kSync:
-                write_packet(arena_, threshold_, cb::EntityPositionSync{id, ticks, x, y, z, s_.yaw[e], s_.pitch[e], on_ground});
+                write_packet(
+                    arena_, threshold_,
+                    cb::EntityPositionSync{id, ticks, at_once, x, y, z, s_.yaw[e], s_.pitch[e], s_.head_yaw[e], on_ground});
+                // "lastSentYHeadRot = Mth.packDegrees(positionSyncPacket.yHeadRot())": said with it, and not once more below.
+                t.head = pack_degrees(s_.head_yaw[e]);
                 break;
             case kNothing: break;
         }
@@ -1761,9 +1769,10 @@ HOT void Tracker::fan_out(const u64* bits, u32 n, base::ByteBuf& out) {
 
 // ---------------------------------------------------------------------------- tick
 
-void Tracker::tick(base::ByteBuf* const* outs) {
+void Tracker::look(base::ByteBuf* const* outs) {
     const u32 n = s_.size(), np = s_.players();
     stats_ = {};
+    fresh_.clear();  // (each of them is marked as moved)
 
     // A. Which pairs have to be looked at: ChunkMap.tick re-evaluates an entity when its section
     // changed, ChunkMap.move when a player sent a movement packet; both are in kMoved or found here.
@@ -1787,6 +1796,28 @@ void Tracker::tick(base::ByteBuf* const* outs) {
         for (const u32 e : changed_) s_.flags[e] &= static_cast<u16>(~flag::kMoved);
         drop_bundles();
     }
+}
+
+void Tracker::show_new(base::ByteBuf* const* outs) {
+    if (LIKELY(fresh_.empty())) return;
+    const u32 np = s_.players();
+    find_hiding();
+    for (const Handle h : fresh_) {
+        const u32 e = s_.resolve(h);
+        if (e == kNone) continue;  // (it came and went)
+        if (const u64 sec = section_of(s_.x[e], s_.y[e], s_.z[e]); sec != section_[e])
+            regrid(e, section_[e], sec), section_[e] = sec;
+        for (u32 w = 0; w < np; ++w)
+            if (!sees(w, e) && in_range(w, e)) pair(w, e, *outs[w]);
+        s_.flags[e] &= static_cast<u16>(~flag::kMoved);
+    }
+    fresh_.clear();
+    drop_bundles();
+}
+
+void Tracker::tell(base::ByteBuf* const* outs) {
+    show_new(outs);
+    const u32 n = s_.size(), np = s_.players();
 
     // B. Every entity says what changed, once.
     arena_.clear();

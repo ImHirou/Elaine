@@ -32,11 +32,54 @@ std::string uuid_text(const i32 (&n)[4]) {
     return s;
 }
 
+// ExtraDataFixUtils.fixComponentsIds: a component's id stands in three places - with its value, behind a "!" where it is taken
+// off its item, and in the list of what a tooltip hides. What was `from` is each of `to` (none: it is gone) in the last two, and
+// with `values` in the first as well. Every id that is looked at has its namespace afterwards.
+void fix_component_ids(Tree& t, sv from, std::initializer_list<sv> to, bool values) {
+    const auto each = [&](sv id, auto&& put) {
+        const std::string whole = namespaced(id);
+        if (whole != from) return put(sv(whole));
+        for (const sv now : to) put(now);
+    };
+    if (Tree* const display = get(t, "minecraft:tooltip_display"))
+        if (Tree* const hidden = get(*display, "hidden_components"); hidden && hidden->type() == kList) {
+            Tree now = list();
+            for (Tree& e : elements(*hidden)) {
+                if (is_text(&e))
+                    each(e.str(), [&](sv id) { push(now, text(id)); });
+                else
+                    push(now, std::move(e));
+            }
+            *hidden = std::move(now);
+        }
+    if (t.type() != kCompound || !t.fields()) return;
+    const auto changes = [&](sv name) {
+        const bool taken_off = name.starts_with(kTakenOff);
+        if (taken_off) name.remove_prefix(1);
+        return (taken_off || values) && (name == from || lacks_namespace(name));
+    };
+    if (std::ranges::none_of(t.fields()->all(), [&](const Tree::Entry& e) { return e.value && changes(e.name()); })) return;
+    Tree now = map();
+    for (Tree::Entry& e : t.own_fields().all()) {
+        if (!e.value) continue;
+        const sv name = e.name();
+        if (!changes(name)) {
+            set(now, name, std::move(e.value));
+            continue;
+        }
+        const bool taken_off = name.starts_with(kTakenOff);
+        each(name.substr(taken_off ? 1 : 0),
+             [&](sv id) { set(now, taken_off ? std::string(kTakenOff).append(id) : std::string(id), copy(e.value)); });
+    }
+    t = std::move(now);
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------- 1.20.5, 1.21
 
 void lodestone_compass_component(Tree& t, const Step&, Said&) {
+    fix_component_ids(t, "minecraft:lodestone_target", {"minecraft:lodestone_tracker"}, false);
     rename(t, "minecraft:lodestone_target", "minecraft:lodestone_tracker", [](Tree& c) {
         Tree pos = take(c, "pos"), dimension = take(c, "dimension");
         if (!pos || !dimension) return;
@@ -159,6 +202,7 @@ void food_to_consumable(Tree& t, const Step&, Said&) {
 }
 
 void fire_resistant_to_damage_resistant(Tree& t, const Step&, Said&) {
+    fix_component_ids(t, "minecraft:fire_resistant", {"minecraft:damage_resistant"}, false);
     rename(t, "minecraft:fire_resistant", "minecraft:damage_resistant", [](Tree& c) {
         c = map();
         set(c, "types", text("#minecraft:is_fire"));
@@ -180,6 +224,7 @@ Tree fix_lock(const Tree& lock) {
 }
 
 void lock_component_predicate(Tree& t, const Step&, Said&) {
+    fix_component_ids(t, "minecraft:lock", {"minecraft:lock"}, false);
     rename(t, "minecraft:lock", "minecraft:lock", [](Tree& lock) { lock = fix_lock(lock); });
 }
 
@@ -191,6 +236,7 @@ bool is_broken_lock(const Tree& lock) {
 }
 
 void invalid_lock_component(Tree& t, const Step&, Said&) {
+    fix_component_ids(t, "minecraft:lock", {"minecraft:lock"}, false);
     if (const Tree* const lock = get(t, "minecraft:lock"); lock && is_broken_lock(*lock)) drop(t, "minecraft:lock");
 }
 
@@ -307,6 +353,7 @@ void tooltip_display(Tree& t, const Step&, Said&) {
 }
 
 void trident_animation(Tree& t, const Step&, Said&) {
+    fix_component_ids(t, "minecraft:consumable", {"minecraft:consumable"}, false);
     if (Tree* const consumable = get(t, "minecraft:consumable"))
         if (Tree* const animation = get(*consumable, "animation"); text_or(animation) == "spear") *animation = text("trident");
 }
@@ -338,10 +385,7 @@ void pot_decorations_component(Tree& t, const Step&, Said&) {
 }
 
 void swing_animation_split(Tree& t, const Step&, Said&) {
-    Tree swing = take(t, "minecraft:swing_animation");
-    if (!swing) return;
-    set(t, "minecraft:attack_animation", copy(swing));
-    set(t, "minecraft:interact_animation", std::move(swing));
+    fix_component_ids(t, "minecraft:swing_animation", {"minecraft:attack_animation", "minecraft:interact_animation"}, true);
 }
 
 void explorer_map_item(Tree& t, const Step&, Said&) {
@@ -373,7 +417,8 @@ void explorer_map_item(Tree& t, const Step&, Said&) {
         }
 }
 
-void map_color_component_removal(Tree& t, const Step&, Said&) { drop(t, "minecraft:map_color"); }
+// RemoveDataComponentFix, "MapColorComponentRemovalFix"
+void map_color_component_removal(Tree& t, const Step&, Said&) { fix_component_ids(t, "minecraft:map_color", {}, true); }
 void remove_block_transformer_component(Tree& t, const Step&, Said&) { drop(t, "minecraft:block_transformer"); }
 
 void unfilled_buried_treasure_map(Tree& t, const Step&, Said&) {
@@ -381,6 +426,21 @@ void unfilled_buried_treasure_map(Tree& t, const Step&, Said&) {
     Tree* const name = components ? get(*components, "minecraft:item_name") : nullptr;
     if (plain_translation_of(name) == "filled_map.buried_treasure")
         set(*name, "translate", text("item.minecraft.buried_treasure_map"));
+}
+
+// ---------------------------------------------------------------------------- 26.4
+
+// DefaultComponentSoundRemainderFix: a sound that is not named was the default until 26.4, and is none since.
+void default_component_sound(Tree& t, const Step&, Said&) {
+    const auto unless_there = [](Tree& component, sv field, sv sound) {
+        if (!get(component, field)) set(component, field, text(sound));
+    };
+    if (Tree* const equippable = get(t, "minecraft:equippable")) {
+        unless_there(*equippable, "equip_sound", "minecraft:item.armor.equip_generic");
+        unless_there(*equippable, "shearing_sound", "minecraft:item.shears.snip");
+    }
+    if (Tree* const consumable = get(t, "minecraft:consumable"))
+        unless_there(*consumable, "sound", "minecraft:entity.generic.eat");
 }
 
 }  // namespace nbt::upgrade

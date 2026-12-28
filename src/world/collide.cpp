@@ -958,11 +958,11 @@ ALWAYS_INLINE bool clip_impl(const Dimension& w, const double from[3], const dou
 constexpr Box kFullBlock[1] = {{{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}}};
 
 // Direction.getApproximateNearest: the direction a vector points along most - in floats, and of
-// two as good the first in Direction's order.
+// two as good the first in Direction's order. (Of no way at all that is down; of what is no number, north.)
 u32 nearest_direction(double dx, double dy, double dz) {
     const float v[3] = {static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dz)};
     u32 best = kNorth;
-    float highest = 1.4e-45f;  // Float.MIN_VALUE
+    float highest = -std::numeric_limits<float>::infinity();
     for (u32 dir = 0; dir < 6; ++dir) {
         const float dot = v[0] * static_cast<float>(kStepX[dir]) + v[1] * static_cast<float>(kStepY[dir]) +
                           v[2] * static_cast<float>(kStepZ[dir]);
